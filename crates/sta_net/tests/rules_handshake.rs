@@ -1,7 +1,8 @@
 //! The D10 rules check between two in-process peers (CON-35): each peer
 //! mounts its own install, loads its `ContentDb`, and the host compares the
-//! joiner's rules the way the handshake does (`Hello` digest, the joiner's
-//! entries as `Rules` frames through a `RulesAssembler`, `rules_refusal`).
+//! joiner's rules the way the handshake does (`Hello` digest, the outline of
+//! the joiner's rules, the entries of the first differing section as `Rules`
+//! frames through a `RulesAssembler`, `rules_refusal`).
 //! No transport: NET-02/03 carry the same messages.
 //!
 //! Synthetic layers run in CI. With `STA64_TEST_INSTALL` set to the Fleet
@@ -13,8 +14,8 @@ use std::path::{Path, PathBuf};
 
 use sta_content::{ContentDb, OdfIndex, Profile};
 use sta_net::proto::{
-    Message, Refusal, RuleDiff, RulesAssembler, RulesIdentity, decode, encode, rules_parts,
-    rules_refusal,
+    Message, Refusal, RuleDiff, RulesAssembler, RulesIdentity, decode, differing_section,
+    encode, rules_outline, rules_refusal, section_parts,
 };
 use sta_vfs::Vfs;
 
@@ -137,18 +138,24 @@ fn peer(layers: &[(&str, &Layer)]) -> ContentDb {
     ContentDb::load_as(&vfs, Profile::Sta2Classic, &index).unwrap().0
 }
 
-/// The host's verdict on `joiner`: its `Hello` digest, then (on a mismatch)
-/// its entries sent as `Rules` frames and reassembled.
+/// The host's verdict on `joiner`: its `Hello` digest, then (on a mismatch) the outline of its
+/// rules and the entries of the first differing section, all sent as frames.
 fn handshake(host: &ContentDb, joiner: &ContentDb) -> Option<Refusal> {
-    let hello = RulesIdentity::digest(joiner.digest());
+    fn wire(m: Message) -> Message {
+        decode(&encode(&m).unwrap()).unwrap()
+    }
+    if RulesIdentity::digest(joiner.digest()) == RulesIdentity::digest(host.digest()) {
+        return None;
+    }
+    let Message::RulesOutline(outline) = wire(Message::RulesOutline(rules_outline(joiner.digest()).unwrap())) else { unreachable!() };
+    let Some(section) = differing_section(host.digest(), &outline).unwrap() else { return Some(Refusal::RulesUnlisted) };
     let mut assembler = RulesAssembler::default();
     let mut got = None;
-    for part in rules_parts(&RulesIdentity::entries(joiner.digest())).unwrap() {
-        let frame = encode(&Message::Rules(part)).unwrap();
-        let Message::Rules(part) = decode(&frame).unwrap() else { unreachable!() };
+    for part in section_parts(joiner.digest(), &section).unwrap() {
+        let Message::Rules(part) = wire(Message::Rules(part)) else { unreachable!() };
         got = assembler.push(part).unwrap();
     }
-    rules_refusal(host.digest(), hello, &got.expect("every part arrived")).unwrap()
+    Some(rules_refusal(host.digest(), &section, &got.expect("every part arrived")).unwrap())
 }
 
 #[test]
@@ -221,13 +228,12 @@ fn a_shield_shape_change_is_reported_even_when_the_radius_agrees() {
         format!("radius=24.1421356201;shield_centre=[10,10,0];shield_axes={axes};torpedo_origins=[0:12.123456789,10.123456789,0]"),
     )]);
     let (host, joiner) = (geometry("[14,14,7]"), geometry("[14,14,8]"));
-    let parts = rules_parts(&RulesIdentity::entries(&joiner)).unwrap();
-    let refusal = rules_refusal(&host, RulesIdentity::digest(&joiner), &parts[0].entries).unwrap();
-    assert_eq!(refusal, Some(Refusal::RulesDiffer(RuleDiff {
+    let refusal = sta_net::lockstep::compare_rules(&host, &joiner).unwrap();
+    assert_eq!(refusal, Refusal::RulesDiffer(RuleDiff {
         key: "geometry_detail:shield_axes:ship".into(),
         host: Some("shield_axes=[14,14,7]".into()),
         joiner: Some("shield_axes=[14,14,8]".into()),
-    })));
+    }));
 }
 
 #[test]
@@ -331,8 +337,16 @@ fn every_installed_mod_fits_the_wire_and_digests_alike_twice() {
             *kinds.entry(e.key.split(':').next().unwrap_or("")).or_default() += 1;
         }
         eprintln!("{active:?}: {kinds:?}");
-        let parts = rules_parts(&entries).unwrap_or_else(|e| panic!("{active:?}: {e:?}"));
-        eprintln!("{active:?}: {} entries, {} parts, hash {:#018x}", entries.len(), parts.len(), db.hash());
+        let outline = rules_outline(db.digest()).unwrap_or_else(|e| panic!("{active:?}: {e:?}"));
+        let (mut most, mut bytes) = (0, 0);
+        for s in &outline {
+            let parts = section_parts(db.digest(), &s.name).unwrap_or_else(|e| panic!("{active:?} {}: {e:?}", s.name));
+            most = most.max(parts.len());
+            bytes = bytes.max(parts.into_iter().map(|p| encode(&Message::Rules(p)).unwrap().len()).sum::<usize>());
+        }
+        eprintln!("{active:?}: {} entries in {} sections of up to {most} parts and {bytes} bytes, hash {:#018x}", entries.len(), outline.len(), db.hash());
+        // The relay takes 128 KB a second and the host waits 15 s for the whole answer: stay under half of that.
+        assert!(bytes < 128 * 1024 * 15 / 2, "{active:?}: a section of {bytes} bytes");
         assert_eq!(handshake(&db, &again), None);
     }
 }
