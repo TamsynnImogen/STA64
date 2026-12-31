@@ -243,6 +243,8 @@ pub struct Rules {
     pub fields: FieldCfg,
     /// Armada I's header-level start (`cfgStarting*`), see [`LegacyStart`].
     legacy_start: LegacyStart,
+    /// The Armada II family's header-level mission start (`STARTING_*`), see [`MissionStart`].
+    mission_start: MissionStart,
     /// The Armada II family's team resource maxima, see [`TeamCaps`].
     team_caps: TeamCaps,
     /// Explicit `cfgMaxOfficers`, independently of the A2 officer limit keys.
@@ -320,7 +322,7 @@ const DEFAULT_FERENGI_VISIT: sta_core::Tick = 60 * sta_core::TICK_HZ as sta_core
 const CLOVERLEAF_RADIUS_KEY: &str = "cfgCLOVERLEAF_RADIUS_MODIFIER";
 const DOGFIGHT_RADIUS_KEY: &str = "cfgDOGFIGHT_RADIUS_MODIFIER";
 const FIRE_ARC_KEY: &str = "firearc";
-const TYPED_LEN: usize = 13 + A1BlackHolePathing::KEYS.len() + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len() + OverviewCfg::BAND_KEYS.len();
+const TYPED_LEN: usize = 13 + A1BlackHolePathing::KEYS.len() + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len() + OverviewCfg::BAND_KEYS.len() + MissionStart::KEYS.len();
 
 /// Every `RTS_CFG.h` key [`Rules`] reads.
 pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
@@ -379,6 +381,11 @@ pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
     while b < OverviewCfg::BAND_KEYS.len() {
         out[5 + i + a + w + j + l + p + f + g + r + b] = OverviewCfg::BAND_KEYS[b];
         b += 1;
+    }
+    let mut s = 0;
+    while s < MissionStart::KEYS.len() {
+        out[5 + i + a + w + j + l + p + f + g + r + b + s] = MissionStart::KEYS[s];
+        s += 1;
     }
     out[TYPED_LEN - 14] = DOGFIGHT_RADIUS_KEY;
     out[TYPED_LEN - 13] = SYSTEM_HITPOINTS_BONUS_KEY;
@@ -1101,6 +1108,50 @@ impl LegacyStart {
         } else {
             None
         } }
+    }
+}
+
+/// What `RTS_CFG.h` gives every team of a mission before the map's team table replaces it (Armada II
+/// family; read from the executables, static). Only a mission reads these: a skirmish starts from the
+/// race. A field is `None` where the header has no such entry, which counts as zero once the header
+/// has any of them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MissionStart {
+    /// `STARTING_DILITHIUM`.
+    pub dilithium: Option<i64>,
+    /// `STARTING_LATINUM`.
+    pub latinum: Option<i64>,
+    /// `STARTING_METAL`.
+    pub metal: Option<i64>,
+    /// `STARTING_CREW`.
+    pub crew: Option<i64>,
+    /// `SINGLE_PLAYER_OFFICER_LIMIT`: the officer limit of a team whose map gives none.
+    pub officers: Option<i64>,
+}
+
+impl MissionStart {
+    const KEYS: [&'static str; 4] = ["STARTING_DILITHIUM", "STARTING_LATINUM", "STARTING_METAL", "STARTING_CREW"];
+
+    fn from_cfg(cfg: &CfgH, warnings: &mut Vec<Warning>) -> MissionStart {
+        let value = |key: &str| cfg.i64(key).filter(|v| *v >= 0).map(|v| v.min(1_000_000_000));
+        let [dilithium, latinum, metal, crew] = Self::KEYS.map(|key| {
+            let v = value(key);
+            if v.is_none() && cfg.raw(key).is_some() {
+                warnings.push(Warning::new("RTS_CFG.h", format!("{key} is not a nonnegative integer; treated as unset")));
+            }
+            v
+        });
+        MissionStart { dilithium, latinum, metal, crew, officers: value("SINGLE_PLAYER_OFFICER_LIMIT") }
+    }
+
+    /// The header has at least one of the `STARTING_*` stocks.
+    pub fn is_set(&self) -> bool {
+        self.stocks().iter().any(Option::is_some)
+    }
+
+    /// The stocks in the order of [`Self::KEYS`].
+    fn stocks(&self) -> [Option<i64>; 4] {
+        [self.dilithium, self.latinum, self.metal, self.crew]
     }
 }
 
@@ -1922,6 +1973,7 @@ impl Rules {
             }
         }
         rules.legacy_start = LegacyStart::from_cfg(&cfg, &mut warnings);
+        rules.mission_start = MissionStart::from_cfg(&cfg, &mut warnings);
         rules.team_caps = TeamCaps::from_cfg(&cfg, &mut warnings);
         let mut dogfight = A1DogfightRules::default();
         if cfg.raw(A1DogfightRules::KEYS[0]).is_some() {
@@ -2468,6 +2520,11 @@ impl Rules {
         self.legacy_start
     }
 
+    /// What the header gives every team of a mission ([`MissionStart`]).
+    pub fn mission_start(&self) -> MissionStart {
+        self.mission_start
+    }
+
     /// The header's team resource maxima (`MAX_DILITHIUM`, `MAX_METAL`, `MAX_LATINUM`).
     pub fn team_caps(&self) -> TeamCaps {
         self.team_caps
@@ -2672,6 +2729,11 @@ impl Rules {
         }
         // Only when set, so content without the keys keeps its hash.
         for (key, value) in [("cfgStartingCrew", self.legacy_start.crew), ("cfgStartingDilithium", self.legacy_start.dilithium)] {
+            if let Some(value) = value {
+                out.push(DigestEntry::new(format!("RTS_CFG.h:{key}"), value.to_string()));
+            }
+        }
+        for (key, value) in MissionStart::KEYS.iter().zip(self.mission_start.stocks()) {
             if let Some(value) = value {
                 out.push(DigestEntry::new(format!("RTS_CFG.h:{key}"), value.to_string()));
             }
@@ -3493,6 +3555,7 @@ mod cfg_tests {
         assert_eq!(rules.ferengi_visit_ticks(), 90 * sta_core::TICK_HZ as sta_core::Tick);
         rules.upgrade_pod_maximum_tier = Some(9);
         rules.legacy_start = LegacyStart { dilithium: Some(1), crew: Some(2), ..LegacyStart::default() };
+        rules.mission_start = MissionStart { dilithium: Some(1), latinum: Some(2), metal: Some(3), crew: Some(4), officers: None };
         rules.cfg.facing_weight = Some(Fixed::ONE);
         rules.cfg.facing_constant = Some(3);
         rules.cfg.deconstruct_percent_time = Some(Fixed::ONE);
@@ -3559,6 +3622,17 @@ mod legacy_start_tests {
         let d = ContentDigest::from_entries(r.digest_entries());
         assert_eq!(d.get("RTS_CFG.h:cfgStartingDilithium"), Some("1234"));
         assert_eq!(d.get("RTS_CFG.h:cfgStartingCrew"), Some("2345"));
+    }
+
+    #[test]
+    fn the_mission_start_is_read_and_digested_when_set() {
+        let (r, w) = Rules::from_header("int STARTING_DILITHIUM = 11;\nint STARTING_METAL = 33;\nint STARTING_CREW = -4;\nint SINGLE_PLAYER_OFFICER_LIMIT = 9;\n");
+        assert_eq!(w.len(), 1, "a negative stock is reported: {w:?}");
+        assert_eq!(r.mission_start(), MissionStart { dilithium: Some(11), latinum: None, metal: Some(33), crew: None, officers: Some(9) });
+        assert!(r.mission_start().is_set());
+        assert!(!Rules::from_header("int SINGLE_PLAYER_OFFICER_LIMIT = 9;\n").0.mission_start().is_set());
+        let digest = ContentDigest::from_entries(r.digest_entries());
+        assert_eq!((digest.get("RTS_CFG.h:STARTING_METAL"), digest.get("RTS_CFG.h:STARTING_LATINUM")), (Some("33"), None));
     }
 
     #[test]
