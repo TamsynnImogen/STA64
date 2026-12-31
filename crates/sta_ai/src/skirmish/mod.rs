@@ -1076,13 +1076,12 @@ impl SkirmishController {
         };
         let mut list_limits = BTreeMap::new();
         let mut variant_limits = BTreeMap::<Fixed, usize>::new();
-        let row_limit = |r: &sta_content::BuildItem| match r.max.filter(|&m| m > 0) {
-            Some(m) => m as usize,
-            None => ((r.count.to_bits() >> 32).max(1)) as usize,
-        };
         for r in &rows {
             let Some(key) = db.key(&sta_content::techtree::stem(&r.unit)) else { continue };
-            let limit = row_limit(r);
+            let limit = match r.max.filter(|&m| m > 0) {
+                Some(m) => m as usize,
+                None => ((r.count.to_bits() >> 32).max(1)) as usize,
+            };
             list_limits.entry(key).or_insert(limit);
             if let Some(tag) = variant_tag(key) {
                 variant_limits.entry(tag).and_modify(|n| *n = (*n).max(limit)).or_insert(limit);
@@ -1253,12 +1252,17 @@ impl SkirmishController {
         let bases = rules::BaseRules::of(db.profile());
         // For each row the station, how many there may be once the row is done, and its base. Where stations have bases
         // a row asks for its number on top of the rows of the same station before it (read from the executable, static).
+        // `m_buildMAX` caps what a row ever orders, below zero not at all; here it only caps the number.
+        let row_asks = |row: &sta_content::BuildItem| {
+            let count = (row.count.to_bits() >> 32).max(0);
+            row.max.filter(|&max| max >= 0).map_or(count, |max| count.min(max)) as usize
+        };
         let mut asked: BTreeMap<ContentKey, usize> = BTreeMap::new();
         let site_rows: Vec<(ContentKey, usize, usize)> = rows.iter().filter_map(|row| {
             let key = db.key(&sta_content::techtree::stem(&row.unit))?;
             let limit = if bases.is_some() {
                 let asked = asked.entry(key).or_default();
-                *asked = asked.saturating_add(row_limit(row));
+                *asked = asked.saturating_add(row_asks(row));
                 *asked
             } else {
                 *list_limits.get(&key)?
