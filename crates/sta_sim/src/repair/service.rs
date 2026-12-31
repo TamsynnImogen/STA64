@@ -584,6 +584,8 @@ impl Sim {
         self.economy.cancel(self.content.as_deref(), &self.units, player, &taken);
         self.production.cancel(&db, &self.units, &mut self.economy, player, &taken);
         self.clear_scripted(player, &taken);
+        // Also when no order sent it (a computer seat's retreat): a group must not follow its leader to the yard.
+        self.leave_groups(&taken);
         for &id in &taken {
             self.watchdog.remove(id);
             self.movement.clear_waypoints(id);
