@@ -517,7 +517,7 @@ fn an_enclosed_goal_stops_at_the_nearest_reachable_point() {
     go(&mut sim, ship, v(0, 3000));
     let mut blocked = 0;
     for _ in 0..3000 {
-        blocked += sim.step(&[]).events.iter().filter(|e| matches!(e, crate::SimEvent::OrderBlocked { .. })).count();
+        blocked += sim.step(&[]).events.iter().filter(|e| matches!(e, crate::SimEvent::OrderFellShort { .. })).count();
     }
     assert_eq!(blocked, 1, "the ship says once that it cannot get there");
     let u = sim.unit(ship).unwrap();
@@ -554,16 +554,12 @@ fn a_goal_inside_a_field_of_a_closed_ring_ends_at_the_nearest_reachable_point() 
             let ship = put(&mut sim, "fx_cruiser", start);
             go(&mut sim, ship, goal);
             let (mut blocked, mut ticks) = (0, 0);
-            let mut ended = 0;
             while sim.unit(ship).unwrap().target.is_some() && ticks < 6000 {
-                let events = sim.step(&[]).events;
-                blocked += events.iter().filter(|e| matches!(e, crate::SimEvent::OrderBlocked { .. })).count();
-                ended += events.iter().filter(|e| matches!(e, crate::SimEvent::OrderAbandoned { .. })).count();
+                blocked += sim.step(&[]).events.iter().filter(|e| matches!(e, crate::SimEvent::OrderBlocked { .. })).count();
                 ticks += 1;
             }
             let end = sim.unit(ship).unwrap();
-            assert!(end.target.is_none() && ended == 0, "{name} from {:?}: at {:?} after {ticks} ticks, ended as stuck {ended}", start.to_f32(), end.pos.to_f32());
-            assert!(blocked <= 1, "{name} from {:?}: reported {blocked} times", start.to_f32());
+            assert!(end.target.is_none() && blocked == 0, "{name} from {:?}: at {:?} after {ticks} ticks, ended as blocked {blocked}", start.to_f32(), end.pos.to_f32());
         }
     }
 }
@@ -578,7 +574,7 @@ fn a_move_that_ends_well_short_of_its_goal_says_so() {
         go(&mut sim, ship, goal);
         let mut blocked = 0;
         for _ in 0..4000 {
-            blocked += sim.step(&[]).events.iter().filter(|e| matches!(e, crate::SimEvent::OrderBlocked { .. })).count();
+            blocked += sim.step(&[]).events.iter().filter(|e| matches!(e, crate::SimEvent::OrderFellShort { .. })).count();
         }
         let end = sim.unit(ship).unwrap();
         assert!(end.target.is_none(), "still under way at {:?}", end.pos.to_f32());

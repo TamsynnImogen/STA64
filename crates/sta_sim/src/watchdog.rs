@@ -66,9 +66,11 @@
 //! craft gets another order. When the way left jumps up, as when the enemy slips
 //! behind something, the watch starts over from there, [`JUMPS`] times at most, so that a craft
 //! on the longer way is not held to the old one and an enemy that keeps doing so still ends it.
-//! **An attack on an ordered target** (Armada II family) is watched the same way and ends with a word to the player
-//! (STA64's own rule; what the original does there is not measured), but not a computer's, nor a missile's, nor
-//! while the target is out of sight: such an attack waits where it last saw the target.
+//! An attack on an ordered target goes on.
+//!
+//! **What the player hears** ([`SimEvent::OrderFellShort`], STA64's own): only that an order of the player's is over
+//! and the craft well short of its goal ([`Sim::end_is_news`]). A hold that keeps the order says nothing, nor does a
+//! system that aims the craft again by itself (an attack, mining), however often its way point times out.
 //!
 //! **A building order** whose site the craft does not get to ends the same way: the station is given
 //! up, what was paid for it comes back, and the builder is free (STA64's own; how the originals end
@@ -104,8 +106,8 @@ use crate::group::formation_move::flat_dist_xz;
 use crate::world::{EntityKind, Table};
 use crate::{Sim, SimEvent, TICK_HZ};
 
-/// How far from its goal a move that ends at the nearest point it can reach is told to the player (STA64's own interim choice, not measured):
-/// a click just inside a field or beside a station is not worth a word.
+/// How far short of its goal a move must end to be told to the player (STA64's own interim choice, not measured): a
+/// click just inside a field or beside a station, or a place in a formation just missed, is not worth a word.
 pub(crate) const SHORT_OF_GOAL: Fixed = Fixed::from_int(300);
 
 /// Ticks with no progress before the route is planned again: 20 s.
@@ -118,8 +120,6 @@ const REPLANS: u8 = 2;
 pub(crate) const LEAVE_FILE: u64 = 10 * TICK_HZ as u64;
 /// Ticks with no progress after the replan before the order ends: 40 s.
 pub(crate) const GIVE_UP: u64 = 40 * TICK_HZ as u64;
-/// Ticks an attack goes on without headway before it ends: a minute (STA64's own interim choice, not measured).
-const ATTACK_GIVES_UP: u64 = REPLAN + GIVE_UP;
 /// Ticks before a craft whose goal the planner's second look (`nav`, narrow ways) did not reach
 /// gets another one: 5 s. A look costs a grid, and near a solid that moves it would otherwise be
 /// repeated every tick.
@@ -612,22 +612,31 @@ impl Sim {
             && self.repairs.yard_of(id).is_none()
     }
 
-    /// Whether `id` attacks the target it was ordered to, on a seat no computer plays: under the rules that watch an
-    /// attack without a target, this one ends as well when the craft cannot get at its enemy.
-    pub(crate) fn attacks_as_ordered(&self, id: EntityId) -> bool {
-        self.weapons.attack_of(id).is_some_and(|enemy| self.watchdog.own_picks.get(id) != Some(&enemy))
-            && matches!(self.scripted.job(id), None | Some(crate::orders::Job::TacticalAttack))
-            && !self.scripted.a1_special_pending(id)
-            && self.units.get(id).is_some_and(|u| !self.a2_computer_seat(u.owner))
-            && self.content.as_deref().is_some_and(|db| crate::combat::rules::an_attack_outlives_its_target(db.profile()))
+    /// Whether `id` follows another craft in a formation: its goal is a place that moves with the leader.
+    pub(crate) fn follows_in_formation(&self, id: EntityId) -> bool {
+        self.groups.of_entity(id).is_some_and(|g| g.mode == crate::command::MoveMode::Formation && g.leader != id)
     }
 
-    /// Whether `id`'s attack ends when it cannot get at its enemy: one without a target, on its own pick or on the
-    /// target a player ordered.
+    /// Whether the player is to hear that the watch ends the order of `id` now ([`SimEvent::OrderFellShort`]): a
+    /// station that is not built, an attack without a target that could not get at its enemy (not one the craft began
+    /// itself), or a move or patrol that ends well short of its goal.
+    fn end_is_news(&self, id: EntityId) -> bool {
+        if self.production.is_deploying(id) {
+            return true;
+        }
+        if let Some(c) = self.watchdog.closing.get(id) {
+            return self.watchdog.own_picks.get(id) != Some(&c.enemy);
+        }
+        let patrols = matches!(self.scripted.job(id), Some(crate::orders::Job::Patrol { .. })) && self.weapons.attack_of(id).is_none();
+        let Some(u) = self.units.get(id).filter(|_| patrols || self.flies_a_move(id)) else { return false };
+        let goal = u.target.or_else(|| self.watchdog.row(id).map(|r| r.target));
+        goal.is_some_and(|goal| distance(u.pos, goal) > SHORT_OF_GOAL)
+    }
+
+    /// Whether `id`'s attack ends when it cannot get at its enemy: one without a target, or on its own pick.
     pub(crate) fn attack_is_watched(&self, id: EntityId) -> bool {
         self.attacks_without_a_target(id)
             || self.watchdog.own_picks.get(id).is_some_and(|enemy| self.weapons.attack_of(id) == Some(*enemy))
-            || self.attacks_as_ordered(id)
     }
 
     /// Whether `id` follows a formation leader that has arrived or lost its order.
@@ -722,7 +731,7 @@ impl Sim {
                 self.watchdog.excuse(id, tick);
             }
             // Not asked for a target: the flight model drops one it takes for reached, and the approach sets it again.
-            if self.watchdog.closing.get(id).is_some_and(|c| tick.saturating_sub(c.since) >= ATTACK_GIVES_UP) {
+            if self.watchdog.closing.get(id).is_some_and(|c| tick.saturating_sub(c.since) >= REPLAN + GIVE_UP) {
                 ended.push((id, self.watchdog.row(id).is_some_and(|r| r.reported)));
                 continue;
             }
@@ -774,14 +783,12 @@ impl Sim {
 
     /// End the order of `id`; `reported`: whether [`SimEvent::OrderBlocked`] was raised for it.
     fn end_order(&mut self, id: EntityId, reported: bool) {
+        let news = self.end_is_news(id);
         // A watched attack that cannot get at its enemy is over.
         let given_up = self.watchdog.closing.get(id).map(|c| c.enemy);
         let mut before = self.watchdog.given_up.remove(id).unwrap_or_default();
-        let own_pick = self.watchdog.own_picks.remove(id);
-        // Nobody ordered an attack the craft began itself, so its end is no news to the player.
-        let reported = reported || own_pick.is_some();
         // Only the way point timed out: the attack goes on, and stays the craft's own.
-        let own_pick = own_pick.filter(|_| given_up.is_none());
+        let own_pick = self.watchdog.own_picks.remove(id).filter(|_| given_up.is_none());
         if given_up.is_some() {
             self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);
             self.scripted.remove(id);
@@ -819,6 +826,9 @@ impl Sim {
         self.events.push(SimEvent::OrderAbandoned { id });
         if !reported {
             self.events.push(SimEvent::OrderBlocked { id });
+        }
+        if news {
+            self.events.push(SimEvent::OrderFellShort { id });
         }
     }
 

@@ -88,10 +88,9 @@ pub enum SimEvent {
     /// `dock`: the station it unloads at, when `phase` is `Unloading`.
     MinerPhase { id: EntityId, phase: MinerPhase, node: EntityId, dock: Option<Vec3> },
     /// A craft's move order cannot be served: it is held walled in (SIM-22,
-    /// order kept for now), it was a move that ended well short of a goal that cannot be reached, or the stuck-order
-    /// watch ended it after a replan and a second window without getting nearer along its route. Raised once per
-    /// order, at the first of these, and not for an attack an idle craft began itself: it is what the client tells
-    /// the player. Not hashed.
+    /// order kept for now) or the stuck-order watch ended it after a replan
+    /// and a second window without getting nearer along its route. Raised once per order, the tick the hold
+    /// starts or, failing that, when the watch ends it. Not hashed.
     /// Appended to preserve every existing postcard event tag.
     OrderBlocked { id: EntityId },
     /// The sim ended a craft's move order itself (the stuck-order watch): its
@@ -214,6 +213,12 @@ pub enum SimEvent {
     /// neither ships nor moving fields: the order ended ([`SimEvent::OrderAbandoned`] follows). `from`: where the builder stands. Not
     /// raised for an order the stuck-order watch ended. Appended to preserve every existing postcard event tag.
     SiteOutOfReach { builder: EntityId, site: Vec3, from: Vec3 },
+    /// An order of the player's ended and the craft is well short of its goal: a move that stops at the nearest point
+    /// it can reach, or an order the stuck-order watch ended ([`SimEvent::OrderAbandoned`] came with it). Not raised
+    /// while the order stands, for a craft just short of its goal, for an attack an idle craft began itself, nor for a
+    /// system that aims the craft again by itself. It is what the client tells the player. Not hashed. Appended to
+    /// preserve every existing postcard event tag.
+    OrderFellShort { id: EntityId },
 }
 
 impl SimEvent {

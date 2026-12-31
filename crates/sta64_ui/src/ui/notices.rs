@@ -348,7 +348,7 @@ fn events_to_notices(
             // A mission's sides fall silently: its script says what the player is to know (the original has no such
             // line there). Nor is a player told twice that a seat is out.
             SimEvent::PlayerEliminated { player } if mission.is_some() || told.0.contains(&player) => continue,
-            SimEvent::OrderBlocked { id } => {
+            SimEvent::OrderFellShort { id } => {
                 blocked.push(id);
                 continue;
             }
@@ -390,7 +390,7 @@ fn events_to_notices(
 }
 
 /// The notice for the player's own ships of these names whose orders cannot be served any further
-/// ([`SimEvent::OrderBlocked`]), one for all of a frame. STA64's own, in every look: whether the originals say
+/// ([`SimEvent::OrderFellShort`]), one for all of a frame. STA64's own, in every look: whether the originals say
 /// anything is not measured.
 fn no_way_notice(ships: &[String]) -> Option<Notice> {
     Some(match ships {
@@ -572,24 +572,34 @@ pub fn owner_changes(known: &mut std::collections::BTreeMap<sta_sim::EntityId, P
 
 /// SIM-46: a unit that changes hands (a capture by boarding, a script's team swap) is
 /// reported when it was the player's or becomes the player's. The sim sends no event for it;
-/// the owners are compared between frames. During a cutscene the owners are followed silently.
+/// the owners are compared between frames of one game. During a cutscene the owners are followed silently, and a
+/// unit that goes to nobody (a planet whose people died out) is no other player's gain.
 fn ownership_notices(
     link: Option<Res<SimLink>>,
     names: Names,
     cine: Option<Res<crate::shared::run::CineractiveState>>,
     mut known: Local<std::collections::BTreeMap<sta_sim::EntityId, PlayerId>>,
+    mut game: Local<Option<u64>>,
     mut out: MessageWriter<Notice>,
 ) {
     let Some(link) = link else {
         known.clear();
         return;
     };
+    // A loaded save or a restart counts its units anew.
+    if *game != Some(link.game()) {
+        *game = Some(link.game());
+        known.clear();
+    }
     let me = link.player();
     let changes = owner_changes(&mut known, &link.curr().units, me);
     if crate::shared::run::cutscene_running(cine) {
         return;
     }
-    for (id, from, _) in changes {
+    for (id, from, to) in changes {
+        if from == me && !to.is_player() {
+            continue;
+        }
         let Some(u) = link.curr().unit(id) else { continue };
         let name = names.of(link.curr(), u);
         out.write(if from == me {
@@ -1240,7 +1250,8 @@ mod tests {
 
     #[test]
     fn a_unit_that_changes_hands_shows_as_lost_or_captured() {
-        /// Units 1 (the player's) and 3 change hands at tick 3.
+        use sta_sim::WorldSource;
+        /// Units 1 (the player's) and 3 change hands at tick 3, and unit 5 (the player's) goes to nobody.
         struct Swapped(ScriptedSource);
         impl sta_sim::WorldSource for Swapped {
             fn step(&mut self, commands: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
@@ -1252,7 +1263,7 @@ mod tests {
                 let mut view = self.0.view();
                 if view.tick >= 3 {
                     for u in &mut std::sync::Arc::make_mut(&mut view).units {
-                        u.owner = PlayerId(3 - u.owner.0);
+                        u.owner = if u.id.0 == 5 { PlayerId::SCRIPT } else { PlayerId(3 - u.owner.0) };
                     }
                 }
                 view
@@ -1261,15 +1272,23 @@ mod tests {
         let timeline = "{ units: [
             { id: 1, owner: 1, hull: 100, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] },
             { id: 3, owner: 2, hull: 100, rails: [{ at: 0, pos: { x: 90, y: 0, z: 0 } }] },
+            { id: 5, owner: 1, hull: 100, rails: [{ at: 0, pos: { x: 180, y: 0, z: 0 } }] },
         ] }";
-        let source = ScriptedSource::from_json5(timeline, &sta_content::ContentDb::builder().build().unwrap()).unwrap();
+        let link = || {
+            let source = ScriptedSource::from_json5(timeline, &sta_content::ContentDb::builder().build().unwrap()).unwrap();
+            SimLink::new(Box::new(Swapped(source)), Box::new(LocalRouter::new()), PlayerId(1))
+        };
         let mut app = rig();
-        app.insert_resource(SimLink::new(Box::new(Swapped(source)), Box::new(LocalRouter::new()), PlayerId(1)));
+        app.insert_resource(link());
         for _ in 0..10 {
             app.update();
         }
         let lines: Vec<_> = app.world().resource::<ChatLog>().lines.iter().map(|line| line.text.clone()).collect();
         assert_eq!(lines, ["Unit lost to another player", "Unit captured"], "once each");
+        // The next game starts with the owners of old.
+        app.insert_resource(link());
+        app.update();
+        assert_eq!(app.world().resource::<ChatLog>().lines.len(), 2, "the units of another game");
     }
 
     #[test]
@@ -1366,7 +1385,7 @@ mod tests {
     /// The player hears of an own ship that cannot get to its goal, not of another's; several are one notice.
     #[test]
     fn a_ship_that_cannot_reach_its_goal_is_reported_to_its_owner() {
-        let blocked = |id| SimEvent::OrderBlocked { id: sta_sim::EntityId(id) };
+        let blocked = |id| SimEvent::OrderFellShort { id: sta_sim::EntityId(id) };
         assert_eq!(told(blocked(1), false), ["Unit cannot reach its goal"]);
         assert!(told(blocked(3), false).is_empty());
         let mut app = rig();
