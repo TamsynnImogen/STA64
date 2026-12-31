@@ -21,12 +21,13 @@
 //! Rule, every game: a group of lighting model 0 is flat in its diffuse colour, with no ambient and no N.L term; a team
 //! group of model 0 is flat in the team colour (same grades).
 //!
-//! These rules hold for solid, additive and blended groups alike. The exception is a part drawn with relief in the Armada
-//! II family: it takes the lights alone, no ambient of either kind (measured on Armada II, Fleet Operations 4 and Roots;
-//! Fleet Operations 3.x read from the executable, static). See [`apply_material`].
+//! These rules hold for solid, additive and blended groups alike. The exception is a bump-mapped mesh, which every game but
+//! Armada I draws with relief: its colour is the texture times the material's diffuse colour times the sum of
+//! light colour x N.L, with no ambient of either kind, no team colour, and model 0 lit like the others (measured on Armada
+//! II, Fleet Operations 4 and Roots; Fleet Operations 3.x read from the executable, static). See [`apply_material`].
 //!
 //! Data keys read: per SOD lighting material `ambient`, `diffuse`, `specular`, `power`,
-//! `self_illuminating`; the mesh's glow flag (value 4) and bump flag (relief with an extension declaration); the map's ambient colour (`GlobalAmbientLight`) and its `dlight`
+//! `self_illuminating`; the mesh's glow flag (value 4) and bump flag with its bump texture; the map's ambient colour (`GlobalAmbientLight`) and its `dlight`
 //! colours (the scene's directional lights).
 
 use bevy::prelude::*;
@@ -71,25 +72,37 @@ impl Plugin for StockHullsPlugin {
     }
 }
 
+/// The level-of-detail bias the game reads its hull textures with. The Fleet Operations and Roots hooks sharpen them
+/// (measured on Fleet Operations 4 and Roots; Fleet Operations 3.x read from the executable, static), Armada I and II do
+/// not. The hooks set it with the first bump-mapped mesh in view, and it then reaches every texture; STA64 always applies it,
+/// to hulls only, so that a hull does not change with what else is in view.
+pub(crate) fn texture_bias(profile: sta_content::Profile) -> f32 {
+    use sta_content::Profile::*;
+    match profile {
+        Fo3 | FleetOps4 | Fo4 => -1.1,
+        Native | Sta1Classic | Sta2Classic => 0.0,
+    }
+}
+
 /// Writes the stock look into a hull material's parameters (a part with no lighting
 /// material, e.g. a glTF, takes the engine's default white one; an M3D's material carries
 /// no ambient colour).
 pub fn apply_material(p: &mut crate::render::hulls::HullParams, part: &crate::render::hulls::HullPart, armada_one: bool) {
     let l = part.stock.unwrap_or(StockLight { ambient: [0.0; 3], diffuse: [1.0; 3], specular: [0.0; 3], power: 1.0, model: 2 });
-    // Relief needs an extension bump declaration; `hull_material` already gated the strength on a usable normal map.
-    if !part.mapped_bump {
+    // Relief comes from a SOD's bump map, and Armada I has none; `hull_material` already gated the strength on a usable
+    // normal map and gave such a part its own material in place of the team's.
+    if !part.mapped_bump || armada_one {
         p.cut.y = 0.0;
     }
-    // A part with relief in the Armada II family takes the lights alone.
-    let lights_alone = p.cut.y > 0.0 && !armada_one;
-    p.nmod.z = f32::from(u8::from(lights_alone));
+    let relief = p.cut.y > 0.0;
+    p.nmod.z = f32::from(u8::from(relief));
     p.mamb = Vec3::from(l.ambient).extend(1.0);
     p.mdif = Vec3::from(l.diffuse).extend(0.0);
     if part.team_face {
         // No colour of the material: the ambient is the scene's alone, the diffuse colour is the team colour, which the
-        // shader lays on the lights (`mdif.w` 1). With relief the team colour still lies over the whole (interim, see TODO).
+        // shader lays on the lights (`mdif.w` 1).
         p.mamb = Vec3::ZERO.extend(1.0);
-        p.mdif = Vec3::ONE.extend(if lights_alone { 0.0 } else { 1.0 });
+        p.mdif = Vec4::ONE;
     }
     // The glow is the texture at 1.0x (read from the Armada II 1.1 executable, static); Refit's brighter
     // factor stays out of the Stock look.
@@ -102,10 +115,11 @@ pub fn apply_material(p: &mut crate::render::hulls::HullParams, part: &crate::re
     p.misc = Vec4::new(1.0, 1.0, l.power.max(1.0), 1.0);
     p.rim = Vec4::ZERO;
     p.cut.z = 1.0;
-    // Lighting model 0 is drawn flat in its diffuse colour.
-    p.cut.w = if l.model == 0 { 1.0 } else { 0.0 };
+    // Lighting model 0 is drawn flat in its diffuse colour, except with relief: there it is lit like model 2.
+    let model = if relief && l.model == 0 { 2 } else { l.model };
+    p.cut.w = if model == 0 { 1.0 } else { 0.0 };
     // The lighting model also picks how a nebula's light reaches the group (`stock/nebula_light.rs`).
-    p.nmod.x = f32::from(l.model);
+    p.nmod.x = f32::from(model);
 }
 
 #[cfg(test)]
@@ -222,19 +236,40 @@ mod tests {
         assert!(shader.contains("if k.mdif.a > 0.5 { dif *= colour; over = vec3<f32>(1.0); }"), "the team colour lies on the light alone");
     }
 
-    /// Only a part with relief in the Armada II family takes no ambient; it keeps the team colour over the whole.
+    /// A bump-mapped part of the Armada II family takes the lights in its own diffuse colour: no ambient, no team
+    /// colour, and model 0 lit as well. Armada I has no relief, so the part is an ordinary hull there.
     #[test]
     fn a_part_with_relief_takes_the_lights_alone_in_the_armada_two_family() {
         let bumped = StandardMaterial { normal_map_texture: Some(Handle::default()), ..default() };
-        for team_face in [false, true] {
-            let part = HullPart { stock: Some(lit()), mapped_bump: true, team: team_face, team_face, ..default() };
+        for (team_face, model) in [(false, 0), (false, 1), (true, 0), (true, 2)] {
+            let part = HullPart { stock: Some(StockLight { model, ..lit() }), mapped_bump: true, team: team_face, team_face, ..default() };
             let relief = hull_material(&bumped, &part, &view(false)).params;
-            assert_eq!((relief.cut.y > 0.0, relief.nmod.z, relief.mdif.w), (true, 1.0, 0.0));
-            assert_eq!(hull_material(&bumped, &part, &view(true)).params.nmod.z, 0.0, "Armada I has no bump-map rules");
+            assert_eq!((relief.cut.y > 0.0, relief.nmod.z, relief.cut.w), (true, 1.0, 0.0), "model {model}");
+            assert_eq!((relief.mdif, relief.tint.w), (Vec4::new(0.9, 0.8, 0.7, 0.0), 0.0), "its own diffuse colour, no team group");
+            assert!(relief.nmod.x > 0.0, "the point lights reach it");
+            let one = hull_material(&bumped, &part, &view(true)).params;
+            assert_eq!((one.cut.y, one.nmod.z, one.cut.w > 0.0, one.mdif.w > 0.0), (0.0, 0.0, model == 0, team_face), "Armada I");
+            assert_eq!(hull_material(&bumped, &part, &HullView::default()).params.tint.w > 0.0, team_face, "the Refit look keeps the team colour");
             let undeclared = hull_material(&bumped, &HullPart { mapped_bump: false, ..part }, &view(false)).params;
             assert_eq!((undeclared.cut.y, undeclared.nmod.z), (0.0, 0.0), "no relief, an ordinary hull");
             assert_eq!(hull_material(&StandardMaterial::default(), &part, &view(false)).params.nmod.z, 0.0, "no usable map");
         }
+    }
+
+    /// The Fleet Operations and Roots games read hull textures sharper, in the Stock look alone.
+    #[test]
+    fn the_stock_look_carries_the_games_texture_bias() {
+        use sta_content::Profile;
+        for profile in Profile::ALL {
+            let want = if [Profile::Fo3, Profile::FleetOps4, Profile::Fo4].contains(&profile) { -1.1 } else { 0.0 };
+            assert_eq!(texture_bias(profile), want, "{profile:?}");
+        }
+        let (std, part) = (StandardMaterial::default(), HullPart::default());
+        let mut view = view(false);
+        view.texture_bias = -1.1;
+        assert_eq!(hull_material(&std, &part, &view).params.nmod.w, -1.1);
+        view.set_stock(false);
+        assert_eq!(hull_material(&std, &part, &view).params.nmod.w, 0.0);
     }
 
     /// Every install's Stock look clamps the summed light to [0, 1] before the texture, not only Armada I's.

@@ -9,7 +9,7 @@
 
 ## Follow-ups
 
-- [ ] A bump-mapped team group drawn with relief is still tinted by the team colour, and one of model 0 is still flat; the original lights both from the material's own colours. Goes with the relief on every hull that has a bump map.
+- [x] A bump-mapped team group drawn with relief is still tinted by the team colour, and one of model 0 is still flat; the original lights both from the material's own colours. Goes with the relief on every hull that has a bump map.
 - [ ] A last-seen copy: whether the original colours a team group's light by the ghost material's diffuse colour as well as by the team colour and its factor is not read; STA64 multiplies the two.
 - [ ] The wave light of an aura on a team face is added in its own colour (follows from the light sum; not compared with a frame).
 - [ ] M3D models take the ambient light of the map now like every hull; how the extension that loads them lights them is not read.
