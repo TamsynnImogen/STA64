@@ -707,8 +707,10 @@ impl Weapons {
         });
         // An area launcher's update asks no hit roll, whatever ordnance it fires (read from the executables, static).
         if !w.area_launcher && misses(rng) {
-            // A miss fires and does no damage: no shot is flown and no `Hit` is sent.
+            // A miss fires and does no damage: no shot is flown and no `Hit` is sent. The drawing is told, so the shot
+            // flies past its target and not into it.
             events.extend(shot_nodes(None));
+            events.push(SimEvent::ShotMissed { shooter: u.id, weapon: w.key, hardpoint: i as u8, target: t.id });
             return;
         }
         // `ShotDamage::UpgradedAtHit`: a craft's shot at a craft or station rolls its hit location

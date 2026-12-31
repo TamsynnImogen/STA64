@@ -1201,7 +1201,8 @@ fn no_cap_for_ignore_shield_a_planet_shields_down_or_a_hit_the_shield_did_not_ta
 
 /// Armada II family: a torpedo that meets raised shields draws its cap though its damage goes to the hull or it does
 /// none, whatever its `damageMode` (Fleet Operations hooks); with the shields down where it lands, or under
-/// `ignoreShield`, none. Every other class whose hit the shield absorbed nothing of still draws none.
+/// `ignoreShield`, none. So do the family's pulses and bolts. A class that is none of these still draws none when the
+/// shield absorbed nothing of its hit.
 #[test]
 fn a_torpedo_draws_its_cap_on_raised_shields_whatever_it_does_there() {
     let scene = |profile: Profile, class: &str, mode: i32, ignore: bool| {
@@ -1243,6 +1244,13 @@ fn a_torpedo_draws_its_cap_on_raised_shields_whatever_it_does_there() {
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         assert_eq!(count(scene(profile, "polerontorpedo", 0, false).hit(10, "w_hull", 0, 0)), 1, "{profile:?}");
         assert_eq!(count(scene(profile, "polerontorpedo", 0, true).hit(10, "w_hull", 0, 0)), 0, "{profile:?}: ignoreShield");
+        // So do its pulses and bolts: a cap on raised shields that absorb nothing of the hit.
+        for class in ["pphaser", "plasmacannon", "chainpulsar"] {
+            assert_eq!(count(scene(profile, class, 0, false).hit(10, "w_hull", 0, 0)), 1, "{profile:?} {class}");
+            assert_eq!(count(scene(profile, class, 0, true).hit(10, "w_hull", 0, 0)), 0, "{profile:?} {class}: ignoreShield");
+            let down = Scene { pool: [0, 100], ..scene(profile, class, 0, false) };
+            assert_eq!(count(down.hit(10, "w_hull", 0, 30)), 0, "{profile:?} {class}: shields down");
+        }
     }
 }
 

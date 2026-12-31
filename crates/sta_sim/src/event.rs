@@ -230,6 +230,11 @@ pub enum SimEvent {
     /// Boarders of `race` (empty when they had none) took `id` for the seat `by`, for the after-match log. Not hashed.
     /// Appended to preserve every existing postcard event tag.
     Boarded { id: EntityId, by: PlayerId, race: String },
+    /// The shot of the [`SimEvent::Fired`] before it (same mount, same target) missed its hit roll: it does no damage
+    /// and nothing of it is flown or kept, and no [`SimEvent::Hit`] follows. Sent after that shot's
+    /// [`SimEvent::ShotNodes`], if any, and before that mount's next `Fired` at that target, so the drawing can fly
+    /// the shot past its target. Not hashed. Appended to preserve every existing postcard event tag.
+    ShotMissed { shooter: EntityId, weapon: ContentKey, hardpoint: u8, target: EntityId },
 }
 
 /// How a unit went that nobody destroyed ([`SimEvent::Departed`]).

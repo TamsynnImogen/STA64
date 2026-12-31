@@ -112,3 +112,11 @@ fn the_converter_raises_its_effect_on_empty_and_full_shields_and_inversion_not_o
     let target = sta_content::UnitDef::new("t_target", "cruiser");
     assert_eq!(ShieldBeam::Converter.effects(Sta2Classic, &def, &shielded(0, 0), &target), vec![], "a craft without shields");
 }
+
+/// The Armada II family ends a flying shot on the raised shield and flies a shot that missed past its target; Armada
+/// I is not read and keeps today's drawing; STA64's own content takes the miss rule only.
+#[test]
+fn the_armada_two_family_stops_shots_at_the_shield_and_flies_misses_past() {
+    assert_eq!(games(rules::shots_stop_at_the_shield), [Fo4, FleetOps4, Fo3, Sta2Classic]);
+    assert_eq!(games(rules::missed_shots_fly_past), [Native, Fo4, FleetOps4, Fo3, Sta2Classic]);
+}

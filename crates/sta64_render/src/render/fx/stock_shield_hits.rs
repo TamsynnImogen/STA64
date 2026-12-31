@@ -16,8 +16,9 @@
 //! - **Torpedoes** (Armada II family): one that meets raised shields draws its cap whatever its damage does there, also
 //!   with no damage at all or with damage for the hull only (`damageMode` 1, Fleet Operations hooks): the stock missile
 //!   routine, which the hooks' own torpedo class runs unchanged, asks for the craft, `ignoreShield`, the shields and the
-//!   contact only (read from the executable and the hooks, static; [`asks_only_for_raised_shields`]). Other projectiles
-//!   the shield absorbs nothing of draw none here (not established).
+//!   contact only (read from the executable and the hooks, static; [`asks_only_for_raised_shields`]). The pulses and
+//!   bolts of that family ask the same (read from the executable, static). A class STA64 does not fly as one of
+//!   these draws none when the shield absorbs nothing of its hit.
 //! - **Beams** (the classes `stock_shots.rs` draws): when the beam first reaches its target, once per beam,
 //!   its pole at the beam's end; the pole follows the beam's end while the beam lives, then stays fixed in
 //!   the target's frame; a cap shorter than the beam ends early and never comes back (measured; the following
@@ -336,10 +337,14 @@ pub struct CapMesh;
 #[derive(Component)]
 pub struct CapVisual(pub Entity);
 
-/// Whether `def` is a torpedo of the Armada II family. Its cap asks only whether the shields are up where it lands, not
-/// what they absorb (read from the executable and the hooks, static).
+/// Whether `def` is a flying shot of the Armada II family: a torpedo, or a class the engine flies as a pulse or a bolt
+/// ([`super::stock_shots::class_path`]). Its cap asks only whether the shields are up where it lands, not what they
+/// absorb (read from the executable and the hooks, static).
 fn asks_only_for_raised_shields(profile: Profile, def: &WeaponDef) -> bool {
-    profile.is_armada2() && sta_content::weapon::flies_as_torpedo(profile, &def.class.0)
+    use super::stock_shots::{class_path, drawing_class};
+    profile.is_armada2()
+        && (sta_content::weapon::flies_as_torpedo(profile, &def.class.0)
+            || matches!(class_path(drawing_class(def)), Some(ShotPath::Streak | ShotPath::Sprite)))
 }
 
 /// What the hits in `later` took from the pool that a hit on `target`'s side `facing` meets: the view shows the pool

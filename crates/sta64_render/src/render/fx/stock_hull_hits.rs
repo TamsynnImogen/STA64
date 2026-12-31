@@ -21,8 +21,8 @@
 //!   node too. A projectile not drawn the Stock way, or whose target is out of the view, is drawn at the target's
 //!   centre. All stay in the unit's frame, so they follow it. The drawn projectile flies to the same node, so it ends
 //!   where its spark appears, along one line whatever the shields do. With shields up (ordnance that does not ignore
-//!   them) the original lands the hit on the shield shape on its way to the node; that crossing is not computed
-//!   and the shot is drawn on to the node (INTERIM).
+//!   them) the Armada II family lands the hit on the shield shape on its way to the node, and the shot is drawn to end
+//!   there (`stock_shots::projectile_end`).
 //! - **Other mods' families** draw their own per-ordnance hit effects through their own hook (not read): under
 //!   Stock they get this family for now (INTERIM).
 //! - **A hit by an explosion's ring draws none** (read from the executables, static, Armada I and the Armada II family:

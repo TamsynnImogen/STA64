@@ -65,6 +65,18 @@
 //!   the sim loses because its target is gone or phased is drawn the same way, and stays lost; one it loses because
 //!   its shooter is gone or dying, or its target is beyond twice the range, ends at once); a target further than twice the range ends it at once (this replaces an
 //!   earlier reading of the factor as the square root of two; #1068). A planet blocking the path is not tested (no such information in the view).
+//!   A target that is replaced hands its shots and beams to the unit that took its place (`SimEvent::Replaced`), as
+//!   the sim does.
+//! - **Flying shots at a shield** (Armada II family; read from the executable, static): a pulse, a bolt or a torpedo
+//!   whose ordnance does not `ignoreShield` ends where its course to its aim node meets the raised shield shape
+//!   ([`projectile_end`], [`rules::shots_stop_at_the_shield`]); from inside the shape it flies on to the node. A shot
+//!   the sim flies itself is drawn where the sim has it. The shot that hit hands its end and its course to the impact
+//!   effects ([`ShotEnds`]): its shield explosion stands there and faces along the course.
+//! - **Misses** (Armada II family; read from the executable, static): a shot that missed its hit roll
+//!   (`SimEvent::ShotMissed`) has no target. It is aimed one bounding radius beside the target's centre, in a random
+//!   direction across the line of fire, led by the target's velocity when it has a speed; a flying shot goes straight
+//!   on until its `lifeSpan` ends, a beam is drawn along that line to the weapon's range for `BEAM_MISS_LIFETIME`
+//!   ([`StockShots::missed_end`], [`rules::missed_shots_fly_past`]; what is STA64's own there is said at the function).
 //! - **Sim timing.** The sim applies a beam's damage on the fire tick (issue #1068); the original
 //!   applies it at the end of `lifeSpan`. The beam is drawn for the data's `lifeSpan` from the
 //!   fire event, whatever the sim's timing; a target the shot killed on the fire tick is held at
@@ -360,6 +372,14 @@ pub struct StockShot {
     travel: f32,
     range: f32,
     ignore_shield: bool,
+    /// A flying shot ends where its course meets its target's raised shield ([`rules::shots_stop_at_the_shield`], and
+    /// its ordnance does not set `ignoreShield`).
+    stops_at_shield: bool,
+    /// The shot missed its hit roll (`SimEvent::ShotMissed`) and is drawn past its target, at a point: a beam for
+    /// the header's miss time only.
+    missed: bool,
+    /// The course a flying shot was last drawn on (its impact explosion faces along it).
+    course: Vec3,
     /// The weapon's `beneficial` flag (a beam that helps its target draws no hull impact where no shield is up).
     beneficial: bool,
     /// `BEAM_MISS_LIFETIME` in ticks, when the header sets it.
@@ -447,19 +467,55 @@ impl StockShot {
         self.shield_end
     }
 
-    /// Where a projectile at `body` is aimed and ends: the hull node chosen for the shot (the centre where the model
-    /// has none, a planet's sphere point towards the muzzle), whatever the shields do, so the flight never changes
-    /// line (read from the executable, static: the shot is aimed at the node). With shields up and ordnance that does
-    /// not ignore them the original lands the hit on the shield shape on its way there; that crossing is not
-    /// computed: the shot is drawn on to the node (INTERIM). The hull-hit spark is drawn at the same point.
+    /// Where a projectile at `body` is aimed: the hull node chosen for the shot (the centre where the model has none,
+    /// a planet's sphere point towards the muzzle), whatever the shields do, so the flight never changes line (read
+    /// from the executable, static: the shot is aimed at the node). The hull-hit spark is drawn at this point.
     pub(super) fn aim(&self, body: &Body) -> Vec3 {
         beam_end(self.muzzle, body, true)
+    }
+
+    /// Where a projectile drawn along the straight line from its muzzle ends at `body`: at [`Self::aim`], or sooner
+    /// where that line meets the raised shield ([`projectile_end`]; Armada II family, read from the executable,
+    /// static: the flying ordnance classes test the shield ellipsoid on their way and land the hit there). A shot the
+    /// sim flies by its own flight is drawn where the sim has it, and the sim ends it on the shield itself.
+    pub(super) fn end(&self, body: &Body) -> Vec3 {
+        projectile_end(self.muzzle, body, self.stops_at_shield)
+    }
+
+    /// Whether the shot is drawn along the straight line from its muzzle to its end: not one the sim flies by its own
+    /// flight and the view shows, and not a model shot with a flight of its own.
+    pub(super) fn straight(&self) -> bool {
+        self.bound.is_none() && matches!(self.model_flight, ModelFlight::TargetLerp)
     }
 
     /// Where a beam ends on the hull of its target whatever the shields show: the chosen hardpoint, the centre where
     /// the model has none, a planet's sphere towards the muzzle. `None` before the target has been seen.
     pub(super) fn hull_end(&self) -> Option<Vec3> {
         self.last_body.as_ref().map(|b| beam_end(self.muzzle, b, true))
+    }
+}
+
+/// A flying shot that hit this frame, as it was drawn: `(shooter, weapon, target)`, where its drawing ended (`None`
+/// for a shot drawn where the sim flew it: the hit event's own place is its end) and the course it was last drawn on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShotEnd {
+    pub by: EntityId,
+    pub weapon: ContentKey,
+    pub target: EntityId,
+    pub at: Option<Vec3>,
+    pub course: Vec3,
+}
+
+/// This frame's [`ShotEnd`]s. Written by [`update_shots`], read by `impacts::spawn_impacts` (which runs after it):
+/// a shot's shield explosion stands where the shot ended and faces along its course. Emptied at the start of every
+/// `update_shots`.
+#[derive(Resource, Default, Debug)]
+pub struct ShotEnds(pub Vec<ShotEnd>);
+
+impl ShotEnds {
+    /// The shot of `by` with `weapon` that hit `target` this frame, if the Stock look drew it.
+    pub fn of(&self, by: EntityId, weapon: ContentKey, target: EntityId) -> Option<ShotEnd> {
+        self.0.iter().find(|end| end.by == by && end.weapon == weapon && end.target == target).copied()
     }
 }
 
@@ -513,17 +569,33 @@ pub(super) fn update_shots(
     mut caps: ResMut<ShieldCapQueue>,
     fractions: Res<BeamFractions>,
     mut points: ResMut<super::stock_hull_hits::HullHitPoints>,
+    mut ends: ResMut<ShotEnds>,
     mut q: Query<(Entity, &mut StockShot)>,
     (mut explosions, mut built): (Option<ResMut<super::stock_explosions::ExplosionQueue>>, MessageWriter<super::stock_explosions::BeamImpactBuilt>),
 ) {
     let alpha = clock.alpha();
     let now_ticks = clock.now() * TICK_HZ as f64;
     points.0.clear();
+    ends.0.clear();
     let mut hull_hits = Vec::new();
     let mut matched: Vec<Entity> = Vec::new();
+    let events: Vec<&SimEvent> = msgs.read().map(|m| &m.0).collect();
+    // A replacement takes the shots and beams in flight at the unit it replaces, as the sim's do
+    // (`Weapons::retarget_replacement_shots`): the drawing follows the new unit, aimed at its centre until a node of
+    // its model is chosen again (it is not: INTERIM).
+    for ev in &events {
+        if let SimEvent::Replaced { old, new, .. } = ev {
+            for (_, mut s) in &mut q {
+                if s.target == Target::Entity(*old) {
+                    s.target = Target::Entity(*new);
+                    s.target_node = None;
+                }
+            }
+        }
+    }
     // The earliest matching shot in flight has arrived (one hit takes one shot: a shot already matched this frame is
     // not matched again).
-    for ev in msgs.read().map(|m| &m.0) {
+    for ev in events {
         if let SimEvent::Hit { target, by, weapon, hull, .. } = ev {
             if hull.to_f32() > 0.0 {
                 hull_hits.push((*by, *weapon, *target));
@@ -550,11 +622,16 @@ pub(super) fn update_shots(
                 // A projectile that took damage past the shields struck the hull node it was aimed at (the target
                 // hardpoint chosen for the shot, the centre where the model has none; read from the executable, static;
                 // the choice per shot is INTERIM): the hull-hit spark is drawn there (`stock_hull_hits`).
-                if hull.to_f32() > 0.0
-                    && let Ok((_, s)) = q.get(e)
-                    && let Some(body) = ctx.body(&link, *target, alpha, &offsets, s.target_node)
-                {
-                    points.0.push((*by, *weapon, *target, s.aim(&body)));
+                if let Ok((_, s)) = q.get(e) {
+                    let body = ctx.body(&link, *target, alpha, &offsets, s.target_node);
+                    if hull.to_f32() > 0.0
+                        && let Some(body) = body.as_ref()
+                    {
+                        points.0.push((*by, *weapon, *target, s.aim(body)));
+                    }
+                    // Where the shot was drawn to end and the course it came on, for its shield explosion.
+                    let at = body.as_ref().filter(|_| s.straight()).map(|body| s.end(body));
+                    ends.0.push(ShotEnd { by: *by, weapon: *weapon, target: *target, at, course: s.course });
                 }
                 cmds.entity(e).try_despawn();
             }
@@ -595,6 +672,13 @@ pub(super) fn update_shots(
         // A special beam ends the moment its special stops (a toggled one is drawn for no longer; one drawn for its
         // `lifeSpan` ends sooner when the special does; read from the executable, static).
         if s.sustained_slot.is_some_and(|slot| !sta_sim::specials::a1_special_active(link.curr(), s.shooter, slot)) {
+            cmds.entity(e).try_despawn();
+            continue;
+        }
+        // A beam that missed is drawn for the header's miss time and no longer (read from the executable, static).
+        // INTERIM: without that time in the header it is not drawn, as a beam that loses its target ends at once
+        // then; the engine's own default time is not read.
+        if s.missed && s.path == ShotPath::Ribbon && !s.miss.is_some_and(|m| age < m) {
             cmds.entity(e).try_despawn();
             continue;
         }
@@ -837,9 +921,11 @@ pub(super) fn update_shots(
             s.geom = Geom::Segment { a, b };
         } else {
             // Straight at the aim point on the target's live body, as the other shots fly (the sim hits on arrival): the
-            // hull node chosen for the shot, so the shot ends where its hull-hit spark is drawn (`StockShot::aim`).
+            // hull node chosen for the shot, where its hull-hit spark is drawn (`StockShot::aim`), or sooner on the
+            // raised shield when the shot is drawn along that straight line (`StockShot::end`).
             let to = match s.target {
                 Target::Entity(id) => match ctx.body(&link, id, alpha, &offsets, s.target_node) {
+                    Some(body) if s.straight() => Some(s.end(&body)),
                     Some(body) => Some(s.aim(&body)),
                     None => point(&link, id, alpha).map(|p| p + shifted(&offsets, id)),
                 },
@@ -917,6 +1003,7 @@ pub(super) fn update_shots(
                     ModelFlight::TargetLerp => (s.muzzle.lerp(s.to, (age / s.life).clamp(0.0, 1.0)), (s.to - s.muzzle).normalize_or(Vec3::Z)),
                 },
             };
+            s.course = dir;
             s.geom = match s.path {
                 ShotPath::Sprite => Geom::Billboard { c: pos },
                 ShotPath::Model => Geom::Model { c: pos, dir },
@@ -1347,7 +1434,7 @@ impl Plugin for StockShotsPlugin {
         crate::render::safe_mode::register_mesh_guard(app);
         app.init_resource::<ProfileEffects>();
         app.world_mut().resource_mut::<ProfileEffects>().register_stock(Effect::Shots);
-        app.init_resource::<ShieldCapQueue>().init_resource::<super::stock_hull_hits::HullHitPoints>();
+        app.init_resource::<ShieldCapQueue>().init_resource::<super::stock_hull_hits::HullHitPoints>().init_resource::<ShotEnds>();
         app.add_message::<super::stock_explosions::BeamImpactBuilt>();
         app.init_resource::<ShotSprites>().init_resource::<ShotBatches>().init_resource::<NodeParticles>();
         app.init_resource::<super::stock_transport::GlowRadii>().init_resource::<super::stock_transport::TransporterSlots>();
