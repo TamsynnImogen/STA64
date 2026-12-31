@@ -181,6 +181,8 @@ impl Catalogue {
 /// conversion and the sim may change.
 struct Placed {
     objects: Vec<Option<EntityId>>,
+    /// Whether the conversion made a map object of it.
+    map_object: Vec<bool>,
     /// The entities no object took yet, with their owners.
     left: std::collections::BTreeMap<EntityId, PlayerId>,
 }
@@ -190,6 +192,7 @@ impl Placed {
         use sta_sim::WorldSource;
         Placed {
             objects: converted.iter().map(|at| sim.map_objects().get((*at)?).copied().flatten()).collect(),
+            map_object: converted.iter().map(Option::is_some).collect(),
             left: sim.view().units.iter().map(|u| (u.id, u.owner)).collect(),
         }
     }
@@ -206,6 +209,12 @@ impl Placed {
         self.objects.get(index).copied().flatten().filter(|id| self.left.contains_key(id))
     }
 
+    /// Whether the file's object `index` became a map object the sim made nothing of: the fleet of
+    /// a seat that got its race's start instead (Armada I).
+    fn left_out(&self, index: usize) -> bool {
+        self.map_object.get(index) == Some(&true) && self.objects[index].is_none()
+    }
+
     /// Entities no object of the file took (`from_setup` made them from something the
     /// renderer does not draw as a ship).
     #[cfg(test)]
@@ -217,6 +226,17 @@ impl Placed {
     fn rest_where(self, keep: impl Fn(PlayerId) -> bool) -> Vec<EntityId> {
         self.left.into_iter().filter(|(_, owner)| keep(*owner)).map(|(id, _)| id).collect()
     }
+}
+
+/// The classes the sim gave the file's objects in place of the ones the map names, by the object's index in the
+/// file: a mod's ship whose class goes with its owner (`Sim::owner_class`). The loader draws these.
+fn owner_classes(sim: &Sim, map: &MapDef, content: &ContentDb, converted: &[Option<usize>]) -> HashMap<usize, String> {
+    let view = sta_sim::WorldSource::view(sim);
+    converted.iter().enumerate().filter_map(|(index, at)| {
+        let at = (*at)?;
+        let class = view.unit(sim.map_objects().get(at).copied().flatten()?)?.def;
+        (content.key(&map.objects[at].odf) != Some(class)).then(|| content.name(class).map(|name| (index, name.to_owned())))?
+    }).collect()
 }
 
 /// Both the map loader and the live editor size the procedural sphere
@@ -1441,8 +1461,9 @@ fn rebuild(
     }
     // Every ODF the map names, its ships' physics ODFs come with them, and the starfield:
     // what the renderer reads that the sim's database does not carry.
+    let owner_classes = owner_classes(&sim, &map_def, &content, &converted);
     let star_odf = map.starfield_odf.trim_end_matches(".odf").trim_end_matches(".ODF").to_owned();
-    let db = Arc::new(catalogue.legacy.db(&vfs.0, map.objects.iter().map(|o| o.odf.as_str()).chain([star_odf.as_str()])));
+    let db = Arc::new(catalogue.legacy.db(&vfs.0, map.objects.iter().map(|o| o.odf.as_str()).chain(owner_classes.values().map(String::as_str)).chain([star_odf.as_str()])));
     // The minimap's regions and scenery. Prefer definitions with SOD geometry attached.
     let armada1_radar = content.profile() == sta_content::Profile::Sta1Classic || sta_content::profile::a1_compat(&vfs.0);
     commands.queue(move |w: &mut World| {
@@ -1489,8 +1510,13 @@ fn rebuild(
     let a1_light_switch = (content.profile() == sta_content::Profile::Sta1Classic)
         .then(|| sta_content::layered::cfg_h(&vfs.0, "RTS_CFG.h").and_then(|c| c.i64("ST3D_SHOW_LIGHT_SOURCE_INFO")));
     for (index, o) in map.objects.iter().enumerate() {
-        let sim_key = content.key(&o.odf).filter(|&k| content.unit(k).is_some());
-        let Some(def) = db.key(&o.odf).and_then(|k| db.unit(k)) else {
+        let class = owner_classes.get(&index).map_or(o.odf.as_str(), String::as_str);
+        let sim_key = content.key(class).filter(|&k| content.unit(k).is_some());
+        // An Armada I officer upgrade is no unit of the sim, but is drawn.
+        if placed.left_out(index) && sim_key.and_then(|k| content.unit(k)).is_some_and(|d| d.a1_officer_upgrade_gain.is_none()) {
+            continue;
+        }
+        let Some(def) = db.key(class).and_then(|k| db.unit(k)) else {
             no_odf += 1;
             missing.push(o.odf.clone());
             continue;
@@ -1523,7 +1549,7 @@ fn rebuild(
             None
         };
         // The object's ambient sound; the simulation's units bring their own (`audio::ambient`).
-        let ambient = sim_key.and_then(|k| placed.peek(k, o)).is_none().then(|| crate::audio::AmbientSound::of(def)).flatten().map(|sound| {
+        let ambient = placed.peek(index).is_none().then(|| crate::audio::AmbientSound::of(def)).flatten().map(|sound| {
             let label = |class: &str| odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case(class));
             let (kind, radius) = if label("nebula_obj") {
                 (Some(sta_content::RegionKind::Nebula), crate::ui::radar_layers::nebula_draw_radius(odf))
@@ -2585,7 +2611,7 @@ mod tests {
     /// view must draw and pick them; neutral leftovers (planets, nebulae) stay ghosts.
     #[test]
     fn a_matchs_start_units_are_not_ghosted() {
-        let placed = || Placed { objects: Vec::new(), left: [(EntityId(2), sta_sim::world::NEUTRAL), (EntityId(1), PlayerId(0))].into() };
+        let placed = || Placed { objects: Vec::new(), map_object: Vec::new(), left: [(EntityId(2), sta_sim::world::NEUTRAL), (EntityId(1), PlayerId(0))].into() };
         assert_eq!(placed().rest_where(|o| o == sta_sim::world::NEUTRAL), vec![EntityId(2)]);
         assert_eq!(placed().rest(), vec![EntityId(1), EntityId(2)]);
     }
@@ -2632,6 +2658,33 @@ mod tests {
             assert_eq!(placed.take(index), None, "taken once");
         }
         assert_eq!(placed.rest(), vec![], "nothing is left to draw a second time");
+    }
+
+    /// The loader draws the class the sim gave a ship by its owner, not the one the map names.
+    #[test]
+    fn a_ship_whose_class_goes_with_its_owner_is_drawn_as_the_sim_has_it() {
+        let ship = |odf: &str| sta_content::UnitDef::new(odf, "craft");
+        let content = ContentDb::builder().profile(sta_content::Profile::Fo4).unit(ship("fx_probe")).unit(ship("fx_probe_b")).build().unwrap()
+            .with_owner_suffixes(&[("fy".into(), "_b".into())]);
+        let content = Arc::new(content);
+        let thing = |odf: &str, team: i32| sta_bzn::MapObject { odf: odf.into(), team, ..Default::default() };
+        let map = sta_bzn::Map { objects: vec![thing("fx_unknown", 2), thing("fx_probe", 1), thing("fx_probe", 2)], ..Default::default() };
+        let converted = MapDef::convert_bzn(&map, &content, &mut |_| None);
+        let mut players = seats(&converted.map, Some(0), "fx");
+        players[1].race = "fy".into();
+        let setup = GameSetup { seed: 1, players, map: Arc::new(converted.map), content: content.clone(), options: GameOptions::default() };
+        let sim = Sim::from_setup(&setup);
+        assert_eq!(owner_classes(&sim, &setup.map, &content, &converted.placed), HashMap::from([(2, "fx_probe_b".to_owned())]));
+        let placed = Placed::of(&sim, &converted.placed);
+        assert!(placed.peek(1).is_some() && placed.peek(2).is_some(), "both find their entity");
+    }
+
+    /// A map object the sim made nothing of is told from one that never was a map object: the first is not drawn,
+    /// the second is scenery.
+    #[test]
+    fn an_object_the_sim_left_out_is_told_from_scenery() {
+        let placed = Placed { objects: vec![None, None, Some(EntityId(4))], map_object: vec![false, true, true], left: [(EntityId(4), PlayerId(0))].into() };
+        assert_eq!([0, 1, 2].map(|index| placed.left_out(index)), [false, true, false]);
     }
 
     use sta_sim::command::{Command, CommandKind, Edit, Order};
