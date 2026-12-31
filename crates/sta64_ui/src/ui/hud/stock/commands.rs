@@ -24,8 +24,8 @@ pub(crate) struct NativeCommands {
     /// The install's command hotkey table (`commandHotkeys` of the command list), in file order; `None` when no
     /// command list was loaded or the profile reads no such table (Armada I), so the HUD's own key list applies.
     pub hotkeys: Option<Vec<CommandHotkey>>,
-    /// The install's input map, whose controls the hotkey table's labels name; `None` when the profile reads no
-    /// table or the install has no map.
+    /// The install's input map, whose controls the hotkey table's labels (Armada I: the items' `keymapLabel`) name; `None` when
+    /// the install has no map.
     pub input_map: Option<InputMap>,
 }
 
@@ -586,7 +586,7 @@ mod tests {
         let loaded = NativeCommands::load(&a1.mount(None));
         assert!(!loaded.get("zz_beam").unwrap().is_toggle, "Armada I reads no isToggle");
         assert_eq!(loaded.hotkeys, None, "nor a hotkey table");
-        assert_eq!(loaded.input_map, None, "nor the input map for it");
+        assert!(loaded.input_map.is_some(), "the input map gives its build keys");
 
         let bare = Install::new("toggle_no_list");
         bare.file("Data/odf/commands/stop.odf", "commandName = \"STOP\"\n");

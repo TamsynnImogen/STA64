@@ -423,7 +423,7 @@ pub(super) fn press(
     {
         let hotkeys = [KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4, KeyCode::F5];
         for (index, key) in hotkeys.into_iter().enumerate() {
-            if !crate::shared::keys::plain_modifiers(keys) || !keys.just_pressed(key) { continue; }
+            if !crate::shared::keys::plain_modifiers(keys) || !keys.just_pressed(key) || build_keys.as_deref().is_some_and(|build| build.0.contains(&key)) { continue; }
             let Some(button) = stock::a1::speed::buttons(&feed, None).into_iter()
                 .find(|b| b.cell == stock::a1::speed::RAIL_BASE + index && b.look == model::Look::Ready) else { continue };
             let position = match button.act {

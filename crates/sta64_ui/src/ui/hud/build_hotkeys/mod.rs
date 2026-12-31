@@ -18,7 +18,8 @@
 //!
 //! Armada I (read from the executable, static; not seen in a running game): a build action of the input map builds, at
 //! the selected producer, the first class of its build list whose `keymapLabel` is the action's own name, exact in case,
-//! when that class has a button that is not greyed. The original has a fixed list of
+//! when that class has a button that is not greyed. A yard at work takes it into its queue; only one that is being
+//! destroyed refuses. The original has a fixed list of
 //! such actions; STA64 takes any control of the map whose label a class names. Whether a press closes a menu is not read:
 //! it stays.
 //!

@@ -489,3 +489,38 @@ fn armada_one_builds_by_the_keymap_label() {
         assert!(press(&mut game(profile, UiProfile::Armada2, &[YARD]), &[], KeyCode::KeyJ).is_empty(), "{profile:?}");
     }
 }
+
+/// Armada I: a build key on one of the speed rail's keys builds and leaves the rail's special alone.
+#[test]
+fn armada_one_build_key_wins_over_the_rail() {
+    let mut weapon = sta_content::WeaponDef::new("bk_mine", "special", sta_content::WeaponKind::Beam);
+    weapon.a1_special = Some(sta_content::A1SpecialDef::new(sta_content::A1SpecialKind::Mines));
+    weapon.raw = Arc::new(sta_odf::resolve("bk_mine", &mut |_| Some("buttonSlot = 2\n".to_owned())).unwrap());
+    let mut db = ContentDb::builder().profile(Profile::Sta1Classic).features(Profile::Sta1Classic.features()).weapon(weapon);
+    let mut feed = feed(Profile::Sta1Classic, &[RIG]);
+    for unit in feed.content.take().unwrap().units() {
+        let mut unit = unit.clone();
+        match unit.odf.as_str() {
+            "bk_rig" => unit.hardpoints.push(sta_content::Hardpoint { weapon: DefRef::new("bk_mine"), node: String::new(), arc: None }),
+            "bk_yard" => unit.raw = Arc::new(sta_odf::resolve("bk_yard", &mut |_| Some("keymapLabel = \"zz_yard\"\n".to_owned())).unwrap()),
+            _ => {}
+        }
+        db = db.unit(unit);
+    }
+    feed.content = Some(Arc::new(db.build().unwrap()));
+    // The ids may have moved with the weapon.
+    let content = feed.content.clone().unwrap();
+    for (unit, odf) in Arc::make_mut(&mut feed.view).units.iter_mut().zip(["bk_yard", "bk_yard", "bk_dock", "bk_rig", "bk_ten", "bk_modules", "bk_lab", "bk_rig", "bk_plain_lab", "bk_flag_lab", "bk_flag_nest"]) {
+        unit.def = content.key(odf).unwrap();
+    }
+    let game = |map| {
+        let mut app = game_of(feed.clone(), native(map));
+        app.world_mut().resource_mut::<StockState>().profile = Some(crate::shared::ui_profile::UiProfile::Armada1);
+        app
+    };
+    let mut rail = game(None);
+    assert!(matches!(press(&mut rail, &[], KeyCode::F2).as_slice(), [CommandKind::Order(Order::Special { .. })]), "without a build key");
+    let mut rig = game(Some("zz_yard {\n+ keyboard F2\n}\n"));
+    assert!(press(&mut rig, &[], KeyCode::F2).is_empty(), "no special");
+    assert!(rig.world().resource::<HudState>().placing.is_some(), "the station waits for its place");
+}

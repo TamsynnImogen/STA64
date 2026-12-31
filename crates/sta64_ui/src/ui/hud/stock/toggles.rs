@@ -194,7 +194,7 @@ pub(in crate::ui::hud) fn closes_menu(state: Option<&StockState>, act: &Act, pag
 }
 
 /// The input map's control of `pair`'s label, when STA64 can press it.
-fn stop_control<'a>(native: &'a NativeCommands, pair: &CommandHotkey) -> Option<&'a Control> {
+fn usable_control<'a>(native: &'a NativeCommands, pair: &CommandHotkey) -> Option<&'a Control> {
     native.input_map.as_ref()?.control(&pair.label).filter(|control| control.usable())
 }
 
