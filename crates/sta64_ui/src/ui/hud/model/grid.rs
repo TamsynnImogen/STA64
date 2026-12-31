@@ -241,8 +241,8 @@ fn menu_opener(feed: &HudFeed, builder: &UnitView, stock: bool) -> (Option<Butto
     // the buttons that are on into the grid by their configured locations, and whether two buttons that are on
     // each get a cell of their own or share one is not settled (reading one: separate cells, the second shifts
     // the rest; reading two: a cell holds several modes and one wins). Today's slots: Research takes the opener's
-    // cell and hides an Evolve that is on with it; Evolve takes the opener's cell when Build is off, else the
-    // first free cell. Needs the install's button location keys and one frame of the original.
+    // cell, unless Evolve is on with it, which the original writes there last (read from the executable, static);
+    // Evolve also takes the opener's cell when Build is off, else the first free cell. Needs the install's button location keys and one frame of the original.
     let evolve_extra = evolve_on && build_on && !research_on && !stock;
     // The stock palette (`stock`) follows the frames of the original instead (measured, frame, modded bench, one
     // launch, stock Armada II data; the mod family's stock HUD follows it too, INTERIM, not measured for it):
@@ -267,10 +267,10 @@ fn menu_opener(feed: &HudFeed, builder: &UnitView, stock: bool) -> (Option<Butto
         } else {
             (None, false)
         }
+    } else if evolve_on && (research_on || !build_on) {
+        (Some("Evolve"), false)
     } else if research_on {
         (Some("Research"), false)
-    } else if evolve_on && !build_on {
-        (Some("Evolve"), false)
     } else if build_on {
         (Some("Build"), false)
     } else {

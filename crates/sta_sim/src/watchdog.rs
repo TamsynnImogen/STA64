@@ -68,6 +68,10 @@
 //! on the longer way is not held to the old one and an enemy that keeps doing so still ends it.
 //! An attack on an ordered target goes on.
 //!
+//! **What the player hears** ([`SimEvent::OrderFellShort`], STA64's own): only that an order is over
+//! and the craft well short of its goal ([`Sim::end_is_news`]). A hold that keeps the order says nothing, nor does a
+//! system that aims the craft again by itself (an attack, mining, a repair ship), however often its way point times out.
+//!
 //! **A building order** whose site the craft does not get to ends the same way: the station is given
 //! up, what was paid for it comes back, and the builder is free (STA64's own; how the originals end
 //! one was not read). It ends without that wait once the builder stands as near as it gets and the
@@ -106,6 +110,10 @@ use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 use crate::group::formation_move::flat_dist_xz;
 use crate::world::{EntityKind, Table};
 use crate::{Sim, SimEvent, TICK_HZ};
+
+/// How far short of its goal a move must end to be told to the player (STA64's own interim choice, not measured): a
+/// click just inside a field or beside a station, or a place in a formation just missed, is not worth a word.
+const SHORT_OF_GOAL: Fixed = Fixed::from_int(300);
 
 /// Ticks with no progress before the route is planned again: 20 s.
 pub(crate) const REPLAN: u64 = 20 * TICK_HZ as u64;
@@ -603,6 +611,64 @@ impl Sim {
             && self.content.as_deref().is_some_and(|db| crate::combat::rules::an_attack_outlives_its_target(db.profile()))
     }
 
+    /// Whether `id` flies a move alone: no attack, no scripted job but a warp move, no boarding, building or yard, and
+    /// no other system that aims it ([`Sim::is_aimed_by_a_system`]). Those set their goals themselves, and a goal of
+    /// theirs in a solid is no news to the player.
+    pub(crate) fn flies_a_move(&self, id: EntityId) -> bool {
+        matches!(self.scripted.job(id), None | Some(crate::orders::Job::Warp))
+            && self.weapons.attack_of(id).is_none()
+            && self.transports.target_of(id).is_none()
+            && !self.production.is_deploying(id)
+            && self.repairs.yard_of(id).is_none()
+            && !self.is_aimed_by_a_system(id)
+    }
+
+    /// Whether a system sets the goal of `id` again whenever it has none: mining, a trade route, a held special that
+    /// closes in, a ram, a repair ship on its way to its patient, a guided dock, recycling, a colony ship, a fighter
+    /// with a carrier.
+    fn is_aimed_by_a_system(&self, id: EntityId) -> bool {
+        self.economy.is_mining(id)
+            || self.economy.is_trading(id)
+            || self.scripted.a1_special_pending(id)
+            || self.specials.is_ramming(id)
+            || self.repairs.beam_of(id).is_some()
+            || self.repairs.guided(id)
+            || self.recycles.job_of(id).is_some()
+            || self.colonies.is_colonizing(id)
+            || self.colonies.is_landing(id)
+            || self.fleet_ops4.has_carrier(id)
+    }
+
+    /// Whether `id` follows another craft in a formation: its goal is a place that moves with the leader.
+    pub(crate) fn follows_in_formation(&self, id: EntityId) -> bool {
+        self.groups.of_entity(id).is_some_and(|g| g.mode == crate::command::MoveMode::Formation && g.leader != id)
+    }
+
+    /// Whether the player is to hear that the move of `id` to `goal` ends where it is now
+    /// ([`SimEvent::OrderFellShort`]): well short of it, and with no way point left to fly to.
+    pub(crate) fn move_fell_short(&self, id: EntityId, goal: Vec3) -> bool {
+        self.units.get(id).is_some_and(|u| flat_dist_xz(u.pos, goal) > SHORT_OF_GOAL)
+            && self.flies_a_move(id)
+            && !self.follows_in_formation(id)
+            && self.movement.course(id).is_none_or(|c| c.waypoints.is_empty())
+    }
+
+    /// Whether the player is to hear that the watch ends the order of `id` now ([`SimEvent::OrderFellShort`]): a
+    /// station that is not built, an attack without a target that could not get at its enemy (not one the craft began
+    /// itself), or a move or patrol that ends well short of its goal.
+    fn end_is_news(&self, id: EntityId) -> bool {
+        if self.production.is_deploying(id) {
+            return true;
+        }
+        if let Some(c) = self.watchdog.closing.get(id) {
+            return self.watchdog.own_picks.get(id) != Some(&c.enemy);
+        }
+        let patrols = matches!(self.scripted.job(id), Some(crate::orders::Job::Patrol { .. })) && self.weapons.attack_of(id).is_none();
+        let Some(u) = self.units.get(id).filter(|_| patrols || self.flies_a_move(id)) else { return false };
+        let goal = u.target.or_else(|| self.watchdog.row(id).map(|r| r.target));
+        goal.is_some_and(|goal| distance(u.pos, goal) > SHORT_OF_GOAL)
+    }
+
     /// Whether `id`'s attack ends when it cannot get at its enemy: one without a target, or on its own pick.
     pub(crate) fn attack_is_watched(&self, id: EntityId) -> bool {
         self.attacks_without_a_target(id)
@@ -716,8 +782,9 @@ impl Sim {
             let row = match self.watchdog.rows.get_mut(id) {
                 Some(r) if r.target == target => r,
                 old => {
-                    let look = old.filter(|r| same_goal(r.target, target)).map_or(Look::default(), |r| r.look);
-                    let fresh = Row { target, best: UNSET, since: tick, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: tick, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look };
+                    // A goal that moves a little every tick, as a formation slot does, is the same order still.
+                    let (look, reported) = old.filter(|r| same_goal(r.target, target)).map_or((Look::default(), false), |r| (r.look, r.reported));
+                    let fresh = Row { target, best: UNSET, since: tick, reported, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: tick, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look };
                     self.watchdog.rows.insert(id, fresh);
                     continue;
                 }
@@ -755,6 +822,7 @@ impl Sim {
 
     /// End the order of `id`; `reported`: whether [`SimEvent::OrderBlocked`] was raised for it.
     fn end_order(&mut self, id: EntityId, reported: bool) {
+        let news = self.end_is_news(id);
         // A watched attack that cannot get at its enemy is over.
         let given_up = self.watchdog.closing.get(id).map(|c| c.enemy);
         let mut before = self.watchdog.given_up.remove(id).unwrap_or_default();
@@ -798,6 +866,9 @@ impl Sim {
         self.events.push(SimEvent::OrderAbandoned { id });
         if !reported {
             self.events.push(SimEvent::OrderBlocked { id });
+        }
+        if news {
+            self.events.push(SimEvent::OrderFellShort { id });
         }
     }
 

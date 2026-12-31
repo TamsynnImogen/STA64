@@ -117,14 +117,15 @@ fn text(s: impl Into<String>, size: f32, color: Color) -> impl Bundle {
     crate::render::sprite_font::sprite_text(s, size, color)
 }
 
-/// A cell's label: small, centred, wrapped to the cell (a word wider than the cell breaks).
+/// A cell's label: small, centred, wrapped to the cell (a word wider than the cell breaks), and never drawn much
+/// larger than its size, which the cell was laid out for.
 fn cell_label(s: String, theme: &Theme) -> impl Bundle {
     (
         crate::render::sprite_font::sprite_text_styled(
             s,
             theme.micro_size - 2.0,
             theme.text_on,
-            crate::render::sprite_font::SpriteTextStyle::default().centered().wrapped(CELL - 6.0),
+            crate::render::sprite_font::SpriteTextStyle::default().centered().wrapped(CELL - 6.0).compact(),
         ),
     )
 }

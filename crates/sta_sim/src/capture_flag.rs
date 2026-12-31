@@ -62,7 +62,7 @@ impl Sim {
     }
 
     pub(crate) fn match_flag_view(&self) -> Vec<(PlayerId, EntityId)> {
-        self.match_flags.iter().filter(|flag| !self.victory.is_eliminated(flag.owner))
+        self.match_flags.iter().filter(|flag| !self.victory.is_out(flag.owner))
             .map(|flag| (flag.owner, flag.id)).collect()
     }
 
@@ -152,4 +152,22 @@ impl Sim {
         }
     }
 
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A seat that lost everything while nobody can win yet has no flag any more, so none is listed for it.
+    #[test]
+    fn the_flag_of_a_seat_that_lost_everything_is_not_listed() {
+        let mut sim = crate::movement::approach_tests::sim(crate::movement::approach_tests::db(sta_content::Profile::Sta2Classic, None));
+        for seat in [1, 2] {
+            sim.match_flags.push(Flag { id: EntityId(u32::from(seat)), owner: PlayerId(seat), home: Vec3::ZERO, recalled_at: None, tug: None });
+        }
+        assert_eq!(sim.match_flag_view().len(), 2);
+        let players = sim.players.clone();
+        assert!(sim.victory.restore_undecided(vec![PlayerId(1)], &players));
+        assert_eq!(sim.match_flag_view(), [(PlayerId(2), EntityId(2))]);
+    }
 }
