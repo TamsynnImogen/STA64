@@ -151,6 +151,17 @@ fn a_seat_without_a_freighter_builds_one_before_its_list() {
     }
 }
 
+/// A seat without a freighter that cannot pay one yet keeps its price: the other yard does not spend it on the list.
+#[test]
+fn the_price_of_the_first_freighter_is_kept_from_the_other_yard() {
+    for profile in FAMILY {
+        let look = |dilithium, left| Look { yard: true, left, ..Look::new(profile, &[("fx_frigate", 1)]).dilithium(dilithium) }.orders();
+        assert!(look(300, 5_000).is_empty(), "{profile:?}: 300 would pay a frigate at the yard and is kept for the freighter");
+        assert_eq!(look(300, 0), ["fx_frigate"], "{profile:?}: nothing to mine, nothing to keep it for");
+        assert_eq!(look(700, 5_000).first().map(String::as_str), Some("fx_miner"), "{profile:?}: the freighter first");
+    }
+}
+
 /// A list that asks for more freighters than anybody needs, or for some when the moons are empty, does not hold up the
 /// rows after it, nor what the plan asks of each resource.
 #[test]

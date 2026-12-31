@@ -1244,6 +1244,19 @@ impl SkirmishController {
             }
         }
 
+        // A seat without a freighter that waits for the price of one keeps that price from its other yards and its
+        // construction ships: they would spend it on the list, row after row, and the freighter would never come
+        // (STA64's own, as the first freighter is).
+        if from_list && waits_for_miners && miners_now == 0 {
+            let first = own.iter().filter(|o| o.role == Role::Yard && o.finished)
+                .flat_map(|o| buildable(o.def))
+                .filter(|&k| role_of(&db, k) == Role::Miner)
+                .min_by_key(|&k| (!listed.contains(&k), cost_sum(&db, k), k));
+            if let Some(first) = first.filter(|&k| !affordable(k, &reserve)) {
+                spend(first, &mut reserve);
+            }
+        }
+
         // Yards, ascending id.
         for y in own.iter().filter(|o| matches!(o.role, Role::Yard | Role::Evolver) && o.finished) {
             if y.role == Role::Evolver
