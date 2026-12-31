@@ -15,6 +15,7 @@ use crate::render::fog::ExploredRecord;
 use crate::render::station_copies::{CopyRecord, Spot};
 use crate::render::units::CrewState;
 use crate::shared::selection::GROUPS;
+use crate::ui::admirals_log::SavedLog;
 
 /// The record layout this build writes and reads. Still 1: the record has not been released, and the
 /// commands in flight it briefly held moved to the container (they change the game, so damage must
@@ -64,6 +65,8 @@ pub struct ClientRecord {
     pub script_view: ScriptView,
     /// The stations drawn where they were last seen.
     pub copies: Vec<CopyRecord>,
+    /// The Admiral's Log so far; `None` in a game without one.
+    pub log: Option<SavedLog>,
 }
 
 impl Default for ClientRecord {
@@ -79,6 +82,7 @@ impl Default for ClientRecord {
             paused: false,
             script_view: ScriptView::default(),
             copies: Vec::new(),
+            log: None,
         }
     }
 }
@@ -117,6 +121,7 @@ impl ClientRecord {
             "paused": self.paused,
             "script_view": {"cull": self.script_view.cull, "far": self.script_view.far},
             "copies": self.copies.iter().map(copy_json).collect::<Vec<_>>(),
+            "log": self.log.as_ref().map(SavedLog::json),
         });
         v.to_string().into_bytes()
     }
@@ -177,6 +182,7 @@ impl ClientRecord {
         take(&v["paused"], "the pause", Value::as_bool, &mut rec.paused, &mut notes);
         take(&v["script_view"], "the mission's view distances", script_view_of, &mut rec.script_view, &mut notes);
         take(&v["copies"], "the stations last seen", |v| v.as_array()?.iter().map(copy_of).collect(), &mut rec.copies, &mut notes);
+        take(&v["log"], "the Admiral's Log", |v| SavedLog::read(v).map(Some), &mut rec.log, &mut notes);
         Ok((rec, notes))
     }
 }
@@ -299,7 +305,7 @@ fn explored_of(v: &Value) -> Option<ExploredRecord> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     fn full() -> ClientRecord {
@@ -314,7 +320,24 @@ mod tests {
             paused: true,
             script_view: ScriptView { cull: Some(1800.0), far: None },
             copies: vec![copy(4, None), copy(9, Some(Fixed::from_f64(0.35)))],
+            log: Some(log()),
         }
+    }
+
+    pub(crate) fn log() -> SavedLog {
+        SavedLog::read(&json!({
+            "tick": 40, "from_tick": 0, "players": [], "history": [], "next_sample": 60, "sample_ticks": 30,
+            "snapshots": [[0, [120, 80]]], "ships": [], "holders": [], "last_row": 0, "battles": [], "hits": [[7, 12]],
+        })).expect("a log")
+    }
+
+    #[test]
+    fn a_damaged_log_is_left_out_and_named() {
+        let mut value: Value = serde_json::from_slice(&full().encode()).unwrap();
+        value["log"]["ships"] = json!("none");
+        let (rec, notes) = ClientRecord::decode(VERSION, value.to_string().as_bytes()).unwrap();
+        assert_eq!((rec.log, notes), (None, vec!["the Admiral's Log".to_owned()]));
+        assert_eq!(rec.copies, full().copies);
     }
 
     fn copy(id: u32, progress: Option<Fixed>) -> CopyRecord {

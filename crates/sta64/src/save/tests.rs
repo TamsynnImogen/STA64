@@ -884,7 +884,8 @@ fn a_loaded_match_has_the_groups_cameras_colours_and_pause_it_was_saved_with() {
     let colours = TeamColours(vec![("rust".into(), Color::srgb(0.7, 0.25, 0.1)), ("sky".into(), Color::srgb(0.1, 0.5, 1.0))]);
     let mut a = app(&dir, true);
     let prepare = |a: &mut App| {
-        a.init_resource::<TacticalView>().init_resource::<PlayerPause>().init_resource::<ScriptView>().init_resource::<StationCopies>();
+        a.init_resource::<TacticalView>().init_resource::<PlayerPause>().init_resource::<ScriptView>().init_resource::<StationCopies>()
+            .init_resource::<crate::ui::admirals_log::AdmiralsLog>();
         // The tactical camera is off without a camera to move.
         a.world_mut().spawn((Camera3d::default(), Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.7, dist: 400.0, home: (Vec3::ZERO, 1.0) }));
         settle(a, 4);
@@ -918,6 +919,7 @@ fn a_loaded_match_has_the_groups_cameras_colours_and_pause_it_was_saved_with() {
         world.resource_mut::<PlayerPause>().0 = true;
         *world.resource_mut::<ScriptView>() = ScriptView { cull: Some(1800.0), far: Some(4000.0) };
         world.resource_mut::<StationCopies>().import = Some(vec![copy]);
+        world.resource_mut::<crate::ui::admirals_log::AdmiralsLog>().load(Some(record::tests::log()));
     };
     let save = |a: &mut App| {
         a.world_mut().write_message(SaveMatch { description: String::new(), overwrite: None });
@@ -937,6 +939,7 @@ fn a_loaded_match_has_the_groups_cameras_colours_and_pause_it_was_saved_with() {
     let (kept, notes) = record(&path);
     assert!(notes.is_empty(), "{notes:?}");
     assert_eq!(kept.copies, [copy]);
+    assert_eq!(kept.log, Some(record::tests::log()));
 
     let mut b = app(&dir, true);
     prepare(&mut b);
@@ -958,6 +961,7 @@ fn a_loaded_match_has_the_groups_cameras_colours_and_pause_it_was_saved_with() {
     assert!(world.resource::<PlayerPause>().0);
     assert_eq!(*world.resource::<ScriptView>(), ScriptView { cull: Some(1800.0), far: Some(4000.0) });
     assert_eq!(world.resource::<StationCopies>().import.as_deref(), Some(&[copy][..]));
+    assert_eq!(world.resource::<crate::ui::admirals_log::AdmiralsLog>().saved(), Some(record::tests::log()));
     assert_eq!(*world.resource::<TeamColours>(), colours);
     for _ in 0..50 {
         if state(&b) == AppState::InGame {

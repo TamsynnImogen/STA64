@@ -873,6 +873,7 @@ impl Sim {
         if !p.race.is_empty() {
             self.attrs.set_race(id, &p.race);
         }
+        self.events.push(SimEvent::Boarded { id, by: p.team, race: p.race.clone() });
         true
     }
 }
