@@ -14,6 +14,8 @@
 //! Orders read Stop and Formation from here too. In the Armada II family the install's input map gives the stop key
 //! (`input::input_map::StopControls`) until the player rebinds it.
 
+mod rules;
+
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
@@ -180,9 +182,7 @@ impl KeyBindings {
             (Guard, Sta1Classic, [KeyG]) => &[KeyU],
             (Search, Sta1Classic, [KeyK]) => &[KeyD],
             (Decommission, Sta1Classic, [Delete]) => &[KeyD],
-            (SelectNextShip, Sta1Classic, [BracketLeft]) => &[KeyN],
-            // Fleet Operations 3.x and 4 keep the left bracket (read from data).
-            (SelectNextShip, Fo4, [BracketLeft]) => &[KeyW],
+            (SelectNextShip, _, [BracketLeft]) => rules::next_ship(profile),
             (Stop, ..) => self.stop_keys(profile),
             (ToggleTactical, Sta1Classic, [CapsLock]) => &[KeyZ],
             _ => keys,
@@ -203,6 +203,11 @@ impl KeyBindings {
             (false, true) => &keys[..1],
             _ => keys,
         }
+    }
+
+    /// The stop keys where no game is asked, as on the Controls page: those of STA64's own content.
+    pub fn own_stop_keys(&self) -> &[KeyCode] {
+        self.stop_keys(rules::NO_GAME)
     }
 
     pub fn game_just_pressed(&self, action: Action, profile: Profile, keys: &ButtonInput<KeyCode>) -> bool {
