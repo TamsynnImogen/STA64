@@ -897,8 +897,8 @@ fn step_sim(
 /// An own unit that is the whole selection leaves it too when the player no longer sees it, which only an object with
 /// `clearsFog = 0` can come to; one of several stays (Fleet Operations hooks and executable, static).
 ///
-/// In the Armada II family another player's object that is the whole selection leaves it as well when it goes out of
-/// the player's sight ([`lost_from_sight_leaves`]); without a local player, or with the fog lifted, everything is seen.
+/// In the Armada II family any other object that is the whole selection, an enemy's or a neutral one such as a planet,
+/// leaves it as well when it goes out of the player's sight: the engine asks this of every game object ([`lost_from_sight_leaves`]); without a local player, or with the fog lifted, everything is seen.
 ///
 /// No `SelectionChanged` is sent: its reader plays the first selected unit's select voice, which a death must
 /// not trigger. The interface follows the `Selection` resource itself.
@@ -938,7 +938,7 @@ fn drop_unselectable_from_selection(
     }
 }
 
-/// Whether another player's object, selected alone, is deselected when it goes out of the player's sight.
+/// Whether an object that is not the player's, neutral ones included, selected alone, is deselected when it goes out of the player's sight.
 fn lost_from_sight_leaves(profile: Profile) -> bool {
     match profile {
         // Read from the executable, static; the Fleet Operations games run the same code.

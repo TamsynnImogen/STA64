@@ -1226,7 +1226,7 @@ mod tests {
             let key = app.world().resource::<KeyBindings>().keys(Action::EnterWaypoint)[0];
             press(&mut app, key);
             step(&mut app);
-            let path = crate::shared::selection::WaypointPath { points: vec![(SimVec3::ZERO, false)], laid: true, ..default() };
+            let path = crate::shared::selection::WaypointPath { points: vec![(SimVec3::ZERO, false)], laid: true };
             app.insert_resource(path);
             queued_orders(&mut app);
             app.world_mut().resource_mut::<Messages<SelectionChanged>>().clear();

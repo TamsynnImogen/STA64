@@ -999,16 +999,19 @@ fn a_load_that_could_not_start_leaves_the_running_match_alone() {
 fn a_save_is_held_to_the_file_its_match_would_be_built_from() {
     let dir = temp_dir("twofiles");
     std::fs::create_dir_all(dir.join("bzn")).unwrap();
-    std::fs::write(dir.join("bzn/field.sol"), b"one").unwrap();
+    let good = sta_bzn::write::write(&sta_bzn::Map::default()).unwrap();
+    std::fs::write(dir.join("bzn/field.sol"), &good).unwrap();
     let mount = |dir: &std::path::Path| {
         let mut vfs = sta_vfs::Vfs::default();
         vfs.push_dir("test".into(), dir.to_path_buf()).unwrap();
         vfs
     };
-    assert_eq!(built_from(&mount(&dir), "field", "bzn/field.sol"), Ok(()));
-    std::fs::write(dir.join("bzn/field.bzn"), b"two").unwrap();
-    assert_eq!(built_from(&mount(&dir), "field", "bzn/field.bzn"), Ok(()));
-    let why = built_from(&mount(&dir), "field", "bzn/field.sol").unwrap_err();
+    assert_eq!(built_from(&mount(&dir), "field", "bzn/field.sol", &good), Ok(()));
+    let why = built_from(&mount(&dir), "field", "bzn/field.sol", b"no map").unwrap_err();
+    assert!(why.contains("could not be read"), "{why}");
+    std::fs::write(dir.join("bzn/field.bzn"), &good).unwrap();
+    assert_eq!(built_from(&mount(&dir), "field", "bzn/field.bzn", &good), Ok(()));
+    let why = built_from(&mount(&dir), "field", "bzn/field.sol", &good).unwrap_err();
     assert!(why.contains("bzn/field.sol") && why.contains("bzn/field.bzn"), "{why}");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1054,6 +1057,34 @@ fn a_load_whose_start_fails_is_dropped_and_cannot_take_a_later_match() {
     assert_eq!(a.world().resource::<SimLink>().real_curr().tick, 0, "not the saved game");
     assert!(drain::<LoadOutcome>(&mut a).is_empty());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A load whose start never becomes a match is given up after a while, with a refusal.
+#[test]
+fn a_load_whose_start_never_becomes_a_match_is_given_up() {
+    let dir = temp_dir("patience");
+    let mut a = app(&dir, true);
+    settle(&mut a, 4);
+    // As `request_load` leaves it, but nobody took the start.
+    a.insert_resource(LoadPending);
+    a.insert_resource(PendingLoad {
+        path: dir.join("x.stasave"),
+        start: StartGame(setup(&armed(), [Control::Human, Control::Idle]), MatchSpeed::Normal, None, Default::default(), None),
+        stage: Stage::Started,
+        waiting: 0,
+        seen: false,
+        prepared: Mutex::new(None),
+        mission: None,
+    });
+    settle(&mut a, START_PATIENCE as usize / 2);
+    assert!(a.world().contains_resource::<PendingLoad>(), "still waiting");
+    let mut out = Vec::new();
+    for _ in 0..START_PATIENCE {
+        a.update();
+        out.extend(drain::<LoadOutcome>(&mut a));
+    }
+    assert!(matches!(out.as_slice(), [LoadOutcome::Refused { .. }]), "{out:?}");
+    assert!(!a.world().contains_resource::<PendingLoad>() && !a.world().contains_resource::<LoadPending>());
 }
 
 /// The availability check reads no file and asks no controller each frame: the map file is read once

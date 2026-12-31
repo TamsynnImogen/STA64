@@ -548,7 +548,7 @@ fn map_facts(env: &Env<'_>, screen: &ScreenData, header: &container::Header) -> 
     let name = header.map.path.rsplit(['/', '\\']).next().unwrap_or(&header.map.path).rsplit_once('.').map_or("", |(stem, _)| stem);
     let bytes = env.read_map(&header.map.path).ok_or_else(missing)?;
     if env.map_files.is_none() && let Some(mount) = env.mounted.as_deref() {
-        built_from(&mount.0, name, &header.map.path)?;
+        built_from(&mount.0, name, &header.map.path, &bytes)?;
     }
     let content = match_content(env, screen, header, &bytes, name);
     let map = if header.kind == GameKind::Mission {
@@ -564,10 +564,14 @@ fn map_facts(env: &Env<'_>, screen: &ScreenData, header: &container::Header) -> 
 }
 
 /// A match on the map `name` must be built from the file at `path` again: two files of one name can stand beside each
-/// other, and the hash is of the one the save names.
-fn built_from(vfs: &sta_vfs::Vfs, name: &str, path: &str) -> Result<(), String> {
+/// other, and the hash is of the one the save names. A file that cannot be read as a map, which would fail the build
+/// once the running match is gone, is found here too.
+fn built_from(vfs: &sta_vfs::Vfs, name: &str, path: &str, bytes: &[u8]) -> Result<(), String> {
     let now = crate::map::match_map_path(vfs, name);
-    if now == path { Ok(()) } else { Err(format!("the map {path} is hidden by {now}")) }
+    if now != path {
+        return Err(format!("the map {path} is hidden by {now}"));
+    }
+    sta_bzn::parse(bytes).map(|_| ()).map_err(|why| format!("the map {path} could not be read: {why}"))
 }
 
 /// The checks a header allows once its map is known: the map is the one saved from, and the content

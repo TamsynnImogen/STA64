@@ -12,9 +12,9 @@ Evidence grade: read from the executable and the hooks, static, where the row sa
 | `preferredSelect` | Fo3, FleetOps4, Fo4 | Roots only, and only when the box caught an armed ship; ignored in 3.x and 4.0 | once a unit with the key on is caught, units with it off are left out or leave the selection, in all three | read from the hooks, static |
 | Selection when a cutscene starts | Sta2Classic, Fo3, FleetOps4, Fo4 | kept, without effect | cleared; the control groups stay. Armada I and Native keep it | read from the executable, static |
 | Move path laid with the waypoint key when a cutscene starts | all | sent once the key was let go after the cutscene | dropped, as when the menu opens | STA64's own rule: no order goes out that nobody sees given |
-| Foreign unit selected alone that leaves the player's sight | Sta2Classic, Fo3, FleetOps4, Fo4 | stayed selected | deselected, unless the fog is lifted or there is no local player | read from the executable, static; Armada I is not read and keeps it |
+| Enemy or neutral unit selected alone that leaves the player's sight | Sta2Classic, Fo3, FleetOps4, Fo4 | stayed selected | deselected, unless the fog is lifted or there is no local player | read from the executable, static; Armada I is not read and keeps it |
 | Loading a save | all | control groups, tactical camera, pause, chosen team colours, a mission's view distances and the stations last seen in the fog were lost | they come back | the originals save the stations last seen (read from the executables, static); the rest is STA64's own |
-| A load whose match could not start | all | the running match was already left when that was found | refused while the running match goes on | STA64's own rule |
+| A save whose map cannot be read, or a skirmish save whose seats the match would refuse or whose map is not in the map list | all | found only after the running match was left | refused while the running match goes on | STA64's own rule |
 | A save on a map that another file of the same name now hides | all | could load on the wrong map | refused, naming both files | STA64's own rule |
 
 Older saves load as before, with defaults for what they do not hold.

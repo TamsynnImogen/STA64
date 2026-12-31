@@ -3,4 +3,4 @@
 ## Follow-ups
 
 - [ ] Armada I: does an enemy selected alone stay selected when it leaves the player's sight? Not read; STA64 keeps it (`sim_link.rs`, `lost_from_sight_leaves`).
-- [ ] The backing of the group number and the system icons are drawn over the picture; the original's sprite material adds the backing to it. Compare in a frame (`overlays/extras.rs`).
+- [ ] Armada II family: whether the original draws the system icons under units over the picture or adds them to it, as the sprite behind the group number, is not read. STA64 draws them over it (`overlays/systems.rs`).

@@ -101,9 +101,9 @@ fn an_own_unit_alone_in_the_selection_leaves_it_when_the_player_no_longer_sees_i
     }
 }
 
-/// Another player's unit 1 is out of the player's sight, 3 is in sight.
+/// Another player's or a neutral unit 1 is out of the player's sight, 3 is in sight.
 #[test]
-fn an_enemy_alone_in_the_selection_leaves_it_out_of_sight_in_the_armada_ii_family() {
+fn a_foreign_unit_alone_in_the_selection_leaves_it_out_of_sight_in_the_armada_ii_family() {
     use crate::shared::local_player::LocalPlayer;
     let me = LocalPlayer(Some(PlayerId(0)));
     for profile in sta_content::Profile::ALL {
@@ -112,9 +112,17 @@ fn an_enemy_alone_in_the_selection_leaves_it_out_of_sight_in_the_armada_ii_famil
             Profile::Sta1Classic | Profile::Native => false,
         };
         let db = Arc::new(ContentDb::builder().profile(profile).unit(sta_content::UnitDef::new("fx_ship", "craft")).build().unwrap());
-        // Selected, who looks, whether the view has fog, whether it goes.
-        for (selected, local, fog, goes) in [(&[1][..], me, true, leaves), (&[3], me, true, false), (&[1], LocalPlayer(None), true, false), (&[1], me, false, false)] {
-            let unit = |id| UnitView { def: db.key("fx_ship").unwrap(), owner: PlayerId(1), ..unit(id, UnitFlags::SELECTABLE) };
+        let (enemy, neutral) = (PlayerId(1), sta_sim::world::NEUTRAL);
+        // Whose it is, selected, who looks, whether the view has fog, whether it goes.
+        for (owner, selected, local, fog, goes) in [
+            (enemy, &[1][..], me, true, leaves),
+            (neutral, &[1], me, true, leaves),
+            (enemy, &[3], me, true, false),
+            (neutral, &[3], me, true, false),
+            (enemy, &[1], LocalPlayer(None), true, false),
+            (enemy, &[1], me, false, false),
+        ] {
+            let unit = |id| UnitView { def: db.key("fx_ship").unwrap(), owner, ..unit(id, UnitFlags::SELECTABLE) };
             let mut app = app_with(selected, [&[], &[]]);
             let view = Arc::new(WorldView {
                 units: vec![unit(1), unit(3)],
@@ -125,7 +133,7 @@ fn an_enemy_alone_in_the_selection_leaves_it_out_of_sight_in_the_armada_ii_famil
             app.insert_resource(ContentRes(db.clone()));
             app.insert_resource(local);
             app.world_mut().run_system_once(drop_unselectable_from_selection).unwrap();
-            assert_eq!(app.world().resource::<Selection>().0.is_empty(), goes, "{profile:?} {selected:?} {local:?} fog {fog}");
+            assert_eq!(app.world().resource::<Selection>().0.is_empty(), goes, "{profile:?} {owner:?} {selected:?} {local:?} fog {fog}");
             assert_eq!(changes(&mut app), 0);
         }
     }
