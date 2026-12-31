@@ -27,6 +27,7 @@ sources:
   - crates/sta64_render/src/render/stock/nebula_light.rs
   - crates/sta64_render/src/render/stock/object_lights.rs
   - crates/sta64_render/src/render/stock/wave_lights.rs
+  - crates/sta64_render/src/render/fx/special_lights.rs
   - crates/sta64_render/src/render/fx/a1.rs
   - crates/sta64_render/src/render/shared_team_colour.rs
   - crates/sta64_render/src/render/fx/scaled_ordnance.rs
@@ -601,9 +602,12 @@ Stock look follows in flight (most Armada I special weapons) carries
 it too, and so do a black hole creator and a flux wave while their models are
 drawn, a Fleet Operations hook torpedo (`unitorpedo`) in the Stock look, and
 (Armada II and Fleet Operations) a repulsion field's shot (`rfield`), which
-flies as a pulse streak and lights from its head. Mines, the nebula creator, the
-repulsion wave and the other Fleet Operations hook classes' ordnance do not
-light yet. Stock Armada II shows ordnance lights only at its higher graphics
+flies as a pulse streak and lights from its head. A psionic disruption and a
+clairvoyant link light from the firing hardpoint for as long as they run, also
+after their beam is gone. A repulsion wave lights from where it was fired for
+its ordnance's `lifeSpan`, and a nebula creator from the middle of its cloud
+while the cloud stands. A gravity mine does not light yet in the Fleet
+Operations games. Stock Armada II shows ordnance lights only at its higher graphics
 detail levels (a fresh profile has none); the Fleet Operations games start at
 the highest level, so their shots light by default. STA64 always lights them.
 
@@ -619,9 +623,9 @@ lightFalloffRange = 20.0
 ```
 
 Write the colour from 0 to 1, as stock data does; a larger number saturates the
-lit colour. At most sixteen point lights (nebulae, shots and objects together,
-the nearest to the camera) light the hulls at once, so in a fight with many lit
-shots a nebula's light can drop out for a while.
+lit colour. Every light that reaches a hull lights it, wherever the camera
+stands. Up to 512 lights (nebulae, objects and shots together) in view at once
+count; beyond that the last shots light nothing.
 
 ### Aura wave lights
 
@@ -635,6 +639,12 @@ craft. The enhancer's colour is its weapon ODF's `cycleColorRed`,
 but, as in the original, the first enhanced craft drawn fixes the colour for the
 rest of the program's run: a second enhancer with another colour shows the first
 one. The scrambler's colour is fixed. Armada I has neither.
+
+Three more bands have a fixed shape and colour: on a ship or station whose own
+speed boost runs, on a craft a psionic insanity holds, and on a craft whose cloak
+an ally's cloak enhancer strengthens. All of them add up. The bands run on real
+time: they keep moving while the game is paused, and the game speed does not
+change their pace.
 
 ```ini title="mymod_booster.odf"
 cycleColorRed = 0.3
