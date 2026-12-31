@@ -397,8 +397,10 @@ fn spawn_impl(
     };
 
     let anims = node_channels(model);
-    // A track or a texture animation finds its node by name, and of several nodes with one name the engine finds the
-    // last in the file (every game: read from the executables, static). A reference whose name finds no mesh is lost.
+    // A track or a texture animation of a SOD file finds its node by name, and of several nodes with one name the
+    // engine finds the last in the file (every game: read from the executables, static). A reference whose name finds
+    // no mesh is lost. Other formats keep every node of the name.
+    let sod = model.format == sta_assets::model::SourceFormat::Sod;
     let named_last: HashMap<String, usize> = model.nodes.iter().enumerate().map(|(i, n)| (n.name.to_ascii_lowercase(), i)).collect();
     // Texture flipbooks on a mesh's UV offset.
     let flipbooks: HashMap<String, (String, f32)> = model
@@ -443,10 +445,10 @@ fn spawn_impl(
             e.insert(super::turrets::Pivot::new(root, mount.clone(), *axis, base.rotation));
         }
 
-        // A track on a node under `hardpoints` is dropped when the file is read, so an attachment point never moves
-        // (every game: read from the executables, static).
-        let named = named_last.get(&node.name.to_ascii_lowercase()) == Some(&i);
-        let channels = anims.get(&node.name.to_ascii_lowercase()).filter(|_| named && !model.under_hardpoints(i));
+        // A track on a node under `hardpoints` is dropped when a SOD file is read, so an attachment point never
+        // moves (every game: read from the executables, static).
+        let named = !sod || named_last.get(&node.name.to_ascii_lowercase()) == Some(&i);
+        let channels = anims.get(&node.name.to_ascii_lowercase()).filter(|_| named && !(sod && model.under_hardpoints(i)));
         if let Some((track, kind)) = channels.and_then(|c| c.track(base, ctx.scale)) {
             // Open-ended tracks (bay doors, build arms) wait for their event.
             if kind == crate::render::anim::TrackKind::Event {
@@ -661,9 +663,13 @@ fn spawn_mesh(
         // A shared mesh may be used by several ODFs with different emissive overrides.
         let mapped = |ctx: &mut SpawnCtx, part: &CachedPart| {
             part.hull.as_ref().and(group.maps.diffuse.as_deref()).and_then(|diffuse| {
-                ctx.textures.hull_maps_for_part(
-                    diffuse, (ctx.borg && rules.swaps_assimilated_textures).then_some(crate::render::mapped::BORG_SUFFIX), &[], odf,
-                )
+                // The second picture as below: the file's own name where that picture exists, else the suffixed one.
+                let (picture, suffix) = match rules.second_picture(group.maps.alternate.as_deref(), ctx.borg) {
+                    rules::SecondPicture::Named(own) if sta_assets::find_texture_variant(ctx.textures.vfs, own, false).is_some() => (own, None),
+                    rules::SecondPicture::Named(_) | rules::SecondPicture::None => (diffuse, None),
+                    rules::SecondPicture::Suffixed => (diffuse, Some(crate::render::mapped::BORG_SUFFIX)),
+                };
+                ctx.textures.hull_maps_for_part(picture, suffix, &[], odf)
             })
         };
         let reveal = construction
@@ -707,12 +713,13 @@ fn spawn_mesh(
             (None, Some(b)) => want(&maps.bump, ctx.textures.normal_from_bump(b), stats),
             _ => None,
         };
-        // The textures that replace these while team colours are off (`team_colour_option`); not for a drawn Borg variant.
+        // The textures that replace these while team colours are off (`team_colour_option`); not where a second
+        // picture is drawn in their place.
         let swap = |coloured: &Option<Handle<Image>>, plain: Option<Handle<Image>>| {
             coloured.clone().zip(plain).map(|(coloured, plain)| PlainTexture { coloured, plain })
         };
         let plain_name = maps.diffuse.as_deref()
-            .filter(|_| model.format == sta_assets::model::SourceFormat::Sod && !ctx.borg)
+            .filter(|_| model.format == sta_assets::model::SourceFormat::Sod && rules.second_picture(maps.alternate.as_deref(), ctx.borg) == rules::SecondPicture::None)
             .map(crate::render::team_colour_option::plain_texture_name);
         let plain_texture = plain_name.as_deref().and_then(|n| swap(&texture, ctx.textures.colour(n, false)));
         let plain_bump = plain_texture.as_ref().filter(|_| normal.is_some() && maps.height.is_none()).and_then(|_| {
@@ -1275,6 +1282,24 @@ mod tests {
         let mut q = world.query::<(&Name, &NodeAnim)>();
         let moving: Vec<&str> = q.iter(&world).map(|(name, _)| name.as_str()).collect();
         assert_eq!(moving, ["Arm"], "of two nodes with one name the last in the file takes the track");
+        // Another format keeps every node of a name and the tracks under its hardpoints.
+        let mut other = World::new();
+        let root = other.spawn((Transform::IDENTITY, Visibility::default())).id();
+        let mut queue = CommandQueue::default();
+        {
+            let modern = Model { format: sta_assets::model::SourceFormat::M3d, ..model.clone() };
+            let mut commands = Commands::new(&mut queue, &other);
+            let mut ctx = SpawnCtx {
+                commands: &mut commands, meshes: &mut meshes, materials: &mut materials,
+                textures: Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::NONE },
+                team: Color::WHITE, borg: false, sprites: &sprites, damage: crate::render::model_scene::DamageNodes::LeftOut,
+                normal_maps: false, parts: None, model_key: "arm".into(), unlit: false,
+                scale: 1.0, diffuse_tint: false,
+            };
+            spawn(&mut ctx, &modern, root);
+        }
+        queue.apply(&mut other);
+        assert_eq!(other.query::<&NodeAnim>().iter(&other).count(), 4, "every named node of another format takes its track");
         // A node of a SOD file is drawn without the size its axes carry.
         let mut q = world.query::<(&Name, &Transform)>();
         let sized = q.iter(&world).find(|(name, _)| name.as_str() == "mount").expect("the node is spawned").1;

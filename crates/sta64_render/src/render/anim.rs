@@ -444,7 +444,7 @@ pub enum AmbientGate {
     /// Plays forward once from the moment the unit is complete, then holds the last key.
     Once(Option<f64>),
     /// Shipyard repair flags apply to the whole authored animation.
-    Repair { playback: RepairPlayback, mode: AnimMode, started: Option<f64> },
+    Repair { playback: RepairPlayback, mode: AnimMode, started: Option<f64>, rests: bool },
     /// A shipyard's `buildAnimation`: the whole model follows its building.
     Yard(YardPlayback),
     /// Rests on its first key: nothing in the unit's content plays it (`rules::idle_tracks_rest`).
@@ -587,15 +587,26 @@ pub fn assign_gates(
         let Some(c) = content.as_deref() else { continue };
         let Some(def) = link.curr().unit(id).and_then(|u| c.0.unit(u.def)) else { continue };
         let caps = Caps::of(def, &c.0);
+        let rests = rules::idle_tracks_rest(c.0.profile(), &def.class.0);
         let mut ec = commands.entity(e);
         ec.insert(GateChecked);
         if def.animates_builds(c.0.profile()) {
             ec.insert(AmbientGate::Yard(YardPlayback::new(c.0.profile())));
         } else if def.animates_repair(c.0.profile()) {
-            ec.insert(AmbientGate::Repair { playback: RepairPlayback::default(), mode: caps.mode, started: None });
-        } else if let Some(g) = ambient_gate(caps.mode, caps.transfer, rules::idle_tracks_rest(c.0.profile(), &def.class.0)) {
+            ec.insert(AmbientGate::Repair { playback: RepairPlayback::default(), mode: caps.mode, started: None, rests });
+        } else if let Some(g) = ambient_gate(caps.mode, caps.transfer || rules::docks_freighters(c.0.profile(), &def.class.0), rests) {
             ec.insert(g);
         }
+    }
+}
+
+/// The pose of a repair yard's repeating track while no craft plays it: by the yard's `animation` key, and with the
+/// key off at rest on the first key where the game rests idle tracks (`rests`).
+fn repair_idle_pose(track: &NodeAnim, mode: AnimMode, rests: bool, now: f64, started: Option<f64>) -> Transform {
+    match mode {
+        AnimMode::Once => once_pose(track, started.map(|s| (now - s) as f32)),
+        AnimMode::Off if rests => track.pose_at(0.0),
+        AnimMode::Off | AnimMode::Loop => track.loop_at(now as f32),
     }
 }
 
@@ -623,16 +634,10 @@ pub fn play_gated(
                 let start = start.or_else(|| complete(&link, id).then_some(now));
                 (AmbientGate::Once(start), once_pose(track, start.map(|s| (now - s) as f32)))
             }
-            AmbientGate::Repair { mut playback, mode, started } => {
+            AmbientGate::Repair { mut playback, mode, started, rests } => {
                 let started = started.or_else(|| (mode == AnimMode::Once && complete(&link, id)).then_some(now));
-                let pose = playback.pose(track, now, unit_docked(&link, id)).unwrap_or_else(|| {
-                    if mode == AnimMode::Once {
-                        once_pose(track, started.map(|s| (now - s) as f32))
-                    } else {
-                        track.loop_at(now as f32)
-                    }
-                });
-                (AmbientGate::Repair { playback, mode, started }, pose)
+                let pose = playback.pose(track, now, unit_docked(&link, id)).unwrap_or_else(|| repair_idle_pose(track, mode, rests, now, started));
+                (AmbientGate::Repair { playback, mode, started, rests }, pose)
             }
             AmbientGate::Yard(mut yard) => {
                 let pose = yard.pose(track, now, unit_building(&link, id), unit_launching(&link, id));
@@ -1139,6 +1144,20 @@ mod tests {
         assert!(!unit("shipyard", false, "buildAnimation = 0").animates_builds(p));
         assert!(!unit("shipyard", false, "").animates_builds(p));
         assert!(!unit("sensor", false, "buildAnimation = 1").animates_builds(p));
+    }
+
+    /// A repair yard with its `animation` key off keeps its repeating tracks on the first key while no craft plays
+    /// them, where the game rests idle tracks; with the key on they loop.
+    #[test]
+    fn an_idle_repair_yard_rests_its_repeating_tracks() {
+        let track = NodeAnim { period: 1.0, base: Transform::IDENTITY, keys: AnimKeys::Scale(vec![1.0, 2.0, 3.0, 4.0]) };
+        let first = track.pose_at(0.0);
+        for now in [0.0, 0.4, 7.7] {
+            assert_eq!(repair_idle_pose(&track, AnimMode::Off, true, now, None), first, "at {now}");
+        }
+        assert_ne!(repair_idle_pose(&track, AnimMode::Off, false, 0.4, None), first, "STA64's own content loops");
+        assert_ne!(repair_idle_pose(&track, AnimMode::Loop, true, 0.4, None), first, "`animation = 2` loops");
+        assert_eq!(repair_idle_pose(&track, AnimMode::Once, true, 0.4, None), once_pose(&track, None));
     }
 
     #[test]

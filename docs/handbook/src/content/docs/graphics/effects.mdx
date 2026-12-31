@@ -569,10 +569,9 @@ A ship or station of an original game keeps its model's repeating motion (a
 turning dish, a ring) still on its first key unless its ODF says otherwise:
 `animation = 2` loops every track of the model, `animation = 1` plays them once
 when the unit is finished and holds the last key, and 0, 3 or no key rests them.
-Any other value loops. A station that takes freighters loops while one is docked.
-The rocks of an asteroid field always loop, and so does map scenery for now
-(planets, nebulae, wrecks and other background objects): what the originals do
-there is not measured yet. A model that is no unit (an effect,
+Any other value loops. A station that takes freighters (a mining or trading station, a starbase, or
+one whose ODF names a `dockingHardpoint`) loops while one is docked.
+The rocks of an asteroid field always loop. A model that is no unit (an effect,
 a shot, the model viewer) loops as well, and so does every unit in STA64's own
 profile. The same in Armada I, Armada II, Fleet Operations and Roots; read from
 the executables, not measured.

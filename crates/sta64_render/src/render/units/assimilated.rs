@@ -5,7 +5,8 @@
 //! `race` when it is made, the race of the craft that boarded it after a capture, the race a mission script gives it.
 //! The original asks at every draw, so the look comes and goes with the race. It switches the look only where a
 //! craft is drawn with its class's own model; a model drawn for something else (a disguise, a picture of a class)
-//! keeps what the last craft of that class left there. STA64 draws such a model by the race of its class.
+//! keeps what the last craft of that class left there. STA64 draws a unit that shows another model (a disguise, a
+//! build visual) without the look, and a model that stands for no unit (a picture of a class) by its class's race.
 //!
 //! A model is built with or without the look ([`crate::render::model_scene::SpawnCtx::borg`]), so a unit whose race
 //! changes sides is drawn anew.
