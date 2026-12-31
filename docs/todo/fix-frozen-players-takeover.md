@@ -6,6 +6,7 @@
 - [?] The same with a frozen client the host drops by the button: the computer plays on from the moment of the drop.
 - [?] The yellow line at the top says "Dropped out: <name>. The computer plays on for them." on every peer.
 - [?] A guest that goes out of step after a drop and is repaired plays on in step, and the dropped player's ships keep being played by the computer.
+- [?] A guest leaves through the menu: the others read that the player left and that the computer plays on, at once. In a match of two the host does not win by the other leaving: it plays on against the computer.
 
 ## Follow-ups
 
@@ -17,3 +18,6 @@
 - [ ] The score screen and the Admiral's Log list a taken-over seat as its player, without saying that the computer finished the match.
 - [ ] Armada I and Native take over the same way. Whether a computer seat made mid-match meets every Armada I rule that is fixed at the start (alert defaults) is not checked.
 - [ ] A referee-run room was not tried with a takeover; the referee reads the same records, so nothing differs by reading.
+- [ ] A host that is itself repaired from a referee's state past the turn of a drop never reads `RouterEvent::SeatDropped`, so it starts no computer for that seat and its forces stand still. Start it from the router's seed after a repair (the same gap as the "Dropped out" line in `fix-frozen-players.md`).
+- [ ] A seat that loses its last unit between the host's decision and the turn of the drop is refused the takeover by the sim (a seat that lost takes no command), but the panel says that the computer plays on and the host runs a computer for it whose commands are refused. Read the seat's state when the drop takes effect.
+- [ ] How the skirmish computer copes with a seat it did not build is not measured beyond the `sta_ai` test on the two-base map: a seat without a base or builder, a seat in the middle of an attack, a seat in a mission with scripted sides. Play each once.

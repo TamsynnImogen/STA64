@@ -839,9 +839,12 @@ Every peer is untrusted, and so is anything relayed.
    - A match set up without computer players is treated the same.
    - Who runs the takeover: the host's computer player sends the seat's
      commands (sections 1 and 8).
-   - When a player counts as gone for good: when the grace period to rejoin
-     has run out, when the host stops waiting for them (section 8, "As
-     built"), or when they were removed for breaking the protocol.
+   - When a player counts as gone for good: when they left through the menu,
+     when the grace period to rejoin has run out, when the host stops waiting
+     for them (section 8, "As built"), or when they were removed for breaking
+     the protocol.
+   - The host's own seat is never taken over: the host leaving ends the game
+     for everyone, as before, and every other player reads that.
 6. **Desync diagnosis.** Should a desync also exchange a full state dump at
    the bad tick (bigger, but names the diverging entity), or are the two
    replays enough for v1?

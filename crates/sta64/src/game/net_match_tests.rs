@@ -799,6 +799,11 @@ fn a_guest_that_leaves_through_the_menu_is_dropped_without_a_wait() {
     let at = game(&apps[0]).tick();
     run_to(&mut apps, at + 300);
     assert!(assert_same_digests(&apps) > 50);
+    // The computer plays on for a player who left, as for one who was dropped.
+    for a in &apps {
+        assert_eq!(a.world().resource::<SimLink>().curr().ai_seats, [PlayerId(2)]);
+        assert!(said(a, "The computer plays on for Data"));
+    }
     rest.clear();
 }
 
