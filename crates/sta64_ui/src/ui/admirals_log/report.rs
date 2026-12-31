@@ -6,14 +6,14 @@ use std::fmt::Write;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sta_assets::cfg_h::CfgH;
-use sta_content::admirals_log::individual::{BuildRow, ShipClass, SortKey, filter_shows, sort_rows};
+use sta_content::admirals_log::individual::{BuildRow, BuildSort, ShipClass, filter_shows, sort_rows};
 use sta_content::def::LogOrigin;
 use sta_content::{ContentDb, ContentKey, RaceLogLabels};
 use sta_core::{EntityId, TeamId};
 use sta_sim::craft_names::CraftName;
 use sta_sim::event::{Departure, Removal, SimEvent};
 use sta_sim::replay::Replay;
-use sta_sim::view::{RefitRecord, UnitFlags, UnitView};
+use sta_sim::view::{RefitRecord, Relation, UnitFlags, UnitView};
 use sta_sim::world::EntityKind;
 use sta_sim::{Fixed, PlayerId, WorldView};
 
@@ -157,6 +157,18 @@ struct Ship {
     origin: LogOrigin,
     born: u64,
     end: Option<(u64, Fate)>,
+    /// The craft that destroyed it. A log saved before this was kept has none.
+    #[serde(default)]
+    killer: Option<Killer>,
+}
+
+/// The craft that destroyed a recorded ship, as the log knew it then.
+#[derive(Clone, Serialize, Deserialize)]
+struct Killer {
+    /// Its own name, empty when it has none.
+    name: String,
+    def: ContentKey,
+    owner: PlayerId,
 }
 
 /// A live ship and the entry it goes by.
@@ -248,9 +260,13 @@ pub(super) struct Report {
     pub(super) title: String,
     pub(super) result: Option<&'static str>,
     pub(super) local: PlayerId,
+    /// A campaign mission: the player buttons then say how each side stands to the player.
+    pub(super) campaign: bool,
     pub(super) tick: u64,
     from_tick: u64,
     players: BTreeMap<PlayerId, Seat>,
+    /// How the local player stands to each other seat, as the last world looked at had it.
+    relations: BTreeMap<PlayerId, Relation>,
     weights: Weights,
     /// The seats' Score screen figures, built when the log opens (the engine builds them at dialog
     /// start); `None` until then.
@@ -266,6 +282,8 @@ pub(super) struct Report {
     names: BTreeMap<ContentKey, String>,
     /// Each unit definition's base ODF name, which the Ships screen looks its picture up by.
     bases: BTreeMap<ContentKey, String>,
+    /// Each unit definition's ship class, which the Tally screen has a row for.
+    words: BTreeMap<ContentKey, ShipClass>,
     ships: BTreeMap<EntryId, Ship>,
     /// Every live ship or station the log knows. Two ships share an entry when a replacement weapon
     /// keeps its owner and does not register the result.
@@ -356,9 +374,28 @@ pub(super) struct ShipEntry {
     pub recycled_key: String,
 }
 
+/// The craft that destroyed a ship, for the lines that end its entry.
+pub(super) struct Destroyer {
+    /// Its own name, empty when it has none.
+    pub name: String,
+    /// Its class as its ODF names it: a string-table key or the text itself.
+    pub class: String,
+    /// The name of its side.
+    pub side: String,
+}
+
+/// What a player button's second line says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SecondLine {
+    /// The team label and the seat's team number, counted from one.
+    Team(u32),
+    /// How the local player stands to the seat; `None` when the local player has no seat.
+    Standing(Option<Relation>),
+}
+
 pub(super) enum ShipEnd {
-    /// Destroyed, by the named seat when an enemy did.
-    Destroyed(Option<String>),
+    /// Destroyed, by the craft named when the log has one.
+    Destroyed(Option<Destroyer>),
     Recycled,
     /// Turned into, joined to or split into other ships.
     Became(LogOrigin),
@@ -401,9 +438,14 @@ impl ShipEntry {
     }
 
     /// The entry's text lines: the names, how it came, and how it ended (a ship that was removed or
-    /// replaced without a trace has no line for that).
+    /// replaced without a trace has no line for that; the craft that destroyed it takes a second line).
     pub(super) fn line_count(&self) -> usize {
-        1 + usize::from(self.says_origin()) + usize::from(!matches!(self.end, None | Some((_, ShipEnd::Gone))))
+        let end = match self.end {
+            None | Some((_, ShipEnd::Gone)) => 0,
+            Some((_, ShipEnd::Destroyed(Some(_)))) => 2,
+            Some(_) => 1,
+        };
+        1 + usize::from(self.says_origin()) + end
     }
 }
 
@@ -416,8 +458,9 @@ pub(super) struct BattleRow {
     pub enemy: u32,
 }
 
-/// One Tally screen row.
+/// One Tally screen row: a ship class, not a unit type (read from the executable, static).
 pub(super) struct TallyRow {
+    /// The class's string-table key.
     pub class: String,
     pub built: u32,
     pub lost: u32,
@@ -482,7 +525,7 @@ impl Report {
     pub(super) fn new(view: &WorldView, db: &ContentDb, title: String, local: PlayerId, replay: Option<&Replay>, cfg: Option<&CfgH>) -> Self {
         let weights = cfg.map_or_else(Weights::builtin, Weights::from_cfg);
         let mut report = Self {
-            title, result: None, local, tick: view.tick, from_tick: view.tick,
+            title, result: None, local, campaign: false, tick: view.tick, from_tick: view.tick, relations: BTreeMap::new(),
             players: view.players.iter().filter(|p| p.id.is_player()).map(|p| {
                 let race = replay.and_then(|r| r.players.iter().find(|s| s.id == p.id)).map(|s| s.race.as_str()).unwrap_or("");
                 // The plain player name: the classic player buttons show only it.
@@ -491,7 +534,7 @@ impl Report {
             }).collect(),
             weights, built: None, history: VecDeque::new(), next_sample: view.tick,
             sample_ticks: sample_ticks(cfg), base_sample_ticks: sample_ticks(cfg), snapshots: Vec::new(),
-            names: BTreeMap::new(), bases: BTreeMap::new(), ships: BTreeMap::new(), holders: BTreeMap::new(), last_row: newest_row(view), battles: Vec::new(), hits: BTreeMap::new(), labels: BTreeMap::new(),
+            names: BTreeMap::new(), bases: BTreeMap::new(), words: BTreeMap::new(), ships: BTreeMap::new(), holders: BTreeMap::new(), last_row: newest_row(view), battles: Vec::new(), hits: BTreeMap::new(), labels: BTreeMap::new(),
             resources: std::array::from_fn(|i| db.resources().name(i).to_owned()),
         };
         report.refresh(view, db, true);
@@ -535,12 +578,18 @@ impl Report {
 
     fn name_def(&mut self, db: &ContentDb, key: ContentKey) {
         self.bases.entry(key).or_insert_with(|| db.name(key).unwrap_or_default().to_owned());
+        if let Some(unit) = db.unit(key) {
+            self.words.entry(key).or_insert_with(|| ShipClass::of_def(unit, db.profile(), EntityKind::of_def(unit) == EntityKind::Station));
+        }
         self.names.entry(key).or_insert_with(|| db.unit(key).and_then(|d| d.raw.quoted("unitName"))
             .filter(|s| !s.trim().is_empty()).or_else(|| db.name(key)).unwrap_or("Unit").to_owned());
     }
 
     pub(super) fn refresh(&mut self, view: &WorldView, db: &ContentDb, sample: bool) {
         self.tick = view.tick;
+        if let Some(local) = view.players.iter().find(|p| p.id == self.local) {
+            self.relations = local.relations.iter().copied().collect();
+        }
         for (id, seat) in &mut self.players {
             for group in &mut seat.fleet { group.active = 0; }
             for class in seat.classes.values_mut() { class.active = 0; }
@@ -734,6 +783,8 @@ impl Report {
                             seat.classes.entry(listed).or_default().destroyed += 1;
                         }
                     }
+                    let killer = by.and_then(|by| self.killer(before, view, db, by));
+                    if let Some(ship) = self.holders.get(&id).and_then(|h| self.ships.get_mut(&h.entry)) { ship.killer = killer; }
                     self.end(id, view.tick, Fate::Destroyed(attacker));
                     if let Some(unit) = before.unit(id) {
                         let marker = battle_marker(before, db, unit.pos);
@@ -855,7 +906,7 @@ impl Report {
             }
         }
         self.name_def(db, def);
-        self.ships.insert(id, Ship { owner, def, name: String::new(), class, built, origin, born: tick, end: None });
+        self.ships.insert(id, Ship { owner, def, name: String::new(), class, built, origin, born: tick, end: None, killer: None });
     }
 
     /// Opens the entry of a ship that came of others. The engine counts its built ships from the
@@ -908,6 +959,22 @@ impl Report {
     fn end(&mut self, id: EntityId, tick: u64, fate: Fate) {
         let Some(holder) = self.holders.remove(&id) else { return };
         if let Some(ship) = self.ships.get_mut(&holder.entry) { ship.end = Some((tick, fate)); }
+    }
+
+    /// The craft `by` as the entry of a ship it destroyed names it: by the name, class and side of the entry it goes by,
+    /// else as the world shows it. A killer that is no ship or station of a seat is not named: the engine names only a
+    /// craft it keeps a record of (read from the executable, static).
+    fn killer(&mut self, before: &WorldView, view: &WorldView, db: &ContentDb, by: EntityId) -> Option<Killer> {
+        if let Some(ship) = self.holders.get(&by).and_then(|h| self.ships.get(&h.entry)) {
+            return Some(Killer { name: ship.name.clone(), def: ship.def, owner: ship.owner });
+        }
+        let world = if before.unit(by).is_some() { before } else { view };
+        let unit = world.unit(by)?;
+        if bucket(db, unit.def).is_none() || !self.players.contains_key(&unit.owner) { return None; }
+        self.name_def(db, unit.def);
+        let name = craft_names::given(world, by).map(str::to_owned)
+            .or_else(|| craft_names::pool_name(db.unit(unit.def)?, world.craft_name(by))).unwrap_or_default();
+        Some(Killer { name, def: unit.def, owner: unit.owner })
     }
 
     /// The class of the entry a live ship goes by.
@@ -1060,6 +1127,22 @@ impl Report {
         self.players.get(&id).map(|s| s.team)
     }
 
+    /// A player button's second line. A campaign mission, and any match without teams, says how the local player
+    /// stands to the seat; a skirmish or network match with teams names the seat's team (read from the executable,
+    /// static). A match has teams here when two seats share one, and the local seat stands to itself as an ally:
+    /// both are STA64's reading of its own setup (I). The engine leaves the line of a seat without a start position
+    /// empty; every STA64 seat has one.
+    pub(super) fn second_line(&self, id: PlayerId) -> SecondLine {
+        let teams = self.players.values().any(|a| self.players.values().filter(|b| b.team == a.team).count() > 1);
+        if !self.campaign && teams {
+            return SecondLine::Team(self.team(id).map_or(0, |t| u32::from(t.0) + 1));
+        }
+        if !self.players.contains_key(&self.local) { return SecondLine::Standing(None); }
+        let same_team = self.team(id) == self.team(self.local);
+        let unsaid = if same_team { Relation::Ally } else { Relation::Enemy };
+        SecondLine::Standing(Some(if id == self.local { Relation::Ally } else { self.relations.get(&id).copied().unwrap_or(unsaid) }))
+    }
+
     /// The cells of a table screen (Score, Military, Economy), one row per seat, one text per column in
     /// the engine's column order; empty for the other screens. `text(key, fallback)` gives a game string.
     /// Cell lines name each figure with the engine's own string keys (lookup names; read from the
@@ -1132,7 +1215,9 @@ impl Report {
             origin: s.origin,
             born: s.born,
             end: s.end.map(|(tick, fate)| (tick, match fate {
-                Fate::Destroyed(by) => ShipEnd::Destroyed(by.map(|id| self.seat_name(id))),
+                Fate::Destroyed(_) => ShipEnd::Destroyed(s.killer.as_ref().map(|k| Destroyer {
+                    name: k.name.clone(), class: self.class_name(k.def), side: self.seat_name(k.owner),
+                })),
                 Fate::Recycled => ShipEnd::Recycled,
                 Fate::Became(how) => ShipEnd::Became(how),
                 Fate::Taken(by, how) => ShipEnd::Taken(self.seat_name(by), how),
@@ -1144,8 +1229,8 @@ impl Report {
         }).collect()
     }
 
-    /// The Build screen's rows: one per class the seat built, sorted by the key.
-    pub(super) fn build_rows(&self, player: PlayerId, sort: SortKey) -> Vec<BuildRow> {
+    /// The Build screen's rows: one per class the seat built, sorted as the screen is.
+    pub(super) fn build_rows(&self, player: PlayerId, sort: BuildSort) -> Vec<BuildRow> {
         let Some(seat) = self.players.get(&player) else { return Vec::new() };
         let mut rows: Vec<_> = seat.classes.iter().filter(|(_, t)| t.built > 0 || t.lost > 0)
             .map(|(&def, t)| BuildRow { class: self.class_name(def), stardate: t.first.unwrap_or(u64::MAX), built: t.built, lost: t.lost })
@@ -1170,12 +1255,21 @@ impl Report {
         }).rev().collect()
     }
 
-    /// The Tally screen's rows: one per class the seat owns or has owned.
+    /// The Tally screen's rows: one per ship class the seat owns or has owned a unit of, in the order of the class
+    /// words. The engine's rows are its ship classes, each named by its own string-table key (read from the
+    /// executable, static); which classes it lists for a seat that never had one of them is not read (N).
     pub(super) fn tally_rows(&self, player: PlayerId) -> Vec<TallyRow> {
         let Some(seat) = self.players.get(&player) else { return Vec::new() };
-        seat.classes.iter().filter(|(_, t)| t.active > 0 || t.built > 0 || t.lost > 0 || t.kills > 0)
-            .map(|(&def, t)| TallyRow { class: self.class_name(def), built: t.built, lost: t.lost, kills: t.kills, destroyed: t.destroyed })
-            .collect()
+        let mut rows: BTreeMap<ShipClass, TallyRow> = BTreeMap::new();
+        for (def, t) in seat.classes.iter().filter(|(_, t)| t.active > 0 || t.built > 0 || t.lost > 0 || t.kills > 0) {
+            let Some(&class) = self.words.get(def) else { continue };
+            let row = rows.entry(class).or_insert_with(|| TallyRow { class: class.text_key().to_owned(), built: 0, lost: 0, kills: 0, destroyed: 0 });
+            row.built += t.built;
+            row.lost += t.lost;
+            row.kills += t.kills;
+            row.destroyed += t.destroyed;
+        }
+        rows.into_values().collect()
     }
 
     /// The Tally screen's effectiveness: kills as a share of kills and losses, the class with the most
@@ -1239,9 +1333,27 @@ impl Report {
                 ]
             }
             Tab::Timeline => self.samples(player).rev().map(|(tick, n)| row(&clock(tick), format!("{n} build cost of live ships and stations"))).collect(),
-            Tab::Ships | Tab::Tally => seat.classes.iter()
-                .filter(|(_, t)| tab == Tab::Tally || t.active > 0)
-                .map(|(&def, t)| row(name(def), active(t))).collect(),
+            // One row per ship, by its own name, as the Ships screen of the classic looks lists them. The words are
+            // STA64's own.
+            Tab::Ships => self.ships(player, 0).into_iter().map(|ship| {
+                let label = if ship.name.is_empty() { ship.class.clone() } else { format!("{} ({})", ship.name, ship.class) };
+                let mut detail = format!("from {}", clock(ship.born));
+                let end = match &ship.end {
+                    None | Some((_, ShipEnd::Gone)) => None,
+                    Some((tick, ShipEnd::Destroyed(Some(by)))) => {
+                        let who = if by.name.is_empty() { by.class.clone() } else { format!("{} ({})", by.name, by.class) };
+                        Some((tick, format!("destroyed by {who}, {}", by.side)))
+                    }
+                    Some((tick, ShipEnd::Destroyed(None))) => Some((tick, "destroyed".to_owned())),
+                    Some((tick, ShipEnd::Recycled)) => Some((tick, "recycled".to_owned())),
+                    Some((tick, ShipEnd::Became(_))) => Some((tick, "became another ship".to_owned())),
+                    Some((tick, ShipEnd::Taken(by, _))) => Some((tick, format!("taken by {by}"))),
+                    Some((tick, ShipEnd::Salvaged)) => Some((tick, "towed away".to_owned())),
+                };
+                if let Some((tick, how)) = end { let _ = write!(detail, "{SEPARATOR}{how} {}", clock(*tick)); }
+                (label, detail)
+            }).collect(),
+            Tab::Tally => seat.classes.iter().map(|(&def, t)| row(name(def), active(t))).collect(),
             Tab::Battles | Tab::Build => self.history.iter().rev()
                 .filter(|e| (e.owner == player || e.attacker == Some(player))
                     && matches!((tab, e.kind), (Tab::Build, EntryKind::Build | EntryKind::Colony) | (Tab::Battles, EntryKind::Loss)))
