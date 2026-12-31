@@ -872,7 +872,7 @@ pub(crate) fn clear_match(
     }
 }
 
-/// The gate under `root` that hides a nebula, asteroid field, planet or backdrop object while the local player's side
+/// The gate under `root` that hides a nebula, asteroid field or planet while the local player's side
 /// has never had it in sight (#1146): `o` is the map's object, `radius` its footprint. A nebula or field
 /// (`kind` given) has the region of the map at its place, or one made for it (decided by its own footprint, like a
 /// planet; interim: the research does not say how an object with no region is decided). `hidden`: the gate starts
@@ -888,8 +888,7 @@ fn sight_gate(
 ) -> Entity {
     let (x, z) = (o.transform[9], o.transform[11]);
     let region = kind.map(|k| regions.region_or_add(k, x, z, radius));
-    // The light of the hull and rock models under the gate out of sight: a planet's measured fraction (also for a
-    // backdrop object, interim: its own is not read), a field's rocks
+    // The light of the hull and rock models under the gate out of sight: a planet's measured fraction, a field's rocks
     // the interim one, a nebula has none (its puffs and gas are dimmed by their own paths).
     let ghost = match kind {
         None => crate::render::fog_objects::ghost::planet_linear(),
@@ -1158,7 +1157,7 @@ impl CameraLimits {
     }
 }
 
-/// A planet, backdrop object or asteroid field the local player's side has seen before and does not have in sight stands still
+/// A planet or asteroid field the local player's side has seen before and does not have in sight stands still
 /// (rule: read from the executable, static; #1146): everything under its gate that spins or turns gets
 /// [`SpinPaused`](crate::render::spin::SpinPaused) while the gate carries [`OutOfSight`](crate::render::fog_objects::OutOfSight).
 #[allow(clippy::type_complexity)]
@@ -1743,8 +1742,6 @@ fn rebuild(
         let nebula = odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("nebula_obj"));
         let parent = if nebula {
             sight_gate(&mut commands, root, &mut fog_regions, Some(sta_content::RegionKind::Nebula), o, crate::ui::radar_layers::nebula_draw_radius(odf), gates_start_hidden)
-        } else if background_obj && crate::render::fog_objects::backdrops_need_sight(content.profile()) {
-            sight_gate(&mut commands, root, &mut fog_regions, None, o, def.class_radius().to_f32(), gates_start_hidden)
         } else {
             root
         };

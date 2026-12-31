@@ -23,8 +23,9 @@
 //! shroud lifted, `lifted` counts every cell as explored, so an object never seen reads `Remembered`,
 //! not `Never`; and a script that clears the shroud resets the explored memory, which turns
 //! remembered objects back into never-seen ones.
-//! The backdrop (`background_obj`: suns, background planets, wrecks, gates) follows the same rule in the Armada II
-//! family ([`backdrops_need_sight`]).
+//! The backdrop (`background_obj`: suns, background planets) is always drawn: the original draws it in its
+//! background pass through the same sight test, but keeps no last-seen copy of it, and what a player then sees of a
+//! sun out of sight is not measured, so STA64 does not hide it (read from the executable, static; see the TODO file).
 //!
 //! Armada I asks the middle of every object, also of a large one ([`footprint`]).
 //! In a cutscene (the cinematic view) every object counts as in sight, no layer being drawn.
@@ -75,19 +76,6 @@ pub fn footprint(profile: Option<Profile>, radius: f32) -> f32 {
         Some(Profile::Sta1Classic) => 0.0,
         // The circle, above the grid's threshold (read from the executable, static); Native keeps STA64's own circle.
         Some(Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 | Profile::Native) | None => radius,
-    }
-}
-
-/// Whether a backdrop object (`background_obj`) is hidden until the local player's side has seen it, and a still copy
-/// out of its sight.
-pub fn backdrops_need_sight(profile: Profile) -> bool {
-    match profile {
-        // Drawn in the background pass through the same sight test as every object (read from the executable, static).
-        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
-        // Not read: interim, always drawn.
-        Profile::Sta1Classic => false,
-        // STA64's own choice.
-        Profile::Native => false,
     }
 }
 

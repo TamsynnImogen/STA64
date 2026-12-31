@@ -6,7 +6,6 @@ Nothing here is measured in a running game.
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
 | resource moon (`classLabel = scrap`) while it is mined | Sta2Classic, Fo3, FleetOps4, Fo4 | full size and full glow until it is gone | drawn down to half its size, and its glow shell darker, by the share that is left; a script's scale does not apply to it | the engine sets both from the share every update |
-| `background_obj` never in sight | Sta2Classic, Fo3, FleetOps4, Fo4 | always drawn | not drawn until its place was in sight; out of sight again a dimmed, still copy | the engine draws it through the same sight test as every object |
 | large nebulae, asteroid fields and planets in the fog | Sta1Classic | in sight by any part of their circle | in sight by their middle | that game asks the middle of every object |
 | `cfgSTRATEGIC_GRID_RENDER`, `cfgTACTICAL_GRID_RENDER` missing | all but Native | no map grid | the map grid shows | the mode stays at its zero start, the grid (Armada I: the grid starts shown) |
 | colour of the map grid | Fo3, FleetOps4, Fo4 | stock Armada II's yellow | dark blue | the hooks set their own colour |
