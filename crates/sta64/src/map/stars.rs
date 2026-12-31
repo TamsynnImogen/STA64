@@ -82,7 +82,6 @@ mod tests {
     fn app(profile: Profile) -> (App, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("sta64-star-shell-{profile:?}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("misc")).unwrap();
         std::fs::create_dir_all(dir.join("textures/RGB")).unwrap();
         // An uncompressed 2x2 TGA.
         let mut tga = vec![0u8, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 24, 0];
@@ -92,7 +91,7 @@ mod tests {
         for (row, max) in [(0, 10), (1, 20), (2, 30), (3, 40), (4, 50)] {
             cfg += &format!("float DETAIL_{row}_STARFIELD_MAX_STAR_COUNT = {max}.0;\n");
         }
-        std::fs::write(dir.join("misc/ART_CFG.h"), cfg).unwrap();
+        std::fs::write(dir.join("ART_CFG.h"), cfg).unwrap();
         let mut vfs = sta_vfs::Vfs::default();
         vfs.push_dir("made".into(), dir.clone()).unwrap();
         let table = sta_assets::a2fmt::spr::SpriteTable::load("sprites.spr", |_| Some(b"sprite_table\n@tmaterial=additive\n@reference=128\nbstar.0 fxstar 0 0 16 16\n".to_vec()));
