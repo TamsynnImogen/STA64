@@ -371,9 +371,8 @@ fn event_texts(mut shown: MessageReader<EventShown>, strings: Option<Res<crate::
 /// The notice for a move order that names craft whose engines are offline, if it does (#1031, point 2): one
 /// notice per order, naming the craft when it is one and counting them otherwise.
 ///
-/// STA64's own hint, not the original's: the original's reaction to such an order was not measured (it accepts
-/// and keeps the order, and says nothing the notes record). It is shown in STA64's own HUD only
-/// ([`engines_offline_hint`]).
+/// STA64's own hint, not the original's: the Armada II family shows the refusal cursor and has the computer speak
+/// (`sta_sim::context::move_refused`). It is shown in STA64's own HUD only ([`engines_offline_hint`]).
 pub fn engines_offline_notice(view: &sta_sim::WorldView, units: &[sta_sim::EntityId], name: impl Fn(&UnitView) -> String) -> Option<Notice> {
     let off: Vec<&UnitView> = units
         .iter()
@@ -387,10 +386,9 @@ pub fn engines_offline_notice(view: &sta_sim::WorldView, units: &[sta_sim::Entit
     })
 }
 
-/// A move order given to a craft whose engines are offline raises the hint once, in STA64's own HUD only. The
-/// stock HUD mode (every [`UiProfile`](super::profile::UiProfile) but the own one) adds nothing: what the
-/// original shows for such an order is not measured, and the stock look never carries STA64's additions
-/// (ADR 0008). The hint reads the unit's state from the view and does not depend on the sim's
+/// A move order given to a craft whose engines are offline, or refused for that, raises the hint once, in STA64's own HUD only. The
+/// stock HUD mode (every [`UiProfile`](super::profile::UiProfile) but the own one) adds nothing: the
+/// stock look never carries STA64's additions (ADR 0008). The hint reads the unit's state from the view and does not depend on the sim's
 /// `engines_off_drift` switch: with it off the craft stops where it is, and its engines are as offline.
 fn engines_offline_hint(
     mut issued: MessageReader<crate::sim_link::OrderIssued>,
@@ -406,7 +404,7 @@ fn engines_offline_hint(
         return;
     };
     for order in issued.read() {
-        if order.kind != crate::sim_link::OrderKind::Move {
+        if !matches!(order.kind, crate::sim_link::OrderKind::Move | crate::sim_link::OrderKind::Refused) {
             continue;
         }
         if let Some(n) = engines_offline_notice(link.curr(), &order.units, |u| name_of(db.as_deref(), u)) {

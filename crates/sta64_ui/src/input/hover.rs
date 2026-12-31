@@ -1,4 +1,5 @@
-//! The live unit under the map cursor, independent of the current selection.
+//! The live unit under the map cursor, independent of the current selection, and what a click, an order, an armed
+//! pick and the cursor take from it ([`Pointed`]).
 
 use bevy::prelude::*;
 use sta_sim::EntityId;
@@ -31,10 +32,29 @@ pub type HoverUnits<'w, 's> = Query<
     ),
 >;
 
-/// Whether the content follows the original's hover rule ([`super::hover_pick`]): the stock Armada II profile,
-/// for which it was read from the executable (static), and the profiles that run on the same engine line (the
-/// Fleet Operations family), INTERIM: not read for those, they follow the stock reading. Armada I, STA64's own
-/// content and a mount with no content keep the pick by ray that was there before.
+/// The object the pointer is on, for everything that asks: a click, an order, an armed pick and the cursor. The
+/// Armada II family has one answer for all of them, the hovered object, so the ringed unit is the one that is
+/// clicked (read from the executables, static). Elsewhere it is the pick by ray.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct Pointed<'w, 's> {
+    hovered: Option<Res<'w, HoveredUnit>>,
+    pub units: Targetable<'w, 's>,
+}
+
+impl Pointed<'_, '_> {
+    pub fn unit(&self, content: Option<&sta_content::ContentDb>, aim: AimState, eligible: impl Fn(EntityId) -> bool) -> Option<EntityId> {
+        match &self.hovered {
+            // An object that began to die since it was hovered is no longer there to click.
+            Some(hovered) if follows_original_pick(content) => hovered.0.filter(|&id| eligible(id)),
+            // No hover (a headless run without the HUD): the ray for every content.
+            _ => unit_under_where(aim.cursor, aim.ray, &self.units, eligible),
+        }
+    }
+}
+
+/// Whether the content follows the original's hover rule ([`super::hover_pick`]): stock Armada II, the Fleet
+/// Operations engines and Roots, which run the same routines (read from the executables, static). Armada I (not
+/// read), STA64's own content and a mount with no content keep the pick by ray that was there before.
 pub fn follows_original_pick(content: Option<&sta_content::ContentDb>) -> bool {
     content.is_some_and(|c| c.profile().is_armada2())
 }
@@ -115,7 +135,7 @@ fn candidates(aim: &AimState, link: &SimLink, feed: &HudFeed, units: &HoverUnits
         if let Some(s) = strategic.filter(|s| s.symbol) {
             if s.shown > 0.5 {
                 let half = Vec2::splat(s.size_px * 0.6);
-                out.push(Candidate { id, centre: s.screen, radius: half.x, rect: Rect::from_center_half_size(s.screen, half), speed });
+                out.push(Candidate { id, centre: s.screen, radius: half.x, rect: Rect::from_center_half_size(s.screen, half), speed, nebula: false });
             }
             continue;
         }
@@ -129,7 +149,9 @@ fn candidates(aim: &AimState, link: &SimLink, feed: &HudFeed, units: &HoverUnits
         let radius_px = aim.project(centre_world + right * radius).map_or(0.0, |p| p.distance(centre));
         let rect = project_bounds(model, gt.to_matrix(), aim.clip_from_world, aim.size)
             .map_or_else(|| Rect::from_center_half_size(centre, Vec2::splat(radius_px)), |(r, _)| r);
-        out.push(Candidate { id, centre, radius: radius_px, rect, speed });
+        let class = link.curr().unit(id).zip(feed.content.as_deref()).and_then(|(u, db)| db.unit(u.def)).map(|d| d.class.0.as_str());
+        let nebula = matches!(class, Some("nebula_obj" | "latinum"));
+        out.push(Candidate { id, centre, radius: radius_px, rect, speed, nebula });
     }
     out
 }

@@ -183,6 +183,9 @@ pub struct WorldView {
     /// its own.
     #[serde(default)]
     pub launching_yards: Vec<EntityId>,
+    /// Craft a yard is taking apart, from the moment the yard starts, ascending id. Derived; no state of its own.
+    #[serde(default)]
+    pub recycled_at_yard: Vec<EntityId>,
     /// Craft a weapon enhancer or a sensor scrambler aura reaches this tick, ascending by craft then kind: the wave
     /// lights the renderer draws on their hulls. Derived from the special-weapon effects; presentation only.
     #[serde(default)]

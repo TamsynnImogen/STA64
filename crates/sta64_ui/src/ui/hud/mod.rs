@@ -65,7 +65,7 @@ use sta_sim::{ContentKey, EntityId, Vec3 as SimVec3};
 
 use model::{Models, TargetMode, models};
 use panels::{GridPanel, InfoPanel, ResourceStrip};
-use pick::{armed_cursor, armed_from_minimap, enemy_target, ground_point, hand_patrol_pick, place_on_click, special_target_orders, target_mode_available, target_user};
+use pick::{armed_cursor, armed_from_minimap, drop_on_new_selection, enemy_target, ground_point, hand_patrol_pick, place_on_click, special_target_orders, target_mode_available, target_user};
 use press::press;
 pub use layout::{HudLayout, InfoHeight};
 pub use model::{Act, HudFeed, Page};
@@ -283,6 +283,10 @@ impl Plugin for HudPlugin {
                     .run_if(not(crate::shared::run::cutscene_running)),
             ).chain().after(bevy::input::InputSystems).after(crate::input::input_map::track_double_clicks).after(crate::shared::text_entry::TextEntryKeys))
             .add_systems(Update, (pointer, special_hotkeys::sync_controls).before(GameSet::Input))
+            // Before this frame's click asks what the pointer is on.
+            .add_systems(Update, crate::input::hover::track.run_if(not(resource_exists::<ExternalFeed>))
+                .in_set(GameSet::Input).in_set(crate::app::InputStep::Orders)
+                .after(crate::input::orders::aim).before(crate::input::select::select_keys))
             .add_systems(Update, (stock::range_rings::circles.pipe(stock::range_rings::draw), stock::draw_fire_arcs)
                 .run_if(resource_exists::<bevy::gizmos::config::GizmoConfigStore>))
             .add_systems(
@@ -311,10 +315,10 @@ impl Plugin for HudPlugin {
                         .after_weak(super::radar_ping::PingUpdate), stock::buttons::apply_more).chain().run_if(avatar::closed).run_if(crate::shared::run::play_mode),
                     panels::update_values.before(super::theme::WidgetPaint),
                     (avatar::press, host).chain().run_if(crate::shared::run::play_mode),
-                    crate::input::hover::track.run_if(not(resource_exists::<ExternalFeed>)),
                     stock::infobar::update,
                     stock::apply_cinematic_switch,
                     (
+                        drop_on_new_selection,
                         press.run_if(not(crate::shared::run::cutscene_running))
                             .run_if(not(in_state(crate::app::AppState::Loading))),
                         status_gpu::press_queue,

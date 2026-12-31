@@ -11,7 +11,8 @@ use sta_sim::command::Order;
 use crate::ui::hud::model::TargetMode;
 
 use super::orders::Aim;
-use super::select::{Targetable, own_selection, pickable, unit_under_where};
+use super::hover::Pointed;
+use super::select::{own_selection, pickable};
 use crate::sim_link::{ContentRes, Selection, SimLink};
 
 // The rule (the originals' group vote) lives in the sim crate, where the
@@ -38,6 +39,8 @@ pub(crate) struct Situation<'a> {
     pub over_hud: bool,
     /// A HUD pick is armed: the mode and whether the click would give an order (the HUD's own rule).
     pub armed: Option<(TargetMode, bool)>,
+    /// The content has Armada II's cursor table ([`crate::ui::cursor::has_a2_table`]).
+    pub a2_table: bool,
     /// The selection holds own units (a foreign unit inspected alone is not a selection to order with).
     pub own_selected: bool,
     /// The order the right-click gives on the unit under the pointer, from the group vote.
@@ -46,12 +49,17 @@ pub(crate) struct Situation<'a> {
     /// unit is not a builder that is busy building (the sim's `BUILDING` flag), and the pointer has an
     /// order point (`input::where_point`).
     pub moves: bool,
-    /// The click on open ground would be a warp move (`orders::world_warp`: Alt held, on Armada II
+    /// The move is refused: no selected craft can fly (`sta_sim::context::move_refused`).
+    pub move_refused: bool,
+    /// The right-click on the planet under the pointer is a refused Colonize
+    /// (`sta_sim::context::colonize_refused`).
+    pub colonize_refused: bool,
+    /// The click on open ground would be a warp move (`orders::world_warp`: Alt held, on Armada II-family
     /// content, and warp on offer: `sim_link::warp_allowed`; with the queue modifier it is a queued warp move).
     pub warp: bool,
     /// The pointer is over the minimap's square (it is HUD, but its right-click is an order).
     pub minimap: Option<MinimapPointer>,
-    /// The right-click on a gate gives the move onto it but not the gate's own action: Roots'
+    /// The right-click on a gate gives the move onto it but not the gate's own action: its
     /// entry check refuses every selected mover (`sta_sim::context::gate_action_on_offer`).
     pub plain_gate: bool,
 }
@@ -91,6 +99,7 @@ pub(crate) fn decide(s: &Situation) -> &'static str {
     // panel's arrow (no selection: measured; a strip or armed pick: the click does nothing).
     if let Some(m) = s.minimap {
         return match (s.own_selected && m.inside_map && s.armed.is_none(), m.movers, m.plain) {
+            (true, true, _) if s.move_refused => "c_nomove",
             (true, true, false) => "c_warp",
             (true, true, true) => "c_move",
             _ => DEFAULT,
@@ -100,10 +109,13 @@ pub(crate) fn decide(s: &Situation) -> &'static str {
         return DEFAULT;
     }
     if let Some((mode, valid)) = s.armed {
-        return crate::ui::hud::armed_cursor_name(mode, valid);
+        return crate::ui::hud::armed_cursor_name(s.a2_table, mode, valid);
     }
     if !s.own_selected {
         return "c_select";
+    }
+    if s.colonize_refused {
+        return "c_nocolonize";
     }
     match s.hover {
         Some(Order::Attack { .. }) => "c_attack",
@@ -111,14 +123,16 @@ pub(crate) fn decide(s: &Situation) -> &'static str {
         Some(Order::Repair { .. }) => "c_repair",
         // The armed Colonize command's cursor (read from the executable, static).
         Some(Order::Colonize { .. }) => "c_colonize",
-        // A wormhole is the one target `context_order` answers with a move; Roots shows the
-        // plain move cursor to a selection its entry check refuses (read from the executable, static).
+        Some(Order::Move { .. }) if s.move_refused => "c_nomove",
+        // A wormhole is the one target `context_order` answers with a move; a selection its
+        // entry check refuses gets the plain move cursor (read from the executable, static).
         Some(Order::Move { .. }) if s.plain_gate => "c_move",
         Some(Order::Move { .. }) => "c_wormin",
         // Alt over a place a selected own craft would be moved to: the warp cursor (read from the
         // executable, static). INTERIM, narrowest reading: only where the plain cursor would be
         // `c_move`, so any mover counts (as on the minimap), and a wormhole or a target with an
         // order of its own keeps its cursor.
+        _ if s.moves && s.move_refused => "c_nomove",
         _ if s.moves && s.warp => "c_warp",
         _ if s.moves => "c_move",
         _ => "c_select",
@@ -130,7 +144,7 @@ pub(crate) fn decide(s: &Situation) -> &'static str {
 #[allow(clippy::too_many_arguments)] // Bevy injects these system parameters.
 pub fn cursor(
     aim: Res<Aim>,
-    units: Targetable,
+    pointed: Pointed,
     selection: Res<Selection>,
     link: Res<SimLink>,
     content: Option<Res<ContentRes>>,
@@ -149,31 +163,35 @@ pub fn cursor(
     // cursor stays the arrow: the selection is kept, inert, and the cursor reads it again afterwards.
     let cutscene = crate::shared::run::cutscene_running(cine);
     let own = if cutscene { Vec::new() } else { own_selection(&selection, &link) };
-    let icon = aim.0.filter(|_| !own.is_empty()).and_then(|a| unit_under_where(a.cursor, a.ray, &units, |t| pickable(link.curr(), local.as_deref().and_then(|l| l.0), t))).and_then(|t| {
-        context_order(content.as_deref().map(|c| &*c.0), link.curr(), link.player(), &own, t)
-    });
+    let db = content.as_deref().map(|c| &*c.0);
+    let target = aim.0.filter(|_| !own.is_empty()).and_then(|a| pointed.unit(db, a, |t| pickable(link.curr(), local.as_deref().and_then(|l| l.0), t)));
+    let icon = target.and_then(|t| context_order(db, link.curr(), link.player(), &own, t));
     // Stationary builders take no order from a right-click (a rally is set only by the armed Rally
     // command): nothing is moved, so the cursor is the one of a click that gives nothing.
-    let passive = rally_builders(content.as_deref().map(|c| &*c.0), link.curr(), link.player(), &own);
+    let passive = rally_builders(db, link.curr(), link.player(), &own);
     // The move `orders::order` would give: units that are not busy building, to the order point.
     let movers: Vec<sta_sim::EntityId> = own.iter().copied().filter(|_| !passive).filter(|&id| link.curr().unit(id).is_some_and(|u| !u.flags.contains(sta_sim::view::UnitFlags::BUILDING))).collect();
-    let can_warp = super::orders::movers_can_warp(content.as_deref().map(|c| &*c.0), link.curr(), &movers);
+    let move_refused = sta_sim::context::move_refused(db, link.curr(), &movers);
+    let colonize_refused = target.is_some_and(|t| sta_sim::context::colonize_refused(db, link.curr(), &own, t));
+    let can_warp = super::orders::movers_can_warp(db, link.curr(), &movers);
     let moves = !movers.is_empty() && where_point.point.is_some();
     // The minimap's right-click needs no ray, only a point inside the map.
     let minimap = radar.iter().find(|r| r.cursor_over).zip(radar_state.as_deref().and_then(|s| s.map.map(|m| (s, m)))).and_then(|(r, (s, m))| {
         let at = crate::ui::radar::click_at(s, m, r.normalized?, bevy::picking::pointer::PointerButton::Secondary);
         Some(MinimapPointer {
             inside_map: at.inside_map,
-            plain: keys.as_deref().is_some_and(|k| super::orders::minimap_plain(k, content.as_deref().map(|c| &*c.0))) || !can_warp || !crate::sim_link::warp_allowed(link.curr(), content.as_deref().map(|c| &*c.0)),
+            plain: keys.as_deref().is_some_and(|k| super::orders::minimap_plain(k, db)) || !can_warp || !crate::sim_link::warp_allowed(link.curr(), db),
             movers: !movers.is_empty(),
         })
     });
     // The armed pick (the HUD's system) writes over this when it is on.
     let over_hud = hud.is_some_and(|h| h.0);
-    let warp = keys.as_deref().is_some_and(|k| super::orders::world_warp(k, content.as_deref().map(|c| &*c.0))) && can_warp && crate::sim_link::warp_allowed(link.curr(), content.as_deref().map(|c| &*c.0));
-    let plain_gate = matches!(icon, Some(Order::Move { .. }))
-        && !sta_sim::context::gate_action_on_offer(content.as_deref().map(|c| &*c.0), link.curr(), &own);
-    wanted.0 = decide(&Situation { cutscene, over_hud, armed: None, own_selected: !own.is_empty(), hover: icon.as_ref(), moves, warp, minimap, plain_gate });
+    let warp = keys.as_deref().is_some_and(|k| super::orders::world_warp(k, db)) && can_warp && crate::sim_link::warp_allowed(link.curr(), db);
+    let gate = target.filter(|_| matches!(icon, Some(Order::Move { .. })))
+        .map(|t| db.and_then(|db| sta_sim::context::transwarp_entry(db, link.curr(), t)).map_or(t, |entry| entry.id));
+    let plain_gate = gate.is_some_and(|gate| !sta_sim::context::gate_action_on_offer(db, link.curr(), &own, gate));
+    let a2_table = crate::ui::cursor::has_a2_table(db);
+    wanted.0 = decide(&Situation { cutscene, over_hud, armed: None, a2_table, own_selected: !own.is_empty(), hover: icon.as_ref(), moves, move_refused, colonize_refused, warp, minimap, plain_gate });
     let want = match icon {
         Some(Order::Attack { .. }) => SystemCursorIcon::Crosshair,
         Some(Order::Mine { .. } | Order::Colonize { .. }) => SystemCursorIcon::Pointer,
@@ -324,6 +342,7 @@ mod tests {
         let arrow = crate::ui::cursor::DEFAULT;
         assert_eq!(decide(&on(MinimapPointer { inside_map: false, ..pointer })), arrow, "a strip: the click does nothing");
         assert_eq!(decide(&on(MinimapPointer { movers: false, ..pointer })), arrow);
+        assert_eq!(decide(&Situation { move_refused: true, ..on(pointer) }), "c_nomove");
         assert_eq!(decide(&Situation { own_selected: false, ..on(pointer) }), arrow, "no selection: the panel's arrow");
         assert_eq!(decide(&Situation { cutscene: true, ..on(pointer) }), arrow);
         assert_eq!(decide(&Situation { armed: Some((TargetMode::Attack, true)), ..on(pointer) }), arrow, "armed picks are not aimed from the minimap");
@@ -355,7 +374,8 @@ mod tests {
         let colonize = Order::Colonize { units: vec![EntityId(1)], planet: EntityId(2) };
         assert_eq!(decide(&situation(Some(&colonize))), "c_colonize");
         assert_eq!(decide(&situation(Some(&wormhole))), "c_wormin");
-        assert_eq!(decide(&Situation { plain_gate: true, ..situation(Some(&wormhole)) }), "c_move", "Roots refuses the gate's own action");
+        assert_eq!(decide(&Situation { plain_gate: true, ..situation(Some(&wormhole)) }), "c_move", "the entry check refuses the gate's own action");
+        assert_eq!(decide(&Situation { move_refused: true, plain_gate: true, ..situation(Some(&wormhole)) }), "c_nomove");
         // Open space, or a unit without a vote (an own ship, a moon for warships): the move cursor.
         assert_eq!(decide(&situation(None)), "c_move");
     }
@@ -382,6 +402,8 @@ mod tests {
         assert_eq!(armed(TargetMode::Attack, false), "c_noattack");
         assert_eq!(armed(TargetMode::Mine, true), "c_mining");
         assert_eq!(armed(TargetMode::Rally, false), "c_nomove");
+        let a2 = Situation { a2_table: true, armed: Some((TargetMode::Rally, false)), ..situation(None) };
+        assert_eq!(decide(&a2), crate::ui::cursor::FIRST_ROW);
         // The HUD panel still wins over an armed pick.
         assert_eq!(decide(&Situation { over_hud: true, armed: Some((TargetMode::Attack, true)), ..situation(None) }), crate::ui::cursor::DEFAULT);
     }
@@ -514,19 +536,90 @@ mod tests {
         assert_eq!(app3.world().resource::<crate::ui::cursor::WantedCursor>().0, "c_select");
     }
 
-    /// The rule was read from Armada II only: Fleet Operations, Roots, Armada I and STA64's own
-    /// content keep the plain move and the move cursor on Alt (INTERIM).
+    /// Alt makes the warp move in the whole Armada II family; Armada I has none, and STA64's own content keeps the
+    /// plain move and the move cursor.
     #[test]
-    fn alt_keeps_the_plain_move_and_cursor_on_other_profiles() {
-        use sta_content::Profile::*;
-        for profile in [Fo3, Fo4, Sta1Classic, Native] {
+    fn alt_makes_the_warp_move_in_the_armada_two_family_only() {
+        for profile in sta_content::Profile::ALL {
+            let expected = if profile.is_armada2() { "c_warp" } else { "c_move" };
             let (mut app, _) = app_as(1, profile);
             app.init_resource::<crate::ui::cursor::WantedCursor>();
             app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::AltLeft);
             let cmds = right_click_at(&mut app, 20000.0);
             app.world_mut().run_system_once(cursor).unwrap();
-            assert_eq!(app.world().resource::<crate::ui::cursor::WantedCursor>().0, "c_move", "{profile:?}");
-            assert_eq!(kind_cursor(&cmds), Some("c_move"), "{profile:?}: {cmds:?}");
+            assert_eq!(app.world().resource::<crate::ui::cursor::WantedCursor>().0, expected, "{profile:?}");
+            assert_eq!(kind_cursor(&cmds), Some(expected), "{profile:?}: {cmds:?}");
+        }
+    }
+
+    /// With no working engines in the selection the Armada II family refuses the move: its cursor, no order, and the
+    /// computer is told. One craft that can fly takes the order for all.
+    #[test]
+    fn a_move_of_craft_with_dead_engines_is_refused_with_its_cursor() {
+        for profile in sta_content::Profile::ALL {
+            for with_a_flier in [false, true] {
+                let (mut app, ids) = app_as(1, profile);
+                app.init_resource::<crate::ui::cursor::WantedCursor>();
+                let mut view = (**app.world().resource::<SimLink>().curr()).clone();
+                let cruiser = view.units.iter_mut().find(|u| u.id == ids[1]).unwrap();
+                cruiser.flags = UnitFlags(cruiser.flags.0 | UnitFlags::ENGINES_OFF.0);
+                app.insert_resource(SimLink::new(Box::new(ViewSource(Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(0)));
+                if with_a_flier {
+                    app.insert_resource(Selection(vec![ids[1], ids[0]]));
+                }
+                let refused = profile.is_armada2() && !with_a_flier;
+                let cmds = right_click_at(&mut app, 20000.0);
+                app.world_mut().run_system_once(cursor).unwrap();
+                let wanted = app.world().resource::<crate::ui::cursor::WantedCursor>().0;
+                assert_eq!((cmds.is_empty(), wanted), (refused, if refused { "c_nomove" } else { "c_move" }), "{profile:?} {with_a_flier}");
+                let told: Vec<_> = app.world_mut().resource_mut::<Messages<OrderIssued>>().drain().collect();
+                assert_eq!(told.iter().any(|o| o.kind == OrderKind::Refused), refused, "{profile:?} {with_a_flier}");
+            }
+        }
+    }
+
+    /// The order and its cursor are for the hovered object in the Armada II family, wherever the ray goes; other
+    /// content asks the ray.
+    #[test]
+    fn the_right_click_is_on_the_hovered_object() {
+        for profile in sta_content::Profile::ALL {
+            let (mut app, ids) = app_as(1, profile);
+            app.init_resource::<crate::ui::cursor::WantedCursor>();
+            app.insert_resource(crate::shared::selection::HoveredUnit(Some(ids[2])));
+            let cmds = right_click_at(&mut app, 20000.0);
+            app.world_mut().run_system_once(cursor).unwrap();
+            let expected = if profile.is_armada2() { "c_attack" } else { "c_move" };
+            assert_eq!(kind_cursor(&cmds), Some(expected), "{profile:?}: {cmds:?}");
+            assert_eq!(app.world().resource::<crate::ui::cursor::WantedCursor>().0, expected, "{profile:?}");
+        }
+    }
+
+    /// A colony ship on a planet it cannot take: the Armada II family gives no order and shows the refused form.
+    #[test]
+    fn a_colony_ship_on_a_planet_it_cannot_take_gives_no_order() {
+        for profile in sta_content::Profile::ALL {
+            let (mut app, ids) = app_as(1, profile);
+            app.init_resource::<crate::ui::cursor::WantedCursor>();
+            let mut pod = sta_content::WeaponDef::new("cx_pod", "colonizerpod", sta_content::WeaponKind::Projectile);
+            pod.colonize = Some(sta_content::ColonizePodDef { party_size: Fixed::from_int(100), orbit_range: Fixed::from_int(150) });
+            let mut ship = UnitDef::new("cx_colony", "colony");
+            ship.movement.max_speed = Fixed::from_int(100);
+            ship.hardpoints = vec![sta_content::Hardpoint { weapon: DefRef::new("cx_pod"), node: "hp01".into(), arc: None }];
+            let mut planet = UnitDef::new("cx_planet", "planet");
+            planet.planet_role = Some(sta_content::PlanetRole::Producer);
+            let db = ContentDb::builder().profile(profile).weapon(pod).unit(ship).unit(planet).build().unwrap();
+            let mut view = (**app.world().resource::<SimLink>().curr()).clone();
+            view.units.retain(|u| u.id == ids[1] || u.id == ids[4]);
+            for u in &mut view.units {
+                u.def = db.key(if u.id == ids[1] { "cx_colony" } else { "cx_planet" }).unwrap();
+            }
+            app.insert_resource(ContentRes(Arc::new(db)))
+                .insert_resource(SimLink::new(Box::new(ViewSource(Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(0)));
+            let cmds = right_click_at(&mut app, 6000.0);
+            app.world_mut().run_system_once(cursor).unwrap();
+            let refused = profile.is_armada2();
+            let wanted = app.world().resource::<crate::ui::cursor::WantedCursor>().0;
+            assert_eq!((cmds.is_empty(), wanted), (refused, if refused { "c_nocolonize" } else { "c_move" }), "{profile:?}: {cmds:?}");
         }
     }
 

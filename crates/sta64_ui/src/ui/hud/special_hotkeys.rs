@@ -200,7 +200,9 @@ fn shown(feed: &HudFeed, weapon: &WeaponDef, aimed: bool, selected: &[EntityId],
     }
     let station = kind == Some(EntityKind::Station);
     let mask = &weapon.base.targets;
-    match (super::enemy_target(feed, h.owner), station) {
+    // A disguised unit is asked by the side it shows (read from the executable, static).
+    let owner = sta_sim::context::clicked_owner(feed.content.as_deref(), &feed.view, h);
+    match (super::enemy_target(feed, owner), station) {
         (true, false) => mask.enemy_craft.unwrap_or(true),
         (true, true) => mask.enemy_buildings.unwrap_or(true),
         (false, false) => mask.allied_craft.unwrap_or(false),

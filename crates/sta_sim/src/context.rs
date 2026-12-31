@@ -21,8 +21,8 @@
 //! centre, which the sim takes as a go-through (`wormholes`): the originals give a gate its own action
 //! (read from the executable, static), STA64 needs no new order for it. A right-click on a sensor array marked
 //! `isTranswarpGate` while its transwarp gate is open is the same move onto the gate's near end.
-//! Roots offers the gate's own action (its cursor) only to a craft its entry check lets through
-//! ([`gate_action_on_offer`]); a refused craft falls back to the plain action, which the engine
+//! The Armada II family offers the gate's own action (its cursor) only to a craft the gate's entry check lets
+//! through ([`gate_action_on_offer`]); a refused craft falls back to the plain action, which the engine
 //! still turns into a move onto the gate (read from the executable, static; the fallback's order
 //! inferred), so the order stays the same move.
 //!
@@ -38,6 +38,10 @@
 //! (`economy::remembered`; read from the executable, static). The originals'
 //! transport vote remains unmodelled. A colony ship votes Colonize (priority 5) on a colonizable planet it may take: the
 //! order the HUD's armed Colonize command gives (the originals' vote, read from the executable, static).
+//!
+//! An action can also be refused: the cursor says so and the click gives no order. In the Armada II family that is
+//! a planet none of a selection of colony ships may take ([`colonize_refused`]) and a move of craft that all have
+//! their engines out ([`move_refused`]).
 //!
 //! Repair-other (SIM-41): a repair ship votes Repair on a damaged ship (hull short) of its own
 //! player or a confirmed ally, giving `Order::Repair` with the ship as target; the sim takes
@@ -256,21 +260,125 @@ pub fn rally_builders(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, ow
     })
 }
 
-/// Whether a right-click on a gate offers `own` the gate's own action rather than the plain one:
-/// some mobile unit of `own` passes the Roots entry check (a class whose `percentNebulaWarn` is
-/// exactly +0.0 fails it; the flag is set for Roots content only). Read from the executable,
-/// static. INTERIM: a mixed selection counts as one vote per unit, as the other votes do; which
-/// craft the original asks is not established.
-pub fn gate_action_on_offer(db: Option<&ContentDb>, view: &WorldView, own: &[EntityId]) -> bool {
+/// Whether a right-click on `gate` offers `own` the gate's own action rather than the plain one:
+/// some mobile unit of `own` passes the gate's entry check. In the Armada II family the gate has a
+/// partner that stands on the map and is open to the craft's team; in Roots a class whose
+/// `percentNebulaWarn` is exactly +0.0 fails it too (the flag is set for Roots content only). Read
+/// from the executable, static. INTERIM: a mixed selection counts as one vote per unit, as the other
+/// votes do; which craft the original asks is not established.
+pub fn gate_action_on_offer(db: Option<&ContentDb>, view: &WorldView, own: &[EntityId], gate: EntityId) -> bool {
     let Some(db) = db else { return true };
+    let row = view.script_reads.gates.binary_search_by_key(&gate, |row| row.id).ok().map(|i| view.script_reads.gates[i]);
+    let row = row.filter(|_| gate_asks_for_its_exit(db.profile()));
+    if row.is_some_and(|row| !row.exit) {
+        return false;
+    }
     own.iter()
-        .filter_map(|&id| view.unit(id).and_then(|u| db.unit(u.def)))
-        .filter(|d| d.movement.max_speed > Fixed::ZERO)
-        .any(|d| !d.stats.gate_routes_refused)
+        .filter_map(|&id| view.unit(id).and_then(|u| Some((u.owner, db.unit(u.def)?))))
+        .filter(|(owner, d)| d.movement.max_speed > Fixed::ZERO && row.and_then(|row| row.owner).is_none_or(|team| team == *owner))
+        .any(|(_, d)| !d.stats.gate_routes_refused)
+}
+
+/// Whether a click on a gate asks where the gate leads and whom it lets in before it offers the gate's own action.
+fn gate_asks_for_its_exit(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        // Read from the executables, static.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // A gate with no partner sends a craft out of itself (measured), and it asks for no owner.
+        Profile::Sta1Classic => false,
+        // Its gates carry nothing.
+        Profile::Native => false,
+    }
+}
+
+/// The near end of the transwarp gate a sensor array (`isTranswarpGate`) holds open: a click on the array is a click
+/// on that gate.
+pub fn transwarp_entry<'a>(db: &ContentDb, view: &'a WorldView, array: EntityId) -> Option<&'a crate::view::UnitView> {
+    view.unit(array).and_then(|u| db.unit(u.def)).filter(|d| d.class.0 == "sensor" && d.is_transwarp_gate)?;
+    let entries = &view.a1_specials.transwarp_entries;
+    let i = entries.binary_search_by_key(&array, |row| row.0).ok()?;
+    view.unit(entries[i].1).filter(|u| !u.flags.contains(UnitFlags::DYING))
+}
+
+/// Whether the armed Move command over a sensor array that holds a transwarp gate open goes into the gate, as the
+/// plain right-click does.
+pub fn armed_move_takes_transwarp_gate(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        // Read from the executables, static.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Not read for the armed command.
+        Profile::Sta1Classic => false,
+        // Ours: a point.
+        Profile::Native => false,
+    }
+}
+
+/// Whether the engine refuses an action no selected unit can carry out (the cursor's refused form, no order) where
+/// STA64 otherwise falls back to a plain move.
+fn refuses_impossible_clicks(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        // Read from the executables, static.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // It has no refused form of these two actions as far as it is read.
+        Profile::Sta1Classic => false,
+        // Ours: the order is kept until it can be carried out.
+        Profile::Native => false,
+    }
+}
+
+/// Whether a move of `units` is refused: every one of them has its engines out. One that can fly is enough for the
+/// order, which then goes to all.
+pub fn move_refused(db: Option<&ContentDb>, view: &WorldView, units: &[EntityId]) -> bool {
+    db.is_some_and(|db| refuses_impossible_clicks(db.profile()))
+        && !units.is_empty()
+        && units.iter().all(|&id| view.unit(id).is_some_and(|u| u.flags.contains(UnitFlags::ENGINES_OFF)))
+}
+
+/// Whether a right-click of `own` on the planet `target` is a refused Colonize: every unit is a colony ship and none
+/// may take it. Another craft among them has no action on the planet, and the click is the plain move.
+pub fn colonize_refused(db: Option<&ContentDb>, view: &WorldView, own: &[EntityId], target: EntityId) -> bool {
+    let Some(db) = db.filter(|db| refuses_impossible_clicks(db.profile())) else { return false };
+    let Some((planet, def)) = view.unit(target).and_then(|u| Some((u, db.unit(u.def)?))) else { return false };
+    def.class.0 == "planet"
+        && !planet.flags.contains(UnitFlags::DYING)
+        && !own.is_empty()
+        && own.iter().all(|&id| view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| is_colonist(db, d)))
+        && !(colonizable_planet(db, view, target) && own.iter().any(|&id| may_colonize(db, view, id, planet.owner)))
+}
+
+/// Whether `id` has no attack action on `target`, armed or by click: Roots gives none on a latinum field to a craft
+/// with a regular weapon that fires at a place (`targetLocation`), which then takes the place instead.
+pub fn attack_takes_the_place(db: &ContentDb, view: &WorldView, id: EntityId, target: EntityId) -> bool {
+    use sta_content::Profile;
+    let excepted = match db.profile() {
+        // Read from the executable, static.
+        Profile::Fo4 => true,
+        // The engines have no such test (read from the executables, static).
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => false,
+        // It has no latinum field.
+        Profile::Sta1Classic => false,
+        // Ours: a unit is attacked as a unit.
+        Profile::Native => false,
+    };
+    let def = |id| view.unit(id).and_then(|u| db.unit(u.def));
+    excepted
+        && def(target).is_some_and(|d| d.class.0 == "latinum")
+        && def(id).is_some_and(|d| d.hardpoints.iter().filter_map(|hp| db.weapon(hp.weapon.key))
+            .any(|w| w.base.special != Some(true) && w.base.targets.location == Some(true)))
+}
+
+/// Whether the armed Attack command of `units` on `target` is an attack at the place under the pointer: some of them
+/// are armed and none has an attack action on the target itself.
+pub fn armed_attack_takes_the_place(db: &ContentDb, view: &WorldView, units: &[EntityId], target: EntityId) -> bool {
+    let mut armed = units.iter().filter(|&&id| is_armed(db, view, id)).peekable();
+    armed.peek().is_some() && armed.all(|&id| attack_takes_the_place(db, view, id, target))
 }
 
 /// The owner a click on `t` is judged by: the real one, or in the Armada II family the one it shows.
-fn clicked_owner(db: Option<&ContentDb>, view: &WorldView, t: &crate::view::UnitView) -> PlayerId {
+pub fn clicked_owner(db: Option<&ContentDb>, view: &WorldView, t: &crate::view::UnitView) -> PlayerId {
     if db.is_some_and(|db| click_asks_the_shown_owner(db.profile())) { view.perceived_owner(t.id).unwrap_or(t.owner) } else { t.owner }
 }
 
@@ -336,12 +444,7 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
     // answers like the gate's near end (read from the executable, static: the right-click action of a craft on a
     // sensor array asks it for its transwarp wormhole and takes the wormhole action when it has one, before any
     // test of whose array it is; Armada I and the Armada II family alike).
-    let entry = db.filter(|db| db.unit(t.def).is_some_and(|d| d.class.0 == "sensor" && d.is_transwarp_gate)).and_then(|_| {
-        let entries = &view.a1_specials.transwarp_entries;
-        let i = entries.binary_search_by_key(&target, |row| row.0).ok()?;
-        view.unit(entries[i].1).filter(|u| !u.flags.contains(UnitFlags::DYING))
-    });
-    let t = entry.unwrap_or(t);
+    let t = db.and_then(|db| transwarp_entry(db, view, target)).unwrap_or(t);
     if let Some(db) = db
         && db.unit(t.def).is_some_and(|d| d.class.0.eq_ignore_ascii_case("wormhole_obj"))
     {
@@ -375,7 +478,7 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
                 Some(Vote::Mine)
             } else if colonizable && may_colonize(db, view, id, t.owner) {
                 Some(Vote::Colonize)
-            } else if enemy && id != target && is_armed(db, view, id) {
+            } else if enemy && id != target && is_armed(db, view, id) && !attack_takes_the_place(db, view, id, target) {
                 Some(Vote::Attack)
             } else if (repair_yard && can_dock_for_repairs(db, view, id) && needs_visible_repairs(db, view, id))
                 || (damaged_friend && id != target && is_repair_ship(db, view, id)) {

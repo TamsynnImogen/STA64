@@ -10,7 +10,8 @@ use sta_sim::{EntityId, Vec3 as SimVec3};
 
 use super::Pointer;
 use crate::shared::keys::{Action, KeyBindings};
-use super::select::{AimState, Targetable, own_selection, pickable, unit_under_where};
+use super::hover::Pointed;
+use super::select::{AimState, own_selection, pickable};
 use super::where_point::{WherePoint, WhereRule};
 use crate::shared::selection::WaypointPath;
 use crate::sim_link::{CommandQueue, ContentRes, OrderIssued, OrderKind, Selection, SimLink};
@@ -53,7 +54,7 @@ pub(crate) fn order(
     keys: Res<ButtonInput<KeyCode>>,
     bindings: Res<KeyBindings>,
     aim: Res<Aim>,
-    units: Targetable,
+    pointed: Pointed,
     selection: Res<Selection>,
     link: Res<SimLink>,
     content: Option<Res<ContentRes>>,
@@ -134,18 +135,25 @@ pub(crate) fn order(
     if !right_click || !crate::ui::hud::map_input_free(pointer, hud) {
         return;
     }
-    let Some(AimState { cursor, ray, .. }) = aim.0 else { return };
+    let Some(aim) = aim.0 else { return };
     let me = link.player();
     let view = link.curr();
     // A unit or resource under the pointer may give a contextual order.
-    if let Some(order) = unit_under_where(cursor, ray, &units, |t| pickable(view, local.as_deref().and_then(|l| l.0), t))
-        .and_then(|t| super::context::context_order(content.as_deref().map(|c| &*c.0), view, me, &own, t))
-    {
+    let target = pointed.unit(db, aim, |t| pickable(view, local.as_deref().and_then(|l| l.0), t));
+    if target.is_some_and(|t| sta_sim::context::colonize_refused(db, view, &own, t)) {
+        return;
+    }
+    if let Some(order) = target.and_then(|t| super::context::context_order(db, view, me, &own, t)) {
+        // The move onto a gate.
+        if let Order::Move { units, .. } = &order && sta_sim::context::move_refused(db, view, units) {
+            issued.write(OrderIssued { units: units.clone(), kind: OrderKind::Refused, to: None });
+            return;
+        }
         let kind = OrderKind::of(&order);
         let to = OrderKind::destination(&order);
         // The whole selection gets the order; only those that carry it out
         // lose their destination line and acknowledge it.
-        let takers = sta_sim::context::takers(content.as_deref().map(|c| &*c.0), view, &order);
+        let takers = sta_sim::context::takers(db, view, &order);
         clear_targets(&mut targets, &takers);
         queue.0.push(CommandKind::Order(order));
         if let Some(kind) = kind.filter(|_| !takers.is_empty()) {
@@ -275,8 +283,9 @@ pub(crate) struct OrderOut<'a> {
 /// move when `warp`), which the sim's group record turns into slots (`sta_sim::group`; the client sends no
 /// offsets of its own), and nothing for a selection of stationary builders: a rally point is set only by the
 /// armed Rally command, never by a plain right-click (rule stated by a player, not measured;
-/// Armada I and the Fleet Operations family follow it until shown otherwise). The one path of the
-/// main view's click and of the minimap's, so the queue modifier, the formation and the
+/// Armada I and the Fleet Operations family follow it until shown otherwise). A move no selected craft can fly is
+/// refused where the originals refuse it ([`sta_sim::context::move_refused`]): no order, and the voice is told so.
+/// The one path of the main view's click and of the minimap's, so the queue modifier, the formation and the
 /// acknowledgement are alike.
 pub(crate) fn ground_order(g: &Ground, to: Vec3, out: &mut OrderOut) {
     let Ground { content, view, me, own, queue_mod: shift, mode_flip, warp } = *g;
@@ -286,6 +295,10 @@ pub(crate) fn ground_order(g: &Ground, to: Vec3, out: &mut OrderOut) {
     let units: Vec<EntityId> =
         own.iter().copied().filter(|&id| view.unit(id).is_some_and(|u| !u.flags.contains(sta_sim::view::UnitFlags::BUILDING))).collect();
     if units.is_empty() {
+        return;
+    }
+    if sta_sim::context::move_refused(content, view, &units) {
+        out.issued.push(OrderIssued { units, kind: OrderKind::Refused, to: None });
         return;
     }
     let to = SimVec3::from_f32(to.to_array());
@@ -328,14 +341,25 @@ fn warp_withheld(content: Option<&sta_content::ContentDb>) -> bool {
 /// The main view's right-click on open ground (or on an own craft, which gives no order of its
 /// own) is a warp move while Alt is held: the same modifier and the same order as the minimap's
 /// (read from the executable, static: a move becomes a warp move when Alt is held; the minimap
-/// has it the other way round). Only on Armada II content: the rule was read from that game's
-/// executable only (INTERIM: not read for Fleet Operations, Roots, Armada I or STA64's own content,
-/// which keep the plain move and the move cursor). With the queue modifier held the warp move is
+/// has it the other way round). So in the whole Armada II family, whose executables share the routine;
+/// Armada I has no warp move at all, and STA64's own content keeps the plain move. With the queue modifier held the warp move is
 /// queued: it appends its leg (STA64's own rule, #1173). This gate belongs to the main view; the
 /// minimap's rule is unchanged. Which craft can warp is the sim's existing warp-move rule. The
 /// cursor reads the same answer.
 pub(crate) fn world_warp(keys: &ButtonInput<KeyCode>, content: Option<&sta_content::ContentDb>) -> bool {
-    alt_held(keys) && content.is_some_and(|c| c.profile() == sta_content::Profile::Sta2Classic)
+    alt_held(keys) && content.is_some_and(|c| alt_makes_a_warp_move(c.profile()))
+}
+
+fn alt_makes_a_warp_move(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        // Read from the executables, static.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // No such order (read from the executable, static).
+        Profile::Sta1Classic => false,
+        // Ours, not chosen.
+        Profile::Native => false,
+    }
 }
 
 /// A right-click on the minimap (`RadarClick`, Secondary, inside the map's rectangle): the same
@@ -827,8 +851,8 @@ mod tests {
         assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a], to: plain, queue: true, mode: None })]);
     }
 
-    /// The world's warp modifier is the minimap's Alt, inverted, and only on Armada II content:
-    /// Fleet Operations, Roots, Armada I and STA64's own content keep the plain move.
+    /// The world's warp modifier is the minimap's Alt, inverted, and only in the Armada II family:
+    /// Armada I and STA64's own content keep the plain move.
     #[test]
     fn world_warp_is_alt_on_armada_two_content_also_with_the_queue_modifier() {
         let db = sta_content::fake::db();
@@ -838,8 +862,8 @@ mod tests {
         assert!(!world_warp(&keys, Some(&a2)));
         keys.press(KeyCode::AltRight);
         assert!(world_warp(&keys, Some(&a2)));
-        for p in [sta_content::Profile::Fo3, sta_content::Profile::Fo4, sta_content::Profile::Sta1Classic, sta_content::Profile::Native] {
-            assert!(!world_warp(&keys, Some(&with(p))), "{p:?}");
+        for p in sta_content::Profile::ALL {
+            assert_eq!(world_warp(&keys, Some(&with(p))), p.is_armada2(), "{p:?}");
         }
         assert!(!world_warp(&keys, None));
         // With the queue modifier too: the warp move is queued, not withheld.

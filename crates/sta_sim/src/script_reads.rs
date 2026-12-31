@@ -32,6 +32,8 @@ pub struct ScriptReadsView {
     /// Units with the per-object invincible flag ([`crate::specials::Specials::invincible`]),
     /// ascending id.
     pub invincible: Vec<EntityId>,
+    /// Units a script barred from being decommissioned (`SetCanBeDecommissioned`), ascending id.
+    pub no_decommission: Vec<EntityId>,
 }
 
 /// A wormhole gate's link state ([`ScriptReadsView::gates`]).
@@ -40,6 +42,8 @@ pub struct GateLinkRow {
     pub id: EntityId,
     /// The gate a craft entering this one comes out of; `None`: unpaired.
     pub partner: Option<EntityId>,
+    /// That gate stands on the map, so a craft that enters comes out.
+    pub exit: bool,
     /// The team `SetWormholeTeam` gave it; `None`: none (any team).
     pub owner: Option<PlayerId>,
     pub delete_on_transport: bool,
@@ -95,6 +99,7 @@ impl Sim {
             .map(|u| (u.id, u.omega))
             .collect();
         let hidden = self.switches.to_rows().into_iter().filter(|(_, s)| s.hidden).map(|(id, _)| id).collect();
+        let no_decommission = self.switches.to_rows().into_iter().filter(|(_, s)| s.no_decommission).map(|(id, _)| id).collect();
         ScriptReadsView {
             turn_rates,
             hidden,
@@ -103,6 +108,7 @@ impl Sim {
             traded: self.economy.other_traded_rows(),
             systems: self.craft_system_rows(),
             invincible: self.units.iter().filter(|u| self.specials.invincible(self.content.as_deref(), u, self.clock)).map(|u| u.id).collect(),
+            no_decommission,
         }
     }
 
@@ -131,6 +137,7 @@ impl Sim {
                 GateLinkRow {
                     id,
                     partner,
+                    exit: partner.and_then(|p| self.units.get(p)).is_some_and(|p| self.on_map(p.pos)),
                     owner: self.wormhole_links.owner(id),
                     delete_on_transport: self.wormhole_links.deletes_on_transport(id),
                     expire_on_close: self.wormhole_links.expires_on_close(id),

@@ -47,7 +47,7 @@ fn turn_rate_and_hidden_flag_read_what_the_sim_keeps() {
 fn gate_rows_carry_the_partner_team_and_switches() {
     let (mut sim, [_, a, b, lone]) = sim();
     let rows = |sim: &Sim| sim.view().script_reads.gates.clone();
-    let row = |id, partner, owner, delete_on_transport, expire_on_close| GateLinkRow { id, partner, owner, delete_on_transport, expire_on_close };
+    let row = |id, partner, owner, delete_on_transport, expire_on_close| GateLinkRow { id, partner, exit: Option::is_some(&partner), owner, delete_on_transport, expire_on_close };
     // Spawned gates have no map pair: unpaired.
     assert_eq!(rows(&sim), [row(a, None, None, false, false), row(b, None, None, false, false), row(lone, None, None, false, false)]);
     edit(&mut sim, Edit::Wormhole(WormholeEdit::Link(a, b)));
@@ -63,6 +63,12 @@ fn gate_rows_carry_the_partner_team_and_switches() {
     ]);
     let reads = sim.view().script_reads.clone();
     assert_eq!((reads.wormhole_travel(PlayerId(1)), reads.wormhole_travel(PlayerId(0))), (true, false));
+    // A partner carried off the map is no way out.
+    let (at, off) = (sim.units.get(b).unwrap().pos, Fixed::from_int(-10_000));
+    sim.bounds = Some((Vec3 { x: off + Fixed::ONE, y: Fixed::ZERO, z: off + Fixed::ONE }, Vec3 { x: Fixed::from_int(10_000), y: Fixed::ZERO, z: Fixed::from_int(10_000) }));
+    sim.units.get_mut(b).unwrap().pos = Vec3 { x: off, y: Fixed::ZERO, z: off };
+    assert_eq!(rows(&sim).iter().map(|r| r.exit).collect::<Vec<_>>(), [false, true, false]);
+    sim.units.get_mut(b).unwrap().pos = at;
     // Relinking leaves the old partner unpaired.
     edit(&mut sim, Edit::Wormhole(WormholeEdit::Link(a, lone)));
     let partners: Vec<_> = rows(&sim).iter().map(|r| r.partner).collect();
