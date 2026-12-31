@@ -265,6 +265,47 @@ fn beam_ships_of_one_player_share_a_planet() {
     assert_eq!(owner(&sim, planet), PlayerId(0));
 }
 
+/// The first of two beam ships finishes: the planet is the player's and the other ship goes on.
+#[test]
+fn the_second_beam_ship_goes_on_when_the_first_is_done() {
+    let mut sim = game(beam_content(sta_content::Profile::Sta2Classic, 0));
+    let a = spawn(&mut sim, "fx_borg_colony", PlayerId(0), at(2000, 2000));
+    let b = spawn(&mut sim, "fx_borg_colony", PlayerId(0), at(2000, 2400));
+    let planet = spawn(&mut sim, "fx_pl_m", NEUTRAL, at(2000, 2200));
+    assert!(colonize(&mut sim, 0, a, planet));
+    assert!(colonize(&mut sim, 0, b, planet));
+    run(&mut sim, 2);
+    sim.colonies.ships.get_mut(&a).unwrap().colonists_left = Fixed::ZERO;
+    sim.colonies.beams.remove(&a);
+    run(&mut sim, 1);
+    assert!(sim.colonies().process(a).is_none(), "done");
+    assert_eq!(owner(&sim, planet), PlayerId(0));
+    let row = sim.colonies().row(planet).expect("the row stays");
+    assert_ne!(row.colonizer, Some(a));
+    let people = row.population;
+    run(&mut sim, 3);
+    assert_eq!(sim.colonies().row(planet).unwrap().colonizer, Some(b));
+    assert!(pop(&sim, planet) > people, "the second still lands people");
+}
+
+/// Two beam ships stop: each takes back what it landed, but none goes below what the planet held when it was ordered.
+#[test]
+fn two_stopping_beam_ships_each_keep_what_they_found() {
+    let mut sim = game(beam_content(sta_content::Profile::Sta2Classic, 0));
+    let a = spawn(&mut sim, "fx_borg_colony", PlayerId(0), at(2000, 2000));
+    let b = spawn(&mut sim, "fx_borg_colony", PlayerId(0), at(2000, 2400));
+    let planet = spawn(&mut sim, "fx_pl_m", NEUTRAL, at(2000, 2200));
+    assert!(colonize(&mut sim, 0, a, planet));
+    run(&mut sim, 5);
+    let found = pop(&sim, planet);
+    assert!(found > Fixed::ZERO);
+    assert!(colonize(&mut sim, 0, b, planet));
+    run(&mut sim, 5);
+    assert!(pop(&sim, planet) > found);
+    assert!(run_cmd(&mut sim, PlayerId(0), CommandKind::Order(Order::Stop { units: vec![a, b] })));
+    assert_eq!(sim.colonies().row(planet).map(|row| (row.population, row.colonizer)), Some((found, None)));
+}
+
 fn close(a: Fixed, b: f64, tolerance: f64) {
     let got = a.to_bits() as f64 / (1u64 << 32) as f64;
     assert!((got - b).abs() <= tolerance, "{got} vs {b}");
@@ -1204,19 +1245,17 @@ fn fleet_operations_pods_fly_at_the_shot_speed() {
     }
 }
 
-/// A pod without `ignoreShield` ends on a planet's raised shields with everyone aboard.
+/// Raised shields never keep a pod from landing, whatever its `ignoreShield` says.
 #[test]
-fn raised_shields_stop_a_pod_that_does_not_ignore_them() {
-    for (ignores, up, lands) in [(None, true, false), (Some(false), true, false), (Some(true), true, true), (None, false, true)] {
+fn pods_land_through_raised_shields() {
+    for ignores in [None, Some(false), Some(true)] {
         let mut sim = game(stock_pod_content_with(sta_content::Profile::Sta2Classic, ignores));
         let planet = spawn(&mut sim, "fx_pl_h", NEUTRAL, at(0, 0));
         let ship = spawn(&mut sim, "fx_colony", PlayerId(0), at(300, 0));
-        if up {
-            sim.units.get_mut(planet).unwrap().shields = crate::world::Shields::full(n(500), false);
-        }
+        sim.units.get_mut(planet).unwrap().shields = crate::world::Shields::full(n(500), false);
         assert!(colonize(&mut sim, 0, ship, planet));
         run(&mut sim, 300);
-        assert_eq!(pop(&sim, planet) > Fixed::ZERO, lands, "ignoreShield {ignores:?}, shields up {up}");
+        assert!(pop(&sim, planet) > Fixed::ZERO, "ignoreShield {ignores:?}");
     }
 }
 
@@ -1250,6 +1289,7 @@ fn a_derelict_takes_no_colonize_order_and_stops_colonizing() {
     sim.subsystems.edit(ship, |r| r.derelict = true);
     run(&mut sim, 1);
     assert!(sim.colonies().process(ship).is_none());
+    assert!(!crate::context::may_colonize(&stock_pod_content(), &sim.view(), ship, planet), "nor does a click");
     assert!(!colonize(&mut sim, 0, ship, planet));
 }
 
@@ -1265,6 +1305,9 @@ fn a_landing_ship_takes_no_order_and_the_others_do() {
         run(&mut sim, 1);
     }
     assert!(sim.colonies.is_landing(ship));
+    let db = stock_pod_content();
+    assert!(!crate::context::may_colonize(&db, &sim.view(), ship, planet), "landing");
+    assert!(crate::context::may_colonize(&db, &sim.view(), other, planet));
     let go = |units: Vec<EntityId>| CommandKind::Order(Order::Move { units, to: at(3000, 3000), queue: false, mode: None });
     assert!(!run_cmd(&mut sim, PlayerId(0), go(vec![ship])));
     assert!(!run_cmd(&mut sim, PlayerId(0), CommandKind::Order(Order::Stop { units: vec![ship] })));

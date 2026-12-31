@@ -118,8 +118,6 @@ pub(crate) struct Pod {
     /// Ticks between pods.
     pub delay: Tick,
     pub speed: Fixed,
-    /// `ignoreShield`: a planet's raised shields do not stop it.
-    pub ignores_shield: bool,
 }
 
 /// A pod ship's numbers: class `colony` whose first weapon's ordnance is a
@@ -133,7 +131,7 @@ pub(crate) fn pod_of(db: &ContentDb, def: &sta_content::UnitDef) -> Option<Pod> 
     // The Armada II family's pods fly at the weapon's shot speed; the Fleet Operations engines run the
     // stock colonize routines unchanged (read from the executables, static).
     let speed = if db.profile().is_armada2() { w.shot_speed } else { Fixed::ZERO };
-    Some(Pod { party: c.party_size, orbit_range: c.orbit_range, delay: w.refire.max(1), speed, ignores_shield: w.base.ignore_shield == Some(true) })
+    Some(Pod { party: c.party_size, orbit_range: c.orbit_range, delay: w.refire.max(1), speed })
 }
 
 /// Whether a script's crew write reaches a planet that has no crew yet (`SetCrew`).
@@ -312,7 +310,9 @@ pub(crate) fn crew_per_second(pop: Fixed, heavy: Fixed, race_rate: Fixed) -> Fix
     pop.max(Fixed::ZERO) / heavy * race_rate * Fixed::from_int(4)
 }
 
-/// Population after a cancelled colonization.
+/// Population after a cancelled colonization: never below `at_start`, what the planet held when this ship was
+/// ordered. A beam ship ordered after another's people landed therefore keeps those, also when the other one stops
+/// too: each ship counts for itself (read from the executable, static).
 pub(crate) fn cancelled_population(at_start: Fixed, now: Fixed, launched: Fixed) -> Fixed {
     at_start.max(now - launched)
 }

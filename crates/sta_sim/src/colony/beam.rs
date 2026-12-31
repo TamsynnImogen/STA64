@@ -116,7 +116,7 @@ impl Sim {
     }
 
     /// The beams are done: the planet is the ship owner's if anybody `landed`, and the ship's crew above
-    /// `crewRedStatus` of its maximum, rounded up, goes down to it, as many as the planet has room for. The ship stays
+    /// `crewRedStatus` of its maximum, rounded up, goes down to it; those above the planet's crew limit are lost. The ship stays
     /// (read from the executable, static).
     fn finish_colony_beam(&mut self, id: EntityId, planet: EntityId, landed: bool, db: &ContentDb, rules: &sta_content::PopulationRules) {
         self.colonies.end_process_keeping(id, false, true);

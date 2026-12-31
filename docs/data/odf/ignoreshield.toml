@@ -7,5 +7,5 @@ purpose = "Visual only: hide shield impact so the shot appears to hit the hull"
 
 [support]
 status = "yes"
-note = "Armada I: the shot pierces shields. Armada II family: affects collision and the shield cap only, not damage allocation. A colonizer pod without the key is lost on a planet's raised shields. STA64 follows all of it. Read in all five games."
+note = "Armada I: the shot pierces shields. Armada II family: affects collision and the shield cap only, not damage allocation. A colonizer pod lands through a planet's raised shields with or without it. STA64 follows all of it. Read in all five games."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

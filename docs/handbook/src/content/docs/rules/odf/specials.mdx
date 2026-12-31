@@ -230,9 +230,8 @@ craft held while it is dying goes that much later.
   player can work on one planet; a pod ship needs the planet to itself.
 - **Colonizer pod** (`ColonizerPod` ordnance, Armada II family). It flies
   straight to the planet at `shotSpeed`, drawn as its `shotGeometry` model, and
-  slows down and shrinks within `orbitRange` of the surface. Without
-  `ignoreShield = 1` a planet whose shields are up stops it, and its colonists
-  are lost.
+  slows down and shrinks within `orbitRange` of the surface. A
+  planet's raised shields do not keep it out, with or without `ignoreShield`.
 - **`grenade` class.** No game has a `grenade` class: its ODFs build nothing,
   in STA64 as in the originals.
 - **Micro-organism** (`micro` ordnance, Armada II family). `affectedSystem = 0`

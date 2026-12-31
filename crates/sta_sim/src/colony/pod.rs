@@ -181,9 +181,9 @@ impl Sim {
                 let surface = d - def.class_radius();
                 let step = (pod.speed / tick_rate) * slow_fraction(surface, pod.orbit_range);
                 if surface <= step {
-                    // The shields take the pod with everyone aboard (read from the executable, static).
-                    let stopped = !pod.ignores_shield && planet.shields.max > Fixed::ZERO && planet.shields.now[0] > Fixed::ZERO;
-                    if !stopped && (planet.owner == NEUTRAL || planet.owner == flight.owner) {
+                    // Raised shields do not keep it out: a pod without `ignoreShield` lands where it meets them and
+                    // only their hit effect shows as well (read from the executable, static).
+                    if planet.owner == NEUTRAL || planet.owner == flight.owner {
                         let row = self.colonies.planets.entry(flight.planet).or_insert(PlanetRow { population: Fixed::ZERO, colonizer: None });
                         row.population = (row.population + flight.payload).max(Fixed::ZERO).min(rules.cap(def.planet_max_population));
                     }
