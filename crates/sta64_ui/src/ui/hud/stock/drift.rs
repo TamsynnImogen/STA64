@@ -22,10 +22,10 @@
 //! The random draws come from a client generator, not the simulation's, so nothing here touches
 //! determinism. A step is one simulation tick, in whole pixels of the HUD's layout space (the units
 //! its panels are placed in, not window pixels), and nothing moves while the game is paused
-//! (measured on the original, #1772). INTERIM (STA64's own choices, each with a line in the PR's
-//! TODO file): the panels are the GUI cfg's visible `<name>PanelArea` panels (the info panel at the size it had
-//! when the scramble started), the command palette and the minimap (which of its interfaces the
-//! original counts as movable is not traced); panels snap home when the effect ends. Armada I keeps its own rule (the control grid's buttons trade places,
+//! (measured on the original, #1772). The panels are the ones the original marks as movable
+//! ([`MOVABLE_PANELS`] and the command palette; the info panel at the size it had when the scramble
+//! started). INTERIM (STA64's own choice, with a line in the PR's TODO file): panels snap home when
+//! the effect ends. Armada I keeps its own rule (the control grid's buttons trade places,
 //! [`crate::ui::hud::model::scramble_buttons`]) until its consumer is traced.
 
 use std::collections::HashMap;
@@ -309,15 +309,23 @@ struct Run {
     drift: Drift,
 }
 
-/// The home rectangles of the panels that drift, on this layout and selection. INTERIM: the cfg's
-/// visible panels, the command palette and the minimap; which interfaces the original counts as
-/// movable is not traced (#1772).
+/// The panels the scramble may move, by the name before `PanelArea` in the GUI cfg (lower case, as
+/// the layout stores it): the cinematic view, the minimap, the ship display, the button panel, the
+/// resource panel and the replay panel. The command palette, which has no panel key, joins them in
+/// [`panel_homes`]. The communication, objectives, message, pause and every other window stay where
+/// they are (Armada II, read from the executable, static: each interface says whether it may be
+/// moved; the Fleet Operations hooks and the Roots engine leave that as it is).
+const MOVABLE_PANELS: [&str; 6] = ["cinematic", "minimap", "info", "button", "resource", "replay"];
+
+/// The home rectangles of the panels that drift, on this layout and selection: the cfg's visible
+/// [`MOVABLE_PANELS`] and the command palette.
 pub(super) fn panel_homes(layout: &StockLayout, feed: &HudFeed) -> Vec<R> {
     let variant = layout.info_variant(&model::info(feed));
     let mut homes: Vec<R> = layout
         .cfg
         .panels
         .keys()
+        .filter(|name| MOVABLE_PANELS.contains(&name.as_str()))
         .filter_map(|name| if name == "info" { layout.info_area(variant) } else { layout.panel(name) })
         .collect();
     if let Some(palette) = layout.palette() {
