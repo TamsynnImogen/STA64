@@ -1,8 +1,11 @@
 //! The Armada II stock tooltip: the box, where it sits and when it shows (issue 1045).
-//! The box applies to the Armada II stock look only (profile [`UiProfile::Armada2`] with the stock
-//! font rule available, as the other stock text); STA64's own HUD, Fleet Operations, Roots, Armada I
-//! and every other look keep the box of [`notices`](super::notices). The delays follow the game in
-//! every stock look (see "Delays").
+//! The box applies to the stock looks of the Armada II family ([`stock_tip`]): Armada II, and the Fleet
+//! Operations look on Fleet Operations 3.x, 4 and Roots, whose engines draw their tooltips with the
+//! unchanged Armada II code. Three things differ there (read from the hooks, static): the box is partly
+//! transparent ([`fill_alpha`]), the text follows their own font rule, and the texts of world objects and
+//! resources come from replaced routines (not read: STA64 keeps its own there). STA64's own HUD,
+//! Armada I and every other look keep the box of [`notices`](super::notices). The delays follow the game
+//! in every stock look (see "Delays").
 //!
 //! Rules (grades per item; "static" is read from the Armada II executable):
 //! - The box is a plain opaque rectangle in the layout's `tooltipBackgroundColor` with the text in
@@ -33,10 +36,9 @@
 //! - The drawn box sits [`TIP_BOX_SHIFT`] and the text pen [`TIP_TEXT_SHIFT`] whole pixels off the
 //!   rule's origin (grades on the constants: the text's is the engine's quad shift, the box's is
 //!   measured at one size with its cause not determined).
-//! - One gate ([`stock_tip`]) serves the box and the world text: the Armada II look with the stock
-//!   font rule (`SpriteFonts::stock_family`) and a stock HUD canvas. Fleet Operations 3.x, Dominion War
-//!   and any other look that shares the Armada II look but not the font rule keep today's box and
-//!   name-only world tooltip (not examined); the delays have their own gate ([`game_delays`]).
+//! - One gate ([`stock_tip`]) decides the box: a look with its own engine's font rule
+//!   (`SpriteFonts::rule`) and a stock HUD canvas. A look on another engine's install keeps the plain box.
+//!   The composed world text needs the Armada II look as well; the delays have their own gate ([`game_delays`]).
 //!
 //! Delays: every game reads `tooltipDelay` and `verboseTooltipDelay` of the component definition file
 //! (`odf/other/component.odf`; read from the executable, static, for Armada I and Armada II; the Fleet
@@ -75,7 +77,7 @@ use bevy::window::PrimaryWindow;
 use super::notices::{TipBox, TipText, tip_style};
 use crate::shared::ui_profile::UiProfile;
 use crate::render::sprite_font::{Align, SpriteFonts, SpriteText, SpriteTextStyle, stock_tip};
-use crate::render::stock_font::{STOCK_SPACE, StockRole, StockTextCanvas};
+use crate::render::stock_font::{FontRule, STOCK_SPACE, StockRole, StockTextCanvas};
 use super::theme::Theme;
 use crate::shared::mounted::Mounted;
 
@@ -106,6 +108,15 @@ pub const TIP_BOX_SHIFT: Vec2 = Vec2::new(0.0, 1.0);
 /// text placement (`stock_font::place_offset`) deliberately drops it, since it places text relative to
 /// its rectangle; the tooltip keeps it for the text-to-box offset the frames show.
 pub const TIP_TEXT_SHIFT: Vec2 = Vec2::new(1.0, 1.0);
+
+/// The box fill's opacity where the engine draws it other than as the layout's colour says: the Fleet
+/// Operations hooks' (read from the hooks, static).
+pub(crate) fn fill_alpha(rule: FontRule) -> Option<f32> {
+    match rule {
+        FontRule::Roots => Some(0.7),
+        FontRule::Stock | FontRule::Armada1 => None,
+    }
+}
 
 /// Where the tooltip goes, in virtual units of the HUD viewport.
 #[derive(Clone, Copy, Debug, PartialEq)]

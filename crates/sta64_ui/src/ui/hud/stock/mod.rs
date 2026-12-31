@@ -457,6 +457,7 @@ pub(super) fn refresh(
         commands.insert_resource(StockTextCanvas(state.layout.as_ref().map(|l| StockCanvas {
             hud: Vec2::new(l.hud.w, l.hud.h),
             window: l.screen,
+            sheet: state.cfg.as_ref().map_or(crate::render::stock_font::STOCK_SPACE, |cfg| Vec2::new(cfg.canvas.0.max(1) as f32, cfg.canvas.1.max(1) as f32)),
             fit: l.fit,
         })));
         commands.insert_resource(crate::render::overlays::GaugeStyle::from_cfg(

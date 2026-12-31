@@ -134,6 +134,25 @@ impl TechState for Building {
     fn has_ally(&self, race: &str) -> bool { self.0.has_ally(race) }
 }
 
+/// What the build tooltip shows: the used weight, the limit as negative weights raise it, the class's own
+/// weight, and the text for below, at and over the limit.
+#[test]
+fn the_tooltip_counts_what_the_positive_weights_use_and_picks_its_text() {
+    use sta_content::techtree::FleetCapUse;
+    let texts = "capTooltip = \"below\"\ncapTooltipReached = \"at\"\ncapTooltipOver = \"over\"\n";
+    let file = |more: &str| format!("fleetCapClass0 = \"cruiser\"\nfleetCapClass0capValue = 2\nfleetCapClass1 = \"frigate\"\nfleetCapClass1capValue = -1\nmaxCap = 4\n{texts}{more}");
+    let seen = |cap: &str, owned: Owned, me: &str| {
+        let db = load(cap);
+        let cap = db.unit(db.key(me).unwrap()).unwrap().fleet_cap.clone().unwrap();
+        let sums = cap.fleet_cap_use(&owned, me);
+        (sums, cap.text_for(&sums).to_owned())
+    };
+    assert_eq!(seen(&file(""), owning(1, 1), "cruiser"), (FleetCapUse { used: 2, max: 5, own: 2 }, "below".into()));
+    assert_eq!(seen(&file(""), owning(2, 0), "cruiser"), (FleetCapUse { used: 4, max: 4, own: 2 }, "at".into()));
+    assert_eq!(seen(&file(""), owning(3, 0), "frigate"), (FleetCapUse { used: 6, max: 4, own: -1 }, "over".into()));
+    assert_eq!(seen(&file("simpleCapMode = 1\n"), owning(3, 1), "frigate"), (FleetCapUse { used: 1, max: 4, own: 1 }, "below".into()));
+}
+
 #[test]
 fn builds_in_progress_count_unless_count_constructions_is_off() {
     // 1 cruiser (2) + 1 frigate owned + 1 in the queue = 4: full.

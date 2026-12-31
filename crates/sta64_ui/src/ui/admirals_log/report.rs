@@ -384,7 +384,7 @@ impl Report {
 
     fn name_def(&mut self, db: &ContentDb, key: ContentKey) {
         self.bases.entry(key).or_insert_with(|| db.name(key).unwrap_or_default().to_owned());
-        self.names.entry(key).or_insert_with(|| db.unit(key).and_then(|d| d.raw.str("unitName"))
+        self.names.entry(key).or_insert_with(|| db.unit(key).and_then(|d| d.raw.quoted("unitName"))
             .filter(|s| !s.trim().is_empty()).or_else(|| db.name(key)).unwrap_or("Unit").to_owned());
     }
 

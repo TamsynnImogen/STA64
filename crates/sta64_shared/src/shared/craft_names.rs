@@ -11,7 +11,7 @@ use sta_sim::{EntityId, WorldView};
 /// The definition's `unitName`, or `None` when it authors none.
 pub fn unit_name(def: &UnitDef) -> Option<&str> {
     def.raw
-        .str("unitName")
+        .quoted("unitName")
         .map(str::trim)
         .filter(|name| !name.is_empty())
 }

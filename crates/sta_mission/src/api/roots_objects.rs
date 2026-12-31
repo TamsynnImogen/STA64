@@ -156,7 +156,7 @@ pub(crate) fn class_value(lua: &Lua, ctx: &Shared, def: ContentKey) -> mlua::Res
             let odf = db.name(def).unwrap_or_default().to_owned();
             let odf = if odf.is_empty() || odf.to_ascii_lowercase().ends_with(".odf") { odf } else { format!("{odf}.odf") };
             let repair_rate = d.class.0.eq_ignore_ascii_case("repairship").then(|| d.raw.f32("repairRate").unwrap_or(REPAIR_RATE_DEFAULT));
-            Some((d.class.0.clone(), odf, d.raw.str("unitName").unwrap_or_default().to_owned(), repair_rate))
+            Some((d.class.0.clone(), odf, d.raw.quoted("unitName").unwrap_or_default().to_owned(), repair_rate))
         })
     };
     match class {
