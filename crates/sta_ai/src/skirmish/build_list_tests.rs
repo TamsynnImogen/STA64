@@ -32,11 +32,13 @@ struct Look {
     officer_limit: Option<i32>,
     /// The seat's cost handicap.
     factor: Option<f32>,
+    /// The rules header of the content; `None`: the builder's own rules.
+    header: Option<&'static str>,
 }
 
 impl Look {
     fn new(profile: Profile, rows: &[(&'static str, i32)]) -> Self {
-        Self { profile, rows: rows.to_vec(), miners: 0, frigates: 0, dilithium: 10_000, left: 5_000, yard: false, base_unfinished: false, officer_limit: None, factor: None }
+        Self { profile, rows: rows.to_vec(), miners: 0, frigates: 0, dilithium: 10_000, left: 5_000, yard: false, base_unfinished: false, officer_limit: None, factor: None, header: None }
     }
 
     fn miners(self, miners: usize) -> Self {
@@ -66,7 +68,11 @@ impl Look {
             }
             b = b.unit(unit);
         }
-        let db = Arc::new(b.build().unwrap());
+        let db = b.build().unwrap();
+        let db = Arc::new(match self.header {
+            Some(header) => db.with_rules(sta_content::Rules::from_header(header).0),
+            None => db,
+        });
         let key = |name: &str| db.key(name).unwrap();
         let build_list = self.rows.iter()
             .map(|&(unit, count)| BuildItem { unit: unit.into(), count: Fixed::from_int(count), base: None, max: None, tech_level: None })
@@ -214,6 +220,31 @@ fn a_limit_of_no_officers_passes_over_what_needs_some() {
     let look = |officer_limit| Look { officer_limit, ..Look::new(Profile::Sta2Classic, &rows).miners(3) }.plan().1;
     assert_eq!(look(None), Some(Fixed::from_int(600 + 250)));
     assert_eq!(look(Some(0)), Some(Fixed::from_int(250)));
+}
+
+/// A class whose price is above what the side's store can hold is never paid: the seat passes it over, in its list and
+/// as its first freighter, without waiting for it and without keeping money back for it, and the plan asks nothing for
+/// it. Before: it waited for that price for good.
+#[test]
+fn a_price_above_the_store_maximum_is_passed_over() {
+    const ROOMY: &str = "int MAX_DILITHIUM = 100000;\n";
+    let rows = [("fx_cruiser", 1), ("fx_frigate", 1)];
+    for profile in FAMILY {
+        // A cruiser is 600.
+        let look = |header| Look { header: Some(header), ..Look::new(profile, &rows).miners(3) }.plan();
+        assert_eq!(look(ROOMY), (vec!["fx_cruiser".into()], Some(Fixed::from_int(600 + 250))), "{profile:?}: room for it");
+        assert_eq!(look("int MAX_DILITHIUM = 600;\n").0, ["fx_cruiser"], "{profile:?}: a full store pays it");
+        assert_eq!(look("int MAX_DILITHIUM = 599;\n"), (vec!["fx_frigate".into()], Some(Fixed::from_int(250))), "{profile:?}: no store ever holds it");
+        // A freighter is 400, a frigate 250: with 300 the seat saves for its first freighter, unless it can never pay one.
+        let first = |header, yard| Look { header: Some(header), yard, ..Look::new(profile, &[("fx_frigate", 1)]).dilithium(300) }.orders();
+        for yard in [false, true] {
+            assert!(first(ROOMY, yard).is_empty(), "{profile:?} {yard}: it saves for the freighter");
+            assert_eq!(first("int MAX_DILITHIUM = 399;\n", yard), ["fx_frigate"], "{profile:?} {yard}: nothing to save for");
+        }
+        // The price is the one the seat pays: at half cost the cruiser fits again.
+        let cheap = Look { header: Some("int MAX_DILITHIUM = 599;\n"), factor: Some(0.5), ..Look::new(profile, &rows).miners(3) };
+        assert_eq!(cheap.orders(), ["fx_cruiser"], "{profile:?}: the handicapped price");
+    }
 }
 
 /// What the plan asks of each resource counts what the seat pays, its cost handicap included (read from the executable,

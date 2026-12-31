@@ -924,6 +924,8 @@ impl Sim {
         let mut before = self.watchdog.given_up.remove(id).unwrap_or_default();
         // Only the way point timed out: the attack goes on, and stays the craft's own.
         let own_pick = self.watchdog.own_picks.remove(id).filter(|_| given_up.is_none());
+        // And an answer to an attacker stays bound to that attacker.
+        let answers = self.watchdog.answers.get(id).is_some();
         if given_up.is_some() {
             if self.repairs.beam_of(id) == given_up {
                 self.repairs.end(id);
@@ -941,6 +943,9 @@ impl Sim {
         }
         if let Some(enemy) = own_pick {
             self.watchdog.own_picks.insert(id, enemy);
+            if answers {
+                self.watchdog.answers.insert(id, ());
+            }
         }
         // A follower on its own way back to its slot (G6) would be given the same point
         // again next tick.

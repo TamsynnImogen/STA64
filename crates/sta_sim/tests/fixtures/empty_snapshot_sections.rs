@@ -96,7 +96,7 @@ pub const DEV_APPENDED: &[u8] = &[
     0, // the craft whose weapons went down (`overrideSubSystem`)
     0, 0, // the orders `replacementMaintainOrders` hands on and the ends of queued moves
     0, // the open spots damaged craft without a yard fly to
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // what the next tick takes up (thirteen empty lists)
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // what the next tick takes up (fifteen empty lists)
     0, // the teams of effect objects that are gone
     0, // the running shield charges
     0, // the points of group moves' files on each craft's way

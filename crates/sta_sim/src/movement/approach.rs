@@ -948,6 +948,9 @@ impl Sim {
                 if let Some(u) = self.units.get_mut(id).filter(|u| u.kind == EntityKind::Craft) {
                     u.target = None;
                 }
+                // It closes in on nothing while it stands there: a watch on its way to this enemy (`watchdog`) is
+                // over, or it would run out and end the attack while the parties still go over.
+                self.watchdog.note_closing(id, None, self.clock);
                 continue;
             }
             // The missile controller steers by its own rule and never asks what its team sees

@@ -255,6 +255,24 @@ fn a_humans_ship_boards_its_own_pick_as_its_autonomy_allows() {
     }
 }
 
+/// A craft that boards stands still on purpose. The stuck-order watch on an attack of its own pick, begun while it
+/// still closed in, ends there: left running it would end the attack while the parties still go over.
+#[test]
+fn boarding_ends_the_watch_on_an_attack_that_closed_in() {
+    let mut s = open_scene(Profile::Sta2Classic, false);
+    s.autonomy(HIGH);
+    s.set_crew(s.prize, 100);
+    s.pick();
+    assert!(s.boarding() && s.attacking());
+    // As a tick on which the prize was still out of the guns' reach left it.
+    let tick = s.sim.clock;
+    s.sim.watchdog.note_closing(s.raider, Some(s.prize), tick);
+    assert_eq!(s.sim.watchdog.closing_rec().len(), 1);
+    s.run(1);
+    assert!(s.boarding() && s.attacking());
+    assert!(s.sim.watchdog.closing_rec().is_empty(), "no watch on the way while it boards");
+}
+
 /// The hooks compare the crews: a computer wants a target of under half its own maximum, a human's ship one of under
 /// its whole maximum where it chose the target itself; the player's order is not weighed.
 #[test]
