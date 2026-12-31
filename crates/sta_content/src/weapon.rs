@@ -1022,7 +1022,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         if d.a1_special.is_none() {
             // The stock engine has no `cannonimp` to fire an object-making beam.
             if fo_hook || own != "cannonimp" || ord_class.as_deref() != Some("utribeam") {
-                d.a2_special = a2_special(odf, ordnance, &own, ord_class.as_deref(), a1, profile.is_armada2(), &file, warnings);
+                d.a2_special = a2_special(odf, ordnance, &own, ord_class.as_deref(), a1, profile, &file, warnings);
             }
             if fo_hook && d.base.special == Some(true) {
                 let mut launch = Reader { odf, file: &file, warnings };
@@ -2496,6 +2496,26 @@ mod look_tests {
                     expected.then_some((A2Effect::Stock(crate::stock_special::StockSpecial::HoloEmitter), A2Target::Entity, false)),
                     "{profile:?} {class}",
                 );
+            }
+        }
+    }
+
+    /// The clairvoyance reveals for its `specialValue` in Roots, for one second whatever the key says in the other
+    /// games of the Armada II family.
+    #[test]
+    fn clairvoyance_takes_its_time_from_the_key_in_roots_only() {
+        let launcher = sta_odf::resolve("fixture", &mut |_| Some("classLabel = \"areacannon\"\nspecial = 1\nneedTarget = 1\n".to_owned())).unwrap();
+        for value in ["specialValue = 7\n", ""] {
+            let ordnance = sta_odf::resolve("shot", &mut |_| Some(format!("classLabel = \"clairvoyance\"\n{value}"))).unwrap();
+            for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+                let rule = weapon_def_for_profile("fixture", &launcher, Some(&ordnance), profile, false, &mut Vec::new()).0.a2_special.unwrap();
+                let seconds = match (profile, value) {
+                    (crate::Profile::Fo4, "") => 0.0,
+                    (crate::Profile::Fo4, _) => 7.0,
+                    _ => 1.0,
+                };
+                assert_eq!(rule.effect, A2Effect::Stock(crate::stock_special::StockSpecial::Clairvoyance));
+                assert_eq!(rule.duration, sta_core::seconds_to_ticks(seconds), "{profile:?} {value}");
             }
         }
     }
