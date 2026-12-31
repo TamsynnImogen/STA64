@@ -62,6 +62,7 @@ use crate::world::{Entities, Fnv, Table};
 pub(crate) mod a1;
 mod a2;
 mod a1_support;
+mod hook_rules;
 pub(crate) mod automatic;
 pub(crate) mod cloak_rules;
 pub(crate) mod ordnance_effects;
