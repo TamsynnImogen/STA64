@@ -445,8 +445,15 @@ pub const BACK_CELL: usize = 9;
 /// What the game calls its four stock slots (0 dilithium, 1 latinum, 2 metal,
 /// 3 biomatter by id): the content's own words (Fleet Operations: Tritanium
 /// for the latinum slot, Supply for the biomatter one), stock's without content.
+/// Roots: the player's race may call biomatter by its other name, whose tooltip key is fixed (read from the
+/// executable, static).
 pub fn resource_model(feed: &HudFeed) -> ResourceModel {
-    feed.content.as_deref().map(|db| db.resources().clone()).unwrap_or_default()
+    let names = feed.content.as_deref().map(|db| db.resources().clone()).unwrap_or_default();
+    if feed.alternative_biomatter() {
+        names.renamed(sta_content::resources::BIOMATTER, feed.texts.get("GUI_RD_BIOMA_ALT_VTOOLTIP"))
+    } else {
+        names
+    }
 }
 
 /// A shipyard's or builder's tech state, from the view: finished holdings,
@@ -2473,6 +2480,21 @@ mod tests {
         assert_eq!(cost_text(&[261.0, 181.0, 0.0, 10.0], &names), "261 Dilithium, 181 Tritanium, 10 Supply");
     }
 
+    /// STA64's own HUD names biomatter as the player's race does, in the strip and in costs.
+    #[test]
+    fn a_race_with_the_other_word_for_biomatter_reads_it_everywhere() {
+        let db = ContentDb::builder().profile(sta_content::Profile::Fo4).build().unwrap();
+        let mut f = feed(db, Vec::new(), &[]);
+        Arc::make_mut(&mut f.view).attrs.seats = vec![sta_sim::attrs::SeatView { player: f.player, race: Some("alphan".into()), ..Default::default() }];
+        f.texts = Arc::new(sta_content::strings::StringTable::parse("\"GUI_RD_BIOMA_ALT_VTOOLTIP\", \"Zed moss: grows on zeds\""));
+        assert_eq!(resource_model(&f).name(3), "Supply", "the ordinary word");
+        f.content = Some(Arc::new(f.content.as_deref().unwrap().clone().with_alternative_biomatter(vec!["alphan".into()])));
+        assert_eq!(resources(&f, [false; 4], [false; 2])[3].name, "Zed moss");
+        assert_eq!(cost_text(&[0.0, 0.0, 0.0, 10.0], &resource_model(&f)), "10 Zed moss");
+        f.texts = Arc::default();
+        assert_eq!(resource_model(&f).name(3), "Supply", "no text for the other word");
+    }
+
     /// A def with an item list and the given raw keys (authored data).
     fn menu_def(odf: &str, class: &str, keys: &str) -> UnitDef {
         let mut def = UnitDef::new(odf, class);
@@ -2508,9 +2530,12 @@ mod tests {
         let strings = crate::shared::i18n::Strings::from_game("english", r#""GUI_CP_EVOLVE_TOOLTIP", "s", "GUI_CP_EVOLVE_VTOOLTIP", "v","#);
         assert_eq!((strings.tooltip_text(&b.tip), strings.tooltip_text(b.verbose.as_deref().unwrap())), ("s", "v"));
         assert!(grid(&f, Page::Build).iter().any(|b| matches!(b.act, Act::Build { .. })), "the same item page");
-        // Research keeps winning (one button).
+        // Evolve over Research (one button).
         let f = menu_feed(vec![menu_def("m_evolve", "station", "evolve = 1\nresearch = 1\n")], false);
-        assert_eq!(openers(&f), [(0, vec!["b_research".to_string()])]);
+        assert_eq!(openers(&f), [(0, vec!["b_evolve".to_string()])]);
+        // Two classes are selected: Evolve is off, Research is not.
+        let defs = vec![menu_def("m_one", "station", "evolve = 1\nresearch = 1\n"), menu_def("m_two", "station", "evolve = 1\nresearch = 1\n")];
+        assert_eq!(openers(&menu_multi(defs, &["m_one", "m_two"])), [(0, vec!["b_research".to_string()])]);
     }
 
     /// INTERIM placement: a builder with the evolve key keeps Build in the opener's cell and gets
@@ -2649,11 +2674,11 @@ mod tests {
             let builds = key("builder_ship") || key("builder_facility");
             let embryo = def.is_evolver();
             // The other HUDs: an evolver (an embryo) shows Evolve alone; a class with the evolve key and a builder key
-            // keeps Build and gets Evolve beside it (INTERIM); research wins over the rest.
-            let expected: Vec<&str> = if key("research") && !embryo {
-                vec!["b_research"]
-            } else if embryo || (key("evolve") && !builds) {
+            // keeps Build and gets Evolve beside it (INTERIM); research wins over Build, and Evolve over research.
+            let expected: Vec<&str> = if embryo || (key("evolve") && (!builds || key("research"))) {
                 vec!["b_evolve"]
+            } else if key("research") {
+                vec!["b_research"]
             } else if key("evolve") {
                 vec!["b_build", "b_evolve"]
             } else {
