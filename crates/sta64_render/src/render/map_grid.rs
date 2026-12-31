@@ -19,7 +19,8 @@
 //!   value comes from the mounted `RTS_CFG.h` (`cfgSTRATEGIC_GRID_RENDER` for the original's normal
 //!   view, `cfgTACTICAL_GRID_RENDER` for its tactical view), read from data; the grid-toggle action
 //!   cycles 0, 1, 2 for the current view. A cfg without a view's key leaves that view at 0, so its grid shows
-//!   ([`missing_mode`]). A definition that declares "none" shows no grid until toggled
+//!   ([`missing_mode`]). Armada I has one switch in place of the modes ([`one_switch`]): shown from the start, no cfg
+//!   entry read, the same lines, spacing, colour and plane. A definition that declares "none" shows no grid until toggled
 //!   (ADR 0004 D9: the typed rule comes from the legacy cfg, no new rules file; the keys are client-only
 //!   and not part of the resolved sim rules of D10).
 //! - The cell size and the colour are not cfg keys: code constants, so a mod cannot change them.
@@ -103,7 +104,7 @@ impl GridMode {
 pub fn grid_colour(profile: Profile) -> [f32; 3] {
     match profile {
         Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => FLEET_OPS_GRID_COLOUR,
-        // Armada I's own colour is not read: interim, the same.
+        // Both games set the same colour (read from the executables, static).
         Profile::Sta2Classic | Profile::Sta1Classic => GRID_COLOUR,
         // STA64's own choice.
         Profile::Native => GRID_COLOUR,
@@ -115,10 +116,24 @@ pub fn missing_mode(profile: Profile) -> GridMode {
     match profile {
         // The mode stays at its zero start (read from the executable, static).
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => GridMode::Grid,
-        // The grid starts shown (read from the executable, static); whether that game reads the keys is not established.
+        // The grid starts shown ([`one_switch`]).
         Profile::Sta1Classic => GridMode::Grid,
         // STA64's own choice.
         Profile::Native => GridMode::None,
+    }
+}
+
+/// Whether the game has one switch for the grid, shown or hidden, in place of a mode per view: it starts shown whatever
+/// `RTS_CFG.h` says, and the toggle and the mission call flip or set it for every view.
+pub fn one_switch(profile: Profile) -> bool {
+    match profile {
+        // One flag that starts set; only the toggle, the mission call and the drawing touch it, and no cfg entry is read
+        // for it. Lines, spacing, colour and height are stock Armada II's (read from the executable, static).
+        Profile::Sta1Classic => true,
+        // A mode per view, started from the two cfg entries (read from the executable, static).
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,
+        // STA64's own choice: as the Armada II family.
+        Profile::Native => false,
     }
 }
 
@@ -132,8 +147,10 @@ pub struct GridModes {
 }
 
 impl GridModes {
-    /// The cfg's modes; a view without a key takes the game's [`missing_mode`].
+    /// The cfg's modes; a view without a key takes the game's [`missing_mode`], and so does every view of a game with
+    /// [`one_switch`].
     pub fn from_cfg(profile: Profile, cfg: Option<&sta_assets::cfg_h::CfgH>) -> GridModes {
+        let cfg = cfg.filter(|_| !one_switch(profile));
         let read = |k: &str| cfg.and_then(|c| c.i64(k)).map_or(missing_mode(profile), GridMode::from_value);
         GridModes { rts: read(STRATEGIC_KEY), tactical: read(TACTICAL_KEY) }
     }
@@ -220,16 +237,23 @@ pub struct MapGrid {
     pub builds: u32,
 }
 
-/// Cycle the current view's mode on the grid-toggle chord (the reveal modifier and the grid key). Not run while a
+/// Cycle the current view's mode on the grid-toggle chord (the reveal modifier and the grid key); in a game with
+/// [`one_switch`], show or hide the grid in every view. Not run while a
 /// cutscene runs (the grid is hidden then; see `update`), so the key does not change the mode unseen.
 fn toggle(
     mut modes: ResMut<GridModes>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
     bindings: Res<KeyBindings>,
     tactical: Option<Res<crate::shared::camera::TacticalView>>,
+    content: Option<Res<crate::sim_link::ContentRes>>,
 ) {
     let Some(keys) = keys else { return };
     if bindings.pressed(Action::RevealModifier, &keys) && bindings.just_pressed(Action::GridToggle, &keys) {
+        if content.is_some_and(|c| one_switch(c.0.profile())) {
+            let shown = modes.rts.shown();
+            modes.set_shown(!shown);
+            return;
+        }
         let mode = if tactical.as_ref().is_some_and(|view| view.is_active()) { &mut modes.tactical } else { &mut modes.rts };
         *mode = mode.next();
     }
@@ -399,12 +423,45 @@ mod tests {
     #[test]
     fn a_cfg_without_a_grid_key_shows_the_grid() {
         let shown = GridModes { rts: GridMode::Grid, tactical: GridMode::Grid };
-        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
             assert_eq!(GridModes::from_cfg(profile, Some(&cfg(None, None))), shown, "{profile:?}");
             assert_eq!(GridModes::from_cfg(profile, None), shown, "{profile:?}");
             assert_eq!(GridModes::from_cfg(profile, Some(&cfg(None, Some(2)))), GridModes { tactical: GridMode::None, ..shown }, "{profile:?}");
         }
         assert_eq!(GridModes::from_cfg(Profile::Native, Some(&cfg(None, None))), GridModes::default());
+    }
+
+    /// Armada I has one switch that starts shown and reads no cfg entry: a file that says "bars" or "none" changes nothing.
+    #[test]
+    fn armada_one_starts_with_the_grid_shown_whatever_the_cfg_says() {
+        let shown = GridModes { rts: GridMode::Grid, tactical: GridMode::Grid };
+        for file in [None, Some(cfg(None, None)), Some(cfg(Some(2), Some(2))), Some(cfg(Some(1), Some(2)))] {
+            assert_eq!(GridModes::from_cfg(Profile::Sta1Classic, file.as_ref()), shown);
+        }
+        assert_eq!(GridModes::from_cfg(Profile::Sta2Classic, Some(&cfg(Some(2), Some(1)))), GridModes { rts: GridMode::None, tactical: GridMode::GridAndBars });
+        assert_eq!(grid_colour(Profile::Sta1Classic), grid_colour(Profile::Sta2Classic));
+    }
+
+    /// Armada I's key shows or hides the grid for every view; there is no mode with bars.
+    #[test]
+    fn armada_one_s_toggle_shows_or_hides_the_grid_in_every_view() {
+        let db = sta_content::ContentDb::builder().profile(Profile::Sta1Classic).build().unwrap();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<KeyBindings>()
+            .insert_resource(crate::sim_link::ContentRes(std::sync::Arc::new(db)))
+            .insert_resource(GridModes::from_cfg(Profile::Sta1Classic, None))
+            .add_systems(Update, toggle);
+        for want in [GridMode::None, GridMode::Grid, GridMode::None] {
+            let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            input.release_all();
+            input.clear();
+            input.press(KeyCode::AltLeft);
+            input.press(KeyCode::KeyG);
+            app.update();
+            assert_eq!(*app.world().resource::<GridModes>(), GridModes { rts: want, tactical: want });
+        }
     }
 
     #[test]

@@ -7,7 +7,8 @@ Nothing here is measured in a running game.
 |---|---|---|---|---|
 | resource moon (`classLabel = scrap`) while it is mined | Sta2Classic, Fo3, FleetOps4, Fo4 | full size and full glow until it is gone | drawn down to half its size, and its glow shell darker, by the share that is left; a script's scale does not apply to it | the engine sets both from the share every update |
 | large nebulae, asteroid fields and planets in the fog | Sta1Classic | in sight by any part of their circle | in sight by their middle | that game asks the middle of every object |
-| `cfgSTRATEGIC_GRID_RENDER`, `cfgTACTICAL_GRID_RENDER` missing | all but Native | no map grid | the map grid shows | the mode stays at its zero start, the grid (Armada I: the grid starts shown) |
+| `cfgSTRATEGIC_GRID_RENDER`, `cfgTACTICAL_GRID_RENDER` missing | all but Native | no map grid | the map grid shows | the mode stays at its zero start, the grid (Armada I: its one grid switch starts shown) |
+| `cfgSTRATEGIC_GRID_RENDER`, `cfgTACTICAL_GRID_RENDER` present; the grid key | Sta1Classic | the entries set each view's mode; the key steps through grid, bars, none | the entries are ignored and the grid starts shown; the key shows or hides it in every view | that game has one switch and reads no entry for it |
 | colour of the map grid | Fo3, FleetOps4, Fo4 | stock Armada II's yellow | dark blue | the hooks set their own colour |
 | mission call `GridVisible` | Sta1Classic | no effect | shows or hides the map grid | the call sets the flag the grid is drawn by |
 | a detail-row entry of `ART_CFG.h` the file lacks (`DETAIL_<n>_STARFIELD_*`) | Sta2Classic, Fo3, FleetOps4, Fo4 | taken from a near row or STA64's own values; no count limit | minus one: no stars without the count entries or without a distance | the config reader's answer for a missing key |

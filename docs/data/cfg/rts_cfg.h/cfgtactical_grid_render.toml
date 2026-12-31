@@ -1,4 +1,4 @@
 file = "RTS_CFG.h"
 entry = "cfgTACTICAL_GRID_RENDER"
 status = "yes"
-note = "Grid in the tactical view when a map starts: 0 grid, 1 grid with height bars, 2 none. A file without the entry shows the grid (Armada II family: read from the executable, static; Armada I: its grid starts shown, but whether it reads the entry is not established). Native: no grid."
+note = "Grid in the tactical view when a map starts: 0 grid, 1 grid with height bars, 2 none. A file without the entry shows the grid (read from the executable, static). Armada I does not read the entry: its grid starts shown, and one key shows or hides it in every view (read from the executable, static). Native: no grid."
