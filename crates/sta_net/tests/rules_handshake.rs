@@ -338,9 +338,15 @@ fn every_installed_mod_fits_the_wire_and_digests_alike_twice() {
         }
         eprintln!("{active:?}: {kinds:?}");
         let outline = rules_outline(db.digest()).unwrap_or_else(|e| panic!("{active:?}: {e:?}"));
-        let parts = |section: &str| section_parts(db.digest(), section).unwrap_or_else(|e| panic!("{active:?} {section}: {e:?}")).len();
-        let most = outline.iter().map(|s| parts(&s.name)).max().unwrap();
-        eprintln!("{active:?}: {} entries in {} sections of up to {most} parts, hash {:#018x}", entries.len(), outline.len(), db.hash());
+        let (mut most, mut bytes) = (0, 0);
+        for s in &outline {
+            let parts = section_parts(db.digest(), &s.name).unwrap_or_else(|e| panic!("{active:?} {}: {e:?}", s.name));
+            most = most.max(parts.len());
+            bytes = bytes.max(parts.into_iter().map(|p| encode(&Message::Rules(p)).unwrap().len()).sum::<usize>());
+        }
+        eprintln!("{active:?}: {} entries in {} sections of up to {most} parts and {bytes} bytes, hash {:#018x}", entries.len(), outline.len(), db.hash());
+        // The relay takes 128 KB a second and the host waits 15 s for the whole answer: stay under half of that.
+        assert!(bytes < 128 * 1024 * 15 / 2, "{active:?}: a section of {bytes} bytes");
         assert_eq!(handshake(&db, &again), None);
     }
 }

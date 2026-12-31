@@ -1671,8 +1671,8 @@ fn section_of(key: &str) -> &str {
 }
 
 /// The sections of a peer's rules with their digests, in key order: what [`Message::RulesOutline`]
-/// carries. Sending every entry would take a large mod longer than the relay's byte rate and the
-/// host's patience allow; the outline fits one frame and names the one section worth sending.
+/// carries. At the relay's byte rate every entry of a large mod would take most of the time the
+/// host waits; the outline fits one frame and names the one section worth sending.
 pub fn rules_outline(rules: &dyn RulesIdentity) -> Result<Vec<RuleSection>, ProtoError> {
     let wire = wire_entries(&rules.entries())?;
     let sections: Vec<RuleSection> = wire
@@ -1714,8 +1714,12 @@ pub fn section_parts(rules: &dyn RulesIdentity, section: &str) -> Result<Vec<Rul
 
 /// The host's verdict on a joiner whose rules digest differs (D10), given the joiner's entries of the
 /// first differing section as the [`RulesAssembler`] returned them: [`Refusal::RulesDiffer`] with the
-/// first differing key and both values, or [`Refusal::RulesUnlisted`] when no entry differs.
+/// first differing key and both values, or [`Refusal::RulesUnlisted`] when no entry differs. An entry of
+/// another section than the one asked for is an error.
 pub fn rules_refusal(host: &dyn RulesIdentity, section: &str, joiner_entries: &[RuleEntry]) -> Result<Refusal, ProtoError> {
+    if joiner_entries.iter().any(|e| section_of(&e.key) != section) {
+        return Err(ProtoError::Invalid("rule of another section"));
+    }
     let ours = section_entries(host, section)?;
     Ok(match first_difference(&ours, joiner_entries) {
         Some(diff) => Refusal::RulesDiffer(diff),
@@ -3422,6 +3426,9 @@ mod tests {
             assert_eq!((d.host.is_some(), d.joiner.is_some()), (side == "host", side == "joiner"));
         }
         assert_eq!(differing_section(&both, &rules_outline(&both).unwrap()).unwrap(), None);
+        // A joiner cannot answer with another section's rules.
+        assert!(rules_refusal(&both, "a:", &[e("a:x", "2")]).is_ok());
+        assert!(rules_refusal(&both, "a:", &[e("a-b:x", "2")]).is_err());
         // The end of a list counts too.
         assert_eq!(differing_section(&both, &[]).unwrap().as_deref(), Some("a"));
     }

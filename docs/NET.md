@@ -266,8 +266,8 @@ joiner                         host
   entries, in one frame. The host compares it with its own
   (`differing_section`) and asks for the first section that differs, or that
   one side lacks; the joiner sends that one as `Rules` parts
-  (`section_parts`). Sending the whole list of a large mod would take longer
-  than the relay's byte rate and the host's 15 s allow. Equal digests skip the
+  (`section_parts`). Sending the whole list of a large mod would take most of
+  the 15 s the host waits, at the relay's byte rate. Equal digests skip the
   exchange. Entries are sorted by key across all parts, keys
   at most 96 bytes, values over 96 bytes replaced by `#<length>:<FNV-1a-64>`
   (`hashed_value`). Nothing is truncated, so a long value that differs late
