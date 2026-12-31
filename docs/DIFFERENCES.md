@@ -143,6 +143,7 @@ What this page is not:
 | Builds the computer player's map with the cell widths of the settings, however small. | Armada II family | A width that needs more than 65536 cells for one layer of the map is doubled until they are enough. | Each computer player holds the map and each save contains it. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 | Its first few orders for a station come to nothing (read from the executable, static). | Armada II family | It founds its first base at once. | How long those tries take is not known. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 | A ship at red alert that goes after an enemy may change to a better target on the way (read from the executable, static). | Armada II family | It keeps the enemy it picked. | It gets an ordinary attack order, as every ship that helps another does. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
+| Not read: what a computer player does with a class whose price is above what its side's store can hold. STA64's planner used to wait for that price for good. | All with a store maximum | The computer player passes such a class over, in its build list and as its first freighter: it does not wait for it and keeps no money back for it. | A computer player must not end up doing nothing for good. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 
 ## Drawing
 

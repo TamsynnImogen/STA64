@@ -1064,6 +1064,12 @@ impl SkirmishController {
         // With a limit of 0 what needs officers can never be paid for: the planner passes it over rather than wait for
         // good (STA64's own).
         let officers_never = |d: &sta_content::UnitDef| officers_limited && officer_limit <= Fixed::ZERO && d.build.officers > Fixed::ZERO;
+        // A price above what the side's store can hold is never paid either: the planner passes the class over rather
+        // than wait for it or hold money back for it (STA64's own; docs/DIFFERENCES.md).
+        let store_never = |d: &sta_content::UnitDef| {
+            view.build_cost(seat, &d.build.cost).iter().enumerate()
+                .any(|(slot, &cost)| cost > Fixed::ZERO && view.store_cap(&db, seat, slot).is_some_and(|cap| cost > cap))
+        };
         let affordable = |def: ContentKey, reserve: &Reserve| -> bool {
             db.unit(def).is_some_and(|d| {
                 // The seat's handicapped cost, as the original's AI reads its needs (read from the
@@ -1086,6 +1092,7 @@ impl SkirmishController {
             u.build.list.iter()
                 .filter(|d| d.key != ContentKey::NONE)
                 .filter(|d| !db.unit(d.key).is_some_and(officers_never))
+                .filter(|d| !db.unit(d.key).is_some_and(store_never))
                 .filter(|d| db.tech_tree().is_none_or(|tree| tree.allows_ai_build(&db, &d.odf, &u.odf, &state, skips_tech && listed.contains(&d.key))))
                 .map(|d| d.key)
                 .collect()
@@ -1167,7 +1174,7 @@ impl SkirmishController {
             let ruled_out = |key: ContentKey| !skips_tech && db.tech_tree().zip(db.unit(key)).is_some_and(|(tree, unit)| {
                 matches!(tree.availability(&unit.odf, &state), Availability::Withheld | Availability::NotListed)
             });
-            let never = |key: ContentKey| ruled_out(key) || db.unit(key).is_some_and(officers_never);
+            let never = |key: ContentKey| ruled_out(key) || db.unit(key).is_some_and(officers_never) || db.unit(key).is_some_and(store_never);
             let built = |key| list_count(&total, key);
             let open = |row: usize| unmet(&total, row).is_some_and(|key| !never(key));
             // The engine reads the seat's handicapped costs here too (read from the executable, static).

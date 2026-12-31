@@ -724,6 +724,12 @@ impl WorldView {
         scaled.into_iter().map(|c| crate::ai_handicap::scale_cost(c, unit, handicap)).collect()
     }
 
+    /// The most of stock slot `slot` the team of `player` can hold:
+    /// [`Economy::store_cap`](crate::economy::Economy::store_cap) as the view carries it. `None`: no maximum.
+    pub fn store_cap(&self, db: &sta_content::ContentDb, player: PlayerId, slot: usize) -> Option<Fixed> {
+        crate::economy::store_cap_of(db, slot, || self.attrs.seats.iter().find(|seat| seat.player == player).and_then(|seat| seat.dilithium_cap))
+    }
+
     /// Whether `player`'s builds take crew from the team:
     /// [`Economy::uses_crew`](crate::economy::Economy::uses_crew) as the view carries it.
     pub fn uses_crew(&self, player: PlayerId) -> bool {
