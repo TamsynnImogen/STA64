@@ -638,18 +638,43 @@ fn the_host_can_end_the_rejoin_wait_of_a_seat_that_lost_its_connection() {
 }
 
 #[test]
-fn a_match_the_host_does_not_repair_in_time_ends_with_the_reason() {
+fn a_guest_whose_host_shows_no_sign_of_a_repair_ends_with_the_reason() {
     let _one = one_at_a_time();
     let (r, dir) = (fast_relay(), tmp("overdue"));
-    let mut apps = launch(&r, 1, 0, &[], &opts(&dir));
+    // The time the host gives one repair, after which a silent host is given up: short here.
+    let o = NetOptions { limits: Some(ResyncLimits { send_deadline: Duration::from_millis(1500), ack_wait: Duration::ZERO, ..ResyncLimits::default() }), ..opts(&dir) };
+    let mut apps = launch(&r, 1, 0, &[], &o);
     run_to(&mut apps, 300);
     // What the guest's peer reports when it is stopped, not diverged itself, and the host has
     // not said in `ResyncLimits::repair_wait` that the others were repaired.
     game(&apps[1]).on_resync_event(ResyncEvent::RepairOverdue);
-    until(&mut apps[1..], "the guest is back at the front end", |a| state(&a[0]) == AppState::FrontEnd);
+    // The cue alone does not end the match: the host may still be sending its state.
+    apps[1].update();
+    assert!(playing(&apps[1]) && game(&apps[1]).ending().is_none(), "the cue ended the match");
+    assert!(game(&apps[1]).read(|s| s.said.iter().any(|l| l.contains("taking long to repair"))));
+    // No word from the host for as long as a repair may take: the match is over, with the reason.
+    until(&mut apps, "the guest is back at the front end", |a| state(&a[1]) == AppState::FrontEnd);
     assert_eq!(screen_of(&apps[1]), Screen::Multiplayer);
     let notice = apps[1].world().resource::<Multiplayer>().notice.clone().unwrap();
     assert!(notice.contains("was not repaired in time"), "{notice}");
+}
+
+#[test]
+fn a_repair_the_host_reports_after_the_cue_keeps_the_match() {
+    let _one = one_at_a_time();
+    let (r, dir) = (fast_relay(), tmp("late-repair"));
+    let o = NetOptions { limits: Some(ResyncLimits { send_deadline: Duration::from_millis(300), ack_wait: Duration::ZERO, ..ResyncLimits::default() }), ..opts(&dir) };
+    let mut apps = launch(&r, 1, 0, &[], &o);
+    run_to(&mut apps, 300);
+    // The repair of another seat took longer than `repair_wait` (a large game, a slow line):
+    // the guest gets the cue, and then the host's word that the last seat is repaired.
+    game(&apps[1]).on_resync_event(ResyncEvent::RepairOverdue);
+    game(&apps[1]).on_resync_event(ResyncEvent::Resynced { slot: PlayerId(0), turn: 0, count: 0, last: true });
+    sleep_ms(500);
+    let at = game(&apps[0]).tick();
+    run_to(&mut apps, at + 90);
+    assert!(apps.iter().all(playing), "a match that was repaired late was ended");
+    assert!(game(&apps[1]).ending().is_none());
 }
 
 #[test]
@@ -701,10 +726,11 @@ fn a_host_that_will_not_repair_ends_the_match_for_everyone_with_the_reason() {
     game(&apps[1]).inject(spoil());
     until(&mut apps, "the match is over on both", |a| a.iter().all(|x| state(x) == AppState::FrontEnd));
     let notice = |a: &App| a.world().resource::<Multiplayer>().notice.clone().unwrap();
-    // The host names the reason and its report; the guest is told as for any host that left.
+    // The host names the reason and its report. The guest reads the same reason, not only
+    // that the host left.
     let (host, guest) = (notice(&apps[0]), notice(&apps[1]));
     assert!(host.contains("was not repaired in time") && host.contains(".star"), "{host}");
-    assert!(guest.contains("host left"), "{guest}");
+    assert!(guest.contains("was not repaired in time") && !guest.contains("host left"), "{guest}");
     assert!(!reports(&dir).is_empty());
 }
 

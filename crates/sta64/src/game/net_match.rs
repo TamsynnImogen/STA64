@@ -30,13 +30,18 @@
 //!   grace. There is no vote (decided 2026-12-24): only the host decides, the others see the
 //!   box without the button. A frozen host cannot be dropped: the host leaving ends the match,
 //!   so the others can only leave.
-//! - **A desync nobody repairs** ends the match with the reason after
-//!   `ResyncLimits::repair_wait`: on a peer that waits for the authority's word
-//!   (`ResyncEvent::RepairOverdue`), and on a host that is the authority when no repair is
-//!   under way ([`NetShared::end_unrepaired`]), which ends it for the others as any host
-//!   leaving does.
-//! - **Not built**: a deliberate quit is held for the same grace as a lost connection (no
-//!   `Leave` is sent or read).
+//! - **A desync nobody repairs** ends the match with the reason: on a host that is the
+//!   authority, once no repair has been under way for `ResyncLimits::repair_wait`
+//!   ([`NetShared::end_unrepaired`]), which ends it for the others too, who are told why (a
+//!   host that goes while the match is stopped). A peer that waits for the authority's word
+//!   is only told at `ResyncEvent::RepairOverdue` that the repair takes long: a repair the
+//!   host is still sending may take longer than that. It ends the match itself once the host
+//!   has shown no sign for as long as one repair may take ([`NetShared::end_overdue`]), which
+//!   is what is left when the host's game does not answer.
+//! - **A player who leaves through the menu** says so first (`Message::Leave`, then the
+//!   connection closes): the host drops that seat when its departure marker is read, with no
+//!   wait for a rejoin, and every peer reads that the player left. A game that is closed or
+//!   crashes says nothing and is held for the grace like a lost connection.
 //! - **What a drop does to the dropped player's units is an open design question**
 //!   (docs/NET.md section 8, open question 9): this layer keeps NET-02's behaviour. The seat
 //!   is closed in the router (`Action::Drop`, recorded as `DropChoice::Eliminate`, the only
@@ -274,6 +279,12 @@ pub struct NetShared {
     running_on_since: Option<Instant>,
     /// Host: since when a desync has held the match with no repair under way.
     unrepaired_since: Option<Instant>,
+    /// A peer that waits for the host to repair the others: since when the host has shown no
+    /// sign of it, counted from the cue that the repair is overdue.
+    overdue_since: Option<Instant>,
+    /// Seats whose player said that they leave (`Message::Leave`). Host: such a seat is dropped
+    /// when its connection ends, with no wait for a rejoin.
+    left: BTreeSet<PlayerId>,
     pub ending: Option<Ending>,
     /// Every line said to the player, oldest first (the overlay shows the newest).
     pub said: VecDeque<String>,
@@ -656,6 +667,8 @@ pub fn link(mut nm: NetMatch, setup: &GameSetup, sim: Sim, races: &Races, contro
         desync: None,
         running_on_since: None,
         unrepaired_since: None,
+        overdue_since: None,
+        left: BTreeSet::new(),
         ending: None,
         said: VecDeque::new(),
         fresh: Vec::new(),
@@ -871,11 +884,20 @@ impl NetShared {
                 if let Some(d) = self.desync.as_mut() {
                     d.stage = DesyncStage::Repaired;
                 }
+                self.overdue_since = None;
                 self.say(Severity::Good, "This game was repaired from the host's state and plays on.".into());
             }
             ResyncEvent::Resynced { last: true, .. } => {
                 if let Some(d) = self.desync.as_mut() {
                     d.stage = DesyncStage::Repaired;
+                }
+                self.overdue_since = None;
+            }
+            // One seat is repaired and others follow: the host is at work, so the wait for
+            // its word starts again.
+            ResyncEvent::Resynced { last: false, .. } => {
+                if self.overdue_since.is_some() {
+                    self.overdue_since = Some(Instant::now());
                 }
             }
             ResyncEvent::Failed(why) => {
@@ -892,13 +914,15 @@ impl NetShared {
                 self.say(Severity::Bad, format!("{name} has been repaired as often as the game allows. The match stays stopped."));
             }
             ResyncEvent::RepairOverdue => {
-                if let Some(d) = self.desync.as_mut() {
-                    d.stage = DesyncStage::Stopped("the host did not repair the game in time".into());
+                // A cue, not the end: the host may still be sending its state to a seat, which
+                // takes longer than `repair_wait` for a large game or over a slow line, and
+                // that match plays on when the host says so. A host that gives up ends the
+                // match itself. What is left is a host whose game does not answer:
+                // `end_overdue` ends the match when no sign of it has come for long enough.
+                if self.overdue_since.is_none() {
+                    self.overdue_since = Some(Instant::now());
+                    self.say(Severity::Warn, "The host is taking long to repair the game. The game ends by itself if the host does not answer.".into());
                 }
-                // Nothing more would happen here: the match ends with the reason instead of
-                // standing still until the player leaves.
-                let report = self.desync.as_ref().and_then(|d| d.report.clone());
-                self.end(Ending::NotRepaired(report));
             }
             _ => {}
         }
@@ -951,8 +975,35 @@ impl NetShared {
         }
     }
 
+    /// A peer that waits for the host to repair the others ends the match when the host has
+    /// shown no sign of a repair for as long as the host itself gives one transfer
+    /// (`ResyncLimits::send_deadline` and `ack_wait`), counted from the cue that the repair
+    /// is overdue and again from every seat the host reports repaired. Nothing else ends that
+    /// stop: a host that works ends it by its word, and one that gives up by leaving.
+    fn end_overdue(&mut self, now: Instant) {
+        let Some(since) = self.overdue_since else { return };
+        if self.ending.is_some() {
+            return;
+        }
+        let wait = self.opts.limits.as_ref().map_or_else(
+            || {
+                let limits = ResyncLimits::default();
+                limits.send_deadline + limits.ack_wait
+            },
+            |l| l.send_deadline + l.ack_wait,
+        );
+        if now.saturating_duration_since(since) > wait {
+            if let Some(d) = self.desync.as_mut() {
+                d.stage = DesyncStage::Stopped("the host did not repair the game in time".into());
+            }
+            let report = self.desync.as_ref().and_then(|d| d.report.clone());
+            self.end(Ending::NotRepaired(report));
+        }
+    }
+
     /// Host: a seat whose connection ended is dropped once its rejoin grace has passed (never
-    /// while its rejoin is in progress), or at once when it was kicked for a violation.
+    /// while its rejoin is in progress), or at once when it was kicked for a violation, when
+    /// the host stopped waiting for it or when its player had said that they leave.
     fn drop_departed(&mut self, now: Instant) {
         if !self.is_host() || self.peer.router().halted() {
             return;
@@ -999,7 +1050,10 @@ impl NetShared {
             }
             let host_gone = gone.contains(&self.host);
             if host_gone {
-                self.end(Ending::HostLeft);
+                // A host that ends a match it could not repair goes like any host that leaves
+                // (`end_unrepaired`): while a desync holds the match, that is the reason.
+                let why = if self.peer.router().halted() { Ending::NotRepaired(self.desync.as_ref().and_then(|d| d.report.clone())) } else { Ending::HostLeft };
+                self.end(why);
             }
             if let Some(r) = self.control.close_reason() {
                 // A host whose room closes, or a peer whose connection ended.
@@ -1033,6 +1087,7 @@ impl NetShared {
             d.stage = DesyncStage::Repaired;
         }
         self.end_unrepaired(now);
+        self.end_overdue(now);
         self.drop_departed(now);
     }
 }
