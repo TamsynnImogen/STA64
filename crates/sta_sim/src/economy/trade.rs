@@ -102,7 +102,7 @@ pub(crate) struct TradeRules<'a>(pub &'a ContentDb, pub &'a Attrs);
 pub(crate) struct TradeStep<'a> {
     pub production: &'a crate::production::Production,
     pub bounds: Option<(Vec3, Vec3)>,
-    pub confinement: &'a crate::boundary::state::Confinement,
+    pub ferengi: &'a crate::ferengi::Ferengi,
     pub tick: u64,
     /// The craft whose update is skipped this tick, ascending ([`crate::specials::Specials::update_skipped`]).
     pub paused: &'a [EntityId],
@@ -621,19 +621,31 @@ impl Economy {
         self.traders.iter().any(|(_, trader)| trader.route == Some(Route::Visiting) && trader.destination == Some(station))
     }
 
-    pub(crate) fn dispatch_ferengi(&mut self, db: &ContentDb, units: &Entities, id: EntityId, station: EntityId) -> bool {
+    /// Sends the unowned trader `id` to `station` with goods from `home`.
+    pub(crate) fn dispatch_ferengi(&mut self, db: &ContentDb, units: &Entities, id: EntityId, station: EntityId, home: Vec3) -> bool {
         let Some(ship) = units.get(id) else { return false };
         let Some(amount) = capacity(db, ship).filter(|&amount| amount > Fixed::ZERO) else { return false };
         self.traders.insert(id, Merchant {
             destination: Some(station),
             route: Some(Route::Visiting),
             hold: Some(Hold {
-                cargo: Cargo::Goods { station: id, origin: ship.pos, value: Fixed::ONE },
+                cargo: Cargo::Goods { station: id, origin: home, value: Fixed::ONE },
                 amount,
             }),
             ..Merchant::default()
         });
         true
+    }
+
+    /// Whether `id` flies to its node or station, or trades: a leg whose target the economy sets every tick.
+    pub(crate) fn on_freight_leg(&self, id: EntityId) -> bool {
+        self.trading(id)
+            || self.miners.get(id).is_some_and(|m| matches!(m.phase, super::Phase::ToNode | super::Phase::ToDock)) && !self.guiding_miner(id)
+    }
+
+    /// An unowned trader is back home, its hold empty.
+    pub(crate) fn end_visit(&mut self, id: EntityId) {
+        self.traders.remove(id);
     }
 
     /// Traders in a berth line for [`Economy::fill_berth_rows`]: `(station, waiting, joined, id)`.
@@ -760,6 +772,14 @@ impl Economy {
             // stuck-order watch): the ship then has no target left. A new order or a capture ends the departure itself;
             // a ship that lost its engines has no target either, and flies on once they work again.
             let flying = ship.target.is_some() || !ship.mobile();
+            // An unowned trader flies home, far off: clear of the station it frees the berth and flies on.
+            let radius = |unit: &Entity| db.unit(unit.def).map_or(Fixed::ZERO, |d| d.radius);
+            if crate::ferengi::has_role(db, ship, sta_content::def::FerengiRole::Trader)
+                && dist(ship.pos, station.pos) > radius(station) + radius(ship)
+            {
+                trader.dock = None;
+                return;
+            }
             if flying && dist(ship.pos, goal) > dock::arrival(db, ship.def, berth.authored) {
                 set_target(units, id, Some(goal));
                 return;
@@ -790,15 +810,18 @@ impl Economy {
             let queue_span = dock::span(db, ship.def, berth.authored);
             let waiting = berth.waiting_point(sum(ahead, queue_span));
             let goal = if open { berth.pos } else { waiting };
+            // A place in the line under another station: touching that station is having arrived, as for freighters.
+            let covered = !open && crate::avoid::stopped_at_station_over(db, units, ship, goal, station.id, arrival);
             if dock.joined.is_none()
                 && (dist(ship.pos, berth.pos) <= berth.extent + queue_span * Fixed::from_int(2)
-                    || dist(ship.pos, waiting) <= arrival)
+                    || dist(ship.pos, waiting) <= arrival
+                    || covered)
             {
                 dock.joined = Some(tick);
             }
             if !open || dist(ship.pos, berth.pos) > berth_range {
                 trader.dock = Some(dock);
-                set_target(units, id, (dist(ship.pos, goal) > arrival).then_some(goal));
+                set_target(units, id, (!covered && dist(ship.pos, goal) > arrival).then_some(goal));
                 return;
             }
             occupied.insert(station.id);
@@ -815,7 +838,7 @@ impl Economy {
         let station_pos = station.pos;
         let station_id = station.id;
         let owner = station.owner;
-        let (ship_owner, craft) = (ship.owner, ship.def);
+        let ship_owner = ship.owner;
         match dock.phase.expect("docked merchant") {
             Phase::Depart(_) => unreachable!("departure handled above"),
             Phase::Unload => {
@@ -904,12 +927,7 @@ impl Economy {
                 Route::Loading(_) | Route::Shipping(_) => {
                     step.production.trade_rally(db, units, station, berth.heading, step.bounds)
                 }
-                Route::Visiting => step.bounds.map(|bounds| {
-                    // A ship the map holds (a mission or a mod may ask for that) never comes to the edge itself.
-                    let volume = units.get(id).and_then(|ship| step.confinement.active_volume(ship));
-                    let reached = |edge| volume.as_ref().map_or(edge, |volume| volume.check(edge, true).position);
-                    crate::ferengi::free_exit_point(berth.pos, bounds, reached, |p| !crate::avoid::station_covers(db, units, craft, p, EntityId::NONE))
-                }),
+                Route::Visiting => step.ferengi.home_of(id),
                 Route::Goods => None,
             };
             dock.phase = goal.filter(|&goal| dist(berth.pos, goal) > dock::arrival(db, ship.def, berth.authored))

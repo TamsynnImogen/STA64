@@ -224,7 +224,7 @@ fn a_roots_freighter_told_to_mine_anywhere_picks_from_where_it_stands_without_un
 }
 
 #[test]
-fn with_no_node_to_pick_the_cargo_is_unloaded_and_the_work_ends() {
+fn with_no_node_to_pick_the_cargo_is_unloaded_and_the_freighter_waits() {
     let mut sim = game(content(Profile::Sta2Classic, |_| {}));
     spawn(&mut sim, "fx_station", HUMAN, v(0, 0));
     let f = spawn(&mut sim, "fx_miner", HUMAN, v(300, 0));
@@ -234,7 +234,13 @@ fn with_no_node_to_pick_the_cargo_is_unloaded_and_the_work_ends() {
         sim.step(&[]);
     }
     assert_eq!(sim.economy.stock_amount(HUMAN, 0), n(50));
-    assert!(sim.economy.miners.get(f).is_none(), "the work ended");
+    let m = *sim.economy.miners.get(f).expect("the order stays");
+    assert_eq!((m.node, m.cargo, m.phase), (EntityId::NONE, Fixed::ZERO, Phase::ToNode));
+    // Back at the station it unloaded at, with a node to mine at last.
+    let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(300, 0));
+    sim.step(&[]);
+    sim.step(&[]);
+    assert_eq!(node_of(&sim, f), Some(moon));
 }
 
 #[test]
@@ -667,15 +673,15 @@ fn dry_with_no_node_left(profile: Profile) -> (Sim, EntityId) {
 }
 
 /// Roots' mining step, with no node left and no remembered station (STA64 gives no order that
-/// sets one): the order ends where the freighter is and the load stays aboard, however long.
+/// sets one): the freighter waits where it is and the load stays aboard, however long.
 #[test]
 fn a_roots_freighter_whose_node_runs_dry_with_no_node_left_stops_with_its_load() {
     let (mut sim, f) = dry_with_no_node_left(Profile::Fo4);
     for _ in 0..6000 {
         sim.step(&[]);
     }
-    let m = *sim.economy.miners.get(f).expect("the load is kept on an idle record");
-    assert_eq!((m.node, m.res, m.cargo, m.phase), (EntityId::NONE, 0, n(30), Phase::Idle), "stopped, load aboard");
+    let m = *sim.economy.miners.get(f).expect("the order stays");
+    assert_eq!((m.node, m.res, m.cargo, m.phase), (EntityId::NONE, 0, n(30), Phase::ToNode), "it waits, load aboard");
     assert_eq!(sim.economy.stock_amount(HUMAN, 0), Fixed::ZERO, "nothing banked");
     assert!(sim.economy.docks.get(f).is_none(), "no berth taken");
 }
@@ -692,8 +698,8 @@ fn a_loaded_roots_freighter_told_to_mine_with_no_node_anywhere_stops_with_its_lo
     for _ in 0..3000 {
         sim.step(&[]);
     }
-    let m = *sim.economy.miners.get(f).expect("the load is kept on an idle record");
-    assert_eq!((m.cargo, m.phase), (n(50), Phase::Idle), "stopped, load aboard");
+    let m = *sim.economy.miners.get(f).expect("the order stays");
+    assert_eq!((m.cargo, m.phase), (n(50), Phase::ToNode), "it waits, load aboard");
     assert_eq!(sim.economy.stock_amount(HUMAN, 0), Fixed::ZERO, "nothing banked");
 }
 
@@ -711,7 +717,7 @@ fn outside_roots_a_dry_node_with_no_node_left_sends_the_cargo_home() {
 }
 
 /// A full hold changes nothing: with no remembered station (STA64 never sets one) Roots' step
-/// does not look for a station, so a full Roots freighter with no node left stops too.
+/// does not look for a station, so a full Roots freighter with no node left waits too.
 #[test]
 fn a_full_roots_freighter_with_no_node_left_stops_with_its_load() {
     let mut sim = game(content(Profile::Fo4, |_| {}));
@@ -725,8 +731,8 @@ fn a_full_roots_freighter_with_no_node_left_stops_with_its_load() {
     for _ in 0..3000 {
         sim.step(&[]);
     }
-    let m = *sim.economy.miners.get(f).expect("the load is kept on an idle record");
-    assert_eq!((m.cargo, m.phase), (capacity, Phase::Idle), "stopped with a full hold");
+    let m = *sim.economy.miners.get(f).expect("the order stays");
+    assert_eq!((m.cargo, m.phase), (capacity, Phase::ToNode), "it waits with a full hold");
     assert_eq!(sim.economy.stock_amount(HUMAN, 0), Fixed::ZERO, "nothing banked");
 }
 
@@ -805,7 +811,7 @@ fn the_ai_team_flag_decides_how_a_freighter_picks_its_node() {
 #[test]
 fn a_mission_sides_freighter_looks_again_when_no_node_is_left() {
     for profile in node_choice_tests_a2() {
-        for (run, computer) in RUNS {
+        for (run, _) in RUNS {
             let mut sim = game(content(profile, |_| {}));
             run_as(&mut sim, run);
             spawn(&mut sim, "fx_station", AI, v(0, 0));
@@ -818,7 +824,7 @@ fn a_mission_sides_freighter_looks_again_when_no_node_is_left() {
             for _ in 0..5 {
                 sim.step(&[]);
             }
-            assert_eq!(node_of(&sim, f) == Some(moon), computer, "{profile:?} {run:?}");
+            assert_eq!(node_of(&sim, f), Some(moon), "{profile:?} {run:?}");
         }
     }
 }
@@ -855,5 +861,42 @@ fn a_mission_sides_freighter_treats_its_node_as_a_computer_players() {
             mine(&mut sim, station);
             assert_eq!(node_of(&sim, f) == Some(far), computer, "{profile:?} {run:?}: aimed at a station");
         }
+    }
+}
+
+/// A Roots freighter takes a gate pair that shortens the way to its node and back, with its team's travel switch off.
+#[test]
+fn a_roots_freighter_works_through_a_gate_pair() {
+    for (profile, through) in [(Profile::Fo4, true), (Profile::Fo3, false), (Profile::FleetOps4, false), (Profile::Sta2Classic, false)] {
+        let base = content(profile, |_| {});
+        let mut builder = sta_content::ContentDb::builder().profile(profile).features(base.features().clone());
+        for weapon in base.weapons() {
+            builder = builder.weapon(weapon.clone());
+        }
+        for unit in base.units() {
+            builder = builder.unit(unit.clone());
+        }
+        let mut sim = game(builder.unit(UnitDef::new("fx_gate", "wormhole_obj")).build().unwrap());
+        spawn(&mut sim, "fx_station", HUMAN, v(0, 0));
+        let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(6000, 0));
+        let (near, far) = (spawn(&mut sim, "fx_gate", NEUTRAL, v(400, 600)), spawn(&mut sim, "fx_gate", NEUTRAL, v(5600, 600)));
+        let link = Edit::Wormhole(crate::command::WormholeEdit::Link(near, far));
+        sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(link) }]);
+        let f = spawn(&mut sim, "fx_miner", HUMAN, v(200, 200));
+        assert!(super::tests::mine(&mut sim, HUMAN.0, f, moon), "{profile:?}");
+        let (mut there, mut back) = (false, false);
+        for _ in 0..20_000 {
+            for e in sim.step(&[]).events {
+                if let SimEvent::WormholeTransported { from, .. } = e {
+                    there |= from == near;
+                    back |= from == far;
+                }
+            }
+            if sim.economy.stock_amount(HUMAN, 0) > Fixed::ZERO {
+                break;
+            }
+        }
+        assert!(sim.economy.stock_amount(HUMAN, 0) > Fixed::ZERO, "{profile:?}: it delivers");
+        assert_eq!((there, back), (through, through), "{profile:?}");
     }
 }

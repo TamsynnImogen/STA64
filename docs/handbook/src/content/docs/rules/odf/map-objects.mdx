@@ -508,6 +508,11 @@ as drones out of gates unless a player sends them. Roots also sends a cargo
 ship that carried a move through a gate back to its trade route on the far
 side.
 
+In Roots freighters on their way to a node or a station, and ships on a trade
+route, take a gate pair on their own when that way is shorter, whether or not the
+team's wormhole travel switch is on. The `percentNebulaWarn` rule above and a gate
+reserved for another team still keep them out.
+
 ```ini
 // my_drone.odf (Roots)
 percentNebulaWarn = 0.0

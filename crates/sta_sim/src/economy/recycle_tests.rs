@@ -711,3 +711,28 @@ fn the_gap_to_a_station_is_measured_from_its_outlines_middle() {
         assert!((crate::avoid::surface_gap(&d, ship, yard) - Fixed::from_int(gap)).abs() < Fixed::from_f64(0.01), "{z}");
     }
 }
+
+/// A craft whose `tooCloseToTurn` is larger than its turning circle stops that far from the outline: it has arrived there.
+#[test]
+fn a_craft_that_stopped_short_of_a_long_station_has_reached_it() {
+    let d = db_profile(Profile::Sta2Classic, |u| match u.odf.as_str() {
+        "fx_yard" => {
+            (u.radius, u.build_radius) = (Fixed::from_int(260), Fixed::from_int(60));
+            u.shield_geometry = Some(sta_content::def::ShieldGeometry { centre: Vec3::ZERO, axes: Vec3::from_f32([90.0, 60.0, 200.0]) });
+        }
+        "fx_cruiser" => {
+            (u.radius, u.build_radius) = (Fixed::from_int(60), Fixed::from_int(45));
+            u.movement = sta_content::MoveStats::from_f32(100.0, 1.0, 2.0, 1.0, 0.2);
+            u.movement.too_close_to_turn = Fixed::from_int(110);
+        }
+        _ => {}
+    });
+    let mut w = world(Arc::clone(&d), 1200);
+    // The outline, three quarters of the craft's radius and the margin steering keeps.
+    let beside = 90 + 45 + 12;
+    for (short, there) in [(0, true), (100, true), (130, false)] {
+        w.sim.units.get_mut(w.ship).unwrap().pos = v(beside + short, 0);
+        let (ship, yard) = (w.sim.units.get(w.ship).unwrap(), w.sim.units.get(w.yard).unwrap());
+        assert_eq!(crate::avoid::has_reached_station(&d, ship, yard, super::recycle::DOCK_GAP), there, "{short} short");
+    }
+}

@@ -356,12 +356,33 @@ fn a_right_click_offers_trade_by_the_units_current_race() {
         let trade = |races: Vec<(EntityId, &str)>| {
             let mut view = (*sim.view()).clone();
             view.attrs.races = races.into_iter().map(|(id, race)| (id, race.to_string())).collect();
+            let owner = view.unit(market).unwrap().owner;
+            view.players.iter_mut().find(|p| p.id == PlayerId(0)).unwrap().relations = vec![(owner, Relation::Ally)];
             matches!(context_order(Some(&db), &view, PlayerId(0), &[own], market), Some(Order::Trade { .. }))
         };
         assert!(trade(vec![]), "{profile:?}: the classes' race trades");
         assert!(!trade(vec![(own, "closed")]), "{profile:?}: the ship's new race does not");
         assert!(!trade(vec![(market, "closed")]), "{profile:?}: the station's new race does not");
         assert!(trade(vec![(own, "other"), (market, "other")]), "{profile:?}: another race that trades");
+    }
+}
+
+/// The Armada II family offers trade with an ally's station only.
+#[test]
+fn a_right_click_offers_trade_with_an_allys_station() {
+    for profile in Profile::ALL {
+        let mut ship = UnitDef::new("hauler", "craft");
+        ship.trade_cargo_capacity = Some(Fixed::from_int(100));
+        let mut station = UnitDef::new("market", "starbase");
+        station.trade_station = Some(sta_content::TradeStationDef { transfer_rate: Fixed::ONE, profit_share: Fixed::ZERO, goods: Vec::new() });
+        let (sim, db, own, market) = face_off(profile, ship, station, &[]);
+        for (relation, offered) in [(Relation::Ally, true), (Relation::Neutral, !profile.is_armada2()), (Relation::Enemy, !profile.is_armada2())] {
+            let mut view = (*sim.view()).clone();
+            let owner = view.unit(market).unwrap().owner;
+            view.players.iter_mut().find(|p| p.id == PlayerId(0)).unwrap().relations = vec![(owner, relation)];
+            let trade = matches!(context_order(Some(&db), &view, PlayerId(0), &[own], market), Some(Order::Trade { .. }));
+            assert_eq!(trade, offered, "{profile:?}, {relation:?}");
+        }
     }
 }
 

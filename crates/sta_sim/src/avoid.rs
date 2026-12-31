@@ -928,25 +928,23 @@ pub(crate) fn surface_gap(db: &sta_content::ContentDb, a: &crate::world::Entity,
 }
 
 /// Whether `u`, sent to the solid station `s` without a berth, is within `limit` of it ([`surface_gap`]) or as near as
-/// steering brings it ([`Sim::steer_around`] ends an order into a solid within the craft's deploy reach of the
-/// outline). The second half is STA64's own: without it a slow-turning craft, or one before a station whose outline
-/// is longer than its class radius, would wait for ever.
+/// steering and the flight models bring it ([`Sim::steer_around`] ends an order into a solid within the craft's reach
+/// at rest of the outline, [`crate::production::arrival_reach`]). The second half is STA64's own: without it a
+/// slow-turning craft, or one before a station whose outline is longer than its class radius, would wait for ever.
 pub(crate) fn has_reached_station(db: &sta_content::ContentDb, u: &crate::world::Entity, s: &crate::world::Entity, limit: Fixed) -> bool {
     surface_gap(db, u, s) <= limit || db.unit(u.def).zip(db.unit(s.def)).is_some_and(|(craft, station)| {
         let shape = collision_shape(db, s, station);
         let reach = three_quarters(craft.radius) + Fixed::from_int(MARGIN + 1)
-            + crate::production::deploy_reach(&u.stats, Model::for_content(db));
+            + crate::production::arrival_reach(&u.stats, Model::for_content(db), Fixed::ZERO);
         matches!(shape, Shape::Ellipse(_)) && push_from_shape(u.pos, reach, &shape) != (Fixed::ZERO, Fixed::ZERO)
     })
 }
 
-/// Whether a station other than `own` leaves a craft of `def` no room at `place`.
-pub(crate) fn station_covers(db: &sta_content::ContentDb, units: &crate::world::Entities, def: sta_core::ContentKey, place: Vec3, own: EntityId) -> bool {
-    let room = three_quarters(db.unit(def).map_or(Fixed::ZERO, |d| d.radius)) + Fixed::from_int(MARGIN);
-    units.iter().filter(|s| s.kind == EntityKind::Station && s.id != own).any(|s| {
-        db.unit(s.def).filter(|d| d.radius > Fixed::ZERO)
-            .is_some_and(|d| push_from_shape(place, room, &collision_shape(db, s, d)) != (Fixed::ZERO, Fixed::ZERO))
-    })
+/// Whether one of `solids` other than `node` leaves a craft of `def` no room at `place`.
+pub(crate) fn solid_covers(db: &sta_content::ContentDb, solids: &[Obstacle], def: sta_core::ContentKey, place: Vec3, node: EntityId) -> bool {
+    let room = db.unit(def).map_or(Fixed::from_int(MARGIN), goal_room);
+    solids.iter().filter(|o| o.source != Some(node) && o.near(place, room))
+        .any(|o| push_from_shape(place, room, &o.shape()) != (Fixed::ZERO, Fixed::ZERO))
 }
 
 /// Where [`Sim::steer_around`] takes a craft of body radius `body` sent to `place`: a margin beyond the edge of the

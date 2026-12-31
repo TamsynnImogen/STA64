@@ -634,6 +634,7 @@ pub(super) fn target_order(
             if !station.owner.is_player() || station.hull[0] <= sta_core::Fixed::ZERO
                 || station.flags.contains(UnitFlags::DYING) || !model::finished(station)
                 || !feed.can_trade(station) || station_def.trade_station.is_none()
+                || !sta_sim::context::offers_trade_with(db, &feed.view, feed.player, station.owner)
             {
                 return None;
             }

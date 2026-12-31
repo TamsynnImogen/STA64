@@ -8,16 +8,18 @@
 //!   when a station of its own takes that cargo, and only with an empty hold picks a node from
 //!   where it stands. With no such station it keeps its load and picks a node at once. Roots'
 //!   engine replaces that step: with its dock cleared it never looks for a station there and picks
-//!   a node at once, whatever it carries; the full hold sends it home as usual. With no node to
-//!   pick, the work ends (the freighter stops).
+//!   a node at once, whatever it carries; the full hold sends it home as usual.
+//! - With no node to pick and no station to unload at, the freighter waits where it is, with any
+//!   load, and looks again every update: its mining step falls to the idle routine, which leaves
+//!   the Mine order as it is.
 //! - The node is kept across unload trips. The freighter picks again, from wherever it is, only
 //!   when the node it is headed for or working is no longer valid: it is gone, has none of the
 //!   resource the freighter takes from it, has an orbital mining station, or holds no more of that
 //!   resource than its `trickleAmount`. This applies to a node a Mine order named, too.
 //! - A freighter that picks again with cargo aboard heads for the new node and goes home only
 //!   when full. The hold holds one resource: a node that does not give the carried one switches
-//!   the hold to the node's resource and the old cargo is lost. With no node to pick, the cargo
-//!   goes home.
+//!   the hold to the node's resource and the old cargo is lost. With no node to pick it does as
+//!   after a Mine order without a node: the cargo goes home where a station takes it.
 //!
 //! What (read from the executable, static): nodes are taken in creation order (STA64: ascending
 //! id), skipping those with an orbital mining station. Distance is the squared 3D distance from
@@ -120,6 +122,10 @@ pub(crate) struct ChoiceWorld<'a> {
     pub bounds: Option<(Vec3, Vec3)>,
     /// The craft whose update is skipped this tick, ascending ([`crate::specials::Specials::update_skipped`]).
     pub paused: &'a [EntityId],
+    /// The stations no freighter heads for ([`crate::Sim::stations_closed_to_freight`]).
+    pub closed: &'a [EntityId],
+    /// What stands still and stops craft ([`crate::Sim::obstacles`]).
+    pub solids: &'a [crate::avoid::Obstacle],
 }
 
 /// Squared distances and penalties, in squared fixed-point bits (64 fractional bits).
@@ -149,12 +155,12 @@ fn trunc(v: Fixed) -> i64 {
     if b >= 0 { b >> 32 } else { -((-b) >> 32) }
 }
 
-/// Whether a freighter of `owner` whose mining step finds no node keeps its Mine order without a
-/// node and looks again every update, instead of ending the work. The Armada II family engines'
-/// stop handler orders a computer player's freighter to mine again without a node, and Roots'
-/// does the same for a freighter of a marked class (`stop_resumes_mining`) whose seat no computer
-/// player runs (read from the executables, static). That order forgets the remembered station.
-pub(crate) fn keeps_looking(db: &ContentDb, def: sta_core::ContentKey, owner: PlayerId, computer_seats: &[PlayerId]) -> bool {
+/// Whether a freighter of `owner` whose mining step finds no node is ordered to mine again, which
+/// forgets its remembered station. The Armada II family engines' idle routine orders that for a
+/// computer player's freighter, and Roots' does the same for a freighter of a marked class
+/// (`stop_resumes_mining`) whose seat no computer player runs (read from the executables,
+/// static). Every other freighter of the family waits and looks again on the order it has.
+pub(crate) fn mines_again(db: &ContentDb, def: sta_core::ContentKey, owner: PlayerId, computer_seats: &[PlayerId]) -> bool {
     picks_in_step(db)
         && (computer_seats.contains(&owner)
             || FreighterRules::of(db.profile()).marked_freighters_resume_mining
