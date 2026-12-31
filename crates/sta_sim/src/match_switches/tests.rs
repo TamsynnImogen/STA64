@@ -80,7 +80,7 @@ fn without_ferengi_salvage_craft_go_as_they_come_into_play_and_traders_stay() {
             let options = GameOptions { ferengi: allowed, ..GameOptions::default() };
             let mut sim = Sim::from_setup(&setup(&db(profile), options));
             // This map has no trade station, and arrivals would send a trader without one away.
-            sim.ferengi.spawn = false;
+            sim.ferengi.enable_spawning(&db(profile), false);
             let marauder = spawn(&mut sim, "zferscav", NEUTRAL, 0);
             let owned = spawn(&mut sim, "zferscav", PlayerId(1), 200);
             let trader = spawn(&mut sim, "zfercarg", NEUTRAL, -200);
