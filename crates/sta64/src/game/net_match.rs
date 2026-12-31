@@ -954,16 +954,14 @@ impl NetShared {
                 let name = self.name(slot);
                 self.say(Severity::Bad, format!("{name} has been repaired as often as the game allows. The match stays stopped."));
             }
-            ResyncEvent::RepairOverdue => {
-                // A cue, not the end: the host may still be sending its state to a seat, which
-                // takes longer than `repair_wait` for a large game or over a slow line, and
-                // that match plays on when the host says so. A host that gives up ends the
-                // match itself. What is left is a host whose game does not answer:
-                // `end_overdue` ends the match when no sign of it has come for long enough.
-                if self.overdue_since.is_none() {
-                    self.overdue_since = Some(Instant::now());
-                    self.say(Severity::Warn, "The host is taking long to repair the game. The game ends by itself if the host does not answer.".into());
-                }
+            // A cue, not the end: the host may still be sending its state to a seat, which
+            // takes longer than `repair_wait` for a large game or over a slow line, and
+            // that match plays on when the host says so. A host that gives up ends the
+            // match itself. What is left is a host whose game does not answer:
+            // `end_overdue` ends the match when no sign of it has come for long enough.
+            ResyncEvent::RepairOverdue if self.overdue_since.is_none() => {
+                self.overdue_since = Some(Instant::now());
+                self.say(Severity::Warn, "The host is taking long to repair the game. The game ends by itself if the host does not answer.".into());
             }
             _ => {}
         }
