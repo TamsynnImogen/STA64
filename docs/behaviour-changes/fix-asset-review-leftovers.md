@@ -1,4 +1,4 @@
-# PR #0000: Starbase crew damage, bright star sheets and fades of additive sprites
+# PR #2960: Starbase crew damage and bright star sheets
 
 Evidence grade: read from the executables, static, unless a row says otherwise; nothing here is measured.
 
