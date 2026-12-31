@@ -2,8 +2,8 @@
 //! selected table then the global table; missing art preserves text fallback.
 //! The table is read through the mounted VFS (D1, D3); no executable content is
 //! loaded (D2).
-//! Animated offsets, tiling, non-interface materials, and blend directives are
-//! not rendered here; button art uses its static rectangle and alpha channel.
+//! Button art uses its static SPR rectangle. Armada I buttons with the
+//! default material ignore texture alpha and can still use a colour key.
 
 use std::collections::HashMap;
 
@@ -13,12 +13,13 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use sta_assets::a2fmt::spr::{Skip, Sprite, SpriteTable};
 
+use crate::shared::ui_profile::UiProfile;
 use crate::shared::widgets::{UiButton, WidgetState};
 use crate::shared::mounted::Mounted;
 
 /// A display-space tint's factors as bit patterns (a hashable key).
 type TintKey = Option<[u32; 3]>;
-type PageKey = (String, Option<[u8; 3]>, GuiImageSampling, TintKey);
+type PageKey = (String, Option<[u8; 3]>, bool, GuiImageSampling, TintKey);
 struct AtlasPage {
     size: UVec2,
     // An ordinary crop and one crossing an edge can share the same sheet.
@@ -53,6 +54,7 @@ pub struct GuiSprites {
     /// the global file first, as in the Armada II family (first definition wins; read from the
     /// executable, static).
     race_first: bool,
+    opaque_default_buttons: bool,
     pages: HashMap<PageKey, Option<AtlasPage>>,
     /// Decoded, colour-keyed page pixels on the CPU, by texture and key colour: only the recharge fill reads them.
     cpu_pages: CpuPages,
@@ -424,11 +426,12 @@ pub fn page(
     images: &mut Assets<Image>,
     formats: CompressedImageFormats,
 ) -> Option<(Handle<Image>, UVec2)> {
-    page_tinted(sprite, sampling, vfs, cache, images, formats, None)
+    page_tinted(sprite, sampling, vfs, cache, images, formats, None, false)
 }
 
 /// [`page`], optionally multiplied in display space (decoded pages only: `None` for a format that is not
 /// decoded to CPU pixels here, so the caller keeps the plain picture).
+#[allow(clippy::too_many_arguments)]
 fn page_tinted(
     sprite: &Sprite,
     sampling: GuiImageSampling,
@@ -437,12 +440,13 @@ fn page_tinted(
     images: &mut Assets<Image>,
     formats: CompressedImageFormats,
     tint: Option<[f32; 3]>,
+    opaque: bool,
 ) -> Option<(Handle<Image>, UVec2)> {
     let key_colour = match sprite.skip {
         Skip::Colour(c) => Some(c),
         Skip::Unset | Skip::Off => None,
     };
-    let key = (sprite.texture.to_ascii_lowercase(), key_colour, sampling, tint.and_then(tint_key));
+    let key = (sprite.texture.to_ascii_lowercase(), key_colour, opaque, sampling, tint.and_then(tint_key));
     if let Some(found) = cache.pages.get(&key) {
         let page = found.as_ref()?;
         if let Some(handle) = page.handles.get(&wrapped_axes(sprite, page.size)) {
@@ -452,10 +456,12 @@ fn page_tinted(
     let result = (|| {
         let (path, format) = sta_assets::find_texture(vfs, &sprite.texture)?;
         let mut image = if let Ok(mut rgba) = sta_assets::decode_rgba(vfs, &path, format) {
-            if let Some(colour) = key_colour {
+            if opaque || key_colour.is_some() {
                 for px in rgba.pixels.chunks_exact_mut(4) {
-                    if px[..3] == colour {
+                    if key_colour.is_some_and(|colour| px[..3] == colour) {
                         px[3] = 0;
+                    } else if opaque {
+                        px[3] = 255;
                     }
                 }
             }
@@ -573,7 +579,7 @@ fn art(
     names: &[String],
     frame: usize,
     source: GuiImageSource,
-    numbered: bool,
+    button: bool,
     sampling: GuiImageSampling,
     shared: Option<&SpriteTable>,
     vfs: &sta_vfs::Vfs,
@@ -581,7 +587,7 @@ fn art(
     images: &mut Assets<Image>,
     formats: CompressedImageFormats,
 ) -> Option<(Handle<Image>, Rect)> {
-    art_tinted(names, frame, source, numbered, sampling, shared, vfs, cache, images, formats, None)
+    art_tinted(names, frame, source, button, sampling, shared, vfs, cache, images, formats, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -589,7 +595,7 @@ fn art_tinted(
     names: &[String],
     frame: usize,
     source: GuiImageSource,
-    numbered: bool,
+    button: bool,
     sampling: GuiImageSampling,
     shared: Option<&SpriteTable>,
     vfs: &sta_vfs::Vfs,
@@ -598,19 +604,23 @@ fn art_tinted(
     formats: CompressedImageFormats,
     tint: Option<[f32; 3]>,
 ) -> Option<(Handle<Image>, Rect)> {
-    let key = (names.to_vec(), frame, source, numbered, sampling, tint.and_then(tint_key));
+    let key = (names.to_vec(), frame, source, button, sampling, tint.and_then(tint_key));
     if let Some(found) = cache.resolved.get(&key) {
         return found.clone();
     }
     // Try every candidate in the first table (global file, or the race table when it opts in) before the second.
     let candidates = match source {
-        GuiImageSource::Gui if !numbered => ordered_sprites(names, cache.selected.as_ref(), cache.global.as_ref(), cache.race_first),
+        GuiImageSource::Gui if button => ordered_sprites(names, cache.selected.as_ref(), cache.global.as_ref(), cache.race_first),
         GuiImageSource::Gui => frame_sprites(names, frame, cache.selected.as_ref(), cache.global.as_ref(), cache.race_first),
         GuiImageSource::SharedSprites => frame_sprites(names, frame, shared, None, false),
     };
     let mut found = None;
     for sprite in candidates {
-        let Some((handle, size)) = page_tinted(&sprite, sampling, vfs, cache, images, formats, tint) else {
+        // The Armada I button draw applies the sprite's default material with alpha blending and
+        // alpha testing disabled (read from the executable, static).
+        let opaque = button && cache.opaque_default_buttons
+            && (sprite.material.is_empty() || sprite.material.eq_ignore_ascii_case("default"));
+        let Some((handle, size)) = page_tinted(&sprite, sampling, vfs, cache, images, formats, tint, opaque) else {
             continue;
         };
         if let Some(rect) = crop(&sprite, size) {
@@ -632,7 +642,7 @@ pub fn without_art(vfs: &sta_vfs::Vfs, table: Option<&str>, override_global: boo
         ..default()
     };
     let mut images = Assets::<Image>::default();
-    buttons.iter().map(|names| art(names, 0, GuiImageSource::Gui, false, GuiImageSampling::Nearest, None,
+    buttons.iter().map(|names| art(names, 0, GuiImageSource::Gui, true, GuiImageSampling::Nearest, None,
         vfs, &mut cache, &mut images, CompressedImageFormats::empty()).is_none()).collect()
 }
 
@@ -643,6 +653,7 @@ pub fn paint(
     mut commands: Commands,
     mounted: Option<Res<Mounted>>,
     skin: Option<Res<GuiSkin>>,
+    ui_profile: Option<Res<UiProfile>>,
     sprites: Option<ResMut<GuiSprites>>,
     images: Option<ResMut<Assets<Image>>>,
     device: Option<Res<bevy::render::renderer::RenderDevice>>,
@@ -697,7 +708,12 @@ pub fn paint(
     // definition of a name, so the global entry wins in Armada I too (read from the executables,
     // static). Only the STA64 race key `interfaceSpritesOverrideGlobal` puts the race first.
     let race_first = skin.as_ref().is_some_and(|s| s.override_global);
+    let opaque_default_buttons = match ui_profile.as_deref().copied().unwrap_or_default() {
+        UiProfile::Armada1 => true,
+        UiProfile::Lcars | UiProfile::Armada2 | UiProfile::FleetOps => false,
+    };
     let reload = !sprites.loaded
+        || sprites.opaque_default_buttons != opaque_default_buttons
         || sprites.race_first != race_first
         || mounted.as_ref().is_some_and(|m| m.is_changed())
         || skin.as_ref().is_some_and(|s| s.is_changed())
@@ -710,6 +726,7 @@ pub fn paint(
         sprites.resolved.clear();
         sprites.selected_path = selected_path.clone();
         sprites.race_first = race_first;
+        sprites.opaque_default_buttons = opaque_default_buttons;
         sprites.selected = mounted
             .as_ref()
             .and_then(|m| selected_path.as_deref().map(|p| read_table(&m.0, p)));
@@ -740,13 +757,13 @@ pub fn paint(
             copy = recharge_art(entity, &button.names, k, f, held, &mounted.as_ref().unwrap().0, &mut sprites, &mut images, &mut commands);
         }
         if copy.is_none() && has_sources && let Some(k) = factors {
-            copy = art_tinted(&button.names, 0, GuiImageSource::Gui, false, GuiImageSampling::Nearest, None,
+            copy = art_tinted(&button.names, 0, GuiImageSource::Gui, true, GuiImageSampling::Nearest, None,
                 &mounted.as_ref().unwrap().0, &mut sprites, &mut images, formats, Some(k));
         }
         let found = if copy.is_some() {
             copy.clone()
         } else if has_sources {
-            art(&button.names, 0, GuiImageSource::Gui, false, GuiImageSampling::Nearest, None,
+            art(&button.names, 0, GuiImageSource::Gui, true, GuiImageSampling::Nearest, None,
                 &mounted.as_ref().unwrap().0, &mut sprites, &mut images, formats)
         } else {
             None
@@ -834,7 +851,7 @@ pub fn paint(
             })
         } else {
             source.and_then(|(source, table)| art(
-                &panel.names, panel.frame, source, true, panel.sampling, table,
+                &panel.names, panel.frame, source, false, panel.sampling, table,
                 &mounted.as_ref().unwrap().0, &mut sprites, &mut images, formats,
             ))
         };
@@ -914,6 +931,63 @@ mod tests {
         for texel in px[4..].chunks_exact(4) {
             assert_eq!(texel, &[100, 50, 100, 255]);
         }
+    }
+
+    #[test]
+    fn armada_one_default_buttons_ignore_texture_alpha_and_keep_colour_keys() {
+        let root = std::env::temp_dir().join(format!("sta64-button-alpha-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let data = root.join("Data");
+        fs::create_dir_all(data.join("sprites")).unwrap();
+        fs::create_dir_all(data.join("textures/rgb")).unwrap();
+        fs::write(data.join("sprites/gui_global.spr"), b"implicit atlas 0 0 2 1
+@tmaterial=interface
+other atlas 0 0 2 1
+@tmaterial=default
+face atlas 0 0 2 1
+@skip=(150,100,40)
+keyed atlas 0 0 2 1
+").unwrap();
+        let mut tga = vec![0u8; 18];
+        tga[2] = 2;
+        tga[12] = 2;
+        tga[14] = 1;
+        tga[16] = 32;
+        tga[17] = 8;
+        tga.extend_from_slice(&[40, 100, 150, 0, 60, 120, 200, 80]);
+        fs::write(data.join("textures/rgb/atlas.tga"), tga).unwrap();
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Assets<Image>>()
+            .init_resource::<GuiSprites>()
+            .init_resource::<GuiSkin>()
+            .insert_resource(Mounted(sta_vfs::Vfs::mount_install(&root, None).unwrap()))
+            .insert_resource(UiProfile::Armada1)
+            .add_systems(Update, paint);
+        let [implicit, other, face, keyed] = ["implicit", "other", "face", "keyed"].map(|name| {
+            app.world_mut().spawn((UiButton, WidgetState::Normal, GuiButton {
+                names: vec![name.into()], keep_label: false,
+            })).id()
+        });
+        let panel = app.world_mut().spawn(GuiImage::new("face")).id();
+        let pixels = |app: &App, entity: Entity| {
+            let node = app.world().get::<ImageNode>(entity).unwrap();
+            app.world().resource::<Assets<Image>>().get(&node.image).unwrap().data.clone().unwrap()
+        };
+        let original = [150, 100, 40, 0, 200, 120, 60, 80];
+
+        app.update();
+        assert_eq!(pixels(&app, face), [150, 100, 40, 255, 200, 120, 60, 255]);
+        assert_eq!(pixels(&app, implicit), pixels(&app, face));
+        assert_eq!(pixels(&app, keyed), [150, 100, 40, 0, 200, 120, 60, 255]);
+        assert_eq!(pixels(&app, other), original);
+        assert_eq!(pixels(&app, panel), original);
+
+        app.insert_resource(UiProfile::Armada2);
+        app.update();
+        assert_eq!(pixels(&app, face), original);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -1395,7 +1469,7 @@ mod tests {
                     names: vec![(*name).into()],
                     keep_label: false,
                 };
-                let (handle, rect) = art(&button.names, 0, GuiImageSource::Gui, false, GuiImageSampling::Nearest, None,
+                let (handle, rect) = art(&button.names, 0, GuiImageSource::Gui, true, GuiImageSampling::Nearest, None,
                     &vfs, &mut cache, &mut images, CompressedImageFormats::empty())
                     .unwrap_or_else(|| panic!("{table}: {name} did not resolve to valid artwork"));
                 let image = images.get(&handle).unwrap();

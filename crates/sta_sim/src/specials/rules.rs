@@ -79,10 +79,12 @@ pub(crate) struct SpecialGate {
     pub point_defence_full_cost: bool,
 }
 
-/// The Armada II family: read from the executables and the hooks, static. Armada I: not compared here.
+/// The Armada II family: read from the executables and the hooks, static. Armada I: the cost read from the
+/// executable, static; the trigger test not compared here.
 pub(crate) fn special_gate(profile: Profile) -> SpecialGate {
     match profile {
-        Profile::Native | Profile::Sta1Classic => SpecialGate { one_trigger: false, point_defence_full_cost: false },
+        Profile::Native => SpecialGate { one_trigger: false, point_defence_full_cost: false },
+        Profile::Sta1Classic => SpecialGate { one_trigger: false, point_defence_full_cost: true },
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
             SpecialGate { one_trigger: true, point_defence_full_cost: true }
         }

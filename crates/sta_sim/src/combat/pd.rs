@@ -24,8 +24,10 @@
 //! energy pool, with nothing to shoot as well (measured on stock A2 and
 //! Roots), and switches itself off when the pool reaches 0. Recharge keeps
 //! running alongside (`specials.rs`).
-//! - Stock rate model: every eligible shot in range is taken, `shotDelay` is
-//!   ignored (measured).
+//! - Stock rate model: every shot in range that is aimed at the unit or an ally
+//!   is taken, on the tick the pool empties too; `shotDelay` is ignored (measured
+//!   on stock Armada II; Armada I: read from the executable, static). Native
+//!   follows (ours).
 //! - `Features::pd_debt_timer` (Roots; measured, creation of the rule also read
 //!   from the engine's code): one timer per weapon instance, in ticks. It falls
 //!   by one per tick while the weapon is on, is never clamped at 0, is not
@@ -65,7 +67,7 @@
 use sta_content::{ContentDb, WeaponKind};
 use sta_core::{EntityId, Fixed, TICK_HZ};
 
-use super::rules::{OrdnanceDefence, point_defence_covers_allies};
+use super::rules::OrdnanceDefence;
 use super::weapons::{CannonProgress, Shot, draw, flat};
 use crate::Rng;
 use crate::event::{SimEvent, Target};
@@ -362,8 +364,10 @@ impl Pd {
                     continue;
                 }
                 let feats = db.weapon_features(w);
-                let a1 = w.a1_special.is_some_and(|s| s.kind == sta_content::A1SpecialKind::PointDefense);
-                if !feats.point_defense_cycles && !a1 {
+                // The loader's mark names the laser class (Armada II family: with `special = 1`). It says that the weapon
+                // runs on energy, not whose rules it follows.
+                let laser = w.a1_special.is_some_and(|s| s.kind == sta_content::A1SpecialKind::PointDefense);
+                if !feats.point_defense_cycles && !laser {
                     continue;
                 }
                 let cycle = w.cannon_cycle.as_ref().filter(|def| def.repeat_at < def.delays.len())
@@ -376,10 +380,9 @@ impl Pd {
                     }
                     continue;
                 }
-                if feats.pd_energy || a1 {
+                if feats.pd_energy || laser {
                     self.energy_cycle(
-                        u.id, i, w, cycle, feats.pd_debt_timer || a1, point_defence_covers_allies(db.profile()),
-                        u, units, teams, shots, specials, arc, || ammunition.spend(u, def, w.ammunition_cost), rng, events,
+                        u.id, i, w, cycle, feats.pd_debt_timer, u, units, teams, shots, specials, arc, || ammunition.spend(u, def, w.ammunition_cost), rng, events,
                     );
                     continue;
                 }
@@ -519,21 +522,19 @@ impl Pd {
         }
     }
 
-    /// Nearest hostile shot in range. The A2-family energy model covers confirmed allies.
+    /// Nearest hostile shot in range that is aimed at the unit or at a confirmed ally of it.
     fn nearest(
         u: &crate::world::Entity,
         w: &sta_content::WeaponDef,
-        covers_allies: bool,
         units: &Entities,
         teams: crate::relations::Diplomacy<'_>,
         shots: &[Shot],
         arc: super::weapons::ArcGate,
     ) -> Option<usize> {
-        let a1 = w.a1_special.is_some_and(|s| s.kind == sta_content::A1SpecialKind::PointDefense);
         let mut best: Option<(Fixed, usize)> = None;
         for (k, s) in shots.iter().enumerate() {
-            if !a1 && s.target != u.id && !(covers_allies
-                && units.get(s.target).is_some_and(|target| teams.confirmed_ally(u.owner, target.owner)))
+            if s.target != u.id
+                && !units.get(s.target).is_some_and(|target| teams.confirmed_ally(u.owner, target.owner))
             {
                 continue;
             }
@@ -558,7 +559,6 @@ impl Pd {
         w: &sta_content::WeaponDef,
         mut cycle: Option<Cycle<'_>>,
         debt: bool,
-        covers_allies: bool,
         u: &crate::world::Entity,
         units: &Entities,
         teams: crate::relations::Diplomacy<'_>,
@@ -581,14 +581,13 @@ impl Pd {
         } else if cycle.is_none() && debt {
             m.timer = m.timer - Fixed::ONE;
         }
-        let a1 = w.a1_special.is_some_and(|s| s.kind == sta_content::A1SpecialKind::PointDefense);
-        let fixed_reload = w.ordnance_defence || a1;
+        let fixed_reload = w.ordnance_defence;
         let shot_delay = Fixed::from_int(w.refire.min(i32::MAX as u64) as i32);
-        while (!a1 || !empty) && cycle.as_ref().map_or_else(
+        while cycle.as_ref().map_or_else(
             || !(debt || fixed_reload) || m.timer <= Fixed::ZERO,
             |c| c.tick >= m.ready,
         ) {
-            let Some(k) = Self::nearest(u, w, covers_allies, units, teams, shots, arc) else { break };
+            let Some(k) = Self::nearest(u, w, units, teams, shots, arc) else { break };
             if !spend() { break; }
             let s = shots.remove(k);
             if let Some(cycle) = &mut cycle {

@@ -541,6 +541,10 @@ Button art is looked up by a sprite id with a `b_` prefix, one per command.
 Build items try `b_` plus their model's base name, then the ODF stem; formations
 share one generic id. The ids STA64 has verified are listed in
 [GUI_BUTTON_SPRITES.md](https://github.com/TamsynnImogen/STA64/blob/main/docs/GUI_BUTTON_SPRITES.md).
+
+Armada I draws button art using the `default` sprite material at full opacity.
+It uses this material when the SPR table leaves the material unspecified.
+An authored `@skip` colour still makes matching pixels transparent.
 Native files have one image per command, and STA64 tints it for hover, pressed
 and disabled states instead of looking for other files.
 

@@ -1,8 +1,5 @@
 # Button face colours: engine defaults and the recharge fill (PR #2407)
 
-## Needs your check
-
-- [?] `[FO4 Roots]` Bench (#2946): the recharge fill on a special weapon's button with one craft selected: the half-colour face, the sweep from the top centre towards the left, and that a recharging special stays enabled (read from the Roots hook, static; Evolution the same patch, inferred).
 
 ## Follow-ups
 

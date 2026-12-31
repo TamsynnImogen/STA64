@@ -474,13 +474,22 @@ weapon changes what the craft is doing, by keys of the weapon:
 no new target, switches it off (every game). The wormhole generator class
 starts with it on, and the cloak, cloak detection, reflection, regeneration,
 speed boost, area-effect, hologram and toggled-beam classes always have it on,
-whatever the file says. In the Armada II family switching point defence on
-takes its full `specialEnergyCost`, and while a reflector or a `special` point
-defence is on, a computer ship picks no other special. With `toggle = 0` a
-second order leaves point defence on, and it goes off only when its special energy runs out; a regeneration,
+whatever the file says. Under the rules of every original game, switching
+point defence on needs its full `specialEnergyCost` in the ship's special energy.
+In the Armada II family a computer ship picks no other special while a reflector
+or a `special` point defence is on. With `toggle = 0` a second order leaves point
+defence on, and it goes off only when its special energy runs out; a regeneration,
 speed boost or area effect goes off on a second order because its class forces
 the key. A self-destruct countdown is the exception: its class leaves `toggle`
 off, yet a second order cancels the countdown.
+
+A point defence laser (class `pointdefenselaser`) takes the shots in its range
+that are aimed at its own side, for `specialEnergyCost` a second while it is on.
+`shotDelay` does not limit it, except in Roots, where time spent
+with nothing to shoot counts towards the next shots. In the Armada II
+family a laser with numbered delays (`shotDelay0` and on) follows those instead,
+and where the `A2FOPointDefenseCycles` module is active every laser waits its
+delay after each shot.
 
 An active toggled special that needs a target (a tractor or holding beam, a
 hologram), ordered at a target again, goes off as well, whether the target is
