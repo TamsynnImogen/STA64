@@ -40,9 +40,9 @@ pub(crate) fn load_table(vfs: &sta_vfs::Vfs) -> SpriteTable {
 /// The sprite name of the plain pointer.
 pub const DEFAULT: &str = "standard_cursor";
 
-/// The cursor of the first row of the action table: what an action whose cursor has no art draws, with
-/// Armada II content (read from the executable, static; a lookup name the executable carries; not measured).
-/// Other content keeps the pointer for such an action (INTERIM: their tables are not read).
+/// The cursor of the first row of the action table: what an action whose cursor has no art draws in the
+/// Armada II family (read from the executables, static; a lookup name they carry; not measured).
+/// Other content keeps the pointer for such an action ([`has_a2_table`]).
 pub const FIRST_ROW: &str = "c_select";
 
 /// The actions of the cursor table that have a cursor name (Armada II; read from the executable, static, the
@@ -72,6 +72,20 @@ pub enum CursorAction {
     EndTrade,
     Colonize,
     RepairOther,
+}
+
+/// Whether the content draws its cursors from the Armada II family's action table, with its special-weapon pair and
+/// its first row for an action with no name or art of its own.
+pub fn has_a2_table(content: Option<&sta_content::ContentDb>) -> bool {
+    use sta_content::Profile;
+    content.is_some_and(|c| match c.profile() {
+        // Read from the executables, static.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // It has a table of its own, with no refused form per row (read from the executable, static); not built.
+        Profile::Sta1Classic => false,
+        // Ours: the pointer.
+        Profile::Native => false,
+    })
 }
 
 /// The cursor name of an action: the valid column, or with `invalid` the invalid one. A row with no invalid name
@@ -292,10 +306,9 @@ fn resolve(name: &str, sprites: &mut CursorSprites, vfs: &sta_vfs::Vfs, images: 
 }
 
 /// The sprite names to try, in order: the wanted cursor's race variant, the wanted cursor, the
-/// cursor the click would otherwise show (the move cursor for the warp cursor), with `first_row` (Armada II
-/// content: a cursor with no art draws the first row's, read from the executable, static) the first row's
-/// cursor, then the default's race variant and the default. Without `first_row` a missing cursor shows the
-/// default, as before (INTERIM: the other games' tables are not read).
+/// cursor the click would otherwise show (the move cursor for the warp cursor), with `first_row`
+/// ([`has_a2_table`]: a cursor with no art draws the first row's) the first row's cursor, then the default's race
+/// variant and the default. Without `first_row` a missing cursor shows the default.
 pub(crate) fn candidates(wanted: &str, race: Option<&str>, first_row: bool) -> Vec<String> {
     let mut out = Vec::new();
     let mut names = vec![wanted];
@@ -361,7 +374,7 @@ fn place(
         (Some(m), Some(_)) if !dragging => {
             let vfs = &m.0;
             let race = race.as_deref().map(|r| r.name.as_str()).filter(|n| !n.is_empty());
-            let first_row = content.as_deref().is_some_and(|c| c.0.profile() == sta_content::Profile::Sta2Classic);
+            let first_row = has_a2_table(content.as_deref().map(|c| &*c.0));
             candidates(wanted.0, race, first_row).iter().find_map(|name| resolve(name, &mut sprites, vfs, &mut images, formats))
         }
         _ => None,

@@ -688,6 +688,8 @@ pub enum OrderKind {
     Recrew,
     /// Orders the engines answer with `eventAcknowledge`: search and destroy, autonomy, colonize.
     Acknowledge,
+    /// A click no selected unit can carry out: no command went to the sim.
+    Refused,
 }
 
 impl OrderKind {

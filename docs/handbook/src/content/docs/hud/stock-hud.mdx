@@ -748,7 +748,8 @@ target object:
 - An aimed weapon (`needTarget`) fires at once at the object under the
   cursor, if its `targetEnemyCraft`, `targetEnemyBuildings`,
   `targetAlliedCraft` or `targetAlliedBuildings` key (by the object's
-  relation and kind) allows it, and does nothing otherwise. Over empty space,
+  relation and kind) allows it, and does nothing otherwise. A unit in
+  disguise counts as the side it shows. Over empty space,
   or over the first selected unit, the key starts the weapon's target pick.
   A weapon with no button of its kind on the palette gets a pick of its own,
   which fires it from the selected units that carry it.
@@ -877,6 +878,11 @@ sprite names gets a larger cursor. A race variant `<cursor>_<race name>`
 (case-insensitive) is used where the table has it. With no cursor sprites the
 operating system cursor stays. A panel can name its cursor with
 `<name>DefaultCursor`.
+
+In the Armada II family (Armada II, Fleet Operations, Roots) an action whose
+cursor the table lacks shows the select cursor; Armada I and Native show the
+pointer. An aimed special weapon has a cursor pair of its own there, one for a
+target it takes and one for a refused target.
 
 :::note[Unverified]
 The exact set of keys the HUD does not read (accepted but ignored) is not

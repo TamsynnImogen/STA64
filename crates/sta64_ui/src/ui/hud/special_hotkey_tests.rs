@@ -132,6 +132,17 @@ fn a_hovered_object_the_weapon_may_not_target_cancels_the_press() {
     }
 }
 
+/// A hovered craft in disguise is asked by the side it shows.
+#[test]
+fn a_disguised_craft_is_refused_as_the_side_it_shows() {
+    let ships: [&[(&str, Option<&str>, i64)]; 1] = [&[("hk_aimed", None, 2)]];
+    for profile in armada2() {
+        let mut f = feed(profile, &ships, &aimed(false));
+        Arc::make_mut(&mut f.view).perceived_owners = vec![(ENEMY, PlayerId(1))];
+        assert!(special_hotkey(&f, "hk_aimed", Some(ENEMY), false).is_none(), "{profile:?}");
+    }
+}
+
 #[test]
 fn an_unaimed_hotkey_acts_only_over_nothing_or_the_selection() {
     let ships: [&[(&str, Option<&str>, i64)]; 2] = [&[("hk_burst", None, 2)], &[("hk_burst", None, 2)]];

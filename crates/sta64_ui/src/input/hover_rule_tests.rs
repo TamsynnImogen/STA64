@@ -92,20 +92,13 @@ fn hovered(app: &mut App) -> Option<EntityId> {
     app.world().resource::<HoveredUnit>().0
 }
 
-/// The profiles that follow the rule: the stock Armada II profile as read, the Fleet Operations family on the
-/// same engine line (INTERIM, not read for them). Armada I, STA64's own content and no content keep the pick by
+/// The profiles that follow the rule: the Armada II family. Armada I, STA64's own content and no content keep the pick by
 /// ray; the same pointer, far from the unit on screen but with the ray through it, tells them apart.
 #[test]
 fn only_the_armada_ii_line_follows_the_rule_and_the_other_profiles_keep_the_ray_pick() {
     let far = Vec2::new(700.0, 60.0);
-    for (profile, follows) in [
-        (Some(Profile::Sta2Classic), true),
-        (Some(Profile::Fo3), true),
-        (Some(Profile::Fo4), true),
-        (Some(Profile::Sta1Classic), false),
-        (Some(Profile::Native), false),
-        (None, false),
-    ] {
+    for profile in Profile::ALL.map(Some).into_iter().chain([None]) {
+        let follows = profile.is_some_and(Profile::is_armada2);
         let mut app = app(profile, 0.0);
         point_at(&mut app, far);
         assert_eq!(hovered(&mut app), (!follows).then_some(EntityId(1)), "{profile:?}: pointer far from the unit, ray through it");
@@ -193,4 +186,25 @@ fn a_fast_mover_is_picked_from_farther_away() {
     let edge = (0..300).map(|px| px as f32).find(|px| probe(0.0, *px).is_none()).unwrap();
     assert_eq!(probe(0.0, edge), None);
     assert_eq!(probe(500.0, edge), Some(EntityId(1)));
+}
+
+/// What is hovered is what a click takes: where the rule and the ray disagree, each kind of content has one answer for
+/// both. An object that is no longer there to pick is not clicked.
+#[test]
+fn the_click_takes_the_hovered_object() {
+    use bevy::ecs::system::RunSystemOnce;
+    for profile in Profile::ALL {
+        let mut app = app(Some(profile), 0.0);
+        for cursor in [CENTRE, Vec2::new(700.0, 60.0)] {
+            point_at(&mut app, cursor);
+            let ringed = hovered(&mut app);
+            let clicked = |app: &mut App, there: bool| {
+                app.world_mut().run_system_once(move |pointed: Pointed, aim: Res<Aim>, feed: Res<HudFeed>| {
+                    pointed.unit(feed.content.as_deref(), aim.0.unwrap(), |_| there)
+                }).unwrap()
+            };
+            assert_eq!(clicked(&mut app, true), ringed, "{profile:?} at {cursor}");
+            assert_eq!(clicked(&mut app, false), None, "{profile:?} at {cursor}");
+        }
+    }
 }

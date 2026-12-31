@@ -13,7 +13,8 @@
 //!    pixels by the canvas scale derived from the window, [`canvas_unit`]);
 //!    else (b) it is within the projected bounding-sphere radius times `1 + speed / `[`SPHERE_SPEED_DIVISOR`],
 //!    and (c) inside the container rectangle (the screen box of the projected model bounds) scaled about
-//!    its centre by `1 + speed / `[`RECT_SPEED_DIVISOR`]. (b) and (c) are both required.
+//!    its centre by `1 + speed / `[`RECT_SPEED_DIVISOR`], a nebula's by the fixed [`NEBULA_RECT_SCALE`].
+//!    (b) and (c) are both required.
 //! 4. Stickiness: when nothing valid is under the pointer, the previously hovered object stays hovered
 //!    for up to [`STICKY_SECONDS`] while it moves faster than [`STICKY_MIN_SPEED`]. Moving onto another
 //!    valid object switches at once, and hovering anything valid restarts the time.
@@ -44,6 +45,8 @@ pub fn canvas_unit(window: Vec2) -> f32 {
 pub const RECT_SPEED_DIVISOR: f32 = 200.0;
 /// The class radius grows by `speed / this`: a constant of its own with the same value [exe, static].
 pub const SPHERE_SPEED_DIVISOR: f32 = RECT_SPEED_DIVISOR;
+/// A nebula's container rectangle is scaled by this, whatever its speed [exe, static].
+pub const NEBULA_RECT_SCALE: f32 = 0.5;
 /// The longest an object stays hovered with nothing valid under the pointer, seconds [exe, static].
 pub const STICKY_SECONDS: f32 = 1.0;
 /// It stays only while faster than this, world units per second [exe, static].
@@ -61,6 +64,8 @@ pub struct Candidate {
     pub rect: Rect,
     /// World units per second.
     pub speed: f32,
+    /// A nebula. A latinum field is none: it keeps the ordinary box [exe, static].
+    pub nebula: bool,
 }
 
 impl Candidate {
@@ -75,7 +80,7 @@ impl Candidate {
         if p.distance(self.centre) > sphere {
             return false;
         }
-        let k = 1.0 + speed / RECT_SPEED_DIVISOR;
+        let k = if self.nebula { NEBULA_RECT_SCALE } else { 1.0 + speed / RECT_SPEED_DIVISOR };
         let half = self.rect.half_size() * k;
         let c = self.rect.center();
         (p.x - c.x).abs() <= half.x && (p.y - c.y).abs() <= half.y
@@ -131,7 +136,18 @@ mod tests {
     use super::*;
 
     fn cand(id: u32, centre: Vec2, radius: f32, half: Vec2, speed: f32) -> Candidate {
-        Candidate { id: EntityId(id), centre, radius, rect: Rect::from_center_half_size(centre, half), speed }
+        Candidate { id: EntityId(id), centre, radius, rect: Rect::from_center_half_size(centre, half), speed, nebula: false }
+    }
+
+    #[test]
+    fn a_nebula_is_accepted_in_half_its_box_at_any_speed() {
+        for speed in [0.0, RECT_SPEED_DIVISOR] {
+            let ship = cand(1, Vec2::ZERO, 60.0, Vec2::splat(60.0), speed);
+            let nebula = Candidate { nebula: true, ..ship };
+            let (inner, outer) = (Vec2::new(29.0, 0.0), Vec2::new(31.0, 0.0));
+            assert!(nebula.accepts(inner, 1.0) && !nebula.accepts(outer, 1.0), "{speed}");
+            assert!(ship.accepts(outer, 1.0), "{speed}");
+        }
     }
 
     #[test]
