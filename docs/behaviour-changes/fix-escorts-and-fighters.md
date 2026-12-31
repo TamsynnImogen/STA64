@@ -1,4 +1,4 @@
-# PR #0000: Fighters circle and defend their carrier, and guards answer who hit their ward
+# PR #0001: Fighters circle and defend their carrier, and guards answer who hit their ward
 
 Evidence grade per row in the last column. Fighters here are craft of the fighter class that name the fighter
 controller and have a carrier.
