@@ -11,7 +11,7 @@
 //! - the options screen's volumes (`master`, `music`, `effects`, `voice`, `0..=100`),
 //!   `scroll_speed`, `window_size`, `fullscreen`, `vsync`, `show_fps`, `cinematic_window` ([`Settings`]);
 //! - `strategic_icons = true | false`, ships and stations as map icons when zoomed far out (default off);
-//! - `team_colors = true | false`, the Team Colors option of Fleet Operations 4 and Roots (default off; no other game
+//! - `team_colors = true | false`, the Team Colors option of Fleet Operations 3 and 4 and Roots (default off; no other game
 //!   reads it; `roots_team_colors`, its first name, is still read);
 //! - optional graphics choices (`msaa`, `graphics_detail`, `shadows`, `bloom`);
 //! - `render_scale = auto | 100 | 75 | 50`, the resolution of the 3D view ([`crate::shared::settings::RenderScale`]);
@@ -620,7 +620,7 @@ mod tests {
         assert!(!Stored::parse("strategic_icons = maybe\n").0.settings.strategic_icons);
     }
 
-    /// Team Colors of Fleet Operations 4 and Roots: off without a file and in a file from before it existed; written,
+    /// Team Colors of Fleet Operations 3 and 4 and Roots: off without a file and in a file from before it existed; written,
     /// read back, and never touching another game's colours.
     #[test]
     fn monitor_preference_round_trips_without_affecting_older_settings() {
@@ -660,8 +660,8 @@ mod tests {
         assert!(kept_text.contains("\nteam_colors = true\n") && !kept_text.contains("roots_team_colors"), "{kept_text}");
         assert!(back.settings.team_colors && on.to_text().contains("team_colors = true"));
         for (s, hidden) in [(&Stored::default(), true), (&older, true), (&off, true), (&back, false), (&kept, false)] {
-            assert_eq!([Profile::FleetOps4, Profile::Fo4].map(|p| hides(s, p)), [hidden; 2]);
-            for other in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::Native] {
+            assert_eq!([Profile::Fo3, Profile::FleetOps4, Profile::Fo4].map(|p| hides(s, p)), [hidden; 3]);
+            for other in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Native] {
                 assert!(!hides(s, other), "{other:?}");
             }
         }

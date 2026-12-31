@@ -573,7 +573,7 @@ fn moving_the_camera_changes_no_hull_material() {
     assert!(app.world().resource::<ModifiedCount>().0 > 0, "a light change should still rewrite the materials");
 }
 
-/// Fleet Operations 4 and Roots with Team Colors off (the default) light a team group in its material's own colours, with no team tint and
+/// Fleet Operations 3 and 4 and Roots with Team Colors off (the default) light a team group in its material's own colours, with no team tint and
 /// no ghost team factor; switched on, and in every other game, the team group is drawn as before.
 #[test]
 fn a_team_group_is_lit_as_its_own_material_while_team_colours_are_off() {
