@@ -2823,6 +2823,7 @@ impl Rules {
 #[cfg(test)]
 mod shot_cfg_tests {
     use super::*;
+    use crate::Profile;
 
     fn parse(text: &str) -> (ShotCfg, usize) {
         let mut w = Vec::new();
