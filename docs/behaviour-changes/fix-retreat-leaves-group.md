@@ -1,4 +1,4 @@
-# PR #0: A computer player's ship that retreats leaves its movement group
+# PR #2973: A computer player's ship that retreats leaves its movement group
 
 Evidence grade: STA64's own rule (groups stay together; a group must not follow one ship out of the fight). Not measured in the originals.
 
