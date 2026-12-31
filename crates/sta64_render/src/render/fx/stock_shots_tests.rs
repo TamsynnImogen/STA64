@@ -447,6 +447,22 @@ fn the_material_adds_exactly_and_writes_no_depth() {
     assert_eq!(StockShotMaterial { params: default(), texture: default() }.alpha_mode(), AlphaMode::Premultiplied, "a blended pass, after the opaque ones");
 }
 
+/// The sparks of a hull hit, a dying hull and a repair are quads of the shots' own batches, so the depth test of
+/// [`the_material_adds_exactly_and_writes_no_depth`] hides them behind a hull as it does a shot.
+#[test]
+fn sparks_are_drawn_in_the_shots_batches() {
+    let sprites = ShotSprites::build(&table(), &ContentBuilder::default().weapon(phaser()).build().unwrap());
+    for kind in [FlareKind::HullHit, FlareKind::DeathSpark, FlareKind::RepairSpark] {
+        let spark = Flare {
+            kind, object: EntityId(1), sprite: "flarespr".into(), half: 2.0, colour: Vec3::ONE, born: 0.0, life: 10.0,
+            anchor: Anchor::Frame(Vec3::ZERO), at: Vec3::ZERO, shown: true,
+        };
+        let shot = PoseSprite { sprite: "flarespr".into(), at: Vec3::X, half: 2.0, colour: Vec3::ONE, anim: None };
+        let geo = lay_out(std::iter::empty(), std::iter::once(&spark), std::iter::once(&shot), &sprites, Vec3::Z * 100.0, Vec3::X, Vec3::Y);
+        assert_eq!(geo.iter().map(|(k, g)| (k.as_str(), g.idx.len() / 6)).collect::<Vec<_>>(), [("flarespr", 2)], "{kind:?}");
+    }
+}
+
 #[test]
 fn the_shader_preserves_stock_colour_and_alpha_in_ldr() {
     let src = include_str!("stock_shots.wesl");
@@ -481,8 +497,9 @@ fn a_hook_torpedo_sprite_is_drawn_with_its_own_blend_and_nothing_else_is() {
     assert_eq!(split_blend_key(&blended), ("alphaspr", SpriteBlend::Alpha));
     assert_eq!(split_blend_key(&blend_key("x", SpriteBlend::Cut)), ("x", SpriteBlend::Cut));
     assert_eq!(split_blend_key(&blend_key("x", SpriteBlend::Half)), ("x", SpriteBlend::Half));
+    assert_eq!(split_blend_key(&blend_key("x", SpriteBlend::Solid)), ("x", SpriteBlend::Solid));
     assert_eq!(split_blend_key("x"), ("x", SpriteBlend::Add));
-    assert_eq!([SpriteBlend::Add, SpriteBlend::Alpha, SpriteBlend::Cut, SpriteBlend::Half].map(blend_code), [0.0, 1.0, 2.0, 1.0]);
+    assert_eq!([SpriteBlend::Add, SpriteBlend::Alpha, SpriteBlend::Cut, SpriteBlend::Half, SpriteBlend::Solid].map(blend_code), [0.0, 1.0, 2.0, 1.0, 1.0]);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -740,6 +757,18 @@ impl Setup {
     /// A shot fired at tick `at`: weapon name, hardpoint, target unit.
     fn fire(mut self, at: u64, weapon: &'static str, hardpoint: u8) -> Self {
         self.events.push((at, weapon, hardpoint, 2));
+        self
+    }
+    /// The same definitions under the rules of game `profile`.
+    fn of_game(mut self, profile: sta_content::Profile) -> Setup {
+        let mut builder = ContentBuilder::default().profile(profile).features(sta_content::Features::default());
+        for unit in self.db.units() {
+            builder = builder.unit(unit.clone());
+        }
+        for weapon in self.db.weapons() {
+            builder = builder.weapon(weapon.clone());
+        }
+        self.db = builder.build().unwrap().with_rules(sta_content::Rules::default());
         self
     }
     fn app(&self, profile: Option<RenderProfile>) -> App {
@@ -1954,6 +1983,64 @@ fn a_stock_beam_of_a_hidden_shooter_is_not_laid_out_and_its_flare_follows_the_ta
     assert!(run(false, false, true).0, "origin in sight: drawn");
     // A drawn shooter: always.
     assert!(run(true, true, false).0, "a drawn shooter's beam is laid out whatever the ground");
+}
+
+/// The frames a phaser fired at tick 4 is laid out in, in game `profile` over ground out of sight. `seen` lists the
+/// units the client draws, each from the frame given on; `origin_seen`: the ground where the beam starts is in sight;
+/// `camera`: how far the camera is from there, with an object culling distance of 1000.
+fn beam_frames(profile: sta_content::Profile, seen: &[(u32, usize)], origin_seen: bool, camera: Option<f32>) -> Vec<usize> {
+    let mut app = Setup::new(ShotCfg::default()).of_game(profile).fire(4, "w_phaser", 0).app(Some(RenderProfile::Stock));
+    let mut grid = crate::render::fog::FogGrid::new([-1000.0, -1000.0], [1000.0, 1000.0]);
+    if origin_seen {
+        let c = grid.cell_of(0.0, 0.0).unwrap();
+        grid.set_cell_for_test(c % grid.w, c / grid.w, true, true);
+    }
+    app.insert_resource(crate::render::fog::FogState { grid, updates: 1 });
+    if let Some(height) = camera {
+        app.insert_resource(crate::render::cull::CullParams { cull: 1000.0, object_culling: true, ..default() });
+        app.world_mut().spawn((Camera3d::default(), GlobalTransform::from_translation(Vec3::Y * height)));
+    }
+    let mut frames = Vec::new();
+    for frame in 0..45 {
+        for &(id, from) in seen {
+            if from == frame {
+                let e = app.world_mut().spawn(GlobalTransform::default()).id();
+                app.world_mut().resource_mut::<SimEntities>().0.insert(EntityId(id), e);
+            }
+        }
+        app.update();
+        if shots(&mut app).iter().any(|s| !matches!(s.geom, Geom::None)) {
+            frames.push(frame);
+        }
+    }
+    frames
+}
+
+/// In the Armada II family a shot shows while its shooter or its target is in sight, asked every frame; failing both,
+/// while its own place is in sight within the object culling distance.
+#[test]
+fn an_armada_two_shot_shows_while_its_shooter_or_its_target_is_in_sight() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let whole = beam_frames(profile, &[(1, 0), (2, 0)], false, None);
+        assert!(whole.len() > 20, "{profile:?}: {whole:?}");
+        assert_eq!(beam_frames(profile, &[(1, 0)], false, None), whole, "{profile:?}: the shooter alone");
+        assert_eq!(beam_frames(profile, &[(2, 0)], false, None), whole, "{profile:?}: the target alone");
+        assert!(beam_frames(profile, &[], false, None).is_empty(), "{profile:?}: nothing in sight");
+        // The target comes into sight half way.
+        let late: Vec<usize> = whole.iter().copied().filter(|&f| f >= 20).collect();
+        assert_eq!(beam_frames(profile, &[(2, 20)], false, None), late, "{profile:?}: asked every frame");
+        // Neither, but its own place.
+        assert_eq!(beam_frames(profile, &[], true, Some(900.0)), whole, "{profile:?}: within the culling distance");
+        assert!(beam_frames(profile, &[], true, Some(1100.0)).is_empty(), "{profile:?}: past the culling distance");
+        assert_eq!(beam_frames(profile, &[(1, 0)], false, Some(1100.0)), whole, "{profile:?}: the distance is for a shot of nobody in sight");
+    }
+    // Armada I (not read) and Native ask for the shooter at the fire.
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        assert!(beam_frames(profile, &[(2, 0)], false, None).is_empty(), "{profile:?}: the target alone");
+        assert!(beam_frames(profile, &[(1, 20)], false, None).is_empty(), "{profile:?}: the shooter too late");
+        assert!(!beam_frames(profile, &[(1, 0)], false, None).is_empty(), "{profile:?}: the shooter");
+    }
 }
 
 #[test]

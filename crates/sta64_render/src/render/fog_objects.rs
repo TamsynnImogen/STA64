@@ -190,7 +190,7 @@ impl GridPending<'_> {
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct OutOfSight;
 
-/// The wall clock at the frame a [`SightGate`] went out of sight: the sprite nodes under it stand at this time of
+/// The sprites' time ([`SpriteClock`](crate::render::sprites::SpriteClock)) at the frame a [`SightGate`] went out of sight: the sprite nodes under it stand at this time of
 /// their animations ([`SpriteStill`](crate::render::sprites::SpriteStill)). It goes with [`OutOfSight`].
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct StillSince(pub f32);
@@ -339,7 +339,7 @@ pub fn apply_gates(
     new: Query<(), Added<SightGate>>,
     mut gates: Query<(Entity, &SightGate, &mut Visibility, Has<OutOfSight>)>,
     pending: GridPending,
-    clock: Option<Res<crate::clock::AnimClock>>,
+    clock: crate::render::sprites::SpriteClock,
     content: Option<Res<crate::sim_link::ContentRes>>,
     mut memo: Local<SightMemo>,
 ) {
@@ -363,7 +363,7 @@ pub fn apply_gates(
         }
         match (sight == Sight::Remembered, out) {
             (true, false) => {
-                commands.entity(e).insert((OutOfSight, GhostLight(g.ghost), StillSince(clock.as_deref().map_or(0.0, |c| c.wall() as f32))));
+                commands.entity(e).insert((OutOfSight, GhostLight(g.ghost), StillSince(clock.seconds())));
             }
             (false, true) => {
                 commands.entity(e).remove::<(OutOfSight, GhostLight, StillSince)>();

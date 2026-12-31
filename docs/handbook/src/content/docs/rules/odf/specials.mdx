@@ -5,6 +5,7 @@ status: works
 sources:
   - crates/sta_content/src/special_wave.rs
   - crates/sta64_render/src/render/replaced.rs
+  - crates/sta64_render/src/render/fx/held_models.rs
   - crates/sta_sim/src/kinematics/attitude.rs
   - crates/sta_sim/src/orders/flow.rs
   - crates/sta_sim/src/colony/
@@ -158,9 +159,10 @@ craft held while it is dying goes that much later.
   without jumping. Stock Armada II jumps the caster to the map point nearest
   the world origin instead, wherever the unit is: an engine defect STA64 keeps
   in that profile. STA64's Armada I profile refuses the launch at a unit.
-- **Micro-organism and psionic disruption** `particleArt`: the originals draw
-  that model at the target's centre while the drain or the disruption lasts.
-  STA64 does not draw it yet.
+- **Micro-organism and psionic disruption** `particleArt`: in the
+  Armada II family that model is drawn at the target's place, turned with it,
+  while the drain or the disruption lasts. Without the key nothing is drawn
+  there. Armada I and Native draw none.
 - **Borg bore.** `duration` has no effect in any game, and STA64 ignores it too.
 - **Area launchers** (`areacannon` and `areamissile` weapons, every game). Only
   these two classes read `maxTargets` and `hitCondition`. `maxTargets` caps the

@@ -125,12 +125,14 @@ and beam flare keep their own settings. Remount after changing the module select
 
 ### Sparks of damaged systems
 
-A damaged system throws sparks in every game profile. While a system is below its
-full hit points, one spark appears every `<system>SparkTime` seconds at one of that
+A damaged system throws sparks while someone repairs it: the craft's crew, a yard or
+a repair ship. One spark appears every `<system>SparkTime` seconds at one of that
 system's `<system>TargetHardpoints` nodes, picked at random. `<system>` is `engines`,
 `weapons`, `shieldGenerator`, `lifeSupport` or `sensors`. A destroyed system sparks
-too, until it is whole again. A system that is switched off or disabled for a time
-does not, and neither does a craft whose crew has fallen under one.
+too, until it is whole again. A system the crew does not work on draws none: one that
+is held off by a script or for a time by a weapon, any on a craft whose crew has
+fallen under one, and any after a script's `CraftCanRepair(false)`. Under the Native
+profile the crew repairs nothing, so sparks show only at a yard or a repair ship.
 
 ```ini title="mymod_cruiser.odf"
 enginesTargetHardpoints = "sample_engine_left" "sample_engine_right"

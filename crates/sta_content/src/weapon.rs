@@ -471,6 +471,18 @@ fn look_num(r: &mut Reader, key: &str) -> Option<f32> {
     r.num(key).filter(|v| v.is_finite() && *v >= 0.0).map(|v| v as f32)
 }
 
+/// Whether a micro-organism drain and a psionic disruption beam draw their `particleArt` on the target.
+fn draws_held_model(profile: crate::Profile) -> bool {
+    match profile {
+        // Read from the executables, static.
+        crate::Profile::Sta2Classic | crate::Profile::Fo3 | crate::Profile::FleetOps4 | crate::Profile::Fo4 => true,
+        // Armada I: not read whether its micro-organism drain draws it; it has no psionic disruption beam.
+        crate::Profile::Sta1Classic => false,
+        // Ours.
+        crate::Profile::Native => false,
+    }
+}
+
 /// The ordnance look keys (see [`ShotLook`]). Read from data (key presence); the classes
 /// that read `travelTimeFraction` and the flare keys, and their defaults, are read from the
 /// executable, static.
@@ -500,6 +512,7 @@ fn shot_look(o: &mut Reader, class: &str, profile: crate::Profile) -> ShotLook {
             between: look_num(o, "timeBetweenSystems").unwrap_or(0.0),
             target: (!profile.is_armada2()).then(|| look_num(o, "targetSystemDuration").unwrap_or(0.0)),
         }),
+        held_model: if ["micro", "psidisrupt"].contains(&class) && draws_held_model(profile) { o.text("particleArt") } else { None },
         commando_fall: (class == "klingoncommandoteam").then(|| {
             let mut signed = |key: &str| o.num(key).filter(|v| v.is_finite()).map_or(0.0, |v| v as f32);
             crate::def::CommandoFall {
@@ -2162,6 +2175,23 @@ mod look_tests {
             } else {
                 assert_eq!((set.impact_sprite, set.impact_duration), (None, None), "{profile:?}");
             }
+        }
+    }
+
+    /// The Armada II family reads the model a drain and a psionic disruption draw on their target; no other class does.
+    #[test]
+    fn a_drain_and_a_disruption_read_their_model_in_the_armada_two_family() {
+        use crate::Profile;
+        for (profile, reads) in [
+            (Profile::Sta1Classic, false), (Profile::Sta2Classic, true), (Profile::Fo3, true),
+            (Profile::FleetOps4, true), (Profile::Fo4, true), (Profile::Native, false),
+        ] {
+            for class in ["micro", "psidisrupt"] {
+                let model = |body: &str| def_in(profile, class, body).look.held_model;
+                assert_eq!(model("particleArt = \"fx_cloud\"\n"), reads.then(|| "fx_cloud".to_owned()), "{profile:?} {class}");
+                assert_eq!(model(""), None, "{profile:?} {class}: no key, no model");
+            }
+            assert_eq!(def_in(profile, "phaser", "particleArt = \"fx_cloud\"\n").look.held_model, None, "{profile:?}");
         }
     }
 

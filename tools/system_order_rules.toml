@@ -353,6 +353,12 @@ data = ["ui::theme::stock::focus::KitFocus"]
 reason = "the focus goes back to a control drawn anew, closed and without text: its frame is painted a frame later"
 
 [[harmless]]
+a = 'render::(sprites::animate|fog_objects::apply_gates|units::sync_units)'
+b = 'media::.*|ui::hud::.*'
+data = ["shared::movies::MoviesPlaying", "shared::movies::PanelScreen"]
+reason = "the running lights change to the movie's clock a frame later, once"
+
+[[harmless]]
 a = 'ui::bridge_scene::.*|media::.*|ui::hud::cinematic::show'
 b = 'media::.*|frontend::shell_art::sync_a2_hover_biks|ui::hud::cinematic::show'
 data = ["media::Movies", "shared::movies::MoviesPlaying"]
@@ -505,7 +511,7 @@ reason = "a hull takes its changed look a frame later, once"
 
 [[harmless]]
 a = 'render::cull::load'
-b = 'render::shared_team_colour::update'
+b = 'render::shared_team_colour::update|render::fx::.*'
 data = ["render::cull::CullParams"]
 reason = "the view distance is loaded once per mount"
 

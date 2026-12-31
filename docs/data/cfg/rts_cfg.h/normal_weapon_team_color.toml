@@ -1,4 +1,4 @@
 file = "RTS_CFG.h"
 entry = "NORMAL_WEAPON_TEAM_COLOR"
 status = "partial"
-note = "Absent-value default is interim."
+note = "Left out, it is off in the Armada II family, as in STA64. Not read for Armada I."
