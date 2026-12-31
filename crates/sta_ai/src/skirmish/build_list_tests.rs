@@ -93,7 +93,7 @@ impl Look {
         view.mission_cargo.nodes = vec![(EntityId(500), [Fixed::from_int(self.left), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO])];
         view.attrs.seats = vec![SeatView { player: ME, officer_limit: self.officer_limit.map(Fixed::from_int), ..SeatView::default() }];
         if let Some(factor) = self.factor {
-            view.cost_rules = vec![CostRule { player: ME, latinum_scale: Fixed::ONE, unused: vec![false; 4], factor: Some(factor.to_bits()), unit_cost: None }];
+            view.cost_rules = vec![CostRule { player: ME, latinum_scale: Fixed::ONE, unused: vec![false; 4], factor: Some(factor.to_bits()), unit_cost: None, crew_free: false }];
         }
         let mut ai = SkirmishController::new(cfg);
         let mut out = Vec::new();
