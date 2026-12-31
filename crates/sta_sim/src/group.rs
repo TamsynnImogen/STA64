@@ -1246,10 +1246,11 @@ impl Sim {
         }
 
         // No group onto a gate: each craft flies to the gate itself (G1). A gate closed to their
-        // owner is an ordinary point.
+        // owner, or beyond the map's edge and out of reach of them all, is an ordinary point.
         let gates = self.paired_gates();
         let onto_gate = |sim: &Sim, dest: Vec3| {
             ids.iter().all(|&id| sim.units.get(id).is_some_and(|u| crate::wormholes::enters_gate_at(&gates, dest, u.owner)))
+                && ids.iter().any(|&id| sim.units.get(id).is_some_and(|u| sim.gate_takes_from_the_map(&gates, u, dest)))
         };
         if onto_gate(self, to) {
             return ids.iter().map(|&id| (id, vec![to])).collect();
