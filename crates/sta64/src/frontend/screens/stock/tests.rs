@@ -1415,6 +1415,34 @@ fn hud_layout_dropdown_follows_the_setting() {
     assert_eq!(app.world().get::<Dropdown>(field).unwrap().selected, 1);
 }
 
+/// Every game's Game page offers the campaign level: it starts normal, writes the setting and survives a rebuild.
+/// Armada I has three levels and shows a stored hardcore as hard.
+#[test]
+fn the_campaign_level_dropdown_follows_the_setting_in_every_game() {
+    use crate::shared::settings::Settings;
+    use crate::ui::options::CampaignLevelSelect;
+    use crate::ui::theme::Dropdown;
+    use sta_content::{Difficulty, Profile};
+    let shown = |app: &mut App| {
+        go(app, Screen::Main);
+        go(app, Screen::SettingsPage(OptionsPage::Game));
+        let field = app.world_mut().query_filtered::<Entity, With<CampaignLevelSelect>>().single(app.world()).unwrap();
+        (field, app.world().get::<Dropdown>(field).unwrap().selected)
+    };
+    for profile in Profile::ALL {
+        let mut data = ScreenData::fake();
+        data.content = warp_content(profile, None);
+        let mut app = app_with(data, Some((1100, 700)), 1.0);
+        let (field, selected) = shown(&mut app);
+        assert_eq!(selected, 1, "{profile:?}");
+        pick(&mut app, field, 0);
+        assert_eq!(app.world().resource::<Settings>().campaign_difficulty, Difficulty::Easy, "{profile:?}");
+        assert_eq!(shown(&mut app).1, 0, "{profile:?}");
+        app.world_mut().resource_mut::<Settings>().campaign_difficulty = Difficulty::Hardcore;
+        assert_eq!(shown(&mut app).1, if profile == Profile::Sta1Classic { 2 } else { 3 }, "{profile:?}");
+    }
+}
+
 /// The Graphics tab's 3D resolution dropdown (#1141) starts at Automatic, writes the setting and survives a rebuild,
 /// in the wide and the compact layout.
 #[test]

@@ -36,6 +36,7 @@ sources:
   - crates/sta_sim/src/combat/weapons.rs
   - crates/sta_sim/src/combat/weapons/
   - crates/sta_sim/src/combat/damage.rs
+  - crates/sta_sim/src/combat/difficulty.rs
   - crates/sta_sim/src/nebula/shields.rs
   - crates/sta_sim/src/system_holds.rs
   - crates/sta_sim/src/repair/service.rs
@@ -829,6 +830,25 @@ baseTargets = 3
 hitMode = 4
 hitInvalid = 1
 ```
+
+## Campaign difficulty and damage
+
+In a single-player campaign mission, the human player's ships and stations take
+every hit times `EASY_DAMAGE` on easy, or times `HARD_DAMAGE` on hard and
+hardcore, before it is split between shields and hull. A mission script's
+damage to a system takes the same factor. Normal has none, and neither have
+computer players, skirmishes and network games. Without the entry the engine's
+own value counts. Both entries stand in `RTS_CFG.h`:
+
+```ini
+float EASY_DAMAGE = 0.6;
+float HARD_DAMAGE = 1.5;
+```
+
+The wait between special weapons that ships fire on their own is multiplied by
+`EASY_`, `DEFAULT_` or `HARD_SPECIAL_WEAPON_FIRE_MODIFIER`. In a campaign
+mission the mission's level picks the entry for every player; elsewhere a
+computer player's own level does.
 
 ## Special weapons a computer player chooses
 

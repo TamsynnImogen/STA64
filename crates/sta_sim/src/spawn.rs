@@ -61,6 +61,7 @@ impl Sim {
         sim.economy.set_unit_cost(crate::ai_handicap::unit_cost(&s.content, &s.options));
         sim.production.set_build_time(Some(&s.content), s.options.build_time_counted(&s.content));
         sim.economy.set_mining_difficulty(crate::economy::mining_difficulty(s));
+        sim.subsystems.set_difficulty(crate::combat::difficulty::rows(s));
         sim.content = Some(Arc::clone(&s.content));
         if s.content.profile() == sta_content::Profile::Sta1Classic {
             sim.victory.armada_one = s.options.armada_one_diplomacy.map(crate::victory::ArmadaOneVictory::new);

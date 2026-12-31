@@ -25,7 +25,7 @@ pub(super) const REPAIRS: usize = 25;
 pub(super) const RECYCLES: usize = 26;
 pub(super) const NEBULA_SHIELDS: usize = 27;
 /// Number of segments [`split`] returns, including the header and the fingerprint trailer.
-pub(crate) const LEN: usize = 148;
+pub(crate) const LEN: usize = 149;
 pub(super) const GROUPS: usize = 41;
 pub(crate) const HOMEBOUND: usize = 128;
 pub(super) const IDLE_SEATS: usize = 45;
@@ -243,6 +243,7 @@ pub(crate) fn split(bytes: &[u8]) -> Vec<Vec<u8>> {
     cut::<crate::combat::death_rings::Rec>(&mut rest, &mut out);
     cut::<OverRec>(&mut rest, &mut out);
     cut::<crate::colony::last_race::Rows>(&mut rest, &mut out);
+    cut::<crate::combat::difficulty::Rows>(&mut rest, &mut out);
     // The build fingerprint trailer of the development format: kept by `with`, dropped by `before`.
     assert_eq!(rest.len(), crate::fingerprint::LEN, "the chain ends with the build fingerprint");
     out.push(rest.to_vec());
