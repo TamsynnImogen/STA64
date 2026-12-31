@@ -1,0 +1,12 @@
+# PR #0: Faults between the packages of the third backlog batch
+
+Evidence grade for every row unless it says otherwise: STA64's own rule (two rules that were written apart must
+agree where they meet). "Family": Armada II, Fleet Operations 3.x and 4, Roots.
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| A craft that boards its target out of an attack it chose itself, or an attack without a target | family | the stuck-order watch on its way to that enemy ran on while it stood still to board, and could end the attack and give the enemy up | no watch runs while it boards | standing still to board is no stuck order |
+| The kill of a craft by a hit that names nobody (a storm no weapon made) | family | the killer was "nobody", so no craft got the kill | the victim's last attacker gets it, where the game keeps one | as for every other damage without a source |
+| A system short of a maximum a script wrote past its class's points, after a disabling nebula | games whose nebulae hold a system off until it is whole | came back at once on a craft with nothing else damaged | stays off until the crew has mended it up to that maximum; a system its class gives no points stays on | "whole" is the written maximum, with or without other damage |
+| The notice that the host's repair of a desync takes long | all (network games) | given once per match, so after a second desync without a repair the waiting players stayed stopped | given for every desync, so the waiting game ends by itself again | the notice starts the wait that ends the game |
+| An own pick that answers an attacker, when only the craft's way point timed out | family | the pick was kept, its tie to the attacker forgotten: the side's marks could move it to another enemy | stays an answer to that attacker | the timeout ended the way, not the attack |
