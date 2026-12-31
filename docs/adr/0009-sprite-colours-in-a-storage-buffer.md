@@ -178,8 +178,11 @@ the originals add an additive sprite's whole colour whatever its picture's alpha
 holds (measured, Armada II and Roots), so STA64 loads such a picture without its
 alpha, and a blended copy would cover what is behind it with the whole square.
 Fading as light is STA64's own rule, the one additive hull parts have (not
-measured). The copy is made and given back as before, and the shader, the slots
-and the byte-equality tests do not change.*
+measured). The copy is made and given back as before, and the shader and the
+slots do not change. The picture is still the one the per-node path draws, with
+one limit: where additive sprites overlap during such a fade, a colour may differ
+from it by a rounding step or two when the scene is drawn indirectly, as the game
+draws it (limit added 2026-12-31).*
 
 **S5. Parity mode, on by default.** When a node's state changed under main's
 rule, `animate` lists the node. In `PostUpdate`, after Bevy has decided which
