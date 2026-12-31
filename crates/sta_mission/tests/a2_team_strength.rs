@@ -63,6 +63,24 @@ Mission.rules[#Mission.rules + 1] = { name = 'TimeGatedRule', action = 'gated', 
     format!("{head}{PRELUDE}\n{body}\n{ENGINE}\n")
 }
 
+/// An array slot the script never set reaches a call as nil, where the engine reads the null
+/// handle: the call answers for no object, and the mission goes on.
+#[test]
+fn a_nil_handle_is_the_null_handle() {
+    let src = mission().replacen("Mission.gated = 0\n", "Mission.gated = 0\nMission.ask = function(...) return A(...) end\n", 1);
+    let rt = runtime_of(&src);
+    let ask = |args: &str| rt.eval::<f64>(&format!("local v = Mission_.ask({args}) return v == false and 0 or v")).unwrap();
+    assert_eq!(ask("'GetCrew', nil"), ask("'GetCrew', 0"), "the call's own answer for no object");
+    assert_eq!(ask("'GetCrew', nil"), -1.0);
+    assert_eq!(ask("'IsAlive', nil"), 0.0);
+    rt.eval::<()>("Mission_.ask('SetSpecialEnergy', nil, 5)").unwrap();
+    assert!(!rt.eval::<bool>("return Mission_.callFailed").unwrap());
+    assert!(rt.eval::<bool>("return next(Mission_.failed) == nil").unwrap());
+    // A wrong argument that is not nil still fails.
+    rt.eval::<()>("Mission_.ask('GetCrew', 'x')").unwrap();
+    assert!(rt.eval::<bool>("return Mission_.callFailed").unwrap());
+}
+
 fn unit(id: u32, owner: PlayerId, now: i32, max: i32, dying: bool) -> UnitView {
     UnitView {
         id: EntityId(id),
