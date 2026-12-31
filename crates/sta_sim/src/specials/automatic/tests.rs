@@ -1508,14 +1508,23 @@ fn a_craft_blows_itself_up_only_when_nothing_is_left_of_it() {
 /// followed by an attack (`switchToAttack`).
 #[test]
 fn an_automatic_special_at_a_target_leaves_the_crafts_orders() {
+    // A regular weapon too, not ready in the first tick: without one no craft takes the attack.
+    let armed = |user: &mut UnitDef, extra: &mut Vec<WeaponDef>| {
+        let mut gun = WeaponDef::new("gun", "phaser", WeaponKind::Beam);
+        (gun.damage, gun.range, gun.refire) = (Fixed::from_int(10), Fixed::from_int(360), Tick::from(TICK_HZ) * 20);
+        extra.push(gun);
+        user.hardpoints.push(Hardpoint { weapon: DefRef::new("gun"), node: "hp01".into(), arc: None });
+    };
+    // An attack it was ordered to make, not one an idle craft took up on its own.
+    let ordered = |sim: &Sim, id| sim.weapons.attack_of(id).filter(|&enemy| !sim.watchdog.own_picks_rec().contains(&(id, enemy)));
     for profile in ARMADA_TWO {
-        let (mut sim, _, casters, _) = scene(profile, Control::Ai("skirmish".into()), true);
+        let (mut sim, _, casters, _) = scene_with(profile, Control::Ai("skirmish".into()), true, A2Effect::Polaron, A2Target::Entity, |_| {}, armed);
         assert_eq!(casts(&sim.step(&[])), casters, "{profile:?}");
-        assert!(casters.iter().all(|&id| sim.scripted.job(id).is_none() && sim.weapons.attack_of(id).is_none()), "{profile:?}: automatic");
+        assert!(casters.iter().all(|&id| sim.scripted.job(id).is_none() && ordered(&sim, id).is_none()), "{profile:?}: automatic");
 
-        let (mut sim, _, [first, _], foe) = scene(profile, Control::Human, false);
+        let (mut sim, _, [first, _], foe) = scene_with(profile, Control::Human, false, A2Effect::Polaron, A2Target::Entity, |_| {}, armed);
         let special = Order::Special { units: vec![first], slot: 0, target: Target::Entity(foe) };
         sim.step(&[Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(special) }]);
-        assert_eq!(sim.weapons.attack_of(first), Some(foe), "{profile:?}: ordered");
+        assert_eq!(ordered(&sim, first), Some(foe), "{profile:?}: ordered");
     }
 }

@@ -2446,7 +2446,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 120);
+        assert_eq!(PROTOCOL_VERSION, 121);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2456,7 +2456,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0xaa50_4c27_ce66_1caf;
+    const GOLDEN: u64 = 0x3052_fb43_ec96_d3e7;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.
