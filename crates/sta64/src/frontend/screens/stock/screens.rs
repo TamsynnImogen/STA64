@@ -7,10 +7,10 @@ use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::math::{Rect, Vec2};
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
-use sta_content::StartingResources;
 use sta_sim::PlayerId;
 
 use super::layout::{self, Slot, region};
+use super::options_dialog::OptionsDialog;
 use crate::app::AppState;
 use crate::frontend::screens::data::SeatControl;
 use crate::frontend::screens::preview::AuthoredPreview;
@@ -116,10 +116,10 @@ pub fn spawn(commands: &mut Commands, screen: Screen, ctx: &Ctx, camera: Option<
     });
 }
 
-type Box_<'a> = RelatedSpawnerCommands<'a, ChildOf>;
+pub(super) type Box_<'a> = RelatedSpawnerCommands<'a, ChildOf>;
 
 /// `content` in the rectangle `r` (logical px in the box), centred vertically in it.
-fn put(p: &mut Box_, slot: Slot, r: Rect, content: impl Bundle) {
+pub(super) fn put(p: &mut Box_, slot: Slot, r: Rect, content: impl Bundle) {
     let justify_content = match slot {
         Slot::SetupTitle | Slot::OptionsTitle | Slot::AdvancedTitle => JustifyContent::Center,
         _ => JustifyContent::default(),
@@ -156,7 +156,7 @@ fn art_sized(ctx: &Ctx) -> bool {
     ctx.armada_ii() || ctx.fleet_ops() || ctx.armada_i()
 }
 
-fn at_height(t: &crate::ui::theme::Theme, height: f32) -> crate::ui::theme::Theme {
+pub(super) fn at_height(t: &crate::ui::theme::Theme, height: f32) -> crate::ui::theme::Theme {
     let mut t = t.clone();
     t.button_h = height;
     t.text_size = t.text_size.min(height * 0.72);
@@ -202,7 +202,7 @@ fn off_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str) {
 
 /// Dark framed regions keep the setup's table and map readable over the menu scene.
 /// They are inert; interactive children are placed separately above them.
-fn frame<'a>(p: &'a mut Box_<'_>, r: Rect, colour: Color, border: Color) -> bevy::ecs::system::EntityCommands<'a> {
+pub(super) fn frame<'a>(p: &'a mut Box_<'_>, r: Rect, colour: Color, border: Color) -> bevy::ecs::system::EntityCommands<'a> {
     p.spawn((
         Pickable::IGNORE,
         Node {
@@ -216,7 +216,7 @@ fn frame<'a>(p: &'a mut Box_<'_>, r: Rect, colour: Color, border: Color) -> bevy
     ))
 }
 
-fn static_label(p: &mut Box_, r: Rect, theme: &crate::ui::theme::Theme, text: String) {
+pub(super) fn static_label(p: &mut Box_, r: Rect, theme: &crate::ui::theme::Theme, text: String) {
     p.spawn((
         Pickable::IGNORE,
         Node { position_type: PositionType::Absolute, left: Val::Px(r.min.x), top: Val::Px(r.min.y), width: Val::Px(r.width()), height: Val::Px(r.height()), align_items: AlignItems::Center, ..default() },
@@ -675,11 +675,8 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
         let tech = crate::frontend::tech_level::armada_one_choice(draft.options.tech_level, ctx.strings);
         compact_button(p, ctx, b, Slot::ArmadaOneTech, &tech, Act::CycleTechLevel);
     } else {
-        let (key, fallback) = match draft.options.starting_resources {
-            StartingResources::Normal => ("sr_normal", "Resources: Normal"),
-            StartingResources::Lots => ("sr_lots", "Resources: Lots"),
-        };
-        compact_button(p, ctx, b, Slot::Resources, &cap(ctx, key, fallback), Act::CycleResources);
+        let caption = crate::frontend::match_options::resources_caption(&draft.options, ctx.strings);
+        compact_button(p, ctx, b, Slot::Resources, &caption, Act::CycleResources);
     }
     compact_button(p, ctx, b, Slot::DefaultSettings, &tr("Default Settings"), Act::DefaultOptions);
     compact_button(p, ctx, b, Slot::SaveSettings, &tr("Save Settings"), Act::SaveSetup);
@@ -731,99 +728,11 @@ fn advanced(p: &mut Box_, ctx: &Ctx, b: Vec2) {
         },
         children![map_caption(ctx, info)],
     ));
-    let adv_panel = if ctx.fleet_ops() {
-        layout::FO_ADVANCED_PANEL
-    } else if ctx.armada_i() {
-        layout::A1_ADVANCED_PANEL
-    } else {
-        layout::ADVANCED_PANEL
+    let dialog = OptionsDialog {
+        theme: t, data: ctx.data, strings: ctx.strings, options: &ctx.draft.options,
+        speed: Some(ctx.draft.speed), editable: true, act: std::convert::identity,
     };
-    frame(p, adv_panel.px(b), t.panel, t.accent)
-        .insert(crate::frontend::shell_art::AdvancedBackdrop(t.panel));
-    if !art_sized(ctx) {
-        frame(p, scaled(168.0, 177.0, 225.0, 232.0), t.panel.with_alpha(0.55), t.accent2);
-        frame(p, scaled(407.0, 177.0, 225.0, 232.0), t.panel.with_alpha(0.55), t.accent2);
-        static_label(p, scaled(177.0, 162.0, 205.0, 31.0), t, tr("Match settings"));
-        static_label(p, scaled(415.0, 162.0, 205.0, 31.0), t, tr("Game speed"));
-    } else if ctx.fleet_ops() {
-        // Fallback inner blue-bordered panes when AdvoptBG.png is not mounted.
-        frame(p, scaled(118.0, 108.0, 250.0, 376.0), Color::srgba_u8(0, 0, 0, 210), t.accent2)
-            .insert(crate::frontend::shell_art::ShellFallbackFrame);
-        frame(p, scaled(408.0, 108.0, 260.0, 376.0), Color::srgba_u8(0, 0, 0, 210), t.accent2)
-            .insert(crate::frontend::shell_art::ShellFallbackFrame);
-    }
-    let title = position(ctx, b, Slot::AdvancedTitle);
-    if ctx.fleet_ops() {
-        put(p, Slot::AdvancedTitle, title, (kit_text(t, t.caps(&tr("Advanced"), t.caps_titles), t.title_size, t.title), crate::frontend::shell_art::ShellFallbackFrame));
-    } else {
-        put(p, Slot::AdvancedTitle, title, kit_text(t, t.caps(&tr("Advanced"), t.caps_titles), t.title_size, t.title));
-    }
-    if let Some(rows) = crate::frontend::a1_start::rows(&ctx.data.content, &ctx.draft.options, ctx.strings) {
-        for row in rows {
-            let slot = Slot::AdvancedArmadaOneStart(row.field);
-            if row.enabled {
-                act_button(p, ctx, b, slot, &row.caption, Act::ArmadaOneStart(row.field));
-            } else {
-                off_button(p, ctx, b, slot, &row.caption);
-            }
-        }
-    } else {
-        let (key, fallback) = match ctx.draft.options.starting_resources {
-            StartingResources::Normal => ("sr_normal", "Resources: Normal"),
-            StartingResources::Lots => ("sr_lots", "Resources: Lots"),
-        };
-        act_button(p, ctx, b, Slot::AdvancedResources, &cap(ctx, key, fallback), Act::CycleResources);
-    }
-    if !ctx.armada_i() && ctx.data.show_officer_limit {
-        match super::super::view::officer_caption(ctx) {
-            Some(caption) => act_button(p, ctx, b, Slot::AdvancedOfficers, &caption, Act::CycleOfficerLimit),
-            None => off_button(p, ctx, b, Slot::AdvancedOfficers, &tr("Officer limit unavailable")),
-        }
-    }
-    let profile = ctx.data.content.profile();
-    if crate::frontend::tech_level::count(profile) > 1 {
-        let caption = crate::frontend::tech_level::caption(
-            profile,
-            ctx.draft.options.tech_level,
-            ctx.strings,
-        );
-        act_button(
-            p,
-            ctx,
-            b,
-            Slot::AdvancedTechLevel,
-            &caption,
-            Act::CycleTechLevel,
-        );
-    }
-    act_button(p, ctx, b, Slot::AdvancedSpeed, &trf("Game speed: {0}", &[&ctx.draft.speed.label()]), Act::CycleMatchSpeed);
-    let r = position(ctx, b, Slot::AdvancedBuildTime);
-    if let Some(control) = crate::frontend::build_time::control(
-        t, r.size(), profile, ctx.draft.options.build_time_percent, true, Act::SetBuildTime,
-    ) {
-        put(p, Slot::AdvancedBuildTime, r, control);
-    }
-    for slider in sta_content::setup_sliders::Slider::ALL {
-        let r = position(ctx, b, Slot::AdvancedSlider(slider));
-        if let Some(control) = crate::frontend::build_time::slider_control(
-            t, r.size(), profile, slider, ctx.draft.options.slider_percent(slider), true, Act::SetSlider,
-        ) {
-            put(p, Slot::AdvancedSlider(slider), r, control);
-        }
-    }
-    if let Some(caption) = super::super::view::directors_caption(ctx) {
-        act_button(p, ctx, b, Slot::AdvancedDirectorsCut, &caption, Act::ToggleDirectorsCut);
-    }
-    // The same slot: Director's Cut and warp belong to different profiles and never show together.
-    if let Some(caption) = super::super::view::warp_caption(ctx) {
-        act_button(p, ctx, b, Slot::AdvancedDirectorsCut, &caption, Act::ToggleWarp);
-    }
-    if let Some(caption) = super::super::view::map_depth_caption(ctx) {
-        act_button(p, ctx, b, Slot::AdvancedMapDepth, &caption, Act::CycleMapDepth);
-    }
-    act_button(p, ctx, b, Slot::AdvancedDefault, &tr("Default"), Act::DefaultOptions);
-    act_button(p, ctx, b, Slot::AdvancedClose, &tr("OK"), Act::CloseAdvanced(true));
-    act_button(p, ctx, b, Slot::AdvancedCancel, &tr("Cancel"), Act::CloseAdvanced(false));
+    dialog.draw(p, b);
 }
 
 /// The picked map's start positions as fractions of the preview frame.

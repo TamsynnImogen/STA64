@@ -102,6 +102,8 @@ pub enum Slot {
     AdvancedBuildTime,
     AdvancedDirectorsCut,
     AdvancedMapDepth,
+    AdvancedFerengi,
+    AdvancedAutoSpecials,
     /// One of the game setup's cost and computer-player sliders (Armada II family).
     AdvancedSlider(sta_content::setup_sliders::Slider),
     AdvancedDefault,
@@ -227,18 +229,20 @@ pub fn region(slot: Slot) -> Region {
         Slot::SetupBack => e(11.0, 568.0, 192.0, 32.0),
         Slot::Launch | Slot::SetupLoad => e(616.0, 568.0, 172.0, 32.0),
         Slot::AdvancedTitle => a(173.0, 98.0, 454.0, 40.0),
-        Slot::AdvancedResources => a(173.0, 196.0, 215.0, 40.0),
-        Slot::AdvancedTechLevel => a(173.0, 304.0, 454.0, 40.0),
-        Slot::AdvancedOfficers => a(173.0, 250.0, 215.0, 40.0),
-        Slot::AdvancedSpeed => a(412.0, 196.0, 215.0, 40.0),
+        Slot::AdvancedResources => a(173.0, 196.0, 215.0, 34.0),
+        Slot::AdvancedSpeed => a(412.0, 196.0, 215.0, 34.0),
+        Slot::AdvancedOfficers => a(173.0, 234.0, 215.0, 34.0),
+        Slot::AdvancedDirectorsCut => a(412.0, 234.0, 215.0, 34.0),
+        Slot::AdvancedFerengi => a(173.0, 272.0, 215.0, 34.0),
+        Slot::AdvancedAutoSpecials => a(412.0, 272.0, 215.0, 34.0),
+        Slot::AdvancedTechLevel => a(173.0, 310.0, 454.0, 34.0),
         // The build-time modifier and the cost and computer-player sliders two to a row, then the
         // map depth.
-        Slot::AdvancedBuildTime => a(173.0, 350.0, 215.0, 34.0),
-        Slot::AdvancedDirectorsCut => a(412.0, 250.0, 215.0, 40.0),
-        Slot::AdvancedSlider(Slider::UnitCost) => a(412.0, 350.0, 215.0, 34.0),
-        Slot::AdvancedSlider(Slider::AiBuildTime) => a(173.0, 388.0, 215.0, 34.0),
-        Slot::AdvancedSlider(Slider::AiResourceCost) => a(412.0, 388.0, 215.0, 34.0),
-        Slot::AdvancedMapDepth => a(173.0, 426.0, 454.0, 34.0),
+        Slot::AdvancedBuildTime => a(173.0, 348.0, 215.0, 34.0),
+        Slot::AdvancedSlider(Slider::UnitCost) => a(412.0, 348.0, 215.0, 34.0),
+        Slot::AdvancedSlider(Slider::AiBuildTime) => a(173.0, 386.0, 215.0, 34.0),
+        Slot::AdvancedSlider(Slider::AiResourceCost) => a(412.0, 386.0, 215.0, 34.0),
+        Slot::AdvancedMapDepth => a(173.0, 424.0, 454.0, 34.0),
         Slot::AdvancedClose => a(173.0, 471.0, 130.0, 36.0),
         Slot::AdvancedCancel => a(335.0, 471.0, 130.0, 36.0),
         Slot::AdvancedDefault => a(497.0, 471.0, 130.0, 36.0),
@@ -285,19 +289,21 @@ pub(super) fn armada_ii_region(slot: Slot) -> Region {
         // Armada II keeps Launch in the centre and Load on the right (measured).
         Slot::Launch => m(314.0, 575.0, 172.0, 22.0),
         Slot::SetupLoad => m(616.0, 575.0, 172.0, 22.0),
-        Slot::AdvancedTitle => a(190.0, 97.0, 420.0, 26.0),
-        Slot::AdvancedResources => a(175.0, 147.0, 203.0, 34.0),
-        Slot::AdvancedTechLevel => a(175.0, 263.0, 450.0, 34.0),
-        Slot::AdvancedOfficers => a(175.0, 205.0, 203.0, 34.0),
-        Slot::AdvancedSpeed => a(422.0, 147.0, 203.0, 34.0),
-        // INTERIM: the original's advanced options are not measured; the build-time modifier and
-        // the cost and computer-player sliders two to a row, then the map depth.
-        Slot::AdvancedBuildTime => a(175.0, 321.0, 203.0, 34.0),
-        Slot::AdvancedDirectorsCut => a(422.0, 205.0, 203.0, 34.0),
-        Slot::AdvancedSlider(Slider::UnitCost) => a(422.0, 321.0, 203.0, 34.0),
-        Slot::AdvancedSlider(Slider::AiBuildTime) => a(175.0, 379.0, 203.0, 34.0),
-        Slot::AdvancedSlider(Slider::AiResourceCost) => a(422.0, 379.0, 203.0, 34.0),
-        Slot::AdvancedMapDepth => a(175.0, 437.0, 450.0, 34.0),
+        Slot::AdvancedTitle => a(190.0, 80.0, 420.0, 26.0),
+        // The dialog's own places (executable, static): choices of 163x24 on the left and 137x24 on
+        // the right, sliders of 183x14 under captions of 200x16. A slider's region holds both.
+        Slot::AdvancedDirectorsCut => e(192.0, 158.0, 163.0, 24.0),
+        Slot::AdvancedResources => e(192.0, 232.0, 163.0, 24.0),
+        Slot::AdvancedOfficers => e(192.0, 258.0, 163.0, 24.0),
+        Slot::AdvancedTechLevel => e(192.0, 284.0, 163.0, 24.0),
+        Slot::AdvancedFerengi => e(461.0, 206.0, 137.0, 24.0),
+        Slot::AdvancedAutoSpecials => e(461.0, 284.0, 137.0, 24.0),
+        Slot::AdvancedSpeed => e(174.0, 362.0, 200.0, 30.0),
+        Slot::AdvancedMapDepth => e(174.0, 394.0, 200.0, 32.0),
+        Slot::AdvancedBuildTime => e(417.0, 111.0, 200.0, 31.0),
+        Slot::AdvancedSlider(Slider::AiBuildTime) => e(417.0, 336.0, 200.0, 31.0),
+        Slot::AdvancedSlider(Slider::AiResourceCost) => e(417.0, 369.0, 200.0, 31.0),
+        Slot::AdvancedSlider(Slider::UnitCost) => e(417.0, 402.0, 200.0, 31.0),
         Slot::AdvancedClose => a(170.0, 495.0, 125.0, 22.0),
         Slot::AdvancedCancel => a(337.5, 495.0, 125.0, 22.0),
         Slot::AdvancedDefault => a(505.0, 495.0, 125.0, 22.0),
@@ -357,6 +363,9 @@ pub(crate) fn fleet_ops_region(slot: Slot) -> Region {
         Slot::AdvancedSpeed => a(423.0, 142.0, 235.0, 23.0),
         Slot::AdvancedBuildTime => a(423.0, 239.0, 235.0, 23.0),
         Slot::AdvancedDirectorsCut => a(137.0, 275.0, 225.0, 20.0),
+        // The hook form's switches under its lists (measured on Roots).
+        Slot::AdvancedFerengi => m(137.0, 300.0, 225.0, 20.0),
+        Slot::AdvancedAutoSpecials => m(137.0, 323.0, 225.0, 20.0),
         // The hook form's slider column (read from the hooks' forms, static): the AI build-time,
         // AI resource-cost and unit cost sliders under the build-time modifier, then the map
         // depth, one slider pitch apart.
@@ -527,6 +536,8 @@ mod tests {
             Slot::AdvancedBuildTime,
             Slot::AdvancedDirectorsCut,
             Slot::AdvancedMapDepth,
+            Slot::AdvancedFerengi,
+            Slot::AdvancedAutoSpecials,
             Slot::AdvancedSlider(Slider::AiBuildTime),
             Slot::AdvancedSlider(Slider::AiResourceCost),
             Slot::AdvancedSlider(Slider::UnitCost),
@@ -565,6 +576,30 @@ mod tests {
                 for &other in &slots[..i] {
                     let other_rect = armada_ii_region(other).px(canvas);
                     assert!(rect.intersect(other_rect).is_empty(), "{slot:?} overlaps {other:?}");
+                }
+            }
+        }
+    }
+
+    /// The dialog's controls lie in its panel and none covers another, in every layout that has them.
+    #[test]
+    fn the_options_of_the_armada_ii_family_stay_in_the_dialog_and_apart() {
+        let slots = [
+            Slot::AdvancedTitle, Slot::AdvancedResources, Slot::AdvancedOfficers, Slot::AdvancedTechLevel,
+            Slot::AdvancedSpeed, Slot::AdvancedBuildTime, Slot::AdvancedDirectorsCut, Slot::AdvancedFerengi,
+            Slot::AdvancedAutoSpecials, Slot::AdvancedMapDepth, Slot::AdvancedSlider(Slider::AiBuildTime),
+            Slot::AdvancedSlider(Slider::AiResourceCost), Slot::AdvancedSlider(Slider::UnitCost),
+            Slot::AdvancedClose, Slot::AdvancedCancel, Slot::AdvancedDefault,
+        ];
+        let layouts: [(fn(Slot) -> Region, Region); 3] =
+            [(armada_ii_region, ADVANCED_PANEL), (fleet_ops_region, FO_ADVANCED_PANEL), (region, ADVANCED_PANEL)];
+        for (n, (place, panel)) in layouts.into_iter().enumerate() {
+            let panel = panel.rect();
+            for (i, &slot) in slots.iter().enumerate() {
+                let r = place(slot).rect();
+                assert!(panel.contains(r.min) && panel.contains(r.max), "{n} {slot:?}: {r:?} not in {panel:?}");
+                for &other in &slots[..i] {
+                    assert!(r.intersect(place(other).rect()).is_empty(), "{n} {slot:?} overlaps {other:?}");
                 }
             }
         }

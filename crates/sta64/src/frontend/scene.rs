@@ -1722,7 +1722,8 @@ mod tests {
             let expected_sliders = match screen {
                 Screen::SettingsPage(OptionsPage::Sound) => 5,
                 Screen::SettingsPage(OptionsPage::Game) => 2,
-                Screen::SettingsPage(OptionsPage::Graphics) => 1,
+                // The Advanced dialog's is the map depth.
+                Screen::Advanced | Screen::SettingsPage(OptionsPage::Graphics) => 1,
                 _ => 0,
             };
             assert_eq!(sliders, expected_sliders, "{name}: mounted slider tracks");

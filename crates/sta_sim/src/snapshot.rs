@@ -843,7 +843,7 @@ impl Sim {
         let Sim {
             tick, clock, rng, units, labels, craft_names, players, ai_seats, plan_skips_tech, base_sites,
             idle_seats, scripted_mission, content, directors_cut, a1_maneuvers, match_warp_off,
-            map_depth, starts, regions, bounds, confinement, perception, events, weapons, movement, economy,
+            match_switches, map_depth, starts, regions, bounds, confinement, perception, events, weapons, movement, economy,
             production, victory, collect_latinum, match_flags, a1_hero_flags, planet_majority,
             defended_planets, assault, disabled_map_lights, specials, automatic_specials, threat_peaks,
             retreat_spots, black_hole_drift, autonomy, attack_modes, flyby_runs, ferengi, approach_warp,
@@ -1080,6 +1080,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.groups.filed().collect::<Vec<_>>()).expect("snapshot serialises"));
         // Appended in the development format: the craft flying over stations.
         out.extend(postcard::to_allocvec(&over_stations.rows()).expect("snapshot serialises"));
+        // Appended in the development format: the match options that are off (`match_switches`).
+        out.extend(postcard::to_allocvec(match_switches).expect("snapshot serialises"));
         let quad_overrides: Vec<_> = entities.iter().filter_map(|unit|
             Some((unit.id, unit.shields.instance_template()?))).collect();
         if !quad_overrides.is_empty() {
@@ -1967,6 +1969,15 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the match options that are off (`match_switches`).
+        let (match_switches, rest): (crate::match_switches::MatchSwitches, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
+        if !match_switches.valid(content.as_deref()) {
+            return Err(corrupt("match options for content they do not count for"));
+        }
         let quad_overrides: Vec<(EntityId, [Fixed; 4])> = if let Some(data) = rest.strip_prefix(b"QCAP").filter(|_| format > PRE_DEV_FORMAT) {
             let (rows, tail): (Vec<(EntityId, [Fixed; 4])>, _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
             if !tail.is_empty() || rows.is_empty() || rows.windows(2).any(|r| r[0].0 >= r[1].0) {
@@ -2394,6 +2405,7 @@ impl Sim {
             directors_cut,
             a1_maneuvers,
             match_warp_off: !allow_warp,
+            match_switches,
             map_depth,
             starts: b.starts,
             regions: b.regions,

@@ -165,7 +165,8 @@ pub(crate) struct ShellBackdrop(pub Screen);
 #[derive(Component, Clone, Copy)]
 pub(crate) struct BackdropAspect(f32);
 
-/// Black behind a fitted backdrop, over the whole window, so no scene shows around the picture.
+/// What lies under a backdrop and goes with it: black over the whole window, so no scene shows
+/// around a fitted picture, and the setup's picture under Fleet Operations' map list.
 #[derive(Component)]
 pub(crate) struct ShellBackdropBars;
 
@@ -484,9 +485,14 @@ pub(crate) fn load_art(
             break;
         }
     }
-    if screen == Screen::Advanced {
+    // The lobby opens the same dialog over the room.
+    if matches!(screen, Screen::Advanced | Screen::Lobby) {
         let adv_stem = if style == ShellStyle::Armada1 { A1_DB_MS_PICTURE } else { ADVANCED_PICTURE };
         art.backdrops.entry(adv_stem).or_insert_with(|| backdrop(adv_stem, false));
+    }
+    // The original opens its map list over the setup screen (measured on Roots; the other games not).
+    if screen == Screen::MapSelect && style == ShellStyle::FleetOps {
+        art.backdrops.entry(SETUP_PICTURE).or_insert_with(|| backdrop(SETUP_PICTURE, false));
     }
     if screen == Screen::Missions {
         let modal_stem = if style == ShellStyle::Armada1 { A1_MISSION_PANEL } else { STOCK_A2_MISSION_LIST_PICTURE };
@@ -539,7 +545,9 @@ pub(crate) fn load_art(
             art.dropdowns[col as usize].get_or_insert_with(|| dropdown_skin(&mounted.0, col, &mut images));
         }
     }
-    if matches!(screen, Screen::SettingsPage(OptionsPage::Sound | OptionsPage::Game | OptionsPage::Graphics))
+    // The Advanced dialog has a slider in stock Armada II (`stock::options_dialog`).
+    let dialog_slider = matches!(screen, Screen::Advanced | Screen::Lobby) && style == ShellStyle::Armada2;
+    if (dialog_slider || matches!(screen, Screen::SettingsPage(OptionsPage::Sound | OptionsPage::Game | OptionsPage::Graphics)))
         && art.slider.is_none()
     {
         // STANDARD_SLIDER's track and the installed horizontal tab artwork.
@@ -651,7 +659,21 @@ pub(crate) fn sync_backdrop(
         }
         let child = child.id();
         commands.entity(parent).insert_children(0, &[child]);
-        if let (true, Some(root)) = (full, root) {
+        // Fleet Operations' map list: the setup screen's picture under the list's own.
+        let under = (screen == Screen::MapSelect && art.overlay_mount && boxes.contains(parent))
+            .then(|| art.backdrops.get(SETUP_PICTURE).and_then(Option::as_ref)).flatten();
+        if let Some(setup) = under {
+            let picture = commands.spawn((
+                ShellBackdropBars,
+                Name::new("setup picture under the map list"),
+                panel_node(setup),
+                BackdropAspect(setup.aspect),
+                Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() },
+                Pickable::IGNORE,
+            )).id();
+            commands.entity(parent).insert_children(0, &[picture]);
+        }
+        if let (true, Some(root)) = (full || under.is_some(), root) {
             let bars = commands.spawn((
                 ShellBackdropBars,
                 Name::new("shell backdrop bars"),
@@ -1194,6 +1216,53 @@ mod tests {
             &[super::FO_MAP_EDITOR_PICTURE, super::MAP_PICKER_PICTURE]
         );
         assert!(crate::ui::shell_art::ShellButton::Main.fo_stems().is_some());
+    }
+
+    /// Fleet Operations' map list lies over the setup screen's picture, which keeps its aspect; stock
+    /// Armada II's lies over the menu's scene.
+    #[test]
+    fn the_fleet_operations_map_list_lies_over_the_setup_picture() {
+        use bevy::prelude::*;
+        use bevy::state::app::StatesPlugin;
+        use crate::frontend::screens::{Screen, ScreenRoot, stock::StockBoxNode};
+        use crate::ui::shell_art::{BackdropImage, ShellArt, ShellStyle};
+        use super::{MAP_PICKER_PICTURE, SETUP_PICTURE, ShellBackdrop, ShellBackdropBars, fit_backdrops, sync_backdrop};
+
+        for (style, over_setup) in [(ShellStyle::FleetOps, true), (ShellStyle::Armada2, false)] {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, StatesPlugin)).init_resource::<Assets<Image>>().insert_state(Screen::MapSelect);
+            let mut picture = |aspect: f32| BackdropImage {
+                image: app.world_mut().resource_mut::<Assets<Image>>().add(Image::default()),
+                aspect, opacity: 1.0, blank_setup_headings: false,
+            };
+            let (setup, list) = (picture(4.0 / 3.0), picture(2.0));
+            let setup_image = setup.image.clone();
+            let mut art = ShellArt { enabled: true, style, overlay_mount: over_setup, ..default() };
+            art.backdrops.insert(SETUP_PICTURE, Some(setup));
+            art.backdrops.insert(MAP_PICKER_PICTURE, Some(list));
+            app.insert_resource(art).add_systems(Update, (sync_backdrop, fit_backdrops).chain());
+            let root = app.world_mut().spawn((ScreenRoot(Screen::MapSelect), Node::default())).id();
+            let node = Node { width: Val::Px(1600.0), height: Val::Px(900.0), ..default() };
+            let stock_box = app.world_mut().spawn((StockBoxNode, node, ChildOf(root))).id();
+            for _ in 0..3 {
+                app.update();
+            }
+            let world = app.world_mut();
+            let list = world.query_filtered::<Entity, With<ShellBackdrop>>().single(world).unwrap();
+            let under: Vec<_> = world.query_filtered::<(Entity, &ImageNode, &Node), With<ShellBackdropBars>>().iter(world)
+                .map(|(id, image, node)| (id, image.image.clone(), node.width)).collect();
+            let order: Vec<_> = world.get::<Children>(stock_box).unwrap().iter().collect();
+            if over_setup {
+                let [(id, image, width)] = &under[..] else { panic!("one setup picture, not {}", under.len()) };
+                assert_eq!((image, *width), (&setup_image, Val::Percent(75.0)));
+                assert_eq!(order, [*id, list], "the list is drawn over it");
+                let black = world.query_filtered::<&BackgroundColor, (With<ShellBackdropBars>, Without<ImageNode>)>().single(world).unwrap();
+                assert_eq!(black.0, Color::BLACK, "no scene beside the picture");
+            } else {
+                assert!(under.is_empty());
+                assert_eq!(order, [list]);
+            }
+        }
     }
 
     #[test]

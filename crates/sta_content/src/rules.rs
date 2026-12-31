@@ -1042,8 +1042,9 @@ impl TeamCaps {
 
     /// Read for the mission queries `GetMaxDilithium`, `GetMaxMetal` and `GetMaxLatinum`, which
     /// answer the header's value for every team, and for the script resource writes
-    /// (`SetMetal`, `AddMetal`, ...), which clamp to it (read from the executable, static). Not
-    /// digested: no simulation rule reads them yet.
+    /// (`SetMetal`, `AddMetal`, ...), which clamp to it (read from the executable, static). The
+    /// setup's third level of starting resources gives a team these amounts
+    /// (`StartingResources::Unlimited`), so they are digested when set.
     fn from_cfg(cfg: &CfgH, warnings: &mut Vec<Warning>) -> TeamCaps {
         let mut read = |key: &str| {
             cfg.raw(key)?;
@@ -2587,6 +2588,12 @@ impl Rules {
                 out.push(DigestEntry::new(format!("RTS_CFG.h:{key}"), crate::digest::fixed_text(value)));
             }
         }
+        let caps = self.team_caps;
+        for (key, value) in TeamCaps::KEYS.iter().zip([caps.dilithium, caps.metal, caps.latinum, caps.biomatter]) {
+            if let Some(value) = value {
+                out.push(DigestEntry::new(format!("RTS_CFG.h:{key}"), value.to_string()));
+            }
+        }
         let crew = self.crew.as_ref();
         out.push(DigestEntry::new(
             "RTS_CFG.h:STARTING_CREW_CAPACITY",
@@ -3427,13 +3434,15 @@ mod legacy_start_tests {
     }
 
     #[test]
-    fn team_resource_maxima_are_read_and_not_digested() {
+    fn team_resource_maxima_are_read_and_digested_when_set() {
         let text = "int MAX_DILITHIUM = 4321;\nint MAX_METAL =\t 765;\nint MAX_LATINUM = 12.9;\nint MAX_BIOMATTER = 55;\n";
         let (r, w) = Rules::from_header(text);
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(r.team_caps(), TeamCaps { dilithium: Some(4321), metal: Some(765), latinum: Some(12), biomatter: Some(55) });
         assert_eq!(Rules::from_header("").0.team_caps(), TeamCaps::default());
-        assert_eq!(r.digest_entries(), Rules::default().digest_entries());
+        let digest = ContentDigest::from_entries(r.digest_entries());
+        assert_eq!((digest.get("RTS_CFG.h:MAX_DILITHIUM"), digest.get("RTS_CFG.h:MAX_BIOMATTER")), (Some("4321"), Some("55")));
+        assert_eq!(ContentDigest::from_entries(Rules::default().digest_entries()).get("RTS_CFG.h:MAX_DILITHIUM"), None);
         let (bad, w) = Rules::from_header("int MAX_METAL = lots;\n");
         assert_eq!((bad.team_caps().metal, w.len()), (None, 1));
     }

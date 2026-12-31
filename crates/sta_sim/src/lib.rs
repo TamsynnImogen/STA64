@@ -62,6 +62,7 @@ mod craft_names_handover_tests;
 mod alert_tests;
 pub mod mission_objects;
 pub mod mission_switches;
+pub mod match_switches;
 mod script_pause;
 #[cfg(test)]
 mod mission_switches_tests;
@@ -255,6 +256,8 @@ pub struct Sim {
     /// The match option "warp allowed" is off for this match (#1102): set at the start from
     /// `GameOptions::allow_warp` under the profile it counts for, never changed afterwards.
     match_warp_off: bool,
+    /// The match options "Ferengi" and "automatic special weapons" that are off (`match_switches`).
+    match_switches: match_switches::MatchSwitches,
     /// The match's map depth, which picks the Armada II family combat height band
     /// (`GameOptions::map_depth`): set at the start under the profile it counts for, never
     /// changed afterwards. Not in the digest: the replay and save carry the option.
@@ -442,6 +445,7 @@ impl Sim {
             directors_cut: false,
             a1_maneuvers: Default::default(),
             match_warp_off: false,
+            match_switches: Default::default(),
             map_depth: sta_content::MapDepth::Normal,
             starts: Vec::new(),
             regions: Vec::new(),
@@ -1038,7 +1042,7 @@ impl Sim {
                 self.order_a1_special_attack(c.player, *caster, *slot, *target)
             }
             Order::Autonomy { units, kind, level } => {
-                self.autonomy.order(&self.units, c.player, units, *kind, *level)
+                self.autonomy_may_change(*kind) && self.autonomy.order(&self.units, c.player, units, *kind, *level)
             }
             Order::Patrol { .. }
             | Order::SearchAndDestroy { .. }
@@ -1684,6 +1688,7 @@ impl Sim {
         self.groups.hash_into(&mut h);
         self.hash_directors_cut(&mut h);
         self.hash_match_warp(&mut h);
+        self.hash_match_switches(&mut h);
         self.hash_map_depth(&mut h);
         if !self.approach_warp.is_empty() {
             self.approach_warp.hash_into(&mut h);
