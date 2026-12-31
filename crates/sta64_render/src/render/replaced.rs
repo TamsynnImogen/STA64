@@ -80,8 +80,11 @@ pub(super) fn read_replacements(
     }
 }
 
+/// Debris models whose model was looked up.
+type LoadedFraction = (With<FractionModel>, Without<NeedsModel>);
+
 /// The frame after its model was attached it stands where it belongs and breaks up; one without a model goes.
-pub(super) fn break_fractions(mut cmds: Commands, models: Query<(Entity, Has<CocoonMesh>), (With<FractionModel>, Without<NeedsModel>)>) {
+pub(super) fn break_fractions(mut cmds: Commands, models: Query<(Entity, Has<CocoonMesh>), LoadedFraction>) {
     for (e, drawn) in &models {
         if drawn {
             cmds.entity(e).insert(BreaksUp);
