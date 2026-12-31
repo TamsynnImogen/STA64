@@ -26,6 +26,7 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
     ("ReplaceOptions", "event", "a voice line"),
     // Read for the players' eyes and ears alone.
     ("UnitStatsDef", "percent_nebula_warn", "when the crew warns of a nebula"),
+    ("WeaponDef", "fire_sound", "the sound a replacement makes"),
     ("WeaponDef", "a1_utritium_scale", "the size a field's model is drawn at"),
     // Digested by another name.
     ("MoveStats", "brake_accel", "the unit's switch of that name, in `features`"),

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use bevy::prelude::*;
+use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
 use kira::sound::{PlaybackState, SoundData};
 use kira::sound::static_sound::{StaticSoundData, StaticSoundHandle, StaticSoundSettings};
 use kira::track::{TrackBuilder, TrackHandle};
@@ -42,19 +43,19 @@ pub trait AudioBackend {
     }
     /// Like [`AudioBackend::play`] at `at`, for a sound that moves with the object `source` ([`AudioBackend::set_source`]);
     /// one not `heard` starts muted. The default plays it where it starts, if it is heard.
-    fn play_from(&mut self, _source: u32, sound: &Sound, bus: Bus, at: [f32; 3], heard: bool) {
+    fn play_from(&mut self, _source: Source, sound: &Sound, bus: Bus, at: [f32; 3], heard: bool) {
         if heard {
             self.play(sound, bus, Some(at));
         }
     }
     /// The objects whose sounds are playing.
-    fn sources(&self) -> Vec<u32> {
+    fn sources(&self) -> Vec<Source> {
         Vec::new()
     }
     /// Where `source` is now and how it moves; its sounds follow, muted (and playing on) while not heard.
-    fn set_source(&mut self, _source: u32, _motion: SourceMotion) {}
+    fn set_source(&mut self, _source: Source, _motion: SourceMotion) {}
     /// Ends every sound of `source`.
-    fn stop_source(&mut self, _source: u32) {}
+    fn stop_source(&mut self, _source: Source) {}
     /// Stops the stream played with `tag` and nothing else; an unknown or finished tag is a no-op.
     fn stop_tag(&mut self, _tag: u32) {}
     /// Like [`AudioBackend::stop_tag`], fading the stream out over `secs` first. The default cuts at once.
@@ -73,6 +74,10 @@ pub trait AudioBackend {
     fn stop_all(&mut self);
     /// Stop what is playing on one bus (music switches tracks without cutting sfx).
     fn stop_bus(&mut self, bus: Bus);
+    /// Fades what plays on `bus` out over `secs`; what starts on it later is not touched. The default cuts at once.
+    fn fade_bus(&mut self, bus: Bus, _secs: f32) {
+        self.stop_bus(bus);
+    }
     /// Listener position and its right-hand direction.
     fn set_listener(&mut self, pos: [f32; 3], right: [f32; 3]);
     /// The listener's velocity (map units per second, from the camera's movement), for Doppler shift; what plays is
@@ -94,6 +99,15 @@ pub trait AudioBackend {
     fn poll_errors(&mut self, _max: usize, _out: &mut Vec<StreamFault>) -> u64 {
         0
     }
+}
+
+/// The sounds of one object that carry equally far.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Source {
+    /// The object ([`sta_sim::EntityId`]).
+    pub id: u32,
+    /// How many times `audio.odf`'s distances the sounds carry.
+    pub range: u8,
 }
 
 /// Where a sound's object is, how it moves (map units per game second) and whether the player hears it.
@@ -152,6 +166,12 @@ impl DistanceModel {
     /// From `audio.odf` as `profile` fades, without Doppler shift.
     pub fn from_params(p: &sta_assets::audio::AudioParams, profile: Option<sta_content::Profile>) -> Self {
         Self { min: p.minimum_distance_3d, max: p.maximum_distance_3d, rolloff: p.rolloff_factor, fade: Fade::for_profile(profile), doppler: None }
+    }
+
+    /// The model of a sound that carries `range` times as far.
+    pub fn reaching(self, range: u8) -> Self {
+        let range = f32::from(range);
+        Self { min: self.min * range, max: self.max * range, ..self }
     }
 
     /// The linear gain at `dist` map units.
@@ -316,7 +336,7 @@ struct Voice {
     /// Where it plays (map space), if positional.
     motion: Option<SourceMotion>,
     /// The object it moves with.
-    source: Option<u32>,
+    source: Option<Source>,
     /// A loop's level is set by its owner ([`AudioBackend::mix_tag`]).
     looped: bool,
 }
@@ -331,7 +351,7 @@ fn voice_mix(model: Option<&DistanceModel>, listener: ([f32; 3], [f32; 3]), list
 /// Whether a playing sound follows the listener and its object: one attached to an object (`source`) always does, with
 /// or without an `audio.odf`; any other only where the game's sound system is modelled (the Armada II family), elsewhere
 /// it keeps what it started with.
-fn placed_again(modelled: bool, source: Option<u32>) -> bool {
+fn placed_again(modelled: bool, source: Option<Source>) -> bool {
     modelled || source.is_some()
 }
 
@@ -339,11 +359,23 @@ fn placed_again(modelled: bool, source: Option<u32>) -> bool {
 /// keep an audible one out (STA64's own bound).
 const MUTED_VOICES: usize = 32;
 
+/// Whether a sound starts while `muted` others play muted ([`MUTED_VOICES`]); one that is `heard` always does.
+fn starts(heard: bool, muted: usize) -> bool {
+    heard || muted < MUTED_VOICES
+}
+
+/// The samples as the device takes them.
+fn frames(samples: &[[f32; 2]]) -> Arc<[Frame]> {
+    samples.iter().map(|f| Frame::new(f[0], f[1])).collect()
+}
+
 /// Real output through `kira`: one sub-track per bus, all routed to the main (master) track.
 pub struct KiraAudio {
     manager: AudioManager<DefaultBackend>,
     tracks: HashMap<Bus, TrackHandle>,
     playing: Vec<Voice>,
+    /// The music track being made ready to start.
+    track: Option<(Sound, Task<Arc<[Frame]>>)>,
     listener: ([f32; 3], [f32; 3]),
     listener_velocity: [f32; 3],
     distance: Option<DistanceModel>,
@@ -359,21 +391,25 @@ impl KiraAudio {
     pub fn new() -> Result<Self, String> {
         let mut manager = AudioManager::<DefaultBackend>::new(AudioManagerSettings::default()).map_err(|e| e.to_string())?;
         let mut tracks = HashMap::new();
-        for bus in [Bus::Music, Bus::Sfx, Bus::Voice, Bus::Ui] {
+        for bus in [Bus::Music, Bus::Sfx, Bus::Voice, Bus::Ui, Bus::ScriptVoice, Bus::ScriptMusic, Bus::Movie] {
             tracks.insert(bus, manager.add_sub_track(TrackBuilder::new()).map_err(|e| e.to_string())?);
         }
-        Ok(Self { manager, tracks, playing: Vec::new(), listener: ([0.0; 3], [1.0, 0.0, 0.0]), listener_velocity: [0.0; 3], distance: None, discarded_seen: 0, last_beat: std::time::Instant::now(), stalled_reported: false })
+        Ok(Self { manager, tracks, playing: Vec::new(), track: None, listener: ([0.0; 3], [1.0, 0.0, 0.0]), listener_velocity: [0.0; 3], distance: None, discarded_seen: 0, last_beat: std::time::Instant::now(), stalled_reported: false })
     }
 }
 
 impl KiraAudio {
     /// Starts `sound` on `bus`, kept for the bus cuts and, with a `tag`, for [`AudioBackend::stop_tag`].
-    fn start(&mut self, sound: &Sound, bus: Bus, motion: Option<SourceMotion>, tag: Option<u32>, source: Option<u32>, looped: bool) {
-        let frames: Arc<[Frame]> = sound.frames.iter().map(|f| Frame::new(f[0], f[1])).collect();
+    fn start(&mut self, sound: &Sound, bus: Bus, motion: Option<SourceMotion>, tag: Option<u32>, source: Option<Source>, looped: bool) {
+        self.start_frames(sound, frames(&sound.frames), bus, motion, tag, source, looped);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_frames(&mut self, sound: &Sound, frames: Arc<[Frame]>, bus: Bus, motion: Option<SourceMotion>, tag: Option<u32>, source: Option<Source>, looped: bool) {
         let mut settings = StaticSoundSettings::new();
         if let Some(m) = &motion {
             // Pan by the listener's right vector and fade with distance.
-            let (gain, pan, rate) = self.mix(m);
+            let (gain, pan, rate) = self.mix(m, source);
             settings = settings.panning(Panning(pan)).volume(db(gain)).playback_rate(f64::from(rate));
         }
         if looped {
@@ -389,8 +425,9 @@ impl KiraAudio {
         }
     }
 
-    fn mix(&self, m: &SourceMotion) -> (f32, f32, f32) {
-        voice_mix(self.distance.as_ref(), self.listener, self.listener_velocity, m)
+    fn mix(&self, m: &SourceMotion, source: Option<Source>) -> (f32, f32, f32) {
+        let model = self.distance.map(|d| d.reaching(source.map_or(1, |s| s.range)));
+        voice_mix(model.as_ref(), self.listener, self.listener_velocity, m)
     }
 
     /// Places the playing positional sounds `of` again: level, pan and pitch.
@@ -399,7 +436,7 @@ impl KiraAudio {
         let mixes: Vec<_> = self
             .playing
             .iter()
-            .map(|v| v.motion.as_ref().filter(|_| of(v) && placed_again(modelled, v.source)).map(|m| self.mix(m)))
+            .map(|v| v.motion.as_ref().filter(|_| of(v) && placed_again(modelled, v.source)).map(|m| self.mix(m, v.source)))
             .collect();
         for (v, mix) in self.playing.iter_mut().zip(mixes) {
             let Some((gain, pan, rate)) = mix else { continue };
@@ -426,22 +463,40 @@ impl AudioBackend for KiraAudio {
         "kira"
     }
 
+    /// A music track is minutes long: its samples are laid out for the device on a worker thread, and
+    /// [`AudioBackend::advance`] starts it.
     fn play(&mut self, sound: &Sound, bus: Bus, at: Option<[f32; 3]>) {
+        if bus == Bus::Music
+            && let Some(workers) = AsyncComputeTaskPool::try_get()
+        {
+            let samples = sound.frames.clone();
+            self.track = Some((sound.clone(), workers.spawn(async move { frames(&samples) })));
+            return;
+        }
         self.start(sound, bus, at.map(still), None, None, false);
+    }
+
+    fn advance(&mut self, _seconds: f64) {
+        if self.track.as_ref().is_some_and(|(_, task)| task.is_finished())
+            && let Some((sound, task)) = self.track.take()
+        {
+            self.start_frames(&sound, future::block_on(task), Bus::Music, None, None, None, false);
+        }
     }
 
     fn play_tagged(&mut self, tag: u32, sound: &Sound, bus: Bus, at: Option<[f32; 3]>) {
         self.start(sound, bus, at.map(still), Some(tag), None, false);
     }
 
-    fn play_from(&mut self, source: u32, sound: &Sound, bus: Bus, at: [f32; 3], heard: bool) {
-        if !heard && self.playing.iter().filter(|v| v.handle.state() != PlaybackState::Stopped && v.motion.is_some_and(|m| !m.heard)).count() >= MUTED_VOICES {
+    fn play_from(&mut self, source: Source, sound: &Sound, bus: Bus, at: [f32; 3], heard: bool) {
+        let muted = self.playing.iter().filter(|v| v.handle.state() != PlaybackState::Stopped && v.motion.is_some_and(|m| !m.heard)).count();
+        if !starts(heard, muted) {
             return;
         }
         self.start(sound, bus, Some(SourceMotion { heard, ..still(at) }), None, Some(source), false);
     }
 
-    fn stop_source(&mut self, source: u32) {
+    fn stop_source(&mut self, source: Source) {
         self.playing.retain_mut(|v| {
             if v.source == Some(source) {
                 v.handle.stop(Tween::default());
@@ -450,14 +505,14 @@ impl AudioBackend for KiraAudio {
         });
     }
 
-    fn sources(&self) -> Vec<u32> {
-        let mut out: Vec<u32> = self.playing.iter().filter(|v| v.handle.state() != PlaybackState::Stopped).filter_map(|v| v.source).collect();
+    fn sources(&self) -> Vec<Source> {
+        let mut out: Vec<Source> = self.playing.iter().filter(|v| v.handle.state() != PlaybackState::Stopped).filter_map(|v| v.source).collect();
         out.sort_unstable();
         out.dedup();
         out
     }
 
-    fn set_source(&mut self, source: u32, motion: SourceMotion) {
+    fn set_source(&mut self, source: Source, motion: SourceMotion) {
         for v in self.playing.iter_mut().filter(|v| v.source == Some(source)) {
             v.motion = Some(motion);
         }
@@ -495,16 +550,18 @@ impl AudioBackend for KiraAudio {
     fn set_bus_volume(&mut self, bus: MixBus, volume: f32) {
         let v = db(volume);
         let t = Tween::default();
-        match bus {
-            MixBus::Master => self.manager.main_track().set_volume(v, t),
-            MixBus::Music => self.tracks.get_mut(&Bus::Music).unwrap().set_volume(v, t),
-            MixBus::Sfx => self.tracks.get_mut(&Bus::Sfx).unwrap().set_volume(v, t),
-            MixBus::Voice => self.tracks.get_mut(&Bus::Voice).unwrap().set_volume(v, t),
-            MixBus::Ui => self.tracks.get_mut(&Bus::Ui).unwrap().set_volume(v, t),
+        for (at, track) in &mut self.tracks {
+            if MixBus::from(*at) == bus {
+                track.set_volume(v, t);
+            }
+        }
+        if bus == MixBus::Master {
+            self.manager.main_track().set_volume(v, t);
         }
     }
 
     fn stop_all(&mut self) {
+        self.track = None;
         for v in &mut self.playing {
             v.handle.stop(Tween::default());
         }
@@ -514,12 +571,25 @@ impl AudioBackend for KiraAudio {
     }
 
     fn stop_bus(&mut self, bus: Bus) {
+        if bus == Bus::Music {
+            self.track = None;
+        }
         self.playing.retain_mut(|v| {
             if v.bus == bus {
                 v.handle.stop(Tween::default());
             }
             v.bus != bus || (bus == Bus::Voice && v.handle.state() != PlaybackState::Stopped)
         });
+    }
+
+    fn fade_bus(&mut self, bus: Bus, secs: f32) {
+        if bus == Bus::Music {
+            self.track = None;
+        }
+        let tween = Tween { duration: std::time::Duration::from_secs_f32(secs.max(0.0)), ..Tween::default() };
+        for v in self.playing.iter_mut().filter(|v| v.bus == bus) {
+            v.handle.stop(tween);
+        }
     }
 
     fn set_listener(&mut self, pos: [f32; 3], right: [f32; 3]) {
@@ -676,6 +746,23 @@ mod distance_tests {
         assert!((place(Some(&m), listener, [1000.0, 0.0, 0.0]).0 - m.gain(1000.0)).abs() < 1e-6);
     }
 
+    #[test]
+    fn a_sound_of_twice_the_range_is_as_loud_twice_as_far_away() {
+        for fade in [Fade::Inverse, Fade::Square] {
+            let m = DistanceModel { min: 50.0, max: 3000.0, rolloff: 0.15, fade, doppler: None };
+            for d in [10.0, 700.0, 2900.0] {
+                assert!((m.reaching(2).gain(2.0 * d) - m.gain(d)).abs() < 1e-5, "{fade:?} {d}");
+            }
+            assert_eq!(m.reaching(1), m);
+        }
+    }
+
+    #[test]
+    fn a_limited_number_of_sounds_start_muted_and_one_that_is_heard_always_starts() {
+        assert!(starts(false, MUTED_VOICES - 1) && !starts(false, MUTED_VOICES));
+        assert!(starts(true, MUTED_VOICES));
+    }
+
     fn params(distance: f32, doppler: f32) -> sta_assets::audio::AudioParams {
         sta_assets::audio::AudioParams { distance_factor: distance, doppler_factor: doppler, ..Default::default() }
     }
@@ -789,7 +876,7 @@ mod distance_tests {
 
     #[test]
     fn a_sound_of_an_object_is_placed_again_without_an_audio_odf_too() {
-        assert!(placed_again(false, Some(3)) && placed_again(true, None) && !placed_again(false, None));
+        assert!(placed_again(false, Some(Source { id: 3, range: 1 })) && placed_again(true, None) && !placed_again(false, None));
         let at = |heard| voice_mix(None, ([0.0; 3], [1.0, 0.0, 0.0]), [0.0; 3], &SourceMotion { at: [100.0, 0.0, 0.0], velocity: [9.0, 0.0, 0.0], heard });
         assert!(at(true).0 > 0.0 && at(true).2 == 1.0);
         assert_eq!(at(false).0, 0.0);

@@ -10,7 +10,6 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [ ] [A2] `targetEnemyPlanets`: the original uses it only for the automatic target pick; STA64 also refuses player orders and specials at a planet by it. Limit it to the automatic pick.
 - [x] [FO] weapon (3): `showEffectIcon`, `hasNegativeEffectOnOwner`, `showAsEffectIcon`
 - [ ] [A1] ordnance (1): `shotSound`
-- [ ] [A1 A2] `shotInfo`: whether the original plays the event at the target's position, and in which race's voice, needs a bench look; STA64 plays it without a position in the local player's race.
 - [ ] [A1 A2 FO] Ordnance lights: the remaining special ordnance classes carry no light.
 - [x] [FO] ordnance (6): `explosionHit`, `explosionShieldHit`, `registerTargetHit`, `explosionSprite`, `explosionDuration`, `explosionSizeFactor` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [A1] Armada I: (a) `keymapLabel` build hotkeys (`odf-hud-batch-b4.md`); (b) recycling refunds `decommissionValue` dilithium (default the dilithium cost) and returns the crew, starbases in place, others at the nearest own repair yard; (c) `mapColor` has no key file: per-game verdict needed.

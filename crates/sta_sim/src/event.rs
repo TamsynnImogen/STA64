@@ -113,8 +113,8 @@ pub enum SimEvent {
     WormholeClosing { gate: EntityId },
     /// A craft reached the end of `from`'s entry spline and was set at `to`'s centre (#1481).
     WormholeTransported { craft: EntityId, from: EntityId, to: EntityId },
-    /// Fleet Operations 4 point defence plays its firing sound on a miss
-    /// without creating an interception effect. Appended to preserve event tags.
+    /// A weapon's firing sound with no shot to draw: Fleet Operations 4 point defence on a miss, a replacement
+    /// weapon under the Fleet Operations hooks. Appended to preserve event tags.
     WeaponFireSound { shooter: EntityId, weapon: ContentKey },
     /// A Fleet Operations vessel reached its next class through experience.
     RankPromoted { id: EntityId, owner: PlayerId },
@@ -177,7 +177,7 @@ pub enum SimEvent {
     BuildCancelled { builder: EntityId, what: ContentKey },
     /// A start the team could not pay was refused at `by`, and `shortage` was the first lack in the
     /// engines' test order ([`crate::production::afford::start_shortfall`]): a rig's structure on arrival at its site, or (Fleet
-    /// Operations 4 and Roots hooks) a replacement weapon's activation. Nothing was charged. The
+    /// Operations 4 and Roots hooks) a replacement weapon's activation or a build order paid as it is given. Nothing was charged. The
     /// client's shortage advisor lines follow it. Not hashed. Appended to preserve event tags.
     StartRefused { by: EntityId, shortage: crate::production::afford::Shortfall },
     /// Fleet Operations hooks: a replacement weapon's `selectMode` other than 2, after its

@@ -11,7 +11,6 @@ use crate::api::{stub, Shared};
 
 #[derive(Default)]
 struct MediaState {
-    next_sound: u32,
     sounds: Vec<u32>,
 }
 
@@ -41,15 +40,11 @@ fn one_name(name: &str, args: &MultiValue) -> mlua::Result<String> {
 
 impl UserData for Media {
     fn add_methods<M: UserDataMethods<Self>>(m: &mut M) {
-        m.add_method("playSound", |_, media, args: MultiValue| {
+        m.add_method("playSound", |lua, media, args: MultiValue| {
             let name = one_name("playSound", &args)?;
-            let mut state = media.state.borrow_mut();
-            let id = state
-                .next_sound
-                .checked_add(1)
-                .ok_or_else(|| mlua::Error::RuntimeError("Media sound IDs exhausted".into()))?;
-            state.next_sound = id;
-            state.sounds.push(id);
+            // One counter with `A2.AudioMessage` and `A2.PlayMusic`, so that a stop by number cuts one stream.
+            let id = super::native_flow::alloc_sound(lua, "Media:playSound")?;
+            media.state.borrow_mut().sounds.push(id);
             media.ctx.borrow_mut().playback.sounds.insert(id);
             media
                 .ctx

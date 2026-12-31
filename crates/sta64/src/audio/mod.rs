@@ -20,6 +20,7 @@ mod music;
 mod null;
 mod pause_warning;
 mod resilient;
+mod rules;
 mod sfx;
 mod ui;
 mod voices;
@@ -29,12 +30,14 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use bevy::prelude::*;
+use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
 use bevy::time::Real;
 
-pub use event_gate::{Admit, EventGate, EventInfo};
+pub use ambient::AmbientSound;
+pub use event_gate::{Admit, EventGate, EventInfo, Said};
 pub use mixer::{
-    AudioBackend, DistanceModel, Doppler, KiraAudio, ListenerClamp, Mixer, Sound, SoundSystem, SourceMotion,
-    StreamFault,
+    AudioBackend, DistanceModel, Doppler, KiraAudio, ListenerClamp, Mixer, Sound, SoundSystem, Source,
+    SourceMotion, StreamFault,
 };
 use crate::shared::sound::{MixBus, Volumes};
 pub use resilient::{Policy, Resilient};
@@ -55,6 +58,12 @@ pub trait SoundResolver: Send + Sync {
     /// The real bank asks for the context only when it first reports a failure.
     fn resolve_with_context(&mut self, name: &str, _context: &dyn Fn() -> String) -> Option<Sound> {
         self.resolve(name)
+    }
+
+    /// Like [`SoundResolver::resolve`] for a music track, which may take several frames to decode: asked for again
+    /// until it is ready. The default decodes it at once.
+    fn track(&mut self, name: &str) -> Track {
+        self.resolve(name).map_or(Track::Missing, Track::Ready)
     }
 
     /// The decoded copy of the file `name` is not needed for now, unless `keep` is the same file
@@ -100,6 +109,15 @@ pub trait SoundResolver: Send + Sync {
     }
 }
 
+/// What [`SoundResolver::track`] has of a track.
+pub enum Track {
+    Ready(Sound),
+    /// Being decoded.
+    Pending,
+    /// There is no such sound, or it does not decode.
+    Missing,
+}
+
 /// Resolves nothing and says so once: without an install there is no sound data (AUD-06).
 #[derive(Default)]
 pub struct StubResolver {
@@ -138,6 +156,8 @@ pub struct BankResolver {
     warned: HashSet<String>,
     params: Option<sta_assets::audio::AudioParams>,
     profile: sta_content::Profile,
+    /// The music track being decoded, by its file.
+    loading: Option<(String, Task<Result<sta_assets::audio::Audio, String>>)>,
 }
 
 impl BankResolver {
@@ -145,7 +165,7 @@ impl BankResolver {
         let profile = sta_content::Profile::detect(&vfs);
         let bank = profile.sound_lookup().bank(&vfs);
         let params = sta_assets::audio::AudioParams::find(&vfs);
-        Self { vfs, bank, race: None, rng: 0x9E37_79B9_7F4A_7C15, warned: HashSet::new(), params, profile }
+        Self { vfs, bank, race: None, rng: 0x9E37_79B9_7F4A_7C15, warned: HashSet::new(), params, profile, loading: None }
     }
 
     /// The UI sound names this install's `RTS_CFG.h` gives, limited to files it has (AUD-05/06).
@@ -208,6 +228,27 @@ impl SoundResolver for BankResolver {
 
     fn resolve(&mut self, name: &str) -> Option<Sound> {
         self.resolve_with_context(name, &String::new)
+    }
+
+    /// A track not decoded yet is read and decoded on a worker thread: whole tracks are minutes long.
+    fn track(&mut self, name: &str) -> Track {
+        if let Some((path, false)) = self.bank.file_of(&self.vfs, name)
+            && let Some(workers) = AsyncComputeTaskPool::try_get()
+        {
+            let (_, task) = match self.loading.take().filter(|(loading, _)| *loading == path) {
+                Some(running) => running,
+                None => {
+                    let (vfs, file) = (self.vfs.clone(), path.clone());
+                    (path.clone(), workers.spawn(async move { sta_assets::audio::read(&vfs, &file) }))
+                }
+            };
+            if !task.is_finished() {
+                self.loading = Some((path, task));
+                return Track::Pending;
+            }
+            self.bank.keep(path, future::block_on(task));
+        }
+        self.resolve(name).map_or(Track::Missing, Track::Ready)
     }
 
     fn resolve_with_context(&mut self, name: &str, context: &dyn Fn() -> String) -> Option<Sound> {
@@ -316,17 +357,15 @@ fn remount_sound(mounted: Res<crate::shared::mounted::Mounted>, mut resolver: Re
     resolver.0 = Box::new(fresh);
 }
 
-fn sync_volumes(volumes: Res<Volumes>, mute: Option<Res<SoundMute>>, mut mixer: NonSendMut<Mixer>, mut sent: Local<Option<Volumes>>) {
-    let volumes = mute.map_or(*volumes, |m| m.apply(&volumes));
-    if *sent == Some(volumes) {
-        return;
-    }
-    for b in MixBus::ALL {
-        if sent.is_none_or(|s| s.get(b) != volumes.get(b)) {
-            mixer.backend.set_bus_volume(b, volumes.get(b));
+fn sync_volumes(volumes: Res<Volumes>, mute: Option<Res<SoundMute>>, mut mixer: NonSendMut<Mixer>, mut sent: Local<Option<[f32; MixBus::ALL.len()]>>) {
+    let mute = mute.map_or_else(SoundMute::default, |m| *m);
+    let levels = MixBus::ALL.map(|b| mute.level(&volumes, b));
+    for (i, b) in MixBus::ALL.into_iter().enumerate() {
+        if sent.is_none_or(|s| s[i] != levels[i]) {
+            mixer.backend.set_bus_volume(b, levels[i]);
         }
     }
-    *sent = Some(volumes);
+    *sent = Some(levels);
 }
 
 /// The install's `audio.odf` 3D settings, to the backend when they change (a remount can bring others). Without one
@@ -402,7 +441,7 @@ fn move_sources(
     cfg: Option<Res<sfx::SfxConfig>>,
     cam: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
     mut mixer: NonSendMut<Mixer>,
-    mut last: Local<std::collections::HashMap<u32, SourceMotion>>,
+    mut last: Local<std::collections::HashMap<Source, SourceMotion>>,
 ) {
     let (Some(link), Some(content)) = (link, content) else {
         last.clear();
@@ -417,8 +456,8 @@ fn move_sources(
     let view = link.curr();
     let hearing = sfx::Hearing::new(view, &content.0, local.and_then(|l| l.0), &camera, sfx::camera_map_pos(&cam), cfg.map_or(f32::INFINITY, |c| c.max_distance));
     for source in sources {
-        let unit = view.unit(sta_sim::EntityId(source));
-        let heard = unit.is_some_and(|u| hearing.hears(u.id, u.owner, &u.pos));
+        let unit = view.unit(sta_sim::EntityId(source.id));
+        let heard = unit.is_some_and(|u| hearing.hears(u.id, u.owner, &u.pos, source.range));
         let Some(u) = unit.filter(|_| heard || sfx::plays_on_unheard(profile)) else {
             last.remove(&source);
             mixer.backend.stop_source(source);
@@ -480,7 +519,7 @@ fn play_sounds(
                 seconds = Some(sound.frames.len() as f32 / sound.sample_rate as f32);
             }
             match (source, at) {
-                (Some(s), Some(at)) => mixer.backend.play_from(s.id.0, &sound, bus, at, s.heard),
+                (Some(s), Some(at)) => mixer.backend.play_from(Source { id: s.id.0, range: s.range }, &sound, bus, at, s.heard),
                 _ => mixer.backend.play(&sound, bus, at),
             }
         }
@@ -498,7 +537,7 @@ fn play_sounds(
                     if let Some(at) = m.at {
                         shown.write(EventShown { at, show: resolver.0.event_show(&m.name) });
                     }
-                    events.push((m.name.clone(), info));
+                    events.push((Said { name: m.name.clone(), race: m.race.clone() }, info));
                 }
                 continue;
             }
@@ -511,19 +550,24 @@ fn play_sounds(
     }
     let busy = mixer.backend.bus_busy(Bus::Voice);
     for admit in gate.0.frame(now, busy, events) {
-        match admit {
-            Admit::Voice(name) => {
-                start(&name, Bus::Voice, None, None, None, &mut mixer, &mut resolver, &mut started);
-            }
-            Admit::Effect(name) => {
-                let secs = start(&name, Bus::Voice, None, None, None, &mut mixer, &mut resolver, &mut started);
-                gate.0.effect_started(now, secs);
-            }
+        let (Admit::Voice(said) | Admit::Effect(said)) = &admit;
+        // A line in another race's words: the resolver picks by race, the local player's otherwise.
+        let own_race = said.race.as_deref().map(|race| {
+            let own = resolver.0.race();
+            resolver.0.set_race(Some(race));
+            own
+        });
+        let secs = start(&said.name, Bus::Voice, None, None, None, &mut mixer, &mut resolver, &mut started);
+        if let Some(own) = own_race {
+            resolver.0.set_race(own.as_deref());
+        }
+        if matches!(admit, Admit::Effect(_)) {
+            gate.0.effect_started(now, secs);
         }
     }
 }
 
-/// A mission script's sounds (`AudioMessage`, `PlayMusic`): each is its own stream on the UI bus,
+/// A mission script's sounds (`AudioMessage`, `PlayMusic`): each is its own stream on the bus of its kind,
 /// mixed with whatever plays (no queue, no cut, no admission), tagged with the script's id so that
 /// `StopAudioMessage(id)` stops that one and nothing else. Read from the executable, static: the
 /// script audio overlay makes a new stream per call and stops by id.
@@ -534,9 +578,9 @@ fn play_script_sounds(mut msgs: MessageReader<PlayScriptSound>, mut mixer: NonSe
             if sound.sample_rate > 0 {
                 seconds = Some(sound.frames.len() as f32 / sound.sample_rate as f32);
             }
-            mixer.backend.play_tagged(m.id, &sound, Bus::Ui, None);
+            mixer.backend.play_tagged(m.id, &sound, m.bus(), None);
         }
-        started.write(SoundStarted { name: m.name.clone(), bus: Bus::Ui, seconds, script_id: Some(m.id) });
+        started.write(SoundStarted { name: m.name.clone(), bus: m.bus(), seconds, script_id: Some(m.id) });
     }
 }
 
@@ -565,7 +609,7 @@ fn stop_sounds(mut msgs: MessageReader<StopSounds>, mut mixer: NonSendMut<Mixer>
 fn tone_requests() -> impl Iterator<Item = PlaySound> {
     [(Bus::Music, 262), (Bus::Sfx, 330), (Bus::Voice, 392), (Bus::Ui, 523)]
         .into_iter()
-        .map(|(bus, hz)| PlaySound { name: format!("audio-test:{hz}"), at: None, bus, source: None, impact: None })
+        .map(|(bus, hz)| PlaySound { name: format!("audio-test:{hz}"), at: None, bus, source: None, impact: None, race: None })
 }
 
 fn test_tones(mut out: MessageWriter<PlaySound>) {
@@ -675,7 +719,7 @@ mod tests {
     }
 
     fn request(app: &mut App, name: &str, bus: Bus) {
-        app.world_mut().write_message(PlaySound { name: name.into(), at: None, bus, source: None, impact: None });
+        app.world_mut().write_message(PlaySound { name: name.into(), at: None, bus, source: None, impact: None, race: None });
     }
 
     #[test]
@@ -732,7 +776,7 @@ mod tests {
     }
 
     fn play(app: &mut App, bus: Bus, at: Option<SimVec3>) {
-        app.world_mut().write_message(PlaySound { name: "audio-test:440".into(), at, bus, source: None, impact: None });
+        app.world_mut().write_message(PlaySound { name: "audio-test:440".into(), at, bus, source: None, impact: None, race: None });
         app.update();
     }
 
@@ -867,6 +911,30 @@ mod tests {
     }
 
     #[test]
+    fn a_music_track_is_decoded_on_a_worker_and_then_kept() {
+        AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::new);
+        let dir = std::env::temp_dir().join(format!("sta64-track-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sounds/effects")).unwrap();
+        std::fs::write(dir.join("sounds/effects/theme.wav"), wav(7)).unwrap();
+        let mut vfs = sta_vfs::Vfs::default();
+        vfs.push_dir("root".into(), dir.clone()).unwrap();
+        let mut r = BankResolver::new(vfs);
+        let start = std::time::Instant::now();
+        let track = loop {
+            match r.track("theme.wav") {
+                Track::Pending => assert!(start.elapsed() < Duration::from_secs(60), "never decoded"),
+                done => break done,
+            }
+            std::thread::yield_now();
+        };
+        let Track::Ready(sound) = track else { panic!("the track is there") };
+        assert_eq!((sound.name.as_str(), sound.frames.len()), ("theme.wav", 7));
+        assert!(r.loading.is_none() && matches!(r.track("theme.wav"), Track::Ready(_)), "decoded once");
+        assert!(matches!(r.track("nope.wav"), Track::Missing));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn bank_resolver_finds_files_and_events_and_plays_them() {
         let dir = std::env::temp_dir().join(format!("sta64-con10-hook-{}", std::process::id()));
         let mut wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x40\x1f\0\0\x01\0\x08\0data\x04\0\0\0".to_vec();
@@ -894,7 +962,7 @@ mod tests {
         app.insert_resource(Resolver(Box::new(r)));
         app.update();
         log.drain();
-        app.world_mut().write_message(PlaySound { name: "ping.wav".into(), at: None, bus: Bus::Ui, source: None, impact: None });
+        app.world_mut().write_message(PlaySound { name: "ping.wav".into(), at: None, bus: Bus::Ui, source: None, impact: None, race: None });
         app.update();
         assert_eq!(log.drain(), vec![Call::Play { name: "ping.wav".into(), bus: Bus::Ui, at: None }]);
         std::fs::remove_dir_all(dir).ok();
@@ -910,8 +978,8 @@ mod tests {
         log.drain();
         assert!(!app.world().resource::<AudioTestTones>().0, "tones are off without --audio-test");
         for bus in [Bus::Music, Bus::Sfx, Bus::Voice, Bus::Ui] {
-            app.world_mut().write_message(PlaySound { name: "audio-test:440".into(), at: None, bus, source: None, impact: None });
-            app.world_mut().write_message(PlaySound { name: "click.wav".into(), at: None, bus, source: None, impact: None });
+            app.world_mut().write_message(PlaySound { name: "audio-test:440".into(), at: None, bus, source: None, impact: None, race: None });
+            app.world_mut().write_message(PlaySound { name: "click.wav".into(), at: None, bus, source: None, impact: None, race: None });
         }
         app.update();
         assert!(log.calls().is_empty(), "nothing resolves, no tone plays");
@@ -927,7 +995,7 @@ mod tests {
     #[test]
     fn unknown_names_are_dropped() {
         let (mut app, log) = app();
-        app.world_mut().write_message(PlaySound { name: "nope".into(), at: None, bus: Bus::Sfx, source: None, impact: None });
+        app.world_mut().write_message(PlaySound { name: "nope".into(), at: None, bus: Bus::Sfx, source: None, impact: None, race: None });
         app.update();
         assert!(log.calls().is_empty());
     }
@@ -937,16 +1005,18 @@ mod tests {
         let (mut app, log) = app();
         app.world_mut().resource_mut::<Volumes>().music = 0.25;
         app.update();
-        assert_eq!(log.drain(), vec![Call::BusVolume { bus: crate::shared::sound::MixBus::Music, volume: 0.25 }]);
+        // A script's music goes with the race's.
+        use crate::shared::sound::MixBus;
+        assert_eq!(log.drain(), [MixBus::Music, MixBus::ScriptMusic].map(|bus| Call::BusVolume { bus, volume: 0.25 }));
         app.update();
         assert!(log.calls().is_empty());
     }
 
     /// The script's mute scales the buses the game's own sounds are on (weapons and effects, event
-    /// voices, the ambient music) and leaves the UI bus, which carries the script's streams, at the
+    /// voices, the ambient music, the interface) and leaves the script's streams and a movie at the
     /// user's level.
     #[test]
-    fn the_script_mute_scales_effects_and_leaves_the_script_stream_bus_alone() {
+    fn the_script_mute_scales_the_games_sounds_and_leaves_the_scripts_streams_alone() {
         let (mut app, log) = app();
         app.update();
         let _ = log.drain();
@@ -961,7 +1031,9 @@ mod tests {
         assert_eq!(sent(crate::shared::sound::MixBus::Sfx), Some(user.sfx * 0.37), "a weapon sound's bus is scaled");
         assert_eq!(sent(crate::shared::sound::MixBus::Voice), Some(user.voice * 0.37));
         assert_eq!(sent(crate::shared::sound::MixBus::Music), Some(user.music * 0.37));
-        assert_eq!(sent(crate::shared::sound::MixBus::Ui), None, "the script's streams keep the user's level");
+        assert_eq!(sent(crate::shared::sound::MixBus::Ui), Some(user.ui * 0.37), "a button's click is a sound of the game");
+        assert_eq!(sent(crate::shared::sound::MixBus::ScriptVoice), None, "the script's streams keep the user's level");
+        assert_eq!(sent(crate::shared::sound::MixBus::ScriptMusic), None);
         assert_eq!(sent(crate::shared::sound::MixBus::Master), None);
         assert_eq!(sent(crate::shared::sound::MixBus::from(crate::media::MOVIE_BUS)), None, "a movie's sound keeps the user's level");
         // Un-muting restores the user's levels.
