@@ -8,4 +8,3 @@
 - [ ] A match that disallows Ferengi removes every craft with the salvage controller as it comes into play; STA64 has no such match option (#2400).
 - [ ] The original's derelict search takes craft of a team whose setup flag is set; STA64 reads that as a seat's craft (inferred). The target's "nobody tows it" field and the target-disabling nebula (STA64: a nebula that hides its contents) are inferred readings too (#2400).
 - [x] An unowned scavenger runs no craft update at all in the original (no idle fire, no attack state); whether STA64's neutral units ever fire on their own is not checked here (#2400). (checked: only seats have enemies in STA64, so a neutral unit picks no target)
-- [ ] A derelict taken home is removed without a record; the original enters it in the match's debriefing as a stolen ship. STA64 has no stolen removal for the debriefing (#2400).

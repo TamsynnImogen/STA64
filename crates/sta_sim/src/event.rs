@@ -222,6 +222,21 @@ pub enum SimEvent {
     /// Right after a [`SimEvent::Hit`] on a planet with a population that reached its surface: the people it cost. The
     /// hit itself reports no hull. Not hashed. Appended to preserve every existing postcard event tag.
     PeopleLost { planet: EntityId, by: EntityId, people: Fixed },
+    /// A craft or station left the world without a [`SimEvent::Destroyed`] and not by a decommission order, for the
+    /// after-match log. Not hashed. Appended to preserve every existing postcard event tag.
+    Departed { id: EntityId, how: Departure },
+    /// Boarders of `race` (empty when they had none) took `id` for the seat `by`, for the after-match log. Not hashed.
+    /// Appended to preserve every existing postcard event tag.
+    Boarded { id: EntityId, by: PlayerId, race: String },
+}
+
+/// How a unit went that nobody destroyed ([`SimEvent::Departed`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Departure {
+    /// An unowned scavenger brought the derelict home.
+    Salvaged,
+    /// A script put another object in its place that takes no replacement link.
+    Replaced,
 }
 
 impl SimEvent {

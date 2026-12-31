@@ -50,6 +50,7 @@ fn report_counts_combat_and_production_and_exports_real_results() {
     let after = WorldView { tick: 1, players: before.players.clone(), units: vec![ship(1, 0), ship(4, 0)], ..default() };
     report.observe(&before, &after, &[
         SimEvent::Built { builder: EntityId(1), id: EntityId(4) },
+        hit(2, 1),
         SimEvent::Destroyed { id: EntityId(2), by: Some(EntityId(1)), cause: Removal::Exploded },
         SimEvent::Destroyed { id: EntityId(3), by: None, cause: Removal::Removed },
         SimEvent::Delivered { player: PlayerId(0), resource: 0, amount: Fixed::from_int(45) },
@@ -57,11 +58,11 @@ fn report_counts_combat_and_production_and_exports_real_results() {
     report.refresh(&after, &db, true);
 
     report.build(&mut BTreeMap::new());
-    // Ships built and killed weigh 9 and 10; 45 delivered dilithium weighs the engine's own value.
+    // The two ships at the start count as built. Ships built and killed weigh 9 and 10; 45 delivered dilithium weighs the engine's own value.
     let score = &report.rows(Tab::Score, PlayerId(0))[0].1;
-    assert!(score.contains("19 military"), "{score}");
+    assert!(score.contains("37 military"), "{score}");
     assert!(score.contains("450 economy"), "{score}");
-    assert!(score.contains("469 total"), "{score}");
+    assert!(score.contains("487 total"), "{score}");
     assert_eq!(report.rows(Tab::Battles, PlayerId(0)).len(), 1);
     assert_eq!(report.rows(Tab::Battles, PlayerId(1)).len(), 1);
     assert_eq!(report.rows(Tab::Build, PlayerId(0)).len(), 1);
@@ -69,7 +70,7 @@ fn report_counts_combat_and_production_and_exports_real_results() {
     let text = report.text();
     assert!(text.contains("45 gathered"));
     assert!(text.contains("Test sector"));
-    assert!(text.contains("2 active  -  1 built  -  0 lost"));
+    assert!(text.contains("2 active  -  3 built  -  0 lost"));
     for tab in Tab::ALL { assert!(text.contains(tab.title())); }
     assert!(!text.contains('·'), "a picture in some sprite fonts: {text}");
 
@@ -562,7 +563,7 @@ fn past_the_snapshot_limit_every_second_snapshot_stays_and_the_interval_doubles(
 }
 
 #[test]
-fn strength_is_the_summed_raw_build_cost_of_live_craft_not_a_count() {
+fn strength_is_the_summed_raw_build_cost_of_every_craft_not_a_count() {
     let db = fixture();
     let def = db.key("fx_cruiser").unwrap();
     let cost: f32 = db.unit(def).unwrap().build.cost.iter().take(4).map(|c| c.to_f32()).sum();
@@ -573,10 +574,11 @@ fn strength_is_the_summed_raw_build_cost_of_live_craft_not_a_count() {
         flags: UnitFlags::SELECTABLE, progress, crew: None, energy: None, autonomy: None,
     };
     let players = vec![seat(0, false), seat(1, false)];
-    // Two cruisers of seat 0, one of seat 1 and one of seat 1 still under construction.
-    let view = WorldView { players, units: vec![unit(1, 0, None), unit(2, 0, None), unit(3, 1, None), unit(4, 1, Some(Fixed::ZERO))], ..default() };
+    // Two cruisers of seat 0, one of them going down, one of seat 1 and one of seat 1 still under construction: all count.
+    let dying = UnitView { flags: UnitFlags::SELECTABLE | UnitFlags::DYING, ..unit(2, 0, None) };
+    let view = WorldView { players, units: vec![unit(1, 0, None), dying, unit(3, 1, None), unit(4, 1, Some(Fixed::ZERO))], ..default() };
     let report = Report::new(&view, &db, "t".into(), PlayerId(0), None, None);
-    assert_eq!(report.timeline().snapshots, [vec![2 * cost as u64, cost as u64]]);
+    assert_eq!(report.timeline().snapshots, [vec![2 * (cost as u64), 2 * (cost as u64)]]);
     assert!(report.rows(Tab::Timeline, PlayerId(0))[0].1.contains(&format!("{}", 2 * cost as u64)));
 }
 
@@ -594,7 +596,7 @@ fn the_report_records_each_seats_colonisation_and_battle_points() {
     let mut report = Report::new(&before, &db, "t".into(), PlayerId(0), None, None);
     let colony = sta_sim::colony::ColonyView { id: EntityId(9), population: Fixed::ONE, max_population: Fixed::ONE, colonizer: None };
     let after = WorldView { tick: 40, players, units: vec![unit(1, 0), unit(3, 1), unit(9, 0)], colonies: vec![colony], ..default() };
-    report.observe(&before, &after, &[SimEvent::Destroyed { id: EntityId(2), by: Some(EntityId(1)), cause: Removal::Exploded }], &db);
+    report.observe(&before, &after, &[hit(2, 1), killed(2, 1)], &db);
     let t = report.timeline();
     assert_eq!(t.seats, [PlayerId(0), PlayerId(1), PlayerId(2)]);
     assert_eq!((t.colonies, t.battles), (vec![vec![40], vec![], vec![]], vec![vec![40], vec![40], vec![]]), "the battle belongs to both sides");
@@ -788,7 +790,11 @@ fn a_filter_press_selects_the_filter_and_resets_the_scroll() {
 
 /// Two seats and a report that watched them: three cruisers of the first, one of the second.
 fn records() -> (Arc<ContentDb>, Report, WorldView, impl Fn(u64, Vec<UnitView>) -> WorldView) {
-    let db = fixture();
+    records_for(Profile::Sta2Classic)
+}
+
+fn records_for(profile: Profile) -> (Arc<ContentDb>, Report, WorldView, impl Fn(u64, Vec<UnitView>) -> WorldView) {
+    let db = fixture_for(profile);
     let world = |tick, units: Vec<UnitView>| WorldView { tick, players: vec![seat(0, false), seat(1, false)], units, ..default() };
     let before = world(0, vec![ship_view(&db, 1, 0), ship_view(&db, 2, 1), ship_view(&db, 3, 0), ship_view(&db, 4, 0)]);
     let report = Report::new(&before, &db, "Test".into(), PlayerId(0), None, None);
@@ -805,7 +811,7 @@ fn ship_view(db: &ContentDb, id: u32, owner: u8) -> UnitView {
 
 #[test]
 fn ships_record_how_they_came_and_ended_and_the_filter_uses_the_class_word() {
-    let (db, mut report, before, world) = records();
+    let (db, mut report, before, world) = records_for(Profile::Fo4);
     let hz = u64::from(sta_core::TICK_HZ);
     let tick = hz * 10;
     let after = world(tick, vec![ship_view(&db, 1, 0), ship_view(&db, 4, 0), ship_view(&db, 5, 0)]);
@@ -860,6 +866,10 @@ fn row(db: &ContentDb, tick: u64, source: u32, vessel: u32, log: u32, origin: Lo
 
 fn replaced(old: u32, new: u32) -> SimEvent {
     SimEvent::Replaced { old: EntityId(old), new: EntityId(new), select: false }
+}
+
+fn hit(target: u32, by: u32) -> SimEvent {
+    SimEvent::Hit { target: EntityId(target), by: EntityId(by), weapon: sta_core::ContentKey(0), facing: 0, shield: Fixed::ZERO, hull: Fixed::ONE, at: Vec3::ZERO }
 }
 
 fn killed(id: u32, by: u32) -> SimEvent {
@@ -961,6 +971,8 @@ fn entries(report: &Report) -> Vec<(String, LogOrigin, &'static str)> {
         Some((_, ShipEnd::Destroyed(_))) => "destroyed",
         Some((_, ShipEnd::Recycled)) => "recycled",
         Some((_, ShipEnd::Became(_))) => "became",
+        Some((_, ShipEnd::Taken(..))) => "taken",
+        Some((_, ShipEnd::Salvaged)) => "salvaged",
         Some((_, ShipEnd::Gone)) => "gone",
     })).collect()
 }
@@ -981,7 +993,7 @@ fn an_entry_goes_on_through_two_swaps_and_ends_with_the_last_ship() {
     report.refresh(&three, &db, false);
     assert_eq!(entries(&report), [("fx_cruiser".into(), LogOrigin::Built, "destroyed")]);
     let tally = report.tally_rows(PlayerId(0));
-    assert_eq!(tally.iter().map(|t| (t.built, t.lost, t.kills, t.destroyed)).collect::<Vec<_>>(), [(0, 1, 1, 1)]);
+    assert_eq!(tally.iter().map(|t| (t.built, t.lost, t.kills, t.destroyed)).collect::<Vec<_>>(), [(1, 1, 1, 1)], "one entry, one ship built");
 }
 
 #[test]
@@ -1005,7 +1017,7 @@ fn a_registered_replacement_opens_a_built_entry_and_leaves_the_old_one_without_a
         assert_eq!(entries(&report), [("fx_cruiser".into(), LogOrigin::Built, "open"), (OTHER.into(), origin, "open")]);
         assert_eq!(report.ships(PlayerId(0), 0)[1].line_count(), if matches!(origin, LogOrigin::Taken | LogOrigin::Assimilated) { 1 } else { 2 });
         let built = report.build_rows(PlayerId(0), SortKey::Built);
-        assert_eq!(built.iter().map(|r| (r.built, r.lost)).collect::<Vec<_>>(), [(1, 0)], "the engine counts entries");
+        assert_eq!(built.iter().map(|r| (r.built, r.lost)).collect::<Vec<_>>(), [(1, 0), (1, 0)], "the engine counts entries");
         // Retired later, the new ship is recycled like any other.
         let gone = swap_world(2, vec![ship_view(&db, 2, 1)], &rows);
         report.observe(&after, &gone, &[], &db);
@@ -1109,7 +1121,7 @@ fn ships_the_engine_changes_end_and_start_with_the_same_word() {
         let (gone, came): (Vec<_>, Vec<_>) = entries(&report).into_iter().partition(|e| e.0 == "fx_cruiser");
         assert_eq!((gone.len(), came.len()), (old.len(), new.len()));
         assert!(gone.iter().all(|e| e.2 == "became") && came.iter().all(|e| e.1 == how && e.2 == "open"), "{how:?}");
-        assert_eq!(report.build_rows(PlayerId(0), SortKey::Built)[0].built, new.len() as u32);
+        assert_eq!(report.build_rows(PlayerId(0), SortKey::Built).iter().map(|r| r.built).sum::<u32>(), (old.len() + new.len()) as u32);
     }
 }
 
@@ -1147,14 +1159,14 @@ fn a_race_names_its_own_commissioned_and_recycled_keys_up_to_32_characters() {
 }
 
 #[test]
-fn build_rows_sort_and_battles_group_losses_close_in_time() {
+fn build_rows_sort_and_a_later_loss_is_another_battle() {
     let (db, mut report, before, world) = records();
     let hz = u64::from(sta_core::TICK_HZ);
     let mut view = before.clone();
-    // Own ship 3 and 4 lost to the rival within 5 seconds, ship 1 lost 60 seconds later.
-    for (second, id) in [(10, 3), (15, 4), (75, 1)] {
+    // Own ship 3 and 4 lost to the rival within 5 seconds, ship 1 lost after more than five minutes of quiet.
+    for (second, id) in [(10, 3), (15, 4), (316, 1)] {
         let next = world(second * hz, view.units.iter().filter(|u| u.id != EntityId(id)).cloned().collect());
-        report.observe(&view, &next, &[SimEvent::Destroyed { id: EntityId(id), by: Some(EntityId(2)), cause: Removal::Exploded }], &db);
+        report.observe(&view, &next, &[hit(id, 2), killed(id, 2)], &db);
         view = next;
     }
     let rows = report.battle_rows(PlayerId(0));
@@ -1239,4 +1251,203 @@ fn the_timeline_legend_keeps_the_engines_default_label_colour() {
         .filter(|t| t.color == stock::LEGEND_COLOUR || t.color == Color::srgb_u8(0, 255, 0)).map(|t| t.color).collect();
     // Before: the legend took the general text colour.
     assert!(!colours.is_empty() && colours.iter().all(|c| *c == stock::LEGEND_COLOUR), "{colours:?}");
+}
+
+/// Each place has its own battle, which a hit opens. A target counts once in five minutes, and a battle is over after
+/// five minutes without a new fighter or a loss.
+#[test]
+fn battles_are_kept_by_place_until_it_is_quiet() {
+    let fake = fixture();
+    let mut world_def = sta_content::UnitDef::new("fx_world", "planet");
+    world_def.planet_role = Some(sta_content::PlanetRole::Producer);
+    let mut builder = ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features()).unit(world_def);
+    for unit in fake.units() { builder = builder.unit(unit.clone()); }
+    for weapon in fake.weapons() { builder = builder.weapon(weapon.clone()); }
+    let db = Arc::new(builder.build().unwrap());
+    let at = |id, owner, x: f32| UnitView { pos: Vec3::from_f32([x, 0.0, 0.0]), ..ship_view(&db, id, owner) };
+    let planet = |id, x| UnitView { def: db.key("fx_world").unwrap(), ..at(id, 255, x) };
+    let units = |gone: &[u32]| [at(1, 0, 0.0), at(2, 1, 0.0), at(3, 0, 5000.0), at(4, 1, 5000.0), planet(8, 100.0), planet(9, 4000.0)]
+        .into_iter().filter(|u| !gone.contains(&u.id.0)).collect::<Vec<_>>();
+    let view = |second: u64, gone: &[u32]| WorldView { tick: second * u64::from(sta_core::TICK_HZ), players: vec![seat(0, false), seat(1, false)], units: units(gone), ..default() };
+    let rows = |report: &Report| report.battle_rows(PlayerId(0)).iter().map(|r| (r.number, r.own, r.enemy)).collect::<Vec<_>>();
+
+    let views = [view(0, &[]), view(10, &[]), view(20, &[3, 4]), view(309, &[3, 4]), view(311, &[1, 3, 4])];
+    let mut report = Report::new(&views[0], &db, "Test".into(), PlayerId(0), None, None);
+    report.observe(&views[0], &views[1], &[hit(1, 2), hit(3, 4)], &db);
+    assert_eq!(rows(&report), [(2, 0, 0), (1, 0, 0)], "one at each planet, before anybody is lost");
+    // A ship nobody destroyed is no loss of the battle.
+    report.observe(&views[1], &views[2], &[killed(4, 3), SimEvent::Destroyed { id: EntityId(3), by: None, cause: Removal::Exploded }], &db);
+    assert_eq!(rows(&report), [(2, 0, 1), (1, 0, 0)]);
+    // The same target within five minutes neither opens a battle nor keeps one going.
+    report.observe(&views[2], &views[3], &[hit(1, 2)], &db);
+    assert_eq!(rows(&report).len(), 2);
+    report.observe(&views[3], &views[4], &[hit(2, 1), killed(1, 2)], &db);
+    assert_eq!(rows(&report), [(3, 1, 0), (2, 0, 1), (1, 0, 0)], "the first one was over");
+}
+
+/// Stock Armada II lists a ship boarders took as taken, or assimilated, and opens an entry for its new owner. What the
+/// Fleet Operations hooks write is not read: the entry goes on.
+#[test]
+fn a_ship_boarders_took_changes_lists() {
+    for (race, how, key) in [("fx", LogOrigin::Taken, "ADM_TAKEN_BY"), ("Borg", LogOrigin::Assimilated, "ADM_ASSIM_BY")] {
+        assert_eq!(report::taken_label(how).0, key);
+        let (db, mut report, before, world) = records();
+        let boarded = |by, race: &str| SimEvent::Boarded { id: EntityId(3), by: PlayerId(by), race: race.to_owned() };
+        let units = |owner| vec![ship_view(&db, 1, 0), ship_view(&db, 2, 1), ship_view(&db, 3, owner), ship_view(&db, 4, 0)];
+        let theirs = world(1, units(1));
+        report.observe(&before, &theirs, &[hit(3, 2), boarded(1, race)], &db);
+        report.refresh(&theirs, &db, false);
+        let ended: Vec<_> = report.ships(PlayerId(0), 0).into_iter().filter_map(|s| s.end).collect();
+        assert!(matches!(&ended[..], [(1, ShipEnd::Taken(by, h))] if by == "Player 2" && *h == how), "{race}");
+        let list = report.ships(PlayerId(1), 0);
+        assert_eq!(list.iter().map(|s| (s.origin, s.end.is_some())).collect::<Vec<_>>(), [(LogOrigin::Built, false), (how, false)]);
+        assert_eq!(report.build_rows(PlayerId(1), SortKey::Built)[0].built, 2, "every entry counts as built");
+        assert_eq!(report.battle_rows(PlayerId(0)).iter().map(|r| (r.own, r.enemy)).collect::<Vec<_>>(), [(1, 0)], "a loss of the battle");
+        // Taken back, and lost for good: each time it is another entry.
+        let ours = world(2, units(0));
+        report.observe(&theirs, &ours, &[boarded(0, "fx")], &db);
+        let gone = world(3, before.units.iter().filter(|u| u.id != EntityId(3)).cloned().collect());
+        report.observe(&ours, &gone, &[killed(3, 2)], &db);
+        report.refresh(&gone, &db, false);
+        assert_eq!(entries(&report).iter().map(|e| e.2).collect::<Vec<_>>(), ["open", "taken", "open", "destroyed"], "{race}");
+        assert!(matches!(report.ships(PlayerId(1), 0)[1].end, Some((2, ShipEnd::Taken(..)))));
+    }
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (db, mut report, before, world) = records_for(profile);
+        let after = world(1, vec![ship_view(&db, 1, 0), ship_view(&db, 2, 1), ship_view(&db, 3, 1), ship_view(&db, 4, 0)]);
+        report.observe(&before, &after, &[SimEvent::Boarded { id: EntityId(3), by: PlayerId(1), race: "fx".into() }], &db);
+        report.refresh(&after, &db, false);
+        assert!(entries(&report).iter().all(|e| e.2 == "open"), "{profile:?}");
+        assert_eq!(report.ships(PlayerId(1), 0).len(), 1, "{profile:?}");
+    }
+}
+
+/// Stock Armada II: a ship destroyed on its way to be taken apart is a loss; only one that got there is recycled.
+#[test]
+fn a_ship_destroyed_before_its_decommission_is_done_is_a_loss() {
+    for (profile, ended) in [(Profile::Sta2Classic, "destroyed"), (Profile::Fo3, "recycled"), (Profile::FleetOps4, "recycled"), (Profile::Fo4, "recycled")] {
+        let (db, mut report, before, world) = records_for(profile);
+        let after = world(1, before.units.iter().filter(|u| u.id != EntityId(3)).cloned().collect());
+        report.observe(&before, &after, &[SimEvent::Destroyed { id: EntityId(3), by: Some(EntityId(2)), cause: Removal::Decommissioned }], &db);
+        assert_eq!(entries(&report)[1].2, ended, "{profile:?}");
+        let done = world(2, after.units.iter().filter(|u| u.id != EntityId(4)).cloned().collect());
+        report.observe(&after, &done, &[], &db);
+        report.refresh(&done, &db, false);
+        assert_eq!(entries(&report)[2].2, "recycled", "{profile:?}: the order's own end");
+    }
+}
+
+#[test]
+fn a_derelict_brought_home_is_salvaged_and_an_unlinked_script_swap_leaves_no_end() {
+    use sta_sim::event::Departure;
+    for (how, ended) in [(Departure::Salvaged, "salvaged"), (Departure::Replaced, "open")] {
+        let (db, mut report, before, world) = records();
+        let after = world(1, before.units.iter().filter(|u| u.id != EntityId(3)).cloned().collect());
+        report.observe(&before, &after, &[SimEvent::Departed { id: EntityId(3), how }], &db);
+        report.refresh(&after, &db, false);
+        assert_eq!(entries(&report)[1].2, ended);
+    }
+}
+
+/// The log of a save goes on: everything recorded before is there, and the next tick adds to it.
+#[test]
+fn a_saved_log_goes_on_after_the_load() {
+    let (db, mut report, before, world) = records();
+    let after = world(1, before.units.iter().filter(|u| u.id != EntityId(3)).cloned().collect());
+    report.observe(&before, &after, &[
+        hit(3, 2), killed(3, 2), SimEvent::Delivered { player: PlayerId(0), resource: 0, amount: Fixed::from_f64(45.5) },
+        SimEvent::Boarded { id: EntityId(4), by: PlayerId(1), race: "fx".into() },
+    ], &db);
+    report.refresh(&after, &db, true);
+    let text = serde_json::to_string(report.save().json()).unwrap();
+    let saved = SavedLog::read(&serde_json::from_str(&text).unwrap()).expect("a log");
+    let mut loaded = Report::new(&after, &db, "Test".into(), PlayerId(0), None, None);
+    assert_ne!(loaded.save(), saved);
+    loaded.restore(&saved, &db);
+    assert_eq!(loaded.save(), report.save());
+    let next = world(2, after.units.iter().filter(|u| u.id != EntityId(2)).cloned().collect());
+    for log in [&mut report, &mut loaded] {
+        log.observe(&after, &next, &[hit(2, 1), killed(2, 1)], &db);
+        log.refresh(&next, &db, true);
+    }
+    assert_eq!(loaded.text(), report.text());
+    assert_eq!(entries(&loaded), entries(&report));
+    assert_eq!(loaded.battle_rows(PlayerId(0)).len(), 1, "the same battle");
+    // A log of other seats is not this match's.
+    let mut other = Report::new(&WorldView { players: vec![seat(0, false)], ..default() }, &db, "Test".into(), PlayerId(0), None, None);
+    let fresh = other.save();
+    other.restore(&saved, &db);
+    assert_eq!(other.save(), fresh);
+}
+
+/// The match's log takes in the loaded one before it follows the next tick.
+#[test]
+fn the_running_log_takes_in_the_loaded_one() {
+    let mut app = app_with(Profile::Sta2Classic, |app| {
+        let view = app.world().resource::<SimLink>().real_curr().clone();
+        app.add_plugins(crate::sim_link::SimLinkPlugin)
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(4.0 / f64::from(sta_sim::TICK_HZ))))
+            .insert_resource(SimLink::new(Box::new(Deliveries(view)), Box::new(LocalRouter::new()), PlayerId(0)));
+    });
+    for _ in 0..3 { app.update(); }
+    let view = app.world().resource::<SimLink>().real_curr().clone();
+    let db = app.world().resource::<ContentRes>().0.clone();
+    let mut log = app.world_mut().resource_mut::<AdmiralsLog>();
+    let saved = log.saved().expect("a log runs");
+    log.current = Some(Report::new(&view, &db, "Loaded".into(), PlayerId(0), None, None));
+    log.load(Some(saved.clone()));
+    // A tick of the world the save replaced is not the loaded log's.
+    let old = |tick| Arc::new(WorldView { tick, ..WorldView::clone(&view) });
+    app.world_mut().resource_mut::<SteppedTicks>().0.push(crate::sim_link::SteppedTick { before: old(900), after: old(901), events: Vec::new() });
+    let log = app.world().resource::<AdmiralsLog>();
+    assert_eq!(log.saved(), Some(saved), "a save right after the load has it too");
+    for _ in 0..3 { app.update(); }
+    let tick = app.world().resource::<SimLink>().real_curr().tick;
+    assert!(tick > view.tick);
+    let text = app.world().resource::<AdmiralsLog>().current.as_ref().unwrap().text();
+    assert!(text.contains(&format!("{} gathered", tick * (tick + 1) / 2)), "{text}");
+}
+
+/// Taken and destroyed in one tick, a ship is its new owner's loss, like the entry that ends.
+#[test]
+fn a_ship_taken_and_destroyed_in_one_tick_is_the_new_owners_loss() {
+    let (db, mut report, before, world) = records();
+    let after = world(1, before.units.iter().filter(|u| u.id != EntityId(3)).cloned().collect());
+    report.observe(&before, &after, &[SimEvent::Boarded { id: EntityId(3), by: PlayerId(1), race: "fx".into() }, killed(3, 1)], &db);
+    report.refresh(&after, &db, false);
+    let lost = |report: &Report, id| report.build_rows(PlayerId(id), SortKey::Built).iter().map(|r| r.lost).sum::<u32>();
+    assert_eq!((lost(&report, 0), lost(&report, 1)), (0, 1));
+    assert_eq!(entries(&report)[1].2, "taken");
+    assert!(matches!(report.ships(PlayerId(1), 0)[1].end, Some((1, ShipEnd::Destroyed(Some(_))))));
+}
+
+/// A ship that comes without being built has its entry at once, and one that is lost before the next sample is listed;
+/// what is still in the world after its end opens no second entry.
+#[test]
+fn a_ship_that_was_never_built_is_listed_in_the_tick_it_comes() {
+    let (db, mut report, before, world) = records();
+    let mut units = before.units.clone();
+    units.push(ship_view(&db, 5, 0));
+    let came = world(1, units);
+    report.observe(&before, &came, &[SimEvent::Spawned { id: EntityId(5) }], &db);
+    assert_eq!(report.ships(PlayerId(0), 0).len(), 4);
+    let lost = WorldView { tick: 2, ..came.clone() };
+    report.observe(&came, &lost, &[killed(5, 2)], &db);
+    report.refresh(&lost, &db, false);
+    assert_eq!(entries(&report).iter().map(|e| e.2).collect::<Vec<_>>(), ["open", "open", "open", "destroyed"]);
+    assert_eq!(report.build_rows(PlayerId(0), SortKey::Built)[0].built, 4);
+}
+
+/// Boarders take a ship and it becomes another class for its new owner in the same tick: the new entry goes on.
+#[test]
+fn a_taken_ship_that_changes_class_goes_on_under_its_new_entry() {
+    let (db, mut report, before, world) = records();
+    let after = world(1, vec![ship_view(&db, 1, 0), ship_view(&db, 2, 1), scout(&db, 6, 1), ship_view(&db, 4, 0)]);
+    report.observe(&before, &after, &[
+        SimEvent::Boarded { id: EntityId(3), by: PlayerId(1), race: "fx".into() }, SimEvent::Spawned { id: EntityId(6) }, replaced(3, 6),
+    ], &db);
+    report.refresh(&after, &db, false);
+    assert_eq!(entries(&report)[1].2, "taken");
+    let list = report.ships(PlayerId(1), 0);
+    assert_eq!(list.iter().map(|s| (s.origin, s.end.is_some())).collect::<Vec<_>>(), [(LogOrigin::Built, false), (LogOrigin::Taken, false)]);
 }

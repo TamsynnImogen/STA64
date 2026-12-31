@@ -3,13 +3,15 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write;
 
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use sta_assets::cfg_h::CfgH;
 use sta_content::admirals_log::individual::{BuildRow, ShipClass, SortKey, filter_shows, sort_rows};
 use sta_content::def::LogOrigin;
 use sta_content::{ContentDb, ContentKey, RaceLogLabels};
 use sta_core::{EntityId, TeamId};
 use sta_sim::craft_names::CraftName;
-use sta_sim::event::{Removal, SimEvent};
+use sta_sim::event::{Departure, Removal, SimEvent};
 use sta_sim::replay::Replay;
 use sta_sim::view::{RefitRecord, UnitFlags, UnitView};
 use sta_sim::world::EntityKind;
@@ -18,6 +20,7 @@ use sta_sim::{Fixed, PlayerId, WorldView};
 use crate::shared::craft_names;
 use crate::ui::SEPARATOR;
 
+use super::rules::LogRules;
 use super::scoring::{Counts, Facts, Score, Totals, Weights, score};
 
 const HISTORY_LIMIT: usize = 512;
@@ -34,9 +37,15 @@ const TIMELINE_FREQ_KEY: &str = "cfgTIMELINE_FREQ";
 /// Ship records kept; the oldest ended ones go first.
 const SHIP_LIMIT: usize = 1024;
 const BATTLE_LIMIT: usize = 256;
-/// Losses within this many ticks of the last one belong to the same battle (INTERIM: the engine's
-/// battle boundary is not established, N).
-const BATTLE_GAP_TICKS: u64 = sta_core::TICK_HZ as u64 * 20;
+/// A battle ends when its place has seen no new fighter and no loss for longer than this (read from the executable,
+/// static).
+const BATTLE_QUIET_TICKS: u64 = sta_core::TICK_HZ as u64 * 300;
+/// A hit is passed over while the last one taken in for the same target is no older than this (read from the executable,
+/// static).
+const HIT_PAUSE_TICKS: u64 = sta_core::TICK_HZ as u64 * 300;
+/// The race whose boarders assimilate what they take (a lookup name the engine compares case-insensitively; read from
+/// the executable, static).
+const ASSIMILATING_RACE: &str = "borg";
 /// The string-table keys a Ships entry's commissioned and recycled lines use when the race ODF
 /// names none (lookup names; read from the executable, static).
 pub(super) const DEFAULT_CREATION_LABEL: &str = "ADM_COMMISSIONED";
@@ -73,7 +82,22 @@ impl Tab {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+/// A map as a list of its pairs: JSON takes only text for a key.
+mod pairs {
+    use std::collections::BTreeMap;
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<K: Serialize, V: Serialize, S: Serializer>(map: &BTreeMap<K, V>, to: S) -> Result<S::Ok, S::Error> {
+        to.collect_seq(map)
+    }
+
+    pub fn deserialize<'de, K: Deserialize<'de> + Ord, V: Deserialize<'de>, D: Deserializer<'de>>(from: D) -> Result<BTreeMap<K, V>, D::Error> {
+        Ok(Vec::<(K, V)>::deserialize(from)?.into_iter().collect())
+    }
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
 struct Tally {
     built: u32,
     lost: u32,
@@ -88,7 +112,7 @@ struct Tally {
 }
 
 /// How a recorded ship ended.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum Fate {
     /// Exploded, with the seat that destroyed it when an enemy did.
     Destroyed(Option<PlayerId>),
@@ -96,11 +120,29 @@ enum Fate {
     Recycled,
     /// The engine itself turned it into another ship (or two), or joined it with others.
     Became(LogOrigin),
+    /// Boarders took it, or assimilated it ([`LogOrigin::Taken`], [`LogOrigin::Assimilated`]), for this seat.
+    Taken(PlayerId, LogOrigin),
+    /// An unowned scavenger brought it home.
+    Salvaged,
     /// Taken out by a script or a construction site's end.
     Gone,
 }
 
-/// One ship or station of the log's Ships screen, by the id of the craft that opened the entry.
+/// An entry of the Ships screen: the craft that opened it, and how many times that craft had changed sides by then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+struct EntryId {
+    ship: EntityId,
+    turn: u32,
+}
+
+impl EntryId {
+    fn first(ship: EntityId) -> Self {
+        Self { ship, turn: 0 }
+    }
+}
+
+/// One ship or station of the log's Ships screen.
+#[derive(Serialize, Deserialize)]
 struct Ship {
     owner: PlayerId,
     /// The class the entry was opened with. A later craft that goes on under it does not change it, and
@@ -118,20 +160,21 @@ struct Ship {
 }
 
 /// A live ship and the entry it goes by.
+#[derive(Serialize, Deserialize)]
 struct Holder {
-    entry: EntityId,
+    entry: EntryId,
     /// The name the ship had when the log last looked; `None` before the first look.
     seen: Option<OwnName>,
 }
 
 impl Holder {
-    fn of(entry: EntityId) -> Self {
+    fn of(entry: EntryId) -> Self {
         Self { entry, seen: None }
     }
 }
 
 /// What a ship is called.
-#[derive(PartialEq)]
+#[derive(PartialEq, Serialize, Deserialize)]
 enum OwnName {
     Unnamed,
     /// Drawn from its class's list.
@@ -140,20 +183,28 @@ enum OwnName {
     Given(String),
 }
 
-/// A run of losses close in time.
+/// A battle: fighting at one place without a long pause.
+#[derive(Serialize, Deserialize)]
 struct Battle {
     start: u64,
-    end: u64,
-    /// Ships lost per seat.
-    lost: BTreeMap<PlayerId, u32>,
-    /// Seats that lost a ship or destroyed one.
+    /// The last new fighter or loss at the place.
+    last: u64,
+    open: bool,
+    /// The planet it is fought at, `NONE` on a map without planets.
+    marker: EntityId,
+    fighters: BTreeSet<EntityId>,
+    /// The seats of the fighters.
     involved: BTreeSet<PlayerId>,
+    /// Fighters destroyed or taken while it lasted, per seat.
+    #[serde(with = "pairs")]
+    lost: BTreeMap<PlayerId, u32>,
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 struct Seat {
     name: String,
     fleet: [Tally; 2],
+    #[serde(with = "pairs")]
     classes: BTreeMap<ContentKey, Tally>,
     team: TeamId,
     race: String,
@@ -173,14 +224,16 @@ struct Seat {
     eliminated: bool,
     winner: bool,
     /// Per opposing seat: ships this seat destroyed of it, and lost to it.
+    #[serde(with = "pairs")]
     versus: BTreeMap<PlayerId, (u32, u32)>,
     /// When this seat colonised a planet.
     colony_ticks: VecDeque<u64>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 enum EntryKind { Build, Loss, Colony }
 
+#[derive(Serialize, Deserialize)]
 struct Entry {
     tick: u64,
     owner: PlayerId,
@@ -208,12 +261,12 @@ pub(super) struct Report {
     sample_ticks: u64,
     base_sample_ticks: u64,
     /// Each snapshot's tick and every seat's strength (in seat order): the summed raw build cost of
-    /// its live craft.
+    /// its craft and stations.
     snapshots: Vec<(u64, Vec<u64>)>,
     names: BTreeMap<ContentKey, String>,
     /// Each unit definition's base ODF name, which the Ships screen looks its picture up by.
     bases: BTreeMap<ContentKey, String>,
-    ships: BTreeMap<EntityId, Ship>,
+    ships: BTreeMap<EntryId, Ship>,
     /// Every live ship or station the log knows. Two ships share an entry when a replacement weapon
     /// keeps its owner and does not register the result.
     holders: BTreeMap<EntityId, Holder>,
@@ -221,9 +274,47 @@ pub(super) struct Report {
     /// ascending by the new craft).
     last_row: EntityId,
     battles: Vec<Battle>,
+    /// When the last hit on each craft was taken in.
+    hits: BTreeMap<EntityId, u64>,
     /// The race ODFs' Ships screen label keys, by race name.
     labels: BTreeMap<String, RaceLogLabels>,
     resources: [String; 4],
+}
+
+/// What a save keeps of a log. The rest comes from the content and the match's setup.
+#[derive(Deserialize)]
+struct SavedReport {
+    tick: u64,
+    from_tick: u64,
+    #[serde(with = "pairs")]
+    players: BTreeMap<PlayerId, Seat>,
+    history: VecDeque<Entry>,
+    next_sample: u64,
+    sample_ticks: u64,
+    snapshots: Vec<(u64, Vec<u64>)>,
+    #[serde(with = "pairs")]
+    ships: BTreeMap<EntryId, Ship>,
+    #[serde(with = "pairs")]
+    holders: BTreeMap<EntityId, Holder>,
+    last_row: EntityId,
+    battles: Vec<Battle>,
+    #[serde(with = "pairs")]
+    hits: BTreeMap<EntityId, u64>,
+}
+
+/// A log as a save keeps it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SavedLog(Value);
+
+impl SavedLog {
+    /// `None` for a value that is no log.
+    pub fn read(value: &Value) -> Option<Self> {
+        SavedReport::deserialize(value).ok().map(|_| Self(value.clone()))
+    }
+
+    pub fn json(&self) -> &Value {
+        &self.0
+    }
 }
 
 /// The Timeline screen's records.
@@ -271,6 +362,9 @@ pub(super) enum ShipEnd {
     Recycled,
     /// Turned into, joined to or split into other ships.
     Became(LogOrigin),
+    /// Taken or assimilated, by the named seat.
+    Taken(String, LogOrigin),
+    Salvaged,
     Gone,
 }
 
@@ -285,6 +379,18 @@ pub(super) fn change_label(how: LogOrigin) -> Option<(&'static str, &'static str
         LogOrigin::Built | LogOrigin::Taken | LogOrigin::Assimilated => None,
     }
 }
+
+/// The string-table key of the line that ends the entry of a ship boarders took, and STA64's own word where the install has
+/// no such text (lookup names; read from the executable, static).
+pub(super) fn taken_label(how: LogOrigin) -> (&'static str, &'static str) {
+    match how {
+        LogOrigin::Assimilated => ("ADM_ASSIM_BY", "Assimilated by"),
+        LogOrigin::Built | LogOrigin::Evolved | LogOrigin::Fused | LogOrigin::Separated | LogOrigin::Taken => ("ADM_TAKEN_BY", "Captured by"),
+    }
+}
+
+/// The same of a derelict a scavenger brought home (lookup name; read from the executable, static).
+pub(super) const SALVAGED_LABEL: (&str, &str) = ("ADM_SALVAGED", "Towed away");
 
 impl ShipEntry {
     /// Whether a line says how the ship came. The engine writes none for one that was taken or
@@ -350,6 +456,23 @@ fn newest_row(view: &WorldView) -> EntityId {
     view.refit_log.last().map_or(EntityId::NONE, |row| row.vessel)
 }
 
+/// Whether the seats fight each other.
+fn hostile(world: &WorldView, a: PlayerId, b: PlayerId) -> bool {
+    let seat = |id| world.players.iter().find(|p| p.id == id);
+    a != b && seat(a).zip(seat(b)).is_some_and(|(a, b)| {
+        a.team != b.team && !b.relations.iter().any(|&(id, relation)| id == a.id && relation == sta_sim::view::Relation::Ally)
+    })
+}
+
+/// Where a battle around `at` is entered: at the nearest planet, however far, or for the whole map when it has none (read
+/// from the executable, static).
+fn battle_marker(world: &WorldView, db: &ContentDb, at: sta_core::Vec3) -> EntityId {
+    let apart = |a: Fixed, b: Fixed| (i128::from(a.to_bits()) - i128::from(b.to_bits())).pow(2);
+    world.units.iter()
+        .filter(|u| db.unit(u.def).is_some_and(|d| d.planet_role == Some(sta_content::PlanetRole::Producer)))
+        .min_by_key(|u| apart(u.pos.x, at.x) + apart(u.pos.y, at.y) + apart(u.pos.z, at.z)).map_or(EntityId::NONE, |u| u.id)
+}
+
 /// The class of the ship or station `id`, now or just before.
 fn def_of(before: &WorldView, view: &WorldView, id: EntityId) -> Option<ContentKey> {
     before.unit(id).or_else(|| view.unit(id)).map(|u| u.def)
@@ -368,11 +491,39 @@ impl Report {
             }).collect(),
             weights, built: None, history: VecDeque::new(), next_sample: view.tick,
             sample_ticks: sample_ticks(cfg), base_sample_ticks: sample_ticks(cfg), snapshots: Vec::new(),
-            names: BTreeMap::new(), bases: BTreeMap::new(), ships: BTreeMap::new(), holders: BTreeMap::new(), last_row: newest_row(view), battles: Vec::new(), labels: BTreeMap::new(),
+            names: BTreeMap::new(), bases: BTreeMap::new(), ships: BTreeMap::new(), holders: BTreeMap::new(), last_row: newest_row(view), battles: Vec::new(), hits: BTreeMap::new(), labels: BTreeMap::new(),
             resources: std::array::from_fn(|i| db.resources().name(i).to_owned()),
         };
         report.refresh(view, db, true);
         report
+    }
+
+    /// The log as a save keeps it.
+    pub(super) fn save(&self) -> SavedLog {
+        fn list<K, V>(map: &BTreeMap<K, V>) -> Vec<(&K, &V)> {
+            map.iter().collect()
+        }
+        SavedLog(json!({
+            "tick": self.tick, "from_tick": self.from_tick, "players": list(&self.players), "history": self.history,
+            "next_sample": self.next_sample, "sample_ticks": self.sample_ticks, "snapshots": self.snapshots,
+            "ships": list(&self.ships), "holders": list(&self.holders), "last_row": self.last_row,
+            "battles": self.battles, "hits": list(&self.hits),
+        }))
+    }
+
+    /// Goes on with the log of a save. One of other seats is left alone: the log then starts at the load.
+    pub(super) fn restore(&mut self, saved: &SavedLog, db: &ContentDb) {
+        let Ok(saved) = SavedReport::deserialize(&saved.0) else { return };
+        if !saved.players.keys().eq(self.players.keys()) { return; }
+        let SavedReport { tick, from_tick, players, history, next_sample, sample_ticks, snapshots, ships, holders, last_row, battles, hits } = saved;
+        (self.tick, self.from_tick, self.players, self.history) = (tick, from_tick, players, history);
+        (self.next_sample, self.sample_ticks, self.snapshots) = (next_sample, sample_ticks.max(1), snapshots);
+        (self.ships, self.holders, self.last_row) = (ships, holders, last_row);
+        (self.battles, self.hits) = (battles, hits);
+        let defs: BTreeSet<ContentKey> = self.players.values().flat_map(|s| s.classes.keys().copied())
+            .chain(self.ships.values().map(|s| s.def)).chain(self.history.iter().map(|e| e.def)).collect();
+        for def in defs { self.name_def(db, def); }
+        self.fill_labels(db);
     }
 
     /// The seats' races when no replay names them.
@@ -398,29 +549,22 @@ impl Report {
                 seat.eliminated = p.eliminated;
             }
         }
-        // Strength: the raw build cost of every live craft over all four resources. A craft still
-        // under construction does not count (INTERIM: the engine's list is not established, N).
+        // Strength: the raw build cost over all four resources of every craft object there is, one still under
+        // construction or already dying included, whether or not the lists have a group for it (read from the
+        // executable, static).
         let mut strength: BTreeMap<PlayerId, u64> = self.players.keys().map(|&id| (id, 0)).collect();
         for unit in &view.units {
+            let Some(seat) = self.players.get_mut(&unit.owner) else { continue };
+            if let Some(def) = db.unit(unit.def).filter(|d| matches!(EntityKind::of_def(d), EntityKind::Craft | EntityKind::Station)) {
+                let cost: f32 = def.build.cost.iter().take(4).map(|c| c.to_f32().max(0.0)).sum();
+                *strength.entry(unit.owner).or_default() += cost as u64;
+            }
             if unit.flags.contains(UnitFlags::DYING) || unit.progress.is_some_and(|p| p < Fixed::ONE) { continue; }
             let Some(group) = bucket(db, unit.def) else { continue };
-            let Some(seat) = self.players.get_mut(&unit.owner) else { continue };
-            let cost: f32 = db.unit(unit.def).map_or(0.0, |d| d.build.cost.iter().take(4).map(|c| c.to_f32().max(0.0)).sum());
-            *strength.entry(unit.owner).or_default() += cost as u64;
             seat.fleet[group].active += 1;
             seat.classes.entry(unit.def).or_default().active += 1;
             self.name_def(db, unit.def);
-            // A ship the log never saw built stood in the world already. In a loaded match its row says
-            // under whose entry it goes, and how it came.
-            // One whose entry has ended may still be in the world for a moment.
-            if !self.holders.contains_key(&unit.id) {
-                let row = row_of(view, unit.id);
-                if self.ships.get(&row.map_or(unit.id, |row| row.log_id)).is_some_and(|s| s.end.is_some()) { continue; }
-                match row {
-                    Some(row) => self.join(db, row),
-                    None => self.track(db, unit, false, view.tick),
-                }
-            }
+            self.meet(view, db, unit);
         }
         // A ship that leaves the world without a `Destroyed` was recycled, unless another took its place
         // or it was nobody's (`observe` lets go of those).
@@ -430,6 +574,7 @@ impl Report {
             if !present && let Some(ship) = ships.get_mut(&holder.entry) { ship.end = Some((view.tick, Fate::Recycled)); }
             present
         });
+        self.hits.retain(|&id, _| view.unit(id).is_some());
         self.note_names(view, db);
         self.fill_labels(db);
         for seat in self.players.values_mut() {
@@ -462,14 +607,19 @@ impl Report {
             self.holders.clear();
             self.last_row = newest_row(before);
             self.battles.clear();
+            self.hits.clear();
             self.from_tick = before.tick;
             self.refresh(before, db, true);
         }
         self.tick = view.tick;
         self.fill_labels(db);
+        for battle in &mut self.battles { battle.open &= view.tick.saturating_sub(battle.last) <= BATTLE_QUIET_TICKS; }
+        let rules = LogRules::of(db.profile());
         // Ships that others took the place of. Those that are gone afterwards end neither recycled nor
         // lost: a replacement writes nothing to their entries (read from the hooks, static).
         let mut replaced = self.take_rows(view, db);
+        // The new owners of the ships boarders took in this tick, where that changes lists.
+        let mut taken = BTreeMap::new();
         for event in events {
             let entry = match *event {
                 SimEvent::BuildStarted { builder, what } => {
@@ -491,13 +641,14 @@ impl Report {
                         seat.pods += 1.0;
                     }
                     let Some(group) = bucket(db, unit.def) else { continue };
-                    let Some(seat) = self.players.get_mut(&unit.owner) else { continue };
-                    seat.fleet[group].built += 1;
-                    let class = seat.classes.entry(unit.def).or_default();
-                    class.built += 1;
-                    class.first.get_or_insert(view.tick);
-                    self.name_def(db, unit.def);
-                    self.track(db, unit, true, view.tick);
+                    if !self.players.contains_key(&unit.owner) { continue; }
+                    if let Some(ship) = self.holders.get(&id).and_then(|h| self.ships.get_mut(&h.entry)) {
+                        // It has its entry, so it is counted.
+                        ship.built = true;
+                    } else {
+                        self.count_built(unit.owner, unit.def, group, view.tick);
+                        self.track(db, unit, true, view.tick);
+                    }
                     Entry { tick: view.tick, owner: unit.owner, attacker: None, def: unit.def, kind: EntryKind::Build }
                 }
                 SimEvent::Transformed { ref old, ref new, how } => {
@@ -506,7 +657,7 @@ impl Report {
                             // An evolver's product was reported as built before.
                             ship.origin = how;
                         } else if let Some(unit) = view.unit(id) {
-                            self.open(db, id, unit.owner, unit.def, how, view.tick);
+                            self.open(db, EntryId::first(id), unit.owner, unit.def, how, view.tick);
                         }
                     }
                     for id in old { self.end(*id, view.tick, Fate::Became(how)); }
@@ -526,7 +677,29 @@ impl Report {
                     replaced.push(old);
                     continue;
                 }
-                SimEvent::Destroyed { id, cause, .. } if cause != Removal::Exploded => {
+                // The rows told of a successor that has an entry; without one the old entry has no end.
+                SimEvent::Departed { id, how: Departure::Replaced } => {
+                    replaced.push(id);
+                    continue;
+                }
+                SimEvent::Departed { id, how: Departure::Salvaged } => {
+                    self.end(id, view.tick, Fate::Salvaged);
+                    continue;
+                }
+                SimEvent::Boarded { id, by, ref race } => {
+                    if rules.taken_changes_lists && let Some(def) = def_of(before, view, id) {
+                        self.taken(db, id, def, by, race, view.tick);
+                        taken.insert(id, by);
+                    }
+                    continue;
+                }
+                SimEvent::Hit { target, by, .. } => {
+                    self.hit(before, view, db, target, by);
+                    continue;
+                }
+                SimEvent::Destroyed { id, cause, .. }
+                    if cause != Removal::Exploded && !(cause == Removal::Decommissioned && rules.loss_on_the_way_to_the_yard) =>
+                {
                     self.end(id, view.tick, if cause == Removal::Decommissioned { Fate::Recycled } else { Fate::Gone });
                     continue;
                 }
@@ -534,18 +707,14 @@ impl Report {
                     // A replacement lost in the tick it came is in neither view, only in its row.
                     let Some((owner, def)) = before.unit(id).map(|u| (u.owner, u.def))
                         .or_else(|| row_of(view, id).map(|row| (row.owner, row.definition))) else { continue };
+                    let owner = taken.get(&id).copied().unwrap_or(owner);
                     let listed = self.listed_class(id).unwrap_or(def);
                     let Some(group) = bucket(db, listed) else { continue };
                     let Some(seat) = self.players.get_mut(&owner) else { continue };
                     seat.fleet[group].lost += 1;
                     seat.classes.entry(listed).or_default().lost += 1;
-                    let victim = before.players.iter().find(|p| p.id == owner);
                     let attacker = by.and_then(|id| before.owner_of(id).or_else(|| view.owner_of(id)))
-                        .filter(|&killer| killer != owner && self.players.contains_key(&killer))
-                        .filter(|&owner| victim.is_some_and(|victim| {
-                            before.players.iter().find(|p| p.id == owner).is_some_and(|p| p.team != victim.team)
-                                && !victim.relations.iter().any(|&(id, relation)| id == owner && relation == sta_sim::view::Relation::Ally)
-                        }));
+                        .filter(|&killer| self.players.contains_key(&killer) && hostile(before, killer, owner));
                     if let Some(seat) = attacker.and_then(|owner| self.players.get_mut(&owner)) {
                         seat.fleet[group].killed += 1;
                     }
@@ -566,7 +735,11 @@ impl Report {
                         }
                     }
                     self.end(id, view.tick, Fate::Destroyed(attacker));
-                    self.battle(view.tick, owner, attacker);
+                    if let Some(unit) = before.unit(id) {
+                        let marker = battle_marker(before, db, unit.pos);
+                        if let Some(battle) = self.open_battle(marker) { battle.last = view.tick; }
+                    }
+                    if by.is_some() { self.battle_loss(id, owner); }
                     Entry { tick: view.tick, owner, attacker, def, kind: EntryKind::Loss }
                 }
                 SimEvent::Delivered { player, resource, amount } => {
@@ -578,6 +751,10 @@ impl Report {
                 _ => continue,
             };
             self.push(db, entry);
+        }
+        // A ship that came without being built, as a script's or a free miner, has its entry from this tick on.
+        for event in events {
+            if let SimEvent::Spawned { id } = *event && let Some(unit) = view.unit(id) { self.meet(view, db, unit); }
         }
         for id in replaced {
             if view.unit(id).is_none() { self.holders.remove(&id); }
@@ -637,19 +814,42 @@ impl Report {
         }
     }
 
+    /// Opens the entry of a finished ship the log does not know yet: it stood in the world already, or came without being
+    /// built. The engine counts the built ships from the entries, so it counts too (read from the executable, static). In a
+    /// loaded match its row says under whose entry it goes, and how it came.
+    fn meet(&mut self, view: &WorldView, db: &ContentDb, unit: &UnitView) {
+        let Some(group) = bucket(db, unit.def) else { return };
+        if !self.players.contains_key(&unit.owner) || self.holders.contains_key(&unit.id)
+            || unit.flags.contains(UnitFlags::DYING) || unit.progress.is_some_and(|p| p < Fixed::ONE)
+        {
+            return;
+        }
+        let row = row_of(view, unit.id);
+        // One whose entry has ended may still be in the world for a moment.
+        if self.ships.get(&EntryId::first(row.map_or(unit.id, |row| row.log_id))).is_some_and(|s| s.end.is_some()) { return; }
+        match row {
+            Some(row) => self.join(db, row),
+            None => {
+                self.count_built(unit.owner, unit.def, group, view.tick);
+                self.track(db, unit, false, view.tick);
+            }
+        }
+    }
+
     /// Starts the record of a ship or station. Anything but a craft or a station is not part of the log.
     fn track(&mut self, db: &ContentDb, unit: &UnitView, built: bool, tick: u64) {
-        self.enter(db, unit.id, unit.owner, unit.def, built, LogOrigin::Built, tick);
-        if self.ships.contains_key(&unit.id) { self.holders.insert(unit.id, Holder::of(unit.id)); }
+        let entry = EntryId::first(unit.id);
+        self.enter(db, entry, unit.owner, unit.def, built, LogOrigin::Built, tick);
+        if self.ships.contains_key(&entry) { self.holders.insert(unit.id, Holder::of(entry)); }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn enter(&mut self, db: &ContentDb, id: EntityId, owner: PlayerId, def: ContentKey, built: bool, origin: LogOrigin, tick: u64) {
+    fn enter(&mut self, db: &ContentDb, id: EntryId, owner: PlayerId, def: ContentKey, built: bool, origin: LogOrigin, tick: u64) {
         let Some(unit) = db.unit(def).filter(|_| bucket(db, def).is_some()) else { return };
         let class = ShipClass::of_def(unit, db.profile(), EntityKind::of_def(unit) == EntityKind::Station);
         if self.ships.len() >= SHIP_LIMIT {
             // An ended entry goes first, or one no live ship goes by any more.
-            let held: BTreeSet<EntityId> = self.holders.values().map(|h| h.entry).collect();
+            let held: BTreeSet<EntryId> = self.holders.values().map(|h| h.entry).collect();
             if let Some(old) = self.ships.iter().find(|(id, s)| s.end.is_some() || !held.contains(id)).map(|(&id, _)| id) {
                 self.ships.remove(&old);
             }
@@ -660,10 +860,14 @@ impl Report {
 
     /// Opens the entry of a ship that came of others. The engine counts its built ships from the
     /// entries, so it counts as built (read from the executables, static).
-    fn open(&mut self, db: &ContentDb, id: EntityId, owner: PlayerId, def: ContentKey, origin: LogOrigin, tick: u64) {
+    fn open(&mut self, db: &ContentDb, id: EntryId, owner: PlayerId, def: ContentKey, origin: LogOrigin, tick: u64) {
         let Some(group) = bucket(db, def) else { return };
         self.enter(db, id, owner, def, true, origin, tick);
-        self.holders.insert(id, Holder::of(id));
+        self.holders.insert(id.ship, Holder::of(id));
+        self.count_built(owner, def, group, tick);
+    }
+
+    fn count_built(&mut self, owner: PlayerId, def: ContentKey, group: usize, tick: u64) {
         let Some(seat) = self.players.get_mut(&owner) else { return };
         seat.fleet[group].built += 1;
         let class = seat.classes.entry(def).or_default();
@@ -671,15 +875,17 @@ impl Report {
         class.first.get_or_insert(tick);
     }
 
-    /// Puts the craft of a row under the entry the row names, with a record of it when there is none.
+    /// Puts the craft of a row under the entry the row names, with a record of it, which counts as built, when there is
+    /// none.
     fn join(&mut self, db: &ContentDb, row: &RefitRecord) {
-        if !self.ships.contains_key(&row.log_id) {
+        let entry = EntryId::first(row.log_id);
+        if !self.ships.contains_key(&entry) {
+            let Some(group) = bucket(db, row.entry) else { return };
             let own = row.log_id == row.vessel;
-            self.enter(db, row.log_id, row.owner, row.entry, own, row.origin, row.clock);
+            self.enter(db, entry, row.owner, row.entry, own, row.origin, row.clock);
+            self.count_built(row.owner, row.entry, group, row.clock);
         }
-        if self.ships.contains_key(&row.log_id) {
-            self.holders.insert(row.vessel, Holder::of(row.log_id));
-        }
+        self.holders.insert(row.vessel, Holder::of(entry));
     }
 
     /// Takes in the simulation's new replacement rows, oldest first, and returns the craft whose place
@@ -688,7 +894,7 @@ impl Report {
         let from = view.refit_log.partition_point(|row| row.vessel <= self.last_row);
         for row in &view.refit_log[from..] {
             if row.log_id == row.vessel {
-                self.open(db, row.vessel, row.owner, row.definition, row.origin, row.clock);
+                self.open(db, EntryId::first(row.vessel), row.owner, row.definition, row.origin, row.clock);
             } else {
                 self.join(db, row);
             }
@@ -709,17 +915,53 @@ impl Report {
         self.holders.get(&id).and_then(|h| self.ships.get(&h.entry)).map(|s| s.def)
     }
 
-    /// Adds a lost ship to the battle it belongs to, or opens a new one.
-    fn battle(&mut self, tick: u64, victim: PlayerId, attacker: Option<PlayerId>) {
-        if self.battles.last().is_none_or(|b| tick.saturating_sub(b.end) > BATTLE_GAP_TICKS) {
-            if self.battles.len() >= BATTLE_LIMIT { self.battles.remove(0); }
-            self.battles.push(Battle { start: tick, end: tick, lost: BTreeMap::new(), involved: BTreeSet::new() });
+    /// Ends the entry of a ship boarders took and opens one on the list of the seat `by`, which counts as built there like
+    /// every entry (read from the executable, static).
+    fn taken(&mut self, db: &ContentDb, id: EntityId, def: ContentKey, by: PlayerId, race: &str, tick: u64) {
+        let how = if race.eq_ignore_ascii_case(ASSIMILATING_RACE) { LogOrigin::Assimilated } else { LogOrigin::Taken };
+        let old = self.holders.get(&id).map(|h| h.entry);
+        if let Some(owner) = old.and_then(|entry| self.ships.get(&entry)).map(|ship| ship.owner) {
+            self.battle_loss(id, owner);
         }
-        let battle = self.battles.last_mut().expect("a battle is open");
-        battle.end = tick;
-        *battle.lost.entry(victim).or_default() += 1;
-        battle.involved.insert(victim);
-        battle.involved.extend(attacker);
+        self.end(id, tick, Fate::Taken(by, how));
+        self.open(db, EntryId { ship: id, turn: old.map_or(0, |entry| entry.turn + 1) }, by, def, how, tick);
+    }
+
+    /// The battle still going on at `marker`.
+    fn open_battle(&mut self, marker: EntityId) -> Option<&mut Battle> {
+        self.battles.iter_mut().rfind(|b| b.open && b.marker == marker)
+    }
+
+    /// Takes in a hit on a craft or station by an enemy's: both fight in the battle at the place nearest the target. A
+    /// target counts again only after a pause (read from the executable, static). Seats only: STA64's own rule.
+    fn hit(&mut self, before: &WorldView, view: &WorldView, db: &ContentDb, target: EntityId, by: EntityId) {
+        let unit = |id| before.unit(id).or_else(|| view.unit(id)).filter(|u| bucket(db, u.def).is_some());
+        let Some((target, shooter)) = unit(target).zip(unit(by)) else { return };
+        if !hostile(before, shooter.owner, target.owner)
+            || self.hits.get(&target.id).is_some_and(|&last| view.tick.saturating_sub(last) <= HIT_PAUSE_TICKS)
+        {
+            return;
+        }
+        self.hits.insert(target.id, view.tick);
+        let marker = battle_marker(before, db, target.pos);
+        if self.open_battle(marker).is_none() {
+            if self.battles.len() >= BATTLE_LIMIT { self.battles.remove(0); }
+            self.battles.push(Battle {
+                start: view.tick, last: view.tick, open: true, marker,
+                fighters: BTreeSet::new(), involved: BTreeSet::new(), lost: BTreeMap::new(),
+            });
+        }
+        let battle = self.open_battle(marker).expect("a battle is open here");
+        battle.last = view.tick;
+        battle.fighters.extend([target.id, shooter.id]);
+        battle.involved.extend([target.owner, shooter.owner]);
+    }
+
+    /// Counts a fighter that its seat lost in every battle it is in.
+    fn battle_loss(&mut self, id: EntityId, owner: PlayerId) {
+        for battle in self.battles.iter_mut().filter(|b| b.open && b.fighters.contains(&id)) {
+            *battle.lost.entry(owner).or_default() += 1;
+        }
     }
 
     fn push(&mut self, db: &ContentDb, entry: Entry) {
@@ -893,6 +1135,8 @@ impl Report {
                 Fate::Destroyed(by) => ShipEnd::Destroyed(by.map(|id| self.seat_name(id))),
                 Fate::Recycled => ShipEnd::Recycled,
                 Fate::Became(how) => ShipEnd::Became(how),
+                Fate::Taken(by, how) => ShipEnd::Taken(self.seat_name(by), how),
+                Fate::Salvaged => ShipEnd::Salvaged,
                 Fate::Gone => ShipEnd::Gone,
             })),
             creation_key: key(labels.and_then(|l| l.creation.as_ref()), DEFAULT_CREATION_LABEL),
