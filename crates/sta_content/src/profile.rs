@@ -880,7 +880,19 @@ pub fn mount_install(root: &Path, active_mod: Option<&str>) -> Result<(Vfs, Prof
     if profile == Profile::Fo4 {
         vfs.mount_roots_app_copies()?;
     }
+    vfs.set_picture_search(picture_search(profile));
     Ok((vfs, profile))
+}
+
+/// How the profile's engine chooses between files of one picture name. The Fleet Operations hooks and Roots ask
+/// for the DDS in every layer before the TGA (read from the hooks, static; measured in Roots and Fleet
+/// Operations 4). The Armada games read one format from one folder, so nothing in them ranks formats: STA64's
+/// rule stands there, as for its own mods.
+pub fn picture_search(profile: Profile) -> sta_vfs::PictureSearch {
+    match profile {
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => sta_vfs::PictureSearch::DdsBeforeTga,
+        Profile::Native | Profile::Sta2Classic | Profile::Sta1Classic => sta_vfs::PictureSearch::NearestLayer,
+    }
 }
 
 fn looks_like_fo(s: &str) -> bool {
@@ -1220,6 +1232,25 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// The profile decides which of two files of one name a mount shows: the Fleet Operations family asks every
+    /// layer for the DDS before the TGA, Armada II takes the nearest layer.
+    #[test]
+    fn the_mount_asks_for_pictures_as_the_profiles_engine_does() {
+        let shown = |version: u32| {
+            let game = Tmp::new();
+            game.file("Data/Textures/hull.dds", "x").file("Data/Mods/M/Textures/hull.tga", "x");
+            game.file("Data/Mods/M/info.ini", &format!("[Mod]\nAssetVersion={version}\n"));
+            let (vfs, profile) = mount_install(&game.0, Some("M")).unwrap();
+            (profile, sta_assets::find_texture(&vfs, "hull").unwrap().0)
+        };
+        assert_eq!(shown(40000), (Profile::FleetOps4, "textures/hull.dds".to_owned()));
+        assert_eq!(shown(30207), (Profile::Fo3, "textures/hull.dds".to_owned()));
+        assert_eq!(shown(20101), (Profile::Sta2Classic, "textures/hull.tga".to_owned()));
+        assert_eq!(shown(60000), (Profile::Native, "textures/hull.tga".to_owned()));
+        assert_eq!(picture_search(Profile::Fo4), sta_vfs::PictureSearch::DdsBeforeTga);
+        assert_eq!(picture_search(Profile::Sta1Classic), sta_vfs::PictureSearch::NearestLayer);
     }
 
     fn on(f: &Features) -> Vec<&'static str> {

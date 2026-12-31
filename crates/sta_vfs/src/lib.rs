@@ -225,6 +225,20 @@ pub struct Vfs {
     /// Per mod layer: the Roots settings-folder copy found at mount, indexed
     /// only by [`Vfs::mount_roots_app_copies`] (the profile decides).
     app_copies: Arc<Vec<(usize, PathBuf)>>,
+    picture_search: PictureSearch,
+}
+
+/// Which file answers a picture's name when several layers and formats hold it. The mount itself does not
+/// know the game; the profile sets it after detection (`sta_content::profile::mount_install`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum PictureSearch {
+    /// The nearest layer that has the name wins, then the newest format in it: STA64's own rule.
+    #[default]
+    NearestLayer,
+    /// The Fleet Operations hooks' rule: the name as a DDS in the texture folder of any layer, the nearest first,
+    /// and only then as a TGA there. A DDS of the base game so wins over a TGA of a mod (read from the hooks,
+    /// static; measured in Roots and Fleet Operations 4).
+    DdsBeforeTga,
 }
 
 /// Locate the data layer for mounting and mod discovery. An explicit child
@@ -434,6 +448,14 @@ impl Vfs {
 
     pub fn layers(&self) -> &[Layer] {
         &self.layers
+    }
+
+    pub fn picture_search(&self) -> PictureSearch {
+        self.picture_search
+    }
+
+    pub fn set_picture_search(&mut self, search: PictureSearch) {
+        self.picture_search = search;
     }
 
     /// The mods of the mounted chain, the active one first, then its parents: the layers that are folders of the
