@@ -192,8 +192,9 @@ sprite table, the same way in every game and look:
   changes nothing; to dim a glow, darken its picture or the `@sprite_node` colour.
 - `alpha`, `wormhole`, `atmosphere`: laid over what is behind by the picture's alpha.
 - `translucent`: laid over at a fixed half, whatever the picture's alpha.
-- `alphathreshold`: cut out at half alpha.
-- `opaque`, `default` and any other name: solid. It covers what is behind, and the
+- `alphathreshold` and `default`: cut out at half alpha. A picture without an
+  alpha channel covers what is behind.
+- `opaque` and any other name: solid. It covers what is behind, and the
   picture's alpha changes nothing.
 
 The animations of these sprites (blinking, colour cycles, flipbooks) and the

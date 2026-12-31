@@ -172,14 +172,17 @@ impl SpriteBlend {
     }
 }
 
-/// The blend of a `@tmaterial` name. The names that blend by the picture's alpha are the engines' own; `opaque`,
-/// `default` and a name the engines do not know are solid (measured, Armada II and Roots; the others read from the
-/// executables, static). No name at all: additive, STA64's own rule. The interface's names (`interface`, `font`,
-/// `cursor`, `nofilter`) keep the alpha: the drawing of the interface's art asks for no blend here.
+/// The blend of a `@tmaterial` name. The names that blend by the picture's alpha are the engines' own. `default` is cut
+/// out at half alpha, which on a picture without an alpha channel covers what is behind; `opaque` and a name the
+/// engines do not know are solid whatever the picture holds (measured, Armada II and Roots; the others read from the
+/// executables, static). INTERIM: under `default` the originals do not cut a block-compressed picture (measured,
+/// Roots), and Armada I draws the solid names without their picture; see the TODO file. No name at all: additive,
+/// STA64's own rule. The interface's names (`interface`, `font`, `cursor`, `nofilter`) keep the alpha: the drawing of
+/// the interface's art asks for no blend here.
 pub fn sprite_blend(material: &str) -> SpriteBlend {
     match material.to_ascii_lowercase().as_str() {
         "additive" | "add_nomipf" | "" => SpriteBlend::Add,
-        "alphathreshold" => SpriteBlend::Cut,
+        "alphathreshold" | "default" => SpriteBlend::Cut,
         "translucent" => SpriteBlend::Half,
         "alpha" | "alpha_nof" | "wormhole" | "atmosphere" | "interface" | "font" | "cursor" | "nofilter" => SpriteBlend::Alpha,
         _ => SpriteBlend::Solid,
@@ -191,11 +194,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_blend_name_the_engines_do_not_blend_is_solid() {
-        for name in ["opaque", "default", "Default", "my_own_name"] {
+    fn a_blend_name_the_engines_do_not_blend_is_solid_and_default_is_cut_out() {
+        for name in ["opaque", "Opaque", "my_own_name"] {
             assert_eq!(sprite_blend(name), SpriteBlend::Solid, "{name}");
         }
         assert_eq!(SpriteBlend::Solid.fixed_alpha(), Some(255), "whatever the picture's alpha");
+        // `default` keeps the picture's alpha and cuts at one half, like `alphathreshold`: no square round a shape.
+        for name in ["default", "Default"] {
+            assert_eq!(sprite_blend(name), SpriteBlend::Cut, "{name}");
+        }
+        assert_eq!(SpriteBlend::Cut.fixed_alpha(), None);
         for name in ["alpha", "alpha_nof", "wormhole", "Atmosphere", "interface", "font"] {
             assert_eq!(sprite_blend(name), SpriteBlend::Alpha, "{name}");
         }
