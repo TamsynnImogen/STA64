@@ -2810,6 +2810,11 @@ const SHARED_AIMED: [sta_content::A1SpecialKind; 3] =
 /// [`unready_scene`] with an aimed special of `kind` in slot 0 and an own craft with a cloak at `x`, ready to order: the
 /// first waits have run out. Also what the special is aimed at.
 fn shared_scene(profile: Profile, kind: sta_content::A1SpecialKind, x: i32) -> (Sim, EntityId, EntityId, Target) {
+    shared_scene_with(profile, kind, x, 0, "")
+}
+
+/// [`shared_scene`] with ships of class `radius` and, unless it is empty, a tech `tree`; it may name the class `laboratory`.
+fn shared_scene_with(profile: Profile, kind: sta_content::A1SpecialKind, x: i32, radius: i32, tree: &str) -> (Sim, EntityId, EntityId, Target) {
     let mut aimed = WeaponDef::new("helper", "launcher", WeaponKind::Projectile);
     aimed.initial_shot_delay_modifier = Some(Fixed::ZERO);
     aimed.base.special = Some(true);
@@ -2825,10 +2830,20 @@ fn shared_scene(profile: Profile, kind: sta_content::A1SpecialKind, x: i32) -> (
     let gun = WeaponDef::new("gun", "gun", WeaponKind::Beam);
     let mut cloak = WeaponDef::new("veil", "cloakingdevice", WeaponKind::Beam);
     cloak.base.special = Some(true);
-    let db = ContentDb::builder().profile(profile).features(profile.features())
-        .unit(ship("caster", &["helper", "breach", "gun"])).unit(ship("target", &["veil"]))
+    let sized = |name: &str, mounts: &[&str]| {
+        let mut u = ship(name, mounts);
+        u.radius = fixed(radius);
+        u
+    };
+    let mut db = ContentDb::builder().profile(profile).features(profile.features())
+        .unit(sized("caster", &["helper", "breach", "gun"])).unit(sized("target", &["veil"])).unit(ship("laboratory", &[]))
         .weapon(aimed).weapon(breach).weapon(gun).weapon(cloak)
         .build().unwrap();
+    if !tree.is_empty() {
+        let (tree, warnings) = sta_content::TechTree::parse("fixture.tt", tree);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        db = db.with_tech_tree(tree);
+    }
     let mut sim = setup(db);
     let caster = spawn(&mut sim, "caster", 0, 0);
     let target = spawn(&mut sim, "target", 0, x);
@@ -2913,6 +2928,47 @@ fn a_shared_special_ordered_out_of_reach_closes_in() {
                 assert!(!sim.scripted.a1_special_pending(caster), "{label}: over");
                 assert!(sim.unit(caster).unwrap().pos.x > fixed(400), "{label}: it closed in");
             }
+        }
+    }
+}
+
+/// A shared special at a unit reaches as far as the family's own: both class radii count, and so does the height. The shot
+/// and the held order ask the same reach, so a ready one never hangs in it.
+#[test]
+fn a_shared_specials_shot_and_order_ask_the_same_reach() {
+    for profile in A2_FAMILY {
+        for kind in [sta_content::A1SpecialKind::EngineeringTeam, sta_content::A1SpecialKind::Gemini] {
+            let label = format!("{profile:?} {kind:?}");
+            // Beyond the range alone, within it and the radii: fired at once.
+            let (mut sim, caster, _, at) = shared_scene_with(profile, kind, 250, 40, "");
+            let out = sim.step(&[cast(0, caster, 0, at)]);
+            assert!(helped(&sim, &out, caster), "{label}: the radii count");
+            assert!(!sim.scripted.a1_special_pending(caster), "{label}: nothing waits");
+            // Within the range on the map plane, beyond it in height: closes in first.
+            let (mut sim, caster, target, at) = shared_scene(profile, kind, 150);
+            sim.units.get_mut(target).unwrap().pos.y = fixed(180);
+            let out = sim.step(&[cast(0, caster, 0, at)]);
+            assert!(!helped(&sim, &out, caster) && sim.scripted.a1_special_pending(caster), "{label}: the height counts");
+            assert!(helps_within(&mut sim, caster, 600), "{label}: closed in");
+            assert!(!sim.scripted.a1_special_pending(caster), "{label}: over");
+        }
+    }
+}
+
+/// The research is asked when the order is given: lost on the way, the shot still leaves, and the next order is refused.
+#[test]
+fn a_held_shared_special_fires_when_its_technology_is_lost_on_the_way() {
+    for profile in A2_FAMILY {
+        for kind in SHARED_AIMED {
+            let label = format!("{profile:?} {kind:?}");
+            let tree = "target.odf 0\nlaboratory.odf 0\nhelper.odf 1 laboratory.odf\n";
+            let (mut sim, caster, _, at) = shared_scene_with(profile, kind, 700, 0, tree);
+            let laboratory = spawn(&mut sim, "laboratory", 0, -300);
+            sim.step(&[cast(0, caster, 0, at)]);
+            assert!(sim.scripted.a1_special_pending(caster), "{label}: held");
+            assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Remove(laboratory)));
+            assert!(helps_within(&mut sim, caster, 600), "{label}: fired on arrival");
+            assert!(rejected(&sim.step(&[cast(0, caster, 0, at)])), "{label}: the next order");
         }
     }
 }
