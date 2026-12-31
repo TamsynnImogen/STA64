@@ -2,8 +2,8 @@
 
 The aimed specials the Armada II family shares with Armada I: a repair team, a ship copier, a stasis weapon. "Family":
 Armada II, Fleet Operations 3.x and 4, Roots. Evidence grade: read from the executables and the hooks, static (their order
-path asks no weapon class, so these follow the rule of every other aimed special); `regularWeaponDelay` is also measured
-in Armada I. In Armada I and Native only the row that names them changes.
+path asks no weapon class, so these follow the rule of every other aimed special); `regularWeaponDelay` is read
+from Armada I's own executable too (static) and measured there. In Armada I and Native only the row that names them changes.
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
