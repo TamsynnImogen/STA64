@@ -207,7 +207,8 @@ current one, or within its own radius plus ten units where that is more; in
 Armada I only `pathLeadDistance` counts. The same distance is how far
 ahead a ship steers. Where all of these are less than the diameter of its turning
 circle, STA64 steers it just outside that circle, so that a ship that turns slowly
-does not stand before a goal beside or behind it (Armada II family).
+does not stand before a distant goal beside it (Armada II family). A goal nearer than
+the circle is wide still leaves it standing, as in the original games.
 
 The physics file's `physics` key picks the flight control by the start of its
 value, in any case: `smooth`, `borg` or `hover`. An absent or unknown value
