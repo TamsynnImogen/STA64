@@ -441,7 +441,7 @@ impl StockShots<'_, '_> {
             ShotPath::Model if !matches!(model_flight, ModelFlight::TargetLerp) && spec.life > 0.0 => (spec.life * TICK_HZ as f32).max(1.0),
             _ => flight,
         };
-        let miss = content.0.rules().shots.beam_miss_lifetime.map(|m| m.to_f32() * TICK_HZ as f32);
+        let miss = content.0.rules().shots.miss_lifetime(content.0.profile()).map(|seconds| seconds * TICK_HZ as f32);
         let ribbon = spec.path == ShotPath::Ribbon;
         // A beam's flares (`stock_flares`): the muzzle flare of a class that carries `flareSprite`, the impact flare.
         let muzzle_flare = def

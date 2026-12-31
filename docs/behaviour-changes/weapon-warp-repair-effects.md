@@ -12,3 +12,4 @@ Evidence grade: read from the executables, static, unless a row says otherwise.
 | a model beam whose model names no material | Armada II, FO3, FO4, Roots | added to the scene (glowing) | drawn opaque, the file's own default | nothing in the original makes a beam additive |
 | `opaque`, `default` and unknown `@tmaterial` names on sprites and particles | all | blended by the picture's alpha | solid, whatever the alpha | the originals draw them solid (measured, Armada II and Roots) |
 | sprite animations on models (blinking, colour cycles, flipbooks, scrolling textures) | Armada II, FO3, FO4, Roots | real time: ran on in a pause, ignored the game speed | the game's clock; real time while a movie plays in the cinematic window | the original's clock |
+| `BEAM_MISS_LIFETIME` missing from `RTS_CFG.h` | Armada II, FO3, FO4, Roots | a beam that lost its target ended at once | drawn on for the engine's own short time, counted from the shot | the executables carry a default |

@@ -1,4 +1,4 @@
 file = "RTS_CFG.h"
 entry = "BEAM_MISS_LIFETIME"
 status = "partial"
-note = "Absent-value default is interim."
+note = "Left out, the Armada II family uses the engine's own time. What Armada I does then was not read: a beam that loses its target ends at once."

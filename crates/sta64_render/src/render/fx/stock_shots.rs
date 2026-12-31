@@ -21,9 +21,9 @@
 //!   stock here and checked per class in `weapons::spawn_fx`; `Effect::Weapons` is not.
 //! - **Sprite.** `Sprite` names a sprite of the whole sprite table (the includes followed); its
 //!   rectangle and flipbook are the table's. `spriteDuration` above 0 replaces the length of the
-//!   sprite's first animation channel (read from the executable, static). Which ordnance wins
-//!   when several name one sprite is INTERIM: the last in content order (the original's class
-//!   load order is not determined). All shots of one sprite show one flipbook frame, on the game
+//!   sprite's first animation channel (read from the executable, static). Of several
+//!   that name one sprite the last in content order wins; the original takes the class it loaded last, which changes from
+//!   match to match (docs/DIFFERENCES.md). All shots of one sprite show one flipbook frame, on the game
 //!   clock, which stands while the game is paused (measured).
 //! - **Material.** Unlit, texture times vertex colour, added to the frame exactly (the texture's
 //!   alpha darkens nothing; measured), depth test on, depth write off (the test measured; the
@@ -162,7 +162,7 @@ impl ShotSprite {
 }
 
 /// `spriteDuration` for `sprite` over all ordnance naming it: the last in content order wins
-/// (INTERIM: the original's load order is not determined). 0 counts as no override.
+/// (the original: the class loaded last, on demand; docs/DIFFERENCES.md). 0 counts as no override.
 pub fn duration_override<'a>(weapons: impl Iterator<Item = &'a WeaponDef>, sprite: &str) -> Option<f32> {
     weapons
         .filter(|w| w.look.sprite.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(sprite)))
@@ -362,7 +362,7 @@ pub struct StockShot {
     ignore_shield: bool,
     /// The weapon's `beneficial` flag (a beam that helps its target draws no hull impact where no shield is up).
     beneficial: bool,
-    /// `BEAM_MISS_LIFETIME` in ticks, when the header sets it.
+    /// `BEAM_MISS_LIFETIME` in ticks (`ShotCfg::miss_lifetime`).
     miss: Option<f32>,
     /// The firing hardpoint's node, and the target hardpoint chosen at fire, as entities of the posed
     /// models (found once, at fire; none where the model lacks the node).
