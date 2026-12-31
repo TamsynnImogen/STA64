@@ -15,8 +15,16 @@ use sta_assets::cfg_h::CfgH;
 use sta_content::def::LogOrigin;
 use sta_content::{ContentDb, Profile};
 
+use sta_content::admirals_log::individual::BuildSort;
+use sta_sim::view::Relation;
+
 use super::*;
-use report::ShipEnd;
+use report::{SecondLine, ShipEnd};
+
+/// Sorted by `key`, the most first.
+fn most(key: SortKey) -> BuildSort {
+    BuildSort { key, ascending: false }
+}
 
 fn fixture() -> Arc<ContentDb> {
     fixture_for(Profile::Sta2Classic)
@@ -824,7 +832,10 @@ fn ships_record_how_they_came_and_ended_and_the_filter_uses_the_class_word() {
     assert_eq!(ships.len(), 4, "the ships of the other seat are not listed");
     let by_born: Vec<_> = ships.iter().map(|s| (s.built, s.end.is_some())).collect();
     assert_eq!(by_born.iter().filter(|(built, _)| *built).count(), 1);
-    assert!(ships.iter().any(|s| matches!(&s.end, Some((_, ShipEnd::Destroyed(Some(by)))) if by == "Player 2")));
+    let lost = ships.iter().find(|s| matches!(s.end, Some((_, ShipEnd::Destroyed(_))))).expect("the lost ship");
+    // Before: the entry named the side alone.
+    assert!(matches!(&lost.end, Some((_, ShipEnd::Destroyed(Some(by)))) if by.side == "Player 2" && by.name.is_empty() && by.class == lost.class));
+    assert_eq!(lost.line_count(), 4, "its heading, how it came, and two lines for its end");
     assert!(ships.iter().any(|s| matches!(s.end, Some((_, ShipEnd::Recycled)))));
     assert_eq!(ships[0].creation_key, report::DEFAULT_CREATION_LABEL, "the engine's default key when the race names none");
     assert_eq!(ships[0].base, "fx_cruiser");
@@ -1016,7 +1027,7 @@ fn a_registered_replacement_opens_a_built_entry_and_leaves_the_old_one_without_a
         report.refresh(&after, &db, false);
         assert_eq!(entries(&report), [("fx_cruiser".into(), LogOrigin::Built, "open"), (OTHER.into(), origin, "open")]);
         assert_eq!(report.ships(PlayerId(0), 0)[1].line_count(), if matches!(origin, LogOrigin::Taken | LogOrigin::Assimilated) { 1 } else { 2 });
-        let built = report.build_rows(PlayerId(0), SortKey::Built);
+        let built = report.build_rows(PlayerId(0), most(SortKey::Built));
         assert_eq!(built.iter().map(|r| (r.built, r.lost)).collect::<Vec<_>>(), [(1, 0), (1, 0)], "the engine counts entries");
         // Retired later, the new ship is recycled like any other.
         let gone = swap_world(2, vec![ship_view(&db, 2, 1)], &rows);
@@ -1121,7 +1132,7 @@ fn ships_the_engine_changes_end_and_start_with_the_same_word() {
         let (gone, came): (Vec<_>, Vec<_>) = entries(&report).into_iter().partition(|e| e.0 == "fx_cruiser");
         assert_eq!((gone.len(), came.len()), (old.len(), new.len()));
         assert!(gone.iter().all(|e| e.2 == "became") && came.iter().all(|e| e.1 == how && e.2 == "open"), "{how:?}");
-        assert_eq!(report.build_rows(PlayerId(0), SortKey::Built).iter().map(|r| r.built).sum::<u32>(), (old.len() + new.len()) as u32);
+        assert_eq!(report.build_rows(PlayerId(0), most(SortKey::Built)).iter().map(|r| r.built).sum::<u32>(), (old.len() + new.len()) as u32);
     }
 }
 
@@ -1178,7 +1189,7 @@ fn build_rows_sort_and_a_later_loss_is_another_battle() {
     assert_eq!(e.rating, Some(100));
     assert_eq!(e.versus, [("Player 1".to_owned(), 3, 0)]);
     assert_eq!(report.effectiveness(PlayerId(0)).rating, Some(0));
-    assert_eq!(report.build_rows(PlayerId(0), SortKey::Lost)[0].lost, 3);
+    assert_eq!(report.build_rows(PlayerId(0), most(SortKey::Lost))[0].lost, 3);
 }
 
 /// A mount with the layout and the given pictures (each a plain picture of its size).
@@ -1301,7 +1312,7 @@ fn a_ship_boarders_took_changes_lists() {
         assert!(matches!(&ended[..], [(1, ShipEnd::Taken(by, h))] if by == "Player 2" && *h == how), "{race}");
         let list = report.ships(PlayerId(1), 0);
         assert_eq!(list.iter().map(|s| (s.origin, s.end.is_some())).collect::<Vec<_>>(), [(LogOrigin::Built, false), (how, false)]);
-        assert_eq!(report.build_rows(PlayerId(1), SortKey::Built)[0].built, 2, "every entry counts as built");
+        assert_eq!(report.build_rows(PlayerId(1), most(SortKey::Built))[0].built, 2, "every entry counts as built");
         assert_eq!(report.battle_rows(PlayerId(0)).iter().map(|r| (r.own, r.enemy)).collect::<Vec<_>>(), [(1, 0)], "a loss of the battle");
         // Taken back, and lost for good: each time it is another entry.
         let ours = world(2, units(0));
@@ -1415,7 +1426,7 @@ fn a_ship_taken_and_destroyed_in_one_tick_is_the_new_owners_loss() {
     let after = world(1, before.units.iter().filter(|u| u.id != EntityId(3)).cloned().collect());
     report.observe(&before, &after, &[SimEvent::Boarded { id: EntityId(3), by: PlayerId(1), race: "fx".into() }, killed(3, 1)], &db);
     report.refresh(&after, &db, false);
-    let lost = |report: &Report, id| report.build_rows(PlayerId(id), SortKey::Built).iter().map(|r| r.lost).sum::<u32>();
+    let lost = |report: &Report, id| report.build_rows(PlayerId(id), most(SortKey::Built)).iter().map(|r| r.lost).sum::<u32>();
     assert_eq!((lost(&report, 0), lost(&report, 1)), (0, 1));
     assert_eq!(entries(&report)[1].2, "taken");
     assert!(matches!(report.ships(PlayerId(1), 0)[1].end, Some((1, ShipEnd::Destroyed(Some(_))))));
@@ -1435,7 +1446,7 @@ fn a_ship_that_was_never_built_is_listed_in_the_tick_it_comes() {
     report.observe(&came, &lost, &[killed(5, 2)], &db);
     report.refresh(&lost, &db, false);
     assert_eq!(entries(&report).iter().map(|e| e.2).collect::<Vec<_>>(), ["open", "open", "open", "destroyed"]);
-    assert_eq!(report.build_rows(PlayerId(0), SortKey::Built)[0].built, 4);
+    assert_eq!(report.build_rows(PlayerId(0), most(SortKey::Built))[0].built, 4);
 }
 
 /// Boarders take a ship and it becomes another class for its new owner in the same tick: the new entry goes on.
@@ -1450,4 +1461,258 @@ fn a_taken_ship_that_changes_class_goes_on_under_its_new_entry() {
     assert_eq!(entries(&report)[1].2, "taken");
     let list = report.ships(PlayerId(1), 0);
     assert_eq!(list.iter().map(|s| (s.origin, s.end.is_some())).collect::<Vec<_>>(), [(LogOrigin::Built, false), (LogOrigin::Taken, false)]);
+}
+
+// How the log looks (fix/admirals-log-look). Every name and number is invented.
+
+fn press(app: &mut App, want: impl Fn(&Action) -> bool) {
+    let button = {
+        let mut q = app.world_mut().query::<(Entity, &Action)>();
+        q.iter(app.world()).find(|(_, a)| want(a)).map(|(e, _)| e).expect("button drawn")
+    };
+    click(app, button);
+}
+
+#[test]
+fn a_second_press_on_a_build_column_turns_the_order_round_and_another_column_keeps_the_direction() {
+    let mut app = open_screen(Profile::Sta2Classic, Tab::Build);
+    let sort = |app: &App| app.world().resource::<AdmiralsLog>().dialog.as_ref().unwrap().sort;
+    assert_eq!(sort(&app), BuildSort { key: SortKey::Stardate, ascending: true }, "the screen opens by date, earliest first");
+    press(&mut app, |a| matches!(a, Action::Sort(SortKey::Stardate)));
+    // Before: a press only chose the column.
+    assert_eq!(sort(&app), BuildSort { key: SortKey::Stardate, ascending: false });
+    press(&mut app, |a| matches!(a, Action::Sort(SortKey::Lost)));
+    assert_eq!(sort(&app), BuildSort { key: SortKey::Lost, ascending: false });
+    press(&mut app, |a| matches!(a, Action::Sort(SortKey::Lost)));
+    assert_eq!(sort(&app), BuildSort { key: SortKey::Lost, ascending: true });
+}
+
+#[test]
+fn a_player_buttons_second_line_follows_the_kind_of_match() {
+    let db = fixture();
+    let player = |id: u8, team: u8, relations: &[(u8, Relation)]| PlayerView {
+        team: TeamId(team), relations: relations.iter().map(|&(id, r)| (PlayerId(id), r)).collect(), ..seat(id, false)
+    };
+    // Seats 0 and 1 share a team, seat 2 stands alone.
+    let teams = WorldView { players: vec![
+        player(0, 4, &[(1, Relation::Ally), (2, Relation::Enemy)]), player(1, 4, &[]), player(2, 7, &[]),
+    ], ..default() };
+    let mut report = Report::new(&teams, &db, "t".into(), PlayerId(0), None, None);
+    // Before: every match showed the team.
+    assert_eq!([0, 1, 2].map(|id| report.second_line(PlayerId(id))), [SecondLine::Team(5), SecondLine::Team(5), SecondLine::Team(8)]);
+    report.campaign = true;
+    let standing = |r| SecondLine::Standing(Some(r));
+    assert_eq!([0, 1, 2].map(|id| report.second_line(PlayerId(id))), [standing(Relation::Ally), standing(Relation::Ally), standing(Relation::Enemy)],
+        "a campaign mission says how each side stands to the player");
+    // A match without teams does so too, whatever it is.
+    let alone = WorldView { players: vec![player(0, 0, &[(1, Relation::Neutral), (2, Relation::Ally)]), player(1, 1, &[]), player(2, 2, &[])], ..default() };
+    let report = Report::new(&alone, &db, "t".into(), PlayerId(0), None, None);
+    assert_eq!([1, 2].map(|id| report.second_line(PlayerId(id))), [standing(Relation::Neutral), standing(Relation::Ally)]);
+    let watcher = Report::new(&alone, &db, "t".into(), PlayerId(9), None, None);
+    assert_eq!(watcher.second_line(PlayerId(1)), SecondLine::Standing(None), "the local player has no seat");
+}
+
+#[test]
+fn the_second_line_has_a_text_of_its_own_for_every_standing() {
+    let keys: Vec<_> = [
+        SecondLine::Team(3), SecondLine::Standing(Some(Relation::Ally)), SecondLine::Standing(Some(Relation::Neutral)),
+        SecondLine::Standing(Some(Relation::Enemy)), SecondLine::Standing(None),
+    ].map(stock::second_line_label).to_vec();
+    assert_eq!(keys.iter().map(|k| k.2).collect::<Vec<_>>(), [Some(3), None, None, None, None], "only the team line has a number");
+    let mut names: Vec<_> = keys.iter().map(|k| k.0).collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), 5);
+}
+
+#[test]
+fn a_mods_own_picture_comes_before_the_png_of_the_game_below_it() {
+    let files = || stock::candidates("art/one.bmp", true);
+    // Mount 0 is the mod, mount 1 the game.
+    let mount = |bmp: Option<usize>, png: Option<usize>| move |file: &str| if file.ends_with(".png") { png } else { bmp };
+    // Before: the `.png` was looked for in every mount first.
+    assert_eq!(stock::by_mount(files(), mount(Some(0), Some(1))), ["art/one.bmp", "art/one.png"]);
+    assert_eq!(stock::by_mount(files(), mount(Some(0), Some(0))), ["art/one.png", "art/one.bmp"], "at one place the .png is tried first");
+    assert_eq!(stock::by_mount(files(), mount(Some(1), Some(0))), ["art/one.png", "art/one.bmp"]);
+    assert_eq!(stock::by_mount(files(), mount(Some(1), None)), ["art/one.bmp"]);
+    assert!(stock::by_mount(files(), mount(None, None)).is_empty());
+}
+
+#[test]
+fn a_lost_ships_entry_names_the_craft_that_destroyed_it() {
+    let db = named_fixture();
+    let units = || vec![ship_view(&db, 1, 0), ship_view(&db, 2, 1), ship_view(&db, 3, 1)];
+    let before = named(swap_world(0, units(), &[]), &[(2, 1, 0)], &[]);
+    let mut report = Report::new(&before, &db, "Test".into(), PlayerId(1), None, None);
+    let after = named(swap_world(1, vec![ship_view(&db, 1, 0)], &[]), &[], &[]);
+    // The first falls to a craft, the second to nothing the log knows.
+    report.observe(&before, &after, &[killed(2, 1), SimEvent::Destroyed { id: EntityId(3), by: None, cause: Removal::Exploded }], &db);
+    let lost = report.ships(PlayerId(1), 0);
+    let class = lost[0].class.clone();
+    assert!(matches!(&lost[0].end, Some((1, ShipEnd::Destroyed(Some(by)))) if by.name.is_empty() && by.class == class && by.side == "Player 1"));
+    assert!(matches!(&lost[1].end, Some((1, ShipEnd::Destroyed(None)))));
+    assert_eq!((lost[0].line_count(), lost[1].line_count()), (4, 3), "the killer's class and side take a line of their own");
+    // A killer with a name of its own is named by it, and a save keeps it.
+    let named_killer = named(swap_world(0, units(), &[]), &[(1, 0, 0)], &[]);
+    let mut report = Report::new(&named_killer, &db, "Test".into(), PlayerId(1), None, None);
+    report.observe(&named_killer, &after, &[killed(2, 1)], &db);
+    let saved = SavedLog::read(&serde_json::from_str(&serde_json::to_string(report.save().json()).unwrap()).unwrap()).expect("a log");
+    let mut loaded = Report::new(&after, &db, "Test".into(), PlayerId(1), None, None);
+    loaded.restore(&saved, &db);
+    for log in [&report, &loaded] {
+        assert!(matches!(&log.ships(PlayerId(1), 0)[0].end, Some((_, ShipEnd::Destroyed(Some(by)))) if by.name == "Alder"));
+    }
+}
+
+#[test]
+fn the_killers_lines_are_its_name_or_class_and_then_class_and_side_set_in() {
+    let [first, second] = stock::killer_lines("Sunk by  ", "Quillon", "Sloop", "Ada", "1:05");
+    assert_eq!(first, "Sunk by Quillon 1:05");
+    assert_eq!(second.trim_start(), "(Sloop, Ada)");
+    assert!(second.starts_with(' '), "set in under the line above");
+    assert_eq!(stock::killer_lines("Sunk by", "", "Sloop", "Ada", "1:05")[0], "Sunk by Sloop 1:05", "without a name of its own: its class");
+}
+
+#[test]
+fn the_themed_dialog_and_the_text_export_list_the_ships_by_name() {
+    let db = named_fixture();
+    let before = named(swap_world(0, vec![ship_view(&db, 1, 0), ship_view(&db, 2, 0), ship_view(&db, 3, 1)], &[]), &[(1, 1, 0)], &[]);
+    let mut report = Report::new(&before, &db, "Test".into(), PlayerId(0), None, None);
+    let after = named(swap_world(u64::from(sta_core::TICK_HZ) * 65, vec![ship_view(&db, 1, 0), ship_view(&db, 3, 1)], &[]), &[(1, 1, 0)], &[]);
+    report.observe(&before, &after, &[killed(2, 3)], &db);
+    let class = report.ships(PlayerId(0), 0)[0].class.clone();
+    let rows = report.rows(Tab::Ships, PlayerId(0));
+    // Before: one row per class with its counts.
+    assert_eq!(rows.iter().map(|r| r.0.clone()).collect::<Vec<_>>(), [format!("Birch ({class})"), class.clone()], "a ship without a name goes by its class");
+    assert_eq!(rows[0].1, "from 0:00");
+    assert!(rows[1].1.contains("destroyed by") && rows[1].1.contains("Player 2") && rows[1].1.ends_with("1:05"), "{}", rows[1].1);
+    assert!(report.text().contains(&format!("Birch ({class})")));
+    // The Tally rows of this look stay per unit type.
+    assert_eq!(report.rows(Tab::Tally, PlayerId(0)).len(), 1);
+}
+
+#[test]
+fn tally_has_a_row_per_ship_class_named_from_the_string_table_and_draws_them_all() {
+    // The first row lies below `bottomY`: the screen has no such limit.
+    let layout = SCREEN_LAYOUT.replace("bottomY = 190", "bottomY = 60");
+    let strings = Strings::from_game("en", "\"Scout\" \"Runabout\"\n").with_labels("admiral_log {\n+ kills_with {Sunk}\n}\n");
+    let mut app = app_with(Profile::Fo4, |app| {
+        app.insert_resource(layout_mount_with(&layout)).insert_resource(crate::shared::ui_profile::UiProfile::Armada2).insert_resource(strings);
+    });
+    let db = fixture_for(Profile::Fo4);
+    // Two unit types of one class word (the fixture's units name none: the smallest-craft word).
+    let world = swap_world(0, vec![ship_view(&db, 1, 0), scout(&db, 2, 0), ship_view(&db, 3, 0)], &[]);
+    let report = Report::new(&world, &db, "Test".into(), PlayerId(0), None, None);
+    let rows = report.tally_rows(PlayerId(0));
+    // Before: one row per unit type, under the unit's name.
+    assert_eq!(rows.iter().map(|r| (r.class.as_str(), r.built)).collect::<Vec<_>>(), [("Scout", 3)]);
+    {
+        let mut log = app.world_mut().resource_mut::<AdmiralsLog>();
+        log.current = Some(report);
+        log.open(OpenLog::Current);
+        log.dialog.as_mut().unwrap().tab = Tab::Tally;
+    }
+    app.update();
+    let texts: Vec<String> = app.world_mut().query::<&crate::render::sprite_font::SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect();
+    assert!(texts.iter().any(|t| t == "Runabout"), "the class row is drawn, by its text in the string table: {texts:?}");
+    assert!(texts.iter().any(|t| t == "Sunk"), "the header from the label file: {texts:?}");
+    assert!(texts.iter().any(|t| t == "Class"), "STA64's own word where the label file has none: {texts:?}");
+}
+
+#[test]
+fn the_ships_filters_and_the_build_list_take_their_texts_from_the_install() {
+    for tab in [Tab::Ships, Tab::Build] {
+        let db = fixture();
+        let world = swap_world(0, vec![ship_view(&db, 1, 0)], &[]);
+        let report = Report::new(&world, &db, "Test".into(), PlayerId(0), None, None);
+        // The class as its ODF names it is a key of the string table here.
+        let class = report.ships(PlayerId(0), 0)[0].class.clone();
+        let strings = Strings::from_game("en", &format!("\"ADLOG_FILTER_DESTROYER\" \"Escorts\"\n\"{class}\" \"Longboat\"\n"))
+            .with_labels("admiral_log {\n+ num_lost {Gone down}\n}\n");
+        let mut app = app_with(Profile::Sta2Classic, |app| {
+            app.insert_resource(layout_mount_with(SCREEN_LAYOUT)).insert_resource(crate::shared::ui_profile::UiProfile::Armada2).insert_resource(strings);
+        });
+        {
+            let mut log = app.world_mut().resource_mut::<AdmiralsLog>();
+            log.current = Some(report);
+            log.open(OpenLog::Current);
+            log.dialog.as_mut().unwrap().tab = tab;
+        }
+        app.update();
+        let texts: Vec<String> = app.world_mut().query::<&crate::render::sprite_font::SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect();
+        if tab == Tab::Ships {
+            assert!(texts.iter().any(|t| t == "Escorts"), "{texts:?}");
+            assert!(texts.iter().any(|t| t == "All"), "the first button keeps STA64's word: {texts:?}");
+        } else {
+            assert!(texts.iter().any(|t| t == "Gone down"), "a sort button shows its column's header: {texts:?}");
+            assert!(texts.iter().any(|t| t == "Longboat"), "before: the class as the ODF writes it: {texts:?}");
+        }
+    }
+}
+
+#[test]
+fn the_slider_is_taken_by_a_press_on_it_and_follows_the_pointer_on_the_bar_only() {
+    // A bar 100 high with a slider of 20 at its top, over five lines of list.
+    let line = sta_content::admirals_log::individual::LINE_HEIGHT;
+    let track = ScrollTrack { height: 100, tab_top: 0, tab_height: 20, max: 5 * line };
+    let at = |y: f32| Some(Vec2::new(0.0, y / 100.0 - 0.5));
+    assert_eq!(drag(None, true, true, at(50.0), &track, 0), (None, None), "a press beside the slider takes nothing");
+    assert_eq!(drag(None, true, false, at(10.0), &track, 0), (None, None), "nor does a held button that comes over it");
+    let (grab, to) = drag(None, true, true, at(10.0), &track, 0);
+    assert!(grab.is_some_and(|g| (g.at - 10.0).abs() < 0.01 && g.scroll == 0) && to.is_none(), "{grab:?} {to:?}");
+    // 80 pixels of travel over five lines: 16 pixels a line.
+    assert_eq!(drag(grab, true, false, at(25.0), &track, 0), (grab, None), "less than a line");
+    assert_eq!(drag(grab, true, false, at(43.0), &track, 0), (grab, Some(2 * line)));
+    assert_eq!(drag(grab, true, false, at(43.0), &track, 2 * line), (grab, None), "nothing new to write");
+    assert_eq!(drag(grab, true, false, Some(Vec2::new(0.9, 0.3)), &track, 2 * line), (grab, None), "off the bar the list stays");
+    assert_eq!(drag(grab, true, false, None, &track, 2 * line), (grab, None), "as while the pointer is not known");
+    assert_eq!(drag(grab, true, false, at(99.0), &track, 2 * line), (grab, Some(5 * line)));
+    assert_eq!(drag(grab, false, false, at(99.0), &track, 5 * line), (None, None), "let go");
+}
+
+#[test]
+fn the_scroll_bar_of_a_list_knows_where_its_slider_stands() {
+    let mut app = open_screen(Profile::Sta2Classic, Tab::Ships);
+    let mut q = app.world_mut().query::<(&ScrollTrack, &Node, &bevy::ui::RelativeCursorPosition)>();
+    let (track, node, _) = q.single(app.world()).expect("one scroll area");
+    assert_eq!((track.height, track.tab_top), (94, 0));
+    assert_eq!((node.left, node.top, node.height), (px(280), px(56), px(94)));
+    let mut app = open_screen(Profile::Sta2Classic, Tab::Tally);
+    assert_eq!(app.world_mut().query::<&ScrollTrack>().iter(app.world()).count(), 0, "Tally has no scroll bar");
+}
+
+/// A log of a save made before the killers were kept has no such field: it loads, and its lost ships say that
+/// nothing is known of what destroyed them. A saved killer of a class that no entry, tally or history line of the
+/// log has is still named by its class after the load.
+#[test]
+fn a_log_saved_without_killers_loads_and_a_saved_killer_keeps_its_class() {
+    let db = named_fixture();
+    let before = named(swap_world(0, vec![ship_view(&db, 1, 0), ship_view(&db, 2, 1)], &[]), &[], &[]);
+    let after = named(swap_world(1, vec![ship_view(&db, 1, 0)], &[]), &[], &[]);
+    let mut report = Report::new(&before, &db, "Test".into(), PlayerId(1), None, None);
+    report.observe(&before, &after, &[killed(2, 1)], &db);
+    let mut json: serde_json::Value = serde_json::from_str(&serde_json::to_string(report.save().json()).unwrap()).unwrap();
+    // The killer's class becomes one the rest of the log does not hold.
+    let frigate = serde_json::to_value(db.key(OTHER).unwrap()).unwrap();
+    let frigate_class = Report::new(&swap_world(0, vec![scout(&db, 9, 0)], &[]), &db, "Test".into(), PlayerId(0), None, None)
+        .ships(PlayerId(0), 0)[0].class.clone();
+    assert_ne!(frigate_class, "Unit");
+    for ship in json["ships"].as_array_mut().expect("the ships, as pairs") {
+        if let Some(killer) = ship[1].get_mut("killer").filter(|k| !k.is_null()) { killer["def"] = frigate.clone(); }
+    }
+    let mut loaded = Report::new(&after, &db, "Test".into(), PlayerId(1), None, None);
+    loaded.restore(&SavedLog::read(&json).expect("a log"), &db);
+    assert!(matches!(&loaded.ships(PlayerId(1), 0)[0].end, Some((1, ShipEnd::Destroyed(Some(by)))) if by.class == frigate_class && by.side == "Player 1"));
+    // Without the field, as an older build wrote the log.
+    let mut stripped = 0;
+    for ship in json["ships"].as_array_mut().expect("the ships, as pairs") {
+        stripped += usize::from(ship[1].as_object_mut().expect("a ship").remove("killer").is_some());
+    }
+    assert_eq!(stripped, 2, "every ship is written with the field");
+    let old = SavedLog::read(&json).expect("an older log is still a log");
+    let mut loaded = Report::new(&after, &db, "Test".into(), PlayerId(1), None, None);
+    loaded.restore(&old, &db);
+    let lost = loaded.ships(PlayerId(1), 0);
+    assert!(matches!(&lost[0].end, Some((1, ShipEnd::Destroyed(None)))), "the ship is still lost, by nothing the log knows");
+    assert_eq!(lost[0].line_count(), 3);
 }

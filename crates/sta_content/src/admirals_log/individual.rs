@@ -81,6 +81,26 @@ const WORDS: [(&str, ShipClass); 13] = [
 ];
 
 impl ShipClass {
+    /// The string-table key of the class's name, which the Tally screen shows (lookup names; read from the
+    /// executable, static).
+    pub fn text_key(self) -> &'static str {
+        match self {
+            ShipClass::Assault => "Assault",
+            ShipClass::Battleship => "Battleship",
+            ShipClass::Cruiser => "Cruiser",
+            ShipClass::Destroyer => "Destroyer",
+            ShipClass::Frigate => "Frigate",
+            ShipClass::Scout => "Scout",
+            ShipClass::Cargo => "Cargo",
+            ShipClass::Colony => "Colony",
+            ShipClass::Construction => "Construction",
+            ShipClass::Mining => "Mining",
+            ShipClass::Repair => "Repair",
+            ShipClass::Special => "Special",
+            ShipClass::Station => "Station",
+        }
+    }
+
     /// The class of a craft: an absent or unknown word is the smallest-craft word (an unknown word
     /// keeps the previous value, which here is that default, I), and a starbase is the station word
     /// whatever the ODF says.
@@ -162,12 +182,27 @@ pub fn scroll_max(content_end: i32, window_top: i32, window_bottom: i32) -> i32 
     content_end.saturating_sub(window_bottom.max(window_top)).max(0)
 }
 
-/// The slider's rectangle: its own size, centred across the scroll area, as far down the area as the
-/// offset is down the content (INTERIM: the engine's slider placement is not traced, I).
+/// The slider's rectangle: its own size, centred across the scroll area. The bar's value is the first line shown and
+/// its range the lines that can be scrolled, and the slider stands at value times (area height less slider height)
+/// over that range (read from the executable, static). Offsets here are in pixels, a line being [`LINE_HEIGHT`], which
+/// gives the same place.
 pub fn scroll_tab(area: Rect, tab_w: i32, tab_h: i32, offset: i32, max: i32) -> Rect {
     let travel = (area.h - tab_h).max(0);
     let down = if max > 0 { (i64::from(travel) * i64::from(offset.clamp(0, max)) / i64::from(max)) as i32 } else { 0 };
     Rect { x: area.x + (area.w - tab_w) / 2, y: area.y + down, w: tab_w, h: tab_h }
+}
+
+/// The scroll offset after the slider was dragged `dragged` pixels down (up when negative) from where it was taken
+/// at offset `start`: the value changes by the dragged pixels over the pixels the slider travels per line, in whole
+/// lines (read from the executable, static; that the part of a line is dropped is inferred, I).
+pub fn scroll_dragged(start: i32, dragged: i32, area_h: i32, tab_h: i32, max: i32) -> i32 {
+    let travel = i64::from((area_h - tab_h).max(0));
+    let max = max.max(0);
+    // The lines that can be scrolled, a cut one counted whole.
+    let lines_max = i64::from((max + LINE_HEIGHT - 1) / LINE_HEIGHT);
+    if travel == 0 || lines_max == 0 { return start.clamp(0, max); }
+    let lines = (i64::from(dragged) * lines_max / travel) as i32;
+    start.saturating_add(lines.saturating_mul(LINE_HEIGHT)).clamp(0, max)
 }
 
 /// A scroll bar's three rectangles.
@@ -325,11 +360,12 @@ impl IndividualLayout {
     }
 }
 
-/// The Build screen's sort keys, in button order.
+/// The Build screen's sort keys, in button order. The screen opens sorted by the date (read from the executable,
+/// static).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SortKey {
-    #[default]
     Class,
+    #[default]
     Stardate,
     Built,
     Lost,
@@ -337,6 +373,28 @@ pub enum SortKey {
 
 impl SortKey {
     pub const ALL: [SortKey; 4] = [SortKey::Class, SortKey::Stardate, SortKey::Built, SortKey::Lost];
+}
+
+/// What the Build screen is sorted by. It opens by the date, ascending. A press on the button of the column it is
+/// sorted by turns the direction round; a press on another sorts by that column in the direction it has, which is
+/// not set back (read from the executable, static).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuildSort {
+    pub key: SortKey,
+    pub ascending: bool,
+}
+
+impl Default for BuildSort {
+    fn default() -> Self {
+        BuildSort { key: SortKey::default(), ascending: true }
+    }
+}
+
+impl BuildSort {
+    /// The sorting after a press on the button of `key`.
+    pub fn pressed(self, key: SortKey) -> BuildSort {
+        BuildSort { key, ascending: if key == self.key { !self.ascending } else { self.ascending } }
+    }
 }
 
 /// One row of the Build table.
@@ -349,17 +407,19 @@ pub struct BuildRow {
     pub lost: u32,
 }
 
-/// Sorts the rows by a key: class by name, stardate earliest first, built and lost most first;
-/// ties by class name. INTERIM: the engine's directions and whether a second click reverses them
-/// are not established (N).
-pub fn sort_rows(rows: &mut [BuildRow], key: SortKey) {
+/// Sorts the rows by a key: class by name, the others by their number, smallest first when ascending and largest
+/// first otherwise (read from the executable, static). Rows that are equal by the key stand by class name, whatever
+/// the direction (STA64's own rule: the engine's order of equal rows is not read, N).
+pub fn sort_rows(rows: &mut [BuildRow], sort: BuildSort) {
     rows.sort_by(|a, b| {
-        let by_key = match key {
-            SortKey::Class => std::cmp::Ordering::Equal,
+        let by_name = a.class.to_lowercase().cmp(&b.class.to_lowercase());
+        let by_key = match sort.key {
+            SortKey::Class => by_name,
             SortKey::Stardate => a.stardate.cmp(&b.stardate),
-            SortKey::Built => b.built.cmp(&a.built),
-            SortKey::Lost => b.lost.cmp(&a.lost),
+            SortKey::Built => a.built.cmp(&b.built),
+            SortKey::Lost => a.lost.cmp(&b.lost),
         };
-        by_key.then_with(|| a.class.to_lowercase().cmp(&b.class.to_lowercase()))
+        let by_key = if sort.ascending { by_key } else { by_key.reverse() };
+        by_key.then(by_name)
     });
 }
