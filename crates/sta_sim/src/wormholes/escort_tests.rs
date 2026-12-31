@@ -266,6 +266,17 @@ fn hook_fighters_go_into_the_gate_after_their_carrier() {
     }
 }
 
+/// A carrier at rest beside a gate: its fighters circle past the gate and are not taken in.
+#[test]
+fn circling_fighters_do_not_fall_into_a_gate_beside_their_carrier() {
+    for profile in A2_FAMILY.into_iter().filter(|p| p.has_fo_hook()) {
+        let d = wasp_db(profile);
+        let (mut sim, carrier, _) = escort(&d, "fx_wasp");
+        sim.edit_position(carrier, v(NEAR.0 - 150, 0));
+        assert!(step_through(&mut sim, HZ * 60).is_empty(), "{profile:?}");
+    }
+}
+
 /// The engines have an order of their own for it, which Roots' mission fleets react to.
 #[test]
 fn a_players_order_onto_a_gate_is_reported_as_one() {

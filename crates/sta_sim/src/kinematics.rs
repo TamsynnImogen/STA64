@@ -691,7 +691,12 @@ impl Sim {
         };
         let flows = model.flows_through_waypoints();
         let stock_gates = self.a2_gate_transit();
-        let pace_caps = self.group_pace_caps(caps);
+        let mut pace_caps = self.group_pace_caps(caps);
+        // Armada II family guards ahead of their station (`orders::guard`).
+        if !self.scripted.guard_tick.pace.is_empty() {
+            pace_caps.extend(self.scripted.guard_tick.pace.iter().map(|&(id, speed)| (id, crate::group::pace::PaceCap::MaxSpeeds { impulse: Some(speed), warp: None })));
+            pace_caps.sort_by_key(|c| c.0);
+        }
         self.step_drifting_spin();
         let db = self.content.as_deref();
         let armada_one = db.is_some_and(|db| db.profile() == Profile::Sta1Classic);
