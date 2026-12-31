@@ -936,7 +936,7 @@ fn run_voices(
                         && !u.flags.contains(sta_sim::view::UnitFlags::DYING)
                 }).and_then(|u| db.unit(u.def)).and_then(|d| match sta_sim::world::EntityKind::of_def(d) {
                     sta_sim::world::EntityKind::Craft => Some(VoiceTopic::RepairTargetShip),
-                    sta_sim::world::EntityKind::Station if sta_sim::context::looks_damaged(view, target) || !sta_sim::context::repair_yard_for(db, view, me, target) => {
+                    sta_sim::world::EntityKind::Station if sta_sim::context::looks_damaged(db, view, target) || !sta_sim::context::repair_yard_for(db, view, me, target) => {
                         Some(VoiceTopic::RepairTargetStation)
                     }
                     _ => None,

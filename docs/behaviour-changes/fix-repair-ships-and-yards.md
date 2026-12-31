@@ -2,7 +2,9 @@
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
-| What a repair ship repairs | Sta2Classic, Fo3, FleetOps4, Fo4 | Ships only | Own and allied stations too, by order and on its own; a damaged repair yard is repaired, a whole one takes the repair ship in for its own repair | Read from the executable, static |
+| What a repair ship repairs | Sta2Classic, Fo3, FleetOps4, Fo4 | Ships only | Own and allied stations too, by order and on its own | Read from the executable, static |
+| A repair ship ordered to a repair yard | Sta2Classic, Fo3, FleetOps4, Fo4 | Always docked there | Repairs a damaged yard, docks at a whole one for its own repair | Ours: one order means both |
+| A repair ship that cannot get within beam range of a target at rest | all | Kept trying for ever | Beams a station from as near as it gets; otherwise its order ends after a minute without headway, and on its own it leaves that target out | Ours: ships go round solids here |
 | `repairRate` left out | Sta2Classic, Fo3, FleetOps4, Fo4 | The repair ship repaired nothing | 0.2 | The engine's default (read from the executable and the hooks, static) |
 | A repair ship that waits for its target at medium movement autonomy | Fo4 | Flew on to its last approach point when its autonomy was lowered on the way | Stops | Not read; it does not close in at that autonomy |
 | A system that is off and that no hit destroyed | Sta2Classic, Fo3, FleetOps4, Fo4 | Back on with its first mended point | Back on once it is whole and no timer or script holds it | Read from the executable, static |

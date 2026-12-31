@@ -47,6 +47,7 @@
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed};
 
+use crate::combat::system_rules::SystemSwitch;
 use crate::command::{Order, Target, TradeAction};
 use crate::repair::rules::{RepairShipRules, YardOwner, YardRules};
 use crate::view::{Relation, UnitFlags, WorldView};
@@ -149,7 +150,7 @@ pub fn takers(db: Option<&ContentDb>, view: &WorldView, order: &Order) -> Vec<En
         Order::Repair { units, yard: Some(t) } => {
             let craft = db.and_then(|db| view.unit(*t).and_then(|u| db.unit(u.def))).is_some_and(|d| EntityKind::of_def(d) == EntityKind::Craft);
             keep(units, &|db, id| {
-                (craft || repair_ship_target(db, view, *t) && looks_damaged(view, *t)) && is_repair_ship(db, view, id)
+                (craft || repair_ship_target(db, view, *t) && looks_damaged(db, view, *t)) && is_repair_ship(db, view, id)
                     || !craft && docks_for_repairs(view, id)
             })
         }
@@ -176,9 +177,14 @@ pub fn repair_ship_target(db: &ContentDb, view: &WorldView, target: EntityId) ->
 }
 
 /// Hull or a system short, which is what every repair ship restores.
-pub fn looks_damaged(view: &WorldView, id: EntityId) -> bool {
+pub fn looks_damaged(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
+    // A system a script disabled for good is never mended where that is a flag of its own.
+    let flagged = SystemSwitch::of(db.profile()) == SystemSwitch::OnlineAndPermanent;
+    let lost = view.script_reads.systems(id).filter(|_| flagged).map_or(0, |row| row.permanent);
     view.unit(id).is_some_and(|u| u.hull[0] < u.hull[1])
-        || view.appearance.systems(id).is_some_and(|systems| systems.iter().flatten().any(|s| s.health[0] < s.health[1]))
+        || view.appearance.systems(id).is_some_and(|systems| {
+            systems.iter().enumerate().any(|(n, s)| s.is_some_and(|s| s.health[0] < s.health[1]) && lost & (1 << n) == 0)
+        })
 }
 
 /// Client-side yard admission (`access` in [`YardRules`]). The sim rechecks ownership, completion and
@@ -362,7 +368,7 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
     let resource = mining_node(db, view, target);
     let colonizable = colonizable_planet(db, view, target);
     let repair_yard = repair_yard_for(db, view, me, target);
-    let damaged_friend = is_friend(view, me, t.owner) && looks_damaged(view, target) && repair_ship_target(db, view, target);
+    let damaged_friend = is_friend(view, me, t.owner) && looks_damaged(db, view, target) && repair_ship_target(db, view, target);
     let vote = own
         .iter()
         .filter_map(|&id| {

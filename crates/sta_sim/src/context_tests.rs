@@ -376,8 +376,11 @@ fn a_yard_is_offered_for_a_damaged_system_but_not_for_one_disabled_for_good() {
         assert_eq!(offer(&sim), repair, "{profile:?}: damaged");
         assert!(sim.edit_subsystem_switch(ship, Subsystem::Weapons, false));
         assert_eq!(offer(&sim), repair.clone().filter(|_| profile == Profile::Native), "{profile:?}: switched off by a script");
+        // A repair ship is offered by the same rule.
+        assert_eq!(super::looks_damaged(&db, &sim.view(), ship), profile == Profile::Native, "{profile:?}: switched off by a script");
         assert!(sim.edit_subsystem_damage(ship, Subsystem::Sensors, Fixed::from_int(5)));
         assert_eq!(offer(&sim), repair, "{profile:?}: another system is damaged");
+        assert!(super::looks_damaged(&db, &sim.view(), ship), "{profile:?}: another system is damaged");
         // A tenth of a crew missing is enough for the sim, and so for the offer.
         for n in [Subsystem::Weapons, Subsystem::Sensors] {
             assert!(sim.edit_subsystem_damage(ship, n, Fixed::from_int(-5)));

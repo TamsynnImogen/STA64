@@ -559,3 +559,70 @@ fn a_roots_repair_ship_lowered_to_medium_autonomy_stops_closing_in() {
     assert_eq!(w.sim.repairs().beam_of(w.rship), Some(w.ship), "it keeps the target");
     assert_eq!(w.sim.unit(w.rship).unwrap().target, None, "and moves no further");
 }
+
+/// A target at rest it gets no nearer to: the order ends, and the idle search leaves that target out until another order.
+#[test]
+fn a_repair_ship_that_gets_no_nearer_is_free_again_and_leaves_the_target_out() {
+    let mut w = world(1000);
+    let (rship, ship) = (w.rship, w.ship);
+    w.order(vec![rship], ship);
+    let at = w.sim.unit(rship).unwrap().pos;
+    let held = |w: &mut W, ticks: u64| {
+        for _ in 0..ticks {
+            let u = w.sim.units.get_mut(rship).unwrap();
+            (u.pos, u.speed) = (at, Fixed::ZERO);
+            w.sim.step(&[]);
+        }
+    };
+    held(&mut w, 30 * u64::from(TICK_HZ));
+    assert_eq!(w.sim.repairs().beam_of(rship), Some(ship), "it keeps trying for a while");
+    held(&mut w, 60 * u64::from(TICK_HZ));
+    assert_eq!((w.sim.repairs().beam_of(rship), w.sim.unit(rship).unwrap().target), (None, None));
+
+    w.sim.autonomy.set_for_test(rship, [2, 1]);
+    held(&mut w, 10 * u64::from(TICK_HZ));
+    assert_eq!(w.sim.repairs().beam_of(rship), None, "not again on its own");
+    let mut copy = Sim::from_snapshot(&w.sim.snapshot(), w.sim.content.clone()).unwrap();
+    for _ in 0..10 * TICK_HZ {
+        copy.step(&[]);
+    }
+    assert_eq!(copy.repairs().beam_of(rship), None, "after a load neither");
+    w.order(vec![rship], ship);
+    assert_eq!(w.sim.repairs().beam_of(rship), Some(ship), "an order tries again");
+    w.sim.repairs.end(rship);
+    w.sim.set_target(rship, None);
+    // In range it is repaired as any other.
+    w.sim.units.get_mut(ship).unwrap().pos = v(0, 150);
+    w.run(10 * TICK_HZ);
+    assert!(w.hull(ship) > Fixed::from_int(700));
+}
+
+/// A station whose outline is much longer than its class radius: the ship beams it from the outline's edge, farther off
+/// than the beam's range by the class radii.
+#[test]
+fn a_long_station_is_repaired_from_the_edge_of_its_outline() {
+    let profile = sta_content::Profile::Sta2Classic;
+    let base = db_with(Some(profile), |r| r.radius = Fixed::from_int(60));
+    let mut b = ContentDb::builder().profile(profile).features(profile.features());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for mut u in base.units().cloned() {
+        if u.odf == "fx_yard" {
+            u.hull = Fixed::from_int(1000);
+            u.stats.health_rate = Some(Fixed::from_int(2));
+            u.radius = Fixed::from_int(100);
+            u.shield_geometry = Some(sta_content::def::ShieldGeometry { centre: Vec3::ZERO, axes: Vec3::from_f32([150.0, 80.0, 600.0]) });
+        }
+        b = b.unit(u);
+    }
+    let d = Arc::new(b.build().unwrap());
+    let mut w = world_with(Arc::clone(&d), 9000);
+    let yard = w.sim.spawn_def(d.key("fx_yard").unwrap(), PlayerId(1), v(0, 1200), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    w.sim.units.get_mut(yard).unwrap().hull[0] = Fixed::from_int(500);
+    w.order(vec![w.rship], yard);
+    w.run(60 * TICK_HZ);
+    // Its own regeneration is 2 a second, the beam 50.
+    assert_eq!(w.hull(yard), Fixed::from_int(1000));
+    assert_eq!(w.sim.repairs().beam_of(w.rship), None, "done");
+}
