@@ -8,7 +8,7 @@ use std::sync::Arc;
 use sta_content::{A2Effect, A2SpecialDef, A2Target, ContentDb, DefRef, Hardpoint, MapDef, MoveStats, Profile, UnitDef, WeaponDef, WeaponKind};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 
-use crate::command::{Command, CommandKind, Order, Target};
+use crate::command::{Command, CommandKind, Edit, Order, Target};
 use crate::event::{SimEvent, Target as Aim};
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::{Sim, WorldSource};
@@ -66,8 +66,11 @@ fn db(profile: Profile, help: WeaponDef, allied_gun: bool) -> ContentDb {
 }
 
 fn sim(db: ContentDb, computer: bool) -> Sim {
+    sim_of(db, if computer { Control::Ai("test".into()) } else { Control::Idle })
+}
+
+fn sim_of(db: ContentDb, first: Control) -> Sim {
     let seat = |p: u8, control| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "fx".into(), control };
-    let first = if computer { Control::Ai("test".into()) } else { Control::Idle };
     Sim::from_setup(&GameSetup {
         seed: 3,
         content: Arc::new(db),
@@ -158,6 +161,35 @@ fn a_stock_computer_players_craft_fires_at_its_special_target_fleet_ops_never() 
             assert!(!fired.contains(&friend), "{profile:?}: {fired:?}");
             assert_eq!(fired.first(), Some(&bait), "{profile:?}");
         }
+    }
+}
+
+/// The computer player's case follows the seat's AI team flag, which a mission script may set on a human's seat, and not
+/// the set-up (stock Armada II; read from the executable, static).
+#[test]
+fn a_seat_a_script_makes_a_computers_gets_the_computers_target_rule() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut sim = sim_of(db(profile, special(restore(), true), true), Control::Remote);
+        let db = Arc::clone(sim.content.as_ref().unwrap());
+        let mut put = |name: &str, owner: u8, pos: Vec3| sim.spawn_def(db.key(name).unwrap(), PlayerId(owner), pos, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let caster = put("fx_caster", 0, at(0, 0));
+        let friend = put("fx_other", 0, at(0, 300));
+        let far = put("fx_other", 1, at(1500, 0));
+        let bait = put("fx_other", 1, at(-200, 0));
+        let stock = profile == Profile::Sta2Classic;
+        let flag = |sim: &mut Sim, ai: bool| assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::AiTeam { seat: PlayerId(0), ai, lobby: false }));
+
+        WorldSource::step(&mut sim, &[special_order(PlayerId(0), caster, 0, Target::Entity(friend))]);
+        assert!(sim.special_fire_targets(&db).is_empty(), "{profile:?}: a human's");
+        flag(&mut sim, true);
+        assert_eq!(sim.special_fire_targets(&db), if stock { vec![(caster, friend)] } else { vec![] }, "{profile:?}: a computer's");
+
+        flag(&mut sim, false);
+        let attack = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![caster], target: far }) };
+        WorldSource::step(&mut sim, &[attack]);
+        assert_eq!(sim.beneficial_picks(&db), [(caster, Some(bait))], "{profile:?}: a human's");
+        flag(&mut sim, true);
+        assert_eq!(sim.beneficial_picks(&db), if stock { vec![] } else { vec![(caster, Some(bait))] }, "{profile:?}: a computer's");
     }
 }
 

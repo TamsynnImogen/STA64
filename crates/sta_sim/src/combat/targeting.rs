@@ -284,7 +284,8 @@ impl<'a> Derelicts<'a> {
         Derelicts { searching: true, ..self }
     }
 
-    /// Whether `picker` leaves `target` alone.
+    /// Whether `picker` leaves `target` alone. The computer's side is the set-up's: only Armada I tells it from a
+    /// human's here, and it has no team flag for a script to switch (`ai_team`).
     pub(crate) fn spares(&self, db: &ContentDb, picker: &Entity, target: EntityId) -> bool {
         if !self.rows.get(target).is_some_and(|r| r.derelict) {
             return false;

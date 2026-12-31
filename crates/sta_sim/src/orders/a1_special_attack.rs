@@ -261,7 +261,7 @@ impl Sim {
                 || visibility.iter().find(|(p, _)| *p == owner).is_some_and(|(_, ids)| ids.binary_search(&target).is_ok());
             // A target gone from the units blocks nothing: the computer-player case keeps its row.
             let blocked = self.units.get(target).is_some_and(|t| planets.block(caster.pos, t.pos, target));
-            let computer = computer_case && self.ai_seats.contains(&owner);
+            let computer = computer_case && self.a2_computer_seat(owner);
             ((visible && !blocked && !beneficial) || computer).then_some((id, target))
         }).collect()
     }
@@ -314,7 +314,7 @@ impl Sim {
         }
         let computer_case = !db.profile().has_fo_hook();
         let latched: Vec<(EntityId, EntityId)> = self.last_special_beneficial.rows().into_iter()
-            .filter(|&id| !(computer_case && self.units.get(id).is_some_and(|u| self.ai_seats.contains(&u.owner))))
+            .filter(|&id| !(computer_case && self.units.get(id).is_some_and(|u| self.a2_computer_seat(u.owner))))
             .filter_map(|id| Some((id, self.weapons.attack_of(id)?)))
             .collect();
         if latched.is_empty() {

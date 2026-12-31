@@ -6,7 +6,8 @@
 //! same rule). The computer seats' rules that read the flag: the red-alert pursuit
 //! ([`crate::alert::a2`]), a freighter's choice of its node (`economy::node_choice`), Roots' marker
 //! freighter (`economy::freight_rules`), Roots' buffer attack pattern
-//! (`movement::approach`) and the retreat to repair (`repair::retreat`). STA64 keeps the setup's
+//! (`movement::approach`), the retreat to repair (`repair::retreat`) and, in stock Armada II, the regular
+//! weapons' target beside and after an ordered special (`orders::a1_special_attack`). STA64 keeps the setup's
 //! kind in `ai_seats` and `idle_seats` and the script's writes here, which override it per seat:
 //!
 //! * `SetIsAITeam(team, ai)` ([`Edit::AiTeam`] with `lobby` false): the AI step forces the flag
