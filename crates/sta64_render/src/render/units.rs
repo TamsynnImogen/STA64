@@ -389,10 +389,6 @@ pub fn sync_units(
     for id in link.production().iter().filter_map(|row| row.research.as_ref()?.replacing) {
         want.remove(&id);
     }
-    // A unit being recycled is not drawn: its model comes apart in its place (`render::unbuild`).
-    for row in link.recycling() {
-        want.remove(&row.unit);
-    }
     // A unit whose class sets `hidden` (a helper object a script places) has no drawing at all: without a
     // root it has no model, health bar, hover frame or pick body.
     if let Some(content) = &content {

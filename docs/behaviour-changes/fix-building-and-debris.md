@@ -9,6 +9,7 @@ the Fleet Operations hooks). "Armada II family": Armada II, Fleet Operations 3 a
 | A cancelled build | Armada II family, Native | vanished at once | comes apart from where it stood, over `DECONSTRUCT_PERCENT_TIME` of the build time | as above |
 | A yard that dies while it builds, an unfinished station that is destroyed | Armada II family, Native | the ship vanished; the station left the pieces of a whole one | the faces that stood fly apart | the original breaks up the revealed faces |
 | An unfinished station that is destroyed | Armada I | left the pieces of a whole one | leaves none | not read; the pieces of a whole model were wrong for an unfinished one |
+| A unit destroyed while it is recycled | all | could throw the pieces of its whole hull | the faces that stood fly apart, once, when it is gone (Armada I: nothing) | the original breaks up the effect and throws no hull pieces |
 | An evolver's cocoon | Armada II family, Native | stood at its model's size and vanished | fades in, grows from the evolver's size to the product's and breaks into pieces | read from the original |
 | Sprites and emitters of a model under construction | all | hidden until the end | show with the first face; those of the running lights at the end | read from the original |
 | A yard without `buildAnimation` | Armada I (shipyards), Armada II family (shipyards and starbases) | played its model's tracks when a build started and ended | keeps still | only the key moves the model |

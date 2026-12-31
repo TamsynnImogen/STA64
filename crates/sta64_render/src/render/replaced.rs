@@ -105,9 +105,9 @@ mod tests {
     #[test]
     fn the_weapon_that_makes_the_new_class_is_the_one_that_shows() {
         let mut other = WeaponDef::new("t_other", "replaceweapon", sta_content::WeaponKind::Beam);
-        other.replace = sta_content::lifecycle::replace_def(&odf("replacement0class0 = \"t_third\""));
+        other.replace = sta_content::lifecycle::replace_def(&odf("classLabel = \"replaceweapon\"\nreplacement0class0 = \"t_third\""));
         let mut maker = WeaponDef::new("t_maker", "replaceweapon", sta_content::WeaponKind::Beam);
-        maker.replace = sta_content::lifecycle::replace_def(&odf("replacement0class0 = \"t_second\""));
+        maker.replace = sta_content::lifecycle::replace_def(&odf("classLabel = \"replaceweapon\"\nreplacement0class0 = \"t_second\""));
         let mut old = UnitDef::new("t_first", "craft");
         old.hardpoints = ["t_other", "t_maker"].map(|w| Hardpoint { weapon: DefRef::new(w), node: "hp01".into(), arc: None }).to_vec();
         let db = ContentBuilder::default().profile(Profile::Fo3).unit(old).unit(UnitDef::new("t_second", "craft"))

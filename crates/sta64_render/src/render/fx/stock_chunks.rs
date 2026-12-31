@@ -413,6 +413,7 @@ fn spawn_pieces(
     ents: Option<Res<SimEntities>>,
     link: Option<Res<SimLink>>,
     children: Query<&Children>,
+    unfinished: Query<(), With<ConstructionPart>>,
     parts: Query<(&HullTriangles, &GlobalTransform, Option<&HullSource>, Option<&MeshMaterial3d<StandardMaterial>>, Option<&InheritedVisibility>), With<HullPart>>,
     live: Query<(Entity, &HullPiece)>,
     meshes: Option<ResMut<Assets<Mesh>>>,
@@ -439,12 +440,11 @@ fn spawn_pieces(
         // A unit without a drawn entity is one the local player cannot see (and one the client has no model of).
         let Some(&root) = ents.0.get(id) else { continue };
         // The class keys, from the last view that held the unit (the one before its removal).
-        let unit = link.as_deref().and_then(|l| l.prev().unit(*id).or_else(|| l.curr().unit(*id)));
+        let def = link.as_deref().and_then(|l| l.prev().unit(*id).or_else(|| l.curr().unit(*id))).and_then(|u| db.unit(u.def));
         // Of an unfinished station only the revealed faces fly: `render::unbuild` throws them.
-        if unit.is_some_and(|u| u.progress.is_some_and(|p| p < sta_sim::Fixed::ONE)) {
+        if children.iter_descendants(root).any(|e| unfinished.contains(e)) {
             continue;
         }
-        let def = unit.and_then(|u| db.unit(u.def));
         if let ChunkRules::Armada2 { fo_gate } = rules
             && let Some(def) = def
             && (def.hidden || (*cause == Removal::Exploded && fo_gate && def.fx.no_explosion_chunks))

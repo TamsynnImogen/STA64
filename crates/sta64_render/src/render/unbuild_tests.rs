@@ -83,6 +83,53 @@ fn a_recycled_unit_comes_apart_with_the_sims_progress() {
     }
 }
 
+/// A recycled unit that is shot keeps standing half taken apart through its dying phase and breaks up once at the end; one
+/// whose recycling an order ends is whole again, without pieces.
+#[test]
+fn a_recycled_unit_breaks_up_only_after_its_dying_phase() {
+    let row = RecycleView { unit: EntityId(1), left: 30, ticks: 120 };
+    for dying in [true, false] {
+        let (mut app, view) = app(Profile::Sta2Classic, vec![row]);
+        app.update();
+        let mut next = (*view).clone();
+        if dying {
+            next.units.iter_mut().find(|u| u.id == EntityId(1)).unwrap().flags = UnitFlags::DYING;
+        }
+        app.world_mut().resource_mut::<SimLink>().feed(Arc::new(next.clone()));
+        app.update();
+        let standing = vec![(Of::Recycled(EntityId(1)), 0.25, false)];
+        assert_eq!(apart(&mut app), if dying { standing } else { Vec::new() });
+        if dying {
+            app.world_mut().write_message(SimMsg(SimEvent::Destroyed { id: EntityId(1), by: None, cause: Removal::Exploded }));
+            app.world_mut().resource_mut::<SimLink>().feed(without(&next, 1));
+            app.update();
+            assert_eq!(apart(&mut app), vec![(Of::Recycled(EntityId(1)), 0.25, true)]);
+        }
+    }
+}
+
+/// While its model comes apart a unit's own hull is hidden and its bars are not; afterwards each part shows as before.
+#[test]
+fn the_hull_of_a_recycled_unit_is_hidden_and_comes_back() {
+    let mut app = App::new();
+    app.init_resource::<SimEntities>().add_systems(Update, hide_recycled);
+    let world = app.world_mut();
+    let root = world.spawn(Visibility::Inherited).id();
+    let hull = world.spawn((Visibility::Inherited, ChildOf(root))).id();
+    let coarse = world.spawn((Visibility::Hidden, ChildOf(root))).id();
+    let bar = world.spawn((Visibility::Inherited, ChildOf(root), Overlay { unit: EntityId(1), kind: crate::render::overlays::OverlayKind::HullBar })).id();
+    world.resource_mut::<SimEntities>().0.insert(EntityId(1), root);
+    let model = world.spawn(Unbuild { def: ContentKey::NONE, of: Of::Recycled(EntityId(1)) }).id();
+    let shown = |app: &App| [root, hull, coarse, bar].map(|e| *app.world().get::<Visibility>(e).unwrap() != Visibility::Hidden);
+    for _ in 0..2 {
+        app.update();
+        assert_eq!(shown(&app), [true, false, false, true]);
+    }
+    app.world_mut().despawn(model);
+    app.update();
+    assert_eq!(shown(&app), [true, true, false, true]);
+}
+
 /// Armada I's gemini copy comes apart where it stood when its time is up, not when it is shot down.
 #[test]
 fn a_gemini_copy_comes_apart_when_its_time_is_up() {

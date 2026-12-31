@@ -3,12 +3,14 @@
 //!
 //! Rules, read from the Armada II executable, static, unless said otherwise:
 //!
-//! - **Recycling.** Once a unit's recycling starts, the unit itself is no longer drawn (`units::sync_units`). Its model
-//!   stands in its place, whole and in its team colour, and loses its faces evenly in the reverse order of the reveal,
+//! - **Recycling.** Once a unit's recycling starts, its own hull is no longer drawn ([`hide_recycled`]; it keeps its bars
+//!   and can still be picked, STA64's own). Its model stands in its place, whole and in its team colour, and loses its faces evenly in the reverse order of the reveal,
 //!   with the same welding sparks, until none is left at the end.
 //! - **A cancelled build** (at a yard, or a rig's site) runs back from the share of the build done. The way back from a
 //!   whole model would take the build time times `DECONSTRUCT_PERCENT_TIME`.
-//! - **A builder that dies**, and a unit that dies while it is recycled, leave the faces revealed at that moment as
+//!   When an order or the loss of its yard ends a recycling early the unit is whole again, without pieces (STA64's own:
+//!   the original takes no new order once the model comes apart; the loss of the yard is not read).
+//! - **A builder that dies**, and a unit that dies while it is recycled (once its dying phase is over), leave the faces revealed at that moment as
 //!   pieces, as a dead ship leaves its hull. So does an unfinished station that is destroyed (STA64's own: the original
 //!   has no such object before the build ends).
 //! - **An evolver's cocoon** breaks into pieces whole, whether the evolution ends or is cancelled.
@@ -22,12 +24,14 @@ use std::collections::{BTreeSet, HashMap};
 
 use bevy::prelude::*;
 use sta_content::{ContentDb, Profile};
+use sta_sim::view::UnitFlags;
 use sta_sim::{ContentKey, EntityId, Fixed, Removal, SimEvent, TICK_HZ};
 
 use crate::clock::AnimClock;
 use crate::render::build_visuals::{BuildVisual, pose};
 use crate::render::construction::ConstructionPreview;
 use crate::render::fx::stock_chunks::Shatter;
+use crate::render::overlays::Overlay;
 use crate::render::units::{MarkColour, NeedsModel, TeamColour, cinematic_reveal, drawn_units, to_bevy};
 use crate::shared::local_player::LocalPlayer;
 use crate::shared::team_colours::{MapTeamColours, TeamColours};
@@ -56,7 +60,7 @@ impl Rules {
             Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Rules {
                 cancel_runs_back: true, // S
                 breaks_up: true, // S
-                copy_seconds: None, // the weapon is Armada I's
+                copy_seconds: None, // S: a timed copy takes the same three seconds; STA64 has none in these games
             },
             Profile::Native => Rules { cancel_runs_back: true, breaks_up: true, copy_seconds: None }, // ours
         }
@@ -280,18 +284,24 @@ pub(super) fn advance(
     let curr = link.curr();
     let same_game = std::mem::replace(&mut *game, link.game()) == link.game();
     let mut recycled: HashMap<EntityId, f32> = HashMap::new();
-    if !link.recycling().is_empty() {
-        let drawn: BTreeSet<EntityId> = drawn_units(curr, local.0, cinematic_reveal(cine.as_deref())).into_iter().map(|u| u.id).collect();
+    let mut drawn: BTreeSet<EntityId> = BTreeSet::new();
+    if !link.recycling().is_empty() || existing.iter().any(|(_, u, _)| matches!(u.of, Of::Recycled(_))) {
+        drawn.extend(drawn_units(curr, local.0, cinematic_reveal(cine.as_deref())).into_iter().map(|u| u.id));
         recycled.extend(link.recycling().iter()
             .filter(|row| drawn.contains(&row.unit) && !curr.script_reads.is_hidden(row.unit))
             .map(|row| (row.unit, row.left as f32 / row.ticks as f32)));
     }
     for (e, unbuild, mut preview) in &mut existing {
         let (share, breaks_up) = match unbuild.of {
-            Of::Recycled(id) => {
-                let ended = !link.recycling().iter().any(|row| row.unit == id);
-                (recycled.remove(&id), ended && (curr.unit(id).is_some() || ends.destroyed.contains(&id)))
-            }
+            Of::Recycled(id) => match curr.unit(id) {
+                // Its recycling ended with its life; what stands breaks up when it goes.
+                Some(unit) if unit.flags.contains(UnitFlags::DYING) => {
+                    recycled.remove(&id);
+                    (Some(preview.0).filter(|_| drawn.contains(&id)), false)
+                }
+                Some(_) => (recycled.remove(&id), false),
+                None => (None, ends.destroyed.contains(&id)),
+            },
             Of::Timed { yard, born, seconds, from } => {
                 let share = share_left(from, born, seconds, clock.now());
                 let yard_gone = yard.is_some_and(|y| curr.unit(y).is_none());
@@ -314,6 +324,33 @@ pub(super) fn advance(
         let mark = crate::shared::team_colours::owner_mark_colour(teams.as_deref(), map_teams.as_deref(), unit.owner).unwrap_or(Color::WHITE);
         let at = pose(to_bevy(unit.pos.to_f32()), Vec2::new(unit.heading.0.to_f32(), unit.heading.1.to_f32()));
         spawn(&mut cmds, Unbuild { def: unit.def, of: Of::Recycled(id) }, share, at, TeamColour(colour), MarkColour(mark));
+    }
+}
+
+/// Hide the hull of each unit whose model comes apart in its place, and show it again when that ends. Its selection marks
+/// and bars stay. Each frame it notes what the hull's own systems last asked for, and gives that back.
+pub(super) fn hide_recycled(
+    ents: Res<SimEntities>,
+    apart: Query<&Unbuild>,
+    children: Query<&Children>,
+    mut hulls: Query<&mut Visibility, Without<Overlay>>,
+    mut hidden: Local<HashMap<Entity, Visibility>>,
+) {
+    let mut before = std::mem::take(&mut *hidden);
+    for unbuild in &apart {
+        let Of::Recycled(id) = unbuild.of else { continue };
+        let Some(parts) = ents.0.get(&id).and_then(|e| children.get(*e).ok()) else { continue };
+        for part in parts.iter() {
+            let Ok(mut visibility) = hulls.get_mut(part) else { continue };
+            let asked = before.remove(&part).filter(|_| *visibility == Visibility::Hidden).unwrap_or(*visibility);
+            hidden.insert(part, asked);
+            visibility.set_if_neq(Visibility::Hidden);
+        }
+    }
+    for (part, asked) in before {
+        if let Ok(mut visibility) = hulls.get_mut(part) {
+            visibility.set_if_neq(asked);
+        }
     }
 }
 

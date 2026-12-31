@@ -191,7 +191,9 @@ impl Plugin for BuildVisualsPlugin {
             PostUpdate,
             (
                 sync_sparks.after(crate::render::construction::sync_reveal),
-                sync_embryo_meshes.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
+                (sync_embryo_meshes, unbuild::hide_recycled)
+                    .chain()
+                    .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
             ).run_if(resource_exists::<SimLink>),
         );
     }
