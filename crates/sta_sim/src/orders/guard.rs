@@ -281,9 +281,13 @@ impl Sim {
         };
         match point {
             Some(point) => self.set_target(id, Some(point)),
-            // Held: no new steering, the target it had stays (the original ignores the result). It waits for its
-            // ward or for the object to go, so its order does not run out.
-            None => self.watchdog.excuse(id, self.clock),
+            // Held: no new steering, the target it had stays (the original ignores the result). STA64's own: without
+            // headway it rests where it is until its ward or the object goes, before the stuck-order watch acts.
+            None => {
+                if u.target.is_some_and(|goal| self.watchdog.idle(id, goal, self.clock) >= crate::watchdog::REPLAN) {
+                    self.set_target(id, None);
+                }
+            }
         }
         if self.on_plain_move(&w) {
             let now = Vec3 { x: w_at.x + turned.x, y: w_at.y, z: w_at.z + turned.z };
