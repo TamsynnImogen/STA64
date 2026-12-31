@@ -1270,6 +1270,23 @@ pub struct CfgRules {
     pub planet_base_build_buffer: Option<Fixed>,
     /// `cfgRESOURCE_LATINUM_SPACING` (float): see [`resource_base_spacing`](CfgRules::resource_base_spacing).
     pub resource_latinum_spacing: Option<Fixed>,
+    /// `EASY_DAMAGE` (float): the factor on the damage the human player's units take in a single-player campaign
+    /// mission on the easy level ([`damage_difficulty_factor`](CfgRules::damage_difficulty_factor)).
+    pub easy_damage: Option<Fixed>,
+    /// `HARD_DAMAGE` (float): the same on the hard and hardcore levels.
+    pub hard_damage: Option<Fixed>,
+    /// `EASY_SPECIAL_WEAPON_FIRE_MODIFIER` (float): see
+    /// [`special_weapon_fire_modifier`](CfgRules::special_weapon_fire_modifier).
+    pub easy_special_weapon_fire: Option<Fixed>,
+    /// `DEFAULT_SPECIAL_WEAPON_FIRE_MODIFIER` (float).
+    pub default_special_weapon_fire: Option<Fixed>,
+    /// `HARD_SPECIAL_WEAPON_FIRE_MODIFIER` (float).
+    pub hard_special_weapon_fire: Option<Fixed>,
+    /// `MEDIUM_AI_COST_AND_SPEED_HANDICAP` (float, Armada I): see
+    /// [`ai_cost_and_speed_handicap`](CfgRules::ai_cost_and_speed_handicap).
+    pub medium_ai_cost_and_speed: Option<Fixed>,
+    /// `HARD_AI_COST_AND_SPEED_HANDICAP` (float, Armada I).
+    pub hard_ai_cost_and_speed: Option<Fixed>,
 }
 
 impl CfgRules {
@@ -1319,6 +1336,56 @@ impl CfgRules {
             crate::Difficulty::Hard | crate::Difficulty::Hardcore => {
                 Some(self.hard_mining_modifier.unwrap_or(Self::DEFAULT_HARD_MINING_MODIFIER))
             }
+        }
+    }
+
+    /// `EASY_DAMAGE` when the header does not set it: the engines' own value (read from the Armada I and the stock
+    /// Armada II executable, static).
+    pub const DEFAULT_EASY_DAMAGE: Fixed = Fixed::from_bits(Fixed::ONE.to_bits() / 2);
+    /// `HARD_DAMAGE` when the header does not set it (as [`DEFAULT_EASY_DAMAGE`](CfgRules::DEFAULT_EASY_DAMAGE)).
+    pub const DEFAULT_HARD_DAMAGE: Fixed = Fixed::from_int(2);
+
+    /// The factor a single-player campaign's difficulty puts on the damage the human player's craft and stations take:
+    /// easy takes `EASY_DAMAGE`, hard and hardcore take `HARD_DAMAGE`, normal none; each the header's value, else the
+    /// engine's (read from the executables, static). Armada I has no hardcore level: that it counts as hard there is
+    /// STA64's own. `None`: no factor.
+    pub fn damage_difficulty_factor(&self, difficulty: crate::Difficulty) -> Option<Fixed> {
+        match difficulty {
+            crate::Difficulty::Normal => None,
+            crate::Difficulty::Easy => Some(self.easy_damage.unwrap_or(Self::DEFAULT_EASY_DAMAGE)),
+            crate::Difficulty::Hard | crate::Difficulty::Hardcore => Some(self.hard_damage.unwrap_or(Self::DEFAULT_HARD_DAMAGE)),
+        }
+    }
+
+    /// The engines' `*_SPECIAL_WEAPON_FIRE_MODIFIER` when the header does not set them, easy, normal and hard (read
+    /// from the Armada I and the stock Armada II executable, static).
+    pub const DEFAULT_SPECIAL_WEAPON_FIRE_MODIFIERS: [Fixed; 3] = [Fixed::from_int(2), Fixed::ONE, Fixed::from_bits(Fixed::ONE.to_bits() / 4)];
+
+    /// The factor on the wait between two special weapons a team's units choose by themselves: the level's `EASY_`,
+    /// `DEFAULT_` or `HARD_SPECIAL_WEAPON_FIRE_MODIFIER`, else the engine's own. Hardcore takes the hard entry (read
+    /// from the executables, static).
+    pub fn special_weapon_fire_modifier(&self, level: crate::Difficulty) -> Fixed {
+        let [easy, normal, hard] = Self::DEFAULT_SPECIAL_WEAPON_FIRE_MODIFIERS;
+        match level {
+            crate::Difficulty::Easy => self.easy_special_weapon_fire.unwrap_or(easy),
+            crate::Difficulty::Normal => self.default_special_weapon_fire.unwrap_or(normal),
+            crate::Difficulty::Hard | crate::Difficulty::Hardcore => self.hard_special_weapon_fire.unwrap_or(hard),
+        }
+    }
+
+    /// The Armada I engine's `MEDIUM_` and `HARD_AI_COST_AND_SPEED_HANDICAP` when the header does not set them (read
+    /// from the executable, static).
+    pub const DEFAULT_AI_COST_AND_SPEED: (f32, f32) = (0.75, 0.5);
+
+    /// The one factor an Armada I computer player of `level` has on its costs and its build times: the level's
+    /// `MEDIUM_` or `HARD_AI_COST_AND_SPEED_HANDICAP`, else the engine's own; none on the easy level, which has no key
+    /// (read from the executable, static). In single precision.
+    pub fn ai_cost_and_speed_handicap(&self, level: AiDifficulty) -> Option<f32> {
+        let (medium, hard) = Self::DEFAULT_AI_COST_AND_SPEED;
+        match level {
+            AiDifficulty::Easy => None,
+            AiDifficulty::Medium => Some(self.medium_ai_cost_and_speed.map_or(medium, Fixed::to_f32)),
+            AiDifficulty::Hard => Some(self.hard_ai_cost_and_speed.map_or(hard, Fixed::to_f32)),
         }
     }
 
@@ -1397,7 +1464,7 @@ impl CfgRules {
     }
 
     /// The keys, in the order of [`texts`](CfgRules::texts).
-    pub const KEYS: [&'static str; 26] = [
+    pub const KEYS: [&'static str; 33] = [
         "BASE_CREW_PER_SEC",
         "HARD_AI_COST_HANDICAP",
         "HARD_AI_SPEED_HANDICAP",
@@ -1424,11 +1491,18 @@ impl CfgRules {
         "cfg_MIN_MOVE_DISTANCE_FOR_CLOAK",
         "cfgPLANET_BASE_BUILD_BUFFER",
         "cfgRESOURCE_LATINUM_SPACING",
+        "EASY_DAMAGE",
+        "HARD_DAMAGE",
+        "EASY_SPECIAL_WEAPON_FIRE_MODIFIER",
+        "DEFAULT_SPECIAL_WEAPON_FIRE_MODIFIER",
+        "HARD_SPECIAL_WEAPON_FIRE_MODIFIER",
+        "MEDIUM_AI_COST_AND_SPEED_HANDICAP",
+        "HARD_AI_COST_AND_SPEED_HANDICAP",
     ];
 
     /// Each value as the digest renders it (`unset` when absent), in
     /// [`KEYS`](CfgRules::KEYS) order.
-    fn texts(&self) -> [String; 26] {
+    fn texts(&self) -> [String; 33] {
         let real = |v: Option<Fixed>| v.map_or_else(|| "unset".to_owned(), crate::digest::fixed_text);
         let int = |v: Option<i64>| v.map_or_else(|| "unset".to_owned(), |v| v.to_string());
         [
@@ -1458,6 +1532,13 @@ impl CfgRules {
             real(self.min_move_for_cloak),
             real(self.planet_base_build_buffer),
             real(self.resource_latinum_spacing),
+            real(self.easy_damage),
+            real(self.hard_damage),
+            real(self.easy_special_weapon_fire),
+            real(self.default_special_weapon_fire),
+            real(self.hard_special_weapon_fire),
+            real(self.medium_ai_cost_and_speed),
+            real(self.hard_ai_cost_and_speed),
         ]
     }
 
@@ -1495,6 +1576,13 @@ impl CfgRules {
         let min_move_for_cloak = real("cfg_MIN_MOVE_DISTANCE_FOR_CLOAK");
         let planet_base_build_buffer = real("cfgPLANET_BASE_BUILD_BUFFER");
         let resource_latinum_spacing = real("cfgRESOURCE_LATINUM_SPACING");
+        let easy_damage = real("EASY_DAMAGE");
+        let hard_damage = real("HARD_DAMAGE");
+        let easy_special_weapon_fire = real("EASY_SPECIAL_WEAPON_FIRE_MODIFIER");
+        let default_special_weapon_fire = real("DEFAULT_SPECIAL_WEAPON_FIRE_MODIFIER");
+        let hard_special_weapon_fire = real("HARD_SPECIAL_WEAPON_FIRE_MODIFIER");
+        let medium_ai_cost_and_speed = real("MEDIUM_AI_COST_AND_SPEED_HANDICAP");
+        let hard_ai_cost_and_speed = real("HARD_AI_COST_AND_SPEED_HANDICAP");
         let mut int = |key: &str| {
             cfg.raw(key)?;
             let v = cfg.i64(key).map(|v| v.clamp(-1_000_000_000, 1_000_000_000));
@@ -1532,6 +1620,13 @@ impl CfgRules {
             min_move_for_cloak,
             planet_base_build_buffer,
             resource_latinum_spacing,
+            easy_damage,
+            hard_damage,
+            easy_special_weapon_fire,
+            default_special_weapon_fire,
+            hard_special_weapon_fire,
+            medium_ai_cost_and_speed,
+            hard_ai_cost_and_speed,
         }
     }
 }
@@ -3475,6 +3570,32 @@ mod cfg_tests {
     }
 
     #[test]
+    fn campaign_difficulty_factors_read_the_header_and_fall_back_to_the_engine() {
+        use crate::Difficulty::*;
+        let (r, w) = Rules::from_header(
+            "float EASY_DAMAGE = 0.75;\nfloat DEFAULT_SPECIAL_WEAPON_FIRE_MODIFIER = 3.0;\nfloat HARD_SPECIAL_WEAPON_FIRE_MODIFIER = 0.5;\n",
+        );
+        assert!(w.is_empty(), "{w:?}");
+        let quarter = Fixed::ONE / Fixed::from_int(4);
+        assert_eq!(r.cfg.damage_difficulty_factor(Easy), Some(quarter * Fixed::from_int(3)));
+        assert_eq!(r.cfg.damage_difficulty_factor(Normal), None);
+        assert_eq!(r.cfg.damage_difficulty_factor(Hard), Some(CfgRules::DEFAULT_HARD_DAMAGE));
+        assert_eq!(r.cfg.damage_difficulty_factor(Hardcore), Some(CfgRules::DEFAULT_HARD_DAMAGE));
+        assert_eq!(r.cfg.special_weapon_fire_modifier(Easy), CfgRules::DEFAULT_SPECIAL_WEAPON_FIRE_MODIFIERS[0]);
+        assert_eq!(r.cfg.special_weapon_fire_modifier(Normal), Fixed::from_int(3));
+        assert_eq!(r.cfg.special_weapon_fire_modifier(Hardcore), quarter + quarter);
+    }
+
+    #[test]
+    fn armada_one_computer_players_have_one_factor_and_none_on_easy() {
+        let (r, w) = Rules::from_header("float MEDIUM_AI_COST_AND_SPEED_HANDICAP = 0.3;\n");
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(r.cfg.ai_cost_and_speed_handicap(AiDifficulty::Easy), None);
+        assert_eq!(r.cfg.ai_cost_and_speed_handicap(AiDifficulty::Medium), Some(0.3f32));
+        assert_eq!(r.cfg.ai_cost_and_speed_handicap(AiDifficulty::Hard), Some(CfgRules::DEFAULT_AI_COST_AND_SPEED.1));
+    }
+
+    #[test]
     fn every_typed_key_is_listed_once() {
         let mut keys = TYPED_CFG_KEYS.to_vec();
         keys.sort();
@@ -3513,6 +3634,13 @@ mod cfg_tests {
         rules.cfg.min_move_for_cloak = Some(Fixed::ONE);
         rules.cfg.planet_base_build_buffer = Some(Fixed::ONE);
         rules.cfg.resource_latinum_spacing = Some(Fixed::ONE);
+        rules.cfg.easy_damage = Some(Fixed::ONE);
+        rules.cfg.hard_damage = Some(Fixed::ONE);
+        rules.cfg.easy_special_weapon_fire = Some(Fixed::ONE);
+        rules.cfg.default_special_weapon_fire = Some(Fixed::ONE);
+        rules.cfg.hard_special_weapon_fire = Some(Fixed::ONE);
+        rules.cfg.medium_ai_cost_and_speed = Some(Fixed::ONE);
+        rules.cfg.hard_ai_cost_and_speed = Some(Fixed::ONE);
         rules.fields.planet_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.fields.black_hole_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.custom_fire_arcs = Some(false);
