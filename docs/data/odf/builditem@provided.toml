@@ -7,6 +7,6 @@ purpose = "Whether buildItem# must be researched or is attached at completion (f
 
 [support]
 status = "partial"
-note = "Fleet Operations hooks, research stations only: when the station's construction finishes, each item whose value is 1 is researched for its owner, each item whose value is 2 only for a computer owner; other values grant nothing. STA64 grants a research pod of the station; an item that is not one of its pods, or finds no free slot, is not granted, and a station placed finished grants nothing (see the TODO file)."
+note = "Fleet Operations hooks, research stations only: when the station's construction finishes, each item whose value is 1 is researched for its owner, each item whose value is 2 only for a computer owner; other values grant nothing. STA64 grants a research pod or an attached yard of the station; every item the installed data grants is one and finds a free slot. An item that is neither, or finds no free slot, is not granted: the original then reads past its slot list, which has no meaning to follow (read from the executable, static; open whether to accept it as a difference, docs/todo/production-and-tech.md). A station placed finished grants nothing, as in the original."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

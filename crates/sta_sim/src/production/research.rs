@@ -58,7 +58,8 @@ impl Production {
     /// every owner, value 2 only for a computer-controlled one (`ai_seats`). The hooks create the
     /// item's pod; here it is a finished pod in the station's first slot that takes it (read
     /// from the hooks, static; the slot choice is STA64's, as for a built pod). An item that is no
-    /// research pod of the station, or finds no free slot, is not granted.
+    /// research pod or attached yard of the station, or finds no free slot, is not granted: the
+    /// original reads past its slot list there (read from the executable, static).
     pub(super) fn grant_provided_research(
         &mut self,
         db: &ContentDb,
