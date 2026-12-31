@@ -790,7 +790,12 @@ fn a_site_is_no_target_and_takes_no_hit() {
         let whole = |sim: &Sim| { let u = sim.unit(station).unwrap(); (u.hull[0], u.shields.now[0]) };
         let before = whole(&sim);
         sim.weapons.set_attack(foe, station);
-        for _ in 0..600 { sim.step(&[]); }
+        let mut arrived = 0;
+        for _ in 0..600 {
+            let out = sim.step(&[]);
+            arrived += out.events.iter().filter(|e| matches!(e, SimEvent::Hit { target, .. } if *target == station)).count();
+        }
+        assert!(arrived > 0, "{profile:?}: shots reach the site");
         assert_eq!(whole(&sim), before, "{profile:?}");
 
         finish_weld(&mut sim, station);
