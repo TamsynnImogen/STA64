@@ -159,13 +159,13 @@ fn button_colors(native: &NativeCommands) -> GuiButtonColors {
 
 /// Whether a special's button is lit: its units have it on ([`super::commands::special_on`]: a switch such as a
 /// yard's repeat build, a toggled point defence, a channelled special), or its weapon starts toggled on
-/// (`isToggledOn`, #2021). Stock Armada II needs every unit, the others any. In the Armada II family only the craft
-/// that may fire the weapon now count ([`super::commands::special_ready_members`]).
+/// (`isToggledOn`, #2021). Stock Armada II needs every unit, the others any. In the Armada II family the craft a press
+/// may order count, ready or not ([`super::commands::special_giver_members`]).
 pub(in crate::ui::hud) fn special_lit(feed: &HudFeed, key: u8) -> bool {
     let rules = MergedLists::of_feed(feed);
     let members = if rules.is_some() {
         super::commands::palette_specials(feed).into_iter().find(|s| s.key == key)
-            .map(|s| super::commands::special_ready_members(feed, &s)).unwrap_or_default()
+            .map(|s| super::commands::special_giver_members(feed, &s)).unwrap_or_default()
     } else {
         super::commands::special_members(feed, key)
     };
@@ -191,7 +191,7 @@ fn starts_toggled_on(feed: &HudFeed, id: sta_sim::EntityId, slot: u8) -> bool {
         .is_some_and(|(_, _, w)| w.starts_toggled_on)
 }
 
-/// Interim text shown when a stock palette sprite is unavailable (#2354).
+/// The text of a palette button for which the content brings no picture (#2354).
 #[derive(Component)]
 pub(super) struct CellCaption;
 
@@ -668,8 +668,8 @@ pub(super) fn refresh(
     state.layout = Some(layout);
 }
 
-/// The Recrew button is lit while the toggle is on for every selected station it would act on.
-/// INTERIM (not established): whether the original lights a mixed selection only when all are on.
+/// The Recrew button is lit while the toggle is on for every selected station it would act on (Armada II family: read
+/// from the executable, static).
 fn recrew_lit(view: &sta_sim::view::WorldView, stations: &[sta_sim::EntityId]) -> bool {
     !stations.is_empty() && stations.iter().all(|&id| view.is_recrewing(id))
 }

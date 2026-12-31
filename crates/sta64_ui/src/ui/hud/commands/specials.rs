@@ -64,7 +64,7 @@ fn place_special(taken: &mut [bool], slot: i64) -> Option<usize> {
 /// Whether the owner's technology tree lets a special weapon have a button ([`TreeGate`]). A weapon the craft was
 /// granted at run time (`granted`, an assimilated technology) skips the test. No tree, or no merged lists: no gate
 /// (read from the executables and the hooks, static).
-fn possible(db: &ContentDb, weapon: &sta_content::WeaponDef, granted: bool, view: &sta_sim::WorldView, def: &sta_content::UnitDef, id: EntityId) -> bool {
+pub(crate) fn possible(db: &ContentDb, weapon: &sta_content::WeaponDef, granted: bool, view: &sta_sim::WorldView, def: &sta_content::UnitDef, id: EntityId) -> bool {
     let (Some(rules), Some(tree)) = (MergedLists::of(db.profile()), db.tech_tree().filter(|_| !granted)) else { return true };
     match rules.tree {
         TreeGate::Possible => tree.possible(&weapon.odf),
@@ -198,10 +198,10 @@ pub(crate) fn palette_specials(feed: &HudFeed) -> Vec<PaletteSpecial> {
     }).collect()
 }
 
-/// Whether a unit has its special at `slot` switched on: a running special or toggle, or point defence that is on.
-/// The palette's lit state and its press read the same state.
+/// Whether a unit has its special at `slot` switched on ([`sta_sim::specials::special_on`]). The palette's lit state and
+/// its press read the same state.
 pub(crate) fn special_on(feed: &HudFeed, id: EntityId, slot: u8) -> bool {
-    sta_sim::specials::a1_special_active(&feed.view, id, slot) || feed.view.point_defence_on(id, slot)
+    feed.content.as_deref().is_some_and(|db| sta_sim::specials::special_on(&feed.view, db, id, slot))
 }
 
 /// How a special button is pressed, for [`special_givers`].
@@ -217,54 +217,50 @@ pub(crate) enum SpecialPress {
 
 /// Whether a craft may fire its special of `kind` at `slot` now. A weapon that is on counts as able to fire (the sim's
 /// ready tests answer yes for an active special).
-pub(crate) fn special_ready(feed: &HudFeed, kind: SpecialKind, id: EntityId, slot: u8) -> bool {
+fn special_ready(feed: &HudFeed, kind: SpecialKind, id: EntityId, slot: u8) -> bool {
     let Some(db) = feed.content.as_deref() else { return false };
     match kind {
         SpecialKind::A2(_) => sta_sim::specials::a2_special_ready(&feed.view, db, id, slot),
         SpecialKind::A1(_) => sta_sim::specials::a1_special_ready(&feed.view, db, id, slot),
+        SpecialKind::PointDefence => point_defence_ready(feed, db, id, slot),
         _ => true,
     }
 }
 
-/// The members of `special` that may fire its weapon now ([`special_ready`]): those the button's lit state counts in
-/// the Armada II family. Native and Armada I: every member. The original counts the givers of a press here too
-/// ([`special_giver_members`]), which differs only in stock Armada II with one craft's weapon on and another's not
-/// ready (docs/todo/odf-buttonslot-kept-orders.md).
-pub(crate) fn special_ready_members(feed: &HudFeed, special: &PaletteSpecial) -> Vec<(EntityId, u8)> {
-    let mut members = special.members.clone();
-    if MergedLists::of_feed(feed).is_some() {
-        members.retain(|&(id, slot)| special_ready(feed, special.kind, id, slot));
+/// Whether a craft may switch its point defence at `slot`: off at any time, on with the energy for it. The sim starts
+/// an absent energy row at the unit's authored pool before it handles a special order, so the same value counts here.
+fn point_defence_ready(feed: &HudFeed, db: &ContentDb, id: EntityId, slot: u8) -> bool {
+    let Some((unit, def)) = feed.view.unit(id).and_then(|u| Some((u, db.unit(u.def)?))) else { return false };
+    let Some((_, weapon)) = sta_sim::specials::specials_of(db, def).nth(usize::from(slot)) else { return false };
+    let energy = unit.energy.map(|pool| pool[0]).or_else(|| sta_sim::specials::energy_def(def).map(|pool| pool.max));
+    feed.view.point_defence_on(id, slot) || if weapon.a1_special.is_some() {
+        sta_sim::specials::a1_special_ready(&feed.view, db, id, slot)
+    } else {
+        sta_sim::specials::point_defence_has_energy(db, weapon, energy)
     }
-    members
 }
 
-/// Whether a press may count on the ship's weapon of the kind [`SpecialKind::A2`] at `slot`: with merged lists it only
-/// has to take the order, ready or not (read from the executables, static); elsewhere it has to be ready.
-pub(crate) fn a2_usable(feed: &HudFeed, id: EntityId, slot: u8) -> bool {
-    feed.content.as_deref().is_some_and(|db| if MergedLists::of(db.profile()).is_some() {
-        sta_sim::specials::a2_special_takes_order(&feed.view, db, id, slot)
+/// Whether a press may count on the craft's special of `kind` at `slot`, which enables its button. Armada II family: the
+/// weapon's technology is there and the craft is no copy that may not use it; recharge, special energy, switched-off
+/// weapons and a cloak are not asked (read from the executables, static), and what such an order does is the sim's rule.
+/// Elsewhere the weapon has to be ready, and so has an aimed special shared with Armada I in every game: the sim takes no
+/// order for one that is not (INTERIM: the original Armada II takes the order and closes in), so its pick would do nothing.
+pub(crate) fn special_usable(feed: &HudFeed, kind: SpecialKind, id: EntityId, slot: u8) -> bool {
+    use sta_content::A1SpecialKind::{EngineeringTeam, Gemini, Stasis};
+    let waits_for_ready = matches!(kind, SpecialKind::A1(Gemini | EngineeringTeam | Stasis));
+    feed.content.as_deref().is_some_and(|db| if MergedLists::of(db.profile()).is_some() && !waits_for_ready {
+        sta_sim::specials::special_takes_press(&feed.view, db, id, slot)
     } else {
-        sta_sim::specials::a2_special_ready(&feed.view, db, id, slot)
+        special_ready(feed, kind, id, slot)
     })
 }
 
-/// Whether a press of an Armada II family special button orders the craft `id`: its weapon's technology is there and
-/// it is no copy that may not use the weapon. Recharge, special energy, switched-off weapons and a cloak are not asked
-/// (read from the executables, static); what such an order does is the sim's rule
-/// ([`sta_sim::specials::a2_special_takes_order`]).
-fn special_giver(feed: &HudFeed, kind: SpecialKind, id: EntityId, slot: u8) -> bool {
-    match kind {
-        SpecialKind::A2(_) => a2_usable(feed, id, slot),
-        _ => special_ready(feed, kind, id, slot),
-    }
-}
-
-/// The givers of `special`: Armada II family, the members a press orders ([`special_giver`]). Native and Armada I:
-/// every member.
+/// The givers of `special`: Armada II family, the members a press orders and the button's light counts
+/// ([`special_usable`]). Native and Armada I: every member.
 pub(crate) fn special_giver_members(feed: &HudFeed, special: &PaletteSpecial) -> Vec<(EntityId, u8)> {
     let mut members = special.members.clone();
     if MergedLists::of_feed(feed).is_some() {
-        members.retain(|&(id, slot)| special_giver(feed, special.kind, id, slot));
+        members.retain(|&(id, slot)| special_usable(feed, special.kind, id, slot));
     }
     members
 }
@@ -875,16 +871,17 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
     }
 
     #[test]
-    fn only_craft_that_may_fire_now_light_a_button() {
+    fn a_recharging_craft_counts_for_the_light_and_the_press() {
         use sta_content::Profile;
         let ships: [&[(&str, Option<&str>, i64)]; 2] = [&[("mix_toggle", None, 2)], &[("mix_toggle", None, 2)]];
         for profile in Profile::ALL.into_iter().filter(|p| p.is_armada2()) {
             let mut feed = mixed_feed(profile, &ships);
             let key = shared(&feed).specials[0].0;
-            // The first craft is recharging, so it may not fire now: only the second, which has it on, counts.
+            // The first craft is recharging with its weapon off, the second has it on: stock Armada II lights the button
+            // only when all have it on.
             Arc::make_mut(&mut feed.view).a1_specials.cooling = vec![(EntityId(1), 0)];
             Arc::make_mut(&mut feed.view).a1_specials.active = vec![(EntityId(2), 0)];
-            assert!(crate::ui::hud::stock::special_lit(&feed, key), "{profile:?}");
+            assert_eq!(crate::ui::hud::stock::special_lit(&feed, key), profile != Profile::Sta2Classic, "{profile:?}");
             // A plain press switches it off on the craft that has it on; Shift switches it on for the recharging one.
             assert_eq!(press(&feed, key), vec![(vec![EntityId(2)], 0)], "{profile:?}");
             let on: Vec<_> = crate::ui::hud::model::special_press(&feed, key, SpecialPress::SwitchOn).into_iter()
@@ -894,6 +891,36 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
             Arc::make_mut(&mut feed.view).a1_specials.active.clear();
             assert!(!crate::ui::hud::stock::special_lit(&feed, key), "{profile:?}");
             assert_eq!(press(&feed, key), vec![(vec![EntityId(1), EntityId(2)], 0)], "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn a_cloak_button_switches_the_whole_selection_one_way() {
+        use sta_content::Profile;
+        use sta_sim::view::{CloakPhase, CloakRow};
+        let ships: [&[(&str, Option<&str>, i64)]; 3] = [&[("mix_cloak", None, 2)]; 3];
+        let cloak = |w: &mut WeaponDef| { w.class = sta_content::ClassLabel::new("cloakingdevice"); w.a2_special = None; };
+        let (one, two, three) = (EntityId(1), EntityId(2), EntityId(3));
+        let ordered = |feed: &HudFeed, key, how| -> Vec<Vec<EntityId>> {
+            crate::ui::hud::model::special_press(feed, key, how).into_iter()
+                .filter(|(kind, _)| matches!(kind, CommandKind::Order(Order::Special { .. }))).map(|(_, units)| units).collect()
+        };
+        for profile in Profile::ALL {
+            let mut feed = mixed_feed_with(profile, &ships, &cloak, &|_| {});
+            let Some(&(key, SpecialKind::Cloak)) = shared(&feed).specials.first() else { panic!("{profile:?}: no cloak button") };
+            let all = vec![vec![one, two, three]];
+            assert_eq!(ordered(&feed, key, SpecialPress::Plain), all, "{profile:?}: none is cloaked");
+            assert!(!crate::ui::hud::stock::special_lit(&feed, key), "{profile:?}");
+            // The first cloaks, the second is cloaked, the third is coming out of its cloak.
+            Arc::make_mut(&mut feed.view).cloak_rows = [(one, CloakPhase::Engaging), (two, CloakPhase::Cloaked), (three, CloakPhase::Disengaging)]
+                .map(|(id, phase)| CloakRow { id, phase, left: 5, total: 10 }).to_vec();
+            if profile.is_armada2() {
+                assert_eq!(ordered(&feed, key, SpecialPress::Plain), vec![vec![one, two]], "{profile:?}: off");
+                assert_eq!(ordered(&feed, key, SpecialPress::SwitchOn), vec![vec![three]], "{profile:?}: on with Shift");
+                assert_eq!(crate::ui::hud::stock::special_lit(&feed, key), profile != Profile::Sta2Classic, "{profile:?}");
+            } else {
+                assert_eq!(ordered(&feed, key, SpecialPress::Plain), all, "{profile:?}: each toggles its own");
+            }
         }
     }
 
@@ -934,7 +961,7 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
     }
 
     #[test]
-    fn a_weapon_that_starts_on_lights_its_button_only_through_craft_that_may_fire_now() {
+    fn a_weapon_that_starts_on_lights_its_button_also_while_it_waits() {
         use sta_content::Profile;
         let ships: [&[(&str, Option<&str>, i64)]; 2] = [&[("mix_toggle", None, 2)], &[("mix_toggle", None, 2)]];
         let starts_on = |w: &mut WeaponDef| w.starts_toggled_on = true;
@@ -942,11 +969,131 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
             let mut feed = mixed_feed_with(profile, &ships, &starts_on, &|_| {});
             let key = shared(&feed).specials[0].0;
             assert!(crate::ui::hud::stock::special_lit(&feed, key), "{profile:?}");
-            Arc::make_mut(&mut feed.view).a1_specials.cooling = vec![(EntityId(1), 0)];
-            assert!(crate::ui::hud::stock::special_lit(&feed, key), "{profile:?}: the second craft may fire");
             Arc::make_mut(&mut feed.view).a1_specials.cooling = vec![(EntityId(1), 0), (EntityId(2), 0)];
-            assert!(!crate::ui::hud::stock::special_lit(&feed, key), "{profile:?}: no craft may fire");
+            assert!(crate::ui::hud::stock::special_lit(&feed, key), "{profile:?}: recharging");
         }
+    }
+
+    #[test]
+    fn an_enabled_button_asks_only_for_the_technology() {
+        use sta_content::{A1SpecialDef, A1SpecialKind, Profile};
+        use crate::ui::hud::model::Look;
+        // Each kind by the button's name: a point defence short of energy, a special shared with Armada I that waits.
+        let ships: [&[(&str, Option<&str>, i64)]; 1] = [&[("mix_pd", Some("mix_pd_shot"), 2), ("mix_shared", Some("mix_shared_shot"), 3)]];
+        let adjust = |w: &mut WeaponDef| {
+            w.a2_special = None;
+            w.energy_cost = Fixed::from_int(5);
+            if w.odf == "mix_pd" {
+                w.kind = WeaponKind::PointDefence;
+            } else {
+                w.a1_special = Some(A1SpecialDef {
+                    kind: A1SpecialKind::Reflector, duration_ticks: 1, flight_ticks: 0, radius: Fixed::ZERO, limit: 0,
+                    bonus_damage: Fixed::ZERO, reflect_missile: true, reflect_beam: true, reflect_chance: None,
+                    hit_condition: 0, shields_returned: Fixed::ZERO, detect_class: 0,
+                });
+            }
+        };
+        let energy_rule = |f: &mut sta_content::Features| { f.pd_energy = true; f.point_defense_cycles = true; };
+        for profile in Profile::ALL {
+            let mut feed = mixed_feed_with(profile, &ships, &adjust, &energy_rule);
+            {
+                let view = Arc::make_mut(&mut feed.view);
+                view.units[0].energy = Some([Fixed::ZERO, Fixed::from_int(10)]);
+                view.a1_specials.cooling = vec![(EntityId(1), 0), (EntityId(1), 1)];
+            }
+            let looks = |feed: &HudFeed| -> Vec<Look> {
+                grid(feed, Page::Top).into_iter().filter(|b| matches!(b.act, Act::Special(_))).map(|b| b.look).collect()
+            };
+            let enabled = if profile.is_armada2() { Look::Ready } else { Look::Locked };
+            assert_eq!(looks(&feed), vec![enabled; 2], "{profile:?}: not ready");
+            // The press reaches the craft all the same.
+            let pressed = palette_specials(&feed).iter().filter(|s| !press(&feed, s.key).is_empty()).count();
+            assert_eq!(pressed, if profile.is_armada2() { 2 } else { 0 }, "{profile:?}");
+            // Listed, but its requirement is not met: greyed in every game.
+            let tree = sta_content::TechTree::parse("gate.tt", "mix_pd 1 mix_yard\nmix_shared 1 mix_yard\n").0;
+            let db = (**feed.content.as_ref().unwrap()).clone().with_tech_tree(tree);
+            feed.content = Some(Arc::new(db));
+            if profile.is_armada2() {
+                assert_eq!(looks(&feed), vec![Look::Locked; 2], "{profile:?}: not researched");
+            }
+        }
+    }
+
+    /// The sim takes no order for an aimed special shared with Armada I that is not ready: no button, pick or hotkey offers
+    /// one that would do nothing.
+    #[test]
+    fn an_aimed_special_shared_with_armada_one_is_offered_only_when_ready() {
+        use sta_content::{A1SpecialDef, A1SpecialKind, Profile};
+        use crate::ui::hud::model::{Look, TargetMode};
+        let ships: [&[(&str, Option<&str>, i64)]; 1] = [&[("mix_aimed", Some("mix_aimed_shot"), 2)]];
+        for kind in [A1SpecialKind::Gemini, A1SpecialKind::EngineeringTeam, A1SpecialKind::Stasis] {
+            let adjust = |w: &mut WeaponDef| { w.a2_special = None; w.a1_special = Some(A1SpecialDef::new(kind)); };
+            for profile in Profile::ALL {
+                let mut feed = mixed_feed_with(profile, &ships, &adjust, &|_| {});
+                let offered = |feed: &HudFeed| {
+                    let key = palette_specials(feed)[0].key;
+                    let button = grid(feed, Page::Top).into_iter().find(|b| b.act == Act::Target(TargetMode::Special(key))).unwrap();
+                    let hotkey = crate::ui::hud::special_hotkeys::special_hotkey(feed, "mix_aimed", None, false).is_some();
+                    (button.look == Look::Ready, crate::ui::hud::target_mode_available(feed, TargetMode::Special(key)), hotkey)
+                };
+                assert_eq!(offered(&feed), (true, true, profile.is_armada2()), "{profile:?} {kind:?}: ready");
+                Arc::make_mut(&mut feed.view).a1_specials.cooling = vec![(EntityId(1), 0)];
+                assert_eq!(offered(&feed), (false, false, false), "{profile:?} {kind:?}: recharging");
+                // Where the button shows its recharge it keeps its look; the pick stays shut.
+                feed.weapon_waits = vec![sta_sim::combat::weapons::WeaponWait { unit: EntityId(1), mount: 0, left: 5, whole: 10 }];
+                assert_eq!(offered(&feed), (profile.is_fleet_ops4_family(), false, false), "{profile:?} {kind:?}: filling");
+            }
+        }
+    }
+
+    #[test]
+    fn a_special_buttons_picture_is_the_weapon_files_name_in_every_kind() {
+        use sta_content::Profile;
+        let ships: [&[(&str, Option<&str>, i64)]; 1] = [&[
+            ("mix_plain", Some("mix_plain_shot"), 1), ("mix_pd", Some("mix_pd_shot"), 2), ("mix_cloak", Some("mix_cloak_shot"), 3),
+        ]];
+        let adjust = |w: &mut WeaponDef| match w.odf.as_str() {
+            "mix_pd" => { w.kind = WeaponKind::PointDefence; w.a2_special = None; }
+            "mix_cloak" => { w.class = sta_content::ClassLabel::new("cloakingdevice"); w.a2_special = None; }
+            _ => {}
+        };
+        let energy_rule = |f: &mut sta_content::Features| { f.pd_energy = true; f.point_defense_cycles = true; };
+        for profile in Profile::ALL {
+            let feed = mixed_feed_with(profile, &ships, &adjust, &energy_rule);
+            let mut names: Vec<Vec<String>> = grid(&feed, Page::Top).into_iter()
+                .filter(|b| matches!(b.act, Act::Special(_))).map(|b| b.sprite_names).collect();
+            names.sort();
+            let expected = ["mix_cloak", "mix_pd", "mix_plain"].map(|stem| {
+                let button = format!("b_{stem}");
+                if profile.is_armada2() { vec![button] } else { vec![button, stem.to_owned()] }
+            });
+            assert_eq!(names, expected, "{profile:?}");
+        }
+    }
+
+    /// #2341: a special without its project has no place in a list, one merged into the hidden first place has one but no
+    /// button. Its hotkey finds the second, and orders it.
+    #[test]
+    fn a_special_without_its_project_and_one_in_the_hidden_place_are_told_apart() {
+        use sta_content::Profile::Fo4;
+        // Eleven specials that all name place 1: the tenth takes the hidden place 0, the eleventh gets none.
+        let feed = special_slots_feed(Fo4, &[Some(1); 11]);
+        let hidden = |feed: &HudFeed| -> (Option<usize>, bool) {
+            let shown = palette_specials(feed).iter().any(|s| Some(s.weapon) == feed.content.as_deref().unwrap().key("slot_special_9"));
+            (selected_special_entry(feed, 9), shown)
+        };
+        assert_eq!(hidden(&feed), (Some(0), false), "a place, but no button");
+        // The same weapon left out of the technology tree: no place, and the next one moves up into the hidden place.
+        let listed: String = (0..11).filter(|n| *n != 9).map(|n| format!("slot_special_{n} 0\n")).collect();
+        let db = (**feed.content.as_ref().unwrap()).clone().with_tech_tree(sta_content::TechTree::parse("gate.tt", &listed).0);
+        let gated = HudFeed { content: Some(Arc::new(db)), ..feed.clone() };
+        assert_eq!(hidden(&gated), (None, false), "no place");
+        assert_eq!(selected_special_entry(&gated, 10), Some(0));
+        // The hotkey asks the technology alone: it reaches the weapon in the hidden place, not the one without its project.
+        use crate::ui::hud::special_hotkeys::special_hotkey;
+        assert!(special_hotkey(&feed, "slot_special_9", None, false).is_some());
+        assert!(special_hotkey(&gated, "slot_special_9", None, false).is_none());
+        assert!(special_hotkey(&gated, "slot_special_10", None, false).is_some());
     }
 
     #[test]
