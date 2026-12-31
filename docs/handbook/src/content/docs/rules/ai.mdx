@@ -85,9 +85,10 @@ fields from each row: the ODF name (`unit_type_name`), the count
 `m_techLevel`.
 
 :::note[Unverified]
-Whether the controller acts on `m_buildMAX` and `m_techLevel` was not checked
-for this page. Treat them as read but possibly unused.
-:::
+In the Armada II family a station row asks for `units_to_build`, or for
+`m_buildMAX` where that is lower; the original counts everything the row ever
+ordered against `m_buildMAX`, STA64 only what stands. STA64 does not act on
+`m_techLevel` yet.
 
 `m_base_num` tells which of the computer player's bases a station is for, in the
 Armada II family ([Bases](#bases-armada-ii-family)).
