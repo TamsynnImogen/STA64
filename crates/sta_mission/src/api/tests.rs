@@ -557,7 +557,7 @@ fn an_unbound_entity_method_is_reported_as_unsupported() {
 /// calls it goes on; a name the loader does not have either reads nil. Both are counted.
 #[test]
 fn an_unbound_member_of_the_loaders_own_list_does_not_stop_a_script() {
-    let mut g = game(
+    let g = game(
         r#"
         local hero = EntityFinder():findOne('hero')
         OWN = pcall(function() hero:home() end)

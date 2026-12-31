@@ -243,7 +243,7 @@ impl UserData for Timer {
             Ok(state.hooks.len() != before)
         });
         // Unknown fields are stored on the handle (see `handle_fields`).
-        methods.add_meta_function(MetaMethod::Index, |lua, (handle, key): (mlua::AnyUserData, Value)| {
+        methods.add_meta_function(MetaMethod::Index, |_lua, (handle, key): (mlua::AnyUserData, Value)| {
             if let Some(value) = super::handle_fields::stored(&handle, &key)? {
                 return Ok(value);
             }

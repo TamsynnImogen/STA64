@@ -85,8 +85,11 @@ pub fn parse(text: &str) -> Vec<(String, [f32; 3])> {
         .collect()
 }
 
+/// The entries of a team colour file in file order: each name and its colour.
+pub type Entries = Vec<(String, [f32; 3])>;
+
 /// The entries of the mount's file, in file order, and its path: the first of [`TEAMCOLOR_PATHS`] that has any.
-pub fn read(vfs: &sta_vfs::Vfs, warnings: &mut Vec<Warning>) -> Option<(&'static str, Vec<(String, [f32; 3])>)> {
+pub fn read(vfs: &sta_vfs::Vfs, warnings: &mut Vec<Warning>) -> Option<(&'static str, Entries)> {
     for path in TEAMCOLOR_PATHS {
         let text = match vfs.read(path) {
             Some(Ok(bytes)) if bytes.len() > MAX_FILE_BYTES => {
