@@ -3,7 +3,8 @@
 //! field which was "not read yet" goes unnoticed there; this test compares the sources instead.
 //!
 //! It goes by names: a field counts as digested when the code that writes the digest uses its name at all. So it does
-//! not see a field that is digested in one game only, nor one that shares its name with a digested field.
+//! not see a field that is digested in one game only, nor one that shares its name with a digested field. Values that a
+//! method of a definition takes from its raw keys are compared by the method's name, with the same limits.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -89,6 +90,14 @@ fn every_field_the_simulation_reads_is_digested_or_named_here() {
             }
         }
     }
+    let raw: Vec<&str> = def.split("\n    pub ").skip(1).filter_map(|item| {
+        let (name, rest) = item.trim_start_matches("(crate) ").strip_prefix("fn ")?.split_once('(')?;
+        let body = rest.split("\n    }\n").next()?;
+        let call = format!(".{name}(");
+        (body.contains("self.raw.") && sim.iter().any(|text| text.contains(&call)) && !digested.contains(name)).then_some(name)
+    }).collect();
+    assert!(raw.is_empty(), "the simulation calls methods that read raw keys the content digest leaves out: {raw:?}");
+
     let named: BTreeSet<_> = LEFT_OUT.iter().map(|&(owner, field, _)| (owner, field)).collect();
     let new: Vec<_> = undigested.difference(&named).collect();
     assert!(new.is_empty(), "the simulation reads fields the content digest leaves out: {new:?}. Digest them in \

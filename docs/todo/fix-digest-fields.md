@@ -6,4 +6,4 @@
 
 ## Follow-ups
 
-- [ ] The guard test compares field names. It does not find a field that is digested in one game only, or one that shares its name with a digested field.
+- [ ] The guard test compares the names of fields and of methods that read raw keys. It does not find one that is digested in one game or for some classes only, or a field that shares its name with a digested field.

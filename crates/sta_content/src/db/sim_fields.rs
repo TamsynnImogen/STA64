@@ -83,11 +83,21 @@ pub(super) fn unit(db: &ContentDb, u: &UnitDef) -> String {
     if u.scale != Fixed::ONE && (u.repair_attachment.is_some() || u.repair_bounds.is_some()) {
         c.fixed("scale", u.scale);
     }
-    if db.profile.is_armada2() && u.class.is_station() {
-        let margins = u.station_vertical_margins(db.profile);
-        if margins != UnitDef::default_vertical_margins(db.profile) {
-            c.list("vertical_margins", [margins.0, margins.1].map(fixed_text));
+    // A craft has margins too: the search for an open spot tests its box.
+    if db.profile.is_armada2() {
+        let plain = UnitDef::new("", "");
+        let (side, vertical) = (u.station_placement_margins(db.profile), u.station_vertical_margins(db.profile));
+        // With the rotation rule on, an entry of its own has them.
+        if !db.rules.a2fo_station_rotation() && side != plain.station_placement_margins(db.profile) {
+            c.list("side_margins", side.map(fixed_text));
         }
+        if vertical != plain.station_vertical_margins(db.profile) {
+            c.list("vertical_margins", [vertical.0, vertical.1].map(fixed_text));
+        }
+    }
+    // The Armada II family has an entry of its own.
+    if let Some(range) = s.damaged_scan.filter(|&range| db.profile == Profile::Sta1Classic && range != Fixed::ZERO) {
+        c.fixed("damaged_scan", range);
     }
     if let Some(launch) = u.launch.as_ref().filter(|launch| launch.height != Fixed::ZERO) {
         c.fixed("launch_height", launch.height);
@@ -186,6 +196,10 @@ mod tests {
         Fixed::from_int(v)
     }
 
+    fn set_raw(unit: &mut UnitDef, line: &str) {
+        unit.raw = std::sync::Arc::new(sta_odf::resolve("unit", &mut |_| Some(format!("[GameObjectClass]\n{line}\n"))).unwrap());
+    }
+
     fn content(profile: Profile, edit: Edit) -> ContentDb {
         // Classes that make every field below count.
         let mut unit = UnitDef::new("yard", "buildyard");
@@ -216,9 +230,9 @@ mod tests {
             ("yard vanish", fleet_ops, |u, _| u.yard_vanish = 1),
             ("controller", a2, |u, _| u.controller = Some(Controller::RepairShip)),
             ("scale", games, |u, _| u.scale = n(2)),
-            ("vertical margin", a2, |u, _| {
-                std::sync::Arc::make_mut(&mut u.raw).clone_from(&sta_odf::resolve("yard", &mut |_| Some("[GameObjectClass]\ndownBuffer = 7\n".into())).unwrap());
-            }),
+            ("vertical margin", a2, |u, _| set_raw(u, "downBuffer = 7")),
+            ("side margin", a2, |u, _| set_raw(u, "westBuffer = 7")),
+            ("damaged scan", games, |u, _| u.stats.damaged_scan = Some(n(70))),
             ("launch height", games, |u, _| u.launch.as_mut().unwrap().height = n(9)),
             ("dock height", games, |u, _| u.dock.as_mut().unwrap().height = n(9)),
             ("hazard", games, |u, _| u.special_hazard = Some(Hazard { radius: n(5), damage: n(1), lifetime: 30, storm: None })),
@@ -251,6 +265,21 @@ mod tests {
             }
         }
         assert!(missed.is_empty(), "not told apart: {missed:?}");
+    }
+
+    /// The search for an open spot tests a craft's box with its margins.
+    #[test]
+    fn the_margins_of_a_craft_move_the_digest() {
+        for &profile in ARMADA_TWO {
+            let of = |line: &str| {
+                let mut unit = UnitDef::new("ship", "craft");
+                set_raw(&mut unit, line);
+                ContentDb::builder().profile(profile).unit(unit).build().unwrap().hash()
+            };
+            for line in ["westBuffer = 7", "southBuffer = 7", "downBuffer = 7", if profile == Profile::Fo4 { "shieldScale = 7" } else { "upBuffer = 7" }] {
+                assert_ne!(of(""), of(line), "{line} ({profile:?})");
+            }
+        }
     }
 
     /// What only a switch of the content makes the simulation read.
