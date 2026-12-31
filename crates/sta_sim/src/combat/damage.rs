@@ -410,7 +410,7 @@ pub(crate) fn apply(
             events.push(e);
             continue;
         };
-        let (mut shield, mut hull, mut down) = (Fixed::ZERO, Fixed::ZERO, false);
+        let (mut shield, mut hull, mut down, mut people) = (Fixed::ZERO, Fixed::ZERO, false, Fixed::ZERO);
         if let Some(t) = units.get_mut(target).filter(|t| {
             t.hull[0] > Fixed::ZERO
                 && !t.is_unfinished()
@@ -501,8 +501,8 @@ pub(crate) fn apply(
                 // SIM-30, a planet with a population row: damage that reaches the
                 // hull costs `0.1 x damage` people and the hull stays, so every hit
                 // of the tick counts in full (read from the executable, static).
-                // The event reports what the hull took: nothing; the people lost are the row's.
-                ctx.colonies.lose_population(target, wanted.max(Fixed::ZERO));
+                // The hit reports what the hull took: nothing; `PeopleLost` follows it with the people.
+                people = ctx.colonies.lose_population(target, wanted.max(Fixed::ZERO));
                 hull = Fixed::ZERO;
             } else {
                 match db.unit(t.def).filter(|def| db.unit_features(def).a1_compat && ctx.subsystems.get(target).is_some_and(|r| r.derelict)) {
@@ -550,6 +550,9 @@ pub(crate) fn apply(
             hull,
             at,
         });
+        if people > Fixed::ZERO {
+            events.push(SimEvent::PeopleLost { planet: target, by, people });
+        }
         if down {
             events.push(SimEvent::ShieldsDown { id: target, facing });
         }

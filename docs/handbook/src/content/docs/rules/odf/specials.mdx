@@ -6,6 +6,7 @@ sources:
   - crates/sta_content/src/special_wave.rs
   - crates/sta_sim/src/kinematics/attitude.rs
   - crates/sta_sim/src/orders/flow.rs
+  - crates/sta_sim/src/colony/
   - crates/sta_sim/src/orders/special_press.rs
   - crates/sta_sim/src/orders/a1_special_attack.rs
   - crates/sta_sim/src/combat/weapons.rs
@@ -224,6 +225,14 @@ craft held while it is dying goes that much later.
   Operations builds included). A colony ship of class `colony` reads
   `cleansingWeaponIndex` (the zero-based weapon slot that first cleanses a
   foreign planet) and beams its colonists down in every Armada II-family build.
+  It starts only with its special energy full and its crew above its race's
+  `crewRedStatus` share of the maximum. When it is done, the crew above that
+  share goes down to the planet and the ship stays. Several beam ships of one
+  player can work on one planet; a pod ship needs the planet to itself.
+- **Colonizer pod** (`ColonizerPod` ordnance, Armada II family). It flies
+  straight to the planet at `shotSpeed`, drawn as its `shotGeometry` model, and
+  slows down and shrinks within `orbitRange` of the surface. A
+  planet's raised shields do not keep it out, with or without `ignoreShield`.
 - **`grenade` class.** No game has a `grenade` class: its ODFs build nothing,
   in STA64 as in the originals.
 - **Micro-organism** (`micro` ordnance, Armada II family). `affectedSystem = 0`

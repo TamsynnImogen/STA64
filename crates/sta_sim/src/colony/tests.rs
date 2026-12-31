@@ -145,7 +145,8 @@ fn borg_beam_cleanses_then_transfers_pop_and_keeps_the_ship() {
     }
 }
 
-fn borg_beam_run(profile: sta_content::Profile) {
+/// [`content`] with a beam colony ship that cleanses, holds 50 special energy and has a crew of `crew`.
+fn beam_content(profile: sta_content::Profile, crew: i32) -> Arc<ContentDb> {
     use sta_content::def::ColonizeBeamDef;
 
     let fixture = content(true);
@@ -166,11 +167,16 @@ fn borg_beam_run(profile: sta_content::Profile) {
         if unit.odf == "fx_borg_colony" {
             unit.cleansing_weapon = Some("fx_ion".into());
             unit.special_energy_max = n(50);
+            unit.crew = n(crew);
             unit.hardpoints.push(Hardpoint { weapon: DefRef::new("fx_ion"), node: "hp02".into(), arc: None });
         }
         builder = builder.unit(unit);
     }
-    let db = Arc::new(builder.build().unwrap().with_rules(fixture.rules().clone()));
+    Arc::new(builder.build().unwrap().with_rules(fixture.rules().clone()))
+}
+
+fn borg_beam_run(profile: sta_content::Profile) {
+    let db = beam_content(profile, 0);
     let mut sim = game(Arc::clone(&db));
     let borg = spawn(&mut sim, "fx_borg_colony", PlayerId(0), at(2000, 2000));
     let planet = spawn(&mut sim, "fx_pl_h", PlayerId(1), at(2000, 2200));
@@ -191,6 +197,113 @@ fn borg_beam_run(profile: sta_content::Profile) {
     assert_eq!(owner(&sim, planet), PlayerId(0));
     assert_eq!(pop(&sim, planet), n(1000));
     assert!(sim.unit(borg).is_some());
+}
+
+/// A beam colony ship starts only with its crew above `crewRedStatus` (0.25 without the key) and full special energy,
+/// and the vote of a right click asks the same.
+#[test]
+fn a_beam_ship_needs_its_crew_and_full_energy_to_start() {
+    let mut sim = game(beam_content(sta_content::Profile::Sta2Classic, 100));
+    let ship = spawn(&mut sim, "fx_borg_colony", PlayerId(0), at(2000, 2000));
+    let planet = spawn(&mut sim, "fx_pl_h", NEUTRAL, at(2000, 2200));
+    let db = sim.content().cloned().unwrap();
+    let may = |sim: &Sim| crate::context::may_colonize(&db, &sim.view(), ship, planet);
+    let crew = |sim: &mut Sim, now: i32| sim.units.get_mut(ship).unwrap().crew = Some([n(now), n(100)]);
+    crew(&mut sim, 25);
+    assert!(!may(&sim));
+    assert!(!colonize(&mut sim, 0, ship, planet), "at the red share, not above it");
+    crew(&mut sim, 60);
+    let def = db.unit(sim.unit(ship).unwrap().def).unwrap();
+    sim.specials.pay_energy(ship, def, n(20));
+    assert!(!may(&sim));
+    assert!(!colonize(&mut sim, 0, ship, planet), "energy short");
+    sim.specials.pay_energy(ship, def, n(-20));
+    assert!(may(&sim));
+    assert!(colonize(&mut sim, 0, ship, planet));
+}
+
+/// At the end the crew above the red share goes down to the planet, rounded up, and the ship stays.
+#[test]
+fn a_beam_ship_leaves_its_crew_above_the_red_share_on_the_planet() {
+    let mut sim = game(beam_content(sta_content::Profile::Sta2Classic, 100));
+    let ship = spawn(&mut sim, "fx_borg_colony", PlayerId(0), at(2000, 2000));
+    let planet = spawn(&mut sim, "fx_pl_h", NEUTRAL, at(2000, 2200));
+    sim.units.get_mut(ship).unwrap().crew = Some([Fixed::from_f64(60.5), n(100)]);
+    assert!(colonize(&mut sim, 0, ship, planet));
+    for _ in 0..600 {
+        if owner(&sim, planet) == PlayerId(0) { break; }
+        run(&mut sim, 1);
+    }
+    assert_eq!(owner(&sim, planet), PlayerId(0));
+    assert_eq!(sim.unit(planet).unwrap().crew, Some([n(36), n(1000)]));
+    assert_eq!(sim.unit(ship).unwrap().crew, Some([Fixed::from_f64(24.5), n(100)]));
+}
+
+/// Beam ships of one player work on one planet together; another player's is kept out.
+#[test]
+fn beam_ships_of_one_player_share_a_planet() {
+    let mut sim = game(beam_content(sta_content::Profile::Sta2Classic, 0));
+    let a = spawn(&mut sim, "fx_borg_colony", PlayerId(0), at(2000, 2000));
+    let b = spawn(&mut sim, "fx_borg_colony", PlayerId(0), at(2000, 2400));
+    let theirs = spawn(&mut sim, "fx_borg_colony", PlayerId(1), at(2200, 2200));
+    let planet = spawn(&mut sim, "fx_pl_m", NEUTRAL, at(2000, 2200));
+    assert!(colonize(&mut sim, 0, a, planet));
+    assert!(colonize(&mut sim, 0, b, planet), "beside the first");
+    assert!(!colonize(&mut sim, 1, theirs, planet), "another player's ship");
+    run(&mut sim, 2);
+    assert!([a, b].iter().all(|&s| sim.colonies().process(s).is_some_and(|p| p.active)));
+    let db = sim.content().cloned();
+    assert_eq!(Sim::from_snapshot(&sim.snapshot(), db).unwrap().digest(), sim.digest());
+    // The first ship stops: the second goes on and is the colonizer.
+    assert!(run_cmd(&mut sim, PlayerId(0), CommandKind::Order(Order::Stop { units: vec![a] })));
+    run(&mut sim, 1);
+    assert_eq!(sim.colonies().row(planet).unwrap().colonizer, Some(b));
+    for _ in 0..600 {
+        if owner(&sim, planet) == PlayerId(0) { break; }
+        run(&mut sim, 1);
+    }
+    assert_eq!(owner(&sim, planet), PlayerId(0));
+}
+
+/// The first of two beam ships finishes: the planet is the player's and the other ship goes on.
+#[test]
+fn the_second_beam_ship_goes_on_when_the_first_is_done() {
+    let mut sim = game(beam_content(sta_content::Profile::Sta2Classic, 0));
+    let a = spawn(&mut sim, "fx_borg_colony", PlayerId(0), at(2000, 2000));
+    let b = spawn(&mut sim, "fx_borg_colony", PlayerId(0), at(2000, 2400));
+    let planet = spawn(&mut sim, "fx_pl_m", NEUTRAL, at(2000, 2200));
+    assert!(colonize(&mut sim, 0, a, planet));
+    assert!(colonize(&mut sim, 0, b, planet));
+    run(&mut sim, 2);
+    sim.colonies.ships.get_mut(&a).unwrap().colonists_left = Fixed::ZERO;
+    sim.colonies.beams.remove(&a);
+    run(&mut sim, 1);
+    assert!(sim.colonies().process(a).is_none(), "done");
+    assert_eq!(owner(&sim, planet), PlayerId(0));
+    let row = sim.colonies().row(planet).expect("the row stays");
+    assert_ne!(row.colonizer, Some(a));
+    let people = row.population;
+    run(&mut sim, 3);
+    assert_eq!(sim.colonies().row(planet).unwrap().colonizer, Some(b));
+    assert!(pop(&sim, planet) > people, "the second still lands people");
+}
+
+/// Two beam ships stop: each takes back what it landed, but none goes below what the planet held when it was ordered.
+#[test]
+fn two_stopping_beam_ships_each_keep_what_they_found() {
+    let mut sim = game(beam_content(sta_content::Profile::Sta2Classic, 0));
+    let a = spawn(&mut sim, "fx_borg_colony", PlayerId(0), at(2000, 2000));
+    let b = spawn(&mut sim, "fx_borg_colony", PlayerId(0), at(2000, 2400));
+    let planet = spawn(&mut sim, "fx_pl_m", NEUTRAL, at(2000, 2200));
+    assert!(colonize(&mut sim, 0, a, planet));
+    run(&mut sim, 5);
+    let found = pop(&sim, planet);
+    assert!(found > Fixed::ZERO);
+    assert!(colonize(&mut sim, 0, b, planet));
+    run(&mut sim, 5);
+    assert!(pop(&sim, planet) > found);
+    assert!(run_cmd(&mut sim, PlayerId(0), CommandKind::Order(Order::Stop { units: vec![a, b] })));
+    assert_eq!(sim.colonies().row(planet).map(|row| (row.population, row.colonizer)), Some((found, None)));
 }
 
 fn close(a: Fixed, b: f64, tolerance: f64) {
@@ -692,11 +805,16 @@ fn stock_pod_content() -> Arc<ContentDb> {
 }
 
 fn stock_pod_content_in(profile: sta_content::Profile) -> Arc<ContentDb> {
+    stock_pod_content_with(profile, None)
+}
+
+fn stock_pod_content_with(profile: sta_content::Profile, ignore_shield: Option<bool>) -> Arc<ContentDb> {
     let fixture = content(true);
     let mut builder = ContentDb::builder().profile(profile);
     for mut weapon in fixture.weapons().cloned() {
         if weapon.odf == "fx_pod" {
             weapon.shot_speed = n(105);
+            weapon.base.ignore_shield = ignore_shield;
         }
         builder = builder.weapon(weapon);
     }
@@ -1126,6 +1244,122 @@ fn fleet_operations_pods_fly_at_the_shot_speed() {
         assert!(colonize(&mut sim, 0, ship, planet), "{profile:?}");
         assert_eq!(pop(&sim, planet), Fixed::ZERO, "{profile:?}: the launched pod is still in space");
     }
+}
+
+/// Raised shields never keep a pod from landing, whatever its `ignoreShield` says.
+#[test]
+fn pods_land_through_raised_shields() {
+    for ignores in [None, Some(false), Some(true)] {
+        let mut sim = game(stock_pod_content_with(sta_content::Profile::Sta2Classic, ignores));
+        let planet = spawn(&mut sim, "fx_pl_h", NEUTRAL, at(0, 0));
+        let ship = spawn(&mut sim, "fx_colony", PlayerId(0), at(300, 0));
+        sim.units.get_mut(planet).unwrap().shields = crate::world::Shields::full(n(500), false);
+        assert!(colonize(&mut sim, 0, ship, planet));
+        run(&mut sim, 300);
+        assert!(pop(&sim, planet) > Fixed::ZERO, "ignoreShield {ignores:?}");
+    }
+}
+
+/// The view carries every pod in flight, for its model.
+#[test]
+fn the_view_shows_the_pods_on_their_way() {
+    let mut sim = game(stock_pod_content());
+    let planet = spawn(&mut sim, "fx_pl_h", NEUTRAL, at(0, 0));
+    let ship = spawn(&mut sim, "fx_colony", PlayerId(0), at(300, 0));
+    assert!(sim.view().appearance.colony_pods.is_empty());
+    assert!(colonize(&mut sim, 0, ship, planet));
+    run(&mut sim, 1);
+    let first = sim.view().appearance.colony_pods.clone();
+    assert_eq!(first.len(), 1);
+    assert_eq!((first[0].ship, first[0].owner, first[0].toward, first[0].scale), (ship, PlayerId(0), at(0, 0), Fixed::ONE));
+    let mut smallest = Fixed::ONE;
+    while pop(&sim, planet) == Fixed::ZERO {
+        run(&mut sim, 1);
+        smallest = sim.view().appearance.colony_pods.first().map_or(smallest, |pod| pod.scale.min(smallest));
+        assert!(sim.tick < 1000, "the pod lands");
+    }
+    assert!(smallest < Fixed::ONE / n(2), "it shrinks over the planet: {smallest:?}");
+}
+
+#[test]
+fn a_derelict_takes_no_colonize_order_and_stops_colonizing() {
+    let mut sim = game(stock_pod_content());
+    let planet = spawn(&mut sim, "fx_pl_h", NEUTRAL, at(0, 0));
+    let ship = spawn(&mut sim, "fx_colony", PlayerId(0), at(300, 0));
+    assert!(colonize(&mut sim, 0, ship, planet));
+    sim.subsystems.edit(ship, |r| r.derelict = true);
+    run(&mut sim, 1);
+    assert!(sim.colonies().process(ship).is_none());
+    assert!(!crate::context::may_colonize(&stock_pod_content(), &sim.view(), ship, planet), "nor does a click");
+    assert!(!colonize(&mut sim, 0, ship, planet));
+}
+
+#[test]
+fn a_landing_ship_takes_no_order_and_the_others_do() {
+    let mut sim = game(stock_pod_content());
+    let planet = spawn(&mut sim, "fx_pl_h", NEUTRAL, at(0, 0));
+    let ship = spawn(&mut sim, "fx_colony", PlayerId(0), at(300, 0));
+    let other = spawn(&mut sim, "fx_colony", PlayerId(0), at(3000, 0));
+    assert!(colonize(&mut sim, 0, ship, planet));
+    for _ in 0..3000 {
+        if sim.colonies.is_landing(ship) { break; }
+        run(&mut sim, 1);
+    }
+    assert!(sim.colonies.is_landing(ship));
+    let db = stock_pod_content();
+    assert!(!crate::context::may_colonize(&db, &sim.view(), ship, planet), "landing");
+    assert!(crate::context::may_colonize(&db, &sim.view(), other, planet));
+    let go = |units: Vec<EntityId>| CommandKind::Order(Order::Move { units, to: at(3000, 3000), queue: false, mode: None });
+    assert!(!run_cmd(&mut sim, PlayerId(0), go(vec![ship])));
+    assert!(!run_cmd(&mut sim, PlayerId(0), CommandKind::Order(Order::Stop { units: vec![ship] })));
+    assert!(run_cmd(&mut sim, PlayerId(0), go(vec![ship, other])));
+    assert!(sim.colonies.is_landing(ship));
+    assert_eq!(sim.unit(other).unwrap().target, Some(at(3000, 3000)));
+}
+
+/// A planet's maximum crew follows its population: it rises with a higher band, and a lower one cuts the crew.
+#[test]
+fn a_planets_crew_limit_follows_its_population() {
+    let mut sim = game(stock_pod_content());
+    let planet = spawn(&mut sim, "fx_pl_m", PlayerId(0), at(0, 0));
+    let bare = spawn(&mut sim, "fx_pl_m", PlayerId(0), at(4000, 0));
+    set_pop(&mut sim, planet, 1999);
+    set_pop(&mut sim, bare, 1999);
+    sim.units.get_mut(planet).unwrap().crew = Some([n(900), n(1000)]);
+    // 0.6 people a second.
+    run(&mut sim, 90);
+    assert_eq!(sim.unit(planet).unwrap().crew, Some([n(900), n(2000)]), "grown past 2000 people");
+    set_pop(&mut sim, planet, 3500);
+    assert_eq!(sim.unit(planet).unwrap().crew, Some([n(900), n(3000)]));
+    sim.units.get_mut(planet).unwrap().crew = Some([n(2500), n(3000)]);
+    sim.colonies.lose_population(planet, n(20_000));
+    run(&mut sim, 1);
+    assert_eq!(sim.unit(planet).unwrap().crew, Some([n(1000), n(1000)]));
+    assert_eq!(sim.unit(bare).unwrap().crew, None, "a planet without crew gets none");
+}
+
+/// The people a hit costs are reported right after it.
+#[test]
+fn a_hit_on_a_populated_planet_reports_the_people_lost() {
+    let (mut sim, planet, ship) = siege(500);
+    assert!(order_attack(&mut sim, ship, planet));
+    let mut lost = Fixed::ZERO;
+    for _ in 0..600 {
+        let before = pop(&sim, planet);
+        let events = sim.step(&[]).events;
+        let people = events.windows(2).filter_map(|pair| match (&pair[0], &pair[1]) {
+            (SimEvent::Hit { target, .. }, SimEvent::PeopleLost { planet: p, by, people }) if target == p => {
+                assert_eq!((*p, *by), (planet, ship));
+                Some(*people)
+            }
+            _ => None,
+        }).fold(Fixed::ZERO, |sum, people| sum + people);
+        if people > Fixed::ZERO {
+            assert_eq!(before - pop(&sim, planet), people);
+            lost = lost + people;
+        }
+    }
+    assert!(lost > Fixed::ZERO, "the frigate hit it");
 }
 
 /// A landing colony ship is drawn smaller as it descends: the view carries its scale, at most 1 and falling with the
