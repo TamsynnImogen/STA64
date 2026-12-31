@@ -1934,7 +1934,7 @@ fn the_plan_cursor_passes_a_row_it_has_sat_on_too_long() {
     let db = sta_content::fake::db();
     let row = |unit: &str| BuildItem { unit: unit.into(), count: Fixed::ONE, base: None, max: None, tech_level: None };
     let rows = [row("fx_frigate"), row("fx_cruiser")];
-    let plan = |floor| SkirmishController::resource_plan(&db, &rows, &Params::default(), floor, |_| 0, |_| Some(1), |_| false);
+    let plan = |floor| SkirmishController::resource_plan(&db, &rows, &Params::default(), floor, |_| true, <[Fixed]>::to_vec);
     assert_eq!(plan(0).1, 0);
     assert_eq!(plan(1), (ResourcePlan { costs: [Fixed::from_int(600), Fixed::ZERO, Fixed::ZERO], tendencies: [Fixed::ZERO; 3] }, 1));
 }
