@@ -1041,14 +1041,16 @@ pub(crate) fn sync_idle_biks(
 ) {
     // A movie that broke off leaves its picture dark: take the picture off its node, so the
     // still frame under it shows. The node keeps its entry and is not started again.
-    for ended in finished.as_deref().into_iter().flat_map(|f| read.read(f)) {
-        if !matches!(ended.outcome, crate::shared::movies::MovieOutcome::Failed(_)) {
-            continue;
-        }
-        if let Some((&entity, _)) = state.0.iter().find(|(_, (id, _))| *id == ended.id)
-            && nodes.contains(entity)
-        {
-            commands.entity(entity).remove::<ImageNode>();
+    if let Some(finished) = finished.as_deref() {
+        for ended in read.read(finished) {
+            if !matches!(ended.outcome, crate::shared::movies::MovieOutcome::Failed(_)) {
+                continue;
+            }
+            if let Some((&entity, _)) = state.0.iter().find(|(_, (id, _))| *id == ended.id)
+                && nodes.contains(entity)
+            {
+                commands.entity(entity).remove::<ImageNode>();
+            }
         }
     }
     state.0.retain(|entity, (id, _)| {
