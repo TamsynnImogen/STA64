@@ -252,10 +252,14 @@ impl Sim {
         (def.and_then(|d| d.repair.dilithium_recycling).unwrap_or(rd), def.and_then(|d| d.repair.metal_recycling).unwrap_or(rm))
     }
 
-    /// A live, finished yard of `owner` that takes decommissioned ships.
+    /// A live, finished yard of `owner` ([`alive`] asks both) that takes decommissioned ships and is not being taken
+    /// apart itself: a ship sent to a yard that goes before it arrives would be left on its way (STA64's own rule;
+    /// not measured).
     fn decommission_yard_ok(&self, db: &ContentDb, yard: EntityId, owner: PlayerId) -> bool {
         self.units.get(yard).is_some_and(|y| {
-            y.owner == owner && alive(y) && y.kind == EntityKind::Station && db.unit(y.def).is_some_and(|d| d.repair.decommission_facility == Some(true))
+            y.owner == owner && alive(y) && y.kind == EntityKind::Station
+                && self.recycles.job_of(yard).is_none()
+                && db.unit(y.def).is_some_and(|d| d.repair.decommission_facility == Some(true))
         })
     }
 

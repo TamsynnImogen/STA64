@@ -450,12 +450,13 @@ impl Sim {
         })
     }
 
-    /// The yard a craft with no named one goes to, of those `open` to it.
+    /// The yard a craft with no named one goes to, of those `open` to it. A yard that is being recycled is not
+    /// chosen: it would be gone before the ship is done (STA64's own rule; not measured). A player may still name it.
     fn choose_yard(&self, db: &ContentDb, u: &Entity, open: impl Fn(EntityId) -> bool) -> Option<EntityId> {
         let candidates: Vec<YardCandidate> = self
             .units
             .iter()
-            .filter(|y| self.repair_yard_ok(db, y.id, u.owner) && open(y.id))
+            .filter(|y| self.repair_yard_ok(db, y.id, u.owner) && self.recycles.job_of(y.id).is_none() && open(y.id))
             .map(|y| YardCandidate {
                 id: y.id,
                 surface_distance: surface_gap(db, u, y),

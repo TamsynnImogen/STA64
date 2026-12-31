@@ -139,6 +139,30 @@ fn without_a_yard_banned_or_not_ones_own_it_is_refused() {
     assert!(rejected(&w.order(vec![foe], None)), "not ours");
 }
 
+/// A yard still being built recycles nothing (as before), and neither does one that is being recycled itself; no
+/// ship is sent to that one for repair by its own choice either. Before: a ship flew to a yard that was gone when it
+/// arrived.
+#[test]
+fn a_yard_under_construction_or_being_recycled_takes_no_ship() {
+    let d = db(|u| if u.odf == "fx_yard" { u.repair.repair_facility = Some(true) });
+    let mut w = world(Arc::clone(&d), 600);
+    let (ship, yard) = (w.ship, w.yard);
+    w.sim.units.get_mut(yard).unwrap().progress = Some(Fixed::ONE / Fixed::from_int(2));
+    assert!(rejected(&w.order(vec![ship], None)), "a building site");
+    assert!(rejected(&w.order(vec![ship], Some(yard))), "named or not");
+
+    let mut w = world(d, 600);
+    let (ship, yard) = (w.ship, w.yard);
+    assert!(!rejected(&w.order(vec![yard], None)), "the yard is recycled where it stands");
+    assert!(w.sim.recycles.job_of(yard).is_some());
+    assert!(rejected(&w.order(vec![ship], None)), "a yard being recycled");
+    let hull = w.sim.units.get_mut(ship).unwrap();
+    hull.hull[0] = hull.hull[1] / Fixed::from_int(2);
+    let repair = Command { player: PlayerId(1), seq: 2, kind: CommandKind::Order(Order::Repair { units: vec![ship], yard: None }) };
+    w.sim.step(&[repair]);
+    assert_eq!(w.sim.repairs().yard_of(ship), None, "nor chosen for a repair");
+}
+
 /// #1445: a script may forbid decommissioning a station as well as a ship (the engine's stations
 /// are crafts and carry the same flag); the edit is taken and the station's own order is refused.
 #[test]
