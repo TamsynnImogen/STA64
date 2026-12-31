@@ -79,7 +79,7 @@ impl CarriedOrder {
         let units = vec![unit];
         match self {
             Self::Move(to) => Order::move_to(units, to, false),
-            Self::Warp(to) => Order::MoveWarp { units, to, queue: false },
+            Self::Warp(to) => Order::MoveWarp { units, to, queue: false, mode: None },
             Self::Patrol(to) => Order::Patrol { units, points: vec![from, to] },
             Self::Attack(target) => Order::Attack { units, target },
             Self::AttackPoint(at) => Order::AttackPoint { units, at },

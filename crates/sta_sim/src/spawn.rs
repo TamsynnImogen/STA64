@@ -83,6 +83,7 @@ impl Sim {
             && (s.map.mission.is_none() || s.content.profile() == sta_content::Profile::Sta2Classic);
         sim.ferengi.enable_spawning(&s.content, ambient_ferengi);
         sim.scripted_mission = s.map.mission.is_some();
+        sim.ai_levels = crate::ai_handicap::levels(s);
 
         let (confinement, mut warnings) = crate::boundary::state::Confinement::prepare(Some(&s.content), sim.bounds);
         sim.confinement = confinement;

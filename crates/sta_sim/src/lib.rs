@@ -223,6 +223,10 @@ pub struct Sim {
     /// ([`command::CommandKind::PlanSkipsTech`]) whenever it changes (`replacement`). Saved; in the
     /// digest once any exists.
     plan_skips_tech: Vec<PlayerId>,
+    /// The level of each computer seat, ascending ([`ai_handicap::levels_of`]): the chance its craft cloak by
+    /// (`specials::computer_cloak`). Saved. Fixed by the setup, which every peer and replay shares, so leaving it
+    /// out of the digest hides no desync.
+    ai_levels: ai_handicap::Levels,
     /// The base site each computer player last worked at (`warpIn`), as its planner reports it
     /// ([`command::CommandKind::BaseSite`]). Saved; in the digest once any exists.
     base_sites: base_sites::BaseSites,
@@ -432,6 +436,7 @@ impl Sim {
             players: Vec::new(),
             ai_seats: Vec::new(),
             plan_skips_tech: Vec::new(),
+            ai_levels: Vec::new(),
             base_sites: Default::default(),
             script_order: false,
             mine_cast: false,
@@ -594,6 +599,7 @@ impl Sim {
             self.repairs_after_order(c.player, o);
             self.recycles_after_order(c.player, o);
             self.groups_after_order(c.player, o);
+            self.computer_cloaks_after_order(o);
             self.wormholes_after_order(c.player, o);
             self.report_fleet_order(c, o, by_script);
         }
@@ -1198,6 +1204,7 @@ impl Sim {
             self.activate_team_change_weapons(&db);
             let cloak_from = self.events.len();
             let cloak_enhanced = self.specials.cloak_enhanced(&db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations));
+            self.step_computer_cloaks(&db, &cloak_enhanced);
             self.decloak_attackers(&db, &cloak_enhanced);
             self.time_recloaks(&db);
             let unresearched = self.unresearched_cloaks(&db);

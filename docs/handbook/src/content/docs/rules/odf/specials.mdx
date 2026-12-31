@@ -20,6 +20,7 @@ sources:
   - crates/sta_sim/src/specials/a2.rs
   - crates/sta_sim/src/specials/a2/
   - crates/sta_sim/src/specials/automatic/rules.rs
+  - crates/sta_sim/src/specials/computer_cloak.rs
   - crates/sta_sim/src/specials/automatic/utility.rs
   - crates/sta_sim/src/combat/boarding.rs
   - crates/sta_sim/src/specials/fleet_ops4.rs
@@ -436,7 +437,7 @@ weapon changes what the craft is doing, by keys of the weapon:
   key off, `needTarget = 1` leaves the craft stopped and `needTarget = 0`
   leaves its order alone. A special without a target has no follow-up: the craft
   goes on with what it was doing, an attack without its ordered target. Such an
-  attack does not bring a cloaked craft out of its cloak.
+  attack does not bring a cloaked craft out of its cloak, except in Roots.
 - `beneficial` (absent: off). While a special ordered at a unit waits to fire,
   the craft's regular weapons take that unit as their target only when the
   special is not beneficial, the unit is visible to the craft's owner and no
@@ -620,6 +621,16 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   destroyed during a cloak stays off when the cloak's hold lifts. In
   every original game weapons a script switches off during a cloak stay off
   after it.
+- A computer player's ships (`sta2classic`, `fo3`, `fleetops4`, `fo4`) cloak on
+  their own when they are sent farther than `cfg_MIN_MOVE_DISTANCE_FOR_CLOAK`
+  or start to scout, by the chance of the player's level
+  (`EASY_AI_CLOAK_PERCENT`, `MEDIUM_AI_CLOAK_PERCENT`, `HARD_AI_CLOAK_PERCENT`
+  in `RTS_CFG.h`), unless an enemy hit them within the last second (`fo4`:
+  three seconds). Ships behind a formation leader cloak with it. An attack on
+  a target ends such a cloak; in `fo4` so does an attack without one, and an
+  enemy's hit on the ship or on an ally in its scanner range while it moves. A
+  Fleet Operations cloak that takes weapons and shields has no wait before a
+  computer's ship cloaks again.
 - Inside an allied cloak enhancer's range (`sta2classic`, `fo3`, `fleetops4`,
   `fo4`), every ship that is able to cloak (device researched, enough special
   energy for its cost, weapons system on), cloaked or not, has every cloak fire
