@@ -69,6 +69,17 @@ pub(super) fn plan_can_skip_the_tech_test(profile: Profile) -> bool {
     }
 }
 
+/// Whether the freighters a computer player builds are rows of its plan's build list like any other class, in the list's
+/// order. Elsewhere, and without a list, it keeps a number of them that STA64 chose and builds them first.
+pub(super) fn lists_its_freighters(profile: Profile) -> bool {
+    match profile {
+        // S
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        Profile::Sta1Classic => false, // not read
+        Profile::Native => false, // ours
+    }
+}
+
 /// How a computer player founds bases to build its stations at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct BaseRules {

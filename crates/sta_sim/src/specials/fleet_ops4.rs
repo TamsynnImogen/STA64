@@ -297,7 +297,7 @@ impl Sim {
     /// says that lack's advisor line (read from the hooks, static); its test order is taken to be the build start's.
     pub(super) fn pay_fleet_special(&mut self, db: &ContentDb, player: PlayerId, ability: FleetSpecial) -> Result<(), Shortfall> {
         if ability.cost == [Fixed::ZERO; 4] && ability.crew_cost == Fixed::ZERO { return Ok(()); }
-        let cost = self.economy.scaled_cost(player, &ability.cost);
+        let cost = self.economy.weapon_cost(player, &ability.cost);
         let Ok(mut stock): Result<[Fixed; 4], _> = self.economy.stock_of(player).try_into() else { return Err(Shortfall::Resource(0)) };
         let crew = self.economy.crew_of(player).unwrap_or(Fixed::ZERO);
         if let Some(lack) = start_shortfall(PriceTest::of_weapon(db.profile()), &stock, &cost, false, crew < ability.crew_cost) { return Err(lack); }

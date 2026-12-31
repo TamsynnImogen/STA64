@@ -1002,7 +1002,7 @@ impl Sim {
         let says_refusal = manual && db.profile().is_fleet_ops4_family()
             && !self.queue_holds_replacement(db, id, index);
         let stock = self.economy.stock_of(source.owner);
-        let costs = self.economy.scaled_cost(source.owner, &options.cost);
+        let costs = self.economy.weapon_cost(source.owner, &options.cost);
         let crew = self.economy.crew_of(source.owner);
         let crew_short = options.crew_cost > crew.unwrap_or(Fixed::ZERO);
         let energy_capacity = self.specials.pool(id, def).map_or(Fixed::ZERO, |pool| pool.max);
@@ -1061,7 +1061,7 @@ impl Sim {
         // amount times the team's cost multiplier, and spends none of it; the Evolution and Roots hooks
         // never gate on them (read from the hooks, static).
         if manual && db.profile() == sta_content::Profile::Fo3 && options.required != [Fixed::ZERO; 4]
-            && self.economy.scaled_cost(source.owner, &options.required).iter().zip(&stock)
+            && self.economy.weapon_cost(source.owner, &options.required).iter().zip(&stock)
                 .any(|(&required, &balance)| required > balance)
         {
             return false;
@@ -1580,6 +1580,30 @@ CrewCost = -30
             sim.step(&[use_weapon(source, Target::None)]);
             assert!(sim.units.iter().any(|u| u.def == new), "{profile:?}");
             assert_eq!(sim.economy.crew_of(OWNER), Some(Fixed::from_int(want)), "{profile:?}");
+        }
+    }
+
+    /// A replacement costs its team the authored resources times the team's cost factor, not truncated, and the 3.x
+    /// hook's required amounts take it too (read from the hooks, static).
+    #[test]
+    fn a_replacement_costs_its_team_the_cost_factor() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4};
+        for (profile, odf, have, left) in [
+            (Fo3, "DilithiumCost = 25\n", 13, Some(0.5)),
+            (FleetOps4, "DilithiumCost = 25\n", 13, Some(0.5)),
+            (Fo4, "DilithiumCost = 25\n", 13, Some(0.5)),
+            (Fo4, "DilithiumCost = 25\n", 12, None),
+            (Fo3, "requiredDilithium = 25\n", 13, Some(13.0)),
+            (Fo3, "requiredDilithium = 25\n", 12, None),
+        ] {
+            let (mut sim, _, old, new) = fixture_in(Some(profile), &format!("replacementKeepOwner = 1\n{odf}"));
+            sim.economy.set_ai_cost(vec![(OWNER, 0.5f32.to_bits())]);
+            sim.economy.set_stock(OWNER, [Fixed::from_int(have), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]);
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            sim.step(&[]);
+            sim.step(&[use_weapon(source, Target::None)]);
+            assert_eq!(sim.units.iter().any(|u| u.def == new), left.is_some(), "{profile:?} {odf} {have}");
+            assert_eq!(sim.economy.stock_of(OWNER)[0], left.map_or(Fixed::from_int(have), Fixed::from_f64), "{profile:?} {odf} {have}");
         }
     }
 

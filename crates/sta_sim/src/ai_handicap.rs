@@ -23,6 +23,8 @@
 //!   unit cost modifier times the seat's handicap, rounded to single precision, not truncated
 //!   ([`crate::economy::Economy::charge_destroyed`]). The hooks' `recycle<Resource>` amounts take
 //!   the same factor; a refund by fractions is a share of the build cost ([`crate::economy::recycle`]).
+//! - *Payouts and weapon costs (Fleet Operations hooks).* The resources a promotion pays (`rankup<Resource>`) and those
+//!   the use of a hook weapon or a replacement costs take that factor as well, not truncated; crew never does.
 //!
 //! Armada I has one factor for both ([`Handicaps::OneFactorInSkirmish`]): a computer team of the medium or hard level
 //! builds in `MEDIUM_` or `HARD_AI_COST_AND_SPEED_HANDICAP` times the item's time and pays that share of its cost,

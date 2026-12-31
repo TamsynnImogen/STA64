@@ -57,7 +57,7 @@ include, so write only what changes. Names are invented.
 ```c title="mymod_rush.aip"
 #include "mymod_base.aip"
 
-int min_resource_force = 4;    // miners to keep
+int min_resource_force = 4;    // miners to keep (Armada I missions, or a plan without a build list)
 int min_defense_force  = 1;    // warships kept at home
 int min_attack_force   = 6;    // size of the first wave
 int max_attack_force   = 18;   // ceiling for later waves
@@ -89,6 +89,14 @@ In the Armada II family a station row asks for `units_to_build`, or for
 ordered against `m_buildMAX`, STA64 only what stands. STA64 does not act on
 `m_techLevel` yet.
 
+In the Armada II family the freighters are rows of the build list as well, and
+come in its order: a second row of the same freighter asks for its number on top
+of the first. Three rules of STA64 keep a list from stopping its side. A side
+without a freighter builds one before anything else. With twelve freighters, or
+when no resource object on the map has anything left, the freighter rows are
+passed over. And in a match with an officer limit of 0 so is every row that
+costs officers.
+
 `m_base_num` tells which of the computer player's bases a station is for, in the
 Armada II family ([Bases](#bases-armada-ii-family)).
 
@@ -106,7 +114,7 @@ Read from an AIP by the skirmish and mission AI:
 
 | Key | Used as | Range | Default |
 |---|---|---|---|
-| `min_resource_force` | miners to keep | 1 to 12 | 3 |
+| `min_resource_force` | miners to keep: in Armada I missions and `native`, and in the Armada II family for a plan without a build list; also the needed force of a resource goal (Armada II family) | 1 to 12 | 3 |
 | `min_defense_force` | warships held back at home | 0 to 64 | 2 |
 | `min_attack_force` | size of the first attack wave | 1 to 64 | 4 |
 | `max_attack_force` | ceiling for wave sizes (raised to the minimum if lower) | 1 to 64 | 12 |
@@ -208,7 +216,8 @@ The strategic map config file in the AI folder sets five cell widths
 `exploration_map_resolution`, `goal_map_resolution`) and the threat spread
 pair. An entry the file lacks reads as -1, as the engines' parser gives it.
 `enemy_empire_map_resolution` is read by no engine. The threat entries also
-feed the freighter node choice.
+feed the freighter node choice. STA64 doubles a width that would need more than
+65536 cells for one grid of the map until they are enough.
 
 ### The strategic map (Armada II family)
 
@@ -487,7 +496,7 @@ Other facts:
   squad membership, and building, mining and production do not depend on it.
   Other profiles ignore the key for the AI.
 - The data table of known AIP keys is `docs/data/aip.md`. Its STA64 column
-  predates the keys above and under-reports; the table above is correct.
+  names the games whose computer player uses each key.
 
 :::note[Unverified]
 How a skirmish seat in the setup screen chooses an AIP, and whether the game

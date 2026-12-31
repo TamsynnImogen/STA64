@@ -187,10 +187,10 @@ impl Economy {
         (handicap.is_some() || unit.is_some()).then(|| (unit.unwrap_or(1.0), handicap.unwrap_or(1.0)))
     }
 
-    /// The factor the Fleet Operations hooks scale a unit's authored `destroyed*Cost` and
-    /// `recycle<Resource>` amounts by: the match's unit cost modifier times a computer seat's cost
-    /// handicap, that product rounded to single precision (read from the hooks, static); `None`
-    /// for one.
+    /// The factor the Fleet Operations hooks scale a unit's authored `destroyed*Cost`,
+    /// `recycle<Resource>` and `rankup<Resource>` amounts and a hook weapon's costs by: the match's
+    /// unit cost modifier times a computer seat's cost handicap, that product rounded to single
+    /// precision (read from the hooks, static); `None` for one.
     pub(crate) fn amount_factor(&self, player: PlayerId) -> Option<f32> {
         self.cost_factors(player).map(|(unit, handicap)| unit * handicap)
     }
@@ -203,6 +203,14 @@ impl Economy {
         let scaled = self.scaled_cost(player, cost);
         let Some((unit, handicap)) = self.cost_factors(player) else { return scaled };
         scaled.into_iter().map(|c| handicapped_cost(c, unit, handicap)).collect()
+    }
+
+    /// `cost` per resource id as `player` pays it for the use of a Fleet Operations hook weapon: times
+    /// [`Economy::amount_factor`], in single precision and not truncated (read from the hooks, static). Interim: a
+    /// resource the seat race does not use is free, as in [`Economy::scaled_cost`]; the hooks take it.
+    pub(crate) fn weapon_cost(&self, player: PlayerId, cost: &[Fixed]) -> Vec<Fixed> {
+        let factor = self.amount_factor(player);
+        self.scaled_cost(player, cost).into_iter().map(|c| scaled_amount(c, factor)).collect()
     }
 
     /// One scripted team-pool edit. `capacity` is the derived crew capacity
