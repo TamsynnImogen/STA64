@@ -41,12 +41,6 @@ pub const INITIAL_RECOMPUTE_PERIOD: i32 = 100;
 /// The plan switch that turns the computer player's tech-tree test off when 0.
 const TECH_SWITCH: &str = "checkTechnologyAvailable";
 
-#[derive(Debug, Clone)]
-pub(crate) struct InstantActionPlan {
-    pub aip: Aip,
-    pub unchecked: BTreeSet<String>,
-}
-
 /// A plan file and what it includes, by name: the plan folder first, then the mount's root.
 fn plan_reader(vfs: &sta_vfs::Vfs) -> impl FnMut(&str) -> Option<String> + '_ {
     let read = |path: &str| {
@@ -95,7 +89,7 @@ pub(crate) fn plan_files(vfs: &sta_vfs::Vfs, warnings: &mut Vec<Warning>) -> BTr
 /// ([`base_plan`]); Armada I loads its own base into every race list here.
 pub(crate) fn instant_action_plans(
     vfs: &sta_vfs::Vfs, profile: Profile, base: Option<&Aip>, warnings: &mut Vec<Warning>,
-) -> BTreeMap<String, InstantActionPlan> {
+) -> BTreeMap<String, Aip> {
     let mut load = plan_reader(vfs);
     let a1 = profile == Profile::Sta1Classic;
     // Armada I initializes every team to the build posture, loads the base plan and then
@@ -111,8 +105,7 @@ pub(crate) fn instant_action_plans(
     };
     // The Armada II family engines also create every plan from the base plan before its own file
     // loads (read from the executable, static). The race plan here keeps only its own lines plus the
-    // tech-test switch, which the content seam needs; the computer player lays the rest of the
-    // base plan under it (`sta_ai`'s plan model).
+    // tech-test switch; the computer player lays the rest of the base plan under it (`sta_ai`'s plan model).
     let tech_switch = if a1 { None } else { base.and_then(|base| base.var(TECH_SWITCH).cloned()) };
     vfs.list(AIP_DIR).into_iter().filter_map(|path| {
         let name = path.strip_prefix(AIP_DIR)?;
@@ -127,15 +120,7 @@ pub(crate) fn instant_action_plans(
         if let Some(var) = tech_switch.as_ref().filter(|_| aip.var(TECH_SWITCH).is_none()) {
             aip.vars.insert(TECH_SWITCH.to_ascii_lowercase(), var.clone());
         }
-        let unchecked = if !a1 && aip.skips_technology_check() {
-            aip.build_list("the_build_list").into_iter().flatten()
-                .map(|row| crate::techtree::stem(&row.unit))
-                .filter(|name| !name.is_empty())
-                .collect()
-        } else {
-            BTreeSet::new()
-        };
-        Some((race.to_owned(), InstantActionPlan { aip, unchecked }))
+        Some((race.to_owned(), aip))
     }).collect()
 }
 
@@ -849,7 +834,7 @@ struct Way_Better_Build_List_Element
     }
 
     #[test]
-    fn instant_action_tech_switch_is_resolved_and_digested() {
+    fn instant_action_tech_switch_is_resolved_and_not_digested() {
         use crate::{ContentDb, OdfIndex, Profile, techtree::Owned};
         use std::{fs, path::PathBuf};
 
@@ -884,36 +869,34 @@ struct Way_Better_Build_List_Element
 
         let checked = load_db(1);
         let unchecked = load_db(0);
-        assert_ne!(checked.hash(), unchecked.hash());
+        // The running plan's switch comes from the computer player, so the race plan's is not content.
+        assert_eq!(checked.hash(), unchecked.hash());
         let plan = unchecked.instant_action_aip("BLUE").unwrap();
         assert_eq!(plan.build_list("the_build_list").unwrap()[0].count, Fixed::ONE);
         let state = Owned::new("blue");
-        let allows = |db: &ContentDb, product, plan| {
-            db.tech_tree().unwrap().allows_ai_build(db, product, "yard", &state, plan)
+        let allows = |db: &ContentDb| {
+            let skips = db.instant_action_aip("blue").unwrap().skips_technology_check();
+            db.tech_tree().unwrap().allows_ai_build(db, "opening", "yard", &state, skips)
         };
-        assert!(allows(&unchecked, "opening", Some("blue")));
-        assert!(!allows(&checked, "opening", Some("blue")));
-        assert!(!allows(&unchecked, "opening", None));
-        assert!(!allows(&unchecked, "opening", Some("red")));
-        assert!(!allows(&unchecked, "other", Some("blue")));
+        assert!(allows(&unchecked));
+        assert!(!allows(&checked));
         // A plan that does not set the switch keeps the engine's initial 0: it skips the test too.
         let unset = load_db(-1);
         assert!(unset.instant_action_aip("BLUE").unwrap().skips_technology_check());
-        assert!(allows(&unset, "opening", Some("blue")));
-        assert_eq!(unset.hash(), unchecked.hash());
+        assert!(allows(&unset));
         // newdefault.aip is loaded into every plan first: a plan without the line takes its value,
         // and a plan's own line still wins.
         write("AI/AIPs/newdefault.aip", "int checkTechnologyAvailable = 1;\nint max_attack_force = 9;\n");
         let inherited = load_db(-1);
         assert!(!inherited.instant_action_aip("BLUE").unwrap().skips_technology_check());
-        assert!(!allows(&inherited, "opening", Some("blue")), "newdefault.aip keeps the tech test");
+        assert!(!allows(&inherited), "newdefault.aip keeps the tech test");
         assert_eq!(inherited.instant_action_aip("BLUE").unwrap().int("max_attack_force"), None, "only the switch is taken");
         assert_eq!(inherited.base_plan().unwrap().int("max_attack_force"), Some(9), "the base plan is kept whole for the planner");
         assert!(unset.base_plan().is_none(), "no base plan in the mount");
         assert_eq!(inherited.hash(), load_db(1).hash(), "the base plan is host-side: not digested");
-        assert!(allows(&load_db(0), "opening", Some("blue")), "the plan's own 0 wins");
+        assert!(allows(&load_db(0)), ""the plan's own 0 wins");
         write("AI/AIPs/newdefault.aip", "int max_attack_force = 9;\n");
-        assert!(allows(&load_db(-1), "opening", Some("blue")), "newdefault.aip without the line: 0");
+        assert!(allows(&load_db(-1)), ""newdefault.aip without the line: 0");
     }
 
     /// A cap file with `affectsAI = 0` refuses its classes to AI players also where an
@@ -948,7 +931,7 @@ struct Way_Better_Build_List_Element
             ContentDb::load_as(&vfs, Profile::Fo3, &index).unwrap().0
         };
         let state = Owned::new("blue");
-        let allows = |db: &ContentDb| db.tech_tree().unwrap().allows_ai_build(db, "opening", "yard", &state, Some("blue"));
+        let allows = |db: &ContentDb| db.tech_tree().unwrap().allows_ai_build(db, "opening", "yard", &state, true);
         assert!(allows(&load_db(1)), "the plan skips the tech check and the cap has room");
         assert!(!allows(&load_db(0)), "affectsAI = 0 refuses the class to the AI");
     }

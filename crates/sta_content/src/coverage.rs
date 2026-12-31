@@ -173,6 +173,9 @@ pub const READ_CFG_KEYS: &[&str] = &[
     "MEDIUM_AI_CLOAK_PERCENT",
     "HARD_AI_CLOAK_PERCENT",
     "cfg_MIN_MOVE_DISTANCE_FOR_CLOAK",
+    // Where the computer players found their bases (`sta_ai`'s `skirmish::base_sites`).
+    "cfgPLANET_BASE_BUILD_BUFFER",
+    "cfgRESOURCE_LATINUM_SPACING",
     // #2304: the strategic-view growth of small craft (`StrategicViewCfg`, render only).
     "cfgMIN_STRATEGIC_VIEW_OBJECT_RADIUS",
     "cfgMAX_STRATEGIC_VIEW_OBJECT_SCALE",

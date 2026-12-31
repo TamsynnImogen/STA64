@@ -44,8 +44,21 @@ fn station_keys_are_typed_and_absent_ones_stay_none() {
     assert_eq!(def(&db, "u_b").station_mining, None);
     let c = def(&db, "u_c").station_mining.unwrap();
     assert_eq!((c.multiplier, c.can_handle), (None, Some([false; 4])));
-    // Only class p_mining carries them.
+    // A class that is neither an orbital station nor one a computer player founds a base for carries neither.
     assert_eq!(def(&db, "u_d").station_mining, None);
+}
+
+/// A computer player founds bases for these classes by the resources they declare; the multiplier stays the orbital
+/// station's.
+#[test]
+fn stations_that_found_bases_keep_their_resource_mask() {
+    for class in ["starbase", "mining", "trading_station"] {
+        let text = format!("unitName = \"x\"\nclassLabel = \"{class}\"\nminingMultiplier = 0.7\nresourcesCanHandle = \"metal\"\n");
+        let db = load(&[("u_a.odf", &text), ("u_b.odf", &format!("unitName = \"x\"\nclassLabel = \"{class}\"\n"))]);
+        let a = def(&db, "u_a").station_mining.unwrap();
+        assert_eq!((a.multiplier, a.can_handle), (None, Some([false, false, true, false])), "{class}");
+        assert_eq!(def(&db, "u_b").station_mining, None, "{class}");
+    }
 }
 
 #[test]

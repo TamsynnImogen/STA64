@@ -1600,6 +1600,11 @@ impl Sim {
         rows
     }
 
+    /// The rows of [`crate::attrs::AttrsView::under_way`].
+    pub(crate) fn under_way(&self) -> Vec<EntityId> {
+        self.units.iter().filter(|u| u.kind == EntityKind::Craft && u.target.is_some()).map(|u| u.id).collect()
+    }
+
     /// Raise [`SimEvent::Ordered`](crate::SimEvent) for an accepted order a mission's script
     /// fleets react to (B1b): a move or warp move of one unit, and the build, mine, colonize,
     /// repair, search-and-destroy and scout orders. The mission host applies each game's rule.

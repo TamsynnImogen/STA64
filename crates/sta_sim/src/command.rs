@@ -61,8 +61,8 @@ pub enum CommandKind {
     /// A computer player's scouting plan outside missions (`orders::a2_scout`): only a seat a
     /// computer player runs may send it, and only the host sends it. Appended tag 7.
     ScoutPlan(ScoutPlan),
-    /// Whether a computer player's current AI plan lets the Fleet Operations 4.0 replacement
-    /// admission skip its tech test (`replacement`): sent by the seat's computer player whenever
+    /// Whether a computer player's current AI plan skips the tech test for its builds (`tech`) and, in Fleet
+    /// Operations 4.0, for replacements (`replacement`): sent by the seat's computer player whenever
     /// that changes (a plan the seat loads, a skirmish stance, a mission switching the computer
     /// player off), so every peer holds the same value. Only a seat a computer player runs may
     /// send it; in a network game only the host (`sta_net` authorizes). Appended tag 8.

@@ -8,6 +8,8 @@ use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 use sta_sim::command::{Command, CommandKind, Order, TradeResource};
 use sta_sim::view::{PlayerView, UnitFlags, UnitView, WorldView};
 
+use super::plan::MapConfig;
+use super::strategic_map::{MapUnit, Side, StrategicMap};
 use super::{Params, SkirmishConfig, SkirmishController, PERIOD};
 
 const ME: PlayerId = PlayerId(0);
@@ -121,9 +123,10 @@ fn a_drawn_scout_is_reserved_and_keeps_its_job() {
             assert!(plan(&view).0.is_empty());
             continue;
         }
-        view.units[1].speed = Fixed::ONE;
+        view.attrs.under_way = vec![SCOUT];
         assert_eq!(plan(&view), (vec![], 0), "{profile:?}: on its way to the rally point");
-        view.units[1].speed = Fixed::ZERO;
+        // Drifting on without anywhere to go is idle.
+        (view.attrs.under_way, view.units[1].speed) = (Vec::new(), Fixed::ONE);
         assert_eq!(plan(&view), (vec![SCOUT], 1), "{profile:?}");
         view.attrs.special_forces = vec![SCOUT];
         assert_eq!(plan(&view), (vec![], 0), "{profile:?}: goes on");
@@ -160,6 +163,86 @@ fn scout_draws_survive_a_save() {
     restored.restore_state(&saved).unwrap();
     assert_eq!(restored.scout_draws, ai.scout_draws);
     assert_eq!(restored.scout_draws.get(&SCOUT), Some(&true));
+}
+
+/// Every idle colony ship goes for the nearest planet nobody holds, the later of two for the next one; ships that
+/// repair, travel, colonise or are special forces do not. In a skirmish one that can cleanse takes an enemy's planet
+/// when no free one is left; a mission's never does.
+#[test]
+fn idle_colony_ships_go_for_the_nearest_free_planet() {
+    use sta_content::{ColonizeBeamDef, DefRef, Hardpoint, MoveStats, PlanetRole, PopulationRules, Rules, UnitDef, WeaponDef, WeaponKind};
+    use sta_sim::colony::ColonyView;
+    use sta_sim::setup::Relation;
+    let n = Fixed::from_int;
+    let (free, enemy) = (sta_sim::world::NEUTRAL, PlayerId(1));
+    let bounds = (Vec3 { x: n(-4000), y: n(-500), z: n(-4000) }, Vec3 { x: n(4000), y: n(500), z: n(4000) });
+    for (profile, instant_action) in [
+        (Profile::Sta2Classic, true), (Profile::Fo3, true), (Profile::FleetOps4, true), (Profile::Fo4, true),
+        (Profile::Sta2Classic, false), (Profile::Sta1Classic, true),
+    ] {
+        let mut planet = UnitDef::new("fx_world", "planet");
+        planet.planet_role = Some(PlanetRole::Producer);
+        planet.planet_colonizable = true;
+        planet.planet_max_population = 2;
+        let mut beam = WeaponDef::new("fx_settle", "colonybm", WeaponKind::Beam);
+        beam.colonize_beam = Some(ColonizeBeamDef { amount: 100, transfer_ticks: 30, duration: 30, energy_cost: Fixed::ZERO });
+        let mut ship = UnitDef::new("fx_settler", "colony");
+        ship.movement = MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 0.2);
+        ship.hardpoints = ["fx_settle", "fx_cleanse"].map(|weapon| Hardpoint { weapon: DefRef::new(weapon), node: "hp01".into(), arc: None }).to_vec();
+        ship.cleansing_weapon = Some("fx_cleanse".into());
+        let rules = Rules::default().with_population(PopulationRules { levels: [n(1000), n(2000), n(3000), n(5000)], civilian_rate_modifier: Fixed::ONE });
+        let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features())
+            .weapon(beam).weapon(WeaponDef::new("fx_cleanse", "colonybm", WeaponKind::Beam)).unit(planet).unit(ship)
+            .build().unwrap().with_rules(rules));
+        // `threat`: where the strategic map holds one.
+        let ask_in = |threat: Option<i32>, edit: &dyn Fn(&mut WorldView)| -> Vec<(u32, u32)> {
+            let mut view = view(&db, &[(1, "fx_settler"), (2, "fx_settler"), (3, "fx_world"), (4, "fx_world"), (5, "fx_world"), (6, "fx_world")]);
+            for (i, (owner, x)) in [(free, 3000), (free, 1000), (enemy, 100), (ME, 10)].into_iter().enumerate() {
+                view.units[i + 2].owner = owner;
+                view.units[i + 2].pos.x = n(x);
+            }
+            let (mut seat, mut other) = (me(0, 0), me(0, 0));
+            (seat.relations, other.id) = (vec![(enemy, Relation::Enemy)], enemy);
+            view.players = vec![seat, other];
+            edit(&mut view);
+            let mut out = Vec::new();
+            let mut ai = controller(&db, instant_action, 2);
+            ai.strategic = threat.map(|x| {
+                let mut map = StrategicMap::new(bounds, &MapConfig {
+                    threat_resolution: 500, death_resolution: 500, empire_resolution: 500, exploration_resolution: 500, goal_resolution: 500,
+                    relaxation_coefficient: Fixed::ZERO, relaxation_cycles: 0,
+                }).unwrap();
+                map.update(&[MapUnit {
+                    side: Side::Other, pos: Vec3 { x: n(x), ..Vec3::ZERO }, station: false, max_hull: n(100), max_shields: Fixed::ZERO,
+                    attack_power: Fixed::ONE, intrinsic_value: Fixed::ONE, hook_skips: false,
+                }], &[], false, Fixed::ZERO);
+                map
+            });
+            ai.idle_colony_ships(&view, &mut out);
+            out.iter().filter_map(|c| match &c.kind {
+                CommandKind::Order(Order::Colonize { units, planet }) => Some((units[0].0, planet.0)),
+                _ => None,
+            }).collect()
+        };
+        let ask = |edit: &dyn Fn(&mut WorldView)| ask_in(None, edit);
+        let label = format!("{profile:?} {instant_action}");
+        if profile == Profile::Sta1Classic {
+            assert_eq!(ask(&|_| {}), [], "{label}");
+            continue;
+        }
+        assert_eq!(ask(&|_| {}), [(1, 4), (2, 3)], "{label}");
+        assert_eq!(ask_in(Some(1000), &|_| {}), [(1, 3), (2, 4)], "{label}: a safe planet before a dangerous one");
+        assert_eq!(ask(&|view| view.attrs.special_forces = vec![EntityId(1)]), [(2, 4)], "{label}");
+        assert_eq!(ask(&|view| view.attrs.under_way = vec![EntityId(1), EntityId(2)]), [], "{label}");
+        let colonised = |id| ColonyView { id: EntityId(id), population: Fixed::ZERO, max_population: n(3000), colonizer: Some(EntityId(99)) };
+        let foreign: Vec<(u32, u32)> = if instant_action { vec![(1, 5)] } else { Vec::new() };
+        assert_eq!(ask(&|view| view.colonies = vec![colonised(3), colonised(4)]), foreign, "{label}");
+        assert_eq!(ask(&|view| {
+            view.colonies = vec![colonised(3), colonised(4)];
+            view.players[0].relations = vec![(enemy, Relation::Ally)];
+        }), [], "{label}: an ally's planet");
+        assert_eq!(ask(&|view| view.tick = 1), [], "{label}: between two periods");
+    }
 }
 
 fn recycled(profile: Profile, dilithium: i32, metal: i32) -> Vec<TradeResource> {

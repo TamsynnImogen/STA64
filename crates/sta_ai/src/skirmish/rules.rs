@@ -58,6 +58,40 @@ pub(super) fn flags_its_special_forces(profile: Profile) -> bool {
     }
 }
 
+/// Whether the plan a computer player works by can switch the tech test off for the units of its build list
+/// (`checkTechnologyAvailable = 0`). The seat then tells the simulation, which tests the build as well.
+pub(super) fn plan_can_skip_the_tech_test(profile: Profile) -> bool {
+    match profile {
+        // S
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        Profile::Sta1Classic => false, // S: it has no such key
+        Profile::Native => false, // ours
+    }
+}
+
+/// How a computer player founds bases to build its stations at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct BaseRules {
+    /// Bases it can hold: a number from here on founds none.
+    pub slots: usize,
+    /// A resource object with nothing left of the wanted resource can still get a base.
+    pub at_empty_resources: bool,
+}
+
+impl BaseRules {
+    /// `None`: every station goes round the seat's start.
+    pub(super) fn of(profile: Profile) -> Option<Self> {
+        match profile {
+            // S
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => Some(Self { slots: 10, at_empty_resources: false }),
+            // S
+            Profile::Fo4 => Some(Self { slots: 11, at_empty_resources: true }),
+            Profile::Sta1Classic => None, // not read
+            Profile::Native => None, // ours
+        }
+    }
+}
+
 /// Whose times and choices the strategic planner's fleets and posture follow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tuning {

@@ -11,10 +11,9 @@ use super::base_sites::BaseSites;
 use super::fleets::Fleets;
 use super::goals::Goals;
 use super::posture::Posture;
-use super::station_sites::StationSites;
 use super::strategic_map::StrategicMap;
 
-const VERSION: u32 = 15;
+const VERSION: u32 = 16;
 
 #[derive(Serialize, Deserialize)]
 struct State {
@@ -39,7 +38,6 @@ impl Controller for SkirmishController {
     fn think(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>) {
         self.think_as(view, events, out, Think::Full);
         self.answer_distress(view, events, out);
-        self.report_plan_tech(true, out);
     }
 
     fn save_state(&self) -> Option<ControllerState> {
@@ -73,7 +71,6 @@ impl Controller for SkirmishController {
         data.extend(postcard::to_allocvec(&self.scout_plan_sent).ok()?);
         data.extend(postcard::to_allocvec(&self.tech_skip_sent).ok()?);
         data.extend(postcard::to_allocvec(&self.base_sites).ok()?);
-        data.extend(postcard::to_allocvec(&self.station_sites).ok()?);
         data.extend(postcard::to_allocvec(&self.seen_stations).ok()?);
         Some(ControllerState { version: VERSION, data })
     }
@@ -154,23 +151,13 @@ impl Controller for SkirmishController {
         } else {
             postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI plan tech switch: {err}"))?
         };
-        // Version 13 adds the founded bases; earlier states found them again.
-        let (base_sites, tail): (BaseSites, _) = if stored.version < 13 {
-            (BaseSites::default(), tail)
+        // Version 16 adds the founded bases with their station grids and the enemy stations seen; what
+        // versions 13 to 15 held of them has another form and is passed over. Earlier states found
+        // their bases again and collect the stations from now on.
+        let ((base_sites, seen_stations), tail): ((BaseSites, BTreeSet<EntityId>), _) = if stored.version < 16 {
+            (Default::default(), &[][..])
         } else {
-            postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI base sites: {err}"))?
-        };
-        // Version 14 adds the station sites that sit out; earlier states start without any.
-        let (station_sites, tail): (StationSites, _) = if stored.version < 14 {
-            (StationSites::default(), tail)
-        } else {
-            postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI station sites: {err}"))?
-        };
-        // Version 15 adds the enemy stations seen; earlier states collect them from now on.
-        let (seen_stations, tail): (BTreeSet<EntityId>, _) = if stored.version < 15 {
-            (BTreeSet::new(), tail)
-        } else {
-            postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI seen stations: {err}"))?
+            postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI bases: {err}"))?
         };
         if fleets.is_some() != goals.is_some() {
             return Err("skirmish AI fleets do not fit this match's map and settings".into());
@@ -220,7 +207,6 @@ impl Controller for SkirmishController {
         self.plan_cursor = plan_cursor;
         self.tech_skip_sent = tech_skip_sent;
         self.base_sites = base_sites;
-        self.station_sites = station_sites;
         self.seen_stations = seen_stations;
         self.strategic = strategic;
         self.goals = goals;

@@ -706,8 +706,8 @@ fn tech_switches(out: &[Command]) -> Vec<bool> {
     out.iter().filter_map(|c| match c.kind { CommandKind::PlanSkipsTech(skips) => Some(skips), _ => None }).collect()
 }
 
-/// Fleet Operations 4.0: a mission seat's computer player tells the sim whether its current plan
-/// skips the replacement tech test, from its base plan on, after each plan the script loads, and
+/// Armada II family: a mission seat's computer player tells the sim whether its current plan
+/// skips the tech test, from its base plan on, after each plan the script loads, and
 /// no when the script switches the computer player off (yes again when switched back on, with
 /// the plan it had). Only on a change; no other game sends it.
 #[test]
@@ -746,11 +746,13 @@ fn a_mission_seat_reports_its_current_plans_tech_switch() {
     // No base plan: the plan starts at 0, so the seat skips from the start. A disabled strategy
     // still skips; a seat that is no computer player does not.
     let none: Vec<bool> = vec![];
-    assert_eq!(run(Profile::FleetOps4, None), [vec![true], vec![false], none.clone(), vec![true], none.clone(), vec![false], vec![true], vec![false]]);
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert_eq!(run(profile, None), [vec![true], vec![false], none.clone(), vec![true], none.clone(), vec![false], vec![true], vec![false]], "{profile:?}");
+    }
     // A base plan that checks: nothing to report until a plan skips.
     let checking = Some("int checkTechnologyAvailable = 1;\n");
     assert_eq!(run(Profile::FleetOps4, checking)[..4], [none.clone(), none.clone(), none.clone(), vec![true]]);
-    for profile in [Profile::Fo4, Profile::Fo3, Profile::Sta2Classic, Profile::Native] {
+    for profile in [Profile::Sta1Classic, Profile::Native] {
         assert!(run(profile, None).iter().all(Vec::is_empty), "{profile:?}");
     }
 }
