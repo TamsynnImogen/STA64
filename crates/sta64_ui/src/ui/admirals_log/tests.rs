@@ -441,6 +441,21 @@ fn a_player_button_cuts_the_name_and_adds_the_winner_label() {
 }
 
 #[test]
+fn a_player_buttons_lines_end_before_the_race_icon() {
+    for profile in [Profile::Sta2Classic, Profile::Fo4] {
+        let m = stock::Metrics::of(profile);
+        let width = m.icon[0] + m.icon[2] + 10.0;
+        assert!(m.text_inset.x + stock::text_room(m, width, true) < m.icon[0], "{profile:?}");
+        assert_eq!(stock::text_room(m, width, false), width - 2.0 * m.text_inset.x, "{profile:?}");
+        assert_eq!(stock::text_room(m, 1.0, true), 0.0, "{profile:?}: a button smaller than its inset");
+    }
+    // Each line stands in a box of its own, so a long second line leaves the name its size.
+    let mut app = open_with_look(Profile::Sta2Classic, UiProfile::Armada2);
+    let boxes = app.world_mut().query_filtered::<&ChildOf, With<crate::ui::theme::FitWidth>>().iter(app.world()).count();
+    assert_eq!(boxes, 2 * 2, "two seats, a name and a team line each");
+}
+
+#[test]
 fn fleet_operations_hooks_try_the_png_first() {
     assert_eq!(stock::candidates("art/one.bmp", true), ["art/one.png", "art/one.bmp"]);
     assert_eq!(stock::candidates("art/one.bmp", false), ["art/one.bmp"]);

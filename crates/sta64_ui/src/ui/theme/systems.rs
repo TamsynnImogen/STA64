@@ -238,3 +238,26 @@ fn editor_buttons_ignore_secondary_pointer_clicks() {
         assert_eq!(world.resource::<Messages<ButtonClicked>>().len(), count);
     }
 }
+
+/// Draws the text of a [`FitWidth`] box smaller when it is wider than the box, by the last frame's layout. Only the
+/// drawing changes: the layout keeps the text's full size, so the measure does not depend on the scale set here.
+pub(super) fn fit_width(
+    boxes: Query<(Ref<ComputedNode>, &Children), With<FitWidth>>,
+    mut texts: Query<(Ref<ComputedNode>, &mut UiTransform), With<crate::render::sprite_font::SpriteText>>,
+) {
+    for (area, children) in &boxes {
+        let room = area.content_box().width();
+        for &child in children {
+            let Ok((text, mut transform)) = texts.get_mut(child) else { continue };
+            let width = text.size().x;
+            if !area.is_changed() && !text.is_changed() || room <= 0.0 || width <= 0.0 { continue; }
+            let scale = (room / width).clamp(FitWidth::LEAST, 1.0);
+            // A transform scales about the middle: move the left edge back.
+            let left = Val::Px((scale - 1.0) * 0.5 * width * area.inverse_scale_factor());
+            if transform.scale != Vec2::splat(scale) || transform.translation.x != left {
+                transform.scale = Vec2::splat(scale);
+                transform.translation.x = left;
+            }
+        }
+    }
+}

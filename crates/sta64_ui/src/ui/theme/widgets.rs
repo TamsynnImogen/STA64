@@ -55,6 +55,16 @@ pub struct List {
 #[derive(Component, Debug, Clone, Copy)]
 pub struct ListItem(pub usize);
 
+/// A box whose one-line text is drawn smaller when it is wider than the box, down to [`FitWidth::LEAST`] of its
+/// size; the text keeps its left edge and the middle of its line. The box keeps its size.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct FitWidth;
+
+impl FitWidth {
+    /// Below this share of its size a text is no longer easy to read: the box around it cuts the rest.
+    pub const LEAST: f32 = 0.7;
+}
+
 /// Plain baked-TTF text, for frames the HUD shares (`panel`): unchanged from before UI-16.
 fn ttf_text(s: impl Into<String>, size: f32, color: Color) -> impl Bundle {
     (
@@ -150,7 +160,7 @@ pub fn progress_bar(theme: &Theme, w: f32, value: f32) -> impl Bundle {
 }
 
 /// A selectable list of rows: hover `row_hot`, selected `row_sel` with a gold
-/// half-pill at the left, odd rows faintly lit.
+/// half-pill at the left, odd rows faintly lit. A text wider than its row is drawn smaller ([`FitWidth`]).
 pub fn list(theme: &Theme, items: &[&str], selected: Option<usize>) -> impl Bundle {
     let rows: Vec<_> = items
         .iter()
@@ -158,6 +168,7 @@ pub fn list(theme: &Theme, items: &[&str], selected: Option<usize>) -> impl Bund
         .map(|(i, s)| {
             (
                 ListItem(i),
+                FitWidth,
                 WidgetState::Normal,
                 Node {
                     height: Val::Px(theme.list_row_h),

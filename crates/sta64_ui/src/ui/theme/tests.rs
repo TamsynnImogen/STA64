@@ -153,3 +153,35 @@ fn progress_and_slider_fills_follow_value() {
     assert_eq!(width_of(&app, p), Val::Percent(25.0));
     assert_eq!(width_of(&app, s), Val::Percent(100.0));
 }
+
+#[test]
+fn a_text_wider_than_its_row_is_drawn_smaller_from_its_left_edge() {
+    let mut app = App::new();
+    app.add_systems(Update, systems::fit_width);
+    let row = app.world_mut().spawn((Node::default(), FitWidth)).id();
+    let text = app.world_mut().spawn((ChildOf(row), Node::default(), crate::render::sprite_font::sprite_text("A long title", 17.0, Color::WHITE))).id();
+    {
+        // Two physical pixels per logical one, and ten of padding on each side.
+        let mut node = app.world_mut().get_mut::<ComputedNode>(row).unwrap();
+        node.size = Vec2::new(180.0, 40.0);
+        node.padding = bevy::sprite::BorderRect::axes(10.0, 0.0);
+        node.inverse_scale_factor = 0.5;
+    }
+    for (width, scale, left) in [(120.0, 1.0, 0.0), (200.0, 0.8, -10.0), (1000.0, FitWidth::LEAST, -75.0), (160.0, 1.0, 0.0)] {
+        app.world_mut().get_mut::<ComputedNode>(text).unwrap().size = Vec2::new(width, 30.0);
+        app.update();
+        let drawn = app.world().get::<UiTransform>(text).unwrap();
+        assert_eq!(drawn.scale, Vec2::splat(scale), "{width}");
+        let Val::Px(x) = drawn.translation.x else { panic!("{:?}", drawn.translation) };
+        assert!((x - left).abs() < 0.001, "{width}: {x}");
+    }
+    assert_eq!(app.world().get::<UiTransform>(row).unwrap(), &UiTransform::IDENTITY);
+}
+
+#[test]
+fn every_list_row_fits_its_text() {
+    let mut app = app();
+    let rows = count::<ListItem>(&mut app);
+    let fitted = app.world_mut().query_filtered::<(), (With<ListItem>, With<FitWidth>)>().iter(app.world()).count();
+    assert_eq!(fitted, rows);
+}
