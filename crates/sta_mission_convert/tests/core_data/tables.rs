@@ -5485,10 +5485,10 @@ pub const PAREN: &[(&str, &str)] = &[
 
 /// `(name, utf-8 length, line count, FNV-1a 64 of the utf-8 bytes)` of the Python text constants
 pub const PRELUDE_DIGESTS: &[(&str, usize, usize, u64)] = &[
-    ("PRELUDE", 15308, 357, 0x8348d56759d8ad1f),
+    ("PRELUDE", 15493, 361, 0x8a3d422690f0cd61),
     ("ENGINE", 5257, 133, 0x7c5e5725fd127199),
     ("A1_PRELUDE", 648, 17, 0x9ab166bdfc28f042),
-    ("a1_prelude", 15308, 357, 0x0e74c5b1407109e7),
+    ("a1_prelude", 15493, 361, 0x2b0ca46808c24ad1),
 ];
 
 /// `(case, args)` -> result, `!DecodeError:<text>` or `!raw:<class>:<text>` of a shared helper (139 pairs)

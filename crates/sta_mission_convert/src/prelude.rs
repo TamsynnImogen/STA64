@@ -141,7 +141,11 @@ local function A(name, ...)
     if not ok and tostring(v):find('unsigned integer', 1, true) then
         -- a nil handle: ask again with the null handle, which has the call's own answer
         local args = nulls(...)
-        if args then ok, v = pcall(f, table.unpack(args, 1, args.n)) end
+        if args then
+            ok, v = pcall(f, table.unpack(args, 1, args.n))
+            -- counted with the other calls on no object, so a report shows them
+            if ok then Mission.invalid[name] = (Mission.invalid[name] or 0) + 1 end
+        end
     end
     if not ok then
         if (tostring(v):find('unsigned integer', 1, true) and negative(...))

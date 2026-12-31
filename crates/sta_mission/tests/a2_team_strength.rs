@@ -76,6 +76,9 @@ fn a_nil_handle_is_the_null_handle() {
     rt.eval::<()>("Mission_.ask('SetSpecialEnergy', nil, 5)").unwrap();
     assert!(!rt.eval::<bool>("return Mission_.callFailed").unwrap());
     assert!(rt.eval::<bool>("return next(Mission_.failed) == nil").unwrap());
+    // Each answer for no object is counted, so a report still shows the unset handle.
+    assert_eq!(rt.eval::<i64>("return Mission_.invalid.GetCrew").unwrap(), 2);
+    assert_eq!(rt.eval::<i64>("return Mission_.invalid.SetSpecialEnergy").unwrap(), 1);
     // A wrong argument that is not nil still fails.
     rt.eval::<()>("Mission_.ask('GetCrew', 'x')").unwrap();
     assert!(rt.eval::<bool>("return Mission_.callFailed").unwrap());
@@ -184,8 +187,8 @@ fn the_sum_is_the_max_hull_of_the_teams_craft_every_20_seconds_of_game_time() {
     assert_eq!((value(&rt, 1), value(&rt, 2)), (0.0, 0.0));
 }
 
-/// `moons_team_N` counts the resource objects a team owns, on the strengths' cycle; Armada I has no
-/// such variable.
+/// `moons_team_N` counts the resource objects a team owns, on the strengths' cycle; an Armada I
+/// mission's are not fed.
 #[test]
 fn the_moon_variables_count_the_teams_resource_objects() {
     let period = 20 * sta_core::TICK_HZ as u64;
