@@ -206,7 +206,7 @@ pub fn header_start(rules: &sta_content::Rules, seats: impl IntoIterator<Item = 
 
 /// The Armada II family's start of a team without a team table: the four `STARTING_*` stocks, an absent
 /// one as zero, their sum as biomatter (`STARTING_BIOMATTER` is not read), and the officer limit
-/// `SINGLE_PLAYER_OFFICER_LIMIT`. As in [`from_table`] crew and officer limit are written only above 0.
+/// `SINGLE_PLAYER_OFFICER_LIMIT` (at most `MAX_OFFICERS`). As in [`from_table`] crew and officer limit are written only above 0.
 /// Read from the Armada II executable, static; Fleet Operations and Roots keep the routine.
 fn family_start(h: sta_content::MissionStart, seat: PlayerId) -> SeatStart {
     let [dilithium, latinum, metal, crew] = [h.dilithium, h.latinum, h.metal, h.crew].map(|v| v.unwrap_or(0).max(0));

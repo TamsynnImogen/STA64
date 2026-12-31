@@ -155,6 +155,8 @@ pub const READ_CFG_KEYS: &[&str] = &[
     "cfgSOUND_SHELL_BUTTON_CLICK",
     "cfgSOUND_INGAME_CHAT_SEND",
     "cfgSOUND_INGAME_CHAT_RECEIVE",
+    // The most officers a mission's header start gives (`MissionStart`).
+    "MAX_OFFICERS",
     // The lines on screen during a match (client only): their time and their distance.
     "SCROLL_INTERVAL",
     "DEFAULT_CHAT_TEXT_HEIGHT",

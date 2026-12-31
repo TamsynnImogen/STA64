@@ -600,7 +600,7 @@ fn a_defend_fleet_keeps_off_the_map_edge_when_it_moves_about() {
     let edge = w.db.rules().cfg.map_edge_margin();
     assert!(edge > Fixed::ZERO);
     // A map of two buffers and one unit more on x and z: every draw ends within that unit.
-    let half = edge + Fixed::from_f32(0.5);
+    let half = edge + Fixed::from_f64(0.5);
     let bounds = (Vec3 { x: -half, y: Fixed::ZERO, z: -half }, Vec3 { x: half, y: Fixed::ZERO, z: half });
     let cfg = MissionConfig { content: Some(w.db.clone()), view: Some(w.view.clone()), map_bounds: Some(bounds), ..MissionConfig::default() };
     w.rt = MissionRuntime::from_source_with("fleets.lua", "", 3, cfg);

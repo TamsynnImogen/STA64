@@ -197,7 +197,7 @@ fn the_moon_variables_count_the_teams_resource_objects() {
     let moon = |id, owner| UnitView { def: db.key("fx_node").unwrap(), ..unit(id, owner, 1, 1, false) };
     let ship = |id, owner| UnitView { def: db.key("fx_boat").unwrap(), ..unit(id, owner, 1, 1, false) };
     let bind = "for n = 1, 8 do BindVar('p_strength_team_' .. n, 'hot_float', EngineVar('strength_team_' .. n, 'hot_float')) end\n";
-    for (game, want) in [("", [2, 0]), (" game = 'a1',", [-1, -1])] {
+    for (game, want) in [("", [2i64, 0]), (" game = 'a1',", [-1, -1])] {
         let src = mission_of(game).replacen(bind, &format!("{bind}for n = 1, 2 do BindVar('p_moons_team_' .. n, 'hot_int', EngineVar('moons_team_' .. n, 'hot_int')) end\n"), 1);
         let cfg = MissionConfig { player_numbering: PlayerNumbering::ArmadaTeams, content: Some(db.clone()), ..MissionConfig::default() };
         let mut rt = MissionRuntime::from_source_with("missions/T.lua", &src, 1, cfg);

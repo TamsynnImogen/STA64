@@ -1125,7 +1125,8 @@ pub struct MissionStart {
     pub metal: Option<i64>,
     /// `STARTING_CREW`.
     pub crew: Option<i64>,
-    /// `SINGLE_PLAYER_OFFICER_LIMIT`: the officer limit of a team whose map gives none.
+    /// `SINGLE_PLAYER_OFFICER_LIMIT`, at most `MAX_OFFICERS`: the officer limit of a team whose map
+    /// gives none.
     pub officers: Option<i64>,
 }
 
@@ -1141,7 +1142,8 @@ impl MissionStart {
             }
             v
         });
-        MissionStart { dilithium, latinum, metal, crew, officers: value("SINGLE_PLAYER_OFFICER_LIMIT") }
+        let officers = value("SINGLE_PLAYER_OFFICER_LIMIT").map(|v| value("MAX_OFFICERS").map_or(v, |max| v.min(max)));
+        MissionStart { dilithium, latinum, metal, crew, officers }
     }
 
     /// The header has at least one of the `STARTING_*` stocks.
@@ -2738,6 +2740,9 @@ impl Rules {
                 out.push(DigestEntry::new(format!("RTS_CFG.h:{key}"), value.to_string()));
             }
         }
+        if let Some(officers) = self.mission_start.officers.filter(|_| self.mission_start.is_set()) {
+            out.push(DigestEntry::new("RTS_CFG.h:SINGLE_PLAYER_OFFICER_LIMIT", officers.to_string()));
+        }
         // SIM-30: only when set, so content without the keys keeps its hash.
         if let Some(p) = &self.population {
             for (key, value) in PopulationRules::KEYS.iter().zip(p.levels.into_iter().chain([p.civilian_rate_modifier])) {
@@ -3626,13 +3631,14 @@ mod legacy_start_tests {
 
     #[test]
     fn the_mission_start_is_read_and_digested_when_set() {
-        let (r, w) = Rules::from_header("int STARTING_DILITHIUM = 11;\nint STARTING_METAL = 33;\nint STARTING_CREW = -4;\nint SINGLE_PLAYER_OFFICER_LIMIT = 9;\n");
+        let (r, w) = Rules::from_header("int STARTING_DILITHIUM = 11;\nint STARTING_METAL = 33;\nint STARTING_CREW = -4;\nint SINGLE_PLAYER_OFFICER_LIMIT = 9;\nint MAX_OFFICERS = 8;\n");
         assert_eq!(w.len(), 1, "a negative stock is reported: {w:?}");
-        assert_eq!(r.mission_start(), MissionStart { dilithium: Some(11), latinum: None, metal: Some(33), crew: None, officers: Some(9) });
+        assert_eq!(r.mission_start(), MissionStart { dilithium: Some(11), latinum: None, metal: Some(33), crew: None, officers: Some(8) });
         assert!(r.mission_start().is_set());
         assert!(!Rules::from_header("int SINGLE_PLAYER_OFFICER_LIMIT = 9;\n").0.mission_start().is_set());
         let digest = ContentDigest::from_entries(r.digest_entries());
         assert_eq!((digest.get("RTS_CFG.h:STARTING_METAL"), digest.get("RTS_CFG.h:STARTING_LATINUM")), (Some("33"), None));
+        assert_eq!(digest.get("RTS_CFG.h:SINGLE_PLAYER_OFFICER_LIMIT"), Some("8"));
     }
 
     #[test]
