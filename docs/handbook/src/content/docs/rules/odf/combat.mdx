@@ -47,6 +47,7 @@ sources:
   - crates/sta64/src/audio/sfx.rs
   - crates/sta_sim/src/combat/targeting.rs
   - crates/sta_sim/src/movement/approach.rs
+  - crates/sta_sim/src/movement/rules.rs
   - crates/sta_content/src/def.rs
   - crates/sta_sim/src/specials/a2.rs
   - crates/sta_sim/src/specials/a2/
@@ -969,6 +970,13 @@ In every Armada II game (stock, Fleet Operations 3.x and 4.0, Roots) the three
 attack patterns follow one rule set. A craft flies its pattern once it no longer
 needs to close in on its target, at no more than its `combatSpeed`, and every
 point it aims at is kept on the map.
+
+How it closes in depends on the game. In stock Armada II a ship with an ordered
+pattern flies to its target at `combatSpeed` from any distance and never warps
+there, so it arrives later than ships without a pattern (measured). In Roots it
+closes in as without a pattern, at `impulseSpeed` or at warp (measured). The
+engines of Fleet Operations 3.x and 4.0 read like stock Armada II here (not
+measured), but STA64 still closes in as in Roots under those profiles.
 
 In a circle and a cloverleaf the craft steers at the point ahead without ever
 arriving there: `tooCloseToTurn` does not stop it, however small the target is.
