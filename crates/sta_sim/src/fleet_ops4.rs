@@ -15,9 +15,9 @@ use crate::{Sim, SimEvent, combat::targeting, command::AttackMode, view::UnitFla
 /// (read from the hooks, static).
 fn changes_enemy_with_carrier(profile: Profile) -> bool {
     match profile {
-        Profile::FleetOps4 | Profile::Fo4 => true,
-        // No other game has the hook's fighters.
-        Profile::Fo3 | Profile::Sta1Classic | Profile::Sta2Classic | Profile::Native => false,
+        Profile::Fo4 => true,
+        // The last three have no hook fighters.
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Sta1Classic | Profile::Sta2Classic | Profile::Native => false,
     }
 }
 
@@ -199,7 +199,8 @@ impl Sim {
 
     /// One tick of the hook fighter `id` with its carrier (every hook; read from the hooks, static): it attacks the
     /// enemy its carrier fights once that enemy is within `operationRange` of the carrier, and breaks off, whatever it
-    /// was doing, when the carrier fights nobody (not when the enemy gets out of that range). Otherwise it circles the carrier ([`Sim::fighter_plans`]).
+    /// was doing and whoever ordered it, when the carrier fights nobody (not when the enemy gets out of that range).
+    /// Otherwise it circles the carrier ([`Sim::fighter_plans`]).
     fn fly_for_carrier(&mut self, db: &ContentDb, id: EntityId, carrier: EntityId, range: Fixed, seen: Option<&[EntityId]>) {
         let (Some(u), Some(c)) = (self.units.get(id), self.units.get(carrier)) else { return };
         let attacks = self.weapons.attack_of(id);
