@@ -66,25 +66,13 @@ pub const VERSION: u32 = 2;
 pub const SAVE_DELAY: f32 = 0.5;
 
 /// What the file holds, in the types the game reads.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Stored {
     pub bindings: KeyBindings,
     pub max_selection: MaxSelection,
     pub lcars: bool,
     pub settings: crate::shared::settings::Settings,
     pub tooltip_mode: TooltipMode,
-}
-
-impl Default for Stored {
-    fn default() -> Self {
-        Stored {
-            bindings: KeyBindings::default(),
-            max_selection: MaxSelection::default(),
-            lcars: false,
-            settings: crate::shared::settings::Settings::default(),
-            tooltip_mode: TooltipMode::default(),
-        }
-    }
 }
 
 const NUMBERS: [&str; 7] = ["master", "music", "effects", "voice", "button_volume", "scroll_speed", "keyboard_scroll_speed"];

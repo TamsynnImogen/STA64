@@ -568,7 +568,7 @@ pub fn widen(left: f32, width: f32, need: f32, win_w: f32) -> (f32, f32) {
 /// Keep every open list at its field: remove lists whose field is gone or closed, cut
 /// the others to the rows the window holds and put them at the field's laid-out
 /// rectangle ([`popup_place`]), as wide as the field or the longest entry ([`widen`]).
-#[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn place_popups(
     mut commands: Commands,
     theme: Res<Theme>,

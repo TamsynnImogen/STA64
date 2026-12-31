@@ -142,6 +142,7 @@ fn event_ping(EventShown { at, show }: &EventShown, state: Option<&RadarState>) 
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update(
     mut shown: MessageReader<EventShown>,
     mut events: MessageReader<SimMsg>,
