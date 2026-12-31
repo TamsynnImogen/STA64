@@ -27,6 +27,8 @@
 //! target is sized to the node, so its projection aspect matches the rectangle); `Stretched`
 //! scales the rectangles per axis like every other panel and the picture follows its node.
 
+mod rules;
+
 use bevy::{picking::Pickable, prelude::*};
 
 use super::buttons::PanelButton;
@@ -51,7 +53,7 @@ pub(in crate::ui::hud) fn allowed(vfs: &sta_vfs::Vfs) -> bool {
 /// ([`CinematicSwitch`]) does something: an Armada II game, its `RTS_CFG.h` leaves the window on, and the interface
 /// layout of at least one race gives it a panel.
 pub fn has_switch(vfs: &sta_vfs::Vfs, profile: sta_content::Profile, races: &sta_content::Races) -> bool {
-    profile.is_armada2()
+    rules::has_still_option(profile)
         && allowed(vfs)
         && races.iter().filter_map(|race| race.interface.as_deref()).flat_map(gui_names).any(|name| {
             let file = name.rsplit(['/', '\\']).next().unwrap_or(&name);

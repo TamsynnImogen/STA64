@@ -1,4 +1,4 @@
-# PR #0000: Tooltips and fonts follow the installed game
+# PR #2965: Tooltips and fonts follow the installed game
 
 Evidence grade: read from the executables and the Fleet Operations hooks, static, except where a row says STA64's own. Not measured in a running game.
 

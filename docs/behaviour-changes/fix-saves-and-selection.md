@@ -1,4 +1,4 @@
-# PR #0: Saves keep what the player had; selection, group numbers and marks beside ships
+# PR #2963: Saves keep what the player had; selection, group numbers and marks beside ships
 
 Evidence grade: read from the executable and the hooks, static, where the row says so; nothing here is measured.
 

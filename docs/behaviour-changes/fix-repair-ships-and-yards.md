@@ -1,4 +1,4 @@
-# PR #0: Repair ships, yards and systems follow each game
+# PR #2971: Repair ships, yards and systems follow each game
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|

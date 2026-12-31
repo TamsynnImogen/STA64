@@ -166,7 +166,7 @@ fn scout_draws_survive_a_save() {
 }
 
 /// Every idle colony ship goes for the nearest planet nobody holds, the later of two for the next one; ships that
-/// repair, travel, colonise or are special forces do not. In a skirmish one that can cleanse takes an enemy's planet
+/// repair, travel, colonise, break up or are special forces do not. In a skirmish one that can cleanse takes an enemy's planet
 /// when no free one is left; a mission's never does.
 #[test]
 fn idle_colony_ships_go_for_the_nearest_free_planet() {
@@ -237,6 +237,7 @@ fn idle_colony_ships_go_for_the_nearest_free_planet() {
         assert_eq!(ask_in(Some(1000), &|_| {}), [(1, 3), (2, 4)], "{label}: a safe planet before a dangerous one");
         assert_eq!(ask(&|view| view.attrs.special_forces = vec![EntityId(1)]), [(2, 4)], "{label}");
         assert_eq!(ask(&|view| view.attrs.under_way = vec![EntityId(1), EntityId(2)]), [], "{label}");
+        assert_eq!(ask(&|view| view.units[0].flags = UnitFlags::DYING), [(2, 4)], "{label}: a ship breaking up takes no planet");
         let colonised = |id| ColonyView { id: EntityId(id), population: Fixed::ZERO, max_population: n(3000), colonizer: Some(EntityId(99)) };
         let foreign: Vec<(u32, u32)> = if instant_action { vec![(1, 5)] } else { Vec::new() };
         assert_eq!(ask(&|view| view.colonies = vec![colonised(3), colonised(4)]), foreign, "{label}");

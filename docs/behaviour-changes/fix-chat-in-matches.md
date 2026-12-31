@@ -1,4 +1,4 @@
-# PR #0: Chat and the game's own lines are shown during a match
+# PR #2972: Chat and the game's own lines are shown during a match
 
 Evidence grade: read from the executables, static (which lines there are, their number, time, place, colour and font);
 STA64's own where the table says so.

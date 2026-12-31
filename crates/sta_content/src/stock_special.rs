@@ -848,7 +848,7 @@ mod tests {
         let odf = sta_odf::resolve("x", &mut |_| Some(format!("affectorType = 1\nrangeFactor = {range}\n"))).unwrap();
         let mut warnings = Vec::new();
         let mut launcher = Reader { odf: &odf, file: "w.odf", warnings: &mut warnings };
-        match parse(&mut launcher, None, "rangedobjectaffector", None, false) {
+        match parse(&mut launcher, None, "rangedobjectaffector", None, false, crate::Profile::Sta2Classic) {
             Some((StockSpecial::Aura { effect, .. }, _)) => effect,
             other => panic!("{other:?}"),
         }
@@ -874,7 +874,7 @@ mod tests {
             let odf = sta_odf::resolve("x", &mut |_| Some(text.to_owned())).unwrap();
             let mut warnings = Vec::new();
             let mut launcher = Reader { odf: &odf, file: "w.odf", warnings: &mut warnings };
-            match parse(&mut launcher, None, "speed_boost", None, false) {
+            match parse(&mut launcher, None, "speed_boost", None, false, crate::Profile::Sta2Classic) {
                 Some((StockSpecial::SpeedBoost { multiplier }, _)) => multiplier,
                 other => panic!("{other:?}"),
             }

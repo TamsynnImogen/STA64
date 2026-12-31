@@ -3375,6 +3375,10 @@ mod tests {
         let mut images = Assets::<Image>::default();
         let mut fonts = authored_family(&mut images);
         fonts.rule = Some(FontRule::Roots);
+        // The size this rule asks for at 1600 px; the authored family holds the stock rule's sizes only.
+        let mut own = LoadedFont::new(authored("fontfinal4_18", 18.0, 5.5, Some("font")), vec![(images.add(Image::default()), UVec2::new(256, 256))]);
+        own.linear = vec![Some(images.add(Image::default()))];
+        fonts.fonts.insert("fontfinal4_18".into(), own);
         let expected = {
             let size = Vec2::new(1600.0, 900.0);
             let whole = canvas(size, size, crate::shared::settings::HudFit::Stretched);

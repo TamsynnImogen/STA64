@@ -293,7 +293,7 @@ mod tests {
         assert_eq!((n.left, n.width), (Val::Percent(10.0 / 384.0 * 100.0), Val::Percent(300.0 / 384.0 * 100.0)), "in the panel");
         let face = |app: &mut App| app.world_mut().query_filtered::<Option<&GuiButton>, With<UnpauseButton>>().single(app.world()).unwrap().map(|b| b.names.clone());
         assert_eq!(face(&mut app), Some(vec![PAUSE_BUTTON.to_owned()]));
-        let mark = app.world_mut().query::<(&crate::render::sprite_font::SpriteText, &StockRoleMark)>().iter(app.world()).find(|(t, _)| t.text == "Continue").map(|(_, m)| *m);
+        let mark = app.world_mut().query::<(&crate::render::sprite_font::SpriteText, &StockRoleMark)>().iter(app.world()).find(|(t, _)| t.text.eq_ignore_ascii_case("Continue")).map(|(_, m)| *m);
         assert_eq!(mark, Some(StockRoleMark::placed(StockRole::Default, HAlign::Centre, VAlign::Centre, [104.0, 160.0, 176.0, 28.0], (1600.0, 1200.0))));
         let (mut own, _) = app_on(text, UiProfile::Lcars, 1600, 1200);
         own.update();

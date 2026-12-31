@@ -304,7 +304,7 @@ impl MapControls {
 fn rebound_onto<'a>(controls: &'a [Control], bindings: &'a KeyBindings) -> impl Iterator<Item = (KeyCode, Action)> + 'a {
     chord_keys(controls).filter_map(move |(key, shift, other)| {
         let kind = if other { 3 } else if shift { 2 } else { 1 };
-        PROFILES.into_iter().filter(|profile| profile.is_armada2())
+        PROFILES.into_iter().filter(|&profile| super::rules::palette_commands(profile))
             .find_map(|profile| bindings.rebound_to(key, kind, profile)).map(|action| (key, action))
     })
 }

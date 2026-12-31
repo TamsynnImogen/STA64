@@ -1,4 +1,4 @@
-# PR #0000: Objectives window and pause box follow the games
+# PR #2964: Objectives window and pause box follow the games
 
 Evidence grade: read from the executables, static, unless a row says otherwise.
 

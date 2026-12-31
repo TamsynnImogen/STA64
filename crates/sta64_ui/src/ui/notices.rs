@@ -1050,7 +1050,7 @@ fn draw_tip(
                         let bindings = bindings.as_deref()?;
                         match map_stop.as_deref().filter(|stop| a == crate::shared::keys::Action::Stop && stop.give_stop(bindings)) {
                             Some(stop) => stop.plain_key(),
-                            None if a == crate::shared::keys::Action::Stop => bindings.stop_keys(sta_content::Profile::Native).first().copied(),
+                            None if a == crate::shared::keys::Action::Stop => bindings.own_stop_keys().first().copied(),
                             None => bindings.keys(a).first().copied(),
                         }
                     }).and_then(key_char);
@@ -1562,7 +1562,9 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<ChatLog>().recent().count(), 1);
         // Chat is the default role of the stock font rule (read from the executable, static).
-        let shown: Vec<_> = app.world_mut().query::<(&SpriteText, &StockRoleMark)>().iter(app.world()).map(|(t, m)| (t.text.clone(), m.role)).collect();
+        // The box's own lines: the match's feed holds the same words, and only one of the two is ever visible.
+        let lines: Vec<Entity> = app.world_mut().query_filtered::<&Children, With<ChatRoot>>().single(app.world()).unwrap().iter().collect();
+        let shown: Vec<_> = lines.iter().map(|e| (app.world().get::<SpriteText>(*e).unwrap().text.clone(), app.world().get::<StockRoleMark>(*e).unwrap().role)).collect();
         assert_eq!(shown, [("Ada: hello".to_owned(), Some(StockRole::Default))]);
         for l in &mut app.world_mut().resource_mut::<ChatLog>().lines {
             l.age = CHAT_SECS;

@@ -1,4 +1,4 @@
-# PR #0: Special-weapon buttons and weapon pictures follow the originals
+# PR #2967: Special-weapon buttons and weapon pictures follow the originals
 
 Evidence grade for every row: read from the executables and the hooks, static ("family": Armada II, Fleet Operations 3.x
 and 4, Roots; "FO": the last three). Armada I and Native keep what they had unless a row names them.

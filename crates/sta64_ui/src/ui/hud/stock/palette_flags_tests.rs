@@ -190,7 +190,7 @@ fn the_orders_formations_and_ai_openers_follow_fixed_rules_not_the_menus_content
         legacy("pf_ship", "craft", "ship = 1\n"),
         legacy("pf_watch", "craft", "alert = 1\n"),
         legacy("pf_mines", "minearray", "ship = 1\n"),
-        { let mut world = legacy("pf_world", "planet", "facility = 1\n"); world.planet_role = Some(sta_content::PlanetRole::Background); world },
+        { let mut world = legacy("pf_world", "planet", "facility = 1\nalert = 0\n"); world.planet_role = Some(sta_content::PlanetRole::Background); world },
     ];
     let units = [(1, "pf_post", ME), (2, "pf_gun", ME), (3, "pf_ship", ME), (4, "pf_watch", ME), (5, "pf_mines", ME), (6, "pf_world", ME)];
     let at = |selected: &[u32]| menus(&feed(Profile::Sta2Classic, defs(), &units, selected), &native);
