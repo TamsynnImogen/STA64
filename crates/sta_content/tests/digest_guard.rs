@@ -5,6 +5,9 @@
 //! It goes by names: a field counts as digested when the code that writes the digest uses its name at all. So it does
 //! not see a field that is digested in one game only, nor one that shares its name with a digested field. Values that a
 //! method in `def.rs` takes from a definition's raw keys are compared by the method's name, with the same limits.
+//!
+//! What only mission scripts and computer players read is left out on purpose (a script's `unitName`, for example): in a
+//! network match the host alone runs them, and the other players get their commands.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
