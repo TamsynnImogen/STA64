@@ -688,6 +688,10 @@ pub(crate) fn unit_def_as(
     if profile != crate::Profile::Sta1Classic {
         d.repair.recycles_in_place = r.flag("recyclesInPlace");
     }
+    // Read by the yard loader alone (read from the executable, static); Armada I has no such key.
+    d.always_recompute_rally = profile.is_armada2()
+        && (matches!(d.class.0.as_str(), "shipyard" | "starbase") || d.class.0 == "buildyard" && profile.has_fo_hook())
+        && r.flag("alwaysRecomputeRallyPoint") == Some(true);
     d.repair.decommission_facility = decommission_facility(profile, &d.class.0, r.flag("decommissionFacility"));
     // A negative fraction is the engine's "unset": the yard's race fraction applies
     // (stock Armada II yard loader, root -1; read from the executable, static).

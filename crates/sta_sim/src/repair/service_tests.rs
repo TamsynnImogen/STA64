@@ -888,3 +888,34 @@ fn an_armada_one_yard_without_a_docking_buffer_uses_the_engines() {
     assert_eq!(berth(None), berth(Some(90)));
     assert_ne!(berth(None), berth(Some(0)));
 }
+
+/// `alwaysRecomputeRallyPoint`: the yard works its rally point out again as the repaired ship
+/// leaves, so the one that was set is gone.
+#[test]
+fn a_repaired_ship_ends_a_rally_point_its_yard_always_recomputes() {
+    for always in [false, true] {
+        let db = db_on(Some(sta_content::Profile::Sta2Classic), |u| match u.odf.as_str() {
+            "fx_yard" => {
+                u.radius = Fixed::from_int(120);
+                u.always_recompute_rally = always;
+            }
+            "fx_cruiser" => u.radius = Fixed::from_int(30),
+            _ => {}
+        });
+        let mut w = world(db, -650);
+        let (ship, yard) = (w.ship, w.yard);
+        let rally = Order::Rally { builders: vec![yard], at: crate::command::Target::Point(v(0, 1800)) };
+        assert!(!rejected(&w.sim.step(&[Command { player: PlayerId(1), seq: 9, kind: CommandKind::Order(rally) }]).events));
+        w.damage(ship);
+        assert!(!rejected(&w.order(vec![ship], Some(yard))));
+        assert!(w.sim.production.rally_for_test(yard).is_some(), "it holds until a ship leaves");
+        for _ in 0..60 * TICK_HZ {
+            w.sim.step(&[]);
+            if w.whole(ship) && w.sim.repairs().yard_of(ship).is_none() {
+                break;
+            }
+        }
+        assert!(w.whole(ship), "not repaired");
+        assert_eq!(w.sim.production.rally_for_test(yard).is_none(), always);
+    }
+}

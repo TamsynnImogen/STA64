@@ -800,8 +800,8 @@ pub enum FreighterHold {
 /// What an [`Edit::BuildQueue`] does (appended variants only).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BuildQueueEdit {
-    /// Append an item through the producer's ordinary queue rules, charging nothing more than
-    /// queueing does.
+    /// Append an item while the queue is under its cap: no other check of a player's order, and
+    /// no charge before the item starts.
     Push(ContentKey),
     /// Take the first entry off the list, refunding nothing.
     Pop,

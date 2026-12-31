@@ -433,6 +433,24 @@ fn cargo_ships_queue_for_a_single_berth() {
     assert_eq!(stock(&loaded, HOME, 0), n(20));
 }
 
+/// What a mission script reads of a visit: its end shows for one update, with the trader still at
+/// the berth, and a load in that update reads the same.
+#[test]
+fn a_trade_visit_reads_exit_for_one_update() {
+    let (mut sim, db, home, _) = game_with(sta_content::Profile::Fo4);
+    let ship = spawn(&mut sim, "merchant", HOME, 0);
+    assert!(command(&mut sim, ship, TradeAction::Load(TradeResource::Dilithium)));
+    let read = |sim: &Sim| sim.view().producer(home).map_or((0, None), |row| (row.docking_state, row.docked));
+    until(&mut sim, |sim| read(sim).0 == 3);
+    assert_eq!(read(&sim), (3, Some(ship)));
+    let mut loaded = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    assert_eq!((read(&loaded), loaded.digest()), (read(&sim), sim.digest()));
+    for sim in [&mut sim, &mut loaded] {
+        sim.step(&[]);
+        assert_eq!(read(sim), (0, None), "the berth reads empty from the next update");
+    }
+}
+
 /// A station over the waiting place of a dock line: a cargo ship that comes from its far side joins the line there.
 #[test]
 fn a_cargo_ship_joins_the_line_beside_a_station_over_its_place() {

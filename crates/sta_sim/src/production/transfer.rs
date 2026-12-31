@@ -150,14 +150,16 @@ impl Production {
     }
 
     pub(crate) fn finish_transfer(&mut self, eco: &mut Economy, plan: TransferPlan) -> Vec<EntityId> {
-        self.queues.remove(plan.builder);
+        self.lose_queue(plan.builder);
         for yard in plan.attached_yards {
-            self.queues.remove(yard);
+            self.lose_queue(yard);
             self.clear_builder_rally(yard);
         }
         self.deploys.remove(plan.builder);
         for &child in &plan.children {
-            self.welds.remove(child);
+            if let Some(weld) = self.welds.remove(child) {
+                self.memory.stopped(plan.builder, weld.ticks.saturating_sub(weld.done));
+            }
         }
         if let Some((owner, stock)) = plan.refund {
             eco.set_stock(owner, stock);
@@ -177,12 +179,24 @@ impl Production {
 pub(crate) struct ForfeitedQueue(Option<Vec<super::Item>>);
 
 impl Production {
+    /// Take `id`'s queue; a build in progress stops.
+    fn lose_queue(&mut self, id: EntityId) -> Option<Vec<super::Item>> {
+        let queue = self.queues.remove(id)?;
+        if let Some(head) = queue.first() {
+            self.memory.dropped(id, head);
+        }
+        Some(queue)
+    }
+
     pub(crate) fn take_queue_for_capture(&mut self, id: EntityId) -> ForfeitedQueue {
-        ForfeitedQueue(self.queues.remove(id))
+        ForfeitedQueue(self.lose_queue(id))
     }
 
     pub(crate) fn restore_queue_after_refused_capture(&mut self, id: EntityId, queue: ForfeitedQueue) {
         if let Some(q) = queue.0 {
+            if q.first().is_some_and(|job| job.started) {
+                self.memory.started(id);
+            }
             self.queues.insert(id, q);
         }
     }

@@ -821,6 +821,9 @@ impl Sim {
             if a_repair_ends_special_forces(db.profile()) {
                 self.switches.edit(ship, |s| s.special_forces = false);
             }
+            if frame.is_some() {
+                self.production.recompute_rally(db, &self.units, yard);
+            }
             let rally = frame.and_then(|_| self.production.repair_rally(db, &self.units, yard, self.bounds));
             self.set_target(ship, rally);
         }

@@ -584,6 +584,8 @@ impl Sim {
             }
         }
         self.production.clear_officer_upgrades(id);
+        // After its welds: a stopped one is remembered by its rig.
+        self.production.forget_memory(id);
         // A pod that loses its station explodes (read from the executable, static), whatever
         // took the station.
         for pod in self.production.remove_research_entity(id) {
