@@ -32,6 +32,7 @@ use mlua::{Lua, UserData, UserDataFields, UserDataMethods, Value};
 use sta_core::{ContentKey, EntityId};
 
 use super::entity::Entity;
+use super::script_sight::Visibility;
 use super::{Shared, vector};
 use sta_sim::present::{Arg, Presentation};
 
@@ -223,6 +224,19 @@ impl UserData for Map {
             map.0.borrow_mut().edit(sta_sim::command::Edit::Present(call));
             Ok(())
         });
+        // `getVisibility(pos, player)`: that seat's own sight of the spot now ([`super::script_sight`]).
+        m.add_method("getVisibility", |_, map, (pos, player): (Value, Value)| {
+            let at = super::point_of(&map.0, &pos);
+            let mut c = map.0.borrow_mut();
+            let (Some((x, _, z)), Some(seat)) = (at, super::player_of(&c, &player)) else {
+                return Err(mlua::Error::runtime("Map:getVisibility requires (position, Player)"));
+            };
+            let answer = super::script_sight::visibility(&mut c, x, z, seat);
+            if answer.is_none() {
+                c.unsupported("Map:getVisibility: the game passed no map bounds or no sight");
+            }
+            Ok(answer.map(|v| v as i64))
+        });
         // `Map.Visibility` reads a table of the loader that does not exist, so it is nil; the
         // constants are on `Map_.Visibility` (the loader source).
         m.add_meta_method(mlua::MetaMethod::Index, |lua, _, key: Value| {
@@ -235,7 +249,11 @@ impl UserData for Map {
 }
 
 /// The loader's visibility numbering (`Map_.Visibility`), which `Map.getVisibility` answers in.
-const VISIBILITY: [(&str, i64); 3] = [("Shrouded", 0), ("Fogged", 1), ("Visible", 2)];
+const VISIBILITY: [(&str, i64); 3] = [
+    ("Shrouded", Visibility::Shrouded as i64),
+    ("Fogged", Visibility::Fogged as i64),
+    ("Visible", Visibility::Visible as i64),
+];
 
 /// `Map` and `Resources.Type`.
 pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {

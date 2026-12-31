@@ -83,6 +83,44 @@ fn map_bounds_and_resource_types() {
     assert!(bare.unsupported().iter().any(|(k, _)| k.contains("no map bounds")));
 }
 
+/// `Map:getVisibility` answers from the seat's own sight, remembers what it saw, and scans once a second.
+#[test]
+fn visibility_is_the_seats_own_sight_and_its_memory() {
+    use sta_sim::sensors::{SightDisc, SightMap};
+    let disc = |x: i32| SightDisc { x: Fixed::from_int(x), z: Fixed::ZERO, range: Fixed::from_int(200) };
+    // Seat 0 and its ally, seat 1, see one place each; seat 0 shares the sight of both.
+    let view = |tick: u64, x: i32| WorldView {
+        tick,
+        sight: Some(SightMap {
+            own: vec![(PlayerId(0), vec![disc(x)]), (PlayerId(1), vec![disc(3000)])],
+            shares: vec![(PlayerId(0), vec![PlayerId(0), PlayerId(1)]), (PlayerId(1), vec![PlayerId(1)])],
+            explored: Vec::new(),
+        }),
+        ..WorldView::default()
+    };
+    let db = Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Fo4).build().unwrap());
+    let cfg = MissionConfig {
+        content: Some(db),
+        map_bounds: Some((v(-6400, -6400), v(6400, 6400))),
+        view: Some(view(0, -3000)),
+        ..MissionConfig::default()
+    };
+    let script = "function At(x, z) return Map:getVisibility(Vector(x, 0, z), Player(0)) end";
+    let mut rt = MissionRuntime::from_source_with("missions/T.lua", script, 1, cfg);
+    let read = |rt: &MissionRuntime| rt.eval::<Vec<i64>>("return { At(-3000, 0), At(0, 0), At(3000, 0), At(9000, 0) }").unwrap();
+    assert_eq!(read(&rt), [2, 0, 0, 0], "its own sight; not its ally's, and nothing off the map");
+    rt.think(&view(1, 0), &[], &mut Vec::new());
+    assert_eq!(read(&rt), [2, 0, 0, 0], "the next scan is a second later");
+    rt.think(&view(40, 0), &[], &mut Vec::new());
+    assert_eq!(read(&rt), [1, 2, 0, 0], "the ship moved on: what it saw stays explored");
+    rt.eval::<()>("A2.ClearShroud()").unwrap();
+    assert_eq!(read(&rt), [0, 0, 0, 0], "forgotten until the next scan");
+    rt.think(&view(80, 0), &[], &mut Vec::new());
+    assert_eq!(read(&rt), [0, 2, 0, 0]);
+    assert!(rt.eval::<()>("Map:getVisibility(Vector(0, 0, 0))").is_err());
+    assert!(!rt.unsupported().iter().any(|(call, _)| call.contains("getVisibility")), "{:?}", rt.unsupported());
+}
+
 #[test]
 fn objective_text_is_its_line() {
     let rt = MissionRuntime::from_source("missions/T.lua", "local o = Objectives.objectives:add('first line'); A = o.text; o.text = 'second line'", 1);

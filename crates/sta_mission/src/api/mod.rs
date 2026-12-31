@@ -83,6 +83,7 @@ mod roots_objects;
 mod roots_production;
 mod roots_world;
 mod script_draw;
+mod script_sight;
 mod script_text;
 mod search;
 mod shots;
@@ -107,6 +108,7 @@ pub use monitor::MonitorKind;
 pub(crate) use monitor::MonitorState;
 pub(crate) use spawn::note_class_labels;
 pub(crate) use a2::note_replacements;
+pub(crate) use script_sight::note_view;
 
 /// `due`: the loader's update pass runs this tick (`Game.updateTime`, [`roots_fields`]). The
 /// loader runs everything in one pass (`mmm_loader.dll`, read from its source): text input,
@@ -526,6 +528,8 @@ pub(crate) struct Ctx {
     /// The events of the ticks since the loader's last update pass: entity hooks, event monitors
     /// and text input read them at the next pass (`Game.updateTime`).
     pub(crate) pass_events: Vec<SimEvent>,
+    /// The ground each seat sees and has seen, for `Map:getVisibility` ([`script_sight`]).
+    pub(crate) sight: script_sight::Store,
 }
 
 /// A requested mission end: `SucceedMission(seconds, text)` /
@@ -640,6 +644,7 @@ impl Ctx {
             replacements: a2::Replacements::default(),
             unit_refs: RefCell::default(),
             pass_events: Vec::new(),
+            sight: script_sight::Store::default(),
         }
     }
 
