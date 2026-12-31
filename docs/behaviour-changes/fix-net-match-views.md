@@ -1,4 +1,4 @@
-# PR #0000: a network match shows the ships' system states
+# PR #2986: a network match shows the ships' system states
 
 Evidence grade: not measured (no rule of the originals changes; the network match now shows what the local match shows).
 

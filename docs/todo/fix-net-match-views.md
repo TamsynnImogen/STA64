@@ -1,4 +1,4 @@
-# A network match shows the ships' system states (PR #0000)
+# A network match shows the ships' system states (PR #2986)
 
 ## Needs your check
 
