@@ -765,7 +765,7 @@ nothing, so a mod adds borders by defining the picture.
   `idleBorder`, and so on), else the engine's standard border picture. The
   pause box's unpause button takes `pauseGameUnpauseBorderImage` (else the
   engine's own name) and the objectives display's okay button
-  `objectivesOkayBorderImage`. Command and build buttons never have a border.
+  `objectivesOkayBorderImage` (else the same one). Command and build buttons never have a border.
 - **Armada I**: every control button has one: the standard border on command
   buttons, the build border on build items (the research border on research
   pods), and on a special weapon's button the border its weapon ODF's
@@ -791,11 +791,13 @@ The mission's briefing and objectives window is drawn from the layout file's
   plus their own rectangle; the panel area's width and height are not used, so
   pieces may reach past it and may overlap (a later piece is drawn over an
   earlier one). The window is sized by what it draws and moves as one group
-  with the HUD sheet. Art that reaches past the sheet's canvas is cut at its
-  edge (interim).
+  with the HUD sheet. A window that reaches past the sheet's canvas is moved in
+  and, if it is larger than the canvas, made smaller until all of it fits.
 - **Texts.** `objectivesTitle…` (centred), `objectivesSummary…`,
   `objectivesText…` and `objectivesHeader…` (`…InformationArea` and `…Color`).
   The Armada II family always shows both headings while the objectives show.
+  Its texts wrap to their rectangle's width and run on below it when they are
+  longer; keep them clear of the OK button. Armada I's are cut above it.
 - **Objective list (Armada II family).** Below the objectives heading, ending
   at its right edge: a mark column (`[  ]` open, `[X]` done) at a fixed offset
   from the panel's left edge and the text column after it. A completed
@@ -809,8 +811,21 @@ The mission's briefing and objectives window is drawn from the layout file's
 - **OK button.** `objectivesOkayButtonArea`, `objectivesOkayButtonImage`,
   `objectivesOkayButtonText`, `objectivesOkayButtonTooltip` and the border
   `objectivesOkayBorderImage` (a name no sprite table defines draws no border).
+  In the Armada II family a layout that names no image or border gets the
+  engine's standard ones, as the pause box does.
+- **While it shows** a match of one player stands still, mission timers
+  included, and the window takes the pointer and the keys. A networked match
+  runs on.
 - **Fallback.** When a piece's sprite or texture is missing, STA64's own
   window is drawn over the pieces' extent and the reason is logged once.
+
+### Pause box
+
+The box of a paused match is drawn from the `pauseGame…` keys, placed in
+`pauseGamePanelArea`, in this order: `pauseGameBlackArea` (filled opaque black),
+the `pauseGameBackgroundPanel` pieces, the button (`pauseGameUnpauseButton…`,
+`pauseGameUnpauseBorderImage`) and the text (`pauseGameText…`). In the classic
+looks a layout that names no button image gets the engine's standard one.
 
 ### Fonts
 

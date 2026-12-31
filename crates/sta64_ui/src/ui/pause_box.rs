@@ -3,16 +3,22 @@
 //! the `pauseGame` panel area on the cfg's canvas, the text label and the unpause
 //! button inside it, with their colour, sprite and string keys. A key the cfg leaves
 //! out takes A2 stock's `gui_glob16x12.cfg` value. Rule (the box and its Continue
-//! button resume the game) as the stock games show it; nothing measured.
+//! button resume the game) as the stock games show it.
+//!
+//! Drawn in the engine's order: the black area (opaque), the frame's pieces, the button, the text (read from the
+//! executable, static, Armada II; Armada I has the same keys). Continue is a label of the default font role,
+//! centred in the button (read from the executable, static, and measured on native frames).
 
 use bevy::prelude::*;
 
 /// Global z of the pause box.
 pub const PAUSE_BOX_Z: i32 = 930;
 
-/// The unpause button's border picture when the cfg names none: a fixed lookup name of the Armada I and Armada II
-/// engines' pause box (read from the executable, static). A mod may define it.
-const PAUSE_BORDER: &str = "pause_standard_border";
+/// The border picture of the unpause button, and of the Armada II family's objectives button, when the cfg names
+/// none: a fixed lookup name of the engines (read from the executable, static). A mod may define it.
+pub(crate) const PAUSE_BORDER: &str = "pause_standard_border";
+/// The face picture of the same buttons when the cfg names none, as [`PAUSE_BORDER`].
+pub(crate) const PAUSE_BUTTON: &str = "pause_standard_button";
 
 use super::hud::HudConfig;
 use crate::shared::settings::HudFit;
@@ -20,9 +26,10 @@ use super::objectives_panel::panel_fractions;
 use crate::shared::ui_profile::UiProfile;
 use crate::shared::i18n::Strings;
 use super::ingame_menu::PlayerPause;
-use crate::shared::run::InGameMenu;
-use crate::render::sprite_font::{SpriteTextStyle, sprite_text_styled};
-use super::theme::{ButtonClicked, Theme, button, font_role};
+use crate::shared::run::{InGameMenu, MissionWindow};
+use crate::render::sprite_font::{SpriteTextStyle, StockRoleMark, sprite_text_styled};
+use crate::render::stock_font::{HAlign, StockRole, VAlign};
+use super::theme::{ButtonClicked, Theme, button_marked, font_role};
 use crate::shared::widgets::UiButton;
 
 #[derive(Component)]
@@ -51,6 +58,8 @@ pub(crate) struct PauseLayout {
     /// no background (Roots: size 0, the unpause button's image is the art).
     pub background: Option<String>,
     pub pieces: Vec<(usize, [f32; 4])>,
+    /// `pauseGameBlackArea`, in the panel: filled black under the pieces.
+    pub black: Option<[f32; 4]>,
 }
 
 impl PauseLayout {
@@ -82,6 +91,7 @@ impl PauseLayout {
                     p.pieces.iter().filter(|(k, r)| **k < n && r.w > 0 && r.h > 0).map(|(k, r)| (*k as usize, to(r))).collect()
                 })
                 .unwrap_or_default(),
+            black: cfg.and_then(|c| c.rects.get("pauseGameBlackArea")).filter(|r| r.w > 0 && r.h > 0).map(to),
         }
     }
 }
@@ -118,7 +128,7 @@ fn text_of(strings: Option<&Strings>, key: &str, fallback: &str) -> String {
     strings.map(|s| s.game_text(key)).filter(|t| *t != key).unwrap_or(fallback).to_owned()
 }
 
-/// Show the box while paused and the menu is closed; rebuild it when the layout changes.
+/// Show the box while paused, unless the menu or the mission's window is open; rebuild it when the layout changes.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw(
     mut commands: Commands,
@@ -127,12 +137,13 @@ pub(crate) fn draw(
     hud: Option<Res<HudConfig>>,
     paused: Option<Res<PlayerPause>>,
     menu: Option<Res<InGameMenu>>,
+    mission_window: Option<Res<MissionWindow>>,
     roots: Query<Entity, With<PauseBoxRoot>>,
     mut shown: Local<Option<(PauseLayout, PlaceKey)>>,
     profile: Option<Res<UiProfile>>,
     window: Option<Single<&Window, With<bevy::window::PrimaryWindow>>>,
 ) {
-    let want = paused.is_some_and(|p| p.0) && !menu.is_some_and(|m| m.open);
+    let want = paused.is_some_and(|p| p.0) && crate::shared::run::menu_closed(menu, mission_window);
     let layout = want.then(|| PauseLayout::from_cfg(hud.as_deref().and_then(|h| h.gui.as_ref())));
     let stock = profile.as_deref().is_some_and(|p| p.is_stock());
     let fit = hud.as_deref().map_or_else(Default::default, |h| h.fit);
@@ -152,9 +163,11 @@ pub(crate) fn draw(
     let frac = box_fractions(&l, stock, aspect, fit);
     let pct = |v: f32, of: f32| Val::Percent(v / of * 100.0);
     let at = |r: [f32; 4]| Node { position_type: PositionType::Absolute, left: pct(r[0], pw), top: pct(r[1], ph), width: pct(r[2], pw), height: pct(r[3], ph), ..default() };
-    // The cfg's art replaces the flat panel: background pieces, or (Roots) an unpause button
+    // The cfg's art replaces the flat panel: background pieces, the black area, or (Roots) an unpause button
     // whose image fills the box.
-    let has_art = !l.pieces.is_empty() || l.button_image.is_some();
+    let has_art = !l.pieces.is_empty() || l.black.is_some() || l.button_image.is_some();
+    // The engine's own face stands in where the cfg of a stock game names none; STA64's own HUD keeps its pill.
+    let face = l.button_image.as_deref().or(stock.then_some(PAUSE_BUTTON));
     let fill = if has_art { Color::NONE } else { theme.panel.with_alpha(0.92) };
     let label = text_of(s, &l.label, "Game paused");
     let continue_text = text_of(s, &l.button_text, "Continue");
@@ -166,6 +179,9 @@ pub(crate) fn draw(
             GlobalZIndex(PAUSE_BOX_Z),
         ))
         .with_children(|p| {
+            if let Some(black) = l.black {
+                p.spawn((at(black), Pickable::IGNORE, BackgroundColor(Color::BLACK)));
+            }
             if let Some(name) = &l.background {
                 for (frame, r) in &l.pieces {
                     p.spawn((at(*r), Pickable::IGNORE, crate::render::gui_sprites::GuiImage::new(name.clone()).with_frame(*frame)));
@@ -173,11 +189,12 @@ pub(crate) fn draw(
             }
             // The button first, so the label is drawn over a button that fills the box (Roots).
             p.spawn(at(l.button)).with_children(|b| {
-                let mut e = b.spawn((UnpauseButton, button(&theme, &continue_text, l.button[2])));
-                if let Some(img) = &l.button_image {
+                let label = StockRoleMark::placed(StockRole::Default, HAlign::Centre, VAlign::Centre, l.button, l.canvas);
+                let mut e = b.spawn((UnpauseButton, button_marked(&theme, &continue_text, l.button[2], label)));
+                if let Some(img) = face {
                     // The authored image at the authored size, not the theme's pill.
                     e.insert((
-                        crate::render::gui_sprites::GuiButton { names: vec![img.clone()], keep_label: true },
+                        crate::render::gui_sprites::GuiButton { names: vec![img.to_owned()], keep_label: true },
                         super::hud::button_face::StandardFace,
                         Node { width: Val::Percent(100.0), height: Val::Percent(100.0), justify_content: JustifyContent::Center, align_items: AlignItems::End, ..default() },
                         BackgroundColor(Color::NONE),
@@ -189,7 +206,7 @@ pub(crate) fn draw(
                 let id = e.id();
                 super::hud::button_border::attach(&mut e.commands(), id, l.button_border.clone());
             });
-            p.spawn((at(l.text), Pickable::IGNORE, children![sprite_text_styled(label, theme.heading_size, l.text_colour.unwrap_or(theme.text), SpriteTextStyle::role(font_role(&theme, theme.heading_size)).centered().wrap_to_parent())]));
+            p.spawn((at(l.text), Pickable::IGNORE, children![(StockRoleMark::new(StockRole::Default), sprite_text_styled(label, theme.heading_size, l.text_colour.unwrap_or(theme.text), SpriteTextStyle::role(font_role(&theme, theme.heading_size)).centered().wrap_to_parent()))]));
         });
 }
 
@@ -198,9 +215,14 @@ pub(crate) fn unpause(
     mut clicks: MessageReader<ButtonClicked>,
     buttons: Query<(), (With<UnpauseButton>, With<UiButton>)>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
+    window: Option<Res<MissionWindow>>,
     mut paused: ResMut<PlayerPause>,
 ) {
     let clicked = clicks.read().any(|c| buttons.contains(c.0));
+    // Enter closes the mission's window first.
+    if window.is_some_and(|w| w.0) {
+        return;
+    }
     if paused.0 && (clicked || keys.is_some_and(|k| k.just_pressed(KeyCode::Enter))) {
         paused.0 = false;
     }
@@ -252,6 +274,43 @@ mod tests {
         // Size 0 (Roots): no pieces even where some are written.
         let (cfg, _) = sta_content::GuiCfg::parse("p.cfg", &text.replace("PanelSize = 2", "PanelSize = 0"));
         assert!(PauseLayout::from_cfg(Some(&cfg.layout_auto())).pieces.is_empty());
+    }
+
+    /// The black area lies under the frame's pieces, and without a face picture in the cfg the button takes the
+    /// engine's name in a stock look; STA64's own HUD keeps its pill.
+    #[test]
+    fn the_black_area_lies_under_the_frame_and_the_button_has_the_engines_face() {
+        use crate::render::gui_sprites::{GuiButton, GuiImage};
+        let text = "screenWidth = 1600\nscreenHeight = 1200\npauseGamePanelArea = 600 400 384 192\npauseGameBackgroundPanel = \"art\"\npauseGameBackgroundPanelArea = 0 0 384 192\npauseGameBackgroundPanelSize = 1\npauseGameBackgroundPanel_0 = 0 0 384 192\npauseGameBlackArea = 10 12 300 150\n";
+        let (mut app, _) = app_on(text, UiProfile::Armada2, 1600, 1200);
+        app.update();
+        let root = app.world_mut().query_filtered::<Entity, With<PauseBoxRoot>>().single(app.world()).unwrap();
+        let children: Vec<Entity> = app.world().get::<Children>(root).unwrap().iter().collect();
+        let black = children.iter().position(|e| app.world().get::<BackgroundColor>(*e).is_some_and(|b| b.0 == Color::BLACK)).expect("the black area");
+        let frame = children.iter().position(|e| app.world().get::<GuiImage>(*e).is_some()).expect("the frame's piece");
+        assert!(black < frame, "black under the frame");
+        let n = app.world().get::<Node>(children[black]).unwrap();
+        assert_eq!((n.left, n.width), (Val::Percent(10.0 / 384.0 * 100.0), Val::Percent(300.0 / 384.0 * 100.0)), "in the panel");
+        let face = |app: &mut App| app.world_mut().query_filtered::<Option<&GuiButton>, With<UnpauseButton>>().single(app.world()).unwrap().map(|b| b.names.clone());
+        assert_eq!(face(&mut app), Some(vec![PAUSE_BUTTON.to_owned()]));
+        let mark = app.world_mut().query::<(&crate::render::sprite_font::SpriteText, &StockRoleMark)>().iter(app.world()).find(|(t, _)| t.text == "Continue").map(|(_, m)| *m);
+        assert_eq!(mark, Some(StockRoleMark::placed(StockRole::Default, HAlign::Centre, VAlign::Centre, [104.0, 160.0, 176.0, 28.0], (1600.0, 1200.0))));
+        let (mut own, _) = app_on(text, UiProfile::Lcars, 1600, 1200);
+        own.update();
+        assert_eq!(face(&mut own), None);
+    }
+
+    /// The mission's window comes first: no pause box over or under it, and Enter leaves the pause alone.
+    #[test]
+    fn the_box_waits_while_the_missions_window_is_open() {
+        let (mut app, _) = app_on(SHEETS[0].1, UiProfile::Armada2, 1600, 1200);
+        app.add_message::<ButtonClicked>().init_resource::<ButtonInput<KeyCode>>().insert_resource(MissionWindow(true)).add_systems(Update, unpause);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
+        app.update();
+        assert!(root_rect(&mut app).is_none() && app.world().resource::<PlayerPause>().0);
+        app.insert_resource(MissionWindow(false));
+        app.update();
+        assert!(!app.world().resource::<PlayerPause>().0);
     }
 
     // Authored sheets with invented numbers: a 4:3 sheet and a wider one, each with the pause panel at the

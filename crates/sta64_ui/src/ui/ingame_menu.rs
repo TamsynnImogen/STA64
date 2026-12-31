@@ -84,7 +84,7 @@ pub struct NetworkedMatch;
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PlayerPause(pub bool);
 
-use crate::shared::run::{InGameMenu, MenuPage};
+use crate::shared::run::{InGameMenu, MenuPage, MissionWindow};
 
 
 /// Leave the current match for the main menu: single player, a campaign mission (recorded as an
@@ -790,8 +790,7 @@ fn buttons(
     }
 }
 
-/// Single player stops the sim while the menu is open; a networked match never does.
-/// The pause key toggles [`PlayerPause`] while the menu is closed, in a match that is not
+/// The pause key toggles [`PlayerPause`] while neither the menu nor the mission's window is open, in a match that is not
 /// networked (a lockstep match never waits for one player).
 #[allow(clippy::too_many_arguments)]
 fn pause_key(
@@ -800,9 +799,10 @@ fn pause_key(
     menu: Res<InGameMenu>,
     net: Option<Res<NetworkedMatch>>,
     game: Option<Res<crate::shared::run::NetGameRunning>>,
+    window: Res<MissionWindow>,
     mut paused: ResMut<PlayerPause>,
 ) {
-    if menu.open || net.is_some() || game.is_some() {
+    if menu.open || window.0 || net.is_some() || game.is_some() {
         return;
     }
     let pressed = keys.as_deref().is_some_and(|k| match bindings.as_deref() {
@@ -814,19 +814,22 @@ fn pause_key(
     }
 }
 
-fn pause(menu: Res<InGameMenu>, player: Res<PlayerPause>, net: Option<Res<NetworkedMatch>>, game: Option<Res<crate::shared::run::NetGameRunning>>, clock: Option<ResMut<AnimClock>>) {
+/// Single player stops the sim while the menu or the mission's window ([`MissionWindow`]: the Armada II family's
+/// stops the game, seen on the bench) is open; a networked match never does.
+fn pause(menu: Res<InGameMenu>, player: Res<PlayerPause>, window: Res<MissionWindow>, net: Option<Res<NetworkedMatch>>, game: Option<Res<crate::shared::run::NetGameRunning>>, clock: Option<ResMut<AnimClock>>) {
     let Some(mut clock) = clock else { return };
     // A lockstep match (INT-M5's `NetGame`, or whoever inserts the marker) never waits for a menu.
-    let want = (menu.open || player.0) && net.is_none() && game.is_none();
+    let want = (menu.open || player.0 || window.0) && net.is_none() && game.is_none();
     if clock.paused() != want {
         clock.set_paused(want);
     }
 }
 
-/// Back out of the match: the menu is closed and the clock runs again, for the next match.
-fn reset(mut menu: ResMut<InGameMenu>, clock: Option<ResMut<AnimClock>>, mut tab: ResMut<OptionsTab>, mut player: ResMut<PlayerPause>) {
+/// Back out of the match: the menu and the mission's window are closed and the clock runs again, for the next match.
+fn reset(mut menu: ResMut<InGameMenu>, clock: Option<ResMut<AnimClock>>, mut tab: ResMut<OptionsTab>, mut player: ResMut<PlayerPause>, mut window: ResMut<MissionWindow>) {
     *menu = InGameMenu::default();
     player.0 = false;
+    window.0 = false;
     tab.0 = 0;
     if let Some(mut c) = clock {
         c.set_paused(false);
@@ -864,6 +867,7 @@ impl Plugin for InGameMenuPlugin {
         let ingame = in_state(AppState::InGame);
         app.init_resource::<InGameMenu>()
             .init_resource::<PlayerPause>()
+            .init_resource::<MissionWindow>()
             .init_resource::<Settings>()
             .init_resource::<crate::ui::profile::UiPreference>()
             .init_resource::<OptionsTab>()

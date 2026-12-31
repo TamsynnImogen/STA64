@@ -637,12 +637,11 @@ impl MissionRuntime {
         self.inner.ctx.borrow().objectives.clone()
     }
 
-    /// A counter the host compares between frames: it grows when the script adds an objective,
-    /// loads objective text from a file or asks to show the objectives display (never for a
-    /// completion or a hide). Interim: which of these the original treats as "show the modal" is
-    /// not measured.
-    pub fn objectives_attention(&self) -> u64 {
-        self.inner.ctx.borrow().objectives_attention
+    /// The script's requests to show or hide the objectives display: how many there have been, for the
+    /// host to compare between frames, and what the last one asked for. Adding objectives, loading
+    /// their text or completing one is no request (Armada I: read from the executable, static).
+    pub fn objectives_request(&self) -> api::ObjectivesRequest {
+        self.inner.ctx.borrow().objectives_request
     }
 
     /// File-backed heading, briefing and notes for inspection. Like the goal
