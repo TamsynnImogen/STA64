@@ -41,7 +41,7 @@ struct HullParams {
     mhl: vec4<f32>,   // the highlight of a part with a specular map: colour and exponent (zero: none)
     emission_a: vec4<f32>,
     emission_b: vec4<f32>, // xy: sensors and weapons; zw: warp and impulse bloom boost
-    nmod: vec4<f32>,  // x: the part's SOD lighting model (Stock), which picks how the nebula lights reach it; y: 1 the group adds its colour to the frame, 2 blends it by the texture's alpha (0: solid); z: 1 a part drawn with relief that takes the lights alone, no ambient
+    nmod: vec4<f32>,  // x: the part's SOD lighting model (Stock), which picks how the nebula lights reach it; y: 1 the group adds its colour to the frame, 2 blends it by the texture's alpha (0: solid); z: 1 a part drawn with relief: the lights alone, no ambient, no team colour, 2 the same with the even light of a scene without a map (amb.rgb); w: the level-of-detail bias of the texture
     bmin: vec4<f32>,  // a faded unit's part (hulls/fade.rs): its bounding box's lowest corner in its own space; w: 1 when known
     bsize: vec4<f32>, // the box's size
     // The game's ghost lighting material (#2244, `light.odf`), for a copy out of sight: in place of mamb, mdif, mspc.
@@ -370,9 +370,10 @@ fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec
     // What the surface has without a light: the scene's ambient colour plus the material's (a team face's is black).
     var base = mat_amb() + k.amb.rgb;
     // A bump-mapped part of the Armada II family takes no ambient light, the scene's or the material's (measured on
-    // Armada II and the Roots engine; Fleet Operations 3.x and 4 read from the executables, static).
+    // Armada II, Fleet Operations 4 and Roots; Fleet Operations 3.x read from the executable, static).
+    // The even light of STA64's own scenes without a map reaches it all the same.
     if k.nmod.z > 0.5 {
-        base = vec3<f32>(0.0);
+        base = select(vec3<f32>(0.0), k.amb.rgb, k.nmod.z > 1.5);
     }
     // The lights' part, times the diffuse colour.
     var dif = vec3<f32>(0.0);
@@ -407,6 +408,10 @@ fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec
     var over = colour;
     if k.mdif.a > 0.5 {
         dif *= colour;
+        over = vec3<f32>(1.0);
+    }
+    // A part drawn with relief has no team colour at all (same grades as its ambient above).
+    if k.nmod.z > 0.5 {
         over = vec3<f32>(1.0);
     }
     // Every install: the engine clamps the summed vertex light to [0, 1] before the texture (read from the
@@ -476,7 +481,7 @@ fn mapped_emission(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, bloom: bool) -> 
 @fragment
 fn emissive_mask(i: FragIn) -> @location(0) vec4<f32> {
     let uv = i.uv + k.uv.xy;
-    let alpha = textureSample(tex, tex_sampler, uv).a;
+    let alpha = textureSampleBias(tex, tex_sampler, uv, k.nmod.w).a;
     let dx = dpdx(uv);
     let dy = dpdy(uv);
     if k.cut.x > 0.5 && alpha < 0.5 {
@@ -496,7 +501,7 @@ fn fragment(i: FragInInstance) -> @location(0) vec4<f32> {
         nn = -nn;
     }
     // All lookups and derivatives up front (uniform control flow).
-    let t = textureSample(tex, tex_sampler, uv);
+    let t = textureSampleBias(tex, tex_sampler, uv, k.nmod.w);
     let m0 = textureSample(nmap, nmap_sampler, uv).rgb * 2.0 - vec3<f32>(1.0);
     let sm = textureSample(spec_map, map_sampler, uv).rgb;
     let dp1 = dpdx(wp);

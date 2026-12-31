@@ -18,9 +18,11 @@
 
 use bevy::prelude::*;
 
+pub(crate) mod campaign_art;
 pub mod layout;
 mod main_menu;
 mod options_dialog;
+pub(crate) use main_menu::InstantActionEntry;
 pub(super) mod a2_options;
 pub(super) mod fo_options;
 mod screens;

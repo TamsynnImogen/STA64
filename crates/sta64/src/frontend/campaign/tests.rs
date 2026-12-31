@@ -1211,7 +1211,13 @@ fn the_conversion_line_and_buttons_stay_visible_and_usable_on_the_picture() {
             w.get_resource::<crate::frontend::screens::ScreensConfig>().is_some_and(|c| stock_modal(w.get_resource::<crate::shared::ui_profile::UiProfile>(), c.layout))
         };
         let want_box = if modal { crate::frontend::screens::stock::layout::art_box(b) } else { b };
-        let want_reg = if modal { layout::fo_modal_region(CSlot::ListConvert).unwrap() } else { layout::slot_region(false, CSlot::ListConvert) };
+        // Stock Armada II's list window has its own place and size; the mod family keeps its own.
+        let armada2 = crate::frontend::screens::stock::campaign_art::CardGame::of(app.world().resource::<ScreenData>().content.profile(), modal).is_some();
+        let want_reg = match (modal, armada2) {
+            (true, true) => layout::a2_modal_region(CSlot::ListConvert).unwrap(),
+            (true, false) => layout::fo_modal_region(CSlot::ListConvert).unwrap(),
+            (false, _) => layout::slot_region(false, CSlot::ListConvert),
+        };
         let want = want_reg.px(want_box);
         assert!((r.min - want.min).length() < 0.01 && (r.max - want.max).length() < 0.01);
         press(&mut app, CampaignAct::Convert(ConvertMode::Prepare));
@@ -1379,4 +1385,67 @@ fn roots_campaign_cards_are_clear_whole_picture_click_areas_with_the_name_centre
     go(&mut app, Screen::SinglePlayer);
     assert!(app.world_mut().query::<&PictureCard>().iter(app.world()).next().is_none());
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_stock_armada_ii_mission_list_keeps_every_campaign_card_behind_it_and_stands_where_the_original_puts_it() {
+    use crate::frontend::screens::stock::campaign_art::{CampaignCardArt, CardGame};
+    use crate::frontend::shell_art::{A2SingleOverlay, MissionSelectBackdrop, ShellIdleBik};
+    let dir = authored_mount("cards-behind-list", true);
+    let mut cs = fixture(true, None);
+    cs.campaign = Some("federation".into());
+    let mut other = fixture(true, None);
+    other.campaign = Some("federation".into());
+    let mut app = art_app(&dir, false, other, (1600, 1200));
+    // Another game's content under the Armada II look (a mod's choice) keeps its own list:
+    // no cards, the window where it was.
+    let of = |profile| {
+        let mut d = ScreenData::fake();
+        d.content = Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap());
+        d
+    };
+    app.insert_resource(of(sta_content::Profile::Fo4));
+    go(&mut app, Screen::Missions);
+    assert_eq!(app.world_mut().query::<&CampaignCardArt>().iter(app.world()).count(), 0, "a Fleet Operations game draws no stock cards");
+    let fo = layout::FO_MISSION_PANEL.px(crate::frontend::screens::stock::layout::art_box(fit_box(Vec2::new(1600.0, 1200.0))));
+    let node = app.world_mut().query_filtered::<&Node, With<MissionSelectBackdrop>>().single(app.world()).unwrap().clone();
+    assert_eq!((node.left, node.top), (Val::Px(fo.min.x), Val::Px(fo.min.y)));
+    // Stock Armada II itself.
+    let mut app = art_app(&dir, false, cs, (1600, 1200));
+    app.insert_resource(of(sta_content::Profile::Sta2Classic));
+    go(&mut app, Screen::Missions);
+    let mut cards: Vec<(usize, &'static str)> = app.world_mut().query::<(&CampaignCardArt, &A2SingleOverlay)>().iter(app.world()).map(|(c, o)| (c.0, o.0)).collect();
+    cards.sort_unstable();
+    let game = CardGame::Armada2;
+    assert_eq!(cards, [
+        (0, crate::frontend::shell_art::A2_SP_CARD0_OPEN),
+        (1, game.hover(1)),
+        (2, crate::frontend::shell_art::A2_SP_CARD2_LOCKED),
+        (3, crate::frontend::shell_art::A2_SP_CARD3_LOCKED),
+    ], "open card, the chosen campaign's hover picture, and the two locked ones in gray");
+    assert_eq!(app.world_mut().query::<&ShellIdleBik>().iter(app.world()).count(), 0, "the screen behind the list stands still");
+    // The list window: the picture's own size at the original's fixed place, not centred.
+    let b = crate::frontend::screens::stock::layout::art_box(fit_box(Vec2::new(1600.0, 1200.0)));
+    let want = layout::A2_MISSION_PANEL.px(b);
+    let node = app.world_mut().query_filtered::<&Node, With<MissionSelectBackdrop>>().single(app.world()).unwrap().clone();
+    assert_eq!((node.left, node.top, node.width, node.height), (Val::Px(want.min.x), Val::Px(want.min.y), Val::Px(want.width()), Val::Px(want.height())));
+    assert!(want.center().x < b.x / 2.0, "left of the centre");
+    assert_eq!(want.width() / want.height(), 230.0 / 445.0);
+    // Every part of the list is inside the window.
+    for slot in [CSlot::ListTitle, CSlot::ListRows, CSlot::ListDetails, CSlot::ListStatus, CSlot::ListConvert, CSlot::ListReplace, CSlot::ListPlay, CSlot::ListBack] {
+        let (r, p) = (layout::a2_modal_region(slot).unwrap(), layout::A2_MISSION_PANEL);
+        assert!(r.x >= p.x && r.y >= p.y && r.x + r.w <= p.x + p.w && r.y + r.h <= p.y + p.h, "{slot:?}: {r:?}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_armada_i_list_window_stands_at_the_originals_place_with_its_parts_inside() {
+    let p = layout::A1_MISSION_PANEL;
+    assert_eq!((p.x, p.w), (280.0, 240.0), "centred across");
+    assert!(p.y > (600.0 - p.h) / 2.0, "lower than centred");
+    for slot in [CSlot::ListTitle, CSlot::ListRows, CSlot::ListDetails, CSlot::ListStatus, CSlot::ListConvert, CSlot::ListReplace, CSlot::ListPlay, CSlot::ListBack] {
+        let r = layout::a1_modal_region(slot).unwrap();
+        assert!(r.x >= p.x && r.y >= p.y && r.x + r.w <= p.x + p.w && r.y + r.h <= p.y + p.h, "{slot:?}: {r:?}");
+    }
 }

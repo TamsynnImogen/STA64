@@ -503,7 +503,7 @@ pub(crate) fn rebuild(
     mut busy: Local<bool>,
     admirals_log: Option<Res<crate::ui::admirals_log::AdmiralsLog>>,
     profile: Option<Res<crate::shared::ui_profile::UiProfile>>,
-    config: Option<Res<crate::frontend::screens::ScreensConfig>>,
+    (config, data): (Option<Res<crate::frontend::screens::ScreensConfig>>, Option<Res<crate::frontend::screens::ScreenData>>),
 ) {
     let (screen, Some(campaigns)) = (*screen.get(), campaigns) else { return };
     if !covers(screen) {
@@ -525,7 +525,9 @@ pub(crate) fn rebuild(
         commands.entity(e).despawn();
     }
     let armada1 = profile.as_deref() == Some(&crate::shared::ui_profile::UiProfile::Armada1);
-    spawn(&mut commands, screen, &Ctx { theme: &theme, campaigns: &campaigns, convert: convert.as_deref(), wait, b: stock_box.0, admirals_log: admirals_log.as_deref().is_some_and(crate::ui::admirals_log::AdmiralsLog::has_campaign), modal, armada1 }, camera.map(|c| c.0));
+    // The same choice as the Single Player screen makes: by the game the content is of.
+    let card_game = data.as_deref().and_then(|d| crate::frontend::screens::stock::campaign_art::CardGame::of(d.content.profile(), modal)).filter(|_| modal);
+    spawn(&mut commands, screen, &Ctx { theme: &theme, campaigns: &campaigns, convert: convert.as_deref(), wait, b: stock_box.0, admirals_log: admirals_log.as_deref().is_some_and(crate::ui::admirals_log::AdmiralsLog::has_campaign), modal, armada1, card_game }, camera.map(|c| c.0));
 }
 
 // ---------------------------------------------------------------------------
@@ -547,6 +549,28 @@ pub struct Ctx<'a> {
     pub modal: bool,
     /// Stock Armada I uses the 192x405 `sppanel` modal and `spok` buttons.
     pub armada1: bool,
+    /// The stock game whose campaign cards stay behind the list window; stock Armada II also
+    /// places the window itself.
+    pub card_game: Option<crate::frontend::screens::stock::campaign_art::CardGame>,
+}
+
+impl Ctx<'_> {
+    /// Stock Armada II's own list window: the game's content under its own look.
+    fn armada2_window(&self) -> bool {
+        self.modal && !self.armada1 && self.card_game == Some(crate::frontend::screens::stock::campaign_art::CardGame::Armada2)
+    }
+
+    /// The stock list window's rectangle in the box.
+    fn panel(&self) -> Rect {
+        let panel = if self.armada1 {
+            layout::A1_MISSION_PANEL
+        } else if self.armada2_window() {
+            layout::A2_MISSION_PANEL
+        } else {
+            layout::FO_MISSION_PANEL
+        };
+        panel.px(self.b)
+    }
 }
 
 /// Whether the mission list is the stock modal: a stock-drawn profile under the stock layout.
@@ -602,6 +626,8 @@ fn para(t: &Theme, text: impl Into<String>, size: f32, colour: Color) -> impl Bu
 fn mission_region(ctx: &Ctx, slot: CSlot) -> Rect {
     let r = if ctx.modal && ctx.armada1 {
         layout::a1_modal_region(slot).unwrap_or_else(|| slot_region(ctx.modal, slot))
+    } else if ctx.armada2_window() {
+        layout::a2_modal_region(slot).unwrap_or_else(|| slot_region(ctx.modal, slot))
     } else if ctx.modal {
         layout::fo_modal_region(slot).unwrap_or_else(|| slot_region(ctx.modal, slot))
     } else {
@@ -667,10 +693,18 @@ fn current<'a>(ctx: &'a Ctx) -> Option<(&'a Campaign, &'a CampaignMission)> {
 
 fn missions(p: &mut Box_, ctx: &Ctx) {
     let t = ctx.theme;
+    if let Some(game) = ctx.card_game {
+        // The originals open the list as a window over the Single Player screen, which stays as
+        // it was: every card's picture, the chosen campaign's in its hover state (executable, static).
+        let cs = ctx.campaigns;
+        let chosen = cs.campaign.as_deref().and_then(|id| cs.book.campaigns.iter().position(|c| c.id == id));
+        let opens = |i: usize| cs.card(i).is_some_and(|c| cs.is_open(&c.id));
+        crate::frontend::screens::stock::campaign_art::spawn(p, game, Rect::from_corners(Vec2::ZERO, ctx.b), opens, chosen, false);
+    }
     if ctx.modal {
         // Opaque modal frame behind the mission list, matching the mounted modal bitmap's native
         // aspect ratio on the 4:3 box so the panel never stretches.
-        let frame_rect = if ctx.armada1 { layout::A1_MISSION_PANEL.px(ctx.b) } else { layout::FO_MISSION_PANEL.px(ctx.b) };
+        let frame_rect = ctx.panel();
         let fill = Color::srgb(0.01, 0.02, 0.04);
         p.spawn((
             crate::frontend::shell_art::MissionSelectBackdrop(fill),

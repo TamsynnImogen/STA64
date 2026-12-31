@@ -414,7 +414,7 @@ fn finish(p: Player, commands: &mut Commands) -> (MovieId, String) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn drive(
+pub(crate) fn drive(
     time: Res<Time<Real>>,
     mut movies: ResMut<Movies>,
     vfs: Option<Res<Mounted>>,
