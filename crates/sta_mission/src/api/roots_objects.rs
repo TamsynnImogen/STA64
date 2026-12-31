@@ -11,7 +11,7 @@
 //!   instead (interim; docs/todo);
 //! - entity `class` is the class object: `label` (the class label), `odf` (the ODF file name) and
 //!   `name` (the ODF's `unitName`, as authored). `name = s` would rewrite the class for every unit of
-//!   it, which waits on a ruling: accepted and counted, no effect;
+//!   it, which is not in STA64 yet: accepted and counted, no effect;
 //! - on a repair ship's class object, `repairRate` is the class's `repairRate` (the engine's class
 //!   default when the ODF has none). The loader's `class` property builds the class object through
 //!   its class factory, which makes a repair ship's class a `RepairShipClass` and every terrain
@@ -19,9 +19,9 @@
 //!   and utritium ball class objects are built only by the object wrappers' own `getClass`, which
 //!   nothing in the loader calls (read from the Roots binary, static). Their properties therefore
 //!   read nil on every class object, as in Roots. Every class-object setter would change the class
-//!   for every unit of it, which waits on a ruling: accepted and counted, no effect;
+//!   for every unit of it, which is not in STA64 yet: accepted and counted, no effect;
 //! - `Map.min` and `Map.max` are the map's bounds. Their setters rewrite the bounds mid-game, which
-//!   waits on a ruling: accepted and counted, no effect;
+//!   is not in STA64 yet: accepted and counted, no effect;
 //! - `Resources.Type` is the loader's resource numbering;
 //! - `Map:loadStarfield(model, odf)` asks the client for that background, and `Map_.Visibility` holds the
 //!   loader's three visibility numbers while `Map.Visibility` is nil.
@@ -32,6 +32,7 @@ use mlua::{Lua, UserData, UserDataFields, UserDataMethods, Value};
 use sta_core::{ContentKey, EntityId};
 
 use super::entity::Entity;
+use super::script_sight::Visibility;
 use super::{Shared, vector};
 use sta_sim::present::{Arg, Presentation};
 
@@ -86,9 +87,9 @@ impl GameObjectClass {
         if self.repair_rate.is_some() { "RepairShipClass" } else { "GameObjectClass" }
     }
 
-    /// `<type>.<field> = v`: the class for every unit of it, which waits on a ruling.
+    /// `<type>.<field> = v`: the class for every unit of it, which is not in STA64 yet.
     fn count_setter(&self, field: &str) {
-        let what = format!("{}.{field} = v (class data at run time: waits on a ruling)", self.type_name());
+        let what = format!("{}.{field} = v (class data at run time, not in STA64 yet)", self.type_name());
         self.ctx.borrow_mut().unsupported(&what);
     }
 }
@@ -99,7 +100,7 @@ impl UserData for GameObjectClass {
         f.add_field_method_get("odf", |_, c| Ok(c.odf.clone()));
         f.add_field_method_get("name", |_, c| Ok(c.name.clone()));
         f.add_field_method_set("name", |_, c, _: Value| {
-            c.ctx.borrow_mut().unsupported("GameObjectClass.name = s (class data at run time: waits on a ruling)");
+            c.ctx.borrow_mut().unsupported("GameObjectClass.name = s (class data at run time, not in STA64 yet)");
             Ok(())
         });
         f.add_field_method_get("repairRate", |_, c| Ok(c.repair_rate.map(f64::from)));
@@ -140,9 +141,16 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
             Ok(())
         });
     }
-    f.add_field_method_get("class", |lua, e| match e.with(|_, u| u.map(|u| u.def)) {
-        Some(def) => class_value(lua, &e.ctx, def),
-        None => Ok(Value::Nil),
+    f.add_field_method_get("class", |lua, e| {
+        let nebula = e.map_nebula();
+        let def = e.with(|c, u| match nebula {
+            Some(i) => c.content.as_ref().and_then(|db| db.key(super::map_nebula::odf(c, i))),
+            None => u.map(|u| u.def),
+        });
+        match def {
+            Some(def) => class_value(lua, &e.ctx, def),
+            None => Ok(Value::Nil),
+        }
     });
 }
 
@@ -198,7 +206,7 @@ impl UserData for Map {
                 vector(lua, p)
             });
             f.add_field_method_set(name, move |_, m, _: Value| {
-                m.0.borrow_mut().unsupported(&format!("Map.{name} = v (map bounds at run time: waits on a ruling)"));
+                m.0.borrow_mut().unsupported(&format!("Map.{name} = v (map bounds at run time, not in STA64 yet)"));
                 Ok(())
             });
         }
@@ -223,6 +231,19 @@ impl UserData for Map {
             map.0.borrow_mut().edit(sta_sim::command::Edit::Present(call));
             Ok(())
         });
+        // `getVisibility(pos, player)`: that seat's own sight of the spot now ([`super::script_sight`]).
+        m.add_method("getVisibility", |_, map, (pos, player): (Value, Value)| {
+            let at = super::point_of(&map.0, &pos);
+            let mut c = map.0.borrow_mut();
+            let (Some((x, _, z)), Some(seat)) = (at, super::player::player_of(&c, &player)) else {
+                return Err(mlua::Error::runtime("Map:getVisibility requires (position, Player)"));
+            };
+            let answer = super::script_sight::visibility(&mut c, x, z, seat);
+            if answer.is_none() {
+                c.unsupported("Map:getVisibility: the game passed no map bounds or no sight");
+            }
+            Ok(answer.map(|v| v as i64))
+        });
         // `Map.Visibility` reads a table of the loader that does not exist, so it is nil; the
         // constants are on `Map_.Visibility` (the loader source).
         m.add_meta_method(mlua::MetaMethod::Index, |lua, _, key: Value| {
@@ -235,7 +256,11 @@ impl UserData for Map {
 }
 
 /// The loader's visibility numbering (`Map_.Visibility`), which `Map.getVisibility` answers in.
-const VISIBILITY: [(&str, i64); 3] = [("Shrouded", 0), ("Fogged", 1), ("Visible", 2)];
+const VISIBILITY: [(&str, i64); 3] = [
+    ("Shrouded", Visibility::Shrouded as i64),
+    ("Fogged", Visibility::Fogged as i64),
+    ("Visible", Visibility::Visible as i64),
+];
 
 /// `Map` and `Resources.Type`.
 pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {

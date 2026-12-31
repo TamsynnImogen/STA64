@@ -94,6 +94,32 @@ impl Intent {
 #[derive(Default)]
 pub(crate) struct Store {
     queue: VecDeque<Intent>,
+    /// The place the script last centred the strategy camera on (`Camera.target`), whichever call
+    /// named it: a point, an object or a path point.
+    centred: Option<[f64; 3]>,
+}
+
+impl Store {
+    pub(crate) fn centred(&self) -> Option<[f64; 3]> {
+        self.centred
+    }
+
+    pub(crate) fn note_centred(&mut self, (x, y, z): (f64, f64, f64)) {
+        self.centred = Some([x, y, z]);
+    }
+}
+
+/// The script centred the camera on point `index` (from 0) of the map path `name`. A path or point
+/// the map lacks leaves the camera, and so the place, as it was.
+pub(crate) fn note_centred_on_path(c: &mut Ctx, name: &str, index: i64) {
+    let point = c
+        .paths
+        .iter()
+        .find(|(label, _)| label.eq_ignore_ascii_case(name))
+        .and_then(|(_, points)| points.get(usize::try_from(index).ok()?).copied());
+    if let Some([x, y, z]) = point {
+        c.camera.note_centred((f64::from(x), f64::from(y), f64::from(z)));
+    }
 }
 
 /// A new validated source or an explicit cinematic stop cancels older spots.

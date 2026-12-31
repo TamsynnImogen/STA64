@@ -286,13 +286,17 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
             None => c.alive(id).and_then(|u| c.def(u)),
         };
         let data = def.and_then(|d| d.nebula_pathing).is_some_and(|p| p.build_inside);
-        let written = held(c, id, "Nebula.allowConstruction").map(|v| v != 0.0).or_else(|| c.view.mission_objects.nebula_build(id));
+        let written = match super::map_nebula::index(c, id) {
+            Some(i) => c.map_nebulae.built_inside(i),
+            None => held(c, id, "Nebula.allowConstruction").map(|v| v != 0.0).or_else(|| c.view.mission_objects.nebula_build(id)),
+        };
         Ok(Value::Boolean(written.unwrap_or(data)))
     });
     setter(f, "allowConstruction", |c, id| label_of(c, id).as_deref() == Some("nebula_obj"), |c, id, v| {
         let on = !matches!(v, Value::Nil | Value::Boolean(false));
-        if super::map_nebula::index(c, id).is_some() {
-            c.unsupported("Nebula.allowConstruction = b on a map nebula (the sim keeps the switch for script-made nebulae only)");
+        // The engine asks the switch as it makes the nebula, never later, so the write is only read back.
+        if let Some(i) = super::map_nebula::index(c, id) {
+            c.map_nebulae.write_build(i, on);
             return Ok(());
         }
         hold(c, id, "Nebula.allowConstruction", f64::from(u8::from(on)));

@@ -170,7 +170,12 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     special_weapon_policy(lua, ctx, table)?;
     call(lua, ctx, table, "SetClippingDistance", "n")?;
     message_display(lua, ctx, table)?;
-    call(lua, ctx, table, "ClearShroud", "")?;
+    let c = ctx.clone();
+    table.set("ClearShroud", lua.create_function(move |_, args: MultiValue| {
+        arity("ClearShroud", &args, 0)?;
+        crate::api::script_sight::clear_shroud(&mut c.borrow_mut());
+        submit(&c, "ClearShroud", Vec::new())
+    })?)?;
     let c = ctx.clone();
     table.set("EnableWormholeTravel", lua.create_function(move |_, args: MultiValue| {
         use sta_sim::command::{Edit, WormholeEdit};
