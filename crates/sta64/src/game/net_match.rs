@@ -42,11 +42,15 @@
 //!   connection closes): the host drops that seat when its departure marker is read, with no
 //!   wait for a rejoin, and every peer reads that the player left. A game that is closed or
 //!   crashes says nothing and is held for the grace like a lost connection.
-//! - **What a drop does to the dropped player's units is an open design question**
-//!   (docs/NET.md section 8, open question 9): this layer keeps NET-02's behaviour. The seat
-//!   is closed in the router (`Action::Drop`, recorded as `DropChoice::Eliminate`, the only
-//!   non-AI choice) and no command exists to eliminate it, so its units stay as they are and
-//!   take no orders. Nothing is eliminated or handed to the AI here.
+//! - **The computer plays on for a dropped seat** (decided 2026-12-24; docs/NET.md section 8).
+//!   The host's record that drops the seat (`Action::Drop` with `DropChoice::AiTakeover`)
+//!   carries `CommandKind::ComputerTakesOver` in the seat's name, so every peer's sim makes
+//!   the seat a computer's at the same tick, and a snapshot (a resync) and the replay hold it.
+//!   When that turn has run, the host seats the ordinary skirmish computer for the seat
+//!   ([`seat_takeovers`]); its commands go through the router like those of any computer
+//!   seat, which the drop lets the host send. A seat that had already lost is only closed
+//!   (`DropChoice::Eliminate`): nothing is left to play. The host's own seat is never
+//!   dropped: the host leaving ends the match.
 //!
 //! Evidence grades: lockstep, drop and resync behaviour are NET-02/NET-04's (tested there);
 //! this module's claims are measured by `net_match_tests` over a relay on 127.0.0.1.
@@ -63,7 +67,7 @@ use sta_net::lockstep::{Fault, Peer, RouterEvent, StepOutcome};
 use sta_net::proto::{self, Action, Chat, ChatScope, DropChoice, Start};
 use sta_net::resync::{ResyncEvent, ResyncLimits};
 use sta_net::transport::{CloseReason, NetControl};
-use sta_sim::command::{Command, CommandRouter};
+use sta_sim::command::{Command, CommandKind, CommandRouter};
 use sta_sim::replay::StartRec;
 use sta_sim::setup::{Controller, GameSetup};
 use sta_sim::{Sim, TickOutput, WorldSource, WorldView};
@@ -179,6 +183,8 @@ pub struct DesyncInfo {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dropped {
     pub last_turn: u32,
+    /// The computer plays on for it (`false`: the seat had lost already and was only closed).
+    pub computer: bool,
 }
 
 /// A seat the match has been waiting for, as the waiting box shows it.
@@ -273,6 +279,13 @@ pub struct NetShared {
     /// Seats to take out at once: kicked for a protocol violation, no longer waited for by the
     /// host, or left by their player.
     drop_now: BTreeSet<PlayerId>,
+    /// Host: the match as it was set up, which a computer that takes a seat over is built from.
+    setup: Option<GameSetup>,
+    /// Host: per seat handed to the computer, the number its commands start from: one past the
+    /// `CommandKind::ComputerTakesOver` sent in its name, which is past all its player sent.
+    takeover_seq: BTreeMap<PlayerId, u32>,
+    /// Host: computer players to seat on the link, made when their seat's drop took effect.
+    takeovers: Vec<Box<dyn Controller>>,
     pub dropped: BTreeMap<PlayerId, Dropped>,
     pub stall: Option<(Instant, Vec<PlayerId>)>,
     pub desync: Option<DesyncInfo>,
@@ -663,6 +676,9 @@ pub fn link(mut nm: NetMatch, setup: &GameSetup, sim: Sim, races: &Races, contro
         departures,
         departed: BTreeMap::new(),
         drop_now: BTreeSet::new(),
+        setup: is_host.then(|| setup.clone()),
+        takeover_seq: BTreeMap::new(),
+        takeovers: Vec::new(),
         dropped: BTreeMap::new(),
         stall: None,
         desync: None,
@@ -766,6 +782,11 @@ pub fn on_start_failed(mut failed: ResMut<NetStartFailed>, mut start: ResMut<Net
 // Duties
 // ---------------------------------------------------------------------------
 
+/// The computer player that plays on for a dropped seat, by `sta_ai` registry name: the
+/// ordinary skirmish computer, of the medium level. STA64's own choice; the decision of
+/// 2026-12-24 leaves the computer and its level open (docs/NET.md, open question 5).
+pub const TAKEOVER_AI: &str = sta_ai::SKIRMISH;
+
 /// What a protocol violation by `from` leads to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reaction {
@@ -848,17 +869,22 @@ impl NetShared {
                     Reaction::Note => {}
                 }
             }
-            RouterEvent::SeatDropped { slot, last_turn, .. } => {
-                self.dropped.insert(slot, Dropped { last_turn });
+            RouterEvent::SeatDropped { slot, last_turn, then } => {
+                let computer = matches!(then, DropChoice::AiTakeover(_));
+                self.dropped.insert(slot, Dropped { last_turn, computer });
                 self.departed.remove(&slot);
                 self.drop_now.remove(&slot);
                 self.rejoining.remove(&slot);
                 let name = self.name(slot);
                 self.say_of(slot, Severity::Bad, format!("{name} dropped out of the game."));
-                self.say(
-                    Severity::Bad,
-                    format!("The ships of {name} stay where they are and take no orders; what should happen to a dropped player's forces is not decided yet, so nothing is eliminated or handed to the computer."),
-                );
+                if computer {
+                    self.say_of(slot, Severity::Info, format!("The computer plays on for {name}."));
+                    // The turn of the drop has run here, so the sim holds the seat as a computer's:
+                    // the host's computer for it thinks from the next tick.
+                    if let (Some(setup), Some(&base)) = (self.setup.as_ref(), self.takeover_seq.get(&slot)) {
+                        self.takeovers.push(sta_ai::SkirmishController::taking_over(setup, slot, base));
+                    }
+                }
             }
             RouterEvent::Transport(_) => {}
             RouterEvent::Chat(line) => self.show_chat(line),
@@ -1020,13 +1046,23 @@ impl NetShared {
         for seat in due {
             // The marker was read after every record the seat sent: the last one is final.
             let last_turn = self.peer.router().last_record(seat).unwrap_or(0);
-            // NET-02's behaviour, said plainly in the overlay: see the module notes.
-            self.peer.router_mut().schedule(Action::Drop { slot: seat, last_turn, then: DropChoice::Eliminate });
+            // The computer plays on, unless the seat has lost already: then it is only closed.
+            let lost = self.peer.sim().view().player(seat).is_none_or(|p| p.eliminated);
+            let then = if lost { DropChoice::Eliminate } else { DropChoice::AiTakeover(TAKEOVER_AI.into()) };
+            // Scheduled first: the drop is what lets the host send commands in the seat's name.
+            self.peer.router_mut().schedule(Action::Drop { slot: seat, last_turn, then });
+            if !lost {
+                // In the same record as the drop, so every peer's sim switches the seat at the
+                // tick the drop takes effect. Numbered past everything the seat's player sent.
+                let seq = self.peer.router().last_seq(seat).map_or(0, |last| last.saturating_add(1));
+                self.peer.submit(Command { player: seat, seq, kind: CommandKind::ComputerTakesOver });
+                self.takeover_seq.insert(seat, seq.saturating_add(1));
+            }
             // One extension per drop: `extend_lead` is documented as called once per drop.
             self.peer.router_mut().extend_lead();
             self.departed.remove(&seat);
             self.drop_now.remove(&seat);
-            self.dropped.insert(seat, Dropped { last_turn });
+            self.dropped.insert(seat, Dropped { last_turn, computer: !lost });
         }
     }
 
@@ -1127,6 +1163,16 @@ pub fn net_duties(game: Option<Res<NetGame>>, mut notices: MessageWriter<Notice>
     }
 }
 
+/// Host: seats the computer players that take over dropped seats on the link, once the turn
+/// of their drop has run (`NetShared::on_router_event`). Chained after [`net_duties`].
+pub fn seat_takeovers(game: Option<Res<NetGame>>, link: Option<ResMut<SimLink>>) {
+    let (Some(game), Some(mut link)) = (game, link) else { return };
+    let waiting = std::mem::take(&mut game.lock().takeovers);
+    for controller in waiting {
+        link.add_controller(controller);
+    }
+}
+
 /// The match runs over the network from here: its link, its peer, [`NetGameRunning`], which tells the renderer, and
 /// [`NetSetup`], which tells the Admiral's Log what the link keeps no record of. [`clear_net`] takes the last three away.
 pub fn enter(commands: &mut Commands, link: SimLink, game: NetGame) {
@@ -1177,6 +1223,7 @@ impl Plugin for NetMatchPlugin {
                     on_ready.before_weak(crate::frontend::screens::on_buttons).run_if(in_state(AppState::FrontEnd)),
                     on_start_failed,
                     net_duties.in_set(crate::app::UiStep::NetMatch).run_if(resource_exists::<NetGame>).run_if(crate::shared::run::match_running),
+                    seat_takeovers.in_set(crate::app::UiStep::NetMatch).run_if(resource_exists::<NetGame>).run_if(crate::shared::run::match_running),
                 )
                     .chain()
                     .in_set(GameSet::Ui),

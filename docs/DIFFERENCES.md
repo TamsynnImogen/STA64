@@ -214,6 +214,7 @@ What this page is not:
 | When two players' games drift apart, the match goes on at their own risk. | Armada II | The match pauses, the host's state is sent to the player who drifted, every player is told, and play goes on. | Nobody plays on in a different game. | ADR 0005 N2, N3 |
 | A loaded mission starts from what the game and its script wrote into the save. | All | A mission save is replayed from the start without drawing until the saved moment, and refused if anything differs. | The script comes back exactly as it was and needs no save code. | Cedric, 2026-11-27 (ADR 0010 V4; the ADR itself is still proposed) |
 | Forgets in a save that a mission has switched collision avoidance off, and probably that a probe sees cloaked ships. | Armada II family (the probe: Roots) | Both are as they were before saving. | Loading a save should not change the match. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
+| When a player stops answering, the others wait, then each votes whether that player is eliminated or a computer player takes over (read from data); the first game had a single drop button. | All | There is no vote. The host decides when to stop waiting, and a computer player always plays on for a player who left. Nobody is eliminated for leaving. | A lost connection should not cost a team its player's forces, and one decision is quicker than a vote. | Cedric, 2026-12-24 (#2563) |
 
 ## Mission scripts
 

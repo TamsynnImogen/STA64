@@ -239,6 +239,12 @@ impl SimLink {
         self
     }
 
+    /// Seats one more computer player while the match runs (a networked host's computer that
+    /// plays on for a player who left): it thinks from the next tick on, like the others.
+    pub fn add_controller(&mut self, controller: Box<dyn Controller>) {
+        self.controllers.get().push(controller);
+    }
+
     pub fn with_mission_journal(mut self, mission: bool) -> Self {
         self.mission_journal = mission;
         self

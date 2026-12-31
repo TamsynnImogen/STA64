@@ -1,5 +1,6 @@
 //! What a networked match tells the player, in plain words (INT-M5): who the game is
-//! waiting for and for how long, who dropped, a desync and where its report is, that the
+//! waiting for and for how long, who dropped and that the computer plays on for them, a
+//! desync and where its report is, that the
 //! match is over. A small panel over the map, outside `ui/hud/` (the HUD is not touched); it
 //! reads the [`NetGame`] the duties keep.
 //!
@@ -66,12 +67,14 @@ pub fn lines(s: &NetShared, now: Instant) -> Vec<String> {
         out.push(format!("Waiting for {} ({secs} s).", who.join(", ")));
         out.extend(wait_hint(s, &w));
     }
-    if !s.dropped.is_empty() {
-        let who: Vec<String> = s.dropped.keys().map(|p| s.display_name(*p)).collect();
-        out.push(format!(
-            "Dropped out: {}. Their ships stay where they are and take no orders; what happens to a dropped player's forces is not decided yet.",
-            who.join(", ")
-        ));
+    // The computer plays on for a dropped player, unless that player had lost already.
+    let names = |computer: bool| s.dropped.iter().filter(|(_, d)| d.computer == computer).map(|(p, _)| s.display_name(*p)).collect::<Vec<_>>();
+    let (played, closed) = (names(true), names(false));
+    if !played.is_empty() {
+        out.push(format!("Dropped out: {}. The computer plays on for them.", played.join(", ")));
+    }
+    if !closed.is_empty() {
+        out.push(format!("Dropped out: {}.", closed.join(", ")));
     }
     out
 }

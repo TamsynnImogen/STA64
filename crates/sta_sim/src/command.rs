@@ -87,6 +87,14 @@ pub enum CommandKind {
     /// Armada II and Fleet Operations; read from the executable, static). Only a computer player's own craft; in a
     /// network game only the host may send it (`sta_net` authorizes). Appended tag 12.
     Scuttle(EntityId),
+    /// A computer player takes over the seat of a player who left a network match for good
+    /// (nobody is eliminated for leaving; decided 2026-12-24, STA64's own rule in every game).
+    /// From this command on the seat is a computer seat in every rule that asks
+    /// (`Sim::computer_takes_over`), so the switch happens at the same tick on every peer, and
+    /// it is in snapshots and replays. Sent in the seat's name; refused for a seat that is a
+    /// computer's or idle already. In a network game only the host may send it, with the drop
+    /// of that seat and never for its own (`sta_net` authorizes). Appended tag 13.
+    ComputerTakesOver,
 }
 
 /// How a computer player's craft on the scout order pick their points outside missions, in the
@@ -1280,6 +1288,14 @@ mod tests {
     fn scuttle_appends_command_tag_12() {
         assert_eq!(postcard::to_allocvec(&CommandKind::Scuttle(EntityId(3))).unwrap(), [12, 3]);
         assert_eq!(CommandKind::Scuttle(EntityId(3)).order(), None);
+    }
+
+    #[test]
+    fn computer_takes_over_appends_command_tag_13() {
+        let bytes = postcard::to_allocvec(&CommandKind::ComputerTakesOver).unwrap();
+        assert_eq!(bytes, [13]);
+        assert_eq!(postcard::from_bytes::<CommandKind>(&bytes).unwrap(), CommandKind::ComputerTakesOver);
+        assert_eq!(CommandKind::ComputerTakesOver.order(), None);
     }
 
     #[test]

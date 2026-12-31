@@ -123,3 +123,38 @@ fn a_write_of_the_setups_own_state_stores_nothing() {
     assert!(sim.ai_team_rows().is_empty(), "taken back");
     assert_eq!(sim.digest(), before);
 }
+
+/// A player left for good: the seat is a computer's on every peer from the command's tick, in
+/// every game, and stays one in a snapshot.
+#[test]
+fn a_computer_takes_over_a_human_seat_once_and_it_is_saved_and_hashed() {
+    use crate::command::{Command, CommandKind};
+    let takeover = |seat: PlayerId| Command { player: seat, seq: 1, kind: CommandKind::ComputerTakesOver };
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        let mut sim = game(profile);
+        let before = sim.digest();
+        assert_eq!(sim.ai_seats, [PlayerId(3)], "{profile:?}");
+        assert!(!sim.computer_seat(PlayerId(1)), "{profile:?}");
+        // Only a computer seat may send a scouting plan.
+        let scouting = Command { player: PlayerId(1), seq: 2, kind: CommandKind::ScoutPlan(crate::command::ScoutPlan { roam: crate::Fixed::ONE }) };
+        assert!(!sim.apply(&scouting), "{profile:?}: a human seat's plan is refused");
+        // The script's seat, a seat the match lacks, an idle seat and a computer's seat are refused.
+        for seat in [PlayerId::SCRIPT, PlayerId(7), PlayerId(2), PlayerId(3)] {
+            assert!(!sim.apply(&takeover(seat)), "{profile:?}: seat {seat:?}");
+        }
+        assert_eq!(sim.digest(), before, "{profile:?}: a refused takeover changes nothing");
+        assert!(sim.apply(&takeover(PlayerId(1))), "{profile:?}");
+        assert_eq!(sim.ai_seats, [PlayerId(1), PlayerId(3)], "{profile:?}: ascending, as the lookups need");
+        assert!(sim.computer_seat(PlayerId(1)) && sim.setup_computer_seat(PlayerId(1)), "{profile:?}");
+        assert_ne!(sim.digest(), before, "{profile:?}: peers that differ in it are out of step");
+        assert!(!sim.apply(&takeover(PlayerId(1))), "{profile:?}: once");
+        assert!(sim.apply(&scouting), "{profile:?}: the computer's plan for the seat is taken now");
+        // The level only where a computer's craft cloak by it.
+        let level = sim.ai_levels.iter().find(|row| row.0 == PlayerId(1)).map(|row| row.1);
+        let by_level = crate::specials::rules::computer_cloak(profile).is_some();
+        assert_eq!(level, by_level.then_some(sta_content::AiDifficulty::Medium), "{profile:?}");
+        let back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).expect("loads");
+        assert_eq!(back.ai_seats, sim.ai_seats, "{profile:?}");
+        assert_eq!((back.digest(), back.snapshot()), (sim.digest(), sim.snapshot()), "{profile:?}");
+    }
+}

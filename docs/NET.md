@@ -428,6 +428,16 @@ joiner                         host
   eliminates a player today (`sta_sim` eliminates a player who has lost every
   unit). NET-02 needs an S2 seam addition for it, sent by the host as
   `SCRIPT`, for example an `Edit` that eliminates a player (open question 9).
+  *As built (protocol 124):* the host's record that carries the `Drop` with
+  `AiTakeover` also carries `CommandKind::ComputerTakesOver` in the seat's
+  name. It makes the seat a computer seat in the sim (the rules that ask
+  whether a seat is a computer's answer yes from that tick), so every peer
+  switches at the same tick, the replay reproduces it and a snapshot sent for
+  a resync holds it. Only the host may send it, only for a seat it may speak
+  for, and never for its own. When that turn has run, the host starts the
+  ordinary skirmish computer player for the seat, numbering its commands past
+  the seat's last. A seat that had already lost is dropped with `Eliminate`,
+  which changes nothing in the sim.
 - **Leaving.** `Leave(Quit | ToShell)` then close: treated as a drop decided
   at once, with the host's default outcome (AI takeover, open question 5).
   *As built (#2590):* a game that leaves a running match through the menu
@@ -822,15 +832,19 @@ Every peer is untrusted, and so is anything relayed.
    agrees, else the host decides" the right rule?
    **Decided (Cedric 2026-12-24, #2563):** when a
    player leaves for good, the computer player takes over their forces. There
-   is no vote. Not built yet: today the forces stay on the map without orders.
-   Still open:
-   - Which computer player, and at which difficulty.
-   - What happens in a match set up without computer players.
-   - Who runs the takeover. This document has the host's AI send the seat's
-     commands (sections 1 and 8), which is not confirmed by the decision.
-   - When a player counts as gone for good. Today a lost connection has a grace
-     period to rejoin, and a player who is connected but frozen is waited for
-     without end.
+   is no vote. Built with protocol 124 (section 8).
+   Built on our own judgment, not part of the decision, and easy to change:
+   - Which computer player: the ordinary skirmish one, at the medium level,
+     without the build-time and build-cost handicap of a computer seat.
+   - A match set up without computer players is treated the same.
+   - Who runs the takeover: the host's computer player sends the seat's
+     commands (sections 1 and 8).
+   - When a player counts as gone for good: when they left through the menu,
+     when the grace period to rejoin has run out, when the host stops waiting
+     for them (section 8, "As built"), or when they were removed for breaking
+     the protocol.
+   - The host's own seat is never taken over: the host leaving ends the game
+     for everyone, as before, and every other player reads that.
 6. **Desync diagnosis.** Should a desync also exchange a full state dump at
    the bad tick (bigger, but names the diverging entity), or are the two
    replays enough for v1?

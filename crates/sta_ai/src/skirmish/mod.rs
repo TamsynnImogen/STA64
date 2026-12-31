@@ -743,6 +743,22 @@ impl SkirmishController {
         }
     }
 
+    /// The computer player that plays on for a seat whose player left a network match: the
+    /// ordinary skirmish computer ([`SKIRMISH`]) for `player`, numbering its commands from
+    /// `seq_base`, which the caller puts past every command the seat's player sent (the lockstep
+    /// router refuses a number it has seen). It starts from whatever the seat holds when it
+    /// first thinks. A seat that is not in the setup gets the idle controller.
+    pub fn taking_over(setup: &GameSetup, player: PlayerId, seq_base: u32) -> Box<dyn Controller> {
+        match SkirmishConfig::for_instant_action(setup, player) {
+            Some(cfg) => {
+                let mut controller = Self::skirmish_seat(cfg, PERIOD, posture::Difficulty::Normal);
+                controller.set_seq_base(seq_base);
+                Box::new(controller)
+            }
+            None => Box::new(crate::IdleController),
+        }
+    }
+
     fn instant_action(cfg: SkirmishConfig, period: Tick, difficulty: posture::Difficulty) -> Box<dyn Controller> {
         Box::new(Self::skirmish_seat(cfg, period, difficulty))
     }
