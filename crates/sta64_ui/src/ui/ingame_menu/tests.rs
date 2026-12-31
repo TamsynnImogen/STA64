@@ -207,6 +207,27 @@ fn armada_one_mission_pause_menu_opens_objectives_and_skirmish_or_other_profiles
     assert!(app.world().resource::<ObjectivesView>().visible);
 }
 
+/// Where saving is not allowed the Armada II family's entry is dead; Armada I's and STA64's own open the screen that
+/// says why.
+#[test]
+fn a_save_that_is_not_allowed_is_a_dead_entry_in_the_armada_ii_family() {
+    for (profile, dead) in [(UiProfile::Armada2, true), (UiProfile::FleetOps, true), (UiProfile::Armada1, false)] {
+        for blocked in [false, true] {
+            let mut app = layout_app(1280, 720, 1.0);
+            app.insert_resource(profile)
+                .insert_resource(crate::shared::saves::SaveAvailability(blocked.then_some(crate::shared::saves::SaveBlock::NoJournal)));
+            app.world_mut().write_message(OpenInGameMenu);
+            settle(&mut app, 3);
+            assert!(menu(&app).open);
+            let live = app.world_mut().query::<&MenuAct>().iter(app.world()).any(|a| *a == MenuAct::Save);
+            assert_eq!(live, !(blocked && dead), "{profile:?}, blocked {blocked}");
+            let text = if blocked { "save not allowed" } else { "save game" };
+            let mut shown = app.world_mut().query::<&crate::render::sprite_font::SpriteText>();
+            assert!(shown.iter(app.world()).any(|t| t.text.eq_ignore_ascii_case(text)), "{profile:?}: the entry stays");
+        }
+    }
+}
+
 #[test]
 fn fleet_ops_in_game_menu_and_warning_confirm_stay_inside_4x3_frame() {
     use crate::shared::ui_profile::UiProfile;

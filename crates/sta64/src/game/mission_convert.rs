@@ -188,16 +188,9 @@ fn decide_mod(install_root: &Path, name: &str, data: &Path, env: &Env, stock_fol
             install::ModError::Mount { reason, .. } => reason,
         })
     })?;
-    // The setting must be an absolute path: a relative one would resolve against a working directory the player
-    // cannot predict.
-    if let Some(f) = stock_folder.filter(|f| !f.is_absolute()) {
-        return Err(Refusal::NoEngine(format!(
-            "the `stock_folder` of the settings file ({}) is not an absolute path: name the whole path of a stock Armada II folder",
-            f.display()
-        )));
-    }
     let missing = |why: String| Refusal::NoEngine(format!("the mod {name}'s missions need the engine files ({ENGINE_FILES}) and {why}"));
-    let stock_ok = stock_folder.filter(|f| has_engine_files(f));
+    // Only an absolute path is used: a relative one would resolve against a working directory the player cannot predict.
+    let stock_ok = stock_folder.filter(|f| f.is_absolute() && has_engine_files(f));
     let (install, fallback_engine) = if has_engine_files(&install.root) {
         // The install's own pair first; the setting is kept for the case the converter does not accept it.
         (install, stock_ok.map(Path::to_path_buf))
@@ -208,6 +201,13 @@ fn decide_mod(install_root: &Path, name: &str, data: &Path, env: &Env, stock_fol
                     "they are not in {}: set `stock_folder` in the settings file ({}) to the absolute path of a stock Armada II folder that has them",
                     install.root.display(),
                     settings_file_text()
+                )));
+            }
+            Some(f) if !f.is_absolute() => {
+                let tilde = if f.starts_with("~") { " (a leading ~ is not expanded)" } else { "" };
+                return Err(Refusal::NoEngine(format!(
+                    "the `stock_folder` of the settings file ({}) is not an absolute path{tilde}: name the whole path of a stock Armada II folder",
+                    f.display()
                 )));
             }
             Some(f) if stock_ok.is_none() => {
@@ -452,7 +452,13 @@ fn run(plan: &Plan, mode: Mode, cancel: &AtomicBool, tx: &Sender<Msg>, converter
     // files: try the stock folder of the settings when there is one; else say where the setting is.
     if plan.install.active_mod().is_some() && summary.aborted.is_some() && summary.missions.is_empty() && !summary.cleared && plan.install.engine_root() == plan.install.root {
         match plan.fallback_engine.as_deref().and_then(|f| plan.install.clone().with_engine(f).ok()) {
-            Some(retry) => summary = converter(&retry, &opts, &mut out, cache.as_ref(), &stop, &mut sink),
+            Some(retry) => {
+                let first = summary.aborted.take().map(|a| a.message).unwrap_or_default();
+                summary = converter(&retry, &opts, &mut out, cache.as_ref(), &stop, &mut sink);
+                if let Some(a) = summary.aborted.as_mut() {
+                    a.message = format!("with the install's own engine files: {first}; with those of `stock_folder`: {}", a.message);
+                }
+            }
             None => {
                 if let Some(a) = summary.aborted.as_mut() {
                     a.message = format!(
@@ -541,8 +547,10 @@ pub struct ConversionState {
     pub current: Option<String>,
     /// `(mission, message)` of every failed mission, in order.
     pub failures: Vec<(String, String)>,
-    /// Files of the Python tool moved aside at the start: `(old, new)`.
+    /// Files moved aside at the start, those of the Python tool and the player's edits: `(old, new)`.
     pub moved_aside: Vec<(String, String)>,
+    /// The scripts the player edited that were moved aside, at the start or later: `(old, new)`.
+    pub edits_moved: Vec<(String, String)>,
     /// Script stems the run left alone because the player edited them since.
     pub kept_edited: Vec<String>,
     /// The run was asked to replace the scripts the player edited (they are moved aside).
@@ -715,6 +723,7 @@ fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
 fn apply(state: &mut ConversionState, e: ConvEvent) {
     match e {
         ConvEvent::MovedAside { old, new } => state.moved_aside.push((old, new)),
+        ConvEvent::EditMoved { old, new } => state.edits_moved.push((old, new)),
         ConvEvent::Planned { total } => state.total = total,
         ConvEvent::Started { mission, .. } => state.current = Some(mission),
         ConvEvent::Console(_) => {}
@@ -938,6 +947,16 @@ mod tests {
         with_mod(&root, false);
         let r = decide_for(&root, Some("M"), Some(&data), &env(), Some(Path::new("relative/stock"))).unwrap_err();
         assert!(matches!(&r, Refusal::NoEngine(m) if m.contains("not an absolute path") && m.contains("relative")), "{r:?}");
+        assert!(!r.to_string().contains('~'), "{r}");
+        // a home folder written with a tilde is one of these, and the text says why
+        let r = decide_for(&root, Some("M"), Some(&data), &env(), Some(Path::new("~/stock"))).unwrap_err();
+        assert!(matches!(&r, Refusal::NoEngine(m) if m.contains("a leading ~ is not expanded")), "{r:?}");
+        // an install with its own engine files does not need the setting, whatever it says
+        with_mod(&root, true);
+        let plan = decide_for(&root, Some("M"), Some(&data), &env(), Some(Path::new("relative/stock"))).unwrap();
+        assert_eq!(plan.install.engine_root(), install::realpath(&root));
+        assert!(plan.fallback_engine.is_none(), "a relative folder is no fallback");
+        std::fs::remove_file(root.join("Armada2.exe")).unwrap();
         // the missing-pair text says where the settings file is, not only its name
         let r = decide_for(&root, Some("M"), Some(&data), &env(), None).unwrap_err();
         let Refusal::NoEngine(m) = &r else { panic!("{r:?}") };
@@ -981,6 +1000,17 @@ mod tests {
         finish_run(&mut app2);
         assert!(matches!(&seen(&app2)[..], [Outcome::Aborted(m)] if m.contains("stock_folder") && m.contains(crate::ui::settings::FILE_NAME)), "{:?}", seen(&app2));
         assert_eq!(engines.lock().unwrap().len(), 1, "nothing to fall back to");
+        // with the setting, but its pair is refused too: both reasons are told
+        let stock_name = stock_real.clone();
+        let refusing = fake(move |i, _o, _out, _c, _cancel, _sink| {
+            let message = if i.engine_root() == stock_name { "the second reason" } else { "the first reason" };
+            Summary { aborted: Some(Abort { stage: Stage::Convert, message: message.into() }), ..Summary::default() }
+        });
+        let mut app3 = app(&data, refusing);
+        app3.insert_resource(crate::shared::settings::Settings { stock_folder: stock.display().to_string(), ..Default::default() });
+        app3.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: Some("M".into()), forced: false, replace_edited: false });
+        finish_run(&mut app3);
+        assert!(matches!(&seen(&app3)[..], [Outcome::Aborted(m)] if m.contains("the first reason") && m.contains("the second reason")), "{:?}", seen(&app3));
     }
 
     /// The setting reaches the run: a mod's run through the app reads the engine files in the folder the

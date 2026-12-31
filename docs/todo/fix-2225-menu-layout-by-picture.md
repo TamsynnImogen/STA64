@@ -6,4 +6,3 @@
 
 ## Follow-ups
 
-- [ ] Write the start-up mount summary (mod chain and profile) to the log file as well as standard output, and add the mounted mod's version to it.

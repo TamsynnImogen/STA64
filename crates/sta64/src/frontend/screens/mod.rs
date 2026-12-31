@@ -171,7 +171,7 @@ impl Plugin for ScreensPlugin {
         }
         if !app.world().contains_resource::<ScreenData>() {
             let empty = sta_content::ContentDb::builder().build().expect("empty content");
-            app.insert_resource(ScreenData { content: std::sync::Arc::new(empty), races: std::sync::Arc::new(sta_content::Races::default()), colours: Default::default(), show_officer_limit: true, show_warp: true, show_map_depth: true, maps: Vec::new(), mods: Vec::new(), base_name: None, base_version: None });
+            app.insert_resource(ScreenData { content: std::sync::Arc::new(empty), races: std::sync::Arc::new(sta_content::Races::default()), colours: Default::default(), show_officer_limit: true, show_warp: true, show_map_depth: true, cinematic_window: false, maps: Vec::new(), mods: Vec::new(), base_name: None, base_version: None });
         }
         if !app.world().contains_resource::<State<AppState>>() {
             app.init_state::<AppState>();
@@ -208,7 +208,7 @@ impl Plugin for ScreensPlugin {
             .add_systems(OnEnter(AppState::FrontEnd), enter_front_end)
             .add_systems(OnEnter(Screen::SettingsPage(OptionsPage::Controls)), stock::open_controls)
             .add_systems(OnExit(Screen::SettingsPage(OptionsPage::Controls)), stock::close_controls)
-            .add_systems(Update, stock::offer_team_colors.before(read_graphics_info))
+            .add_systems(Update, stock::offer_graphics_switches.before(read_graphics_info))
             .add_systems(OnEnter(Screen::MapSelect), open_list)
             .add_systems(OnEnter(Screen::ModSelect), open_list)
             .add_message::<crate::editor::OpenMap>()

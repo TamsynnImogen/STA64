@@ -31,6 +31,7 @@ use bevy::{picking::Pickable, prelude::*};
 
 use super::buttons::PanelButton;
 use super::layout::StockLayout;
+use crate::ui::hud::gui_sheet::{gui_layout, gui_names};
 use super::{a1::frame_pieces, a1::node, a1::panel_origin};
 use crate::render::action_camera::{ActionPicture, ActionView};
 use crate::render::gui_sprites::GuiImage;
@@ -44,6 +45,19 @@ const SWITCH: &str = "cfgCINEMATIC_WINDOW_ENABLED";
 /// hooks, static).
 pub(in crate::ui::hud) fn allowed(vfs: &sta_vfs::Vfs) -> bool {
     sta_content::layered::cfg_h(vfs, "RTS_CFG.h").and_then(|cfg| cfg.eval_i64(SWITCH)).is_none_or(|on| on != 0)
+}
+
+/// Whether the live picture of the Armada II window can show in this mount, so that its switch
+/// ([`CinematicSwitch`]) does something: an Armada II game, its `RTS_CFG.h` leaves the window on, and the interface
+/// layout of at least one race gives it a panel.
+pub fn has_switch(vfs: &sta_vfs::Vfs, profile: sta_content::Profile, races: &sta_content::Races) -> bool {
+    profile.is_armada2()
+        && allowed(vfs)
+        && races.iter().filter_map(|race| race.interface.as_deref()).flat_map(gui_names).any(|name| {
+            let file = name.rsplit(['/', '\\']).next().unwrap_or(&name);
+            vfs.read(&format!("misc/{file}")).is_some()
+                && gui_layout(vfs, &name).is_some_and(|cfg| StockLayout::new(&cfg, Vec2::ONE).panel("cinematic").is_some())
+        })
 }
 
 /// Spawn the window's shared parts under `root`. Returns the panel's origin (for the caller's
