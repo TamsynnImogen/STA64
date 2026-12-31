@@ -48,6 +48,7 @@ sources:
   - crates/sta_sim/src/combat/targeting.rs
   - crates/sta_sim/src/movement/approach.rs
   - crates/sta_sim/src/movement/rules.rs
+  - crates/sta_sim/src/movement/idle_facing.rs
   - crates/sta_content/src/def.rs
   - crates/sta_sim/src/specials/a2.rs
   - crates/sta_sim/src/specials/a2/
@@ -707,6 +708,12 @@ The same limit holds for an enemy an idle craft picked itself. The craft then le
 that enemy out of its own picks until its guns reach it, the enemy moves away from
 its place or hits the craft, or the craft gets another order. Under Armada I and Native rules the attack ends with
 its target.
+
+Under stock Armada II and Fleet Operations 3.x and 4.0 rules an idle craft turns
+where it stands to the enemy it has chosen, also while that enemy is still out of
+its weapons' reach. It does not leave its place and takes no order by itself for
+that. A craft at green alert, one with `turnToFire = 0` and one with an artillery
+weapon keep their heading. Roots craft keep theirs too for now.
 
 The score:
 

@@ -1169,6 +1169,8 @@ impl Sim {
         plans.extend(self.guard_face_plans());
         // Fleet Operations fighters circling their carrier.
         plans.extend(self.fighter_plans());
+        // Idle craft turning to the enemy they hold in their own pick (`movement::idle_facing`).
+        plans.extend(self.idle_face_plans());
         plans.sort_by_key(|p| p.0);
         // Before routing and avoidance replace targets with detours.
         let gate_pairs = self.gate_pairs();
