@@ -752,7 +752,9 @@ fn the_look_along_the_circle_misses_no_yard() {
         let from = v(RANGE, 0);
         spawn(&mut sim, "yard", PlayerId(0), ahead(from, range, degrees));
         let db = sim.content.clone().unwrap();
-        super::circle_blocked(&db, &sim.units, db.key("fx_orbiter").unwrap(), v(0, 0), Fixed::from_int(RANGE), from, v(-1200, 0))
+        let (solids, miner) = (sim.obstacles(), db.key("fx_orbiter").unwrap());
+        let covers = |p| crate::avoid::solid_covers(&db, &solids, miner, p, EntityId::NONE);
+        super::circle_blocked(&db, covers, miner, v(0, 0), Fixed::from_int(RANGE), from, v(-1200, 0))
     };
     for degrees in (10..=90).step_by(5) {
         assert!(blocked(25, RANGE, degrees), "a yard on the circle, {degrees} degrees ahead");
@@ -844,6 +846,56 @@ fn a_freighter_waiting_beside_a_yard_gets_its_turn() {
         }
     }
     assert!(starved.is_empty(), "{starved:?}");
+}
+
+/// Rocks of the radius a station of radius `r` has for the flight, at `at`.
+fn rocks(at: Vec3, r: i32) -> sta_content::Region {
+    sta_content::Region {
+        kind: sta_content::RegionKind::AsteroidField, odf: "fx_rocks".into(),
+        shape: sta_content::RegionShape::Sphere { centre: at, radius: Fixed::from_int(r * 3 / 4) },
+    }
+}
+
+/// Rocks in place of the yard on the waiting circle change nothing for the freighter beside them.
+#[test]
+fn a_freighter_waiting_beside_rocks_gets_its_turn() {
+    let mut starved = Vec::new();
+    for profile in WAITING_PROFILES {
+        for from in (0..360).step_by(45) {
+            let (mut sim, moon, waiter) = waiter_beside_a_yard(profile, from);
+            let yard = sim.units.iter().find(|u| u.kind == EntityKind::Station).unwrap().id;
+            sim.retire(yard);
+            sim.regions.push(rocks(round_the_moon(240, from + 45), 110));
+            spawn(&mut sim, "fx_station", PlayerId(0), round_the_moon(650, from + 180));
+            let others = [100, 130, 230, 260].map(|a| spawn(&mut sim, "fx_orbiter", PlayerId(0), round_the_moon(300, from + a)));
+            for miner in others { assert!(mine(&mut sim, 0, miner, moon)); }
+            for _ in 0..300 { sim.step(&[]); }
+            assert!(mine(&mut sim, 0, waiter, moon));
+            let served = (0..6000).any(|_| sim.step(&[]).events.iter()
+                .any(|e| matches!(e, SimEvent::MinerPhase { id, phase: MinerPhase::Unloading, .. } if *id == waiter)));
+            if !served { starved.push((profile, from)); }
+        }
+    }
+    assert!(starved.is_empty(), "{starved:?}");
+}
+
+/// The look along the circle sees rocks and other planets, not the node itself.
+#[test]
+fn the_look_along_the_circle_sees_rocks_and_planets() {
+    let blocked = |place: fn(&mut Sim)| {
+        let mut planet = sta_content::UnitDef::new("other", "planet");
+        planet.radius = Fixed::from_int(60);
+        let mut sim = orbit_content(orbit_builder(Some(sta_content::Profile::Sta2Classic), RANGE, Some(25)).unit(planet));
+        let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(0, 0));
+        place(&mut sim);
+        let db = sim.content.clone().unwrap();
+        let (solids, miner) = (sim.obstacles(), db.key("fx_orbiter").unwrap());
+        let covers = |p| crate::avoid::solid_covers(&db, &solids, miner, p, moon);
+        super::circle_blocked(&db, covers, miner, v(0, 0), Fixed::from_int(RANGE), v(RANGE, 0), v(-1200, 0))
+    };
+    assert!(!blocked(|_| {}));
+    assert!(blocked(|sim| sim.regions.push(rocks(round_the_moon(RANGE, 45), 40))));
+    assert!(blocked(|sim| { spawn(sim, "other", NEUTRAL, round_the_moon(RANGE, 45)); }));
 }
 
 /// The freighter beside the yard waits where it can start to work, leaves the working place to the one that mines, and

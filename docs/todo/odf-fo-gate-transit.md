@@ -2,7 +2,6 @@
 
 ## Follow-ups
 
-- [ ] Roots: miners on a mining trip and cargo or trader craft on a trade run plan their way through gate pairs whatever their team's travel switch (the Roots path planner adds Mine and Trading orders and the trader process to the switch; read from the executable, static). Needs the economy's mining and trade legs to ask for the way through a pair (`shorter_through`); the entry check above still applies. Tracked on #1791.
 - [ ] Armada II family: a guard or follower whose ward goes into a gate takes the same gate in every Armada II-family engine (the follow and guard steps ask the gate's entry check, which Roots extends with the zero-warning rule); STA64 does this for Armada I only (`follow_into_wormholes`). Build it for the family with `roots_refuses_gate_routes` applied in Roots.
 - [ ] Fleet Operations fighters follow their carrier into a gate (all three hooks: a fighter whose carrier queues at a gate gets the go-through order directly, skipping the entry check, and carries its fighter duty through); STA64 has no carrier-follows-into-gate path for the hooks' fighter controller yet.
 - [x] Review: no test round-trips a non-empty `Transits::emptied` through a snapshot (save after one craft has left the exit queue while another is still in transit, load, and check the restored sim sounds the closing at the same end and keeps the digest); add one to `wormholes_tests` (done: `a_gate_that_emptied_its_queue_keeps_its_closing_end_through_a_snapshot`).

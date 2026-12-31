@@ -154,6 +154,36 @@ pub(super) fn rate(
     (authored > Fixed::ZERO).then(|| per_tick(authored).max(Fixed::from_bits(1)))
 }
 
+/// What decides which stations a freighter may head for.
+#[derive(Clone, Copy)]
+pub(super) struct DropOffs<'a> {
+    /// The rate of a station whose data gives none.
+    pub fallback: Fixed,
+    /// [`crate::Sim::stations_closed_to_freight`].
+    pub closed: &'a [EntityId],
+}
+
+impl DropOffs<'_> {
+    /// Whether `miner` may head for `station` with a load of `cargo`.
+    pub(super) fn takes(&self, db: &ContentDb, station: &Entity, miner: &Entity, cargo: u8) -> bool {
+        !self.closed.contains(&station.id) && rate(db, station, miner, cargo, self.fallback).is_some()
+    }
+}
+
+impl crate::Sim {
+    /// The stations no freighter heads for: derelict, being decommissioned or under a timed takeover. Armada II family:
+    /// S; Armada I: inferred from it; Native: ours. One already being unloaded there goes on, unless the station is
+    /// derelict.
+    pub(crate) fn stations_closed_to_freight(&self) -> Vec<EntityId> {
+        self.units.iter().filter(|s| {
+            s.kind == crate::world::EntityKind::Station
+                && (self.is_derelict(s.id) == Some(true)
+                    || self.recycles.job_of(s.id).is_some()
+                    || self.specials.temporarily_controlled_by(s, self.clock).is_some())
+        }).map(|s| s.id).collect()
+    }
+}
+
 impl Economy {
     pub(crate) fn guiding_miner(&self, id: EntityId) -> bool {
         self.docks.get(id).is_some_and(|ticket| ticket.motion.is_some())
@@ -187,8 +217,8 @@ impl Economy {
 
     /// Whether any station would take freighter `id`'s cargo of `cargo` now (the same test as
     /// [`Self::destination`], without choosing or booking one).
-    pub(super) fn has_drop_off(&self, db: &ContentDb, units: &Entities, id: EntityId, cargo: u8, fallback: Fixed) -> bool {
-        units.get(id).is_some_and(|miner| units.iter().any(|s| rate(db, s, miner, cargo, fallback).is_some()))
+    pub(super) fn has_drop_off(&self, db: &ContentDb, units: &Entities, id: EntityId, cargo: u8, drop_offs: DropOffs<'_>) -> bool {
+        units.get(id).is_some_and(|miner| units.iter().any(|s| drop_offs.takes(db, s, miner, cargo)))
     }
 
     pub(super) fn destination(
@@ -197,7 +227,7 @@ impl Economy {
         units: &Entities,
         id: EntityId,
         cargo: u8,
-        fallback: Fixed,
+        drop_offs: DropOffs<'_>,
         dying_ok: bool,
     ) -> Option<Ticket> {
         let miner = units.get(id)?;
@@ -205,7 +235,7 @@ impl Economy {
         // forgotten. Roots' step with no node still heads for a dying one (`remembered`).
         let load = self.miners.get(id).map_or(Fixed::ZERO, |m| m.cargo);
         if let Some(remembered) = self.remembered_of(id) {
-            match self.memory(db, units, id, cargo, load, fallback) {
+            match self.memory(db, units, id, cargo, load, drop_offs) {
                 super::remembered::Memory::Valid => return Some(self.book(id, remembered)),
                 super::remembered::Memory::Dying if dying_ok => return Some(self.book(id, remembered)),
                 super::remembered::Memory::Invalid => self.forget_station(id),
@@ -213,11 +243,7 @@ impl Economy {
             }
         }
         if let Some(ticket) = self.docks.get(id).copied() {
-            if units
-                .get(ticket.station)
-                .and_then(|s| rate(db, s, miner, cargo, fallback))
-                .is_some()
-            {
+            if units.get(ticket.station).is_some_and(|s| drop_offs.takes(db, s, miner, cargo)) {
                 return Some(ticket);
             }
             self.docks.remove(id);
@@ -225,7 +251,7 @@ impl Economy {
         let speed = miner.stats.max_speed.max(Fixed::ONE);
         let station = units
             .iter()
-            .filter(|s| rate(db, s, miner, cargo, fallback).is_some())
+            .filter(|s| drop_offs.takes(db, s, miner, cargo))
             .min_by_key(|s| {
                 let waiting = self
                     .docks

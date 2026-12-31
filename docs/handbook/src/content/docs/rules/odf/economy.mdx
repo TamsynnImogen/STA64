@@ -72,8 +72,9 @@ Each profile reads the freighter and economy keys its original game reads:
 - **Where freighters unload** (Armada II family: stock, Fleet Operations and
   Roots alike). Only classes `mining`, `trading_station` and `starbase` can
   take cargo, and only a resource whose `<resource>TransferRate` is above zero
-  in that station's ODF. The station must be your team's, finished and not
-  being destroyed. A freighter goes to the one that is quickest to reach,
+  in that station's ODF. The station must be your team's, finished, not
+  being destroyed or decommissioned, crewed, and not under another player's
+  temporary control. A freighter goes to the one that is quickest to reach,
   counting the freighters already queued there. A starbase without a rate for
   a resource is no drop-off for it; with no drop-off a loaded freighter keeps
   its load and never banks it.
@@ -99,7 +100,7 @@ Each profile reads the freighter and economy keys its original game reads:
   sends a full freighter towards the nearest station for one step only; from
   the next step on it decides as with none remembered, so it picks a node (and
   unloads at the nearest station when that node gives what it carries; one of
-  another resource empties the hold) or stops with its load. While the
+  another resource empties the hold) or waits with its load. While the
   remembered station is being destroyed a full freighter still heads for it. Armada I and Native have no such rule.
 - **Build point** (Armada II family). A yard's new unit appears at the model
   node `buildHardpoint` names, at that node's height above or below the yard,
@@ -307,7 +308,7 @@ Each profile reads the freighter and economy keys its original game reads:
   station it keeps its load and picks a node at once; if that node gives
   another resource, the hold (one resource at a time) is emptied. Roots never unloads
   first here: it picks from where it stands and goes home when the hold is
-  full. With no node to pick it stops. An empty freighter sent elsewhere (a
+  full. With no node to pick it waits (see below). An empty freighter sent elsewhere (a
   move, an attack, any order other than a stop or a Mine) keeps its node while
   the node lasts: it still counts on that node for a computer player's
   freighters-per-node limit, and a mission's Mine order aimed at something
@@ -321,13 +322,8 @@ Each profile reads the freighter and economy keys its original game reads:
   that picks again with cargo aboard takes it to the new node and goes home
   only when full; if the new node gives another resource, its hold is emptied
   there too. With no node left to pick, a loaded freighter takes its cargo to
-  the nearest station that takes it and stops there; in Roots it stops where it
-  is and keeps the load aboard until a later order, unless it remembers a
-  station (next item). Whether the stock engines end the order of a human
-  team's loaded freighter that finds neither station nor node is not
-  determined; STA64 keeps it heading home. A computer player's freighter, and in Roots a freighter
-  of a class with the back-to-work marker (below), does not stop for good there:
-  it unloads any load at a station that takes it, then waits where it is and
+  the nearest station that takes it; in Roots it keeps the load aboard, unless it
+  remembers a station. Then every freighter, loaded or empty, waits where it is,
   looks for a node again every step, and starts mining as soon as one is there. The check runs
   every step: at a node's trickle floor a human
   team's freighter usually picks the same node again and goes on mining it at
@@ -642,6 +638,15 @@ An empty map gets no automatic scavengers. An owned craft keeps its owner.
 The Armada II family also supports ambient dispatch when the mount supplies
 the recognised template and the session permits it. Trader visits are
 independent of salvage.
+
+A visiting trader comes from a home off the map and sells goods that are worth
+the distance from there. Afterwards, or when its station is lost, it flies home,
+is repaired and recrewed, and waits for the next visit. A match that sends
+traders in keeps no more than two for each trading station, and none without
+one: while both are on their way the next visit waits, and a trader too many
+finishes its visit before it is taken out of play.
+A click offers trade only with a trading station of your own or of an ally; a
+route already under way goes on whatever becomes of the relation.
 
 A scavenger looks for a derelict player craft. A crewed craft with its
 engines disabled is still crewed. A wreck already under tow is unavailable.

@@ -111,7 +111,7 @@ impl crate::Sim {
     /// ([`crate::ai_team`]). Idle here:
     /// alive and finished, with no order STA64 keeps (course, move target, attack, scripted job,
     /// mining, repair, transport, decommission, rig work, wormhole passage). One with no node to
-    /// mine waits where it is and looks again every update (`node_choice::keeps_looking`).
+    /// mine waits where it is and looks again every update (`node_choice`).
     pub(crate) fn resume_mining_when_idle(&mut self) {
         let Some(db) = self.content.clone().filter(|db| FreighterRules::of(db.profile()).marked_freighters_resume_mining) else { return };
         let resume: Vec<(EntityId, PlayerId)> = self.units.iter().filter(|u| {
