@@ -260,7 +260,7 @@ pub struct HullParams {
     pub emission_b: Vec4,
     /// x the SOD lighting model of the part (Stock look), which picks how the nebula lights reach it; y the
     /// group's [`HullBlend`] (0 solid, 1 additive, 2 blended by the texture's alpha); z 1 on a part drawn with relief,
-    /// which takes the lights alone, no ambient and no team colour; w the level-of-detail bias the texture is read
+    /// which takes the lights alone, no ambient and no team colour, 2 the same with the [`NeutralLight`]; w the level-of-detail bias the texture is read
     /// with ([`HullView::texture_bias`]).
     pub nmod: Vec4,
     /// A faded unit's part ([`fade`]): its bounding box in its own space, which the cloak's ripple runs over
@@ -386,6 +386,18 @@ impl Material for HullMaterial {
     }
 }
 
+/// The even light of STA64's own scenes without a map (the model viewer, the menu scene), in the Stock look: the scene's
+/// ambient light there, on parts drawn with relief too, so that no side of a model is black. The original games have
+/// neither scene (their menus open on pictures). A scene without a map that does not insert it has no ambient light.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct NeutralLight(pub f32);
+
+impl Default for NeutralLight {
+    fn default() -> Self {
+        NeutralLight(0.2)
+    }
+}
+
 /// The scene's lights, as the shader takes them.
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct HullView {
@@ -408,6 +420,8 @@ pub struct HullView {
     /// The Stock profile draws hulls (RND-24) and the scene's ambient light colour.
     pub(crate) stock: bool,
     pub(crate) ambient: Vec3,
+    /// `ambient` is the [`NeutralLight`] of a scene without a map, which reaches parts with relief too.
+    neutral: bool,
     /// An Armada I install (`Sta1Classic`): more map lights, no mesh glow and no bump-map rules (its engine has
     /// neither).
     pub(crate) armada_one: bool,
@@ -460,6 +474,9 @@ impl HullView {
         p.gspc = Vec3::from(s).extend(0.0);
         if p.mamb.w > 0.5 {
             p.amb = self.ambient.extend(p.amb.w);
+        }
+        if p.nmod.z > 0.5 {
+            p.nmod.z = if self.neutral { 2.0 } else { 1.0 };
         }
         let stock = p.mamb.w > 0.5;
         p.dvec = if stock { self.sdvec } else { self.dvec };
@@ -583,7 +600,7 @@ pub fn stock_light_set<'a>(lights: impl Iterator<Item = (&'a GlobalTransform, &'
 #[allow(clippy::too_many_arguments)]
 fn update_view(
     sun: Query<(&GlobalTransform, &DirectionalLight, Option<&crate::shared::match_markers::MapLightSource>)>,
-    ambient: Option<Res<GlobalAmbientLight>>,
+    (ambient, neutral): (Option<Res<GlobalAmbientLight>>, Option<Res<NeutralLight>>),
     profile: Option<Res<crate::render::profile::RenderProfile>>,
     effects: Option<Res<crate::render::profile::ProfileEffects>>,
     (content, settings): (Option<Res<crate::sim_link::ContentRes>>, Option<Res<crate::shared::settings::Settings>>),
@@ -618,15 +635,16 @@ fn update_view(
     let stock = matches!((profile, effects), (Some(p), Some(e)) if e.implementation(*p, crate::render::profile::Effect::Hulls) == crate::render::profile::RenderProfile::Stock);
     // A scene with no map (the front-end menu, the viewer, a bench scene) sets the ambient light as a
     // knob for Bevy's renderer (plain white), which is no scene ambient: added to the material's it would draw every
-    // hull flat and full bright. Such a scene takes none, so its hulls show the material's own ambient and the scene's
-    // lights. A map view's lights carry `MapLightSource`.
+    // hull flat and full bright. Such a scene takes its `NeutralLight`, if it has one, and else none. A map view's lights
+    // carry `MapLightSource`.
     let has_map = sun.iter().any(|(_, _, s)| s.is_some());
-    let amb = ambient.filter(|_| has_map).map_or(Vec3::ZERO, |a| {
+    let neutral = neutral.filter(|_| !has_map);
+    let amb = ambient.filter(|_| has_map).map_or(Vec3::splat(neutral.as_ref().map_or(0.0, |n| n.0)), |a| {
         let c = a.color.to_srgba();
         Vec3::new(c.red, c.green, c.blue)
     });
-    let now = HullView { dvec, dcol, sdvec, sdcol, stock, ambient: amb, armada_one, texture_bias, team_hidden, ..view.clone() };
-    if now.dvec == view.dvec && now.dcol == view.dcol && now.sdvec == view.sdvec && now.sdcol == view.sdcol && now.stock == view.stock && now.armada_one == view.armada_one && now.texture_bias == view.texture_bias && now.team_hidden == view.team_hidden && now.ambient == view.ambient {
+    let now = HullView { dvec, dcol, sdvec, sdcol, stock, ambient: amb, neutral: neutral.is_some(), armada_one, texture_bias, team_hidden, ..view.clone() };
+    if now.dvec == view.dvec && now.dcol == view.dcol && now.sdvec == view.sdvec && now.sdcol == view.sdcol && now.stock == view.stock && now.armada_one == view.armada_one && now.texture_bias == view.texture_bias && now.team_hidden == view.team_hidden && now.ambient == view.ambient && now.neutral == view.neutral {
         return;
     }
     let switched = now.stock != view.stock || now.armada_one != view.armada_one || now.texture_bias != view.texture_bias || now.team_hidden != view.team_hidden;

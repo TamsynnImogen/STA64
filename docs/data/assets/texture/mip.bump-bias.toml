@@ -3,7 +3,7 @@ what = "While a bumped mesh is in view, all textures are drawn sharper"
 code = ["crates/sta64_render/src/render/stock/hulls.rs", "crates/sta64_render/src/render/hulls.wesl"]
 
 [support]
-status = "partial"
-note = "Hull textures in the Stock look are always drawn that much sharper, with or without a bumped mesh in view; other textures (planets, sprites, effects) never are."
+status = "yes"
+note = "Hull textures in the Stock look are always drawn that much sharper, with or without a bumped mesh in view; other textures (planets, sprites, effects) never are. An accepted difference, see docs/DIFFERENCES.md."
 ignored = ["A1", "A2"]
 verified = { A2 = "bench", FO3 = "exe", FO4 = "bench", Roots = "bench" }

@@ -4,7 +4,7 @@
 
 - [?] A skirmish in Armada II, Fleet Operations or Roots: the sides of ships and stations away from the light are brighter than before where the material has an ambient colour of its own, and team-coloured faces no longer look tinted in the shade. Compare with the original on the same map.
 - [?] Armada I: parts with a lighting material of model 0 (many lamps, windows and glowing parts) keep the same brightness from every side.
-- [?] Main menu scene and model viewer: hulls look as before; team-coloured faces turned away from both lights are black there, because these scenes have no ambient light. Tell us if a small one would look better.
+- [x] Main menu scene and model viewer: team-coloured faces turned away from both lights were black there; these scenes have an even light of their own since fix/hull-relief.
 - [?] `team_Bglow*` materials (#2218): the original makes no exception for them (read from the executables, static), STA64 still keeps their own colours under the team colour. Compare one such ship under a player's colour with the original before the exception goes.
 
 ## Follow-ups

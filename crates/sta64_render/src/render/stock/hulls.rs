@@ -231,7 +231,7 @@ mod tests {
     fn the_shader_adds_the_scenes_and_the_materials_ambient() {
         let shader = include_str!("../hulls.wesl").split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(shader.contains("var base = mat_amb() + k.amb.rgb;"));
-        assert!(shader.contains("if k.nmod.z > 0.5 { base = vec3<f32>(0.0); }"));
+        assert!(shader.contains("if k.nmod.z > 0.5 { base = select(vec3<f32>(0.0), k.amb.rgb, k.nmod.z > 1.5); }"));
         assert!(shader.contains("if k.cut.w > 0.5 { base = vec3<f32>(0.0); dif = mat_dif(); }"));
         assert!(shader.contains("if k.mdif.a > 0.5 { dif *= colour; over = vec3<f32>(1.0); }"), "the team colour lies on the light alone");
     }

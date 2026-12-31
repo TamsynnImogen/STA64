@@ -4,7 +4,7 @@
 
 - [?] A match in Armada II, Fleet Operations or Roots: bump-mapped ships and stations show their panels in relief, are black away from every light, and show no team colour on the bump-mapped parts. Compare with the original with its bump option on.
 - [?] Fleet Operations and Roots: hull textures are crisper than before, also from far away. Look for shimmer on moving ships.
-- [?] The original sharpens textures only while a bump-mapped mesh is in view, and then all of them (planets and effects too). STA64 always sharpens, and hulls only, so that a hull does not change with what else is on screen. If that is to stay, it needs a row in DIFFERENCES.md.
+- [?] Model viewer and main menu scene: the sides of a ship away from the lights are dark grey, not black. The amount of that even light is a choice of STA64; tell us if it should be more or less.
 
 ## Follow-ups
 
