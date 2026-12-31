@@ -662,7 +662,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
             let rect = rect.expect("installed group name area");
             let hull = stock.at(origin, &format!("infoMultiShipHull_{index}")).expect("installed hull bar");
             let (Val::Px(width), Val::Px(height)) = (node.width, node.height) else { panic!("unresolved group caption") };
-            assert!(!style.native && !style.min_size && style.scaled, "name must use compact sprite-font sizing");
+            assert!(!style.native && !style.min_size && (style.scaled || style.stock == Some(crate::render::stock_font::StockRole::Small)), "name must use compact sprite-font sizing");
             if count == 2 { assert!(height <= crate::ui::theme::Theme::from(profile).micro_size + 1.0, "{label}: name {name:?} wraps or exceeds its compact size: {height}"); }
             assert!(width <= rect.w + 1.0, "{label}: name {name:?} wider than CFG area: {width} > {}", rect.w);
             assert!(height <= hull.y - rect.y + 1.0, "{label}: name {name:?} reaches hull: {height} > {}", hull.y - rect.y);
@@ -679,7 +679,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         use crate::render::stock_font::{VAlign, HAlign};
         let window_scale = app.world_mut().query::<&Window>().iter(app.world()).next().map_or(1.0, |w| w.scale_factor());
         let ui_px = app.world().get_resource::<UiScale>().map_or(1.0, |u| u.0) * window_scale;
-        let on_path = app.world().get_resource::<crate::render::sprite_font::SpriteFonts>().is_some_and(|f| f.stock_family);
+        let on_path = app.world().get_resource::<crate::render::sprite_font::SpriteFonts>().is_some_and(|f| matches!(f.rule, Some(crate::render::stock_font::FontRule::Stock | crate::render::stock_font::FontRule::Roots)));
         let mut texts = app.world_mut().query::<(&SpriteText, &SpriteTextStyle, &ComputedNode, &bevy::ui::UiGlobalTransform, &ChildOf, &InheritedVisibility)>();
         let (mut checked, mut wrong) = (0, Vec::new());
         for (text, style, node, at, parent, shown) in texts.iter(app.world()) {

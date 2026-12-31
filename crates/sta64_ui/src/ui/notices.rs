@@ -215,8 +215,8 @@ impl Tooltip {
         let shown = rest >= delays.short;
         match &self.stock {
             Some(StockTip::Build(p)) if shown => Some(if verbose { build_verbose(p, look) } else { build_short(p, look) }),
-            Some(StockTip::Special { hotkey, requirements }) if shown => {
-                let more = verbose.then_some((self.verbose.as_deref(), requirements.as_slice()));
+            Some(StockTip::Special { hotkey, requirements, cost }) if shown => {
+                let more = verbose.then_some((self.verbose.as_deref(), requirements.as_slice(), cost.as_slice()));
                 Some(special(&self.short, hotkey.as_deref(), more, look))
             }
             Some(StockTip::TwoNumbers(first, second)) if shown => {
@@ -613,11 +613,17 @@ fn tip_cfg_colours(
     theme: Res<Theme>,
     hud: Option<Res<super::hud::HudConfig>>,
     profile: Option<Res<crate::shared::ui_profile::UiProfile>>,
+    fonts: Option<Res<crate::render::sprite_font::SpriteFonts>>,
+    canvas: Option<Res<crate::render::stock_font::StockTextCanvas>>,
     mut tips: Query<&mut BackgroundColor, With<TipBox>>,
     mut texts: Query<&mut SpriteText, With<TipText>>,
 ) {
-    let stock = profile.is_some_and(|p| p.is_stock());
+    let stock = profile.as_ref().is_some_and(|p| p.is_stock());
     let (background, text) = tip_colours(hud.as_deref().and_then(|h| h.gui.as_ref()), stock, &theme);
+    // Only the stock box is see-through; STA64's plain one keeps the layout's colour.
+    let stock_box = crate::render::sprite_font::stock_tip(profile.as_deref(), fonts.as_deref(), canvas.as_deref());
+    let rule = fonts.as_deref().and_then(|f| f.rule).filter(|_| stock_box);
+    let background = rule.and_then(super::stock_tooltip::fill_alpha).map_or(background, |alpha| background.with_alpha(alpha));
     for mut b in &mut tips {
         if b.0 != background {
             b.0 = background;
@@ -681,7 +687,7 @@ fn draw_chat(
             None => l.text.clone(),
         };
         let c = if l.from.is_some() { theme.accent2 } else { colour(&theme, l.severity) };
-        commands.entity(root).with_child(text(&theme, s, theme.small_size, c));
+        commands.entity(root).with_child((StockRoleMark::new(StockRole::Default), text(&theme, s, theme.small_size, c)));
     }
 }
 
@@ -700,7 +706,8 @@ fn on_out(ev: On<PointerLeave>, mut hover: ResMut<TipHover>) {
 /// The unit under the pointer, for the tooltip box when no interface element has one: what its tooltip
 /// is made of and how long the pointer has rested on it. Under the Armada II stock look it composes
 /// the original's short and verbose texts ([`tooltip_text`](super::hud::stock::tooltip_text)) and
-/// follows the stock delays; every other look shows the name the selection card uses, at once.
+/// follows the stock delays; every other look shows the name the selection card uses, at once (the Fleet
+/// Operations hooks build this text themselves; it is not read).
 #[derive(Resource, Default, Debug, Clone, PartialEq)]
 pub struct UnitTip {
     pub target: Option<sta_sim::EntityId>,
@@ -761,7 +768,7 @@ impl UnitTip {
 fn world_parts(feed: &crate::ui::hud::model::HudFeed, u: &UnitView) -> super::hud::stock::tooltip_text::WorldTipParts {
     use crate::shared::craft_names;
     let def = feed.content.as_deref().and_then(|c| c.unit(u.def));
-    let key = |k: &str| def.and_then(|d| d.raw.str(k)).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
+    let key = |k: &str| def.and_then(|d| d.raw.quoted(k)).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
     super::hud::stock::tooltip_text::WorldTipParts {
         craft: true,
         name: feed.given_name(u).map(str::to_owned).or_else(|| def.and_then(|d| craft_names::pool_name(d, feed.view.craft_name(u.id)))),
@@ -846,6 +853,9 @@ fn draw_tip(
     }
     let delays = delays.map_or_else(TipDelays::default, |d| *d);
     let stock = crate::render::sprite_font::stock_tip(profile.as_deref(), fonts.as_deref(), canvas.as_deref());
+    // The unit texts are Armada II's own; under the Fleet Operations look the box is the stock one but its
+    // hooks replace those texts (not read), so the plain name stays.
+    let unit_texts = stock && profile.as_deref() == Some(&crate::shared::ui_profile::UiProfile::Armada2);
     // The framed mode, where the frame can be drawn: the short text stays at the pointer and the verbose
     // one goes to the frame. Elsewhere it shows at the pointer, as the pointer mode does (interim).
     let framed = mode == TooltipMode::Framed && stock && hud.as_deref().and_then(|h| h.gui.as_ref()).and_then(super::tooltip_frame::FrameKeys::from_layout).is_some();
@@ -886,7 +896,7 @@ fn draw_tip(
                     Some(text)
                 })
                 .filter(|text| !text.is_empty()),
-            None => unit.as_deref().and_then(|u| u.text(stock, delays, &look)),
+            None => unit.as_deref().and_then(|u| u.text(unit_texts, delays, &look)),
         };
         (shown, underline)
     };
@@ -1205,6 +1215,9 @@ mod tests {
         app.world_mut().write_message(ChatMsg { from: "Ada".into(), text: "hello".into() });
         app.update();
         assert_eq!(app.world().resource::<ChatLog>().recent().count(), 1);
+        // Chat is the default role of the stock font rule (read from the executable, static).
+        let shown: Vec<_> = app.world_mut().query::<(&SpriteText, &StockRoleMark)>().iter(app.world()).map(|(t, m)| (t.text.clone(), m.role)).collect();
+        assert_eq!(shown, [("Ada: hello".to_owned(), Some(StockRole::Default))]);
         for l in &mut app.world_mut().resource_mut::<ChatLog>().lines {
             l.age = CHAT_SECS;
         }

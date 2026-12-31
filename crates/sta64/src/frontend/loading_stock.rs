@@ -64,8 +64,8 @@ const PICTURE_DISTANCE: f32 = 700.0;
 /// Tile edges closer than this (model units, well under a pixel) are one edge.
 const EDGE_WELD: f32 = 0.25;
 
-/// INTERIM: the tip face and colour are not in the ODF; white, at a size whose line pitch
-/// is about 0.021 of the picture's height (measured on one frame), in 1080-line UI units.
+/// The tip is white in the engine's default text font at the window's size, by the hooks' font rule (read from the
+/// hooks, static). This is the size where the install lacks that font, in 1080-line UI units (STA64's own).
 pub const TIP_TEXT_SIZE: f32 = 22.0;
 // INTERIM: the sprite key gives one size only; the screen draws the sprite square, that
 // fraction of the window's width (the sprite's anchor is its top left corner).

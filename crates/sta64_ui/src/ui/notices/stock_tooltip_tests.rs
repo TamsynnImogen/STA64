@@ -6,7 +6,7 @@ use crate::shared::settings::HudFit;
 use crate::ui::hud::stock::tooltip_text::WorldTipParts;
 use crate::shared::ui_profile::UiProfile;
 use crate::render::sprite_font::{LoadedFont, SpriteFont, SpriteFonts};
-use crate::render::stock_font::{StockCanvas, StockTextCanvas};
+use crate::render::stock_font::{FontRule, StockCanvas, StockTextCanvas};
 use crate::ui::stock_tooltip::*;
 use bevy::window::PrimaryWindow;
 
@@ -27,13 +27,13 @@ fn authored_font(w: u32, h: u32) -> SpriteFont {
 }
 
 fn fonts() -> SpriteFonts {
-    let mut f = SpriteFonts { stock_family: true, ..default() };
+    let mut f = SpriteFonts { rule: Some(FontRule::Stock), ..default() };
     f.fonts.insert("fontfinal4_10".into(), LoadedFont::new(authored_font(10, 14), vec![(Handle::default(), UVec2::new(256, 256))]));
     f
 }
 
 fn canvas(hud: Vec2, window: Vec2, fit: HudFit) -> StockTextCanvas {
-    StockTextCanvas(Some(StockCanvas { hud, window, fit }))
+    StockTextCanvas(Some(StockCanvas { hud, window, sheet: Vec2::new(1600.0, 1200.0), fit }))
 }
 
 const BG: &str = "screenWidth = 800\nscreenHeight = 600\ntooltipBackgroundColor = 0.25 0.5 0.75\ntooltipTextColor = 1 1 0\n";
@@ -194,13 +194,50 @@ fn other_looks_and_profiles_keep_the_plain_box() {
     assert_eq!(node(&mut app).border, UiRect::left(Val::Px(4.0)));
 }
 
-/// The Armada II look without the stock font rule (Fleet Operations 3.x, Dominion War, another install)
+/// The Fleet Operations look on its own engine's font rule takes the stock box, partly transparent, with the
+/// hotkey markers consumed and the framed mode; a unit keeps its plain name, at once.
+#[test]
+fn the_fleet_operations_look_takes_the_stock_box() {
+    use crate::ui::tooltip_frame::TooltipMode;
+    let mut app = frame_rig(UiProfile::FleetOps, TooltipMode::Pointer);
+    {
+        let mut fonts = app.world_mut().resource_mut::<SpriteFonts>();
+        fonts.rule = Some(FontRule::Roots);
+        fonts.fonts.insert("fontfinal4_9".into(), LoadedFont::new(authored_font(10, 14), vec![(Handle::default(), UVec2::new(256, 256))]));
+    }
+    hover(&mut app, Tooltip::new("^Halt <^H>").verbose("Long words"), 1.0);
+    assert_eq!(words(&mut app), "Halt <H>");
+    assert!(app.world().resource::<TipStock>().0);
+    assert_eq!(node(&mut app).border, UiRect::ZERO);
+    let fill = |app: &mut App| app.world_mut().query_filtered::<&BackgroundColor, With<TipBox>>().single(app.world()).unwrap().0.alpha();
+    assert_eq!(fill(&mut app), 0.7);
+    app.insert_resource(TooltipMode::Framed);
+    hover(&mut app, Tooltip::new("Short").verbose("Long words"), 10.0);
+    app.update();
+    assert_eq!((words(&mut app), frame_text(&app)), ("Short".to_owned(), Some("Long words".to_owned())));
+    assert_eq!(frame_drawn(&mut app).0, Display::Flex);
+    app.insert_resource(TooltipMode::Pointer);
+    *app.world_mut().resource_mut::<TipHover>() = TipHover::default();
+    app.world_mut().insert_resource(UnitTip { target: Some(sta_sim::EntityId(1)), plain: "Plain".into(), parts: parts(), rest: 0.0 });
+    app.update();
+    assert_eq!((words(&mut app), node(&mut app).display), ("Plain".to_owned(), Display::Flex));
+    // Without a stock HUD on screen the plain box shows, opaque.
+    app.world_mut().resource_mut::<StockTextCanvas>().0 = None;
+    app.update();
+    assert_eq!(fill(&mut app), 1.0);
+    // Armada II's own box stays opaque.
+    let mut stock = stock_rig();
+    hover(&mut stock, Tooltip::new("Short"), 1.0);
+    assert_eq!(fill(&mut stock), 1.0);
+}
+
+/// The Armada II look without the stock font rule (another engine's install)
 /// keeps the plain box and the name-only unit tooltip at once; its delays are the game's.
 #[test]
 fn the_armada_ii_look_without_the_stock_font_rule_changes_nothing() {
     let size = Vec2::new(800.0, 600.0);
     let mut app = rig(UiProfile::Armada2, canvas(size, size, HudFit::Centred), size, Vec2::new(250.0, 180.0));
-    app.world_mut().resource_mut::<SpriteFonts>().stock_family = false;
+    app.world_mut().resource_mut::<SpriteFonts>().rule = None;
     app.update();
     assert_eq!(*app.world().resource::<TipDelays>(), TipDelays::STOCK);
     // A unit under the pointer: the plain name at once, not the composed text.
@@ -511,6 +548,7 @@ fn a_build_item_is_composed_from_the_table_under_the_stock_look() {
             CostPart { key: "GUI_CP_METAL_RES".into(), fallback: "metal".into(), amount: 0.0, shown: Shown::AboveZero },
             CostPart { key: "GUI_CP_CREW_RES".into(), fallback: "crew".into(), amount: 5.0, shown: Shown::AboveZero },
         ],
+        fleet_cap: None,
     };
     let tip = || Tooltip::new("K_TIP").stock_build(parts.clone());
     hover(&mut app, tip(), 1.0);
@@ -535,7 +573,7 @@ fn other_looks_keep_the_buttons_text_markers_and_keys_as_they_are() {
         .map(|p| rig(p, canvas(size, size, HudFit::Centred), size, Vec2::new(250.0, 180.0)))
         .collect();
     let mut no_rule = stock_rig();
-    no_rule.world_mut().resource_mut::<SpriteFonts>().stock_family = false;
+    no_rule.world_mut().resource_mut::<SpriteFonts>().rule = None;
     cases.push(no_rule);
     for app in &mut cases {
         app.insert_resource(KeyBindings::default());
@@ -738,6 +776,7 @@ fn installed_command_and_build_item_pieces_resolve() {
                 cost: vec![CostPart { key: "GUI_CP_DILITHIUM_RES".into(), fallback: "dilithium".into(), amount: 7.0, shown: Shown::AboveZero }],
                 build_seconds: None,
                 requirements: Vec::new(),
+                fleet_cap: None,
             });
             break;
         }
@@ -935,7 +974,7 @@ fn off_shows_no_tooltip_of_an_element_or_a_unit() {
 #[test]
 fn looks_without_the_frame_keep_the_verbose_text_at_the_pointer_and_others_ignore_the_mode() {
     use crate::ui::tooltip_frame::TooltipMode;
-    // Fleet Operations (no stock font rule here): framed shows as the pointer mode, off still hides.
+    // The Fleet Operations look on another engine's font rule: framed shows as the pointer mode, off still hides.
     let mut app = frame_rig(UiProfile::FleetOps, TooltipMode::Framed);
     hover(&mut app, Tooltip::new("Short").verbose("Long words"), 10.0);
     assert_eq!((words(&mut app), frame_text(&app)), ("Long words".to_owned(), None));

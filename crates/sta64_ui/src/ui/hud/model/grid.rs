@@ -348,10 +348,10 @@ fn special_button(feed: &HudFeed, special: &commands::PaletteSpecial, cell: usiz
         b
     } else if *kind == sta_sim::specials::SpecialKind::Cloak {
         let name = weapon.filter(|w| w.class.0 == "phasecloakdevice")
-            .map_or("Cloak", |w| w.raw.str("wpnName").unwrap_or("Phase Cloak"));
+            .map_or("Cloak", |w| w.raw.quoted("wpnName").unwrap_or("Phase Cloak"));
         button(cell, &tr(name), act, &tooltip_key("Toggle cloak"))
     } else {
-        let label = weapon.map_or("Replace", |w| w.raw.str("wpnName").unwrap_or(&w.odf));
+        let label = weapon.map_or("Replace", |w| w.raw.quoted("wpnName").unwrap_or(&w.odf));
         let mut b = button(cell, &tr(label), act, &tooltip_key(label));
         if matches!(kind, sta_sim::specials::SpecialKind::A1(_) | sta_sim::specials::SpecialKind::A2(_)) {
             // Armada II family: enabled while any selected craft may use the weapon, ready or not (read from the
@@ -376,11 +376,11 @@ fn special_button(feed: &HudFeed, special: &commands::PaletteSpecial, cell: usiz
             let stem = weapon.odf.rsplit(['/', '\\']).next().unwrap_or(&weapon.odf).trim_end_matches(".odf");
             b.sprite_names = vec![format!("b_{stem}"), stem.to_owned()];
         }
-        if let Some(tip) = weapon.raw.str("tooltip") {
+        if let Some(tip) = weapon.raw.quoted("tooltip") {
             b.tip = tip.to_owned();
         }
         // The weapon class reads `verboseTooltip` only (read from the executable, static).
-        b.verbose = weapon.raw.str("verboseTooltip").map(str::to_owned);
+        b.verbose = weapon.raw.quoted("verboseTooltip").map(str::to_owned);
     }
     Some(b)
 }

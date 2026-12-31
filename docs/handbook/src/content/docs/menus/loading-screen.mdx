@@ -31,7 +31,7 @@ unchanged, even if a mod mounts a copy.
 | Give the screen tips | the same ODF: a count, and per tip a string key and a sprite name; the text comes from the game's string table, the sprite from the sprite files | works |
 | Choose how long the full bar stays up | the load delay in the content's art config, in milliseconds, held in real time | works |
 | Replace the picture | the logo model and its textures; see "How the picture is placed" | works |
-| Pick the tip's font, colour or size | not in the ODF; STA64 draws white text at a fixed size | not in v1 |
+| Pick the tip's font, colour or size | not in the ODF; white, in the game's default text font at the size for the window's width | not in v1 |
 
 The ODF is found like any other: a mod's copy replaces the one below it as a whole,
 and may include its own name to override single keys (ADR 0004 D11). Which tip
@@ -74,5 +74,5 @@ Without the model or its texture the sides are black.
 ## Not yet decided
 
 The size and place of the picture, the bar and the tip are measured in the original
-at narrow and wide window shapes. The tip's font is STA64's own size; this is marked
-interim in the code and listed as open.
+at narrow and wide window shapes. The tip's font follows the engine's rule
+and is not measured on screen.

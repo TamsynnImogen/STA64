@@ -1053,10 +1053,10 @@ fn spawn_layers(mut commands: Commands) {
     ));
 }
 
-/// A typed title takes the title role of the stock font rule (read from the executable, static); a
-/// subtitle's role is not established and keeps today's font. Placement: the script's own.
+/// A typed title takes the title role of the stock font rule, a subtitle the default one (read from the
+/// executable, static). Placement: the script's own.
 fn title_role(subtitle: bool) -> StockRoleMark {
-    if subtitle { StockRoleMark::none() } else { StockRoleMark::new(StockRole::Title) }
+    StockRoleMark::new(if subtitle { StockRole::Default } else { StockRole::Title })
 }
 
 fn draw_titles(mut commands: Commands, theme: Res<Theme>, mut titles: ResMut<Titles>, layer: Query<(Entity, Option<&Children>), With<TitleLayer>>) {
@@ -1084,7 +1084,8 @@ fn draw_titles(mut commands: Commands, theme: Res<Theme>, mut titles: ResMut<Tit
         if t.centred {
             commands.entity(root).with_child((
                 Node { position_type: PositionType::Absolute, left: Val::Percent(0.0), width: Val::Percent(100.0), justify_content: JustifyContent::Center, top: Val::Percent(p.at.y / p.canvas.y * 100.0), ..default() },
-                children![(title_role(t.subtitle), sprite_text_styled(t.text.clone(), size, colour, SpriteTextStyle::role(font_role(&theme, size)).wrap_to_parent()))],
+                // Each line of a wrapped title is centred too.
+                children![(title_role(t.subtitle), sprite_text_styled(t.text.clone(), size, colour, SpriteTextStyle::role(font_role(&theme, size)).centered().wrap_to_parent()))],
             ));
             continue;
         }
@@ -2847,7 +2848,7 @@ mod tests {
 
     /// A typed title takes the title role of the stock font rule; a subtitle's role is not established.
     #[test]
-    fn typed_titles_are_marked_for_the_title_role_and_subtitles_for_none() {
+    fn typed_titles_are_marked_for_the_title_role_and_subtitles_for_the_default_one() {
         let mut app = app();
         app.insert_resource(Theme::default());
         frozen(&mut app);
@@ -2856,7 +2857,23 @@ mod tests {
         app.update();
         let marks: Vec<(String, Option<StockRole>)> = app.world_mut().query::<(&SpriteText, &StockRoleMark)>().iter(app.world()).map(|(t, m)| (t.text.clone(), m.role)).collect();
         assert!(marks.contains(&("Hello".to_owned(), Some(crate::render::stock_font::StockRole::Title))), "{marks:?}");
-        assert!(marks.contains(&("Sub".to_owned(), None)), "{marks:?}");
+        assert!(marks.contains(&("Sub".to_owned(), Some(crate::render::stock_font::StockRole::Default))), "{marks:?}");
+    }
+
+    /// The lines of a wrapped centred title are centred each; a placed title's stay on its left edge.
+    #[test]
+    fn a_centred_titles_lines_are_centred() {
+        use crate::render::sprite_font::Align;
+        for (centred, want) in [(true, Align::Center), (false, Align::Left)] {
+            let mut app = app();
+            app.insert_resource(Theme::default());
+            frozen(&mut app);
+            let place = Place { canvas: A2_CANVAS, at: Vec2::new(100.0, 100.0) };
+            app.world_mut().resource_mut::<Titles>().add(TitleItem { id: 1, text: "Hello".into(), subtitle: false, place, left: None, a1_rect: None, centred, script_fade: false, age: 0.0, out: None });
+            app.update();
+            let style = app.world_mut().query_filtered::<&SpriteTextStyle, With<StockRoleMark>>().single(app.world()).unwrap();
+            assert!(style.align == want && style.wrap_parent, "centred {centred}: {style:?}");
+        }
     }
 
     mod stock_panel {
