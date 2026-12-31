@@ -1,4 +1,4 @@
-# PR #0: Long list rows and the log's player buttons keep inside their boxes
+# PR #2995: Long list rows and the log's player buttons keep inside their boxes
 
 Evidence grade: read from the executable, static, for the place of the icon and the face of the log's text; the
 fitting is STA64's own and not measured.
