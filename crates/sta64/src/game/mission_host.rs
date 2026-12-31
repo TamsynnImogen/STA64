@@ -856,4 +856,100 @@ mod spin_tests {
         assert_eq!(app.world().resource::<ScriptNebulaSpins>().0.iter().map(|(&r, &a)| (r, a)).collect::<Vec<_>>(), [(2, Vec3::new(0.5, 0.0, 2.0))]);
         assert!(app.world().resource::<ScriptNebulaSpins>().1.is_empty(), "nothing stale");
     }
+
+    /// A spun map nebula through a whole save file: the script turns it during play, the match is saved, loaded and
+    /// caught up, and the client has the spin again. The team text is empty from the load on, and a save of the
+    /// loaded match loads too.
+    #[test]
+    fn a_saved_and_loaded_mission_spins_its_map_nebula_again() {
+        use sta_sim::WorldSource;
+        use sta_sim::replay::Replay;
+        use sta_sim::save::{ClientState, GameKind, InFlight, MapId, MapSource, SaveInfo};
+
+        const SCRIPT: &str = "local n = 0
+            UI.teamText = 'Alpha'
+            MMM.register(function()
+                n = n + 1
+                if n == 3 then EntityFinder():find({ odf = 'm_haze' })[1].deltaYaw = 2 end
+            end)";
+        let content = Arc::new(ContentDb::builder().profile(sta_content::Profile::Fo4)
+            .unit(sta_content::UnitDef::new("m_haze", "nebula_obj")).build().unwrap());
+        let mut map = MapDef::empty();
+        map.regions = vec![sta_content::Region {
+            kind: sta_content::RegionKind::Nebula,
+            odf: "m_haze".into(),
+            shape: sta_content::RegionShape::Sphere { centre: sta_core::Vec3::ZERO, radius: sta_core::Fixed::from_int(100) },
+        }];
+        let launch = MissionLaunch {
+            campaign: "test".into(),
+            mission: 0,
+            seed: 5,
+            bzn: "m.bzn".into(),
+            map: "m".into(),
+            title: String::new(),
+            script: "missions/m.lua".into(),
+            book_digest: 1,
+            reader: Arc::new(|path: &str| (path == "missions/m.lua").then(|| SCRIPT.as_bytes().to_vec())),
+            seat: (PlayerId(0), PlayerNumbering::ArmadaTeams),
+            paths: Vec::new(),
+            scenery: Vec::new(),
+            aips: sta_ai::AipLibrary::default(),
+            start_stock: Default::default(),
+            difficulty: Default::default(),
+        };
+        let setup = launch.setup(map, content.clone());
+        // Play `ticks` more ticks as the link does: the script's commands of one tick are stepped in the next.
+        let play = |sim: &mut Sim, handle: &MissionHandle, journal: &mut Replay, pending: &mut Vec<Command>, ticks: u64| {
+            let mut controller = handle.controller();
+            for _ in 0..ticks {
+                let before = sim.tick;
+                let result = sim.step(pending);
+                journal.log_step(before, pending, sim.tick, result.view.digest, 1);
+                pending.clear();
+                controller.think(&result.view, &result.events, pending);
+            }
+        };
+        let save = |sim: &Sim, handle: &MissionHandle, journal: &Replay, pending: &[Command]| {
+            let info = SaveInfo {
+                map: Some(MapId { path: "m".into(), hash: 9 }),
+                kind: GameKind::Mission,
+                mission: launch.identity(handle),
+                local_seat: Some(PlayerId(0)),
+                ..SaveInfo::default()
+            };
+            let in_flight = InFlight { next_seq: 0, commands: pending.to_vec() };
+            let controller = handle.controller();
+            sta_sim::save::save(sim, journal, &info, &[(PlayerId::SCRIPT, controller.as_ref())], &in_flight, &ClientState::default()).unwrap()
+        };
+        let load = |bytes: &[u8]| {
+            let loaded = sta_sim::save::load(bytes, content.clone(), Some(MapSource { hash: 9, map: setup.map.clone() })).unwrap();
+            let (sim, handle) = launch.restore(&setup, Sim::from_setup(&setup), &loaded, || true).unwrap();
+            assert_eq!(sim.snapshot(), loaded.sim.snapshot());
+            (sim, handle, loaded)
+        };
+        let text = |handle: &MissionHandle| handle.with(|rt| rt.eval::<String>("return UI.teamText").unwrap());
+
+        let mut sim = Sim::from_setup(&setup);
+        let handle = launch.attach(&setup, &sim).unwrap();
+        let mut journal = Replay::new(&setup);
+        journal.digests.push((0, sim.digest()));
+        let mut pending = Vec::new();
+        play(&mut sim, &handle, &mut journal, &mut pending, 6);
+        let spins = handle.with(|rt| rt.nebula_spins());
+        assert_eq!(spins.len(), 1, "the script turned the nebula");
+        assert_eq!(text(&handle), "Alpha");
+
+        let (mut sim, handle, loaded) = load(&save(&sim, &handle, &journal, &pending));
+        assert_eq!(handle.with(|rt| rt.nebula_spins()), spins);
+        assert_eq!(text(&handle), "", "the load clears the team text");
+        let mut app = App::new();
+        app.insert_resource(ScriptNebulaSpins::default()).add_systems(Update, share_nebula_spins).insert_resource(handle.clone());
+        app.update();
+        assert_eq!(app.world().resource::<ScriptNebulaSpins>().0.get(&0), Some(&Vec3::new(0.0, 0.0, 2.0)));
+
+        let (mut journal, mut pending) = (loaded.replay, loaded.in_flight.commands);
+        play(&mut sim, &handle, &mut journal, &mut pending, 4);
+        let (_, handle, _) = load(&save(&sim, &handle, &journal, &pending));
+        assert_eq!(handle.with(|rt| rt.nebula_spins()), spins, "and again from a save of the loaded match");
+    }
 }
