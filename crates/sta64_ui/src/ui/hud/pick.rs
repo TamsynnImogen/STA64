@@ -489,7 +489,7 @@ pub(super) fn target_order(
         TargetMode::Attack => match target.filter(|&id| !(ids.len() == 1 && ids[0] == id)) {
             Some(id) => {
                 let u = feed.view.unit(id)?;
-                if u.flags.contains(UnitFlags::DYING) || u.hull[1] <= sta_sim::Fixed::ZERO { return None; }
+                if u.flags.contains(UnitFlags::DYING) || u.hull[1] <= sta_sim::Fixed::ZERO || sta_sim::context::under_construction(u) { return None; }
                 let any_owner = feed.content.as_deref().filter(|db| sta_sim::context::armed_attack_takes_any_owner(db.profile()));
                 let refused = match any_owner {
                     Some(db) => sta_sim::context::attack_refuses_planet(db, &feed.view, &ids, id),

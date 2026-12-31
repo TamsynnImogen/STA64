@@ -104,6 +104,7 @@ pub fn mines_ships(db: &ContentDb, view: &WorldView, id: EntityId, target: Entit
     id != target
         && !t.flags.contains(UnitFlags::DYING)
         && t.hull[0] > Fixed::ZERO
+        && !under_construction(t)
         && db.unit(t.def).is_some_and(|d| matches!(EntityKind::of_def(d), EntityKind::Craft | EntityKind::Station))
         && db.unit(u.def).is_some_and(|d| d.weapon_for_ships.is_some())
         && is_enemy(view, u.owner, clicked_owner(Some(db), view, t))
@@ -219,6 +220,12 @@ pub fn is_friend(view: &WorldView, me: PlayerId, owner: PlayerId) -> bool {
         return relation == Relation::Ally;
     }
     matches!((view.player(me), view.player(owner)), (Some(a), Some(b)) if a.team == b.team)
+}
+
+/// Whether `t` is still being built: no attack takes it, armed or by click, until it is finished (read from the
+/// executables, static).
+pub fn under_construction(t: &crate::view::UnitView) -> bool {
+    t.progress.is_some_and(|p| p < Fixed::ONE)
 }
 
 /// Whether `me` holds `owner` for an enemy (a stated relation, else another team).
@@ -352,7 +359,7 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
             .collect();
         return (!movers.is_empty()).then_some(Order::Move { units: movers, to: t.pos, queue: false, mode: None });
     }
-    let enemy = is_enemy(view, me, clicked_owner(db, view, t));
+    let enemy = !under_construction(t) && is_enemy(view, me, clicked_owner(db, view, t));
     let Some(db) = db else {
         // No content to vote with: an enemy is attacked, as before content.
         return enemy.then(|| Order::Attack { units: own.to_vec(), target });

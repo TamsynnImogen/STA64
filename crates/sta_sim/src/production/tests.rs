@@ -709,6 +709,96 @@ fn stop_on_the_unfinished_station_cancels_only_its_weld() {
     assert_eq!(dilithium(&sim), stock);
 }
 
+const EVERY_GAME: [sta_content::Profile; 6] = {
+    use sta_content::Profile::*;
+    [Native, Sta1Classic, Sta2Classic, Fo3, FleetOps4, Fo4]
+};
+
+/// The weld of `station` runs to its last tick and completes.
+fn finish_weld(sim: &mut Sim, station: EntityId) {
+    let weld = sim.production.welds.get_mut(station).unwrap();
+    weld.done = weld.ticks - 1;
+    sim.step(&[]);
+    assert_eq!(sim.unit(station).unwrap().progress, None);
+}
+
+/// The construction site is lost with its rig: without an explosion, and nothing is refunded.
+#[test]
+fn a_site_goes_with_its_rig() {
+    for profile in EVERY_GAME {
+        let (mut sim, rig, station) = welding_fixture_profile(profile);
+        let stock = dilithium(&sim);
+        assert!(sim.despawn(rig, None));
+        assert!(sim.unit(station).is_none(), "{profile:?}");
+        assert!(sim.production.is_empty(), "{profile:?}");
+        let events = sim.step(&[]).events;
+        assert!(events.iter().any(|e| matches!(e, SimEvent::Destroyed { id, cause: crate::event::Removal::Removed, .. } if *id == station)),
+            "{profile:?}: {events:?}");
+        assert_eq!(dilithium(&sim), stock, "{profile:?}");
+    }
+}
+
+#[test]
+fn a_site_sees_nothing_until_it_is_finished() {
+    for profile in EVERY_GAME {
+        let (mut sim, _, station) = welding_fixture_profile(profile);
+        let at = sim.unit(station).unwrap().pos;
+        let sees = |sim: &mut Sim| sim.step(&[]).view.sight.as_ref().unwrap().discs(P0).any(|d| d.x == at.x && d.z == at.z);
+        assert!(!sees(&mut sim), "{profile:?}");
+        finish_weld(&mut sim, station);
+        assert!(sees(&mut sim), "{profile:?}: finished");
+    }
+}
+
+#[test]
+fn a_site_recharges_no_shields_and_has_no_special_energy() {
+    for profile in EVERY_GAME {
+        let (mut sim, _, station) = welding_fixture_profile(profile);
+        let source = sim.content().unwrap().clone();
+        let mut content = ContentDb::builder().profile(profile).features(source.features().clone());
+        for unit in source.units() {
+            let mut unit = unit.clone();
+            if unit.odf == "fx_station" { unit.special_energy_max = Fixed::from_int(100); }
+            content = content.unit(unit);
+        }
+        for weapon in source.weapons() { content = content.weapon(weapon.clone()); }
+        sim.content = Some(Arc::new(content.build().unwrap()));
+        sim.units.get_mut(station).unwrap().shields.now[0] = Fixed::ONE;
+        for _ in 0..30 { sim.step(&[]); }
+        assert_eq!(sim.unit(station).unwrap().shields.now[0], Fixed::ONE, "{profile:?}");
+        assert_eq!(sim.specials.energy_of(station), None, "{profile:?}");
+        finish_weld(&mut sim, station);
+        for _ in 0..30 { sim.step(&[]); }
+        assert!(sim.unit(station).unwrap().shields.now[0] > Fixed::ONE, "{profile:?}: finished");
+        assert_eq!(sim.specials.energy_of(station), Some(Fixed::from_int(100)), "{profile:?}: finished");
+    }
+}
+
+/// No attack order takes a site, and a shot that reaches one all the same does nothing.
+#[test]
+fn a_site_is_no_target_and_takes_no_hit() {
+    for profile in EVERY_GAME {
+        let (mut sim, rig, station) = welding_fixture_profile(profile);
+        sim.units.get_mut(rig).unwrap().hull = [Fixed::from_int(1_000_000); 2];
+        let ahead = (Fixed::ZERO, Fixed::ONE);
+        let foe = sim.spawn_def(key(&sim, "fx_cruiser"), PlayerId(1), v(10, -300), ahead).unwrap();
+        let attack = |seq| cmd(PlayerId(1), seq, CommandKind::Order(Order::Attack { units: vec![foe], target: station }));
+        let out = sim.step(&[attack(0)]);
+        assert!(out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{profile:?}");
+        assert_eq!(sim.weapons.attack_of(foe), None, "{profile:?}");
+
+        let whole = |sim: &Sim| { let u = sim.unit(station).unwrap(); (u.hull[0], u.shields.now[0]) };
+        let before = whole(&sim);
+        sim.weapons.set_attack(foe, station);
+        for _ in 0..600 { sim.step(&[]); }
+        assert_eq!(whole(&sim), before, "{profile:?}");
+
+        finish_weld(&mut sim, station);
+        let out = sim.step(&[attack(1)]);
+        assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{profile:?}: finished");
+    }
+}
+
 #[test]
 fn moving_a_rig_cancels_its_deploy_with_a_refund() {
     let mut sim = game(true);

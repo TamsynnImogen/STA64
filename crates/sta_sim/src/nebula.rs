@@ -365,9 +365,9 @@ fn fraction(now: Fixed, max: Fixed) -> Fixed {
     if max < Fixed::from_f64(0.01) { Fixed::ZERO } else { now / max }
 }
 
-/// Craft and stations alive: the units a nebula acts on.
+/// Craft and finished stations alive: the units a nebula acts on.
 fn affected(u: &Entity) -> bool {
-    matches!(u.kind, EntityKind::Craft | EntityKind::Station) && u.hull[0] > Fixed::ZERO
+    matches!(u.kind, EntityKind::Craft | EntityKind::Station) && u.hull[0] > Fixed::ZERO && !u.is_unfinished()
 }
 
 /// What the tick's mid-step effects leave for later steps.

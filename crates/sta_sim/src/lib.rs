@@ -837,7 +837,7 @@ impl Sim {
                     !combat::weapons::takes_attack(&db, &self.units, c.player, id, *target)
                         && orders::missile_detonator::takes_attack(&db, &self.units, c.player, id, *target)
                 }).collect();
-                if !detonators.is_empty() && self.units.get(*target).is_some_and(|t| t.hull[1] > Fixed::ZERO && !t.flags.contains(view::UnitFlags::DYING)) {
+                if !detonators.is_empty() && self.units.get(*target).is_some_and(combat::weapons::attackable) {
                     for &id in &detonators {
                         self.weapons.set_attack(id, *target);
                     }

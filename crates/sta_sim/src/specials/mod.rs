@@ -1076,8 +1076,9 @@ impl Specials {
                 self.recloak.insert(id, n - 1);
             }
         }
-        // Pools start full and refill.
-        let ids: Vec<EntityId> = units.iter().map(|u| u.id).collect();
+        // Pools start full and refill. A station under construction has none until it is finished, when the
+        // originals make the building (read from the executables, static).
+        let ids: Vec<EntityId> = units.iter().filter(|u| !u.is_unfinished()).map(|u| u.id).collect();
         for &id in &ids {
             let Some((e, keeps)) = units
                 .get(id)
