@@ -1,4 +1,4 @@
-# PR #2953: point defence lasers take every shot aimed at their own side
+# PR #2953: Point defence lasers take every shot aimed at their own side
 
 Evidence grade per row in the last column.
 
