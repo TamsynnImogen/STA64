@@ -155,21 +155,29 @@ fn roots_cloaked_craft_show_themselves_for_an_ally_under_attack() {
     }
 }
 
-/// An attack without a target lifts the cloak in Roots only; one on a target does in every profile of the family.
+/// An attack without a target lifts a human's cloak in Roots only, and a computer's as soon as it has an enemy; one on
+/// a target does in every profile of the family.
 #[test]
-fn only_roots_decloaks_for_an_attack_without_a_target() {
+fn an_attack_without_a_target_decloaks_in_roots_and_for_a_computer_with_an_enemy() {
     for profile in FAMILY {
-        for free in [true, false] {
-            let mut sim = sim_of(profile, hard());
-            let c = put(&mut sim, "fx_cloaker", 1, v(0, 0));
-            run(&mut sim, &[cloak(1, c, true)], 40);
-            // It comes last: an idle craft would show itself for it.
-            let foe = put(&mut sim, "fx_frigate", 2, v(400, 0));
-            assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Cloaked), "{profile:?}");
-            let attack = if free { Order::AttackAny { units: vec![c] } } else { Order::Attack { units: vec![c], target: foe } };
-            run(&mut sim, &give(attack), 5);
-            let shown = sim.specials.cloak_state(c) != Some(CloakState::Cloaked);
-            assert_eq!(shown, !free || profile == Profile::Fo4, "{profile:?}, free: {free}");
+        for (control, computer) in [(hard(), true), (Control::Human, false)] {
+            for (free, near) in [(true, true), (true, false), (false, true)] {
+                let mut sim = sim_of(profile, control.clone());
+                let c = put(&mut sim, "fx_cloaker", 1, v(0, 0));
+                run(&mut sim, &[cloak(1, c, true)], 40);
+                // It comes last: an idle craft would show itself for it.
+                let foe = put(&mut sim, "fx_frigate", 2, v(if near { 400 } else { 20_000 }, 0));
+                assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Cloaked), "{profile:?}");
+                let attack = if free { Order::AttackAny { units: vec![c] } } else { Order::Attack { units: vec![c], target: foe } };
+                run(&mut sim, &give(attack), 5);
+                let shown = sim.specials.cloak_state(c) != Some(CloakState::Cloaked);
+                let what = format!("{profile:?}, computer: {computer}, free: {free}, near: {near}");
+                if near {
+                    assert_eq!(shown, !free || computer || profile == Profile::Fo4, "{what}");
+                } else if profile != Profile::Fo4 {
+                    assert!(!shown, "{what}");
+                }
+            }
         }
     }
 }

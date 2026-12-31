@@ -1503,7 +1503,8 @@ impl crate::Sim {
     /// state is: a craft inside an allied cloak aura (`enhanced`, ascending), one with a
     /// `cloakEnable` weapon, the Fleet Operations cloak whose weapons stay on (`disableWeapons`
     /// 0), and Roots' fire-from-cloak class. An attack without a target decloaks only in Roots
-    /// ([`cloak_rules::a_free_attack_decloaks`]). A held special order decloaks its craft the same way
+    /// ([`cloak_rules::a_free_attack_decloaks`]), and that of a computer's craft once it has an enemy
+    /// (STA64's own: it would stand cloaked before it without a shot). A held special order decloaks its craft the same way
     /// ([`Sim::held_special_decloaks`]).
     pub(crate) fn decloak_attackers(&mut self, db: &ContentDb, enhanced: &[EntityId]) {
         if !db.features().attack_decloaks || self.specials.cloak.is_empty() {
@@ -1515,6 +1516,8 @@ impl crate::Sim {
             .filter(|&id| self.held_special_decloaks(db, id)
                 || if self.attacks_without_a_target(id) {
                     cloak_rules::a_free_attack_decloaks(db.profile())
+                        || self.weapons.attack_of(id).is_some()
+                            && self.units.get(id).is_some_and(|u| self.a2_computer_seat(u.owner))
                 } else {
                     self.weapons.attack_of(id).is_some()
                 })

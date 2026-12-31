@@ -9,6 +9,7 @@ Armada II family. Evidence grade for every row unless it says otherwise: read fr
 | Formation behind a cloaked leader | A2, FO3, FO4, Roots | followers stay visible | a computer's followers cloak too | as above |
 | Cloaked computer craft on a move, itself or an ally in scanner range under attack | Roots | stays cloaked | decloaks | Roots' own change |
 | Attack without a target, fully cloaked | Roots | stays cloaked and does not fire | decloaks | Roots does not ask for a target; the other games do and keep the old rule |
+| Attack without a target, fully cloaked, of a computer player's craft that has picked an enemy | A2, FO3, FO4 | stays cloaked beside it and does not fire | decloaks and fires | ours: it stood beside its enemy for minutes |
 | Recloak wait of a Fleet Operations cloak that takes weapons and shields | FO3, FO4, Roots | applies to everyone | not to a computer's craft | the hooks leave it out |
 | Fleets of a computer player | A2, FO3, FO4, Roots | ships move one by one to the same point | they fly in formation, at warp too: sieges in formation file 1, the others in 2 (without a file, 2 is the built-in X) | the engines' formation numbers |
 | Spotter of a siege | A2, FO3, FO4, Roots | flies visibly | cloaks if it can, and goes to green alert | as the engines do |
