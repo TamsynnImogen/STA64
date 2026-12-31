@@ -123,7 +123,7 @@ impl SkirmishController {
         let Some(me) = view.player(seat) else { return };
         let mut taken: BTreeSet<EntityId> = view.colonies.iter().filter(|row| row.colonizer.is_some()).map(|row| row.id).collect();
         let mut going = Vec::new();
-        for ship in view.units.iter().filter(|unit| unit.owner == seat && finished(unit)) {
+        for ship in view.units.iter().filter(|unit| unit.owner == seat && finished(unit) && !unit.flags.contains(UnitFlags::DYING)) {
             let Some(def) = db.unit(ship.def).filter(|def| def.movement.max_speed > Fixed::ZERO && colony::is_colony_ship(&db, def)) else { continue };
             if view.is_special_forces(ship.id) || view.is_retreating(ship.id) || view.is_busy(ship.id) {
                 continue;

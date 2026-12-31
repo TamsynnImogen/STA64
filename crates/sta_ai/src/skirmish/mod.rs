@@ -125,7 +125,7 @@ const MINERS_PER_NODE: usize = 4;
 /// Build-list entries the resource plan covers: the current one and the two after it (read
 /// from the executables, static).
 const PLAN_WINDOW: usize = 3;
-/// Ticks after which an unanswered rig order is forgotten.
+/// Ticks after which an unanswered rig order is forgotten, unless the rig is still on its way.
 const RIG_TIMEOUT: Tick = 2700;
 /// Ticks after which a sent order is no longer waiting for a rejection.
 const SENT_KEEP: Tick = 300;
@@ -808,7 +808,14 @@ impl SkirmishController {
             }
         }
         self.sent.retain(|_, s| tick.saturating_sub(s.tick) < SENT_KEEP);
-        self.rig_jobs.retain(|_, (_, t, _)| tick.saturating_sub(*t) < RIG_TIMEOUT);
+    }
+
+    /// Forget the jobs of the builders that are gone (`own`: this seat's units) and those nothing came of. A builder
+    /// under way keeps its job however long the way is: a new order might send it elsewhere halfway.
+    fn forget_rig_jobs(&mut self, view: &WorldView, own: &BTreeSet<EntityId>) {
+        self.rig_jobs.retain(|id, (_, since, _)| {
+            own.contains(id) && (view.tick.saturating_sub(*since) < RIG_TIMEOUT || view.attrs.under_way.binary_search(id).is_ok())
+        });
     }
 
     fn issue(&mut self, tick: Tick, out: &mut Vec<Command>, units: Vec<EntityId>, order: Order, key: Option<OrderKey>, builder: Option<EntityId>) -> u32 {
@@ -923,7 +930,7 @@ impl SkirmishController {
         // A no-node Mine order (Armada II family) stays while the freighter lives.
         self.mining.retain(|id, node| ids.contains(id) && (*node == EntityId::NONE || known.contains_key(node)));
         self.queued.retain(|id, _| ids.contains(id));
-        self.rig_jobs.retain(|id, _| ids.contains(id));
+        self.forget_rig_jobs(view, &ids);
         self.scout_draws.retain(|id, _| ids.contains(id));
         self.waves.iter_mut().for_each(|w| w.members.retain(|m| ids.contains(m) && !repairing.contains(m)));
         self.waves.retain(|w| !w.members.is_empty());
