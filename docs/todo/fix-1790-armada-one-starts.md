@@ -2,4 +2,4 @@
 
 ## Follow-ups
 
-- [ ] #1790 Check how each Armada II family host sets a third resource level and whether each resource can reach its team maximum. Keep the independent Armada I controls specific to its profile.
+- [ ] #1790 Armada II, Fleet Operations 4 and Roots have three levels of starting resources: normal, lots and unlimited. The first two are amounts per race, the third gives every resource its team maximum (read from the executable, static; levels read from data). STA64 has two: add the third in the setup and in the lobby. Fleet Operations 3.x is not checked.

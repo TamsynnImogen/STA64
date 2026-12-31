@@ -149,7 +149,11 @@ Roots. A station of the build list goes up round the base of its row's
   base used last.
 - Before each station the seat drops the bases that have become too dangerous:
   too much lost or too much enemy strength there, and more than twice that of
-  the safest resource object.
+  the safest resource object. A base bears a few thousand points of lost
+  shields, base 0 far more. After the last base is given up, the next station
+  order founds base 0 again, so a seat never stops building.
+- A station listed in several rows is built that many times for each row, at
+  the row's own base.
 
 With the Fleet Operations hooks the base used last is also where the seat's
 `warpIn` reinforcements arrive ([Fleet Operations](../fleet-operations/)).

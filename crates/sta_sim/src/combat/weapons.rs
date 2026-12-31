@@ -545,6 +545,12 @@ impl Weapons {
         self.shots.len()
     }
 
+    /// Whether a projectile in flight is aimed at `target`.
+    #[cfg(test)]
+    pub(crate) fn flies_at(&self, target: EntityId) -> bool {
+        self.shots.iter().any(|shot| shot.target == target)
+    }
+
     /// An `Order::Special` (SIM-34, SIM-35): `slot` counts the unit's
     /// specials in hardpoint order. A point-defence slot is toggled here; any
     /// other goes to `specials`. Neither waits for the weapon's shot timer: a

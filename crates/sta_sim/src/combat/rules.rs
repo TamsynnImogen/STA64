@@ -301,21 +301,6 @@ impl TargetChoice {
     }
 }
 
-/// Whether a toggled point defence that runs on energy also takes shots at allies of its unit; else only those at the
-/// unit.
-pub(crate) fn point_defence_covers_allies(profile: Profile) -> bool {
-    match profile {
-        // S
-        Profile::Sta2Classic => true,
-        // ?
-        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
-        // Never asked: its own point defence takes any hostile shot in range (`Pd::nearest`).
-        Profile::Sta1Classic => false,
-        // ours
-        Profile::Native => false,
-    }
-}
-
 /// How an ordnance defence (the hooks' weapon class `ordnancedefenseweapon`) looks for shots, where the point defence runs on energy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OrdnanceDefence {

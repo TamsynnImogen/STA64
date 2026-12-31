@@ -5,8 +5,8 @@
 //! A seat keeps a table of numbered bases, each with a site, the object it was founded at and its own station grid
 //! ([`station_sites`](super::station_sites)). For each station it orders, in this order:
 //!
-//! 1. **Unsafe bases go.** A place's danger is what the strategic map holds there: the shields lost beyond those
-//!    destroyed, times 50, and a hundredth of the threat. A base is dropped when that is above 50 for base 0 and
+//! 1. **Unsafe bases go.** A place's danger is what the strategic map holds there: a two-thousandth of the
+//!    shields lost beyond those destroyed, and a hundredth of the threat. A base is dropped when that is above 50 for base 0 and
 //!    above 3 for the others, unless it is at most twice the danger of the safest resource object on the map.
 //! 2. **The number asked for** is the build-list row's (`m_base_num`). A mining station asked for at a base that
 //!    has one goes to the first free number instead.
@@ -16,6 +16,10 @@
 //!    Any other station founds none and stays with the current base.
 //! 4. **The point** is searched on the current base's grid; with none free, on the next base's, and so on round the
 //!    table. With none free anywhere nothing is ordered.
+//!
+//! STA64's own: with every base dropped the original orders nothing until a starbase, mining or trading station founds
+//! one again, and may stop building for good. Here the next station order founds base 0 again as at the start, in danger
+//! or not (`docs/DIFFERENCES.md`).
 //!
 //! A planet's base lies its radius and `cfgPLANET_BASE_BUILD_BUFFER` from its centre, in a direction drawn from the
 //! planner's own numbers. The planet is the one nearest the first base; the engine stops looking at the first planet,
@@ -28,7 +32,7 @@
 //! fly to (`sta_sim`'s `base_sites`), so the planner reports it. What the hooks read once every base was dropped is
 //! not established; the last site reported then stays.
 //!
-//! STA64's own: a station's height is that of the object its base was founded at; the original draws one for most.
+//! STA64's own too: a station's height is that of the object its base was founded at; the original draws one for most.
 
 use serde::{Deserialize, Serialize};
 use sta_content::resources::{DILITHIUM, LATINUM, METAL, SLOTS};
@@ -128,7 +132,11 @@ impl SkirmishController {
     /// Works the table for the station `what` that `builder` is about to be ordered to build for base `number`.
     pub(super) fn choose_base(&mut self, rules: BaseRules, view: &WorldView, own: &[Own], builder: &Own, what: ContentKey, number: usize) {
         let db = std::sync::Arc::clone(&self.cfg.content);
+        let without_a_base = self.base_sites.count > 0 && self.base_sites.founded.is_empty();
         self.drop_unsafe_bases(&db, view);
+        if without_a_base {
+            self.found_first_base(rules, &db, own, builder);
+        }
         let mining = class_is(&db, what, "mining");
         let mut number = number;
         if mining && let Some(site) = self.base_sites.founded.get(&number).map(|base| base.site) {
@@ -145,10 +153,7 @@ impl SkirmishController {
             return;
         }
         if self.base_sites.count == 0 {
-            let start = own.iter().filter(|o| class_is(&db, o.def, "starbase"))
-                .min_by_key(|o| -> (Fixed, EntityId) { (dist(o.pos, builder.pos), o.id) })
-                .unwrap_or(builder);
-            self.base_sites.found(rules, 0, start.pos, start.id);
+            self.found_first_base(rules, &db, own, builder);
         }
         // A trading station founds as a mining station does, but does not count as one of a base's.
         let site = if class_is(&db, what, "starbase") {
@@ -161,6 +166,14 @@ impl SkirmishController {
         if let Some((founder, at)) = site {
             self.base_sites.found(rules, number, at, founder);
         }
+    }
+
+    /// Base 0, at the side's starbase nearest the builder, else at the builder.
+    fn found_first_base(&mut self, rules: BaseRules, db: &ContentDb, own: &[Own], builder: &Own) {
+        let start = own.iter().filter(|o| class_is(db, o.def, "starbase"))
+            .min_by_key(|o| -> (Fixed, EntityId) { (dist(o.pos, builder.pos), o.id) })
+            .unwrap_or(builder);
+        self.base_sites.found(rules, 0, start.pos, start.id);
     }
 
     /// The first free point for the station `what`: on the current base's grid, else on the next base's that has one.
@@ -205,7 +218,7 @@ impl SkirmishController {
     /// How bad the place is, zero or below (0: no danger, or no strategic map).
     fn place_danger(&self, at: Vec3) -> Fixed {
         self.strategic.as_ref().map_or(Fixed::ZERO, |map| {
-            map.death_differential_at(at).min(Fixed::ZERO) * Fixed::from_int(50) - map.threat_at(at) / Fixed::from_int(100)
+            map.death_differential_at(at).min(Fixed::ZERO) / Fixed::from_int(2000) - map.threat_at(at) / Fixed::from_int(100)
         })
     }
 

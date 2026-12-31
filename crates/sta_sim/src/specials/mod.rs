@@ -240,8 +240,8 @@ pub fn point_defence_slot(db: &ContentDb, u: &UnitDef) -> Option<u8> {
 }
 
 /// Whether the pool holds enough energy to switch on a toggleable PD weapon.
-/// Switching off does not require energy. The Armada II family asks the full `specialEnergyCost` of every
-/// point defence class (read from the executable and the hooks, static).
+/// Switching off does not require energy. Armada I and the Armada II family ask the full `specialEnergyCost`
+/// of every point defence class (read from the executable and the hooks, static).
 pub fn point_defence_has_energy(db: &ContentDb, weapon: &WeaponDef, energy: Option<Fixed>) -> bool {
     match energy {
         Some(energy) if db.weapon_features(weapon).pd_debt_timer || rules::special_gate(db.profile()).point_defence_full_cost => {

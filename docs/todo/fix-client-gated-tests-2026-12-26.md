@@ -5,7 +5,6 @@
 - [ ] HUD checks that run on stock Armada II only and have no counterpart for Fleet Operations and Roots, whose sheets are laid out differently: the base's builder card, the construction ship's crew and officers, the meter while it builds, the price tooltip of a station button (`stock/gpu.rs`). Armada I has its own price tooltip test, the other three are missing there as well.
 - [ ] Armada I: no test draws the build queue and the cargo bar from an install; `installed_status_queue_and_cargo_render_and_clear` is about the cards of the Armada II family.
 - [ ] Roots and Fleet Operations: the drawn check that a moon shows no highlight (`moon_gpu.rs`) uses the original games' moon model and skips there; pick a resource moon of the install instead.
-- [ ] Roots: the string table can lack the officer word of a build cost. STA64 then writes its own word; what the original draws there is not known.
 - [x] Armada II smooth flight: the mounted attitude test checks pitch, banking and arrival on powered craft, and verifies that a craft authored without engines remains level and stationary. Both paths retain the snapshot comparison.
 - [ ] Roots: `colony_lights_frames_on_a_stock_map` skips there, because the map it takes has no planet with two ground hemispheres; let it look for a map that has one.
 - [x] Native in-game graphics options fit above Back at 800×600. Verified the GPU capture and the size matrix through UHD (#2904).

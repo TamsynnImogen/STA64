@@ -717,3 +717,37 @@ fn a_flyby_run_goes_with_its_target_when_it_is_removed() {
         assert_eq!(restored.digest(), sim.digest(), "kill {kill}");
     }
 }
+
+/// An all-out attack names enemy stations the team saw once and no longer sees: the attacker keeps such an order,
+/// flies there and opens fire.
+#[test]
+fn a_station_out_of_sight_is_flown_to_and_fired_at() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let base = db(profile, Some(1100));
+        let mut station = base.unit(base.key("st_target").unwrap()).unwrap().clone();
+        station.odf = "st_station".into();
+        station.class = sta_content::ClassLabel::new("starbase");
+        let mut builder = ContentDb::builder().profile(profile).features(profile.features()).unit(station);
+        for w in base.weapons() {
+            builder = builder.weapon(w.clone());
+        }
+        for u in base.units() {
+            builder = builder.unit(u.clone());
+        }
+        let mut sim = sim(builder.build().unwrap().with_rules(base.rules().clone()));
+        let db = Arc::clone(sim.content.as_ref().unwrap());
+        let ship = sim.spawn_def(db.key("st_destroy").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+        let target = sim.spawn_def(db.key("st_station").unwrap(), PlayerId(2), v(0, 3000), AHEAD).unwrap();
+        sim.step(&[]);
+        assert!(!sim.view().visible_to(PlayerId(1)).iter().any(|u| u.id == target), "{profile:?}: out of sight");
+        let order = Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![ship], target }) };
+        let out = sim.step(&[order]);
+        assert!(!out.events.iter().any(|e| matches!(e, crate::SimEvent::Rejected { .. })), "{profile:?}");
+        let fired = (0..30 * 90).any(|_| {
+            let out = sim.step(&[]);
+            assert_eq!(sim.weapons.attack_of(ship), Some(target), "{profile:?}: the order stands");
+            out.events.iter().any(|e| matches!(e, crate::SimEvent::Fired { shooter, .. } if *shooter == ship))
+        });
+        assert!(fired, "{profile:?}");
+    }
+}
