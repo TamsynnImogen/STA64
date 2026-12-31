@@ -264,6 +264,7 @@ impl LoadScreenCfg {
             ],
             vertical: odf.bool(KEY_BAR_VERTICAL).unwrap_or(false),
             invert: odf.bool(KEY_BAR_INVERT).unwrap_or(false),
+            margin: None,
         };
         let l = TipLayout::default();
         let tip_layout = TipLayout {

@@ -79,7 +79,9 @@ pub(crate) fn directors_caption(data: &ScreenData, options: &GameOptions, string
 
 /// The options a setup of `data` starts with.
 pub(crate) fn defaults(data: &ScreenData) -> GameOptions {
-    GameOptions { armada_one_start: super::a1_start::initial(&data.content), ..GameOptions::default() }
+    let mut options = GameOptions::default();
+    options.armada_one_start = super::a1_start::initial(&data.content);
+    options
 }
 
 /// Carries out `act` on `options` if it is one of the match options, and nothing where the mounted
