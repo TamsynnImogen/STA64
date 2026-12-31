@@ -120,7 +120,7 @@ fn another_player_who_is_out_gets_a_line_where_the_game_has_one() {
     for profile in Profile::ALL {
         for (setup, objective) in matches {
             let mut app = app(profile);
-            let mut view = app.world().resource::<SimLink>().curr().clone();
+            let mut view = (**app.world().resource::<SimLink>().curr()).clone();
             setup(&mut view);
             app.insert_resource(SimLink::new(Box::new(Still(std::sync::Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(1)));
             for player in [1, 2] {
