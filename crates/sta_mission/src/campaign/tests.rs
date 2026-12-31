@@ -527,7 +527,7 @@ mod header_start {
         let setup = map_setup(MapDef::empty(), db, 3);
         let mut sim = Sim::from_setup(&setup);
         let reader: ScriptReader = Arc::new(|p| (p == "m.lua").then(Vec::new));
-        let mut rt = launch_runtime_with_start("m.lua", reader, 3, (PlayerId(0), PlayerNumbering::ArmadaTeams), &setup, &sim, Vec::new(), Vec::new(), start).unwrap();
+        let mut rt = launch_runtime_with_start("m.lua", reader, 3, (PlayerId(0), PlayerNumbering::ArmadaTeams), &setup, &sim, Default::default(), Vec::new(), start).unwrap();
         let mut view = (*sim.view()).clone();
         for _ in 0..3 {
             let mut out = Vec::new();
@@ -676,4 +676,20 @@ fn empty_replacement_keeps_the_native_book_and_native_rows_can_inherit_maps() {
     let book = CampaignBook::load(&subset, ShellLayout::Armada2);
     assert_eq!(book.campaigns.len(), 1);
     assert_eq!(book.campaigns[0].missions[0].bzn, "syn_fed02.bzn");
+}
+
+/// A map path of type 2 is a loop, in both games' maps; of two paths with one label the first
+/// counts, and its other types are one-way.
+#[test]
+fn the_maps_looping_paths_are_named() {
+    let point = vec![[1.0, 2.0, 3.0]];
+    let path = |label: &str, path_type: u32| sta_bzn::MapPath { label: label.into(), points: point.clone(), path_type, ..Default::default() };
+    let map = sta_bzn::Map {
+        paths: vec![path("ring", 2), path("way", 0), path("belt", 3), path("way", 2), path("ring", 0)],
+        ..Default::default()
+    };
+    let paths = MapPaths::of(map);
+    assert_eq!(paths.looped, ["ring"]);
+    assert_eq!(paths.points.iter().map(|(label, _)| label.as_str()).collect::<Vec<_>>(), ["ring", "way", "belt", "way", "ring"]);
+    assert_eq!(paths.points[0].1, point);
 }

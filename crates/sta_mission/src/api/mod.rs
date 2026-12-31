@@ -310,6 +310,8 @@ pub struct MissionConfig {
     pub regions: Vec<sta_content::Region>,
     /// The map's named paths in file order, `(label, points)`, for `A2.paths` (CON-47).
     pub paths: Vec<(String, Vec<[f32; 3]>)>,
+    /// The labels of the paths the map marks as loops: `Goto` along one is a patrol of it.
+    pub looped_paths: Vec<String>,
     /// The map's bounds, `(min, max)`, for `IsShipAliveAndOffMap`; `None` when the
     /// host does not pass them (the call then raises).
     pub map_bounds: Option<(sta_core::Vec3, sta_core::Vec3)>,
@@ -434,6 +436,7 @@ pub(crate) struct Ctx {
     pub region_labels: Vec<sta_content::RegionLabel>,
     pub regions: Vec<sta_content::Region>,
     pub paths: Vec<(String, Vec<[f32; 3]>)>,
+    pub looped_paths: Vec<String>,
     pub map_bounds: Option<(sta_core::Vec3, sta_core::Vec3)>,
     pub view: WorldView,
     pub events: Vec<SimEvent>,
@@ -596,6 +599,7 @@ impl Ctx {
             region_labels: cfg.region_labels,
             regions: cfg.regions,
             paths: cfg.paths,
+            looped_paths: cfg.looped_paths,
             map_bounds: cfg.map_bounds,
             label_gaps: label_gap::LabelGaps::default(),
             view,

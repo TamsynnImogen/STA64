@@ -65,7 +65,7 @@ use sta_content::{ContentDb, MapDef, Races};
 use sta_core::{PlayerId, TICK_HZ};
 use sta_mission::api::PlayerNumbering;
 use sta_mission::map_labels::{LabelGap, LabelKind, read_map_label_gaps};
-use sta_mission::campaign::{Campaign, CampaignBook, CampaignMission, MissionHost, ScriptReader, launch_runtime_with_bridge_mode, map_setup, read_map_paths, resolved_script, scan_outcome};
+use sta_mission::campaign::{Campaign, CampaignBook, CampaignMission, MapPaths, MissionHost, ScriptReader, launch_runtime_with_bridge_mode, map_setup, read_map_paths, resolved_script, scan_outcome};
 use sta_mission::catch_up::Trace;
 use sta_mission::runtime::MissionRuntime;
 use sta_sim::command::Command;
@@ -107,7 +107,7 @@ pub struct MissionLaunch {
     reader: ScriptReader,
     seat: (PlayerId, PlayerNumbering),
     /// The map's named paths for `A2.paths`.
-    paths: Vec<(String, Vec<[f32; 3]>)>,
+    paths: MapPaths,
     /// Labels of the map's scenery props, which no sim object carries.
     scenery: Vec<LabelGap>,
     /// The AIPs the script may load (AI-06).
@@ -249,7 +249,7 @@ impl MissionLaunch {
             campaign: self.campaign.clone(), mission: self.mission, began: false, outcome: None,
             close_at: None, leaving: false, errors_seen: 0, blocked: None,
         });
-        commands.insert_resource(crate::input::camera_cinematic::ScenePaths(self.paths.clone()));
+        commands.insert_resource(crate::input::camera_cinematic::ScenePaths(self.paths.points.clone()));
         commands.insert_resource(self.clone());
         commands.insert_resource(crate::sim_link::SimHeld);
     }
@@ -445,7 +445,7 @@ fn begin_mission(run: Option<ResMut<MissionRun>>, launch: Option<Res<MissionLaun
     run.began = true;
     // The cineractive camera plays the same map paths the script's shots name (UI-36).
     if let Some(mut p) = paths {
-        p.0 = launch.paths.clone();
+        p.0 = launch.paths.points.clone();
     }
     began.write(MissionBegan { map: launch.bzn.clone() });
     if let Some(mut v) = view {
@@ -679,7 +679,7 @@ impl MissionHost for ClientHost {
         resolved_script(mission, Arc::new(move |p| vfs.read(p).and_then(Result::ok)))
     }
 
-    fn map_paths(&self, _: &Campaign, mission: &CampaignMission) -> Vec<(String, Vec<[f32; 3]>)> {
+    fn map_paths(&self, _: &Campaign, mission: &CampaignMission) -> MapPaths {
         read_map_paths(&self.vfs, &mission.bzn)
     }
 
