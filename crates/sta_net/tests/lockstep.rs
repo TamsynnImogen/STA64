@@ -660,7 +660,10 @@ fn dropping_a_silent_seat_lets_the_rest_play_on() {
             then: then.clone(),
         });
         if let DropChoice::AiTakeover(_) = then {
-            // The host's AI now speaks for the seat from the next record on.
+            // The host's AI now speaks for the seat from the next record on. The record that
+            // drops the seat also makes it a computer's seat in the sim.
+            let seq = r.next_seq(PlayerId(2));
+            r.peers[0].submit(Command { player: PlayerId(2), seq, kind: CommandKind::ComputerTakesOver });
             let seq = r.next_seq(PlayerId(2));
             let unit = r.peers[0]
                 .sim()
@@ -711,6 +714,14 @@ fn dropping_a_silent_seat_lets_the_rest_play_on() {
                 .iter()
                 .any(|l| l.command.player == PlayerId(2) && l.tick > u64::from(last) * 3);
             assert!(applied, "the taken-over seat's command was not applied");
+        }
+        // The seat is a computer's on every peer from the same tick, or on none.
+        let taken_over_at = |r: &Room, i: usize| r.peers[i].replay().commands.iter().find(|l| l.command.kind == CommandKind::ComputerTakesOver).map(|l| l.tick);
+        let taken_over = matches!(then, DropChoice::AiTakeover(_));
+        for i in 0..2 {
+            assert_eq!(r.peers[i].sim().view().ai_seats.contains(&PlayerId(2)), taken_over, "peer {i}");
+            assert_eq!(taken_over_at(&r, i).is_some(), taken_over, "peer {i}");
+            assert_eq!(taken_over_at(&r, i), taken_over_at(&r, 0), "peer {i}");
         }
     }
 }

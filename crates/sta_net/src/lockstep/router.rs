@@ -147,8 +147,9 @@ pub enum RouterEvent {
     /// A scheduled change took effect at `turn`.
     Scheduled { turn: u32, change: Scheduled },
     /// A seat was dropped: its records after `last_turn` do not exist.
-    /// `then` says what must follow in the sim; elimination has no command
-    /// yet (docs/NET.md, open question 9), so the layer above decides.
+    /// `then` says what must follow in the sim, which the layer above does: for a takeover
+    /// the host sends `CommandKind::ComputerTakesOver` in the same record and then runs the
+    /// seat's computer player; elimination has no command (docs/NET.md, open question 9).
     SeatDropped {
         slot: PlayerId,
         last_turn: u32,

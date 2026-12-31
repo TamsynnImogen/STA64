@@ -169,7 +169,9 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 122 appends `Order::StopKeepingQueue`, tag 40, a stop that leaves a producer its builds.
 /// 123 appends the match options `GameOptions::ferengi` and `auto_special_weapons` and the third
 /// level of `StartingResources`.
-pub const PROTOCOL_VERSION: u16 = 123;
+/// 124 appends `CommandKind::ComputerTakesOver`, tag 13, the computer player that plays on for a
+/// seat the host dropped.
+pub const PROTOCOL_VERSION: u16 = 124;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -808,6 +810,12 @@ impl TurnCommands {
             // And the craft it blows up.
             if matches!(c.kind, CommandKind::Scuttle(_)) && !is_host {
                 return Err(ProtoError::Authority("scuttled craft from a non-host"));
+            }
+            // A computer player takes a seat over on the host's word only, with that seat's drop
+            // (which is what lets the host speak for it), and never the host's own seat: the
+            // host leaving ends the match.
+            if matches!(c.kind, CommandKind::ComputerTakesOver) && (!is_host || c.player == sender) {
+                return Err(ProtoError::Authority("computer takeover from a non-host or of the host's own seat"));
             }
             // The game speed is the session's: the host's mission script or the host's own speed
             // control sets it, never a peer and never the host in another seat's name.
@@ -2451,7 +2459,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 123);
+        assert_eq!(PROTOCOL_VERSION, 124);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -3065,6 +3073,22 @@ mod tests {
         assert_eq!(
             as_peer(vec![scuttle(1)]).authorize(PlayerId(1), false, speaks),
             Err(ProtoError::Authority("scuttled craft from a non-host"))
+        );
+        // A computer takes a seat over on the host's word, for a seat the host speaks for: not a
+        // peer for its own seat, not the host for its own, not the host for a seat it does not hold.
+        let takeover = |seat| Command { player: PlayerId(seat), seq: 1, kind: CommandKind::ComputerTakesOver };
+        assert_eq!(as_host(vec![takeover(3)]).authorize(PlayerId(0), true, |p| p == PlayerId(3)), Ok(()));
+        assert_eq!(
+            as_peer(vec![takeover(1)]).authorize(PlayerId(1), false, speaks),
+            Err(ProtoError::Authority("computer takeover from a non-host or of the host's own seat"))
+        );
+        assert_eq!(
+            as_host(vec![takeover(0)]).authorize(PlayerId(0), true, speaks),
+            Err(ProtoError::Authority("computer takeover from a non-host or of the host's own seat"))
+        );
+        assert_eq!(
+            as_host(vec![takeover(3)]).authorize(PlayerId(0), true, |_| false),
+            Err(ProtoError::Authority("command for a seat the sender does not hold"))
         );
         // The game speed: the host's script or the host's own control sets it; a peer may not,
         // nor the host in another seat's name.
