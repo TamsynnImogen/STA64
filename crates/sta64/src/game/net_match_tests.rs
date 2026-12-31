@@ -430,6 +430,41 @@ fn a_networked_link_has_no_replay_but_the_log_gets_the_map_and_seat_races() {
     }
 }
 
+/// What the link shows of a game beside the view, and what the sim under it answers now.
+type Lists = (Vec<sta_sim::production::view::ProductionView>, Vec<sta_sim::economy::view::CargoView>, Vec<sta_sim::economy::view::NodeView>, Vec<sta_sim::combat::damage::SystemView>, Vec<sta_sim::combat::weapons::WeaponWait>, Vec<Option<sta_sim::Fixed>>, Vec<sta_sim::economy::recycle::RecycleView>);
+
+fn lists_of_link(link: &SimLink) -> Lists {
+    let ids: Vec<EntityId> = link.curr().units.iter().map(|u| u.id).collect();
+    (link.production().to_vec(), link.cargo().to_vec(), link.nodes().to_vec(), link.systems().to_vec(), ids.iter().flat_map(|&id| link.weapon_waits(id).cloned()).collect(), ids.iter().map(|&id| link.impulse_cap(id)).collect(), link.recycling().to_vec())
+}
+
+fn lists_of_sim(sim: &Sim) -> Lists {
+    let caps = sta_sim::WorldSource::view(sim).units.iter().map(|u| sta_sim::WorldSource::impulse_caps(sim).into_iter().find(|row| row.0 == u.id).map(|row| row.1)).collect();
+    (sim.production_view(), sim.cargo_view(), sim.node_view(), sim.system_view(), sim.weapon_waits(), caps, sim.recycle_view())
+}
+
+#[test]
+fn a_networked_link_shows_the_lists_of_its_sim() {
+    let _one = one_at_a_time();
+    let (r, dir) = (fast_relay(), tmp("lists"));
+    let mut apps = launch(&r, 1, 0, &[], &opts(&dir));
+    run_to(&mut apps, 60);
+    // A ship of the host's sim gets its sensors switched off, so the sim lists a system row. Only this
+    // peer applies it; the lists are compared in the update that ran the tick, before any peer notices.
+    let cruiser = net_data().content.key("fx_cruiser").unwrap();
+    let ship = apps[0].world().resource::<SimLink>().curr().units.iter().find(|u| u.owner == PlayerId(0) && u.def == cruiser).expect("a ship of the host").id;
+    game(&apps[0]).inject(Fault::Inject(Command { player: PlayerId::SCRIPT, seq: 9_000_001, kind: CommandKind::Edit(Edit::Subsystem(ship, sta_sim::command::Subsystem::Sensors, false)) }));
+    until(&mut apps, "the host's sim lists the switched-off system", |a| game(&a[0]).read(|s| !s.peer().sim().system_view().is_empty()));
+    let link = apps[0].world().resource::<SimLink>();
+    let sim_lists = game(&apps[0]).read(|s| {
+        assert_eq!(link.curr().tick, s.peer().tick(), "the link stepped with the peer");
+        lists_of_sim(s.peer().sim())
+    });
+    assert_eq!(sim_lists.3.iter().map(|row| (row.entity, row.on[4])).collect::<Vec<_>>(), vec![(ship, false)]);
+    assert!(!sim_lists.5.iter().all(Option::is_none), "the ships have speed limits");
+    assert_eq!(lists_of_link(link), sim_lists);
+}
+
 #[test]
 fn three_clients_play_in_step() {
     let _one = one_at_a_time();

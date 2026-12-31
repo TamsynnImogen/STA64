@@ -202,6 +202,7 @@ impl Rail {
 }
 
 impl WorldSource for ScriptedSource {
+    crate::stateless_source!();
     fn step(&mut self, _commands: &[Command]) -> TickOutput {
         self.tick += 1;
         TickOutput { view: Arc::new(self.view_at(self.tick)), events: self.events_at(self.tick) }
@@ -275,6 +276,7 @@ impl ViewLog {
 }
 
 impl WorldSource for ViewLog {
+    crate::stateless_source!();
     fn step(&mut self, _commands: &[Command]) -> TickOutput {
         match self.ticks.get(self.next) {
             Some(out) => {
