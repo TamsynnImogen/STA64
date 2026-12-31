@@ -956,18 +956,15 @@ mod tests {
     #[test]
     fn a_shockwave_named_directly_is_its_own_ring() {
         let files = [
-            ("ship", "classLabel = \"craft\"\nfireball = \"boom\"\nselfDestruct = \"ring\"\n"),
+            ("ship", "classLabel = \"wingman\"\nunitName = \"Ship\"\nfireball = \"boom\"\nselfDestruct = \"ring\"\n"),
             ("boom", "classLabel = \"fireballexplode\"\nshockwave = \"other\"\n"),
             ("ring", "classLabel = \"shockwavexplode\"\nrays = 4\n"),
             ("other", "classLabel = \"shockwavexplode\"\nrays = 8\n"),
         ];
-        let stems: Vec<_> = files.iter().map(|(name, _)| (*name).to_owned()).collect();
         for profile in Profile::ALL {
-            let mut read = |name: &str, _: usize| {
-                let name = name.to_ascii_lowercase();
-                files.iter().find(|(stem, _)| name == format!("{stem}.odf")).map(|(_, body)| (*body).to_owned())
-            };
-            let (db, _) = crate::odf::load_with(profile, &crate::Overrides::default(), &stems, &mut read).unwrap();
+            let (db, _) = crate::odf::load_with(profile, &crate::Overrides::default(), &["ship".into()], &mut |file, version| {
+                (version == 0).then(|| files.iter().find(|(key, _)| *key == file.trim_end_matches(".odf")).map(|(_, body)| (*body).to_owned())).flatten()
+            }).unwrap();
             let rays = |name: &str| db.explosions().explosion(name).and_then(|x| db.explosions().ring_of(x)).and_then(|w| w.rays);
             assert_eq!(rays("boom"), Some(8), "{profile:?}");
             assert_eq!(rays("ring"), profile.is_armada2().then_some(4), "{profile:?}");

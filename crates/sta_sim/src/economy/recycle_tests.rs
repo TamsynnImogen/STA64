@@ -86,11 +86,11 @@ fn in_place_it_takes_the_deconstruct_share_of_build_time_and_returns_the_race_fr
     let mut w = world(d, 600);
     let (ship, before) = (w.ship, [w.stock(0), w.stock(2), w.stock(3)]);
     assert!(!rejected(&w.order(vec![ship], None)));
-    // 300 build ticks x 0.67 (no header: stock A2's) = 201 ticks.
+    // 300 build ticks x 0.67 (no header: stock A2's): 0.67 in fixed point is a hair less, so 200 whole ticks.
     w.run(195);
     assert!(w.sim.unit(ship).is_some(), "still recycling");
     let row = w.sim.recycle_view()[0];
-    assert_eq!((row.unit, row.ticks), (ship, 201));
+    assert_eq!((row.unit, row.ticks), (ship, 200));
     assert!((1..=7).contains(&row.left), "{row:?}");
     w.run(10);
     assert!(w.sim.unit(ship).is_none(), "gone after the recycle time");

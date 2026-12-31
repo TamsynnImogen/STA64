@@ -944,6 +944,18 @@ mod tests {
         assert!(!at_home(sim.units.get(ship).unwrap().pos, home));
     }
 
+    /// A match set up without Ferengi sends no marauder in; the station's trader comes all the same.
+    #[test]
+    fn without_ferengi_only_the_trader_arrives() {
+        for off in [false, true] {
+            let (mut sim, _, _) = scenario();
+            sim.match_switches.ferengi_off = off;
+            sim.step(&[]);
+            let arrived = |role| sim.ferengi.actors.iter().filter(|(_, r)| **r == role).count();
+            assert_eq!((arrived(FerengiRole::Scavenger), arrived(FerengiRole::Trader)), (usize::from(!off), 1));
+        }
+    }
+
     /// One pushed off its home goes to the next station from where it is.
     #[test]
     fn a_free_trader_need_not_be_at_home() {

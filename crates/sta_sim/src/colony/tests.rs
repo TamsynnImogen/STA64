@@ -1321,6 +1321,7 @@ fn a_derelict_takes_no_colonize_order_and_stops_colonizing() {
     let planet = spawn(&mut sim, "fx_pl_h", NEUTRAL, at(0, 0));
     let ship = spawn(&mut sim, "fx_colony", PlayerId(0), at(300, 0));
     assert!(colonize(&mut sim, 0, ship, planet));
+    sim.units.get_mut(ship).unwrap().crew = Some([Fixed::ZERO, n(200)]);
     sim.subsystems.edit(ship, |r| r.derelict = true);
     run(&mut sim, 1);
     assert!(sim.colonies().process(ship).is_none());
