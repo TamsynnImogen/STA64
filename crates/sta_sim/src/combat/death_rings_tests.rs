@@ -79,8 +79,10 @@ fn a_death_shockwave_starts_after_its_delay_and_ends_at_its_radius() {
         let (near, far) = (put(&mut sim, "buoy", 60), put(&mut sim, "buoy", 160));
         assert!(sim.despawn(ship, None));
         let hits = struck(&mut sim, &[near, far]);
-        // The delay is 15 ticks, the ring grows 20 a tick: past 60 in its fourth update, 100 in its fifth.
-        assert_eq!(hits, [vec![19, 20], vec![]], "{profile:?}");
+        // The ship dies between two ticks, which counts as a death in the tick to come, the first of these. The delay
+        // is 15 ticks, so the ring's first update is in the 17th. It grows 20 a tick: past 60 in its fourth update,
+        // 100 in its fifth.
+        assert_eq!(hits, [vec![20, 21], vec![]], "{profile:?}");
         assert!(sim.death_rings.rings.is_empty(), "{profile:?}: over");
     }
 }
