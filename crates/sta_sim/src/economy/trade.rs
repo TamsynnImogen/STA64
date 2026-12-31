@@ -649,17 +649,36 @@ impl Economy {
     }
 
     /// Traders in a berth line for [`Economy::fill_berth_rows`]: `(station, waiting, joined, id)`.
+    /// A visit that ended in the last step still counts as docked; from the next one the berth
+    /// reads empty, although STA64 keeps it for the trader until that has flown clear.
     pub(super) fn trade_lines(&self) -> impl Iterator<Item = (EntityId, bool, u64, EntityId)> + '_ {
-        self.traders.iter().filter_map(|(id, trader)| {
-            let dock = trader.dock?;
+        let docked = self.traders.iter().filter_map(|(id, trader)| {
+            let dock = trader.dock.filter(|dock| !matches!(dock.phase, Some(Phase::Depart(_))))?;
             Some((dock.station, dock.phase.is_none(), dock.joined?, id))
-        })
+        });
+        docked.chain(self.trade_exits.iter().map(|&(station, trader)| (station, false, 0, trader)))
+    }
+
+    /// The visits that ended in the last step, `(station, trader)`, for a snapshot.
+    pub(crate) fn trade_exit_rows(&self) -> &[(EntityId, EntityId)] {
+        &self.trade_exits
+    }
+
+    /// `None` unless each row names two units in the match, the traders ascending.
+    pub(crate) fn restore_trade_exits(&mut self, rows: Vec<(EntityId, EntityId)>, units: &Entities) -> Option<()> {
+        if rows.windows(2).any(|w| w[0].1 >= w[1].1)
+            || !rows.iter().all(|&(station, trader)| units.contains(station) && units.contains(trader))
+        {
+            return None;
+        }
+        self.trade_exits = rows;
+        Some(())
     }
 
     /// The trade parts of the mission rows: the phase of the trader holding a trade berth (the
-    /// engine's docking state, read from the executable, static: 1 load, 2 unload, 3 leave; 0
-    /// otherwise, as the engine resets it when a trader leaves) and the Ferengi trader each
-    /// station awaits, from its dispatch until its unloading is done.
+    /// engine's docking state, read from the executable, static: 1 load, 2 unload, 3 for one
+    /// update as the visit ends; 0 otherwise) and the Ferengi trader each station awaits, from
+    /// its dispatch until its unloading is done.
     pub(super) fn fill_trade_rows(&self, units: &Entities, rows: &mut BTreeMap<EntityId, crate::view::ProducerRow>) {
         for (id, trader) in self.traders.iter() {
             if !units.contains(id) {
@@ -669,8 +688,7 @@ impl Economy {
                 let state = match dock.phase {
                     Some(Phase::Load) => 1,
                     Some(Phase::Unload) => 2,
-                    Some(Phase::Depart(_)) => 3,
-                    None => 0,
+                    Some(Phase::Depart(_)) | None => 0,
                 };
                 if state != 0 {
                     crate::view::ProducerRow::entry(rows, dock.station).docking_state = state;
@@ -678,6 +696,11 @@ impl Economy {
             }
             if let Some(station) = trader.destination.filter(|&s| trader.route == Some(Route::Visiting) && units.contains(s)) {
                 crate::view::ProducerRow::entry(rows, station).ferengi.get_or_insert(id);
+            }
+        }
+        for &(station, trader) in &self.trade_exits {
+            if units.contains(station) && units.contains(trader) {
+                crate::view::ProducerRow::entry(rows, station).docking_state = 3;
             }
         }
     }
@@ -706,6 +729,7 @@ impl Economy {
         step: TradeStep<'_>,
         rng: &mut Rng,
     ) {
+        self.trade_exits.clear();
         if self.traders.is_empty() {
             return;
         }
@@ -923,6 +947,7 @@ impl Economy {
         // The original output queue sends resource cargo to the station's
         // rally point and lets commercial traders proceed directly (static).
         if dock.phase.is_none() {
+            self.trade_exits.push((station_id, id));
             let goal = match route {
                 Route::Loading(_) | Route::Shipping(_) => {
                     step.production.trade_rally(db, units, station, berth.heading, step.bounds)
@@ -958,6 +983,7 @@ impl Economy {
             }
         } else {
             self.traders.remove(entity);
+            self.trade_exits.retain(|&(station, trader)| station != entity && trader != entity);
         }
         for (id, trader) in self.traders.iter_mut() {
             let mut changed = false;
@@ -1197,6 +1223,14 @@ impl Economy {
                 hash.u64(u64::from(f.0));
                 hash.u64(u64::from(t.0));
                 hash.fixed(a);
+            }
+        }
+        if !self.trade_exits.is_empty() {
+            hash.str("trade-exits-v1");
+            hash.u64(self.trade_exits.len() as u64);
+            for &(station, trader) in &self.trade_exits {
+                hash.u64(u64::from(station.0));
+                hash.u64(u64::from(trader.0));
             }
         }
         if self.traders.is_empty() {

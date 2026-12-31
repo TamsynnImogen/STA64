@@ -255,6 +255,8 @@ const PRE_FLEET_OPS_STATE_FORMAT: u16 = 76;
 const PRE_RANK_FORMAT: u16 = 75;
 const PRE_ALPHA_PARITY_FORMAT: u16 = 74;
 type CommandPolicyRec = (Vec<EntityId>, Vec<(EntityId, crate::command::AttackMode)>, crate::ferengi::FerengiRec);
+/// Builds and trade visits that are over, as mission scripts read them.
+type OverRec = (crate::production::memory::MemoryRec, Vec<(EntityId, EntityId)>);
 type AlphaParityRec = (crate::combat::weapons::CannonProgressRec, crate::colony::BeamTransfersRec);
 type FleetOpsRec = (crate::fleet_ops4::Record, crate::combat::cannon_targets::Record);
 const PRE_PARITY_FORMAT: u16 = 72;
@@ -1088,6 +1090,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(match_switches).expect("snapshot serialises"));
         // Appended in the development format: the death shockwaves and the units' last attackers.
         out.extend(postcard::to_allocvec(&death_rings.rec()).expect("snapshot serialises"));
+        // Appended in the development format: what scripts read of builds and trade visits that are over.
+        out.extend(postcard::to_allocvec(&(production.memory_rec(), economy.trade_exit_rows())).expect("snapshot serialises"));
         let quad_overrides: Vec<_> = entities.iter().filter_map(|unit|
             Some((unit.id, unit.shields.instance_template()?))).collect();
         if !quad_overrides.is_empty() {
@@ -2006,6 +2010,13 @@ impl Sim {
         } else {
             (Default::default(), rest)
         };
+        // Appended in the development format: what scripts read of builds and trade visits that are over
+        // (`production::memory`, `economy::trade`).
+        let ((producer_memory, trade_exits), rest): (OverRec, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
         let quad_overrides: Vec<(EntityId, [Fixed; 4])> = if let Some(data) = rest.strip_prefix(b"QCAP").filter(|_| format > PRE_DEV_FORMAT) {
             let (rows, tail): (Vec<(EntityId, [Fixed; 4])>, _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
             if !tail.is_empty() || rows.is_empty() || rows.windows(2).any(|r| r[0].0 >= r[1].0) {
@@ -2538,6 +2549,8 @@ impl Sim {
         sim.death_rings = crate::combat::death_rings::DeathRings::from_rec(death_rings, sim.content.as_deref(), |id| {
             sim.units.contains(id) || sim.specials.a2.has_ring_of(id)
         }).ok_or_else(|| corrupt("death shockwaves"))?;
+        sim.production.restore_memory(producer_memory, &sim.units).ok_or_else(|| corrupt("producers' last builds"))?;
+        sim.economy.restore_trade_exits(trade_exits, &sim.units).ok_or_else(|| corrupt("trade visits that ended"))?;
         sim.retreat_spots = crate::repair::retreat_spots::RetreatSpots::from_rows(retreat_spots, &sim.units)
             .filter(|rows| fo_hook || rows.is_empty())
             .ok_or_else(|| corrupt("retreat spots"))?;

@@ -347,6 +347,7 @@ impl Sim {
             self.production.hash_into(&mut h);
         }
         self.production.hash_build_time(&mut h);
+        self.production.hash_memory(&mut h);
         // SIM-30: population and crew income feed the economy.
         if !self.colonies.is_empty() {
             self.colonies.hash_into(&mut h);
@@ -623,6 +624,9 @@ impl Sim {
                 }
                 if self.production.has_digest_state() {
                     row(None, "yards, rigs, rallies (hash)", block("production", &|h| self.production.hash_into(h)));
+                }
+                if self.production.memory_rec() != Default::default() {
+                    row(None, "builds that are over, by producer", format!("{:?}", self.production.memory_rec()));
                 }
                 if !self.colonies.is_empty() {
                     row(None, "planet population, colony orders (hash)", block("colonies", &|h| self.colonies.hash_into(h)));

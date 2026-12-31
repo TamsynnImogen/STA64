@@ -909,8 +909,13 @@ fn two_yards_build_in_parallel_and_the_digest_is_pinned() {
     assert!(sim.production.is_empty());
     let mut legacy = sim.clone();
     legacy.production.last_job_id = 0;
+    legacy.production.memory = Default::default();
     assert_eq!(crate::unit_status_tests::digest_before_crew(&legacy), 0xe023_fe79_e704_9aaf);
-    assert_eq!(sim.digest(), PINNED_DIGEST, "digest {:#x}", sim.digest());
+    // So does this one what producers keep of finished builds: exactly that differs.
+    let mut unremembered = sim.clone();
+    unremembered.production.memory = Default::default();
+    assert_ne!(sim.digest(), unremembered.digest(), "what a script reads of a finished build is in the digest");
+    assert_eq!(unremembered.digest(), PINNED_DIGEST, "digest {:#x}", unremembered.digest());
 }
 
 /// Re-pinned by SIM-21: the rig now parks beside its site (the footprint's
