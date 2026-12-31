@@ -1,4 +1,4 @@
-# PR #0000: Model parts are cut out, blended and drawn solid as their texture material says
+# PR #2985: Model parts are cut out, blended and drawn solid as their texture material says
 
 Evidence grade: measured on Armada I, Armada II, Fleet Operations 4 and Roots for the `default` cut-out, `wormhole`, `translucent` and unknown names; read from the executables, static, for Fleet Operations 3.x and for every other row.
 

@@ -1,4 +1,4 @@
-# Model parts are cut out, blended and drawn solid as their texture material says
+# Model parts are cut out, blended and drawn solid as their texture material says (PR #2985)
 
 ## Needs your check
 
