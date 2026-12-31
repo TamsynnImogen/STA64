@@ -2075,5 +2075,9 @@ mod bump_gpu;
 mod cutout_gpu;
 
 #[cfg(test)]
+#[path = "hulls/blend_cut_gpu.rs"]
+mod blend_cut_gpu;
+
+#[cfg(test)]
 #[path = "hulls/appearance_tests.rs"]
 mod appearance_tests;

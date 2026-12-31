@@ -12,4 +12,4 @@
 - [ ] `translucent` is a fixed half in the Stock look only: the Remaster look and an M3D model still blend it by the texture's alpha, and a blended table entry of a file before 1.7 is not cut there (`render/materials.rs`).
 - [ ] A texture-material table entry (model file before 1.7) with blend factors other than the three pairs installed files use takes the nearest of them (`sta_assets/src/model.rs`, `table_blend`). No installed file has one.
 - [ ] [A1 A2 FO3 FO4 Roots] `@skip` in a sprite table: Armada I makes the colour transparent, on sprites in the world too; Armada II and Fleet Operations 3 ignore it; Fleet Operations 4 and Roots use it for DDS pictures only (read from the executables and hooks, static). STA64 keys interface art in every game and no sprite in the world (`render/gui_sprites.rs`); the loaders there need the game profile.
-- [ ] A 16-bit TGA counts as a texture with alpha when its header names alpha bits (read from the hooks, static, not measured); stock Armada II reads no 16-bit TGA at all.
+- [ ] A 16-bit TGA counts as a texture with alpha when its header names alpha bits (read from the executables, static, not measured).
