@@ -1,4 +1,4 @@
-# PR #0: The ringed ship is the one you click, and the cursor shows what the click does
+# PR #2966: The ringed ship is the one you click, and the cursor shows what the click does
 
 Evidence grade for every row: read from the executables, static (Armada II, Fleet Operations 3.x and 4, Roots; "family"
 below). Armada I and Native keep what they had unless a row names them.

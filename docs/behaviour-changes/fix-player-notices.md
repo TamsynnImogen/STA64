@@ -1,4 +1,4 @@
-# PR #0: The player is told when a ship cannot go on, and by the right name
+# PR #2969: The player is told when a ship cannot go on, and by the right name
 
 Evidence grade: read from the executable, static (stranded players, Evolve over Research, the other word for
 biomatter); STA64's own (the notice for a ship that cannot go on, caption sizes).
