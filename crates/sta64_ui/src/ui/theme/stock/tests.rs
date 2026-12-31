@@ -392,6 +392,45 @@ fn tab_walks_focus_in_tree_order_and_back() {
     assert!(app.world().get::<Outline>(c).is_none());
 }
 
+/// A screen that is redrawn in the frame the kit paints it: the redraw's commands are applied before the
+/// kit's, with no sync point between, so the kit's command finds its widget gone. The order is forced here;
+/// in the program it happens when a redraw is not ordered against the kit (a room redrawn by a remote change).
+#[test]
+fn painting_the_focus_ring_survives_a_widget_removed_in_the_same_frame() {
+    #[derive(Resource, Default)]
+    struct Redraw(Option<Entity>);
+    fn redraw(mut commands: Commands, mut redraw: ResMut<Redraw>) {
+        if let Some(root) = redraw.0.take() {
+            commands.entity(root).despawn();
+        }
+    }
+    let mut app = App::new();
+    // As the client tests: a failed command is a failed test.
+    app.set_error_handler(bevy::ecs::error::panic)
+        .add_plugins(MinimalPlugins)
+        .insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::ZERO))
+        .init_resource::<Redraw>();
+    configure_sets(&mut app);
+    app.add_plugins(ThemePlugin)
+        .add_systems(Update, redraw.in_set(crate::app::GameSet::Ui).after(super::text_field::sync).before_ignore_deferred(super::focus::paint_focus));
+    app.update();
+    let theme = app.world().resource::<Theme>().clone();
+    let root = app.world_mut().spawn(Node::default()).id();
+    let field = app.world_mut().spawn((text_field(&theme, "", "", 100.0, 8, TextFilter::Any), ChildOf(root))).id();
+    app.update();
+    // The field takes the focus and its screen is redrawn in one frame.
+    app.world_mut().resource_mut::<KitFocus>().0 = Some(field);
+    app.world_mut().resource_mut::<Redraw>().0 = Some(root);
+    app.update();
+    assert!(app.world().get_entity(field).is_err(), "the field went with its screen");
+    // A field that stays is still painted.
+    let root = app.world_mut().spawn(Node::default()).id();
+    let field = app.world_mut().spawn((text_field(&theme, "", "", 100.0, 8, TextFilter::Any), ChildOf(root))).id();
+    app.world_mut().resource_mut::<KitFocus>().0 = Some(field);
+    app.update();
+    assert!(app.world().get::<Outline>(field).is_some());
+}
+
 #[test]
 fn tab_closes_an_open_dropdown() {
     let mut app = app();
