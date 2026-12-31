@@ -7,7 +7,7 @@
 //! - One line every [`GRID_SIZE`] world units along each axis across the map rectangle, counted from the
 //!   map's low corner, so a map whose extent is not a multiple of the cell stops short of the far edge.
 //!   The plane is the map's ground plane (height 0).
-//! - The lines are added to the picture in a dim constant colour ([`GRID_COLOUR`]): additive, depth tested,
+//! - The lines are added to the picture in a dim constant colour per game ([`grid_colour`]): additive, depth tested,
 //!   no depth write, one device pixel wide at any zoom, no fade. The grid is drawn under the scene on
 //!   [`GRID_LAYER`] by the map's background camera, after the background and before the fog and shroud
 //!   layers, which sort after it and cover it (#1145: every object covers it. The original draws build
@@ -18,7 +18,8 @@
 //! - Per view the grid is shown or not by a mode, 0 grid only, 1 grid with height bars, 2 none. The first
 //!   value comes from the mounted `RTS_CFG.h` (`cfgSTRATEGIC_GRID_RENDER` for the original's normal
 //!   view, `cfgTACTICAL_GRID_RENDER` for its tactical view), read from data; the grid-toggle action
-//!   cycles 0, 1, 2 for the current view. A definition that declares "none" shows no grid until toggled
+//!   cycles 0, 1, 2 for the current view. A cfg without a view's key leaves that view at 0, so its grid shows
+//!   ([`missing_mode`]). A definition that declares "none" shows no grid until toggled
 //!   (ADR 0004 D9: the typed rule comes from the legacy cfg, no new rules file; the keys are client-only
 //!   and not part of the resolved sim rules of D10).
 //! - The cell size and the colour are not cfg keys: code constants, so a mod cannot change them.
@@ -29,8 +30,8 @@
 //! The height bars of mode 1 are STA64's own
 //! strategic-view bars (drawn by `render::strategic` whenever that view is active), so mode 1 draws
 //! the grid as mode 0 does. The key binding is STA64's own, interim (Alt+G); STA64 does not read an input map
-//! for it. The mission call that sets grid visibility stays unwired (STA64's choice, interim; stated in a
-//! third-party note, not verified).
+//! for it. Armada I's mission call `GridVisible` sets whether the grid is drawn ([`script_grid`]); the Armada II
+//! family's does nothing (read from the executable, static).
 //!
 //! One mesh: a line list rebuilt only when the map bounds change, one entity, one draw.
 //! Both looks draw it the same way; a look's post chain (tone mapping, bloom) may change the dim colour
@@ -46,11 +47,14 @@ use bevy::pbr::MaterialPlugin;
 use bevy::prelude::*;
 use bevy::render::render_resource::AsBindGroup;
 use bevy::shader::ShaderRef;
+use sta_content::Profile;
 
 /// World units between two lines (read from the executable, static; no data key).
 pub const GRID_SIZE: f32 = 100.0;
 /// The lines' colour, added in framebuffer terms (read from the executable, static; no data key).
 pub const GRID_COLOUR: [f32; 3] = [0.149, 0.128, 0.0];
+/// The Fleet Operations games' line colour, added the same way (read from the hooks, static; no data key).
+pub const FLEET_OPS_GRID_COLOUR: [f32; 3] = [0.0, 0.1, 0.2];
 /// The material's sort bias: below the fog layers' (`render::fog`) and above any distance in a map, so the grid
 /// draws after the background's blended things and before the fog.
 pub const GRID_SORT: f32 = 5.0e5;
@@ -95,8 +99,30 @@ impl GridMode {
     }
 }
 
-/// The mode of each of the original's views. A cfg without a key gives "none" for that view (interim: no default is
-/// established for that case).
+/// The lines' colour in each game.
+pub fn grid_colour(profile: Profile) -> [f32; 3] {
+    match profile {
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => FLEET_OPS_GRID_COLOUR,
+        // Armada I's own colour is not read: interim, the same.
+        Profile::Sta2Classic | Profile::Sta1Classic => GRID_COLOUR,
+        // STA64's own choice.
+        Profile::Native => GRID_COLOUR,
+    }
+}
+
+/// The mode of a view whose key the cfg lacks.
+pub fn missing_mode(profile: Profile) -> GridMode {
+    match profile {
+        // The mode stays at its zero start (read from the executable, static).
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => GridMode::Grid,
+        // The grid starts shown (read from the executable, static); whether that game reads the keys is not established.
+        Profile::Sta1Classic => GridMode::Grid,
+        // STA64's own choice.
+        Profile::Native => GridMode::None,
+    }
+}
+
+/// The mode of each of the original's views.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct GridModes {
     /// The normal RTS view: STA64's orbit camera.
@@ -106,9 +132,19 @@ pub struct GridModes {
 }
 
 impl GridModes {
-    pub fn from_cfg(cfg: Option<&sta_assets::cfg_h::CfgH>) -> GridModes {
-        let read = |k: &str| cfg.and_then(|c| c.i64(k)).map_or(GridMode::None, GridMode::from_value);
+    /// The cfg's modes; a view without a key takes the game's [`missing_mode`].
+    pub fn from_cfg(profile: Profile, cfg: Option<&sta_assets::cfg_h::CfgH>) -> GridModes {
+        let read = |k: &str| cfg.and_then(|c| c.i64(k)).map_or(missing_mode(profile), GridMode::from_value);
         GridModes { rts: read(STRATEGIC_KEY), tactical: read(TACTICAL_KEY) }
+    }
+
+    /// Show or hide the grid in both views; a view that shows it already keeps its mode.
+    fn set_shown(&mut self, shown: bool) {
+        for mode in [&mut self.rts, &mut self.tactical] {
+            if mode.shown() != shown {
+                *mode = if shown { GridMode::Grid } else { GridMode::None };
+            }
+        }
     }
 }
 
@@ -175,10 +211,12 @@ pub fn add_material(app: &mut App) {
     app.add_plugins(MaterialPlugin::<GridMaterial>::default());
 }
 
-/// The grid's one entity; `bounds` is what its mesh was built for, `builds` how many times a mesh was built.
+/// The grid's one entity; `bounds` is what its mesh was built for, `colour` its material, `builds` how many times a
+/// mesh was built.
 #[derive(Component, Debug)]
 pub struct MapGrid {
     pub bounds: (Vec2, Vec2),
+    pub colour: [f32; 3],
     pub builds: u32,
 }
 
@@ -197,6 +235,25 @@ fn toggle(
     }
 }
 
+/// Armada I's mission call `GridVisible(shown)` sets the flag that decides whether the grid is drawn, the same one the
+/// toggle changes (read from the executable, static).
+fn script_grid(mut events: MessageReader<crate::sim_link::SimMsg>, mut modes: ResMut<GridModes>) {
+    use sta_sim::present::{Arg, Presentation};
+    for crate::sim_link::SimMsg(event) in events.read() {
+        if let sta_sim::SimEvent::Present(Presentation::Call { name, args }) = event
+            && name == "A1.GridVisible"
+            && let [Arg::Bool(shown)] = args.as_slice()
+        {
+            modes.set_shown(*shown);
+        }
+    }
+}
+
+/// The added colour is the framebuffer's own, so it goes in as sRGB.
+fn grid_material([r, g, b]: [f32; 3]) -> GridMaterial {
+    GridMaterial { colour: Color::srgb(r, g, b).to_linear() }
+}
+
 /// Keep the one mesh and entity current and show or hide it by the mode.
 #[allow(clippy::too_many_arguments)]
 fn update(
@@ -205,18 +262,23 @@ fn update(
     bounds: Option<Res<FogBounds>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<GridMaterial>>,
-    mut grid: Query<(&mut MapGrid, &mut Mesh3d, &mut Visibility)>,
+    mut grid: Query<(&mut MapGrid, &mut Mesh3d, &mut MeshMaterial3d<GridMaterial>, &mut Visibility)>,
+    content: Option<Res<crate::sim_link::ContentRes>>,
     cine: Option<Res<crate::shared::run::CineractiveState>>,
     tactical: Option<Res<crate::shared::camera::TacticalView>>,
 ) {
     // Interim (grade: stated by a player; not measured, not read from the original): no grid while a cutscene
-    // runs, in every look and whatever the mode. Whether the original does this by a general rule or by a mission
-    // call is not established; that call stays unwired. The mode value is not touched.
+    // runs, in every look and whatever the mode. The mode value is not touched.
     let mode = if tactical.as_ref().is_some_and(|view| view.is_active()) { modes.tactical } else { modes.rts };
     let want = mode.shown() && bounds.is_some() && !crate::shared::run::cutscene_running(cine);
     let Some(bounds) = bounds else { return };
     let now = (bounds.min, bounds.max);
-    if let Ok((mut g, mut mesh, mut vis)) = grid.single_mut() {
+    let colour = content.as_ref().map_or(GRID_COLOUR, |c| grid_colour(c.0.profile()));
+    if let Ok((mut g, mut mesh, mut material, mut vis)) = grid.single_mut() {
+        if g.colour != colour {
+            g.colour = colour;
+            material.0 = materials.add(grid_material(colour));
+        }
         if g.bounds != now {
             g.bounds = now;
             g.builds += 1;
@@ -228,11 +290,10 @@ fn update(
         }
         return;
     }
-    // Additive, depth tested and not written (a blended pass writes none). The colour is the framebuffer's own,
-    // so it goes in as sRGB.
-    let material = materials.add(GridMaterial { colour: Color::srgb(GRID_COLOUR[0], GRID_COLOUR[1], GRID_COLOUR[2]).to_linear() });
+    // Additive, depth tested and not written (a blended pass writes none).
+    let material = materials.add(grid_material(colour));
     commands.spawn((
-        MapGrid { bounds: now, builds: 1 },
+        MapGrid { bounds: now, colour, builds: 1 },
         Mesh3d(meshes.add(grid_mesh(&bounds))),
         MeshMaterial3d(material),
         bevy::light::NotShadowCaster,
@@ -260,6 +321,7 @@ impl Plugin for MapGridPlugin {
             Update,
             (
                 toggle.in_set(GameSet::Input).in_set(GridKey).run_if(crate::shared::run::match_running).run_if(crate::shared::run::menu_closed).run_if(not(crate::shared::run::cutscene_running)),
+                script_grid.in_set(GameSet::Render).before(update).run_if(resource_exists::<Messages<crate::sim_link::SimMsg>>).run_if(crate::shared::run::match_running),
                 update.in_set(GameSet::Render).run_if(resource_exists::<Assets<Mesh>>).run_if(resource_exists::<Assets<GridMaterial>>).run_if(crate::shared::run::match_running).run_if(not(resource_exists::<crate::shared::run::MenuSceneOpen>)),
             ),
         );
@@ -322,17 +384,68 @@ mod tests {
         assert_eq!(GridMode::Grid.next(), GridMode::GridAndBars);
         assert_eq!(GridMode::GridAndBars.next(), GridMode::None);
         assert_eq!(GridMode::None.next(), GridMode::Grid);
-        let on = GridModes::from_cfg(Some(&cfg(Some(0), Some(2))));
+        let read = |cfg: &sta_assets::cfg_h::CfgH| GridModes::from_cfg(Profile::Sta2Classic, Some(cfg));
+        let on = read(&cfg(Some(0), Some(2)));
         assert_eq!((on.rts, on.tactical), (GridMode::Grid, GridMode::None));
-        let bars = GridModes::from_cfg(Some(&cfg(Some(1), Some(0))));
+        let bars = read(&cfg(Some(1), Some(0)));
         assert_eq!((bars.rts, bars.tactical), (GridMode::GridAndBars, GridMode::Grid));
         // "None" shows no grid until toggled.
-        let none = GridModes::from_cfg(Some(&cfg(Some(2), Some(2))));
+        let none = read(&cfg(Some(2), Some(2)));
         assert!(!none.rts.shown() && !none.tactical.shown());
         assert_eq!(none.rts.next(), GridMode::Grid);
-        // No key, no file: no grid (interim).
-        assert_eq!(GridModes::from_cfg(Some(&cfg(None, None))), GridModes::default());
-        assert_eq!(GridModes::from_cfg(None), GridModes::default());
+    }
+
+    /// A view without a key shows the grid without bars in the original games; the other view keeps its own value.
+    #[test]
+    fn a_cfg_without_a_grid_key_shows_the_grid() {
+        let shown = GridModes { rts: GridMode::Grid, tactical: GridMode::Grid };
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(GridModes::from_cfg(profile, Some(&cfg(None, None))), shown, "{profile:?}");
+            assert_eq!(GridModes::from_cfg(profile, None), shown, "{profile:?}");
+            assert_eq!(GridModes::from_cfg(profile, Some(&cfg(None, Some(2)))), GridModes { tactical: GridMode::None, ..shown }, "{profile:?}");
+        }
+        assert_eq!(GridModes::from_cfg(Profile::Native, Some(&cfg(None, None))), GridModes::default());
+    }
+
+    #[test]
+    fn the_fleet_operations_games_draw_a_blue_grid() {
+        let drawn = |profile: Profile| {
+            let db = sta_content::ContentDb::builder().profile(profile).build().unwrap();
+            let mut app = rig(GridModes { rts: GridMode::Grid, tactical: GridMode::None });
+            // The match's content comes after the grid: the entity takes the colour over.
+            app.insert_resource(crate::sim_link::ContentRes(std::sync::Arc::new(db)));
+            app.update();
+            let handle = app.world_mut().query_filtered::<&MeshMaterial3d<GridMaterial>, With<MapGrid>>().single(app.world()).unwrap().0.clone();
+            app.world().resource::<Assets<GridMaterial>>().get(&handle).unwrap().colour
+        };
+        let linear = |[r, g, b]: [f32; 3]| Color::srgb(r, g, b).to_linear();
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(drawn(profile), linear(FLEET_OPS_GRID_COLOUR), "{profile:?}");
+        }
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Native] {
+            assert_eq!(drawn(profile), linear(GRID_COLOUR), "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn an_armada_one_mission_shows_and_hides_the_grid() {
+        use crate::sim_link::SimMsg;
+        use sta_sim::present::{Arg, Presentation};
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_message::<SimMsg>()
+            .insert_resource(GridModes { rts: GridMode::Grid, tactical: GridMode::Grid })
+            .add_systems(Update, script_grid);
+        let mut call = |name: &str, shown: bool| {
+            let event = Presentation::Call { name: name.into(), args: vec![Arg::Bool(shown)] };
+            app.world_mut().write_message(SimMsg(sta_sim::SimEvent::Present(event)));
+            app.update();
+            let modes = app.world().resource::<GridModes>();
+            (modes.rts.shown(), modes.tactical.shown())
+        };
+        assert_eq!(call("A2.GridVisible", false), (true, true), "the Armada II family's call does nothing");
+        assert_eq!(call("A1.GridVisible", false), (false, false));
+        assert_eq!(call("A1.GridVisible", true), (true, true));
     }
 
     fn rig(modes: GridModes) -> App {

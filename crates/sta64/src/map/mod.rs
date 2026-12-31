@@ -820,7 +820,7 @@ impl Plugin for MapPlugin {
                     radar_camera,
                     pause_spin,
                     move_rocks.after(pause_spin),
-                    (crate::render::spin::spin_mesh_nodes, crate::render::spin::turn, crate::render::spin::up_spin),
+                    crate::render::spin::turn_systems(),
                     (sky::apply_script_background, sky_follows_camera
                         // The sky is centred on where a scripted shot puts the camera in this frame.
                         .after_weak(crate::input::camera_cinematic::hold)).chain(),
@@ -1444,7 +1444,7 @@ fn rebuild(
         commands.insert_resource(crate::ui::hud::ghost::PlacementBounds(Some((lo, hi))));
         // The map grid's first mode per view, from the mounted `RTS_CFG.h` (a new match starts from it again).
         let rts = sta_content::layered::cfg_h(&vfs.0, "RTS_CFG.h");
-        commands.insert_resource(crate::render::map_grid::GridModes::from_cfg(rts.as_ref()));
+        commands.insert_resource(crate::render::map_grid::GridModes::from_cfg(content.profile(), rts.as_ref()));
         commands.insert_resource(crate::input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()));
         commands.insert_resource(crate::render::fog::FogBounds {
             min: Vec2::new(lo.x.to_f32(), lo.z.to_f32()),

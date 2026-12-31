@@ -711,6 +711,8 @@ pub fn consume(
             // (read from the executable, static). The grid hides itself while a cineractive runs and
             // comes back with the normal view (`render::map_grid`; measured on the original).
             Presentation::Call { name, args } if name == "A2.GridVisible" && matches!(args.as_slice(), [Arg::Bool(_)]) => {}
+            // Armada I's sets whether the grid is drawn (`render::map_grid`).
+            Presentation::Call { name, args } if name == "A1.GridVisible" && matches!(args.as_slice(), [Arg::Bool(_)]) => {}
             // A2 `MessageDisplay_Set_Text_From_File(name)`: a title and a body in the objectives window's art
             // (read from the executable, static). The game has one such window: a new text replaces the last.
             Presentation::Call { name, args } if name == "A2.MessageDisplay_Set_Text_From_File" => {
@@ -1839,9 +1841,10 @@ mod tests {
     }
 
     #[test]
-    fn the_armada_i_minimap_message_is_not_listed_as_unhandled() {
+    fn the_armada_i_minimap_message_and_grid_call_are_not_listed_as_unhandled() {
         let mut app = app();
         send(&mut app, Presentation::Call { name: "A1.MinimapMessage".into(), args: Vec::new() });
+        send(&mut app, Presentation::Call { name: "A1.GridVisible".into(), args: vec![Arg::Bool(false)] });
         assert_eq!(app.world().resource::<Unhandled>().list(), Vec::<(&str, u32)>::new());
     }
 
