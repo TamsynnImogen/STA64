@@ -32,6 +32,7 @@ use crate::render::build_visuals::{BuildVisual, pose};
 use crate::render::construction::ConstructionPreview;
 use crate::render::fx::stock_chunks::Shatter;
 use crate::render::overlays::Overlay;
+use crate::render::overlays::bubble::Bubble;
 use crate::render::units::{MarkColour, NeedsModel, TeamColour, cinematic_reveal, drawn_units, to_bevy};
 use crate::shared::local_player::LocalPlayer;
 use crate::shared::team_colours::{MapTeamColours, TeamColours};
@@ -283,6 +284,7 @@ pub(super) fn advance(
     let ends = Ends::read(&mut msgs);
     let curr = link.curr();
     let same_game = std::mem::replace(&mut *game, link.game()) == link.game();
+    let breaks_up = Rules::of(content.0.profile()).breaks_up;
     let mut recycled: HashMap<EntityId, f32> = HashMap::new();
     let mut drawn: BTreeSet<EntityId> = BTreeSet::new();
     if !link.recycling().is_empty() || existing.iter().any(|(_, u, _)| matches!(u.of, Of::Recycled(_))) {
@@ -292,7 +294,7 @@ pub(super) fn advance(
             .map(|row| (row.unit, row.left as f32 / row.ticks as f32)));
     }
     for (e, unbuild, mut preview) in &mut existing {
-        let (share, breaks_up) = match unbuild.of {
+        let (share, broken) = match unbuild.of {
             Of::Recycled(id) => match curr.unit(id) {
                 // Its recycling ended with its life; what stands breaks up when it goes.
                 Some(unit) if unit.flags.contains(UnitFlags::DYING) => {
@@ -300,17 +302,17 @@ pub(super) fn advance(
                     (Some(preview.0).filter(|_| drawn.contains(&id)), false)
                 }
                 Some(_) => (recycled.remove(&id), false),
-                None => (None, ends.destroyed.contains(&id)),
+                None => (None, breaks_up && ends.destroyed.contains(&id)),
             },
             Of::Timed { yard, born, seconds, from } => {
                 let share = share_left(from, born, seconds, clock.now());
                 let yard_gone = yard.is_some_and(|y| curr.unit(y).is_none());
-                (Some(share).filter(|s| *s > 0.0 && !yard_gone), yard_gone && share > 0.0)
+                (Some(share).filter(|s| *s > 0.0 && !yard_gone), breaks_up && yard_gone && share > 0.0)
             }
         };
         match share.filter(|_| same_game) {
             Some(share) => preview.0 = share.min(NEARLY_WHOLE),
-            None if breaks_up && same_game => {
+            None if broken && same_game => {
                 cmds.entity(e).insert(BreaksUp);
             }
             None => cmds.entity(e).despawn(),
@@ -331,15 +333,22 @@ pub(super) fn advance(
 /// and bars stay. Each frame it notes what the hull's own systems last asked for, and gives that back.
 pub(super) fn hide_recycled(
     ents: Res<SimEntities>,
-    apart: Query<&Unbuild>,
+    apart: Query<(Entity, &Unbuild)>,
     children: Query<&Children>,
-    mut hulls: Query<&mut Visibility, Without<Overlay>>,
+    mut hulls: Query<&mut Visibility, (Without<Overlay>, Without<Bubble>)>,
     mut hidden: Local<HashMap<Entity, Visibility>>,
 ) {
     let mut before = std::mem::take(&mut *hidden);
-    for unbuild in &apart {
+    for (model, unbuild) in &apart {
         let Of::Recycled(id) = unbuild.of else { continue };
-        let Some(parts) = ents.0.get(&id).and_then(|e| children.get(*e).ok()) else { continue };
+        let Some(&root) = ents.0.get(&id) else { continue };
+        // A unit that shows as its map symbol has no model.
+        if let Ok(shown) = hulls.get(root).copied()
+            && let Ok(mut visibility) = hulls.get_mut(model)
+        {
+            visibility.set_if_neq(shown);
+        }
+        let Ok(parts) = children.get(root) else { continue };
         for part in parts.iter() {
             let Ok(mut visibility) = hulls.get_mut(part) else { continue };
             let asked = before.remove(&part).filter(|_| *visibility == Visibility::Hidden).unwrap_or(*visibility);

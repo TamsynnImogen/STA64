@@ -260,6 +260,26 @@ fn a_construction_effect_breaks_up_into_its_revealed_faces() {
     assert!(app.world().resource::<Assets<Mesh>>().get(&partial).is_none());
 }
 
+/// A hull that is hidden (a unit being recycled) and one still under construction throw no pieces of the whole model.
+#[test]
+fn a_hidden_or_unfinished_hull_throws_none() {
+    for case in ["plain", "hidden", "unfinished"] {
+        let mut app = Scene::new(exploded(5)).build();
+        let part = app.world_mut().query_filtered::<Entity, With<HullPart>>().single(app.world()).unwrap();
+        match case {
+            "hidden" => {
+                app.world_mut().entity_mut(part).insert(InheritedVisibility::HIDDEN);
+            }
+            "unfinished" => {
+                let source = Arc::new(crate::render::construction::ConstructionSource { stage_indices: vec![], stage_edges: vec![], stage_segments: vec![], faces: None });
+                app.world_mut().entity_mut(part).insert(ConstructionPart { owner: part, original: Handle::default(), partial: Handle::default(), source, completed: 1, build_seconds: None });
+            }
+            _ => {}
+        }
+        assert_eq!(most_pieces(&mut app, 20) > 0, case == "plain", "{case}");
+    }
+}
+
 /// Every mesh made for the renderer alone, as the engine's extraction leaves it.
 fn take_meshes(app: &mut App) {
     let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();

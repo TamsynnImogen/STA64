@@ -69,8 +69,8 @@ fn a_model_comes_apart_evenly() {
 #[test]
 fn a_recycled_unit_comes_apart_with_the_sims_progress() {
     let row = RecycleView { unit: EntityId(1), left: 30, ticks: 120 };
-    for dies in [true, false] {
-        let (mut app, view) = app(Profile::Sta2Classic, vec![row]);
+    for (profile, dies, pieces) in [(Profile::Sta2Classic, true, 1), (Profile::Sta2Classic, false, 0), (Profile::Sta1Classic, true, 0)] {
+        let (mut app, view) = app(profile, vec![row]);
         app.update();
         assert_eq!(apart(&mut app), vec![(Of::Recycled(EntityId(1)), 0.25, false)]);
         if dies {
@@ -78,8 +78,8 @@ fn a_recycled_unit_comes_apart_with_the_sims_progress() {
         }
         app.world_mut().resource_mut::<SimLink>().feed(without(&view, 1));
         app.update();
-        assert_eq!(apart(&mut app).iter().filter(|a| a.2).count(), usize::from(dies));
-        assert_eq!(apart(&mut app).len(), usize::from(dies));
+        assert_eq!(apart(&mut app).iter().filter(|a| a.2).count(), pieces, "{profile:?}");
+        assert_eq!(apart(&mut app).len(), pieces);
     }
 }
 
@@ -119,15 +119,21 @@ fn the_hull_of_a_recycled_unit_is_hidden_and_comes_back() {
     let coarse = world.spawn((Visibility::Hidden, ChildOf(root))).id();
     let bar = world.spawn((Visibility::Inherited, ChildOf(root), Overlay { unit: EntityId(1), kind: crate::render::overlays::OverlayKind::HullBar })).id();
     world.resource_mut::<SimEntities>().0.insert(EntityId(1), root);
-    let model = world.spawn(Unbuild { def: ContentKey::NONE, of: Of::Recycled(EntityId(1)) }).id();
-    let shown = |app: &App| [root, hull, coarse, bar].map(|e| *app.world().get::<Visibility>(e).unwrap() != Visibility::Hidden);
+    let bubble = world.spawn((Visibility::Inherited, ChildOf(root), Bubble { unit: EntityId(1), pass: crate::render::overlays::bubble::Pass::Inner })).id();
+    let model = world.spawn((Unbuild { def: ContentKey::NONE, of: Of::Recycled(EntityId(1)) }, Visibility::Inherited)).id();
+    let shown = |app: &App| [root, hull, coarse, bar, bubble].map(|e| *app.world().get::<Visibility>(e).unwrap() != Visibility::Hidden);
     for _ in 0..2 {
         app.update();
-        assert_eq!(shown(&app), [true, false, false, true]);
+        assert_eq!(shown(&app), [true, false, false, true, true]);
     }
+    // As a map symbol the unit has no model, and neither has what stands in for it.
+    *app.world_mut().get_mut::<Visibility>(root).unwrap() = Visibility::Hidden;
+    app.update();
+    assert_eq!(app.world().get::<Visibility>(model), Some(&Visibility::Hidden));
+    *app.world_mut().get_mut::<Visibility>(root).unwrap() = Visibility::Inherited;
     app.world_mut().despawn(model);
     app.update();
-    assert_eq!(shown(&app), [true, true, false, true]);
+    assert_eq!(shown(&app), [true, true, false, true, true]);
 }
 
 /// Armada I's gemini copy comes apart where it stood when its time is up, not when it is shot down.
