@@ -695,6 +695,8 @@ pub(crate) struct NextTickRec {
     answers: Vec<EntityId>,
     /// The yards computers' ships did not get to (`repair::service`).
     unreached_yards: Vec<crate::repair::Unreached>,
+    /// The ships that carry the mark of a repair trip (`repair::service`).
+    trip_marks: Vec<EntityId>,
 }
 
 impl EntityRec {
@@ -1122,6 +1124,7 @@ impl Sim {
             own_picks: self.watchdog.own_picks_rec(),
             answers: self.watchdog.answers_rec(),
             unreached_yards: self.repairs.unreached_rows().to_vec(),
+            trip_marks: self.repairs.trip_mark_rows().to_vec(),
         }
     }
 
@@ -2662,6 +2665,9 @@ impl Sim {
         sim.wormhole_transit.emptied = emptied_gates;
         if !sim.repairs.restore_unreached(next_tick.unreached_yards, &sim.units) {
             return Err(corrupt("yards out of reach"));
+        }
+        if !sim.repairs.restore_trip_marks(next_tick.trip_marks, &sim.units) {
+            return Err(corrupt("repair trip marks"));
         }
         if escorts_ahead.iter().any(|(&id, &gate)| !sim.units.contains(id) || !sim.is_a2_gate(gate)) {
             return Err(corrupt("escorts ahead of their ward"));

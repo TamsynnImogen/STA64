@@ -53,7 +53,10 @@
 //! (`CommandKind::Reserve`): drawn scouts (`a2_support`), strike-force ships (`fleets`)
 //! and the craft of an all-out attack that sees no enemy (`posture`). The first two still
 //! count in the build totals. The engine also flags a craft for its repair trip and
-//! clears the flag at the yard's exit; here a craft on that trip is left alone without it.
+//! clears the flag at the yard's exit. Here such a craft carries a mark of its own instead
+//! (`sta_sim`'s `Repairs::trip_marked`): no goal takes it, it does not leave for repair a
+//! second time, and it stays in the build totals, as the engine keeps it there. The flag's
+//! other effects (no distress answer, no idle jobs) hold only while it is on the trip.
 //!
 //! # Determinism
 //!

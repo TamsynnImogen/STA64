@@ -178,6 +178,11 @@ pub struct WorldView {
     /// ascending id. Other warp moves are not in it. Derived; no state of its own.
     #[serde(default)]
     pub ai_retreating: Vec<EntityId>,
+    /// Craft of computer sides that carry the mark of a repair trip they left for by themselves
+    /// ([`crate::repair::Repairs::trip_marked`]), ascending id: a computer player gives them no new goal. Copied from
+    /// the simulation's state each tick.
+    #[serde(default)]
+    pub trip_marked: Vec<EntityId>,
     /// Craft that take an order to a repair yard: they can get there and need something a yard repairs. Ascending id.
     /// Derived; no state of its own.
     #[serde(default)]
@@ -703,6 +708,11 @@ impl WorldView {
             .binary_search_by_key(&id, |r| r.unit)
             .ok()
             .is_some_and(|i| self.attrs.order_rows[i].repair == crate::attrs::RepairJob::GettingRepaired)
+    }
+
+    /// Whether the craft carries the mark of a repair trip ([`WorldView::trip_marked`]).
+    pub fn is_trip_marked(&self, id: EntityId) -> bool {
+        self.trip_marked.binary_search(&id).is_ok()
     }
 
     /// Whether the craft is currently queued for yard repair or executing an AI retreat warp.
