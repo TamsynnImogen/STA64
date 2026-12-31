@@ -178,6 +178,10 @@ pub struct WorldView {
     /// ascending id. Other warp moves are not in it. Derived; no state of its own.
     #[serde(default)]
     pub ai_retreating: Vec<EntityId>,
+    /// Craft that take an order to a repair yard: they can get there and need something a yard repairs. Ascending id.
+    /// Derived; no state of its own.
+    #[serde(default)]
+    pub yard_takes: Vec<EntityId>,
     /// Producers a craft they built is still leaving through their build output (the way out the production node
     /// gives it), ascending id. A yard animated by its building holds its pose while this lasts. Derived; no state of
     /// its own.

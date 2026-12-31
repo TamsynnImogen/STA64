@@ -220,7 +220,10 @@ controller, not the class label:
   under any other controller takes the order and goes on with what it was
   doing. A repair ship that names the craft controller (as the one Roots
   ships does) therefore repairs nothing; give yours the repair ship
-  controller;
+  controller. A repair ship repairs your own and your allies' stations as it
+  does ships, a repair yard too, by order and on its own. Without `repairRate`
+  it works at 0.2 of a yard's speed. One that cannot get to a target at rest
+  gives up after a minute without headway;
 - the trader controller never fights: it picks no target, fires nothing and
   casts no special weapon on its own, but still carries out orders;
 - the mine controller carries out no orders and fights nothing through the

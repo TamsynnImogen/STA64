@@ -772,6 +772,21 @@ fn without_aim_nodes_the_facing_part_goes_to_the_hull() {
     assert_eq!(super::casualty::roll_with(&t, &def, &row, None, 17), AimLocation::System(1));
 }
 
+/// The blend starts from weights that make the whole roll, whatever the class's percentages add up to.
+#[test]
+fn the_facing_blend_starts_from_the_scaled_weights() {
+    let (t, mut def) = blend_target();
+    def.hit_hardpoints = HitHardpoints::default();
+    def.casualty.system_hit_percent = [fx(50.0), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO, Fixed::ZERO];
+    def.casualty.hull_hit_percent = None;
+    let shares = super::casualty::facing_shares(v3(0.0, 0.0, 20.0), &t, &def.hit_hardpoints, Fixed::from_int(3));
+    let facing = Some(super::casualty::Facing { weight: fx(0.2), shares });
+    // Engines 50 against a full hull share are 33.33 of the roll, 26.67 after the blend.
+    let row = Default::default();
+    assert_eq!(super::casualty::roll_with(&t, &def, &row, facing, 26), AimLocation::System(0));
+    assert_eq!(super::casualty::roll_with(&t, &def, &row, facing, 27), AimLocation::Hull);
+}
+
 #[test]
 fn an_armada_two_shot_rolls_its_hit_location_when_it_fires() {
     use sta_content::def::Hardpoint;
@@ -917,28 +932,26 @@ fn a_derelict_keeps_its_crew_weight_and_a_crew_hit_there_does_nothing() {
 }
 
 #[test]
-fn with_the_blend_an_out_of_action_system_hands_its_blended_weight_on_in_equal_parts() {
+fn with_the_blend_an_out_of_action_system_hands_its_facing_share_on_in_equal_parts() {
     let (t, def) = blend_target();
     let mut row = super::damage::SubsystemRow::default();
     row.damage[1] = def.system_hit_points[1].to_bits();
     row.set_destroyed(1, true);
     let shares = super::casualty::facing_shares(v3(0.0, 0.0, 20.0), &t, &def.hit_hardpoints, Fixed::from_int(3));
     let facing = Some(super::casualty::Facing { weight: fx(0.2), shares });
-    // The dead weapons' blended 10.31 goes in sixths to the hull, the four working systems
-    // and the crew: engines 25.69 + 1.72 = 27.41, then life support, shield generator and
-    // sensors 1.72 each, then the crew 1.72 (to 34.28); no rescale first.
+    // Without the dead weapons, engines 10 and hull 80 scale to 11.11 and 88.89. The weapons get 20 x 3/26 = 2.31
+    // from the blend, which goes in sixths of 0.38 to the hull, the four working systems and the crew: engines
+    // 0.8 x 11.11 + 17.69 + 0.38 = 26.97, life support to 27.35, shield generator to 27.74, sensors to 28.12, crew
+    // to 28.50.
     let roll = |r: u64| super::casualty::roll_with(&t, &def, &row, facing, r);
-    assert_eq!(roll(27), AimLocation::System(0));
-    assert_eq!(roll(28), AimLocation::System(3));
-    assert_eq!(roll(30), AimLocation::System(2));
-    assert_eq!(roll(32), AimLocation::System(4));
-    assert_eq!(roll(34), AimLocation::Crew);
-    assert_eq!(roll(35), AimLocation::Hull);
-    // A unit with no crew now hands the crew's weight on the same way; without anything to
-    // share it, the systems keep theirs.
+    assert_eq!(roll(26), AimLocation::System(0));
+    assert_eq!(roll(27), AimLocation::System(3));
+    assert_eq!(roll(28), AimLocation::System(4));
+    assert_eq!(roll(29), AimLocation::Hull);
+    // A unit with no crew now shares in fifths of 0.46: engines to 27.04.
     let mut empty = t.clone();
     empty.crew = Some([Fixed::ZERO, fx(250.0)]);
-    assert_eq!(super::casualty::roll_with(&empty, &def, &row, facing, 34), AimLocation::Hull);
+    assert_eq!(super::casualty::roll_with(&empty, &def, &row, facing, 27), AimLocation::System(0));
 }
 
 #[test]

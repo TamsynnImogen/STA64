@@ -76,13 +76,14 @@ impl SystemSwitch {
     }
 }
 
-/// Whether a dead system that no hit destroyed goes back on with its first mended point; else mending never switches
-/// it on. One a hit destroyed goes back on when it is whole in every original game; Native does not tell the two apart
+/// Whether a dead system that no hit destroyed goes back on with its first mended point. Else it waits until it is
+/// whole: with [`SystemSwitch::OnlineAndPermanent`] it comes back then, with [`SystemSwitch::Single`] it stays off. One
+/// a hit destroyed goes back on when it is whole in every original game; Native does not tell the two apart
 /// (`casualty.rs`).
 pub(crate) fn the_first_mended_point_revives(profile: Profile) -> bool {
     match profile {
         Profile::Sta1Classic => false, // M
-        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true, // ?
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false, // S
         Profile::Native => true, // ours
     }
 }

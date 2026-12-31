@@ -391,8 +391,8 @@ fn a_captured_base_is_still_the_fallback_and_a_taken_spot_is_passed_over() {
     }
 }
 
-/// A cruiser of the computer seat with whole hull and shields and its yard, attacking and just hit; `shields_off`
-/// takes its generator down first.
+/// A cruiser of the computer seat with whole shields and its yard, attacking and just hit; `shields_off` takes its
+/// generator down first. Its hull is scratched, so that a yard takes it in whatever its shields say.
 fn downed(profile: Profile, shields: i32, shields_off: impl FnOnce(&mut Sim, EntityId)) -> bool {
     let db = make_db(
         profile,
@@ -404,7 +404,9 @@ fn downed(profile: Profile, shields: i32, shields_off: impl FnOnce(&mut Sim, Ent
     sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
     let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 600), AHEAD).unwrap();
     let enemy = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(2), v(0, 4000), AHEAD).unwrap();
-    sim.unit_mut(ship).unwrap().shields.now[0] = Fixed::from_int(shields);
+    let unit = sim.unit_mut(ship).unwrap();
+    unit.shields.now[0] = Fixed::from_int(shields);
+    unit.hull[0] = unit.hull[1] - Fixed::from_int(10);
     order_attack(&mut sim, PlayerId(1), ship, enemy);
     shields_off(&mut sim, ship);
     sim.step(&[]);
@@ -1172,5 +1174,32 @@ fn a_craft_that_turns_into_its_station_takes_up_no_fight_and_keeps_its_build_und
             assert_eq!(sim.weapons.attack_of(craft), None, "{profile:?}");
         }
         assert!(is_turning(&sim, craft), "{profile:?}");
+    }
+}
+
+/// Armada I's craft have one pool, which STA64 keeps in the hull. The computer's craft leaves once that is below
+/// `retreatStrength`, not with the first hit. While a nebula or a cloak holds the pool at zero, the points on record
+/// count.
+#[test]
+fn an_armada_one_craft_retreats_by_its_one_pool() {
+    let db = make_db(
+        Profile::Sta1Classic,
+        RaceBoarding { retreat_strength: fx(0.30), crew_retreat_ratio: fx(0.0), ..RaceBoarding::default() },
+        RaceRepair::default(),
+        |u| if u.odf == "fx_cruiser" { u.shields.max = Fixed::ZERO; },
+    );
+    for (pool, held, leaves) in [(800, None, false), (200, None, true), (0, Some(800), false), (0, Some(0), true)] {
+        let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
+        sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+        let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 600), AHEAD).unwrap();
+        let enemy = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(2), v(0, 4000), AHEAD).unwrap();
+        order_attack(&mut sim, PlayerId(1), ship, enemy);
+        sim.unit_mut(ship).unwrap().hull[0] = Fixed::from_int(pool).max(crate::combat::casualty::A1_HEALTH_ZERO);
+        if let Some(points) = held {
+            sim.nebula_shields.hold_pool(ship, Fixed::from_int(points));
+        }
+        stamp_hit(&mut sim, ship);
+        sim.step_ai_retreat();
+        assert_eq!(sim.repairs().yard_of(ship).is_some(), leaves, "pool {pool}, on record {held:?}");
     }
 }

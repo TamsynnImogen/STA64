@@ -238,7 +238,7 @@ nothing.
 | `eventAttack` | attack orders (nothing else when absent) | all |
 | `eventAcknowledge` | build, mine, search and destroy, autonomy, colonize; special weapons (see below) | all |
 | `eventRepairTargetShip` | repair ship ordered to assist another friendly craft, even without a yard | Armada II and Fleet Operations |
-| `eventRepairTargetStation` | repair ship ordered to assist a friendly station (one it may dock at for its own repairs is the repair line) | Armada II and Fleet Operations |
+| `eventRepairTargetStation` | repair ship ordered to assist a friendly station (a whole repair yard it may dock at is the repair line) | Armada II and Fleet Operations |
 | `eventRepair` | repair, when the team has a shipyard (else a fixed line) | all |
 | `eventTransport` | transport, ships only | all |
 | `eventRedAlert`, `eventYellowAlert`, `eventGreenAlert` | alert changes; absent: a fixed advisor line (not under Fleet Operations 3.x) | all |
@@ -346,7 +346,6 @@ station's cancel was not heard.
 
 ## What is not finished
 
-- Repair ships say the station-assistance line, but do not repair stations yet.
 - Armada I's officer shortage line is not played yet.
 - The multi-unit fusing weapon's `eventFire` and
   `eventCancel` are not played yet. The fusing weapon's `offSound` plays once at the fused ship when

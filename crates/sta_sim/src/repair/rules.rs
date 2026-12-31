@@ -19,11 +19,8 @@ use super::yard::{FLEET_OPS_QUEUE_WEIGHT, STOCK_QUEUE_WEIGHT, YardCandidate, sel
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct YardRules {
-    /// Whose yards take a ship in: what the simulation does.
+    /// Whose yards take a ship in, and so whose the pointer, the HUD and a right-click offer.
     pub access: YardAccess,
-    /// Whose yards the pointer, the HUD and a right-click offer. It should equal `access`; in stock Armada II it
-    /// does not. Kept as it was until the original is checked.
-    pub offered_access: YardAccess,
     /// Which yard a ship takes when the order names none.
     pub choice: YardChoice,
     /// How much further out a yard serves a ship and lets it wait.
@@ -37,6 +34,7 @@ pub(crate) struct YardRules {
     /// 0 no side). The other berths have no side.
     pub default_side: i32,
     pub shields: ShieldRepair,
+    pub hull: HullRepair,
 }
 
 /// Whose yards a ship may repair at. Its own always.
@@ -105,10 +103,20 @@ pub(crate) enum ShieldRepair {
     AfterShieldDelay,
 }
 
+/// The hull at a yard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HullRepair {
+    /// 100 times the craft's `healthRate`.
+    HealthRate,
+    /// A craft whose one pool is kept in the hull regenerates it `pace` times as fast as on its own, by its
+    /// `shieldRate`, with or without a working shield generator. An empty pool waits out `shieldDelay` first, at
+    /// the same pace. Another craft as with [`HullRepair::HealthRate`].
+    PoolByShieldRate { pace: i32 },
+}
+
 impl YardRules {
     const ARMADA_1: YardRules = YardRules {
         access: YardAccess::ConfirmedAllies, // ?
-        offered_access: YardAccess::ConfirmedAllies, // ?
         choice: YardChoice::Nearest, // ?
         extra_reach: Fixed::ZERO, // ours, as the reach itself
         second_order_keeps_place: false, // ?
@@ -117,11 +125,11 @@ impl YardRules {
         berth: Berth::Behind, // S; without `dockingBuffer` interim
         default_side: 2, // not read
         shields: ShieldRepair::AtOnce, // ?
+        hull: HullRepair::PoolByShieldRate { pace: 15 }, // S
     };
 
     const ARMADA_2: YardRules = YardRules {
         access: YardAccess::OwnOnly, // S
-        offered_access: YardAccess::TeamMates, // ?; contradicts `access`
         choice: YardChoice::ShortestWait { queue_weight: STOCK_QUEUE_WEIGHT }, // S
         extra_reach: Fixed::ZERO, // ours, as the reach itself
         second_order_keeps_place: false, // ?
@@ -130,11 +138,11 @@ impl YardRules {
         berth: Berth::Beside, // S
         default_side: 2, // S
         shields: ShieldRepair::AfterShieldDelay, // S
+        hull: HullRepair::HealthRate, // S
     };
 
     const FLEET_OPS: YardRules = YardRules {
         access: YardAccess::AlliesWithUpgrade, // S
-        offered_access: YardAccess::AlliesWithUpgrade, // S
         choice: YardChoice::ShortestWait { queue_weight: FLEET_OPS_QUEUE_WEIGHT }, // S
         ..YardRules::ARMADA_2
     };
@@ -150,7 +158,6 @@ impl YardRules {
     /// All ours.
     const NATIVE: YardRules = YardRules {
         access: YardAccess::TeamMates,
-        offered_access: YardAccess::TeamMates,
         choice: YardChoice::ShortestWait { queue_weight: STOCK_QUEUE_WEIGHT },
         extra_reach: Fixed::ZERO,
         second_order_keeps_place: false,
@@ -159,6 +166,7 @@ impl YardRules {
         berth: Berth::None,
         default_side: 2,
         shields: ShieldRepair::AtOnce,
+        hull: HullRepair::HealthRate,
     };
 
     pub fn of(profile: Profile) -> &'static YardRules {
@@ -242,6 +250,11 @@ pub(crate) struct RepairShipRules {
     /// not move for what it found: it beams while the target is in range.
     pub searches_in_place_at_medium_autonomy: bool,
     pub beams_while_cloaked: bool,
+    /// A repair ship repairs stations as it does ships, a repair yard included: a repair order that names a damaged
+    /// yard repairs the yard.
+    pub repairs_stations: bool,
+    /// `repairRate` of a class that sets none.
+    pub absent_rate: Fixed,
 }
 
 impl RepairShipRules {
@@ -249,12 +262,16 @@ impl RepairShipRules {
         needs_repair_controller: false, // ?
         searches_in_place_at_medium_autonomy: false, // ?
         beams_while_cloaked: true, // ?
+        repairs_stations: false, // ?
+        absent_rate: Fixed::ZERO, // interim: the original has no such key (S)
     };
 
     const ARMADA_2: RepairShipRules = RepairShipRules {
         needs_repair_controller: true, // S
         searches_in_place_at_medium_autonomy: false, // S
         beams_while_cloaked: true, // ?
+        repairs_stations: true, // S
+        absent_rate: Fixed::from_bits(858_993_459), // S; 0.2
     };
 
     const FLEET_OPS: RepairShipRules = RepairShipRules {
@@ -272,6 +289,8 @@ impl RepairShipRules {
         needs_repair_controller: false,
         searches_in_place_at_medium_autonomy: false,
         beams_while_cloaked: true,
+        repairs_stations: false,
+        absent_rate: Fixed::ZERO,
     };
 
     pub fn of(profile: Profile) -> &'static RepairShipRules {
@@ -282,6 +301,20 @@ impl RepairShipRules {
             Profile::Fo4 => &Self::ROOTS,
             Profile::Native => &Self::NATIVE,
         }
+    }
+}
+
+// Leaving a yard.
+
+/// Whether a craft that leaves a yard after its repair is no longer special forces, whoever flagged it.
+pub(crate) fn a_repair_ends_special_forces(profile: Profile) -> bool {
+    match profile {
+        // S
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // ?
+        Profile::Sta1Classic => false,
+        // ours
+        Profile::Native => false,
     }
 }
 
@@ -307,6 +340,9 @@ pub(crate) enum Retreats {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RetreatMeasure {
     Shields,
+    /// The one pool of a craft that has no shields apart from its hull; STA64 keeps it in the hull. Another craft as
+    /// with [`RetreatMeasure::Shields`].
+    OnePool,
     /// The shields when they are the larger pool, else the hull.
     LargerPool,
 }
@@ -314,7 +350,7 @@ pub(crate) enum RetreatMeasure {
 impl RetreatRules {
     const ARMADA_1: RetreatRules = RetreatRules {
         retreats: Retreats::WhileAttacking, // S
-        measured_by: RetreatMeasure::Shields, // S
+        measured_by: RetreatMeasure::OnePool, // S
         warps_to_base_without_yard: false, // S
     };
 
@@ -368,15 +404,45 @@ pub(crate) struct DownedShieldRules {
     /// A craft keeps the shield points it had when its generator was disabled, and the retreat test reads
     /// them ([`super::downed_shields`]).
     pub keeps_points: bool,
-    /// A timed weapon effect that takes the shields down records the points too, again on every tick it runs.
-    pub timed_effects_record: bool,
+    pub timed_effect: TimedShieldEffect,
+    /// While the points are on record, a yard does not ask whether the craft's shields are full: a craft with nothing
+    /// else to repair is not taken in, and one at the yard leaves.
+    pub record_hides_the_damage: bool,
+}
+
+/// What a timed weapon effect that takes the shields down leaves for the retreat test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TimedShieldEffect {
+    /// The points, again on every tick it runs.
+    Records,
+    /// No points, so the test reads its lowest value.
+    LeavesNoRecord,
+    /// The test does not ask for it.
+    NotAsked,
 }
 
 impl DownedShieldRules {
-    const ARMADA_1: DownedShieldRules = DownedShieldRules { keeps_points: false, timed_effects_record: false }; // interim: the original keeps them (S)
-    const ARMADA_2: DownedShieldRules = DownedShieldRules { keeps_points: true, timed_effects_record: false }; // S
-    const HOOKS: DownedShieldRules = DownedShieldRules { keeps_points: true, timed_effects_record: true }; // S, from the hooks
-    const NATIVE: DownedShieldRules = DownedShieldRules { keeps_points: false, timed_effects_record: false }; // ours
+    const ARMADA_1: DownedShieldRules = DownedShieldRules {
+        keeps_points: true, // S
+        timed_effect: TimedShieldEffect::NotAsked, // interim: the original asks; which effects record was not read
+        record_hides_the_damage: false, // ?
+    };
+    const ARMADA_2: DownedShieldRules = DownedShieldRules {
+        keeps_points: true, // S
+        timed_effect: TimedShieldEffect::LeavesNoRecord, // S
+        record_hides_the_damage: false, // S
+    };
+    const HOOKS: DownedShieldRules = DownedShieldRules {
+        timed_effect: TimedShieldEffect::Records, // S
+        record_hides_the_damage: true, // S
+        ..DownedShieldRules::ARMADA_2
+    };
+    /// All ours.
+    const NATIVE: DownedShieldRules = DownedShieldRules {
+        keeps_points: false,
+        timed_effect: TimedShieldEffect::NotAsked,
+        record_hides_the_damage: false,
+    };
 
     pub fn of(profile: Profile) -> &'static DownedShieldRules {
         match profile {
