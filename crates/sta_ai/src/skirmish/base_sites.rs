@@ -134,9 +134,6 @@ impl SkirmishController {
         let db = std::sync::Arc::clone(&self.cfg.content);
         let without_a_base = self.base_sites.count > 0 && self.base_sites.founded.is_empty();
         self.drop_unsafe_bases(&db, view);
-        if without_a_base {
-            self.found_first_base(rules, &db, own, builder);
-        }
         let mining = class_is(&db, what, "mining");
         let mut number = number;
         if mining && let Some(site) = self.base_sites.founded.get(&number).map(|base| base.site) {
@@ -152,7 +149,7 @@ impl SkirmishController {
             self.base_sites.current = number;
             return;
         }
-        if self.base_sites.count == 0 {
+        if self.base_sites.count == 0 || without_a_base {
             self.found_first_base(rules, &db, own, builder);
         }
         // A trading station founds as a mining station does, but does not count as one of a base's.

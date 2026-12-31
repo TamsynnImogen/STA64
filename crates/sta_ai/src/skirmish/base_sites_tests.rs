@@ -282,6 +282,41 @@ fn a_side_without_a_base_founds_the_first_again() {
     }
 }
 
+/// With every base given up a mining station still founds the base it is asked for at a resource, base 0 too.
+#[test]
+fn a_mining_station_founds_base_0_anew_at_a_resource() {
+    let field = v(-4000, 0);
+    let mut planner = Planner::new(Profile::Sta2Classic, &[("bs_field", field)]);
+    planner.order("bs_sensor", 0);
+    planner.lose(START, 110_000);
+    assert_eq!(planner.order("bs_sensor", 0), None, "given up");
+    assert_eq!(planner.order("bs_mine", 0), Some((0, field)));
+}
+
+/// A row asks for its `units_to_build`; a higher `m_buildMAX` asks for no more, a lower one for less.
+#[test]
+fn a_rows_maximum_asks_for_no_more_stations() {
+    for (count, max, wanted) in [(1, Some(3), 1), (3, Some(1), 1), (2, Some(-1), 2), (2, None, 2), (2, Some(0), 0)] {
+        for standing in 0..3 {
+            let (mut setup, mut ai) = setup(Profile::Sta2Classic, &[("bs_sensor", 0)]);
+            let row = &mut ai.cfg.params.build_list[0];
+            (row.count, row.max) = (Fixed::from_int(count), max);
+            let map = Arc::make_mut(&mut setup.map);
+            let core = map.objects[0].clone();
+            let places = [v(100, 500), v(100, -400)];
+            map.objects.extend(places[..standing].iter().map(|&pos| MapObject { odf: "bs_sensor".into(), pos, ..core.clone() }));
+            let mut sim = Sim::from_setup(&setup);
+            let ordered = (0..60).any(|_| {
+                let mut out = Vec::new();
+                ai.think(&sim.view(), &[], &mut out);
+                sim.step(&out);
+                out.iter().any(|c| matches!(c.kind, CommandKind::Order(Order::Build { .. })))
+            });
+            assert_eq!(ordered, standing < wanted, "count {count} max {max:?} with {standing}");
+        }
+    }
+}
+
 /// Each row of a station asks for its own number of them, at its own base.
 #[test]
 fn a_later_row_of_the_same_station_goes_to_its_own_base() {

@@ -6,6 +6,8 @@
 
 ## Follow-ups
 
-- [ ] Armada II family: in the original every row of a build list asks for its number on top of the earlier rows of the same unit (read from the executable, static). STA64 does so for stations; for ships, and for the row the resource plan works on, only the first row of a unit counts (`list_limits` in `sta_ai` `skirmish/mod.rs`).
+- [ ] Armada II family: in the original every row of a build list asks for its number on top of the earlier rows of the same unit (read from the executable, static). STA64 does so for stations; for ships, and for the row the resource plan works on, only the first row of a unit counts (`list_limits` in `sta_ai` `skirmish/mod.rs`), and its `m_buildMAX` stands in for the number, where the original only caps with it what the row ever orders.
+- [ ] Armada II family: `m_buildMAX` caps how many a row has ever ordered, losses included; after that the row is skipped and asks for nothing (read from the executable, static). STA64 keeps no such count per row, so a lost station is built again without end.
+- [ ] Armada II family: a row with a negative `m_techLevel` is skipped, and asks for nothing, once the team's tech level is above that number (read from the executable, static). STA64 does not read the key, so such rows go on asking for stations.
 - [ ] Armada II family: the height the original gives a station of a computer player is not taken over; STA64 uses that of the object its base was founded at.
 - [ ] Armada I: whether its computer player founds bases or sends colony ships is not read; it builds round its start.
