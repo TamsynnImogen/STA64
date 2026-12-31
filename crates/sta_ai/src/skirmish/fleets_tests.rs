@@ -950,7 +950,7 @@ fn a_disguise_covers_an_attacker_but_not_a_besieged_station() {
         let mut fleet = fleets.fleets.swap_remove(0);
         assert!(send_defenders(&mut fleet, fleets, &[EntityId(1)], EntityId(3), &mut s));
         assert_eq!(!s.acts.is_empty(), sent, "shown {shown:?}");
-        list_defences(&mut fleet, &s, true);
+        list_defences(&mut fleet, &mut s, true);
         assert_eq!(fleet.listed, [EntityId(8)], "shown {shown:?}");
     }
 }
