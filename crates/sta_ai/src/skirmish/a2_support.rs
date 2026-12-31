@@ -26,7 +26,7 @@ use sta_content::Profile;
 use sta_core::{EntityId, Fixed};
 use sta_sim::command::{Command, CommandKind, Order, ScoutPlan, TradeResource};
 use sta_sim::colony;
-use sta_sim::setup::Relation;
+use sta_sim::view::Relation;
 use sta_sim::view::{PlayerView, UnitFlags, WorldView};
 use sta_sim::world::EntityKind;
 
