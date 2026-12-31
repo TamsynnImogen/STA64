@@ -736,6 +736,6 @@ fn a_craft_that_stopped_short_of_a_long_station_has_reached_it() {
     for (short, there) in [(0, true), (100, true), (130, false)] {
         w.sim.units.get_mut(w.ship).unwrap().pos = v(beside + short, 0);
         let (ship, yard) = (w.sim.units.get(w.ship).unwrap(), w.sim.units.get(w.yard).unwrap());
-        assert_eq!(crate::avoid::has_reached_station(&d, ship, yard, super::DOCK_GAP), there, "{short} short");
+        assert_eq!(crate::avoid::has_reached_station(&d, ship, yard, super::recycle::DOCK_GAP), there, "{short} short");
     }
 }
