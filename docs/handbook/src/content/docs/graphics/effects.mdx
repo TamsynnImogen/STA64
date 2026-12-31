@@ -609,7 +609,8 @@ its ordnance's `lifeSpan`, and a nebula creator from the middle of its cloud
 while the cloud stands. A gravity mine does not light yet in the Fleet
 Operations games. Stock Armada II shows ordnance lights only at its higher graphics
 detail levels (a fresh profile has none); the Fleet Operations games start at
-the highest level, so their shots light by default. STA64 always lights them.
+the highest level, so their shots light by default. STA64 always lights them
+(an accepted difference).
 
 Under the Fleet Operations profiles (and Native) any other object that sets
 `lightColor` carries the same light, in that colour, at its centre, for example
@@ -625,7 +626,7 @@ lightFalloffRange = 20.0
 Write the colour from 0 to 1, as stock data does; a larger number saturates the
 lit colour. Every light that reaches a hull lights it, wherever the camera
 stands. Up to 512 lights (nebulae, objects and shots together) in view at once
-count; beyond that the last shots light nothing.
+count, and up to 32 at any one place; beyond that the last shots light nothing.
 
 ### Aura wave lights
 

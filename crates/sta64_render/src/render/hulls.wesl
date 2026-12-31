@@ -61,6 +61,10 @@ struct NebulaLights {
     cells: array<array<vec4<u32>, 4>, 1024>,
 };
 const LIGHT_GRID: i32 = 32;
+// Words of bits in a cell, and the most lights a pixel walks (nebula_light.rs's CELL_WORDS and MAX_CELL_LIGHTS, which
+// names no more in a cell): the walk is bounded whatever the buffer holds.
+const LIGHT_CELL_WORDS: u32 = 16u;
+const LIGHT_CELL_MAX: i32 = 32;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> k: HullParams;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var tex: texture_2d<f32>;
@@ -338,7 +342,8 @@ fn nebula_light(n: vec3<f32>, wp: vec3<f32>, j: i32) -> vec3<f32> {
     return mat_dif() * nebula.col[j].rgb * f;
 }
 
-// Every point light that reaches `wp` (render/stock/nebula_light.rs): the lights of the point's grid cell, in their order.
+// Every point light that reaches `wp` (render/stock/nebula_light.rs): the lights of the point's grid cell, in their order,
+// at most LIGHT_CELL_MAX of them.
 fn point_lights(n: vec3<f32>, wp: vec3<f32>) -> vec3<f32> {
     var sum = vec3<f32>(0.0);
     let at = vec2<i32>(floor((wp.xz - nebula.grid.xy) * nebula.grid.zw));
@@ -346,11 +351,13 @@ fn point_lights(n: vec3<f32>, wp: vec3<f32>) -> vec3<f32> {
         return sum;
     }
     let cell = u32(at.y * LIGHT_GRID + at.x);
-    for (var w = 0u; w < u32(nebula.head.y); w++) {
+    var left = LIGHT_CELL_MAX;
+    for (var w = 0u; w < min(u32(nebula.head.y), LIGHT_CELL_WORDS); w++) {
         var bits = nebula.cells[cell][w / 4u][w % 4u];
-        while bits != 0u {
+        while bits != 0u && left > 0 {
             sum += nebula_light(n, wp, i32(w * 32u + firstTrailingBit(bits)));
             bits &= bits - 1u;
+            left -= 1;
         }
     }
     return sum;

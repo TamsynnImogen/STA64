@@ -38,6 +38,9 @@
 //!   lights that reach it ([`StockNebulaLights::to_buffer`]). Which lights a hull takes never depends on where the
 //!   camera stands. The buffer holds [`MAX_LIGHTS`]; beyond that many in view the last in a fixed order (nebulae,
 //!   objects, special ordnance, shots) light nothing, and the log says so once (STA64's bound).
+//! - A grid cell names at most [`MAX_CELL_LIGHTS`] lights, the first in the same fixed order, and the shader walks no
+//!   more than that for a pixel (STA64's bound on the cost of a pixel: the cells follow the lights in view, so in a
+//!   place more crowded than that the lights left out can change with the view; the log says so once).
 //!
 //! STA64's own choices (INTERIM, see the TODO file): the shader lights each pixel where the engine lit each vertex. `K` and
 //! the axis weights are drawn from the map object's id, not from the engine's random sequence.
@@ -113,6 +116,9 @@ pub const MAX_LIGHTS: usize = 512;
 pub const GRID_CELLS: usize = 32;
 /// Words of one bit per light in a grid cell.
 const CELL_WORDS: usize = MAX_LIGHTS / 32;
+/// Most lights one grid cell names, and so most the hull shader walks for one pixel (STA64's bound, twice the sixteen a
+/// pixel walked before the grid; see the module).
+pub const MAX_CELL_LIGHTS: usize = 32;
 
 /// `ST3D_SHOW_LIGHT_SOURCE_INFO` when `RTS_CFG.h` does not set it (Armada I; read from the executable, static).
 pub const A1_SHOW_LIGHT_SOURCE_INFO_DEFAULT: i64 = 1;
@@ -418,7 +424,8 @@ impl StockNebulaLights {
     }
 
     /// The shared buffer's contents (`NebulaLights` in `hulls.wesl`), the floats as their bits: the count and the words
-    /// in use, the grid, the positions, the colours, then each cell's lights, one bit each.
+    /// in use, the grid, the positions, the colours, then each cell's lights, one bit each: at most [`MAX_CELL_LIGHTS`]
+    /// a cell, the first in the lights' order.
     pub fn to_buffer(&self) -> Vec<[u32; 4]> {
         let mut out = vec![[0; 4]; BUFFER_VEC4S];
         let bits = |v: Vec4| v.to_array().map(f32::to_bits);
@@ -431,14 +438,25 @@ impl StockNebulaLights {
         }
         // A light's cells, a hundredth of a cell wider than its reach: the shader's rounding never misses one.
         let cell = |v: Vec2| v.floor().clamp(Vec2::ZERO, Vec2::splat((GRID_CELLS - 1) as f32)).as_uvec2();
+        let mut named = [0u8; GRID_CELLS * GRID_CELLS];
+        let mut crowded = false;
         for (i, (at, reach)) in self.reaches().enumerate() {
             let (a, b) = (cell((at - reach - lo) * per_unit - 0.01), cell((at + reach - lo) * per_unit + 0.01));
             for z in a.y..=b.y {
                 for x in a.x..=b.x {
-                    let first = FIRST_CELL + (z as usize * GRID_CELLS + x as usize) * (CELL_WORDS / 4);
+                    let c = z as usize * GRID_CELLS + x as usize;
+                    if usize::from(named[c]) >= MAX_CELL_LIGHTS {
+                        crowded = true;
+                        continue;
+                    }
+                    named[c] += 1;
+                    let first = FIRST_CELL + c * (CELL_WORDS / 4);
                     out[first + i / 128][i / 32 % 4] |= 1 << (i % 32);
                 }
             }
+        }
+        if crowded {
+            warn_once!("more than {MAX_CELL_LIGHTS} point lights reach one place: the rest light no hull there");
         }
         out
     }
@@ -1065,8 +1083,30 @@ mod tests {
             }
             most = most.max(named.len());
         }
-        assert!(most > 1 && most < 60, "a place walks only the lights near it: {most}");
+        assert!(most > 1 && most <= MAX_CELL_LIGHTS, "a place walks only the lights near it: {most}");
         assert!(walked(&StockNebulaLights::default().to_buffer(), Vec3::ZERO).is_empty(), "no lights");
+    }
+
+    /// However many lights crowd one place, a pixel there walks at most [`MAX_CELL_LIGHTS`], the first in the lights'
+    /// order; a place they do not reach is not touched by the bound.
+    #[test]
+    fn a_crowded_place_walks_a_bounded_number_of_lights_the_first_in_order() {
+        // Invented lights: one far off that spreads the grid, then three times the bound in one spot.
+        let mut lights = StockNebulaLights::default();
+        assert!(lights.push(Vec4::new(4000.0, 0.0, 4000.0, 50.0), Vec4::new(1.0, 1.0, 1.0, 10.0)));
+        for i in 0..3 * MAX_CELL_LIGHTS {
+            assert!(lights.push(Vec4::new(i as f32 * 0.25, 0.0, 0.0, 50.0), Vec4::new(1.0, 1.0, 1.0, 10.0)));
+        }
+        let buffer = lights.to_buffer();
+        let named = walked(&buffer, Vec3::new(5.0, 0.0, 0.0));
+        assert_eq!(named, (1..=MAX_CELL_LIGHTS).collect::<Vec<_>>(), "the first of the crowd, in order");
+        assert_eq!(walked(&buffer, Vec3::new(4000.0, 0.0, 4000.0)), [0], "the far light's own place");
+        // No cell of the whole grid names more.
+        for c in 0..GRID_CELLS * GRID_CELLS {
+            let first = FIRST_CELL + c * (CELL_WORDS / 4);
+            let bits: u32 = buffer[first..first + CELL_WORDS / 4].iter().flatten().map(|w| w.count_ones()).sum();
+            assert!(bits as usize <= MAX_CELL_LIGHTS, "cell {c} names {bits}");
+        }
     }
 
     #[test]
@@ -1190,5 +1230,8 @@ mod tests {
         assert!(shader.contains(&format!("pos: array<vec4<f32>, {MAX_LIGHTS}>")) && shader.contains(&format!("col: array<vec4<f32>, {MAX_LIGHTS}>")));
         assert!(shader.contains(&format!("cells: array<array<vec4<u32>, {}>, {}>", CELL_WORDS / 4, GRID_CELLS * GRID_CELLS)));
         assert!(shader.contains(&format!("const LIGHT_GRID: i32 = {GRID_CELLS};")));
+        // The walk is bounded for every pixel, whatever the buffer holds.
+        assert!(shader.contains(&format!("const LIGHT_CELL_MAX: i32 = {MAX_CELL_LIGHTS};")) && shader.contains(&format!("const LIGHT_CELL_WORDS: u32 = {CELL_WORDS}u;")));
+        assert!(shader.contains("w < min(u32(nebula.head.y), LIGHT_CELL_WORDS)") && shader.contains("while bits != 0u && left > 0 {") && shader.contains("left -= 1;"));
     }
 }
