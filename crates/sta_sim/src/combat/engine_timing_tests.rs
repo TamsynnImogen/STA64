@@ -354,6 +354,32 @@ fn a_marked_laser_does_not_wait_after_a_shot() {
     }
 }
 
+/// Without `special` the loader does not mark the laser: the game's own switches make it one that runs on energy.
+#[test]
+fn an_unmarked_laser_has_its_switch_and_does_not_wait_after_a_shot() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
+        let (fixture, game) = (pd_db(false, false), profile.features());
+        // The game's point defence switches alone: its other rules would spread the fixture's volley.
+        let mut features = fixture.features().clone();
+        features.point_defense_cycles = game.point_defense_cycles;
+        features.pd_energy = game.pd_energy;
+        features.pd_debt_timer = game.pd_debt_timer;
+        let mut builder = ContentDb::builder().profile(profile).features(features);
+        for unit in fixture.units() {
+            builder = builder.unit(unit.clone());
+        }
+        for weapon in fixture.weapons() {
+            builder = builder.weapon(weapon.clone());
+        }
+        let (mut sim, boats, station) = pd_scene(builder.build().unwrap(), 3);
+        marked_laser_on(&mut sim, station);
+        let (pd, _) = run(&mut sim, boats, station, u64::MAX, 80);
+        assert!(!pd.is_empty(), "{profile:?}");
+        assert_eq!(pd.iter().filter(|tick| **tick == pd[0]).count(), 3, "{profile:?}: {pd:?}");
+    }
+}
+
 #[test]
 fn a_marked_laser_leaves_shots_at_a_third_side_alone() {
     for profile in sta_content::Profile::ALL {

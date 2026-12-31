@@ -1,8 +1,8 @@
 feature = "sod.node.crew"
-what = "Damage sprites that appear one after the other as crew is lost, below the crew share at which the race shows yellow; Armada I starts one step later"
+what = "Damage sprites that appear one after the other as crew is lost, below the crew share at which the race shows yellow; Armada I starts one step later. In the Armada II family a starbase counts against a much smaller share, and a class with crewCost 0 as fully crewed"
 code = ["crates/sta64_render/src/render/units/state_nodes.rs", "crates/sta_assets/src/model.rs"]
 
 [support]
 status = "yes"
-note = "Measured with parts side by side and in a chain in Fleet Operations 4, in a chain in Armada I. That parts side by side share a step in Armada I is a rule of STA64; no installed file has them."
+note = "The starbase and crewCost rules are read from the executables, not measured. Measured with parts side by side and in a chain in Fleet Operations 4, in a chain in Armada I. That parts side by side share a step in Armada I is a rule of STA64; no installed file has them."
 verified = { A1 = "bench", A2 = "exe", FO3 = "exe", FO4 = "bench", Roots = "exe" }
