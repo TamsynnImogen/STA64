@@ -1,6 +1,6 @@
 # Later: Follow-ups from the 2026-11-15/16 merges
 
-- [ ] Script requests Music (looped) and `StopMusic` (Media:`playMusic` / `stopMusic`) are ignored: play them on the music bus and hold the race playlist meanwhile. Armada I: find which data selects battle music against ambient, and the menu track.
+- [ ] Armada I: find which data selects battle music against ambient, and the menu track.
 - [ ] Let a mod or profile choose the health model (single pool, or shields plus hull) as declared content; Armada I repair-facility regeneration and target-score rule are not read.
 - [ ] Armada I stock HUD: draw the Transport Special, Upgrade and Research Upgrade buttons (`crates/sta64_ui/src/ui/hud/stock/a1/control.rs`).
 - [ ] Compare the Armada I resource readout text position with one frame of the original (STA64 centres it, measured on Armada II only).
@@ -9,7 +9,7 @@
 - [ ] Add an Armada I save test in mid-transfer. Bench: what an Armada I capture does to build queue, officers and unit counts.
 - [ ] #1551, Armada II family: a transport order goes to every selected ship and each tests range, shields and crew itself, as in STA64. A ship that is already transporting stops and starts anew (read from the executable, static): check that STA64's does.
 - [x] Tooltips (#819): the first frame of a tooltip uses the previous frame's box size, so changed text may sit for the old size for one frame. (accepted: Tooltip one-frame size lag nit)
-- [ ] Script sounds play on the UI bus, so the music and voice sliders do not affect them (`audio/mod.rs`). Bench: two messages one tick apart, an event voice during a script message, ambient music across a cutscene, `MuteSounds` level on movies.
+- [?] Script sounds, on a run of the original: two messages one tick apart, an event voice during a script message, ambient music across a cutscene, the `MuteSounds` level on movies.
 - [ ] a2_kling01 (#820): a shot aimed at a dead handle is dropped and its `CineractiveStart` wait returns at once, so late steps can start together; a staged ship dies before its shot: why the object is already gone is a sim divergence.
 - [ ] Alert leftovers: does assist at yellow move or fire in place; does automatic target pickup count as an ally attack; a hit whose shooter is gone sets no under-attack state; a queued order should reset the last-hit stamp (`alert.rs`). The readiness row of the seventh Klingon mission of Armada II is not traced either.
 - [ ] Armada I alerts (#1473): bind the three alert-level actions of the install's `Input.map` (Armada I ships them on Shift plus a letter; read the bindings from the install, action names as code constants). The AI base point offered to fleeing craft needs STA64's AI to keep a base point (the original's computer player has one; in a directly launched skirmish it is the map origin); until then only the shipyard and refuge-nebula choices apply (no per-game rule needed for that part). (build-ready: A1: alert actions in `Input.map` (read from data); base point offer (executable, static; prior a1-alert-1473). Other profiles: not in this item)

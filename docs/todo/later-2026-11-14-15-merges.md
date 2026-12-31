@@ -32,7 +32,6 @@
 - [ ] Render (#761): measure on the original which colour team-material faces of unowned objects (derelicts, neutral stations) show, and the player colour of the first lobby slot and of a mission's BZN team 1; debris from a destroyed subsystem draws team faces white whatever the owner.
 - [ ] A freighter must not choose a transfer station that is derelict, being decommissioned or being taken over; `dock.rs` rate() does not test these.
 - [x] SIM-65 (#759): assert the freighter docking test per freighter; trace `a2_borg06` once Special_Attack lands. (accepted: Test assertion and mission trace pending feature)
-- [ ] LUA-36 (#764): Armada II scripted music: a music override of the playlist with a per-sound stop and the music volume (a scripted track follows the UI volume today); one shared sound-id counter for `A2.AudioMessage`/`PlayMusic` and `Media:playSound` (ids can collide).
 - [x] Mission openings (#772): `OPENING_TICKS` fits a set-up one script update late; one more update late still shows the default camera first. A removal is listed only for a unit alive at the call, and the removal log is bounded if no host takes it. (accepted: Opening ticks one update late edge case)
 - [ ] HUD (#773): add an "Anchored" third HUD layout choice once UI-37's anchored form (ADR 0008 H5/H7 layout file) exists. (build-ready: no per-game rule needed: STA64 layout choice (ADR 0008))
 - [x] A1 `InQueue` (#775, done by #1548): answers from the sim's wormhole transit rows.

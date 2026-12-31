@@ -228,7 +228,7 @@ The camera methods (`lookAt`, `lookFrom`, `setCameraOffset`, `fadeIn`,
 `fadeOut`) do nothing unless a cineractive runs. Argument shapes MMM has no
 overload for are ignored and listed as unsupported. On the Roots profile,
 every start scales the game's sound by `RTS_CFG.h`'s `CINE_SOUND_DAMPENING`
-and the end restores full volume, for every mission kind.
+(the engine's own default when the key is absent) and the end restores full volume, for every mission kind.
 
 ## Permissive fallback diagnostics
 
