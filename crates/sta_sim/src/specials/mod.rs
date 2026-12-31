@@ -1504,7 +1504,8 @@ impl crate::Sim {
     /// `cloakEnable` weapon, the Fleet Operations cloak whose weapons stay on (`disableWeapons`
     /// 0), and Roots' fire-from-cloak class. An attack without a target decloaks only in Roots
     /// ([`cloak_rules::a_free_attack_decloaks`]), and that of a computer's craft once it has an enemy
-    /// (STA64's own: it would stand cloaked before it without a shot). A held special order decloaks its craft the same way
+    /// (INTERIM, STA64's own: it would stand cloaked before it without a shot; the engine's fleets get no order that
+    /// names a target when they arrive, and nothing there lifts the cloak: read from the executable, static). A held special order decloaks its craft the same way
     /// ([`Sim::held_special_decloaks`]).
     pub(crate) fn decloak_attackers(&mut self, db: &ContentDb, enhanced: &[EntityId]) {
         if !db.features().attack_decloaks || self.specials.cloak.is_empty() {
