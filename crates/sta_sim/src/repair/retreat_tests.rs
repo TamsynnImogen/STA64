@@ -1239,3 +1239,37 @@ fn a_craft_that_retreats_leaves_its_group() {
         assert_ne!(sim.group_of(id).unwrap().leader, leader, "under one of their own");
     }
 }
+
+/// A player's repair order to a whole selection takes out of the group only the craft a yard takes: the others go on
+/// together, and a later order to all of them makes one group again. Before: the order broke the group up for every
+/// craft of the selection, damaged or not.
+#[test]
+fn a_repair_order_leaves_the_undamaged_of_a_group_together() {
+    let db = make_db(Profile::Sta2Classic, RaceBoarding::default(), RaceRepair::default(), |_| {});
+    let mut sim = make_sim(Arc::clone(&db), Control::Human, Vec::new());
+    let yard = sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+    let ships: Vec<EntityId> = (0..3).map(|i| sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(100 * i, 600), AHEAD).unwrap()).collect();
+    let order = |seq, order| Command { player: PlayerId(1), seq, kind: CommandKind::Order(order) };
+    let to = v(0, 8000);
+    sim.step(&[order(1, Order::Move { units: ships.clone(), to, queue: false, mode: None })]);
+    let group = sim.group_of(ships[0]).map(|g| g.id);
+    assert!(group.is_some() && ships.iter().all(|&id| sim.group_of(id).map(|g| g.id) == group), "one group under way");
+
+    let damaged = ships[1];
+    let unit = sim.unit_mut(damaged).unwrap();
+    unit.hull[0] = unit.hull[1] / Fixed::from_int(2);
+    sim.step(&[order(2, Order::Repair { units: ships.clone(), yard: None })]);
+    assert_eq!(sim.repairs().yard_of(damaged), Some(yard), "the damaged one goes to the yard");
+    assert!(sim.group_of(damaged).is_none(), "and is out of the group");
+    for &id in ships.iter().filter(|&&id| id != damaged) {
+        assert_eq!(sim.repairs().yard_of(id), None);
+        assert_eq!(sim.group_of(id).map(|g| g.id), group, "the others stay together");
+        assert!(sim.unit(id).unwrap().target.is_some(), "and under way");
+    }
+
+    // The next order to the selection reaches it in the yard's line and groups all three again.
+    sim.step(&[order(3, Order::Move { units: ships.clone(), to, queue: false, mode: None })]);
+    assert_eq!(sim.repairs().yard_of(damaged), None, "the move takes it out of the line");
+    let again = sim.group_of(damaged).map(|g| g.id);
+    assert!(again.is_some() && ships.iter().all(|&id| sim.group_of(id).map(|g| g.id) == again), "one group again");
+}
