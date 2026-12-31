@@ -19,3 +19,4 @@
 - [ ] Menu pictures under a standalone mod: the hooks still find the pictures of the game below (read from the hooks, static). Check what STA64's menu does there (`texture.shell.bmp`).
 - [ ] A texture name with a folder that exists only as a DDS: what the Fleet Operations hooks then draw was not followed; STA64 shows the DDS (`texture.search.subfolder-name`).
 - [ ] Tools and tests that mount an install without the profile (`Vfs::mount_install` directly: the `model_textures` example, the shell art source) ask in STA64's own order and read level files as STA64's own mods do; route them through the profile's mount where they report or draw a game's textures.
+- [ ] The Fleet Operations search chooses a loose file, but hands on only its path: where a nearer layer holds the same path inside an archive, that entry is read instead of the chosen file. Hand on the layer with the path.
