@@ -292,6 +292,13 @@ pub(crate) fn gift_allowed(db: &ContentDb, sim: &crate::Sim, to: PlayerId, def: 
     db.tech_tree().is_none_or(|tree| matches!(tree.availability(&def.odf, &state), Availability::Available | Availability::NotListed))
 }
 
+/// `isResearchedByYard`: every Fleet Operations hook sends a computer player's request for a
+/// research pod with the flag to its yards instead of its research stations (read from the
+/// hooks, static: the same detour in the 3.x, 4.x and Roots hooks). Whether `builder` is refused `product` by it.
+pub fn left_to_yards(db: &ContentDb, builder: &sta_content::UnitDef, product: &sta_content::UnitDef) -> bool {
+    db.profile().has_fo_hook() && product.yard_research && !matches!(builder.class.0.as_str(), "shipyard" | "buildyard")
+}
+
 /// Whether `builder`'s owner may build `what` now. False for an unknown
 /// builder (the order is refused anyway).
 pub(crate) fn build_allowed(
@@ -326,12 +333,8 @@ pub(crate) fn build_allowed(
     {
         return false;
     }
-    // `isResearchedByYard`: every Fleet Operations hook sends a computer player's request for a
-    // research pod with the flag to its yards instead of its research stations (read from the
-    // hooks, static: the same detour in the 3.x, 4.x and Roots hooks).
-    if db.profile().has_fo_hook() && let Some(def) = definition
-        && sim.ai_seats.contains(&b.owner) && db.unit(what).is_some_and(|product| product.yard_research)
-        && !matches!(def.class.0.as_str(), "shipyard" | "buildyard")
+    if let Some(def) = definition && sim.ai_seats.contains(&b.owner)
+        && db.unit(what).is_some_and(|product| left_to_yards(db, def, product))
     {
         return false;
     }

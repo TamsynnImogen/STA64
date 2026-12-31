@@ -908,6 +908,44 @@ fn a_yard_leaves_the_cost_of_a_station_whose_rig_is_on_its_way() {
     }
 }
 
+/// A pod the hooks leave to the yards (`isResearchedByYard`) is refused at any other builder: a computer player does
+/// not ask it of its starbase, which would build nothing else. Invented content.
+#[test]
+fn a_starbase_is_not_asked_for_a_pod_that_yards_research() {
+    let mut pod = sta_content::UnitDef::new("fx_pod", "pod");
+    pod.yard_research = true;
+    let mut ship = sta_content::UnitDef::new("fx_ship", "craft");
+    ship.movement = sta_content::MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 0.2);
+    for (class, asked) in [("starbase", "fx_ship"), ("shipyard", "fx_pod")] {
+        let mut base = sta_content::UnitDef::new("fx_base", class);
+        base.build.list = vec![DefRef::new("fx_pod"), DefRef::new("fx_ship")];
+        let db = ContentDb::builder().profile(sta_content::Profile::Fo4).features(sta_content::Profile::Fo4.features())
+            .unit(pod.clone()).unit(ship.clone()).unit(base).build().unwrap();
+        let mut setup = setup(7, db);
+        let map = Arc::make_mut(&mut setup.map);
+        map.regions.clear();
+        map.objects = vec![sta_content::MapObject {
+            odf: "fx_base".into(), owner: Some(0), pos: Vec3::ZERO, heading: (Fixed::ZERO, Fixed::ONE), label: None, initial: None,
+        }];
+        let mut cfg = SkirmishConfig::from_setup(&setup, P0).unwrap();
+        cfg.params.build_list = [("fx_pod", 1), ("fx_ship", 5)].map(|(unit, n)| BuildItem {
+            unit: unit.into(), count: Fixed::from_int(n), base: None, max: None, tech_level: None,
+        }).to_vec();
+        let mut ai = SkirmishController::new(cfg);
+        let me = PlayerView {
+            crew: None, id: P0, team: TeamId(0), resources: vec![Fixed::from_int(5000); 4], officers: [Fixed::ZERO; 2],
+            eliminated: false, relations: Vec::new(),
+        };
+        let mut out = Vec::new();
+        ai.plan(&Sim::from_setup(&setup).view(), &me, &mut out, true);
+        let first = out.iter().find_map(|c| match c.kind {
+            CommandKind::Order(Order::Build { what, .. }) => Some(what),
+            _ => None,
+        });
+        assert_eq!(first, setup.content.key(asked), "{class}");
+    }
+}
+
 #[test]
 fn welding_rigs_are_skipped_until_the_building_flag_clears() {
     let fake = sta_content::fake::db();

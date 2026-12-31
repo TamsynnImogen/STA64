@@ -1070,6 +1070,8 @@ impl SkirmishController {
             let Some(u) = db.unit(builder) else { return Vec::new() };
             u.build.list.iter()
                 .filter(|d| d.key != ContentKey::NONE)
+                // The simulation refuses it there, and the builder would ask for nothing else.
+                .filter(|d| db.unit(d.key).is_none_or(|product| !sta_sim::tech::left_to_yards(&db, u, product)))
                 .filter(|d| db.tech_tree().is_none_or(|tree| tree.allows_ai_build(&db, &d.odf, &u.odf, &state, skips_tech && listed.contains(&d.key))))
                 .map(|d| d.key)
                 .collect()
