@@ -158,7 +158,7 @@ pub enum ControlsAct {
 
 /// Read the actual field component before a page switch or Apply. The widget's
 /// TextChanged message may be delivered after this click in the same frame.
-#[allow(clippy::too_many_arguments)] // Bevy system inputs for the shared front-end and match editor.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)] // Bevy system inputs for the shared front-end and match editor.
 pub fn update(
     mut clicks: MessageReader<ButtonClicked>,
     acts: Query<&ControlsAct>,
