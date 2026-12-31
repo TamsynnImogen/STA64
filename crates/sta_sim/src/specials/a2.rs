@@ -415,7 +415,9 @@ impl State {
                 .all(|&(id, slot, until)| until >= tick && by_slot(id, slot).is_some())
             && self.shots.iter().all(|s| {
                 let artillery = db.and_then(|db| db.weapon(s.weapon)).is_some_and(crate::combat::weapons::regular_artillery);
+                // Only a drive flies after an object, which may be gone by now.
                 s.expires >= tick
+                    && (s.aim == EntityId::NONE || by_key(s.weapon).is_some_and(|w| matches!(w.effect, A2Effect::TranswarpDrive { .. })))
                     && (artillery && s.target == EntityId::NONE || by_key(s.weapon)
                         .is_some_and(|w| match w.effect {
                             A2Effect::SelfDestruct(_) => false,
@@ -648,3 +650,36 @@ mod first_wait_tests;
 #[cfg(test)]
 #[path = "a2_sweep_tests.rs"]
 mod sweep_tests;
+
+#[cfg(test)]
+mod aim_tests {
+    use super::*;
+    use crate::movement::approach_tests;
+
+    /// Only a transwarp drive's shot names an object to fly after, and that may be gone.
+    #[test]
+    fn a_loader_refuses_an_aim_on_any_other_shot() {
+        let base = approach_tests::db(sta_content::Profile::Fo4, None);
+        let mut b = ContentDb::builder().profile(base.profile()).features(base.features().clone());
+        for (name, effect) in [("st_drive", A2Effect::TranswarpDrive { initial: Fixed::ZERO }), ("st_jam", A2Effect::SensorJammer)] {
+            let mut w = sta_content::WeaponDef::new(name, name, sta_content::WeaponKind::Beam);
+            w.a2_special = Some(sta_content::A2SpecialDef { effect, target: sta_content::A2Target::Entity, duration: 1, flight: 100, max_targets: 1, hit_condition: 0, projectile: false });
+            b = b.weapon(w);
+        }
+        for w in base.weapons() {
+            b = b.weapon(w.clone());
+        }
+        for u in base.units() {
+            b = b.unit(u.clone());
+        }
+        let db = std::sync::Arc::new(b.build().unwrap());
+        let mut sim = approach_tests::sim_with(std::sync::Arc::clone(&db));
+        let ship = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(1), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
+        let gone = EntityId(9999);
+        for (weapon, aim, ok) in [("st_drive", EntityId::NONE, true), ("st_drive", gone, true), ("st_jam", EntityId::NONE, true), ("st_jam", gone, false)] {
+            let shot = Shot { source: ship, owner: PlayerId(1), target: ship, weapon: db.key(weapon).unwrap(), at: Vec3::ZERO, expires: 10, aim };
+            let state = State { shots: vec![shot], ..State::default() };
+            assert_eq!(state.valid(0, &sim.units, Some(&db)), ok, "{weapon} {aim:?}");
+        }
+    }
+}

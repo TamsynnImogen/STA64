@@ -1152,6 +1152,35 @@ impl Sim {
         plans
     }
 
+    /// The Fleet Operations fighters that circle their carrier ([`Sim::circled_carrier`]) fly the cloverleaf round it
+    /// that an attack flies round its target (read from the hooks, static), at combat speed within the reach of
+    /// their guns. From farther off they fly to it as on a move, round what lies between.
+    pub(crate) fn fighter_plans(&mut self) -> Vec<(EntityId, Plan)> {
+        let circling: Vec<(EntityId, EntityId)> = self.fleet_ops4.carriers().into_iter().filter(|&(id, carrier)| self.circled_carrier(id) == Some(carrier)).collect();
+        let Some(db) = self.content.clone().filter(|_| !circling.is_empty()) else { return Vec::new() };
+        let solids = self.obstacles();
+        let mut plans = Vec::new();
+        for (id, carrier) in circling {
+            let (Some(u), Some(c)) = (self.units.get(id), self.units.get(carrier)) else { continue };
+            let Some(def) = db.unit(u.def).filter(|_| u.mobile()) else { continue };
+            let reach = attack_range(&db, def).unwrap_or(def.sensor);
+            let (at, radius) = (object_centre(&db, c), self.class_radius(c.def));
+            let body = self.body_radius(u.def);
+            let limits = self.confinement.active_volume(u).map(|v| v.comparison_limits()).or(self.bounds);
+            let aim = open_point(u, |from| {
+                cloverleaf_aim(from, at, radius, reach, def.sensor, db.rules().cloverleaf_radius_modifier(), self.bounds)
+            }, |p| keep_on_map(crate::avoid::out_of_solids(solids.iter().filter(|o| o.bars_goals_of(id, None)), p, body), limits));
+            let combat = u.stats.combat_speed;
+            if crate::combat::weapons::flat(u.pos, c.pos).1 <= reach + radius {
+                plans.push((id, Plan { cap: (combat > Fixed::ZERO).then_some(combat), curve: true, ..Plan::default() }));
+                // It never arrives, so it is not stuck.
+                self.watchdog.excuse(id, self.clock);
+            }
+            self.units.get_mut(id).expect("a fighter").target = Some(aim);
+        }
+        plans
+    }
+
     /// Navigation may supply a different aim after attack planning. Brake
     /// straight before following a detour that requires a turn.
     pub(crate) fn brake_for_attack_detours(&mut self, plans: &mut [(EntityId, Plan)]) {
