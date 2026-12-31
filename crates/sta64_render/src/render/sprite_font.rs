@@ -887,11 +887,37 @@ pub fn read_fonts(vfs: &Vfs) -> Vec<SpriteFont> {
             continue;
         };
         let stem = &file[..file.len() - 4];
-        if let Some(f) = SpriteFont::parse(stem, &String::from_utf8_lossy(&bytes)) {
+        if let Some(f) = read_font(vfs, stem, &String::from_utf8_lossy(&bytes), &mut { MAX_FONT_INCLUDES }) {
             out.push(f);
         }
     }
     out
+}
+
+/// Most files one font file may open through `@include`: a loop ends here (STA64's own limit).
+const MAX_FONT_INCLUDES: u32 = 16;
+
+/// The font of the file `text`, or of the first file it `@include`s that holds one, under the name `stem`:
+/// Fleet Operations' installs give most sizes of a font set as one line that names another size's file (read
+/// from data). Each file is read with settings of its own, as the originals do (read from the executable,
+/// static). An included file that is missing counts as empty, and a file with glyphs of its own keeps to
+/// them (both STA64's own; no install has such a file).
+fn read_font(vfs: &Vfs, stem: &str, text: &str, budget: &mut u32) -> Option<SpriteFont> {
+    if let Some(font) = SpriteFont::parse(stem, text) {
+        return Some(font);
+    }
+    for line in text.lines() {
+        let mut words = line.split('#').next().unwrap_or("").split_whitespace();
+        if !words.next().is_some_and(|w| w.eq_ignore_ascii_case("@include")) {
+            continue;
+        }
+        *budget = budget.checked_sub(1)?;
+        let Some(Ok(bytes)) = words.next().and_then(|name| vfs.read(&format!("sprites/{name}"))) else { continue };
+        if let Some(font) = read_font(vfs, stem, &String::from_utf8_lossy(&bytes), budget) {
+            return Some(font);
+        }
+    }
+    None
 }
 
 /// Decode a page texture: its pixels and size.
@@ -3104,6 +3130,33 @@ mod tests {
         names.sort();
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(names, ["font", "font_jag"]);
+    }
+
+    /// A size given as one `@include` line is the included file under its own name, whatever the case; a loop
+    /// ends, and a missing file is passed over.
+    #[test]
+    fn a_font_file_that_only_includes_another_loads_under_its_own_name() {
+        let dir = std::env::temp_dir().join(format!("sta64-incfont-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Sprites")).unwrap();
+        for (name, text) in [
+            ("FontFinal4_13.spr", SAMPLE),
+            ("FontFinal4_14.spr", "sprite_table\r\n\r\n@include fontfinal4_13.SPR  # same glyphs"),
+            ("FontFinal4_18.spr", "@include FontFinal4_14.spr"),
+            ("FontFinal4_24.spr", "@include FontFinal4_24.spr\n@include FontFinal4_24.spr"),
+            ("FontFinal4_30.spr", "@include absent.spr"),
+            ("FontFinal4_31.spr", "@reference=7\n@include absent.spr\n@include FontFinal4_13.spr"),
+        ] {
+            std::fs::write(dir.join("Sprites").join(name), text).unwrap();
+        }
+        let mut vfs = Vfs::default();
+        vfs.push_dir("root".into(), dir.clone()).unwrap();
+        let mut fonts = read_fonts(&vfs);
+        let _ = std::fs::remove_dir_all(&dir);
+        fonts.sort_by(|a, b| a.name.cmp(&b.name));
+        assert_eq!(fonts.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["fontfinal4_13", "fontfinal4_14", "fontfinal4_18", "fontfinal4_31"]);
+        // The settings of the including file do not reach the included one.
+        assert!(fonts.iter().all(|f| f.height() == fonts[0].height() && f.pages.len() == fonts[0].pages.len() && f.reference == fonts[0].reference));
     }
 
     /// Install-gated: Armada I's `font.spr` and `font_jag.spr` load, and every printable
