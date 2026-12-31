@@ -297,19 +297,45 @@ fn battle_and_tally_columns_use_the_header_rectangles() {
 }
 
 #[test]
-fn build_rows_sort_by_each_key() {
-    use individual::{BuildRow, SortKey, sort_rows};
+fn build_rows_sort_by_each_key_in_both_directions() {
+    use individual::{BuildRow, BuildSort, SortKey, sort_rows};
     let row = |class: &str, stardate, built, lost| BuildRow { class: class.into(), stardate, built, lost };
     let mut rows = vec![row("beta", 30, 2, 9), row("Alpha", 50, 5, 1), row("gamma", 10, 5, 4)];
     let order = |rows: &[BuildRow]| rows.iter().map(|r| r.class.clone()).collect::<Vec<_>>();
-    sort_rows(&mut rows, SortKey::Class);
-    assert_eq!(order(&rows), ["Alpha", "beta", "gamma"]);
-    sort_rows(&mut rows, SortKey::Stardate);
-    assert_eq!(order(&rows), ["gamma", "beta", "Alpha"]);
-    sort_rows(&mut rows, SortKey::Built);
-    assert_eq!(order(&rows), ["Alpha", "gamma", "beta"], "most first, ties by class");
-    sort_rows(&mut rows, SortKey::Lost);
-    assert_eq!(order(&rows), ["beta", "gamma", "Alpha"]);
+    let mut by = |key, ascending| { sort_rows(&mut rows, BuildSort { key, ascending }); order(&rows) };
+    assert_eq!(by(SortKey::Class, true), ["Alpha", "beta", "gamma"]);
+    assert_eq!(by(SortKey::Class, false), ["gamma", "beta", "Alpha"]);
+    assert_eq!(by(SortKey::Stardate, true), ["gamma", "beta", "Alpha"]);
+    assert_eq!(by(SortKey::Stardate, false), ["Alpha", "beta", "gamma"]);
+    assert_eq!(by(SortKey::Built, true), ["beta", "Alpha", "gamma"], "fewest first, equal rows by class");
+    assert_eq!(by(SortKey::Built, false), ["Alpha", "gamma", "beta"], "most first, equal rows by class");
+    assert_eq!(by(SortKey::Lost, true), ["Alpha", "gamma", "beta"]);
+    assert_eq!(by(SortKey::Lost, false), ["beta", "gamma", "Alpha"]);
+}
+
+#[test]
+fn the_build_screen_opens_by_date_ascending_and_a_second_press_turns_it_round() {
+    use individual::{BuildSort, SortKey};
+    let open = BuildSort::default();
+    assert_eq!(open, BuildSort { key: SortKey::Stardate, ascending: true });
+    let turned = open.pressed(SortKey::Stardate);
+    assert_eq!(turned, BuildSort { key: SortKey::Stardate, ascending: false });
+    assert_eq!(turned.pressed(SortKey::Lost), BuildSort { key: SortKey::Lost, ascending: false }, "another column keeps the direction");
+    assert_eq!(turned.pressed(SortKey::Lost).pressed(SortKey::Lost), BuildSort { key: SortKey::Lost, ascending: true });
+}
+
+#[test]
+fn a_dragged_slider_moves_the_list_by_whole_lines() {
+    // 204 pixels of travel over 13 lines (200 pixels of list, the last line cut).
+    let dragged = |start, by| individual::scroll_dragged(start, by, 224, 20, 200);
+    assert_eq!(dragged(0, 15), 0, "less than a line's travel");
+    assert_eq!(dragged(0, 16), individual::LINE_HEIGHT);
+    assert_eq!(dragged(0, 102), 6 * individual::LINE_HEIGHT);
+    assert_eq!(dragged(96, -32), 96 - 2 * individual::LINE_HEIGHT);
+    assert_eq!(dragged(96, 204), 200, "no further than the end");
+    assert_eq!(dragged(96, -204), 0);
+    assert_eq!(individual::scroll_dragged(40, 50, 20, 20, 200), 40, "a slider as tall as its area does not move");
+    assert_eq!(individual::scroll_dragged(0, 50, 224, 20, 0), 0, "nothing to scroll");
 }
 
 #[test]
