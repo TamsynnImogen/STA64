@@ -90,7 +90,7 @@ use crate::avoid::object_centre;
 use crate::relations::Diplomacy;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv};
-use crate::Sim;
+use crate::{Sim, SimEvent};
 
 /// 0.01: an enemy with at most this much shield is "shields down" (S, M).
 const SHIELDS_DOWN: Fixed = Fixed::from_bits(42_949_673);
