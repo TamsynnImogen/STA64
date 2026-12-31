@@ -91,6 +91,7 @@ cp "$tmp/tools/agent-cargo" "$tmp/fake-cargo"
 printf '#!/usr/bin/env bash\n[ -e "%s/asked" ] || { touch "%s/asked"; echo LOCK-BUSY; exit 75; }\nexec "%s/fake-cargo"\n' "$tmp" "$tmp" "$tmp" > "$tmp/tools/agent-cargo"
 output="$(TMPDIR="$tmp" "$tmp/tools/run-gated" --light --group first-game 2>&1)"
 grep -qE '^first-game +passed [1-9]' <<< "$output" || { echo "a busy slot is not waited for: $output" >&2; exit 1; }
+[ "$(grep -c 'waiting for it' <<< "$output")" = 1 ] || { echo "the wait is not said once: $output" >&2; exit 1; }
 mv "$tmp/fake-cargo" "$tmp/tools/agent-cargo"
 if output=$(RUN_GATED_FAKE_ERROR=1 "$tmp/tools/run-gated" --group first-game); then
   printf 'A cargo error was reported as success:\n%s\n' "$output" >&2
@@ -116,6 +117,12 @@ for form in light client; do
     exit 1
   fi
   [[ "$made" == *" -- install draws_the_mounted_menu every_ship_climbs flies_in_the_mounted_game --show-output"* ]] || { echo "the gated tests with other names are not run: $made" >&2; exit 1; }
+  # The client's tests refuse the general variables, the light crates' need them: never both in one run.
+  if [ "$form" = client ]; then
+    [[ "$made" == *"-p sta64 "* && "$made" != *--workspace* && "$made" != *STA64_TEST_INSTALL* ]]
+  else
+    [[ "$made" == *"--exclude sta64 "* && "$made" == *STA64_TEST_INSTALL* ]]
+  fi || { echo "wrong crates or variables ($form): $made" >&2; exit 1; }
   want=heavy; [ "$form" = light ] && want=light
   if ! grep -Eq "^class: +$want$" <<< "$said"; then
     printf 'Wrong build class (%s, not %s):\n%s\n' "$form" "$want" "$said" >&2

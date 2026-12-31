@@ -85,6 +85,7 @@ fn explosion_definitions_load_and_every_reference_resolves() {
         // it does not have. STA64 has to say so.
         eprintln!("not in the install: {missing_waves:?}");
         assert_eq!(warned, !missing_waves.is_empty());
+        assert!(missing_waves.len() * 2 < table.shockwaves().count().max(1), "most shockwaves are missing");
         return;
     }
     assert!(missing_waves.is_empty(), "{missing_waves:?}");
