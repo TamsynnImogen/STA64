@@ -60,7 +60,7 @@ use crate::shared::run::{NetGameRunning, NetSetup};
 use crate::shared::text_entry::ChatTarget;
 use crate::sim_link::SimLink;
 use crate::ui::notices::ChatMsg;
-use crate::shared::notices::{Notice, Severity};
+use crate::shared::notices::{LineOf, Notice, Severity};
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -238,7 +238,7 @@ pub struct NetShared {
     /// Every line said to the player, oldest first (the overlay shows the newest).
     pub said: VecDeque<String>,
     /// Lines not yet turned into notices.
-    fresh: Vec<(Severity, String)>,
+    fresh: Vec<Notice>,
     chat: Vec<ChatMsg>,
     /// Seats rejoining or back.
     pub rejoining: BTreeSet<PlayerId>,
@@ -275,7 +275,16 @@ impl NetShared {
             self.said.pop_front();
         }
         self.said.push_back(text.clone());
-        self.fresh.push((sev, text));
+        self.fresh.push(Notice::new(sev, text));
+    }
+
+    /// [`NetShared::say`] of `seat`, on screen during the match. The panel of `net_overlay` shows the rest there: a
+    /// desync, the end of the match and what becomes of a dropped player's ships.
+    fn say_of(&mut self, seat: PlayerId, sev: Severity, text: String) {
+        self.say(sev, text);
+        if let Some(notice) = self.fresh.last_mut() {
+            notice.in_match = Some(LineOf::Player(seat));
+        }
     }
 
     fn show_chat(&mut self, line: Chat) {
@@ -286,7 +295,7 @@ impl NetShared {
             ChatScope::Enemies => format!("{name} (enemies)"),
             ChatScope::Private => format!("{name} (private)"),
         };
-        self.chat.push(ChatMsg { from, text: line.text });
+        self.chat.push(ChatMsg { seat: line.from, from, text: line.text });
     }
 
     pub fn peer(&self) -> &Peer {
@@ -688,7 +697,7 @@ impl NetShared {
         if self.control.kick(seat).is_ok() {
             self.drop_now.insert(seat);
             let name = self.name(seat);
-            self.say(Severity::Bad, format!("{name} was removed from the game: {why}."));
+            self.say_of(seat, Severity::Bad, format!("{name} was removed from the game: {why}."));
         }
     }
 
@@ -709,9 +718,10 @@ impl NetShared {
                 self.drop_now.remove(&slot);
                 self.rejoining.remove(&slot);
                 let name = self.name(slot);
+                self.say_of(slot, Severity::Bad, format!("{name} dropped out of the game."));
                 self.say(
                     Severity::Bad,
-                    format!("{name} dropped out of the game. Their ships stay where they are and take no orders; what should happen to a dropped player's forces is not decided yet, so nothing is eliminated or handed to the computer."),
+                    format!("The ships of {name} stay where they are and take no orders; what should happen to a dropped player's forces is not decided yet, so nothing is eliminated or handed to the computer."),
                 );
             }
             RouterEvent::Transport(_) => {}
@@ -726,14 +736,14 @@ impl NetShared {
             ResyncEvent::RejoinAccepted { slot } => {
                 self.rejoining.insert(slot);
                 let name = self.name(slot);
-                self.say(Severity::Info, format!("{name} is rejoining the game."));
+                self.say_of(slot, Severity::Info, format!("{name} is rejoining the game."));
             }
             ResyncEvent::Arrived { slot, .. } => {
                 self.rejoining.remove(&slot);
                 self.departed.remove(&slot);
                 self.drop_now.remove(&slot);
                 let name = self.name(slot);
-                self.say(Severity::Good, format!("{name} is back in the game."));
+                self.say_of(slot, Severity::Good, format!("{name} is back in the game."));
             }
             ResyncEvent::Repaired { .. } => {
                 if let Some(d) = self.desync.as_mut() {
@@ -838,7 +848,7 @@ impl NetShared {
                         self.departed.entry(seat).or_insert(now);
                         let name = self.name(seat);
                         if !self.dropped.contains_key(&seat) && !self.drop_now.contains(&seat) {
-                            self.say(Severity::Warn, format!("{name} lost the connection. Their seat is held for {} seconds for a rejoin.", self.opts.drop_grace.as_secs()));
+                            self.say_of(seat, Severity::Warn, format!("{name} lost the connection. Their seat is held for {} seconds for a rejoin.", self.opts.drop_grace.as_secs()));
                         }
                     }
                 }
@@ -888,8 +898,8 @@ pub fn net_duties(game: Option<Res<NetGame>>, mut notices: MessageWriter<Notice>
     let Some(game) = game else { return };
     let mut s = game.lock();
     s.duties(Instant::now());
-    for (sev, text) in s.fresh.drain(..) {
-        notices.write(Notice::new(sev, text));
+    for notice in s.fresh.drain(..) {
+        notices.write(notice);
     }
     for line in s.chat.drain(..) {
         chat.write(line);
