@@ -323,13 +323,6 @@ impl Replacements {
         self.mount(id, index).map(|mount| mount.ready)
     }
 
-    /// Let the replacement weapon at hardpoint `index` of `id` wait until `ready` (tests).
-    #[cfg(test)]
-    pub(crate) fn seed_wait(&mut self, id: EntityId, index: usize, ready: Tick) {
-        let mounts = vec![(index, Mount { ready, ..Mount::default() })];
-        self.actors.insert(id, Actor { mounts, ..Actor::default() });
-    }
-
     fn mount(&self, id: EntityId, index: usize) -> Option<&Mount> {
         let actor = self.actors.get(id)?;
         let at = actor.mounts.binary_search_by_key(&index, |row| row.0).ok()?;
