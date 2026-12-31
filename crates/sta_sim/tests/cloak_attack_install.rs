@@ -26,8 +26,11 @@ fn an_attack_order_decloaks_the_roots_ships_but_one_class() {
     assert!(stay.len() < checked && classes.len() <= 1 && !classes.contains(&None), "of {checked}: {stay:?}");
 }
 
+/// The ODF and `avoidanceClass` of a ship that stays cloaked.
+type Stays = (String, Option<i32>);
+
 /// The number of armed ships with a stock cloaking device, and those a player's attack order leaves cloaked.
-fn cloaked_after_an_attack_order(kind: Kind, profile: Profile) -> Option<(usize, Vec<(String, Option<i32>)>)> {
+fn cloaked_after_an_attack_order(kind: Kind, profile: Profile) -> Option<(usize, Vec<Stays>)> {
     let vfs = sta_testkit::install_with_mod(kind)?.mount()?;
     let (index, _) = OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load(&vfs, &index).unwrap();
