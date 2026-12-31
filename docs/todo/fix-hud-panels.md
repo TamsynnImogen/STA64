@@ -6,6 +6,7 @@
 - [?] Same games: select a metal planet. Its bar has the same picture as a dilithium moon's bar, in the planet metal colour.
 - [?] Open the second button row with the more button, leave the match and start another: the row is still open. After a restart of the program it is closed.
 - [?] Armada II family: under a nanite hit the communication, objectives, message and pause windows stay in place while the other panels drift.
+- [?] Every game with the stock HUD: button borders (command buttons in Armada I; the button panel, pause box and objectives buttons in the Armada II family) are a little darker or lighter than before, in all three states (normal, under the pointer, greyed); compare one frame of each with the original.
 
 ## Follow-ups
 
