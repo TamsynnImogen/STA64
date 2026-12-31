@@ -28,9 +28,9 @@ use sta_sim::command::{CommandKind, Order};
 
 use super::commands::{CommandHotkey, NativeCommands};
 use super::{StockState, UiProfile, metadata, orders};
-use crate::input::input_map::{Control, DoubleClicks, InputMap, StopControls};
+use crate::input::input_map::{Control, DoubleClicks, InputMap, MapControls, OrderControls, StopControls};
 use crate::shared::keys::{Action, KeyBindings};
-use crate::ui::hud::model::{Act, TargetMode, UnitOrder};
+use crate::ui::hud::model::{Act, Page, TargetMode, UnitOrder};
 use crate::ui::hud::{HudFeed, commands};
 
 /// The input action labels of the original's controls table that stand for one of STA64's own order keys, with that
@@ -91,6 +91,11 @@ pub(in crate::ui::hud) fn input_map(state: Option<&StockState>) -> Option<&Input
     palette(state)?.native.input_map.as_ref()
 }
 
+/// The install's input map, when the HUD shows Armada I's palette.
+pub(in crate::ui::hud) fn a1_input_map(state: Option<&StockState>) -> Option<&InputMap> {
+    state.filter(|state| state.loaded && state.profile == Some(UiProfile::Armada1))?.native.input_map.as_ref()
+}
+
 /// What presses a pair of the command hotkey table.
 #[derive(Debug, PartialEq)]
 pub(in crate::ui::hud) enum Trigger<'a> {
@@ -142,14 +147,14 @@ impl Fire {
 /// The usable pairs of the install's command hotkey table, in file order. `None` when no table is loaded (no stock
 /// palette, Armada I, or an install without a command list): the HUD's own key list applies then. The stop
 /// command's pair is one of them only while the input map gives it a control STA64 can press and the player has not
-/// rebound the stop key: else STA64's own stop keys give the stop (`input::orders`), so a press gives it once.
+/// rebound the stop key: else STA64's own stop keys give the stop (`hud::press`), so a press gives it once.
 pub(in crate::ui::hud) fn hotkey_acts<'a>(state: Option<&'a StockState>, bindings: &KeyBindings) -> Option<Vec<TableKey<'a>>> {
     let native = &palette(state)?.native;
     let table = native.hotkeys.as_ref()?;
     Some(table.iter().filter_map(|pair| {
         let act = command_act(native, &pair.command)?;
         if act == Act::Stop {
-            let control = stop_control(native, pair).filter(|_| !bindings.rebound(Action::Stop))?;
+            let control = usable_control(native, pair).filter(|_| !bindings.rebound(Action::Stop))?;
             return Some(TableKey { action: Some(Action::Stop), trigger: Trigger::Control(control), act });
         }
         let action = label_action(&pair.label);
@@ -163,24 +168,40 @@ pub(in crate::ui::hud) fn hotkey_acts<'a>(state: Option<&'a StockState>, binding
     }).collect())
 }
 
-/// The input map's controls that press the cancel command (`hud::cancel`) through the command hotkey table.
-pub(in crate::ui::hud) fn cancel_controls(state: Option<&StockState>) -> Vec<Control> {
-    let Some(native) = palette(state).map(|state| &state.native) else { return Vec::new() };
-    let Some((table, map)) = native.hotkeys.as_ref().zip(native.input_map.as_ref()) else { return Vec::new() };
-    table.iter().filter(|pair| command_act(native, &pair.command) == Some(Act::CancelBuild))
-        .filter_map(|pair| map.control(&pair.label).cloned())
-        .collect()
+/// Whether `page` is a menu of the palette, which a command can close. STA64's own pages (diplomacy, the vessel log, a
+/// yard's modules) are none.
+pub(in crate::ui::hud) fn palette_menu(page: Page) -> bool {
+    match page {
+        Page::Build | Page::Formations | Page::Orders | Page::Native(_) => true,
+        Page::Top | Page::Modules(_) | Page::Communications(_) | Page::VesselLog => false,
+    }
+}
+
+/// The palette's commands that leave an open menu open (engine command names; read from the executable, static).
+const KEEP_THE_MENU: [&str; 13] = [
+    "RED_ALERT", "YELLOW_ALERT", "GREEN_ALERT", "BUY_RESOURCE", "SELL_RESOURCE",
+    "SPECIAL_WEAPON_AUTONOMY_NONE", "SPECIAL_WEAPON_AUTONOMY_MED", "SPECIAL_WEAPON_AUTONOMY_HIGH",
+    "MOVE_LOW", "MOVE_MED", "MOVE_HIGH", "RECYCLE_METAL", "RECYCLE_DILITHIUM",
+];
+
+/// Whether giving `act`, by its key or its button, closes the palette's open menu (Armada II family: every command
+/// but [`KEEP_THE_MENU`]; read from the executable, static). The cancel command has a rule of its own (`hud::cancel`);
+/// what is no palette command (a page button, a build item, a special weapon) closes nothing here.
+pub(in crate::ui::hud) fn closes_menu(state: Option<&StockState>, act: &Act, page: Page) -> bool {
+    palette_menu(page) && !matches!(act, Act::Cancel(_) | Act::CancelBuild)
+        && palette(state).and_then(|state| metadata(&state.native, act))
+            .is_some_and(|command| !KEEP_THE_MENU.iter().any(|name| command.command.eq_ignore_ascii_case(name)))
 }
 
 /// The input map's control of `pair`'s label, when STA64 can press it.
-fn stop_control<'a>(native: &'a NativeCommands, pair: &CommandHotkey) -> Option<&'a Control> {
+fn usable_control<'a>(native: &'a NativeCommands, pair: &CommandHotkey) -> Option<&'a Control> {
     native.input_map.as_ref()?.control(&pair.label).filter(|control| control.usable())
 }
 
 /// The input map's controls that press the stop command through the command hotkey table.
 fn native_stop_controls(native: &NativeCommands) -> Vec<Control> {
     native.hotkeys.iter().flatten().filter(|pair| command_act(native, &pair.command) == Some(Act::Stop))
-        .filter_map(|pair| stop_control(native, pair).cloned())
+        .filter_map(|pair| usable_control(native, pair).cloned())
         .collect()
 }
 
@@ -189,10 +210,34 @@ pub(in crate::ui::hud) fn stop_controls(state: Option<&StockState>) -> Vec<Contr
     palette(state).map(|state| native_stop_controls(&state.native)).unwrap_or_default()
 }
 
-/// The stop controls a match on `vfs` would have, for the front end's Controls page (no HUD is loaded there yet).
-pub(crate) fn installed_stop_controls(vfs: &sta_vfs::Vfs, profile: Option<UiProfile>) -> StopControls {
-    let shown = profile.is_some_and(|profile| profile.is_stock() && profile != UiProfile::Armada1);
-    StopControls(if shown { native_stop_controls(&NativeCommands::load(vfs)) } else { Vec::new() })
+/// The input map's controls of the table's other pairs that stand for one of STA64's own order keys, by action.
+fn native_order_controls(native: &NativeCommands) -> OrderControls {
+    let mut orders: Vec<(Action, Vec<Control>)> = Vec::new();
+    for pair in native.hotkeys.iter().flatten() {
+        let Some(action) = label_action(&pair.label).filter(|&action| action != Action::Stop) else { continue };
+        let Some(control) = usable_control(native, pair).filter(|_| command_act(native, &pair.command).is_some()) else { continue };
+        match orders.iter_mut().find(|(a, _)| *a == action) {
+            Some((_, controls)) if controls.contains(control) => {}
+            Some((_, controls)) => controls.push(control.clone()),
+            None => orders.push((action, vec![control.clone()])),
+        }
+    }
+    OrderControls(orders)
+}
+
+/// [`native_order_controls`] of the palette shown.
+pub(in crate::ui::hud) fn order_controls(state: Option<&StockState>) -> OrderControls {
+    palette(state).map(|state| native_order_controls(&state.native)).unwrap_or_default()
+}
+
+/// The controls a match on `vfs` would have, for the front end's Controls page (no HUD is loaded there yet).
+pub(crate) fn installed_map_controls(vfs: &sta_vfs::Vfs, profile: Option<UiProfile>) -> MapControls {
+    if !profile.is_some_and(|profile| profile.is_stock() && profile != UiProfile::Armada1) {
+        return MapControls::default();
+    }
+    let native = NativeCommands::load(vfs);
+    let specials = native.input_map.as_ref().map(super::super::special_hotkeys::controls_of).unwrap_or_default();
+    MapControls { stop: StopControls(native_stop_controls(&native)), orders: native_order_controls(&native), specials }
 }
 
 /// The own selected units that are transporting.

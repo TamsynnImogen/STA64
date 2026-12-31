@@ -1,7 +1,7 @@
 //! Orders: right click moves the selection to the order point ([`super::where_point`]; Tab held lays a path of
 //! queued moves, Shift queues only where Shift does not lift the point), or attacks an enemy under the cursor;
-//! S (or Space) stops, unless the install's input map gives the stop ([`super::input_map::StopControls`], given by the
-//! HUD's command hotkey table); F1..F3 set the formation. Commands go to [`CommandQueue`]; [`OrderIssued`] says what was
+//! S (or Space) stops, in Armada I and STA64's own content (the Armada II family's stop is a palette command the HUD
+//! gives, `ui::hud::press`); F1..F3 set the formation. Commands go to [`CommandQueue`]; [`OrderIssued`] says what was
 //! asked, for voice acks.
 
 use bevy::prelude::*;
@@ -35,16 +35,13 @@ type OrderPointer<'w> = (
     Option<Res<'w, super::right_drag::OverviewDrag>>,
 );
 
-/// The order point, the waypoint path and the input map's special-weapon controls, double clicks, cancel controls,
-/// the stops left to the HUD's cancel, the input map's stop controls and the keys that press an item.
+/// The order point, the waypoint path, the input map's special-weapon controls, double clicks and the keys that press
+/// an item.
 type OrderPath<'w> = (
     Res<'w, WherePoint>,
     ResMut<'w, WaypointPath>,
     Option<Res<'w, super::input_map::SpecialControls>>,
     Option<Res<'w, super::input_map::DoubleClicks>>,
-    Option<Res<'w, super::input_map::CancelControls>>,
-    Option<ResMut<'w, super::input_map::WithheldStop>>,
-    Option<Res<'w, super::input_map::StopControls>>,
     Option<Res<'w, crate::shared::keys::BuildKeys>>,
 );
 
@@ -63,11 +60,8 @@ pub(crate) fn order(
     mut queue: ResMut<CommandQueue>,
     mut targets: ResMut<OrderTargets>,
     mut issued: MessageWriter<OrderIssued>,
-    (where_point, mut path, special, doubles, cancel, mut withheld, map_stop, build_keys): OrderPath,
+    (where_point, mut path, special, doubles, build_keys): OrderPath,
 ) {
-    if let Some(withheld) = withheld.as_mut().filter(|w| !w.0.is_empty()) {
-        withheld.0.clear();
-    }
     if bindings.just_pressed(Action::EnterWaypoint, &keys) {
         path.laid = false;
     }
@@ -83,24 +77,16 @@ pub(crate) fn order(
     let profile = content.as_deref().map_or(sta_content::Profile::Native, |c| c.0.profile());
     let no_doubles = super::input_map::DoubleClicks::default();
     let doubles = doubles.as_deref().unwrap_or(&no_doubles);
-    let own_stop = !map_stop.as_deref().is_some_and(|stop| stop.give_stop(&bindings));
     // A key that presses an item of the selected producers gives only that.
     let builds = |a: Action| build_keys.as_deref().is_some_and(|build| build.take(a, &bindings, profile));
-    if own_stop && !builds(Action::Stop) && bindings.game_just_pressed(Action::Stop, profile, &keys) {
-        // A producer whose build the same press cancels takes no stop (`CancelControls`).
-        let cancels = cancel.as_deref().is_some_and(|cancel| cancel.just_pressed(&keys, &buttons, doubles));
-        let (units, building): (Vec<_>, Vec<_>) = own.iter().copied()
-            .partition(|&id| !cancels || withheld.is_none() || crate::ui::hud::cancel::order(link.production(), id).is_none());
-        if let Some(withheld) = withheld.as_mut().filter(|_| !building.is_empty()) {
-            withheld.0 = building;
+    // In the Armada II family the HUD gives the palette's stop command for this key (`ui::hud::press`).
+    let hud_stops = hud.is_some() && profile.is_armada2();
+    if !hud_stops && !builds(Action::Stop) && bindings.game_just_pressed(Action::Stop, profile, &keys) {
+        for id in &own {
+            targets.0.remove(id);
         }
-        if !units.is_empty() {
-            for id in &units {
-                targets.0.remove(id);
-            }
-            queue.0.push(CommandKind::Order(Order::Stop { units: units.clone() }));
-            issued.write(OrderIssued { units, kind: OrderKind::Stop, to: None });
-        }
+        queue.0.push(CommandKind::Order(Order::Stop { units: own.clone() }));
+        issued.write(OrderIssued { units: own.clone(), kind: OrderKind::Stop, to: None });
     }
     // The build page owns the function keys: an item's key must not also set a formation.
     let building = hud.as_deref().is_some_and(|hud| hud.page == crate::ui::hud::Page::Build);
@@ -696,38 +682,6 @@ mod tests {
         let (cmds, msgs) = run(&mut app);
         assert_eq!(cmds, [CommandKind::Order(Order::Stop { units: vec![a] })]);
         assert_eq!(msgs[0].kind, OrderKind::Stop);
-    }
-
-    /// A press that is both STA64's stop key and the palette's cancel key: a producer with a build takes the cancel
-    /// (the HUD gives it) and not the stop, which would drop its whole queue; the rest of the selection stops.
-    #[test]
-    fn a_stop_press_that_is_also_the_cancel_key_leaves_a_builder_to_the_cancel() {
-        use super::super::input_map::{CancelControls, InputMap, WithheldStop};
-        use sta_sim::production::view::{ProductionJobView, ProductionView};
-        let stop = |units: Vec<EntityId>| CommandKind::Order(Order::Stop { units });
-        for (map, builds, selected, stops) in [
-            ("zz_drop {\n+ keyboard S\n}\n", true, 2, 1),
-            ("zz_drop {\n+ keyboard S\n}\n", true, 1, 0),
-            ("zz_drop {\n+ keyboard S\n}\n", false, 2, 2),
-            ("zz_drop {\n+ keyboard C\n}\n", true, 2, 2),
-        ] {
-            let (mut app, [ship, yard, _]) = app();
-            app.insert_resource(CancelControls(InputMap::parse(map).0.controls().to_vec())).init_resource::<WithheldStop>();
-            app.insert_resource(Selection([yard, ship][..selected].to_vec()));
-            let view = app.world().resource::<SimLink>().curr().clone();
-            let job = ProductionJobView { queue_id: Some(sta_sim::command::BuildQueueId(3)), def: sta_content::fake::db().key("fx_cruiser").unwrap(), progress: Fixed::ZERO, paid: true, started: true };
-            let row = ProductionView { builder: yard, jobs: vec![job], site: None, portal: None, research: None, officer_upgrades: None };
-            app.world_mut().resource_mut::<SimLink>().feed_with_production(view, if builds { vec![row] } else { Vec::new() });
-            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyS);
-            let expected: Vec<_> = match stops {
-                0 => vec![],
-                1 => vec![stop(vec![ship])],
-                _ => vec![stop(vec![yard, ship])],
-            };
-            assert_eq!(run(&mut app).0, expected, "{map} builds {builds} selected {selected}");
-            let left = if stops < selected { vec![yard] } else { Vec::new() };
-            assert_eq!(app.world().resource::<WithheldStop>().0, left, "{map} builds {builds}: left to the HUD");
-        }
     }
 
     #[test]

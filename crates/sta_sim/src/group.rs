@@ -1554,6 +1554,7 @@ impl Sim {
             // Movement-replacing orders: the ordered craft leave their group.
             Order::Stop { units }
             | Order::StandDown { units }
+            | Order::StopKeepingQueue { units }
             | Order::Attack { units, .. }
             | Order::TacticalAttack { units, .. }
             | Order::Mine { units, .. }

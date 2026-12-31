@@ -699,7 +699,7 @@ impl OrderKind {
         Some(match order {
             // The move-type commands (go, warp, guard, scout, patrol) say the same topic.
             Order::Move { .. } | Order::MoveWarp { .. } | Order::Guard { .. } | Order::Scout { .. } | Order::Patrol { .. } => OrderKind::Move,
-            Order::Stop { .. } | Order::StandDown { .. } => OrderKind::Stop,
+            Order::Stop { .. } | Order::StopKeepingQueue { .. } | Order::StandDown { .. } => OrderKind::Stop,
             // An attack at a point answers as an attack on a unit (the same command and voice topic in Armada II,
             // read from the executable, static).
             Order::Attack { .. } | Order::AttackPoint { .. } | Order::AttackAny { .. } | Order::TacticalAttack { .. } | Order::TacticalAttackPoint { .. } => OrderKind::Attack,
@@ -1090,6 +1090,11 @@ mod tests {
         // Value 1 selects them anyway.
         assert!(apply_replacement_select(&mut selection, None::<&mut ControlGroups>, &select(true, false), &view, PlayerId(0)));
         assert_eq!(selection.0, [first, a, b]);
+    }
+
+    #[test]
+    fn a_stop_that_keeps_the_queue_is_answered_as_a_stop() {
+        assert_eq!(OrderKind::of(&Order::StopKeepingQueue { units: vec![EntityId(8)] }), Some(OrderKind::Stop));
     }
 
     #[test]

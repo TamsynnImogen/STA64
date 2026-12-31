@@ -42,7 +42,7 @@ use super::commands::{self, PaletteSpecial, SpecialPress};
 use super::model::{self, TargetMode};
 use bevy::prelude::{DetectChanges, Res, ResMut};
 
-use crate::input::input_map::{CancelControls, Control, InputMap, SpecialControls, StopControls};
+use crate::input::input_map::{Control, InputMap, OrderControls, SpecialControls, StopControls};
 
 /// The label prefix of a special-weapon control in the input map; the rest of the label is the weapon's file name
 /// (lookup prefix of the Armada II family's palette; read from the executable, static).
@@ -66,31 +66,25 @@ pub(super) fn named_controls<'a>(map: &'a InputMap, prefix: &str) -> Vec<(&'a Co
     }).collect()
 }
 
+/// The special-weapon controls of `map`.
+pub(super) fn controls_of(map: &InputMap) -> SpecialControls {
+    SpecialControls(special_controls(map).into_iter().map(|(control, _)| control.clone()).collect())
+}
+
 /// Keep [`SpecialControls`] to the loaded palette's input map: its special-weapon controls in the Armada II family,
-/// none elsewhere; [`CancelControls`] and [`StopControls`] to the controls of its cancel and stop commands.
-pub(super) fn sync_controls(stock: Option<Res<super::stock::StockState>>, controls: Option<ResMut<SpecialControls>>, cancel: Option<ResMut<CancelControls>>, stop: Option<ResMut<StopControls>>) {
+/// none elsewhere; [`StopControls`] and [`OrderControls`] to the controls of its stop and other order commands.
+pub(super) fn sync_controls(stock: Option<Res<super::stock::StockState>>, controls: Option<ResMut<SpecialControls>>, stop: Option<ResMut<StopControls>>, orders: Option<ResMut<OrderControls>>) {
     let Some(mut controls) = controls else { return };
     if stock.as_ref().is_some_and(|stock| !stock.is_changed()) {
         return;
     }
-    if let Some(mut cancel) = cancel {
-        let next = super::stock::toggles::cancel_controls(stock.as_deref());
-        if cancel.0 != next {
-            cancel.0 = next;
-        }
-    }
     if let Some(mut stop) = stop {
-        let next = super::stock::toggles::stop_controls(stock.as_deref());
-        if stop.0 != next {
-            stop.0 = next;
-        }
+        stop.set_if_neq(StopControls(super::stock::toggles::stop_controls(stock.as_deref())));
     }
-    let next: Vec<Control> = super::stock::toggles::input_map(stock.as_deref())
-        .map(|map| special_controls(map).into_iter().map(|(control, _)| control.clone()).collect())
-        .unwrap_or_default();
-    if controls.0 != next {
-        controls.0 = next;
+    if let Some(mut orders) = orders {
+        orders.set_if_neq(super::stock::toggles::order_controls(stock.as_deref()));
     }
+    controls.set_if_neq(super::stock::toggles::input_map(stock.as_deref()).map(controls_of).unwrap_or_default());
 }
 
 /// A weapon file name as the hotkey labels and [`sta_content::WeaponDef::odf`] compare: lower case, no `.odf`.

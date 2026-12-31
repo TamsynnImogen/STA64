@@ -1,5 +1,6 @@
-//! The stop command's key (`commandHotkeys`): the input map's in the Armada II family (read from the executable,
-//! static), STA64's own elsewhere, through both systems that can give a stop. Invented names and keys throughout.
+//! The stop command's key (`commandHotkeys`): the input map's in the Armada II family until the player rebinds it, with
+//! the same rules whichever key it is (read from the executable, static); STA64's own elsewhere. Through both systems
+//! that can give a stop. Invented names and keys throughout.
 
 use sta_content::Profile;
 use sta_sim::command::{BuildQueueId, CommandKind, LocalRouter, Order};
@@ -10,7 +11,7 @@ use super::commands::{CommandHotkey, NativeCommands};
 use super::toggle_tests::{app, record};
 use crate::ui::hud::HudState;
 use super::*;
-use crate::input::input_map::{CancelControls, InputMap, SpecialControls, StopControls, WithheldStop};
+use crate::input::input_map::{InputMap, SpecialControls, StopControls};
 use crate::shared::keys::{Action, KeyBindings};
 use crate::input::orders::{Aim, order};
 use crate::shared::selection::OrderTargets;
@@ -45,8 +46,7 @@ fn game(profile: Profile, native: NativeCommands, selected: &[u32], jobs: &[(u32
         .insert_resource(Selection(selected.iter().copied().map(EntityId).collect()))
         .insert_resource(OrderTargets((1..=7).map(|id| (EntityId(id), SimVec3::ZERO)).collect()))
         .init_resource::<Aim>().init_resource::<WherePoint>().init_resource::<WaypointPath>()
-        .init_resource::<SpecialControls>().init_resource::<CancelControls>()
-        .init_resource::<WithheldStop>().init_resource::<StopControls>()
+        .init_resource::<SpecialControls>().init_resource::<StopControls>()
         .add_systems(Update, (crate::ui::hud::special_hotkeys::sync_controls, order, crate::ui::hud::press).chain());
     if profile == Profile::Sta1Classic {
         app.world_mut().resource_mut::<StockState>().profile = Some(crate::shared::ui_profile::UiProfile::Armada1);
@@ -70,6 +70,11 @@ fn stop(units: &[u32]) -> CommandKind {
     CommandKind::Order(Order::Stop { units: units.iter().copied().map(EntityId).collect() })
 }
 
+/// What a producer with a build gets besides its cancel.
+fn halt(units: &[u32]) -> CommandKind {
+    CommandKind::Order(Order::StopKeepingQueue { units: units.iter().copied().map(EntityId).collect() })
+}
+
 #[test]
 fn the_input_maps_key_stops_once_and_the_own_keys_do_not() {
     for profile in FAMILY {
@@ -88,25 +93,31 @@ fn the_input_maps_key_stops_once_and_the_own_keys_do_not() {
 }
 
 /// One selected unit with the command's source flags is enough: every own selected unit then gets the stop, a yard
-/// losing its current build only. By key and by button, whose rule it is.
+/// losing its current build only and stopping whatever else it does. By the map's key, the player's and the button.
 #[test]
 fn a_ship_in_the_selection_stops_the_yards_too_and_yards_alone_take_no_stop() {
     let cancel = |yard, job| CommandKind::Order(Order::CancelBuild { builder: EntityId(yard), slot: 0, job: BuildQueueId(job) });
     let jobs: &[(u32, &[u64])] = &[(1, &[11, 12]), (4, &[41])];
     for profile in FAMILY {
         for (selected, given) in [
-            (&[1, 2, 6, 4][..], vec![stop(&[2, 6]), cancel(1, 11)]),
+            (&[1, 2, 6, 4][..], vec![stop(&[2, 6]), halt(&[1]), cancel(1, 11)]),
             (&[1, 2][..], Vec::new()),
         ] {
             let mut by_key = game(profile, native(Some(STOP_ON_N)), selected, jobs);
             assert_eq!(press(&mut by_key, &[], KeyCode::KeyN), given, "{profile:?} {selected:?}");
+            let mut by_own_key = game(profile, native(Some(STOP_ON_N)), selected, jobs);
+            by_own_key.world_mut().resource_mut::<KeyBindings>().rebind(Action::Stop, KeyCode::KeyK);
+            assert_eq!(press(&mut by_own_key, &[], KeyCode::KeyK), given, "{profile:?} {selected:?}: rebound");
+            assert!(press(&mut by_own_key, &[], KeyCode::KeyN).is_empty(), "{profile:?}");
+            let mut no_map = game(profile, native(None), selected, jobs);
+            assert_eq!(press(&mut no_map, &[], KeyCode::KeyS), given, "{profile:?} {selected:?}: no input map");
             let mut by_button = game(profile, native(Some(STOP_ON_N)), selected, jobs);
             assert_eq!(super::toggle_tests::click(&mut by_button, Act::Stop), given, "{profile:?} {selected:?}: button");
         }
         // A second quick press takes the next build; a rig's site is dropped by its stop.
         let mut again = game(profile, native(Some(STOP_ON_N)), &[1, 6], jobs);
         press(&mut again, &[], KeyCode::KeyN);
-        assert_eq!(press(&mut again, &[], KeyCode::KeyN), [stop(&[6]), cancel(1, 12)], "{profile:?}");
+        assert_eq!(press(&mut again, &[], KeyCode::KeyN), [stop(&[6]), halt(&[1]), cancel(1, 12)], "{profile:?}");
         let mut rig = game(profile, native(Some(STOP_ON_N)), &[3], &[(3, &[])]);
         assert_eq!(press(&mut rig, &[], KeyCode::KeyN), [stop(&[3])], "{profile:?}");
     }
@@ -123,6 +134,37 @@ fn a_stop_leaves_an_armed_pick_and_placement() {
         assert_eq!(press(&mut app, &[], KeyCode::KeyN), [stop(&[6])], "{profile:?}");
         let state = app.world().resource::<HudState>();
         assert!(state.targeting == Some(TargetMode::Rally) && state.placing.is_some(), "{profile:?}");
+    }
+}
+
+/// A command closes the palette's open menu, by key and by button; an alert command and a press that gives nothing leave
+/// it, and STA64's own pages stay.
+#[test]
+fn a_command_closes_the_open_menu() {
+    for profile in FAMILY {
+        for (page, after) in [
+            (Page::Build, Page::Top), (Page::Formations, Page::Top), (Page::Native(0), Page::Top), (Page::VesselLog, Page::VesselLog),
+        ] {
+            for by_key in [true, false] {
+                let mut app = game(profile, native(Some(STOP_ON_N)), &[6], &[]);
+                app.world_mut().resource_mut::<HudState>().page = page;
+                if by_key { press(&mut app, &[], KeyCode::KeyN) } else { super::toggle_tests::click(&mut app, Act::Stop) };
+                assert_eq!(app.world().resource::<HudState>().page, after, "{profile:?} {page:?} key {by_key}");
+            }
+        }
+        let mut nothing = game(profile, native(Some(STOP_ON_N)), &[1], &[]);
+        nothing.world_mut().resource_mut::<HudState>().page = Page::Build;
+        assert!(press(&mut nothing, &[], KeyCode::KeyN).is_empty());
+        assert_eq!(nothing.world().resource::<HudState>().page, Page::Build, "{profile:?}: yards alone take no stop");
+        let state = StockState {
+            native: NativeCommands {
+                commands: [("zz_calm".to_owned(), record("zz_calm", "GREEN_ALERT", false, false)), ("zz_look".to_owned(), record("zz_look", "SCOUT", false, false))].into(),
+                ..Default::default()
+            },
+            loaded: true, profile: Some(crate::shared::ui_profile::UiProfile::Armada2), ..Default::default()
+        };
+        let closes = |stem: &str| toggles::closes_menu(Some(&state), &Act::NativeOrder(stem.into()), Page::Native(0));
+        assert_eq!((closes("zz_calm"), closes("zz_look")), (false, true));
     }
 }
 
@@ -170,9 +212,15 @@ fn without_a_usable_stop_control_and_outside_the_family_the_own_keys_stop() {
 fn on_a_key_shared_with_cancel_a_building_yard_cancels_and_the_ships_stop() {
     let cancel = CommandKind::Order(Order::CancelBuild { builder: EntityId(1), slot: 0, job: BuildQueueId(11) });
     for profile in FAMILY {
-        for (selected, given) in [(&[1, 3, 6][..], vec![stop(&[3, 6]), cancel.clone()]), (&[1], vec![cancel.clone()])] {
+        for (selected, given) in [(&[1, 3, 6][..], true), (&[1], false)] {
             // Also with a stop command that yards take: the stop would drop the whole queue.
             for source in [vec!["ship".to_owned()], Vec::new()] {
+                let given = match (given, source.is_empty()) {
+                    (true, _) => vec![stop(&[3, 6]), halt(&[1]), cancel.clone()],
+                    (false, true) => vec![halt(&[1]), cancel.clone()],
+                    // A yard alone lacks the stop command's flags: the cancel only.
+                    (false, false) => vec![cancel.clone()],
+                };
                 let mut commands = native(Some(SHARED));
                 commands.commands.get_mut("zz_halt").unwrap().source = source.clone();
                 let mut app = game(profile, commands, selected, &[(1, &[11, 12])]);
@@ -186,7 +234,7 @@ fn on_a_key_shared_with_cancel_a_building_yard_cancels_and_the_ships_stop() {
 fn the_stop_keys_name_and_plain_key_follow_the_map() {
     let shown = |map: &str| {
         let stop = StopControls(InputMap::parse(map).0.controls().to_vec());
-        (stop.text(), stop.plain_key())
+        (crate::input::input_map::chords_text(&stop.0), stop.plain_key())
     };
     assert_eq!(shown(STOP_ON_N), (Some("KeyN".into()), Some(KeyCode::KeyN)));
     assert_eq!(shown("stop {\n+ keyboard Shift\n+ keyboard N\n}\nstop {\n+ mouse MiddleBtn\n}\n"), (Some("Shift+KeyN, MouseMiddle".into()), None));

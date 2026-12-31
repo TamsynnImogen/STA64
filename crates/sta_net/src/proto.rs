@@ -166,7 +166,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 118 appends `CommandKind::Reserve`, tag 11, a craft a computer player takes out of its planner.
 /// 120 adds the move mode to `Order::MoveWarp` (tag 15), after its queue flag.
 /// 121 appends `CommandKind::Scuttle`, tag 12, a craft a computer player blows up in its all-out attack.
-pub const PROTOCOL_VERSION: u16 = 121;
+/// 122 appends `Order::StopKeepingQueue`, tag 40, a stop that leaves a producer its builds.
+pub const PROTOCOL_VERSION: u16 = 122;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -2446,7 +2447,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 121);
+        assert_eq!(PROTOCOL_VERSION, 122);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2491,6 +2492,7 @@ mod tests {
             (36, Order::TransportHero { source: EntityId(4), destination: EntityId(9) }),
             (37, Order::A1SpecialAttack { caster: EntityId(4), slot: 1, target: sta_sim::command::Target::None }),
             (39, Order::SpecialPressed { units: vec![EntityId(4)], slot: 1 }),
+            (40, Order::StopKeepingQueue { units: vec![EntityId(4)] }),
         ] {
             let bytes = postcard::to_allocvec(&order).unwrap();
             assert_eq!(bytes[0], expected);

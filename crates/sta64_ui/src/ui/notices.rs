@@ -1050,6 +1050,7 @@ fn draw_tip(
                         let bindings = bindings.as_deref()?;
                         match map_stop.as_deref().filter(|stop| a == crate::shared::keys::Action::Stop && stop.give_stop(bindings)) {
                             Some(stop) => stop.plain_key(),
+                            None if a == crate::shared::keys::Action::Stop => bindings.stop_keys(sta_content::Profile::Native).first().copied(),
                             None => bindings.keys(a).first().copied(),
                         }
                     }).and_then(key_char);
