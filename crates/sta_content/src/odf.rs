@@ -996,6 +996,11 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
             if profile.is_original_game() || keys.iter().any(|key| odf.raw(key).is_some()) {
                 def.freight_transfer = Some(rates.map(|rate| rate.unwrap_or(Fixed::ZERO)));
             }
+            // The engine composes the same key for crew and officers (read from the executable, static).
+            if profile.is_armada2() {
+                def.personnel_transfer = ["crewTransferRate", "officerTransferRate"]
+                    .map(|key| crate::orbital_income::read_nonneg(&file, odf, key, &mut warnings).unwrap_or(Fixed::ZERO));
+            }
             let mut reader = Reader { odf, file: &file, warnings: &mut warnings };
             def.freight_conversion = crate::freight::conversion(&mut reader, profile, &def.class.0);
         }
@@ -1724,6 +1729,34 @@ mod tests {
                 assert_eq!(rates("port").unwrap()[0], Fixed::from_int(17));
                 assert_eq!(mining[crate::resources::METAL], Fixed::from_int(19));
             }
+        }
+    }
+
+    #[test]
+    fn crew_and_officers_have_transfer_rates_of_their_own_in_the_armada_two_family() {
+        let files = [
+            ("port.odf", "classLabel = \"mining\"\ncrewTransferRate = 3\nofficerTransferRate = 0.5\n"),
+            ("quay.odf", "classLabel = \"trading_station\"\n"),
+        ];
+        let read = |name: &str, _| files.iter().find(|(f, _)| *f == name).map(|(_, text)| (*text).to_owned());
+        for profile in Profile::ALL {
+            let (db, _) = load_with(profile, &Overrides::default(), &["port".into(), "quay".into()], &mut { read }).unwrap();
+            let rates = |name| db.unit(db.key(name).unwrap()).unwrap().personnel_transfer;
+            let port = if profile.is_armada2() { [Fixed::from_int(3), Fixed::from_f64(0.5)] } else { [Fixed::ZERO; 2] };
+            assert_eq!((rates("port"), rates("quay")), (port, [Fixed::ZERO; 2]), "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_armada_two_yards_read_always_recompute_rally_point() {
+        let of = |class: &str| format!("classLabel = \"{class}\"\nalwaysRecomputeRallyPoint = 1\n");
+        let files = [("yard.odf", of("shipyard")), ("base.odf", of("starbase")), ("market.odf", of("trading_station")), ("plain.odf", "classLabel = \"shipyard\"\n".into())];
+        let read = |name: &str, _| files.iter().find(|(f, _)| *f == name).map(|(_, text): &(&str, String)| text.clone());
+        for profile in Profile::ALL {
+            let names = ["yard", "base", "market", "plain"];
+            let (db, _) = load_with(profile, &Overrides::default(), &names.map(String::from), &mut { read }).unwrap();
+            let read = names.map(|name| db.unit(db.key(name).unwrap()).unwrap().always_recompute_rally);
+            assert_eq!(read, [profile.is_armada2(), profile.is_armada2(), false, false], "{profile:?}");
         }
     }
 

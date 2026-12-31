@@ -50,6 +50,7 @@ pub(super) fn unit(db: &ContentDb, u: &UnitDef) -> String {
         ("weld_off", features.transport_attack_by_weld && u.transport.welding_anim_speed == Some(Fixed::ZERO)),
         // `mines` holds for the class alone; a few combat rules ask for the key.
         ("miner_key", u.miner && u.class.0 == "freighter"),
+        ("always_recompute_rally", u.always_recompute_rally),
     ] {
         if on {
             c.flag(key, true);
@@ -234,6 +235,7 @@ mod tests {
             ("side margin", a2, |u, _| set_raw(u, "westBuffer = 7")),
             ("damaged scan", games, |u, _| u.stats.damaged_scan = Some(n(70))),
             ("launch height", games, |u, _| u.launch.as_mut().unwrap().height = n(9)),
+            ("rally point worked out at every use", a2, |u, _| u.always_recompute_rally = true),
             ("dock height", games, |u, _| u.dock.as_mut().unwrap().height = n(9)),
             ("hazard", games, |u, _| u.special_hazard = Some(Hazard { radius: n(5), damage: n(1), lifetime: 30, storm: None })),
             ("need target", games, |_, w| w.base.need_target = Some(true)),
