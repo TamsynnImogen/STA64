@@ -317,7 +317,7 @@ pub(super) fn advance(
                 // Its recycling ended with its life; what stands breaks up when it goes.
                 Some(unit) if unit.flags.contains(UnitFlags::DYING) => {
                     recycled.remove(&id);
-                    (Some(preview.0).filter(|_| drawn.contains(&id)), false)
+                    (drawn.contains(&id).then_some(preview.0), false)
                 }
                 Some(_) => (recycled.remove(&id), false),
                 None => (None, breaks_up && ends.destroyed.contains(&id)),
