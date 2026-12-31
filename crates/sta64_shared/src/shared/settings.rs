@@ -135,7 +135,7 @@ pub struct Settings {
     /// Ships and stations become map icons when the camera is far out (STA64's own addition; default off for every game
     /// and look, the stock games draw models at every zoom). Off: no icons and no Tab icon mode.
     pub strategic_icons: bool,
-    /// Fleet Operations 4 and Roots only: models show their player's (in scripted missions their race's) colour. Off by default, as in the
+    /// Fleet Operations 3 and 4 and Roots only: models show their player's (in scripted missions their race's) colour. Off by default, as in the
     /// originals; the other games have no such option and keep their colours (`render::team_colour_option`).
     pub team_colors: bool,
     /// The level a single-player campaign mission starts on (`GameOptions::campaign_difficulty`;
