@@ -1139,6 +1139,7 @@ impl Sim {
         // The computer seats' red-alert pursuit comes before the assist in the idle routine.
         self.step_computer_pursuit();
         self.assist_idle();
+        self.own_picks_leave_marked_enemies();
         self.step_green_flee();
         self.step_ai_retreat();
         self.step_scripted();

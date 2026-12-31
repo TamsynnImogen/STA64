@@ -103,7 +103,8 @@ impl Sim {
         let picks = self.idle_picks(&db, ready.clone());
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
         let derelicts = Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
-        let mut orders: Vec<(EntityId, EntityId)> = Vec::new();
+        // Whom each attacks, and whether that answers an attacker.
+        let mut orders: Vec<(EntityId, EntityId, bool)> = Vec::new();
         for id in ready {
             let Some(u) = self.units.get(id) else { continue };
             let pick = picks.binary_search_by_key(&id, |row| row.0).ok().map(|i| picks[i].1);
@@ -113,12 +114,18 @@ impl Sim {
                 let (_, by) = self.engagement.hit_of(u.id).filter(|_| hit)?;
                 self.units.get(by).filter(|t| candidate(&db, u, t, dip, &self.perception, None, None, derelicts) && !self.nebula_hides(&db, u, t) && !self.watchdog.given_up(u.id, t.id)).map(|t| t.id)
             };
-            if let Some(t) = pick.or_else(answer) {
-                orders.push((u.id, t));
+            if let Some(t) = pick {
+                orders.push((u.id, t, false));
+            } else if let Some(t) = answer() {
+                orders.push((u.id, t, true));
             }
         }
-        for (u, t) in orders {
-            self.attack_own_pick(u, t);
+        for (u, t, answers) in orders {
+            if answers {
+                self.answer_attacker(u, t);
+            } else {
+                self.attack_own_pick(u, t);
+            }
         }
     }
 

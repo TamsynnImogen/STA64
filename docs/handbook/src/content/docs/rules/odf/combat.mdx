@@ -746,7 +746,8 @@ attackPower = -1000
 does nothing) marks the ordnance's target as off limits for the firing ship's
 own player. In every Armada II family profile the ordnance sets the mark when it
 takes its target, on every update a beam is held, and when it hits; a special
-weapon ordered on a target sets it as it is cast. A phase-cloaked target is not
+weapon ordered on a target sets it as soon as the cast is tried, also when no shot
+leaves because the weapon is not ready. A phase-cloaked target is not
 marked, nor is a target hidden in a nebula when the firing ship is not.
 
 While a unit is marked for a player, that player's own ships and stations:
@@ -772,7 +773,9 @@ every update, so the marks last a little beyond the hold.
 A ship told to attack without a target keeps that order while the only enemies
 in reach are marked, and takes one once its mark is gone. A ship on search and
 destroy passes marked enemies over and moves on. An idle ship that answers an
-attacker attacks it like an order, marked or not.
+attacker attacks it like an order: one volley goes out, and it stays on that enemy,
+marked or not. An idle ship that attacks an enemy of its own choice goes over to
+another one when its enemy gets marked.
 
 `lodShift` is an ordnance key only Roots reads:
 

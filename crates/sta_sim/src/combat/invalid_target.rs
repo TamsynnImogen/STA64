@@ -262,9 +262,11 @@ impl Sim {
     }
 
     /// A holding or tractor beam of `w` from `owner` held on `target` this update: the engine's
-    /// beam hits its target every update, which stamps the target's last enemy hit as any hit
+    /// beam hits its target every update, which notes the beam's owner as the target's attacker (the
+    /// assist answers it, `targeting`, and a death without a named killer falls to it, `death_rings`) and
+    /// stamps the target's last enemy hit as any hit
     /// does (`alert`: the yellow-alert opportunity window, the automatic specials' under-attack
-    /// test, the Roots keep above; it does not note the attacker for the assist), unless
+    /// test, the Roots keep above), unless
     /// the target is phase cloaked or hidden in a nebula from an owner that is not (read from the
     /// executables, static). Ordnance with the Fleet Operations hooks' `registerTargetHit = 0`
     /// stamps nothing, as its other hits do not (the hook's effect here is not traced; todo).
@@ -281,7 +283,12 @@ impl Sim {
         if hidden(target) && !hidden(owner) {
             return;
         }
-        if crate::relations::Diplomacy::new(&self.players, &self.relations).is_enemy(t.owner, o.owner) {
+        let enemy = crate::relations::Diplomacy::new(&self.players, &self.relations).is_enemy(t.owner, o.owner);
+        if self.keeps_engagement() {
+            self.engagement.note_hit(target, self.clock, owner);
+        }
+        self.note_last_attacker(db, target, owner);
+        if enemy {
             self.alerts.stamp(target, self.clock);
         }
     }
