@@ -18,8 +18,8 @@
 //!   hiding nebula covers it and no other scavenger going for it is closer. Otherwise it gives up
 //!   and flies home.
 //! - In range it fires its tractor, listed by the tech tree or not ([`Sim::commanded_a2_special`]). Whenever it holds a derelict and has no move under way:
-//!   within [`HOME_REACH`] of home the derelict is gone (stolen), its own hull and crew
-//!   are restored and it stays there; else it sets off home and the computer warns the derelict's
+//!   within [`HOME_REACH`] of home (ours: or where its movement data end the way there) the derelict is gone
+//!   (stolen), its own hull and crew are restored and it stays there; else it sets off home and the computer warns the derelict's
 //!   owner ([`SimEvent::SalvageTowStarted`]). When a way home of the same tow ended elsewhere, it
 //!   first takes a new home at a random point off the map.
 //!
@@ -31,13 +31,14 @@
 //!
 //! - Its home is where it came into play, for those a match sends in a random point off the map
 //!   ([`Sim::off_map_pose`]); no map edge holds it.
-//! - Free and at home, it goes to a trading station that is due a visit, with goods that are worth the
-//!   distance from home. It flies home once they are sold, and as soon as its station is lost.
-//! - Within [`HOME_REACH`] of home its hold is emptied, its hull and crew are restored, and
-//!   it is free again. Something solid over the home gives it a new one off the map (ours: ships of
-//!   the original slide over it).
-//! - A match that sends traders in takes those beyond [`TRADERS_PER_STATION`] for each trading station
-//!   out of play, so all of them without one.
+//! - Free, it goes from where it is to a trading station that is due a visit, with goods that are worth the
+//!   station's distance from its home. It flies home once they are sold, and as soon as its station is lost.
+//! - Within [`HOME_REACH`] of home, or stopped where its movement data end the way there (ours), its hold
+//!   is emptied, its hull and crew are restored, and it is free again. Something solid over the home
+//!   gives it a new one off the map (ours: ships of the original slide over it).
+//! - A match that sends traders in fills them up to [`TRADERS_PER_STATION`] for each trading station: a due
+//!   station with no free trader waits while there are that many. Of more than that it takes free ones out of
+//!   play, the first of its list first; one on a visit comes home before it goes.
 
 use std::collections::BTreeSet;
 
@@ -303,6 +304,14 @@ fn at_home(at: Vec3, home: Vec3) -> bool {
     crate::combat::weapons::flat(at, home).1 <= Fixed::from_int(HOME_REACH)
 }
 
+/// Where the way of `ship` to its `home` ends: at home, or stopped as near as its movement model takes it (ours; the
+/// smooth model ends a move within `tooCloseToTurn` of its goal).
+fn came_home(db: &ContentDb, ship: &Entity, home: Vec3) -> bool {
+    let stops = crate::kinematics::Model::for_content(db).arrival_speed(&ship.stats).is_some();
+    at_home(ship.pos, home)
+        || stops && ship.target.is_none() && crate::combat::weapons::flat(ship.pos, home).1 <= ship.stats.too_close_to_turn
+}
+
 /// What a craft gets at home.
 fn restore(ship: &mut Entity) {
     ship.target = None;
@@ -473,6 +482,7 @@ impl Sim {
             let (pos, idle, hull) = (ship.pos, ship.target.is_none(), ship.hull);
             // Every scavenger has a home from the moment it came into play.
             let Some(&home) = self.ferengi.homes.get(id) else { continue };
+            let back = at_home(pos, home) || self.ferengi.homebound.contains(&id) && came_home(db, ship, home);
             if let Some(wreck) = towing {
                 self.lift_map_limit(wreck);
                 // Taking the derelict in tow ends the flight to it.
@@ -480,7 +490,7 @@ impl Sim {
                 if self.is_derelict(wreck) != Some(true) || !(begins || idle) {
                     continue;
                 }
-                if at_home(pos, home) {
+                if back {
                     self.release_tractor(id, slot);
                     self.take_derelict(wreck);
                     restore(self.units.get_mut(id).expect("live scavenger"));
@@ -550,8 +560,8 @@ impl Sim {
                 continue;
             }
             let (Some(ship), Some(home)) = (self.units.get(id).filter(|u| u.hull[0] > Fixed::ZERO && !u.flags.contains(UnitFlags::DYING)), self.ferengi.home_of(id)) else { continue };
-            let (pos, idle, def) = (ship.pos, ship.target.is_none(), ship.def);
-            if at_home(pos, home) {
+            let (back, idle, def) = (came_home(db, ship, home), ship.target.is_none(), ship.def);
+            if back {
                 self.ferengi.homebound.remove(&id);
                 self.economy.end_visit(id);
                 restore(self.units.get_mut(id).expect("live trader"));
@@ -611,11 +621,14 @@ impl Sim {
             .filter(|station| rules.station(station).is_some())
             .map(|station| station.id)
             .collect();
+        let wanted = stations.len() * TRADERS_PER_STATION;
+        let traders: Vec<_> = self.ferengi.actors.iter().filter(|(_, role)| **role == FerengiRole::Trader).map(|(id, _)| id).collect();
+        let mut count = traders.len();
         if self.ferengi.spawn {
-            // The newest go first.
-            let traders: Vec<_> = self.ferengi.actors.iter().filter(|(_, role)| **role == FerengiRole::Trader).map(|(id, _)| id).collect();
-            for &id in traders.iter().skip(stations.len() * TRADERS_PER_STATION) {
+            let surplus = count.saturating_sub(wanted);
+            for id in traders.into_iter().filter(|id| !self.ferengi.homebound.contains(id)).take(surplus).collect::<Vec<_>>() {
                 self.retire(id);
+                count -= 1;
             }
         }
         let mut idle: Vec<_> = self
@@ -624,12 +637,8 @@ impl Sim {
             .iter()
             .filter_map(|(id, role)| {
                 (*role == FerengiRole::Trader
-                    && self
-                        .units
-                        .get(id)
-                        .zip(self.ferengi.home_of(id))
-                        .is_some_and(|(u, home)| has_role(db, u, *role) && u.hull[0] > Fixed::ZERO && at_home(u.pos, home))
-                    && !self.economy.trading(id))
+                    && !self.ferengi.homebound.contains(&id)
+                    && self.units.get(id).is_some_and(|u| has_role(db, u, *role) && u.hull[0] > Fixed::ZERO))
                 .then_some(id)
             })
             .collect();
@@ -646,12 +655,14 @@ impl Sim {
                 continue;
             }
             let trader = idle.pop().or_else(|| {
-                if !self.ferengi.spawn {
+                if !self.ferengi.spawn || count >= wanted {
                     return None;
                 }
                 let key = template(db, TRADER_ODF, FerengiRole::Trader)?;
                 let (at, heading) = self.off_map_pose()?;
-                self.spawn_unqueued_def(key, NEUTRAL, at, heading)
+                let id = self.spawn_unqueued_def(key, NEUTRAL, at, heading)?;
+                count += 1;
+                Some(id)
             });
             let Some((trader, home)) = trader.and_then(|id| Some((id, self.ferengi.home_of(id)?))) else { continue };
             if self
@@ -892,10 +903,10 @@ mod tests {
         assert!(paid(-700) > paid(-350));
     }
 
+    /// The match takes it out of play as well, but not before it is home.
     #[test]
     fn a_trader_whose_station_is_lost_goes_home() {
         let mut sim = trade_only(Profile::Sta2Classic);
-        sim.ferengi.spawn = false;
         let ship = trader(&sim).unwrap();
         for _ in 0..(3 * TICK_HZ) {
             sim.step(&[]);
@@ -907,6 +918,59 @@ mod tests {
         until(&mut sim, "the way home", |sim| !sim.ferengi.homebound.contains(&ship));
         assert!(crate::combat::weapons::flat(sim.units.get(ship).unwrap().pos, home).1 <= Fixed::from_int(HOME_REACH));
         assert!(!sim.economy.trading(ship));
+        for _ in 0..=SPAWN_INTERVAL {
+            sim.step(&[]);
+        }
+        assert!(sim.ferengi.actors.is_empty(), "no station, no trader");
+    }
+
+    /// Its movement data stop it farther from its home than [`HOME_REACH`].
+    #[test]
+    fn a_trader_that_stops_short_of_its_home_is_free_again() {
+        let mut sim = trade_only(Profile::Sta2Classic);
+        let ship = trader(&sim).unwrap();
+        until(&mut sim, "the visit", |sim| latinum(sim) > Fixed::ZERO);
+        until(&mut sim, "clear of the station", |sim| !sim.economy.trading(ship));
+        let home = sim.ferengi.home_of(ship).unwrap();
+        let unit = sim.units.get_mut(ship).unwrap();
+        unit.stats.too_close_to_turn = Fixed::from_int(200);
+        (unit.pos, unit.speed, unit.target) = (Vec3 { x: home.x + Fixed::from_int(150), ..home }, Fixed::ZERO, None);
+        for _ in 0..3 {
+            sim.step(&[]);
+        }
+        assert!(!sim.ferengi.homebound.contains(&ship));
+        assert!(!at_home(sim.units.get(ship).unwrap().pos, home));
+    }
+
+    /// One pushed off its home goes to the next station from where it is.
+    #[test]
+    fn a_free_trader_need_not_be_at_home() {
+        let (mut sim, db, _) = scenario();
+        sim.ferengi.spawn = false;
+        let home = Vec3 { x: Fixed::from_int(-700), ..Vec3::ZERO };
+        let ship = sim.spawn_def(db.key(TRADER_ODF).unwrap(), NEUTRAL, home, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        sim.units.get_mut(ship).unwrap().pos.x = Fixed::from_int(-500);
+        sim.dispatch_ferengi_traders(&db);
+        assert!(sim.economy.trading(ship) && sim.ferengi.homebound.contains(&ship));
+    }
+
+    /// Both traders of the one station are out: its visit waits for one of them.
+    #[test]
+    fn a_due_visit_sends_no_third_trader() {
+        let mut sim = trade_only(Profile::Sta2Classic);
+        let db = sim.content.clone().unwrap();
+        let (first, port) = (trader(&sim).unwrap(), port(&sim));
+        let at = Vec3 { x: Fixed::from_int(-700), ..Vec3::ZERO };
+        let second = sim.spawn_def(db.key(TRADER_ODF).unwrap(), NEUTRAL, at, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        sim.ferengi.homebound.extend([first, second]);
+        sim.economy.end_visit(first);
+        sim.ferengi.visits.remove(port);
+        sim.dispatch_ferengi_traders(&db);
+        assert_eq!(sim.ferengi.actors.len(), 2);
+        assert!(sim.ferengi.visits.get(port).is_none(), "still due");
+        sim.ferengi.homebound.remove(&second);
+        sim.dispatch_ferengi_traders(&db);
+        assert!(sim.economy.trading(second) && sim.ferengi.visits.get(port).is_some());
     }
 
     /// Clear of the station it no longer keeps others from the berth.
@@ -950,13 +1014,7 @@ mod tests {
             sim.step(&[]);
         }
         assert_eq!(sim.ferengi.actors.len(), 2);
-        assert_eq!(trader(&sim), Some(first), "the newest go");
-        let port = port(&sim);
-        sim.retire(port);
-        for _ in 0..=SPAWN_INTERVAL {
-            sim.step(&[]);
-        }
-        assert!(sim.ferengi.actors.is_empty(), "no station, no trader");
+        assert_eq!(trader(&sim), Some(first), "the one on its visit stays");
     }
 
     #[test]
