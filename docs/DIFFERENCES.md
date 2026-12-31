@@ -177,6 +177,7 @@ What this page is not:
 | Gives a special order to a fixed number of ships at most. | Roots | Gives it to every selected ship that carries the weapon. | Nobody would understand why some ships do nothing. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 | Draws nothing in a button whose picture is missing, such as the trade commands. | Fleet Operations, Roots | Writes the command's name in the button. | An empty button cannot be told from a broken one. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 | A cargo ship with goods of a mission shows the name the mission gives them (read from the executable, static). | Armada II family | It shows "Cargo". | The word is right, if less precise. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
+| With `specialEnergyDisplayMode = 2`, divides by the zero rate of a class without `specialEnergyRate` and prints the result as its time (read from the hooks, static; the text itself was not seen). | Fleet Operations, Roots | It shows no time. | There is no time to show. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 | The tooltip of a build item that costs nothing ends with a lone closing bracket (read from the executable, static). | Armada II | It has no cost line. | The bracket is a slip that tells the player nothing. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 
 ## Multiplayer and saved games

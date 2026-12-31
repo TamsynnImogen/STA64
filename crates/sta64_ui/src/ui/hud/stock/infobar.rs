@@ -339,10 +339,6 @@ fn round_half_even(value: Fixed) -> i64 {
     }
 }
 
-/// The seconds text of a class without a rate, below and above its maximum: the hooks' runtime writes the quotient
-/// so (read from the hooks, static).
-const NO_RATE_TEXT: [&str; 2] = ["INFs", "-INFs"];
-
 /// Seconds with one decimal and an `s` suffix, halves rounded away from zero (the hooks' format,
 /// read from the hooks, static).
 fn tenths_of_seconds(seconds: f64) -> String {
@@ -355,8 +351,8 @@ fn tenths_of_seconds(seconds: f64) -> String {
 /// from the hooks, static): mode 1 is "now / max", each rounded half to even; mode 2 is the localized
 /// ready text when the energy equals the class maximum as a whole number, the empty text at zero, and
 /// otherwise the seconds until full at the class's rate; any other mode is the stock percentage. A key the
-/// install has no string for shows as it is written, and a class without a rate shows the runtime's text
-/// for the division by zero in place of the seconds.
+/// install has no string for shows as it is written, and a class without a rate shows no
+/// time (STA64's own rule; the hooks divide by the zero rate and print the result).
 fn special_energy_text(mode: i64, energy: SpecialEnergy, local: &dyn Fn(&str) -> String, sign: &str) -> Option<String> {
     let SpecialEnergy { now, max, class_max, rate } = energy;
     let stock = || percent(i128::from(now.to_bits()), i128::from(max.to_bits())).map(|p| format!("{p}{sign}"));
@@ -370,7 +366,7 @@ fn special_energy_text(mode: i64, energy: SpecialEnergy, local: &dyn Fn(&str) ->
             } else if now == Fixed::ZERO {
                 local(SPECIAL_ENERGY_EMPTY_KEY)
             } else if rate == Fixed::ZERO {
-                NO_RATE_TEXT[usize::from(now.to_bits() > full)].into()
+                String::new()
             } else {
                 tenths_of_seconds((full - now.to_bits()) as f64 / rate.to_bits() as f64)
             })
@@ -765,11 +761,11 @@ mod tests {
         assert_eq!(text(energy(500.0, 500.0, 600.0, 10.0), &strings), "10.0s");
         // Above the class maximum the time runs negative, as the formula gives.
         assert_eq!(text(energy(610.0, 700.0, 600.0, 4.0), &strings), "-2.5s");
-        // No string in the install: the key. No rate: the runtime's infinity.
+        // No string in the install: the key. No rate: no time.
         assert_eq!(text(energy(600.0, 600.0, 600.0, 2.0), &str::to_owned), "GUI_SD_SPE_READY");
         assert_eq!(text(energy(0.0, 600.0, 600.0, 2.0), &str::to_owned), "GUI_SD_SPE_EMPTY");
-        assert_eq!(text(energy(300.0, 600.0, 600.0, 0.0), &strings), "INFs");
-        assert_eq!(text(energy(610.0, 700.0, 600.0, 0.0), &strings), "-INFs");
+        assert_eq!(text(energy(300.0, 600.0, 600.0, 0.0), &strings), "");
+        assert_eq!(text(energy(610.0, 700.0, 600.0, 0.0), &strings), "");
         assert_eq!(text(energy(600.0, 600.0, 600.0, 0.0), &strings), "<GUI_SD_SPE_READY>", "full needs no rate");
     }
 
