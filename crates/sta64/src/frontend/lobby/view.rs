@@ -150,7 +150,7 @@ fn act_button(p: &mut Box_, ctx: &Ctx, slot: MSlot, text: &str, act: MpAct, on: 
     let skin = match slot {
         MSlot::Back | MSlot::Leave => ShellButton::Left,
         MSlot::Launch => ShellButton::Right,
-        MSlot::HostBtn | MSlot::JoinBtn | MSlot::CreateBtn | MSlot::JoinNowBtn | MSlot::RejoinBtn => ShellButton::Wide,
+        MSlot::HostBtn | MSlot::JoinBtn | MSlot::InstantBtn | MSlot::CreateBtn | MSlot::JoinNowBtn | MSlot::RejoinBtn => ShellButton::Wide,
         _ => ShellButton::Center,
     };
     if on {
@@ -198,6 +198,9 @@ fn connection(p: &mut Box_, ctx: &Ctx) {
     let idle = !ctx.mp.busy();
     act_button(p, ctx, MSlot::HostBtn, &cap(ctx, "create_game", "Host a game"), MpAct::Goto(Screen::HostGame), idle);
     act_button(p, ctx, MSlot::JoinBtn, &cap(ctx, "join_game", "Join a game"), MpAct::Goto(Screen::JoinGame), idle);
+    if crate::frontend::screens::stock::InstantActionEntry::of(ctx.data.content.profile()) == crate::frontend::screens::stock::InstantActionEntry::MultiplayerScreen {
+        act_button(p, ctx, MSlot::InstantBtn, &cap(ctx, "instant_action", "Instant action"), MpAct::Goto(Screen::Setup), idle);
+    }
     act_button(p, ctx, MSlot::Back, &cap(ctx, "previous_menu", "Previous menu"), MpAct::Goto(Screen::Main), true);
 }
 

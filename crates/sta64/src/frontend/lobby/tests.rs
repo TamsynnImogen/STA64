@@ -1594,3 +1594,27 @@ fn original_sides_room_update_keeps_the_other_players_open_list() {
     let side = drop_of(&mut guest, 1, DropCol::Side);
     assert!(!guest.world().get::<Dropdown>(side).unwrap().open, "choices belong to the old map");
 }
+
+#[test]
+fn only_armada_one_offers_instant_action_on_the_multiplayer_screen_and_it_opens_the_game_setup() {
+    use sta_content::Profile::*;
+    for profile in [Sta1Classic, Sta2Classic, Fo3, FleetOps4, Fo4, Native] {
+        let mut d = data();
+        d.content = Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap());
+        let mut app = app_with(d, Some((1600, 1200)), 1.0);
+        go(&mut app, Screen::Multiplayer);
+        let buttons: Vec<Entity> = app.world_mut().query::<(Entity, &MpAct)>().iter(app.world()).filter(|(_, a)| **a == MpAct::Goto(Screen::Setup)).map(|(e, _)| e).collect();
+        let slot = app.world_mut().query::<&Placed>().iter(app.world()).any(|p| p.0 == MSlot::InstantBtn);
+        assert_eq!((buttons.len(), slot), if profile == Sta1Classic { (1, true) } else { (0, false) }, "{profile:?}");
+        if let Some(&button) = buttons.first() {
+            // Under the other two big buttons, clear of Previous Menu.
+            let (join, instant, back) = (region(MSlot::JoinBtn), region(MSlot::InstantBtn), region(MSlot::Back));
+            assert!(instant.y >= join.y + join.h && instant.y + instant.h <= back.y, "{instant:?}");
+            app.world_mut().resource_mut::<MpFields>().name = "Maren".into();
+            click(app.world_mut(), button);
+            settle(&mut app);
+            assert_eq!(app.world().resource::<crate::shared::settings::Settings>().player_name, "Maren", "the typed name is kept");
+            assert!(in_screen(&app, Screen::Setup), "{profile:?}: straight to the game set-up, no network step");
+        }
+    }
+}

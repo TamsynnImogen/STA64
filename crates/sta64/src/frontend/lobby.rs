@@ -1871,6 +1871,14 @@ pub fn on_buttons(
         match act {
             MpAct::Goto(s) => {
                 mp.notice = None;
+                // Instant Action from this screen keeps the name typed on it, as hosting and
+                // joining do.
+                if s == Screen::Setup {
+                    let name = clean_name(&fields.name, "Player");
+                    if settings.player_name != name {
+                        settings.player_name = name;
+                    }
+                }
                 next.set(s);
             }
             MpAct::StartHost | MpAct::StartJoin => {
