@@ -2,7 +2,7 @@
 
 | key / rule | profiles | before | after | why |
 |---|---|---|---|---|
-| a field a script handle does not have (entity, player, `Objectives`, timer) | every profile with scripts | a stand-in that counts as true | nil, still counted | the loader answers nil (read from the loader source, static) |
+| a field that neither the original nor STA64 gives a script handle (entity, player, `Objectives`, timer); a member of the original that STA64 does not bind yet keeps the stand-in | every profile with scripts | a stand-in that counts as true | nil, still counted | the loader answers nil (read from the loader source, static) |
 | `Timer.getAll()` | every profile with scripts | listed every timer ever made, stopped ones in their place | a stopped timer leaves its place, later ones move down and the list keeps its length | the loader's list (read from the loader source, static) |
 | `Camera.target` read | every profile with scripts | the last centred point only | the last centred place, also when an entity or a path named it | the loader keeps one place (read from the loader source, static) |
 | handle from `Entity.add` after a replacement | FO, Roots | named the object that is gone | names the successor, as other handles do | one reference per object (read from the loader source, static) |

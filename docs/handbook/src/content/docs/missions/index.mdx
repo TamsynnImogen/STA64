@@ -36,7 +36,7 @@ run in a sandbox with fixed limits.
 | | Today |
 |---|---|
 | Run an MMM-style `.lua` mission shipped in a mod | yes: the host finds `missions/<name>.lua` through the mounted layers, mod first |
-| Use the MMM API names | most-used first; unbound names fall back to permissive stubs that do nothing (an unbound field of a handle reads nil), so a script still loads |
+| Use the MMM API names | most-used first; unbound names fall back to permissive stubs that do nothing (a field of a handle that the original does not have either reads nil), so a script still loads |
 | Load the original 32-bit mission DLLs | never; the player converts their own install on their own machine |
 | Ship the stock missions, converted or hand-ported, in a mod or the repo | no: they count as game content and are never committed or released |
 | Use `io`, `os`, `require`, `load`, `debug` | no, by design (D13) |

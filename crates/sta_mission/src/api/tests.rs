@@ -553,6 +553,27 @@ fn an_unbound_entity_method_is_reported_as_unsupported() {
     assert_eq!(g.rt.unsupported(), [("stub field entity.noSuchMethod".to_owned(), 2)]);
 }
 
+/// A member the loader's objects have and STA64 does not bind yet keeps the stand-in, so a script that
+/// calls it goes on; a name the loader does not have either reads nil. Both are counted.
+#[test]
+fn an_unbound_member_of_the_loaders_own_list_does_not_stop_a_script() {
+    let mut g = game(
+        r#"
+        local hero = EntityFinder():findOne('hero')
+        OWN = pcall(function() hero:home() end)
+        OWN_READ = hero.home ~= nil
+        NEITHER = pcall(function() hero:noSuchMethod() end)
+        NEITHER_READ = hero.noSuchField == nil
+        "#,
+    );
+    assert!(g.global::<bool>("OWN") && g.global::<bool>("OWN_READ"), "the loader's own member: the stand-in");
+    assert!(!g.global::<bool>("NEITHER") && g.global::<bool>("NEITHER_READ"), "no member of the loader: nil");
+    assert_eq!(
+        g.rt.unsupported(),
+        [("stub field entity.home".to_owned(), 2), ("stub field entity.noSuchField".to_owned(), 1), ("stub field entity.noSuchMethod".to_owned(), 1)],
+    );
+}
+
 #[test]
 fn monitor_on_destroy_fires_once() {
     let mut g = game(

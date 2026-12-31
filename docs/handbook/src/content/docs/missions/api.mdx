@@ -198,10 +198,12 @@ error, so a modder sees each failure.
 
 A name the host does not bind falls back to a permissive stub: the call does
 nothing and returns a stand-in, so a script still loads. The lookup is counted
-as unsupported (`stub global <name>`, or `stub field <owner>.<name>`). An
-unbound member of an entity, player, timer or `Objectives` handle reads nil
-instead, as in the original, so calling one raises; it is counted too
-(`stub field entity.<name>`), so the mission tools list it. A mission lost after such a use is
+as unsupported (`stub global <name>`, or `stub field <owner>.<name>`). On an
+entity, player, timer or `Objectives` handle a name the original does not have
+either reads nil instead, as in the original, so calling one raises. A member
+the original has and STA64 does not bind yet keeps the stand-in on entity,
+player and `Objectives` handles, so a script that calls it goes on. Both are counted
+(`stub field entity.<name>`), so the mission tools list them. A mission lost after such a use is
 reported as blocked rather than lost, since the script did not run as written.
 
 `cloak()` is a normal engage: it pays the device's cost and takes its
