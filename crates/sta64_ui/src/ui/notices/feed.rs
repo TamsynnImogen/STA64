@@ -26,7 +26,7 @@ const WIDTH_PCT: f32 = 45.0;
 const FEED_Z: i32 = TITLES_Z - 2;
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct FeedLine {
+pub(crate) struct FeedLine {
     /// Who says it, for chat.
     pub from: Option<String>,
     pub text: String,
@@ -38,7 +38,7 @@ pub struct FeedLine {
 
 /// The lines on screen, oldest first.
 #[derive(Resource, Debug)]
-pub struct Feed {
+pub(crate) struct Feed {
     pub lines: VecDeque<FeedLine>,
     rule: FeedRule,
     /// Seconds until the oldest line goes ([`Leaves::Oldest`]).

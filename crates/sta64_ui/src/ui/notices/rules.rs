@@ -12,7 +12,7 @@ const FRAMES_PER_SECOND: f32 = 30.0;
 
 /// When a line goes.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Leaves {
+pub(super) enum Leaves {
     /// Each line after this many seconds of its own.
     Each(f32),
     /// The oldest line every so many seconds, counted anew when a line goes or the first one comes.
@@ -21,7 +21,7 @@ pub enum Leaves {
 
 /// How a game shows its lines.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FeedRule {
+pub(super) struct FeedRule {
     /// Lines at once; one more pushes the oldest out.
     pub lines: usize,
     pub leaves: Leaves,
@@ -40,7 +40,7 @@ pub struct FeedRule {
 /// The rule of `profile`. `key` reads a whole number from one of the game's header files. Counts, places, colours and
 /// the numbers used where a header lacks the key are read from the executables, static; so is the white of the Fleet
 /// Operations hooks. Native has STA64's own.
-pub fn feed(profile: Profile, key: impl Fn(&str, &str) -> Option<i64>) -> FeedRule {
+pub(super) fn feed(profile: Profile, key: impl Fn(&str, &str) -> Option<i64>) -> FeedRule {
     let number = |file, name, default: f32| key(file, name).filter(|n| *n > 0).map_or(default, |n| n as f32);
     let armada2 = |colour| FeedRule {
         lines: 10,
@@ -77,14 +77,14 @@ pub fn feed(profile: Profile, key: impl Fn(&str, &str) -> Option<i64>) -> FeedRu
 }
 
 /// The rule until a game's content is there.
-pub fn before_a_game() -> FeedRule {
+pub(super) fn before_a_game() -> FeedRule {
     feed(Profile::Native, |_, _| None)
 }
 
 /// Whether the game writes a line when another player is out of the match. `objective`: the match is about flags or
 /// planets to defend. Armada II family: only then, and never taken back (read from the executable, static); in the other
 /// match types a player who is out sees a title, and the others are told nothing. Armada I: not established, so none.
-pub fn tells_who_is_out(profile: Profile, objective: bool) -> bool {
+pub(super) fn tells_who_is_out(profile: Profile, objective: bool) -> bool {
     match profile {
         Profile::Sta1Classic => false,
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => objective,
