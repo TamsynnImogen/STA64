@@ -689,6 +689,8 @@ pub(crate) struct NextTickRec {
     given_up: crate::watchdog::GivenUpRec,
     /// The enemies idle craft picked themselves and attack (`watchdog`).
     own_picks: Vec<(EntityId, EntityId)>,
+    /// The yards computers' ships did not get to (`repair::service`).
+    unreached_yards: Vec<crate::repair::Unreached>,
 }
 
 impl EntityRec {
@@ -1100,6 +1102,7 @@ impl Sim {
             closing: self.watchdog.closing_rec(),
             given_up: self.watchdog.given_up_rec(),
             own_picks: self.watchdog.own_picks_rec(),
+            unreached_yards: self.repairs.unreached_rows().to_vec(),
         }
     }
 
@@ -2574,6 +2577,9 @@ impl Sim {
             return Err(SnapshotError::Corrupt("an emptied wormhole queue names an unknown entity".into()));
         }
         sim.wormhole_transit.emptied = emptied_gates;
+        if !sim.repairs.restore_unreached(next_tick.unreached_yards, &sim.units) {
+            return Err(corrupt("yards out of reach"));
+        }
         if !sim.repairs.restore_dock_motions(repair_motions, &sim.units) {
             return Err(SnapshotError::Corrupt("invalid repair docking state".into()));
         }

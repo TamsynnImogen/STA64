@@ -13,7 +13,7 @@ pub mod yard;
 
 pub use dock::{DockBounds, a2_dock_offset, repair_side};
 pub use service::{Repairs, RepairsRec};
-pub(crate) use service::DockMotionsRec;
+pub(crate) use service::{DockMotionsRec, Unreached};
 pub use time::{RepairTimeFactors, a2_modified_system_time, seconds_per_hit_point};
 pub use yard::{FLEET_OPS_QUEUE_WEIGHT, STOCK_QUEUE_WEIGHT, YardCandidate, select_a2_yard, select_repair_yard};
 
@@ -29,3 +29,5 @@ mod rules_tests;
 mod service_tests;
 #[cfg(test)]
 mod ship_tests;
+#[cfg(test)]
+mod trip_tests;
