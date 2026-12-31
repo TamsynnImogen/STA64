@@ -50,7 +50,7 @@ fn a_gate_beyond_the_edge_takes_in_the_craft_it_reaches_from_there() {
             assert_eq!(through, if goes_in { ids.clone() } else { Vec::new() }, "{tag}");
             assert!(ids.iter().all(|&id| sim.unit(id).unwrap().target.is_none()), "{tag}: at rest");
             if !goes_in {
-                // The nine had one goal at the edge: no two rest on one spot.
+                // The gate is an ordinary point to them: each gets a place of its own.
                 for (i, &one) in ids.iter().enumerate() {
                     for &other in &ids[i + 1..] {
                         let gap = super::super::flat_distance(sim.unit(one).unwrap().pos, sim.unit(other).unwrap().pos);

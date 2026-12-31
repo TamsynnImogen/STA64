@@ -399,6 +399,12 @@ impl Sim {
         gates.iter().any(|g| g.owner.is_none_or(|owner| owner == u.owner) && self.flies_into(u, g.id, g.centre, goal))
     }
 
+    /// Whether one of `gates` at `dest` can take `u` in from the map: a gate on it always, one beyond its edge only a
+    /// craft it reaches at the edge.
+    pub(crate) fn gate_takes_from_the_map(&self, gates: &[PairedGate], u: &crate::world::Entity, dest: Vec3) -> bool {
+        gates.iter().any(|g| on_gate(g.centre, dest) && self.gate_in_reach(u, g.id))
+    }
+
     /// Whether `gate` lets craft of `owner` in: in the Armada II family one that has a team
     /// (`SetWormholeTeam`) takes only that team's.
     pub(crate) fn gate_lets_in(&self, gate: EntityId, owner: sta_core::PlayerId) -> bool {
