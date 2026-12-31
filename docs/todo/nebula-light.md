@@ -2,8 +2,8 @@
 
 ## Needs your check
 
-- [?] Bench (#1772): a stock hull lit by two map lights (or a map light and a nebula core) saturates at the texture's own colour, never brighter.
-- [?] Bench (#1772): compare a nebula's light with the original: a ship parked near the centre of a stock nebula with a non-zero `*_glow_range`, colour, reach and pulse rate against STA64's Stock look.
+- [?] Bench (#2946): a stock hull lit by two map lights (or a map light and a nebula core) saturates at the texture's own colour, never brighter.
+- [?] Bench (#2946): compare a nebula's light with the original: a ship parked near the centre of a stock nebula with a non-zero `*_glow_range`, colour, reach and pulse rate against STA64's Stock look.
 
 ## Follow-ups
 

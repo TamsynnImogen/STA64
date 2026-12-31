@@ -35,7 +35,7 @@
 //! disguise lets it pursue; STA64's assist does not model it either), and a craft in a bio-pulse
 //! fleet (STA64 keeps no such fleet). A drawn Roots scout that is idle for the ticks before its
 //! seat's scout order arrives may pursue in STA64. The engine's routine also
-//! needs the craft on the map's ground plan. TODO `docs/todo/odf-ainame-red-alert-pursuit.md`.
+//! needs the craft on the map's ground plan.
 
 use sta_content::ContentDb;
 use sta_core::{EntityId, TICK_HZ};

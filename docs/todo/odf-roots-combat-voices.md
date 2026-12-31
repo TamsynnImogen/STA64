@@ -2,7 +2,7 @@
 
 ## Needs your check
 
-- [?] #1772 Fleet Operations, Roots: a long move ordered next to an enemy that is decloaking says the flee line only for a craft carrying a detection-class-3 cloak detector, and a derelict enemy's death leaves the flee line until the next assessment; compare with the original.
+- [?] #2946 Fleet Operations, Roots: a long move ordered next to an enemy that is decloaking says the flee line only for a craft carrying a detection-class-3 cloak detector, and a derelict enemy's death leaves the flee line until the next assessment; compare with the original.
 
 ## Follow-ups
 

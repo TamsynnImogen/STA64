@@ -6,11 +6,7 @@
 
 ## Follow-ups
 
-- [ ] Compare the Roots transport attack without the assault test against a running reference. The player-ordered pattern eligibility is covered in #2571.
-- [ ] Switching off a running special without a target (speed boost, area effect, sustained beam) still runs the follow-up of a cast: with `switchToAttack` on (the default) the craft gets an attack order without a target and loses its move. Give the untargeted switch-off no follow-up.
+- [ ] Roots: a test for the transport attack without the assault test.
 - [x] `warpEnable` (#1769): the cancel ends the craft's orders as a stop does; the engine keeps the order and only stops the warp (the special order replaces the craft's orders and is kept out of reach: `special_order_approach`).
-- [ ] Bench, Fleet Operations: does a craft at its `maxExtraWeapons` still receive a granted extra weapon?
 - [ ] Order flow (review of #1900): Fleet Operations ram (bench): order a ram with `switchToAttack` set and see whether the craft attacks its target after the hit; if it does, let STA64's ram run end in the same follow-up instead of ending on any later order. (settled: The Fleet Operations ram weapon (same module in all three hooks) gives no order of its own. On a hit it disables both craft's engines, removes crew and adds a timed disable, so what the craft does afterwards is left to the engine's special-weapon order handling. Whether that handling then switches the craft to attacking was not settled statically; read from the executable, static)
-- [ ] Transwarp drive with `switchToAttack` on: does the follow-up attack replace the move ahead after launch? STA64 applies it like for any special.
 - [ ] COMBAT bit (review of #1900): the skirmish AI classifies an armed craft without the bit as a warship (`sta_ai` `can_attack`), so its attack orders for that craft are refused; harmless, but the AI should not count it (#2050). (build-ready: No per-game rule needed: the skirmish role check in `sta_ai/src/skirmish/mod.rs` (its `can_attack` call) should also require the COMBAT command bit (the sim already refuses attack orders without it); coordinate on #2050)
-- [ ] COMBAT bit (review of #1900): the right-click vote still offers Attack for an armed craft without the bit and the sim drops it, which matches the engine (its cursor test does not read the bit, read from the executable, static); bench-confirm the cursor.

@@ -2,8 +2,8 @@
 
 ## Needs your check
 
-- [?] Freighter yield: bench (#1772) a stock Armada II freighter at a moon (per second, against the node's rate times the race factor) and a race with a factor other than 1.
-- [?] Supply on a shared moon: bench (#1772) a Fleet Operations supply freighter mining a dilithium or tritanium moon that also holds supply (a full supply hold per trip; the dilithium pool untouched).
+- [?] Freighter yield: bench (#2946) a stock Armada II freighter at a moon (per second, against the node's rate times the race factor) and a race with a factor other than 1.
+- [?] Supply on a shared moon: bench (#2948) a Fleet Operations supply freighter mining a dilithium or tritanium moon that also holds supply (a full supply hold per trip; the dilithium pool untouched).
 
 ## Follow-ups
 

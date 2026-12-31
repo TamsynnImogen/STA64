@@ -2,7 +2,7 @@
 
 ## Needs your check
 
-- [?] Roots `requiredCrew` (bench #1772): a starbase whose replacement weapon sets the key and that has a job in its build queue ignores the weapon's button until the queue is empty; an instant replacement goes off as the queue empties (read from the hook, static).
+- [?] Roots `requiredCrew` (bench #2946): a starbase whose replacement weapon sets the key and that has a job in its build queue ignores the weapon's button until the queue is empty; an instant replacement goes off as the queue empties (read from the hook, static).
 
 ## Follow-ups
 
@@ -10,4 +10,3 @@
 - [ ] `priorityBuild` for a race that pays on queueing (4.0 hook): the cost of the jobs the hook takes out and puts back is not traced; STA64 charges the priority job and refunds the lost one. The 3.x profile never pays on queueing (#2254).
 - [ ] Replacement weapon fire sound: the hooks play the weapon's `fireSound` after the voice line; STA64 plays none. Whether it plays at the new or the old object depends on an engine flag that is not traced.
 - [ ] Replacement voice line: the original passes no race when it says the line; which voice set the speaker's class picks is not traced; STA64 plays it in the local player's race (#2254).
-- [ ] Roots `requiredCrew` on an owner that is not a producer: the hook reads an unrelated field in place of the queue; STA64 never holds (#2254).

@@ -1,11 +1,5 @@
 # Per-object sound and event keys (PR #1962)
 
-## Needs your check
-
-- [?] #1772 Fleet Operations: compare a selected ship's combat variant (easy, normal, hard) with the original as enemies come into sensor and weapon range; STA64 counts the units the player sees when the line is said, the original reassesses every two seconds.
-- [?] #1772: Compare the level of an ambient loop with one and two objects naming the same file, in stock Armada II and FO 3.x.
-- [?] #1772: Compare the fade of a positional sound with distance in stock Armada II and FO 3.x.
-
 ## Follow-ups
 
 - [ ] #1791: Let a repair ship ordered at a damaged friendly station repair it, if the original does (read which targets the repair-ship order takes).
@@ -16,7 +10,6 @@
 - [x] A special-weapon order that switches a weapon off says `eventAcknowledge` in the original; STA64 treats every special order as switching on. (done: #2178, for the point defence toggle)
 - [ ] Ambient loops on nebula areas and other map regions that are not map objects in the sim.
 - [x] Doppler shift (`distanceFactor`, `dopplerFactor`) is not modelled; `sampleRate`, `bitsPerSample` and the stream buffer keys stay unapplied in every game (no audible effect in STA64). (done in odf/audio-keys: the camera's motion shifts live positional sounds in the Armada II family, per sound system; leftovers in `docs/todo/odf-audio-keys.md`)
-- [ ] Fleet Operations combat situation: Whether a craft whose only weapons are specials runs this assessment at all (who calls it, and under which weapon test) is not traced. (settled: The combat situation is the stock engine's (the hooks only add a helper): it counts every live, visible, not-destroyed craft-type object in range around the unit, and stations are craft-type objects there, so stations count as STA64 counts them. Enemies add to the count and to the enemy attack power by their class's attack power; read from the executable, static)
 
 ## Review findings (#1962)
 

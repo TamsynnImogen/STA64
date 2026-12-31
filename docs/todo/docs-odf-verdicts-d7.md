@@ -23,4 +23,4 @@ Gaps the per-game verdicts (static, from the re-audit) show between STA64 and th
 - [ ] `avoidMe`, Armada I: an object whose `avoidMe` is zero is also left out of the path planner's obstacle filter, so paths go straight through it; add that to Armada I path planning (dormant for Armada I craft). (build-ready: A1: avoidMe = 0 drops the object from the path obstacle filter (executable, static). A2, FO 3.x, FO 4, Roots: read for craft only, zero on either craft disables the separation push (executable, static; done))
 - [x] `reflectionRatio`: the Roots-only rule (no effect or sound at zero) is applied in every profile (dormant). (done: #2205, the zero-ratio effect skip and the repeat build are Fo4 only)
 - [x] `cityTextureName`: marked ignored for Armada I, but STA64 reads the key in every profile (dormant: no Armada I race sets it). (accepted: cityTextureName read in A1; no A1 race sets it)
-- [?] Bench (#1772): a destroyed shield generator in the Armada II family keeps absorbing and repairs itself in place.
+- [?] Bench (#2946): a destroyed shield generator in the Armada II family keeps absorbing and repairs itself in place.

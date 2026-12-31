@@ -2,11 +2,7 @@
 
 ## Needs your check
 
-- [?] Fleet Operations profiles: an empty or null `ShieldSpecial1` to `4` value, or one naming a missing model; STA64 treats an empty value as absent and draws the stock model. Bench checklist #1772.
 - [?] Armada I: whether its remodulation draws a bubble, and with which model; STA64 draws none there until compared. Tracked in #1956.
-- [?] A remodulation that starts in the tick the previous one on the craft ends: STA64 draws no new bubble, as for one started while the previous runs (the view row cannot tell the two apart); the original starts a new one. Tracked in #1956.
-- [?] Fleet Operations profiles: the original raises a special's bubble only when the type's stock model is loaded, even where the craft's own key names another model; STA64 draws the craft's model regardless. Tracked in #1956.
-- [?] Several clairvoyant links on one craft: the original starts one effect per link, STA64 draws one bubble. Tracked in #1956.
 
 ## Follow-ups
 

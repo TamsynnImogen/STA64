@@ -11,4 +11,3 @@
 - [x] Fleet Operations hooks: the hooks also clear the commanded special's target when it is not visible to the own team at the moment it is set; STA64 tests visibility every tick instead. (accepted: the engine sets that target every tick, so the hooks' test runs every tick too; matches (executable and hooks, static))
 - [x] `attackPower` best-score floor: the attack-without-target fallback takes the nearest candidate by centre distance; the engine measures surface to surface. (done: branch `odf/attackpower`, `targeting::nearest` ranks by the 3D centre distance less both bounding radii)
 - [x] `beneficial`, stock engine: a beneficial beam on a target without shields up draws no hull impact; STA64 draws it (render). (done: #2184, `stock_flares::beneficial_skips_impact`)
-- [ ] Bench: Fleet Operations, two enemies in range with the same shields and different hull: the automatic pick is the one with less hull.

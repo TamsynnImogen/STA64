@@ -2,23 +2,20 @@
 
 Grouped by the object class that reads the key, most-used first; within a line, most-used key first.
 
-- [ ] [A1] Armada I: apply `dockingSpeedFactor` and the `yawRotationRate` turn cap on the docking paths that do not use them yet (queue and other guided paths).
 - [ ] [A1 A2] (a) `selfDestruct`: when the explosion does not resolve the render falls back to a plain fireball, and a shockwave named directly has no ring (#1728; see `odf-verdicts-d5-weapons.md`); the Armada I consumer is not traced. (b) `isHero` in Armada I: the mouseover strip is not measured.
+- [ ] [A1 A2] Armada I: the hit roll and `switchToAttack` (`odf-verdicts-d5-weapons.md`), `beneficial` after a commanded special (#2947), and `AItargetLocation`. Armada II: `buttonSlot`, `beneficial` and `AItargetLocation` keep small gaps recorded in their key files.
 - [x] [A2] craft (27): `maxExtraWeapons`, `healthRate`, `shipType`, `trekPhysicsFile`, `footprintBuffer`, `northBuffer`, `physics`, `southBuffer`, `shipIsBuiltByEvolution`, `recyclesInPlace`, `addToPlanner`, `canAttackPlanets`, `eastBuffer`, `canOnlyAttackPlanets`, `downBuffer`, `percentNebulaWarn`, `upBuffer`, `westBuffer`, `%sCrewLoss`, `%sHitPercent`, `%sHitPoints`, `%sRepairTime`, `%sSparkTime`, `D4p`, `shipIsBuiltByShips`, `xfireBal`, `xselfbal` (dup of compat-odf-keys file line 10)
 - [x] [FO] craft (47): `SpecialEnergyDisplayMode`, `recycleBiomatter`, `recycleLatinum`, `recycleTime`, `worthXP`, `originalClass`, `XPlevel`, `nextrankXP`, `nextrankClass`, `giveIsAllowed`, `overlaySod`, `perceivedNeutral`, `destroyedBiomatterCost`, `rankupBiomatter`, `IamGameToTheDeathCondition`, `canRepairshipRepair`, `destroyMeWithResearchStation`, `avatarBoxIcon`, `avatarBoxTooltip`, `destroyFootprint`, `turnToFire`, `preferredSelect`, `constructionVoice`, `allowBuildQueuePop`, `createFootprint`, `beneficialBuild`, `beneficialBuildRadius`, `showChoiceDialog`, `freighterSize`, `beneficialBuildForce`, `beneficialBuildInvert`, `defaultAlertStatus`, `defaultMovementAutonomy`, `defaultSpecialWeaponAutonomy`, `destroyedCrewCost`, `destroyedDilithiumCost`, `destroyedLatinumCost`, `destroyedMetalCost`, `explosionChunks`, `footprintAligned`, `healthBeamRatio`, `moduleGroup`, `moduleType`, `rankupCrew`, `rankupDilithium`, `rankupLatinum`, `rankupMetal` (dup of compat-odf-keys file line 11)
 
-- [ ] [FO] In FO 3.x `showChoiceDialog` opens the bar only once; `moduleGroup` and `moduleType` have no key file, so no per-game verdict exists. Open in their own files: `avatarBoxIcon` and `avatarBoxTooltip` (`compat-cfg-keys.md`), `beneficialBuild*` placement (`odf-r2-placement-rules.md`), `preferredSelect` in FO 3.x and 4.0 (`docs-odf-verdicts-d1-craft-core.md`), `healthBeamRatio` (`odf-m2-combat-economy.md`).
-- [ ] [A1 A2] Armada I: the hit roll and `switchToAttack` (`odf-verdicts-d5-weapons.md`), `beneficial` after a commanded special (#2022), and `AItargetLocation`. Armada II: `buttonSlot`, `beneficial` and `AItargetLocation` keep small gaps recorded in their key files.
 - [ ] [A2] `targetEnemyPlanets`: the original uses it only for the automatic target pick; STA64 also refuses player orders and specials at a planet by it. Limit it to the automatic pick.
 - [x] [FO] weapon (3): `showEffectIcon`, `hasNegativeEffectOnOwner`, `showAsEffectIcon`
 - [ ] [A1] ordnance (1): `shotSound`
 - [ ] [A1 A2] `shotInfo`: whether the original plays the event at the target's position, and in which race's voice, needs a bench look; STA64 plays it without a position in the local player's race.
-- [ ] [A1 A2 FO] Ordnance lights: the remaining special ordnance classes carry no light, and stock Armada II shows ordnance lights only at its higher detail levels.
+- [ ] [A1 A2 FO] Ordnance lights: the remaining special ordnance classes carry no light.
 - [x] [FO] ordnance (6): `explosionHit`, `explosionShieldHit`, `registerTargetHit`, `explosionSprite`, `explosionDuration`, `explosionSizeFactor` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [A1] Armada I: (a) `keymapLabel` build hotkeys (`odf-hud-batch-b4.md`); (b) recycling refunds `decommissionValue` dilithium (default the dilithium cost) and returns the crew, starbases in place, others at the nearest own repair yard; (c) `mapColor` has no key file: per-game verdict needed.
-- [ ] [A1 A2] (a) Armada I moons, black hole and wormholes sink below the plane by `distanceBelowGrid`; (b) Armada I `avoidanceClass` (#2022); (c) `weldingSpriteName`: per-spark animation speed; (d) `aiName` leftovers (`odf-ainame.md`, `odf-ainame-controllers.md`).
+- [ ] [A1 A2] (a) Armada I moons, black hole and wormholes sink below the plane by `distanceBelowGrid`; (b) Armada I `avoidanceClass` (#2947); (c) `weldingSpriteName`: per-spark animation speed; (d) `aiName` leftovers (`odf-ainame.md`, `odf-ainame-controllers.md`).
 - [x] [A2] `directorRadiusScale`: a value set in a parent class is not inherited; inherit it like other class keys. (matches: a class's parent is always one of the engine's built-in classes, all with the neutral scale, never another ODF; a value from an included file already counts; read from the executable, static)
-- [ ] [FO] Which tooltip `hullTooltip` feeds is not read. Open in their own files: `selectHighlight` not drawn (`odf-hud-batch-b4.md`), `renderIgnoreCameraDistance` draw (`odf-content-loading-sweep.md`), `extraWeaponHardpoints` without the key in FO 3.x (`docs-roots-keys-weapons-other.md`), a consumer for `curSpecialEnergy` (`docs-odf-sweep-key-corrections.md`), `priorityBuild` costs in 4.0 (`odf-roots-replace-rules.md`).
 - [x] [A1 A2] mine (3): `omegaTurn`, `shotAccel`, `detectRadius` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] mine (1): `canAttackStations` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] missile (2): `omegaTurn`, `seekTime` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
@@ -26,19 +23,18 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [x] [A1 A2] phaser (1): `flareSprite` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] phaser (1): `flareRadiusMultiplier` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [FO] custom odfload (1): `XPlevel` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [FO] The `required<Resource>` keys on the special-weapon tooltip in FO 4 and Roots. Open in their own files: `replacementAnimate` (`odf-r2-placement-rules.md`), `replacementFractionSOD` debris (`later-converter-fog-and-combat-presentation-wave-2026-11-26.md`), `replacementDontRemoveFootprint` (`odf-roots-replace-rules.md`), `replacementEnemyOfAll` (`odf-roots-enemy-of-all.md`).
 - [x] [A1 A2] toggle weapon (1): `needTarget` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [A1] race (1): `officerName`
 - [x] [A1 A2] race (1): `retreatStrength` (done in #2420)
 - [x] [A2] race (1): `canTrade`
 - [ ] [A1] Armada I `dockingBuffer`: read the engine's fallback for a station that leaves the key out (interim value today).
+- [ ] [A1 A2] Armada I `scaleCount` on the utritium beam: confirm the reader's effect and regrade (STA64 already uses the ODF count there).
 - [x] [A1 A2 FO] mining station (1): `freighterName` (free unit when a rig finishes the station)
 - [x] [A2] mining station (1): `checkValidResourceInterval` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] fireball explosion (5): `Length`, `dbName`, `shockwave`, `shockwaveDelay`, `shockwaveMinimum` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] `nebulaType` 6 blocks station placement by the nebula model's bounding sphere in the original; STA64 tests a square from the footprint or `effectRadius` (interim). (done: the class radius, production/class-radius-sites)
 - [x] [A1 A2] shipyard (1): `buildAnimation` (sweep M3)
 - [x] [FO] shipyard (1): `alliedRepairUpgrade` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A1 A2] Armada I `scaleCount` on the utritium beam: confirm the reader's effect and regrade (STA64 already uses the ODF count there).
 - [x] [A2] tech assim beam (1): `assimilationTime` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] resource extraction beam (3): `lengthScale`, `radiusScale`, `drainRate` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] resource extraction beam (1): `conversionRate` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
@@ -61,19 +57,14 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [x] [A1] micro organism (2): `specialEnergyDelay`, `specialEnergyDrainRate` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] micro organism (2): `affectedSystem`, `DrainTime` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] shockwave explosion (2): `fadeFactor`, `radiusFactor` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A1 A2] `SpeedModifier` below zero on a speed boost: effect in stock Armada II and FO 3.x/4.0 is not read (Roots done).
 - [x] [A2] nanites (1): `wphoton` (every key verified per game in its key file: supported or no effect there)
 - [x] [A2] technology tree (1): `isShipUpgrade` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] explosion (1): `explSound` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] explosion (1): `blameTheExploder` (done: read for the self-destruct and latinum rings; the last-attacker credit stays in docs/todo/odf-roots-explosions.md)
-- [ ] [A1 A2] Ion storm `damageValue`: check that the Armada I storm follows the whole-number rule read for Armada II, and regrade.
 - [x] [A1 A2] utritium ball (1): `damageValue` (no effect in any game)
 - [x] [A1 A2] research station (1): `podHardpoints` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A2] Reserved and secondary research pod slots: list what keeps A2 partial (the key files do not say) and close it.
-- [ ] [A2] `isToggle` on any other command: which buttons count as active is not measured; STA64 presses as usual (interim).
 - [x] [A1] freighter (1): `maxScrap` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] freighter (4): `explosionUnitsPerLatinum`, `latinum_spray_emitter`, `speedFractionCarryingLatinum`, `latinum_spray_hardpoint` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [FO] `isToggledOn` on a utility weapon: STA64 shows no button for that class; show it lit.
 - [x] [A1] control panel (1): `buildName` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] control panel (1): `forceToNeutral` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] battles screen (21): `barHeight`, `battleAlliedHeaderRect`, `battleEnemyHeaderRect`, `battleFleetsHeaderRect`, `battlesArrowDownRect`, `battlesArrowUpRect`, `battlesScrollAreaRect`, `battleTitleHeaderRect`, `battleTopY`, `bottomY`, `individualBarThin`, `SCROLL_DOWN_BUTTON_DOWN`, `SCROLL_DOWN_BUTTON_NORMAL`, `SCROLL_DOWN_BUTTON_OVER`, `SCROLL_TAB_HEIGHT`, `SCROLL_TAB_NORMAL`, `SCROLL_TAB_WIDTH`, `SCROLL_UP_BUTTON_DOWN`, `SCROLL_UP_BUTTON_NORMAL`, `SCROLL_UP_BUTTON_OVER`, `battle1Data` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
@@ -85,15 +76,13 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [x] [A1 A2] detect cloak (2): `detectClass`, `detectTimer` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2 FO] repair ship (1): `repairRate` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [FO] repair ship (1): `repairsShields` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A1 A2] Commando team: read the class root defaults for absent stay and fall keys and the update length `rotationRate` turns by (interim: zero, one simulation tick).
 - [x] [A1] starbase (1): `maximumUpgrades` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] starbase (1): `officerGain` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] regeneration weapon (1): `regenModifier` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [A1 A2] black hole (1): `ScaleSize`
-- [x] [A1 A2] shield inversion (1): `drainRate` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [A1 A2] Armada I `timeAtMaxSize` (flux wave): the key file does not say what keeps the grade partial; find out and regrade.
+- [x] [A1 A2] shield inversion (1): `drainRate` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] black hole creator (1): `centerEffectOnTarget` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A1 A2] Repulsion wave: push craft as the wave passes them (`explosionRadius`) instead of the whole weapon range at once; Armada I `spreadSpeed` is not read (rule not traced).
 - [x] [A1 A2] cloaking device (3): `stepSize`, `transparency`, `unsafeCloakDistance` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [FO] cloaking device (4): `decloakShieldDelay`, `disableShield`, `initialCloak`, `phaseCloak` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] officer display (2): `officerTooltip`, `officerVerboseTooltip` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
@@ -125,6 +114,7 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [x] [FO] detector weapon (4): `MarkColor`, `MarkRadius`, `MarkShrink`, `MarkTime` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [FO] cloaking device control (3): `disableShield`, `initialCloak`, `phaseCloak` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [A1 A2] Tinted button borders are missing on the minimap filters, the replay panel and the comm, message and drop-player dialogs; the state with an absent key needs a bench look.
+- [ ] [A1 A2] Armada I engineering team: trace the routine beyond the key read (it restores the hull pool; STA64 caps the factor at one). See also `odf-roots-loss-shield.md`.
 - [x] [A1 A2] psychonic blast (1): `percentage` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] reflect weapon (2): `reflectBeam`, `reflectMissile` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] nebula creator (5): `nebulaID`, `growTime`, `maxSize`, `shrinkTime`, `stableTime` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
@@ -136,23 +126,18 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [x] [A1 A2] omega explosion (2): `topEdgeModifier`, `waveHeight` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] cursor interface (2): `tooltipDelay`, `verboseTooltipDelay` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] accel cannon (2): `MaxCiviliansKilled`, `MaxCrewMembersKilled` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A1 A2] A sensor array's open transwarp gate should also take the pick made under the armed Move command.
 - [x] [FO] fighter (2): `supplyClasses`, `operationRange` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A1 A2] Armada I engineering team: trace the routine beyond the key read (it restores the hull pool; STA64 caps the factor at one). See also `odf-roots-loss-shield.md`.
 - [x] [A2] cargo ship (1): `m_maxResource`
-- [ ] [A2] `controlDefaultCursor` on the command palette: show the named cursor sprite (rule for every game in `compat-cfg-keys.md`); `commandHotkeys` keeps only its recorded interims.
 - [x] [A2] colonizing beam (2): `transferAmount`, `transferTime` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] nebula flux (3): `damage_range`, `wave_name`, `wFluxWav` (every key verified per game in its key file: supported or no effect there)
 - [x] [A2] nebula generation (1): `nebulaID` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1] background object (1): `streamChunkLength` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A1 A2] background object (1): `minimum3DSounds`
 - [ ] [A2] `cleansingWeaponIndex`: check why the key is still graded partial for Armada II after #2548 and regrade it (#2272 has the Borg tilt rule).
 - [x] [A2] drones (2): `numDrones`, `fbee` (every key verified per game in its key file: supported or no effect there)
 - [x] [A2] resource transfer data (1): `conversionRate` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [FO] fed shield emitter (1): `shieldAmount` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [A1] ship display (1): `infoSystem`
 - [ ] [A1] selection display (1): `selectSystem`
-- [ ] [A1] comm display (3): `commBarNumberOfPlayers`, `commIndicatorAnchor`, `commIndicatorWidth`
 - [x] [A2] clairvoyant link (1): `effectDuration` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] tech assim weapon (1): `assignClass%d` (every key verified per game in its key file: supported or no effect there)
 - [x] [FO] resource weapon (5): `addBiomatterThreshold`, `addCrewThreshold`, `addDilithiumThreshold`, `addLatinumThreshold`, `addMetalThreshold` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)

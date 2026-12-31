@@ -4,7 +4,6 @@
 
 - [?] Stock Armada II's advanced setup places the three sliders in STA64's own interim rows (two to a row under the build-time modifier, the map depth below them): the original's single-player and multiplayer screens are not measured. Bench: the original's control positions and captions.
 - [?] The lobby shows the three sliders in interim regions above the chat log, which gives up their height: the original's multiplayer advanced options are a separate dialog. Bench: whether the stock and the hook lobbies offer all three to the host there.
-- [?] The captions (`AI build time`, `AI resource cost`, `Unit cost`, each as a percentage of the factor) are STA64's own; the originals' slider labels are not measured.
 - [?] Fleet Operations hooks: the build-cost getters' arithmetic (unit cost modifier times the handicapped AI factor, then truncated) is taken to be the stock engine's; the hooks' own getters were not read separately.
 
 ## Follow-ups

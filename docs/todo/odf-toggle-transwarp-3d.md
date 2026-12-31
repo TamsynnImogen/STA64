@@ -1,10 +1,5 @@
 # Toggle repeats out of reach and the transwarp drive's 3-D front
 
-## Needs your check
-
-- [?] Transwarp drive (#1772): in stock Armada II, fire a transwarp drive from a craft climbing or diving toward a point at another height: during the charge the craft should head up or down along its nose toward the point `initialDistance` ahead, not level. STA64 now does this (read from the executable, static).
-- [?] `toggle` (#1772): in stock Armada II, switch a toggled beam on and, within its reload, order it at a target out of its reach: the craft should close in and, on arrival, switch the beam off (or leave it on if the reload still runs), not fire at the new target.
-
 ## Follow-ups
 
 - [ ] A transwarp gate weapon that leaves `needTarget` out: read the gate weapon class's own default (static) and let a targeted repeat close the open gate if that default is on; STA64 refuses the order (INTERIM in `a2_toggle_refire`).

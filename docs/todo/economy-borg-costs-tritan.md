@@ -2,8 +2,8 @@
 
 ## Needs your check
 
-- [?] Borg build costs per game: bench (#1772) a Borg build in Dominion War, Fleet Operations 4 and Roots (latinum slot charged) against stock Armada II (not charged).
-- [?] Promotion payouts: bench (#1772) a Borg promotion with a latinum payout under Fleet Operations 4 (paid in full).
+- [?] Borg build costs per game: bench (#2946) a Borg build in Dominion War, Fleet Operations 4 and Roots (latinum slot charged) against stock Armada II (not charged).
+- [?] Promotion payouts: bench (#2948) a Borg promotion with a latinum payout under Fleet Operations 4 (paid in full).
 
 ## Follow-ups
 
