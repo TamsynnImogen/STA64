@@ -137,13 +137,14 @@ pub fn stand_ring(db: &ContentDb, units: &Entities, what: ContentKey, rig: Entit
 }
 
 /// How near a builder that does not come nearer begins all the same. A rig: [`deploy_reach`], or where the models
-/// that end a move within `tooCloseToTurn` of its point stop it. A craft that turns into its station: the latter only,
-/// for it is put on its site.
+/// that end a move within `tooCloseToTurn` of its point stop it. A craft that turns into its station: the latter,
+/// for it is put on its site; Native's flight can circle a point farther out, so there both count.
 fn steered_reach(db: &ContentDb, r: &Entity, evolves: bool) -> Fixed {
     use crate::kinematics::Model;
     let stopped = r.stats.too_close_to_turn + crate::arrive_distance();
     let model = Model::for_content(db);
     match model {
+        Model::Native if evolves => deploy_reach(&r.stats, model).max(stopped),
         _ if evolves => stopped,
         Model::Smooth | Model::A1 => deploy_reach(&r.stats, model).max(stopped),
         Model::Native => deploy_reach(&r.stats, model),
@@ -151,7 +152,7 @@ fn steered_reach(db: &ContentDb, r: &Entity, evolves: bool) -> Fixed {
 }
 
 /// The speed up to which a builder within its `tooCloseToTurn` begins (Armada II family; read from the executable,
-/// static).
+/// static). The original counts the climb in it, STA64 the speed along the nose.
 const NEARLY_STOPPED: i32 = 2;
 
 /// Whether `builder` is near enough to begin `d`.
@@ -166,17 +167,17 @@ fn within_build_reach(db: &ContentDb, units: &Entities, builder: EntityId, d: &D
     match BuildReach::of(db.profile()) {
         BuildReach::Steered => as_steered(),
         BuildReach::Fixed(reach) => {
-            // Nearer the site than its place beside it, or near that place: with the height, unlike the place itself
-            // (read from the executable, static).
-            let inside = (flat * flat + dy * dy).sqrt() < ring;
+            // To the place beside the site, with the height, unlike the place itself (read from the executable, static).
+            // From inside, too: the original begins at once from anywhere nearer the site when the site is clear, the
+            // rig itself included, and a rig clear of the footprint stands within `STAND_GAP` of its place.
             let left = ((flat - ring) * (flat - ring) + dy * dy).sqrt();
-            inside
-                || left <= reach.of_builder(def)
+            left <= reach.of_builder(def)
                 || r.speed <= Fixed::from_int(NEARLY_STOPPED) && left <= r.stats.too_close_to_turn
-                // STA64's own: one whose steering has ended its way comes no nearer. It begins from there and does not
-                // stand for good. At any speed, for the planner ends the order of one that still rolls out
-                // (`Sim::end_orders_out_of_reach`, after this step).
-                || r.target.is_none() && as_steered()
+                // STA64's own, so that no builder stands for good: one that comes no nearer begins from where it is.
+                // Its steering has ended its way (at any speed, for the planner ends the order of one that still rolls
+                // out: `Sim::end_orders_out_of_reach`, after this step), or it stands still. One that can set off has
+                // speed by now, for the units have moved in this tick.
+                || (r.target.is_none() || r.speed == Fixed::ZERO) && as_steered()
         }
     }
 }

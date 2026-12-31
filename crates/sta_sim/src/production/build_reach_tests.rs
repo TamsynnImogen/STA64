@@ -6,7 +6,7 @@ use sta_content::{ContentDb, DefRef, MoveStats, Profile, UnitDef};
 use sta_core::{EntityId, Fixed, TICK_HZ, Vec3};
 
 use super::tests::{build, game_with_content, key, spawn, v};
-use crate::Sim;
+use crate::{Sim, WorldSource};
 
 const FIXED_REACH: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
 
@@ -81,8 +81,8 @@ fn one_avoidance_class_lets_a_roots_rig_build_from_anywhere() {
     for profile in Profile::ALL {
         assert_eq!(begins(profile, true, Some(99), 4000), profile == Profile::Fo4, "{profile:?}");
         assert!(!begins(profile, true, Some(98), 4000), "{profile:?}");
-        assert!(!begins(profile, false, Some(99), 12), "{profile:?}: it has to come to its site");
     }
+    assert!(!begins(Profile::Fo4, false, Some(99), 12), "it has to come to its site");
 }
 
 /// Within its `tooCloseToTurn` a builder begins once it has nearly stopped.
@@ -113,13 +113,52 @@ fn a_builder_that_comes_no_nearer_begins_from_where_it_stands() {
         let db = sim.content().unwrap().clone();
         let ring = super::stand_ring(&db, &sim.units, deploy.def, id);
         let u = sim.units.get_mut(id).unwrap();
-        (u.pos, u.speed) = (Vec3 { x: ring + Fixed::from_int(100), y: Fixed::from_int(200), z: Fixed::ZERO }, Fixed::ZERO);
-        assert!(u.target.is_some());
+        (u.pos, u.speed) = (Vec3 { x: ring + Fixed::from_int(100), y: Fixed::from_int(200), z: Fixed::ZERO }, Fixed::from_int(4));
+        let target = u.target;
+        assert!(target.is_some());
         assert!(!super::within_build_reach(&db, &sim.units, id, &deploy), "{profile:?}: still on its way");
-        // Still rolling: the planner would end its order in the same tick.
-        let u = sim.units.get_mut(id).unwrap();
-        (u.target, u.speed) = (None, Fixed::from_int(4));
-        assert!(super::within_build_reach(&db, &sim.units, id, &deploy), "{profile:?}: it would stand for good");
+        // Still rolling: the planner would end its order in the same tick. Or standing.
+        for (target, speed) in [(None, 4), (target, 0)] {
+            let u = sim.units.get_mut(id).unwrap();
+            (u.target, u.speed) = (target, Fixed::from_int(speed));
+            assert!(super::within_build_reach(&db, &sim.units, id, &deploy), "{profile:?}, speed {speed}: it would stand for good");
+        }
+    }
+}
+
+/// Whether a `product` stands within `seconds`.
+fn builds_within(sim: &mut Sim, product: &str, seconds: u64) -> bool {
+    let product = key(sim, product);
+    (0..seconds * u64::from(TICK_HZ)).any(|_| {
+        sim.step(&[]);
+        sim.view().units.iter().any(|u| u.def == product)
+    })
+}
+
+/// A slow turn with a small `pathLeadDistance`: the rig halts before its place, which it cannot turn to, and builds
+/// long before the stuck-order watch would end its order.
+#[test]
+fn a_rig_that_halts_before_its_place_builds() {
+    for profile in FIXED_REACH {
+        let mut sim = game(profile, 0.1, 12, None);
+        let id = spawn(&mut sim, "fx_rig", Vec3::ZERO);
+        let stats = &mut sim.units.get_mut(id).unwrap().stats;
+        (stats.max_speed, stats.combat_speed) = (Fixed::from_int(80), Fixed::from_int(80));
+        stats.path_lead = Fixed::from_f64(5.5);
+        assert!(build(&mut sim, id, "fx_yard", Some(v(130, 0))));
+        assert!(builds_within(&mut sim, "fx_yard", 45), "{profile:?}");
+    }
+}
+
+/// A rig on its own site flies out to its place beside it first, where that is farther than its game's reach.
+#[test]
+fn a_rig_on_its_site_gets_out_of_the_way() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
+        let mut sim = game(profile, 1.0, 25, None);
+        let id = spawn(&mut sim, "fx_rig", Vec3::ZERO);
+        assert!(build(&mut sim, id, "fx_yard", Some(Vec3::ZERO)));
+        assert!(sim.production.is_deploying(id), "{profile:?}");
+        assert!(builds_within(&mut sim, "fx_yard", 45), "{profile:?}");
     }
 }
 
@@ -133,11 +172,7 @@ fn every_builder_gets_to_build() {
                     let mut sim = game(profile, turn, 25, None);
                     let id = spawn(&mut sim, odf, Vec3::ZERO);
                     assert!(build(&mut sim, id, product, Some(v(x, z))));
-                    for _ in 0..90 * TICK_HZ {
-                        sim.step(&[]);
-                    }
-                    let built = key(&sim, product);
-                    assert!(sim.view().units.iter().any(|u| u.def == built), "{profile:?}, turn {turn}, {odf} to {x},{z}");
+                    assert!(builds_within(&mut sim, product, 90), "{profile:?}, turn {turn}, {odf} to {x},{z}");
                 }
             }
         }
