@@ -156,24 +156,43 @@ fn no_node(profile: Profile, owner: PlayerId, marked: bool) -> (Sim, EntityId) {
 }
 
 #[test]
-fn freighters_whose_stop_handler_mines_again_keep_looking_for_a_node() {
-    let cases = A2_FAMILY.iter().map(|&p| (p, AI, false)).chain([(Profile::Fo4, HUMAN, true)]);
+fn a_freighter_without_a_node_takes_the_next_one_that_appears() {
+    let cases = A2_FAMILY.iter().flat_map(|&p| [(p, AI, false), (p, HUMAN, false)]).chain([(Profile::Fo4, HUMAN, true)]);
     for (profile, owner, marked) in cases {
         let (mut sim, f) = no_node(profile, owner, marked);
         assert_eq!(sim.economy.miners.get(f).map(|m| (m.node, m.phase)), Some((EntityId::NONE, Phase::ToNode)), "{profile:?} {owner:?}");
         let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(300, 0));
+        // Seen at the end of the first tick, picked in the second.
+        sim.step(&[]);
         sim.step(&[]);
         assert_eq!(sim.economy.miners.get(f).map(|m| m.node), Some(moon), "{profile:?} {owner:?}");
     }
 }
 
+/// With a load aboard, no station and no node, a freighter waits the same way an empty one does.
 #[test]
-fn other_freighters_end_the_work_when_no_node_is_left() {
-    let cases = [Profile::Sta2Classic, Profile::Fo4].into_iter().map(|p| (p, HUMAN, false))
-        .chain([(Profile::Sta2Classic, HUMAN, true), (Profile::Sta1Classic, AI, false), (Profile::Native, AI, false)]);
-    for (profile, owner, marked) in cases {
-        let (sim, f) = no_node(profile, owner, marked);
-        assert_eq!(sim.economy.miners.get(f), None, "{profile:?} {owner:?} marked {marked}");
+fn a_loaded_freighter_with_nowhere_to_go_waits_and_takes_the_next_node() {
+    for profile in A2_FAMILY {
+        let mut sim = game(content(profile, |_| {}));
+        let f = spawn(&mut sim, "fx_miner", HUMAN, v(0, 0));
+        loaded(&mut sim, f, 40);
+        mine(&mut sim, HUMAN, f, EntityId::NONE);
+        for _ in 0..5 {
+            sim.step(&[]);
+        }
+        assert!(sim.unit(f).unwrap().target.is_none(), "{profile:?}");
+        let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(300, 0));
+        sim.step(&[]);
+        sim.step(&[]);
+        assert_eq!(sim.economy.miners.get(f).map(|m| (m.node, m.cargo)), Some((moon, Fixed::from_int(40))), "{profile:?}");
+    }
+}
+
+#[test]
+fn outside_the_armada_two_family_the_work_ends_when_no_node_is_left() {
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        let (sim, f) = no_node(profile, AI, false);
+        assert_eq!(sim.economy.miners.get(f), None, "{profile:?}");
     }
 }
 

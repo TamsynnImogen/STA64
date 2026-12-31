@@ -41,6 +41,10 @@
 //!   craft whose class `percentNebulaWarn` is exactly +0.0 ([`roots_refuses_gate_routes`]); a move
 //!   ordered onto the gate still takes it in. Roots also drops the stock test that refuses
 //!   derelicts, which STA64's routing never asked. Read from the executable, static.
+//! - **Freight (Roots).** A freighter on its way to its node or station, and a trade ship on its way to or
+//!   from a station, goes through a pair when that way is shorter, whatever its team's travel switch; the
+//!   entry check above still applies ([`Sim::freight_through_gates`]). Read from the executable, static;
+//!   not read for the other engines' teams whose switch is on.
 //! - **Transport.** Stock gates fly ships through entry and exit splines using the gate's
 //!   animation, speed and stretch keys. Armada II uses its own spline geometry, keeps paired
 //!   gates open while their queues are occupied, and picks a clear exit near the craft's heading.
@@ -90,6 +94,17 @@ const WORMHOLE_CLASS: &str = "wormhole_obj";
 /// copy's bits; read from the executable, static). The flag is set for Roots content only.
 fn roots_refuses_gate_routes(def: &sta_content::UnitDef) -> bool {
     def.stats.gate_routes_refused
+}
+
+/// Whether freighters and trade ships plan their legs through gates.
+fn freight_uses_gates(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        Profile::Fo4 => true, // S
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => false, // ? (with the travel switch on)
+        Profile::Sta1Classic => false, // ?
+        Profile::Native => false, // ours
+    }
 }
 
 fn flat_distance(a: Vec3, b: Vec3) -> Fixed {
@@ -844,6 +859,30 @@ impl Sim {
             .filter(|&(_, via)| via < straight)
             .min_by_key(|&(pair, via)| (via, pair))
             .map(|(pair, _)| pair)
+    }
+
+    /// After the economy has set the tick's targets: a leg that is shorter through a pair of gates goes to the gate
+    /// (module notes, "Freight"). Nothing is carried through: the economy sends the craft on from the far side.
+    pub(crate) fn freight_through_gates(&mut self) {
+        let Some(db) = self.content.clone().filter(|db| freight_uses_gates(db.profile())) else { return };
+        if self.gate_pairs().is_empty() {
+            return;
+        }
+        let legs: Vec<(EntityId, EntityId)> = self.units.iter().filter_map(|u| {
+            let goal = u.target.filter(|_| u.mobile() && !self.wormhole_transit.in_transit(u.id)
+                && (self.economy.on_freight_leg(u.id) || self.ferengi.flies_home(u.id)))?;
+            if db.unit(u.def).is_none_or(roots_refuses_gate_routes) {
+                return None;
+            }
+            let (gate, _) = self.shorter_through(u.pos, goal, |gate| self.gate_lets_in(gate, u.owner))?;
+            Some((u.id, gate))
+        }).collect();
+        for (id, gate) in legs {
+            let Some(at) = self.units.get(gate).map(|g| g.pos) else { continue };
+            if let Some(u) = self.units.get_mut(id) {
+                u.target = Some(Vec3 { y: u.pos.y, ..at });
+            }
+        }
     }
 
     /// Whether `team`'s travel switch lets its craft plan a way through gates.

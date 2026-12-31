@@ -44,7 +44,7 @@
 //! only the repair ships (a ship short only of a system is judged by the sim, not voted on).
 //! A damaged mobile ship also votes Repair when aimed at a friendly repair yard.
 
-use sta_content::ContentDb;
+use sta_content::{ContentDb, Profile};
 use sta_core::{EntityId, Fixed};
 
 use crate::combat::system_rules::SystemSwitch;
@@ -221,6 +221,15 @@ pub fn is_friend(view: &WorldView, me: PlayerId, owner: PlayerId) -> bool {
     matches!((view.player(me), view.player(owner)), (Some(a), Some(b)) if a.team == b.team)
 }
 
+/// Whether a click offers `me` trade with a station of `owner`. The trade itself asks for no relation: a route goes on
+/// whatever becomes of it.
+pub fn offers_trade_with(db: &ContentDb, view: &WorldView, me: PlayerId, owner: PlayerId) -> bool {
+    match db.profile() {
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => is_friend(view, me, owner), // S
+        Profile::Sta1Classic | Profile::Native => true, // ours; Armada I has no trade
+    }
+}
+
 /// Whether `me` holds `owner` for an enemy (a stated relation, else another team).
 pub fn is_enemy(view: &WorldView, me: PlayerId, owner: PlayerId) -> bool {
     if owner == me || !owner.is_player() {
@@ -359,6 +368,7 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
     };
     let trade_station = t.owner.is_player()
         && t.progress.is_none_or(|p| p >= Fixed::ONE)
+        && offers_trade_with(db, view, me, t.owner)
         && may_trade(db, view, t.id)
         && db.unit(t.def).is_some_and(|d| d.trade_station.is_some());
     let resource = mining_node(db, view, target);

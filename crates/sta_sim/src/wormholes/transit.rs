@@ -315,6 +315,11 @@ impl Transits {
         self.transits.contains_key(&id) || self.is_stuffed(id)
     }
 
+    /// Every craft [`Self::in_transit`].
+    pub(crate) fn craft(&self) -> impl Iterator<Item = EntityId> + '_ {
+        self.transits.keys().copied().chain(self.stuffed.iter().map(|row| row.craft))
+    }
+
     pub(crate) fn is_stuffed(&self, id: EntityId) -> bool {
         self.stuffed.iter().any(|row| row.craft == id)
     }

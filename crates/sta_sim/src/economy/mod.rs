@@ -406,14 +406,14 @@ fn orbit_point(db: &ContentDb, id: EntityId, miner: ContentKey, pos: Vec3, node_
     Some(Vec3 { y, ..point })
 }
 
-/// Whether a station stands on the circle a loaded freighter flies round its node (`range`) from `pos` until `to` lies
-/// on the outer side. STA64's own rule: ships of the original slide over stations, here the freighter would stop at
-/// this one and never leave the node.
-fn circle_blocked(db: &ContentDb, units: &Entities, miner: ContentKey, node: Vec3, range: Fixed, mut pos: Vec3, to: Vec3) -> bool {
-    /// One turn in steps of ten degrees, so that no station lies between two of them. cos and sin of that.
+/// Whether something solid (`covers`: a station, rocks, another planet) stands on the circle a loaded freighter flies
+/// round its node (`range`) from `pos` until `to` lies on the outer side. STA64's own rule: ships of the original slide
+/// over stations, here the freighter would stop at this one and never leave the node.
+fn circle_blocked(db: &ContentDb, covers: impl Fn(Vec3) -> bool, miner: ContentKey, node: Vec3, range: Fixed, mut pos: Vec3, to: Vec3) -> bool {
+    /// One turn in steps of ten degrees, so that nothing solid lies between two of them. cos and sin of that.
     const STEPS: usize = 36;
     const STEP: (Fixed, Fixed) = (Fixed::from_bits(4_229_717_092), Fixed::from_bits(745_813_244));
-    let covered = |p: Option<Vec3>| p.is_some_and(|p| crate::avoid::station_covers(db, units, miner, p, EntityId::NONE));
+    let covered = |p: Option<Vec3>| p.is_some_and(&covers);
     for _ in 0..STEPS {
         let Some(next) = point_ahead(pos, node, range, STEP) else { return false };
         if covered(Some(next)) || covered(pursuit_point(db, miner, pos, node, range)) {
@@ -894,7 +894,8 @@ impl Economy {
                 && (FreighterRules::of(db.profile()).keeps_load_without_node
                     || !old.is_some_and(|m| {
                         let fallback = cfg_of(db, u.def).map_or(Fixed::ZERO, |cfg| cfg.unload);
-                        self.has_drop_off(db, units, id, m.res, fallback)
+                        // Its mining step asks again, with the closed stations.
+                        self.has_drop_off(db, units, id, m.res, dock::DropOffs { fallback, closed: &[] })
                     }));
             let phase = if cargo > Fixed::ZERO && !picks_at_once {
                 Phase::ToDock
@@ -1158,8 +1159,6 @@ impl Economy {
             }
             let was = m.phase;
             let mut dock = None;
-            // The work ended with no node to pick (not a record a script wrote).
-            let mut ended = false;
             let mut mined_this_tick = false;
             let Some((def, owner)) = units.get(id).map(|u| (u.def, u.owner)) else {
                 self.miners.remove(id);
@@ -1181,7 +1180,7 @@ impl Economy {
                 && (matches!(m.phase, Phase::ToNode | Phase::Mining) || heading_home)
                 && (m.node == EntityId::NONE || !self.node_valid(db, units, ctx.orbited(db, units), m.node, m.res))
             {
-                if m.node == EntityId::NONE && self.no_node_drop_off(db, units, id, &m, def) {
+                if m.node == EntityId::NONE && self.no_node_drop_off(db, units, id, &m, def, world.closed) {
                     // No node: the cargo is unloaded first, at the remembered station when it
                     // takes it (`remembered`).
                     m.phase = Phase::ToDock;
@@ -1209,8 +1208,7 @@ impl Economy {
                             m.phase = Phase::ToNode;
                         }
                         None if m.cargo > Fixed::ZERO
-                            && node_choice::keeps_looking(db, def, owner, world.computer_seats)
-                            && self.no_node_drop_off(db, units, id, &Miner { node: EntityId::NONE, ..m }, def) =>
+                            && self.no_node_drop_off(db, units, id, &Miner { node: EntityId::NONE, ..m }, def, world.closed) =>
                         {
                             // Cargo aboard and a station that takes it (the remembered one, else
                             // the nearest; Roots only as its no-node step allows): it unloads
@@ -1218,12 +1216,14 @@ impl Economy {
                             m.node = EntityId::NONE;
                             m.phase = Phase::ToDock;
                         }
-                        None if node_choice::keeps_looking(db, def, owner, world.computer_seats) => {
-                            // Its stop handler orders it to mine again without a node: it waits
-                            // where it is with any load and looks again next update.
+                        None => {
+                            // Its Mine order stays: it waits where it is with any load and looks
+                            // again next update.
                             set_target(units, id, None);
                             self.docks.remove(id);
-                            self.forget_station(id);
+                            if node_choice::mines_again(db, def, owner, world.computer_seats) {
+                                self.forget_station(id);
+                            }
                             if m.node != EntityId::NONE || m.phase != Phase::ToNode {
                                 events.push(SimEvent::MinerPhase { id, phase: crate::event::MinerPhase::Idle, node: m.node, dock: None });
                             }
@@ -1232,27 +1232,6 @@ impl Economy {
                             m.phase = Phase::ToNode;
                             self.miners.insert(id, m);
                             ctx.moved(db, units, id, EntityId::NONE);
-                            continue;
-                        }
-                        None if m.cargo > Fixed::ZERO && freighter.keeps_load_without_node => {
-                            // Roots: the order ends where the freighter is, the load aboard.
-                            set_target(units, id, None);
-                            self.docks.remove(id);
-                            m.node = EntityId::NONE;
-                            m.unloaded = Fixed::ZERO;
-                            m.phase = Phase::Idle;
-                        }
-                        None if m.cargo > Fixed::ZERO => {
-                            m.node = EntityId::NONE;
-                            m.phase = Phase::ToDock;
-                        }
-                        None => {
-                            // Nothing to mine: the work ends.
-                            set_target(units, id, None);
-                            self.end_empty(Some(db), def, id, m.res);
-                            ctx.moved(db, units, id, EntityId::NONE);
-                            self.docks.remove(id);
-                            events.push(SimEvent::MinerPhase { id, phase: crate::event::MinerPhase::Idle, node: m.node, dock: None });
                             continue;
                         }
                     }
@@ -1291,10 +1270,10 @@ impl Economy {
                             let wait_range = range.map(|r| r + gap);
                             if dist(pos, np) <= wait_range.map_or(work, |r| work.max(r) + gap) {
                                 let target = wait_range.and_then(|r| orbit_point(db, id, def, pos, node_def, np, r));
-                                // A station over that point ends the flight beside it, where the others on the circle
+                                // Something solid over that point ends the flight beside it, where the others on the circle
                                 // would always be nearer to the node than this one: it waits where it can start to
                                 // work (STA64's own rule; ships of the original slide over stations).
-                                if !target.is_some_and(|p| crate::avoid::station_covers(db, units, def, p, EntityId::NONE)) {
+                                if !target.is_some_and(|p| crate::avoid::solid_covers(db, world.solids, def, p, m.node)) {
                                     set_target(units, id, target);
                                 } else if dist(pos, np) > work {
                                     steer(units, id, np);
@@ -1367,7 +1346,7 @@ impl Economy {
                             break;
                         }
                         let dying_ok = freighter.keeps_load_without_node && m.node == EntityId::NONE;
-                        let Some(mut ticket) = self.destination(db, units, id, m.res, cfg.unload, dying_ok) else {
+                        let Some(mut ticket) = self.destination(db, units, id, m.res, dock::DropOffs { fallback: cfg.unload, closed: world.closed }, dying_ok) else {
                             // Retain a beamless freighter's last leg. A beam miner
                             // clears its old orbit point when there is no receiver.
                             if mining_range(db, def, Some(node_def)).is_some() {
@@ -1406,7 +1385,7 @@ impl Economy {
                             && dist(pos, np) <= range * ORBIT_BAND
                             && dist(peel, np) > range * ORBIT_BAND
                             && !outward(np, pos, peel)
-                            && !circle_blocked(db, units, def, np, range, pos, peel)
+                            && !circle_blocked(db, |p| crate::avoid::solid_covers(db, world.solids, def, p, m.node), def, np, range, pos, peel)
                             && let Some(p) = orbit_point(db, id, def, pos, node_def, np, range)
                         {
                             set_target(units, id, Some(p));
@@ -1482,6 +1461,7 @@ impl Economy {
                         }
                         if !leaving {
                             let transfer = self.docks.get(id).and_then(|ticket| units.get(ticket.station))
+                                .filter(|station| world.subsystems.get(station.id).is_none_or(|row| !row.derelict))
                                 .and_then(|station| {
                                     let rate = dock::rate(db, station, units.get(id)?, m.res, cfg.unload)?;
                                     Some((rate, dock::Berth::of(db, station), station.def))
@@ -1531,7 +1511,8 @@ impl Economy {
                                 self.forget_station(id);
                             }
                             // The Armada II family keeps a node that is still worth mining, else
-                            // picks one from the station (`node_choice`); with none the work ends.
+                            // picks one from the station (`node_choice`); with none it waits there
+                            // and looks again every update.
                             if let Some(ctx) = pick.as_mut()
                                 && (m.node == EntityId::NONE || !self.node_valid(db, units, ctx.orbited(db, units), m.node, m.res))
                             {
@@ -1542,16 +1523,12 @@ impl Economy {
                                         m.res = res;
                                         m.phase = Phase::ToNode;
                                     }
-                                    None if node_choice::keeps_looking(db, def, owner, world.computer_seats) => {
-                                        // It mines again without a node and looks every update.
-                                        self.forget_station(id);
+                                    None => {
+                                        if node_choice::mines_again(db, def, owner, world.computer_seats) {
+                                            self.forget_station(id);
+                                        }
                                         m.node = EntityId::NONE;
                                         m.phase = Phase::ToNode;
-                                    }
-                                    None => {
-                                        m.node = EntityId::NONE;
-                                        m.phase = Phase::Idle;
-                                        ended = true;
                                     }
                                 }
                             } else if let Some(n) = units.get(m.node).filter(|n| n.kind == EntityKind::Resource
@@ -1593,7 +1570,10 @@ impl Economy {
                 }
             }
             if m.phase != was || dock.is_some() {
-                events.push(SimEvent::MinerPhase { id, phase: m.phase.announced(), node: m.node, dock });
+                // One that found no node after unloading waits.
+                let waits = m.phase == Phase::ToNode && m.node == EntityId::NONE;
+                let phase = if waits { crate::event::MinerPhase::Idle } else { m.phase.announced() };
+                events.push(SimEvent::MinerPhase { id, phase, node: m.node, dock });
             }
             // An empty idle record goes, unless it holds the resource a script wrote (it has no
             // node), has a live mining beam finishing its `lifeSpan`, or, in the Armada II family,
@@ -1608,7 +1588,7 @@ impl Economy {
                 m.node = EntityId::NONE;
             }
             let written = m.node == EntityId::NONE && m.res != script_world::default_slot(db, def);
-            let kept = !(empty_idle && !keeps_node && !carried && (!written || ended));
+            let kept = !(empty_idle && !keeps_node && !carried && !written);
             if kept {
                 self.miners.insert(id, m);
             } else {
