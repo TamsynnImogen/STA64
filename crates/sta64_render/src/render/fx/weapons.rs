@@ -142,6 +142,8 @@ impl Plugin for WeaponFxPlugin {
         app.add_plugins(super::a1::A1FxPlugin);
         // The computer override's visual (sweep slice R5), drawn through the ordnance models `a1.rs` attaches.
         app.add_plugins((super::override_visual::OverrideVisualPlugin, super::commando_fall::CommandoFallPlugin));
+        // The model on the target of a micro-organism drain or a psionic disruption, the same way.
+        app.add_plugins(super::held_models::HeldModelPlugin);
         // The black hole creator's and flux wave's growing models (#1989), drawn through the same ordnance models.
         app.add_plugins(super::scaled_ordnance::ScaledOrdnancePlugin);
         // The colonizer pods on their way to a planet, drawn through the same ordnance models.
@@ -299,7 +301,7 @@ pub(crate) fn spawn_fx(
                 let Some(def) = content.0.weapon(*weapon) else { continue };
                 // Tracked A1 ordnance is drawn from its persistent world-view pose.
                 // Fired remains available to the audio and gameplay readers.
-                if super::a1::tracked_kind(content.0.profile(), def).is_some() { continue; }
+                if super::a1::tracked_kind(content.0.profile(), def).is_some_and(|kind| !super::a1::flies_past(kind, target)) { continue; }
                 // Under the Stock look some specials draw nothing at the fire (`a1::nothing_at_fire`).
                 if stock.special_weapons_stock() && super::a1::nothing_at_fire(def) { continue; }
                 // A shooter drawn off its sim place (an orbiting miner) shoots from where it is drawn.

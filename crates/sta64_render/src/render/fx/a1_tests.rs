@@ -224,6 +224,11 @@ fn under_stock_the_chain_pulsar_carries_its_trail_emitter_where_it_is_drawn() {
 /// A world with ship 1 (two hardpoints mounting the Engine Overload, the Engineering Team and the self-destruct) and
 /// ships 2 to 5, scripted to raise `events` (JSON5 event bodies at a tick), drawn by every weapon effect.
 fn fire_app(profile: RenderProfile, events: &[(u64, String)]) -> App {
+    fire_app_of(sta_content::Profile::Native, profile, events)
+}
+
+/// [`fire_app`] in the game `game`.
+fn fire_app_of(game: sta_content::Profile, profile: RenderProfile, events: &[(u64, String)]) -> App {
     let mut ship = UnitDef::new("t_ship", "cruiser");
     ship.hardpoints = ["w_overload", "w_overload", "w_team", "w_destruct"]
         .iter()
@@ -243,10 +248,12 @@ fn fire_app(profile: RenderProfile, events: &[(u64, String)]) -> App {
         hit_condition: 0,
         projectile: false,
     });
-    let db = ContentBuilder::default().weapon(overload).weapon(team).weapon(destruct).unit(ship).build().unwrap();
+    let mut copier = special("w_copier", "manheimeffect", A1SpecialKind::Gemini, Some("chainspr"), Some(3.0));
+    copier.shot_speed = Fixed::from_int(60);
+    let db = ContentBuilder::default().profile(game).weapon(overload).weapon(team).weapon(destruct).weapon(copier).unit(ship).build().unwrap();
     let mut ev = String::new();
     for (at, body) in events {
-        let body = ["w_overload", "w_team", "w_destruct"].iter().fold(body.clone(), |b, w| b.replace(w, &db.key(w).unwrap().0.to_string()));
+        let body = ["w_overload", "w_team", "w_destruct", "w_copier"].iter().fold(body.clone(), |b, w| b.replace(w, &db.key(w).unwrap().0.to_string()));
         ev += &format!("{{ at: {at}, event: {body} }},");
     }
     let units: String = (1..=5).map(|i| format!("{{ id: {i}, def: \"t_ship\", owner: {}, hull: 100, rails: [{{ at: 0, pos: {{ x: {}, y: 0, z: {} }} }}] }},", u32::from(i > 1), i * 50, i * 100)).collect();
@@ -292,6 +299,24 @@ fn under_stock_an_engine_overload_draws_one_ribbon_per_target_hit_and_nothing_at
     }
     let (shots, refit) = drawn(&mut remaster);
     assert!(shots.is_empty() && refit > 0, "{shots:?} {refit}");
+}
+
+/// A ship copier that misses is fired at a place, and its shot flies there; one that hits is drawn from the view's row.
+#[test]
+fn a_ship_copiers_miss_flies_past_its_target() {
+    use sta_content::Profile;
+    let fired = |target: &str| vec![(2, format!("{{ Fired: {{ shooter: 1, weapon: w_copier, hardpoint: 0, target: {target} }} }}"))];
+    for game in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut missed = fire_app_of(game, RenderProfile::Stock, &fired("{ Point: { x: 0, y: 0, z: 900 } }"));
+        let mut hit = fire_app_of(game, RenderProfile::Stock, &fired("{ Entity: 2 }"));
+        for _ in 0..4 {
+            missed.update();
+            hit.update();
+        }
+        let at = sta_sim::Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::from_int(900) };
+        assert_eq!(drawn(&mut missed), (vec![(super::super::stock_shots::ShotPath::Sprite, 3.0, sta_sim::command::Target::Point(at))], 0), "{game:?}");
+        assert_eq!(drawn(&mut hit), (Vec::new(), 0), "{game:?}");
+    }
 }
 
 #[test]

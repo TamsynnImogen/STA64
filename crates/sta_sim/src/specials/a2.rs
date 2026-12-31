@@ -690,9 +690,25 @@ impl State {
         view.statuses.extend(self.effects.iter()
             .filter(|e| e.status == Status::Chant && e.until > tick)
             .map(|e| a1::StatusView { unit: e.target, kind: a1::StatusKind::Chant { weapon: e.weapon, ends: e.until }, until: Some(e.until) }));
+        self.held_rows(db, tick, &mut view.statuses);
         view.statuses.sort_by_key(|s| (s.unit, s.kind));
         view.statuses.dedup();
         view.active.sort_unstable();
+    }
+}
+
+impl State {
+    /// One row for each target a micro-organism drain or a psionic disruption beam works on, while it does.
+    fn held_rows(&self, db: Option<&ContentDb>, tick: Tick, statuses: &mut Vec<a1::StatusView>) {
+        let row = |unit, weapon, source, until| a1::StatusView { unit, kind: a1::StatusKind::Held { weapon, source }, until };
+        statuses.extend(self.effects.iter()
+            .filter(|e| e.status == Status::Drain && e.until > tick)
+            .map(|e| row(e.target, e.weapon, e.source, Some(e.until))));
+        let disrupts = |weapon| db.and_then(|db| db.weapon(weapon)).and_then(|w| w.a2_special).is_some_and(|s| matches!(s.effect,
+            A2Effect::Stock(StockSpecial::Beam { effect: sta_content::stock_special::Beam::PsionicDisruption, .. })));
+        statuses.extend(self.channels.iter()
+            .filter(|c| c.until > tick && disrupts(c.weapon))
+            .map(|c| row(c.target, c.weapon, c.source, None)));
     }
 }
 

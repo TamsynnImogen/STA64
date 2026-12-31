@@ -2479,6 +2479,10 @@ pub struct ShotLook {
     pub impact_duration: Option<f32>,
     /// The computer override's visual (ordnance class `override`, every profile); `None` for other classes.
     pub override_visual: Option<OverrideVisual>,
+    /// `particleArt` of a micro-organism drain or a psionic disruption beam (ordnance classes `micro` and
+    /// `psidisrupt`, the Armada II family): the model drawn on the target while the effect works on it. `None` when
+    /// absent (nothing is drawn), for other classes and in the other profiles.
+    pub held_model: Option<String>,
     /// How a commando team stays on its target and falls away (ordnance class `klingoncommandoteam`, every
     /// profile); `None` for other classes.
     pub commando_fall: Option<CommandoFall>,

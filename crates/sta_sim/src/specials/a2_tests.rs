@@ -3617,6 +3617,39 @@ fn an_invincible_craft_loses_crew_to_a_crew_drain_but_no_hull_to_a_hull_drain() 
     }
 }
 
+/// A micro drain's target carries a view row while the drain runs, for its model; none once it is over.
+#[test]
+fn a_micro_drains_target_has_a_view_row_while_it_runs() {
+    use crate::specials::StatusKind;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut drain = special("drain", A2Effect::MicroDrain { system: 7, per_second: fixed(1) }, A2Target::Entity, false);
+        drain.a2_special.as_mut().unwrap().duration = 20;
+        let db = ContentDb::builder().profile(profile)
+            .unit(ship("caster", &["drain"])).unit(ship("target", &[])).weapon(drain)
+            .build().unwrap();
+        let weapon = db.key("drain").unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 50);
+        let rows = |sim: &Sim| -> Vec<(EntityId, StatusKind)> {
+            sim.view().a1_specials.statuses.iter().filter(|s| matches!(s.kind, StatusKind::Held { .. })).map(|s| (s.unit, s.kind)).collect()
+        };
+        assert!(rows(&sim).is_empty(), "{profile:?}");
+        sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+        let mut listed = 0;
+        for _ in 0..60 {
+            sim.step(&[]);
+            let now = rows(&sim);
+            if !now.is_empty() {
+                assert_eq!(now, [(target, StatusKind::Held { weapon, source: caster })], "{profile:?}");
+                listed += 1;
+            }
+        }
+        assert!((10..=20).contains(&listed), "{profile:?}: {listed} ticks");
+        assert!(rows(&sim).is_empty(), "{profile:?}: the drain is over");
+    }
+}
+
 /// The hull a micro drain on the hull (system 0) leaves its target after `steps` updates, in `profile`, with the
 /// shot's `flight` (ticks of `lifeSpan`, `Tick::MAX`: the key absent) and `shot_speed` units a second.
 fn micro_drain_hull_after(profile: Profile, flight: sta_core::Tick, shot_speed: i32, x: i32, steps: usize) -> (Fixed, Fixed) {

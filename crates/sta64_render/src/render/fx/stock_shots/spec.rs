@@ -158,6 +158,7 @@ pub(super) const SHIELD_INVERSION_CLASS: &str = "shieldinv";
 pub(super) const ION_STORM_CLASS: &str = "ionstorm_tp";
 pub(super) const NEBULA_FLUX_CLASS: &str = "nebulaflux";
 pub(super) const OVERRIDE_CLASS: &str = "override";
+pub(super) const SHIP_COPIER_CLASS: &str = "manheimeffect";
 
 /// How the Armada II family draws special-weapon ordnance class `class` from its `Sprite`, or `None` (another class,
 /// or Armada I and Native, where these drawings were not read and today's drawing stays). Read from the executable,
@@ -172,7 +173,8 @@ pub(super) const OVERRIDE_CLASS: &str = "override";
 ///     its target's shield fraction) and shield inversion (coloured from the shooter's own), both from the firing
 ///     hardpoint to the target's shield shape whatever the shields do ([`ShieldBeam`]);
 /// - a pulse streak, as the pulse phaser's: the ion storm's and the nebula flux's shots and the repulsion field's;
-/// - a screen-aligned square of half size `Radius` while it flies: the override shot.
+/// - a screen-aligned square of half size `Radius` while it flies: the override shot, and the ship copier's. Only a
+///   copier's shot that missed is drawn from here; the others have their row in the view (`a1.rs`).
 pub fn special_look(profile: sta_content::Profile, class: &str) -> Option<SpecialLook> {
     use BeamTimeline::{Constant, Phaser, Toggled};
     if !special_classes_have_looks(profile) {
@@ -188,7 +190,7 @@ pub fn special_look(profile: sta_content::Profile, class: &str) -> Option<Specia
         ENERGY_SHIELD_CONVERTER_CLASS => SpecialLook { colour: ShotColour::TargetShields, shield_beam: Some(ShieldBeam::Converter), ..ribbon(Toggled) },
         SHIELD_INVERSION_CLASS => SpecialLook { colour: ShotColour::OwnerShields, shield_beam: Some(ShieldBeam::Inversion), ..ribbon(Toggled) },
         REPULSION_FIELD_CLASS | ION_STORM_CLASS | NEBULA_FLUX_CLASS => SpecialLook::new(ShotPath::Streak, Phaser),
-        OVERRIDE_CLASS => SpecialLook::new(ShotPath::Sprite, Phaser),
+        OVERRIDE_CLASS | SHIP_COPIER_CLASS => SpecialLook::new(ShotPath::Sprite, Phaser),
         _ => return None,
     })
 }

@@ -36,8 +36,8 @@
 //!   vertices come from a sample the client keeps of each part ([`HullSample`]: an even stride, at most a fixed number
 //!   of points per part), because a drawn mesh's vertex data is in the render world only and cannot be read (#1426).
 //!   Without a drawn model (a unit without a hull part) STA64's own stand-in is a random point inside the shield
-//!   ellipsoid ([`super::impacts::shield_axes`]). INTERIM: the original's sparks are hidden by the hull when
-//!   behind it (depth); the flares share the shots' sprite drawing.
+//!   ellipsoid ([`super::impacts::shield_axes`]). The hull hides a spark behind it, as in the original: the sparks
+//!   are laid out in the shots' own batches, whose material tests the depth and writes none.
 //! - **Content.** The family's sprites are read from the mounted sprite table. A table without any of them
 //!   draws nothing (not Refit's streaks) and logs once: STA64's own rule (the original's behaviour with a missing
 //!   particle is not in the notes).

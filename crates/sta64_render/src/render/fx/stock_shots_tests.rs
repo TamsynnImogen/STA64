@@ -396,6 +396,22 @@ fn the_material_adds_exactly_and_writes_no_depth() {
     assert_eq!(StockShotMaterial { params: default(), texture: default() }.alpha_mode(), AlphaMode::Premultiplied, "a blended pass, after the opaque ones");
 }
 
+/// The sparks of a hull hit, a dying hull and a repair are quads of the shots' own batches, so the depth test of
+/// [`the_material_adds_exactly_and_writes_no_depth`] hides them behind a hull as it does a shot.
+#[test]
+fn sparks_are_drawn_in_the_shots_batches() {
+    let sprites = ShotSprites::build(&table(), &ContentBuilder::default().weapon(phaser()).build().unwrap());
+    for kind in [FlareKind::HullHit, FlareKind::DeathSpark, FlareKind::RepairSpark] {
+        let spark = Flare {
+            kind, object: EntityId(1), sprite: "flarespr".into(), half: 2.0, colour: Vec3::ONE, born: 0.0, life: 10.0,
+            anchor: Anchor::Frame(Vec3::ZERO), at: Vec3::ZERO, shown: true,
+        };
+        let shot = PoseSprite { sprite: "flarespr".into(), at: Vec3::X, half: 2.0, colour: Vec3::ONE, anim: None };
+        let geo = lay_out(std::iter::empty(), std::iter::once(&spark), std::iter::once(&shot), &sprites, Vec3::Z * 100.0, Vec3::X, Vec3::Y);
+        assert_eq!(geo.iter().map(|(k, g)| (k.as_str(), g.idx.len() / 6)).collect::<Vec<_>>(), [("flarespr", 2)], "{kind:?}");
+    }
+}
+
 #[test]
 fn the_shader_preserves_stock_colour_and_alpha_in_ldr() {
     let src = include_str!("stock_shots.wesl");
