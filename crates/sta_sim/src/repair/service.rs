@@ -28,7 +28,8 @@
 //!   (`super::a2_modified_system_time` with the race's `repairStrength`,
 //!   `repairYellow`, `repairRed`, `crewYellowStatus`, `crewRedStatus`; the
 //!   engine's defaults 1, 2, 4, 0.5, 0.25 when the race leaves them out, S).
-//!   Hull: 100 x `healthRate`, which defaults to 0.2 x `shieldRate` (S).
+//!   Hull: 100 x `healthRate`, which defaults to 0.2 x `shieldRate` (S);
+//!   Armada I's one pool by `shieldRate` ([`super::rules::HullRepair`]).
 //! - *A system with no `<system>RepairTime`*: by game whole at once or at the
 //!   engine's built-in time per point ([`super::rules::SystemRules`]).
 //! - *End.* A docked ship clears the yard before taking its rally order.
@@ -41,9 +42,11 @@ use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
 
 use super::{RepairTimeFactors, YardCandidate};
 use super::dock::{DockFrame, DockMotion};
-use super::rules::{DownedShieldRules, ShieldRepair, YardOwner, YardRules};
+use super::rules::{DownedShieldRules, HullRepair, ShieldRepair, TimedShieldEffect, YardOwner, YardRules, a_repair_ends_special_forces};
 use crate::Sim;
 use crate::avoid::{has_reached_station, surface_gap};
+use crate::combat::casualty::A1_HEALTH_ZERO;
+use crate::combat::damage::a1_health;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv};
 
@@ -384,10 +387,13 @@ impl Sim {
             return true;
         }
         let pools = if u.shields.directional { 4 } else { 1 };
-        // Stock Armada II's timed effect empties the pool, which STA64 leaves as it is until the effect ends (S).
         let rules = DownedShieldRules::of(db.profile());
-        let emptied = rules.keeps_points && !rules.timed_effects_record && self.specials.shields_held(id, self.clock);
-        if u.shields.max > Fixed::ZERO && (emptied || u.shields.now[..pools].iter().zip(u.shields.caps()).any(|(s, max)| *s < max)) {
+        let effect = self.specials.shields_held(id, self.clock);
+        // Stock Armada II's timed effect empties the pool, which STA64 leaves as it is until the effect ends (S).
+        let emptied = rules.timed_effect == TimedShieldEffect::LeavesNoRecord && effect;
+        let recorded = self.nebula_shields.recorded(id).is_some() || rules.timed_effect == TimedShieldEffect::Records && effect;
+        let asked = u.shields.max > Fixed::ZERO && !(rules.record_hides_the_damage && recorded);
+        if asked && (emptied || u.shields.now[..pools].iter().zip(u.shields.caps()).any(|(s, max)| *s < max)) {
             return true;
         }
         let row = self.subsystems.get(id).unwrap_or_default();
@@ -422,6 +428,21 @@ impl Sim {
         })
     }
 
+    /// Whether `u` is a craft a yard takes in: it can get there, its class may be repaired there and it needs repair.
+    fn yard_takes(&self, db: &ContentDb, u: &Entity) -> bool {
+        u.kind == EntityKind::Craft
+            && alive(u)
+            && u.mobile()
+            && db.unit(u.def).is_some_and(|def| def.repair.can_shipyard_repair != Some(false))
+            && self.needs_repair(db, u.id)
+    }
+
+    /// The craft an order to a yard would be taken for, ascending id ([`crate::view::WorldView::yard_takes`]).
+    pub(crate) fn yard_takes_rows(&self) -> Vec<EntityId> {
+        let Some(db) = self.content.as_deref() else { return Vec::new() };
+        self.units.iter().filter(|u| self.yard_takes(db, u)).map(|u| u.id).collect()
+    }
+
     /// `Order::Repair`: queue each eligible ship at the given yard, else the
     /// best one. False when no ship was queued.
     pub(crate) fn apply_repair(&mut self, player: PlayerId, units: &[EntityId], yard: Option<EntityId>, priority: bool) -> bool {
@@ -442,14 +463,7 @@ impl Sim {
         let rules = YardRules::of(db.profile());
         for id in ids {
             let Some(u) = self.units.get(id) else { continue };
-            let Some(def) = db.unit(u.def) else { continue };
-            if u.kind != EntityKind::Craft
-                || !alive(u)
-                || !u.mobile()
-                || (player.is_player() && u.owner != player)
-                || def.repair.can_shipyard_repair == Some(false)
-                || !self.needs_repair(&db, id)
-            {
+            if (player.is_player() && u.owner != player) || !self.yard_takes(&db, u) {
                 continue;
             }
             // A second order to a ship already queued, at the named yard or at any when none is named.
@@ -708,13 +722,16 @@ impl Sim {
                 crate::kinematics::borg::hold_facing(u);
             }
             self.repairs.end(ship);
+            if a_repair_ends_special_forces(db.profile()) {
+                self.switches.edit(ship, |s| s.special_forces = false);
+            }
             let rally = frame.and_then(|_| self.production.repair_rally(db, &self.units, yard, self.bounds));
             self.set_target(ship, rally);
         }
     }
 
     /// One tick of the yard's work on a docked ship (S).
-    fn service(&mut self, db: &ContentDb, id: EntityId) {
+    pub(super) fn service(&mut self, db: &ContentDb, id: EntityId) {
         let Some(u) = self.units.get(id) else { return };
         if db.unit(u.def).is_none() {
             return;
@@ -732,8 +749,37 @@ impl Sim {
                 }
             }
         }
-        self.repair_systems_and_hull(db, id, Fixed::ONE);
+        self.repair_systems(db, id, Fixed::ONE);
+        let one_pool = self.units.get(id).is_some_and(|u| db.unit(u.def).is_some_and(|def| a1_health(u, def, db)));
+        match YardRules::of(db.profile()).hull {
+            HullRepair::PoolByShieldRate { pace } if one_pool => self.regenerate_pool_at_yard(db, id, pace),
+            HullRepair::PoolByShieldRate { .. } | HullRepair::HealthRate => self.repair_hull(db, id, Fixed::ONE),
+        }
         self.restore_shields(db, id, Fixed::ONE);
+    }
+
+    /// [`HullRepair::PoolByShieldRate`]: one tick of the yard's work on the craft's one pool.
+    /// Whether the craft regenerates on its own in the same tick, as it does here, was not read.
+    fn regenerate_pool_at_yard(&mut self, db: &ContentDb, id: EntityId, pace: i32) {
+        // A nebula or a cloak that holds the pool gives it back itself.
+        if self.nebula_shields.pool_held(id) || self.is_derelict(id) == Some(true) {
+            return;
+        }
+        let tick = self.clock;
+        let Some(u) = self.units.get_mut(id) else { return };
+        let Some(def) = db.unit(u.def) else { return };
+        let mut ticks = pace;
+        if u.hull[0] == A1_HEALTH_ZERO {
+            let wait = self.zero_shield_holds.until(id, 0).saturating_sub(tick);
+            if wait > pace as u64 {
+                self.zero_shield_holds.set(id, 0, tick + wait - pace as u64);
+                return;
+            }
+            self.zero_shield_holds.clear_pool(id, 0);
+            ticks -= wait as i32;
+        }
+        let gain = mul(def.shields.recharge, Fixed::from_int(ticks));
+        u.hull[0] = if u.hull[1] - u.hull[0] <= gain { u.hull[1] } else { u.hull[0] + gain };
     }
 
     /// Shields at [`SHIELD_REPAIR_PACE`] times the unit's own recharge rate, times `scale` (S), under
@@ -781,16 +827,15 @@ impl Sim {
     /// `scale` (1 at a yard, the repair ship's `repairRate` for a beam; read from the
     /// executable, static).
     pub(crate) fn repair_systems_and_hull(&mut self, db: &ContentDb, id: EntityId, scale: Fixed) {
-        let Some(u) = self.units.get(id) else { return };
-        let Some(def) = db.unit(u.def) else { return };
-        let shield_rate = def.shields.recharge * Fixed::from_int(TICK_HZ as i32);
-        let health_rate = def.stats.health_rate.unwrap_or_else(|| mul(shield_rate, crate::combat::damage::DEFAULT_HEALTH_RATE_SHARE));
-        // The timed hyper effect divides each system's modified time, as in passive repair; the
-        // hull is scaled by its reciprocal as before (whether the original speeds it up is not
-        // traced).
+        self.repair_systems(db, id, scale);
+        self.repair_hull(db, id, scale);
+    }
+
+    /// Systems, by their modified repair time.
+    fn repair_systems(&mut self, db: &ContentDb, id: EntityId, scale: Fixed) {
+        let Some(def) = self.units.get(id).and_then(|u| db.unit(u.def)) else { return };
+        // The timed hyper effect divides each system's modified time, as in passive repair.
         let hyper = self.hyper_repair_factor(db, id);
-        let hull_scale = hyper.map_or(scale, |repair| mul(scale, Fixed::ONE / repair));
-        // Systems, by their modified repair time.
         let (factors, crew_fraction) = self.repair_factors(db, id);
         let budget = mul(per_tick(Fixed::from_int(100)), scale);
         let row = self.subsystems.get(id).unwrap_or_default();
@@ -802,8 +847,16 @@ impl Sim {
             let healed = super::passive::points_mended(budget, per_point);
             self.yard_repair_system(id, n, healed);
         }
+    }
+
+    /// Hull, at 100 times `healthRate`.
+    fn repair_hull(&mut self, db: &ContentDb, id: EntityId, scale: Fixed) {
+        let Some(def) = self.units.get(id).and_then(|u| db.unit(u.def)) else { return };
+        let shield_rate = def.shields.recharge * Fixed::from_int(TICK_HZ as i32);
+        let health_rate = def.stats.health_rate.unwrap_or_else(|| mul(shield_rate, crate::combat::damage::DEFAULT_HEALTH_RATE_SHARE));
+        // The timed hyper effect scales the hull by its reciprocal (whether the original speeds it up is not traced).
+        let hull_scale = self.hyper_repair_factor(db, id).map_or(scale, |repair| mul(scale, Fixed::ONE / repair));
         let Some(u) = self.units.get_mut(id) else { return };
-        // Hull, at 100 times `healthRate`.
         if health_rate > Fixed::ZERO {
             let gain = mul(mul(per_tick(health_rate), Fixed::from_int(100)), hull_scale);
             u.hull[0] = (u.hull[0] + gain).min(u.hull[1]);

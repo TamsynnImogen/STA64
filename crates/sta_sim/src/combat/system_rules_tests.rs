@@ -19,7 +19,7 @@ fn the_armada_2_family_shares_its_system_rules() {
 }
 
 #[test]
-fn armada_1_mends_and_drains_its_own_way() {
-    assert_eq!(games(the_first_mended_point_revives), [Native, Fo4, FleetOps4, Fo3, Sta2Classic]);
+fn native_revives_early_and_armada_1_drains_its_own_way() {
+    assert_eq!(games(the_first_mended_point_revives), [Native]);
     assert_eq!(games(life_support_drains_at_a_zero_rate), [Native, Sta1Classic]);
 }

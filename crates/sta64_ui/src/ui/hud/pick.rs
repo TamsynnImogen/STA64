@@ -605,8 +605,7 @@ pub(super) fn target_order(
             let target = target?;
             let unit = feed.view.unit(target)?;
             if !sta_sim::context::is_friend(&feed.view, feed.player, unit.owner)
-                || unit.hull[0] <= sta_sim::Fixed::ZERO || unit.flags.contains(UnitFlags::DYING)
-                || !feed.def(unit).is_some_and(|def| EntityKind::of_def(def) == EntityKind::Craft)
+                || !feed.content.as_deref().is_some_and(|db| sta_sim::context::repair_ship_target(db, &feed.view, target))
             {
                 return None;
             }
@@ -1069,6 +1068,26 @@ mod target_tests {
         assert!(matches!(target_order(&f, TargetMode::Repair, Some(EntityId(3)), p), Some((orders, _)) if matches!(orders.as_slice(), [Order::Repair { yard: Some(EntityId(3)), .. }])));
     }
 
+
+    /// The Armada II family's repair ships repair stations too.
+    #[test]
+    fn repair_other_takes_a_station_where_repair_ships_repair_them() {
+        use sta_content::Profile;
+        for profile in Profile::ALL {
+            let fake = sta_content::fake::db();
+            let mut builder = sta_content::ContentDb::builder().profile(profile).features(profile.features());
+            for weapon in fake.weapons() { builder = builder.weapon(weapon.clone()); }
+            for mut unit in fake.units().cloned() {
+                if unit.odf == "fx_cruiser" { unit.class = sta_content::ClassLabel::new("repairship"); }
+                builder = builder.unit(unit);
+            }
+            let f = HudFeed { content: Some(Arc::new(builder.build().unwrap())), ..feed(&[1]) };
+            let taken = |target| target_order(&f, TargetMode::RepairOther, Some(EntityId(target)), Some(SimVec3::ZERO)).is_some();
+            assert!(taken(2), "{profile:?}: a craft");
+            assert_eq!(taken(3), profile.is_armada2(), "{profile:?}: a station");
+            assert!(!taken(5), "{profile:?}: a moon");
+        }
+    }
 
     #[test]
     fn target_actions_make_supported_orders() {

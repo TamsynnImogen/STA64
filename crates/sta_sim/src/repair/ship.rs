@@ -4,10 +4,11 @@
 //! - *Who (D, S).* A unit whose class label is `repairship` (stock `classLabel = "RepairShip"`).
 //! - *Order (S).* The same repair order as a yard repair (`Order::Repair` with a target): given
 //!   to a repair ship and naming a ship that is not a yard it could dock at, the repair ship
-//!   repairs that ship. The target must be a live ship (not a station: ours, as the original's
-//!   test is a craft method), not the repair ship itself, of an allied player (confirmed
-//!   allies, the own player included), and need repair: hull or a system (not shields or
-//!   crew, which the beam does not restore).
+//!   repairs that ship. The target must be a live ship, by game also a finished station
+//!   (`repairs_stations` in [`RepairShipRules`]), not the repair ship itself, of an allied player
+//!   (confirmed allies, the own player included), and need repair: hull or a system (not shields or
+//!   crew, which the beam does not restore). A repair yard is a station like any other there: a
+//!   repair ship ordered to a damaged one repairs it, and goes to a whole one for its own repair (ours).
 //! - *Approach (S).* More than [`BEAM_APPROACH`] apart (surface to surface) the repair ship
 //!   moves to [`BEAM_APPROACH`] off the target's surface on its own side; nearer, it holds.
 //! - *Beam (S, D).* While the surface gap is under the range of its first weapon (stock
@@ -63,8 +64,9 @@ impl Sim {
     fn repair_ship(&self, db: &ContentDb, id: EntityId) -> Option<(Fixed, Fixed)> {
         let u = self.units.get(id).filter(|u| alive(u) && u.kind == EntityKind::Craft)?;
         let def = db.unit(u.def).filter(|d| d.class.0 == "repairship")?;
+        let absent = RepairShipRules::of(db.profile()).absent_rate;
         let range = def.hardpoints.first().and_then(|hp| db.weapon(hp.weapon.key)).map_or(Fixed::ZERO, |w| w.range);
-        Some((def.repair.repair_rate.unwrap_or(Fixed::ZERO), range))
+        Some((def.repair.repair_rate.unwrap_or(absent), range))
     }
 
     /// Whether the repair ship's beam also restores shields (`repairsShields = 1`).
@@ -83,12 +85,22 @@ impl Sim {
             || (shields && u.shields.max > Fixed::ZERO && u.shields.now[..pools].iter().zip(u.shields.caps()).any(|(s, max)| *s < max))
     }
 
+    /// Whether `target` is of a kind repair ships work on.
+    fn beam_kind(&self, db: &ContentDb, target: EntityId) -> bool {
+        self.units.get(target).is_some_and(|t| match t.kind {
+            EntityKind::Craft => true,
+            // STA64's construction drives an unfinished station's hull.
+            EntityKind::Station => RepairShipRules::of(db.profile()).repairs_stations && !t.is_unfinished(),
+            _ => false,
+        })
+    }
+
     /// Whether `ship` may beam `target` now.
     fn beam_target_ok(&self, db: &ContentDb, ship: EntityId, target: EntityId) -> bool {
         let (Some(s), Some(t)) = (self.units.get(ship), self.units.get(target)) else { return false };
         ship != target
             && (RepairShipRules::of(db.profile()).beams_while_cloaked || !s.flags.contains(UnitFlags::CLOAKED))
-            && t.kind == EntityKind::Craft
+            && self.beam_kind(db, target)
             // FO hooks: a target class with `canRepairshipRepair = 0` is never beamed (S; the
             // loader reads the key only where a game does).
             && db.unit(t.def).is_none_or(|d| d.repair.can_repairship_repair != Some(false))
@@ -97,13 +109,14 @@ impl Sim {
             && self.beam_needed(db, target, self.beam_shields(db, ship))
     }
 
-    /// `Order::Repair` naming `target`: the repair ships among `units` that may beam it (and for
-    /// which it is not a yard) take it as their beam target. Returns them.
+    /// `Order::Repair` naming `target`: the repair ships among `units` that may beam it (and, where they
+    /// repair no stations, for which it is not a yard) take it as their beam target. Returns them.
     pub(super) fn assign_beams(&mut self, db: &ContentDb, player: PlayerId, units: &[EntityId], target: EntityId) -> Vec<EntityId> {
         let mut taken = Vec::new();
+        let yards_too = RepairShipRules::of(db.profile()).repairs_stations;
         for &id in units {
             let Some(owner) = self.units.get(id).map(|u| u.owner) else { continue };
-            if (player.is_player() && owner != player) || self.repair_ship(db, id).is_none() || self.repair_yard_ok(db, target, owner) || !self.carries_out_repair_order(db, id) || !self.beam_target_ok(db, id, target) {
+            if (player.is_player() && owner != player) || self.repair_ship(db, id).is_none() || (!yards_too && self.repair_yard_ok(db, target, owner)) || !self.carries_out_repair_order(db, id) || !self.beam_target_ok(db, id, target) {
                 continue;
             }
             self.repairs.set_beam(id, target, false);
@@ -135,7 +148,7 @@ impl Sim {
                 && self.repair_ship(db, id).is_some()
                 && !self.carries_out_repair_order(db, id)
                 && self.units.get(id).and_then(|u| db.unit(u.def)).is_some_and(|def| !crate::controller::refuses_orders(db, def))
-                && self.units.get(target).is_some_and(|t| t.kind == EntityKind::Craft)
+                && self.beam_kind(db, target)
                 && self.units.get(id).is_some_and(|u| !self.repair_yard_ok(db, target, u.owner))
         })
     }
@@ -196,13 +209,13 @@ impl Sim {
     }
 
     /// [`crate::command::Edit::RepairTarget`]: one update's beam work from the live repair ship
-    /// `ship` on the live craft `target`. The engine's one-shot repair pointer, which a script can
+    /// `ship` on the live craft `target`, or station where repair ships work on those. The engine's one-shot repair pointer, which a script can
     /// write directly, skips the order's checks: no range, alliance or need test (read from the
     /// executable, static). The order and its target are left as they are.
     pub(crate) fn script_repair_pulse(&mut self, ship: EntityId, target: EntityId) -> bool {
         let Some(db) = self.content.clone() else { return false };
         let Some((rate, _)) = self.repair_ship(&db, ship) else { return false };
-        if !self.units.get(target).is_some_and(|t| t.kind == EntityKind::Craft && alive(t)) {
+        if !self.units.get(target).is_some_and(|t| alive(t)) || !self.beam_kind(&db, target) {
             return false;
         }
         self.repair_systems_and_hull(&db, target, rate);
@@ -236,7 +249,10 @@ impl Sim {
                 let holds = unflagged
                     && RepairShipRules::of(db.profile()).searches_in_place_at_medium_autonomy
                     && self.autonomy.levels(ship)[0] == 1;
-                if !holds {
+                if holds {
+                    // It may have been closing in when its autonomy was lowered.
+                    self.set_target(ship, None);
+                } else {
                     let centre = object_centre(db, s);
                     let to = approach_point(object_centre(db, t), centre, sr + tr + BEAM_APPROACH);
                     // Steering brings the craft's model origin to its goal.

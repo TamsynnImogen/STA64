@@ -38,7 +38,7 @@
 //! Location roll (S, [`locate_with`]): weights from the unit's `*HitPercent`,
 //! `crewHitPercent` and `hullHitPercent` (absent: a full share), in the order
 //! engines, life support, weapons, shield generator, sensors, crew, else hull.
-//! Without the facing blend a destroyed or switched-off system weighs 0 (in the
+//! A destroyed or switched-off system weighs 0 (in the
 //! Armada II family a system a script switched on at zero hit points weighs), the crew
 //! weighs while the unit has a crew maximum, and the weights are scaled to the
 //! whole roll (the crew's cut to a whole number). A system under a timed
@@ -60,8 +60,8 @@
 //! distance from the shooter's firing node to n cut to a whole number and `d_min`
 //! the smallest distance (not cut). A location's share is its nodes' weight over
 //! all; its weight becomes `cfgFACING_WEIGHT x share x 100 + (1 -
-//! cfgFACING_WEIGHT) x percentage`, from the authored percentages with no rescale.
-//! Then each system out of action hands its whole blended weight in equal parts to
+//! cfgFACING_WEIGHT) x weight`, from the scaled weights above.
+//! Then each system out of action hands what the blend gave it in equal parts to
 //! the hull, every working system and the crew (when the unit has crew now), and
 //! on a unit with no crew now the crew's blended weight goes the same way over the
 //! hull and the working systems. With no aim nodes at all the facing part is the
@@ -324,13 +324,12 @@ pub(crate) fn aim_location(t: &Entity, def: &UnitDef, row: &SubsystemRow, weighs
 /// `facing`, the facing blend. The Armada II family's rule (read from the executables, static;
 /// unchanged in every Fleet Operations engine and Roots):
 ///
-/// - Without the blend, each working system weighs its `*HitPercent`, the crew its
+/// - Each working system weighs its `*HitPercent`, the crew its
 ///   `crewHitPercent` while the unit has a crew maximum, and the hull `hullHitPercent` (an absent
 ///   key is a full share, not the remainder); these are scaled so they make the whole roll, and
 ///   the crew's scaled weight is cut to a whole number.
-/// - With the blend, every location blends its authored weight with its facing share, with no
-///   rescale; then each system out of action hands its whole blended weight in equal parts to
-///   the hull, the working systems and the crew (when the unit has crew now), and on a unit
+/// - With the blend, every location blends that weight with its facing share; then each system
+///   out of action, which has only its part of the facing share, hands it in equal parts to the hull, the working systems and the crew (when the unit has crew now), and on a unit
 ///   with no crew now the crew's blended weight is handed on the same way.
 ///
 /// The roll is a whole-number percentile, taken in the order engines, life support, weapons,
@@ -342,66 +341,53 @@ fn locate_with(t: &Entity, def: &UnitDef, row: &SubsystemRow, facing: Option<Fac
         def.system_hit_points[n] > Fixed::ZERO && (!system_dead(def, row, n) || online_at_zero(t, def, row, n, weighs)) && !system_off(t, row, n)
     });
     let hull = k.hull_hit_percent.unwrap_or(whole);
-    let mut w = [Fixed::ZERO; 6];
-    match facing {
-        None => {
-            // A derelict's crew still weighs; a hit there does nothing (`kill_crew`).
-            let has_crew = t.crew.is_some_and(|[_, max]| max > Fixed::ZERO);
-            for (n, x) in w.iter_mut().take(5).enumerate() {
-                if working[n] {
-                    *x = k.system_hit_percent[n];
-                }
-            }
-            if has_crew {
-                w[5] = k.crew_hit_percent;
-            }
-            let others = w.iter().fold(Fixed::ZERO, |sum, &x| sum + x);
-            if others <= Fixed::ZERO {
-                return Spot::Hull;
-            }
-            let live = others + hull;
-            if live != whole {
-                let factor = whole / live;
-                for x in &mut w {
-                    *x = mul(*x, factor);
-                }
-            }
-            w[5] = Fixed::from_int((w[5].to_bits() >> 32).min(i64::from(i32::MAX)) as i32);
+    // A derelict's crew still weighs; a hit there does nothing (`kill_crew`).
+    let crew_place = t.crew.is_some_and(|[_, max]| max > Fixed::ZERO);
+    let mut w: [Fixed; 6] = std::array::from_fn(|n| match n {
+        0..5 if working[n] => k.system_hit_percent[n],
+        5 if crew_place => k.crew_hit_percent,
+        _ => Fixed::ZERO,
+    });
+    let others = w.iter().fold(Fixed::ZERO, |sum, &x| sum + x);
+    if others <= Fixed::ZERO && facing.is_none() {
+        return Spot::Hull;
+    }
+    let live = others + hull;
+    if live != whole && live > Fixed::ZERO {
+        let factor = whole / live;
+        for x in &mut w {
+            *x = mul(*x, factor);
         }
-        Some(facing) => {
-            let has_crew = t.crew.is_some_and(|[now, _]| now > Fixed::ZERO);
-            let keep = Fixed::ONE - facing.weight;
-            let part = |n: usize| mul(mul(facing.weight, facing.shares[n]), whole);
-            let mut b: [Fixed; 7] = std::array::from_fn(|n| match n {
-                0..5 => mul(keep, k.system_hit_percent[n]) + part(n),
-                5 => mul(keep, k.crew_hit_percent) + part(5),
-                _ => mul(keep, hull) + part(6),
-            });
-            let working_count = working.iter().filter(|&&on| on).count() as i32;
-            // Hand location `from`'s blended weight on in equal parts to the hull, every working
-            // system and (when `to_crew`) the crew; with the hull the only sharer it takes all.
-            let hand_on = |b: &mut [Fixed; 7], from: usize, to_crew: bool| {
-                let sharers = 1 + working_count + i32::from(to_crew);
-                let share = b[from] / Fixed::from_int(sharers);
-                for n in (0..5).filter(|&n| working[n]) {
-                    b[n] = b[n] + share;
-                }
-                if to_crew {
-                    b[5] = b[5] + share;
-                }
-                b[6] = b[6] + share;
-                b[from] = Fixed::ZERO;
-            };
-            for n in (0..5).filter(|&n| !working[n]) {
-                hand_on(&mut b, n, has_crew);
+    }
+    w[5] = Fixed::from_int((w[5].to_bits() >> 32).min(i64::from(i32::MAX)) as i32);
+    if let Some(facing) = facing {
+        let has_crew = t.crew.is_some_and(|[now, _]| now > Fixed::ZERO);
+        let keep = Fixed::ONE - facing.weight;
+        // The hull is what the others leave of the roll, so it needs no weight of its own.
+        let mut b: [Fixed; 6] = std::array::from_fn(|n| mul(keep, w[n]) + mul(mul(facing.weight, facing.shares[n]), whole));
+        let working_count = working.iter().filter(|&&on| on).count() as i32;
+        // Hand location `from`'s blended weight on in equal parts to the hull, every working
+        // system and (when `to_crew`) the crew; with the hull the only sharer it takes all.
+        let hand_on = |b: &mut [Fixed; 6], from: usize, to_crew: bool| {
+            let sharers = 1 + working_count + i32::from(to_crew);
+            let share = b[from] / Fixed::from_int(sharers);
+            for n in (0..5).filter(|&n| working[n]) {
+                b[n] = b[n] + share;
             }
-            if !has_crew {
-                hand_on(&mut b, 5, false);
+            if to_crew {
+                b[5] = b[5] + share;
             }
-            w.copy_from_slice(&b[..6]);
-            if w.iter().all(|&x| x == Fixed::ZERO) {
-                return Spot::Hull;
-            }
+            b[from] = Fixed::ZERO;
+        };
+        for n in (0..5).filter(|&n| !working[n]) {
+            hand_on(&mut b, n, has_crew);
+        }
+        if !has_crew {
+            hand_on(&mut b, 5, false);
+        }
+        w = b;
+        if w.iter().all(|&x| x == Fixed::ZERO) {
+            return Spot::Hull;
         }
     }
     let r = Fixed::from_int((draw() % 100) as i32);

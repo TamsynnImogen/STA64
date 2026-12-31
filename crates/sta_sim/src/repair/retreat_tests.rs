@@ -1174,3 +1174,30 @@ fn a_craft_that_turns_into_its_station_takes_up_no_fight_and_keeps_its_build_und
         assert!(is_turning(&sim, craft), "{profile:?}");
     }
 }
+
+/// Armada I's craft have one pool, which STA64 keeps in the hull. The computer's craft leaves once that is below
+/// `retreatStrength`, not with the first hit. While a nebula or a cloak holds the pool at zero, the points on record
+/// count.
+#[test]
+fn an_armada_one_craft_retreats_by_its_one_pool() {
+    let db = make_db(
+        Profile::Sta1Classic,
+        RaceBoarding { retreat_strength: fx(0.30), crew_retreat_ratio: fx(0.0), ..RaceBoarding::default() },
+        RaceRepair::default(),
+        |u| if u.odf == "fx_cruiser" { u.shields.max = Fixed::ZERO; },
+    );
+    for (pool, held, leaves) in [(800, None, false), (200, None, true), (0, Some(800), false), (0, Some(0), true)] {
+        let mut sim = make_sim(Arc::clone(&db), Control::Ai(String::new()), Vec::new());
+        sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+        let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 600), AHEAD).unwrap();
+        let enemy = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(2), v(0, 4000), AHEAD).unwrap();
+        order_attack(&mut sim, PlayerId(1), ship, enemy);
+        sim.unit_mut(ship).unwrap().hull[0] = Fixed::from_int(pool).max(crate::combat::casualty::A1_HEALTH_ZERO);
+        if let Some(points) = held {
+            sim.nebula_shields.hold_pool(ship, Fixed::from_int(points));
+        }
+        stamp_hit(&mut sim, ship);
+        sim.step_ai_retreat();
+        assert_eq!(sim.repairs().yard_of(ship).is_some(), leaves, "pool {pool}, on record {held:?}");
+    }
+}

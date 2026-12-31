@@ -196,7 +196,8 @@ point) times the race's `repairStrength` times the crew-status factor
 (`repairYellow` at yellow crew, `repairRed` at red), divided by the repair factor of
 the ship's timed hyper effect while one runs (the same at yards and repair ships). A system a script switched
 off, or one a special weapon holds off for a while, waits. A destroyed system
-mends too and comes back on once whole. A system without a `<system>RepairTime`
+mends too, and comes back on once whole; so does one that is off for any other
+reason once nothing holds it. A system without a `<system>RepairTime`
 takes one second a point, here and at yards and repair ships; STA64's own
 profile repairs it at once at a yard and not passively.
 
@@ -213,5 +214,8 @@ profile repairs it at once at a yard and not passively.
   times the race's `repairStrength` times the crew-status factor
   (`repairYellow` at yellow crew, `repairRed` at red), whatever its hit
   points.
+- At a repair yard a craft regains its one pool at 15 times its `shieldRate`,
+  with or without a working shield generator; `healthRate` does nothing. An
+  empty pool waits out `shieldDelay` first, which runs 15 times as fast there.
 - A recrewing starbase keeps recrewing when it is hit. The Armada II family
   pauses a recrew for a while after each hit.
