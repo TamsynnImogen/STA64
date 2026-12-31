@@ -743,6 +743,13 @@ impl MissionRuntime {
         out
     }
 
+    /// The match goes on from a save: the team text (`UI.teamText`, `SetTeamText`) reads empty until the
+    /// script writes it again, as the original clears it when it sets the teams up for the load (read
+    /// from the executable and the loader source, static).
+    pub fn after_load(&self) {
+        self.inner.ctx.borrow_mut().script_text.team_text.clear();
+    }
+
     /// Let the script read the host's AI hub: `IsAITeam` and `IsEnabled` (both games) answer
     /// from it, with this tick's switches not yet taken applied on top. Without a hub both
     /// answer false and are counted as unsupported.

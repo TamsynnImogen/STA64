@@ -73,7 +73,7 @@ fn live_order_journal_restores_the_script_and_refuses_a_divergent_trace() {
         catch_up::replay(Sim::from_setup(&setup), journal, &trace, in_flight, |view, events, out| {
             script.think(view, events, out);
             script.take_ai_requests()
-        }, || true)
+        }, |_| {}, || true)
     };
     let mut restored = script("amount = 13");
     let mut restored_sim = resume(&mut restored, &journal, &pending).unwrap();
@@ -88,4 +88,59 @@ fn live_order_journal_restores_the_script_and_refuses_a_divergent_trace() {
     let mut corrupted = journal.clone();
     corrupted.digests[5].1 ^= 1;
     assert!(resume(&mut script("amount = 13"), &corrupted, &pending).err().unwrap().contains("differs at tick 5"));
+}
+
+/// The team text reads empty after a load, and a later load of the same match goes through that load again: the
+/// script here sets the stock by what it reads, so a trace without the load tick would not match.
+#[test]
+fn a_loaded_match_forgets_the_team_text_and_a_second_load_repeats_it() {
+    let setup = setup();
+    let runtime = || {
+        let script = "UI.teamText = 'Alpha'
+            MMM.register(function() Player(0).resources.dilithium = 10 + #UI.teamText end)";
+        let config = MissionConfig { seat: Some(PlayerId(0)), ..MissionConfig::default() };
+        let rt = MissionRuntime::from_source_with("missions/text.lua", script, 43, config);
+        assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+        rt
+    };
+    let mut sim = Sim::from_setup(&setup);
+    let mut live = runtime();
+    let mut trace = catch_up::Trace::default();
+    let mut journal = Replay::new(&setup);
+    journal.digests.push((0, sim.digest()));
+    let mut pending = Vec::new();
+    for tick in 1..=6 {
+        let result = sim.step(&pending);
+        journal.log_step(tick - 1, &pending, tick, result.view.digest, 1);
+        pending.clear();
+        live.think(&result.view, &result.events, &mut pending);
+        trace.record(tick, &pending, &live.take_ai_requests());
+        if tick == 3 {
+            assert_eq!(live.eval::<String>("return UI.teamText").unwrap(), "Alpha");
+            // The match is saved here and goes on from the save.
+            live.after_load();
+            trace.record_load(tick);
+            assert_eq!(live.eval::<String>("return UI.teamText").unwrap(), "");
+        }
+    }
+    let record = trace.save().unwrap();
+    let read = catch_up::Trace::read(record.version, &record.data).unwrap();
+    assert_eq!(read, trace);
+    let restored = std::cell::RefCell::new(runtime());
+    let mut loads = Vec::new();
+    let again = catch_up::replay(Sim::from_setup(&setup), &journal, &read, &pending, |view, events, out| {
+        let mut rt = restored.borrow_mut();
+        rt.think(view, events, out);
+        rt.take_ai_requests()
+    }, |tick| {
+        restored.borrow().after_load();
+        loads.push(tick);
+    }, || true).unwrap();
+    assert_eq!((again.digest(), loads), (sim.digest(), vec![3]));
+    let mut keeps = runtime();
+    let without = catch_up::replay(Sim::from_setup(&setup), &journal, &read, &pending, |view, events, out| {
+        keeps.think(view, events, out);
+        keeps.take_ai_requests()
+    }, |_| {}, || true);
+    assert!(without.is_err(), "a script that keeps the text writes other commands");
 }

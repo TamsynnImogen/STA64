@@ -209,7 +209,7 @@ fn add_weapon_asks_the_simulation_for_the_named_weapon_class() {
         let added: Vec<_> = rt.take_commands().into_iter().map(|c| c.kind).collect();
         assert_eq!(added, vec![CommandKind::Edit(Edit::AddWeapon(ship, key)); sent], "{profile:?}");
         assert!(rt.eval::<()>("EntityFinder():findOne('l_ship'):addWeapon(5)").is_err());
-        assert_eq!(rt.unsupported().get("Entity:addWeapon: weapon 'l_ship' not found"), Some(&1), "{profile:?}: a unit is no weapon");
+        assert_eq!(rt.unsupported().iter().filter(|(call, _)| call == "Entity:addWeapon: weapon 'l_ship' not found").count(), 1, "{profile:?}: a unit is no weapon");
     }
 }
 

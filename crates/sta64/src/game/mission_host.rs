@@ -225,7 +225,8 @@ impl MissionLaunch {
         let mut controller = handle.shared_controller();
         let sim = sta_mission::catch_up::replay(initial, &loaded.replay, &trace, &loaded.in_flight.commands, |view, events, commands| {
             controller.advance(view, events, commands)
-        }, keep_going)?;
+        }, |tick| handle.after_load(tick), keep_going)?;
+        handle.after_load(sim.tick);
         Ok((sim, handle))
     }
 
@@ -296,6 +297,13 @@ impl MissionHandle {
     /// Run `f` on the runtime.
     pub fn with<R>(&self, f: impl FnOnce(&MissionRuntime) -> R) -> R {
         f(&self.runtime.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// The match goes on from a save made after `tick`: the script hears of it and the trace keeps it, so the
+    /// next load of this match runs the same way.
+    fn after_load(&self, tick: sta_core::Tick) {
+        self.with(MissionRuntime::after_load);
+        self.trace.lock().unwrap_or_else(PoisonError::into_inner).record_load(tick);
     }
 
     /// Plan loads that changed nothing: a seat with no AI or a file the install does not have.
