@@ -23,7 +23,9 @@
 //!   next shot: the shot neither ends nor goes over to the replacement (Armada II family; read from
 //!   the executables, static, and measured in Roots).
 //! - A `Presentation::Shot` outside a cineractive moves the camera once (at most once a
-//!   second) and holds nothing; `A1.CenterCamera` and `A2.CenterCamera` move the focus there.
+//!   second) and holds nothing; `A1.CenterCamera` and `A2.CenterCamera` move the focus there. A
+//!   unit replaced in the same update stands where its replacement is.
+//! - `A2.SetCameraZoom` (MMM `Camera:zoom`) sets the strategy camera's height, see [`ZoomHeights`].
 //!
 //! The paths are the map's AiPaths in game space ([`ScenePaths`], filled by the mission
 //! host from the launch). A shot is timed from the tick the script raised it (one tick
@@ -31,8 +33,7 @@
 //! that runs several ticks at once stamps their requests with its last tick (`SimMsg` carries
 //! no tick): the camera then trails the script's timing by those ticks, display only.
 //!
-//! **Not consumed, listed once in [`Unhandled`]**: `SetCameraZoom` (A2 `SetZoomLevel`,
-//! not wired to the orbit camera), offsets outside a cineractive.
+//! **Not consumed, listed once in [`Unhandled`]**: offsets outside a cineractive.
 
 use bevy::prelude::*;
 use sta_mission::cineractive::{Cineractive, Track, V3};
@@ -49,6 +50,45 @@ use crate::shared::camera::{CinematicCamera, Pose, camera_translation, pose_look
 #[derive(Resource, Default, Debug, Clone)]
 pub struct ScenePaths(pub Vec<(String, Vec<[f32; 3]>)>);
 
+/// The strategy camera's lowest and highest eye height (`OVERVIEW_MIN_HEIGHT` and
+/// `OVERVIEW_MAX_HEIGHT` of `RTS_CFG.h`), the range a script's zoom level spans: level 0 is the lowest,
+/// 1 the highest, a level outside them ends at the nearer one (Armada II family; read from the
+/// executable, static).
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct ZoomHeights {
+    min: f32,
+    max: f32,
+}
+
+impl Default for ZoomHeights {
+    fn default() -> Self {
+        Self::from_cfg(None)
+    }
+}
+
+impl ZoomHeights {
+    /// The executable's compiled heights stand in for an entry the header lacks.
+    pub fn from_cfg(cfg: Option<&sta_assets::cfg_h::CfgH>) -> Self {
+        let value = |key| cfg.and_then(|c| c.f32(key)).filter(|v| v.is_finite());
+        Self { min: value("OVERVIEW_MIN_HEIGHT").unwrap_or(25.0), max: value("OVERVIEW_MAX_HEIGHT").unwrap_or(400.0) }
+    }
+
+    fn height(&self, level: f32) -> f32 {
+        (self.min + level * (self.max - self.min)).min(self.max).max(self.min)
+    }
+
+    /// The orbit distance that puts the eye at the level's height. The original zooms along a
+    /// parabola; here the pitch stays the player's, as for the player's own zoom. `None` for a view
+    /// too flat to have a height.
+    fn distance(&self, level: f32, pose: &Pose) -> Option<f32> {
+        let s = pose.pitch.sin();
+        (s > 0.05).then(|| ((self.height(level) - pose.focus.y) / s).max(1.0))
+    }
+}
+
+/// The replacements of one update, old unit to new one.
+type Replaced = [(EntityId, EntityId)];
+
 fn of(o: &Orbit) -> Pose {
     Pose { focus: o.focus, yaw: o.yaw, pitch: o.pitch, dist: o.dist }
 }
@@ -61,11 +101,15 @@ fn bevy(p: V3) -> Vec3 {
     crate::render::units::to_bevy([p[0] as f32, p[1] as f32, p[2] as f32])
 }
 
-/// A place in Bevy space, if it can be told (shots outside a cineractive).
-fn spot(s: &Spot, link: Option<&SimLink>, paths: &ScenePaths) -> Option<Vec3> {
+/// A place in Bevy space, if it can be told (shots outside a cineractive). A unit that is gone is
+/// where the unit that replaced it in this update is.
+fn spot(s: &Spot, link: Option<&SimLink>, paths: &ScenePaths, replaced: &Replaced) -> Option<Vec3> {
     match s {
         Spot::Entity(id) => {
-            let u = link?.curr().unit(*id)?;
+            let view = link?.curr();
+            let next = |id: &EntityId| replaced.iter().find(|(old, _)| old == id).map(|(_, new)| *new);
+            // At most one step per replacement, whatever the list holds.
+            let u = std::iter::successors(Some(*id), next).take(replaced.len() + 1).find_map(|id| view.unit(id))?;
             Some(crate::render::units::to_bevy(u.pos.to_f32()))
         }
         Spot::Position(p) => Some(crate::render::units::to_bevy(p.to_f32())),
@@ -100,6 +144,7 @@ pub fn consume(
     mut events: MessageReader<SimMsg>,
     link: Option<Res<SimLink>>,
     paths: Res<ScenePaths>,
+    heights: Res<ZoomHeights>,
     mut cam: ResMut<CinematicCamera>,
     mut unhandled: ResMut<Unhandled>,
     mut orbit: Query<&mut Orbit>,
@@ -113,7 +158,16 @@ pub fn consume(
     }
     // The script raised these on the tick before the view that carries them.
     let tick = link.as_deref().map_or(0, |l| l.curr().tick.saturating_sub(1));
-    for SimMsg(e) in events.read() {
+    let batch: Vec<&SimEvent> = events.read().map(|SimMsg(e)| e).collect();
+    // A replacement's event may come after the request that names the old unit.
+    let replaced: Vec<(EntityId, EntityId)> = batch
+        .iter()
+        .filter_map(|e| match e {
+            SimEvent::Replaced { old, new, .. } => Some((*old, *new)),
+            _ => None,
+        })
+        .collect();
+    for e in batch {
         // A frame that ran several ticks may never have seen the old unit where a shot asks for it: its
         // replacement stands in its place.
         if let SimEvent::Replaced { old, new, .. } = e {
@@ -145,7 +199,7 @@ pub fn consume(
             // scripts bracket shots in cineractive mode, and a hold nothing brackets would have
             // no end the player could count on.
             Presentation::Shot { from, at, .. } if !cam.locked => {
-                let (Some(f), Some(a)) = (spot(from, link.as_deref(), &paths), spot(at, link.as_deref(), &paths)) else {
+                let (Some(f), Some(a)) = (spot(from, link.as_deref(), &paths, &replaced), spot(at, link.as_deref(), &paths, &replaced)) else {
                     unhandled.note("Shot with a path spot or a vanished entity");
                     continue;
                 };
@@ -168,7 +222,7 @@ pub fn consume(
                     _ => None,
                 };
                 let height = cam.saved.as_ref().filter(|_| cam.locked).or(current.as_ref()).map(|c| c.focus.y);
-                let path_point = path_point.and_then(|s| spot(&s, link.as_deref(), &paths)).map(|mut at| {
+                let path_point = path_point.and_then(|s| spot(&s, link.as_deref(), &paths, &replaced)).map(|mut at| {
                     // Armada I takes the point's ground position only: the camera's height is its own
                     // (read from the executable, static; measured on the original).
                     if name == "A1.CenterCamera" {
@@ -177,7 +231,7 @@ pub fn consume(
                     at
                 });
                 let place = path_point.or_else(|| args.iter().find_map(|a| match a {
-                    Arg::Entity(id) => spot(&Spot::Entity(*id), link.as_deref(), &paths),
+                    Arg::Entity(id) => spot(&Spot::Entity(*id), link.as_deref(), &paths, &replaced),
                     // A place keeps the camera's current height: a script's `Vector(x, 0, z)` names
                     // the ground point, not a height (MMM's own handling not measured).
                     Arg::Position(p) => {
@@ -204,7 +258,28 @@ pub fn consume(
             Presentation::CameraOffset { .. } if !cam.locked => {
                 unhandled.note("CameraOffset outside a cineractive");
             }
-            Presentation::Call { name, .. } if name.ends_with(".SetCameraZoom") || name.ends_with(".CenterCamera") => {
+            Presentation::Call { name, args } if name == "A2.SetCameraZoom" => {
+                let level = args.iter().find_map(|a| match a {
+                    Arg::Num(v) => Some(v.to_f32()),
+                    _ => None,
+                });
+                // The strategy camera's zoom: during a cineractive the one behind it, as above.
+                let pose = if cam.locked { cam.saved } else { current };
+                match level.zip(pose).and_then(|(level, pose)| heights.distance(level, &pose)) {
+                    Some(dist) if cam.locked => {
+                        if let Some(saved) = cam.saved.as_mut() {
+                            saved.dist = dist;
+                        }
+                    }
+                    Some(dist) => {
+                        if let Some(mut o) = orbit.iter_mut().next() {
+                            o.dist = dist;
+                        }
+                    }
+                    None => unhandled.note(name),
+                }
+            }
+            Presentation::Call { name, .. } if name.ends_with(".CenterCamera") => {
                 unhandled.note(name);
             }
             _ => {}
@@ -258,6 +333,7 @@ impl Plugin for CinematicCameraPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CinematicCamera>()
             .init_resource::<ScenePaths>()
+            .init_resource::<ZoomHeights>()
             .init_resource::<Unhandled>()
             .add_message::<ScriptReply>()
             // After the map's pan and orbit systems, so the shot, not the player's input
@@ -386,11 +462,70 @@ mod tests {
     fn requests_it_cannot_place_are_listed_once() {
         let mut app = app();
         send(&mut app, Presentation::Shot { from: Spot::Path("p".into()), at: Spot::Position(sta_core::Vec3::ZERO), seconds: Fixed::ZERO });
-        send(&mut app, Presentation::Call { name: "A2.SetCameraZoom".into(), args: vec![Arg::Num(Fixed::from_int(2))] });
-        send(&mut app, Presentation::Call { name: "A2.SetCameraZoom".into(), args: vec![Arg::Num(Fixed::from_int(3))] });
+        for x in [2, 3] {
+            send(&mut app, Presentation::Call { name: "A2.CenterCamera".into(), args: vec![Arg::Entity(EntityId(x))] });
+        }
         let u = app.world().resource::<Unhandled>();
-        assert_eq!(u.count("A2.SetCameraZoom"), 2);
+        assert_eq!(u.count("A2.CenterCamera"), 2);
         assert!(!app.world().resource::<CinematicCamera>().locked);
+    }
+
+    fn zoom(level: f64) -> Presentation {
+        Presentation::Call { name: "A2.SetCameraZoom".into(), args: vec![Arg::Num(Fixed::from_f64(level))] }
+    }
+
+    /// The zoom level spans the header's lowest to highest camera height, clamped to them; the
+    /// focus and the angles stay the player's.
+    #[test]
+    fn a_scripts_zoom_level_sets_the_strategy_cameras_height() {
+        let mut app = app();
+        let cfg = sta_assets::cfg_h::CfgH::parse("float OVERVIEW_MIN_HEIGHT = 100.0;\nfloat OVERVIEW_MAX_HEIGHT = 500.0;\n");
+        app.insert_resource(ZoomHeights::from_cfg(Some(&cfg)));
+        let before = orbit(&mut app);
+        for (level, height) in [(0.0, 100.0), (0.5, 300.0), (1.0, 500.0), (-1.0, 100.0), (4.0, 500.0)] {
+            send(&mut app, zoom(level));
+            let o = orbit(&mut app);
+            assert!((camera_translation(&o).y - height).abs() < 0.1, "level {level}: {o:?}");
+            assert_eq!((o.focus, o.yaw, o.pitch), (before.focus, before.yaw, before.pitch));
+        }
+        assert!(app.world().resource::<Unhandled>().list().is_empty());
+    }
+
+    /// During a cineractive the zoom is the strategy camera's behind it: the shot is not touched,
+    /// and the camera comes back at the new height.
+    #[test]
+    fn a_zoom_during_a_cineractive_waits_for_its_end() {
+        let mut app = app();
+        send(&mut app, Presentation::Cineractive { on: true, skippable: false });
+        send(&mut app, Presentation::Shot { from: Spot::Position(sv(100, 20, 30)), at: Spot::Position(sta_core::Vec3::ZERO), seconds: Fixed::ZERO });
+        let shot = orbit(&mut app);
+        send(&mut app, zoom(1.0));
+        assert_eq!(orbit(&mut app), shot);
+        send(&mut app, Presentation::Cineractive { on: false, skippable: false });
+        let height = ZoomHeights::default().max;
+        assert!((camera_translation(&orbit(&mut app)).y - height).abs() < 0.1);
+    }
+
+    /// Outside a cutscene a move onto a unit replaced in the same update goes to its replacement,
+    /// whichever event came first.
+    #[test]
+    fn a_camera_move_follows_a_unit_replaced_in_the_same_update() {
+        let (old, new, from, at) = (EntityId(7), EntityId(9), sv(100, 50, 40), sv(300, 0, 200));
+        let refit = SimEvent::Replaced { old, new, select: true };
+        let shot = SimEvent::Present(Presentation::Shot { from: Spot::Position(from), at: Spot::Entity(old), seconds: Fixed::ZERO });
+        let center = SimEvent::Present(Presentation::Call { name: "A2.CenterCamera".into(), args: vec![Arg::Entity(old)] });
+        for request in [shot, center] {
+            for order in [[request.clone(), refit.clone()], [refit.clone(), request.clone()]] {
+                let mut app = linked();
+                feed(&mut app, 4, unit_at(new, at));
+                for e in order {
+                    app.world_mut().write_message(SimMsg(e));
+                }
+                app.update();
+                assert_eq!(orbit(&mut app).focus, crate::render::units::to_bevy(at.to_f32()));
+                assert!(app.world().resource::<Unhandled>().list().is_empty());
+            }
+        }
     }
 
     #[test]

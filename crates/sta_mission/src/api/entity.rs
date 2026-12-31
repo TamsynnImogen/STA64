@@ -626,7 +626,8 @@ impl UserData for Entity {
             let c = e.ctx.borrow();
             let Some(p) = player_of(&c, &p) else { return Ok(false) };
             let Some(id) = e.key.id() else { return Ok(false) };
-            Ok(c.sees(p, id))
+            // The player's own scan, not an ally's (read from the executable, static).
+            Ok(c.scans(p, id))
         });
         m.add_method("remove", |_, e, _: MultiValue| {
             e.remove();

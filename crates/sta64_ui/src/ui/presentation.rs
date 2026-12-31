@@ -732,8 +732,8 @@ pub fn consume(
             // A2 `SetObjectCullingDistance(d)`, `RestoreObjectCullingDistance()` and
             // `SetClippingDistance(d)`: the view's limits ([`crate::render::cull::ScriptView`]).
             Presentation::Call { name, args } if view.apply(name, args.first().and_then(num)) => {}
-            Presentation::Call { name, args } if name.starts_with("A1.") && BridgeScene::from_call(name, args).is_some() => {
-                bridge.write(BridgeScene::from_call(name, args).unwrap());
+            Presentation::Call { name, args } if let Some(scene) = BridgeScene::from_call(name, args) => {
+                bridge.write(scene);
             }
             Presentation::Call { name, .. } if matches!(name.split_once('.').map_or("", |x| x.1), "CenterCamera" | "SetCameraZoom" | "CineractiveConstantSpeed" | "CineractiveCameraOffset" | "CineractiveShot" | "CineractiveTargetOffset" | "CineractiveShotTrackLeft" | "SetPathSegmentSpeedModifier") => {}
             // A2 `PlayMusic(script, file, dont_wait)`: the engine's audio overlay numbers music and
