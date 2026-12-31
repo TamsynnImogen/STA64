@@ -235,7 +235,7 @@ impl UserData for Map {
         m.add_method("getVisibility", |_, map, (pos, player): (Value, Value)| {
             let at = super::point_of(&map.0, &pos);
             let mut c = map.0.borrow_mut();
-            let (Some((x, _, z)), Some(seat)) = (at, super::player_of(&c, &player)) else {
+            let (Some((x, _, z)), Some(seat)) = (at, super::player::player_of(&c, &player)) else {
                 return Err(mlua::Error::runtime("Map:getVisibility requires (position, Player)"));
             };
             let answer = super::script_sight::visibility(&mut c, x, z, seat);
