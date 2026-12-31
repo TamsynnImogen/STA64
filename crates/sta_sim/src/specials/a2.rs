@@ -107,7 +107,8 @@ struct Shot {
     at: Vec3,
     expires: Tick,
     /// A transwarp drive launched at an object that the caster follows to the jump
-    /// ([`DriveAtAnObject::FollowsIt`]); `EntityId::NONE` for every other shot.
+    /// ([`DriveAtAnObject::FollowsIt`]), or the unit a computer player's point shot follows; `EntityId::NONE` for
+    /// every other shot.
     aim: EntityId,
 }
 
@@ -526,6 +527,18 @@ impl State {
                         _ => false,
                     }
             })
+    }
+
+    /// How many shots are on their way.
+    pub(super) fn shots_flying(&self) -> usize {
+        self.shots.len()
+    }
+
+    /// Every shot at a point but the first `before` follows `unit`: those launched since [`Self::shots_flying`] said so.
+    pub(super) fn follow_from(&mut self, before: usize, unit: EntityId) {
+        for shot in self.shots.iter_mut().skip(before).filter(|shot| shot.target == EntityId(0)) {
+            shot.aim = unit;
+        }
     }
 
     pub(crate) fn remove_entity(&mut self, id: EntityId) {

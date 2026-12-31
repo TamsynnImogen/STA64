@@ -1,4 +1,4 @@
-//! Two jobs the Armada II family engine gives a computer player outside its strategic
+//! Three jobs the Armada II family engine gives a computer player outside its strategic
 //! planner (#2050; read from the executables and hooks, static: stock Armada II, Fleet
 //! Operations 3.x and 4.0 and Roots run the same code, and no FleetOpsHook patches it).
 //!
@@ -10,6 +10,8 @@
 //!   usual. The seat's scouts on the scout order (these and the explore fleets') roam the map at
 //!   the plan's `scoutRandomlyRatio` (`sta_sim::orders::a2_scout`), which the seat sends whenever
 //!   the plan in force changes it.
+//! - **Colonising.** Each idle colony ship is sent to a planet nobody holds, and outside missions, if it can
+//!   cleanse, to another side's ([`SkirmishController::idle_colony_ships`]).
 //! - **Resource recycling.** Every simulation step, each finished shipyard or starbase whose
 //!   ODF has the `RECYCLER` command flag and a positive `recycleExchangeRate` changes one lot
 //!   of 100 when the stock is lopsided: metal into dilithium when metal is above 1200 and
@@ -23,10 +25,12 @@
 use sta_content::Profile;
 use sta_core::{EntityId, Fixed};
 use sta_sim::command::{Command, CommandKind, Order, ScoutPlan, TradeResource};
+use sta_sim::colony;
+use sta_sim::view::Relation;
 use sta_sim::view::{PlayerView, UnitFlags, WorldView};
 use sta_sim::world::EntityKind;
 
-use super::{BTreeSet, Own, OrderKey, SkirmishController, finished};
+use super::{BTreeSet, Own, OrderKey, SkirmishController, dist, finished};
 
 /// Stock above which a resource is worth changing (read from the executable, static).
 const RECYCLE_PLENTY: i32 = 1200;
@@ -36,6 +40,8 @@ const RECYCLE_SHORT: i32 = 100;
 const RECYCLE_RATIO: i32 = 5;
 /// What one change gives.
 const RECYCLE_LOT: i32 = 100;
+/// How much further away a planet of another side counts for a colony ship (read from the executable, static).
+const FOREIGN_PLANET: i32 = 50_000;
 /// The stock slots of [`PlayerView::resources`].
 const DILITHIUM: usize = 0;
 const METAL: usize = 2;
@@ -91,9 +97,8 @@ impl SkirmishController {
                 scouts.insert(unit.id);
                 // A computer player's scout gets its scouting order only once it is idle, which for a new ship is after it has
                 // left its yard and reached the rally point; its first point is where it then stands (Armada II family; read
-                // from the executables, static). Idle is one that stands still, but for the step its yard finishes it: it has no
-                // speed yet then.
-                if self.just_spawned.contains(&unit.id) || view.unit(unit.id).is_none_or(|u| u.speed != Fixed::ZERO) {
+                // from the executables, static).
+                if view.is_busy(unit.id) {
                     continue;
                 }
                 self.reserve(view, unit.id, out);
@@ -104,6 +109,55 @@ impl SkirmishController {
             }
         }
         scouts
+    }
+
+    /// Every period, each idle colony ship of the seat is sent to colonise a planet, in every kind of game and
+    /// whether the seat's strategy runs or not: the nearest, one of another side counting 50000 further away. The
+    /// engine goes through the planets in the order they came into the world and lets a dangerous one (the strategic
+    /// map holds a threat there) replace only another dangerous one, a safe one any that is further away.
+    pub(crate) fn idle_colony_ships(&mut self, view: &WorldView, out: &mut Vec<Command>) {
+        if !self.a2_family() || !view.tick.is_multiple_of(self.period) {
+            return;
+        }
+        let (db, seat) = (std::sync::Arc::clone(&self.cfg.content), self.cfg.player);
+        let Some(me) = view.player(seat) else { return };
+        let mut taken: BTreeSet<EntityId> = view.colonies.iter().filter(|row| row.colonizer.is_some()).map(|row| row.id).collect();
+        let mut going = Vec::new();
+        for ship in view.units.iter().filter(|unit| unit.owner == seat && finished(unit) && !unit.flags.contains(UnitFlags::DYING)) {
+            let Some(def) = db.unit(ship.def).filter(|def| def.movement.max_speed > Fixed::ZERO && colony::is_colony_ship(&db, def)) else { continue };
+            if view.is_special_forces(ship.id) || view.is_retreating(ship.id) || view.is_busy(ship.id) {
+                continue;
+            }
+            let mut best: Option<(bool, Fixed, EntityId)> = None;
+            for planet in &view.units {
+                if planet.owner == seat || planet.flags.contains(UnitFlags::DYING) || taken.contains(&planet.id)
+                    || !db.unit(planet.def).is_some_and(|def| colony::is_colonizable_planet(&db, def))
+                {
+                    continue;
+                }
+                let mut away = dist(ship.pos, planet.pos);
+                if view.player(planet.owner).is_some() {
+                    if !self.instant_action || !colony::can_cleanse(&db, def) || me.relations.contains(&(planet.owner, Relation::Ally)) {
+                        continue;
+                    }
+                    away = away + Fixed::from_int(FOREIGN_PLANET);
+                }
+                let danger = self.strategic.as_ref().is_some_and(|map| map.threat_at(planet.pos) > Fixed::ONE);
+                let (best_danger, best_away) = best.map_or((true, None), |(danger, away, _)| (danger, Some(away)));
+                if (danger == best_danger || !danger) && best_away.is_none_or(|best| away < best) {
+                    best = Some((danger, away, planet.id));
+                }
+            }
+            if let Some((.., planet)) = best {
+                // Two ships of one step do not go for the same planet: the order of the second would be refused.
+                taken.insert(planet);
+                going.push((ship.id, planet));
+            }
+        }
+        for (ship, planet) in going {
+            self.orders.remove(&ship);
+            self.issue(view.tick, out, vec![ship], Order::Colonize { units: vec![ship], planet }, None, None);
+        }
     }
 
     /// The recycling of one planning period: as many steps as the period has ticks, each

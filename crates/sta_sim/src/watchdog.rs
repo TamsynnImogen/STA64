@@ -35,7 +35,8 @@
 //! - **End**: [`GIVE_UP`] (40 s) after the last replan with no progress the order
 //!   ends, with its target and queued legs cleared (as a Stop does) and
 //!   [`SimEvent::OrderAbandoned`] raised ([`SimEvent::OrderBlocked`] too
-//!   unless it already was). A craft the planner never measured ends after
+//!   unless it already was). A formation flies on its leader's order, so the
+//!   end of the leader's order is reported for every member. A craft the planner never measured ends after
 //!   both windows together.
 //!
 //! **Exemptions.** A craft that legitimately waits keeps its order: a tick it
@@ -834,6 +835,10 @@ impl Sim {
     /// End the order of `id`; `reported`: whether [`SimEvent::OrderBlocked`] was raised for it.
     fn end_order(&mut self, id: EntityId, reported: bool) {
         let news = self.end_is_news(id);
+        // The members of a formation this craft leads fly on its order.
+        let led: Vec<EntityId> = self.groups.of_entity(id)
+            .filter(|g| g.mode == crate::command::MoveMode::Formation && g.leader == id)
+            .map(|g| g.members.iter().map(|m| m.entity).filter(|&m| m != id).collect()).unwrap_or_default();
         // A watched attack that cannot get at its enemy is over.
         let given_up = self.watchdog.closing.get(id).map(|c| c.enemy);
         let mut before = self.watchdog.given_up.remove(id).unwrap_or_default();
@@ -878,6 +883,7 @@ impl Sim {
             u.target = None;
         }
         self.events.push(SimEvent::OrderAbandoned { id });
+        self.events.extend(led.into_iter().map(|id| SimEvent::OrderAbandoned { id }));
         if !reported {
             self.events.push(SimEvent::OrderBlocked { id });
         }

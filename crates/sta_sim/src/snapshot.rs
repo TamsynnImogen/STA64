@@ -841,7 +841,7 @@ impl Sim {
         // is written below or listed as not saved, with the reason. The subsystems do the same where
         // they make their records.
         let Sim {
-            tick, clock, rng, units, labels, craft_names, players, ai_seats, plan_skips_tech, base_sites,
+            tick, clock, rng, units, labels, craft_names, players, ai_seats, plan_skips_tech, ai_levels, base_sites,
             idle_seats, scripted_mission, content, directors_cut, a1_maneuvers, match_warp_off,
             map_depth, starts, regions, bounds, confinement, perception, events, weapons, movement, economy,
             production, victory, collect_latinum, match_flags, a1_hero_flags, planet_majority,
@@ -1080,6 +1080,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.groups.filed().collect::<Vec<_>>()).expect("snapshot serialises"));
         // Appended in the development format: the craft flying over stations.
         out.extend(postcard::to_allocvec(&over_stations.rows()).expect("snapshot serialises"));
+        // Appended in the development format: the computer seats' levels.
+        out.extend(postcard::to_allocvec(ai_levels).expect("snapshot serialises"));
         let quad_overrides: Vec<_> = entities.iter().filter_map(|unit|
             Some((unit.id, unit.shields.instance_template()?))).collect();
         if !quad_overrides.is_empty() {
@@ -1967,6 +1969,15 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the computer seats' levels (`ai_handicap::levels_of`).
+        let (ai_levels, rest): (crate::ai_handicap::Levels, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        if ai_levels.windows(2).any(|w| w[0].0 >= w[1].0) || ai_levels.iter().any(|(p, _)| !b.players.iter().any(|(q, _)| p == q)) {
+            return Err(corrupt("computer players' levels"));
+        }
         let quad_overrides: Vec<(EntityId, [Fixed; 4])> = if let Some(data) = rest.strip_prefix(b"QCAP").filter(|_| format > PRE_DEV_FORMAT) {
             let (rows, tail): (Vec<(EntityId, [Fixed; 4])>, _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
             if !tail.is_empty() || rows.is_empty() || rows.windows(2).any(|r| r[0].0 >= r[1].0) {
@@ -2382,6 +2393,7 @@ impl Sim {
             players: b.players,
             ai_seats: b.ai_seats,
             plan_skips_tech,
+            ai_levels,
             base_sites,
             threat_peaks,
             retreat_spots: Default::default(),

@@ -220,10 +220,10 @@ fn goto_with_the_warp_flag_is_a_warp_move_on_the_first_leg() {
     assert_eq!(
         orders(&commands),
         vec![
-            (PlayerId(0), Order::MoveWarp { units: vec![a], to: at(10), queue: false }),
+            (PlayerId(0), Order::MoveWarp { units: vec![a], to: at(10), queue: false, mode: None }),
             (PlayerId(0), Order::Move { units: vec![a], to: at(20), queue: true, mode: None }),
             (PlayerId(0), Order::Move { units: vec![a], to: at(30), queue: true, mode: None }),
-            (PlayerId(0), Order::MoveWarp { units: vec![a], to: at(100), queue: false }),
+            (PlayerId(0), Order::MoveWarp { units: vec![a], to: at(100), queue: false, mode: None }),
         ]
     );
 }
@@ -691,7 +691,7 @@ fn command_calls_give_the_commands_that_ignore_their_target() {
             p0(Order::SearchAndDestroy { units: vec![a] }),
             p0(Order::Repair { units: vec![a], yard: None }),
             p0(Order::Alert { units: vec![a], level: AlertState::Yellow }),
-            p0(Order::MoveWarp { units: vec![a], to: at(100), queue: false }),
+            p0(Order::MoveWarp { units: vec![a], to: at(100), queue: false, mode: None }),
             p0(Order::Autonomy { units: vec![a], kind: AutonomyKind::SpecialWeapon, level: AutonomyLevel::High }),
             p0(Order::Stop { units: vec![a] }),
         ]

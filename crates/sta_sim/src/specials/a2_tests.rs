@@ -4210,3 +4210,72 @@ fn a_special_cast_at_a_point_never_misses() {
         assert!(sim.units.get(caster).unwrap().pos.x > fixed(100), "{profile:?}");
     }
 }
+
+/// A technology assimilation beam takes the first `assimilatable` special in mount order, one that is available to the
+/// target and the caster lacks, as a computer player's score for it reckons (Armada II family).
+#[test]
+fn the_tech_beam_takes_the_first_weapon_available_to_its_target() {
+    use sta_content::stock_special::{Beam, StockSpecial};
+    let pods = ["pod_a", "pod_b", "pod_c", "pod_d"];
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for first in 0..pods.len() {
+            for listed in [true, false] {
+                let mounts: Vec<&str> = (0..pods.len()).map(|i| pods[(first + i) % pods.len()]).collect();
+                let beam = special("copy_beam", A2Effect::Stock(StockSpecial::Beam {
+                    effect: Beam::TechAssimilation { time: 2 }, drain: Fixed::ZERO, reach: fixed(200),
+                }), A2Target::Entity, false);
+                let mut cube = ship("carrier", &["copy_beam"]);
+                cube.stats.max_extra_weapons = Some(1);
+                let mut builder = ContentDb::builder().profile(profile).unit(cube).unit(ship("target", &mounts)).weapon(beam);
+                for name in pods {
+                    let mut pod = special(name, A2Effect::Damage, A2Target::Entity, false);
+                    pod.assimilatable = Some("pod".into());
+                    builder = builder.weapon(pod);
+                }
+                // The first mount waits for a laboratory nobody has, unless `listed`.
+                let tree: String = std::iter::once("copy_beam.odf 0\n".to_owned())
+                    .chain(mounts.iter().enumerate().map(|(i, name)| {
+                        if i == 0 && !listed { format!("{name}.odf 1 laboratory.odf\n") } else { format!("{name}.odf 0\n") }
+                    })).collect();
+                let db = builder.unit(ship("laboratory", &[])).build().unwrap().with_tech_tree(sta_content::TechTree::parse("fixture.tt", &tree).0);
+                let mut sim = setup(db);
+                let carrier = spawn(&mut sim, "carrier", 0, 0);
+                let target = spawn(&mut sim, "target", 1, 50);
+                sim.step(&[cast(0, carrier, 0, Target::Entity(target))]);
+                for _ in 0..4 { sim.step(&[]); }
+                let taken = sim.content.as_ref().unwrap().key(mounts[usize::from(!listed)]).unwrap();
+                assert_eq!(sim.view().a1_specials.assimilated, [(carrier, taken)], "{profile:?} {mounts:?} listed {listed}");
+            }
+        }
+    }
+}
+
+/// A shield-sharing technology weapon has something to hand on only while an own craft with room lacks a weapon the
+/// donor took.
+#[test]
+fn technology_is_shared_only_with_a_craft_that_lacks_it() {
+    use sta_content::stock_special::{Beam, StockSpecial};
+    let beam = special("copy_beam", A2Effect::Stock(StockSpecial::Beam {
+        effect: Beam::TechAssimilation { time: 2 }, drain: Fixed::ZERO, reach: fixed(200),
+    }), A2Target::Entity, false);
+    let mut pod = special("pod", A2Effect::Damage, A2Target::Entity, false);
+    pod.assimilatable = Some("pod".into());
+    let mut cube = ship("carrier", &["copy_beam"]);
+    cube.stats.max_extra_weapons = Some(1);
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(cube).unit(ship("target", &["pod"])).weapon(beam).weapon(pod).build().unwrap();
+    let mut sim = setup(db);
+    let donor = spawn(&mut sim, "carrier", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 50);
+    let shares = |sim: &Sim| sim.shares_technology(sim.content.as_deref().unwrap(), PlayerId(0), donor);
+    spawn(&mut sim, "target", 0, -100);
+    assert!(!shares(&sim), "nothing taken yet");
+    sim.step(&[cast(0, donor, 0, Target::Entity(target))]);
+    for _ in 0..4 { sim.step(&[]); }
+    assert!(!shares(&sim), "no other craft has room");
+    let other = spawn(&mut sim, "carrier", 0, -50);
+    assert!(shares(&sim));
+    sim.step(&[cast(0, other, 0, Target::Entity(target))]);
+    for _ in 0..4 { sim.step(&[]); }
+    assert!(!shares(&sim), "the other one has it by now");
+}

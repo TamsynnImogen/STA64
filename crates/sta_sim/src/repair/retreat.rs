@@ -112,7 +112,7 @@ impl Sim {
         let start = flat(pos, to).1;
         if start <= RALLY_ARRIVED_RANGE {
             self.retreat_spots.take(id, RetreatSpot { site, at: pos, start, parked: true });
-        } else if self.apply_scripted(owner, &Order::MoveWarp { units: vec![id], to, queue: false }) {
+        } else if self.apply_scripted(owner, &Order::MoveWarp { units: vec![id], to, queue: false, mode: None }) {
             self.weapons.stop_attack(&self.units, owner, &[id]);
             // As on the trip to a yard ([`Sim::apply_repair`]): a group must not follow its leader home.
             self.leave_group(id);

@@ -827,7 +827,8 @@ A few tests keep a unit from choosing:
 
 - A station with no attack under way chooses only for a computer player. Stock
   Armada II lets only a sensor array (`classLabel = "sensor"`) through;
-  Fleet Operations 3.x and 4.0 and Roots let every station through. A human
+  Fleet Operations 3.x and 4.0 and Roots let every station through. Such a
+  station does not ask its special-weapon autonomy. A human
   player's stations choose only while attacking, whatever their autonomy.
 - A unit with a special already switched on or running (a regeneration, a
   sustained beam, a speed boost, and so on) chooses none, unless that special
@@ -842,6 +843,9 @@ the best score above zero is cast. A weapon with `targetAlliedCraft = 1` looks
 at two allies, the one with the lowest shield fraction and then the one with the
 most shield points; any other weapon, unless it sets `targetEnemyCraft = 0`,
 looks at three enemies: the most threatening, the most shielded and the nearest.
+The picks leave out an enemy marked as invalid for the team, unless the weapon
+sets `ignoreValidAsTarget = 1`. A special at an enemy scores only with the
+enemy's centre within its `range`, though its shot reaches the hull.
 On equal scores the earlier candidate wins. A team's waiting cast favours a
 badly damaged caster, and a caster under an attack order unless the cast is at
 a position. In Roots the weakest-ally pick passes over
@@ -855,8 +859,10 @@ Armada II game:
   remodulation with `needTarget = 0` scores, and is cast on, its own carrier
   under the same test; the other games never cast it.
 - A technology assimilation beam scores the target's `intrinsicValue` when the
-  target carries a weapon with `assimilatable` that the caster does not hold,
-  while the caster has fewer taken weapons than its `maxExtraWeapons`.
+  target carries a special with `assimilatable` that its own side has the
+  technology for and the caster does not hold, while the caster has fewer taken
+  weapons than its `maxExtraWeapons`. The beam takes the first such weapon in
+  the order of the target's hardpoints.
 - A holding beam, in stock Armada II and Fleet Operations 3.x, scores the
   target's shield fraction times its `intrinsicValue`, more for a target with
   little crew left: a target with its shields down is never held. It scores
@@ -877,6 +883,21 @@ game:
   of up to a half.
 - A micro drain (`micro` ordnance) scores a quarter for each assessed enemy, at
   most 1.
+- An ion storm without `AItargetLocation` scores 1 at a station. At a craft it
+  needs three assessed enemies and weighs the enemies' `attackPower` against
+  the allies', plus a random part of up to a half.
+- A cloak enhancer scores 0.3 for each cloaked ally, a weapon enhancer and a
+  sensor scrambler the enemies' `attackPower` over the allies', at most 1. All
+  three need three tenths of the special energy, the scrambler also an enemy
+  near.
+- The quantum effect is for a ship outnumbered.
+- A self-destruct is the last resort: hull and crew nearly gone, engines dead,
+  more enemies than allies near, and never a hero.
+- A shield-sharing technology weapon (`techassim`) scores a half while another
+  craft of the player has room for a weapon the ship took and lacks it.
+
+A special with a position target that is chosen for a unit is aimed at the unit
+and its shot follows the unit.
 
 An area launcher (`areacannon`, `areamissile`) with `needTarget = 0` is chosen
 only while the nearest assessed enemy, surface to surface, is within its

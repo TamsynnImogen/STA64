@@ -104,7 +104,7 @@ fn run(db: &Arc<ContentDb>, ships: &[Ship], target: (f32, f32), way: Way, warp: 
         .collect();
     let start: Vec<(f32, f32)> = ids.iter().map(|&id| xz(sim.unit(id).unwrap().pos)).collect();
     let centre = (start.iter().map(|p| p.0).sum::<f32>() / start.len() as f32, start.iter().map(|p| p.1).sum::<f32>() / start.len() as f32);
-    let order = |units: Vec<EntityId>, to: Vec3| if warp { Order::MoveWarp { units, to, queue: false } } else { Order::Move { units, to, queue: false, mode: None } };
+    let order = |units: Vec<EntityId>, to: Vec3| if warp { Order::MoveWarp { units, to, queue: false, mode: None } } else { Order::Move { units, to, queue: false, mode: None } };
     let cmds: Vec<Command> = match way {
         Way::PerShip => ids
             .iter()

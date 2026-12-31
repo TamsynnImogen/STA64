@@ -176,7 +176,7 @@ mod tests {
         let mut sim = approach_tests::sim_with(db.clone());
         let ship = db.key("st_destroy").unwrap();
         let ids: Vec<EntityId> = (0..3).map(|i| sim.spawn_def(ship, PlayerId(1), v(i * 150, 0), (Fixed::ZERO, Fixed::ONE)).unwrap()).collect();
-        let order = Order::MoveWarp { units: ids.clone(), to: v(0, 60_000), queue: false };
+        let order = Order::MoveWarp { units: ids.clone(), to: v(0, 60_000), queue: false, mode: None };
         sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(order) }]);
         for g in &mut sim.groups.groups {
             g.mode = MoveMode::Formation;
@@ -218,7 +218,7 @@ mod tests {
         let mut sim = approach_tests::sim_with(db.clone());
         let ship = db.key("st_destroy").unwrap();
         let ids: Vec<EntityId> = (0..3).map(|i| sim.spawn_def(ship, PlayerId(1), v(i * 150, -i * 400), (Fixed::ZERO, Fixed::ONE)).unwrap()).collect();
-        let order = Order::MoveWarp { units: ids.clone(), to: v(0, 7_500), queue: false };
+        let order = Order::MoveWarp { units: ids.clone(), to: v(0, 7_500), queue: false, mode: None };
         sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(order) }]);
         for g in &mut sim.groups.groups {
             g.mode = MoveMode::Formation;
@@ -270,12 +270,12 @@ mod tests {
         let cmd = |seq, o| Command { player: PlayerId(1), seq, kind: CommandKind::Order(o) };
         let out = sim.step(&[
             cmd(1, Order::Move { units: ids[..2].to_vec(), to: v(0, 5000), queue: false, mode: None }),
-            cmd(2, Order::MoveWarp { units: vec![ids[2]], to: v(0, 9000), queue: false }),
+            cmd(2, Order::MoveWarp { units: vec![ids[2]], to: v(0, 9000), queue: false, mode: None }),
         ]);
         let ordered: Vec<_> = out.events.iter().filter(|e| matches!(e, crate::SimEvent::Ordered { .. })).collect();
         assert_eq!(ordered, [&crate::SimEvent::Ordered { units: vec![ids[2]], player: PlayerId(1), seq: 2, kind: crate::OrderedKind::MoveWarp, by_script: false }], "a group move raises nothing");
         // The same seat and seq again, this time a script's move in the seat's name: told apart.
-        let out = sim.step(&[Command { player: PlayerId(1), seq: 2, kind: CommandKind::ScriptOrder(Order::MoveWarp { units: vec![ids[2]], to: v(0, 9500), queue: false }) }]);
+        let out = sim.step(&[Command { player: PlayerId(1), seq: 2, kind: CommandKind::ScriptOrder(Order::MoveWarp { units: vec![ids[2]], to: v(0, 9500), queue: false, mode: None }) }]);
         assert!(out.events.contains(&crate::SimEvent::Ordered { units: vec![ids[2]], player: PlayerId(1), seq: 2, kind: crate::OrderedKind::MoveWarp, by_script: true }));
         let leader = sim.groups.of_entity(ids[0]).unwrap().leader;
         let out = sim.step(&[cmd(3, Order::Attack { units: vec![ids[2]], target: foe })]);
