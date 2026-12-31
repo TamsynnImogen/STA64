@@ -421,18 +421,20 @@ fn a_siege_fleets_spotter_cloaks_when_it_can() {
     }
 }
 
-/// The formation a fleet flies in is the content's file of the engine's number: 1 for a siege, 2 for the others. A
+/// The formation a fleet flies in is the content's file of the engine's number: 1 for a siege, 2 for the others;
+/// content without formation files gets no formation order. A
 /// ship on its own takes none.
 #[test]
 fn a_fleet_flies_in_the_formation_of_its_kind() {
     let numbers = [FleetKind::Siege, FleetKind::Attack, FleetKind::Defend, FleetKind::Explore].map(FleetKind::formation);
     assert_eq!(numbers, [1, 2, 2, 2]);
-    let db = content(Profile::Sta2Classic);
-    for (ships, formed) in [(&[1u32][..], false), (&[1, 2], true)] {
-        let mut ai = controller(&db, "", false);
+    let without_files = content(Profile::Sta2Classic);
+    let with_files = Arc::new((*without_files).clone().with_formations(sta_content::fake::formations()));
+    for (db, ships, formed) in [(&with_files, &[1u32][..], false), (&with_files, &[1, 2], true), (&without_files, &[1, 2], false)] {
+        let mut ai = controller(db, "", false);
         found(&mut ai, FleetKind::Defend, ships, at(0, 0));
         let units = [(1, ME, "fx_frigate", at(-3000, 0)), (2, ME, "fx_frigate", at(-2900, 0))];
-        let sent = fleet_step(&mut ai, &db, 0, &units, &[]);
+        let sent = fleet_step(&mut ai, db, 0, &units, &[]);
         assert_eq!(sent.iter().any(|o| matches!(o, Order::Formation { .. })), formed, "{sent:?}");
     }
 }
