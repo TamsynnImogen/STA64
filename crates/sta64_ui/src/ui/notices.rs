@@ -1498,6 +1498,12 @@ mod tests {
             assert!(lines(&[]).is_empty(), "{profile:?}");
             assert_eq!(lines(&[2]), when("Player 2 eliminated"), "{profile:?}");
             assert_eq!(lines(&[]), when("Player 2 is back in the match"), "{profile:?}");
+            // A match about flags has its own rule for who is out.
+            world.lock().unwrap().match_flags = vec![(PlayerId(1), sta_sim::EntityId(1))];
+            assert!(lines(&[2]).is_empty(), "{profile:?}");
+            assert!(lines(&[]).is_empty(), "{profile:?}");
+            world.lock().unwrap().match_flags.clear();
+            assert!(lines(&[]).is_empty(), "{profile:?}");
             assert_eq!(lines(&[1]), when("You have been eliminated"), "{profile:?}");
             // Nobody is in play any more: nothing is said or taken back.
             assert!(lines(&[1, 2, 3]).is_empty(), "{profile:?}");
