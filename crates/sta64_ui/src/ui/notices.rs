@@ -1175,7 +1175,7 @@ impl Plugin for NoticePlugin {
             .add_observer(on_over)
             .add_observer(on_out)
             .add_systems(Startup, (spawn_roots, super::tooltip_frame::spawn_root))
-            .add_systems(Update, ((stranded_notices.after(crate::ui::presentation::consume), events_to_notices, engines_offline_hint, event_texts, collect).chain().in_set(crate::app::UiStep::Notices), age, retheme, tip_cfg_colours, load_tip_delays, unit_tip, (draw_notices, draw_chat, draw_tip), stock_tip_box, super::tooltip_frame::draw_frame).chain().in_set(GameSet::Ui).after(ProfileSync))
+            .add_systems(Update, ((stranded_notices.after(crate::ui::presentation::consume), events_to_notices, ownership_notices, engines_offline_hint, event_texts, collect).chain().in_set(crate::app::UiStep::Notices), age, retheme, tip_cfg_colours, load_tip_delays, unit_tip, (draw_notices, draw_chat, draw_tip), stock_tip_box, super::tooltip_frame::draw_frame).chain().in_set(GameSet::Ui).after(ProfileSync))
             .add_systems(PostUpdate, position_tip.after(bevy::ui::UiSystems::Layout).before(bevy::ui::UiSystems::PostLayout));
     }
 }
@@ -1236,6 +1236,40 @@ mod tests {
         let shown: Vec<_> = texts(&mut app).into_iter().filter(|t| !t.is_empty()).collect();
         assert!(shown.is_empty(), "{shown:?}");
         assert!(app.world().resource::<ChatLog>().lines.is_empty());
+    }
+
+    #[test]
+    fn a_unit_that_changes_hands_shows_as_lost_or_captured() {
+        /// Units 1 (the player's) and 3 change hands at tick 3.
+        struct Swapped(ScriptedSource);
+        impl sta_sim::WorldSource for Swapped {
+            fn step(&mut self, commands: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
+                let mut out = self.0.step(commands);
+                out.view = self.view();
+                out
+            }
+            fn view(&self) -> std::sync::Arc<sta_sim::WorldView> {
+                let mut view = self.0.view();
+                if view.tick >= 3 {
+                    for u in &mut std::sync::Arc::make_mut(&mut view).units {
+                        u.owner = PlayerId(3 - u.owner.0);
+                    }
+                }
+                view
+            }
+        }
+        let timeline = "{ units: [
+            { id: 1, owner: 1, hull: 100, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] },
+            { id: 3, owner: 2, hull: 100, rails: [{ at: 0, pos: { x: 90, y: 0, z: 0 } }] },
+        ] }";
+        let source = ScriptedSource::from_json5(timeline, &sta_content::ContentDb::builder().build().unwrap()).unwrap();
+        let mut app = rig();
+        app.insert_resource(SimLink::new(Box::new(Swapped(source)), Box::new(LocalRouter::new()), PlayerId(1)));
+        for _ in 0..10 {
+            app.update();
+        }
+        let lines: Vec<_> = app.world().resource::<ChatLog>().lines.iter().map(|line| line.text.clone()).collect();
+        assert_eq!(lines, ["Unit lost to another player", "Unit captured"], "once each");
     }
 
     #[test]

@@ -104,7 +104,7 @@ use crate::group::formation_move::flat_dist_xz;
 use crate::world::{EntityKind, Table};
 use crate::{Sim, SimEvent, TICK_HZ};
 
-/// How far from its goal a move that ends at the nearest point it can reach is told to the player (STA64's choice):
+/// How far from its goal a move that ends at the nearest point it can reach is told to the player (STA64's own interim choice, not measured):
 /// a click just inside a field or beside a station is not worth a word.
 pub(crate) const SHORT_OF_GOAL: Fixed = Fixed::from_int(300);
 
@@ -118,6 +118,8 @@ const REPLANS: u8 = 2;
 pub(crate) const LEAVE_FILE: u64 = 10 * TICK_HZ as u64;
 /// Ticks with no progress after the replan before the order ends: 40 s.
 pub(crate) const GIVE_UP: u64 = 40 * TICK_HZ as u64;
+/// Ticks an attack goes on without headway before it ends: a minute (STA64's own interim choice, not measured).
+const ATTACK_GIVES_UP: u64 = REPLAN + GIVE_UP;
 /// Ticks before a craft whose goal the planner's second look (`nav`, narrow ways) did not reach
 /// gets another one: 5 s. A look costs a grid, and near a solid that moves it would otherwise be
 /// repeated every tick.
@@ -720,7 +722,7 @@ impl Sim {
                 self.watchdog.excuse(id, tick);
             }
             // Not asked for a target: the flight model drops one it takes for reached, and the approach sets it again.
-            if self.watchdog.closing.get(id).is_some_and(|c| tick.saturating_sub(c.since) >= REPLAN + GIVE_UP) {
+            if self.watchdog.closing.get(id).is_some_and(|c| tick.saturating_sub(c.since) >= ATTACK_GIVES_UP) {
                 ended.push((id, self.watchdog.row(id).is_some_and(|r| r.reported)));
                 continue;
             }
