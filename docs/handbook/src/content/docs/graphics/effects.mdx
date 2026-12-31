@@ -565,6 +565,16 @@ same. In Armada I a shipyard rests on its first key until its first build ends,
 then goes to the last key whenever a build finishes or is cancelled, and back
 when the next one starts.
 
+A ship or station of an original game keeps its model's repeating motion (a
+turning dish, a ring) still on its first key unless its ODF says otherwise:
+`animation = 2` loops every track of the model, `animation = 1` plays them once
+when the unit is finished and holds the last key, and 0, 3 or no key rests them.
+Any other value loops. A station that takes freighters loops while one is docked.
+The rocks of an asteroid field always loop. A model that is no unit (an effect,
+a shot, the model viewer) loops as well, and so does every unit in STA64's own
+profile. The same in Armada I, Armada II, Fleet Operations and Roots; read from
+the executables, not measured.
+
 ### Shot and object lights
 
 In the Stock look an ordnance that sets `lightColor` lights the ships and

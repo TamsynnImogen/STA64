@@ -1,8 +1,9 @@
 feature = "sod.mesh.alternate"
-what = "Second texture name for an assimilated craft, else the first name with the suffix `_b`"
-code = ["crates/sta64_render/src/render/model_scene.rs", "crates/a2fmt/src/sod.rs", "crates/sta_assets/src/lib.rs", "crates/sta64_render/src/render/textures.rs"]
+what = "Second picture of a mesh on an assimilated craft: the one the file names, else the first name with the suffix `_b`; the first stays where no such picture exists"
+code = ["crates/sta64_render/src/render/model_scene.rs", "crates/sta64_render/src/render/model_scene/rules.rs", "crates/sta64_render/src/render/units/assimilated.rs", "crates/sta_assets/src/model.rs", "crates/sta64_render/src/render/textures.rs"]
 
 [support]
-status = "no"
-note = "Not used in a match, which has no assimilated look yet; the model viewer shows the suffix. A name written in the file is read and not used. On a bumped mesh Armada II and Fleet Operations 3 and 4 take the picture for a height map, Roots does not."
-verified = { A1 = "data", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
+status = "partial"
+note = "Drawn on every unit whose own race is the Borg one. Still open: a craft built by an assimilated yard does not take the yard's race yet, and planets and ships the map view draws itself never change. On a bumped mesh Armada II and Fleet Operations 3 and 4 take the second picture for a height map, Roots does not; STA64 draws it as a picture in every game."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
