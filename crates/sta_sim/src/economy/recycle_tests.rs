@@ -786,3 +786,36 @@ fn a_craft_that_stopped_short_of_a_long_station_has_reached_it() {
         assert_eq!(crate::avoid::has_reached_station(&d, ship, yard, super::recycle::DOCK_GAP), there, "{short} short");
     }
 }
+
+/// A ship already at a yard when the yard itself is ordered recycled keeps its place and goes on coming apart while
+/// the yard stands. Before: its recycling ended without a word on the next tick, and it stood at the dock.
+#[test]
+fn a_ship_already_at_a_yard_goes_on_when_the_yard_is_recycled() {
+    let mut w = world(db(|_| {}), 900);
+    let (ship, yard) = (w.ship, w.yard);
+    assert!(!rejected(&w.order(vec![ship], None)));
+    while w.sim.recycles.job_of(ship).is_some_and(|j| j.left.is_none()) {
+        w.run(1);
+    }
+    let left = w.sim.recycles.job_of(ship).and_then(|j| j.left).expect("docked and coming apart");
+    assert!(!rejected(&w.order(vec![yard], None)), "the yard is recycled where it stands");
+    w.run(2);
+    assert!(w.sim.recycles.job_of(yard).is_some());
+    let now = w.sim.recycles.job_of(ship).and_then(|j| j.left).expect("still at it");
+    assert!(now < left, "{now} of {left} ticks left");
+}
+
+/// One order to a ship and the only yard: the yard is recycled, the ship stays, whichever of the two has the lower
+/// id. Before: a ship with the lower id was sent to the yard that the same order took apart.
+#[test]
+fn a_yard_and_a_ship_of_one_order_do_not_depend_on_their_ids() {
+    let d = db(|_| {});
+    let mut w = world(Arc::clone(&d), 900);
+    let (ship, first) = (w.ship, w.yard);
+    assert!(w.sim.despawn(first, None));
+    let yard = w.sim.spawn_def(d.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    assert!(ship < yard);
+    assert!(!rejected(&w.order(vec![ship, yard], None)));
+    assert!(w.sim.recycles.job_of(yard).is_some(), "the yard goes");
+    assert!(w.sim.recycles.job_of(ship).is_none(), "the ship is not sent to it");
+}
