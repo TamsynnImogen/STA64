@@ -591,7 +591,8 @@ mod tests {
             Slot::AdvancedSlider(Slider::AiResourceCost), Slot::AdvancedSlider(Slider::UnitCost),
             Slot::AdvancedClose, Slot::AdvancedCancel, Slot::AdvancedDefault,
         ];
-        let layouts: [(fn(Slot) -> Region, Region); 3] =
+        type Layout = (fn(Slot) -> Region, Region);
+        let layouts: [Layout; 3] =
             [(armada_ii_region, ADVANCED_PANEL), (fleet_ops_region, FO_ADVANCED_PANEL), (region, ADVANCED_PANEL)];
         for (n, (place, panel)) in layouts.into_iter().enumerate() {
             let panel = panel.rect();
