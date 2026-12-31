@@ -116,7 +116,8 @@ fn another_player_who_is_out_gets_a_line_where_the_game_has_one() {
     let flags = |view: &mut sta_sim::WorldView| view.match_flags = vec![(PlayerId(1), sta_sim::EntityId(1))];
     let planets = |view: &mut sta_sim::WorldView| view.defended_planets = vec![(PlayerId(1), None)];
     let neither = |_: &mut sta_sim::WorldView| {};
-    let matches: [(&dyn Fn(&mut sta_sim::WorldView), bool); 3] = [(&flags, true), (&planets, true), (&neither, false)];
+    type Change<'a> = &'a dyn Fn(&mut sta_sim::WorldView);
+    let matches: [(Change, bool); 3] = [(&flags, true), (&planets, true), (&neither, false)];
     for profile in Profile::ALL {
         for (setup, objective) in matches {
             let mut app = app(profile);
