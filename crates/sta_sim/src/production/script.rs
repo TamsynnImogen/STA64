@@ -6,6 +6,9 @@
 //!   happens at the cap. None of a player order's checks apply (build list, research, officers,
 //!   cost) and nothing is charged, not even where queueing charges: the item pays as it starts and
 //!   waits at the head until it can. The cap is the producer's own queue limit (STA64's choice).
+//!   At the head it is an unpaid job like any other: it starts once its officers fit and, where
+//!   the game tests an unpaid head's technology again before it starts, it is dropped when that
+//!   test fails (what the original does with a pushed head there is not read).
 //! - Pop and clear unlink list entries and refund nothing. The list's first entry is the build in
 //!   progress: the engine keeps building it after its entry is gone and, when it finishes, takes
 //!   the next entry off the list in its place. STA64 keeps a started head and takes the entry
