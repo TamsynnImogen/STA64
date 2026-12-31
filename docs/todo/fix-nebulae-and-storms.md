@@ -13,3 +13,5 @@
 - [ ] What the Armada I minimap draws for a nebula a mission moved or removed (#1485); a bench look. What such a nebula hides follows its effect already.
 - [ ] A nebula a script built slows craft but the watch on stuck orders measures their way without it: where such a nebula holds a craft below about a quarter of its speed (no shipped class does), the order can end after the watch's two windows. Goes away once routes reckon with built nebulae (the line in `fix-1156-minimap-footprints.md`).
 - [ ] A script cannot hold a placed ion storm open: a write of `IonStorm.timeLeft` on a storm no weapon made is refused, and the storm now goes when its `lifeTimer` is over (before, it stood for ever). The line in `mission-r3-part2.md` says what the write needs.
+- [?] A ship a script has told never to repair keeps a damaged system a nebula switched off until a yard mends it. Check against the original.
+- [ ] "Off until whole" applies only to a nebula's timers here, while the original uses the same routine for the timed disables of special weapons (read from the executable, static). Measure and align.
