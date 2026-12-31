@@ -2327,7 +2327,9 @@ impl Sim {
             .ok_or_else(|| corrupt("stock anti-matter mine flight rows"))?;
         let start_effects = crate::start_effects::StartEffects::from_rec(effect_rows, |id| units.contains(id))
             .ok_or_else(|| corrupt("start effect rows"))?;
-        let mut subsystems = crate::combat::damage::Subsystems::from_rows(subsystem_rows).ok_or_else(|| SnapshotError::Corrupt("invalid subsystem rows".into()))?;
+        let mut subsystems = crate::combat::damage::Subsystems::from_rows(subsystem_rows, |id, n| {
+            craft_system_rows.binary_search_by_key(&id, |r| r.0).is_ok_and(|i| craft_system_rows[i].1.max[n].is_some())
+        }).ok_or_else(|| SnapshotError::Corrupt("invalid subsystem rows".into()))?;
         subsystems.restore_a1_remainders(a1_remainders, &units, content.as_deref())
             .ok_or_else(|| corrupt("Armada I fractional damage rows"))?;
         if subsystems.to_rows().iter().any(|(id, _)| !units.get(*id).is_some_and(can_store_craft_state)) {

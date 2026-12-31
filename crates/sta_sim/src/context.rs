@@ -199,10 +199,13 @@ pub fn repair_ship_target(db: &ContentDb, view: &WorldView, target: EntityId) ->
 pub fn looks_damaged(db: &ContentDb, view: &WorldView, id: EntityId) -> bool {
     // A system a script disabled for good is never mended where that is a flag of its own.
     let flagged = SystemSwitch::of(db.profile()) == SystemSwitch::OnlineAndPermanent;
-    let lost = view.script_reads.systems(id).filter(|_| flagged).map_or(0, |row| row.permanent);
+    let written = view.script_reads.systems(id);
+    let lost = written.filter(|_| flagged).map_or(0, |row| row.permanent);
+    // The maximum a script wrote for this craft is the one its repair ends at.
+    let max = |n: usize, class: Fixed| written.and_then(|row| row.max[n]).map_or(class, Fixed::from_int);
     view.unit(id).is_some_and(|u| u.hull[0] < u.hull[1])
         || view.appearance.systems(id).is_some_and(|systems| {
-            systems.iter().enumerate().any(|(n, s)| s.is_some_and(|s| s.health[0] < s.health[1]) && lost & (1 << n) == 0)
+            systems.iter().enumerate().any(|(n, s)| s.is_some_and(|s| s.health[0] < max(n, s.health[1])) && lost & (1 << n) == 0)
         })
 }
 
