@@ -121,12 +121,13 @@ pub fn content_formation_kind(id: i32) -> Option<u8> {
 }
 
 /// The formation kind of the engine's formation number `id` in `db`: the content's formation file of that number,
-/// else the built-in X formation for 2 (read from the executable, static), else none.
+/// else the built-in X formation for 2 (read from the executable, static), else none. Content without any formation
+/// file has no built-in ones either ([`Sim::formation_kind_valid`]).
 pub fn engine_formation_kind(db: &sta_content::ContentDb, id: i32) -> Option<u8> {
     if db.formations().by_id(id).is_some() {
         return content_formation_kind(id);
     }
-    (id == 2).then_some(FORM_BUILTIN_X)
+    (id == 2 && !db.formations().is_empty()).then_some(FORM_BUILTIN_X)
 }
 
 /// Decode a content formation `m_formationID` from `Order::Formation::kind`;

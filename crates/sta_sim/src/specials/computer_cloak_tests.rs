@@ -161,8 +161,10 @@ fn only_roots_decloaks_for_an_attack_without_a_target() {
     for profile in FAMILY {
         for free in [true, false] {
             let mut sim = sim_of(profile, hard());
-            let (c, foe) = (put(&mut sim, "fx_cloaker", 1, v(0, 0)), put(&mut sim, "fx_frigate", 2, v(400, 0)));
+            let c = put(&mut sim, "fx_cloaker", 1, v(0, 0));
             run(&mut sim, &[cloak(1, c, true)], 40);
+            // It comes last: an idle craft would show itself for it.
+            let foe = put(&mut sim, "fx_frigate", 2, v(400, 0));
             assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Cloaked), "{profile:?}");
             let attack = if free { Order::AttackAny { units: vec![c] } } else { Order::Attack { units: vec![c], target: foe } };
             run(&mut sim, &give(attack), 5);
