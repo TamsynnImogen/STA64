@@ -481,6 +481,12 @@ speed boost or area effect goes off on a second order because its class forces
 the key. A self-destruct countdown is the exception: its class leaves `toggle`
 off, yet a second order cancels the countdown.
 
+A point defence laser (class `pointdefenselaser`) takes the shots in its range
+that are aimed at its own side, for `specialEnergyCost` a second while it is on.
+`shotDelay` does not limit it, except in Roots, where time spent
+with nothing to shoot counts towards the next shots. Under Armada I it fires
+once per `shotDelay`, at any hostile shot in range.
+
 An active toggled special that needs a target (a tractor or holding beam, a
 hologram), ordered at a target again, goes off as well, whether the target is
 the same or another: with the target in reach the order ends there; out of

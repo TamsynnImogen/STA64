@@ -316,6 +316,27 @@ pub(crate) fn point_defence_covers_allies(profile: Profile) -> bool {
     }
 }
 
+/// Whose rules a point defence laser (class `pointdefenselaser`) follows, where it runs on energy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LaserRules {
+    /// A wait of `shotDelay` after each shot, no shot on an empty pool, and any hostile shot in range, whoever it is
+    /// aimed at.
+    Armada1,
+    /// Every shot in range that is aimed at its own side; `Features::pd_debt_timer` adds the timer of Roots.
+    Armada2,
+}
+
+impl LaserRules {
+    pub(crate) fn of(profile: Profile) -> Self {
+        match profile {
+            Profile::Sta1Classic => Self::Armada1, // ?
+            Profile::Sta2Classic | Profile::Fo4 => Self::Armada2, // measured
+            Profile::Fo3 | Profile::FleetOps4 => Self::Armada2, // S: the hooks leave the stock routine as it is
+            Profile::Native => Self::Armada1, // ours: only content of Armada I origin has a laser marked as one
+        }
+    }
+}
+
 /// How an ordnance defence (the hooks' weapon class `ordnancedefenseweapon`) looks for shots, where the point defence runs on energy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OrdnanceDefence {

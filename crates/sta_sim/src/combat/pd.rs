@@ -33,6 +33,8 @@
 //!   `shotDelay` x (1 + U[0, 0.05]) from the sim's RNG. Switching on needs
 //!   energy >= `specialEnergyCost`. Stock also checks the full authored cost
 //!   (read from the stock and Roots executables, static).
+//! - Armada I's laser has rules of its own ([`LaserRules`]): one shot per `shotDelay`, none on an
+//!   empty pool, and any hostile shot in range.
 //! - The ordnance-defence class of Fleet Operations 4 and Roots, a class of its own beside the laser the
 //!   debt timer was measured on, scans allied targets' incoming
 //!   projectiles, applies the ordnance-name `validTargets` and `hitChance`
@@ -65,7 +67,7 @@
 use sta_content::{ContentDb, WeaponKind};
 use sta_core::{EntityId, Fixed, TICK_HZ};
 
-use super::rules::{OrdnanceDefence, point_defence_covers_allies};
+use super::rules::{LaserRules, OrdnanceDefence, point_defence_covers_allies};
 use super::weapons::{CannonProgress, Shot, draw, flat};
 use crate::Rng;
 use crate::event::{SimEvent, Target};
@@ -362,8 +364,9 @@ impl Pd {
                     continue;
                 }
                 let feats = db.weapon_features(w);
-                let a1 = w.a1_special.is_some_and(|s| s.kind == sta_content::A1SpecialKind::PointDefense);
-                if !feats.point_defense_cycles && !a1 {
+                // The loader marks the laser class in every game; whose rules it follows is `LaserRules`.
+                let laser = w.a1_special.is_some_and(|s| s.kind == sta_content::A1SpecialKind::PointDefense);
+                if !feats.point_defense_cycles && !laser {
                     continue;
                 }
                 let cycle = w.cannon_cycle.as_ref().filter(|def| def.repeat_at < def.delays.len())
@@ -376,9 +379,9 @@ impl Pd {
                     }
                     continue;
                 }
-                if feats.pd_energy || a1 {
+                if feats.pd_energy || laser {
                     self.energy_cycle(
-                        u.id, i, w, cycle, feats.pd_debt_timer || a1, point_defence_covers_allies(db.profile()),
+                        u.id, i, w, cycle, feats.pd_debt_timer, laser && LaserRules::of(db.profile()) == LaserRules::Armada1, point_defence_covers_allies(db.profile()),
                         u, units, teams, shots, specials, arc, || ammunition.spend(u, def, w.ammunition_cost), rng, events,
                     );
                     continue;
@@ -519,17 +522,19 @@ impl Pd {
         }
     }
 
-    /// Nearest hostile shot in range. The A2-family energy model covers confirmed allies.
+    /// Nearest hostile shot in range: under Armada I's rules (`a1`) whoever it is aimed at, else one aimed at the unit
+    /// or, with `covers_allies`, at a confirmed ally.
+    #[allow(clippy::too_many_arguments)]
     fn nearest(
         u: &crate::world::Entity,
         w: &sta_content::WeaponDef,
+        a1: bool,
         covers_allies: bool,
         units: &Entities,
         teams: crate::relations::Diplomacy<'_>,
         shots: &[Shot],
         arc: super::weapons::ArcGate,
     ) -> Option<usize> {
-        let a1 = w.a1_special.is_some_and(|s| s.kind == sta_content::A1SpecialKind::PointDefense);
         let mut best: Option<(Fixed, usize)> = None;
         for (k, s) in shots.iter().enumerate() {
             if !a1 && s.target != u.id && !(covers_allies
@@ -549,7 +554,7 @@ impl Pd {
         best.map(|b| b.1)
     }
 
-    /// One tick of one PD hardpoint under the energy model.
+    /// One tick of one PD hardpoint under the energy model. `a1`: a laser under Armada I's rules ([`LaserRules`]).
     #[allow(clippy::too_many_arguments)]
     fn energy_cycle(
         &mut self,
@@ -558,6 +563,7 @@ impl Pd {
         w: &sta_content::WeaponDef,
         mut cycle: Option<Cycle<'_>>,
         debt: bool,
+        a1: bool,
         covers_allies: bool,
         u: &crate::world::Entity,
         units: &Entities,
@@ -578,17 +584,16 @@ impl Pd {
         let empty = drain_energy(id, w.energy_cost, specials);
         if cycle.is_none() && w.ordnance_defence {
             m.timer = (m.timer - Fixed::ONE).max(Fixed::ZERO);
-        } else if cycle.is_none() && debt {
+        } else if cycle.is_none() && (debt || a1) {
             m.timer = m.timer - Fixed::ONE;
         }
-        let a1 = w.a1_special.is_some_and(|s| s.kind == sta_content::A1SpecialKind::PointDefense);
         let fixed_reload = w.ordnance_defence || a1;
         let shot_delay = Fixed::from_int(w.refire.min(i32::MAX as u64) as i32);
         while (!a1 || !empty) && cycle.as_ref().map_or_else(
             || !(debt || fixed_reload) || m.timer <= Fixed::ZERO,
             |c| c.tick >= m.ready,
         ) {
-            let Some(k) = Self::nearest(u, w, covers_allies, units, teams, shots, arc) else { break };
+            let Some(k) = Self::nearest(u, w, a1, covers_allies, units, teams, shots, arc) else { break };
             if !spend() { break; }
             let s = shots.remove(k);
             if let Some(cycle) = &mut cycle {

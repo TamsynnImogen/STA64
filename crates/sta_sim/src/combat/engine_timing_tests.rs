@@ -317,6 +317,77 @@ fn stock_pd_takes_every_eligible_shot_with_no_rate_limit() {
     assert!(hits.is_empty());
 }
 
+/// Content of `profile` whose point defence laser is marked as the special of that kind, as the loader marks it in
+/// every game.
+fn marked_laser_db(profile: sta_content::Profile) -> ContentDb {
+    use sta_content::{A1SpecialDef, A1SpecialKind};
+
+    let fixture = pd_db(profile.features().pd_debt_timer, false);
+    let mut builder = ContentDb::builder().profile(profile).features(fixture.features().clone());
+    for unit in fixture.units() {
+        builder = builder.unit(unit.clone());
+    }
+    for mut weapon in fixture.weapons().cloned() {
+        if weapon.odf == "fx_pd" {
+            weapon.a1_special = Some(A1SpecialDef::new(A1SpecialKind::PointDefense));
+        }
+        builder = builder.weapon(weapon);
+    }
+    builder.build().unwrap()
+}
+
+/// Switches the marked laser of `station` on. Its button takes no target.
+fn marked_laser_on(sim: &mut Sim, station: EntityId) {
+    sim.step(&[cmd(PlayerId(2), CommandKind::Order(Order::Special { units: vec![station], slot: 0, target: Target::None }))]);
+    assert!(sim.weapons.pd_on(station, 1));
+}
+
+#[test]
+fn a_marked_laser_waits_after_each_shot_only_under_armada_one_rules() {
+    // Stock Armada II takes all three shots at once, Roots too: its timer is far in debt by then.
+    for profile in sta_content::Profile::ALL {
+        let (mut sim, boats, station) = pd_scene(marked_laser_db(profile), 3);
+        marked_laser_on(&mut sim, station);
+        let (pd, _) = run(&mut sim, boats, station, u64::MAX, 80);
+        assert!(!pd.is_empty(), "{profile:?}");
+        let at_once = pd.iter().filter(|tick| **tick == pd[0]).count();
+        assert_eq!(at_once, if profile.is_armada2() { 3 } else { 1 }, "{profile:?}: {pd:?}");
+    }
+}
+
+#[test]
+fn a_marked_laser_leaves_shots_at_a_third_side_alone_but_under_armada_one_rules() {
+    for profile in sta_content::Profile::ALL {
+        let db = Arc::new(marked_laser_db(profile));
+        let (cruiser, station) = (db.key("fx_cruiser").unwrap(), db.key("fx_station").unwrap());
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 7,
+            map: Arc::new(sta_content::MapDef::empty()),
+            content: Arc::clone(&db),
+            players: vec![seat(1), seat(2), seat(3)],
+            options: GameOptions::default(),
+        });
+        let foe = sim.spawn_def(cruiser, PlayerId(1), v(2000, 2000), AHEAD).unwrap();
+        let defender = sim.spawn_def(station, PlayerId(2), v(2000, 2780), AHEAD).unwrap();
+        let other = sim.spawn_def(cruiser, PlayerId(3), v(2000, 2820), AHEAD).unwrap();
+        sim.step(&[
+            cmd(PlayerId(1), CommandKind::Order(Order::Attack { units: vec![foe], target: other })),
+            cmd(PlayerId(2), CommandKind::Order(Order::Special { units: vec![defender], slot: 0, target: Target::None })),
+        ]);
+        assert!(sim.weapons.pd_on(defender, 1), "{profile:?}");
+        // Only while nothing flies at the defender itself: the attacker may turn to it.
+        let (mut flew, mut taken) = (false, false);
+        for _ in 0..300 {
+            let threatened = sim.weapons.flies_at(defender);
+            let frame = sim.step(&[]);
+            taken |= !threatened && frame.events.iter().any(|event| matches!(event, SimEvent::Fired { shooter, hardpoint: 1, .. } if *shooter == defender));
+            flew |= sim.weapons.flies_at(other);
+        }
+        assert!(flew, "{profile:?}: nothing flew at the third side");
+        assert_eq!(taken, !profile.is_armada2(), "{profile:?}");
+    }
+}
+
 #[test]
 fn roots_pd_pays_its_idle_debt_in_a_burst_but_a_fresh_switch_on_is_rate_limited() {
     // Active for 43 idle ticks: the timer is about -44, three shots clear it.
