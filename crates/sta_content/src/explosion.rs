@@ -963,7 +963,7 @@ mod tests {
         ];
         let stems: Vec<_> = files.iter().map(|(name, _)| (*name).to_owned()).collect();
         for profile in Profile::ALL {
-            let mut read = |name: &str, _: bool| {
+            let mut read = |name: &str, _: usize| {
                 let name = name.to_ascii_lowercase();
                 files.iter().find(|(stem, _)| name == format!("{stem}.odf")).map(|(_, body)| (*body).to_owned())
             };

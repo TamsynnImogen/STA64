@@ -59,7 +59,7 @@ impl DeathRings {
 
     /// Craft `old` goes on as `new`: what it hit last is `new`'s.
     pub(crate) fn replace_attacker(&mut self, old: EntityId, new: EntityId) {
-        for (_, by) in self.attackers.iter_mut().filter(|(_, by)| *by == old) {
+        for (_, by) in self.attackers.iter_mut().filter(|(_, by)| **by == old) {
             *by = new;
         }
     }
