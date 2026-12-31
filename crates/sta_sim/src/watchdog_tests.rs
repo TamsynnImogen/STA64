@@ -795,8 +795,8 @@ fn an_attack_without_a_target_ends_at_an_enemy_that_keeps_getting_away() {
     }
 }
 
-/// An ordered attack that cannot get at its target goes on: only its way point times out, again and again, and the
-/// player hears nothing of that.
+/// An ordered attack that cannot get at its target goes on, also when a way point of it times out, and the player hears
+/// nothing of that. (At the wall its way point moves with the ship and starts the watch over, so one is set here.)
 #[test]
 fn an_ordered_attack_whose_way_point_times_out_goes_on_without_a_word() {
     for profile in ARMADA_TWO {
@@ -812,7 +812,15 @@ fn an_ordered_attack_whose_way_point_times_out_goes_on_without_a_word() {
         let limit = 5 * (REPLAN + GIVE_UP) / 2;
         let (ticks, events) = chase(&mut sim, ship, enemy, limit, |_, _| v(0, 1000));
         assert_eq!(ticks, limit, "{profile:?}: the attack stands");
-        assert!(abandoned(&events) > 0, "{profile:?}: its way point timed out");
+        assert_eq!(fell_short(&events), 0, "{profile:?}");
+        let from = sim.unit(ship).unwrap().pos;
+        let target = Vec3 { x: from.x + Fixed::from_int(900), ..from };
+        sim.units.get_mut(ship).unwrap().target = Some(target);
+        let row = Row { target, best: 0, since: 0, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 0, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look: Look::default() };
+        sim.watchdog.rows.insert(ship, row);
+        let events = sim.step(&[]).events;
+        assert_eq!(abandoned(&events), 1, "{profile:?}: its way point timed out");
+        assert_eq!(sim.weapons.attack_of(ship), Some(enemy), "{profile:?}: the attack stands");
         assert_eq!(fell_short(&events), 0, "{profile:?}");
     }
 }

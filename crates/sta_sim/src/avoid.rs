@@ -288,6 +288,8 @@ impl Sim {
         let led: Vec<EntityId> = if self.groups.is_empty() { Vec::new() } else { self.units.iter().map(|u| u.id).filter(|&id| self.is_formation_follower_following(id)).collect() };
         let mut held = Vec::new();
         let mut blocked = Vec::new();
+        // The orders that end at the edge of the solid their goal lies in.
+        let mut ended = Vec::new();
         for (index, (u, &ur)) in self.units.iter_mut().zip(&radii).enumerate() {
             // A replacement result warping in steers round nothing (`crate::warp_in`).
             if !u.mobile() || (u.kind != EntityKind::Craft && !u.mobile_station) || self.warp_ins.contains(u.id) {
@@ -349,6 +351,9 @@ impl Sim {
                 let (dx, dz) = ((t.x - p.x).abs(), (t.z - p.z).abs());
                 if dx <= reach && dz <= reach && (dx * dx + dz * dz).sqrt() <= reach {
                     u.target = None;
+                    if !planned {
+                        ended.push((id, real));
+                    }
                     continue;
                 }
                 u.target = Some(t);
@@ -595,6 +600,11 @@ impl Sim {
             u.target = Some(if target == real { target } else { at_height(target) });
             if t == real {
                 held.push((u.id, real));
+            }
+        }
+        for (id, goal) in ended {
+            if self.move_fell_short(id, goal) {
+                self.events.push(crate::SimEvent::OrderFellShort { id });
             }
         }
         for id in blocked {
