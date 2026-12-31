@@ -1033,6 +1033,10 @@ pub struct SpriteTextStyle {
     /// Honor the requested logical size instead of rounding up to a whole glyph multiple.
     /// Compact HUD captions use this while retaining the mod's bitmap font and sampler.
     pub scaled: bool,
+    /// Crisp only where a font and whole multiple of the mod come close to `size`, as plain text
+    /// ([`SpriteFonts::crisp_plain`]); else drawn at exactly `size`. For a caption in a box of its own size: at a
+    /// small UI scale the smallest font would overflow it.
+    pub compact: bool,
     /// Tint coloured glyphs (resource symbols) like the rest; they are drawn untinted
     /// by default.
     pub tint_all: bool,
@@ -1090,6 +1094,10 @@ impl SpriteTextStyle {
     }
     pub fn centered_in_box(mut self) -> Self {
         self.in_box = true;
+        self
+    }
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
         self
     }
     pub fn at_least_size(mut self) -> Self {
@@ -1517,7 +1525,7 @@ fn resolve_text(
             // label with a readable floor asks for the font that inks as tall as the
             // TTF of that size (`STOCK_INK`), not one of that nominal height.
             let want = t.size * px * if style.min_size { STOCK_INK } else { 1.0 };
-            if !styled {
+            if !styled || style.compact {
                 fonts.crisp_plain(t.size, want)
             } else if style.min_size {
                 fonts.crisp_at_least(style.role, want)
@@ -2916,6 +2924,35 @@ mod tests {
             assert!(!children.is_empty());
             assert!(children.iter().all(|c| app.world().get::<ImageNode>(c).is_some()), "the mod's sprite font must be retained");
         }
+    }
+
+    /// A compact caption keeps its size where the mod's smallest font is much larger, and is drawn crisp where a
+    /// font fits it.
+    #[test]
+    fn a_compact_caption_never_outgrows_its_size() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).init_resource::<SpriteFonts>()
+            .init_resource::<GlyphWords>().add_systems(Update, resolve_text);
+        let mut font = ttf_like(23.0);
+        font.name = "fontsmall".into();
+        let mut loaded = LoadedFont::new(font, vec![(Handle::default(), UVec2::new(256, 256))]);
+        loaded.font.reference = None;
+        app.world_mut().resource_mut::<SpriteFonts>().fonts.insert("fontsmall".into(), loaded);
+        let height = |app: &mut App, style: SpriteTextStyle, scale: f32| {
+            app.insert_resource(UiScale(scale));
+            let e = app.world_mut().spawn(sprite_text_styled("Engage", 12.0, Color::WHITE, style)).id();
+            app.update();
+            let Val::Px(height) = app.world().get::<Node>(e).unwrap().height else { panic!("unresolved sprite text") };
+            height
+        };
+        let compact = || SpriteTextStyle::default().centered().compact();
+        assert!(height(&mut app, SpriteTextStyle::default().centered(), 2.0 / 3.0) > 30.0, "without the rule: 23 px at two thirds");
+        for scale in [2.0 / 3.0, 1.0, 4.0 / 3.0] {
+            let drawn = height(&mut app, compact(), scale);
+            assert!(drawn <= 13.0, "{drawn} at {scale}");
+        }
+        let drawn = height(&mut app, compact(), 2.0);
+        assert!((drawn - 11.5).abs() < 0.6, "one whole glyph at twice the scale: {drawn}");
     }
 
     /// Install-gated: the installs' own fonts, at the multiples the menus would use.

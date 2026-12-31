@@ -150,6 +150,14 @@ impl ResourceModel {
         m
     }
 
+    /// These names, with the text before the colon of `tip` for `slot` (unchanged where `tip` has none).
+    pub fn renamed(mut self, slot: usize, tip: Option<&str>) -> ResourceModel {
+        if let (Some(name), Some(word)) = (self.names.get_mut(slot), tip.and_then(first_word)) {
+            *name = word;
+        }
+        self
+    }
+
     /// The aliases as the content digest renders them, `["tritanium":2,...]`
     /// in their own order. The slot names are display text and not part of it.
     pub fn aliases_text(&self) -> String {

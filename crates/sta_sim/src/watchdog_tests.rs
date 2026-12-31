@@ -116,6 +116,11 @@ fn run(sim: &mut Sim, id: EntityId, limit: u64) -> (u64, Vec<SimEvent>) {
     (ticks, events)
 }
 
+/// How often the player was told that an order ended short of its goal.
+fn fell_short(events: &[SimEvent]) -> usize {
+    events.iter().filter(|e| matches!(e, SimEvent::OrderFellShort { .. })).count()
+}
+
 fn abandoned(events: &[SimEvent]) -> usize {
     events.iter().filter(|e| matches!(e, SimEvent::OrderAbandoned { .. })).count()
 }
@@ -288,6 +293,7 @@ fn a_craft_with_no_other_route_ends_after_the_second_window() {
     assert!(ticks <= REPLAN + GIVE_UP + 2 * crate::TICK_HZ as u64, "ended late: {ticks}");
     assert_eq!(abandoned(&events), 1);
     assert!(events.iter().any(|e| matches!(e, SimEvent::OrderBlocked { id } if *id == ship)));
+    assert_eq!(fell_short(&events), 1, "the player is told once");
 }
 
 /// A group paced by a member held still waits with it: its leader keeps its order far past
@@ -789,6 +795,70 @@ fn an_attack_without_a_target_ends_at_an_enemy_that_keeps_getting_away() {
     }
 }
 
+/// An ordered attack that cannot get at its target goes on, also when a way point of it times out, and the player hears
+/// nothing of that. (At the wall its way point moves with the ship and starts the watch over, so one is set here.)
+#[test]
+fn an_ordered_attack_whose_way_point_times_out_goes_on_without_a_word() {
+    for profile in ARMADA_TWO {
+        let db = Arc::new(crate::movement::approach_tests::db(profile, Some(1100)));
+        let mut sim = walls_of(Arc::clone(&db), 2400, 400, &[500]);
+        sim.mission_switches.path_planning = Some(false);
+        let ahead = (Fixed::ZERO, Fixed::ONE);
+        let ship = sim.spawn_def(db.key("st_destroy").unwrap(), PlayerId(1), v(0, 0), ahead).unwrap();
+        let enemy = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v(0, 1000), ahead).unwrap();
+        let u = sim.units.get_mut(enemy).unwrap();
+        u.flags = u.flags.with(crate::view::UnitFlags::ENGINES_OFF, true);
+        sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![ship], target: enemy }) }]);
+        let limit = 5 * (REPLAN + GIVE_UP) / 2;
+        let (ticks, events) = chase(&mut sim, ship, enemy, limit, |_, _| v(0, 1000));
+        assert_eq!(ticks, limit, "{profile:?}: the attack stands");
+        assert_eq!(fell_short(&events), 0, "{profile:?}");
+        let from = sim.unit(ship).unwrap().pos;
+        let target = Vec3 { x: from.x + Fixed::from_int(900), ..from };
+        sim.units.get_mut(ship).unwrap().target = Some(target);
+        let row = Row { target, best: 0, since: 0, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: 0, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look: Look::default() };
+        sim.watchdog.rows.insert(ship, row);
+        let events = sim.step(&[]).events;
+        assert_eq!(abandoned(&events), 1, "{profile:?}: its way point timed out");
+        assert_eq!(sim.weapons.attack_of(ship), Some(enemy), "{profile:?}: the attack stands");
+        assert_eq!(fell_short(&events), 0, "{profile:?}");
+    }
+}
+
+/// A goal that moves a little every tick, as a formation slot does, stays the order that was reported; one
+/// farther off is another.
+#[test]
+fn an_order_whose_goal_creeps_is_reported_once() {
+    let mut sim = sim_with(Vec::new(), content(100, 120));
+    let ship = put(&mut sim, v(0, 0));
+    go(&mut sim, &[ship], v(0, 9000), None);
+    sim.step(&[]);
+    assert!(sim.watchdog.report(ship), "the first time");
+    for i in 1..=10 {
+        sim.units.get_mut(ship).unwrap().target = Some(v(i * 5, 9000));
+        sim.step(&[]);
+        assert!(!sim.watchdog.report(ship), "again after {i} steps of the goal");
+    }
+    sim.units.get_mut(ship).unwrap().target = Some(v(2000, 9000));
+    sim.step(&[]);
+    assert!(sim.watchdog.report(ship), "another goal");
+}
+
+/// The player hears of an order that ends far from its goal, not of one that ends just short of it.
+#[test]
+fn an_order_that_ends_just_short_of_its_goal_is_no_news() {
+    for (z, news) in [(9000, true), (290, false)] {
+        let mut sim = sim_with(Vec::new(), content(100, 120));
+        let ship = put(&mut sim, v(0, 0));
+        go(&mut sim, &[ship], v(0, 9000), None);
+        let from = sim.unit(ship).unwrap().pos;
+        sim.units.get_mut(ship).unwrap().target = Some(Vec3 { z: from.z + Fixed::from_int(z), ..from });
+        assert_eq!(sim.end_is_news(ship), news, "{z} units to go");
+        sim.end_order(ship, false);
+        assert!(sim.events.iter().any(|e| matches!(e, SimEvent::OrderFellShort { .. })) == news, "{z} units to go");
+    }
+}
+
 /// A computer's ship at red picks its enemies itself: it leaves out the one it could not get at,
 /// also after a snapshot, until its guns reach it.
 #[test]
@@ -870,7 +940,8 @@ fn a_ship_gives_up_the_next_enemy_it_picks_itself_too() {
         for sim in [&mut sim, &mut back] {
             let mut last = 0;
             for tick in 0..5 * (REPLAN + GIVE_UP) {
-                sim.step(&[]);
+                let events = sim.step(&[]).events;
+                assert!(!events.iter().any(|e| matches!(e, SimEvent::OrderFellShort { id } if *id == ship)), "{profile:?}: nobody ordered it");
                 if sim.weapons.attack_of(ship).is_some() {
                     last = tick;
                 }

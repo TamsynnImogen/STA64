@@ -182,6 +182,8 @@ fn readout(
                 0 => ("GUI_CP_DILITHIUM_RES", "Dilithium"),
                 1 => ("GUI_CP_LATINUM_RES", "Latinum"),
                 2 => ("GUI_CP_METAL_RES", "Metal"),
+                // Roots: the player's race may call it by its other name (read from the executable, static).
+                3 if feed.alternative_biomatter() => ("GUI_CP_BIOMA_ALT_RES", "Biomatter"),
                 3 => ("GUI_CP_BIOMATTER_RES", "Biomatter"),
                 _ => ("Resources remaining", "Resources remaining"),
             };

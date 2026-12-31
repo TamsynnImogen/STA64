@@ -93,7 +93,10 @@ an obstacle counts as headway all the time.
   is asked to keep clear of the spot just ahead of the ship, so it picks the
   other side of the obstacle or another route. A ship that got on and is held up at another
   place does this once more, two times per order at most.
-- After a further 40 seconds with no headway, the order ends as blocked.
+- After a further 40 seconds with no headway, the order ends as blocked, and a
+  notice tells the ship's player that it cannot reach its goal.
+- When no route leads to the goal at all, the ship flies to the nearest point it
+  can reach and stops. The same notice appears if that is well short of the goal.
 - Moving the destination off a parked ship (Armada II family) does not start
   these times again.
 - A ship in a formation that cannot reach its place once the leader has arrived

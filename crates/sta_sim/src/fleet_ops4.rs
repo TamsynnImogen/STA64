@@ -26,6 +26,11 @@ pub(crate) struct State {
 }
 
 impl State {
+    /// Whether `id` is a fighter that belongs to a carrier.
+    pub(crate) fn has_carrier(&self, id: EntityId) -> bool {
+        self.fighters.get(&id).is_some_and(|link| link.carrier.is_some())
+    }
+
     pub(crate) fn record(&self) -> Record {
         let State { fighters, ally_yards, rules: _ /* a record of its own */ } = self;
         (fighters.iter().map(|(&id, &link)| (id, link)).collect(), ally_yards.iter().copied().collect())
