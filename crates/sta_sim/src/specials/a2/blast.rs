@@ -85,6 +85,7 @@ impl Sim {
 
     pub(super) fn step_a2_blasts(&mut self, db: &ContentDb) {
         let ring = crate::specials::rules::ring_hits(db.profile());
+        let mut ended = Vec::new();
         for mut blast in std::mem::take(&mut self.specials.a2.blasts) {
             let artillery = if blast.def == ContentKey::NONE { db.weapon(blast.weapon) } else { None };
             let rule = if let Some(weapon) = artillery {
@@ -100,8 +101,14 @@ impl Sim {
             blast.reached = self.grow_ring(db, rule, Wave { at: blast.at, reached: blast.reached, end: blast.radius, by, credit });
             if blast.reached < blast.radius {
                 self.specials.a2.blasts.push(blast);
-            } else if !self.units.contains(blast.source) && !self.specials.a2.has_ring_of(blast.source) {
-                self.death_rings.forget(blast.source);
+            } else {
+                ended.push(blast.source);
+            }
+        }
+        // After the loop: another ring of the same craft may still have been waiting for its turn.
+        for source in ended {
+            if !self.units.contains(source) && !self.specials.a2.has_ring_of(source) {
+                self.death_rings.forget(source);
             }
         }
     }
