@@ -270,7 +270,8 @@ pub struct NetShared {
     /// Seats whose connection ended and that are not dropped yet, with the time the
     /// marker was read.
     pub departed: BTreeMap<PlayerId, Instant>,
-    /// Seats to take out at once (kicked for a protocol violation).
+    /// Seats to take out at once: kicked for a protocol violation, no longer waited for by the
+    /// host, or left by their player.
     drop_now: BTreeSet<PlayerId>,
     pub dropped: BTreeMap<PlayerId, Dropped>,
     pub stall: Option<(Instant, Vec<PlayerId>)>,
@@ -1030,6 +1031,17 @@ impl NetShared {
     }
 
     fn duties(&mut self, now: Instant) {
+        // Taken before the departures are read: a player's word that they leave comes before
+        // their departure marker, and decides what the marker means.
+        let events = self.peer.router_mut().take_events();
+        for e in &events {
+            if let RouterEvent::Left { slot, .. } = e
+                && self.left.insert(*slot)
+            {
+                let name = self.name(*slot);
+                self.say_of(*slot, Severity::Warn, format!("{name} left the game."));
+            }
+        }
         // The connection first: a closed one ends the match whatever else is pending.
         if self.ending.is_none() {
             // Only one reader takes departure markers: on the host that is the peer's departure
@@ -1041,6 +1053,10 @@ impl NetShared {
                 for seat in seen {
                     if seat != self.me {
                         self.departed.entry(seat).or_insert(now);
+                        // Whoever said that they leave does not come back: no rejoin to wait for.
+                        if self.left.contains(&seat) {
+                            self.drop_now.insert(seat);
+                        }
                         let name = self.name(seat);
                         if !self.dropped.contains_key(&seat) && !self.drop_now.contains(&seat) {
                             self.say_of(seat, Severity::Warn, format!("{name} lost the connection. Their seat is held for {} seconds for a rejoin.", self.opts.drop_grace.as_secs()));
@@ -1066,7 +1082,7 @@ impl NetShared {
             }
         }
         self.note_desync();
-        for e in self.peer.router_mut().take_events() {
+        for e in events {
             self.on_router_event(e);
         }
         for e in self.peer.take_resync_events() {
@@ -1123,8 +1139,14 @@ pub fn enter(commands: &mut Commands, link: SimLink, game: NetGame) {
 /// The match's resources go with it: the peer's connection closes when the last handle drops.
 pub fn clear_net(mut commands: Commands, game: Option<Res<NetGame>>, start: Option<ResMut<NetStart>>) {
     if let Some(g) = game {
-        let s = g.lock();
-        // Leaving a running match on purpose: tell the relay now rather than at drop time.
+        let mut s = g.lock();
+        // Leaving a running match on purpose: the others are told first, so that the host need
+        // not hold the seat for a rejoin (the frame goes out before the connection closes).
+        // The host's own leaving ends the match, which its departure says.
+        if s.ending.is_none() && !s.is_host() {
+            s.peer.router_mut().send_message(sta_net::lockstep::Destination::All, &proto::Message::Leave(proto::LeaveReason::Quit)).ok();
+        }
+        // And the relay, now rather than at drop time.
         s.control.leave();
     }
     commands.remove_resource::<NetGame>();

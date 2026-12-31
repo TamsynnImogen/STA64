@@ -716,6 +716,30 @@ fn after_a_repaired_desync_a_frozen_client_is_waited_for_and_can_be_dropped() {
 }
 
 #[test]
+fn a_guest_that_leaves_through_the_menu_is_dropped_without_a_wait() {
+    let _one = one_at_a_time();
+    let (r, dir) = (fast_relay(), tmp("menu-leave"));
+    // A rejoin grace and a wait for the host's button that no test would sit through: only the
+    // leaver's own word can end the wait for it.
+    let o = NetOptions { drop_grace: Duration::from_secs(3600), drop_after: Duration::from_secs(3600), ..opts(&dir) };
+    let mut apps = launch(&r, 2, 1, &[], &o);
+    run_to(&mut apps, 300);
+    // F10 on seat 2: leave.
+    apps[2].world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::F10);
+    until(&mut apps, "the leaver is at the front end and its seat is dropped", |a| state(&a[2]) == AppState::FrontEnd && a[..2].iter().all(|x| game(x).read(|s| s.dropped.contains_key(&PlayerId(2)))));
+    apps[2].world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::F10);
+    let said = |a: &App, words: &str| game(a).read(|s| s.said.iter().any(|l| l.contains(words)));
+    assert!(said(&apps[0], "Data left the game") && said(&apps[1], "Data left the game"), "every peer reads that the player left");
+    assert!(!said(&apps[0], "lost the connection"), "a player who left is not held for a rejoin");
+    // The others play on in step.
+    let mut rest = apps.split_off(2);
+    let at = game(&apps[0]).tick();
+    run_to(&mut apps, at + 300);
+    assert!(assert_same_digests(&apps) > 50);
+    rest.clear();
+}
+
+#[test]
 fn a_host_that_will_not_repair_ends_the_match_for_everyone_with_the_reason() {
     let _one = one_at_a_time();
     let (r, dir) = (fast_relay(), tmp("unrepaired"));
