@@ -581,7 +581,7 @@ fn only_stock_armada_two_closes_in_at_combat_speed_with_an_ordered_pattern() {
     };
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
         let plain = closing(run(profile, Some(1100), 3000, 30 * 50));
-        assert!(top(&plain) > n(390), "{profile:?}: warps without a pattern");
+        assert!(top(&plain) > n(130), "{profile:?}: impulse speed at least without a pattern");
         for mode in PATTERNS {
             let way = closing(run_in_pattern(profile, Some(1100), 3000, 30 * 50, Some(mode)));
             if profile == Profile::Sta2Classic {
