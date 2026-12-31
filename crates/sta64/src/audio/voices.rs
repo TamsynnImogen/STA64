@@ -106,8 +106,8 @@ const COMPUTER_GREEN_ALERT: &str = "ComputerGreenAlert";
 const CANNOT_REPAIR: &str = "CannotRepair";
 const SHIP_DECOMMISSION: &str = "ShipDecommission";
 const STATION_DECOMMISSION: &str = "StationDecommission";
-// The computer's line for an order nobody can carry out, and for a queued build the tech tree refuses (a lookup name into the install's events table; read from the
-// executable, static).
+// The computer's line for an order nobody can carry out, and for a queued build the tech tree refuses (a lookup name
+// into the install's events table; read from the executable, static).
 const INVALID_ACTION: &str = "InvalidAction";
 const STATION_RECREWING: &str = "StationRecrewing";
 // The computer's line for a transport the clicked object refuses (a lookup name into the install's events table; read

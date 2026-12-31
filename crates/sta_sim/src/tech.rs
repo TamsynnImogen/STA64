@@ -19,8 +19,9 @@
 //!   static); an AI plan that skips the technology check is
 //!   [`sta_content::TechTree::allows_ai_build`]'s. The HUD's build page asks
 //!   the same function.
-//! - Orders check technology on admission, a mission script's where the game does ([`ScriptBuildTech`]). Deferred FO 4 yards also recheck
-//!   at the head, after earlier products have entered the world.
+//! - Orders check technology on admission, a mission script's where the game
+//!   does ([`ScriptBuildTech`]). Deferred FO 4 yards also recheck at the head,
+//!   after earlier products have entered the world.
 
 use sta_content::{ContentDb, TechState};
 use sta_content::techtree::TeamRequirement;
