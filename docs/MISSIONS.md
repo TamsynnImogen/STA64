@@ -275,8 +275,9 @@ one Lua boolean and changes the same mission-local flag as `Objectives.visible`.
 The change is immediately visible through `Objectives.visible` in Lua
 inspection; it does not replace goals, change completion or briefing data, or
 queue simulation or presentation commands. Invalid calls error before mutation.
-Each runtime owns its flag. Client rendering and native defaults remain
-unverified. The distinct file-loading boolean and objective-completion selector
+Each runtime owns its flag. In Armada I each call opens or closes the client's
+objectives window (`MissionRuntime::objectives_request`); the Armada II family's
+window opens once by itself. The distinct file-loading boolean and objective-completion selector
 are not implemented by this adapter.
 
 ## Targetless mining orders

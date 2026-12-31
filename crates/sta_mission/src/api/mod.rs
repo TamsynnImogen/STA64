@@ -410,6 +410,15 @@ pub(crate) struct Playback {
     pub movie: bool,
 }
 
+/// What a script has asked of the objectives display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ObjectivesRequest {
+    /// How many show or hide calls the script has made.
+    pub calls: u64,
+    /// Whether the last of them asked to show the display.
+    pub show: bool,
+}
+
 pub(crate) type MissionReader = Arc<Mutex<dyn Fn(&str) -> Option<Vec<u8>> + Send>>;
 
 /// Script-visible state; see the module docs.
@@ -441,9 +450,8 @@ pub(crate) struct Ctx {
     pub objective_briefing: Option<ObjectiveBriefing>,
     pub reader: Option<MissionReader>,
     pub objectives_visible: bool,
-    /// Bumped each time the script adds an objective, loads objective text or asks to show the display
-    /// (`MissionRuntime::objectives_attention`); never reset.
-    pub objectives_attention: u64,
+    /// The script's show and hide calls (`MissionRuntime::objectives_request`); never reset.
+    pub objectives_request: ObjectivesRequest,
     pub relations: BTreeMap<(PlayerId, PlayerId), Relation>,
     pub monitors: Vec<MonitorState>,
     pub conditions: condition_monitor::Store,
@@ -601,7 +609,7 @@ impl Ctx {
             objective_briefing: None,
             reader: None,
             objectives_visible: true,
-            objectives_attention: 0,
+            objectives_request: ObjectivesRequest::default(),
             relations: BTreeMap::new(),
             monitors: Vec::new(),
             conditions: condition_monitor::Store::default(),
@@ -726,6 +734,12 @@ impl Ctx {
         for (_, p) in due {
             self.push(PlayerId::SCRIPT, CommandKind::Edit(Edit::Present(p)));
         }
+    }
+
+    /// The script shows or hides the objectives display.
+    pub fn show_objectives(&mut self, show: bool) {
+        self.objectives_visible = show;
+        self.objectives_request = ObjectivesRequest { calls: self.objectives_request.calls + 1, show };
     }
 
     pub fn push(&mut self, player: PlayerId, kind: CommandKind) {
