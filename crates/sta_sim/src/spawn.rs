@@ -397,6 +397,14 @@ impl Sim {
         self.despawn_charged(id, None, cause, false)
     }
 
+    /// A computer player blows up its craft `id` ([`crate::command::CommandKind::Scuttle`]): the explosion a script's
+    /// explode call makes, the same routine in the engine (read from the executable, static).
+    pub(crate) fn scuttle_craft(&mut self, seat: PlayerId, id: EntityId) -> bool {
+        self.ai_seats.contains(&seat)
+            && self.units.get(id).is_some_and(|u| u.owner == seat && u.kind == EntityKind::Craft && !u.flags.contains(UnitFlags::DYING))
+            && self.despawn_by_script(id)
+    }
+
     /// A unit a team elimination removes (objective-mode elimination): it explodes, but its
     /// owner pays no `destroyed*Cost`; elimination never reaches the hooks' destroy routine
     /// (read from the hooks and the executable, static).

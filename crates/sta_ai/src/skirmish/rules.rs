@@ -92,6 +92,18 @@ impl BaseRules {
     }
 }
 
+/// Whether an all-out attack blows up the seat's craft that cannot join it (derelict, or without engines or life
+/// support). Elsewhere they are left alone.
+pub(super) fn scuttles_the_unfit(profile: Profile) -> bool {
+    match profile {
+        // S
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => true,
+        Profile::Fo4 => false, // S: its engine dropped it
+        // They have no all-out attack.
+        Profile::Sta1Classic | Profile::Native => false,
+    }
+}
+
 /// Whose times and choices the strategic planner's fleets and posture follow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tuning {

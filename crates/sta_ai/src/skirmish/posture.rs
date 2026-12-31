@@ -25,8 +25,10 @@
 //!    craft that is no station attacks one enemy unit drawn from those its team sees and the enemy
 //!    stations it has seen at some time (one draw per craft, from the controller's stream), or,
 //!    with none of either, goes for the main enemy base
-//!    of its strategic map and leaves the planner for good. Roots: slightly later times, and the
-//!    hooks' build-yard and fighter classes stay out.
+//!    of its strategic map and leaves the planner for good. A craft that is derelict or whose engines
+//!    or life support are off does not go; whatever its class (but for stations, freighters and
+//!    construction ships) the seat blows it up on the spot. Roots: slightly later times, the
+//!    hooks' build-yard and fighter classes stay out, and craft that cannot go are left alone.
 //! 2. **Plan.** Until [`LATE`] (Roots: [`ROOTS_LATE`]):
 //!    - an easy seat keeps the aggressive personality (Roots: the aggressive one for its first
 //!      [`ROOTS_EASY_START`], then Roots' easy file);
@@ -51,11 +53,11 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Tick};
-use sta_sim::command::{Command, Order};
-use sta_sim::view::{Relation, UnitFlags, WorldView};
+use sta_sim::command::{Command, CommandKind, Order};
+use sta_sim::view::{Relation, UnitFlags, UnitView, WorldView};
 use sta_sim::world::EntityKind;
 
-use super::rules::{Planner, Tuning};
+use super::rules::{Planner, Tuning, scuttles_the_unfit};
 use super::strategic_map::AI_STEP_TICKS;
 use super::{OrderKey, Params, Role, SkirmishController, role_of};
 
@@ -351,15 +353,21 @@ impl SkirmishController {
         let Some(me) = view.player(seat) else { return };
         let db = std::sync::Arc::clone(&self.cfg.content);
         let roots = Tuning::of(db.profile()) == Tuning::Roots;
-        let own: Vec<EntityId> = view.units.iter().filter(|u| {
+        let (unfit, own): (Vec<&UnitView>, Vec<&UnitView>) = view.units.iter().filter(|u| {
             u.owner == seat && !u.flags.contains(UnitFlags::DYING) && super::finished(u)
                 && db.unit(u.def).is_some_and(|def| {
                     EntityKind::of_def(def) == EntityKind::Craft && !def.is_starbase
                         // Roots leaves the hooks' build-yard and fighter classes out.
                         && !(roots && matches!(def.class.0.as_str(), "buildyard" | "fighter"))
+                        && !def.mines() && def.class.0 != "constructionrig"
                 })
-                && role_of(&db, u.def) == Role::Warship
-        }).map(|u| u.id).collect();
+        }).partition(|u| cannot_go(view, u));
+        if scuttles_the_unfit(db.profile()) {
+            for craft in unfit {
+                self.scuttle(craft.id, out);
+            }
+        }
+        let own: Vec<EntityId> = own.into_iter().filter(|u| role_of(&db, u.def) == Role::Warship).map(|u| u.id).collect();
         // Enemy units the team sees, and the enemy stations it has seen at some time, newest first (the engines put each at the front of the list
         // as they walk their units in creation order). They ask the real owner here, so a disguise
         // does not spare a unit from the all-out attack (read from the executable, static).
@@ -396,10 +404,31 @@ impl SkirmishController {
         }
     }
 
+    fn scuttle(&mut self, craft: EntityId, out: &mut Vec<Command>) {
+        let seq = self.seq;
+        self.seq += 1;
+        out.push(Command { player: self.cfg.player, seq, kind: CommandKind::Scuttle(craft) });
+    }
+
     /// The seat's posture, for tests and tools.
     pub fn posture(&self) -> &Posture {
         &self.posture
     }
+}
+
+/// Whether `craft` cannot join an all-out attack: derelict, or its engines or life support off for whatever reason. Its
+/// weapons are not asked for (read from the executable, static).
+fn cannot_go(view: &WorldView, craft: &UnitView) -> bool {
+    // Places in the view's rows of systems.
+    const ENGINES: usize = 0;
+    const LIFE_SUPPORT: usize = 3;
+    let systems = view.appearance.systems(craft.id);
+    let absent_off = view.appearance.absent_off(craft.id);
+    view.target_tests.is_derelict(craft.id)
+        || craft.flags.contains(UnitFlags::ENGINES_OFF)
+        || [ENGINES, LIFE_SUPPORT].iter().any(|&i| {
+            absent_off & (1 << i) != 0 || systems.and_then(|row| row[i].as_ref()).is_some_and(|system| !system.enabled)
+        })
 }
 
 /// Every seat's strength: the summed maximum hull of the craft and stations it owns, ascending

@@ -331,6 +331,37 @@ fn an_all_out_attack_also_takes_the_enemy_stations_seen_before() {
     }
 }
 
+/// Stock Armada II and Fleet Operations blow up the craft that cannot join an all-out attack, armed or not; Roots
+/// leaves them alone. Dead weapons keep none back.
+#[test]
+fn an_all_out_attack_scuttles_the_craft_that_cannot_join_it() {
+    use sta_sim::appearance::SystemAppearance;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = content(profile);
+        for broken in 0..5 {
+            let mut ai = controller(&db, Difficulty::Normal, true);
+            let mut v = view(&db, posture_secs(1901), &armies(500, 500), true);
+            let mut row = [Some(SystemAppearance { enabled: true, health: [n(1); 2] }); 5];
+            row[broken].as_mut().unwrap().enabled = false;
+            v.appearance.systems = vec![(EntityId(1), row), (EntityId(2), row)];
+            let mut out = Vec::new();
+            ai.posture_step(&v, &mut out);
+            let scuttled: Vec<EntityId> = out.iter().filter_map(|c| match c.kind { CommandKind::Scuttle(id) => Some(id), _ => None }).collect();
+            let orders: Vec<Order> = out.into_iter().filter_map(|c| match c.kind { CommandKind::Order(o) => Some(o), _ => None }).collect();
+            let unfit = matches!(broken, 0 | 3);
+            assert_eq!(scuttled, if unfit && profile != Profile::Fo4 { vec![EntityId(2)] } else { vec![] }, "{profile:?} system {broken}");
+            assert_eq!(attackers(&orders), if unfit { vec![EntityId(3)] } else { vec![EntityId(2), EntityId(3)] }, "{profile:?} system {broken}");
+        }
+        let mut ai = controller(&db, Difficulty::Normal, true);
+        let mut v = view(&db, posture_secs(1901), &armies(500, 500), true);
+        v.target_tests.derelicts = vec![EntityId(3)];
+        let mut out = Vec::new();
+        ai.posture_step(&v, &mut out);
+        let scuttled = out.iter().any(|c| c.kind == CommandKind::Scuttle(EntityId(3)));
+        assert_eq!(scuttled, profile != Profile::Fo4, "{profile:?}: a derelict");
+    }
+}
+
 /// The ships of an all-out attack that sees no enemy become special forces and leave the build totals; a drawn scout
 /// among them stays in. With an enemy in sight none is reserved.
 #[test]

@@ -379,8 +379,11 @@ its own files under those names:
 - **All-out attack.** Late in the match, or earlier for a seat far behind the
   mean, at most once in a long while: every armed craft of the seat that is no
   station attacks one enemy unit its team sees, drawn at random, or, with none
-  in sight, heads for the main enemy base and leaves the planner. Roots does
-  this a little later and leaves its build-yard and fighter classes out.
+  in sight, heads for the main enemy base and leaves the planner. In stock
+  Armada II and Fleet Operations the seat blows up its craft that cannot join:
+  the derelict ones and those whose engines or life support are off (not its
+  freighters and construction ships). Roots leaves such craft alone, attacks a
+  little later and leaves its build-yard and fighter classes out.
 
 Loading a plan copies only the keys the file defines, as every load does. The
 plan loads, the stance and the all-out attacks are kept in saved games.
@@ -394,7 +397,9 @@ seats never call; a mission's own seats count as normal. A call made near an
 earlier one waits a while (longer in missions).
 
 - A station's call makes its seat plan again at once.
-- The seat's armed ships near the caller attack the attacker, unless they
+- The seat's armed craft near the caller attack the attacker, also a class
+  with `canAttack = 0`, but no freighter, no construction ship and no class
+  without `combat = 1`. They do not when they
   already have a target, are on their way to repair, are kept by the planner
   (idle scouts, strike-force ships, ships an all-out attack sent) or by a
   script, or, with the Fleet Operations hooks, are warping. A mission script
@@ -403,8 +408,9 @@ earlier one waits a while (longer in missions).
   nor does one carried out for an attack goal (only a hard seat's would, for a
   caller of its own kind close by).
 - Unless the caller is scouting, every idle strike force heads for the
-  attacker. In a skirmish a craft that has lost its crew calls the strike
+  caller. In a skirmish a craft that has lost its crew calls the strike
   forces to itself the same way.
+- Outside missions a caller that is beaming crew over stops the transport.
 
 STA64 cannot see a ship's current target; it counts an attack order of the
 seat on a live unit, or a shot in the last few seconds, as one.
@@ -446,9 +452,11 @@ Other facts:
   from every map edge, lies in the middle half of the map's height and is
   not inside a blocked part of the pathing grid. In missions, and for the
   player's craft, the scout order searches for unexplored ground near where
-  it was given instead.
+  it was given instead. A player's scout leaves out every point in a nebula
+  that does damage or sets `disableShields`; a computer player's does not look.
 - Scouts that flee (Armada II family): a craft on the scout order that is not
-  at red alert and was hit by an enemy in the last second flies once to its
+  at red alert, and was hit by an enemy in the last second or sees an armed
+  enemy within its `rangeScan` or weapon range, whichever is larger, flies once to its
   flee point, beside its nearest own shipyard or starbase (its own position
   without one). A computer player's scout goes to a `nebulaType 4` nebula
   instead: the first one the map lists, wherever it lies, as the engines'

@@ -34,8 +34,8 @@
 //!   Never ends. The engine's explored-tile map is approximated by 500-unit
 //!   cells (the tile size was not read) and its warp at high autonomy is not
 //!   modelled. In the Armada II family a computer player's scouts roam the map
-//!   outside missions instead, and a scout not at red alert flees when hit
-//!   ([`a2_scout`]). Armada I uses the nearest reachable unexplored cell
+//!   outside missions instead, a scout not at red alert flees when hit or from an armed
+//!   enemy, and a person's stays out of harmful nebulae ([`a2_scout`]). Armada I uses the nearest reachable unexplored cell
 //!   from its owner's strategic grid and expands the search around the order's origin.
 //! - **Attack without a target** (`AttackAny`): take the best enemy in sensor
 //!   range, approach and fight it, take the next after it dies, and stop when
@@ -74,6 +74,7 @@
 
 pub(crate) mod a1_scout;
 pub(crate) mod a2_scout;
+mod rules;
 #[cfg(test)]
 mod a2_scout_tests;
 mod flow;
@@ -858,12 +859,13 @@ impl Sim {
                     self.scripted.rows.insert(id, Job::A1Scout(job));
                 }
                 Job::Scout { start, mut radius, dest, mut explored, cloaked, mut watch } => {
+                    let seen = seats.then(|| visibility.iter().find(|(p, _)| *p == owner).map_or(&[][..], |(_, ids)| ids.as_slice()));
                     if !cloaked && let Some(db) = self.content.clone() {
                         self.cloak_for_scouting(&db, owner, id);
                     }
                     if let Some(chance) = self.scout_roam(owner) {
                         let mut dest = self.step_scout_roam(pos, chance, dest, &mut watch);
-                        if let Some(away) = self.scout_flight(id, pos, owner, watch) {
+                        if let Some(away) = self.scout_flight(id, pos, owner, watch, seen) {
                             watch.fleeing = true;
                             dest = Some(away);
                         }
@@ -885,6 +887,7 @@ impl Sim {
                         watch.fleeing = false;
                     }
                     if dest.is_none() {
+                        let minds_nebulae = self.scouts_mind_nebulae(owner);
                         let cap = self.bounds.map_or(Fixed::from_int(CELL), |(lo, hi)| {
                             let (w, d) = (hi.x - lo.x, hi.z - lo.z);
                             (w * w + d * d).sqrt()
@@ -895,19 +898,24 @@ impl Sim {
                                 let two = Fixed::from_int(2);
                                 let p = Vec3 { x: start.x + (a * two - Fixed::ONE) * radius, y: pos.y, z: start.z + (b * two - Fixed::ONE) * radius };
                                 let inside = self.bounds.is_none_or(|(lo, hi)| p.x >= lo.x && p.x <= hi.x && p.z >= lo.z && p.z <= hi.z);
-                                if inside && explored.binary_search(&cell(p)).is_err() {
+                                if inside && explored.binary_search(&cell(p)).is_err() && !(minds_nebulae && self.harmful_nebula_at(p)) {
                                     dest = Some(p);
                                     break 'search;
                                 }
                             }
                             if radius >= cap {
-                                dest = self.random_map_point(pos.y);
+                                for _ in 0..a2_scout::POINT_TRIES {
+                                    dest = self.random_map_point(pos.y);
+                                    if !(minds_nebulae && dest.is_some_and(|p| self.harmful_nebula_at(p))) {
+                                        break;
+                                    }
+                                }
                                 break;
                             }
                             radius = radius + Fixed::from_int(CELL);
                         }
                     }
-                    if let Some(away) = self.scout_flight(id, pos, owner, watch) {
+                    if let Some(away) = self.scout_flight(id, pos, owner, watch, seen) {
                         watch.fleeing = true;
                         dest = Some(away);
                     }

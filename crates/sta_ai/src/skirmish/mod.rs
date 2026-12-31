@@ -258,6 +258,11 @@ enum Role {
     Other,
 }
 
+/// Whether a craft of class `d` takes an attack order.
+fn takes_attacks(db: &ContentDb, d: &sta_content::UnitDef) -> bool {
+    sta_sim::combat::weapons::can_attack(db, d) && !d.combat_orders_refused
+}
+
 fn role_of(db: &ContentDb, key: ContentKey) -> Role {
     let Some(d) = db.unit(key) else { return Role::Other };
     if d.is_evolver() && !d.build.list.is_empty() { return Role::Evolver; }
@@ -266,8 +271,9 @@ fn role_of(db: &ContentDb, key: ContentKey) -> Role {
         EntityKind::Station => Role::Yard,
         EntityKind::Craft if d.class.0 == "constructionrig" => Role::Rig,
         EntityKind::Craft if d.mines() => Role::Miner,
-        // The original AI's build list passes over a class with `canAttack = 0`.
-        EntityKind::Craft if sta_sim::combat::weapons::can_attack(db, d) && d.stats.can_attack != Some(false) => Role::Warship,
+        // The original AI's build list passes over a class with `canAttack = 0`, and the simulation refuses an attack
+        // order to one without the COMBAT type bit.
+        EntityKind::Craft if takes_attacks(db, d) && d.stats.can_attack != Some(false) => Role::Warship,
         _ => Role::Other,
     }
 }

@@ -165,7 +165,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 117 appends `Order::SpecialPressed`, tag 39, a special button's press to craft whose weapon it leaves as it is.
 /// 118 appends `CommandKind::Reserve`, tag 11, a craft a computer player takes out of its planner.
 /// 119 adds the move mode to `Order::MoveWarp` (tag 15), after its queue flag.
-pub const PROTOCOL_VERSION: u16 = 119;
+/// 120 appends `CommandKind::Scuttle`, tag 12, a craft a computer player blows up in its all-out attack.
+pub const PROTOCOL_VERSION: u16 = 120;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -800,6 +801,10 @@ impl TurnCommands {
             // And the craft it takes out of its planner.
             if matches!(c.kind, CommandKind::Reserve(_)) && !is_host {
                 return Err(ProtoError::Authority("reserved craft from a non-host"));
+            }
+            // And the craft it blows up.
+            if matches!(c.kind, CommandKind::Scuttle(_)) && !is_host {
+                return Err(ProtoError::Authority("scuttled craft from a non-host"));
             }
             // The game speed is the session's: the host's mission script or the host's own speed
             // control sets it, never a peer and never the host in another seat's name.
@@ -3048,6 +3053,12 @@ mod tests {
         assert_eq!(
             as_peer(vec![reserve(1)]).authorize(PlayerId(1), false, speaks),
             Err(ProtoError::Authority("reserved craft from a non-host"))
+        );
+        let scuttle = |seat| Command { player: PlayerId(seat), seq: 1, kind: CommandKind::Scuttle(EntityId(9)) };
+        assert_eq!(as_host(vec![scuttle(0)]).authorize(PlayerId(0), true, speaks), Ok(()));
+        assert_eq!(
+            as_peer(vec![scuttle(1)]).authorize(PlayerId(1), false, speaks),
+            Err(ProtoError::Authority("scuttled craft from a non-host"))
         );
         // The game speed: the host's script or the host's own control sets it; a peer may not,
         // nor the host in another seat's name.

@@ -669,6 +669,8 @@ impl Sim {
             CommandKind::MapPass => return self.report_map_pass(c.player),
             // Only a computer player keeps craft from its planner (`switches`).
             CommandKind::Reserve(id) => return self.reserve_craft(c.player, *id),
+            // Only a computer player blows its own craft up like this (`spawn`).
+            CommandKind::Scuttle(id) => return self.scuttle_craft(c.player, *id),
             CommandKind::Edit(e) => {
                 return match self.economy.apply_edit(c.player, e) {
                     Some(ok) => ok,

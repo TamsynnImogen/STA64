@@ -1029,6 +1029,9 @@ fn the_tech_assimilation_beam_scores_a_target_with_a_weapon_to_take() {
                     user.stats.max_extra_weapons = Some(slots);
                     let mut gun = WeaponDef::new("takeable", "phaser", WeaponKind::Beam);
                     gun.assimilatable = carries.then(|| "tech".to_owned());
+                    gun.a2_special = Some(A2SpecialDef {
+                        target: A2Target::Entity, effect: A2Effect::Damage, duration: 1, flight: 1, max_targets: 1, hit_condition: 2, projectile: false,
+                    });
                     extra.push(gun);
                 },
                 |enemy, _| {
@@ -1172,7 +1175,7 @@ fn a_point_special_without_ai_location_is_cast_at_an_enemy() {
         );
         let at = sim.units.get(foe).unwrap().pos;
         // Enemy shields over allied shields, halved.
-        assert_eq!(utility_of(&sim, &db, first), Some((Fixed::from_f64(0.5), Target::Point(at))), "{profile:?}");
+        assert_eq!(utility_of(&sim, &db, first), Some((Fixed::from_f64(0.5), Target::Entity(foe))), "{profile:?}");
         assert!(point_casts(&sim.step(&[])).contains(&(first, at)), "{profile:?}");
     }
 }
@@ -1311,3 +1314,208 @@ mod area;
 mod damage;
 mod point_defence;
 mod threat_peak;
+
+/// Armada II family: the idle routine of a computer player's station asks no autonomy, the attack routine does.
+#[test]
+fn an_idle_computer_station_chooses_a_special_whatever_its_autonomy() {
+    for profile in ARMADA_TWO {
+        let (mut sim, _, casters, foe) = computer_stations(profile, "sensor");
+        for id in casters {
+            sim.autonomy.set_for_test(id, [0, 0]);
+        }
+        sim.weapons.set_attack(casters[0], foe);
+        assert_eq!(casts(&sim.step(&[])), [casters[1]], "{profile:?}");
+    }
+}
+
+/// Armada II family: a special at an enemy has no score with the enemy's centre beyond its `range`, though its shot
+/// would reach the hull.
+#[test]
+fn an_enemy_special_asks_for_its_range_centre_to_centre() {
+    for profile in ARMADA_TWO {
+        for (range, chosen) in [(200, false), (230, true)] {
+            let (sim, db, [caster, _], foe) = scene_on(
+                profile, Control::Ai("skirmish".into()), true, A2Effect::Polaron, A2Target::Entity,
+                |w| w.range = Fixed::from_int(range), |_, _| {}, |enemy, _| enemy.radius = Fixed::from_int(60), MapDef::empty(),
+            );
+            assert!(sim.a2_special_in_reach(&db, caster, 0, Target::Entity(foe)), "{profile:?} {range}: the shot reaches");
+            assert_eq!(utility_of(&sim, &db, caster).is_some(), chosen, "{profile:?} {range}");
+        }
+    }
+}
+
+/// Armada II family: the shares of disabled systems count the enemies not marked invalid for the caster's team only.
+#[test]
+fn a_disabling_field_leaves_marked_enemies_out_of_its_picks() {
+    for profile in ARMADA_TWO {
+        let (mut sim, db, [caster, _], foe) = scene_with_effect(
+            profile, Control::Ai("skirmish".into()), true, A2Effect::Myotron, A2Target::Immediate,
+        );
+        let disabled = crowd(&mut sim, &db, foe, [[0.0, 240.0], [0.0, 280.0]])[1..].to_vec();
+        for id in disabled {
+            let unit = sim.units.get_mut(id).unwrap();
+            unit.flags = unit.flags.with(UnitFlags::WEAPONS_OFF, true);
+        }
+        sim.invalid_targets.mark_now(foe, PlayerId(0));
+        // Of the three picks, all disabled, the first counts against: two in three, times three enemies in five.
+        assert!(close(score_of(&sim, &db, caster), 2.0 / 3.0 * 3.0 / 5.0), "{profile:?}");
+    }
+}
+
+fn ion_storm() -> A2Effect {
+    A2Effect::Stock(sta_content::stock_special::StockSpecial::Field {
+        kind: sta_content::stock_special::FieldKind::IonStorm, growth: 0, shrink: 0, scale: Fixed::ONE,
+    })
+}
+
+/// Armada II family: an ion storm goes at a station whatever is near, at a craft only amid three enemies, by their
+/// power over twice the allies' less a half, plus a draw up to a half.
+#[test]
+fn an_ion_storm_is_chosen_at_a_station_or_amid_a_crowd() {
+    for profile in ARMADA_TWO {
+        let make = |class: &'static str| scene_on(
+            profile, Control::Ai("skirmish".into()), true, ion_storm(), A2Target::Point, located(None), |_, _| {},
+            move |enemy, _| enemy.class = sta_content::ClassLabel::new(class), MapDef::empty(),
+        );
+        let (mut sim, _, [caster, _], foe) = make("starbase");
+        let at = sim.units.get(foe).unwrap().pos;
+        assert_eq!(sim.units.get(foe).unwrap().kind, EntityKind::Station);
+        assert!(point_casts(&sim.step(&[])).contains(&(caster, at)), "{profile:?}: at a station");
+
+        let (mut sim, db, [caster, _], foe) = make("craft");
+        assert_eq!(utility_of(&sim, &db, caster), None, "{profile:?}: one craft");
+        crowd(&mut sim, &db, foe, [[0.0, 240.0], [0.0, 280.0]]);
+        // The target's half and three halves, over twice one ally's half.
+        let score = score_of(&sim, &db, caster);
+        assert!(score >= Fixed::from_f64(1.4999) && score <= Fixed::from_f64(2.0001), "{profile:?}: {score:?}");
+    }
+}
+
+/// Armada II family: a point shot the computer fires at a unit follows it.
+#[test]
+fn an_automatic_point_shot_at_a_unit_follows_it() {
+    for profile in ARMADA_TWO {
+        let (mut sim, db, _, foe) = scene_on(
+            profile, Control::Ai("skirmish".into()), true, ion_storm(), A2Target::Point,
+            |w| {
+                located(None)(w);
+                w.shot_speed = Fixed::from_int(200);
+                w.a2_special.as_mut().unwrap().flight = 0;
+            },
+            |_, _| {}, |enemy, _| enemy.class = sta_content::ClassLabel::new("starbase"), MapDef::empty(),
+        );
+        assert_eq!(point_casts(&sim.step(&[])).len(), 2, "{profile:?}");
+        let moved = Vec3::from_f32([0.0, 0.0, 900.0]);
+        sim.units.get_mut(foe).unwrap().pos = moved;
+        let storm = db.key("field_fixture");
+        for _ in 0..60 {
+            sim.step(&[]);
+            if sim.units.iter().any(|unit| Some(unit.def) == storm) {
+                break;
+            }
+        }
+        let made: Vec<_> = sim.units.iter().filter(|unit| Some(unit.def) == storm).map(|unit| unit.pos.z).collect();
+        assert!(!made.is_empty() && made.iter().all(|&z| z == moved.z), "{profile:?}: {made:?}");
+    }
+}
+
+fn stock(effect: sta_content::stock_special::StockSpecial) -> A2Effect {
+    A2Effect::Stock(effect)
+}
+
+fn aura(effect: sta_content::stock_special::Aura) -> A2Effect {
+    stock(sta_content::stock_special::StockSpecial::Aura { effect, interval: 15 })
+}
+
+/// Armada II family: the ranged object affectors ask for special energy; the cloak enhancer then counts the cloaked
+/// allies, the other two weigh the enemies' power against the allies'.
+#[test]
+fn the_ranged_affectors_score_the_craft_around_them() {
+    use sta_content::stock_special::Aura;
+    for profile in ARMADA_TWO {
+        let make = |effect, range: i32| scene_with_weapon(
+            profile, Control::Ai("skirmish".into()), true, aura(effect), A2Target::Immediate, move |w| w.range = Fixed::from_int(range),
+        );
+        // No enemy within its own range is asked for.
+        let (mut sim, db, [caster, ally], _) = make(Aura::Weapons { damage: Fixed::ONE, range: Fixed::ONE }, 50);
+        assert_eq!(utility_of(&sim, &db, caster), Some((Fixed::ONE, Target::None)), "{profile:?}: at most one");
+        set_energy(&mut sim, &db, caster, 20.0);
+        assert_eq!(utility_of(&sim, &db, caster), None, "{profile:?}: short of energy");
+        set_energy(&mut sim, &db, caster, 100.0);
+        sim.units.get_mut(ally).unwrap().owner = PlayerId(1);
+        assert_eq!(utility_of(&sim, &db, caster), None, "{profile:?}: no ally");
+
+        let (mut sim, db, [caster, _], foe) = make(Aura::Sensors { fraction: Fixed::ONE }, 50);
+        assert_eq!(score_of(&sim, &db, caster), Fixed::ONE, "{profile:?}: scrambler");
+        sim.units.get_mut(foe).unwrap().pos = Vec3::from_f32([-100.0, 0.0, 900.0]);
+        assert_eq!(utility_of(&sim, &db, caster), None, "{profile:?}: the enemy is too far");
+
+        let (mut sim, db, casters, _) = make(Aura::Cloak, 300);
+        assert_eq!(score_of(&sim, &db, casters[0]), Fixed::ZERO, "{profile:?}: nobody cloaked");
+        for id in casters {
+            let unit = sim.units.get_mut(id).unwrap();
+            unit.flags = unit.flags.with(UnitFlags::CLOAKED, true);
+        }
+        assert!(close(score_of(&sim, &db, casters[0]), 0.6), "{profile:?}: two cloaked");
+    }
+}
+
+/// Armada II family: the quantum effect is for a craft outnumbered, the drones for one whose target has shields up or
+/// whose own are nearly gone.
+#[test]
+fn the_quantum_effect_and_the_drones_have_scores_of_their_own() {
+    use sta_content::stock_special::StockSpecial;
+    for profile in ARMADA_TWO {
+        let quantum = stock(StockSpecial::QuantumSingularity { min: Fixed::ONE, max: Fixed::ONE, step: Fixed::ONE, sectors: Fixed::ONE });
+        let (mut sim, db, [caster, _], foe) = scene_with_effect(profile, Control::Ai("skirmish".into()), true, quantum, A2Target::Immediate);
+        assert_eq!(utility_of(&sim, &db, caster), None, "{profile:?}: one to one");
+        crowd(&mut sim, &db, foe, [[0.0, 240.0], [0.0, 280.0]]);
+        let score = score_of(&sim, &db, caster);
+        assert!(score >= Fixed::from_f64(0.7499) && score <= Fixed::ONE, "{profile:?}: {score:?}");
+
+        let drones = stock(StockSpecial::Drones { damage: Fixed::ONE });
+        let (mut sim, db, [caster, _], foe) = scene_with_effect(profile, Control::Ai("skirmish".into()), true, drones, A2Target::Entity);
+        sim.units.get_mut(foe).unwrap().shields.now[0] = Fixed::from_int(500);
+        assert!(close(score_of(&sim, &db, caster), 0.5), "{profile:?}: half its shields");
+        sim.units.get_mut(caster).unwrap().shields.now[0] = Fixed::from_int(200);
+        assert_eq!(score_of(&sim, &db, caster), Fixed::ONE, "{profile:?}: own shields nearly gone");
+    }
+}
+
+/// Armada II family: a craft blows itself up only as a wreck in all but name, without engines, hull and crew, among
+/// more enemies than allies.
+#[test]
+fn a_craft_blows_itself_up_only_when_nothing_is_left_of_it() {
+    for profile in ARMADA_TWO {
+        let (mut sim, db, [caster, _], foe) = scene_with_effect(
+            profile, Control::Ai("skirmish".into()), true, A2Effect::SelfDestruct(Fixed::from_int(100)), A2Target::Immediate,
+        );
+        crowd(&mut sim, &db, foe, [[0.0, 240.0], [0.0, 280.0]]);
+        set_crew(&mut sim, caster, 5, 100);
+        let unit = sim.units.get_mut(caster).unwrap();
+        unit.hull[0] = Fixed::from_int(40);
+        assert_eq!(utility_of(&sim, &db, caster), None, "{profile:?}: engines on");
+        let unit = sim.units.get_mut(caster).unwrap();
+        unit.flags = unit.flags.with(UnitFlags::ENGINES_OFF, true);
+        // Three enemies over one ally and itself, in quarters.
+        assert!(close(score_of(&sim, &db, caster), 0.375), "{profile:?}");
+        sim.units.get_mut(caster).unwrap().hull[0] = Fixed::from_int(500);
+        assert_eq!(utility_of(&sim, &db, caster), None, "{profile:?}: hull holds");
+    }
+}
+
+/// A computer player's special at a target is no command: the craft keeps its orders, where one a player orders is
+/// followed by an attack (`switchToAttack`).
+#[test]
+fn an_automatic_special_at_a_target_leaves_the_crafts_orders() {
+    for profile in ARMADA_TWO {
+        let (mut sim, _, casters, _) = scene(profile, Control::Ai("skirmish".into()), true);
+        assert_eq!(casts(&sim.step(&[])), casters, "{profile:?}");
+        assert!(casters.iter().all(|&id| sim.scripted.job(id).is_none() && sim.weapons.attack_of(id).is_none()), "{profile:?}: automatic");
+
+        let (mut sim, _, [first, _], foe) = scene(profile, Control::Human, false);
+        let special = Order::Special { units: vec![first], slot: 0, target: Target::Entity(foe) };
+        sim.step(&[Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(special) }]);
+        assert_eq!(sim.weapons.attack_of(first), Some(foe), "{profile:?}: ordered");
+    }
+}
