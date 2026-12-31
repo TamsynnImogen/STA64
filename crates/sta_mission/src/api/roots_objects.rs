@@ -141,9 +141,16 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
             Ok(())
         });
     }
-    f.add_field_method_get("class", |lua, e| match e.with(|_, u| u.map(|u| u.def)) {
-        Some(def) => class_value(lua, &e.ctx, def),
-        None => Ok(Value::Nil),
+    f.add_field_method_get("class", |lua, e| {
+        let nebula = e.map_nebula();
+        let def = e.with(|c, u| match nebula {
+            Some(i) => c.content.as_ref().and_then(|db| db.key(super::map_nebula::odf(c, i))),
+            None => u.map(|u| u.def),
+        });
+        match def {
+            Some(def) => class_value(lua, &e.ctx, def),
+            None => Ok(Value::Nil),
+        }
     });
 }
 

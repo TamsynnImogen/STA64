@@ -23,6 +23,11 @@ pub(crate) struct Entity {
 
 impl Entity {
     fn remove(&self) {
+        // A nebula of the map: the simulation takes the region away (drawing and effect).
+        if let Some(nebula) = self.map_nebula() {
+            self.ctx.borrow_mut().edit(Edit::Region(sta_sim::command::RegionEdit::Remove(nebula)));
+            return;
+        }
         spawn::queue_action(&mut self.ctx.borrow_mut(), self.key.clone(), EntityAction::Remove);
     }
 
@@ -39,6 +44,16 @@ impl Entity {
         }
         let u = self.key.id().and_then(|id| c.alive(id)).or_else(|| self.key.hint());
         u.map_or(dead, view)
+    }
+
+    /// `hullValue` and `maxHull`: the unit's, a map nebula's class hull (nothing damages one here), and the
+    /// dead handle's value for anything else.
+    fn hull(&self, attr: &'static str, which: usize) -> f64 {
+        let nebula = self.map_nebula().and_then(|i| {
+            let c = self.ctx.borrow();
+            map_nebula::def(&c, i).map(|d| f64::from(d.hull.to_f32())).filter(|&hull| hull > 0.0)
+        });
+        self.num_or(attr, nebula.unwrap_or(DEAD_HULL), |u| u.hull[which].to_f32() as f64)
     }
 
     pub(crate) fn with<R>(&self, f: impl FnOnce(&Ctx, Option<&UnitView>) -> R) -> R {
@@ -222,15 +237,15 @@ impl UserData for Entity {
         // and a zero maximum divides by zero (Roots, read from the loader's source and the
         // executable, static).
         f.add_field_method_get("hull", |_, e| {
-            let cur = e.num_or("Entity.hullValue", DEAD_HULL, |u| u.hull[0].to_f32() as f64);
-            let max = e.num_or("Entity.maxHull", DEAD_HULL, |u| u.hull[1].to_f32() as f64);
+            let cur = e.hull("Entity.hullValue", 0);
+            let max = e.hull("Entity.maxHull", 1);
             Ok(f64::from(cur as f32 / max as f32))
         });
         // The attributes below read back what the script just assigned (`overlay_*`), else the view.
         // A handle that names nothing live (gone, destroyed or dying) reads -1.0 for both (Roots,
         // read from the executable, static).
-        f.add_field_method_get("hullValue", |_, e| Ok(e.num_or("Entity.hullValue", DEAD_HULL, |u| u.hull[0].to_f32() as f64)));
-        f.add_field_method_get("maxHull", |_, e| Ok(e.num_or("Entity.maxHull", DEAD_HULL, |u| u.hull[1].to_f32() as f64)));
+        f.add_field_method_get("hullValue", |_, e| Ok(e.hull("Entity.hullValue", 0)));
+        f.add_field_method_get("maxHull", |_, e| Ok(e.hull("Entity.maxHull", 1)));
         // A fraction of the maximum, 0 for a maximum under 0.01 (read from the executable, static).
         f.add_field_method_get("shields", |_, e| {
             Ok(e.num("Entity.shields", |u| {

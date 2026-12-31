@@ -530,6 +530,8 @@ pub(crate) struct Ctx {
     pub(crate) pass_events: Vec<SimEvent>,
     /// The ground each seat sees and has seen, for `Map:getVisibility` ([`script_sight`]).
     pub(crate) sight: script_sight::Store,
+    /// What scripts wrote on handles of the map's nebulae ([`map_nebula`]).
+    pub(crate) map_nebulae: map_nebula::Store,
 }
 
 /// A requested mission end: `SucceedMission(seconds, text)` /
@@ -645,6 +647,7 @@ impl Ctx {
             unit_refs: RefCell::default(),
             pass_events: Vec::new(),
             sight: script_sight::Store::default(),
+            map_nebulae: map_nebula::Store::default(),
         }
     }
 

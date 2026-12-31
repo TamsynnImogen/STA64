@@ -95,7 +95,24 @@ fn a_map_nebula_is_a_nebula_where_the_map_placed_it() {
     assert_eq!(at, (1000.0, 0.0, 2000.0, true, false));
     assert!(rt.eval::<bool>("return n.allowConstruction").unwrap(), "the class's canWeBuildInHere");
     rt.eval::<()>("n.allowConstruction = false").unwrap();
-    assert!(rt.unsupported().iter().any(|(k, _)| k.contains("allowConstruction")), "{:?}", rt.unsupported());
+    assert!(!rt.eval::<bool>("return EntityFinder():find({label = 'Veil'})[1].allowConstruction").unwrap(), "read back on every handle");
+    let own: (String, String, f64, f64, f64) = rt.eval("return n.class.label, n.class.odf, n.hull, n.hullValue, n.maxHull").unwrap();
+    assert_eq!(own, ("nebula_obj".into(), "m_haze.odf".into(), 1.0, 100.0, 100.0));
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+}
+
+/// `remove()` on a map nebula takes the region away, at once for the script and in the next step for everyone.
+#[test]
+fn removing_a_map_nebula_ends_its_region() {
+    let (mut sim, db, map) = world();
+    let mut rt = runtime(&sim, &db, &map);
+    let read: (bool, bool, i64) = rt
+        .eval("n = EntityFinder():find({label = 'Veil'})[1]; n:remove(); return n.valid, n.destroyed, #EntityFinder():find({type = Entity.Type.Nebula})")
+        .unwrap();
+    assert_eq!(read, (false, true, 1));
+    let out = sim.step(&rt.take_commands());
+    assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })));
+    assert!(out.view.region_rows.iter().any(|(region, row)| *region == 1 && row.removed));
 }
 
 /// What STA64 answers for sight and relations on a map nebula. The original reads the nebula object's
