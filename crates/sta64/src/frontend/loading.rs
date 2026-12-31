@@ -882,7 +882,8 @@ fn spawn_stock_chrome(p: &mut ChildSpawnerCommands, plan: &StockPlan, tip: Optio
                 Pickable::IGNORE,
             ))
             .with_children(|c| {
-                c.spawn(text(words, loading_stock::TIP_TEXT_SIZE, Color::WHITE));
+                let style = SpriteTextStyle::default().wrap_to_parent().stock_role_in_window(crate::render::stock_font::StockRole::Default);
+                c.spawn(sprite_text_styled(words, loading_stock::TIP_TEXT_SIZE, Color::WHITE, style));
             });
         }
     }
@@ -1395,6 +1396,8 @@ mod tests {
         assert_eq!(color.0, Color::srgba(0.4, 0.2, 0.0, 1.0));
         let texts: Vec<String> = app.world_mut().query::<&SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect();
         assert_eq!(texts, ["Invented advice"]);
+        let style = app.world_mut().query::<&SpriteTextStyle>().single(app.world()).unwrap();
+        assert_eq!((style.stock, style.in_window), (Some(crate::render::stock_font::StockRole::Default), true), "the engine's default text font");
         assert_eq!(count::<GuiImage>(&mut app), 1, "the tip's sprite");
         std::fs::remove_dir_all(root).ok();
     }

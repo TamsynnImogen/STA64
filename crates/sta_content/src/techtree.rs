@@ -158,6 +158,45 @@ impl CapacityList {
         };
         used.saturating_add(own) <= self.max
     }
+
+    /// What the Dominion War hook's build tooltip counts for `me` against a `fleetCapFile`: what the
+    /// player's classes of positive weight use, the limit as the negative ones raise it, and `me`'s own
+    /// weight (read from the hook, static).
+    pub fn fleet_cap_use(&self, state: &dyn TechState, me: &str) -> FleetCapUse {
+        let count = |odf: &str| owned_for_cap(state, odf, self.count_constructions);
+        if self.simple_mode {
+            return FleetCapUse { used: count(me), max: self.max, own: 1 };
+        }
+        let own = self.members.iter().find(|(odf, _)| odf == me).map_or(0, |(_, weight)| *weight);
+        let mut sums = FleetCapUse { used: 0, max: self.max, own };
+        for (odf, weight) in &self.members {
+            let part = count(odf).saturating_mul(*weight);
+            if part > 0 {
+                sums.used = sums.used.saturating_add(part);
+            } else {
+                sums.max = sums.max.saturating_sub(part);
+            }
+        }
+        sums
+    }
+
+    /// The list's text for `sums`: below the limit, at it, or over it.
+    pub fn text_for(&self, sums: &FleetCapUse) -> &str {
+        match sums.used.cmp(&sums.max) {
+            std::cmp::Ordering::Less => &self.tooltip,
+            std::cmp::Ordering::Equal => &self.tooltip_reached,
+            std::cmp::Ordering::Greater => &self.tooltip_over,
+        }
+    }
+}
+
+/// What a class uses of a `fleetCapFile` limit ([`CapacityList::fleet_cap_use`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FleetCapUse {
+    pub used: i64,
+    pub max: i64,
+    /// The class's own weight.
+    pub own: i64,
 }
 
 /// One buildable thing's gate.
@@ -731,6 +770,11 @@ impl TechTree {
             return Availability::Locked { unmet: vec![Unmet::CapacityFull(cap.name.clone())], hidden: false };
         }
         a
+    }
+
+    /// The class's own `fleetCapFile` where it governs the class: no XML list of that name does.
+    pub fn own_fleet_cap<'a>(&self, def: &'a crate::UnitDef) -> Option<&'a CapacityList> {
+        def.fleet_cap.as_deref().filter(|cap| !self.caps.contains_key(&cap.name))
     }
 
     /// Check only named capacity lists for a replacement candidate. A

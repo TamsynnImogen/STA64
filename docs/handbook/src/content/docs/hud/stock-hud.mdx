@@ -188,10 +188,9 @@ choose another form with `specialEnergyDisplayMode` (default 0):
 
 Only the text changes; the bar and its colour stay as they are. Armada I and
 stock Armada II have no reader for the key and keep the percentage. If the
-install has no string for the ready or empty text, or the unit has no positive
-`specialEnergyRate`, mode 2 shows the percentage instead (with its percent
-sign; what the original shows there is not measured). Modes 1 and 2 show no
-percent sign.
+install has no string for the ready or empty text, mode 2 shows its key, and
+a unit without a `specialEnergyRate` shows `INFs`, as the hooks do. Modes 1 and
+2 show no percent sign.
 
 ```ini title="ship ODF"
 specialEnergyDisplayMode = 2
@@ -387,6 +386,9 @@ look; a key that is absent takes the engine's default (Armada I has its own,
 shorter verbose default). STA64's own look and Native content keep STA64's
 delays.
 
+Fleet Operations 3.x, 4 and Roots use Armada II's tooltip box, only partly
+transparent, with their own text font.
+
 Under Fleet Operations 4 (Evolution and Roots) a unit ODF's `hullTooltip`
 replaces the unit's name in the tooltip of the selected unit's hull picture,
 looked up in the string table. The other games do not read it.
@@ -398,7 +400,11 @@ In the Armada II family a build item's and a special weapon's `hotkeyLabel` (a
 string-table key) adds its text to the button's tooltip, by which the games
 name the key. After the verbose delay a special weapon's button shows that same
 first line, then its `verboseTooltip` and what the technology tree still asks
-for.
+for. In Fleet Operations 4 and Roots a replacement weapon's button ends with
+what the replacement needs or costs.
+
+These texts, `unitName` and `wpnName` stand between quotes. A text whose
+closing quote is missing counts as absent, as in the engines.
 
 ```ini title="component definition ODF"
 tooltipDelay = 0.6
@@ -409,7 +415,8 @@ verboseTooltipDelay = 2.5
 
 In the Armada II and Fleet Operations looks the button panel's help button
 steps the tooltip through three modes: at the pointer (the start), framed, and
-off. Framed keeps the short text at the pointer and shows the verbose text in a
+off. The choice is kept for the next start (`tooltip_mode` in the settings
+file). Framed keeps the short text at the pointer and shows the verbose text in a
 fixed frame once its delay has passed; off shows no tooltip at all. Armada I
 and STA64's own look have no such button and always show tooltips at the
 pointer.
@@ -428,9 +435,7 @@ The pictures are the race sprite sheet's frame pieces, under the names the
 engine looks up. The text wraps at a narrower width than the tooltip box and
 sits on a half-transparent black rectangle that spans from the anchor to the
 right piece. A layout file that lacks any of these keys draws no frame; the
-framed mode then shows the verbose text at the pointer. STA64 draws the frame
-in the Armada II look with its stock fonts; the Fleet Operations look keeps
-the verbose text at the pointer in the framed mode for now.
+framed mode then shows the verbose text at the pointer.
 
 ```ini title="race layout file"
 frameLocation = 4 760 0 0
@@ -816,12 +821,14 @@ the fallback.
 **Size, scale and sampling.** The original engines choose a font file per text
 role from the screen width, and each family has its own rule. Stock Armada II
 names a role set of font files per size and draws each at a scale that depends
-on its size; STA64 follows that rule. Roots replaces it: its default text is
-set smaller, there is an extra smaller role with a font set of its own, each
+on its size; STA64 follows that rule. Fleet Operations 3.x, 4 and Roots replace
+it: their default text is set smaller, there is an extra smaller role with a font set of its own, each
 glyph texel covers exactly one screen pixel, and the choice between smooth and
-pixel-exact sampling is the opposite of Armada II's. STA64 applies the Roots
-rule to Roots installs only. Fleet Operations 3.x and 4.0 keep their present
-behaviour until their own rule is measured.
+pixel-exact sampling is the opposite of Armada II's. In Roots the smaller role
+writes the ship's name on each icon of a group of up to 16 ships. Armada I has
+one font for all text and scales it with the screen; it loads `font` and
+`font_jag` and no other font file. The proportions of a glyph follow the
+layout file's own canvas, so a sheet that is not 4:3 keeps even letters.
 
 **TrueType and OpenType.** A mod cannot supply a TTF or OTF font today. ADR 0007
 plans a STA64-only key that names a font file, baked on the player's machine,

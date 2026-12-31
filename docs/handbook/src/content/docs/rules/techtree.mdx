@@ -221,8 +221,10 @@ capTooltip = "Escorts ( %d / %d )"
 - `affectsAI = 0` keeps AI players from building the classes at all (default
   1: the cap applies to them as to anyone).
 - `capTooltip`, `capTooltipReached` (default: `capTooltip`) and
-  `capTooltipOver` (default: `capTooltipReached`) are read; the build button
-  does not show them yet.
+  `capTooltipOver` (default: `capTooltipReached`) are texts or string-table
+  keys for a count below, at and over the limit. The matching one ends the
+  item's long tooltip, its two `%d` filled with the used count and the limit. A
+  class that weighs more than one adds a line saying so.
 - A replacement weapon with `replacementIgnoreFleetCap = 1` skips the cap.
 - An XML capacity list of the same name, where one exists, governs instead.
 

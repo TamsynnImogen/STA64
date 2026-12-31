@@ -424,7 +424,7 @@ const SHIELD_MODEL_KEYS: [&str; 9] = ["ShieldHit", "ShieldHitCritical", "ShieldD
 
 /// Every classic engine reads strings between quotes and numbers as their leading number
 /// ([`sta_odf::ValueRules::Classic`]; read from the executables, static); Native is lenient.
-pub(crate) fn value_rules(profile: Profile) -> sta_odf::ValueRules {
+pub fn value_rules(profile: Profile) -> sta_odf::ValueRules {
     if profile == Profile::Native { sta_odf::ValueRules::Lenient } else { sta_odf::ValueRules::Classic }
 }
 

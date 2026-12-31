@@ -18,7 +18,7 @@
 - [x] Orbital mining: earlier income tests built a weapon shape the real loader never produces; income tests must go through the loader (fix in an open PR). (accepted: Test through loader; fix in open PR; test-only)
 - [ ] Armada I campaign win (#825): The screen order after a won campaign mission. (settled: Not read: which screens Armada I shows after a won campaign mission (score or debrief, then the next briefing); -)
 - [ ] Armada I: does ordinary construction charge crew (STA64: only officer quarters, `production/officer_upgrades.rs`), and what is the team start multiplier? See also `done-recently.md`.
-- [ ] Armada II titles: fade-in flag, fade-out, font; lines of a wrapped centred title are not re-centred; does a new shot clear a held fade; is a title drawn over black?
+- [ ] Armada II titles: does a new shot clear a held fade; is a title drawn over black?
 - [ ] Missions: mission winnability is proven end to end (scripted player run) for one Armada I mission only; no Armada II, Fleet Operations or Roots mission has a proven natural win, and the no-input readiness runs do not show winnability. Add scripted-player playthrough tests per profile.
 - [ ] a2_kling01: stations and turrets honour the alert gate (read from the executable, static); turrets set green by the script stay silent after the intro: confirm on the original that they are silent there too, or find what sets them red again.
 - [ ] Run the first converted Klingon mission of Armada II on current main and settle whether the intro's scripted destruction steps are reached now that craft hold position.

@@ -730,42 +730,32 @@ impl LoadedFont {
 #[derive(Resource, Default)]
 pub struct SpriteFonts {
     pub fonts: BTreeMap<String, LoadedFont>,
-    /// The mounted install runs on the Armada II engine's stock font rule (profile
-    /// `Sta2Classic`): stock HUD text then follows [`stock_font`](crate::render::stock_font).
-    /// Fleet Operations, Armada I and STA64's own profile keep the plain path.
-    pub stock_family: bool,
-    /// The mounted install runs on Roots' own font rule (profile `Fo4`):
-    /// [`FontRule::Roots`] for stock HUD text. Fleet Operations 3.x and 4.0 keep the plain
-    /// path (their hook is not measured).
-    pub roots_font: bool,
+    /// The mounted install's font rule ([`FontRule::of`] its profile): stock HUD text then follows
+    /// [`stock_font`](crate::render::stock_font). `None`: stock HUD text keeps the plain path.
+    pub rule: Option<FontRule>,
 }
 
 impl SpriteFonts {
     /// The font, glyph scale (physical px per texel, per axis) and filter the stock rule gives
     /// `role` for a HUD of `canvas` (layout units) at `px` physical px per layout unit. `None` when
-    /// the install is not of the Armada II family, the role has no font file, or no HUD is
+    /// the install has no font rule, the role has no font file, or no HUD is
     /// shown: the caller then keeps the plain path. Reusable by any stock-look text.
     pub fn stock_choice(&self, role: StockRole, canvas: &StockTextCanvas, px: f32) -> Option<(&LoadedFont, StockChoice, Vec2)> {
-        use crate::render::stock_font::{choose, glyph_scale};
-        let rule = self.font_rule()?;
+        use crate::render::stock_font::{ARMADA1_FONT, STOCK_TIERS, choose, glyph_scale};
+        let rule = self.rule?;
         let canvas = canvas.0.as_ref()?;
+        if rule == FontRule::Armada1 {
+            let font = self.named(ARMADA1_FONT).filter(|f| f.font.height() > 0.0)?;
+            let size = font.font.height() as u32;
+            let choice = StockChoice { size, tier: STOCK_TIERS[0], target: size, filter: font.declared_filter(0) };
+            return Some((font, choice, glyph_scale(rule, choice.tier, canvas.physical(px), canvas.sheet)));
+        }
         let prefix = rule.prefix(role);
         let name = |n: u32| format!("{prefix}{n}");
         let has = |n: u32| self.named(&name(n)).is_some_and(|f| f.font.height() > 0.0);
         let choice = choose(rule, role, canvas.width(px), &has)?;
         let font = self.named(&name(choice.size))?;
-        Some((font, choice, glyph_scale(rule, &choice, canvas.physical(px))))
-    }
-
-    /// The font rule of the mounted install; `None` where stock HUD text keeps the plain path.
-    pub fn font_rule(&self) -> Option<FontRule> {
-        if self.roots_font {
-            Some(FontRule::Roots)
-        } else if self.stock_family {
-            Some(FontRule::Stock)
-        } else {
-            None
-        }
+        Some((font, choice, glyph_scale(rule, choice.tier, canvas.physical(px), canvas.sheet)))
     }
 
     /// The font file `name` (a stem, any case), if the mounted install has it and it fits.
@@ -948,10 +938,12 @@ fn load_fonts(
     }
     fonts.fonts.clear();
     let profile = sta_content::Profile::detect(&vfs.0);
-    fonts.stock_family = profile == sta_content::Profile::Sta2Classic;
-    fonts.roots_font = profile == sta_content::Profile::Fo4;
-    let rule = fonts.font_rule();
+    let rule = FontRule::of(profile);
+    fonts.rule = rule;
     for font in read_fonts(&vfs.0) {
+        if rule.is_some_and(|r| !r.opens(&font.name.to_ascii_lowercase())) {
+            continue;
+        }
         let decoded: Vec<_> = font
             .pages
             .iter()
@@ -1058,6 +1050,8 @@ pub struct SpriteTextStyle {
     /// rule ([`crate::render::stock_font`]) and, in every profile, sampled as the page's declared
     /// material says. `None` keeps the plain crisp path, as every other look does.
     pub stock: Option<StockRole>,
+    /// Stock text outside a HUD (the loading screen's tip): the rule counts the whole window's width.
+    pub in_window: bool,
     /// Where the line box sits in the text's layout rectangle on the stock path
     /// ([`stock_font::StockPlace`](crate::render::stock_font::StockPlace)). `None`, or a zero
     /// rectangle: the plain placement of the node.
@@ -1125,6 +1119,11 @@ impl SpriteTextStyle {
         self.stock = Some(role);
         self
     }
+    /// Stock text of `role` that no HUD holds (see [`in_window`](Self::in_window)).
+    pub fn stock_role_in_window(mut self, role: StockRole) -> Self {
+        self.in_window = true;
+        self.stock_role(role)
+    }
     pub fn wrapped(mut self, width: f32) -> Self {
         self.wrap = Some(width);
         self
@@ -1132,8 +1131,8 @@ impl SpriteTextStyle {
 }
 
 /// A text of the stock HUD's font rule, by role: the text takes the rule only while the one stock
-/// gate ([`stock_tip`]: the Armada II look, the install's stock
-/// font rule, a stock HUD on screen) holds; otherwise it keeps the style it was spawned with. The
+/// gate ([`stock_tip`]: the look and the font rule of one Armada II family engine,
+/// a stock HUD on screen) holds; otherwise it keeps the style it was spawned with. The
 /// optional placement is `(horizontal, vertical, rectangle, canvas of its own sheet)`, both in the
 /// sheet's units, and applies on the stock path only; the rectangle is scaled by the HUD over that canvas. Grade: the roles read from the executable, static; the placements measured on
 /// native frames (see [`StockPlace`](crate::render::stock_font::StockPlace)).
@@ -1161,11 +1160,16 @@ impl StockRoleMark {
     }
 }
 
-/// The one condition for the stock tooltip: the Armada II look, the stock font rule of the mounted
-/// install and a stock HUD on screen. Everything else (STA64's own HUD, Fleet Operations, Dominion War,
-/// other installs, no HUD) keeps the plain box and the name-only unit tooltip.
+/// The one condition for the stock tooltip box and the role-marked texts: the Armada II look with the stock
+/// font rule, or the Fleet Operations look with the Fleet Operations engines' rule, and a stock HUD on screen.
+/// Everything else (STA64's own HUD, Armada I, a look on another engine's install, no HUD) keeps the plain box.
 pub fn stock_tip(profile: Option<&crate::shared::ui_profile::UiProfile>, fonts: Option<&SpriteFonts>, canvas: Option<&StockTextCanvas>) -> bool {
-    profile == Some(&crate::shared::ui_profile::UiProfile::Armada2) && fonts.is_some_and(|f| f.stock_family) && canvas.is_some_and(|c| c.0.is_some())
+    use crate::shared::ui_profile::UiProfile;
+    let own_rule = matches!(
+        (profile, fonts.and_then(|f| f.rule)),
+        (Some(UiProfile::Armada2), Some(FontRule::Stock)) | (Some(UiProfile::FleetOps), Some(FontRule::Roots))
+    );
+    own_rule && canvas.is_some_and(|c| c.0.is_some())
 }
 
 /// Switch every [`StockRoleMark`] text to the stock rule while the gate holds, and back when not.
@@ -1175,11 +1179,7 @@ pub(crate) fn apply_stock_roles(
     canvas: Option<Res<StockTextCanvas>>,
     mut texts: Query<(&StockRoleMark, &mut SpriteTextStyle)>,
 ) {
-    // The Armada II look on the stock rule, or Roots' look (the Fleet Operations UI profile) on Roots' rule.
-    let on = stock_tip(profile.as_deref(), Some(&fonts), canvas.as_deref())
-        || (profile.as_deref() == Some(&crate::shared::ui_profile::UiProfile::FleetOps)
-            && fonts.roots_font
-            && canvas.as_deref().is_some_and(|c| c.0.is_some()));
+    let on = stock_tip(profile.as_deref(), Some(&fonts), canvas.as_deref());
     let hud = canvas.as_deref().and_then(|c| c.0).map(|c| c.hud);
     for (mark, mut style) in &mut texts {
         let role = on.then_some(mark.role).flatten();
@@ -1450,6 +1450,10 @@ fn resolve_text(
         || canvas.as_ref().is_some_and(|c| c.is_changed());
     let no_canvas = StockTextCanvas::default();
     let canvas = canvas.as_deref().unwrap_or(&no_canvas);
+    let whole_window = StockTextCanvas(window.single().ok().map(|w| {
+        let size = w.physical_size().as_vec2() / px;
+        crate::render::stock_font::StockCanvas { hud: size, window: size, sheet: size.max(Vec2::ONE), fit: crate::shared::settings::HudFit::Stretched }
+    }));
     for (e, t, style, scalable, laid) in &q {
         let dirty = all
             || t.is_changed()
@@ -1501,12 +1505,12 @@ fn resolve_text(
         // so it may take another of the mod's fonts when the face has no multiple that close;
         // where no font fits it stays at exactly its size on the fractional path. `native` and
         // `scaled` text keeps its own fractional size.
-        // Stock HUD text of the Armada II family: the role rule's font, glyph scale and filter.
+        // Stock HUD text of an install with a font rule: the rule's font, glyph scale and filter.
         // Text holding a character the font lacks keeps the plain path (the TTF run has no scale).
         let stock = style
             .stock
             .filter(|_| !style.native && !style.scaled && scalable.is_none())
-            .and_then(|role| fonts.stock_choice(role, canvas, px))
+            .and_then(|role| fonts.stock_choice(role, if style.in_window { &whole_window } else { canvas }, px))
             .filter(|(f, ..)| !t.text.chars().any(|c| f.font.lacks(c)));
         let crisp = if stock.is_none() && !style.native && !style.scaled && scalable.is_none() {
             // A sprite font's nominal height carries leading above and below its ink; a
@@ -3125,7 +3129,7 @@ mod tests {
     /// Authored role sets: the default role's four sizes, three sizes for the title role
     /// (the one for the top tier left out) and one for the big role.
     fn authored_family(images: &mut Assets<Image>) -> SpriteFonts {
-        let mut fonts = SpriteFonts { stock_family: true, ..default() };
+        let mut fonts = SpriteFonts { rule: Some(FontRule::Stock), ..default() };
         for n in [10u32, 13, 16, 20, 15, 19, 24] {
             let name = format!("fontfinal4_{n}");
             let near = images.add(Image::default());
@@ -3138,7 +3142,7 @@ mod tests {
     }
 
     fn canvas(hud: Vec2, window: Vec2, fit: crate::shared::settings::HudFit) -> StockTextCanvas {
-        StockTextCanvas(Some(crate::render::stock_font::StockCanvas { hud, window, fit }))
+        StockTextCanvas(Some(crate::render::stock_font::StockCanvas { hud, window, sheet: Vec2::new(1600.0, 1200.0), fit }))
     }
 
     #[test]
@@ -3190,7 +3194,7 @@ mod tests {
         assert_eq!(name, "fontfinal4_20");
         // Another family, or no HUD shown: no choice.
         let mut other = authored_family(&mut images);
-        other.stock_family = false;
+        other.rule = None;
         assert!(other.stock_choice(d, &canvas(sq, sq, Centred), 1.0).is_none());
         assert!(fonts.stock_choice(d, &StockTextCanvas::default(), 1.0).is_none());
         // Physical pixels: the same HUD at twice the pixels per unit decides as the double width.
@@ -3204,7 +3208,7 @@ mod tests {
     fn the_roots_rule_picks_its_own_sets_scale_and_filter() {
         use crate::shared::settings::HudFit::{Centred, Stretched};
         let mut images = Assets::<Image>::default();
-        let mut fonts = SpriteFonts { roots_font: true, ..default() };
+        let mut fonts = SpriteFonts { rule: Some(FontRule::Roots), ..default() };
         for (prefix, sizes) in [("fontfinal4_", [9u32, 12, 14, 18, 15, 19, 24]), ("fontsmall_", [5, 6, 8, 10, 0, 0, 0])] {
             for n in sizes.into_iter().filter(|n| *n > 0) {
                 let name = format!("{prefix}{n}");
@@ -3215,7 +3219,6 @@ mod tests {
                 fonts.fonts.insert(name, f);
             }
         }
-        assert_eq!(fonts.font_rule(), Some(crate::render::stock_font::FontRule::Roots));
         let pick = |role, hud: Vec2, win: Vec2, fit| {
             let (f, ch, k) = fonts.stock_choice(role, &canvas(hud, win, fit), 1.0).unwrap();
             (f.font.name.clone(), ch.filter, k)
@@ -3234,11 +3237,10 @@ mod tests {
         assert_eq!(pick(StockRole::Default, hd, hd, Stretched), ("fontfinal4_18".into(), GlyphFilter::Nearest, Vec2::ONE));
         // The stock family keeps its rule (title at 1.25 here) and has no small role.
         let stock = authored_family(&mut images);
-        assert_eq!(stock.font_rule(), Some(crate::render::stock_font::FontRule::Stock));
         let (_, ch, k) = stock.stock_choice(StockRole::Title, &canvas(sq, sq, Centred), 1.0).unwrap();
         assert_eq!((ch.filter, k), (GlyphFilter::Linear, Vec2::splat(1.25)));
         assert!(stock.stock_choice(StockRole::Small, &canvas(sq, sq, Centred), 1.0).is_none());
-        // Neither flag: the plain path.
+        // No rule: the plain path.
         assert!(SpriteFonts::default().stock_choice(StockRole::Default, &canvas(sq, sq, Centred), 1.0).is_none());
     }
 
@@ -3314,6 +3316,26 @@ mod tests {
         assert!(!p.is_empty() && p.iter().all(|(i, _)| nears.contains(i)), "plain text samples nearest");
     }
 
+    /// Stock text no HUD holds takes the rule at the window's own width.
+    #[test]
+    fn stock_text_in_the_window_needs_no_hud() {
+        let mut images = Assets::<Image>::default();
+        let mut fonts = authored_family(&mut images);
+        fonts.rule = Some(FontRule::Roots);
+        let expected = {
+            let size = Vec2::new(1600.0, 900.0);
+            let whole = canvas(size, size, crate::shared::settings::HudFit::Stretched);
+            let (font, ..) = fonts.stock_choice(StockRole::Default, &whole, 1.0).unwrap();
+            [font.pages[0].0.clone(), font.linear[0].clone().unwrap_or_default()]
+        };
+        let mut app = resolve_app(fonts, StockTextCanvas::default());
+        app.world_mut().spawn((Window { resolution: (1600, 900).into(), ..default() }, PrimaryWindow));
+        let e = app.world_mut().spawn(sprite_text_styled("ab", 60.0, Color::WHITE, SpriteTextStyle::default().stock_role_in_window(StockRole::Default))).id();
+        app.update();
+        let glyph = app.world().get::<Children>(e).unwrap()[0];
+        assert!(expected.contains(&app.world().get::<ImageNode>(glyph).unwrap().image));
+    }
+
     /// A page that declares a linear material gets the linear copy for stock text outside the
     /// role rule (an install without the rule), and only for stock text.
     #[test]
@@ -3333,6 +3355,26 @@ mod tests {
         assert_eq!(image(other), near);
     }
 
+    /// Armada I's rule: its one font at the HUD's scale over the base screen, whatever the role, sampled as
+    /// its page declares.
+    #[test]
+    fn armada_one_draws_every_role_in_its_one_font() {
+        use crate::shared::settings::HudFit::Centred;
+        let mut images = Assets::<Image>::default();
+        let mut fonts = SpriteFonts { rule: Some(FontRule::Armada1), ..default() };
+        for (name, h) in [("Font", 10.0), ("fontsmall", 20.0)] {
+            let near = images.add(Image::default());
+            fonts.fonts.insert(name.into(), LoadedFont::new(authored(name, h, 5.5, None), vec![(near, UVec2::new(256, 256))]));
+        }
+        let c = StockTextCanvas(Some(crate::render::stock_font::StockCanvas {
+            hud: Vec2::new(1440.0, 1080.0), window: Vec2::new(1920.0, 1080.0), sheet: Vec2::new(640.0, 480.0), fit: Centred,
+        }));
+        for role in [StockRole::Default, StockRole::Title] {
+            let (f, ch, k) = fonts.stock_choice(role, &c, 1.0).unwrap();
+            assert_eq!((f.font.name.as_str(), ch.filter, k), ("Font", GlyphFilter::Nearest, Vec2::splat(2.25)));
+        }
+    }
+
     #[test]
     fn uploaded_pages_carry_the_samplers_and_clamp_to_edge() {
         let mut images = Assets::<Image>::default();
@@ -3347,27 +3389,30 @@ mod tests {
         assert!(upload_page(vec![0; 4], UVec2::new(1, 1), &mut images, false).1.is_none());
     }
 
-    /// Install-gated: every installed profile's fonts resolve through the rule where its
-    /// profile is the Armada II family, and are left alone elsewhere. Skips without installs.
+    /// Install-gated: every installed profile's default text finds a font through its rule.
+    /// Skips without installs.
     #[test]
-    fn installed_role_sets_resolve_in_the_armada_ii_family_only() {
+    fn installed_role_sets_resolve_by_their_profiles_rule() {
         use crate::shared::settings::HudFit::Centred;
         for (label, root, m) in installs() {
             let Ok(vfs) = Vfs::mount_install(&root, m.as_deref()) else { continue };
             let profile = sta_content::Profile::detect(&vfs);
             eprintln!("{label}: {profile:?}");
-            let mut fonts = SpriteFonts { stock_family: profile == sta_content::Profile::Sta2Classic, ..default() };
+            let mut fonts = SpriteFonts { rule: FontRule::of(profile), ..default() };
             for f in read_fonts(&vfs) {
                 fonts.fonts.insert(f.name.clone(), LoadedFont::new(f, vec![]));
             }
             let sq = Vec2::new(1600.0, 1200.0);
             let c = canvas(sq, sq, Centred);
             let got = fonts.stock_choice(StockRole::Default, &c, 1.0);
-            if fonts.stock_family && fonts.named("fontfinal4_20").is_some() {
-                let (f, ch, _) = got.unwrap_or_else(|| panic!("{label}: no default font"));
-                assert_eq!(f.font.name, format!("fontfinal4_{}", ch.size), "{label}");
-            } else if !fonts.stock_family {
-                assert!(got.is_none(), "{label}: {profile:?} keeps the plain path");
+            match fonts.rule {
+                Some(FontRule::Stock | FontRule::Roots) if fonts.fonts.keys().any(|k| k.to_ascii_lowercase().starts_with("fontfinal4_")) => {
+                    let (f, ch, _) = got.unwrap_or_else(|| panic!("{label}: no default font"));
+                    assert!(f.font.name.eq_ignore_ascii_case(&format!("fontfinal4_{}", ch.size)), "{label}: {}", f.font.name);
+                }
+                Some(FontRule::Armada1) => assert!(got.is_some(), "{label}: Armada I's one font"),
+                Some(_) => {}
+                None => assert!(got.is_none(), "{label}: {profile:?} keeps the plain path"),
             }
         }
     }
@@ -3518,25 +3563,26 @@ mod tests {
         }
     }
 
-    /// Roots' rule reaches marked texts under the Fleet Operations look, and only with the Roots flag.
+    /// The Fleet Operations engines' rule reaches marked texts under the Fleet Operations look only.
     #[test]
-    fn marked_texts_take_the_roots_rule_in_roots_only() {
+    fn marked_texts_take_the_fleet_operations_rule_under_its_look() {
         use crate::shared::settings::HudFit::Centred;
         use crate::shared::ui_profile::UiProfile;
         let sq = Vec2::new(1600.0, 1200.0);
-        for (roots, profile, want) in [
-            (true, UiProfile::FleetOps, Some(StockRole::Default)),
-            (false, UiProfile::FleetOps, None),
-            (true, UiProfile::Lcars, None),
+        for (rule, profile, want) in [
+            (Some(FontRule::Roots), UiProfile::FleetOps, Some(StockRole::Default)),
+            (None, UiProfile::FleetOps, None),
+            (Some(FontRule::Roots), UiProfile::Lcars, None),
+            (Some(FontRule::Roots), UiProfile::Armada2, None),
+            (Some(FontRule::Armada1), UiProfile::Armada1, None),
         ] {
             let mut images = Assets::<Image>::default();
             let mut fonts = authored_family(&mut images);
-            fonts.stock_family = false;
-            fonts.roots_font = roots;
+            fonts.rule = rule;
             let mut app = role_app(fonts, canvas(sq, sq, Centred), profile);
             let e = app.world_mut().spawn((StockRoleMark::new(StockRole::Default), sprite_text_styled("ab", 18.0, Color::WHITE, SpriteTextStyle::default()))).id();
             app.update();
-            assert_eq!(app.world().get::<SpriteTextStyle>(e).unwrap().stock, want, "{roots} {profile:?}");
+            assert_eq!(app.world().get::<SpriteTextStyle>(e).unwrap().stock, want, "{rule:?} {profile:?}");
         }
     }
 
@@ -3560,7 +3606,7 @@ mod tests {
         for (profile, family, hud) in cases {
             let mut images = Assets::<Image>::default();
             let mut fonts = authored_family(&mut images);
-            fonts.stock_family = family;
+            fonts.rule = family.then_some(FontRule::Stock);
             let canvas = if hud { canvas(sq, sq, Centred) } else { StockTextCanvas::default() };
             let mut app = role_app(fonts, canvas, profile);
             let (marked, plain) = (spawn_plain(&mut app, true), spawn_plain(&mut app, false));
