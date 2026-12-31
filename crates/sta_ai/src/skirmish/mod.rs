@@ -1026,13 +1026,19 @@ impl SkirmishController {
             reserve.officers = reserve.officers + d.build.officers.max(Fixed::ZERO);
         };
         // Unless the game charges on queueing, what waits behind a yard's head
-        // item is not paid for yet: keep that money out of reach.
+        // item is not paid for yet, nor is the station a rig is on its way to:
+        // keep that money out of reach.
         if !db.features().pay_on_queue {
             for q in self.queued.values() {
                 for &(_, k) in q.iter().skip(1) {
                     if let Some(d) = db.unit(k) {
                         add(&mut reserve, d);
                     }
+                }
+            }
+            for rig in own.iter().filter(|o| o.role == Role::Rig && !o.welding) {
+                if let Some(d) = self.rig_jobs.get(&rig.id).and_then(|&(k, ..)| db.unit(k)) {
+                    add(&mut reserve, d);
                 }
             }
         }
