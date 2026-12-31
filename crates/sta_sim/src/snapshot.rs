@@ -1078,6 +1078,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.groups.filed().collect::<Vec<_>>()).expect("snapshot serialises"));
         // Appended in the development format: the craft flying over stations.
         out.extend(postcard::to_allocvec(&over_stations.rows()).expect("snapshot serialises"));
+        // Appended in the development format: the escorts through a gate before their ward or carrier.
+        out.extend(postcard::to_allocvec(&wormhole_transit.ahead).expect("snapshot serialises"));
         let quad_overrides: Vec<_> = entities.iter().filter_map(|unit|
             Some((unit.id, unit.shields.instance_template()?))).collect();
         if !quad_overrides.is_empty() {
@@ -1964,6 +1966,13 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the escorts through a gate before their ward or carrier
+        // (`wormholes::transit`).
+        let (escorts_ahead, rest): (std::collections::BTreeMap<EntityId, EntityId>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
         let quad_overrides: Vec<(EntityId, [Fixed; 4])> = if let Some(data) = rest.strip_prefix(b"QCAP").filter(|_| format > PRE_DEV_FORMAT) {
             let (rows, tail): (Vec<(EntityId, [Fixed; 4])>, _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
             if !tail.is_empty() || rows.is_empty() || rows.windows(2).any(|r| r[0].0 >= r[1].0) {
@@ -2574,6 +2583,10 @@ impl Sim {
             return Err(SnapshotError::Corrupt("an emptied wormhole queue names an unknown entity".into()));
         }
         sim.wormhole_transit.emptied = emptied_gates;
+        if escorts_ahead.iter().any(|(&id, &gate)| !sim.units.contains(id) || !sim.is_a2_gate(gate)) {
+            return Err(corrupt("escorts ahead of their ward"));
+        }
+        sim.wormhole_transit.ahead = escorts_ahead;
         if !sim.repairs.restore_dock_motions(repair_motions, &sim.units) {
             return Err(SnapshotError::Corrupt("invalid repair docking state".into()));
         }

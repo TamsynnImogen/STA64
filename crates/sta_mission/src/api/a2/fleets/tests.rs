@@ -708,6 +708,12 @@ fn roots_also_takes_a_ship_out_on_work_orders() {
         // Ship 3 is the mission player's own: a scout order takes it out too.
         let want = if left { ids(&[1]) } else { ids(&[1, 2, 3]) };
         assert_eq!(members_after(&mut w), want, "{profile:?}");
+        // The order into a wormhole, whoever gives it.
+        let mut w = three(profile);
+        w.tick();
+        w.ordered(2, 1, 5, OrderedKind::Wormhole, false);
+        let want = if left { ids(&[1, 3]) } else { ids(&[1, 2, 3]) };
+        assert_eq!(members_after(&mut w), want, "{profile:?}: into a wormhole");
     }
 }
 

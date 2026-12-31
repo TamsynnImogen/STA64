@@ -265,6 +265,8 @@ pub enum OrderedKind {
     Repair,
     SearchAndDestroy,
     Scout,
+    /// A player's move or warp move onto a wormhole gate, of any number of units.
+    Wormhole,
 }
 
 /// Where a freighter is in `ToNode -> Mining -> ToDock -> Unloading` ([`SimEvent::MinerPhase`]).

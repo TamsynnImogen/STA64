@@ -278,7 +278,7 @@ fn computer(c: &Ctx, seat: PlayerId) -> bool {
 /// The craft an order accepted in the last tick takes out of their fleets (read from the
 /// executables, static): the engine turns the player's single-ship move or warp move into its own
 /// command, which leaves the fleet; a script's move and a fleet's send do not. Roots' order intake
-/// also takes a ship out on build, mine and colonize, and one of a team the computer does not run
+/// also takes a ship out on build, mine, colonize and an order into a wormhole, and one of a team the computer does not run
 /// on repair, search-and-destroy and scout.
 fn leavers(c: &Ctx, rules: &FleetRules) -> Vec<EntityId> {
     let ordered: Vec<(Vec<EntityId>, PlayerId, OrderedKind, bool)> = c
@@ -297,7 +297,7 @@ fn leavers(c: &Ctx, rules: &FleetRules) -> Vec<EntityId> {
                     out.extend(units);
                 }
             }
-            OrderedKind::Build | OrderedKind::Mine | OrderedKind::Colonize if rules.leave_on_work_orders => out.extend(units),
+            OrderedKind::Build | OrderedKind::Mine | OrderedKind::Colonize | OrderedKind::Wormhole if rules.leave_on_work_orders => out.extend(units),
             OrderedKind::Repair | OrderedKind::SearchAndDestroy | OrderedKind::Scout if rules.leave_on_work_orders => {
                 out.extend(units.into_iter().filter(|id| c.unit(*id).is_some_and(|u| !computer(c, u.owner))));
             }
