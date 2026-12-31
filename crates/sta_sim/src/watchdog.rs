@@ -659,7 +659,8 @@ impl Sim {
 
     /// Whether the player is to hear that the watch ends the order of `id` now ([`SimEvent::OrderFellShort`]): a
     /// station that is not built, an attack without a target or an ordered repair that could not get at its target (not
-    /// one the craft began itself), or a move or patrol that ends well short of its goal.
+    /// one the craft began itself), a player's trip to a repair yard, or a move or patrol that ends well short of its
+    /// goal.
     fn end_is_news(&self, id: EntityId) -> bool {
         if self.production.is_deploying(id) {
             return true;
@@ -669,6 +670,11 @@ impl Sim {
                 return !self.repairs.beams_by_itself(id);
             }
             return self.watchdog.own_picks.get(id) != Some(&c.enemy);
+        }
+        // A trip to a yard that did not get there: a player's ship goes there by order only, a computer seat's of its
+        // own accord too, and nobody is told of those.
+        if self.repairs.yard_of(id).is_some() {
+            return self.units.get(id).is_some_and(|u| !self.a2_computer_seat(u.owner));
         }
         let patrols = matches!(self.scripted.job(id), Some(crate::orders::Job::Patrol { .. })) && self.weapons.attack_of(id).is_none();
         let Some(u) = self.units.get(id).filter(|_| patrols || self.flies_a_move(id)) else { return false };

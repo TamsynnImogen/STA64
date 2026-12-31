@@ -92,6 +92,22 @@ fn the_input_maps_key_stops_once_and_the_own_keys_do_not() {
     }
 }
 
+/// One press is answered once, by the units it stops in the order of the selection, also when ships and yards get
+/// orders of their own. Before: each order was answered, and two units spoke at once.
+#[test]
+fn a_stop_of_ships_and_yards_is_acknowledged_once() {
+    let jobs: &[(u32, &[u64])] = &[(1, &[11, 12]), (4, &[41])];
+    for profile in FAMILY {
+        let mut app = game(profile, native(Some(STOP_ON_N)), &[1, 2, 6, 4], jobs);
+        app.world_mut().resource_mut::<Messages<OrderIssued>>().clear();
+        assert_eq!(press(&mut app, &[], KeyCode::KeyN).len(), 3, "{profile:?}: ships, the yard, its build");
+        let issued: Vec<_> = app.world_mut().resource_mut::<Messages<OrderIssued>>().drain().map(|m| (m.kind, m.units)).collect();
+        assert_eq!(issued, [(OrderKind::Stop, vec![EntityId(1), EntityId(2), EntityId(6)])], "{profile:?}");
+        let lines: Vec<_> = app.world().resource::<OrderTargets>().0.keys().map(|id| id.0).collect();
+        assert!([1, 2, 6].iter().all(|id| !lines.contains(id)) && lines.contains(&4), "{profile:?}: {lines:?}");
+    }
+}
+
 /// One selected unit with the command's source flags is enough: every own selected unit then gets the stop, a yard
 /// losing its current build only and stopping whatever else it does. By the map's key, the player's and the button.
 #[test]
