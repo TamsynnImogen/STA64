@@ -566,6 +566,10 @@ impl Sim {
         self.wormhole_transit.pending.remove(&id);
         let Some(owner) = self.units.get(id).map(|u| u.owner) else { return };
         self.set_target(id, None);
+        let post = match post {
+            Post::Follow(ward) => Post::Follow(self.current_ward(ward)),
+            other => other,
+        };
         self.resume_wormhole_order(id, owner, post);
     }
 

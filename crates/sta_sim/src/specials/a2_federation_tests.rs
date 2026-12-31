@@ -770,8 +770,8 @@ fn separated_halves_and_the_rejoined_ship_keep_the_name() {
 fn a_guard_goes_through_a_transwarp_gate_once() {
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let (mut sim, _) = open_gate(profile, None);
-        let (entry, exit) = sim.specials.a2.federation.gate_pairs(sim.tick).next().expect("open");
-        let [entry, exit] = [entry, exit].map(|id| sim.units.get(id).unwrap().pos);
+        let (entry, _) = sim.specials.a2.federation.gate_pairs(sim.tick).next().expect("open");
+        let entry = sim.units.get(entry).unwrap().pos;
         let guard = spawn(&mut sim, "target", 0, -150);
         let ward = spawn(&mut sim, "target", 0, -900);
         let order = |seq, order| Command { player: PlayerId(0), seq, kind: CommandKind::Order(order) };
@@ -779,19 +779,19 @@ fn a_guard_goes_through_a_transwarp_gate_once() {
             order(1, Order::Guard { units: vec![guard], ward }),
             order(2, Order::Move { units: vec![ward], to: entry, queue: false, mode: None }),
         ]);
-        let near_exit = |sim: &Sim, id| {
-            let at = sim.units.get(id).unwrap().pos;
-            let way = |to: Vec3| (at.x - to.x).abs() + (at.z - to.z).abs();
-            way(exit) < way(entry)
-        };
-        let (mut out, mut both) = (false, false);
+        // A gate takes a craft over in one tick; none flies that far in one.
+        let mut jumps = Vec::new();
         for _ in 0..90 * TICK_HZ {
+            let before = [guard, ward].map(|id| sim.units.get(id).unwrap().pos);
             sim.step(&[]);
-            out |= near_exit(&sim, guard);
-            assert!(!out || near_exit(&sim, guard), "{profile:?}: it went back");
-            both |= out && near_exit(&sim, ward);
+            for (id, was) in [guard, ward].into_iter().zip(before) {
+                let now = sim.units.get(id).unwrap().pos;
+                if (now.x - was.x).abs() + (now.z - was.z).abs() > fixed(50) {
+                    jumps.push(id);
+                }
+            }
         }
-        assert!(both, "{profile:?}: both are through");
+        assert_eq!(jumps, [guard, ward], "{profile:?}: each once");
         assert!(matches!(sim.scripted.job(guard), Some(crate::orders::Job::Guard { ward: of, .. }) if *of == ward), "{profile:?}");
     }
 }
