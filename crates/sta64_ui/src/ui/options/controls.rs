@@ -4,9 +4,10 @@
 
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::prelude::*;
+use sta_content::Profile;
 
 use crate::app::AppState;
-use crate::input::input_map::StopControls;
+use crate::input::input_map::{MapControls, OrderControls, SpecialControls, StopControls};
 use crate::shared::keys::{Action, KeyBindings};
 use crate::shared::i18n::{tr, trf};
 use crate::ui::theme::{
@@ -23,8 +24,8 @@ pub struct ControlsDraft {
     active: bool,
     /// "Shift queues orders (legacy)" ([`KeyBindings::shift_queues`]), applied with the keys.
     pub(crate) shift_queues: bool,
-    /// The install's input map stop keys, shown for Stop until the player rebinds it.
-    stop: StopControls,
+    /// What the install's input map presses: its keys are shown for an order until the player rebinds it.
+    map: MapControls,
 }
 
 /// Changed only when the Controls page needs a new widget tree. Typing into a
@@ -38,21 +39,22 @@ pub struct ControlsRender(pub u64);
 pub struct ControlsPageOpen;
 
 impl ControlsDraft {
-    /// The keys that give `action`: the bound ones, or the input map's for a stop the player has not rebound.
+    /// The keys that give `action`: the input map's for an order the player has not rebound, else the bound ones.
     fn shown_keys(&self, action: Action, bindings: &KeyBindings) -> String {
-        if action == Action::Stop && self.stop.give_stop(bindings) && let Some(text) = self.stop.text() {
+        if !bindings.rebound(action) && let Some(text) = self.map.text(action) {
             return text;
         }
-        bindings.keys(action).iter().map(|k| format!("{k:?}")).collect::<Vec<_>>().join(", ")
+        // Without an input map Stop may have left a default key to another action.
+        let keys = if action == Action::Stop { bindings.stop_keys(Profile::Native) } else { bindings.keys(action) };
+        keys.iter().map(|k| format!("{k:?}")).collect::<Vec<_>>().join(", ")
+    }
+
+    fn show(&mut self, bindings: &KeyBindings) {
+        self.text = Action::ALL.iter().map(|&a| self.shown_keys(a, bindings)).collect();
     }
 
     fn reload(&mut self, bindings: &KeyBindings) {
-        self.text = Action::ALL
-            .iter()
-            .map(|&a| {
-                self.shown_keys(a, bindings)
-            })
-            .collect();
+        self.show(bindings);
         self.page = 0;
         self.error = None;
         self.active = true;
@@ -67,8 +69,12 @@ impl ControlsDraft {
                 self.error = Some(format!("{}: no key given", action.name()));
                 return None;
             }
-            // The input map's own keys, left as shown, are no rebinding.
-            if action == Action::Stop && self.stop.text().is_some_and(|text| text == value.trim()) {
+            // Left as shown: the binding stays as it is.
+            if value.trim() == self.shown_keys(action, bindings) {
+                continue;
+            }
+            // The input map's own keys, typed back, are no rebinding.
+            if self.map.text(action).is_some_and(|text| text == value.trim()) {
                 candidate.reset(action);
                 continue;
             }
@@ -78,10 +84,10 @@ impl ControlsDraft {
                 return None;
             }
         }
-        // The defaults have more keys than the map may give (Space), which the player may have given another action:
-        // then the keys as shown are bound.
+        // The player may have given both default stop keys other actions where the map stops with a third: then the keys
+        // as shown are bound.
         if !candidate.rebound(Action::Stop) && candidate.conflict().is_some()
-            && let Some(text) = self.stop.text()
+            && let Some(text) = self.map.text(Action::Stop)
         {
             let mut literal = candidate.clone();
             if literal.bind_from_text(Action::Stop, &text).is_ok() && literal.conflict().is_none() {
@@ -89,7 +95,7 @@ impl ControlsDraft {
             }
         }
         self.error = candidate.conflict().map(|(_, _, description)| description)
-            .or_else(|| self.stop.conflict(&candidate));
+            .or_else(|| self.map.conflict(&candidate));
         self.error.is_none().then_some(candidate)
     }
 }
@@ -164,7 +170,7 @@ pub fn update(
     mut draft: ResMut<ControlsDraft>,
     mut render: ResMut<ControlsRender>,
     mut bindings: ResMut<KeyBindings>,
-    hud_stop: Option<Res<StopControls>>,
+    (hud_stop, hud_orders, hud_specials): (Option<Res<StopControls>>, Option<Res<OrderControls>>, Option<Res<SpecialControls>>),
     mounted: Option<Res<crate::shared::mounted::Mounted>>,
     profile: Option<Res<crate::shared::ui_profile::UiProfile>>,
 ) {
@@ -182,9 +188,13 @@ pub fn update(
     }
     let was_active = draft.active;
     if !was_active {
-        draft.stop = match (state.get(), mounted.as_deref()) {
-            (AppState::FrontEnd, Some(mounted)) => crate::ui::hud::stock::toggles::installed_stop_controls(&mounted.0, profile.as_deref().copied()),
-            _ => hud_stop.as_deref().cloned().unwrap_or_default(),
+        draft.map = match (state.get(), mounted.as_deref()) {
+            (AppState::FrontEnd, Some(mounted)) => crate::ui::hud::stock::toggles::installed_map_controls(&mounted.0, profile.as_deref().copied()),
+            _ => MapControls {
+                stop: hud_stop.as_deref().cloned().unwrap_or_default(),
+                orders: hud_orders.as_deref().cloned().unwrap_or_default(),
+                specials: hud_specials.as_deref().cloned().unwrap_or_default(),
+            },
         };
         draft.reload(&bindings);
         render.0 += 1;
@@ -209,9 +219,9 @@ pub fn update(
                 if let Some(candidate) = draft.validate(&bindings) {
                     *bindings = candidate;
                     // Default keys given back mean the input map's.
-                    if let Some(i) = Action::ALL.iter().position(|a| *a == Action::Stop) {
-                        draft.text[i] = draft.shown_keys(Action::Stop, &bindings);
-                    }
+                    draft.show(&bindings);
+                    // Applied all the same; the player is told.
+                    draft.error = draft.map.special_on_a_rebound_key(&bindings);
                 }
             }
             ControlsAct::Revert => draft.reload(&bindings),
@@ -303,6 +313,47 @@ pub fn body(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::input::input_map::{Control, InputMap};
+
+    fn stop_map(controls: Vec<Control>) -> MapControls {
+        MapControls { stop: StopControls(controls), ..default() }
+    }
+
+    fn row(action: Action) -> usize {
+        Action::ALL.iter().position(|&a| a == action).unwrap()
+    }
+
+    /// Every order the map gives shows the map's key; only what the player changes is bound.
+    #[test]
+    fn an_order_shows_the_input_maps_key_until_the_player_changes_it() {
+        let controls = |text: &str| InputMap::parse(text).0.controls().to_vec();
+        let map = MapControls {
+            orders: OrderControls(vec![
+                (Action::Attack, controls("attack {\n+ keyboard J\n}\n")),
+                (Action::PriorityRepair, controls("priorityRepair {\n+ keyboard X\n+ keyboard Shift\n}\n")),
+            ]),
+            ..default()
+        };
+        let mut draft = ControlsDraft { map, ..default() };
+        let bindings = KeyBindings::default();
+        draft.reload(&bindings);
+        assert_eq!((draft.text[row(Action::Attack)].as_str(), draft.text[row(Action::PriorityRepair)].as_str()), ("KeyJ", "Shift+KeyX"));
+        assert_eq!(draft.text[row(Action::Guard)], "KeyG", "no pair for it: STA64's own key");
+        assert_eq!(draft.validate(&bindings), Some(bindings.clone()), "left as shown: nothing is bound");
+        // Another action on the map's key.
+        draft.text[row(Action::SelectType)] = "KeyJ".into();
+        assert!(draft.validate(&bindings).is_none());
+        assert!(draft.error.as_ref().unwrap().contains("KeyJ"));
+        // The order moved away first.
+        draft.text[row(Action::Attack)] = "KeyL".into();
+        let moved = draft.validate(&bindings).expect("no conflict");
+        assert_eq!((moved.keys(Action::Attack), moved.keys(Action::SelectType)), (&[KeyCode::KeyL][..], &[KeyCode::KeyJ][..]));
+        draft.reload(&moved);
+        assert_eq!(draft.text[row(Action::Attack)], "KeyL");
+        draft.text[row(Action::Attack)] = "KeyJ".into();
+        draft.text[row(Action::SelectType)] = "KeyY".into();
+        assert!(!draft.validate(&moved).unwrap().rebound(Action::Attack), "the map's key typed back follows the map");
+    }
 
     #[test]
     fn apply_is_atomic_and_retains_invalid_text() {
@@ -329,7 +380,7 @@ mod tests {
     fn stop_shows_the_input_maps_key_and_stays_unbound_until_the_player_changes_it() {
         let stop = crate::shared::keys::Action::ALL.iter().position(|&action| action == crate::shared::keys::Action::Stop).unwrap();
         let map = crate::input::input_map::InputMap::parse("stop {\n+ keyboard H\n+ keyboard Shift\n}\n").0;
-        let mut draft = ControlsDraft { stop: StopControls(map.controls().to_vec()), ..default() };
+        let mut draft = ControlsDraft { map: stop_map(map.controls().to_vec()), ..default() };
         let mut bindings = crate::shared::keys::KeyBindings::default();
         draft.reload(&bindings);
         assert_eq!(draft.text[stop], "Shift+KeyH");
@@ -344,42 +395,53 @@ mod tests {
         draft.text[stop] = "Shift+KeyH".into();
         assert!(!draft.validate(&bindings).unwrap().rebound(crate::shared::keys::Action::Stop));
         // A key given to another action that the map gives stop.
-        draft.stop = StopControls(crate::input::input_map::InputMap::parse("stop {\n+ keyboard H\n}\n").0.controls().to_vec());
+        draft.map = stop_map(crate::input::input_map::InputMap::parse("stop {\n+ keyboard H\n}\n").0.controls().to_vec());
         draft.reload(&crate::shared::keys::KeyBindings::default());
         let select = crate::shared::keys::Action::ALL.iter().position(|&action| action == crate::shared::keys::Action::SelectType).unwrap();
         draft.text[select] = "KeyH".into();
         assert!(draft.validate(&crate::shared::keys::KeyBindings::default()).is_none());
         assert!(draft.error.as_ref().unwrap().contains("KeyH"));
         // Without a map: STA64's own keys.
-        draft.stop = StopControls::default();
+        draft.map = MapControls::default();
         draft.reload(&crate::shared::keys::KeyBindings::default());
         assert_eq!(draft.text[stop], "KeyS, Space");
     }
 
     #[test]
-    fn space_can_go_to_another_action_where_the_map_gives_stop() {
-        let row = |action| crate::shared::keys::Action::ALL.iter().position(|&a| a == action).unwrap();
-        let map = crate::input::input_map::InputMap::parse("stop {\n+ keyboard S\n}\n").0;
-        let mut draft = ControlsDraft { stop: StopControls(map.controls().to_vec()), ..default() };
-        // Stop as shown, never rebound.
-        draft.reload(&crate::shared::keys::KeyBindings::default());
-        draft.text[row(crate::shared::keys::Action::SelectType)] = "Space".into();
-        let bindings = draft.validate(&crate::shared::keys::KeyBindings::default()).expect("no conflict");
-        assert_eq!((bindings.keys(crate::shared::keys::Action::Stop), bindings.keys(crate::shared::keys::Action::SelectType)), (&[KeyCode::KeyS][..], &[KeyCode::Space][..]));
-        // An older settings file that freed Space the same way: it loads as written and other edits still apply.
+    fn a_default_stop_key_can_go_to_another_action() {
+        for (map, stop) in [(stop_map(map_h()), "KeyH"), (MapControls::default(), "KeyS")] {
+            let mut draft = ControlsDraft { map, ..default() };
+            draft.reload(&KeyBindings::default());
+            draft.text[row(Action::SelectType)] = "Space".into();
+            let bindings = draft.validate(&KeyBindings::default()).expect("no conflict");
+            assert!(!bindings.rebound(Action::Stop), "Stop still follows each game");
+            assert_eq!(bindings.game_keys(Action::Stop, Profile::Sta1Classic), [KeyCode::KeyS]);
+            // Reopened, it shows what stops, and other edits leave it alone.
+            draft.reload(&bindings);
+            assert_eq!(draft.text[row(Action::Stop)], stop);
+            draft.text[row(Action::BuildMenu)] = "KeyL".into();
+            let applied = draft.validate(&bindings).expect("no conflict");
+            assert!(!applied.rebound(Action::Stop));
+            assert_eq!((applied.keys(Action::BuildMenu), applied.keys(Action::SelectType)), (&[KeyCode::KeyL][..], &[KeyCode::Space][..]));
+        }
+        // Both keys given away: the map's key is bound as shown; without a map that is a conflict.
+        let both = |map: MapControls| {
+            let mut draft = ControlsDraft { map, ..default() };
+            draft.reload(&KeyBindings::default());
+            draft.text[row(Action::SelectType)] = "Space".into();
+            draft.text[row(Action::BuildMenu)] = "KeyS".into();
+            draft.validate(&KeyBindings::default())
+        };
+        assert_eq!(both(stop_map(map_h())).expect("no conflict").keys(Action::Stop), [KeyCode::KeyH]);
+        assert_eq!(both(MapControls::default()), None);
+        // A settings file that freed Space by binding Stop loads as written.
         let (old, warnings) = crate::ui::settings::Stored::parse("stop = KeyS\nselect_type = Space\n");
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!(old.bindings.keys(crate::shared::keys::Action::Stop), [KeyCode::KeyS]);
-        draft.reload(&old.bindings);
-        draft.text[row(crate::shared::keys::Action::BuildMenu)] = "KeyL".into();
-        let applied = draft.validate(&old.bindings).expect("no conflict");
-        assert_eq!(applied.keys(crate::shared::keys::Action::BuildMenu), [KeyCode::KeyL]);
-        assert_eq!((applied.keys(crate::shared::keys::Action::Stop), applied.keys(crate::shared::keys::Action::SelectType)), (&[KeyCode::KeyS][..], &[KeyCode::Space][..]));
-        // Without a map the default keys still conflict.
-        draft.stop = StopControls::default();
-        draft.reload(&crate::shared::keys::KeyBindings::default());
-        draft.text[row(crate::shared::keys::Action::SelectType)] = "Space".into();
-        assert!(draft.validate(&crate::shared::keys::KeyBindings::default()).is_none());
+        assert_eq!(old.bindings.keys(Action::Stop), [KeyCode::KeyS]);
+    }
+
+    fn map_h() -> Vec<Control> {
+        InputMap::parse("stop {\n+ keyboard H\n}\n").0.controls().to_vec()
     }
 
     #[test]

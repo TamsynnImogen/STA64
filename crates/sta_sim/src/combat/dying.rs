@@ -198,6 +198,7 @@ fn actors(order: &mut Order) -> Actors<'_> {
     match order {
         Move { units, .. }
         | Stop { units }
+        | StopKeepingQueue { units }
         | Attack { units, .. }
         | TacticalAttack { units, .. }
         | Formation { units, .. }
@@ -288,7 +289,7 @@ impl Sim {
         let no_controller = |id| controlled && db.is_some_and(|db| {
             self.units.get(id).and_then(|u| db.unit(u.def)).is_some_and(|def| crate::controller::refuses_orders(db, def))
         });
-        let cancel_repair = matches!(order, Order::Stop { .. })
+        let cancel_repair = matches!(order, Order::Stop { .. } | Order::StopKeepingQueue { .. })
             && db.is_some_and(|db| crate::repair::rules::stop_ends_a_priority_repair(db.profile()));
         let busy = |id| self.dying.contains(id) || self.wormhole_transit.is_stuffed(id)
             || (!cancel_repair && self.repairs.is_priority(id)) || no_controller(id);

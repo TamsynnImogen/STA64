@@ -445,3 +445,47 @@ fn an_enemys_yard_builds_nothing() {
     Arc::make_mut(&mut foreign.view).units[0].owner = PlayerId(2);
     assert!(press(&mut game_of(foreign, native(Some(MAP))), &[], KeyCode::KeyK).is_empty());
 }
+
+/// Armada I: a control builds the first class of the build list whose `keymapLabel` is the control's name, exact in case.
+#[test]
+fn armada_one_builds_by_the_keymap_label() {
+    let label = |odf: &str| match odf {
+        "bk_scout" | "bk_hauler" => Some("zz_scout"),
+        "bk_late" => Some("zz_late"),
+        "bk_yard" => Some("zz_yard"),
+        _ => None,
+    };
+    let game = |profile, ui, selected: &[u32]| {
+        let mut feed = feed(profile, selected);
+        let old = feed.content.take().unwrap();
+        let mut db = ContentDb::builder().profile(profile).features(profile.features());
+        for unit in old.units() {
+            let mut unit = unit.clone();
+            if let Some(label) = label(&unit.odf) {
+                unit.raw = Arc::new(sta_odf::resolve(&unit.odf, &mut |_| Some(format!("keymapLabel = \"{label}\"\n"))).unwrap());
+            }
+            db = db.unit(unit);
+        }
+        let tree = old.units().map(|unit| if unit.odf == "bk_late" { "bk_late 1 bk_missing\nbk_missing 0\n".to_owned() } else { format!("{} 0\n", unit.odf) }).collect::<String>();
+        feed.content = Some(Arc::new(db.tech_tree(TechTree::parse("t.tt", &tree).0).build().unwrap()));
+        let map = "zz_scout {\n+ keyboard J\n}\nZZ_LATE {\n+ keyboard K\n}\nzz_yard {\n+ keyboard U\n}\nzz_nobody {\n+ keyboard L\n}\n";
+        let mut app = game_of(feed, native(Some(map)));
+        app.world_mut().resource_mut::<StockState>().profile = Some(ui);
+        app
+    };
+    use crate::shared::ui_profile::UiProfile;
+    let mut yard = game(Profile::Sta1Classic, UiProfile::Armada1, &[YARD]);
+    assert_eq!(built(&mut yard, &[], KeyCode::KeyJ), [one(YARD, "bk_scout")], "the first of the two on the list, one press one ship");
+    for key in [KeyCode::KeyK, KeyCode::KeyL, KeyCode::KeyU] {
+        assert!(press(&mut yard, &[], key).is_empty(), "{key:?}: another case, no class, not on the list");
+    }
+    // A rig's station waits for its place.
+    let mut rig = game(Profile::Sta1Classic, UiProfile::Armada1, &[RIG]);
+    assert!(press(&mut rig, &[], KeyCode::KeyU).is_empty());
+    assert!(matches!(&rig.world().resource::<HudState>().placing, Some(Armed { builder: EntityId(RIG), odf, .. }) if odf == "bk_yard"));
+    // A ship builds nothing, and the other games do not read the key.
+    assert!(press(&mut game(Profile::Sta1Classic, UiProfile::Armada1, &[SHIP]), &[], KeyCode::KeyJ).is_empty());
+    for profile in FAMILY {
+        assert!(press(&mut game(profile, UiProfile::Armada2, &[YARD]), &[], KeyCode::KeyJ).is_empty(), "{profile:?}");
+    }
+}

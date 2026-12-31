@@ -1,4 +1,5 @@
-//! Build keys of the Armada II family (stock Armada II, Fleet Operations 3.x, Fleet Operations 4, Roots).
+//! Build keys of the install's input map. The rules below are the Armada II family's (stock Armada II, Fleet Operations
+//! 3.x, Fleet Operations 4, Roots); Armada I's follow them.
 //!
 //! Rules (read from the executables and the hooks, static; not seen in a running game). What differs between the games
 //! is in [`rules`]:
@@ -15,6 +16,12 @@
 //! - An open build menu stays open when the first unit is a yard; a construction ship's, an evolving craft's, and that of
 //!   a class whose flags give it the research or the evolve menu, closes. So does any other menu of the palette but the AI menu ([`closes`]).
 //!
+//! Armada I (read from the executable, static; not seen in a running game): a build action of the input map builds, at
+//! the selected producer, the first class of its build list whose `keymapLabel` is the action's own name, exact in case,
+//! when that class has a button that is not greyed. The original has a fixed list of
+//! such actions; STA64 takes any control of the map whose label a class names. Whether a press closes a menu is not read:
+//! it stays.
+//!
 //! STA64's own: a key the player bound to an action under Controls gives that action and no build; on any other key a
 //! selected producer's item takes the key from STA64's own fixed keys ([`BuildKeys`]). Yard routing
 //! (`A2FOMultiYardBuild`) sends the press to one yard, as it does a click. Without a loaded input map the build page's
@@ -29,7 +36,7 @@ use sta_sim::command::CommandKind;
 use super::special_hotkeys::{named_controls, own_selection};
 use super::stock::{StockState, toggles};
 use super::{Act, HudFeed, Page, model, yard_routing};
-use crate::input::input_map::{DoubleClicks, InputMap};
+use crate::input::input_map::{Control, DoubleClicks, InputMap};
 use crate::shared::keys::{BuildKeys, KeyBindings};
 use rules::{BuildKeyRules, MixedProducers};
 
@@ -37,10 +44,21 @@ use rules::{BuildKeyRules, MixedProducers};
 /// of the Armada II family's palette; read from the executable, static).
 pub(crate) const BUILD_HOTKEY_PREFIX: &str = "bc_";
 
-/// The input map that gives the build keys, with the game's rules; `None` where `hotkeyLabel` does.
-pub(super) fn source<'a>(stock: Option<&'a StockState>, feed: &HudFeed) -> Option<(&'a InputMap, &'static BuildKeyRules)> {
-    let rules = BuildKeyRules::of(feed.content.as_deref()?.profile())?;
-    Some((toggles::input_map(stock)?, rules))
+/// The input map that gives the build keys, and how its controls name the items.
+pub(super) enum Source<'a> {
+    /// By the item's ODF name, with the game's rules (Armada II family).
+    Item(&'a InputMap, &'static BuildKeyRules),
+    /// By the item's `keymapLabel` (Armada I).
+    Label(&'a InputMap),
+}
+
+/// `None` where `hotkeyLabel` gives the build page's keys.
+pub(super) fn source<'a>(stock: Option<&'a StockState>, feed: &HudFeed) -> Option<Source<'a>> {
+    let profile = feed.content.as_deref()?.profile();
+    if let Some(map) = toggles::a1_input_map(stock) {
+        return rules::keymap_labels(profile).then_some(Source::Label(map));
+    }
+    Some(Source::Item(toggles::input_map(stock)?, BuildKeyRules::of(profile)?))
 }
 
 /// The state of the keys and buttons, and what the player bound.
@@ -51,20 +69,36 @@ pub(super) struct Input<'a> {
     pub bindings: &'a KeyBindings,
 }
 
+/// The plain keys of `control`'s chords that became true this frame, `None` when none did. A chord with a key the
+/// player gave an action is that action's.
+fn fired(control: &Control, feed: &HudFeed, input: &Input) -> Option<Vec<KeyCode>> {
+    let profile = feed.content.as_deref()?.profile();
+    let mut keys = None;
+    for chord in control.pressed_chords(input.keys, input.mouse, input.doubles) {
+        let plain: Vec<_> = crate::input::input_map::plain_keys(chord).collect();
+        if !plain.iter().any(|&key| input.bindings.player_gave(key, profile, input.keys)) {
+            keys.get_or_insert_with(Vec::new).extend(plain);
+        }
+    }
+    keys
+}
+
 /// The items whose control became pressed this frame, in map order, each with the plain keys of the chords that did.
 fn pressed(map: &InputMap, feed: &HudFeed, input: &Input) -> Vec<(String, Vec<KeyCode>)> {
-    let Some(profile) = feed.content.as_deref().map(|db| db.profile()) else { return Vec::new() };
-    named_controls(map, BUILD_HOTKEY_PREFIX).into_iter().filter_map(|(control, item)| {
-        let mut fired = false;
-        let mut keys = Vec::new();
-        for chord in control.pressed_chords(input.keys, input.mouse, input.doubles) {
-            let plain: Vec<_> = crate::input::input_map::plain_keys(chord).collect();
-            if !plain.iter().any(|&key| input.bindings.player_gave(key, profile, input.keys)) {
-                fired = true;
-                keys.extend(plain);
-            }
-        }
-        fired.then_some((item, keys))
+    named_controls(map, BUILD_HOTKEY_PREFIX).into_iter()
+        .filter_map(|(control, item)| Some((item, fired(control, feed, input)?))).collect()
+}
+
+/// Armada I: the items the selected producer builds for the controls pressed this frame, in map order: the first class
+/// of its build list whose `keymapLabel` is the control's label.
+fn labelled<'a>(map: &InputMap, feed: &'a HudFeed, input: &Input) -> Vec<(&'a UnitView, &'a str, Vec<KeyCode>)> {
+    let Some((db, producer)) = feed.content.as_deref().zip(model::builder(feed)) else { return Vec::new() };
+    let Some(def) = feed.def(producer) else { return Vec::new() };
+    map.controls().iter().filter_map(|control| {
+        let keys = fired(control, feed, input)?;
+        let item = def.build.list.iter().map(|item| item.odf.as_str())
+            .find(|&odf| db.key(odf).and_then(|key| db.unit(key)).and_then(|item| item.raw.quoted("keymapLabel")) == Some(control.label.as_str()))?;
+        Some((producer, item, keys))
     }).collect()
 }
 
@@ -97,7 +131,12 @@ fn has_keys(feed: &HudFeed, rules: &BuildKeyRules, unit: &UnitView) -> bool {
 /// The builds a press gives, each as a click on the item's button at that producer, in map and selection order.
 /// `queued`: the commands not yet handed to the sim.
 pub(super) fn presses(stock: Option<&StockState>, feed: &HudFeed, input: &Input, queued: &[CommandKind]) -> Vec<Act> {
-    let Some((map, rules)) = source(stock, feed) else { return Vec::new() };
+    let (map, rules) = match source(stock, feed) {
+        Some(Source::Item(map, rules)) => (map, rules),
+        Some(Source::Label(map)) => return labelled(map, feed, input).into_iter()
+            .filter_map(|(producer, item, _)| model::ready_item(feed, producer, item)).collect(),
+        None => return Vec::new(),
+    };
     let mut acts = Vec::new();
     for (item, _) in pressed(map, feed, input) {
         let Some(asked) = asked(feed, rules, &item) else { continue };
@@ -115,6 +154,9 @@ pub(super) fn presses(stock: Option<&StockState>, feed: &HudFeed, input: &Input,
 
 /// Whether a press closes the open `page`. STA64's own pages (diplomacy, the vessel log, a yard's modules) stay.
 pub(super) fn closes(stock: Option<&StockState>, feed: &HudFeed, page: Page, site: bool) -> bool {
+    if !matches!(source(stock, feed), Some(Source::Item(..))) {
+        return false;
+    }
     match page {
         Page::Build => site || model::builder(feed).and_then(|first| feed.def(first))
             .is_some_and(|def| model::menu_of(def) != model::ItemMenu::Build),
@@ -149,12 +191,15 @@ pub(super) fn take_keys(
     if keys.get_just_pressed().next().is_none() || capture.is_some_and(|capture| capture.keyboard) || paused.is_some_and(|paused| paused.0) {
         return;
     }
-    let Some((map, rules)) = source(stock.as_deref(), &feed) else { return };
+    let Some(source) = source(stock.as_deref(), &feed) else { return };
     let (no_mouse, no_doubles) = Default::default();
     let input = Input { keys: &keys, mouse: mouse.as_deref().unwrap_or(&no_mouse), doubles: doubles.as_deref().unwrap_or(&no_doubles), bindings: &bindings };
-    for (item, keys) in pressed(map, &feed, &input) {
-        if asked(&feed, rules, &item).is_some() {
-            taken.0.extend(keys);
-        }
+    match source {
+        Source::Item(map, rules) => for (item, keys) in pressed(map, &feed, &input) {
+            if asked(&feed, rules, &item).is_some() {
+                taken.0.extend(keys);
+            }
+        },
+        Source::Label(map) => labelled(map, &feed, &input).into_iter().for_each(|(_, _, keys)| taken.0.extend(keys)),
     }
 }

@@ -111,6 +111,7 @@ pub struct TacticalInput<'w> {
     scroll: Option<Res<'w, AccumulatedMouseScroll>>,
     time: Res<'w, Time>,
     clock: Option<Res<'w, crate::clock::AnimClock>>,
+    build: Option<Res<'w, crate::shared::keys::BuildKeys>>,
 }
 
 impl TacticalInput<'_> {
@@ -121,7 +122,7 @@ impl TacticalInput<'_> {
     fn pressed(&self, code: KeyCode) -> bool {
         self.keys
             .as_ref()
-            .is_some_and(|keys| keys.just_pressed(code))
+            .is_some_and(|keys| keys.just_pressed(code)) && !self.build.as_ref().is_some_and(|build| build.0.contains(&code))
     }
 
     fn modifier(&self, pair: [KeyCode; 2]) -> bool {
@@ -145,7 +146,8 @@ impl TacticalInput<'_> {
                     let key = if profile == sta_content::Profile::Sta1Classic { KeyCode::KeyZ } else { KeyCode::CapsLock };
                     crate::shared::keys::plain_modifiers(keys) && keys.just_pressed(key)
                 },
-                |bindings| bindings.game_just_pressed(Action::ToggleTactical, profile, keys),
+                |bindings| bindings.game_just_pressed(Action::ToggleTactical, profile, keys)
+                    && !self.build.as_ref().is_some_and(|build| build.take(Action::ToggleTactical, bindings, profile)),
             )
         })
     }

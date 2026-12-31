@@ -921,6 +921,7 @@ impl Sim {
             | Order::MoveWarp { units, .. }
             | Order::Stop { units }
             | Order::StandDown { units }
+            | Order::StopKeepingQueue { units }
             | Order::Attack { units, .. }
             | Order::TacticalAttack { units, .. }
             | Order::Mine { units, .. }

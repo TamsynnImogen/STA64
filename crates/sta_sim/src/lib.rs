@@ -740,8 +740,9 @@ impl Sim {
                 self.clear_scripted(c.player, &takers);
                 attacked || !takers.is_empty()
             }
-            Order::Stop { units } | Order::StandDown { units } => {
+            Order::Stop { units } | Order::StandDown { units } | Order::StopKeepingQueue { units } => {
                 let stand_down = matches!(order, Order::StandDown { .. });
+                let keeps_queue = matches!(order, Order::StopKeepingQueue { .. });
                 if stand_down && !self.content.as_deref().is_some_and(|db| db.features().a1_compat) {
                     return false;
                 }
@@ -774,14 +775,16 @@ impl Sim {
                 // producer announces (read from the executable, static). A stand-down reaches here in
                 // Armada I only, which has no cancel line.
                 let mut running = Vec::new();
-                if let Some(db) = self.content.clone() {
-                    running = self.production.cancel(&db, &self.units, &mut self.economy, c.player, &eligible);
-                }
-                for (site, builder) in self.production.cancel_welds(&eligible) {
-                    if let Some(what) = self.units.get(site).map(|u| u.def) {
-                        running.push((builder, what));
+                if !keeps_queue {
+                    if let Some(db) = self.content.clone() {
+                        running = self.production.cancel(&db, &self.units, &mut self.economy, c.player, &eligible);
                     }
-                    self.despawn_removed(site);
+                    for (site, builder) in self.production.cancel_welds(&eligible) {
+                        if let Some(what) = self.units.get(site).map(|u| u.def) {
+                            running.push((builder, what));
+                        }
+                        self.despawn_removed(site);
+                    }
                 }
                 if !stand_down {
                     self.events.extend(running.into_iter().map(|(builder, what)| SimEvent::BuildCancelled { builder, what }));

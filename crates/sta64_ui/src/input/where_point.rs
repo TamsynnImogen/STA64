@@ -320,6 +320,33 @@ mod tests {
         assert_eq!(plane_height(&a1, 7.0, Some(12.0), || 3.0), 30.0);
     }
 
+    /// A special-weapon control on the height key's key takes it from the lift while its chord holds.
+    #[test]
+    fn a_weapons_control_on_the_height_key_lifts_nothing() {
+        use super::super::input_map::{InputMap, SpecialControls};
+        let lifts = |map: &str| {
+            let mut app = App::new();
+            let mut bindings = KeyBindings::default();
+            bindings.shift_queues = true;
+            bindings.rebind(Action::HeightModifier, KeyCode::KeyH);
+            let ray = Ray3d::new(Vec3::new(0.0, 100.0, 0.0), Dir3::new(Vec3::new(0.0, -60.0, -500.0)).unwrap());
+            let link = SimLink::new(Box::new(sta_sim::Sim::new(1)), Box::new(sta_sim::command::LocalRouter::new()), sta_sim::PlayerId(1));
+            app.insert_resource(Aim(Some(super::super::select::AimState { cursor: Vec2::ZERO, ray, clip_from_world: Mat4::IDENTITY, size: Vec2::ONE })))
+                .init_resource::<ButtonInput<MouseButton>>().init_resource::<ButtonInput<KeyCode>>()
+                .init_resource::<Selection>().init_resource::<OrderTargets>().insert_resource(link).insert_resource(bindings)
+                .insert_resource(WherePoint { point: Some(Vec3::new(0.0, 0.0, 500.0)), ..Default::default() })
+                .insert_resource(SpecialControls(InputMap::parse(map).0.controls().to_vec()))
+                .add_systems(Update, track);
+            app.world_mut().spawn((Camera3d::default(), GlobalTransform::default()));
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyH);
+            app.update();
+            app.world().resource::<WherePoint>().lifting
+        };
+        assert!(lifts("wc_zz_beam {\n+ keyboard J\n}\n"));
+        assert!(!lifts("wc_zz_beam {\n+ keyboard H\n}\n"));
+        assert!(lifts("wc_zz_beam {\n+ keyboard H\n+ keyboard Shift\n}\n"), "the chord does not hold");
+    }
+
     /// Each profile's gate: Armada II and STA64's own content lift and draw posts; the Fleet Operations family
     /// reads its switch (the square stays); Armada I has neither, and no square.
     #[test]
