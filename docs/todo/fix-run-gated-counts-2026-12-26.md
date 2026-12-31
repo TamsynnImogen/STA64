@@ -1,4 +1,4 @@
-# The gated runner counts what it really checked (PR #0)
+# The gated runner counts what it really checked (PR #2956)
 
 ## Follow-ups
 
