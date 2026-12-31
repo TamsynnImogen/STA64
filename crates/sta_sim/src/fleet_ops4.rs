@@ -154,10 +154,11 @@ impl Sim {
             .and_then(|_| self.fleet_ops4.carrier_of(u.id))
     }
 
-    /// The carrier the fighter `id` flies round now: it neither attacks nor goes through a gate. From saved state.
+    /// The carrier the fighter `id` flies round now: it neither attacks, goes through a gate nor is at a
+    /// yard for repair. From saved state.
     pub(crate) fn circled_carrier(&self, id: EntityId) -> Option<EntityId> {
         if self.fleet_ops4.fighters.is_empty() || self.weapons.attack_of(id).is_some() || self.scripted.job(id).is_some()
-            || self.wormhole_transit.escorts_through_a_gate(id)
+            || self.wormhole_transit.escorts_through_a_gate(id) || self.repairs.yard_of(id).is_some() || self.repairs.guided(id)
         {
             return None;
         }
@@ -197,15 +198,18 @@ impl Sim {
     }
 
     /// One tick of the hook fighter `id` with its carrier (every hook; read from the hooks, static): it attacks the
-    /// enemy its carrier fights while that enemy is within `operationRange` of the carrier, and breaks off, whatever
-    /// it was doing, when the carrier fights nobody. Otherwise it circles the carrier ([`Sim::fighter_plans`]).
+    /// enemy its carrier fights once that enemy is within `operationRange` of the carrier, and breaks off, whatever it
+    /// was doing, when the carrier fights nobody (not when the enemy gets out of that range). Otherwise it circles the carrier ([`Sim::fighter_plans`]).
     fn fly_for_carrier(&mut self, db: &ContentDb, id: EntityId, carrier: EntityId, range: Fixed, seen: Option<&[EntityId]>) {
         let (Some(u), Some(c)) = (self.units.get(id), self.units.get(carrier)) else { return };
         let attacks = self.weapons.attack_of(id);
         let busy = attacks.is_some() || self.scripted.job(id).is_some() || self.scripted.a1_special_pending(id)
-            || self.movement.course(id).is_some_and(|c| !c.waypoints.is_empty());
+            || self.movement.course(id).is_some_and(|c| !c.waypoints.is_empty())
+            || self.repairs.yard_of(id).is_some();
         let Some(threat) = self.carrier_threat(db, u, carrier, seen) else {
-            if busy {
+            // A craft on the dock motion is the yard's until that lets it go.
+            if busy && !self.repairs.guided(id) {
+                self.repairs.end(id);
                 self.stop_order(id);
             }
             return;
@@ -215,7 +219,8 @@ impl Sim {
             None => true,
             Some(now) => now != threat && changes_enemy_with_carrier(db.profile()),
         };
-        if near && takes_up {
+        if near && takes_up && !self.repairs.guided(id) {
+            self.repairs.end(id);
             self.stop_order(id);
             self.attack_own_pick(id, threat);
         }
@@ -270,13 +275,19 @@ impl Sim {
                 }
             } else {
                 // Set while it had a carrier: nothing is left to circle or to fight for.
-                if self.attack_modes.remove(id).is_some() {
+                if self.attack_modes.remove(id) == Some(AttackMode::Cloverleaf) {
                     self.stop_order(id);
                 }
                 if self.clock.saturating_sub(link.since) >= 20 * Tick::from(TICK_HZ) && self.recycles.job_of(id).is_none() {
                     self.apply_decommission(owner, &[id], None);
                 }
             }
+        }
+        // A fighter that circles is no place to fly in formation with: the others go on without it.
+        let circling: Vec<EntityId> = self.fleet_ops4.fighters.keys().copied()
+            .filter(|&id| self.groups.of_entity(id).is_some() && self.circled_carrier(id).is_some()).collect();
+        if !circling.is_empty() {
+            self.leave_groups(&circling);
         }
     }
 }
