@@ -31,7 +31,6 @@
 - [ ] Stock Armada II, bench: can a moon in explored ground outside sensor range be clicked, and does it take a mine order (#769)?
 - [x] Render (#769, #763): the doc comment above the wormhole pick-body test in `map/mod.rs` belongs to the test after it, and one comment line is over width: fix with the next change to that file. (accepted: Comment placement nit)
 - [ ] Render (#761): measure on the original which colour team-material faces of unowned objects (derelicts, neutral stations) show, and the player colour of the first lobby slot and of a mission's BZN team 1; debris from a destroyed subsystem draws team faces white whatever the owner.
-- [ ] A freighter must not choose a transfer station that is derelict, being decommissioned or being taken over; `dock.rs` rate() does not test these.
 - [x] SIM-65 (#759): assert the freighter docking test per freighter; trace `a2_borg06` once Special_Attack lands. (accepted: Test assertion and mission trace pending feature)
 - [ ] LUA-36 (#764): Armada II scripted music: a music override of the playlist with a per-sound stop and the music volume (a scripted track follows the UI volume today); one shared sound-id counter for `A2.AudioMessage`/`PlayMusic` and `Media:playSound` (ids can collide).
 - [x] Mission openings (#772): `OPENING_TICKS` fits a set-up one script update late; one more update late still shows the default camera first. A removal is listed only for a unit alive at the call, and the removal log is bounded if no host takes it. (accepted: Opening ticks one update late edge case)

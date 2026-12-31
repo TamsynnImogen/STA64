@@ -1349,17 +1349,24 @@ impl Sim {
         if let Some(content) = self.content.clone() {
             let db = &content;
             let computer_seats = self.computer_seats();
-            let paused = self.specials.skipped_updates(db.profile(), self.clock);
+            let mut paused = self.specials.skipped_updates(db.profile(), self.clock);
+            // A craft in a gate's queue flies the gate's spline and does no work.
+            paused.extend(self.wormhole_transit.craft());
+            paused.sort_unstable();
+            let (closed, solids) = (self.stations_closed_to_freight(), self.obstacles());
             let world = economy::ChoiceWorld {
                 computer_seats: &computer_seats,
                 diplomacy: relations::Diplomacy::new(&self.players, &self.relations),
                 subsystems: &self.subsystems,
                 bounds: self.bounds,
                 paused: &paused,
+                closed: &closed,
+                solids: &solids,
             };
             self.economy.step(&mut self.units, db, &self.attrs, self.clock, &self.confinement, world, &mut self.rng, &mut self.events);
             self.economy.step_trade(&mut self.units, economy::trade::TradeRules(db, &self.attrs),
-                economy::trade::TradeStep { tick: self.clock, bounds: self.bounds, confinement: &self.confinement, production: &self.production, paused: &paused }, &mut self.rng);
+                economy::trade::TradeStep { tick: self.clock, bounds: self.bounds, ferengi: &self.ferengi, production: &self.production, paused: &paused }, &mut self.rng);
+            self.freight_through_gates();
             self.step_resource_weapons(db);
             self.economy.step_crew(&self.units, db, &self.attrs, self.clock, &colony_crew);
             let from = self.events.len();
