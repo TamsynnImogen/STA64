@@ -719,7 +719,16 @@ fn spawn_mesh(
             coloured.clone().zip(plain).map(|(coloured, plain)| PlainTexture { coloured, plain })
         };
         let plain_name = maps.diffuse.as_deref()
-            .filter(|_| model.format == sta_assets::model::SourceFormat::Sod && rules.second_picture(maps.alternate.as_deref(), ctx.borg) == rules::SecondPicture::None)
+            .filter(|first| {
+                // Whether a second picture really stands in the first one's place: one that does not exist leaves the first.
+                let path = |name: &str, suffixed: bool| sta_assets::find_texture_variant(ctx.textures.vfs, name, suffixed).map(|found| found.0);
+                let second = match rules.second_picture(maps.alternate.as_deref(), ctx.borg) {
+                    rules::SecondPicture::None => false,
+                    rules::SecondPicture::Named(own) => path(own, false).is_some(),
+                    rules::SecondPicture::Suffixed => path(first, true) != path(first, false),
+                };
+                model.format == sta_assets::model::SourceFormat::Sod && !second
+            })
             .map(crate::render::team_colour_option::plain_texture_name);
         let plain_texture = plain_name.as_deref().and_then(|n| swap(&texture, ctx.textures.colour(n, false)));
         let plain_bump = plain_texture.as_ref().filter(|_| normal.is_some() && maps.height.is_none()).and_then(|_| {

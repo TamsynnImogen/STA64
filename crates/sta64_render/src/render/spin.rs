@@ -33,8 +33,8 @@ pub const ROCK_DEFAULT_RATE: f32 = 0.2;
 /// Rate in rad/s of a planet whose definition has no `rotationSpeed` (read from the executable,
 /// static).
 pub const PLANET_DEFAULT_RATE: f32 = 0.07;
-/// Rate in rad/s of a background planet (`classLabel = planet_obj` in the Armada II family, `background_obj` in
-/// Armada I) whose definition has no `Rotation` (read from the executable, static; the same in Armada I).
+/// Rate in rad/s of a background planet (`classLabel = planet_obj`) whose definition has no `Rotation` (read from the
+/// executables, static; the same in Armada I, measured there).
 pub const BACKGROUND_DEFAULT_RATE: f32 = 0.01;
 /// Rate in rad/s of a black hole (`blackhole_obj`) whose definition has no `Rotation` (read from
 /// the executable, static; the same in Armada I).
@@ -124,8 +124,11 @@ pub fn planet_turn(key: u64, rotation_speed: Option<f32>) -> Option<f32> {
 /// other way (clockwise), `Rotation` radians per update rather than per second ([`IONSTORM_STEP_HZ`], INTERIM). A
 /// wormhole and a utritium ball store the key and nothing applies it; every other class has no such turn.
 ///
-/// Armada I (not measured, kept as it was; INTERIM): a `background_obj` and a black hole turn at `-Rotation`, and
-/// nothing else does.
+/// Armada I: a background planet (`planet_obj`) turns as in the Armada II family: the whole object about its own up
+/// axis at `Rotation` rad/s of game time, counter-clockwise seen from above for a positive value, at
+/// [`BACKGROUND_DEFAULT_RATE`] without the key (read from the executable, static; measured on three planets, which
+/// all turn that way at that rate while their models' tracks rest). A `background_obj` and a black hole turn at
+/// `-Rotation` (not measured, kept as it was; INTERIM: by the reading a `background_obj` has no turn).
 pub fn background_rate(class: &str, rotation: Option<f32>, family: bool) -> Option<f32> {
     let class = class.to_ascii_lowercase();
     let rate = if family {
@@ -136,9 +139,10 @@ pub fn background_rate(class: &str, rotation: Option<f32>, family: bool) -> Opti
             _ => return None,
         }
     } else {
-        -match class.as_str() {
-            "background_obj" => rotation.unwrap_or(BACKGROUND_DEFAULT_RATE),
-            "blackhole_obj" => rotation.unwrap_or(BLACKHOLE_DEFAULT_RATE),
+        match class.as_str() {
+            "planet_obj" => rotation.unwrap_or(BACKGROUND_DEFAULT_RATE),
+            "background_obj" => -rotation.unwrap_or(BACKGROUND_DEFAULT_RATE),
+            "blackhole_obj" => -rotation.unwrap_or(BLACKHOLE_DEFAULT_RATE),
             _ => return None,
         }
     };
@@ -159,7 +163,7 @@ pub fn scenery_pivot(commands: &mut Commands, parent: Entity, class: &str, odf: 
         commands.entity(parent).insert(NodeSpin { rate });
         return parent;
     }
-    if family && class.eq_ignore_ascii_case("planet_obj") {
+    if class.eq_ignore_ascii_case("planet_obj") {
         return commands.spawn((Transform::IDENTITY, Visibility::default(), UpSpin::new(frame, rate), ChildOf(parent))).id();
     }
     commands.spawn((Transform::IDENTITY, Visibility::default(), Turn { base: Quat::IDENTITY, axis: Vec3::Y, rate }, ChildOf(parent))).id()
@@ -527,7 +531,12 @@ mod tests {
     fn armada_one_keeps_its_background_object_rule() {
         assert_eq!(background_rate("background_obj", None, false), Some(-BACKGROUND_DEFAULT_RATE));
         assert_eq!(background_rate("background_obj", Some(0.5), false), Some(-0.5));
-        assert_eq!(background_rate("planet_obj", Some(0.5), false), None);
+        // An Armada I planet turns the way the family's does, at the same rate without the key: measured at a little
+        // over half a degree a second, counter-clockwise from above, on planets whose models' tracks rest.
+        assert_eq!(background_rate("planet_obj", Some(0.5), false), Some(0.5));
+        assert_eq!(background_rate("planet_obj", Some(0.0), false), None);
+        let measured = background_rate("planet_obj", None, false).expect("a planet without the key turns").to_degrees();
+        assert!((0.5..0.65).contains(&measured), "{measured} degrees a second");
         assert_eq!(background_rate("blackhole_obj", Some(0.3), false), Some(-0.3));
         assert_eq!(background_rate("ionstorm_obj", Some(0.04), false), None);
     }
@@ -578,6 +587,12 @@ mod tests {
         assert_ne!(under, parent);
         let mut spin = *world.get::<UpSpin>(under).unwrap();
         // Half a second of game time.
+        let p = spin.at(TICK_HZ as u64 / 2, 0.0) * Vec3::X;
+        assert!((p - Vec3::new(0.5f32.cos(), 0.0, -0.5f32.sin())).length() < 1e-5, "{p}");
+        // Armada I turns its planets the same way.
+        let first = scenery_pivot(&mut world.commands(), parent, "planet_obj", &planet, 1, false, Quat::IDENTITY);
+        world.flush();
+        let mut spin = *world.get::<UpSpin>(first).expect("an Armada I planet turns too");
         let p = spin.at(TICK_HZ as u64 / 2, 0.0) * Vec3::X;
         assert!((p - Vec3::new(0.5f32.cos(), 0.0, -0.5f32.sin())).length() < 1e-5, "{p}");
         let bare = odf("classLabel = \"planet_obj\"\n");
