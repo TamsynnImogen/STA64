@@ -12,7 +12,6 @@ Evidence grade: read from the executables and the Fleet Operations hooks, static
 | value of shield and weapon upgrade pods | FO3 | the highest level | the pod finished last | each finished pod writes the value |
 | script order for an item the tech tree does not offer | A2, FO3 | refused | built | only buttons and the computer's planner ask |
 | the same | FO4, Roots | refused | queued, dropped when it would start | the tree is asked as the job starts |
-| queued job the tech tree refuses at its start | FO4, Roots | dropped in silence | dropped, and the computer says the order cannot be carried out | the hooks raise that line |
 | stopping a construction ship while it builds | A2, FO | nothing back | whole price back | it cancels a running build |
 | paid jobs of a destroyed producer | A2, FO | refunded | lost, except with `queueInstantDeduct = 1` (FO4, Roots) | the queue goes with the producer |
 | paid jobs of a boarded producer with `queueInstantDeduct = 1` | FO4, Roots | lost | back to the old owner | such a producer refunds its queue |

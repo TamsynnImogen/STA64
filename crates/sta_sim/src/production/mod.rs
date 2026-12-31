@@ -1182,8 +1182,7 @@ impl Production {
                     && !h.started && !h.paid
                     && !crate::tech::head_allowed(db, units, self, tech, yard, h.def)
                 {
-                    let dropped = self.queues.get_mut(yard).expect("listed").remove(0);
-                    events.push(SimEvent::BuildDropped { builder: yard, what: dropped.def });
+                    self.queues.get_mut(yard).expect("listed").remove(0);
                 }
             }
             // SIM-26: a waiting head starts only once its officers fit.

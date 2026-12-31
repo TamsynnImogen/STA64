@@ -815,8 +815,6 @@ mod tests {
             assert_eq!(!events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), queued, "{profile:?}: queued");
             assert_eq!(events.iter().any(|e| matches!(e, SimEvent::BuildStarted { .. })), started, "{profile:?}: started");
             assert_eq!(sim.production.queue(yard).len(), usize::from(started), "{profile:?}: still in the queue");
-            let dropped = events.contains(&SimEvent::BuildDropped { builder: yard, what });
-            assert_eq!(dropped, queued && !started, "{profile:?}: the client is told");
         }
     }
 

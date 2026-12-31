@@ -3,7 +3,7 @@
 ## Needs your check
 
 - [?] Armada II family: order a construction ship to build, stop it halfway. The unfinished station goes, and dilithium, metal and crew are back at what they were.
-- [?] Roots: let a mission script, or the bench, order a ship the tech tree does not offer at a yard. Nothing is built, and the computer says the order cannot be carried out.
+- [?] Roots: let a mission script, or the bench, order a ship the tech tree does not offer at a yard. Nothing is built. Does the computer voice say a line then, and which? The hooks call a routine at that point that was not followed (read from the hooks, static); STA64 drops the job in silence.
 - [?] Fleet Operations 3.x: finish a stronger and then a weaker shield pod. The weaker one, finished last, sets the shields.
 
 ## Follow-ups
