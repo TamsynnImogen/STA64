@@ -41,6 +41,18 @@ impl Pointer<'_, '_> {
     }
 }
 
+/// Whether the order point's square and posts are drawn: nothing else has the map's input. While the in-game menu
+/// or a mission window is over the match, the chat box is open or the editor is on, the input systems rest and the
+/// point stands where it was; its marks go until they run again (STA64's own gate: the point is not tracked then).
+pub(crate) fn order_point_shown(
+    menu: Option<Res<crate::shared::run::InGameMenu>>,
+    window: Option<Res<crate::shared::run::MissionWindow>>,
+    entry: Option<Res<crate::shared::text_entry::CheatInput>>,
+    editor: Option<Res<crate::shared::run::EditorOpen>>,
+) -> bool {
+    crate::shared::run::menu_closed(menu, window) && crate::shared::text_entry::game_input_free(entry) && crate::shared::run::play_mode(editor)
+}
+
 /// Registers selection and orders.
 pub struct InputPlugin;
 
@@ -56,6 +68,7 @@ impl Plugin for InputPlugin {
             .init_resource::<crate::shared::selection::OrderTargets>()
             .init_resource::<orders::Aim>()
             .init_resource::<where_point::WherePoint>()
+            .init_resource::<where_point::OrderRings>()
             .init_resource::<crate::shared::selection::WaypointPath>()
             .init_resource::<right_drag::OverviewDrag>()
             .init_resource::<input_map::DoubleClicks>()
@@ -65,9 +78,9 @@ impl Plugin for InputPlugin {
                 .in_set(crate::app::GameSet::Input).in_set(crate::app::InputStep::Drag).before(orders::order))
             .add_systems(Startup, select::spawn_select_box)
             // The order point's square and posts: gizmos, in no set (they read resources only).
-            .add_systems(PostUpdate, where_point::draw
-                .run_if(resource_exists::<bevy::gizmos::config::GizmoConfigStore>)
-                .run_if(not(resource_exists::<crate::shared::run::MenuSceneOpen>)))
+            .add_systems(PostUpdate, (where_point::draw.run_if(order_point_shown), where_point::draw_rings)
+                .distributive_run_if(resource_exists::<bevy::gizmos::config::GizmoConfigStore>)
+                .distributive_run_if(not(resource_exists::<crate::shared::run::MenuSceneOpen>)))
             .add_systems(Update, (
                 // A key that asks for a place moves the camera in the next frame, after this frame's click was aimed.
                 select::follow_focus.before_weak(crate::app::InputStep::Orders),
@@ -142,5 +155,32 @@ mod tests {
         app.update();
         app.update();
         assert!(!app.world().contains_resource::<SimLink>());
+    }
+
+    /// The order point's marks go while the menu, a mission window, the chat box or the editor has the input.
+    #[test]
+    fn the_order_point_is_not_marked_while_something_else_has_the_input() {
+        use bevy::ecs::system::RunSystemOnce;
+        use crate::shared::run::{EditorOpen, InGameMenu, MissionWindow};
+        use crate::shared::text_entry::CheatInput;
+        let shown = |world: &mut World| world.run_system_once(order_point_shown).unwrap();
+        let mut world = World::new();
+        assert!(shown(&mut world), "nothing in the way");
+        world.insert_resource(InGameMenu::default());
+        world.insert_resource(MissionWindow::default());
+        world.insert_resource(CheatInput::default());
+        assert!(shown(&mut world), "all closed");
+        world.resource_mut::<InGameMenu>().open = true;
+        assert!(!shown(&mut world), "the in-game menu");
+        world.resource_mut::<InGameMenu>().open = false;
+        world.resource_mut::<MissionWindow>().0 = true;
+        assert!(!shown(&mut world), "a mission window");
+        world.resource_mut::<MissionWindow>().0 = false;
+        world.resource_mut::<CheatInput>().open = true;
+        assert!(!shown(&mut world), "the chat box");
+        world.resource_mut::<CheatInput>().open = false;
+        assert!(shown(&mut world));
+        world.insert_resource(EditorOpen);
+        assert!(!shown(&mut world), "the editor");
     }
 }

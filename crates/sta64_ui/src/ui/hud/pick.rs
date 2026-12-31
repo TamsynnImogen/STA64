@@ -17,12 +17,50 @@ use crate::shared::notices::{Notice, Severity};
 use crate::shared::selection::{OrderTargets, PatrolPick};
 use crate::sim_link::{CommandQueue, OrderIssued, OrderKind, OrderRefused, SelectionChanged};
 
-/// Whether the armed pick takes patrol waypoints: Armada I's Patrol. While the waypoint key
-/// (Tab) is held the command button lays points; letting it go orders a loop through exactly
-/// those points, not the craft's position; a click of the other button is the ordinary pick
-/// (measured on the original). Not modelled: points laid before Patrol is armed.
+/// Whether the armed pick takes patrol waypoints: an armed Patrol where the game sends a laid path with the armed
+/// command ([`armed_patrol_takes_a_path`]). While the waypoint key (the `enter_waypoint` action, Tab unless the
+/// player chose another) is held the command button lays points; letting it go orders a loop through exactly
+/// those points, not the craft's position; a click of the other button is the ordinary pick. Not modelled: points
+/// laid before Patrol is armed, and a path under any other armed command (the sim queues moves only).
 pub(crate) fn patrol_waypoints(feed: &HudFeed, mode: Option<TargetMode>) -> bool {
-    mode == Some(TargetMode::Patrol) && feed.content.as_deref().is_some_and(|d| d.profile() == sta_content::Profile::Sta1Classic)
+    mode == Some(TargetMode::Patrol) && feed.content.as_deref().is_some_and(|d| armed_patrol_takes_a_path(d.profile()))
+}
+
+/// Whether a path laid with the waypoint key while Patrol is armed becomes the patrol's loop.
+fn armed_patrol_takes_a_path(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        // Measured on the original: the loop runs through exactly the points laid.
+        Profile::Sta1Classic => true,
+        // The path goes out with the armed command when the key is let go, and a patrol's path loops from its first
+        // point (read from the executable, static; the hooks leave the routine alone).
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Ours, not chosen.
+        Profile::Native => false,
+    }
+}
+
+/// Whether the waypoint key is held: the player's `enter_waypoint` keys, and Tab where no bindings are loaded (a
+/// headless render).
+fn waypoint_key_held(bindings: Option<&crate::shared::keys::KeyBindings>, keys: &ButtonInput<KeyCode>) -> bool {
+    bindings.map_or_else(|| keys.pressed(KeyCode::Tab), |b| b.pressed(crate::shared::keys::Action::EnterWaypoint, keys))
+}
+
+/// An armed command given at a point with nothing under the pointer leaves an order ring there, like the plain
+/// move of the command button (`input::where_point`; read from the Armada I and Armada II executables, static).
+fn leave_order_ring(
+    rings: Option<&mut crate::input::where_point::OrderRings>,
+    feed: &HudFeed,
+    aim: crate::input::select::AimState,
+    target: Option<EntityId>,
+    where_point: Option<&crate::input::where_point::WherePoint>,
+) {
+    if target.is_none()
+        && let Some(rings) = rings
+        && let Some(at) = order_point(feed, aim, where_point)
+    {
+        rings.add(Vec3::from(at.to_f32()));
+    }
 }
 
 pub(super) fn hand_patrol_pick(hud: Res<HudState>, feed: Res<HudFeed>, mut pick: ResMut<PatrolPick>) {
@@ -77,13 +115,15 @@ pub(super) fn place_on_click(
     bounds: Res<ghost::PlacementBounds>,
     placement: ghost::PlacementInputs,
     mut notices: MessageWriter<Notice>,
-    (profile, strings, minimap, stock, where_point, refused): (
+    (profile, strings, minimap, stock, where_point, refused, bindings, mut rings): (
         Option<Res<crate::shared::ui_profile::UiProfile>>,
         Option<Res<crate::shared::i18n::Strings>>,
         Query<&bevy::ui::RelativeCursorPosition, With<crate::ui::radar::RadarSquare>>,
         Option<Res<stock::StockState>>,
         Option<Res<crate::input::where_point::WherePoint>>,
         Option<ResMut<Messages<OrderRefused>>>,
+        Option<Res<crate::shared::keys::KeyBindings>>,
+        Option<ResMut<crate::input::where_point::OrderRings>>,
     ),
 ) {
     let where_point = where_point.as_deref();
@@ -94,7 +134,7 @@ pub(super) fn place_on_click(
     if state.targeting != Some(TargetMode::Patrol) {
         state.waypoints.clear();
     }
-    let laying = patrol_waypoints(&feed, state.targeting) && keys.as_ref().is_some_and(|k| k.pressed(KeyCode::Tab));
+    let laying = patrol_waypoints(&feed, state.targeting) && keys.as_ref().is_some_and(|k| waypoint_key_held(bindings.as_deref(), k));
     // The command button disarms. Esc does not: it opens the in-game menu, and the command stays armed.
     if buttons
         .as_ref()
@@ -122,6 +162,7 @@ pub(super) fn place_on_click(
                 && stock::key_executes_at_once(stock.as_deref(), &feed, &Act::Target(mode), target)
                 && let Some((orders, ids)) = order_at_aim(&feed, mode, a, target, where_point, warp)
             {
+                leave_order_ring(rings.as_deref_mut(), &feed, a, target, where_point);
                 issue_armed(&mut state, &mut queue, &mut issued, &mut targets, orders, ids);
                 return;
             }
@@ -149,6 +190,7 @@ pub(super) fn place_on_click(
         }
         let Some(a) = aim.0 else { return };
         if let Some((orders, ids)) = order_at_aim(&feed, mode, a, target, where_point, warp) {
+            leave_order_ring(rings.as_deref_mut(), &feed, a, target, where_point);
             issue_armed(&mut state, &mut queue, &mut issued, &mut targets, orders, ids);
         } else if drops_pick(&feed, mode, target) {
             state.targeting = None;
@@ -1628,6 +1670,20 @@ mod target_tests {
             app.world_mut().resource_mut::<ButtonInput<MouseButton>>().reset_all();
         };
         let armed = || HudState { targeting: Some(TargetMode::Patrol), ..Default::default() };
+        // The Armada II family sends a laid path with the armed command too.
+        for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+            let mut app = click_app(feed_as(&[1], profile), armed(), 300.0);
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Tab);
+            right(&mut app);
+            aim(&mut app, 500.0);
+            right(&mut app);
+            assert!(app.world().resource::<CommandQueue>().0.is_empty(), "{profile:?}: nothing is ordered while the key is held");
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::Tab);
+            app.world_mut().run_system_once(place_on_click).unwrap();
+            assert!(matches!(app.world().resource::<CommandQueue>().0.as_slice(),
+                [CommandKind::Order(Order::Patrol { units, points })] if units == &[EntityId(1)] && points.len() == 2),
+                "{profile:?}: {:?}", app.world().resource::<CommandQueue>().0);
+        }
         let mut app = click_app(a1_feed(&[1]), armed(), 300.0);
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Tab);
         right(&mut app);
@@ -1643,7 +1699,7 @@ mod target_tests {
             "{:?}", app.world().resource::<CommandQueue>().0);
         assert!(app.world().resource::<HudState>().targeting.is_none());
 
-        // Without the key, and on other content with it, the command button cancels as before.
+        // Without the key, and on STA64's own content with it, the command button cancels as before.
         for (feed, tab) in [(a1_feed(&[1]), false), (feed(&[1]), true)] {
             let mut app = click_app(feed, armed(), 300.0);
             if tab {
@@ -1652,6 +1708,43 @@ mod target_tests {
             right(&mut app);
             assert!(app.world().resource::<HudState>().targeting.is_none() && app.world().resource::<CommandQueue>().0.is_empty());
         }
+    }
+
+    /// The waypoint key is the player's: with the action on another key, that key lays the patrol's points and Tab
+    /// lays none (the command button cancels, as without the key).
+    #[test]
+    fn the_patrol_waypoint_key_follows_the_players_binding() {
+        use crate::shared::keys::{Action, KeyBindings};
+        for (key, lays) in [(KeyCode::KeyX, true), (KeyCode::Tab, false)] {
+            let state = HudState { targeting: Some(TargetMode::Patrol), ..Default::default() };
+            let mut app = click_app(a1_feed(&[1]), state, 300.0);
+            let mut bindings = KeyBindings::default();
+            bindings.rebind(Action::EnterWaypoint, KeyCode::KeyX);
+            app.insert_resource(bindings);
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
+            app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Right);
+            app.world_mut().run_system_once(place_on_click).unwrap();
+            let state = app.world().resource::<HudState>();
+            assert_eq!((state.waypoints.len(), state.targeting.is_some()), (usize::from(lays), lays), "{key:?}");
+        }
+    }
+
+    /// An armed command given at open ground leaves an order ring at its point; a click that gives no order
+    /// leaves none.
+    #[test]
+    fn an_armed_command_at_open_ground_leaves_an_order_ring() {
+        use crate::input::where_point::OrderRings;
+        let rings = |app: &App| app.world().resource::<OrderRings>().0.iter().map(|ring| ring.at).collect::<Vec<Vec3>>();
+        let mut app = click_app(feed(&[1]), HudState { targeting: Some(TargetMode::Move), ..Default::default() }, 1000.0);
+        app.init_resource::<OrderRings>();
+        // No click: no order, no ring.
+        app.world_mut().run_system_once(place_on_click).unwrap();
+        assert!(rings(&app).is_empty() && app.world().resource::<CommandQueue>().0.is_empty());
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+        app.world_mut().run_system_once(place_on_click).unwrap();
+        assert!(matches!(app.world().resource::<CommandQueue>().0.as_slice(), [CommandKind::Order(Order::Move { .. } | Order::MoveWarp { .. })]),
+            "{:?}", app.world().resource::<CommandQueue>().0);
+        assert_eq!(rings(&app), [Vec3::new(1000.0, 0.0, 0.0)]);
     }
 
     /// The rally point is set only through the armed Rally command: the rally cursor shows, one left
