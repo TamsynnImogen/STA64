@@ -888,3 +888,24 @@ fn an_armada_one_yard_without_a_docking_buffer_uses_the_engines() {
     assert_eq!(berth(None), berth(Some(90)));
     assert_ne!(berth(None), berth(Some(0)));
 }
+
+/// The view lists the systems a yard mends while the ship is at its berth, whatever `CraftCanRepair` says of the crew,
+/// and not on the way there.
+#[test]
+fn the_view_lists_the_systems_a_yard_mends() {
+    let mut w = world(db(|u| if u.odf == "fx_cruiser" { u.repair.system_times[0] = Some(Fixed::from_int(500)) }), 600);
+    let ship = w.ship;
+    w.damage(ship);
+    w.sim.switches.edit(ship, |s| s.no_repair = true);
+    assert!(!rejected(&w.order(vec![ship], None)));
+    let shown = |w: &W| w.sim.view().attrs.mending_systems.clone();
+    assert!(shown(&w).is_empty(), "on its way");
+    w.sim.units.get_mut(ship).unwrap().pos = v(0, 20);
+    for _ in 0..3 * TICK_HZ {
+        w.sim.step(&[]);
+        if !shown(&w).is_empty() {
+            break;
+        }
+    }
+    assert_eq!(shown(&w), [(ship, 1)], "at the berth");
+}

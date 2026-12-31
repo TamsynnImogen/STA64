@@ -21,11 +21,12 @@
 //! `untimed_systems_whole_at_once` in [`SystemRules`]).
 
 use sta_content::{ContentDb, Profile, UnitDef};
-use sta_core::{EntityId, Fixed, TICK_HZ};
+use sta_core::{EntityId, Fixed, TICK_HZ, Tick};
 
 use super::rules::{PassiveRepair, SystemRules};
 use super::{RepairTimeFactors, a2_modified_system_time, seconds_per_hit_point};
 use crate::Sim;
+use crate::combat::damage::SubsystemRow;
 use crate::system_holds::SYSTEMS;
 use crate::view::UnitFlags;
 use crate::world::EntityKind;
@@ -66,6 +67,71 @@ pub(crate) fn points_mended(seconds: Fixed, per_point: Option<Fixed>) -> Fixed {
 }
 
 impl Sim {
+    /// The systems of `id`, whose damage is `row`, that its crew mends in step `step` (bit `n` as in [`SYSTEMS`]).
+    fn crew_mends(&self, db: &ContentDb, id: EntityId, row: &SubsystemRow, step: Tick) -> u8 {
+        let profile = db.profile();
+        let passive = SystemRules::of(profile).passive;
+        if row.derelict || row.damage.iter().all(|d| *d <= 0) || self.switches.no_repair(id) || self.specials.update_skipped(profile, id, step) {
+            return 0;
+        }
+        let Some(u) = self.units.get(id).filter(|u| {
+            matches!(u.kind, EntityKind::Craft | EntityKind::Station)
+                && u.hull[0] > Fixed::ZERO
+                && !u.is_unfinished()
+                && !u.flags.contains(UnitFlags::DYING)
+        }) else {
+            return 0;
+        };
+        let Some(def) = db.unit(u.def) else { return 0 };
+        let mends = |n: usize| {
+            let hp = def.system_hit_points[n];
+            if hp <= Fixed::ZERO || row.damage[n] <= 0 {
+                return false;
+            }
+            let on = match n {
+                0 => !u.flags.contains(UnitFlags::ENGINES_OFF),
+                1 => !u.flags.contains(UnitFlags::WEAPONS_OFF),
+                _ => row.off & (1 << n) == 0,
+            };
+            match passive {
+                PassiveRepair::Never => false,
+                // Only what a hit destroyed and switched off, or a damaged working system, mends.
+                PassiveRepair::IgnoresEffects => !(on && row.damage[n] >= hp.to_bits()),
+                // The permanent-disable flag (an Armada II `Disable*` call; elsewhere a switch-off
+                // without the destroyed latch that a script's `active = false` did not make) or a
+                // running timed switch-off holds it. A system a script switched on at zero hit
+                // points mends: the repair looks only at the hit points, not at the switch. The
+                // original mends right after the timers' count, so this is the next step's repair.
+                PassiveRepair::HeedsEffects => {
+                    let returning = self.craft_systems.get(id).returning & (1 << n) != 0;
+                    (on || row.destroyed(n) || returning) && !self.permanently_disabled(id, n) && !self.system_holds().timed(id, SYSTEMS[n], step + 1)
+                }
+            }
+        };
+        (0..SYSTEMS.len()).filter(|&n| mends(n)).fold(0u8, |bits, n| bits | 1 << n)
+    }
+
+    /// The systems under repair after the last step, by the crew or by a yard or a repair ship at work on the craft
+    /// (bit `n`: engines, weapons, shield generator, life support, sensors), ascending id. Derived: not saved or
+    /// digested.
+    pub(crate) fn mending_system_rows(&self) -> Vec<(EntityId, u8)> {
+        let Some(db) = self.content.as_deref() else { return Vec::new() };
+        let rows = self.subsystems.to_rows();
+        if rows.is_empty() {
+            return Vec::new();
+        }
+        let served = self.craft_served(db);
+        // The clock already stands at the next step.
+        let last = self.clock.saturating_sub(1);
+        rows.into_iter()
+            .filter_map(|(id, row)| {
+                let service = if served.binary_search(&id).is_ok() { self.service_mends(db, id) } else { 0 };
+                let bits = self.crew_mends(db, id, &row, last) | service;
+                (bits != 0).then_some((id, bits))
+            })
+            .collect()
+    }
+
     /// One tick of passive system repair.
     pub(crate) fn step_passive_repair(&mut self, db: &ContentDb) {
         let profile = db.profile();
@@ -75,52 +141,16 @@ impl Sim {
         }
         let tick = Fixed::ONE / Fixed::from_int(TICK_HZ as i32);
         for (id, row) in self.subsystems.to_rows() {
-            if row.derelict || row.damage.iter().all(|d| *d <= 0) || self.switches.no_repair(id)
-                || self.specials.update_skipped(profile, id, self.clock)
-            {
+            let mends = self.crew_mends(db, id, &row, self.clock);
+            if mends == 0 {
                 continue;
             }
-            let Some(u) = self.units.get(id).filter(|u| {
-                matches!(u.kind, EntityKind::Craft | EntityKind::Station)
-                    && u.hull[0] > Fixed::ZERO
-                    && !u.is_unfinished()
-                    && !u.flags.contains(UnitFlags::DYING)
-            }) else {
-                continue;
-            };
-            let Some(def) = db.unit(u.def) else { continue };
-            let flags = u.flags;
+            let Some(def) = self.units.get(id).and_then(|u| db.unit(u.def)) else { continue };
             let (factors, crew_fraction) = self.repair_factors(db, id);
             // The timed hyper effect divides the modified time in passive repair too (read from
             // the executable, static: one routine serves all three repair paths).
             let hyper = if passive == PassiveRepair::HeedsEffects { self.hyper_repair_factor(db, id) } else { None };
-            for (n, sub) in SYSTEMS.into_iter().enumerate() {
-                let hp = def.system_hit_points[n];
-                let on = match n {
-                    0 => !flags.contains(UnitFlags::ENGINES_OFF),
-                    1 => !flags.contains(UnitFlags::WEAPONS_OFF),
-                    _ => row.off & (1 << n) == 0,
-                };
-                if hp <= Fixed::ZERO || row.damage[n] <= 0 {
-                    continue;
-                }
-                let held = match passive {
-                    PassiveRepair::Never => true,
-                    // Only what a hit destroyed and switched off, or a damaged working system, mends.
-                    PassiveRepair::IgnoresEffects => on && row.damage[n] >= hp.to_bits(),
-                    // The permanent-disable flag (an Armada II `Disable*` call; elsewhere a switch-off
-                    // without the destroyed latch that a script's `active = false` did not make) or a
-                    // running timed switch-off holds it. A system a script switched on at zero hit
-                    // points mends: the repair looks only at the hit points, not at the switch. The
-                    // original mends right after the timers' count, so this is the next step's repair.
-                    PassiveRepair::HeedsEffects => {
-                        let returning = self.craft_systems.get(id).returning & (1 << n) != 0;
-                        (!on && !row.destroyed(n) && !returning) || self.permanently_disabled(id, n) || self.system_holds().timed(id, sub, self.clock + 1)
-                    }
-                };
-                if held {
-                    continue;
-                }
+            for n in (0..SYSTEMS.len()).filter(|&n| mends & (1 << n) != 0) {
                 let per_point = modified_seconds_per_point(def, n, profile, factors, crew_fraction, false, hyper);
                 self.yard_repair_system(id, n, points_mended(tick, per_point));
             }
