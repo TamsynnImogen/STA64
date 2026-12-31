@@ -469,7 +469,8 @@ struct ObjectivesCalls<'w> {
 /// presentation consumer, so a cineractive the script's first tick began is seen.
 ///
 /// Armada I: only the script's show call opens it and its hide call closes it; new objectives and loaded text do
-/// not (read from the executable, static). A show call made during a cineractive waits for its end (STA64's own).
+/// not (read from the executable, static). A show call made during a cineractive, or before there is anything to show,
+/// waits (STA64's own).
 /// The Armada II family: once for a mission.
 fn open_objectives_panel(
     run: Res<MissionRun>,
