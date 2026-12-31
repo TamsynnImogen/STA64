@@ -615,11 +615,9 @@ impl State {
     }
 
     fn record_effect(&mut self, effect: Effect) {
-        // Every chant on a craft runs its own time and only the oldest counts, so one of another weapon in between
-        // stays in between.
-        if effect.status == Status::Chant
-            && self.effects.iter().rfind(|e| e.target == effect.target && e.status == Status::Chant).is_some_and(|e| e.weapon != effect.weapon)
-        {
+        // Every chant on a craft runs its own time, one of the same weapon too: the oldest gives the factors, and each
+        // one's end puts out the craft's glow (read from the executables, static).
+        if effect.status == Status::Chant {
             self.effects.push(effect);
         } else if let Some(e) = self.effects.iter_mut().rfind(|e| {
             e.target == effect.target && e.status == effect.status && e.weapon == effect.weapon
@@ -689,6 +687,9 @@ impl State {
         view.statuses.extend(self.effects.iter()
             .filter(|e| e.status == Status::Remodulate && e.until > tick && remodulated.insert(e.target))
             .map(|e| a1::StatusView { unit: e.target, kind: a1::StatusKind::Remodulated, until: Some(e.until) }));
+        view.statuses.extend(self.effects.iter()
+            .filter(|e| e.status == Status::Chant && e.until > tick)
+            .map(|e| a1::StatusView { unit: e.target, kind: a1::StatusKind::Chant { weapon: e.weapon, ends: e.until }, until: Some(e.until) }));
         view.statuses.sort_by_key(|s| (s.unit, s.kind));
         view.statuses.dedup();
         view.active.sort_unstable();

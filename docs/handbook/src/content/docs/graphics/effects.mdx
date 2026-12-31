@@ -753,6 +753,28 @@ every mesh vertex, every sprite node's quad corners (billboard and oriented)
 and every cloud emitter's box — and the square is centred at the object's place
 plus that sphere's centre, unrotated.
 
+### Chant glow
+
+In the Stock look, a ship or station held by a chant (an ordnance of class
+`deathchant`) glows in every original game, at the size and place of the
+transport glow. The engine takes the picture and its colour from one fixed
+`@sprite_node` of the sprite tables. A mod that defines that node again changes
+the glow for every chant, and a black node shows none.
+
+In Roots a single ordnance leaves its glow out with `turnModifier` at exactly
+99; the key does nothing else, there or in any other game:
+
+```ini
+classLabel = "deathchant"
+specialValue = 12       // seconds the chant holds
+DamageModifier = 1.2
+turnModifier = 99.0     // Roots: no glow
+```
+
+An object has one such glow at a time. The first chant or transport to start
+lights it, and the end of any chant on the object puts it out, also while
+another chant still runs.
+
 ## Reference
 
 - **Two looks.** The Stock look draws effects as the original engine does. The
