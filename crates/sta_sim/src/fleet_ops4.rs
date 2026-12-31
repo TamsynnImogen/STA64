@@ -70,12 +70,9 @@ impl State {
         for id in &self.ally_yards { hash.u64(u64::from(id.0)); }
     }
 
-    pub(crate) fn remove(&mut self, id: EntityId, now: Tick) {
+    pub(crate) fn remove(&mut self, id: EntityId) {
         self.ally_yards.remove(&id);
         self.fighters.remove(&id);
-        for link in self.fighters.values_mut().filter(|link| link.carrier == Some(id)) {
-            *link = FighterLink { carrier: None, since: now };
-        }
     }
 
     /// The carrier of the fighter `id`.
@@ -227,19 +224,44 @@ impl Sim {
         }
     }
 
+    /// The fighter `id` has no carrier from now on. Its circles end here, once, with the attack pattern it had for
+    /// them; an attack or any order it has goes on, and what the player gives it from now on is left alone.
+    fn leave_carrier(&mut self, id: EntityId) {
+        let circled = self.circled_carrier(id).is_some() && self.movement.course(id).is_none_or(|c| c.waypoints.is_empty());
+        if let Some(link) = self.fleet_ops4.fighters.get_mut(&id) {
+            *link = FighterLink { carrier: None, since: self.clock };
+        }
+        self.attack_modes.remove(id);
+        if circled {
+            self.stop_order(id);
+        }
+    }
+
+    /// `carrier` leaves the match: its fighters are without one ([`Sim::leave_carrier`]).
+    pub(crate) fn forget_carrier(&mut self, carrier: EntityId) {
+        for (id, of) in self.fleet_ops4.carriers() {
+            if of == carrier {
+                self.leave_carrier(id);
+            }
+        }
+    }
+
     pub(crate) fn step_fighters(&mut self) {
         let Some(db) = self.content.clone().filter(|db| db.profile().has_fo_hook()) else { return };
         let fighters: Vec<_> = self.units.iter().filter(|u| db.unit(u.def).is_some_and(|d| d.fighter.is_some())).map(|u| u.id).collect();
         if fighters.is_empty() { return; }
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
         let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.clock, self.bounds).shared;
+        for (id, carrier) in self.fleet_ops4.carriers() {
+            let owner = self.units.get(id).map(|u| u.owner);
+            if self.units.get(carrier).is_none_or(|u| Some(u.owner) != owner || u.hull[0] <= Fixed::ZERO) {
+                self.leave_carrier(id);
+            }
+        }
         for id in fighters {
             let Some(unit) = self.units.get(id).filter(|u| u.hull[0] > Fixed::ZERO && !u.is_unfinished() && !u.flags.contains(UnitFlags::DYING)) else { continue };
             let Some(fighter) = db.unit(unit.def).and_then(|def| def.fighter.as_ref()) else { continue };
             let link = self.fleet_ops4.fighters.entry(id).or_insert(FighterLink { carrier: None, since: self.clock });
-            if link.carrier.is_some_and(|carrier| self.units.get(carrier).is_none_or(|u| u.owner != unit.owner || u.hull[0] <= Fixed::ZERO)) {
-                *link = FighterLink { carrier: None, since: self.clock };
-            }
             if link.carrier.is_none() {
                 let sensor = crate::sensors::range(unit, Some(&db));
                 link.carrier = self.units.iter().filter_map(|other| {
@@ -274,14 +296,8 @@ impl Sim {
                     self.stop_order(id);
                     self.set_target(id, Some(pos));
                 }
-            } else {
-                // Set while it had a carrier: nothing is left to circle or to fight for.
-                if self.attack_modes.remove(id) == Some(AttackMode::Cloverleaf) {
-                    self.stop_order(id);
-                }
-                if self.clock.saturating_sub(link.since) >= 20 * Tick::from(TICK_HZ) && self.recycles.job_of(id).is_none() {
-                    self.apply_decommission(owner, &[id], None);
-                }
+            } else if self.clock.saturating_sub(link.since) >= 20 * Tick::from(TICK_HZ) && self.recycles.job_of(id).is_none() {
+                self.apply_decommission(owner, &[id], None);
             }
         }
         // A fighter that circles is no place to fly in formation with: the others go on without it.

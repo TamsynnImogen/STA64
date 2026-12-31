@@ -6,7 +6,7 @@ use std::sync::Arc;
 use sta_content::{ContentDb, Controller, Lookup, Profile, def::FighterDef};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Vec3};
 
-use crate::command::{AlertState, Command, CommandKind, Order};
+use crate::command::{AlertState, AttackMode, Command, CommandKind, Order};
 use crate::movement::approach_tests;
 use crate::{Sim, SimEvent, WorldSource};
 
@@ -52,8 +52,7 @@ fn give(sim: &mut Sim, player: u8, order: Order) {
 }
 
 fn apart(sim: &Sim, a: EntityId, b: EntityId) -> f32 {
-    let (a, b) = (sim.unit(a).unwrap().pos, sim.unit(b).unwrap().pos);
-    ((a.x - b.x).to_f32().powi(2) + (a.z - b.z).to_f32().powi(2)).sqrt()
+    crate::combat::weapons::flat(sim.unit(a).unwrap().pos, sim.unit(b).unwrap().pos).1.to_f32()
 }
 
 fn run(sim: &mut Sim, seconds: u32) -> Vec<SimEvent> {
@@ -244,5 +243,29 @@ fn a_fighter_that_loses_its_carrier_stops() {
         run(&mut sim, 1);
         assert!(sim.unit(wasp).unwrap().target.is_none(), "{profile:?}");
         assert_eq!(sim.circled_carrier(wasp), None, "{profile:?}");
+    }
+}
+
+/// Once the carrier is gone, the fighter keeps the orders the player gives it, the attack pattern of the circles
+/// included. Before: each step that found that pattern on it ended its order.
+#[test]
+fn a_fighter_without_a_carrier_keeps_its_orders_and_its_attack_pattern() {
+    for profile in HOOKS {
+        let (mut sim, db) = scene(profile);
+        let carrier = spawn(&mut sim, &db, "st_target", 1, v(0, 0));
+        let wasp = spawn(&mut sim, &db, "st_wasp", 1, v(0, -100));
+        let foe = spawn(&mut sim, &db, "st_target", 2, v(0, 1500));
+        run(&mut sim, 5);
+        sim.despawn_removed(carrier);
+        // In the very tick after the loss.
+        give(&mut sim, 1, Order::Attack { units: vec![wasp], target: foe });
+        assert_eq!(sim.weapons.attack_of(wasp), Some(foe), "{profile:?}");
+        give(&mut sim, 1, Order::AttackMode { units: vec![wasp], mode: AttackMode::Cloverleaf });
+        run(&mut sim, 2);
+        assert_eq!(sim.weapons.attack_of(wasp), Some(foe), "{profile:?}");
+        assert_eq!(sim.attack_modes.get(wasp), Some(&AttackMode::Cloverleaf), "{profile:?}");
+        give(&mut sim, 1, Order::move_to(vec![wasp], v(-3000, 0), false));
+        run(&mut sim, 2);
+        assert!(sim.unit(wasp).unwrap().target.is_some(), "{profile:?}: its move goes on");
     }
 }
