@@ -189,9 +189,13 @@ fn the_sum_is_the_max_hull_of_the_teams_craft_every_20_seconds_of_game_time() {
 #[test]
 fn the_moon_variables_count_the_teams_resource_objects() {
     let period = 20 * sta_core::TICK_HZ as u64;
-    let db = std::sync::Arc::new(sta_content::fake::db());
-    let moon = |id, owner| UnitView { def: db.key("fx_moon").unwrap(), ..unit(id, owner, 1, 1, false) };
-    let ship = |id, owner| UnitView { def: db.key("fx_cruiser").unwrap(), ..unit(id, owner, 1, 1, false) };
+    let mut content = sta_content::ContentDb::builder();
+    let mut node = sta_content::UnitDef::new("fx_node", "planet");
+    node.resource = Some(0);
+    content = content.unit(node).unit(sta_content::UnitDef::new("fx_boat", "craft"));
+    let db = std::sync::Arc::new(content.build().unwrap());
+    let moon = |id, owner| UnitView { def: db.key("fx_node").unwrap(), ..unit(id, owner, 1, 1, false) };
+    let ship = |id, owner| UnitView { def: db.key("fx_boat").unwrap(), ..unit(id, owner, 1, 1, false) };
     let bind = "for n = 1, 8 do BindVar('p_strength_team_' .. n, 'hot_float', EngineVar('strength_team_' .. n, 'hot_float')) end\n";
     for (game, want) in [("", [2, 0]), (" game = 'a1',", [-1, -1])] {
         let src = mission_of(game).replacen(bind, &format!("{bind}for n = 1, 2 do BindVar('p_moons_team_' .. n, 'hot_int', EngineVar('moons_team_' .. n, 'hot_int')) end\n"), 1);
