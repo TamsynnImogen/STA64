@@ -16,24 +16,29 @@
 //! **Group.** The panel is one art group, sized by what is drawn (the pieces, the black area, the text and OK
 //! rectangles), not by the panel area's width and height. On a window whose aspect is not the cfg canvas's it keeps
 //! its aspect and moves as a whole, centred with the HUD's sheet ([`HudFit::Centred`], ADR 0008 H1/H2), or fills the
-//! window with the sheet when the player chose [`HudFit::Stretched`]. INTERIM: a group that reaches past the sheet's
-//! canvas (Roots' art on its narrower sheets) is clipped to the canvas; what the original shows there is **not
-//! measured** (bench, TODO).
+//! window with the sheet when the player chose [`HudFit::Stretched`]. A group that reaches past the sheet's canvas
+//! (Roots' art on its narrower sheets) is moved and, if need be, made smaller until all of it is on the canvas. The
+//! original lets it run off the screen, OK button included (seen in one frame): a deliberate difference.
 //!
 //! **Black area.** A cfg that carries `objectivesBlackArea` has a black rectangle under the pieces
 //! (Armada I's frame leaves its window to it); its opacity is **not measured** (drawn opaque, interim).
 //!
 //! **Fallback.** Without the cfg's pieces, a sprite or a texture, the panel keeps STA64's own look and the reason
-//! is logged once; its box is the pieces' extent (else the panel area) at the panel's corner, clamped to the canvas.
+//! is logged once; its box is the pieces' extent (else the panel area) at the panel's corner, fitted into the canvas.
 //!
 //! **Objective list (Armada II family).** A mark column at a fixed offset from the panel's left edge and a text
 //! column after the wider of the two marks plus a fixed gap, both ending at the objectives heading's right edge;
 //! entries step by their laid-out text height plus half the default font's height; a completed objective's text
 //! takes a fixed colour, its mark stays white; there is no failed state. Read from the executable, static.
 //!
-//! **Not measured here (interim, TODO).** Roots' own font rule (#1825); where Armada I's single text area starts
-//! (its text is set inside the black area); what the original does with text longer than its rectangle; that the
-//! stock window pauses the game and owns the mouse while it shows (Armada II: seen on the bench).
+//! **Long text (Armada II family).** Text is wrapped to its rectangle's width and runs on below it: nothing clips or
+//! scrolls it. Read from the executable, static.
+//!
+//! **While it shows** the window holds a match that is not networked and takes the pointer and the keys
+//! ([`crate::shared::run::MissionWindow`]; Armada II: seen on the bench).
+//!
+//! **Not measured here (interim, TODO).** Where Armada I's single text area starts (its text is set inside the black
+//! area) and what it does with text longer than its rectangle (clipped here).
 
 use std::sync::Arc;
 
@@ -199,17 +204,18 @@ pub(crate) fn extent(rects: impl IntoIterator<Item = [f32; 4]>) -> Option<[f32; 
     out
 }
 
-/// The panel's group on the canvas (`x y w h`, canvas units): `drawn` (panel-relative) at the panel area's top
-/// left, clipped to the canvas (INTERIM: the original's look past the sheet's edge is not measured). A group with
-/// nothing left after the clip keeps the panel area's corner and a size of one unit.
-pub(crate) fn group_on_canvas(canvas: (f32, f32), area: [f32; 4], drawn: [f32; 4]) -> [f32; 4] {
-    let (x0, y0) = ((area[0] + drawn[0]).max(0.0), (area[1] + drawn[1]).max(0.0));
-    let (x1, y1) = ((area[0] + drawn[0] + drawn[2]).min(canvas.0), (area[1] + drawn[1] + drawn[3]).min(canvas.1));
-    if x1 > x0 && y1 > y0 { [x0, y0, x1 - x0, y1 - y0] } else { [area[0], area[1], 1.0, 1.0] }
+/// The panel's group on the canvas (`x y w h`, canvas units) and its scale: `drawn` (panel-relative, with a size) at
+/// the panel area's top left. A group larger than the canvas is made smaller about its centre until it fits, and one
+/// that reaches past an edge is moved back in, so the OK button can always be reached (STA64's own rule; the
+/// original draws past the edge).
+pub(crate) fn group_on_canvas(canvas: (f32, f32), area: [f32; 4], drawn: [f32; 4]) -> ([f32; 4], f32) {
+    let scale = (canvas.0 / drawn[2]).min(canvas.1 / drawn[3]).min(1.0);
+    let place = |corner: f32, size: f32, room: f32| (corner + size * (1.0 - scale) / 2.0).min(room - size * scale).max(0.0);
+    ([place(area[0] + drawn[0], drawn[2], canvas.0), place(area[1] + drawn[1], drawn[3], canvas.1), drawn[2] * scale, drawn[3] * scale], scale)
 }
 
 /// The plain box drawn when the art cannot be had, panel-relative: the cfg's pieces' extent, else the panel area's
-/// size, at the panel's corner. The caller clamps it to the canvas ([`group_on_canvas`]). STA64's own rule (QoL):
+/// size, at the panel's corner. The caller fits it into the canvas ([`group_on_canvas`]). STA64's own rule (QoL):
 /// the original has no such box.
 pub(crate) fn fallback_extent(gui: Option<&sta_content::GuiLayout>) -> [f32; 4] {
     let area = panel_area(gui);
@@ -460,13 +466,15 @@ mod tests {
     }
 
     #[test]
-    fn the_group_is_what_is_drawn_at_the_panel_corner_clipped_to_the_canvas() {
+    fn the_group_is_what_is_drawn_at_the_panel_corner_fitted_into_the_canvas() {
         assert_eq!(extent([[0.0, 0.0, 400.0, 300.0], [350.0, 0.0, 400.0, 300.0], [450.0, 250.0, 120.0, 30.0], [5.0, 5.0, 0.0, 0.0]]), Some([0.0, 0.0, 750.0, 300.0]));
         assert_eq!(extent([[1.0, 1.0, 0.0, 9.0]]), None);
-        // At the corner (100, 50) the art reaches 850 on an 800-wide canvas: clipped at the canvas edge.
-        assert_eq!(group_on_canvas((800.0, 600.0), [100.0, 50.0, 400.0, 500.0], [0.0, 0.0, 750.0, 300.0]), [100.0, 50.0, 700.0, 300.0]);
+        // At the corner (100, 50) the art reaches 850 on an 800-wide canvas: moved in, at its own size.
+        assert_eq!(group_on_canvas((800.0, 600.0), [100.0, 50.0, 400.0, 500.0], [0.0, 0.0, 750.0, 300.0]), ([50.0, 50.0, 750.0, 300.0], 1.0));
+        // Wider than the canvas: made smaller about its centre, then moved in.
+        assert_eq!(group_on_canvas((800.0, 600.0), [100.0, 50.0, 400.0, 500.0], [0.0, 0.0, 1600.0, 300.0]), ([0.0, 125.0, 800.0, 150.0], 0.5));
         // Inside the canvas nothing changes; the panel area's own size plays no part.
-        assert_eq!(group_on_canvas((800.0, 600.0), [100.0, 50.0, 10.0, 10.0], [0.0, 0.0, 400.0, 300.0]), [100.0, 50.0, 400.0, 300.0]);
+        assert_eq!(group_on_canvas((800.0, 600.0), [100.0, 50.0, 10.0, 10.0], [0.0, 0.0, 400.0, 300.0]), ([100.0, 50.0, 400.0, 300.0], 1.0));
     }
 
     /// The plain box (no art) is the pieces' extent, not a panel area taller than the canvas.
@@ -475,7 +483,8 @@ mod tests {
         assert_eq!(fallback_extent(Some(&gui(CFG_OVERSIZE))), [0.0, 0.0, 750.0, 300.0]);
         let no_pieces = gui("screenWidth = 800\nscreenHeight = 600\nobjectivesPanelArea = 10 20 300 900\n");
         assert_eq!(fallback_extent(Some(&no_pieces)), [0.0, 0.0, 300.0, 900.0]);
-        assert_eq!(group_on_canvas((800.0, 600.0), panel_area(Some(&no_pieces)), fallback_extent(Some(&no_pieces))), [10.0, 20.0, 300.0, 580.0]);
+        let (group, _) = group_on_canvas((800.0, 600.0), panel_area(Some(&no_pieces)), fallback_extent(Some(&no_pieces)));
+        assert!(group[1] == 0.0 && (group[3] - 600.0).abs() < 0.01, "as high as the canvas: {group:?}");
     }
 
     #[test]

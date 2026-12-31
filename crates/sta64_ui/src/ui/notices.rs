@@ -777,11 +777,12 @@ fn unit_tip(
     time: Option<Res<Time<Real>>>,
     mut tip: ResMut<UnitTip>,
     menu: Option<Res<crate::shared::run::InGameMenu>>,
+    window: Option<Res<crate::shared::run::MissionWindow>>,
     saves: Option<Res<super::save_menu::SaveScreen>>,
 ) {
     // The map pick can stay on the last craft while a menu owns the pointer.
     // Forget that hover (including its verbose delay), not the menu's own tips.
-    if !crate::shared::run::menu_closed(menu) || saves.is_some_and(|screen| screen.open) {
+    if !crate::shared::run::menu_closed(menu, window) || saves.is_some_and(|screen| screen.open) {
         if tip.target.is_some() {
             tip.step(None, 0.0);
         }

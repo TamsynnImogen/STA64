@@ -99,6 +99,11 @@ pub fn button(theme: &Theme, s: &str, w: f32) -> impl Bundle {
     (UiButton, WidgetState::Normal, pill(theme, w), BackgroundColor(theme.button), children![pill_label(theme, s)])
 }
 
+/// [`button`] whose label is a text of the stock font rule: `mark` gives its role and place in the button.
+pub fn button_marked(theme: &Theme, s: &str, w: f32, mark: crate::render::sprite_font::StockRoleMark) -> impl Bundle {
+    (UiButton, WidgetState::Normal, pill(theme, w), BackgroundColor(theme.button), children![(pill_label(theme, s), mark)])
+}
+
 pub fn disabled_button(theme: &Theme, s: &str, w: f32) -> impl Bundle {
     (UiButton, WidgetState::Disabled, pill(theme, w), BackgroundColor(theme.button_off), children![pill_label(theme, s)])
 }

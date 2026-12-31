@@ -1163,50 +1163,119 @@ fn an_a1_loss_at_a_late_mission_time_reaches_the_debrief_and_offers_the_retry() 
     assert_eq!(campaigns(&app).state("federation", 0), crate::frontend::campaign::MissionState::Ready, "the mission can be started again");
 }
 
-/// A script that issues one objective, then adds another at 1 s and asks to show the display at 2 s.
-const UPDATING_SCRIPT: &str = "local n = 0\nMMM.register(function(t)\n if n == 0 then n = 1 Objectives.objectives:add('First') end\n if n == 1 and t >= 1.0 then n = 2 Objectives.objectives:add('Second') end\n if n == 2 and t >= 2.0 then n = 3 Objectives.visible = true end\n if t > 1e9 then Mission:finish(true, 0) end\nend)\n";
+/// A script that issues one objective, then adds another at 1 s, asks to show the display at 2 s and to hide it at 3 s.
+const UPDATING_SCRIPT: &str = "local n = 0\nMMM.register(function(t)\n if n == 0 then n = 1 Objectives.objectives:add('First') end\n if n == 1 and t >= 1.0 then n = 2 Objectives.objectives:add('Second') end\n if n == 2 and t >= 2.0 then n = 3 Objectives.visible = true end\n if n == 3 and t >= 3.0 then n = 4 Objectives.visible = false end\n if t > 1e9 then Mission:finish(true, 0) end\nend)\n";
 
-fn objectives_run(layout: sta_mission::campaign::ShellLayout) -> (App, Vec<bool>) {
+fn updating_app(layout: sta_mission::campaign::ShellLayout) -> App {
     let mut app = app(with_tutorial_script(UPDATING_SCRIPT));
     app.world_mut().resource_mut::<Campaigns>().book.layout = layout;
+    app
+}
+
+fn objectives_shown(app: &App) -> bool {
+    app.world().resource::<ObjectivesView>().visible
+}
+
+fn objectives_issued(app: &App) -> usize {
+    app.world().resource::<ObjectivesView>().items.len()
+}
+
+fn mission_tick(app: &App) -> u64 {
+    app.world().resource::<SimLink>().curr().tick
+}
+
+/// Armada I: new objectives do not open the window; the script's show call does and its hide call closes it.
+#[test]
+fn armada_i_opens_the_objectives_window_on_the_scripts_show_call_only() {
+    let mut app = updating_app(sta_mission::campaign::ShellLayout::Armada1);
     start_direct(&mut app);
-    let items = |a: &App| a.world().resource::<ObjectivesView>().items.len();
-    let vis = |a: &App| a.world().resource::<ObjectivesView>().visible;
-    let mut seen = Vec::new();
-    // Opens with the first objective; the player dismisses it.
-    until(&mut app, 300, |a| vis(a) && items(a) >= 1);
-    seen.push(items(&app) == 1);
+    for issued in [1, 2] {
+        until(&mut app, 400, |a| objectives_issued(a) == issued);
+        settle(&mut app, 3);
+        assert!(!objectives_shown(&app), "objective {issued} opens nothing");
+    }
+    until(&mut app, 400, objectives_shown);
+    until(&mut app, 400, |a| !objectives_shown(a));
+}
+
+#[test]
+fn armada_i_keeps_the_window_closed_once_the_player_has_dismissed_it() {
+    let mut app = updating_app(sta_mission::campaign::ShellLayout::Armada1);
+    start_direct(&mut app);
+    until(&mut app, 800, objectives_shown);
     app.world_mut().resource_mut::<ObjectivesView>().visible = false;
-    // The second objective arrives: the modal comes up again (Armada I) and shows both.
-    until(&mut app, 400, |a| items(a) == 2);
-    settle(&mut app, 3);
-    seen.push(vis(&app));
-    app.world_mut().resource_mut::<ObjectivesView>().visible = false;
-    // Dismissed, it stays closed until the script's next show request.
     settle(&mut app, 5);
-    seen.push(vis(&app));
-    for _ in 0..400 {
-        if app.world().resource::<MissionHandle>().with(|rt| rt.eval::<bool>("return Objectives.visible").unwrap_or(false)) && app.world().resource::<SimLink>().curr().tick > 90 {
+    assert!(!objectives_shown(&app));
+}
+
+/// The Armada II family opens the window by itself once, with the first objective.
+#[test]
+fn armada_ii_opens_the_objectives_window_once_for_a_mission() {
+    let mut app = updating_app(sta_mission::campaign::ShellLayout::Armada2);
+    start_direct(&mut app);
+    until(&mut app, 300, objectives_shown);
+    assert_eq!(objectives_issued(&app), 1);
+    app.world_mut().resource_mut::<ObjectivesView>().visible = false;
+    for _ in 0..800 {
+        app.update();
+        assert!(!objectives_shown(&app), "it stays closed");
+        if mission_tick(&app) > 2 * u64::from(sta_sim::TICK_HZ) + 5 {
             break;
         }
-        app.update();
     }
-    settle(&mut app, 5);
-    seen.push(vis(&app));
-    app.world_mut().resource_mut::<ObjectivesView>().visible = false;
+    assert_eq!(objectives_issued(&app), 2, "the updates came");
+}
+
+/// While the window shows, a match of one player stands still, the script's timers included; the menu can be opened
+/// over it; closing it or leaving the match lets the game run again.
+#[test]
+fn the_objectives_window_holds_the_match_until_it_is_closed() {
+    use crate::shared::run::{InGameMenu, MissionWindow};
+    use crate::ui::ingame_menu::{InGameMenuPlugin, OpenInGameMenu};
+    let paused = |a: &App| a.world().resource::<crate::clock::AnimClock>().paused();
+    let mut app = updating_app(sta_mission::campaign::ShellLayout::Armada2);
+    app.add_plugins(InGameMenuPlugin);
+    start_direct(&mut app);
+    until(&mut app, 300, objectives_shown);
+    settle(&mut app, 3);
+    assert!(paused(&app) && app.world().resource::<MissionWindow>().0);
+    let at = mission_tick(&app);
+    settle(&mut app, 60);
+    assert_eq!(mission_tick(&app), at, "six seconds pass and the match does not move");
+    assert_eq!(objectives_issued(&app), 1, "nor does the script's clock");
+    // The menu opens over it; closing the menu leaves the window and the pause.
+    app.world_mut().write_message(OpenInGameMenu);
+    settle(&mut app, 2);
+    assert!(app.world().resource::<InGameMenu>().open && objectives_shown(&app));
+    app.world_mut().resource_mut::<InGameMenu>().open = false;
+    settle(&mut app, 2);
+    assert!(paused(&app) && objectives_shown(&app));
+    // OK (or Enter) lets the match run on.
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
+    settle(&mut app, 1);
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::Enter);
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+    settle(&mut app, 3);
+    assert!(!paused(&app) && !objectives_shown(&app));
+    until(&mut app, 400, |a| objectives_issued(a) == 2);
+    // Left with the window open: the next match does not start held.
+    app.world_mut().resource_mut::<ObjectivesView>().visible = true;
+    settle(&mut app, 3);
+    assert!(paused(&app));
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::F10);
+    settle(&mut app, 4);
+    assert_eq!(state(&app), AppState::FrontEnd);
+    assert!(!paused(&app) && !app.world().resource::<MissionWindow>().0);
+}
+
+/// A match with other players never waits for one player's window.
+#[test]
+fn a_networked_match_runs_on_under_the_objectives_window() {
+    let mut app = updating_app(sta_mission::campaign::ShellLayout::Armada2);
+    app.add_plugins(crate::ui::ingame_menu::InGameMenuPlugin).insert_resource(crate::ui::ingame_menu::NetworkedMatch);
+    start_direct(&mut app);
+    until(&mut app, 300, objectives_shown);
+    let at = mission_tick(&app);
     settle(&mut app, 20);
-    seen.push(vis(&app));
-    (app, seen)
-}
-
-#[test]
-fn armada_i_objective_updates_reopen_the_modal_once_and_dismissing_keeps_it_closed() {
-    let (_app, seen) = objectives_run(sta_mission::campaign::ShellLayout::Armada1);
-    assert_eq!(seen, [true, true, false, true, false], "first open, reopened by the update, closed after dismissal, reopened by the show request, closed again");
-}
-
-#[test]
-fn armada_ii_objective_updates_do_not_reopen_the_modal() {
-    let (_app, seen) = objectives_run(sta_mission::campaign::ShellLayout::Armada2);
-    assert_eq!(seen, [true, false, false, false, false], "Armada II keeps its once-per-mission open");
+    assert!(objectives_shown(&app) && mission_tick(&app) > at);
 }

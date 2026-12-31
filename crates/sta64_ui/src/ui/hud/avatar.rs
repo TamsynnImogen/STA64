@@ -128,13 +128,13 @@ pub(super) fn refresh(
     theme: Res<Theme>,
     stock: Option<Res<StockState>>,
     scene: Option<Res<crate::shared::run::MenuSceneOpen>>,
-    menu: Option<Res<crate::shared::run::InGameMenu>>,
+    (menu, window): (Option<Res<crate::shared::run::InGameMenu>>, Option<Res<crate::shared::run::MissionWindow>>),
     cine: Option<Res<crate::shared::run::CineractiveState>>,
     mut state: ResMut<ChoiceState>,
 ) {
     let available = local.and_then(|local| local.0) == Some(feed.player)
         && scene.is_none()
-        && crate::shared::run::menu_closed(menu)
+        && crate::shared::run::menu_closed(menu, window)
         && !crate::shared::run::cutscene_running(cine);
     let next = if available && root.single().is_ok() {
         starter(&feed)

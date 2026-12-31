@@ -43,6 +43,32 @@ fn call(lua: &Lua, ctx: &Shared, table: &Table, name: &'static str, sig: &'stati
     )
 }
 
+/// `MessageDisplay_Set_Text_From_File(name)`: the text file's first line is the message's title, the rest its
+/// body; a text that is not empty shows the message, an empty one shows nothing (read from the executable,
+/// static). The presentation call carries both texts, so a client needs no file. A file that is not there is
+/// counted as unsupported, as for the objectives.
+fn message_display(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
+    const NAME: &str = "MessageDisplay_Set_Text_From_File";
+    let c = ctx.clone();
+    table.set(
+        "MessageDisplay_Set_Text_From_File",
+        lua.create_function(move |_, args: MultiValue| {
+            arity(NAME, &args, 1)?;
+            let Arg::Text(file) = text(NAME, &args[0])? else { unreachable!() };
+            let Some((_, bytes)) = crate::api::objectives::read_text(&c, "A2.MessageDisplay_Set_Text_From_File", &file)? else {
+                c.borrow_mut().unsupported("A2.MessageDisplay_Set_Text_From_File");
+                return Ok(());
+            };
+            let whole = sta_content::strings::decode_text(&bytes).replace("\r\n", "\n");
+            if whole.is_empty() {
+                return Ok(());
+            }
+            let (title, body) = whole.split_once('\n').unwrap_or((&whole, ""));
+            submit(&c, NAME, vec![Arg::Text(title.to_owned()), Arg::Text(body.trim_end().to_owned())])
+        })?,
+    )
+}
+
 /// Both switches start enabled and change neutral dispatch or salvage.
 fn ferengi_switches(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
     use sta_sim::command::{Edit, MissionSwitch};
@@ -143,7 +169,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     ai_switches(lua, ctx, table)?;
     special_weapon_policy(lua, ctx, table)?;
     call(lua, ctx, table, "SetClippingDistance", "n")?;
-    call(lua, ctx, table, "MessageDisplay_Set_Text_From_File", "s")?;
+    message_display(lua, ctx, table)?;
     call(lua, ctx, table, "ClearShroud", "")?;
     let c = ctx.clone();
     table.set("EnableWormholeTravel", lua.create_function(move |_, args: MultiValue| {
@@ -235,6 +261,31 @@ mod tests {
             assert_eq!(commands.len(), 2);
             assert_eq!(commands[0].kind, CommandKind::Edit(Edit::MissionSwitch(which, false)));
             assert_eq!(commands[1].kind, CommandKind::Edit(Edit::MissionSwitch(which, true)));
+        }
+    }
+
+    #[test]
+    fn a_message_text_file_becomes_a_title_and_a_body() {
+        use sta_sim::command::{CommandKind, Edit};
+        use sta_sim::present::{Arg, Presentation};
+        let mut rt = MissionRuntime::load("missions/T.lua", 1, |path| match path {
+            "missions/T.lua" => Some(b"-- synthetic fixture\n".to_vec()),
+            "objectives/note.txt" => Some(b"A new order\r\nFirst line.\r\n\r\nLast line.\r\n".to_vec()),
+            "objectives/empty.txt" => Some(Vec::new()),
+            _ => None,
+        });
+        rt.eval::<()>("A2.MessageDisplay_Set_Text_From_File('note.txt'); A2.MessageDisplay_Set_Text_From_File('empty.txt')").unwrap();
+        assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+        let commands = rt.take_commands();
+        assert_eq!(commands.len(), 1, "an empty text shows nothing");
+        let CommandKind::Edit(Edit::Present(Presentation::Call { name, args })) = &commands[0].kind else { panic!("{commands:?}") };
+        assert_eq!(name, "A2.MessageDisplay_Set_Text_From_File");
+        assert_eq!(args[..], [Arg::Text("A new order".into()), Arg::Text("First line.\n\nLast line.".into())]);
+        rt.eval::<()>("A2.MessageDisplay_Set_Text_From_File('missing.txt')").unwrap();
+        assert!(rt.take_commands().is_empty());
+        assert_eq!(rt.unsupported().len(), 1, "a missing file is reported");
+        for bad in ["()", "(3)", "('a', 'b')", "('../escape.txt')"] {
+            assert!(rt.eval::<()>(&format!("A2.MessageDisplay_Set_Text_From_File{bad}")).is_err(), "{bad}");
         }
     }
 

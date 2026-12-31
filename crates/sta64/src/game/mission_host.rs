@@ -458,28 +458,27 @@ fn begin_mission(run: Option<ResMut<MissionRun>>, launch: Option<Res<MissionLaun
     }
 }
 
-/// What [`open_objectives_panel`] reads to decide on a re-open.
+/// What [`open_objectives_panel`] reads of the script and the campaign.
 #[derive(bevy::ecs::system::SystemParam)]
-struct ObjectivesReopen<'w> {
+struct ObjectivesCalls<'w> {
     handle: Option<Res<'w, MissionHandle>>,
     campaigns: Option<Res<'w, Campaigns>>,
 }
 
-/// The panel opens once for a mission, when it has text or objectives and no cineractive is on.
-/// After the presentation consumer, so a cineractive the script's first tick began is seen.
+/// When the objectives window opens by itself: with text or objectives to show and no cineractive on. After the
+/// presentation consumer, so a cineractive the script's first tick began is seen.
 ///
-/// Armada I layout only (interim, not measured against the original): it opens again, once, when the
-/// script has since added an objective, loaded objective text or asked to show the display, as soon as no
-/// cineractive is on; closing it keeps it closed until the next such call. Whether the original pauses
-/// the game while it is open is not measured and not done. Armada II keeps the once-per-mission open.
+/// Armada I: only the script's show call opens it and its hide call closes it; new objectives and loaded text do
+/// not (read from the executable, static). A show call made during a cineractive waits for its end (STA64's own).
+/// The Armada II family: once for a mission.
 fn open_objectives_panel(
     run: Res<MissionRun>,
-    reopen: ObjectivesReopen,
+    calls: ObjectivesCalls,
     link: Res<SimLink>,
     cine: Res<crate::shared::run::CineractiveState>,
     mut view: ResMut<ObjectivesView>,
     mut opened: Local<(Option<(String, usize)>, u64)>,
-    mut seen_attention: Local<u64>,
+    mut seen_calls: Local<u64>,
 ) {
     let tick = link.curr().tick;
     let key = (run.campaign.clone(), run.mission);
@@ -488,20 +487,29 @@ fn open_objectives_panel(
         opened.0 = None;
     }
     opened.1 = tick;
-    let attention = reopen.handle.as_ref().map_or(0, |h| h.with(MissionRuntime::objectives_attention));
     let has_content = !view.items.is_empty() || !view.briefing.is_empty();
-    if opened.0 != Some(key.clone()) {
-        if has_content && !cine.on {
-            view.visible = true;
+    let armada_i = calls.campaigns.as_ref().is_some_and(|c| c.book.layout == sta_mission::campaign::ShellLayout::Armada1);
+    if armada_i {
+        // A new run counts its script's calls from the start.
+        if opened.0 != Some(key.clone()) {
             opened.0 = Some(key);
-            *seen_attention = attention;
+            *seen_calls = 0;
         }
-    } else if attention != *seen_attention && has_content && !cine.on {
-        // A cineractive leaves the update pending: it is shown when the cineractive ends.
-        if reopen.campaigns.as_ref().is_some_and(|c| c.book.layout == sta_mission::campaign::ShellLayout::Armada1) {
+        let request = calls.handle.as_ref().map(|h| h.with(MissionRuntime::objectives_request)).unwrap_or_default();
+        if request.calls == *seen_calls {
+            return;
+        }
+        if !request.show {
+            view.visible = false;
+        } else if has_content && !cine.on {
             view.visible = true;
+        } else {
+            return;
         }
-        *seen_attention = attention;
+        *seen_calls = request.calls;
+    } else if opened.0 != Some(key.clone()) && has_content && !cine.on {
+        view.visible = true;
+        opened.0 = Some(key);
     }
 }
 

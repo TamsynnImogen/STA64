@@ -106,8 +106,8 @@ without embedding any game text in the repository.
 `A2.ObjectivesDisplay_Set_Visibility(visible)` requires exactly one Lua
 boolean and sets the same runtime-local flag as `Objectives.visible`.
 Objective contents, completion and briefing metadata stay intact. This updates
-host mission state immediately and emits no sim or presentation command;
-client rendering and native defaults are not acceptance claims. File-loading
+host mission state immediately and emits no sim or presentation command; the
+client reads the calls from `MissionRuntime::objectives_request`. File-loading
 and completion-selector DLL calls remain separate, unimplemented adapters.
 
 ## DLL-shaped random numbers
