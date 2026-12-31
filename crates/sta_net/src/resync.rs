@@ -1128,6 +1128,14 @@ impl Peer {
         self.net.host.jobs.iter().any(|j| j.seat == slot && j.kind == SnapshotKind::Rejoin)
     }
 
+    /// Host: whether the repair of a diverged seat is under way: asked for and waiting for the
+    /// other diverged seats or a turn boundary, being sent, or sent and not answered yet. A
+    /// repair whose answer did not match has failed and is not under way. While a desync holds
+    /// the match and this is false, nothing will end the stop by itself.
+    pub fn repair_in_progress(&self) -> bool {
+        self.net.host.jobs.iter().any(|j| j.kind == SnapshotKind::Resync) || self.net.host.group.as_ref().is_some_and(|g| !g.failed)
+    }
+
     /// Takes the events since the last call.
     pub fn take_resync_events(&mut self) -> Vec<ResyncEvent> {
         std::mem::take(&mut self.net.events)

@@ -7,7 +7,7 @@ use sta_sim::command::{Command, CommandRouter};
 
 use super::transport::{Destination, Incoming, Transport, TransportError};
 use crate::proto::{
-    MAX_CHAT_BYTES, MAX_SCHEDULE_PER_TURN, Action, Chat, ChatScope, DesyncNotice, DropChoice, Message, Occupant, ProtoError, RouterSeed, Scheduled, SeatSeed, SectionReport, SenderKind, SeqSeen, Start, TickDigest,
+    MAX_CHAT_BYTES, MAX_SCHEDULE_PER_TURN, Action, Chat, ChatScope, DesyncNotice, DropChoice, LeaveReason, Message, Occupant, ProtoError, RouterSeed, Scheduled, SeatSeed, SectionReport, SenderKind, SeqSeen, Start, TickDigest,
     TurnCommands, TurnConfig,
 };
 
@@ -158,6 +158,10 @@ pub enum RouterEvent {
     Transport(TransportError),
     /// A chat line for this seat from another authenticated match peer.
     Chat(Chat),
+    /// A seat that still sends said that it leaves for good (`Message::Leave`), before it
+    /// closes its connection: the layer above need not hold the seat for a rejoin when its
+    /// departure marker comes. The word alone changes nothing here.
+    Left { slot: PlayerId, reason: LeaveReason },
     /// `take_ready` was asked for a turn other than the next one.
     OutOfSequence { asked: u32, expected: u32 },
     /// The host named the room's referee (`None`: there is none).
@@ -735,6 +739,7 @@ impl LockstepRouter {
                 | RouterEvent::Chat(_)
                 | RouterEvent::PeerDesync { .. }
                 | RouterEvent::LocalRejected { .. }
+                | RouterEvent::Left { .. }
         );
         if !noise || self.events.len() < MAX_EVENTS {
             self.events.push(e);
@@ -1015,6 +1020,12 @@ impl LockstepRouter {
                         m => postcard::to_allocvec(m).map_or(crate::proto::MAX_FRAME_BYTES, |b| b.len() + 16),
                     };
                     self.stash(from, msg, size);
+                }
+                Ok(())
+            }
+            Message::Leave(reason) => {
+                if from != self.me && self.sends(from) {
+                    self.note(RouterEvent::Left { slot: from, reason });
                 }
                 Ok(())
             }

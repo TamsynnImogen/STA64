@@ -1,14 +1,24 @@
 //! What a networked match tells the player, in plain words (INT-M5): who the game is
 //! waiting for and for how long, who dropped, a desync and where its report is, that the
 //! match is over. A small panel over the map, outside `ui/hud/` (the HUD is not touched); it
-//! reads the [`NetGame`] the duties keep and writes nothing back.
+//! reads the [`NetGame`] the duties keep.
+//!
+//! **The waiting box** (#2590). While the next turn waits for a seat, every peer reads who it
+//! is and for how long. Once the wait has lasted `NetOptions::drop_after`, the host's panel
+//! has one button per such seat that stops the wait ([`NetGame::drop_waited_for`]); to keep
+//! waiting is to leave the buttons alone. The other peers see the words without a button
+//! (no vote, decided 2026-12-24). The originals' boxes are laid out by their GUI cfg and
+//! Armada II's has a second button for the computer; this panel is STA64's own and the cfg
+//! keys are not read yet.
 
 use std::time::Instant;
 
 use bevy::prelude::*;
+use sta_core::PlayerId;
 
-use super::net_match::{DesyncStage, NetGame, NetShared};
+use super::net_match::{DesyncStage, NetGame, NetShared, Waiting};
 use crate::app::GameSet;
+use crate::ui::theme::{ButtonClicked, Theme, kit_button};
 
 /// The lines the panel shows, newest state first. Kept as a resource so tests (and a future
 /// HUD widget) read the words, not the layout.
@@ -22,6 +32,10 @@ pub struct NetOverlayText;
 /// Marks the panel's root.
 #[derive(Component)]
 pub struct NetOverlayRoot;
+
+/// The host's button that stops waiting for a seat.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DropSeatButton(pub PlayerId);
 
 /// The words for the state of `s` at `now`: a desync, an ending, a stall, and the seats that
 /// dropped. Empty while the match runs and nobody has dropped.
@@ -46,14 +60,11 @@ pub fn lines(s: &NetShared, now: Instant) -> Vec<String> {
             _ => {}
         }
     }
-    if let Some((since, waiting)) = &s.stall
-        && s.ending.is_none()
-        && s.desync.is_none()
-        && now.saturating_duration_since(*since) >= s.opts_stall_after()
-    {
-        let secs = now.saturating_duration_since(*since).as_secs();
-        let who: Vec<String> = waiting.iter().map(|p| seat_state(s, *p, now)).collect();
+    if let Some(w) = s.waiting(now) {
+        let secs = w.waited.as_secs();
+        let who: Vec<String> = w.seats.iter().map(|x| seat_state(s, x.seat, now)).collect();
         out.push(format!("Waiting for {} ({secs} s).", who.join(", ")));
+        out.extend(wait_hint(s, &w));
     }
     if !s.dropped.is_empty() {
         let who: Vec<String> = s.dropped.keys().map(|p| s.display_name(*p)).collect();
@@ -63,6 +74,32 @@ pub fn lines(s: &NetShared, now: Instant) -> Vec<String> {
         ));
     }
     out
+}
+
+/// What the player can do about the wait `w`, if anything is to be said: the host reads when it
+/// may stop waiting (its buttons say the rest once it may), another peer reads who decides
+/// once the wait is long enough for the host to act, and that only leaving is left when the
+/// seat waited for is the host's.
+fn wait_hint(s: &NetShared, w: &Waiting) -> Option<String> {
+    let after = s.opts_drop_after();
+    if s.is_host() {
+        let left = after.saturating_sub(w.waited);
+        let others = w.seats.iter().any(|x| x.seat != s.me && !s.rejoining.contains(&x.seat));
+        return (others && !left.is_zero()).then(|| format!("You can stop waiting in {} seconds.", left.as_secs() + 1));
+    }
+    if w.waited < after {
+        return None;
+    }
+    Some(if w.seats.iter().any(|x| x.seat == s.host) {
+        "The host's game does not answer, and the game cannot go on without the host. Press F10 to leave.".into()
+    } else {
+        "The host can stop waiting and drop them.".into()
+    })
+}
+
+/// The seats the host's panel offers to drop at `now`, with their names.
+pub fn droppable(s: &NetShared, now: Instant) -> Vec<(PlayerId, String)> {
+    s.waiting(now).map(|w| w.seats.iter().filter(|x| x.may_drop).map(|x| (x.seat, s.display_name(x.seat))).collect()).unwrap_or_default()
 }
 
 /// A waiting seat, with what is known of it: a lost connection and the time left for a rejoin.
@@ -80,8 +117,28 @@ fn seat_state(s: &NetShared, p: sta_core::PlayerId, now: Instant) -> String {
     }
 }
 
-fn update(mut commands: Commands, game: Option<Res<NetGame>>, mut status: ResMut<NetStatus>, root: Query<Entity, With<NetOverlayRoot>>, mut texts: Query<&mut crate::render::sprite_font::SpriteText, With<NetOverlayText>>) {
-    let now = game.as_ref().map(|g| g.read(|s| lines(s, Instant::now()))).unwrap_or_default();
+/// The host pressed a seat's button: the wait for it ends.
+fn on_drop(mut clicks: MessageReader<ButtonClicked>, buttons: Query<&DropSeatButton>, game: Option<Res<NetGame>>) {
+    for ButtonClicked(e) in clicks.read() {
+        if let (Ok(button), Some(game)) = (buttons.get(*e), game.as_ref()) {
+            game.drop_waited_for(button.0);
+        }
+    }
+}
+
+fn update(
+    mut commands: Commands,
+    game: Option<Res<NetGame>>,
+    theme: Option<Res<Theme>>,
+    mut status: ResMut<NetStatus>,
+    root: Query<Entity, With<NetOverlayRoot>>,
+    mut texts: Query<&mut crate::render::sprite_font::SpriteText, With<NetOverlayText>>,
+    mut offered: Local<Vec<(PlayerId, String)>>,
+) {
+    let at = Instant::now();
+    let (now, drops) = game.as_ref().map(|g| g.read(|s| (lines(s, at), droppable(s, at)))).unwrap_or_default();
+    // Without a theme there is nothing to draw a button with.
+    let drops = if theme.is_some() { drops } else { Vec::new() };
     if status.0 != now {
         status.0.clone_from(&now);
     }
@@ -89,15 +146,23 @@ fn update(mut commands: Commands, game: Option<Res<NetGame>>, mut status: ResMut
         for e in &root {
             commands.entity(e).despawn();
         }
+        offered.clear();
         return;
     }
     let text = now.join("\n");
-    if let Ok(mut t) = texts.single_mut() {
+    // The words change every second; the panel is built again only when its buttons change.
+    if *offered == drops
+        && let Ok(mut t) = texts.single_mut()
+    {
         if t.text != text {
             t.text = text;
         }
         return;
     }
+    for e in &root {
+        commands.entity(e).despawn();
+    }
+    offered.clone_from(&drops);
     commands
         .spawn((
             NetOverlayRoot,
@@ -113,6 +178,15 @@ fn update(mut commands: Commands, game: Option<Res<NetGame>>, mut status: ResMut
                 crate::render::sprite_font::SpriteTextStyle::default().centered().wrap_to_parent(),
                 Node { max_width: Val::Percent(70.0), ..default() },
             ));
+            let Some(theme) = theme.as_deref() else { return };
+            if drops.is_empty() {
+                return;
+            }
+            p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(12.0), margin: UiRect::top(Val::Px(8.0)), ..default() }).with_children(|row| {
+                for (seat, name) in &drops {
+                    row.spawn((DropSeatButton(*seat), kit_button(theme, &format!("Drop {name}"), 280.0)));
+                }
+            });
         });
 }
 
@@ -120,6 +194,8 @@ pub struct NetOverlayPlugin;
 
 impl Plugin for NetOverlayPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<NetStatus>().add_systems(Update, update.in_set(GameSet::Ui).after(super::net_match::net_duties));
+        app.init_resource::<NetStatus>()
+            .add_message::<ButtonClicked>()
+            .add_systems(Update, (on_drop, update).chain().in_set(GameSet::Ui).after(super::net_match::net_duties));
     }
 }

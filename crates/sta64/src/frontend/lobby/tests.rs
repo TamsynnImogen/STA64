@@ -923,12 +923,19 @@ fn two_apps_host_join_choose_launch_and_play_in_step() {
         s.changed = true;
         assert_eq!(s.phase, Phase::Open);
         assert!(s.view().seats.is_empty() && !seat_is(s, 1, |_| true));
-        assert!(s.ready_block().is_some());
+        // It is told that it waits, not that a map is missing.
+        assert!(s.waits_for_table());
+        assert_eq!(s.ready_block().as_deref(), Some("Waiting for the host."));
         s.set_ready(true);
         table
     };
     g.update();
     assert!(in_screen(&g, Screen::Lobby));
+    // The screen says the same for as long as no table is here (the host may send one at any time).
+    if g.world().resource::<Multiplayer>().session.as_ref().unwrap().waits_for_table() {
+        assert!(has_text(&mut g, "Waiting for the host."), "{:?}", texts(&mut g));
+        assert!(!has_text(&mut g, "You do not have the map") && !has_text(&mut g, "No maps found"), "{:?}", texts(&mut g));
+    }
     {
         let mut mp = g.world_mut().resource_mut::<Multiplayer>();
         let s = mp.session.as_mut().unwrap();

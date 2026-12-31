@@ -11,7 +11,7 @@ use sta_net::lockstep::{
     RouterEvent, StepOutcome,
 };
 use sta_net::proto::{
-    Action, Chat, ChatScope, DropChoice, EngineId, Hello, MapRef, Message, Occupant, PackInfo,
+    Action, Chat, ChatScope, DropChoice, EngineId, Hello, LeaveReason, MapRef, Message, Occupant, PackInfo,
     ProtoError, Refusal, RuleEntry, RulesDigest, RulesIdentity, Scheduled, Seat, Start, TickDigest,
     TurnCommands, TurnConfig,
 };
@@ -605,6 +605,32 @@ fn a_swapped_pair_from_one_sender_is_refused_and_stalls() {
     );
     // The bad record was not applied: the peer waits on seat 1 for turn 2.
     assert_eq!(r.peers[0].router().waiting_on(), vec![PlayerId(1)]);
+}
+
+/// A player who leaves says so before the connection closes: every other peer is told once
+/// per word, so the host need not hold the seat for a rejoin. A dropped seat's word is not
+/// passed on.
+#[test]
+fn a_seat_that_says_it_leaves_is_reported_to_the_others() {
+    let mut room = room(3, cfg(2, 2));
+    room.peers[2].router_mut().send_message(Destination::All, &Message::Leave(LeaveReason::Quit)).unwrap();
+    for (index, peer) in room.peers.iter_mut().enumerate() {
+        peer.router_mut().pump();
+        let events = peer.router_mut().take_events();
+        if index == 2 {
+            assert!(events.is_empty(), "{events:?}");
+        } else {
+            assert_eq!(events, [RouterEvent::Left { slot: PlayerId(2), reason: LeaveReason::Quit }]);
+        }
+        assert_eq!(peer.sim().view().tick, 0);
+    }
+    // The host closes the seat; what it says afterwards is nobody's business any more.
+    room.peers[0].router_mut().schedule(Action::Drop { slot: PlayerId(2), last_turn: 0, then: DropChoice::Eliminate });
+    room.peers[0].router_mut().extend_lead();
+    room.peers[0].router_mut().take_events();
+    room.peers[2].router_mut().send_message(Destination::All, &Message::Leave(LeaveReason::ToShell)).unwrap();
+    room.peers[0].router_mut().pump();
+    assert!(room.peers[0].router_mut().take_events().is_empty());
 }
 
 #[test]
