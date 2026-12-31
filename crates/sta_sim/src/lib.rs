@@ -1155,6 +1155,8 @@ impl Sim {
         let mut plans = self.steer_attackers(&gravity_wells, &speed_caps);
         // Armada II family guards turning toward their enemy (`orders::guard`).
         plans.extend(self.guard_face_plans());
+        // Fleet Operations fighters circling their carrier.
+        plans.extend(self.fighter_plans());
         plans.sort_by_key(|p| p.0);
         // Before routing and avoidance replace targets with detours.
         let gate_pairs = self.gate_pairs();

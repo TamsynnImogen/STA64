@@ -286,3 +286,80 @@ fn the_station_and_the_far_point_use_the_class_radius_about_the_middle_of_the_sh
         assert_eq!(sim.unit(guard).unwrap().target, Some(v(0, 40 - 600 - FAR_MARGIN)), "{profile:?}: from the ward's middle");
     }
 }
+
+/// The attacker is who hit the ward last, not the enemy nearest to it that aims at it.
+#[test]
+fn a_guard_answers_who_hit_its_ward_last() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, db) = scene(profile);
+        let ward = spawn(&mut sim, &db, "st_target", 1, v(0, 0));
+        let guard = spawn(&mut sim, &db, "st_destroy", 1, v(-100, 0));
+        let near = spawn(&mut sim, &db, "st_target", 2, v(150, 0));
+        let far = spawn(&mut sim, &db, "st_seer", 2, v(0, 300));
+        run(&mut sim, vec![
+            order(PlayerId(1), 0, Order::Guard { units: vec![guard], ward }),
+            order(PlayerId(2), 0, Order::Attack { units: vec![far], target: ward }),
+        ], 1);
+        let mut answered = false;
+        for _ in 0..10 * HZ {
+            run(&mut sim, vec![], 1);
+            if sim.engagement.hit_of(ward).is_some() {
+                // Aims at the ward without ever hitting it.
+                sim.alerts.set_aim(near, ward);
+                run(&mut sim, vec![], 1);
+                assert_eq!(sim.scripted.guard_tick.fire, [(guard, far)], "{profile:?}");
+                answered = true;
+                break;
+            }
+        }
+        assert!(answered, "{profile:?}: the ward was never hit");
+    }
+}
+
+/// Its order does not run out while it waits for the ward or for the craft on its station to go.
+#[test]
+fn a_held_guard_with_a_target_out_of_reach_keeps_its_order() {
+    let (mut sim, db) = scene(Profile::Sta2Classic);
+    let ward = spawn(&mut sim, &db, "st_target", 1, v(0, 0));
+    let guard = spawn(&mut sim, &db, "st_target", 1, v(500, 0));
+    let s = spacing(&sim);
+    spawn(&mut sim, &db, "st_target", 2, Vec3 { x: s, y: Fixed::ZERO, z: Fixed::ZERO });
+    run(&mut sim, vec![order(PlayerId(1), 0, Order::Guard { units: vec![guard], ward })], 1);
+    for _ in 0..90 * HZ {
+        // It cannot get to the target it has.
+        let u = sim.unit_mut(guard).unwrap();
+        (u.target, u.pos) = (Some(v(900, 0)), v(500, 0));
+        let out = WorldSource::step(&mut sim, &[]);
+        assert!(!out.events.iter().any(|e| matches!(e, crate::SimEvent::OrderAbandoned { id } if *id == guard)));
+    }
+    assert!(matches!(sim.scripted.job(guard), Some(Job::Guard { .. })));
+}
+
+/// A guard ahead of its place beside a ward on its way is slowed to a share of the ward's speed, one behind it is not.
+#[test]
+fn a_guard_ahead_of_its_ward_falls_back_and_one_behind_catches_up() {
+    for (z, slowed) in [(150, true), (-150, false)] {
+        let (mut sim, db) = scene(Profile::Sta2Classic);
+        let ward = spawn(&mut sim, &db, "st_target", 1, v(0, 0));
+        let guard = spawn(&mut sim, &db, "st_target", 1, v(250, 0));
+        run(&mut sim, vec![order(PlayerId(1), 0, Order::Guard { units: vec![guard], ward })], 1);
+        let side = spacing(&sim);
+        sim.unit_mut(guard).unwrap().pos = Vec3 { x: side, y: Fixed::ZERO, z: n(z) };
+        run(&mut sim, vec![order(PlayerId(1), 1, Order::Move { units: vec![ward], to: v(0, 900), queue: false, mode: None })], 1);
+        let own = sim.unit(ward).unwrap().stats.max_speed;
+        let pace = sim.scripted.guard_tick.pace.clone();
+        assert_eq!(pace.len(), usize::from(slowed), "{z} ahead: {pace:?}");
+        assert!(pace.iter().all(|&(id, speed)| id == guard && speed > Fixed::ZERO && speed < own));
+        // Both end up at their place beside the ward.
+        run(&mut sim, vec![], 40 * HZ);
+        assert!(flat(pos(&sim, guard), pos(&sim, ward)) < side + n(100), "{z} ahead: {:?}", pos(&sim, guard));
+    }
+}
+
+#[test]
+fn a_loader_refuses_a_guard_whose_station_is_out_of_the_world() {
+    let row = |x| vec![(EntityId(1), Job::Guard { ward: EntityId(2), offset: v(x, 0) })];
+    assert!(super::Scripted::from_rows(row(-500)).is_some());
+    assert!(super::Scripted::from_rows(row(2_000_000)).is_none());
+    assert!(super::Scripted::from_rows(row(-2_000_000)).is_none());
+}
