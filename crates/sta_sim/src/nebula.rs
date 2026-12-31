@@ -34,17 +34,17 @@
 //! - `regenValue`: shield points per second, up to the maximum, not on a
 //!   derelict.
 //! - `repairValue`: system hit points per second on every damaged system, not
-//!   on a derelict. **Interim:** a destroyed system is not repaired.
+//!   on a derelict; per game also on a destroyed one
+//!   ([`rules::repair_reaches_destroyed_systems`]).
 //! - `disableShields`: the pools are held at 0. `disableWeapons`: the craft
 //!   holds fire. `disableCrew`: life support is off (the casualty model's
 //!   drain). `disableCloak`: an engaging or engaged cloak drops.
-//!   **Interim:** in the original the systems stay off a moment after the
-//!   craft leaves (read from the executable, static; not measured; not
-//!   implemented, it needs a rule the notes do not give); here they are on
-//!   again the tick the craft is out. The shields come back at the strength
-//!   they had on entry, after a delay, in the Armada II family ([`shields`]);
-//!   Armada I recharges from 0. Which unit types besides
-//!   freighters the weapons rule spares is not established; none is spared.
+//!   Weapons, life support and sensors stay off for a second after the craft has left, where the
+//!   game times them ([`rules::starts_disable_timer`]), and in the Armada II family a damaged one
+//!   until it is whole; elsewhere they are on again the tick the craft is out. The shields come
+//!   back at the strength they had on entry, after a delay, in the Armada II family ([`shields`]);
+//!   Armada I recharges from 0. Freighters, and colony ships where the game has them, keep
+//!   their weapons ([`rules::weapons_stay_on`]).
 //! - Speed (craft only): a throttle fraction that starts at 1 and a cap that
 //!   starts at the larger of impulse and warp speed. Each kind lowers the
 //!   fraction to `craft_max_speed_fraction` and the cap to that fraction of
@@ -76,8 +76,7 @@
 //!
 //! Shields after leaving, Armada II family: see [`shields`] (snapshot format 39).
 //!
-//! `disableSensors` holds the craft's damaged scan radius for one second,
-//! renewed while it remains inside the field.
+//! While `disableSensors` has the sensors off, the craft sees as far as its damaged scan radius.
 //!
 //! **`nebulaType` and the warnings** (Armada II family: every profile but Armada I, which has no
 //! key and selects by name; read from the executable, static; not measured; Roots' engine runs
@@ -104,11 +103,14 @@ use std::sync::Arc;
 use sta_content::{ContentDb, ContentKey, NebulaEffects, NebulaKind, Profile, Region};
 use sta_core::{EntityId, Fixed, TICK_HZ, Vec3};
 
+use crate::command::Subsystem;
 use crate::event::SimEvent;
+use crate::system_holds::SYSTEMS;
 use crate::world::{Entity, EntityKind, NEUTRAL};
 use crate::Sim;
 use crate::regions::state::RegionStates;
 
+pub(crate) mod rules;
 pub(crate) mod shields;
 pub(crate) use shields::{NebulaShields, NebulaShieldsRec};
 
@@ -475,11 +477,31 @@ impl Sim {
         inside
     }
 
-    pub(crate) fn hold_nebula_sensors(&mut self, inside: &Inside) {
-        let Some(db) = self.content.as_deref().filter(|db| db.nebula_sensor_holds()) else { return };
+    /// Before the movement: start or renew the disable timers of the systems this tick's nebulae
+    /// switch off, and keep every damaged system under such a timer off until it is whole.
+    pub(crate) fn hold_nebula_systems(&mut self, inside: &Inside) {
+        let Some(db) = self.content.clone() else { return };
         for (id, kinds) in &inside.rows {
-            for &kind in kinds.iter().filter(|&&kind| effects(db, kind).is_some_and(|effects| effects.disable_sensors)) {
-                self.specials.hold_nebula_sensors(*id, kind, self.clock);
+            let Some(def) = self.units.get(*id).and_then(|u| db.unit(u.def)) else { continue };
+            for &kind in kinds {
+                let Some(e) = effects(&db, kind) else { continue };
+                for sub in SYSTEMS {
+                    let spared = sub == Subsystem::Weapons && rules::weapons_stay_on(db.profile(), def);
+                    if !spared && rules::starts_disable_timer(&db, e, sub) {
+                        self.specials.hold_nebula_system(*id, sub, kind, self.clock);
+                    }
+                }
+            }
+        }
+        if !rules::back_only_when_whole(db.profile()) {
+            return;
+        }
+        let timed: Vec<(EntityId, Subsystem)> = self.specials.nebula_disables(&db, self.clock).collect();
+        for (id, sub) in timed {
+            let n = crate::combat::damage::system(sub);
+            if self.subsystems.get(id).is_some_and(|r| r.damage[n] > 0) && !self.system_switched_off(id, n) {
+                self.set_system_switch(id, n, true);
+                self.mark_returning(id, n);
             }
         }
     }
@@ -573,15 +595,16 @@ impl Sim {
                 }
                 if e.repair > Fixed::ZERO && !derelict {
                     let row = self.subsystems.get(id).unwrap_or_default();
+                    let mends_destroyed = rules::repair_reaches_destroyed_systems(db.profile());
                     for n in 0..5 {
                         let hp = def.system_hit_points[n].to_bits();
-                        if row.damage[n] > 0 && row.damage[n] < hp && !self.repair_waits(db, id, n) {
+                        if row.damage[n] > 0 && (mends_destroyed || row.damage[n] < hp) && !self.repair_waits(db, id, n) {
                             self.yard_repair_system(id, n, e.repair * dt());
                         }
                     }
                 }
                 shields_off |= e.disable_shields;
-                if e.disable_weapons {
+                if e.disable_weapons && !rules::weapons_stay_on(db.profile(), def) {
                     holds.held.push(id);
                 }
                 if e.disable_crew {

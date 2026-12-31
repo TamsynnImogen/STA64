@@ -1147,7 +1147,7 @@ impl Sim {
         self.step_ferengi();
         let gravity_wells = self.gravity_wells();
         let nebulae = self.nebula_effects_skip_phased(nebulae);
-        self.hold_nebula_sensors(&nebulae);
+        self.hold_nebula_systems(&nebulae);
         let mut speed_caps = if nebulae.is_empty() { Vec::new() } else { self.nebula_speed_caps(&nebulae) };
         // Armada II family freighters carrying latinum (`speedFractionCarryingLatinum`).
         if let Some(db) = self.content.as_deref() {

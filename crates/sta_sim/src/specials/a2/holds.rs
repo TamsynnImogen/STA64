@@ -18,15 +18,23 @@ impl Specials {
         });
     }
 
-    pub(crate) fn hold_nebula_sensors(&mut self, target: EntityId, field: ContentKey, now: Tick) {
-        // Both engines dispatch nebula system 6 to the one-second sensor disable.
+    /// The nebula kind `field` has system `sub` of `target` off for a second from now.
+    pub(crate) fn hold_nebula_system(&mut self, target: EntityId, sub: Subsystem, field: ContentKey, now: Tick) {
         self.a2.record_effect(Effect {
             target,
             source: EntityId::NONE,
             weapon: field,
-            status: Status::Disable(Subsystem::Sensors),
+            status: Status::Disable(sub),
             until: now.saturating_add(u64::from(TICK_HZ)),
         });
+    }
+
+    /// The systems a nebula has off at `now` ([`Self::hold_nebula_system`]).
+    pub(crate) fn nebula_disables<'a>(&'a self, db: &'a ContentDb, now: Tick) -> impl Iterator<Item = (EntityId, Subsystem)> + 'a {
+        self.a2.effects.iter().filter_map(move |e| match e.status {
+            Status::Disable(sub) if e.until > now && e.source == EntityId::NONE && db.unit(e.weapon).is_some_and(|field| field.nebula_effects.is_some()) => Some((e.target, sub)),
+            _ => None,
+        })
     }
 
     /// `transferStats` under the Fleet Operations hooks: the timed disables running on `old`'s
