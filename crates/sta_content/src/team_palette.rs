@@ -8,8 +8,7 @@
 //! file's entries in file order. Content holds no colour of its own: without a file the table is empty, the
 //! digest is unchanged and no mission seat gets a colour from it. A name the file does not set has no colour.
 //!
-//! The client keeps its own copy of the tables and its own loader for drawing (`sta64`'s `TeamColours`); both
-//! read the same file the same way (a follow-up unifies them).
+//! The client draws from the same file and tables (`sta64_shared`'s `TeamColours`: [`read`], [`drawing_names`]).
 
 use sta_core::Fixed;
 
@@ -30,6 +29,15 @@ pub const TEAMCOLOR_PATHS: [&str; 3] = ["odf/other/teamcolor.odf", "odf/system/t
 pub const ARMADA_TWO_PALETTE_NAMES: [&str; 28] = [
     "empty", "white", "red", "blue", "green", "yellow", "purple", "cyan", "brown", "orange", "pink", "magenta", "gray", "black", "ferengi", "dominion",
     "klingon", "romulan", "borg", "federation", "cardassian", "breen", "sona", "alien", "brickred", "burntsienna", "ceruleanblue", "species8472",
+];
+
+/// The names the Armada I engine reads `teamcolor.odf` through, which are also the order an Armada I map's
+/// team table numbers them (the table stores an entry number, not a name; read from the executable, static).
+/// A palette loaded under that profile has every name; one built otherwise may lack a name, which
+/// then has no colour.
+pub const ARMADA_ONE_PALETTE_NAMES: [&str; 27] = [
+    "empty", "white", "red", "blue", "green", "yellow", "purple", "cyan", "brown", "orange", "pink", "magenta", "gray", "black", "ferengi", "dominion",
+    "klingon", "romulan", "borg", "federation", "cardassian", "breen", "sona", "alien", "brickred", "burntsienna", "cerulean",
 ];
 
 /// The table every Fleet Operations hook puts in place of [`ARMADA_TWO_PALETTE_NAMES`] (the same in the 3.x,
@@ -56,6 +64,15 @@ pub fn palette_names(profile: Profile) -> Option<&'static [&'static str]> {
     }
 }
 
+/// The name table a client draws a profile's seats through: [`palette_names`], and Armada I's own, whose map
+/// colours only the client uses.
+pub fn drawing_names(profile: Profile) -> Option<&'static [&'static str]> {
+    match profile {
+        Profile::Sta1Classic => Some(&ARMADA_ONE_PALETTE_NAMES),
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 | Profile::Native => palette_names(profile),
+    }
+}
+
 /// The colour entries of one file's text, in file order: every key with at least three numbers.
 pub fn parse(text: &str) -> Vec<(String, [f32; 3])> {
     sta_odf::parse(text)
@@ -68,6 +85,29 @@ pub fn parse(text: &str) -> Vec<(String, [f32; 3])> {
         .collect()
 }
 
+/// The entries of the mount's file, in file order, and its path: the first of [`TEAMCOLOR_PATHS`] that has any.
+pub fn read(vfs: &sta_vfs::Vfs, warnings: &mut Vec<Warning>) -> Option<(&'static str, Vec<(String, [f32; 3])>)> {
+    for path in TEAMCOLOR_PATHS {
+        let text = match vfs.read(path) {
+            Some(Ok(bytes)) if bytes.len() > MAX_FILE_BYTES => {
+                warnings.push(Warning::new(path, format!("longer than {MAX_FILE_BYTES} bytes; file skipped")));
+                continue;
+            }
+            Some(Ok(bytes)) => crate::strings::decode_text(&bytes),
+            Some(Err(e)) => {
+                warnings.push(Warning::new(path, format!("unreadable: {e}")));
+                continue;
+            }
+            None => continue,
+        };
+        let entries = parse(&text);
+        if !entries.is_empty() {
+            return Some((path, entries));
+        }
+    }
+    None
+}
+
 /// The colour table: entry `i` is a profile name table's name `i` ([`palette_names`]), `None` where the file
 /// does not set that name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -78,28 +118,11 @@ pub struct TeamPalette {
 }
 
 impl TeamPalette {
-    /// The mount's file (the first of [`TEAMCOLOR_PATHS`] that has entries), read through `profile`'s table.
+    /// The mount's file ([`read`]), read through `profile`'s table.
     pub fn load(vfs: &sta_vfs::Vfs, profile: Profile) -> (TeamPalette, Vec<Warning>) {
         let mut warnings = Vec::new();
-        for path in TEAMCOLOR_PATHS {
-            let text = match vfs.read(path) {
-                Some(Ok(bytes)) if bytes.len() > MAX_FILE_BYTES => {
-                    warnings.push(Warning::new(path, format!("longer than {MAX_FILE_BYTES} bytes; file skipped")));
-                    continue;
-                }
-                Some(Ok(bytes)) => crate::strings::decode_text(&bytes),
-                Some(Err(e)) => {
-                    warnings.push(Warning::new(path, format!("unreadable: {e}")));
-                    continue;
-                }
-                None => continue,
-            };
-            let entries = parse(&text);
-            if !entries.is_empty() {
-                return (Self::from_entries(&entries, profile, Some(path)), warnings);
-            }
-        }
-        (TeamPalette::default(), warnings)
+        let palette = read(vfs, &mut warnings).map_or_else(TeamPalette::default, |(path, entries)| Self::from_entries(&entries, profile, Some(path)));
+        (palette, warnings)
     }
 
     /// A file's entries as `profile`'s engine sees them (see the module).
