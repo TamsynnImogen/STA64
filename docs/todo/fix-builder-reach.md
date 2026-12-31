@@ -1,4 +1,4 @@
-# A builder begins at the distance its game sets (PR #<number>)
+# A builder begins at the distance its game sets (PR #2962)
 
 ## Follow-ups
 

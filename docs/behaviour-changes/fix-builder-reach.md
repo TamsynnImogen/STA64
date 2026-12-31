@@ -1,4 +1,4 @@
-# PR #<number>: A builder begins at the distance its game sets
+# PR #2962: A builder begins at the distance its game sets
 
 Evidence grade: read from the executable, static (stock Armada II, Roots); Fleet Operations 3 and 4 run the stock routine, which their hooks leave as it is here.
 
