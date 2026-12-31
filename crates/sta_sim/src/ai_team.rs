@@ -70,7 +70,7 @@ impl Sim {
         }
         let at = self.ai_seats.partition_point(|p| *p < seat);
         self.ai_seats.insert(at, seat);
-        let by_level = self.content.as_deref().is_some_and(|db| crate::specials::rules::computer_cloak(db.profile()).is_some());
+        let by_level = self.content.as_deref().is_some_and(|db| crate::specials::cloak_rules::computer_cloak(db.profile()).is_some());
         if by_level && let Err(at) = self.ai_levels.binary_search_by_key(&seat, |row| row.0) {
             self.ai_levels.insert(at, (seat, sta_content::AiDifficulty::Medium));
         }

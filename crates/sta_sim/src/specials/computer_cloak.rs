@@ -24,7 +24,7 @@
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Vec3};
 
-use super::rules::{ComputerCloak, computer_cloak};
+use super::cloak_rules::{ComputerCloak, computer_cloak};
 use super::{CloakState, SpecialKind, specials_of};
 use crate::Sim;
 use crate::command::{MoveMode, Order};

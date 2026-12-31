@@ -677,7 +677,7 @@ mod tests {
     #[test]
     fn the_match_switches_and_the_third_resource_level_are_preset_keys() {
         let of = |profile| {
-            let mut data = ScreenData::fake();
+            let mut data = with_race();
             data.content = std::sync::Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap());
             data
         };

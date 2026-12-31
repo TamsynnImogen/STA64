@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use sta_content::{A2Effect, A2SpecialDef, A2Target, DefRef, Hardpoint, MapDef, WeaponDef, WeaponKind};
+use sta_content::{A2Effect, A2SpecialDef, A2Target, DefRef, Hardpoint, MapDef, Profile, WeaponDef, WeaponKind};
 use sta_core::{TeamId, Vec3};
 
 use super::*;

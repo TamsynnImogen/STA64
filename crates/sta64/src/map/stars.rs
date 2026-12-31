@@ -133,7 +133,6 @@ mod tests {
     fn app(profile: Profile) -> (App, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("sta64-star-shell-{profile:?}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("misc")).unwrap();
         std::fs::create_dir_all(dir.join("textures/RGB")).unwrap();
         // An uncompressed 2x2 TGA.
         let mut tga = vec![0u8, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 24, 0];
@@ -148,7 +147,7 @@ mod tests {
                  float DETAIL_{row}_STARFIELD_BACKGROUND_STAR_MAX_DISTANCE = 9000.0;\nfloat DETAIL_{row}_STARFIELD_BACKGROUND_STAR_DISTANCE_VARIATION = 900.0;\n"
             );
         }
-        std::fs::write(dir.join("misc/ART_CFG.h"), cfg).unwrap();
+        std::fs::write(dir.join("ART_CFG.h"), cfg).unwrap();
         std::fs::create_dir_all(dir.join("odf")).unwrap();
         std::fs::write(dir.join("odf/fx_few.odf"), "classLabel = \"starfield\"\nbstar.0 = 3\n").unwrap();
         std::fs::write(dir.join("odf/fx_none.odf"), "classLabel = \"starfield\"\n").unwrap();

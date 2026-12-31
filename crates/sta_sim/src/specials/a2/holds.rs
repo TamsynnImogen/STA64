@@ -270,7 +270,7 @@ impl Specials {
         let mut view = self.a1.view(tick, units, db);
         self.a2.merge_view(&mut view, tick, db);
         if let Some(db) = db {
-            if db.profile() == Profile::Sta1Classic && !db.rules().legacy_a1_cloaked_specials() || db.profile().is_armada2() {
+            if crate::specials::cloak_rules::the_view_names_cloak_holds(db) {
                 view.cloak_weapon_holds = self.muted.iter().filter_map(|(id, _)| {
                     let def = db.unit(units.get(id)?.def)?;
                     (self.cloak_only_weapon_hold(db, id, def, subsystems) && !self.a2_held(id, Subsystem::Weapons, tick))

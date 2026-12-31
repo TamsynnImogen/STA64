@@ -1453,7 +1453,7 @@ fn a_ship_that_was_never_built_is_listed_in_the_tick_it_comes() {
 #[test]
 fn a_taken_ship_that_changes_class_goes_on_under_its_new_entry() {
     let (db, mut report, before, world) = records();
-    let after = world(1, vec![ship_view(&db, 1, 0), ship_view(&db, 2, 1), scout(&db, 6, 1), ship_view(&db, 4, 0)]);
+    let after = world(1, vec![ship_view(&db, 1, 0), ship_view(&db, 2, 1), ship_view(&db, 4, 0), scout(&db, 6, 1)]);
     report.observe(&before, &after, &[
         SimEvent::Boarded { id: EntityId(3), by: PlayerId(1), race: "fx".into() }, SimEvent::Spawned { id: EntityId(6) }, replaced(3, 6),
     ], &db);

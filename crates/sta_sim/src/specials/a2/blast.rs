@@ -163,15 +163,14 @@ impl Sim {
         reached
     }
 
-    /// Who a kill by `blast`'s ring is credited to. In the Armada II family the ring of a
-    /// self-destruct or a latinum load carries the exploding craft as its damage source when its
-    /// `selfDestruct` explosion sets `blameTheExploder`, else that craft's last attacker when it sets
-    /// `blameTheShooter` or is a shockwave itself, else none, and a mine array's ring never carries one (read
-    /// from the executables, static; Fleet Operations and Roots unchanged). A kill without a source falls to
-    /// the victim's last attacker ([`Sim::credit_last_attackers`]). An artillery ring, Armada I and Native
-    /// keep the blast's source.
+    /// Who a kill by `blast`'s ring is credited to. Where the explosion's data say it
+    /// ([`ExplosionCredit`](crate::combat::rules::ExplosionCredit)), the ring of a self-destruct or a latinum load carries the
+    /// exploding craft as its damage source when its `selfDestruct` explosion sets `blameTheExploder`, else that
+    /// craft's last attacker when it sets `blameTheShooter` or is a shockwave itself, else none, and a mine array's
+    /// ring never carries one. A kill without a source falls to the victim's last attacker
+    /// ([`Sim::credit_last_attackers`]). An artillery ring keeps the blast's source.
     fn blast_credit(&self, db: &ContentDb, blast: &Blast) -> Option<EntityId> {
-        if !db.profile().is_armada2() || blast.def == ContentKey::NONE {
+        if !crate::combat::rules::explosion_credit(db.profile()).goes_by_blame || blast.def == ContentKey::NONE {
             return Some(blast.source);
         }
         let def = db.unit(blast.def)?;

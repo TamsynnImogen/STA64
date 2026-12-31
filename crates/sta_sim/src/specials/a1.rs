@@ -7,6 +7,7 @@ use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use super::Specials;
 use super::ordnance_effects::Shooter;
+use super::weapon_rules::MineFlight;
 use crate::Sim;
 use crate::combat::weapons::facing;
 use crate::command::Target;
@@ -688,13 +689,11 @@ impl State {
     }
 
     pub(crate) fn view(&self, now: Tick, units: &Entities, db: Option<&ContentDb>) -> SpecialView {
-        // Roots: a reflector authored with a reflection ratio of zero reflects nothing: it is a switch other rules
-        // read (a yard's repeat build), and the Roots executable skips its shield effect and sound (read from the
-        // executable, static; matches a yard with it on in play). It stays in `active` so its button shows the on
-        // state, but gets no status and no effect row, which the renderer draws. Every other profile draws it as any
-        // reflector (the stock routine has no such test; read from the executable, static).
-        let roots = db.is_some_and(|db| db.profile() == sta_content::Profile::Fo4);
-        let draws = |key: ContentKey| !roots || !db.and_then(|db| db.weapon(key)).and_then(|w| w.a1_special).and_then(|s| s.reflect_chance).is_some_and(|(reflect, _)| reflect == Fixed::ZERO);
+        // A reflector that is only a switch ([`super::weapon_rules::a_zero_reflector_is_a_switch`]) stays in `active`
+        // so its button shows the on state, but gets no status and no effect row, which the renderer draws. Else it is
+        // drawn as any reflector.
+        let switches = db.is_some_and(|db| super::weapon_rules::a_zero_reflector_is_a_switch(db.profile()));
+        let draws = |key: ContentKey| !switches || !db.and_then(|db| db.weapon(key)).and_then(|w| w.a1_special).and_then(|s| s.reflect_chance).is_some_and(|(reflect, _)| reflect == Fixed::ZERO);
         SpecialView {
             assimilated: Vec::new(),
             scrambled: Vec::new(),
@@ -781,12 +780,10 @@ impl State {
 }
 
 impl Specials {
-    /// Roots' patched production finish tests the live missile reflector and its ratio. The patch
-    /// is in the Roots executable, not in the Fleet Operations hooks, whose finish detour only
-    /// wraps the stock routine, so FleetOps4 (a stock executable under the hooks) does not repeat
-    /// (read from the executables and hooks, static).
+    /// A live missile reflector on the yard `id` that is only a switch repeats its build
+    /// ([`super::weapon_rules::a_zero_reflector_is_a_switch`]).
     pub(crate) fn repeat_build_active(&self, db: &ContentDb, id: EntityId) -> bool {
-        db.profile() == sta_content::Profile::Fo4
+        super::weapon_rules::a_zero_reflector_is_a_switch(db.profile())
             && self.a1.holds.get(id).and_then(|held| held.reflector)
                 .and_then(|(_, weapon)| db.weapon(weapon)?.a1_special)
                 .is_some_and(|rule| rule.reflect_missile && rule.reflect_chance.is_some_and(|(ratio, _)| ratio == Fixed::ZERO))
@@ -1304,9 +1301,7 @@ impl Sim {
             f.target = None;
             return data.kind == Kind::ChainPulsar;
         };
-        // A Fleet Operations mine steers to the aim node of the location it rolls, as a stock
-        // Armada II mine does (static executable; see `mines::aim_offset`).
-        let goal = if data.kind == Kind::Mines && db.profile().has_fo_hook() {
+        let goal = if data.kind == Kind::Mines && MineFlight::of(db.profile()) == MineFlight::PlainToALocation {
             let local = mines::aim_offset(db, f.id, target, &self.subsystems, Some(self.system_holds()));
             Vec3 { x: target.pos.x + local.x, y: target.pos.y + local.y, z: target.pos.z + local.z }
         } else {

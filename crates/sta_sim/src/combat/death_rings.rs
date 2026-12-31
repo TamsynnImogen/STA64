@@ -75,7 +75,7 @@ impl DeathRings {
         let rings_ok = rings.iter().all(|ring| {
             db.and_then(|db| reach(db, ring.def)).is_some_and(|end| ring.reached >= Fixed::ZERO && ring.reached < end)
         });
-        let attackers_ok = attackers.is_empty() || db.is_some_and(|db| explosion_credit(db.profile()).keeps_last_attacker);
+        let attackers_ok = attackers.is_empty() || db.is_some_and(|db| explosion_credit(db.profile()).goes_by_blame);
         if !rings_ok || !attackers_ok || !attackers.iter().all(|(id, _)| known(*id)) {
             return None;
         }
@@ -144,7 +144,7 @@ impl Sim {
 
     /// Note who hit each unit last in `events[from..]`: friend or foe, but only a hit its target registers.
     pub(crate) fn record_last_attackers(&mut self, from: usize) {
-        let Some(db) = self.content.as_deref().filter(|db| explosion_credit(db.profile()).keeps_last_attacker) else { return };
+        let Some(db) = self.content.as_deref().filter(|db| explosion_credit(db.profile()).goes_by_blame) else { return };
         for event in &self.events[from..] {
             if let Some((target, by)) = event.registered_hit(Some(db)).filter(|(target, by)| target != by && self.units.contains(*target)) {
                 self.death_rings.attackers.insert(target, by);
@@ -154,7 +154,7 @@ impl Sim {
 
     /// Note `by` as the last attacker of `target` for a hit that raises no event: a beam held on it.
     pub(crate) fn note_last_attacker(&mut self, db: &ContentDb, target: EntityId, by: EntityId) {
-        if explosion_credit(db.profile()).keeps_last_attacker {
+        if explosion_credit(db.profile()).goes_by_blame {
             self.death_rings.attackers.insert(target, by);
         }
     }

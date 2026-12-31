@@ -151,7 +151,7 @@ fn a_computer_takes_over_a_human_seat_once_and_it_is_saved_and_hashed() {
         assert!(sim.apply(&scouting), "{profile:?}: the computer's plan for the seat is taken now");
         // The level only where a computer's craft cloak by it.
         let level = sim.ai_levels.iter().find(|row| row.0 == PlayerId(1)).map(|row| row.1);
-        let by_level = crate::specials::rules::computer_cloak(profile).is_some();
+        let by_level = crate::specials::cloak_rules::computer_cloak(profile).is_some();
         assert_eq!(level, by_level.then_some(sta_content::AiDifficulty::Medium), "{profile:?}");
         let back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).expect("loads");
         assert_eq!(back.ai_seats, sim.ai_seats, "{profile:?}");

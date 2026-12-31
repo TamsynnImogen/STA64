@@ -643,17 +643,20 @@ impl OrdersWithoutController {
 
 /// Who the kills of explosions are credited to.
 pub(crate) struct ExplosionCredit {
-    /// A kill whose damage names no source is the victim's last attacker's, and so is one by the ring of a
-    /// `selfDestruct` explosion that blames the shooter, for the exploding craft's last attacker.
-    pub keeps_last_attacker: bool,
+    /// The kill goes to whom the explosion blames, else to nobody at first, and a kill whose damage names no source is
+    /// the victim's last attacker's. One answer, because the engine's routines do both together. The ring of a
+    /// `selfDestruct` explosion blames the exploding craft or that craft's last attacker
+    /// ([`crate::Sim::blast_credit`]). Without it a ring's kill is the exploding craft's, and a kill without a source
+    /// nobody's.
+    pub goes_by_blame: bool,
 }
 
 pub(crate) fn explosion_credit(profile: Profile) -> ExplosionCredit {
     match profile {
         // S; the Fleet Operations hooks and Roots keep the routines.
-        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => ExplosionCredit { keeps_last_attacker: true },
-        Profile::Sta1Classic => ExplosionCredit { keeps_last_attacker: false }, // ?
-        Profile::Native => ExplosionCredit { keeps_last_attacker: false }, // ours
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => ExplosionCredit { goes_by_blame: true },
+        Profile::Sta1Classic => ExplosionCredit { goes_by_blame: false }, // ?
+        Profile::Native => ExplosionCredit { goes_by_blame: false }, // ours
     }
 }
 
