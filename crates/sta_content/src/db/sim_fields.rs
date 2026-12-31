@@ -48,6 +48,8 @@ pub(super) fn unit(db: &ContentDb, u: &UnitDef) -> String {
         // The stock games have it in the older text.
         ("always_use_special_weapons", !db.profile.is_stock_armada() && s.always_use_special_weapons == Some(true)),
         ("weld_off", features.transport_attack_by_weld && u.transport.welding_anim_speed == Some(Fixed::ZERO)),
+        // It makes a craft's attacks board (`TransportAttack` in the simulation); Armada I has no such key.
+        ("assault", db.profile.is_armada2() && u.transport.assault),
         // `mines` holds for the class alone; a few combat rules ask for the key.
         ("miner_key", u.miner && u.class.0 == "freighter"),
         ("always_recompute_rally", u.always_recompute_rally),
@@ -241,6 +243,7 @@ mod tests {
             ("avoidance class", a2, |u, _| u.stats.avoidance_class = Some(0)),
             ("extra weapons", a2, |u, _| u.stats.max_extra_weapons = Some(2)),
             ("hull repair", a2, |u, _| u.stats.health_rate = Some(n(4))),
+            ("assault", a2, |u, _| u.transport.assault = true),
             ("yard vanish", fleet_ops, |u, _| u.yard_vanish = 1),
             ("controller", a2, |u, _| u.controller = Some(Controller::RepairShip)),
             ("scale", games, |u, _| u.scale = n(2)),

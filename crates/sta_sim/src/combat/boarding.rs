@@ -7,13 +7,23 @@
 //! refused. Planets, boarding specials, the other Roots/FO deltas and hold fire are not
 //! here.
 //!
-//! **Transport attack** (`Order::Transport { attack: true }`, feature
-//! `transport_attack_by_weld`, on in Fo4, the Roots engine): taken only from a
-//! seat that is not an AI seat, and only by carriers whose `weldingAnimSpeed` is
-//! 0; such a transport boards an enemy whose shields are still up. Everything
-//! else is the plain transport. Elsewhere the attack form is refused. Rule from
-//! the WORKPLAN row (Roots), not measured; assault ships' faster capture is not
-//! here.
+//! **Transport attack** (`Order::Transport { attack: true }`, Armada II family; read
+//! from the executables and the hooks, static). It is an attack: the craft closes in and
+//! fires. While its target can be boarded (an enemy with its shields down, in transporter
+//! range, more own crew than the floor) it beams parties over instead, and neither fires nor
+//! manoeuvres ([`Sim::step_transport_attacks`]). It has no red status stop: it goes on to the crew floor.
+//! - A craft with `ASSAULT` takes the order; in Roots any craft does that may attack at all. The palette offers
+//!   it for `ASSAULT`, and in Roots for now for `weldingAnimSpeed` 0 as well ([`attack_offered`]).
+//! - A plain attack of a craft with `ASSAULT` becomes one, by who commands it and its special
+//!   weapon autonomy ([`TransportAttack`]).
+//! - On a target it was not ordered at, a human's craft boards at high special weapon autonomy, at
+//!   medium only with more than half its crew, at low not. The hooks compare the crews besides.
+//! - Roots: a plain transport order of a craft with `weldingAnimSpeed` 0 that cannot start
+//!   becomes one too (measured on a shielded target).
+//! - It ends when its target becomes an ally's, as after the capture. The original then takes up the
+//!   order before it; STA64 stops the craft.
+//!
+//! Not modelled: the original boards only once the target is within weapon range too.
 //!
 //! **Armada I** (read from the executable, static; keys from data; **not
 //! measured**: the Armada I bench cannot script scenes). The same pulse, arrival
@@ -78,14 +88,14 @@
 //! `sta_content`. All of them are in the content digest when set. The
 //! executable constants (crew floor 9, the 1.5 defence factor) and the race `crewRedStatus` stay as before.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, Profile, UnitDef};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use super::casualty::{Ctx, kill_crew};
-use super::rules::{Transporter, captured_starbase_shares_its_sight};
+use super::rules::{TransportAttack, Transporter, captured_starbase_shares_its_sight};
 use crate::avoid::object_centre;
 use crate::production::rules::LostJobs;
 use crate::relations::Diplomacy;
@@ -243,8 +253,6 @@ pub(crate) fn crew_red_status(db: &ContentDb, race: &str) -> Fixed {
 pub struct TransportRow {
     pub target: EntityId,
     pub next_pulse: Tick,
-    /// A transport attack: the enemy's shields do not stop it.
-    pub attack: bool,
 }
 
 /// A boarding party in flight to an enemy.
@@ -272,10 +280,17 @@ pub struct Transports {
     next_seq: u32,
     /// Boarded enemies whose recharge delay a pulse set: their shields do not recharge until this tick (exclusive).
     pub(crate) holds: BTreeMap<EntityId, Tick>,
+    /// The craft whose attack is a transport attack, boarding or not.
+    attacks: BTreeSet<EntityId>,
+    /// The tick before which a carrier whose transport ended sends no party: stopping and starting anew does not
+    /// shorten the wait between two (Armada II family; read from the executable, static).
+    waits: BTreeMap<EntityId, Tick>,
 }
 
-/// The one kind of hold in a snapshot row. The numbered formats had a second, for carriers, which is not read.
+/// The kinds of hold in a snapshot row. The numbered formats had another, 1, for carriers, which is not read.
 const TARGET_HOLD: u8 = 0;
+/// A row of [`Transports::waits`].
+const PULSE_WAIT: u8 = 2;
 
 /// A party as a snapshot row: arrive, seq, target, size bits, strength bits, race, team, source.
 pub type PartyRow = (Tick, u32, EntityId, i64, i64, String, PlayerId, EntityId);
@@ -291,12 +306,26 @@ pub struct TransportsRec {
     pub next_seq: u32,
     /// `(entity, kind, held until)`, ascending `(entity, kind)`.
     pub holds: Vec<(EntityId, u8, Tick)>,
-    /// Carriers whose transport is an attack, ascending (version 2, format 35).
+    /// The craft on a transport attack, ascending (version 2, format 35).
     pub attacks: Vec<EntityId>,
 }
 
-/// May this carrier transport attack (Roots): the switch and `weldingAnimSpeed = 0`.
-pub fn attack_capable(db: &ContentDb, d: &UnitDef) -> bool {
+/// Whether a craft of this class takes a player's transport attack order: never without the COMBAT type bit, and in
+/// some games only with `ASSAULT`.
+fn attack_capable(db: &ContentDb, d: &UnitDef) -> bool {
+    TransportAttack::of(db.profile()).is_some_and(|rules| d.transport.assault || !rules.order_needs_assault) && !d.combat_orders_refused
+}
+
+/// Whether the palette offers a craft of this class the transport attack: with `ASSAULT` (read from the executables,
+/// static). Interim, Roots: also a class with `weldingAnimSpeed` 0, as STA64 offered it before. Roots itself was read
+/// to offer the command by `ASSAULT` alone, which none of its classes sets, but that was not seen in the running game
+/// (`docs/todo/fix-transport-attack.md`); the order is taken from such a craft either way.
+pub fn attack_offered(db: &ContentDb, d: &UnitDef) -> bool {
+    (d.transport.assault || attacks_by_weld(db, d)) && attack_capable(db, d)
+}
+
+/// Roots: the class whose plain transport order may become a transport attack.
+fn attacks_by_weld(db: &ContentDb, d: &UnitDef) -> bool {
     db.unit_features(d).transport_attack_by_weld && d.transport.welding_anim_speed == Some(Fixed::ZERO)
 }
 
@@ -312,6 +341,11 @@ fn within(a: Vec3, b: Vec3, reach: Fixed) -> bool {
     dx * dx + dy * dy + dz * dz <= r * r
 }
 
+/// Surface to surface: whether two units are within transporter range of each other.
+fn in_reach(db: &ContentDb, range: Fixed, (a, adef): (&Entity, &UnitDef), (b, bdef): (&Entity, &UnitDef)) -> bool {
+    within(object_centre(db, a), object_centre(db, b), range + adef.class_radius() + bdef.class_radius())
+}
+
 /// Total shield strength of a unit.
 fn shield_total(e: &Entity) -> Fixed {
     e.shields.now.iter().fold(Fixed::ZERO, |a, &s| a + s)
@@ -319,7 +353,7 @@ fn shield_total(e: &Entity) -> Fixed {
 
 impl Transports {
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty() && self.parties.is_empty() && self.holds.is_empty()
+        self.rows.is_empty() && self.parties.is_empty() && self.holds.is_empty() && self.attacks.is_empty() && self.waits.is_empty()
     }
 
     /// Every active transport as `(carrier, target)`, ascending carrier.
@@ -330,6 +364,22 @@ impl Transports {
     /// The target a carrier is transporting to.
     pub fn target_of(&self, carrier: EntityId) -> Option<EntityId> {
         self.rows.get(&carrier).map(|r| r.target)
+    }
+
+    /// The target of a carrier's transport order; none for a transport attack, whose order is the attack.
+    pub(crate) fn ordered_target_of(&self, carrier: EntityId) -> Option<EntityId> {
+        self.target_of(carrier).filter(|_| !self.attacks.contains(&carrier))
+    }
+
+    /// The target a craft on a transport attack is boarding.
+    pub(crate) fn boarding_target_of(&self, carrier: EntityId) -> Option<EntityId> {
+        self.target_of(carrier).filter(|_| self.attacks.contains(&carrier))
+    }
+
+    /// Whether the attack of `id` is a transport attack.
+    #[cfg(test)]
+    pub(crate) fn is_attack(&self, id: EntityId) -> bool {
+        self.attacks.contains(&id)
     }
 
     /// Parties on their way to a target.
@@ -369,9 +419,10 @@ impl Transports {
         }
     }
 
-    /// Holds that ended by `tick` are dropped (before the recharge pass).
+    /// Holds and waits that ended by `tick` are dropped (before the recharge pass).
     pub(crate) fn expire(&mut self, tick: Tick) {
         self.holds.retain(|_, until| *until > tick);
+        self.waits.retain(|_, until| *until > tick);
     }
 
     /// Hold the shields of `id` until `until`, keeping a later end if there is one.
@@ -380,9 +431,31 @@ impl Transports {
         *held = (*held).max(until);
     }
 
-    /// A carrier's transport ends (a new order, a change of owner).
+    /// A carrier's transport, ordered or an attack's, ends and nothing of it is kept (a change of owner).
     pub(crate) fn end(&mut self, carrier: EntityId) {
         self.rows.remove(&carrier);
+        self.attacks.remove(&carrier);
+        self.waits.remove(&carrier);
+    }
+
+    /// A carrier beams nothing over any more; the wait for its next party goes on.
+    fn pause(&mut self, carrier: EntityId, now: Tick) {
+        if let Some(row) = self.rows.remove(&carrier).filter(|row| row.next_pulse > now) {
+            self.waits.insert(carrier, row.next_pulse);
+        }
+    }
+
+    /// A carrier's transport and its transport attack end; the wait for its next party goes on.
+    fn stop(&mut self, carrier: EntityId, now: Tick) {
+        self.pause(carrier, now);
+        self.attacks.remove(&carrier);
+    }
+
+    /// A carrier transports to `target` from now on, its first party no sooner than its wait allows.
+    fn start(&mut self, carrier: EntityId, target: EntityId, now: Tick) {
+        let wait = self.waits.remove(&carrier);
+        let next_pulse = self.rows.get(&carrier).map(|row| row.next_pulse).or(wait).unwrap_or(now).max(now);
+        self.rows.insert(carrier, TransportRow { target, next_pulse });
     }
 
     /// An entity left the world.
@@ -391,6 +464,8 @@ impl Transports {
         self.rows.retain(|_, r| r.target != id);
         self.parties.retain(|p| p.target != id);
         self.holds.remove(&id);
+        self.attacks.remove(&id);
+        self.waits.remove(&id);
         self.reset_seq();
     }
 
@@ -409,11 +484,15 @@ impl Transports {
     }
 
     pub(crate) fn to_rec(&self) -> TransportsRec {
-        let Transports { rows, parties, next_seq, holds } = self;
+        let Transports { rows, parties, next_seq, holds, attacks, waits } = self;
+        let mut held: Vec<(EntityId, u8, Tick)> = holds.iter().map(|(id, t)| (*id, TARGET_HOLD, *t))
+            .chain(waits.iter().map(|(id, t)| (*id, PULSE_WAIT, *t)))
+            .collect();
+        held.sort_unstable();
         TransportsRec {
             version: 2,
-            rows: rows.iter().map(|(&c, &TransportRow { target, next_pulse, attack: _ /* `attacks` */ })| (c, target, next_pulse)).collect(),
-            attacks: rows.iter().filter(|(_, r)| r.attack).map(|(c, _)| *c).collect(),
+            rows: rows.iter().map(|(&c, &TransportRow { target, next_pulse })| (c, target, next_pulse)).collect(),
+            attacks: attacks.iter().copied().collect(),
             parties: parties
                 .iter()
                 .map(|Party { arrive, seq, target, size, strength, race, team, source }| {
@@ -421,7 +500,7 @@ impl Transports {
                 })
                 .collect(),
             next_seq: *next_seq,
-            holds: holds.iter().map(|(id, t)| (*id, TARGET_HOLD, *t)).collect(),
+            holds: held,
         }
     }
 
@@ -430,7 +509,7 @@ impl Transports {
         if rec.version != 2
             || !rec.rows.windows(2).all(|w| w[0].0 < w[1].0)
             || !rec.attacks.windows(2).all(|w| w[0] < w[1])
-            || !rec.attacks.iter().all(|c| rec.rows.binary_search_by_key(c, |r| r.0).is_ok())
+            || !rec.attacks.iter().all(|c| exists(*c))
             || !rec.holds.windows(2).all(|w| (w[0].0, w[0].1) < (w[1].0, w[1].1))
             || !rec.parties.windows(2).all(|w| (w[0].0, w[0].1) < (w[1].0, w[1].1))
         {
@@ -439,12 +518,14 @@ impl Transports {
         const LIMIT: i64 = 1_000_000i64 << 32;
         let rows_ok = rec.rows.iter().all(|r| exists(r.0) && exists(r.1) && r.0 != r.1);
         let parties_ok = rec.parties.iter().all(|p| p.1 < rec.next_seq && exists(p.2) && (1..=LIMIT).contains(&p.3) && (0..=LIMIT).contains(&p.4));
-        let holds_ok = rec.holds.iter().all(|h| exists(h.0) && h.1 <= 1);
+        let holds_ok = rec.holds.iter().all(|h| exists(h.0) && h.1 <= PULSE_WAIT);
         if !(rows_ok && parties_ok && holds_ok) || (rec.parties.is_empty() && rec.next_seq != 0) {
             return None;
         }
         Some(Transports {
-            rows: rec.rows.into_iter().map(|(c, target, next_pulse)| (c, TransportRow { target, next_pulse, attack: rec.attacks.binary_search(&c).is_ok() })).collect(),
+            rows: rec.rows.into_iter().map(|(c, target, next_pulse)| (c, TransportRow { target, next_pulse })).collect(),
+            attacks: rec.attacks.into_iter().collect(),
+            waits: rec.holds.iter().filter(|h| h.1 == PULSE_WAIT).map(|&(id, _, until)| (id, until)).collect(),
             parties: rec
                 .parties
                 .into_iter()
@@ -490,11 +571,18 @@ impl Transports {
             h.u64(u64::from(TARGET_HOLD));
             h.u64(*until);
         }
-        // Only when there is one, so runs without a transport attack keep their digests.
-        if self.rows.values().any(|r| r.attack) {
+        // Only when there is one, so runs without them keep their digests.
+        if !self.attacks.is_empty() {
             h.str("transport-attacks");
-            for (c, _) in self.rows.iter().filter(|(_, r)| r.attack) {
+            for c in &self.attacks {
                 h.u64(u64::from(c.0));
+            }
+        }
+        if !self.waits.is_empty() {
+            h.str("transport-waits");
+            for (c, until) in &self.waits {
+                h.u64(u64::from(c.0));
+                h.u64(*until);
             }
         }
     }
@@ -504,7 +592,7 @@ impl Transports {
     pub(crate) fn sample_for_test() -> Transports {
         let (carrier, target) = (EntityId(2), EntityId(1));
         let mut t = Transports::default();
-        t.rows.insert(carrier, TransportRow { target, next_pulse: 120, attack: false });
+        t.rows.insert(carrier, TransportRow { target, next_pulse: 120 });
         t.send(Party { arrive: 135, seq: 0, target, size: Fixed::from_int(5), strength: Fixed::ONE, race: "federation".into(), team: PlayerId(0), source: carrier });
         t.holds.insert(carrier, 205);
         t.holds.insert(target, 210);
@@ -541,10 +629,11 @@ impl Sim {
 
     /// `Order::Transport`: see the module docs. The order is taken for a unit that
     /// is a transporter with more than `min_crew`, whatever the range or the
-    /// target's shields (the pulse tests those); false when no unit could take it.
+    /// target's shields (the pulse tests those); false when no unit could take it. With `attack` it is a transport
+    /// attack, on an enemy only: the craft attacks, and [`Self::step_transport_attacks`] boards.
     pub(crate) fn apply_transport(&mut self, player: PlayerId, carriers: &[EntityId], target: EntityId, attack: bool) -> bool {
         let Some(db) = self.content.clone() else { return false };
-        // Transport attack (Roots): never from an AI seat.
+        // The computer players' own attacks become transport attacks without this order.
         if attack && (self.ai_seats.binary_search(&player).is_ok() || !player.is_player()) {
             return false;
         }
@@ -561,6 +650,7 @@ impl Sim {
             return false;
         }
         let target_owner = t.owner;
+        let diplomacy = Diplomacy::new(&self.players, &self.relations);
         let mut ids: Vec<EntityId> = carriers
             .iter()
             .copied()
@@ -575,7 +665,7 @@ impl Sim {
                             && (races_only || self.same_team(u.owner, target_owner) || can_commandeer(&db, self.unit_race(id).unwrap_or("")))
                             && (!player.is_player() || u.owner == player)
                             && def.is_some_and(|d| u.crew.is_some_and(|c| can_transport(&db, d, c)))
-                            && (!attack || def.is_some_and(|d| attack_capable(&db, d)))
+                            && (!attack || def.is_some_and(|d| attack_capable(&db, d)) && diplomacy.is_enemy(u.owner, target_owner))
                     })
             })
             .collect();
@@ -584,6 +674,7 @@ impl Sim {
         if ids.is_empty() {
             return false;
         }
+        let attackers: Vec<EntityId> = ids.iter().copied().filter(|&id| attack || self.transport_becomes_attack(&db, player, id, target)).collect();
         // The transport replaces whatever the carrier is doing, like every such order, or runs beside
         // it; the carrier does not move.
         if !races_only {
@@ -599,9 +690,114 @@ impl Sim {
             }
         }
         for &id in &ids {
-            self.transports.rows.insert(id, TransportRow { target, next_pulse: self.clock, attack });
+            if races_only {
+                self.transports.rows.insert(id, TransportRow { target, next_pulse: self.clock });
+            } else if attackers.contains(&id) {
+                self.transports.pause(id, self.clock);
+                self.transports.attacks.insert(id);
+                self.weapons.set_attack(id, target);
+            } else {
+                self.transports.attacks.remove(&id);
+                self.transports.start(id, target, self.clock);
+            }
+        }
+        if !attackers.is_empty() {
+            self.count_ally_attacks(&attackers, target);
+            self.clear_invalid_mark_on_order(&attackers, target);
         }
         true
+    }
+
+    /// Roots: whether a player's plain transport order of `id` to `target` becomes a transport attack, because it
+    /// cannot start: at a crewed enemy, by a craft with `weldingAnimSpeed` 0 that is not docked. That a shielded target
+    /// does it is measured; the conditions are read from the executable, static.
+    fn transport_becomes_attack(&self, db: &ContentDb, player: PlayerId, id: EntityId, target: EntityId) -> bool {
+        let (Some(u), Some(t)) = (self.units.get(id), self.units.get(target)) else { return false };
+        player.is_player()
+            && self.ai_seats.binary_search(&player).is_err()
+            && db.unit(u.def).is_some_and(|d| !d.combat_orders_refused && attacks_by_weld(db, d))
+            && TransportAttack::of(db.profile()).is_some()
+            && u.kind == EntityKind::Craft
+            && !self.repairs.guided(id)
+            && t.crew.is_some_and(|c| c[0] >= Fixed::ONE)
+            && Diplomacy::new(&self.players, &self.relations).is_enemy(u.owner, t.owner)
+            && !self.is_being_taken_apart(target)
+            && !self.can_board(db, id, target)
+    }
+
+    /// Whether the decommissioning of `id` has begun: nobody beams over to it then (Armada II family; read from the
+    /// executable, static).
+    fn is_being_taken_apart(&self, id: EntityId) -> bool {
+        self.recycles.job_of(id).is_some_and(|job| job.left.is_some())
+    }
+
+    /// Whether a transport attack of `carrier` may beam a party over to `target` now (Armada II family).
+    fn can_board(&self, db: &ContentDb, carrier: EntityId, target: EntityId) -> bool {
+        let Some(c) = self.units.get(carrier).filter(|u| alive(u)) else { return false };
+        let Some(t) = self.units.get(target).filter(|u| alive(u) && !u.is_unfinished()) else { return false };
+        let (Some(cdef), Some(tdef)) = (db.unit(c.def), db.unit(t.def)) else { return false };
+        let (Some(crew), Some([_, target_max])) = (c.crew, t.crew) else { return false };
+        can_transport(db, cdef, crew)
+            && target_max >= Fixed::ONE
+            && tdef.planet_role.is_none()
+            && shield_total(t) <= SHIELDS_DOWN
+            && in_reach(db, TransportRules::of(db).range, (c, cdef), (t, tdef))
+            && Diplomacy::new(&self.players, &self.relations).is_enemy(c.owner, t.owner)
+            && can_be_commandeered(db, self.unit_race(target).unwrap_or(""))
+            && (self.same_team(c.owner, t.owner) || can_commandeer(db, self.unit_race(carrier).unwrap_or("")))
+            && !self.is_being_taken_apart(target)
+    }
+
+    /// Whether the plain attack of `id` is a transport attack ([`TransportAttack::converts`]).
+    fn attack_converts(&self, db: &ContentDb, id: EntityId) -> bool {
+        let Some(rules) = TransportAttack::of(db.profile()) else { return false };
+        let Some(u) = self.units.get(id).filter(|u| u.kind == EntityKind::Craft) else { return false };
+        db.unit(u.def).is_some_and(|d| d.transport.assault && !d.combat_orders_refused)
+            && rules.converts(self.a2_computer_seat(u.owner), self.autonomy.levels(id)[1])
+    }
+
+    /// Whether the craft `id` on a transport attack is to board its target `target`, which it may: see the module docs.
+    fn chooses_to_board(&self, rules: &TransportAttack, id: EntityId, target: EntityId) -> bool {
+        let (Some(c), Some(t)) = (self.units.get(id), self.units.get(target)) else { return false };
+        let (Some([crew, most]), Some([theirs, _])) = (c.crew, t.crew) else { return false };
+        let two = Fixed::from_int(2);
+        if self.a2_computer_seat(c.owner) {
+            return !rules.compares_crews || theirs * two < most;
+        }
+        let ordered = !self.attacks_without_a_target(id) && !self.watchdog.is_own_pick(id, target);
+        ordered || (!rules.compares_crews || theirs < most) && match self.autonomy.levels(id)[1] {
+            0 => false,
+            1 => crew * two > most,
+            _ => true,
+        }
+    }
+
+    /// The transport attacks before this tick's fire: each starts, keeps up or leaves off beaming parties to its
+    /// target. Returns the craft that do, which fire nothing.
+    pub(crate) fn step_transport_attacks(&mut self, db: &ContentDb) -> Vec<EntityId> {
+        let Some(rules) = TransportAttack::of(db.profile()) else { return Vec::new() };
+        // The engine gives an idle craft that picks an enemy a plain attack order.
+        for (id, enemy) in self.watchdog.own_picks_rec() {
+            if self.weapons.attack_of(id) == Some(enemy) && self.attack_converts(db, id) {
+                self.transports.attacks.insert(id);
+            }
+        }
+        let mut boarding = Vec::new();
+        for id in self.transports.attacks.iter().copied().collect::<Vec<_>>() {
+            let target = self.weapons.attack_of(id);
+            if target.is_none() && !self.attacks_without_a_target(id) {
+                self.transports.stop(id, self.clock);
+                continue;
+            }
+            match target.filter(|&t| self.can_board(db, id, t) && self.chooses_to_board(&rules, id, t)) {
+                Some(target) => {
+                    self.transports.start(id, target, self.clock);
+                    boarding.push(id);
+                }
+                None => self.transports.pause(id, self.clock),
+            }
+        }
+        boarding
     }
 
     /// `Order::StopTransport`: end the transport of each of the player's carriers that has
@@ -609,18 +805,30 @@ impl Sim {
     pub(crate) fn apply_stop_transport(&mut self, player: PlayerId, carriers: &[EntityId]) -> bool {
         let mut ended = false;
         for &id in carriers {
-            if self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
-                ended |= self.transports.rows.remove(&id).is_some();
+            if self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) && self.transports.rows.contains_key(&id) {
+                self.transport_over(id);
+                ended = true;
             }
         }
         ended
     }
 
+    /// The transport of `id` is over. In Armada I it leaves no wait behind (its timer is not compared).
+    fn transport_over(&mut self, id: EntityId) {
+        if self.content.as_deref().is_some_and(|db| Transporter::of(db.profile()) == Transporter::RacesOnly) {
+            self.transports.end(id);
+        } else {
+            self.transports.pause(id, self.clock);
+        }
+    }
+
     /// What other orders do to a transporting carrier: they end its transport, where it is an order itself
-    /// ([`Transporter`]).
+    /// ([`Transporter`]). An attack that is a transport attack keeps it for [`Self::step_transport_attacks`].
     pub(crate) fn transports_after_order(&mut self, player: PlayerId, order: &crate::command::Order) {
         use crate::command::Order;
-        if self.transports.rows.is_empty() || self.content.as_deref().is_some_and(|db| Transporter::of(db.profile()) == Transporter::RacesOnly) {
+        let Some(db) = self.content.clone() else { return };
+        let attacks = matches!(order, Order::Attack { .. } | Order::TacticalAttack { .. } | Order::AttackAny { .. });
+        if Transporter::of(db.profile()) == Transporter::RacesOnly || !attacks && self.transports.rows.is_empty() && self.transports.attacks.is_empty() {
             return;
         }
         let units: &[EntityId] = match order {
@@ -645,7 +853,16 @@ impl Sim {
         };
         for &id in units {
             if self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
-                self.transports.end(id);
+                let took = match order {
+                    Order::Attack { target, .. } | Order::TacticalAttack { target, .. } => self.weapons.attack_of(id) == Some(*target),
+                    Order::AttackAny { .. } => self.attacks_without_a_target(id),
+                    _ => false,
+                };
+                if took && self.attack_converts(&db, id) {
+                    self.transports.attacks.insert(id);
+                } else {
+                    self.transports.stop(id, self.clock);
+                }
             }
         }
     }
@@ -667,7 +884,7 @@ impl Sim {
                 continue;
             }
             if self.clock >= row.next_pulse && !self.pulse(&db, &rules, id, row.target) {
-                self.transports.rows.remove(&id);
+                self.transport_over(id);
             }
         }
         self.transports.hold_parties(|id| self.specials.update_skipped(db.profile(), id, self.clock));
@@ -681,7 +898,7 @@ impl Sim {
 
     /// One pulse of `carrier` to `target`; false when the transport ends.
     fn pulse(&mut self, db: &ContentDb, rules: &TransportRules, carrier: EntityId, target: EntityId) -> bool {
-        let attack = self.transports.rows.get(&carrier).is_some_and(|r| r.attack);
+        let attack = self.transports.attacks.contains(&carrier);
         let Some(c) = self.units.get(carrier).filter(|u| alive(u)) else { return false };
         let Some(t) = self.units.get(target).filter(|u| alive(u)) else { return false };
         let (Some(cdef), Some(tdef)) = (db.unit(c.def), db.unit(t.def)) else { return false };
@@ -691,16 +908,17 @@ impl Sim {
         let near = if races_only {
             within(c.pos, t.pos, rules.range)
         } else {
-            within(object_centre(db, c), object_centre(db, t), rules.range + cdef.class_radius() + tdef.class_radius())
+            in_reach(db, rules.range, (c, cdef), (t, tdef))
         };
-        if tmax < Fixed::ONE || !near {
+        if tmax < Fixed::ONE || !near || !races_only && self.is_being_taken_apart(target) {
             return false;
         }
         let (owner, tshield, tpos_owner) = (c.owner, shield_total(t), t.owner);
         let enemy = Diplomacy::new(&self.players, &self.relations).is_enemy(owner, tpos_owner);
         if enemy {
             let derelict = self.subsystems.get(target).is_some_and(|r| r.derelict);
-            if !attack && if races_only { !pool_down(t, derelict) } else { tshield > SHIELDS_DOWN } {
+            let shielded = if races_only { !pool_down(t, derelict) } else { tshield > SHIELDS_DOWN };
+            if shielded {
                 return false;
             }
         } else if tnow >= tmax {
@@ -742,7 +960,8 @@ impl Sim {
         // Equality stops (M); the 32.32 value of 0.2 is a hair under, so the level is
         // rounded to 1/65536 before the comparison.
         let level = Fixed::from_bits(((red * cmax).to_bits() + (1 << 15)) & !((1i64 << 16) - 1));
-        after - rules.party > level
+        // A transport attack asks before each party whether it still may ([`Self::step_transport_attacks`]).
+        attack || after - rules.party > level
     }
 
     /// A party reaches its target (see the module docs). True when it took the target by
@@ -865,6 +1084,10 @@ impl Sim {
         // otherwise ([`LostJobs`]): then the shared transfer refunds the old owner's paid items. Cargo and
         // special energy are not touched by the transfer (M).
         let queue = (!self.gives_jobs_back(id, LostJobs::of_boarded)).then(|| self.production.take_queue(id));
+        // The transport attacks of the capturing team on the unit: over once it is theirs.
+        let boarders: Vec<EntityId> = self.weapons.attackers_of(id).into_iter()
+            .filter(|b| self.transports.attacks.contains(b) && self.units.get(*b).is_some_and(|u| self.same_team(u.owner, p.team)))
+            .collect();
         if !self.transfer_owner(PlayerId::SCRIPT, id, p.team) {
             if let Some(queue) = queue {
                 self.production.restore_queue_after_refused_capture(id, queue);
@@ -874,6 +1097,10 @@ impl Sim {
         // The transfer keeps what the unit showed; the boarders show themselves, which ends attacks on it
         // from a side that now sees it otherwise.
         self.set_perceived_owner(id, p.team);
+        for boarder in boarders {
+            self.transports.stop(boarder, self.clock);
+            self.stop_order(boarder);
+        }
         if !p.race.is_empty() {
             self.attrs.set_race(id, &p.race);
         }

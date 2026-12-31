@@ -942,6 +942,14 @@ impl Sim {
                 continue;
             }
             let (Some(u), Some(t)) = (self.units.get(id), self.units.get(tid)) else { continue };
+            // A craft on a transport attack stops while it boards (`combat::boarding`).
+            if self.transports.boarding_target_of(id) == Some(tid) {
+                self.approach_warp.stop(id, u.speed > u.stats.max_speed);
+                if let Some(u) = self.units.get_mut(id).filter(|u| u.kind == EntityKind::Craft) {
+                    u.target = None;
+                }
+                continue;
+            }
             // The missile controller steers by its own rule and never asks what its team sees
             // (`orders::missile_detonator`).
             let missile = db.unit(u.def).filter(|d| missile_detonator::missile_controller(&db, d))
