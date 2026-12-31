@@ -266,6 +266,8 @@ pub(crate) struct Watchdog {
     given_up: Table<Vec<GivenUp>>,
     /// The enemy an idle craft picked itself and attacks.
     own_picks: Table<EntityId>,
+    /// The craft whose own pick answers an attacker: an attack on that enemy, not on any in reach.
+    answers: Table<()>,
     /// Some row holds a keep-out (kept in step with `rows`; not saved, rebuilt on load).
     keep_outs: bool,
 }
@@ -303,6 +305,19 @@ impl Watchdog {
     /// The idle craft `id` attacks `enemy` of its own accord (Armada II family).
     pub(crate) fn picked(&mut self, id: EntityId, enemy: EntityId) {
         self.own_picks.insert(id, enemy);
+        self.answers.remove(id);
+    }
+
+    /// The own pick of `id`, if it has one, answers an attacker: it is bound to that enemy.
+    pub(crate) fn answer(&mut self, id: EntityId) {
+        if self.own_picks.get(id).is_some() {
+            self.answers.insert(id, ());
+        }
+    }
+
+    /// The craft that attack an enemy of their own choice, with it, ascending; not those that answer an attacker.
+    pub(crate) fn free_picks(&self) -> impl Iterator<Item = (EntityId, EntityId)> + '_ {
+        self.own_picks.iter().filter(|(id, _)| self.answers.get(*id).is_none()).map(|(id, enemy)| (id, *enemy))
     }
 
     /// Drop the given-up enemies `over` says so of.
@@ -338,10 +353,11 @@ impl Watchdog {
     pub(crate) fn ordered(&mut self, id: EntityId) {
         self.given_up.remove(id);
         self.own_picks.remove(id);
+        self.answers.remove(id);
     }
 
     pub(crate) fn to_rec(&self) -> Vec<(EntityId, Row)> {
-        let Watchdog { rows, closing: _ /* `closing_rec` */, given_up: _ /* `given_up_rec` */, own_picks: _ /* `own_picks_rec` */, keep_outs: _ /* `from_rec` works it out */ } = self;
+        let Watchdog { rows, closing: _ /* `closing_rec` */, given_up: _ /* `given_up_rec` */, own_picks: _ /* `own_picks_rec` */, answers: _ /* `answers_rec` */, keep_outs: _ /* `from_rec` works it out */ } = self;
         rows.iter().map(|(id, r)| (id, *r)).collect()
     }
 
@@ -357,9 +373,13 @@ impl Watchdog {
         self.own_picks.iter().map(|(id, enemy)| (id, *enemy)).collect()
     }
 
-    pub(crate) fn from_rec(rows: Vec<(EntityId, Row)>, closing: Vec<(EntityId, Closing)>, given_up: GivenUpRec, own_picks: Vec<(EntityId, EntityId)>) -> Option<Watchdog> {
+    pub(crate) fn answers_rec(&self) -> Vec<EntityId> {
+        self.answers.iter().map(|(id, _)| id).collect()
+    }
+
+    pub(crate) fn from_rec(rows: Vec<(EntityId, Row)>, closing: Vec<(EntityId, Closing)>, given_up: GivenUpRec, own_picks: Vec<(EntityId, EntityId)>, answers: Vec<EntityId>) -> Option<Watchdog> {
         let keep_outs = rows.iter().any(|(_, r)| r.keep_out_radius > Fixed::ZERO);
-        Some(Watchdog { rows: Table::from_rows(rows)?, closing: Table::from_rows(closing)?, given_up: Table::from_rows(given_up)?, own_picks: Table::from_rows(own_picks)?, keep_outs })
+        Some(Watchdog { rows: Table::from_rows(rows)?, closing: Table::from_rows(closing)?, given_up: Table::from_rows(given_up)?, own_picks: Table::from_rows(own_picks)?, answers: Table::from_rows(answers.into_iter().map(|id| (id, ())).collect())?, keep_outs })
     }
 
     /// `id`, attacking without a target, closes in on `enemy` this tick (`None`: it is in reach, or
@@ -732,6 +752,10 @@ impl Sim {
             .filter(|&(id, enemy)| self.weapons.attack_of(id) != Some(*enemy)).map(|(id, _)| id).collect();
         for id in dropped {
             self.watchdog.own_picks.remove(id);
+        }
+        let over: Vec<EntityId> = self.watchdog.answers.iter().map(|(id, _)| id).filter(|&id| self.watchdog.own_picks.get(id).is_none()).collect();
+        for id in over {
+            self.watchdog.answers.remove(id);
         }
         let Some(db) = self.content.as_deref().filter(|_| !self.watchdog.given_up.is_empty()) else { return };
         let planets = crate::combat::fire_node::Planets::of(db, &self.units);

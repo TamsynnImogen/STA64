@@ -449,6 +449,17 @@ impl IdleFire {
     }
 }
 
+/// Whether a craft that still closes in to use an ordered special fires its regular weapons at its own best target
+/// instead of the special's.
+pub(crate) fn closing_in_for_a_special_fires_at_the_own_pick(profile: Profile) -> bool {
+    match profile {
+        Profile::Fo4 => true, // S
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => false, // S
+        Profile::Sta1Classic => false, // ?; not asked there
+        Profile::Native => false, // ours
+    }
+}
+
 /// Whether a unit remembers one fire target, as long as it could still pick it. Return fire and the guards read it; the
 /// unit's other weapons may fire elsewhere.
 pub(crate) fn a_unit_remembers_its_fire_target(profile: Profile) -> bool {

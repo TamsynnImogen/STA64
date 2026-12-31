@@ -22,9 +22,9 @@
 //! longer, by the 3D centre distance, and the best one is kept even out of
 //! weapon range: a better target just out of reach holds an idle or moving
 //! craft's fire while a worse one sits in reach (read from the executable,
-//! stock and the Roots engine alike, static; not measured). STA64 keeps the
-//! idle craft where it is; whether the original's idle manoeuvring turns or
-//! closes on that target is not established. A planet in the way does not count in the
+//! stock and the Roots engine alike, static; not measured). An idle craft
+//! turns to that target where it stands (`movement::idle_facing`), a
+//! computer's at red attacks it (`alert::a2`). A planet in the way does not count in the
 //! choice, only for the shot, so an enemy behind one holds the fire as well (the same grade). Armada I and Native pick within
 //! weapon reach on the map plane.
 //!
@@ -43,7 +43,7 @@
 //! engine's patch of the idle state, read statically). That also explains the
 //! measured idle picks: a stock craft that is shot at turns on its attacker,
 //! a Roots one at medium autonomy keeps its best-scoring target. Alert status (LUA-32, `alert`): a green or special-forces craft never assists (yellow assists as red does). Not modelled: the
-//! idle leash (a 300-unit dogfight radius around the hold point).
+//! leash of the idle craft's hold point and the attack pattern it flies inside it.
 //!
 //! The memory of who was hit by whom and who fired is kept for one second.
 
@@ -105,6 +105,11 @@ impl Engagement {
         for id in stale {
             self.fired.remove(id);
         }
+    }
+
+    /// Note a hit of `by` on `target` at `tick` that raises no event: a beam held on it.
+    pub(crate) fn note_hit(&mut self, target: EntityId, tick: u64, by: EntityId) {
+        self.hit.insert(target, (tick, by));
     }
 
     /// The last hit `id` took within the window: `(tick, attacker)`.
@@ -279,7 +284,8 @@ impl<'a> Derelicts<'a> {
         Derelicts { searching: true, ..self }
     }
 
-    /// Whether `picker` leaves `target` alone.
+    /// Whether `picker` leaves `target` alone. The computer's side is the set-up's: only Armada I tells it from a
+    /// human's here, and it has no team flag for a script to switch (`ai_team`).
     pub(crate) fn spares(&self, db: &ContentDb, picker: &Entity, target: EntityId) -> bool {
         if !self.rows.get(target).is_some_and(|r| r.derelict) {
             return false;
@@ -483,7 +489,8 @@ impl Sim {
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
         let derelicts = Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
         let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.clock, self.bounds).shared;
-        let mut orders: Vec<(EntityId, EntityId)> = Vec::new();
+        // The units that take up a fight: whom each attacks, and whether that answers an attacker.
+        let mut orders: Vec<(EntityId, EntityId, bool)> = Vec::new();
         let stock_gates = self.a2_gate_transit();
         for u in self.units.iter() {
             let Some(def) = db.unit(u.def) else { continue };
@@ -531,25 +538,29 @@ impl Sim {
                 if let Some((_, by)) = self.engagement.hit.get(a.id)
                     && let Some(t) = self.units.get(*by).filter(|t| candidate(&db, u, t, dip, &self.perception, seen, None, derelicts) && !self.nebula_hides(&db, u, t) && !self.watchdog.given_up(u.id, t.id))
                 {
-                    pick = Some(t.id);
+                    pick = Some((t.id, true));
                     break;
                 }
                 if f.assist_on_ally_fire && self.engagement.fired.get(a.id).is_some() {
                     let reach = def.sensor.max(range);
                     // The idle craft's own pick passes over a target marked invalid for its team
                     // (`invalid_target`; the engine's valid-target test).
-                    pick = best(&db, u, reach, false, self.units.iter().filter(|t| candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts) && !self.marked_for(u, t) && !self.nebula_hides(&db, u, t) && !self.watchdog.given_up(u.id, t.id))).map(|t| t.id);
+                    pick = best(&db, u, reach, false, self.units.iter().filter(|t| candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts) && !self.marked_for(u, t) && !self.nebula_hides(&db, u, t) && !self.watchdog.given_up(u.id, t.id))).map(|t| (t.id, false));
                     if pick.is_some() {
                         break;
                     }
                 }
             }
-            if let Some(t) = pick {
-                orders.push((u.id, t));
+            if let Some((t, answers)) = pick {
+                orders.push((u.id, t, answers));
             }
         }
-        for (u, t) in orders {
-            self.attack_own_pick(u, t);
+        for (u, t, answers) in orders {
+            if answers {
+                self.answer_attacker(u, t);
+            } else {
+                self.attack_own_pick(u, t);
+            }
         }
     }
 
@@ -563,10 +574,46 @@ impl Sim {
         }
     }
 
+    /// The idle unit `id` attacks `attacker`, which hit it or an ally. The engine gives it an attack order that names
+    /// the attacker, so its side's mark on that one is cleared for a volley (`invalid_target`) and it keeps to it, marked
+    /// or not (read from the executable, static).
+    pub(crate) fn answer_attacker(&mut self, id: EntityId, attacker: EntityId) {
+        self.attack_own_pick(id, attacker);
+        self.watchdog.answer(id);
+        self.clear_invalid_mark_on_order(&[id], attacker);
+    }
+
+    /// An idle craft whose own pick is marked invalid for its side goes over to another enemy; while there is none it
+    /// stays on the marked one and holds its fire. The engine's idle craft attacks without a target, picks again on
+    /// every update and passes marked enemies over (read from the executable, static). An ordered attack, and the
+    /// answer to an attacker, name their enemy and stay on it.
+    pub(crate) fn own_picks_leave_marked_enemies(&mut self) {
+        if self.invalid_targets.is_empty() {
+            return;
+        }
+        let Some(db) = self.content.clone() else { return };
+        let held: Vec<EntityId> = self.watchdog.free_picks()
+            .filter(|&(id, enemy)| self.weapons.attack_of(id) == Some(enemy) && !self.assist_gate(id))
+            .filter(|&(id, enemy)| self.units.get(id).zip(self.units.get(enemy)).is_some_and(|(u, t)| {
+                // A hook fighter fights whom its carrier fights (`fleet_ops4`).
+                self.marked_for(u, t) && self.fighter_carrier(&db, u).is_none()
+            }))
+            .map(|(id, _)| id)
+            .collect();
+        for (id, enemy) in self.idle_picks(&db, held) {
+            self.attack_own_pick(id, enemy);
+        }
+    }
+
+    /// Whether this game reads who hit whom.
+    pub(crate) fn keeps_engagement(&self) -> bool {
+        self.content.as_deref().is_some_and(|db| db.features().idle_assist) || self.a1_keeps_attackers()
+    }
+
     /// After the weapons stepped: note this tick's hits and shots (for the assist,
     /// and under Armada I for its computer seats' answer to an attacker).
     pub(crate) fn record_engagement(&mut self, from: usize) {
-        if self.content.as_deref().is_some_and(|db| db.features().idle_assist) || self.a1_keeps_attackers() {
+        if self.keeps_engagement() {
             let tick = self.clock;
             let events = std::mem::take(&mut self.events);
             self.engagement.record(self.content.as_deref(), tick, &events[from..]);

@@ -691,6 +691,8 @@ pub(crate) struct NextTickRec {
     given_up: crate::watchdog::GivenUpRec,
     /// The enemies idle craft picked themselves and attack (`watchdog`).
     own_picks: Vec<(EntityId, EntityId)>,
+    /// Those of them that answer an attacker (`watchdog`).
+    answers: Vec<EntityId>,
     /// The yards computers' ships did not get to (`repair::service`).
     unreached_yards: Vec<crate::repair::Unreached>,
 }
@@ -1118,6 +1120,7 @@ impl Sim {
             closing: self.watchdog.closing_rec(),
             given_up: self.watchdog.given_up_rec(),
             own_picks: self.watchdog.own_picks_rec(),
+            answers: self.watchdog.answers_rec(),
             unreached_yards: self.repairs.unreached_rows().to_vec(),
         }
     }
@@ -2270,10 +2273,10 @@ impl Sim {
         if next_tick.closing.iter().any(|(id, c)| c.since > clock || units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft)) {
             return Err(corrupt("closing watch rows"));
         }
-        if next_tick.given_up.iter().map(|(id, _)| id).chain(next_tick.own_picks.iter().map(|(id, _)| id)).any(|id| units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft)) {
+        if next_tick.given_up.iter().map(|(id, _)| id).chain(next_tick.own_picks.iter().map(|(id, _)| id)).chain(&next_tick.answers).any(|id| units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft)) {
             return Err(corrupt("given-up enemies or own picks"));
         }
-        let watchdog = crate::watchdog::Watchdog::from_rec(watch_rows, next_tick.closing, next_tick.given_up, next_tick.own_picks).ok_or_else(|| corrupt("order watch rows"))?;
+        let watchdog = crate::watchdog::Watchdog::from_rec(watch_rows, next_tick.closing, next_tick.given_up, next_tick.own_picks, next_tick.answers).ok_or_else(|| corrupt("order watch rows"))?;
         if watchdog.to_rec().iter().any(|(id, _)| units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft && !u.mobile_station)) {
             return Err(SnapshotError::Corrupt("order watch entity is not a craft".into()));
         }
