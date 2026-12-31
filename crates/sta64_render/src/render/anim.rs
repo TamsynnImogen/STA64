@@ -1516,7 +1516,7 @@ mod tests {
                 continue;
             }
             let caps = Caps::of(u, &db);
-            let g = ambient_gate(caps.mode, caps.transfer);
+            let g = ambient_gate(caps.mode, caps.transfer, rules::idle_tracks_rest(db.profile(), &u.class.0));
             by_gate.entry(format!("{g:?}")).or_default().push(format!("{}({ambient})", u.odf));
         }
         for (g, units) in &by_gate {
