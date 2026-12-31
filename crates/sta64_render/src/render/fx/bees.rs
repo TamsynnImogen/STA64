@@ -21,6 +21,10 @@ const RIG_CLOSURE: f32 = 1.0;
 /// `timeWelding` and `weldingBeamWidth` when the ODF has none (every game; read from the executables, static).
 const RIG_WELDING: f32 = 0.5;
 const RIG_BEAM_WIDTH: f32 = 1.0;
+/// `numDrones` when the ODF has none, and the seconds a drone works at one place, which no key sets (Armada II family;
+/// read from the executable, static).
+const DRONE_COUNT: i64 = 5;
+const DRONE_WELDING: f32 = 1.0;
 /// STA64's own timing defaults for a Native construction ship that leaves them out.
 const NATIVE_TAKEOFF: f32 = 2.0;
 const NATIVE_CLOSURE: f32 = 2.0;
@@ -79,32 +83,14 @@ pub fn bee_spec(odf: &Odf, profile: Profile, class: &str) -> Option<BeeSpec> {
         None => return None,
     };
     let count = count.clamp(0, MAX_BEES as i64) as u8;
-    let named = |key: &str| {
-        odf.str(key).map(str::trim).filter(|s| {
-            !s.is_empty() && !s.eq_ignore_ascii_case("empty") && !s.eq_ignore_ascii_case("none")
-        })
-    };
-    let model = if legacy && odf.raw("workerbeename").is_none() {
-        Some(RIG_BEE_MODEL.to_owned())
-    } else {
-        named("workerbeename").map(str::to_owned)
-    };
-    let sprite = if odf.raw("weldingbeamsprite").is_some() {
-        named("weldingbeamsprite").map(str::to_owned)
-    } else {
-        Some("phaser".into())
-    };
+    let (model, sprite) = bee_look(odf, legacy);
     // A bee with no model and no beam is not drawn at all.
     let count = if model.is_none() && sprite.is_none() {
         0
     } else {
         count
     };
-    let timing = |key, fallback| {
-        odf.f32(key)
-            .filter(|v| v.is_finite())
-            .map_or(fallback, |v| v.max(0.0))
-    };
+    let timing = |key, fallback| timing(odf, key, fallback);
     Some(BeeSpec {
         count,
         model,
@@ -125,6 +111,51 @@ pub fn bee_spec(odf: &Odf, profile: Profile, class: &str) -> Option<BeeSpec> {
         welding: timing("timewelding", RIG_WELDING),
         closure: timing("timeuntilclosure", if legacy { RIG_CLOSURE } else { NATIVE_CLOSURE }),
     })
+}
+
+/// The model and the beam sprite the ODF names; without the key the engines' own, the model's only where
+/// `default_model` says so.
+fn bee_look(odf: &Odf, default_model: bool) -> (Option<String>, Option<String>) {
+    let named = |key: &str| {
+        odf.str(key).map(str::trim).filter(|s| {
+            !s.is_empty() && !s.eq_ignore_ascii_case("empty") && !s.eq_ignore_ascii_case("none")
+        })
+    };
+    let model = if default_model && odf.raw("workerbeename").is_none() {
+        Some(RIG_BEE_MODEL.to_owned())
+    } else {
+        named("workerbeename").map(str::to_owned)
+    };
+    let sprite = if odf.raw("weldingbeamsprite").is_some() {
+        named("weldingbeamsprite").map(str::to_owned)
+    } else {
+        Some("phaser".into())
+    };
+    (model, sprite)
+}
+
+fn timing(odf: &Odf, key: &str, fallback: f32) -> f32 {
+    odf.f32(key).filter(|v| v.is_finite()).map_or(fallback, |v| v.max(0.0))
+}
+
+/// The drones of a `drones_weapon` from its resolved ODF. The class reads the rigs' model and beam keys with the rigs'
+/// defaults and has a count of its own; its model's animation never plays, and there is no wait at either end of the
+/// flight (Armada II family, the only games with the class; read from the executable, static).
+pub fn drone_spec(odf: &Odf) -> BeeSpec {
+    let (model, sprite) = bee_look(odf, true);
+    let count = odf.i64("numdrones").unwrap_or(DRONE_COUNT).clamp(0, MAX_BEES as i64) as u8;
+    BeeSpec {
+        count: if model.is_none() && sprite.is_none() { 0 } else { count },
+        model,
+        animated: false,
+        hardpoints: Vec::new(),
+        sprite,
+        width: timing(odf, "weldingbeamwidth", RIG_BEAM_WIDTH),
+        stand_off: 0.0,
+        takeoff: 0.0,
+        welding: DRONE_WELDING,
+        closure: 0.0,
+    }
 }
 
 /// Presentation-only flight state. All deadlines are in `AnimClock::now` seconds.
@@ -370,6 +401,17 @@ mod tests {
             assert_eq!((spec.width, spec.takeoff, spec.welding, spec.closure), (RIG_BEAM_WIDTH, RIG_TAKEOFF, RIG_WELDING, RIG_CLOSURE), "{profile:?}");
             assert_ne!((spec.takeoff, spec.closure), (NATIVE_TAKEOFF, NATIVE_CLOSURE), "differs from STA64's own defaults");
         }
+    }
+
+    #[test]
+    fn a_drones_weapon_reads_the_rigs_look_keys_and_its_own_count() {
+        let plain = drone_spec(&odf("wpnName = \"x\"\nnumberOfWorkerBees = 9\nanimateBees = 1\n"));
+        assert_eq!((plain.count, plain.model.as_deref(), plain.sprite.as_deref()), (5, Some(RIG_BEE_MODEL), Some("phaser")));
+        assert_eq!((plain.width, plain.animated, plain.welding), (RIG_BEAM_WIDTH, false, 1.0));
+        let set = drone_spec(&odf("numDrones = 3\nworkerBeeName = \"wisp\"\nweldingBeamSprite = \"arc\"\nweldingBeamWidth = 4\n"));
+        assert_eq!((set.count, set.model.as_deref(), set.sprite.as_deref(), set.width), (3, Some("wisp"), Some("arc"), 4.0));
+        assert_eq!(drone_spec(&odf("numDrones = 0\n")).count, 0);
+        assert_eq!(drone_spec(&odf("numDrones = 900\n")).count, MAX_BEES);
     }
 
     #[test]

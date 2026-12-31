@@ -5,6 +5,7 @@
 pub mod a1;
 pub mod stock_bubbles;
 pub mod bees;
+pub mod drones;
 pub mod commando_fall;
 pub mod fire;
 pub mod colony_pods;
