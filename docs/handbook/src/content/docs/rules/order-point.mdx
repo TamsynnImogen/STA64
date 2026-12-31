@@ -99,11 +99,16 @@ an obstacle counts as headway all the time.
 - A ship in a formation that cannot reach its place once the leader has arrived
   leaves the formation after the 20 seconds and flies on by itself. The same 40
   seconds then apply.
+- A ship on its way to a repair yard is on a move like any other. When that ends
+  as blocked, the ship leaves the yard's line. A computer player's ship then
+  leaves that yard out until it is somewhere else or two minutes have passed; it
+  may take another one. Only the first ship in the line gives up this way: one
+  behind it keeps its place until its turn comes.
 
 The time does not run while a ship waits for a reason. This covers a ship waiting for a moving
 asteroid field to pass, a formation
 follower while its leader is still on the way, the leader of a group held back by a member that cannot move, a ship
-queued at a repair yard, engines held by a special weapon, and a speed cap that
+that has come to its place in a repair yard's line, engines held by a special weapon, and a speed cap that
 holds the ship still. A slow ship needs less headway to count than a fast one.
 The rule is STA64's own and has no config entry. The Armada II planner also
 plans again when a unit makes no headway (read from the executable, static).

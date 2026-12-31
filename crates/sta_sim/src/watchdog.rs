@@ -76,6 +76,11 @@
 //! planner finds no way in ([`Sim::end_orders_out_of_reach`]).
 //! Once the craft builds, or turns into its station, it has no way to go.
 //!
+//! **A repair trip** is watched on the way to the yard like any move, and when it ends the ship leaves
+//! the yard's line. A ship at its place in the line, or on the dock motion, waits
+//! ([`Sim::waits_at_yard`]). One behind the first gets the help above, but its trip does not end before
+//! its turn: it may be the line that holds it up, and the first in line is always watched.
+//!
 //! Welding builders and held craft are not watched. Systems
 //! that re-aim a craft every tick (attack approach, mining) have their target
 //! cleared like any other and may raise the event again after another
@@ -201,6 +206,13 @@ pub(crate) struct Row {
     pub headway: bool,
     /// The craft's looks for a narrow way.
     pub look: Look,
+}
+
+impl Row {
+    /// Whether the craft may plan another way: once, and again after headway of its own, [`REPLANS`] in all.
+    fn may_replan(&self) -> bool {
+        self.replans == 0 || self.replans < REPLANS && self.headway
+    }
 }
 
 /// A replan's keep-out: the one planned round and the centre of the craft's own.
@@ -516,8 +528,7 @@ impl Watchdog {
             r.since = tick;
             r.headway = true;
         }
-        let may = r.replans == 0 || (r.replans < REPLANS && r.headway);
-        may && tick.saturating_sub(r.since) >= REPLAN
+        r.may_replan() && tick.saturating_sub(r.since) >= REPLAN
     }
 
     fn replan(&mut self, id: EntityId, tick: u64, keep_out: Option<KeepOut>) {
@@ -582,9 +593,8 @@ impl Sim {
             // A group leader paced by a held member waits with it (its followers are watched
             // on their own, or follow it).
             || self.groups.of_entity(id).is_some_and(|g| g.leader == id && g.min_cruise_speed <= crate::speed_override::HELD_SPEED)
-            // A ship in a repair yard's line waits its turn; one on the dock motion is guided.
-            || self.repairs.yard_of(id).is_some()
-            || self.repairs.guided(id)
+            // A ship waits its turn at a repair yard, or is on the dock motion.
+            || self.waits_at_yard(id)
             // Engines held by a special, or in stasis.
             || self.specials.engines_held(id, self.clock)
     }
@@ -709,6 +719,7 @@ impl Sim {
             if self.follows_idle_leader(id) {
                 self.watchdog.follow_slot(id, target);
             }
+            let behind = self.behind_in_line(id);
             let row = match self.watchdog.rows.get_mut(id) {
                 Some(r) if r.target == target => r,
                 old => {
@@ -718,6 +729,9 @@ impl Sim {
                     continue;
                 }
             };
+            if behind && (!row.may_replan() || tick.saturating_sub(row.since) > REPLAN) {
+                row.since = tick;
+            }
             let idle = tick.saturating_sub(row.since);
             if (row.replanned != 0 && idle >= GIVE_UP) || idle >= REPLAN + GIVE_UP {
                 ended.push((id, row.reported));
@@ -780,6 +794,7 @@ impl Sim {
         if let Some(db) = self.content.as_deref() {
             self.production.drop_deploy(db, &self.units, &mut self.economy, id);
         }
+        self.end_repair_trip(id);
         self.movement.clear_waypoints(id);
         // A patrol or warp move whose leg cannot be flown ends (the other
         // scripted orders pick a new destination).
