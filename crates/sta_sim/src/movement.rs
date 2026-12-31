@@ -232,6 +232,11 @@ impl Sim {
                 }
                 for &id in &ids {
                     self.movement.edit(id, |c| c.formation = kind);
+                    // A ship that takes up a formation drops its ordered attack pattern (Armada II and every
+                    // game on its engine: read from the executables, static; Native follows).
+                    if kind != FORM_NONE {
+                        self.attack_modes.remove(id);
+                    }
                 }
             }
             _ => return false,
