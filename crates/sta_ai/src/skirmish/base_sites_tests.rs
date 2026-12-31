@@ -114,7 +114,7 @@ struct Planner {
 impl Planner {
     fn new(profile: Profile, objects: &[(&str, Vec3)]) -> Self {
         let (setup, ai) = setup_on(profile, &[], objects);
-        let view = Sim::from_setup(&setup).view();
+        let view = WorldView::clone(&Sim::from_setup(&setup).view());
         let db = Arc::clone(&setup.content);
         let own = view.units.iter().filter(|unit| unit.owner == SEAT).map(|unit| Own {
             id: unit.id, def: unit.def, pos: unit.pos, role: super::super::role_of(&db, unit.def), finished: true, welding: false,

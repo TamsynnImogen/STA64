@@ -170,9 +170,10 @@ fn scout_draws_survive_a_save() {
 /// when no free one is left; a mission's never does.
 #[test]
 fn idle_colony_ships_go_for_the_nearest_free_planet() {
-    use sta_content::{ColonizeBeamDef, DefRef, Hardpoint, MoveStats, PlanetRole, PopulationRules, Rules, UnitDef, WeaponDef, WeaponKind};
+    use sta_content::def::ColonizeBeamDef;
+    use sta_content::{DefRef, Hardpoint, MoveStats, PlanetRole, PopulationRules, Rules, UnitDef, WeaponDef, WeaponKind};
     use sta_sim::colony::ColonyView;
-    use sta_sim::setup::Relation;
+    use sta_sim::view::Relation;
     let n = Fixed::from_int;
     let (free, enemy) = (sta_sim::world::NEUTRAL, PlayerId(1));
     let bounds = (Vec3 { x: n(-4000), y: n(-500), z: n(-4000) }, Vec3 { x: n(4000), y: n(500), z: n(4000) });
