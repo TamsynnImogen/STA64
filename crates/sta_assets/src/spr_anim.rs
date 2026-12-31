@@ -156,25 +156,49 @@ pub enum SpriteBlend {
     Alpha,
     /// Blended at a fixed half; the picture's alpha changes nothing.
     Half,
+    /// Covers what is behind; the picture's alpha changes nothing.
+    Solid,
 }
 
 impl SpriteBlend {
     /// The alpha a blend draws every texel with, whatever the picture holds; `None` where the picture's own counts
-    /// (`additive` and `translucent` measured on Armada I, Armada II and the Roots engine).
+    /// (`additive` and `translucent` measured on Armada I, Armada II and the Roots engine, the solid ones on the last two).
     pub fn fixed_alpha(self) -> Option<u8> {
         match self {
-            SpriteBlend::Add => Some(255),
+            SpriteBlend::Add | SpriteBlend::Solid => Some(255),
             SpriteBlend::Half => Some(128),
             SpriteBlend::Cut | SpriteBlend::Alpha => None,
         }
     }
 }
 
+/// The blend of a `@tmaterial` name. The names that blend by the picture's alpha are the engines' own; `opaque`,
+/// `default` and a name the engines do not know are solid (measured, Armada II and Roots; the others read from the
+/// executables, static). No name at all: additive, STA64's own rule. The interface's names (`interface`, `font`,
+/// `cursor`, `nofilter`) keep the alpha: the drawing of the interface's art asks for no blend here.
 pub fn sprite_blend(material: &str) -> SpriteBlend {
     match material.to_ascii_lowercase().as_str() {
         "additive" | "add_nomipf" | "" => SpriteBlend::Add,
         "alphathreshold" => SpriteBlend::Cut,
         "translucent" => SpriteBlend::Half,
-        _ => SpriteBlend::Alpha,
+        "alpha" | "alpha_nof" | "wormhole" | "atmosphere" | "interface" | "font" | "cursor" | "nofilter" => SpriteBlend::Alpha,
+        _ => SpriteBlend::Solid,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_blend_name_the_engines_do_not_blend_is_solid() {
+        for name in ["opaque", "default", "Default", "my_own_name"] {
+            assert_eq!(sprite_blend(name), SpriteBlend::Solid, "{name}");
+        }
+        assert_eq!(SpriteBlend::Solid.fixed_alpha(), Some(255), "whatever the picture's alpha");
+        for name in ["alpha", "alpha_nof", "wormhole", "Atmosphere", "interface", "font"] {
+            assert_eq!(sprite_blend(name), SpriteBlend::Alpha, "{name}");
+        }
+        assert_eq!(["additive", "", "alphathreshold", "translucent"].map(sprite_blend), [SpriteBlend::Add, SpriteBlend::Add, SpriteBlend::Cut, SpriteBlend::Half]);
     }
 }

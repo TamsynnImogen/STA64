@@ -324,7 +324,7 @@ pub fn sync_units(
     content: Option<Res<ContentRes>>,
     fog: Option<Res<crate::render::fog::FogState>>,
     pending: crate::render::fog_objects::GridPending,
-    (copies, clock): (Option<ResMut<crate::render::station_copies::StationCopies>>, Option<Res<AnimClock>>),
+    (copies, clock): (Option<ResMut<crate::render::station_copies::StationCopies>>, crate::render::sprites::SpriteClock),
 ) {
     // Entities the map view spawned for its own ships belong to the link too.
     for (e, u) in &existing {
@@ -416,7 +416,7 @@ pub fn sync_units(
     };
 
     if let Some(mut copies) = copies {
-        keep_station_copies(&mut commands, &link, local.0, reveal, content.as_deref(), fog.as_deref(), &want, &mut map, &mut copies, clock.as_deref(), (&colour, &mark));
+        keep_station_copies(&mut commands, &link, local.0, reveal, content.as_deref(), fog.as_deref(), &want, &mut map, &mut copies, clock.seconds(), (&colour, &mark));
     }
 
     // Gone: not in the view, or neither visible to the local player nor neutral scenery.
@@ -504,7 +504,7 @@ pub fn sync_units(
 
 /// #2244: step the local side's memory of the stations it has seen (`render::station_copies`, rule and grade there) and
 /// turn the drawing of each station that became a copy into a still copy, taken out of the live view before the
-/// view's gone units are despawned. `want`: what is drawn this update. A spot is in sight by the sim's own rule on the
+/// view's gone units are despawned. `want`: what is drawn this update; `since`: the sprites' time now. A spot is in sight by the sim's own rule on the
 /// same view (`fog::circle_in_sight`, #2484); with the fog lifted also on ground the lifted grid counts as in sight. In
 /// a cutscene the memory waits and its copies are not drawn; with no local player or in the Native profile there is
 /// none.
@@ -519,7 +519,7 @@ fn keep_station_copies(
     want: &BTreeMap<EntityId, &sta_sim::UnitView>,
     map: &mut SimEntities,
     copies: &mut crate::render::station_copies::StationCopies,
-    clock: Option<&AnimClock>,
+    since: f32,
     (colour, mark): (&dyn Fn(PlayerId) -> Color, &dyn Fn(PlayerId) -> Color),
 ) {
     use crate::render::construction::ConstructionPreview;
@@ -536,7 +536,6 @@ fn keep_station_copies(
     }
     let (Some(content), Some(player)) = (content.filter(|_| keeps), local) else { return };
     let shown = if reveal { Visibility::Hidden } else { Visibility::Inherited };
-    let since = clock.map_or(0.0, |c| c.wall() as f32);
     // The copies of a loaded save are drawn afresh: the drawings they were went with the match that made them.
     for c in copies.import.take().unwrap_or_default() {
         if copies.entities.contains_key(&c.id) || !content.0.unit(c.spot.def).is_some_and(|d| d.class.is_station()) {
