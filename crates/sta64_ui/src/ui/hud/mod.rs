@@ -80,7 +80,7 @@ use super::theme::{Theme, ThemePlugin};
 use crate::app::GameSet;
 use crate::input::orders::Aim;
 use crate::shared::selection::{OrderTargets, PatrolPick};
-use crate::sim_link::{CommandQueue, ContentRes, OrderIssued, Selection, SelectionChanged, SimLink};
+use crate::sim_link::{CommandQueue, ContentRes, OrderIssued, OrderRefused, Selection, SelectionChanged, SimLink};
 
 #[cfg(test)]
 use panels::GridCell;
@@ -263,6 +263,7 @@ impl Plugin for HudPlugin {
             .init_resource::<OrderTargets>()
             .init_resource::<CommandQueue>()
             .add_message::<OrderIssued>()
+            .add_message::<OrderRefused>()
             .add_message::<status_gpu::QueueClick>()
             .add_observer(status_gpu::on_queue_click)
             .add_observer(portrait::on_click)

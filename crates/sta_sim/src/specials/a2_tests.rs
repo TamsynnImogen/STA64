@@ -3897,6 +3897,28 @@ fn rams_drives_and_artillery_ordered_unready_follow_the_common_rule() {
     }
 }
 
+/// A Fleet Operations hook weapon its team cannot pay for names the first lack and does not fire; a paid one fires
+/// without a word of the sort.
+#[test]
+fn a_hook_weapon_the_team_cannot_pay_names_its_lack() {
+    use crate::production::afford::Shortfall;
+    use sta_content::def::{FleetSpecial, FleetSpecialKind};
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let ability = FleetSpecial { kind: FleetSpecialKind::Repair, cost: [fixed(5), Fixed::ZERO, fixed(7), Fixed::ZERO], crew_cost: Fixed::ZERO };
+        let db = ContentDb::builder().profile(profile).features(profile.features()).unit(ship("caster", &["mend"]))
+            .weapon(special("mend", A2Effect::FleetOps(ability), A2Target::Immediate, false)).build().unwrap();
+        for (stock, lack) in [([0, 0, 0, 0], Some(Shortfall::Resource(0))), ([5, 0, 6, 0], Some(Shortfall::Resource(2))), ([5, 0, 7, 0], None)] {
+            let mut sim = setup(db.clone());
+            let caster = spawn(&mut sim, "caster", 0, 0);
+            sim.economy.set_stock(PlayerId(0), stock.map(fixed));
+            let events = sim.step(&[cast(0, caster, 0, Target::None)]).events;
+            let named = events.iter().find_map(|e| match e { SimEvent::StartRefused { by, shortage } if *by == caster => Some(*shortage), _ => None });
+            assert_eq!(named, lack, "{profile:?} {stock:?}");
+            assert_eq!(events.iter().any(|e| matches!(e, SimEvent::Fired { .. })), lack.is_none(), "{profile:?} {stock:?}");
+        }
+    }
+}
+
 /// A ram strikes as soon as its target is in the weapon's reach, the `range` and both class radii, as any other
 /// special does (read from the hooks, static): not when the hulls touch.
 #[test]

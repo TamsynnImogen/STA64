@@ -25,6 +25,8 @@ pub struct PlaySound {
     pub source: Option<SoundSource>,
     /// The hit that selected this cue, retained through voice admission for asset diagnostics.
     pub impact: Option<ImpactCue>,
+    /// The race whose lines an entry of the events table plays; `None`: the local player's.
+    pub race: Option<String>,
 }
 
 /// Identifiers from the hit event. Keeping keys here avoids copying definition names for every shot.

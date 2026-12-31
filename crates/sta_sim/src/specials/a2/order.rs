@@ -287,7 +287,10 @@ impl Sim {
             {
                 return Some(false);
             }
-            if !self.pay_fleet_special(caster.owner, ability) { return Some(false); }
+            if let Err(shortage) = self.pay_fleet_special(caster.owner, ability) {
+                self.events.push(SimEvent::StartRefused { by: id, shortage });
+                return Some(false);
+            }
             if !rule.effect.is_ram() {
                 self.charge_a2_special(db, &caster, def, w, slot, cooldown);
             }

@@ -19,9 +19,9 @@
 //!   known position, and the `explSound` of the shockwave ring it, a ground impact or an authored impact makes, once
 //!   after `shockwaveDelay` (`ring_sound`; under every look).
 //! - A craft's warp row turning to entering or leaving: the stock warp sounds (`warp_sfx`).
-//! - `Built`, Armada I and Native only: [`SfxNames::built_ship`] / [`SfxNames::built_facility`] (stock advisor
-//!   events) at the new unit, for the local player's own builds only. The Armada II family says its build lines
-//!   through `super::voices` (`construction_line`).
+//! - `Built`, Native only: [`SfxNames::built_ship`] / [`SfxNames::built_facility`] (stock advisor
+//!   events) at the new unit, for the local player's own builds only. The original games say their build lines
+//!   through `super::voices` (`build_lines`).
 //!
 //! Only things the local player can see make sound. Distance attenuation and panning
 //! are the backend's (it knows the listener, see `sync_listener`); this module adds
@@ -411,7 +411,7 @@ fn run_sfx(
                 // must not multiply the gain of the non-spatial cue (STA64 mixer policy).
                 promoted = true;
                 // The clean Fleet Ops hook plays its promotion cue for the local team (static).
-                out.write(PlaySound { name: "rankup.wav".to_owned(), at: None, bus: Bus::Ui, source: None, impact: None });
+                out.write(PlaySound { name: "rankup.wav".to_owned(), at: None, bus: Bus::Ui, source: None, impact: None, race: None });
             }
             SimEvent::Fired { shooter, weapon, .. } | SimEvent::WeaponFireSound { shooter, weapon } => {
                 let (Some(&(pos, _, owner)), Some(name)) = (st.seen.get(shooter), db.weapon(*weapon).and_then(|w| w.fire_sound.clone())) else {
@@ -523,7 +523,7 @@ fn run_sfx(
                 let Some(name) = db.unit(def).and_then(|d| d.raw.str(key)).map(str::trim).filter(|n| !n.is_empty()) else { continue };
                 want.extend(of(*gate, owner, name.to_owned(), pos));
             }
-            SimEvent::Built { .. } if cutscene || db.profile().is_armada2() => {}
+            SimEvent::Built { .. } if cutscene || db.profile() != sta_content::Profile::Native => {}
             SimEvent::Built { id, .. } => {
                 // The built object's own kind decides (never the builder's: a rig builds stations,
                 // a yard builds ships); a def that cannot be looked up says nothing.
@@ -580,7 +580,7 @@ fn run_sfx(
         }
         let voices = if heard { &mut st.limiter } else { &mut st.muted };
         if voices.admit(now, &w.name, &cfg) {
-            out.write(PlaySound { name: w.name, at: Some(w.at), bus: Bus::Sfx, source: of.map(|id| crate::sim_link::SoundSource { id, heard }), impact: w.impact });
+            out.write(PlaySound { name: w.name, at: Some(w.at), bus: Bus::Sfx, source: of.map(|id| crate::sim_link::SoundSource { id, heard }), impact: w.impact, race: None });
         }
     }
     // The unit table only needs what events can still ask about.
@@ -1472,14 +1472,14 @@ mod tests {
     }
 
     #[test]
-    fn the_armada_two_family_says_its_build_lines_as_voices_not_here() {
+    fn the_originals_say_their_build_lines_as_voices_not_here() {
         let tl = r#"{ units: [{ id: 1, def: "fx_yard", owner: 0, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] },
                               { id: 5, def: "fx_cruiser", owner: 0, rails: [{ at: 2, pos: { x: 0, y: 0, z: 50 } }] }],
                       events: [{ at: 2, event: { Built: { builder: 1, id: 5 } } }] }"#;
         for profile in sta_content::Profile::ALL {
             let (mut app, log) = scene_in(fake_as(profile, |_| {}), tl, Some(PlayerId(0)));
             let positional: Vec<_> = run(&mut app, &log, 16).into_iter().filter(|p| p.1 == Bus::Sfx).map(|p| p.0).collect();
-            let expected: &[&str] = if profile.is_armada2() { &[] } else { &["ShipConstructionComplete"] };
+            let expected: &[&str] = if profile == sta_content::Profile::Native { &["ShipConstructionComplete"] } else { &[] };
             assert_eq!(positional, expected, "{profile:?}");
         }
     }

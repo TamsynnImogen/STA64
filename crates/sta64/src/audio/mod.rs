@@ -31,7 +31,7 @@ use std::sync::Arc;
 use bevy::prelude::*;
 use bevy::time::Real;
 
-pub use event_gate::{Admit, EventGate, EventInfo};
+pub use event_gate::{Admit, EventGate, EventInfo, Said};
 pub use mixer::{
     AudioBackend, DistanceModel, Doppler, KiraAudio, ListenerClamp, Mixer, Sound, SoundSystem, SourceMotion,
     StreamFault,
@@ -498,7 +498,7 @@ fn play_sounds(
                     if let Some(at) = m.at {
                         shown.write(EventShown { at, show: resolver.0.event_show(&m.name) });
                     }
-                    events.push((m.name.clone(), info));
+                    events.push((Said { name: m.name.clone(), race: m.race.clone() }, info));
                 }
                 continue;
             }
@@ -511,14 +511,19 @@ fn play_sounds(
     }
     let busy = mixer.backend.bus_busy(Bus::Voice);
     for admit in gate.0.frame(now, busy, events) {
-        match admit {
-            Admit::Voice(name) => {
-                start(&name, Bus::Voice, None, None, None, &mut mixer, &mut resolver, &mut started);
-            }
-            Admit::Effect(name) => {
-                let secs = start(&name, Bus::Voice, None, None, None, &mut mixer, &mut resolver, &mut started);
-                gate.0.effect_started(now, secs);
-            }
+        let (Admit::Voice(said) | Admit::Effect(said)) = &admit;
+        // A line in another race's words: the resolver picks by race, the local player's otherwise.
+        let own_race = said.race.as_deref().map(|race| {
+            let own = resolver.0.race();
+            resolver.0.set_race(Some(race));
+            own
+        });
+        let secs = start(&said.name, Bus::Voice, None, None, None, &mut mixer, &mut resolver, &mut started);
+        if let Some(own) = own_race {
+            resolver.0.set_race(own.as_deref());
+        }
+        if matches!(admit, Admit::Effect(_)) {
+            gate.0.effect_started(now, secs);
         }
     }
 }
@@ -565,7 +570,7 @@ fn stop_sounds(mut msgs: MessageReader<StopSounds>, mut mixer: NonSendMut<Mixer>
 fn tone_requests() -> impl Iterator<Item = PlaySound> {
     [(Bus::Music, 262), (Bus::Sfx, 330), (Bus::Voice, 392), (Bus::Ui, 523)]
         .into_iter()
-        .map(|(bus, hz)| PlaySound { name: format!("audio-test:{hz}"), at: None, bus, source: None, impact: None })
+        .map(|(bus, hz)| PlaySound { name: format!("audio-test:{hz}"), at: None, bus, source: None, impact: None, race: None })
 }
 
 fn test_tones(mut out: MessageWriter<PlaySound>) {
@@ -675,7 +680,7 @@ mod tests {
     }
 
     fn request(app: &mut App, name: &str, bus: Bus) {
-        app.world_mut().write_message(PlaySound { name: name.into(), at: None, bus, source: None, impact: None });
+        app.world_mut().write_message(PlaySound { name: name.into(), at: None, bus, source: None, impact: None, race: None });
     }
 
     #[test]
@@ -732,7 +737,7 @@ mod tests {
     }
 
     fn play(app: &mut App, bus: Bus, at: Option<SimVec3>) {
-        app.world_mut().write_message(PlaySound { name: "audio-test:440".into(), at, bus, source: None, impact: None });
+        app.world_mut().write_message(PlaySound { name: "audio-test:440".into(), at, bus, source: None, impact: None, race: None });
         app.update();
     }
 
@@ -894,7 +899,7 @@ mod tests {
         app.insert_resource(Resolver(Box::new(r)));
         app.update();
         log.drain();
-        app.world_mut().write_message(PlaySound { name: "ping.wav".into(), at: None, bus: Bus::Ui, source: None, impact: None });
+        app.world_mut().write_message(PlaySound { name: "ping.wav".into(), at: None, bus: Bus::Ui, source: None, impact: None, race: None });
         app.update();
         assert_eq!(log.drain(), vec![Call::Play { name: "ping.wav".into(), bus: Bus::Ui, at: None }]);
         std::fs::remove_dir_all(dir).ok();
@@ -910,8 +915,8 @@ mod tests {
         log.drain();
         assert!(!app.world().resource::<AudioTestTones>().0, "tones are off without --audio-test");
         for bus in [Bus::Music, Bus::Sfx, Bus::Voice, Bus::Ui] {
-            app.world_mut().write_message(PlaySound { name: "audio-test:440".into(), at: None, bus, source: None, impact: None });
-            app.world_mut().write_message(PlaySound { name: "click.wav".into(), at: None, bus, source: None, impact: None });
+            app.world_mut().write_message(PlaySound { name: "audio-test:440".into(), at: None, bus, source: None, impact: None, race: None });
+            app.world_mut().write_message(PlaySound { name: "click.wav".into(), at: None, bus, source: None, impact: None, race: None });
         }
         app.update();
         assert!(log.calls().is_empty(), "nothing resolves, no tone plays");
@@ -927,7 +932,7 @@ mod tests {
     #[test]
     fn unknown_names_are_dropped() {
         let (mut app, log) = app();
-        app.world_mut().write_message(PlaySound { name: "nope".into(), at: None, bus: Bus::Sfx, source: None, impact: None });
+        app.world_mut().write_message(PlaySound { name: "nope".into(), at: None, bus: Bus::Sfx, source: None, impact: None, race: None });
         app.update();
         assert!(log.calls().is_empty());
     }

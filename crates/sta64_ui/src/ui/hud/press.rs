@@ -229,6 +229,7 @@ pub(super) fn press(
                         model::special_press(&sources, *key, commands::SpecialPress::SwitchOn),
                     _ => model::press_commands(&sources, other),
                 };
+                issued.write_batch(kept_on(&orders));
                 for mut order in orders {
                     if sources.selected == feed.selected {
                         yard_routing::route(&feed, other, &queue.0, &mut state.last_build_yard, &mut order);
@@ -379,6 +380,7 @@ pub(super) fn press(
             match press {
                 special_hotkeys::SpecialHotkey::Orders(orders) => {
                     state.targeting = None;
+                    issued.write_batch(kept_on(&orders));
                     for order in orders {
                         issue_command(order, &mut queue, &mut issued, &mut targets);
                     }
@@ -438,6 +440,21 @@ pub(super) fn say_armed(notices: &mut MessageWriter<Notice>, mode: TargetMode) {
     notices.write(Notice::new(Severity::Info, text));
 }
 
+/// What a Shift press on a special that all its craft have on already tells the voices: it orders nothing new, but it is
+/// a command to switch the weapon on, so the craft answer it as one (Armada II family; read from the executables,
+/// static). `None` for a press that gives an `Order::Special`, which speaks for itself.
+fn kept_on(orders: &[(CommandKind, Vec<EntityId>)]) -> Option<OrderIssued> {
+    if orders.iter().any(|(kind, _)| matches!(kind, CommandKind::Order(Order::Special { .. }))) {
+        return None;
+    }
+    orders.iter().find_map(|(kind, _)| match kind {
+        CommandKind::Order(Order::SpecialPressed { units, slot }) => {
+            Some(OrderIssued { units: units.clone(), kind: OrderKind::Special { slot: *slot, activate: true }, to: None })
+        }
+        _ => None,
+    })
+}
+
 fn issue_command(
     (kind, units): (CommandKind, Vec<EntityId>),
     queue: &mut CommandQueue,
@@ -451,4 +468,22 @@ fn issue_command(
         issued.write(OrderIssued { units, kind: k, to: OrderKind::destination(o) });
     }
     queue.0.push(kind);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A Shift press all of whose craft have the special on is answered as an order to switch it on; a press that gives
+    /// an order for the weapon has that order's word only.
+    #[test]
+    fn a_press_that_leaves_every_craft_as_it_is_still_asks_for_a_word() {
+        let units = vec![EntityId(1), EntityId(2)];
+        let pressed = (CommandKind::Order(Order::SpecialPressed { units: units.clone(), slot: 3 }), units.clone());
+        let fired = (CommandKind::Order(Order::Special { units: vec![EntityId(4)], slot: 3, target: sta_sim::command::Target::None }), vec![EntityId(4)]);
+        let word = kept_on(std::slice::from_ref(&pressed)).expect("a word");
+        assert_eq!((word.units, word.kind), (units, OrderKind::Special { slot: 3, activate: true }));
+        assert!(kept_on(&[fired, pressed]).is_none());
+        assert!(kept_on(&[]).is_none());
+    }
 }

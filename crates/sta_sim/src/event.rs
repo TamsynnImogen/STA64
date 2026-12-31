@@ -177,7 +177,7 @@ pub enum SimEvent {
     BuildCancelled { builder: EntityId, what: ContentKey },
     /// A start the team could not pay was refused at `by`, and `shortage` was the first lack in the
     /// engines' test order ([`crate::production::afford::start_shortfall`]): a rig's structure on arrival at its site, or (Fleet
-    /// Operations 4 and Roots hooks) a replacement weapon's activation. Nothing was charged. The
+    /// Operations 4 and Roots hooks) a replacement weapon's activation or a build order paid as it is given. Nothing was charged. The
     /// client's shortage advisor lines follow it. Not hashed. Appended to preserve event tags.
     StartRefused { by: EntityId, shortage: crate::production::afford::Shortfall },
     /// Fleet Operations hooks: a replacement weapon's `selectMode` other than 2, after its

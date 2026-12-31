@@ -376,6 +376,20 @@ impl Production {
     }
 }
 
+/// Why a build order was refused: what the team lacked first when it could not be paid, `None` for any other reason.
+pub(crate) type Refusal = Option<afford::Shortfall>;
+
+/// Whether an order that is paid as it is given (`Features::pay_on_queue`) and refused for want of it says so
+/// ([`crate::SimEvent::StartRefused`]): Fleet Operations 4 and Roots, whose hooks charge at the order and say the line of
+/// the first lack there (read from the hooks, static). The other games charge at the start.
+pub(crate) fn says_unpaid_order(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        Profile::FleetOps4 | Profile::Fo4 => true,
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::Native => false,
+    }
+}
+
 fn refund(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, def: ContentKey) {
     let Some(d) = db.unit(def) else { return };
     for (i, c) in eco.build_cost(p, &d.build.cost).into_iter().enumerate() {
@@ -435,7 +449,7 @@ impl Production {
         if self.research_block(db, units, yard, bd, product, false).is_some() {
             return false;
         }
-        self.queue_build(db, units, eco, y, bd, what)
+        self.queue_build(db, units, eco, y, bd, what).is_ok()
     }
 
     fn queue_build(
@@ -446,10 +460,10 @@ impl Production {
         builder: &Entity,
         builder_def: &sta_content::UnitDef,
         what: ContentKey,
-    ) -> bool {
+    ) -> Result<(), Refusal> {
         let limit = db.build_queue_limit(builder_def) as usize;
         let queued = self.queues.get(builder.id).map_or(0, Vec::len);
-        let Some(id) = self.last_job_id.checked_add(1) else { return false; };
+        let Some(id) = self.last_job_id.checked_add(1) else { return Err(None); };
         let priority = db.unit(what).is_some_and(|product| product.fleet_policy.priority_build);
         // `priorityBuild` under the Fleet Operations hooks: with two or more jobs queued the hook
         // takes the jobs behind the one in progress out, queues the new one and queues them again
@@ -462,12 +476,12 @@ impl Production {
         };
         let bumps = priority && queued >= 2 && priority_bumps_last;
         if queued >= limit && !bumps {
-            return false;
+            return Err(None);
         }
         let owner = builder.owner;
         let paid = db.unit_features(builder_def).pay_on_queue;
         if paid && !(self.officers_admit(units, db, eco, owner, what) && pay(eco, db, units, owner, what)) {
-            return false;
+            return Err(self.start_shortfall(units, db, eco, owner, what));
         }
         self.last_job_id = id;
         let item = Item { id: BuildQueueId(id), def: what, owner, done: 0, started: false, paid, ticks: None };
@@ -738,7 +752,7 @@ impl Production {
         self.welds.remove(site);
     }
 
-    /// `Order::Build`; false when rejected.
+    /// `Order::Build`; `Err` when rejected, with what the team lacked if that was the payment.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn order_build(
         &mut self,
@@ -754,33 +768,33 @@ impl Production {
         regions: &[sta_content::Region],
         retained: &[site::Bounds],
         depth: sta_content::MapDepth,
-    ) -> bool {
+    ) -> Result<(), Refusal> {
         let Some(b) = units.get(builder) else {
-            return false;
+            return Err(None);
         };
         if (player.is_player() && b.owner != player) || !finished(b) || self.is_welding(builder) {
-            return false;
+            return Err(None);
         }
         let (kind, owner, bdef) = (b.kind, b.owner, b.def);
         let (Some(bd), Some(product)) = (db.unit(bdef), db.unit(what)) else {
-            return false;
+            return Err(None);
         };
         if bd.research_build.is_empty() && (bd.build.has_submenus || !bd.build.list.is_empty())
             && !bd.build.list.iter().any(|r| r.key == what)
         {
-            return false;
+            return Err(None);
         }
         if !self.admits_officer_upgrade(b, bd, product)
             || self.research_block(db, units, builder, bd, product, true).is_some()
         {
-            return false;
+            return Err(None);
         }
         if turns > 3 || (turns != 0 && !site::can_rotate(db, bdef, what)) {
-            return false;
+            return Err(None);
         }
         let evolves = bd.is_evolver();
         if evolves && (bd.build.list.is_empty() || self.queues.get(builder).is_some() || self.is_deploying(builder)) {
-            return false;
+            return Err(None);
         }
         let kind = if EntityKind::producer_def(bd) || (evolves && !EntityKind::build_requires_site(bd, product)) {
             EntityKind::Station
@@ -791,7 +805,7 @@ impl Production {
         match kind {
             EntityKind::Station => self.queue_build(db, units, eco, b, bd, what),
             EntityKind::Craft => {
-                let Some(at) = at else { return false };
+                let Some(at) = at else { return Err(None) };
                 // The same rule the placement ghost shows (see [`site`], [`orbit`]).
                 // An orbital station replaces the site rule with the orbit's:
                 // the sim snaps the cursor point to the planet's slot.
@@ -815,7 +829,7 @@ impl Production {
                             outward = Some(slot.heading);
                             slot.at
                         }
-                        Err(_) => return false,
+                        Err(_) => return Err(None),
                     }
                 } else {
                     site::aligned(db, what, at)
@@ -829,7 +843,7 @@ impl Production {
                     )
                     .is_err()
                 {
-                    return false;
+                    return Err(None);
                 }
                 // Invalid geometry leaves an existing reservation untouched.
                 self.drop_deploy(db, units, eco, builder);
@@ -837,7 +851,7 @@ impl Production {
                     && !(self.officers_admit(units, db, eco, owner, what)
                         && pay(eco, db, units, owner, what))
                 {
-                    return false;
+                    return Err(self.start_shortfall(units, db, eco, owner, what));
                 }
                 self.deploys.insert(
                     builder,
@@ -865,9 +879,9 @@ impl Production {
                     }
                     r.target = Some(Vec3 { x: at.x + dx / d * ring, y: at.y, z: at.z + dz / d * ring });
                 }
-                true
+                Ok(())
             }
-            _ => false,
+            _ => Err(None),
         }
     }
 
