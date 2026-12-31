@@ -8,8 +8,8 @@
 //!   start, `N > 0` needs all `N` listed ODFs to exist, `-1` and `-2` withhold
 //!   the item (mission techtrees use `-1`); see [`TechEntry::dependency_build_possible`]. `#include other.tt` pulls in a base
 //!   file. Stock and native text trees keep the last entry. Fleet Operations
-//!   4 retains repeated requirement groups as alternatives. `//` and `/* */`
-//!   are comments.
+//!   4 and Roots retain repeated requirement groups as alternatives. `//` and
+//!   `/* */` are comments.
 //! - `.xml` (Fleet Operations): `<object ODF="x.odf">` with `<requirement>`
 //!   children, and `<capacitylist>` tables.
 //!
@@ -362,18 +362,16 @@ pub struct TechTree {
 /// Which reader rules a tech tree load follows.
 #[derive(Debug, Clone, Copy, Default)]
 struct ReaderRules {
-    /// The Fleet Operations 4 hook's XML reader: booleans as numbers or
-    /// `true`/`false`, `race` read only on `<requirement>`. Fleet Operations 4
-    /// and Roots, which runs the same reader (hook, static).
-    fo4_xml: bool,
-    /// The Fleet Operations 4 `.tt` rule: a repeated row adds its group to
-    /// the earlier ones. Fleet Operations 4 only (Roots not traced).
-    fo4_tt: bool,
+    /// The Fleet Operations 4 hook's reader, which Roots runs as well (hook,
+    /// static). XML: booleans as numbers or `true`/`false`, `race` read only
+    /// on `<requirement>`. `.tt`: a repeated row adds its group to the
+    /// earlier ones.
+    fo4_hook: bool,
 }
 
 impl ReaderRules {
     fn of(profile: Profile) -> ReaderRules {
-        ReaderRules { fo4_xml: TechTree::fleet_ops_reader(profile), fo4_tt: profile == Profile::FleetOps4 }
+        ReaderRules { fo4_hook: TechTree::fleet_ops_reader(profile) }
     }
 }
 
@@ -414,7 +412,7 @@ impl TechTree {
         }
     }
 
-    /// Whether `profile` reads XML tech trees with the Fleet Operations 4
+    /// Whether `profile` reads tech trees with the Fleet Operations 4
     /// hook's reader: Fleet Operations 4 and Roots, which runs the same
     /// reader (hook, static).
     pub fn fleet_ops_reader(profile: Profile) -> bool {
@@ -1027,7 +1025,7 @@ fn apply_tt(
         if n <= 0 && !deps.is_empty() {
             warnings.push(Warning::new(name, format!("{key}: lists prerequisites but says {n}")));
         }
-        if !rules.fo4_tt && !own.insert(key.clone()) {
+        if !rules.fo4_hook && !own.insert(key.clone()) {
             warnings.push(Warning::new(name, format!("{key}: listed twice, the later line wins")));
         }
         let mut requirements = if n > 0 && !deps.is_empty() {
@@ -1039,8 +1037,8 @@ fn apply_tt(
             Vec::new()
         };
         tree.sources.insert(key.clone(), TtSource { file: name.to_owned(), version, line: line_no + 1 });
-        if rules.fo4_tt && let Some(previous) = tree.entries.get_mut(&key) {
-            // Fleet Ops 4 keeps earlier alternatives when a later row adds a
+        if rules.fo4_hook && let Some(previous) = tree.entries.get_mut(&key) {
+            // Fleet Ops 4 and Roots keep earlier alternatives when a later row adds a
             // group. Retain STA64's existing withholding flags.
             previous.withheld = n < 0;
             previous.dependency_build_possible = n != -1;
@@ -1360,7 +1358,7 @@ fn parse_document(text: &str, rules: ReaderRules, included: bool) -> XmlResult<(
         // A broken object stops this file. Earlier objects still gate
         // construction and the caller continues after its include
         // (later hook, measured with both content versions, #2444).
-        if rules.fo4_xml && x.unclosed_object && root.name == "techtree" && (included || !root.children.is_empty()) {
+        if rules.fo4_hook && x.unclosed_object && root.name == "techtree" && (included || !root.children.is_empty()) {
             return Ok((root, Some(error)));
         }
         return Err(error);
@@ -1435,7 +1433,7 @@ fn capacity_list(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<W
     let mut list = CapacityList {
         name: list_name.clone(),
         max: int_attr(name, n, "maxCapValue", warnings).unwrap_or(1),
-        count_constructions: n.flag("countConstructions", true, rules.fo4_xml),
+        count_constructions: n.flag("countConstructions", true, rules.fo4_hook),
         tooltip: n.attr("tooltip").unwrap_or("").to_owned(),
         tooltip_reached: n.attr("tooltipReached").unwrap_or("").to_owned(),
         tooltip_over: n.attr("tooltipOver").unwrap_or("").to_owned(),
@@ -1471,7 +1469,7 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
     };
     // The Fleet Operations 4 and Roots XML reader only reads race on
     // <requirement> (hook, static).
-    if !rules.fo4_xml && let Some(race) = n.attr("race") {
+    if !rules.fo4_hook && let Some(race) = n.attr("race") {
         requirements.push(Requirement {
             conditions: vec![Condition::Race(race.trim().to_ascii_lowercase())],
             ..Default::default()
@@ -1491,7 +1489,7 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
                     }
                     group
                 }).collect(),
-            hide_unavailable: r.flag("buttonHideUnavailable", false, rules.fo4_xml),
+            hide_unavailable: r.flag("buttonHideUnavailable", false, rules.fo4_hook),
             id: int_attr(name, r, "ID", warnings).and_then(|id| i32::try_from(id).ok()),
             minimum_conditions: int_attr(name, r, "numSatisfied", warnings).unwrap_or(0),
             conditions: Vec::new(),
@@ -1501,13 +1499,13 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
         }
         for c in &r.children {
             match c.name.to_ascii_lowercase().as_str() {
-                "obj" => req.conditions.push(Condition::Have { odf: stem(&c.text), must_not: c.flag("mustNotHave", false, rules.fo4_xml) }),
+                "obj" => req.conditions.push(Condition::Have { odf: stem(&c.text), must_not: c.flag("mustNotHave", false, rules.fo4_hook) }),
                 "ally" | "enemy" => {
                     let race = c.attr("race").map(|race| race.trim().to_ascii_lowercase()).filter(|race| !race.is_empty());
                     let mut objects = Vec::new();
                     for child in &c.children {
                         if child.name.eq_ignore_ascii_case("obj") {
-                            objects.push((stem(&child.text), child.flag("mustNotHave", false, rules.fo4_xml)));
+                            objects.push((stem(&child.text), child.flag("mustNotHave", false, rules.fo4_hook)));
                         } else {
                             warnings.push(Warning::new(name, format!("{odf}: unknown team requirement element <{}>", child.name)));
                         }
@@ -1520,7 +1518,7 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
                 }),
                 "cap" => req.conditions.push(Condition::Unique {
                     max: int_attr(name, c, "maxCapValue", warnings).unwrap_or(1),
-                    count_constructions: c.flag("countConstructions", true, rules.fo4_xml),
+                    count_constructions: c.flag("countConstructions", true, rules.fo4_hook),
                     tooltip: c.attr("tooltip").unwrap_or("").to_owned(),
                     tooltip_reached: c.attr("tooltipReached").unwrap_or("").to_owned(),
                     tooltip_over: c.attr("tooltipOver").unwrap_or("").to_owned(),
@@ -1539,8 +1537,8 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
     if invalid { warnings.push(Warning::new(name, format!("{odf}: invalid customEval"))); }
     let entry = TechEntry {
         odf: odf.clone(),
-        withheld: !n.flag("buildPossible", true, rules.fo4_xml) || invalid && requirements.iter().all(|req| req.groups.is_empty()),
-        dependency_build_possible: n.flag("dependencyBuildPossible", true, rules.fo4_xml),
+        withheld: !n.flag("buildPossible", true, rules.fo4_hook) || invalid && requirements.iter().all(|req| req.groups.is_empty()),
+        dependency_build_possible: n.flag("dependencyBuildPossible", true, rules.fo4_hook),
         requirements,
         custom_eval,
     };

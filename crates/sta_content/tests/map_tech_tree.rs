@@ -151,28 +151,30 @@ fn rebuilding_the_content_from_the_map_gives_the_same_digest() {
 }
 
 #[test]
-fn fleet_ops_4_map_text_tree_keeps_alternatives_while_other_profiles_keep_the_last_row() {
+fn fleet_ops_4_and_roots_text_trees_keep_alternatives_while_other_profiles_keep_the_last_row() {
     let (_tmp, vfs) = mount("alternates");
     let load = |profile| {
         let content = ContentDb::builder().profile(profile).build().unwrap();
         content.with_map_tech_tree(&vfs, "TECHTREE\\ALTERNATES.TT").0.unwrap()
     };
-    let fleet = load(Profile::FleetOps4);
-    let tree = fleet.tech_tree().unwrap();
     let empty = Owned::new("test");
     let yard = Owned::new("test").with("yard", 1);
     let lab = Owned::new("test").with("lab", 1);
 
-    assert_eq!(tree.prerequisites("ship"), ["yard", "lab"]);
-    assert!(!tree.availability("ship", &empty).is_available());
-    assert!(tree.availability("ship", &yard).is_available());
-    assert!(tree.availability("ship", &lab).is_available());
-    assert_eq!(tree.availability("yard", &yard), Availability::Withheld);
-    assert!(tree.entry("yard").unwrap().dependency_build_possible);
-    assert_eq!(tree.availability("big", &yard), Availability::Withheld);
-    assert!(!tree.entry("big").unwrap().dependency_build_possible);
+    for profile in [Profile::FleetOps4, Profile::Fo4] {
+        let fleet = load(profile);
+        let tree = fleet.tech_tree().unwrap();
+        assert_eq!(tree.prerequisites("ship"), ["yard", "lab"], "{profile:?}");
+        assert!(!tree.availability("ship", &empty).is_available(), "{profile:?}");
+        assert!(tree.availability("ship", &yard).is_available(), "{profile:?}");
+        assert!(tree.availability("ship", &lab).is_available(), "{profile:?}");
+        assert_eq!(tree.availability("yard", &yard), Availability::Withheld, "{profile:?}");
+        assert!(tree.entry("yard").unwrap().dependency_build_possible, "{profile:?}");
+        assert_eq!(tree.availability("big", &yard), Availability::Withheld, "{profile:?}");
+        assert!(!tree.entry("big").unwrap().dependency_build_possible, "{profile:?}");
+    }
 
-    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::Fo4, Profile::Native] {
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::Native] {
         let legacy = load(profile);
         let tree = legacy.tech_tree().unwrap();
         assert!(tree.prerequisites("ship").is_empty(), "{profile:?}");

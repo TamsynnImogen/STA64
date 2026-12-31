@@ -105,6 +105,12 @@ mymod_cruiser.odf    -1
 mymod_carrier.odf    2 mymod_yard.odf mymod_lab.odf
 ```
 
+In the Fleet Operations 4.0 and Roots profiles your line for an item the
+included tree already lists adds an alternative instead of replacing it: the
+item can be built when the prerequisites of either line exist, and a `0` line
+does not free an item an earlier line gates. `-1` and `-2` still remove it. To
+replace a line there, leave it out of the included tree.
+
 ### Change a tree from the layer below
 
 A tree that includes its own file name takes the copy one layer down, the same
@@ -238,7 +244,7 @@ Where STA64 looks for a tree named `x`, in each layer from the top: `techtree/x.
 | `.tt` | `odf N prereq...` | all `N` prerequisites must exist |
 | `.tt` | `odf -1` | withheld; dependents blocked |
 | `.tt` | `odf -2` | withheld; dependents still allowed |
-| `.tt` | `#include file.tt` | base file; own lines override |
+| `.tt` | `#include file.tt` | base file; own lines override (Fleet Operations 4.0 and Roots: are added as alternatives) |
 | `.xml` | `object@ODF` | the object a rule is about |
 | `.xml` | `object@buildPossible`, `@dependencyBuildPossible` | withhold, and block dependents |
 | `.xml` | `requirement@race`, `@logicGroups`, `@buttonHideUnavailable` | race test, grouping, hide button |
