@@ -671,8 +671,9 @@ fn a_field_at_a_repair_yard_keeps_no_ship_there() {
             }
             "fx_cruiser" => {
                 u.radius = n(30);
-                // Only the yard mends it.
-                u.stats.health_rate = None;
+                // So much damage that it does not mend on its own before it is at the yard.
+                u.hull = n(10_000);
+                u.shields.recharge = Fixed::from_f64(0.1);
             }
             _ => {}
         });
@@ -684,7 +685,7 @@ fn a_field_at_a_repair_yard_keeps_no_ship_there() {
             let (point, ahead) = if at_the_exit { (frame.exit, reach) } else { (frame.entry, -reach) };
             let centre = Vec3 { x: point.x + frame.heading.0 * n(ahead), y: Fixed::ZERO, z: point.z + frame.heading.1 * n(ahead) };
             w.sim.regions = vec![Region { kind: RegionKind::AsteroidField, odf: String::new(), shape: RegionShape::Sphere { centre, radius: n(130) } }];
-            w.sim.units.get_mut(w.ship).unwrap().hull[0] = n(900);
+            w.sim.units.get_mut(w.ship).unwrap().hull[0] = n(5000);
             let rally = v(0, 1800);
             let command = Command { player: PlayerId(1), seq: 9, kind: CommandKind::Order(Order::Rally { builders: vec![w.yard], at: Target::Point(rally) }) };
             assert!(!rejected(&w.sim.step(&[command]).events), "{what}");
