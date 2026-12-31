@@ -60,7 +60,7 @@ use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, Profile};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3};
 
-use self::rules::{BuildCrewRules, CrewCharge, DefaultRallyRules, LaunchRules};
+use self::rules::{BuildCrewRules, CrewCharge, DefaultRallyRules, LaunchRules, PriceTest};
 use crate::command::{BuildQueueId, TeamOp};
 use crate::economy::Economy;
 use crate::event::SimEvent;
@@ -339,8 +339,8 @@ fn job_ticks(db: &ContentDb, job: &Item, times: &BuildTimes) -> u64 {
 /// only its officer quarters' crew ([`officer_upgrades::crew_cost`]); Native none.
 fn can_pay(eco: &Economy, db: &ContentDb, p: PlayerId, def: ContentKey) -> bool {
     let Some(d) = db.unit(def) else { return false };
-    let crew_ok = BuildCrewRules::of(db.profile()).charge.admits(d, eco.crew_of(p));
-    afford::first_short(&eco.stock_of(p), &eco.build_cost(p, &d.build.cost)).is_none() && crew_ok
+    let crew_ok = BuildCrewRules::of(db.profile()).charge.admits(d, eco.uses_crew(p), eco.crew_of(p));
+    afford::first_short(PriceTest::of_build(db.profile()), &eco.stock_of(p), &eco.build_cost(p, &d.build.cost)).is_none() && crew_ok
 }
 
 /// Take the whole cost of `def` from `p`, or nothing.
@@ -349,14 +349,15 @@ fn pay(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, def: Co
     if !can_pay(eco, db, p, def) {
         return false;
     }
+    let stock = eco.stock_of(p);
     for (i, c) in eco.build_cost(p, &d.build.cost).into_iter().enumerate() {
         if c > Fixed::ZERO {
-            let ok = eco.spend(p, i as u8, c);
+            let ok = eco.spend(p, i as u8, self::rules::taken(stock[i], c));
             debug_assert!(ok);
         }
     }
     let charge = BuildCrewRules::of(db.profile()).charge;
-    let crew = charge.of_build(d);
+    let crew = charge.of_build(d, eco.uses_crew(p));
     match charge {
         CrewCharge::WholeCrewCost => add_build_crew(eco, db, units, p, Fixed::from_bits(crew.to_bits().saturating_neg()), TeamOp::CrewAddA2),
         CrewCharge::OfficerQuartersOnly => {
@@ -373,10 +374,11 @@ impl Production {
     pub(crate) fn start_shortfall(&self, units: &Entities, db: &ContentDb, eco: &Economy, p: PlayerId, def: ContentKey) -> Option<afford::Shortfall> {
         let d = db.unit(def)?;
         afford::start_shortfall(
+            PriceTest::of_build(db.profile()),
             &eco.stock_of(p),
             &eco.build_cost(p, &d.build.cost),
             !self.officers_admit(units, db, eco, p, def),
-            afford::crew_short(db, d, eco.crew_of(p)),
+            afford::crew_short(db, d, eco.uses_crew(p), eco.crew_of(p)),
         )
     }
 }
@@ -395,6 +397,16 @@ pub(crate) fn says_unpaid_order(profile: sta_content::Profile) -> bool {
     }
 }
 
+/// A player's stop of a rig that builds: what the unfinished station `what` cost its owner comes back in full, as for any
+/// other running build that is cancelled. A rig that is destroyed or captured gives nothing back.
+pub(crate) fn refund_stopped_site(eco: &mut Economy, db: &ContentDb, units: &Entities, owner: PlayerId, what: ContentKey) {
+    match db.profile() {
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => refund(eco, db, units, owner, what), // read from the executable, static
+        Profile::Sta1Classic => {} // not read
+        Profile::Native => {} // ours
+    }
+}
+
 fn refund(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, def: ContentKey) {
     let Some(d) = db.unit(def) else { return };
     for (i, c) in eco.build_cost(p, &d.build.cost).into_iter().enumerate() {
@@ -403,7 +415,7 @@ fn refund(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, def:
         }
     }
     let rules = BuildCrewRules::of(db.profile());
-    let crew = rules.charge.of_build(d);
+    let crew = rules.charge.of_build(d, eco.uses_crew(p));
     match rules.refund.op() {
         Some(op) => add_build_crew(eco, db, units, p, crew, op),
         None => officer_upgrades::credit_crew(eco, p, crew),
@@ -782,8 +794,8 @@ impl Production {
         ids
     }
 
-    /// Explicit Stop preserves the existing non-refundable active-weld rule.
-    /// The caller removes these unfinished actors through ordinary despawn.
+    /// Take the unfinished stations of the rigs in `ids`, or in `ids` themselves, off the building list, without a
+    /// refund ([`refund_stopped_site`]). The caller removes these unfinished actors through ordinary despawn.
     /// Returns `(site, builder)` per cancelled weld.
     pub(crate) fn cancel_welds(&mut self, ids: &[EntityId]) -> Vec<(EntityId, EntityId)> {
         let sites: Vec<_> = self.welds.iter()

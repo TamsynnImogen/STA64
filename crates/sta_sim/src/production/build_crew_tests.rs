@@ -148,6 +148,30 @@ fn a_rig_deploy_needs_and_takes_the_station_crew() {
     }
 }
 
+/// Armada II family: what a destroyed producer had been paid is lost, unless it is paid as a job is queued. In the
+/// Armada I and Native profiles it always comes back.
+#[test]
+fn a_destroyed_yard_gives_its_jobs_back_only_if_it_is_paid_as_they_are_queued() {
+    for profile in Profile::ALL {
+        for paid_on_queueing in [false, true] {
+            let (mut sim, yard) = crew_game(profile, paid_on_queueing, 80, 1_000, 500);
+            // Its owner stays in the match without the yard.
+            spawn(&mut sim, "fx_cruiser", v(2000, 0));
+            let before = (dilithium(&sim), crew(&sim));
+            for _ in 0..2 {
+                assert!(build(&mut sim, yard, "fx_frigate", None), "{profile:?}");
+            }
+            let paid = (dilithium(&sim), crew(&sim));
+            assert!(paid.0 < before.0, "{profile:?}: the running job is paid");
+            assert!(sim.despawn(yard, None), "{profile:?}");
+            sim.step(&[]);
+            assert!(sim.production.queue(yard).is_empty(), "{profile:?}");
+            let expected = if paid_on_queueing || !profile.is_armada2() { before } else { paid };
+            assert_eq!((dilithium(&sim), crew(&sim)), expected, "{profile:?}, paid on queueing: {paid_on_queueing}");
+        }
+    }
+}
+
 /// Armada I's officer quarters give their crew back up to the team's capacity and their dilithium up to the team's
 /// maximum, on a cancel and on a capture. A team above its capacity is cut down to it.
 #[test]

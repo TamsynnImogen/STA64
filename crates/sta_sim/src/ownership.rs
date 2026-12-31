@@ -7,6 +7,7 @@
 use sta_core::{EntityId, Fixed, PlayerId};
 
 use crate::Sim;
+use crate::production::rules::LostJobs;
 use crate::view::UnitFlags;
 use crate::world::{EntityKind, NEUTRAL};
 
@@ -226,10 +227,18 @@ impl Sim {
         true
     }
 
-    /// The unit left its side for `to`: its pods go with it, and both leave the old side's business.
+    /// Whether the paid jobs of `producer` are refunded in the case `rule` is about.
+    pub(crate) fn gives_jobs_back(&self, producer: EntityId, rule: fn(sta_content::Profile) -> LostJobs) -> bool {
+        let Some(db) = self.content.as_deref() else { return true };
+        let class = self.units.get(producer).and_then(|unit| db.unit(unit.def));
+        class.is_none_or(|class| rule(db.profile()).gives_back(db.unit_features(class).pay_on_queue))
+    }
+
+    /// The unit left its side for `to`: its pods go with it (but those that outlive a station), and both leave the old
+    /// side's business.
     pub(crate) fn part_with_old_side(&mut self, id: EntityId, to: PlayerId) {
         self.leave_old_side(id);
-        for pod in self.production.transfer_research_pods(&mut self.units, id, to) {
+        for pod in self.production.transfer_research_pods(self.content.as_deref(), &mut self.units, id, to) {
             self.leave_old_side(pod);
             self.settle_perceived_owner(pod);
         }

@@ -726,6 +726,24 @@ fn stop_on_the_unfinished_station_cancels_only_its_weld() {
     assert_eq!(dilithium(&sim), stock);
 }
 
+/// Armada II family: a stopped rig loses its unfinished station and its owner gets the whole price back.
+#[test]
+fn a_stopped_rig_gives_the_price_of_its_station_back_in_the_armada_two_family() {
+    for profile in EVERY_GAME {
+        let (mut sim, rig, station) = welding_fixture_profile(profile);
+        let paid = sim.economy.stock_of(P0);
+        let price = sim.content().unwrap().unit(key(&sim, "fx_station")).unwrap().build.cost.clone();
+        let full: Vec<Fixed> = paid.iter().enumerate()
+            .map(|(i, &have)| have + price.get(i).copied().unwrap_or(Fixed::ZERO))
+            .collect();
+        assert_ne!(full, paid, "the station costs something");
+        for _ in 0..5 { sim.step(&[]); }
+        sim.step(&[cmd(P0, 9, CommandKind::Order(Order::Stop { units: vec![rig] }))]);
+        assert!(sim.unit(station).is_none(), "{profile:?}");
+        assert_eq!(sim.economy.stock_of(P0), if profile.is_armada2() { full } else { paid }, "{profile:?}");
+    }
+}
+
 const EVERY_GAME: [sta_content::Profile; 6] = {
     use sta_content::Profile::*;
     [Native, Sta1Classic, Sta2Classic, Fo3, FleetOps4, Fo4]

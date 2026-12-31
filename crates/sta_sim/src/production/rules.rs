@@ -10,6 +10,7 @@
 //!
 //! How to write such a file for another subject: `docs/ARCHITECTURE.md`, "Rules that differ between the games".
 
+use sta_content::resources::DILITHIUM;
 use sta_content::{Profile, UnitDef};
 use sta_core::Fixed;
 
@@ -54,17 +55,19 @@ pub(super) enum CrewCharge {
 }
 
 impl CrewCharge {
-    /// The crew a build of `def` takes, and what a refund owes.
-    pub fn of_build(self, def: &UnitDef) -> Fixed {
+    /// The crew a build of `def` takes, and what a refund owes. `uses_crew`: the team's race pays crew at all
+    /// ([`crate::economy::Economy::uses_crew`]).
+    pub fn of_build(self, def: &UnitDef, uses_crew: bool) -> Fixed {
         match self {
+            _ if !uses_crew => Fixed::ZERO,
             CrewCharge::OfficerQuartersOnly => super::officer_upgrades::crew_cost(def),
             CrewCharge::WholeCrewCost => def.crew,
         }
     }
 
     /// Whether a team holding `pool` (`None`: no crew pool) may start a build of `def`.
-    pub fn admits(self, def: &UnitDef, pool: Option<Fixed>) -> bool {
-        let crew = self.of_build(def);
+    pub fn admits(self, def: &UnitDef, uses_crew: bool, pool: Option<Fixed>) -> bool {
+        let crew = self.of_build(def, uses_crew);
         match self {
             CrewCharge::OfficerQuartersOnly => crew == Fixed::ZERO || pool.is_some_and(|pool| pool >= crew),
             CrewCharge::WholeCrewCost => pool.is_none_or(|pool| pool >= crew),
@@ -92,6 +95,117 @@ impl BuildCrewRules {
             Profile::Sta1Classic => &Self::ARMADA_1,
             Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => &Self::ARMADA_2,
             Profile::Native => &Self::NATIVE,
+        }
+    }
+}
+
+// Resources.
+
+/// How a price is compared with what the team holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PriceTest {
+    /// The team must hold the whole price.
+    Exact,
+    /// Half a unit of dilithium may be missing; paying then leaves none. The other resources are compared exactly.
+    HalfDilithiumMayMiss,
+}
+
+impl PriceTest {
+    /// The start of a build.
+    pub fn of_build(profile: Profile) -> PriceTest {
+        match profile {
+            Profile::Sta1Classic => PriceTest::Exact, // ?
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => PriceTest::HalfDilithiumMayMiss, // S
+            Profile::Native => PriceTest::Exact, // ours
+        }
+    }
+
+    /// A weapon that costs the team resources. Read for the replacement weapons; the other hook weapons are taken to
+    /// ask the same routine.
+    pub fn of_weapon(profile: Profile) -> PriceTest {
+        match profile {
+            Profile::Sta1Classic | Profile::Sta2Classic => PriceTest::Exact, // not reached: no such weapon
+            Profile::Fo3 => PriceTest::Exact, // ?
+            Profile::FleetOps4 | Profile::Fo4 => PriceTest::HalfDilithiumMayMiss, // S
+            Profile::Native => PriceTest::Exact, // ours
+        }
+    }
+
+    /// Whether a team with `have` of `resource` cannot pay `cost` of it.
+    pub fn lacks(self, resource: usize, have: Fixed, cost: Fixed) -> bool {
+        const HALF: i64 = Fixed::ONE.to_bits() / 2;
+        let spare = match self {
+            PriceTest::HalfDilithiumMayMiss if resource == DILITHIUM => HALF,
+            PriceTest::HalfDilithiumMayMiss | PriceTest::Exact => 0,
+        };
+        cost > Fixed::ZERO && have.to_bits().saturating_add(spare) < cost.to_bits()
+    }
+}
+
+/// What a team holding `have` gives for `cost` once [`PriceTest::lacks`] passed it: never more than it holds.
+pub(crate) fn taken(have: Fixed, cost: Fixed) -> Fixed {
+    cost.min(have.max(Fixed::ZERO))
+}
+
+// Orders and jobs.
+
+/// When the tech tree is asked about a build a mission script orders. A player's order is always tested as it is
+/// given, and so is the computer planner's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScriptBuildTech {
+    AsOrdered,
+    /// Only where the job would start in a producer's queue ([`crate::tech::head_allowed`]).
+    AsTheJobStarts,
+    Never,
+}
+
+impl ScriptBuildTech {
+    pub fn of(profile: Profile) -> ScriptBuildTech {
+        match profile {
+            Profile::Sta1Classic => ScriptBuildTech::AsOrdered, // ?
+            Profile::Sta2Classic | Profile::Fo3 => ScriptBuildTech::Never, // S
+            Profile::FleetOps4 | Profile::Fo4 => ScriptBuildTech::AsTheJobStarts, // S
+            Profile::Native => ScriptBuildTech::AsOrdered, // ours
+        }
+    }
+}
+
+/// What a producer's paid jobs give back when it is destroyed or boarded. A stop or a transfer has rules of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LostJobs {
+    /// Everything that was paid.
+    Refunded,
+    /// Nothing, but every job of a producer that is paid as the job is queued (`queueInstantDeduct`), the running one
+    /// included.
+    RefundedIfPaidOnQueueing,
+    Forfeited,
+}
+
+impl LostJobs {
+    pub fn of_destroyed(profile: Profile) -> LostJobs {
+        match profile {
+            Profile::Sta1Classic => LostJobs::Refunded, // ?
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => LostJobs::RefundedIfPaidOnQueueing, // S
+            Profile::Native => LostJobs::Refunded, // ours
+        }
+    }
+
+    pub fn of_boarded(profile: Profile) -> LostJobs {
+        match profile {
+            // S; M in Armada II for a producer that is paid as the job starts.
+            Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
+                LostJobs::RefundedIfPaidOnQueueing
+            }
+            Profile::Native => LostJobs::Forfeited, // ours
+        }
+    }
+
+    /// Whether a producer of this kind gives its paid jobs back. `paid_on_queueing`: its `Features::pay_on_queue`.
+    pub fn gives_back(self, paid_on_queueing: bool) -> bool {
+        match self {
+            LostJobs::Refunded => true,
+            LostJobs::RefundedIfPaidOnQueueing => paid_on_queueing,
+            LostJobs::Forfeited => false,
         }
     }
 }

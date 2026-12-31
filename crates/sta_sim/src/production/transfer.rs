@@ -55,7 +55,7 @@ impl Production {
             let def = db?.unit(deploy.def)?;
             if deploy.paid {
                 plan.credit(&mut balance, unit.owner, &eco.build_cost(unit.owner, &def.build.cost), true)?;
-                plan.owe_crew(unit.owner, crew_rules?.charge.of_build(def))?;
+                plan.owe_crew(unit.owner, crew_rules?.charge.of_build(def, eco.uses_crew(unit.owner)))?;
             }
         }
         for (child, weld) in self.welds.iter().filter(|(_, w)| w.builder == id) {
@@ -86,7 +86,7 @@ impl Production {
             let prepaid = db?.unit_features(db?.unit(unit.def)?).pay_on_queue;
             plan.credit(&mut balance, unit.owner, &eco.build_cost(unit.owner, &def.build.cost), prepaid)?;
             if prepaid {
-                plan.owe_crew(unit.owner, crew_rules?.charge.of_build(def))?;
+                plan.owe_crew(unit.owner, crew_rules?.charge.of_build(def, eco.uses_crew(unit.owner)))?;
             }
             plan.children.push(child);
         }
@@ -96,7 +96,8 @@ impl Production {
         for (child, link) in self.research.iter() {
             if link.station != id { continue; }
             let yard = units.get(child)?;
-            if !db?.unit(yard.def).is_some_and(|u| u.class.0 == "shipyard") { continue; }
+            // One that stays with the old owner keeps its jobs.
+            if !db?.unit(yard.def).is_some_and(|u| u.class.0 == "shipyard" && !u.fleet_policy.keep_research) { continue; }
             if yard.owner != unit.owner { return None; }
             self.check_transfer_queue(db, crew_rules, eco, yard, &mut plan, &mut balance)?;
             plan.attached_yards.push(child);
@@ -146,7 +147,7 @@ impl Production {
             };
             plan.credit(balance, unit.owner, &eco.build_cost(unit.owner, &def.build.cost), refundable)?;
             if refundable {
-                plan.owe_crew(unit.owner, crew_rules?.charge.of_build(def))?;
+                plan.owe_crew(unit.owner, crew_rules?.charge.of_build(def, eco.uses_crew(unit.owner)))?;
             }
         }
         Some(())
@@ -177,8 +178,8 @@ impl Production {
     }
 }
 
-/// A yard's queue taken out for a capture (SIM-46): the boarders' capture loses
-/// it with no refund (measured); put back when the transfer is refused.
+/// A producer's queue taken out without a refund (SIM-46), see [`super::rules::LostJobs`]; put back when the boarders'
+/// transfer is refused.
 pub(crate) struct ForfeitedQueue(Option<Vec<super::Item>>);
 
 impl Production {
@@ -191,7 +192,7 @@ impl Production {
         Some(queue)
     }
 
-    pub(crate) fn take_queue_for_capture(&mut self, id: EntityId) -> ForfeitedQueue {
+    pub(crate) fn take_queue(&mut self, id: EntityId) -> ForfeitedQueue {
         ForfeitedQueue(self.lose_queue(id))
     }
 

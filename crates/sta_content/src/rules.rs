@@ -2919,13 +2919,15 @@ impl Rules {
                 .seat_races
                 .iter()
                 .map(|(k, r)| {
-                    let row = format!("{}:{}:{}", quoted(k), crate::digest::fixed_text(r.officer_multiplier), crate::digest::fixed_text(r.latinum_scale));
-                    // Appended only when set, so rules without `uses<resource>` flags keep their text.
+                    let mut row = format!("{}:{}:{}", quoted(k), crate::digest::fixed_text(r.officer_multiplier), crate::digest::fixed_text(r.latinum_scale));
+                    // Appended only when set, so rules without the `uses…` flags keep their text.
                     if r.unused.contains(&true) {
-                        format!("{row}:unused={}", r.unused.map(|u| if u { '1' } else { '0' }).iter().collect::<String>())
-                    } else {
-                        row
+                        row.push_str(&format!(":unused={}", r.unused.map(|u| if u { '1' } else { '0' }).iter().collect::<String>()));
                     }
+                    if r.crew_free {
+                        row.push_str(":crew-free");
+                    }
+                    row
                 })
                 .collect::<Vec<_>>();
             out.push(DigestEntry::new("race:seat-rules", format!("[{}]", rows.join(","))));

@@ -6,7 +6,7 @@ use sta_content::{ContentDb, WeaponDef, lifecycle::{ReplaceClass, ReplaceDef}};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Tick, Vec3};
 
 use crate::{Sim, SimEvent, command::{Order, Target}, specials::{SpecialKind, specials_indexed}, view::UnitFlags};
-use crate::production::site;
+use crate::production::{afford, rules::{PriceTest, taken}, site};
 use crate::ship_log::LogEntry;
 use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
 
@@ -1013,7 +1013,8 @@ impl Sim {
         let energy = if charged { current_energy - weapon.energy_cost } else { current_energy };
         // Both hooks test the special energy before the resources and refuse a short one silently.
         let says_refusal = says_refusal && energy >= Fixed::ZERO;
-        let first_lack = |officers_short| crate::production::afford::start_shortfall(&stock, &costs, officers_short, crew_short);
+        let price = PriceTest::of_weapon(db.profile());
+        let first_lack = |officers_short| afford::start_shortfall(price, &stock, &costs, officers_short, crew_short);
         if let Some(n) = rule.required_officers.filter(|&n| n != 0)
             && let Some(cap) = self.officer_limit(source.owner)
         {
@@ -1049,8 +1050,7 @@ impl Sim {
             return false;
         }
         // `charged` covers every manual activation, so its energy test is the one above.
-        if charged && energy < Fixed::ZERO || manual && (costs.iter().zip(&stock).any(|(&cost, &balance)| cost > balance)
-            || crew_short)
+        if charged && energy < Fixed::ZERO || manual && (afford::first_short(price, &stock, &costs).is_some() || crew_short)
         {
             if says_refusal && let Some(shortage) = first_lack(false) {
                 self.events.push(SimEvent::StartRefused { by: id, shortage });
@@ -1213,7 +1213,7 @@ impl Sim {
         }
         if manual {
             for (slot, cost) in costs.into_iter().enumerate() {
-                if cost != Fixed::ZERO { self.economy.spend(source.owner, slot as u8, cost); }
+                if cost != Fixed::ZERO { self.economy.spend(source.owner, slot as u8, taken(stock.get(slot).copied().unwrap_or(Fixed::ZERO), cost)); }
             }
             // The Fleet Operations hooks give a negative `CrewCost` back through the team crew
             // add, which keeps to the team's crew capacity (read from the hooks, static).
