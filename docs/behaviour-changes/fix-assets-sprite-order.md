@@ -1,4 +1,4 @@
-# PR #0: The race's interface table wins over the common one
+# PR #3005: The race's interface table wins over the common one
 
 Evidence grade: measured (stock Armada II, Roots and Armada I: tables of our own with a name in both files); read from the executable, static (Fleet Operations runs Armada II's code here, no change found in the hook library).
 
