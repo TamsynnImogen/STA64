@@ -703,6 +703,8 @@ impl Sim {
             CommandKind::Reserve(id) => return self.reserve_craft(c.player, *id),
             // Only a computer player blows its own craft up like this (`spawn`).
             CommandKind::Scuttle(id) => return self.scuttle_craft(c.player, *id),
+            // A player left for good: the seat is a computer's from here on (`ai_team`).
+            CommandKind::ComputerTakesOver => return self.computer_takes_over(c.player),
             CommandKind::Edit(e) => {
                 return match self.economy.apply_edit(c.player, e) {
                     Some(ok) => ok,
