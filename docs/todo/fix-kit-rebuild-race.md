@@ -1,4 +1,4 @@
-# A failed command no longer closes the game (PR #0000)
+# A failed command no longer closes the game (PR #2997)
 
 ## Follow-ups
 
