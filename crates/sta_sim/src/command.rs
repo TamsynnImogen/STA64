@@ -716,7 +716,7 @@ pub enum Edit {
     /// orbit ([`crate::production`], `orbit`). Rejected for anything but a live orbital station
     /// on a planet's orbit. SCRIPT/BENCH only. Appended tag 74.
     OrbitBearing(EntityId, Fixed),
-    /// A mission's write of an engine field no STA64 rule reads yet (the Roots loader's
+    /// A mission's write of an engine field of one object (the Roots loader's
     /// `Wormhole.name`, `PlanetMiningBase.numberOfHoldingBeams` and `Nebula.allowConstruction`),
     /// kept, saved and read back ([`crate::mission_objects`]). Rejected for a unit of another
     /// class and for anything gone or dying. SCRIPT/BENCH only. Appended tag 75.
@@ -808,8 +808,8 @@ pub enum FreighterHold {
 /// What an [`Edit::BuildQueue`] does (appended variants only).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BuildQueueEdit {
-    /// Append an item through the producer's ordinary queue rules, charging nothing more than
-    /// queueing does.
+    /// Append an item while the queue is under its cap: no other check of a player's order, and
+    /// no charge before the item starts.
     Push(ContentKey),
     /// Take the first entry off the list, refunding nothing.
     Pop,

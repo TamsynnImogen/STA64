@@ -10,7 +10,9 @@
 //!
 //! STA64 keeps a field's start tick and its end tick ([`super::Effect`]); a storm's hold is what
 //! its life leaves after growing and shrinking ([`storm_hold`]), so a write moves the end tick
-//! and needs no state of its own.
+//! and needs no state of its own. A ball no special weapon made lives by the expiry its class gives it
+//! ([`crate::start_effects`]); reads and writes go there. A storm no special weapon made has no life in STA64 yet
+//! (interim: the engine runs every storm through the same phases) and so no row.
 
 use sta_content::stock_special::{FieldKind, StockSpecial, StormGrowth};
 use sta_content::{A2Effect, ContentDb};
@@ -122,10 +124,25 @@ impl Specials {
 }
 
 impl Sim {
+    /// Every storm and ball with a life: those special weapons made and the balls their class times, ascending id.
+    pub(crate) fn mission_field_rows(&self, db: &ContentDb) -> Vec<FieldRow> {
+        let mut rows = self.specials.field_rows(db, &self.units, self.clock);
+        rows.extend(self.balls_timed_by_class(db).into_iter().map(|(id, left)| FieldRow {
+            id,
+            kind: RowKind::UtritiumBall,
+            state: 0,
+            time_left: seconds(left),
+            owner: None,
+        }));
+        rows.sort_by_key(|r| r.id);
+        rows.dedup_by_key(|r| r.id);
+        rows
+    }
+
     /// `Edit::FieldTimeLeft`: a ball's life becomes `seconds` from now (at or below zero it goes
     /// at the next step); a storm that grows or holds holds `seconds` more (at least none), from
     /// the end of its growth while it grows. False for a storm that shrinks and for anything but
-    /// a live storm or ball a special weapon made.
+    /// a live ball or a live storm a special weapon made.
     pub(crate) fn edit_field_time_left(&mut self, id: EntityId, seconds: Fixed) -> bool {
         let Some(db) = self.content.clone() else { return false };
         if !self.units.get(id).is_some_and(|u| !u.flags.contains(UnitFlags::DYING)) {
@@ -134,7 +151,7 @@ impl Sim {
         let now = self.clock;
         let storm = self.units.get(id).and_then(|u| db.unit(u.def)).and_then(|d| d.special_hazard).and_then(|h| h.storm);
         let Some(effect) = self.specials.a2.effects.iter_mut().find(|e| e.target == id && field(&db, e).is_some()) else {
-            return false;
+            return self.time_ball(&db, id, steps(seconds));
         };
         let Some((kind, started)) = field(&db, effect) else { return false };
         let left = steps(seconds);

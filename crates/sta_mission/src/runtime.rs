@@ -868,7 +868,6 @@ impl Controller for MissionRuntime {
             c.fresh = ids.iter().copied().filter(|id| !c.seen.contains(id)).collect();
             c.seen.extend(ids);
             api::note_replacements(&mut c);
-            api::note_built(&mut c);
             api::note_class_labels(&mut c);
             local_seat = c.seat;
         }

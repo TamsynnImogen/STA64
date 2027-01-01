@@ -61,6 +61,7 @@ impl Sim {
         sim.economy.set_unit_cost(crate::ai_handicap::unit_cost(&s.content, &s.options));
         sim.production.set_build_time(Some(&s.content), s.options.build_time_counted(&s.content));
         sim.economy.set_mining_difficulty(crate::economy::mining_difficulty(s));
+        sim.subsystems.set_difficulty(crate::combat::difficulty::rows(s));
         sim.content = Some(Arc::clone(&s.content));
         if s.content.profile() == sta_content::Profile::Sta1Classic {
             sim.victory.armada_one = s.options.armada_one_diplomacy.map(crate::victory::ArmadaOneVictory::new);
@@ -574,6 +575,7 @@ impl Sim {
         self.script_objects.forget(id);
         self.craft_systems.forget(id);
         self.script_draw.forget(id);
+        self.last_races.forget(id);
         self.economy.remove_trade_entity(&mut self.units, id);
         self.production.remove_rally_entity(id);
         // A construction site goes with its builder, whatever took that: the originals delete the placeholder
@@ -584,6 +586,8 @@ impl Sim {
             }
         }
         self.production.clear_officer_upgrades(id);
+        // After its welds: a stopped one is remembered by its rig.
+        self.production.forget_memory(id);
         // A pod that loses its station explodes (read from the executable, static), whatever
         // took the station.
         for pod in self.production.remove_research_entity(id) {

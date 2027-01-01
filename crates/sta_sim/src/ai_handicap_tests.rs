@@ -116,15 +116,31 @@ fn the_engine_handicaps_apply_when_the_header_has_none() {
 }
 
 #[test]
-fn armada_one_and_native_take_no_handicap() {
-    for profile in [Profile::Sta1Classic, Profile::Native] {
-        let db = content(profile, HEADER);
-        let sim = Sim::from_setup(&setup(&db, MapDef::empty(), GameOptions::default()));
-        for seat in [EASY, MEDIUM, HARD] {
-            assert_eq!(ticks(&sim, "cruiser", seat), ticks(&sim, "cruiser", HUMAN), "{profile:?}");
-            assert_eq!(cost(&sim, "cruiser", seat), cost(&sim, "cruiser", HUMAN), "{profile:?}");
-        }
+fn native_takes_no_handicap() {
+    let db = content(Profile::Native, HEADER);
+    let sim = Sim::from_setup(&setup(&db, MapDef::empty(), GameOptions::default()));
+    for seat in [EASY, MEDIUM, HARD] {
+        assert_eq!(ticks(&sim, "cruiser", seat), ticks(&sim, "cruiser", HUMAN));
+        assert_eq!(cost(&sim, "cruiser", seat), cost(&sim, "cruiser", HUMAN));
     }
+}
+
+/// Armada I: one factor on time and cost for the medium and the hard level, none for the easy one and none in a
+/// scripted mission; the Armada II family's keys change nothing.
+#[test]
+fn armada_one_computers_build_faster_and_cheaper_by_one_factor_outside_missions() {
+    let header = format!("{HEADER}float MEDIUM_AI_COST_AND_SPEED_HANDICAP = 0.3;\n");
+    let db = content(Profile::Sta1Classic, &header);
+    let sim = Sim::from_setup(&setup(&db, MapDef::empty(), GameOptions::default()));
+    let (_, hard) = sta_content::CfgRules::DEFAULT_AI_COST_AND_SPEED;
+    assert_eq!([HUMAN, EASY, MEDIUM].map(|seat| ticks(&sim, "cruiser", seat)), [600, 600, 180]);
+    assert_eq!([HUMAN, EASY, MEDIUM].map(|seat| cost(&sim, "outpost", seat)[0]), [41, 41, 12], "12.3, truncated");
+    assert_eq!(ticks(&sim, "cruiser", HARD), sta_core::seconds_to_ticks(f64::from(20.0 * hard)));
+    assert_eq!(cost(&sim, "outpost", HARD)[0], (41.0 * hard) as i64);
+    let back = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&db))).unwrap();
+    assert_eq!((back.digest(), ticks(&back, "cruiser", MEDIUM)), (sim.digest(), 180));
+    let mission = Sim::from_setup(&setup(&db, mission_map(), GameOptions::default()));
+    assert_eq!((ticks(&mission, "cruiser", HARD), cost(&mission, "outpost", HARD)[0]), (600, 41));
 }
 
 #[test]
@@ -426,7 +442,7 @@ fn a_missions_own_computer_teams_take_the_level_of_their_start_location() {
 }
 
 #[test]
-fn start_location_levels_change_nothing_in_armada_one_and_native() {
+fn a_missions_start_location_levels_change_nothing_in_armada_one_and_native() {
     for profile in [Profile::Sta1Classic, Profile::Native] {
         let db = content(profile, HEADER);
         let sim = mission_seats(&db, GameOptions::default());
