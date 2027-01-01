@@ -183,6 +183,7 @@ impl Pools {
 }
 
 impl WorldSource for Pools {
+    sta_sim::stateless_source!(movement_plan path_debug placement_edits production_view cargo_view node_view recycle_view weapon_waits impulse_caps snapshot);
     fn step(&mut self, c: &[sta_sim::command::Command]) -> TickOutput {
         self.tick += 1;
         let mut o = self.inner.step(c);

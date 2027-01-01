@@ -206,6 +206,7 @@ mod tests {
     struct Frozen(std::sync::Arc<sta_sim::WorldView>);
 
     impl sta_sim::WorldSource for Frozen {
+        sta_sim::stateless_source!();
         fn step(&mut self, _: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
             sta_sim::TickOutput { view: self.0.clone(), events: vec![] }
         }

@@ -10,6 +10,7 @@ struct Still {
 }
 
 impl WorldSource for Still {
+    sta_sim::stateless_source!(movement_plan path_debug placement_edits production_view cargo_view node_view system_view weapon_waits impulse_caps snapshot);
     fn view(&self) -> Arc<WorldView> {
         self.view.clone()
     }
