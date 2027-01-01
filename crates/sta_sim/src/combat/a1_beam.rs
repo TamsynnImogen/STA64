@@ -17,13 +17,12 @@ pub(crate) struct BeamAim {
 }
 
 impl BeamAim {
+    /// `source`: the node of mount `mount` the beam starts at, in the attacker's model space. The beam keeps it
+    /// for its life and follows it.
     pub(super) fn new(
-        attacker: &Entity, def: &UnitDef, mount: usize,
+        attacker: &Entity, mount: usize, source: Vec3,
         victim: &Entity, victim_def: Option<&UnitDef>, location: Option<A1Location>,
     ) -> Option<Self> {
-        let origins = &def.a1_beam_hardpoints.origins;
-        let source = origins.binary_search_by_key(&mount, |&(index, _)| index)
-            .map_or(Vec3::ZERO, |index| origins[index].1);
         let start = attached(attacker, source);
         let target = victim_def.zip(location).and_then(|(def, loc)| {
             // Hull and critical hits aim at the model root: Armada I reads

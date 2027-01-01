@@ -659,9 +659,11 @@ pub(crate) fn attack_range(db: &ContentDb, def: &UnitDef) -> Option<Fixed> {
 }
 
 /// Whether `t` lies beyond weapons of `range` on `u`: the weapons' own reach under
-/// `fire_reach_radii`, else centre to centre on the map plane.
+/// `fire_reach_radii`, what their nodes reach in Armada I, else centre to centre on the map plane.
 pub(crate) fn out_of_reach(db: &ContentDb, u: &Entity, t: &Entity, range: Fixed) -> bool {
-    if db.features().fire_reach_radii {
+    if let Some(reached) = crate::combat::fire_node::a_node_reaches(db, u, t, false) {
+        !reached
+    } else if db.features().fire_reach_radii {
         !crate::combat::weapons::in_fire_reach(db, u, t, range)
     } else {
         let (dx, dz) = (u.pos.x - t.pos.x, u.pos.z - t.pos.z);
@@ -685,6 +687,9 @@ pub(crate) fn engages_alone(db: &ContentDb, def: &UnitDef) -> bool {
             crate::combat::weapons::attacks_units(w) && w.resource.is_none()
         })
 }
+
+/// How near its goal an Armada I craft that closes in for a node counts as there (STA64's choice).
+const ARRIVED: Fixed = Fixed::from_int(5);
 
 /// Gap kept to the target's surface by the goal point (`sk_ATTACK_BUFFER`,
 /// read from the executable, static).
@@ -1012,10 +1017,10 @@ impl Sim {
                 }
             }
             let job = self.scripted.job(id);
+            let tactical = matches!(job, Some(crate::orders::Job::TacticalAttack | crate::orders::Job::AttackAny));
             let a1_band = (armada_one && !matches!(job, Some(crate::orders::Job::SearchAndDestroy))
                 && crate::kinematics::a1::params(&db, u.def).is_some()).then(|| {
                 use crate::combat::ordnance_motion::{difference, length};
-                let tactical = matches!(job, Some(crate::orders::Job::TacticalAttack | crate::orders::Job::AttackAny));
                 // The common target record supplies half the target radius on the craft approach.
                 let distance = length(difference(t.pos, u.pos)) - r_own - r_t / Fixed::from_int(2);
                 (distance, crate::orders::a1_attack_range(&db, def, tactical))
@@ -1033,7 +1038,15 @@ impl Sim {
             // Armada II family: a planet across the line from the attacker's centre to the target
             // keeps it closing, whatever the distance (read from the executable, static).
             let blocked = planets.block(u.pos, t.pos, t.id);
-            let closer = a1_band.map_or(d > w - buffer - r_t || out_of_reach || blocked, |(distance, range)| {
+            // Armada I: a craft whose stopping distance leaves every node short of the target closes in until one
+            // reaches, but no nearer than the goal it is given below; there it rests and faces the target, silent
+            // or not. STA64's own (`docs/DIFFERENCES.md`).
+            let node_reaches = crate::combat::fire_node::a_node_reaches(&db, u, t, a1_band.is_some() && tactical);
+            let short = match node_reaches {
+                Some(reached) => !reached && centre > r_t + r_own + goal_gap() + ARRIVED,
+                None => a1_band.is_none() && out_of_reach,
+            };
+            let closer = short || a1_band.map_or(d > w - buffer - r_t || blocked, |(distance, range)| {
                 distance > range - Fixed::from_int(50)
             });
             // The missile controller always moves to its own goal. The commanded special-weapon task

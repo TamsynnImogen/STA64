@@ -1,4 +1,4 @@
-//! Build node defaults (Armada II family): an absent `buildHardpoint` tries the engine's default
+//! Build node defaults (every original game): an absent `buildHardpoint` tries the engine's default
 //! node, and a node the model lacks (or an empty value) puts new units ahead of the producer,
 //! not at its centre. Synthetic fixtures only.
 
@@ -8,6 +8,7 @@ use sta_content::{ContentDb, Fixed, LaunchPoint, OdfIndex, Profile};
 use sta_vfs::Vfs;
 
 const A2_FAMILY: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+const ORIGINALS: [Profile; 5] = [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
 
 fn s(out: &mut Vec<u8>, t: &str) {
     out.extend_from_slice(&(t.len() as u16).to_le_bytes());
@@ -119,7 +120,7 @@ fn centre(l: &LaunchPoint) {
 
 #[test]
 fn absent_key_tries_the_default_node() {
-    for p in A2_FAMILY {
+    for p in ORIGINALS {
         let (l, _) = yard("default", p, "", &[("hp01", 50.0), ("hp02", 70.0)]);
         assert_eq!(l.node.as_deref(), Some("hp01"), "{p:?}");
         assert_eq!(l.offset, (Fixed::ZERO, Fixed::from_int(100)), "{p:?}");
@@ -128,7 +129,7 @@ fn absent_key_tries_the_default_node() {
 
 #[test]
 fn a_named_node_still_wins_over_the_default() {
-    for p in A2_FAMILY {
+    for p in ORIGINALS {
         let (l, _) = yard("named", p, "buildHardpoint = \"hp02\"", &[("hp01", 50.0), ("hp02", 70.0)]);
         assert_eq!(l.node.as_deref(), Some("hp02"), "{p:?}");
         assert_eq!(l.offset.1, Fixed::from_int(140), "{p:?}");
@@ -137,7 +138,7 @@ fn a_named_node_still_wins_over_the_default() {
 
 #[test]
 fn a_missing_default_node_puts_the_unit_ahead() {
-    for p in A2_FAMILY {
+    for p in ORIGINALS {
         let (l, r) = yard("nodefault", p, "", &[("hp02", 70.0)]);
         ahead(&l, r);
     }
@@ -145,7 +146,7 @@ fn a_missing_default_node_puts_the_unit_ahead() {
 
 #[test]
 fn a_named_node_the_model_lacks_puts_the_unit_ahead() {
-    for p in A2_FAMILY {
+    for p in ORIGINALS {
         let (l, r) = yard("missing", p, "buildHardpoint = \"hp99\"", &[("hp01", 50.0)]);
         ahead(&l, r);
     }
@@ -153,21 +154,20 @@ fn a_named_node_the_model_lacks_puts_the_unit_ahead() {
 
 #[test]
 fn an_empty_value_puts_the_unit_ahead_even_with_the_default_node() {
-    for p in A2_FAMILY {
+    for p in ORIGINALS {
         let (l, r) = yard("empty", p, "buildHardpoint = \"\"", &[("hp01", 50.0)]);
         ahead(&l, r);
     }
 }
 
 #[test]
-fn native_and_armada_one_keep_the_centre_fallback() {
-    for p in [Profile::Native, Profile::Sta1Classic] {
-        centre(&yard("n_absent", p, "", &[("hp01", 50.0)]).0);
-        centre(&yard("n_missing", p, "buildHardpoint = \"hp99\"", &[("hp01", 50.0)]).0);
-        centre(&yard("n_empty", p, "buildHardpoint = \"\"", &[("hp01", 50.0)]).0);
-        let (l, _) = yard("n_named", p, "buildHardpoint = \"hp01\"", &[("hp01", 50.0)]);
-        assert_eq!(l.node.as_deref(), Some("hp01"), "{p:?}");
-    }
+fn native_keeps_the_centre_fallback() {
+    let p = Profile::Native;
+    centre(&yard("n_absent", p, "", &[("hp01", 50.0)]).0);
+    centre(&yard("n_missing", p, "buildHardpoint = \"hp99\"", &[("hp01", 50.0)]).0);
+    centre(&yard("n_empty", p, "buildHardpoint = \"\"", &[("hp01", 50.0)]).0);
+    let (l, _) = yard("n_named", p, "buildHardpoint = \"hp01\"", &[("hp01", 50.0)]);
+    assert_eq!(l.node.as_deref(), Some("hp01"));
 }
 
 /// The class sphere centre height of a station of `class` with `extra` ODF lines, on the model of

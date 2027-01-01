@@ -130,7 +130,7 @@ fn ticks(seconds: Fixed) -> u64 {
 }
 
 /// Where a shot from `mount` of `shooter` starts and how it flies. `node`: the node it leaves
-/// from (`fire_node`, the Armada II family), which is its start in every case.
+/// from (`fire_node`, the original games), which is its start in every case.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn launch(
     db: &ContentDb, w: &WeaponDef, shooter: &Entity, mount: usize, target: &Entity, tick: u64,

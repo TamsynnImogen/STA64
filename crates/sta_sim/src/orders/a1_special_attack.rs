@@ -394,10 +394,15 @@ impl Sim {
     }
 
     fn a1_script_special<'a>(&self, db: &'a ContentDb, id: EntityId, slot: u8) -> Option<&'a WeaponDef> {
+        self.mounted_script_special(db, id, slot).map(|(_, weapon)| weapon)
+    }
+
+    /// The special with its mount.
+    fn mounted_script_special<'a>(&self, db: &'a ContentDb, id: EntityId, slot: u8) -> Option<(usize, &'a WeaponDef)> {
         let def = db.unit(self.units.get(id)?.def)?;
-        let (_, _, weapon) = crate::specials::with_assimilated(db, def, self.specials.assimilated(id))
+        let (mount, _, weapon) = crate::specials::with_assimilated(db, def, self.specials.assimilated(id))
             .nth(usize::from(slot))?;
-        (weapon.a1_special.is_some() || weapon.a2_special.is_some()).then_some(weapon)
+        (weapon.a1_special.is_some() || weapon.a2_special.is_some()).then_some((mount, weapon))
     }
 
     fn live_special_target(&self, id: EntityId) -> bool {
@@ -406,7 +411,7 @@ impl Sim {
 
     pub(super) fn step_a1_special_attack(&mut self, db: &ContentDb, id: EntityId) {
         let Some(SpecialAttack { slot, target, weapon, detour }) = self.scripted.special_attacks.get(id).copied() else { return };
-        let Some(weapon) = self.a1_script_special(db, id, slot).filter(|w| w.key == weapon) else {
+        let Some((mount, weapon)) = self.mounted_script_special(db, id, slot).filter(|(_, w)| w.key == weapon) else {
             self.finish_a1_special_attack(id);
             return;
         };
@@ -415,6 +420,12 @@ impl Sim {
         if self.fleet_cease_fire() && !weapon.fleet_policy.override_cease_fire {
             self.finish_a1_special_attack(id);
             self.set_target(id, None);
+            return;
+        }
+        // Its model has none of the weapon's nodes: it would close in for ever.
+        let never = |def: &sta_content::UnitDef| crate::specials::nodes::never_reaches(db, def, mount);
+        if target != Target::None && self.units.get(id).and_then(|u| db.unit(u.def)).is_some_and(never) {
+            self.finish_a1_special_attack(id);
             return;
         }
         let at = match target {
@@ -468,7 +479,8 @@ impl Sim {
         let out_of_reach = if commanded {
             !self.a2_special_in_reach(db, id, slot, target)
         } else {
-            at.is_some_and(|at| self.units.get(id).is_some_and(|unit| !crate::specials::a1::in_range(unit.pos, at, weapon.range)))
+            at.is_some_and(|at| self.units.get(id).is_some_and(|unit| db.unit(unit.def).is_some_and(|def|
+                !crate::specials::nodes::reaches(db, unit, def, mount, weapon, at, || crate::specials::a1::in_range(unit.pos, at, weapon.range)))))
         };
         let Some(unit) = self.units.get(id) else { return };
         if let Some(at) = at.filter(|_| unit.kind == EntityKind::Craft && unit.mobile()

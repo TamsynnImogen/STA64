@@ -631,10 +631,6 @@ impl ContentDb {
                 _ => None,
             }
         }).collect();
-        let a1_phasers = self.defs.iter().filter(|(_, def)| {
-            matches!(def, Def::Weapon(w) if self.profile == Profile::Sta1Classic
-                && w.kind == crate::WeaponKind::Beam && w.class.0 == "phaser" && w.duration > 0)
-        }).map(|(name, _)| name.clone()).collect();
         // First: the build launch reads each unit's class radius.
         let mut warnings = crate::launch::attach_radii(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }), self.profile);
         warnings.extend(crate::launch::attach(
@@ -642,7 +638,6 @@ impl ContentDb {
             self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }),
             &gate_weapons,
             &torpedo_weapons,
-            &a1_phasers,
             self.profile,
         ));
         crate::model_sphere::attach(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }));
@@ -3218,16 +3213,15 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                 if era >= ContentEra::PreA1BlackHolePathing && db.profile == Profile::Sta1Classic {
                     let beam = &u.a1_beam_hardpoints;
                     let groups = beam.systems.iter();
-                    if !beam.origins.is_empty() || groups.clone().any(|group| !group.is_empty()) {
+                    if groups.clone().any(|group| !group.is_empty()) {
                         let mut entry = Canon::new();
-                        entry.list("origins", beam.origins.iter().map(|&(mount, at)| format!("[{mount},{}]", vector(at))));
                         entry.list("targets", groups.map(|points| {
                             format!("[{}]", points.iter().copied().map(vector).collect::<Vec<_>>().join(","))
                         }));
                         out.push(DigestEntry::new(digest::key("a1-beam-hardpoints:", name), entry.finish()));
                     }
                 }
-                if era == ContentEra::Current && db.profile.is_armada2() && !u.hit_hardpoints.is_empty() {
+                if era == ContentEra::Current && crate::target_hardpoints::fires_from_listed_nodes(db.profile) && !u.hit_hardpoints.is_empty() {
                     let hit = &u.hit_hardpoints;
                     let mut entry = Canon::new();
                     entry.list("origins", hit.origins.iter().map(|(mount, nodes)| {

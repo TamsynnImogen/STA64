@@ -42,12 +42,26 @@ impl DockFrame {
         }
     }
 
+    /// The repair node's place and facing in the yard's own frame. A model without the named node gets one
+    /// straight ahead, 1.5 times the yard's class radius from its origin (every original game; read from the
+    /// executables, static).
+    fn node_of(bay: &UnitDef) -> Option<(Vec3, Vec3)> {
+        match bay.repair_attachment {
+            Some(node) => Some((scale_position(node.origin, bay.scale), node.axes[2])),
+            None if bay.class_radius() > Fixed::ZERO => Some((
+                Vec3 { z: bay.class_radius() * Fixed::from_f64(1.5), ..Vec3::ZERO },
+                Vec3 { z: Fixed::ONE, ..Vec3::ZERO },
+            )),
+            None => None,
+        }
+    }
+
     fn behind_hardpoint(yard: &Entity, bay: &UnitDef, craft: &UnitDef, waiting: Fixed) -> Option<Self> {
         use crate::group::{rotate_offset, unit_vec_xz};
-        let node = bay.repair_attachment?;
-        let forward = rotate_offset(node.axes[2], yard.heading);
+        let (local, forward) = Self::node_of(bay)?;
+        let forward = rotate_offset(forward, yard.heading);
         let heading = unit_vec_xz(forward.x, forward.z).unwrap_or(yard.heading);
-        let origin = add(yard.pos, rotate_offset(scale_position(node.origin, bay.scale), yard.heading));
+        let origin = add(yard.pos, rotate_offset(local, yard.heading));
         // The absent clearance is interim.
         let point = sub(origin, mul(forward, bay.stats.docking_buffer.unwrap_or(ABSENT_DOCKING_BUFFER)));
         let span = bay.class_radius() + craft.class_radius() + length(sub(point, yard.pos)) + Fixed::from_int(25);
@@ -59,15 +73,7 @@ impl DockFrame {
     }
 
     fn beside_hardpoint(side: i32, yard: &Entity, bay: &UnitDef, craft: &UnitDef, waiting: Fixed) -> Option<Self> {
-        // A model without the named node gets one straight ahead, 1.5 times the
-        // yard's class radius from its origin (read from the executable, static).
-        let (local, forward) = match bay.repair_attachment {
-            Some(node) => (scale_position(node.origin, bay.scale), node.axes[2]),
-            None if bay.class_radius() > Fixed::ZERO => (Vec3 {
-                z: bay.class_radius() * Fixed::from_f64(1.5), ..Vec3::ZERO
-            }, Vec3 { z: Fixed::ONE, ..Vec3::ZERO }),
-            None => return None,
-        };
+        let (local, forward) = Self::node_of(bay)?;
         let bounds = craft.repair_bounds.map_or(DockBounds { min: Vec3::ZERO, max: Vec3::ZERO }, |b| DockBounds {
             min: scale_position(b.min, craft.scale),
             max: scale_position(b.max, craft.scale),

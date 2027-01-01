@@ -27,6 +27,10 @@
 //!   the game then does is not measured): the gained weapon takes an empty list and never
 //!   fires, the one rule below.
 //!
+//! - **Firing node (Armada I).** The listed node nearest the target's centre among those within
+//!   the weapon's range of it, measured from each node in space; no planet is asked. The reach
+//!   is not tested from the unit's centre at all. An empty list never fires, as in the Armada II
+//!   family (read from the executable, static; `sta_sim::combat::fire_node`).
 //! - **Firing node (Armada II family).** Each shot leaves from one node of the weapon's list:
 //!   of the names the model has, the nodes whose line to the target's centre no planet blocks,
 //!   the one nearest the target's centre, the first listed winning ties. Reach and arc are
@@ -85,9 +89,9 @@ impl AimLocation {
     }
 }
 
-/// An Armada II family unit's resolved nodes for hit locations, in scaled model space: the
-/// firing nodes of each weapon mount and, per hit location, the aim nodes of its list (names
-/// the model lacks dropped, `root` the origin). Filled when the content is loaded.
+/// A unit's resolved nodes, in scaled model space: the firing nodes of each weapon mount and, in
+/// the Armada II family, per hit location the aim nodes of its list (names the model lacks
+/// dropped, `root` the origin). Filled when the content is loaded.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HitHardpoints {
     /// Per authored weapon mount, its firing nodes in list order (every name of its
@@ -121,6 +125,17 @@ impl HitHardpoints {
 
     pub fn is_empty(&self) -> bool {
         !self.resolved && self.origins.is_empty() && self.extra_origins.is_empty() && self.locations.iter().all(Vec::is_empty)
+    }
+}
+
+/// Whether the weapons of `profile` fire from the nodes their `weaponHardpoints#` lists name and
+/// from nothing else: without one the model has, they never fire.
+pub fn fires_from_listed_nodes(profile: Profile) -> bool {
+    match profile {
+        // Read from the executables, static.
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Ours: a slot without names falls back to the model root.
+        Profile::Native => false,
     }
 }
 
@@ -161,7 +176,7 @@ pub fn extra_weapon_nodes(def: &UnitDef, profile: Profile) -> Vec<&str> {
 }
 
 /// The node names of authored mount `slot`, in list order: the whole `weaponHardpoints#`
-/// list, or its one node. Empty past the authored mounts, and in the Armada II family for a
+/// list, or its one node. Empty past the authored mounts, and in the original games for a
 /// slot without names (`UnitDef::mount_nodes` keeps its empty list).
 fn mount_nodes(def: &UnitDef, slot: usize) -> Vec<&str> {
     let listed = def.mount_nodes.iter().find(|(index, _)| *index as usize == slot).map(|(_, names)| names);
