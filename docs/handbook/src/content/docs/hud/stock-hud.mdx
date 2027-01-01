@@ -575,17 +575,18 @@ The race ODF's `interfaceSprites` selects a sprite table (and its includes,
 through the layered files). A name that both the race's table and the mount's
 global GUI sprite table define comes from the race's table, as in the original
 games (Armada I as well as the Armada II family, Fleet Operations and Roots);
-the global table supplies the names the race's table lacks. (One exception,
-as in the original: the icons of Armada I's three resource readouts take the
-global table's definition first. And three places still read the global table
-only in STA64: the objectives panel, the bridge scene and the marks drawn in
+the global table supplies the names the race's table lacks. (Three
+places still read the global table only in STA64: the objectives panel, the bridge scene and the marks drawn in
 the world, such as selection marks.) So a race that
 wants its own art for a name of the global table only has to define that name
 in its own table. Earlier STA64 versions took the global table's art and had a
 race key, `interfaceSpritesOverrideGlobal = 1`, to turn that round: the key is
 still accepted without a warning and has no effect, and it can be deleted.
 STA64 never scans other races' tables and never derives
-a file name from the race or config name. Missing art leaves a readable text
+a file name from the race or config name. Armada I draws the icons of its three
+separate resource readouts (`<name>Icon` in the layout file) in the player's
+map colour: the picture is multiplied by it, so a white or grey icon shows the
+pure colour. Missing art leaves a readable text
 button, not a crash. A menu button has no text: without an entry in either
 table it is blank, as in the original, but still works and has its tooltip. If
 the entry is there and its texture is not, STA64 uses the other table's entry

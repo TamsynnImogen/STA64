@@ -284,12 +284,34 @@ fn armada1_separate_panels_draw_three_readouts_with_live_values() {
     assert_eq!(resource_label(&mut app, 0).unwrap().1, "4000");
     assert_eq!(resource_label(&mut app, 1).unwrap().1, "7/100");
     // Three backgrounds and three icons are drawn as pictures.
-    use crate::render::gui_sprites::{GuiImage, GuiImageSource};
-    let sources: Vec<_> = app.world_mut().query::<&GuiImage>().iter(app.world()).map(|image| image.source).collect();
-    assert_eq!(sources.len(), 6);
-    // The icons take the common table's sprite before the race's, the backgrounds the race's first.
-    assert_eq!(sources.iter().filter(|s| **s == GuiImageSource::GuiCommonFirst).count(), 3);
-    assert_eq!(sources.iter().filter(|s| **s == GuiImageSource::Gui).count(), 3);
+    assert_eq!(app.world_mut().query::<&crate::render::gui_sprites::GuiImage>().iter(app.world()).count(), 6);
+}
+
+/// The three icons are multiplied by the local player's map colour and follow it; the backgrounds are not.
+#[test]
+fn the_icons_of_the_separate_readouts_take_the_local_players_map_colour() {
+    use crate::render::gui_sprites::{GuiImage, GuiImageDisplayTint};
+    use crate::shared::team_colours::{MapTeamColours, TeamColours};
+    let mut app = app_with_content_and_config(content(), single_file_config(A1_RESOURCES), crate::shared::ui_profile::UiProfile::Armada1);
+    let tints = |app: &mut App| -> Vec<[f32; 3]> {
+        app.update();
+        app.world_mut().query_filtered::<&GuiImageDisplayTint, With<info::ResourceIcon>>().iter(app.world()).map(|tint| tint.0).collect()
+    };
+    assert_eq!(tints(&mut app), [[1.0; 3]; 3], "no palette");
+    let local = app.world().resource::<HudFeed>().player;
+    let blue = Color::srgb(0.25, 0.5, 1.0);
+    let palette = TeamColours::default().with_local_colour(local, blue, &[local]);
+    app.insert_resource(palette.clone());
+    assert_eq!(tints(&mut app), [[0.25, 0.5, 1.0]; 3]);
+    app.insert_resource(palette.with_local_colour(local, Color::srgb(0.0, 0.75, 0.25), &[local]));
+    assert_eq!(tints(&mut app), [[0.0, 0.75, 0.25]; 3], "the player's colour changed");
+    // A map with a team table of its own: the entry of the marks, not the one of the hulls.
+    app.insert_resource(TeamColours(vec![("empty".into(), Color::BLACK), ("red".into(), Color::srgb(1.0, 0.0, 0.0)), ("blue".into(), blue)]));
+    app.insert_resource(MapTeamColours(vec![[2, 3]; 9]));
+    assert_eq!(tints(&mut app), [[0.25, 0.5, 1.0]; 3], "the map's own colour");
+    let backgrounds: Vec<_> = app.world_mut().query::<(&GuiImage, Has<GuiImageDisplayTint>)>().iter(app.world())
+        .filter(|(image, _)| image.names[0].starts_with("res_bg")).map(|(image, tinted)| (image.color, tinted)).collect();
+    assert_eq!(backgrounds, [(Color::WHITE, false); 3]);
 }
 
 /// With `STA64_TEST_A1_INSTALL=<Armada I root>`: every race's real GUI cfg draws the three
