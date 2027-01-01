@@ -92,7 +92,6 @@ The local player's race ODF selects both files, independently:
 ```ini title="race ODF"
 interfaceConfiguration = "my_race_gui.cfg"
 interfaceSprites       = "my_race_gui.spr"
-interfaceSpritesOverrideGlobal = 1   // optional: my_race_gui.spr beats the global table
 ```
 
 ## Reference
@@ -573,25 +572,32 @@ Armada I reads the same five keys; its buttons still use STA64's own colours.
 ### Sprites
 
 The race ODF's `interfaceSprites` selects a sprite table (and its includes,
-through the layered files). The mount's global GUI sprite table is searched
-first and the race's table second, and the first definition of a name wins, so
-a name both tables define comes from the global table, as in the original
-games (Armada I as well as the Armada II family); the race table supplies the
-names the global one lacks. A race that wants its own art for
-names the global table also defines sets `interfaceSpritesOverrideGlobal = 1`
-in its ODF: its table then wins for those names. The original engines do not
-read that key, so a mod that sets it still runs on them (with the global art).
+through the layered files). A name that both the race's table and the mount's
+global GUI sprite table define comes from the race's table, as in the original
+games (Armada I as well as the Armada II family, Fleet Operations and Roots);
+the global table supplies the names the race's table lacks. (Three
+places still read the global table only in STA64: the objectives panel, the bridge scene and the marks drawn in
+the world, such as selection marks.) So a race that
+wants its own art for a name of the global table only has to define that name
+in its own table. Earlier STA64 versions took the global table's art and had a
+race key, `interfaceSpritesOverrideGlobal = 1`, to turn that round: the key is
+still accepted without a warning and has no effect, and it can be deleted.
 STA64 never scans other races' tables and never derives
-a file name from the race or config name. Missing art leaves a readable text
+a file name from the race or config name. Armada I draws the icons of its three
+separate resource readouts (`<name>Icon` in the layout file) in the player's
+map colour: the picture is multiplied by it, so a white or grey icon shows the
+pure colour. Missing art leaves a readable text
 button, not a crash. A menu button has no text: without an entry in either
 table it is blank, as in the original, but still works and has its tooltip. If
-the entry is there and its texture is not, STA64 shows its plain button face
-(the original a white square). A mount or skin change invalidates cached art.
+the entry is there and its texture is not, STA64 uses the other table's entry
+of that name, and where that gives no picture either its plain button face (the
+original a white square). A mount or skin change invalidates cached art.
 
 Button art is looked up by a sprite id with a `b_` prefix, one per command.
 A special weapon's button is `b_` plus the weapon ODF's file name, point defence and cloaks
 included; without that picture it shows the weapon's name as text. (Native content may leave the
-`b_` out.) Build items try `b_` plus their model's base name, then the ODF stem; formations
+`b_` out.) Where a button has several ids, each is looked for in both tables
+before the next one. Build items try `b_` plus their model's base name, then the ODF stem; formations
 share one generic id. The ids STA64 has verified are listed in
 [GUI_BUTTON_SPRITES.md](https://github.com/TamsynnImogen/STA64/blob/main/docs/GUI_BUTTON_SPRITES.md).
 

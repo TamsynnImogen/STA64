@@ -94,7 +94,7 @@ fn local_race_skin_resets_between_matches_and_does_not_follow_selection() {
         .add_systems(Update, apply_race);
     app.insert_resource(LocalRace {
         name: "local".into(), interface: None,
-        interface_sprites: Some("authored.spr".into()), music: Vec::new(), sprites_override_global: false, button_sounds: None,
+        interface_sprites: Some("authored.spr".into()), music: Vec::new(), button_sounds: None,
     });
     app.update();
     assert_eq!(app.world().resource::<GuiSkin>().table.as_deref(), Some("authored.spr"));
@@ -102,20 +102,16 @@ fn local_race_skin_resets_between_matches_and_does_not_follow_selection() {
     app.update();
     assert_eq!(app.world().resource::<GuiSkin>().table.as_deref(), Some("authored.spr"));
     app.insert_resource(LocalRace {
-        name: "no_skin".into(), interface: None, interface_sprites: None, music: Vec::new(), sprites_override_global: false, button_sounds: None,
+        name: "no_skin".into(), interface: None, interface_sprites: None, music: Vec::new(), button_sounds: None,
     });
     app.update();
     assert_eq!(app.world().resource::<GuiSkin>().table, None);
     app.world_mut().resource_mut::<LocalRace>().interface_sprites = Some("second.spr".into());
     app.update();
     assert_eq!(app.world().resource::<GuiSkin>().table.as_deref(), Some("second.spr"));
-    app.world_mut().resource_mut::<LocalRace>().sprites_override_global = true;
-    app.update();
-    assert!(app.world().resource::<GuiSkin>().override_global);
     app.world_mut().remove_resource::<LocalRace>();
     app.update();
     assert_eq!(app.world().resource::<GuiSkin>().table, None);
-    assert!(!app.world().resource::<GuiSkin>().override_global, "no race resets the opt-in");
 }
 
 #[test]

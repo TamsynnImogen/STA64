@@ -267,9 +267,7 @@ fn installed_status_queue_and_cargo_render_and_clear() {
         .insert_resource(crate::ui::theme::Theme::from(profile))
         .insert_resource(UiScale(SIZE.y as f32 / 1080.0))
         .insert_resource(Mounted(vfs))
-        .insert_resource(GuiSkin {
-            table: Some("gui_federation.spr".into()), ..default()
-        })
+        .insert_resource(GuiSkin { table: Some("gui_federation.spr".into()) })
         .init_resource::<GuiSprites>()
         .insert_resource(config)
         .insert_resource(HudLayoutRes(super::super::HudLayout::new(
