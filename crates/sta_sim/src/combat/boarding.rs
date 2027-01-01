@@ -777,8 +777,8 @@ impl Sim {
     pub(crate) fn step_transport_attacks(&mut self, db: &ContentDb) -> Vec<EntityId> {
         let Some(rules) = TransportAttack::of(db.profile()) else { return Vec::new() };
         // The engine gives an idle craft that picks an enemy a plain attack order.
-        for (id, enemy) in self.watchdog.own_picks_rec() {
-            if self.weapons.attack_of(id) == Some(enemy) && self.attack_converts(db, id) {
+        for (id, pick) in self.watchdog.own_picks_rec() {
+            if self.weapons.attack_of(id) == Some(pick.enemy) && self.attack_converts(db, id) {
                 self.transports.attacks.insert(id);
             }
         }

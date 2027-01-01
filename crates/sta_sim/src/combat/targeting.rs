@@ -55,6 +55,7 @@ use super::rules::{self, ScoreAgainst, TargetChoice};
 use crate::event::SimEvent;
 use crate::relations::Side;
 use crate::view::UnitFlags;
+use crate::watchdog::OwnPick;
 use crate::world::{Entity, EntityKind, Fnv, Table};
 use crate::Sim;
 
@@ -489,8 +490,7 @@ impl Sim {
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
         let derelicts = Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
         let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.clock, self.bounds).shared;
-        // The units that take up a fight: whom each attacks, and whether that answers an attacker.
-        let mut orders: Vec<(EntityId, EntityId, bool)> = Vec::new();
+        let mut orders: Vec<(EntityId, OwnPick)> = Vec::new();
         let stock_gates = self.a2_gate_transit();
         for u in self.units.iter() {
             let Some(def) = db.unit(u.def) else { continue };
@@ -513,6 +513,8 @@ impl Sim {
                 && !self.production.is_turning(&db, &self.units, u.id)
                 && !self.economy.is_mining(u.id)
                 && !u.flags.contains(UnitFlags::WEAPONS_OFF)
+                && !self.specials.fights_on_orders_only(&db, u.id)
+                // Not even when it was hit itself (measured in Roots with scripted hits).
                 && !u.flags.contains(UnitFlags::CLOAKED)
                 && !u.flags.contains(UnitFlags::DYING);
             if !idle || (f.assist_high_autonomy_only && self.autonomy.levels(u.id)[0] < 2) {
@@ -538,49 +540,41 @@ impl Sim {
                 if let Some((_, by)) = self.engagement.hit.get(a.id)
                     && let Some(t) = self.units.get(*by).filter(|t| candidate(&db, u, t, dip, &self.perception, seen, None, derelicts) && !self.nebula_hides(&db, u, t) && !self.watchdog.given_up(u.id, t.id))
                 {
-                    pick = Some((t.id, true));
+                    pick = Some(OwnPick { enemy: t.id, named: true });
                     break;
                 }
                 if f.assist_on_ally_fire && self.engagement.fired.get(a.id).is_some() {
                     let reach = def.sensor.max(range);
                     // The idle craft's own pick passes over a target marked invalid for its team
                     // (`invalid_target`; the engine's valid-target test).
-                    pick = best(&db, u, reach, false, self.units.iter().filter(|t| candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts) && !self.marked_for(u, t) && !self.nebula_hides(&db, u, t) && !self.watchdog.given_up(u.id, t.id))).map(|t| (t.id, false));
+                    pick = best(&db, u, reach, false, self.units.iter().filter(|t| candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts) && !self.marked_for(u, t) && !self.nebula_hides(&db, u, t) && !self.watchdog.given_up(u.id, t.id))).map(|t| OwnPick { enemy: t.id, named: false });
                     if pick.is_some() {
                         break;
                     }
                 }
             }
-            if let Some((t, answers)) = pick {
-                orders.push((u.id, t, answers));
+            if let Some(pick) = pick {
+                orders.push((u.id, pick));
             }
         }
-        for (u, t, answers) in orders {
-            if answers {
-                self.answer_attacker(u, t);
-            } else {
-                self.attack_own_pick(u, t);
-            }
+        for (u, pick) in orders {
+            self.attack_own_pick(u, pick);
         }
     }
 
-    /// The idle unit `id` attacks `enemy`, which it picked itself. A craft's such attack is watched where an
+    /// The idle unit `id` attacks the enemy of `pick`, which it picked itself. A craft's such attack is watched where an
     /// attack without a target is (`watchdog`): the engine gives an idle craft the same order.
-    pub(crate) fn attack_own_pick(&mut self, id: EntityId, enemy: EntityId) {
-        self.weapons.set_attack(id, enemy);
+    pub(crate) fn attack_own_pick(&mut self, id: EntityId, pick: OwnPick) {
+        self.weapons.set_attack(id, pick.enemy);
         let watched = self.content.as_deref().is_some_and(|db| rules::an_attack_outlives_its_target(db.profile()));
         if watched && self.units.get(id).is_some_and(|u| u.kind == EntityKind::Craft) {
-            self.watchdog.picked(id, enemy);
+            self.watchdog.picked(id, pick);
         }
-    }
-
-    /// The idle unit `id` attacks `attacker`, which hit it or an ally. The engine gives it an attack order that names
-    /// the attacker, so its side's mark on that one is cleared for a volley (`invalid_target`) and it keeps to it, marked
-    /// or not (read from the executable, static).
-    pub(crate) fn answer_attacker(&mut self, id: EntityId, attacker: EntityId) {
-        self.attack_own_pick(id, attacker);
-        self.watchdog.answer(id);
-        self.clear_invalid_mark_on_order(&[id], attacker);
+        // An order that names its enemy clears its side's mark on that one for a volley (`invalid_target`), and the
+        // craft keeps to it, marked or not (read from the executable, static).
+        if pick.named {
+            self.clear_invalid_mark_on_order(&[id], pick.enemy);
+        }
     }
 
     /// An idle craft whose own pick is marked invalid for its side goes over to another enemy; while there is none it
@@ -601,7 +595,7 @@ impl Sim {
             .map(|(id, _)| id)
             .collect();
         for (id, enemy) in self.idle_picks(&db, held) {
-            self.attack_own_pick(id, enemy);
+            self.attack_own_pick(id, OwnPick { enemy, named: false });
         }
     }
 

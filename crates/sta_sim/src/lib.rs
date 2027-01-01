@@ -1213,9 +1213,11 @@ impl Sim {
         self.apply_formation_solo_targets();
         // Before routing: the displaced goal replaces the order's own (Armada II family).
         self.displace_move_goals();
-        self.rest_at_taken_goals();
-        // The collision solids of this tick: routing and steering change targets, not solids.
+        // The collision solids of this tick: resting, routing and steering change targets, not solids.
         let obstacles = self.obstacles();
+        // Before resting, so that the first tick after a load works with the same places.
+        self.nav.clear_goals = self.find_clear_goals(&obstacles);
+        self.rest_at_taken_goals();
         let mut routed = self.route_orders(&gravity_wells, &plans);
         let followers = self.update_and_steer_formation_followers(&gravity_wells, &routed, &obstacles);
         routed.extend(followers);

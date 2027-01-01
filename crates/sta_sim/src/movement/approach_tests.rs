@@ -645,7 +645,7 @@ fn the_long_way_in_at_combat_speed_does_not_count_as_stuck() {
     for mode in PATTERNS {
         let (mut sim, _) = run_in_pattern(Profile::Sta2Classic, Some(1100), 5500, 2, Some(mode));
         let (ship, enemy) = (EntityId(1), EntityId(2));
-        sim.watchdog.picked(ship, enemy);
+        sim.watchdog.picked(ship, crate::watchdog::OwnPick { enemy, named: false });
         assert!(sim.attack_is_watched(ship));
         let mut ticks = 0;
         while sim.unit(enemy).unwrap().pos.z - sim.unit(ship).unwrap().pos.z > n(430) {

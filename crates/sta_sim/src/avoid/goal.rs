@@ -48,7 +48,8 @@
 //! stands on (its own group's too) has arrived when it touches that craft, or another parked one
 //! within [`TAKEN_REACH`] of its own radii of the goal, and has made no real headway for
 //! [`TAKEN_WAIT`]. Touching is measured as craft are held apart: by the full radii, in 3-D. The wait
-//! lets a group's craft reach places that overlap a little. Not for a formation follower: its group
+//! lets a group's craft reach places that overlap a little. Where the goal lies between solids without
+//! room for the craft, the place it is taken to instead counts as the goal ([`super::clear_goal`]). Not for a formation follower: its group
 //! would send it on again the next tick, and the watch would start over each time. Once its leader has
 //! arrived the watch takes a follower steering at its place out of the group, and then the rule holds
 //! for it too; one on a way of its own (G6) keeps its order until the watch ends it.
@@ -252,6 +253,8 @@ impl Sim {
                 if self.watchdog.idle(u.id, goal, self.clock) < TAKEN_WAIT || radius <= Fixed::ZERO {
                     return false;
                 }
+                // Where the goal has no room for the craft, it and the craft before it go to a place that has.
+                let goal = super::clear_goal::clear_goal_of(&self.nav.clear_goals, u.id, goal).unwrap_or(goal);
                 // A tenth over the radii: craft held apart rest a little off each other.
                 let touches = |&(at, r): &(Vec3, Fixed)| within(u.pos, at, (radius + r) * Fixed::from_int(11) / Fixed::from_int(10));
                 let on_goal = |&(at, r): &(Vec3, Fixed)| within(goal, at, radius + r);

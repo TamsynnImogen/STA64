@@ -205,19 +205,20 @@ impl Sim {
     /// Whether the special order `id` holds asks a fully cloaked craft to decloak: once in reach
     /// of the order's unit target, with a weapon that does not set `cloakEnable` (Armada II
     /// family; read from the executables, static). Only Roots does so for an order at a point;
-    /// elsewhere such an order waits under the cloak until the player drops it.
-    pub(crate) fn held_special_decloaks(&self, db: &ContentDb, id: EntityId) -> bool {
+    /// elsewhere such an order waits under the cloak until the player drops it. `None`: it holds
+    /// no special order.
+    pub(crate) fn held_special_decloaks(&self, db: &ContentDb, id: EntityId) -> Option<bool> {
         if !db.profile().is_armada2() {
-            return false;
+            return None;
         }
-        let Some(held) = self.scripted.special_attacks.get(id) else { return false };
+        let held = self.scripted.special_attacks.get(id)?;
         let aimed = match held.target {
             Target::Entity(_) => true,
             Target::Point(_) => db.profile() == Profile::Fo4,
             Target::None => false,
         };
-        aimed && self.a2_special_in_reach(db, id, held.slot, held.target)
-            && self.a1_script_special(db, id, held.slot).is_some_and(|w| w.base.cloak_enable != Some(true))
+        Some(aimed && self.a2_special_in_reach(db, id, held.slot, held.target)
+            && self.a1_script_special(db, id, held.slot).is_some_and(|w| w.base.cloak_enable != Some(true)))
     }
 
     /// The regular weapons' target of each craft holding a commanded special (Armada II family;

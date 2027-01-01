@@ -1266,6 +1266,7 @@ mod tests {
     }
 
     impl sta_sim::WorldSource for DockSource {
+        sta_sim::stateless_source!();
         fn step(&mut self, c: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
             self.tick += 1;
             let mut out = self.inner.step(c);

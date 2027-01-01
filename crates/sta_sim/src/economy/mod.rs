@@ -332,6 +332,10 @@ const K_NEBULA: Fixed = Fixed::from_bits(2_147_483_648);
 const APPROACH_SLACK: i32 = 15;
 /// A queued freighter orbits 30 units outside the working circle (Armada II, static).
 const MINER_WAIT_GAP: i32 = 30;
+/// A freighter that waits on that circle stays with it until it is this many times as far from the node as where it took
+/// to the circle. Else one that flies round a station on its way along the circle leaves that distance, turns back at the
+/// node, comes near again and so loops beside the station (STA64's own rule; ships of the original slide over stations).
+const WAIT_LEAVE: Fixed = Fixed::from_bits(5_368_709_120); // 1.25
 /// Distance from a station's origin at which a beam-armed freighter starts to unload: the last
 /// short stretch is the dock approach. The dock node itself (`dockingHardpoint`) is not read yet;
 /// a fallback, not measured.
@@ -1330,7 +1334,11 @@ impl Economy {
                             let range = mining_range(db, def, m.res);
                             let gap = Fixed::from_int(MINER_WAIT_GAP);
                             let wait_range = range.map(|r| r + gap);
-                            if dist(pos, np) <= wait_range.map_or(work, |r| work.max(r) + gap) {
+                            let near = wait_range.map_or(work, |r| work.max(r) + gap);
+                            // On its way to the node it flies at the node itself, on the circle at a point beside it.
+                            let waits = units.get(id).and_then(|ship| ship.target)
+                                .is_some_and(|to| (to.x, to.z) != (np.x, np.z) && dist(to, np) <= near);
+                            if dist(pos, np) <= if waits { near * WAIT_LEAVE } else { near } {
                                 let target = wait_range.and_then(|r| orbit_point(db, id, def, pos, node_def, np, r));
                                 // Something solid over that point ends the flight beside it, where the others on the circle
                                 // would always be nearer to the node than this one: it waits where it can start to

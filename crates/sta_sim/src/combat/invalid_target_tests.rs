@@ -457,8 +457,8 @@ fn only_an_own_pick_leaves_an_enemy_that_gets_marked() {
             let other = s.sim.content.as_ref().unwrap().key("fx_other").unwrap();
             let other = s.sim.spawn_def(other, PlayerId(1), at(0, -350), (Fixed::ZERO, Fixed::ONE)).unwrap();
             match by {
-                By::OwnPick => s.sim.attack_own_pick(gunner, target),
-                By::Answer => s.sim.answer_attacker(gunner, target),
+                By::OwnPick => s.sim.attack_own_pick(gunner, crate::watchdog::OwnPick { enemy: target, named: false }),
+                By::Answer => s.sim.attack_own_pick(gunner, crate::watchdog::OwnPick { enemy: target, named: true }),
                 By::Order => {
                     WorldSource::step(&mut s.sim, &[order(0, Order::Attack { units: vec![gunner], target })]);
                 }

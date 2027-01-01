@@ -101,6 +101,7 @@ fn the_next_match_starts_without_the_lines_of_the_last() {
 struct Still(std::sync::Arc<sta_sim::WorldView>);
 
 impl sta_sim::WorldSource for Still {
+    sta_sim::stateless_source!();
     fn step(&mut self, _: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
         sta_sim::TickOutput { view: self.0.clone(), events: Vec::new() }
     }

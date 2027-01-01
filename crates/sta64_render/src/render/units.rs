@@ -1536,6 +1536,7 @@ mod view_tests {
     /// A fixed list of views, one per tick, the last repeating.
     struct Views(Vec<WorldView>, usize);
     impl WorldSource for Views {
+        sta_sim::stateless_source!();
         fn step(&mut self, _: &[Command]) -> TickOutput {
             self.1 = (self.1 + 1).min(self.0.len() - 1);
             TickOutput { view: Arc::new(self.0[self.1].clone()), events: Vec::new() }

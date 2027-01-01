@@ -878,18 +878,17 @@ fn an_order_that_ends_just_short_of_its_goal_is_no_news() {
 }
 
 /// An own pick that answers an attacker stays that when only the craft's way point timed out: it is no free pick,
-/// which the marks of its side could move to another enemy. Before: the pick was kept and its answer forgotten.
+/// which the marks of its side could move to another enemy.
 #[test]
 fn an_answer_to_an_attacker_stays_one_when_only_the_way_point_timed_out() {
     let mut sim = sim_with(Vec::new(), content(100, 120));
     let ship = put(&mut sim, v(0, 0));
     let enemy = EntityId(999);
-    sim.watchdog.picked(ship, enemy);
-    sim.watchdog.answer(ship);
+    sim.watchdog.picked(ship, crate::watchdog::OwnPick { enemy, named: true });
     assert_eq!(sim.watchdog.free_picks().count(), 0);
     sim.end_order(ship, false);
     assert!(sim.watchdog.is_own_pick(ship, enemy), "the pick is kept");
-    assert_eq!(sim.watchdog.answers_rec(), [ship], "and so is its answer");
+    assert_eq!(sim.watchdog.own_picks_rec(), [(ship, crate::watchdog::OwnPick { enemy, named: true })], "and so is its answer");
     assert_eq!(sim.watchdog.free_picks().count(), 0);
 }
 

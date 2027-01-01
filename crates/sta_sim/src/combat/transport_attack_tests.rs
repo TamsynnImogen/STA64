@@ -131,7 +131,7 @@ impl Scene {
     }
     /// The raider picks the prize itself, as an idle craft does.
     fn pick(&mut self) {
-        self.sim.attack_own_pick(self.raider, self.prize);
+        self.sim.attack_own_pick(self.raider, crate::watchdog::OwnPick { enemy: self.prize, named: false });
         self.sim.step(&[]);
     }
 }

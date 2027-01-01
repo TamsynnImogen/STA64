@@ -910,7 +910,7 @@ impl Plugin for InGameMenuPlugin {
                 Update,
                 (
                     // The options panel's widgets, as the front end's screens run them (`on_settings` runs in a match too).
-                    (track_box, options::track_tab, rebuild.after(options::controls::update), crate::ui::shell_art::paint_overlay_buttons.after(crate::ui::theme::KitSet)).chain().run_if(ingame),
+                    (track_box, options::track_tab, rebuild.after(options::controls::update).before(crate::ui::theme::KitSet), crate::ui::shell_art::paint_overlay_buttons.after(crate::ui::theme::KitSet)).chain().run_if(ingame),
                 )
                     .in_set(GameSet::Ui),
             )

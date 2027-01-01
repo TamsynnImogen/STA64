@@ -249,6 +249,7 @@ mod tests {
     struct ViewSource(Arc<WorldView>);
 
     impl WorldSource for ViewSource {
+        sta_sim::stateless_source!();
         fn step(&mut self, _: &[sta_sim::command::Command]) -> TickOutput {
             TickOutput { view: self.0.clone(), events: Vec::new() }
         }
@@ -499,6 +500,7 @@ mod tests {
         // three terms: the content's own switch, the mission switch the view carries and the match option.
         struct Frozen(Arc<WorldView>);
         impl WorldSource for Frozen {
+            sta_sim::stateless_source!();
             fn step(&mut self, _: &[sta_sim::command::Command]) -> TickOutput {
                 TickOutput { view: self.0.clone(), events: vec![] }
             }
