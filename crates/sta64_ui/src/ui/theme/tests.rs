@@ -163,3 +163,30 @@ fn a_list_row_cuts_a_text_wider_than_itself() {
     let rows: Vec<Overflow> = app.world_mut().query_filtered::<&Node, With<ListItem>>().iter(app.world()).map(|n| n.overflow).collect();
     assert_eq!(rows, vec![Overflow::clip_x(); gallery + 2]);
 }
+
+#[allow(clippy::duplicate_mod)] // Its users end in two crates.
+#[path = "../layout_app.rs"]
+mod layout_app;
+
+/// A list whose row holds something wider than the panel it is in, laid out as Bevy does it: rows and list end inside
+/// the panel, so the row cuts its text there.
+#[test]
+fn a_lists_rows_are_laid_out_no_wider_than_its_panel() {
+    use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
+    let mut app = layout_app::ui_layout_app();
+    let target_info = Some(RenderTargetInfo { physical_size: UVec2::new(800, 900), scale_factor: 1.0 });
+    app.world_mut().spawn((Camera2d, Camera { computed: ComputedCameraValues { target_info, ..default() }, ..default() }));
+    let theme = Theme::default();
+    let scrolling = Node { flex_direction: FlexDirection::Column, overflow: Overflow::scroll_y(), ..default() };
+    let content = (Node { flex_direction: FlexDirection::Column, ..default() }, children![(scrolling, children![list(&theme, &["one", "two"], None)])]);
+    app.world_mut().spawn((Node { width: px(500.0), flex_direction: FlexDirection::Column, ..default() }, children![panel_with(&theme, Node::default(), content)]));
+    let rows: Vec<Entity> = app.world_mut().query_filtered::<Entity, With<ListItem>>().iter(app.world()).collect();
+    app.world_mut().entity_mut(rows[1]).with_child(Node { width: px(2000.0), height: px(4.0), flex_shrink: 0.0, ..default() });
+    app.update();
+    let panel = first::<Panel>(&mut app);
+    let width = |e: Entity| app.world().get::<ComputedNode>(e).unwrap().size().x;
+    assert_eq!(width(panel), 500.0);
+    for row in rows {
+        assert!(width(row) > 100.0 && width(row) < 500.0, "a row is {} wide", width(row));
+    }
+}

@@ -465,19 +465,21 @@ fn a_player_buttons_text_ends_before_the_race_icon_and_at_the_button() {
     let button = sta_content::admirals_log::Rect { x: 7, y: 9, w: 200, h: 60 };
     for profile in [Profile::Sta2Classic, Profile::Fo4] {
         let m = stock::Metrics::of(profile);
-        let with_icon = stock::text_box(m, button, true);
+        let with_icon = stock::text_box(m, button, true, 2);
         assert_eq!((with_icon.x + with_icon.w, with_icon.y + with_icon.h), (m.icon[0] as i32, 60), "{profile:?}");
-        let without = stock::text_box(m, button, false);
+        let without = stock::text_box(m, button, false, 2);
         assert_eq!((without.x + without.w, without.y + without.h), (200, 60), "{profile:?}");
-        let small = stock::text_box(m, sta_content::admirals_log::Rect { x: 0, y: 0, w: 1, h: 1 }, true);
+        let three = stock::text_box(m, button, true, 3);
+        assert!(three.y < with_icon.y && three.y + three.h == 60, "{profile:?}: three lines start higher");
+        let small = stock::text_box(m, sta_content::admirals_log::Rect { x: 0, y: 0, w: 1, h: 1 }, true, 2);
         assert_eq!((small.w, small.h), (0, 0), "{profile:?}: a button smaller than its insets");
         assert_eq!(stock::winner_line(m, without, 1), m.font_height, "{profile:?}: room enough");
         assert!(stock::winner_line(m, small, 3) > 0.0, "{profile:?}: text that would be too small is cut instead");
     }
 }
 
-/// Every line of a winner's button, with a race icon beside it, lies inside the button: its height is the exact
-/// height its text is drawn with.
+/// The lines of a winner's button, with a race icon beside it, stand inside the button, in the same letters as on the
+/// button beside it.
 #[test]
 fn all_lines_of_a_winners_button_fit_its_height_in_every_window() {
     use crate::render::sprite_font::{SpriteText, SpriteTextStyle};
@@ -508,6 +510,9 @@ fn all_lines_of_a_winners_button_fit_its_height_in_every_window() {
             assert_eq!(area.overflow, Overflow::clip(), "{case}");
             assert!(px_of(area.left) + px_of(area.width) <= px_of(icon.left) + 0.01, "{case}: the text ends before the icon");
             assert!(px_of(area.top) + px_of(area.height) <= px_of(world.get::<Node>(button).unwrap().height) + 0.01, "{case}");
+            let other = world.query::<(Entity, &Action)>().iter(world).find(|(_, a)| matches!(a, Action::Seat(PlayerId(1)))).map(|(e, _)| e).expect("the other button");
+            let other = world.get::<Children>(world.get::<Children>(other).unwrap()[0]).unwrap()[0];
+            let plain = (world.get::<SpriteText>(other).unwrap().size, world.get::<SpriteTextStyle>(other).unwrap().clone());
             let rows = world.get::<Children>(parts[0]).unwrap().to_vec();
             assert_eq!(rows.len(), 3, "{case}: name, second line, winner");
             let mut used = 0.0;
@@ -515,8 +520,7 @@ fn all_lines_of_a_winners_button_fit_its_height_in_every_window() {
                 let line = px_of(world.get::<Node>(row).unwrap().height);
                 used += line;
                 let text = world.get::<Children>(row).unwrap()[0];
-                assert_eq!(world.get::<SpriteText>(text).unwrap().size, line, "{case}");
-                assert!(world.get::<SpriteTextStyle>(text).unwrap().scaled, "{case}: drawn exactly this high");
+                assert_eq!((world.get::<SpriteText>(text).unwrap().size, world.get::<SpriteTextStyle>(text).unwrap().clone()), plain, "{case}");
             }
             assert!(used <= px_of(area.height) + 0.01, "{case}: {used} in {}", px_of(area.height));
         }

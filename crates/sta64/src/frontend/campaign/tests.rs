@@ -1436,3 +1436,26 @@ fn the_armada_i_list_window_stands_at_the_originals_place() {
     assert_eq!((p.x, p.w), (280.0, 240.0), "centred across");
     assert!(p.y > (600.0 - p.h) / 2.0, "lower than centred");
 }
+
+#[allow(clippy::duplicate_mod)] // Its users end in two crates.
+#[path = "../../../../sta64_ui/src/ui/layout_app.rs"]
+mod layout_app;
+
+/// The word on a row of the stock list stands in the row's middle; one wider than the row starts at its left edge.
+#[test]
+fn a_mission_name_wider_than_its_row_starts_at_the_rows_left_edge() {
+    use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
+    use bevy::ui::UiGlobalTransform;
+    for (wide, want) in [(40.0, 80.0), (900.0, 0.0)] {
+        let mut app = layout_app::ui_layout_app();
+        let target_info = Some(RenderTargetInfo { physical_size: UVec2::new(800, 600), scale_factor: 1.0 });
+        app.world_mut().spawn((Camera2d, Camera { computed: ComputedCameraValues { target_info, ..default() }, ..default() }));
+        let node = Node { width: Val::Px(200.0), height: Val::Px(20.0), ..default() };
+        let row = app.world_mut().spawn(super::stock_button(&Theme::default(), node, "First Light", 14.0, Color::WHITE, true)).id();
+        let word = app.world_mut().query_filtered::<Entity, With<crate::render::sprite_font::SpriteText>>().single(app.world()).unwrap();
+        *app.world_mut().get_mut::<Node>(word).unwrap() = Node { width: Val::Px(wide), height: Val::Px(14.0), ..default() };
+        app.update();
+        let left = |e: Entity| app.world().get::<UiGlobalTransform>(e).unwrap().translation.x - app.world().get::<ComputedNode>(e).unwrap().size().x / 2.0;
+        assert_eq!(left(word) - left(row), want, "a word {wide} wide in a row 200 wide");
+    }
+}

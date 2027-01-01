@@ -140,14 +140,17 @@ pub(super) fn player_lines(name: &str, second: String, winner: Option<String>) -
 /// The box of a player button's text, in canvas pixels relative to the button: from the insets to the button's lower
 /// edge, and to the race icon or, without one, to the right edge. Text beyond it is cut. The engine cuts at the
 /// button's edges only and draws the icon over the text (read from the executable, static).
-pub(super) fn text_box(metrics: Metrics, button: Rect, icon: bool) -> Rect {
+/// Three lines start at half the upper inset, so that the last one stays off the button's lower rim (STA64's own).
+pub(super) fn text_box(metrics: Metrics, button: Rect, icon: bool, lines: usize) -> Rect {
     let (x, y) = (metrics.text_inset.x as i32, metrics.text_inset.y as i32);
+    let y = if lines > 2 { y / 2 } else { y };
     let right = if icon { button.w.min(metrics.icon[0] as i32) } else { button.w };
     Rect { x, y, w: (right - x).max(0), h: (button.h - y).max(0) }
 }
 
-/// The height of a winner's text lines, in canvas pixels: the button font's, or less where that many lines would not
-/// fit the height of their box, but never below [`LEAST_LINE`].
+/// From one of a winner's text lines to the next, in canvas pixels: the button font's height, or less where that many
+/// lines would not fit the height of their box, but never below [`LEAST_LINE`]. The letters keep their size: the font's
+/// own room between two lines is what gets smaller.
 pub(super) fn winner_line(metrics: Metrics, area: Rect, lines: usize) -> f32 {
     metrics.font_height.min(area.h as f32 / lines.max(1) as f32).max(LEAST_LINE)
 }
@@ -422,15 +425,15 @@ pub(super) fn draw(commands: &mut Commands, report: &Report, dialog: &Dialog, cl
                 let mut node = w.spawn((at(r, Vec2::ZERO, k), UiButton, WidgetState::Normal, Action::Seat(*id)));
                 if let Some((handle, _)) = button { node.insert(image(handle)); }
                 node.with_children(|b| {
-                    let area = text_box(metrics, r, icon.is_some());
+                    let area = text_box(metrics, r, icon.is_some(), lines.len());
                     b.spawn((Node { flex_direction: FlexDirection::Column, ..at(area, Vec2::ZERO, k) }, Pickable::IGNORE)).with_children(|b| {
                         let style = SpriteTextStyle::role(font_role(f.theme, font));
                         if lines.len() > 2 {
-                            // Exactly this high (`scaled`), so that the winner's line is not cut at the button's edge.
+                            // Closer together than the font sets them, so that the winner's line stays on the button.
                             let line = winner_line(metrics, area, lines.len()) * k;
                             for s in lines {
-                                b.spawn((Node { height: px(line), flex_shrink: 0.0, ..default() }, Pickable::IGNORE)).with_children(|b| {
-                                    b.spawn(sprite_text_styled(s.as_str(), line, button_colour, SpriteTextStyle { scaled: true, ..style.clone() }));
+                                b.spawn((Node { height: px(line), flex_shrink: 0.0, align_items: AlignItems::FlexStart, ..default() }, Pickable::IGNORE)).with_children(|b| {
+                                    b.spawn(sprite_text_styled(s.as_str(), font, button_colour, style.clone()));
                                 });
                             }
                         } else {
