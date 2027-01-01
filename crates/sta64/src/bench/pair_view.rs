@@ -145,13 +145,16 @@ fn frame_pose(view: &View, bench: &sta_bench::run::Bench, run: Option<&FrameCame
     Some(if run.is_some_and(|r| r.fly) { fly_pose(eye, look, clock.now() as f32) } else { (eye, look) })
 }
 
+/// The retargeted main camera, and not the stored layer's (#2949), a child of it that draws after it.
+type MainView = (With<Retargeted>, Without<crate::shared::camera::StoredLayerCamera>);
+
 /// At the first frame of each requested tick: the eye, and how many billboard nebulae
 /// (`NebulaBoards`) hold it, with the nearest one's edge, on stderr. Tells a frame run whether
 /// its camera is inside a nebula.
 fn report_nebulae(
     bench: ResMut<BenchRes>,
     mut run: ResMut<FrameCameraRun>,
-    main: Query<(&GlobalTransform, &Camera), (With<Retargeted>, Without<crate::shared::camera::StoredLayerCamera>)>,
+    main: Query<(&GlobalTransform, &Camera), MainView>,
     nebulae: Query<(&GlobalTransform, &crate::render::nebula::NebulaBoards)>,
 ) {
     let mut bench = bench;
@@ -288,8 +291,7 @@ pub(super) fn place_camera(
     view: Res<View>,
     run: Option<Res<FrameCameraRun>>,
     clock: Res<AnimClock>,
-    // Not the stored layer's camera (#2949), a child of the main camera that draws after it.
-    mut main: Query<(&mut Transform, &Camera), (With<Retargeted>, Without<crate::shared::camera::StoredLayerCamera>)>,
+    mut main: Query<(&mut Transform, &Camera), MainView>,
 ) {
     let mut bench = bench;
     let bench = bench.0.get();
