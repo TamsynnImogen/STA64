@@ -34,6 +34,11 @@ fn content(radius: i32) -> Arc<ContentDb> {
 /// Send one craft from `from` to `to` on a map with `regions`: where its order ended, unless the stuck-order watch
 /// ended it or it goes on after 6000 ticks.
 fn flown(content: Arc<ContentDb>, regions: Vec<Region>, from: Vec3, to: Vec3) -> Option<Vec3> {
+    flown_on(content, regions, from, to, false)
+}
+
+/// [`flown`], on a warp order when `warp`.
+fn flown_on(content: Arc<ContentDb>, regions: Vec<Region>, from: Vec3, to: Vec3, warp: bool) -> Option<Vec3> {
     let mut map = MapDef::empty();
     map.bounds = (v(-4000, -4000), v(4000, 4000));
     map.regions = regions;
@@ -41,7 +46,9 @@ fn flown(content: Arc<ContentDb>, regions: Vec<Region>, from: Vec3, to: Vec3) ->
     let key = content.key("craft").unwrap();
     let mut sim = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(map), content, players: vec![seat], options: GameOptions::default() });
     let id: EntityId = sim.spawn_def(key, PlayerId(1), from, (Fixed::ZERO, Fixed::ONE)).unwrap();
-    sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Move { units: vec![id], to, queue: false, mode: None }) }]);
+    let units = vec![id];
+    let order = if warp { Order::MoveWarp { units, to, queue: false, mode: None } } else { Order::Move { units, to, queue: false, mode: None } };
+    sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(order) }]);
     for _ in 0..6000 {
         if sim.unit(id).unwrap().target.is_none() {
             return Some(sim.unit(id).unwrap().pos);
@@ -106,7 +113,9 @@ fn an_order_into_a_gap_too_narrow_for_the_craft_ends() {
         let db = content(radius);
         for to in [v(0, 90), v(-50, 0), v(-320, 40)] {
             for from in [v(0, -2500), v(1800, 1900), v(420, 2300)] {
-                assert!(flown(db.clone(), vec![field(-400, 0), field(400, 0)], from, to).is_some(), "radius {radius}, {:?} to {:?}: given up", from.to_f32(), to.to_f32());
+                for warp in [false, true] {
+                    assert!(flown_on(db.clone(), vec![field(-400, 0), field(400, 0)], from, to, warp).is_some(), "radius {radius}, {:?} to {:?}, warp {warp}: given up", from.to_f32(), to.to_f32());
+                }
             }
         }
     }

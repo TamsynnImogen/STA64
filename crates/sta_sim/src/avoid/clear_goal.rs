@@ -5,7 +5,7 @@
 //! gap until the stuck-order watch ended its order. Such a craft is sent to the nearest place clear of all solids
 //! instead, and its order ends there.
 //!
-//! Only for a craft on a plain move to a goal that stays put ([`Sim::on_plain_move`], [`Watchdog::settled`]): a
+//! Only for a craft on a move, plain or at warp, to a goal that stays put ([`Sim::on_plain_or_warp_move`], [`Watchdog::settled`]): a
 //! formation follower's place or a circling freighter's point changes every tick, and its clear place could change
 //! sides from one tick to the next. Not for a craft bound for a wormhole gate or a repair yard: it has to get there.
 //!
@@ -123,7 +123,7 @@ impl Sim {
         for u in self.units.iter() {
             let Some(goal) = u.target.filter(|&t| self.watchdog.settled(u.id, t, self.clock)) else { continue };
             let follows = self.groups.of_entity(u.id).is_some_and(|g| g.leader != u.id && g.mode == crate::command::MoveMode::Formation);
-            if u.kind != crate::world::EntityKind::Craft || !u.mobile() || follows || !self.on_plain_move(u) {
+            if u.kind != crate::world::EntityKind::Craft || !u.mobile() || follows || !self.on_plain_or_warp_move(u) {
                 continue;
             }
             if self.repairs.yard_of(u.id).is_some() || self.bound_for_gate(&gates, u, goal) {

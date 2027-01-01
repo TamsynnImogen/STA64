@@ -48,7 +48,7 @@ pub const READ_ODF_KEYS: &[&str] = &[
     "impulsespeed", "infinite", "is_starbase", "lightcolor", "maxasteroids", "maxcrewgain", "maxhealth",
     "maxspecialenergy", "minasteroids", "minimappanelarea", "nolatinum", "numberofraces",
     "numberofworkerbees", "orbitingspeed", "ordname", "physicsfile", "possiblecraftnames", "podhardpoints", "isupgrade",
-    "preferredposition", "queueinstantdeduct", "radius", "rotationspeed", "scalesod", "shotdelay",
+    "preferredposition", "queueinstantdeduct", "radius", "rotationspeed", "scalesod", "scalesize", "shotdelay",
     "specialenergycost", "specialenergyrate", "turnalpha", "turnomega", "turnomegafractionatrest",
     "unitname", "weldingbeamsprite", "workerbeehardpoints", "wreckage", "wpnname", "sta64_mapconfinementinitial",
     "sta64_queuelimit", "turrets", "weapon_damage_controls",

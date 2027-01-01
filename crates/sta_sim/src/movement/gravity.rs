@@ -128,6 +128,11 @@ fn safety_radius(event_radius: Fixed, safety: Fixed) -> Fixed {
 pub(crate) struct GravityWells(Vec<(Vec3, Fixed)>, Vec<(Vec3, Fixed)>);
 
 impl GravityWells {
+    /// No fields at all.
+    pub(crate) fn none() -> GravityWells {
+        GravityWells(Vec::new(), Vec::new())
+    }
+
     /// The fields of planets among the wells, centre and radius, in entity order: what the warp
     /// planner routes round (#1148). The other wells only stop warp.
     pub(crate) fn planet_fields(&self) -> &[(Vec3, Fixed)] {
@@ -314,7 +319,7 @@ impl Sim {
     /// Live fields, in entity order, sampled once before steering this tick.
     pub(crate) fn gravity_wells(&self) -> GravityWells {
         let Some(db) = self.content.as_deref().filter(|_| self.warp_allowed()) else {
-            return GravityWells(Vec::new(), Vec::new());
+            return GravityWells::none();
         };
         let fields = db.rules().fields();
         if [fields.planet_dewarp_radius_multiplier, fields.black_hole_dewarp_radius_multiplier]
@@ -322,7 +327,7 @@ impl Sim {
             .flatten()
             .all(|multiplier| multiplier <= Fixed::ZERO)
         {
-            return GravityWells(Vec::new(), Vec::new());
+            return GravityWells::none();
         }
         let (mut wells, mut planets) = (Vec::new(), Vec::new());
         for unit in self.units.iter().filter(|unit| matches!(unit.kind, EntityKind::Resource | EntityKind::Prop) && !unit.flags.contains(UnitFlags::DYING)) {

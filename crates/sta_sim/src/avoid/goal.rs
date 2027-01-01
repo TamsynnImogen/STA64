@@ -44,7 +44,7 @@
 //! **A taken goal** ([`Sim::rest_at_taken_goals`]; STA64's own, not measured): moving the goal
 //! does not always free it. One exactly at the obstacle's centre stays there, and in a crowd it is
 //! moved off one craft into the next. The mover then pressed against the parked craft at full power
-//! until the stuck-order watch ended its order. So a craft on a plain move whose goal a parked craft
+//! until the stuck-order watch ended its order. So a craft on a move order whose goal a parked craft
 //! stands on (its own group's too) has arrived when it touches that craft, or another parked one
 //! within [`TAKEN_REACH`] of its own radii of the goal, and has made no real headway for
 //! [`TAKEN_WAIT`]. Touching is measured as craft are held apart: by the full radii, in 3-D. The wait
@@ -154,12 +154,28 @@ impl Sim {
         u.target.is_some() && !self.has_own_job(u.id)
     }
 
+    /// As [`Sim::on_plain_move`], on a warp move as well: whether the rules for a goal without room or a taken one
+    /// hold for `u`. That they hold at warp is STA64's own (else the craft pushes until the watch ends its order).
+    pub(crate) fn on_plain_or_warp_move(&self, u: &crate::world::Entity) -> bool {
+        u.target.is_some() && !self.has_own_job_beyond_a_move(u.id)
+    }
+
     /// Whether `id` is on a job that aims it itself (attack, scripted order, mining, a
     /// freighter's approach to mine a ship, trade, docking, colonizing, repair, construction,
     /// wormhole transit, a fighter's circles round its carrier) rather than on a plain move or idle.
     pub(crate) fn has_own_job(&self, id: EntityId) -> bool {
-        self.scripted.job(id).is_some()
-            || self.weapons.attack_of(id).is_some()
+        self.scripted.job(id).is_some() || self.has_job_beside_orders(id)
+    }
+
+    /// As [`Sim::has_own_job`], but a warp move counts as a move: its craft flies to a point like one on a
+    /// plain move.
+    pub(crate) fn has_own_job_beyond_a_move(&self, id: EntityId) -> bool {
+        self.scripted.job(id).is_some_and(|job| !matches!(job, crate::orders::Job::Warp)) || self.has_job_beside_orders(id)
+    }
+
+    /// The jobs of [`Sim::has_own_job`] that are no scripted order.
+    fn has_job_beside_orders(&self, id: EntityId) -> bool {
+        self.weapons.attack_of(id).is_some()
             || self.production.is_deploying(id)
             || self.production.is_welding(id)
             || self.economy.is_mining(id)
@@ -219,7 +235,7 @@ impl Sim {
         (!obstacles.is_empty()).then_some((db, obstacles))
     }
 
-    /// End the plain moves of craft that are as near as they get to a goal a parked craft stands on
+    /// End the moves, at impulse or warp, of craft that are as near as they get to a goal a parked craft stands on
     /// (module notes). Armada II family only.
     pub(crate) fn rest_at_taken_goals(&mut self) {
         let Some(db) = self.goal_rule_content() else { return };
@@ -261,7 +277,7 @@ impl Sim {
                 let near = within(u.pos, goal, radius * Fixed::from_int(TAKEN_REACH));
                 parked.iter().any(|p| on_goal(p) && (near || touches(p)))
                     && parked.iter().any(touches)
-                    && self.on_plain_move(u)
+                    && self.on_plain_or_warp_move(u)
                     && self.movement.course(u.id).is_none_or(|c| c.waypoints.is_empty())
                     // The group sends a follower on again (module notes).
                     && self.groups.of_entity(u.id).is_none_or(|g| g.leader == u.id || g.mode != crate::command::MoveMode::Formation)
@@ -286,7 +302,7 @@ impl Sim {
         let gates = self.paired_gates();
         let mut moved = Vec::new();
         for u in self.units.iter() {
-            if u.kind != EntityKind::Craft || u.mobile_station || dying(u) || !self.on_plain_move(u) {
+            if u.kind != EntityKind::Craft || u.mobile_station || dying(u) || !self.on_plain_or_warp_move(u) {
                 continue;
             }
             let Some(d) = db.unit(u.def) else { continue };

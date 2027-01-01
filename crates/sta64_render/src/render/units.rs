@@ -757,6 +757,23 @@ impl UnitModels {
     }
 }
 
+/// What a class scales its model by besides `ScaleSOD`: a black hole's `scaleSize` in the Armada II family, default 1,
+/// once as it enters the world (read from the executables, static). Drawn only: its pull and horizon have keys of
+/// their own. A value of zero or less counts as 1 (STA64's own guard).
+pub fn own_model_scale(profile: sta_content::Profile, odf: &sta_odf::Odf) -> f32 {
+    use sta_content::Profile;
+    if !odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("blackhole_obj")) {
+        return 1.0;
+    }
+    match profile {
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
+            odf.f32("scaleSize").filter(|s| s.is_finite() && *s > 0.0).unwrap_or(1.0)
+        }
+        // Armada I: which class reads the key was not traced.
+        Profile::Sta1Classic | Profile::Native => 1.0,
+    }
+}
+
 /// Build the model of every root that [`NeedsModel`], in the owner's team
 /// colour. A craft of the sim has its state nodes present (switched by [`show_damage`]).
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -809,7 +826,7 @@ pub fn attach_models(
             warn!("unit model unavailable: id={:?} odf={} model={key}", sim.map(|s| s.0), def.odf);
             continue;
         };
-        let scale = if override_model.is_some() { 1.0 } else { def.scale.to_f32() };
+        let scale = if override_model.is_some() { 1.0 } else { def.scale.to_f32() * own_model_scale(content.0.profile(), &def.raw) };
         // What the map view gives the ships it draws itself: a click radius from the
         // model's bounds, and for team-owned things a strategic icon of the right
         // shape (the mod's `<model>_sv` sprite, else a silhouette of the model). Units
@@ -2579,27 +2596,13 @@ mod view_tests {
         assert!(app.world().get_entity(map_ship).is_err(), "an unseen neutral ship stays drawn");
     }
 
-    /// A station first seen during construction keeps the same root when
-    /// finished. Its overlay should then match one seen complete at load.
-    #[test]
-    fn an_overlay_waits_for_completion_without_reloading_the_hull() {
-        use bevy::ecs::system::RunSystemOnce;
-        use crate::render::construction::{ConstructionDecor, ConstructionEdges, sync_reveal};
+    /// An app [`attach_models`] runs in: `names` are models of one node each, 3 units along X of their origin.
+    fn model_app(db: sta_content::ContentDb, names: &[&str], initial: WorldView) -> App {
+        use crate::render::construction::ConstructionEdges;
         use sta_assets::a2fmt::Matrix34;
         use sta_assets::model::{Node, NodeKind, SourceFormat};
-
-        let mut def = sta_content::UnitDef::new("dock", "station");
-        def.model = "base".into();
-        def.overlay_model = Some("traffic".into());
-        def.scale = Fixed::from_int(2);
-        let db = sta_content::ContentDb::builder().unit(def).build().unwrap();
-        let key = db.key("dock").unwrap();
-        let mut dock = unit(1, 1, 100, UnitFlags::default());
-        dock.def = key;
-        dock.progress = Some(Fixed::ONE / Fixed::from_int(2));
-        let mut initial = view(0, vec![dock], vec![]);
         let mut models = UnitModels::default();
-        for name in ["base", "traffic"] {
+        for &name in names {
             let mut transform = Matrix34::IDENTITY;
             transform.m[9] = 3.0;
             let model = Model {
@@ -2624,7 +2627,57 @@ mod view_tests {
             .init_resource::<PartCache>()
             .init_resource::<ConstructionEdges>()
             .insert_resource(models)
-            .insert_resource(SimLink::new(Box::new(Views(vec![initial.clone()], 0)), Box::new(LocalRouter::new()), PlayerId(1)));
+            .insert_resource(SimLink::new(Box::new(Views(vec![initial], 0)), Box::new(LocalRouter::new()), PlayerId(1)));
+        app
+    }
+
+    /// A black hole's model is drawn at `ScaleSOD` times `scaleSize` in the Armada II family, and only a black hole's.
+    #[test]
+    fn a_black_hole_is_drawn_at_its_scale_size() {
+        use bevy::ecs::system::RunSystemOnce;
+        use sta_content::Profile;
+        let drawn_at = |profile: Profile, class: &str, keys: &str| {
+            let mut def = sta_content::UnitDef::new("hole", class);
+            def.model = "hole_model".into();
+            def.scale = Fixed::from_int(2);
+            def.raw = Arc::new(sta_odf::resolve("hole.odf", &mut |_| Some(format!("classLabel = \"{class}\"\n{keys}"))).unwrap());
+            let db = sta_content::ContentDb::builder().unit(def).profile(profile).build().unwrap();
+            let key = db.key("hole").unwrap();
+            let mut app = model_app(db, &["hole_model"], view(0, vec![], vec![]));
+            let w = app.world_mut();
+            w.spawn((SimEntity(EntityId(1)), NeedsModel(key), TeamColour(Color::WHITE)));
+            w.run_system_once(attach_models).unwrap();
+            let mut nodes = w.query::<(&Name, &Transform)>();
+            let (_, pose) = nodes.iter(w).find(|(name, _)| name.as_str() == "hole_model").unwrap();
+            pose.translation.x / 3.0
+        };
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(drawn_at(profile, "blackhole_obj", "scaleSize = 1.5\n"), 3.0, "{profile:?}");
+        }
+        assert_eq!(drawn_at(Profile::Sta1Classic, "blackhole_obj", "scaleSize = 1.5\n"), 2.0, "Armada I: not traced");
+        assert_eq!(drawn_at(Profile::Sta2Classic, "blackhole_obj", ""), 2.0, "no key");
+        assert_eq!(drawn_at(Profile::Sta2Classic, "blackhole_obj", "scaleSize = 0\n"), 2.0, "no size");
+        assert_eq!(drawn_at(Profile::Sta2Classic, "planet_obj", "scaleSize = 1.5\n"), 2.0, "another class");
+    }
+
+    /// A station first seen during construction keeps the same root when
+    /// finished. Its overlay should then match one seen complete at load.
+    #[test]
+    fn an_overlay_waits_for_completion_without_reloading_the_hull() {
+        use bevy::ecs::system::RunSystemOnce;
+        use crate::render::construction::{ConstructionDecor, sync_reveal};
+
+        let mut def = sta_content::UnitDef::new("dock", "station");
+        def.model = "base".into();
+        def.overlay_model = Some("traffic".into());
+        def.scale = Fixed::from_int(2);
+        let db = sta_content::ContentDb::builder().unit(def).build().unwrap();
+        let key = db.key("dock").unwrap();
+        let mut dock = unit(1, 1, 100, UnitFlags::default());
+        dock.def = key;
+        dock.progress = Some(Fixed::ONE / Fixed::from_int(2));
+        let mut initial = view(0, vec![dock], vec![]);
+        let mut app = model_app(db, &["base", "traffic"], initial.clone());
         let w = app.world_mut();
         let root = w.spawn((SimEntity(EntityId(1)), NeedsModel(key), TeamColour(Color::WHITE))).id();
         w.run_system_once(attach_models).unwrap();

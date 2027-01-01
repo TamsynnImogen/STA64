@@ -261,6 +261,14 @@ impl Group {
         self.member(self.leader).expect("group leader is always a member")
     }
 
+    /// Whether `at`, a point on the course of the member `id`, lies as near the destination as its place there
+    /// can: the places are turned with the last leg, so only their distance is known.
+    pub(crate) fn has_its_place_at(&self, id: EntityId, at: Vec3) -> bool {
+        let reach = |offset: Vec3| formation_move::flat_dist_xz(offset, Vec3::ZERO);
+        let own = self.offset_from_leader(id).map_or(Fixed::ZERO, reach);
+        formation_move::within_xz(at, self.destination, own + reach(self.leader_member().offset) + Fixed::ONE)
+    }
+
     /// `id`'s slot offset relative to the current leader's slot offset, in
     /// formation-local space. Zero for the leader itself.
     pub fn offset_from_leader(&self, id: EntityId) -> Option<Vec3> {
@@ -1647,7 +1655,7 @@ impl Sim {
     /// from the destination, flies on to its own place there, beside the leader. Until now it steered at a
     /// point that moved with the group, at a point of the leader's track, or at the solo point of its way
     /// back into the formation (ADR 0011 G6); kept as its order, one of those would end its move early.
-    /// `constrain_targets` then keeps the place on the map.
+    /// `constrain_targets` then keeps the place on the map. The same on a warp move.
     ///
     /// The original's ships stay in their fleet when the move ends, and its followers hold a command to
     /// follow the leader at their offset, not a point (read from the executable, static, in part,
@@ -1664,9 +1672,9 @@ impl Sim {
             .units
             .get(g.leader)
             .and_then(|l| l.target)
-            .filter(|_| leader.is_none() && !self.has_own_job(g.leader));
+            .filter(|_| leader.is_none() && !self.has_own_job_beyond_a_move(g.leader));
         for m in g.members.iter().filter(|m| m.entity != g.leader) {
-            if self.has_own_job(m.entity) {
+            if self.has_own_job_beyond_a_move(m.entity) {
                 continue;
             }
             let Some(u) = self.units.get(m.entity) else { continue };

@@ -47,7 +47,7 @@ fn keys_the_mod_changes(vfs: &Vfs) -> BTreeSet<String> {
 
 /// D7, D9: the typed rule keys the report lists as changed are exactly the keys STA64 types
 /// as rules (`TYPED_CFG_KEYS`) that the checked mod changes, and those no system applies yet
-/// (`CfgRules::KEYS`) are still reported as ignored. The report may list other changed keys
+/// (`CfgRules::KEYS` without the ones in `READ_CFG_KEYS`) are still reported as ignored. The report may list other changed keys
 /// too (untyped ones); the comparison is over the typed keys only.
 #[test]
 fn reported_typed_cfg_keys_are_the_typed_rules_the_mod_changes_and_unapplied_ones_are_ignored() {
@@ -58,8 +58,8 @@ fn reported_typed_cfg_keys_are_the_typed_rules_the_mod_changes_and_unapplied_one
     };
     let r = coverage::check(&vfs);
     let typed: BTreeSet<&str> = TYPED_CFG_KEYS.iter().copied().collect();
-    let unapplied: BTreeSet<&str> = CfgRules::KEYS.iter().copied().collect();
-    assert!(unapplied.is_subset(&typed), "CfgRules::KEYS are typed rule keys");
+    assert!(CfgRules::KEYS.iter().all(|k| typed.contains(k)), "CfgRules::KEYS are typed rule keys");
+    let unapplied: BTreeSet<&str> = CfgRules::KEYS.iter().copied().filter(|k| !coverage::READ_CFG_KEYS.contains(k)).collect();
 
     let changes = keys_the_mod_changes(&vfs);
     let expected: BTreeSet<&str> = changes.iter().map(String::as_str).filter(|k| typed.contains(k)).collect();

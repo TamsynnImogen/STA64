@@ -12,7 +12,9 @@
 //! A point on the way that would put the follower's body into a solid the leader's point is
 //! clear of is left out the same way (ADR 0011 G5, the solids rule; `crate::group::solids`), and
 //! a shifted leg that meets such a solid follows the leader's track past it, in file (not in
-//! Armada I).
+//! Armada I). On a warp move a shifted point on the way in a planet's field (`nav`, "Warp-suppression fields")
+//! that the leader's point is clear of is left out too, and the follower flies the points of its shifted route
+//! without leaving warp before each, as its leader flies its own (`Sim::steer_warp_moves`; STA64's own).
 //!
 //! Evidence: read from the executable, static, not measured (TOOL-26). Measured
 //! on stock Armada I: an outer column passing beside a hazard nebula at most
@@ -64,13 +66,17 @@ impl Sim {
         // One route for the group: it keeps out of the nebulae that would end a member's cloak
         // or tow (`Sim::route_keeps`).
         let keeps = self.keeps_among(members.iter().map(|m| m.entity));
-        let leader_route = self.capture_leader_route(leader, leader_dest, max_body, wants_warp, keeps);
+        // The group is recorded after its routes are made: its largest hull is taken here ([`Sim::warp_hull`]).
+        let max_hull = members.iter().filter_map(|m| self.units.get(m.entity)).map(|u| self.class_radius(u.def)).fold(Fixed::ZERO, Fixed::max);
+        let leader_route = self.capture_leader_route(leader, leader_dest, max_body, max_hull, wants_warp, keeps);
         let leader_offset = members
             .iter()
             .find(|m| m.entity == leader)
             .map_or(Vec3::ZERO, |m| m.offset);
 
         let keep_out = self.formation_keep_out();
+        // On a warp move: the planets' fields as each member plans round them.
+        let wells = if wants_warp { self.gravity_wells() } else { crate::movement::gravity::GravityWells::none() };
         let obstacles = self.obstacles();
         let lanes = crate::group::solids::Lanes::new(&obstacles);
         let most = |f: &dyn Fn(&crate::world::Entity) -> Fixed| members.iter().filter_map(|m| self.units.get(m.entity)).map(f).fold(Fixed::ZERO, Fixed::max);
@@ -129,6 +135,11 @@ impl Sim {
                     }
                     _ => shifted,
                 };
+                // A point on the way in a planet's field the leader's point is clear of is left out as well: the
+                // follower on a warp move would fly into the field and leave warp there.
+                if i != last && self.scripted.is_warp(id) && self.units.get(id).is_some_and(|u| self.warp_fields(u, max_hull, &wells).keeps_out(point, pt)) {
+                    continue;
+                }
                 // ADR 0011 G5, the solids rule: a point on the way into a solid is left out too.
                 if i != last && lanes.as_ref().is_some_and(|l| l.keeps_out(dock, id, body, point, pt)) {
                     continue;
