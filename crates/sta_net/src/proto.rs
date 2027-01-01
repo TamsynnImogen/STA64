@@ -166,7 +166,9 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 118 appends `CommandKind::Reserve`, tag 11, a craft a computer player takes out of its planner.
 /// 119 sends the rules of a refused joiner by section: `RulesOutline` is appended and `RulesRequest`
 /// names the section wanted.
-pub const PROTOCOL_VERSION: u16 = 119;
+/// 120 adds the move mode to `Order::MoveWarp` (tag 15), after its queue flag.
+/// 121 appends `CommandKind::Scuttle`, tag 12, a craft a computer player blows up in its all-out attack.
+pub const PROTOCOL_VERSION: u16 = 121;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -814,6 +816,10 @@ impl TurnCommands {
             // And the craft it takes out of its planner.
             if matches!(c.kind, CommandKind::Reserve(_)) && !is_host {
                 return Err(ProtoError::Authority("reserved craft from a non-host"));
+            }
+            // And the craft it blows up.
+            if matches!(c.kind, CommandKind::Scuttle(_)) && !is_host {
+                return Err(ProtoError::Authority("scuttled craft from a non-host"));
             }
             // The game speed is the session's: the host's mission script or the host's own speed
             // control sets it, never a peer and never the host in another seat's name.
@@ -2510,7 +2516,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 119);
+        assert_eq!(PROTOCOL_VERSION, 121);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2520,7 +2526,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0xdab5_f5ff_d576_bfb5;
+    const GOLDEN: u64 = 0x80bf_2965_5606_5d95;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.
@@ -3118,6 +3124,12 @@ mod tests {
         assert_eq!(
             as_peer(vec![reserve(1)]).authorize(PlayerId(1), false, speaks),
             Err(ProtoError::Authority("reserved craft from a non-host"))
+        );
+        let scuttle = |seat| Command { player: PlayerId(seat), seq: 1, kind: CommandKind::Scuttle(EntityId(9)) };
+        assert_eq!(as_host(vec![scuttle(0)]).authorize(PlayerId(0), true, speaks), Ok(()));
+        assert_eq!(
+            as_peer(vec![scuttle(1)]).authorize(PlayerId(1), false, speaks),
+            Err(ProtoError::Authority("scuttled craft from a non-host"))
         );
         // The game speed: the host's script or the host's own control sets it; a peer may not,
         // nor the host in another seat's name.

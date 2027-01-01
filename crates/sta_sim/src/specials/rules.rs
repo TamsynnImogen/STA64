@@ -23,11 +23,11 @@ pub(crate) fn ring_hits(profile: Profile) -> RingHits {
             RingHits { artillery_names_shooter: true, others_name_exploder: false, skips_phased: true, kill_credit_by_the_explosion: true }
         }
         // Read from the executable, static: a ring registers only when something gave it a team. That the artillery
-        // round is what does is inferred from the likeness to Armada II's code. The kill credit was not compared.
+        // round is what does is inferred from the likeness to Armada II's code.
         Profile::Sta1Classic => {
             RingHits { artillery_names_shooter: true, others_name_exploder: false, skips_phased: true, kill_credit_by_the_explosion: false }
         }
-        // Ours: as the originals, but for the kill credit.
+        // Ours: as the originals.
         Profile::Native => {
             RingHits { artillery_names_shooter: true, others_name_exploder: false, skips_phased: true, kill_credit_by_the_explosion: false }
         }

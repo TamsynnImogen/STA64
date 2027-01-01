@@ -238,8 +238,12 @@ fn a_move_fleet_sends_on_the_next_tick_in_its_formation_and_mode() {
     let o = w.tick();
     assert_eq!(o, [
         (PlayerId(0), Order::Formation { units: ids(&[1, 2]), kind: column() }),
-        (PlayerId(0), Order::MoveWarp { units: ids(&[1, 2]), to: p(3000.0, 0.0), queue: false }),
+        (PlayerId(0), Order::MoveWarp { units: ids(&[1, 2]), to: p(3000.0, 0.0), queue: false, mode: Some(MoveMode::Formation) }),
     ]);
+    // At warp too, each ship at its own pace when it need not stay in formation.
+    let mut w = World::new(Profile::Sta2Classic, &[("fx_cruiser", 0, p(0.0, 0.0)), ("fx_cruiser", 0, p(100.0, 0.0))]);
+    w.run("f = A2.CreateNewMoveFleet(); f:SetStayInFormationWhileMoving(false); f:AddShip(1); f:AddShip(2); f:SetFleetDestination(Vector(3000, 0, 0))");
+    assert!(matches!(w.tick().last(), Some((_, Order::MoveWarp { mode: Some(MoveMode::Group), .. }))));
     let mut w = World::new(Profile::Sta2Classic, &[("fx_cruiser", 0, p(0.0, 0.0))]);
     w.run("f = A2.CreateNewMoveFleet(); f:TryToWarp(false); f:SetStayInFormationWhileMoving(false); f:SetFormation(0); f:AddShip(1); \
            f:SetFleetDestination(Vector(3000, 0, 0))");

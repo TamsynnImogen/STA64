@@ -5,10 +5,11 @@
 //! ring row by row; the first point where the station may stand is taken. A point it took stays out of the search for
 //! the next [`REST`] searches, whether the station came to stand there or not.
 //!
+//! With no point free the search goes on to the next base ([`base_sites`](super::base_sites)).
+//!
 //! STA64's own: when a builder finds the way to its point closed by solids that stand still, the points round it that
-//! are probably shut in with it sit out as well ([`StationSites::shut_in`]); with no point free the planner goes on to
-//! its wider rings (the original tries its next base), and the Fleet Operations 4 profiles prefer a site their rig
-//! reaches without crossing a station.
+//! are probably shut in with it sit out as well ([`StationSites::shut_in`]), and the Fleet Operations 4 profiles prefer
+//! a site their rig reaches without crossing a station.
 
 use std::collections::BTreeMap;
 
@@ -28,9 +29,9 @@ const SHUT_IN: i32 = 5;
 /// How a computer player of the game looks for a station's site.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SiteSearch {
-    /// The grid, then STA64's rings.
+    /// The grid round one of its bases.
     Grid,
-    /// STA64's own six points a ring, each tried once.
+    /// STA64's own six points a ring round the start, each tried once.
     Rings,
 }
 
@@ -40,14 +41,6 @@ impl SiteSearch {
             Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => SiteSearch::Grid,
             Profile::Sta1Classic => SiteSearch::Rings, // not read
             Profile::Native => SiteSearch::Rings,      // ours
-        }
-    }
-
-    /// The number of the first ring point: the grid's come before it.
-    pub(super) fn first_ring(self) -> usize {
-        match self {
-            SiteSearch::Grid => CELLS,
-            SiteSearch::Rings => 0,
         }
     }
 }
@@ -76,11 +69,15 @@ impl StationSites {
         }
     }
 
-    /// A search is over; it took the point `taken`, if any.
-    pub(super) fn searched(&mut self, taken: Option<usize>) {
-        if let Some(n) = taken.and_then(|n| u32::try_from(n).ok()) {
+    /// The search took the point `n`.
+    pub(super) fn take(&mut self, n: usize) {
+        if let Ok(n) = u32::try_from(n) {
             self.0.insert(n, REST);
         }
+    }
+
+    /// A search is over, on this grid or another base's.
+    pub(super) fn searched(&mut self) {
         self.0.retain(|_, left| {
             *left -= 1;
             *left > 0
@@ -132,10 +129,11 @@ mod tests {
     #[test]
     fn a_taken_point_sits_out_and_comes_back() {
         let mut sites = StationSites::default();
-        sites.searched(Some(7));
+        sites.take(7);
+        sites.searched();
         for search in 1..REST {
             assert!(sites.rests(7) && !sites.rests(8), "after {search}");
-            sites.searched(None);
+            sites.searched();
         }
         assert!(!sites.rests(7));
     }
