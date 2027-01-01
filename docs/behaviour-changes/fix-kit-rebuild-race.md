@@ -1,4 +1,4 @@
-# PR #0000: a failed command no longer closes the game
+# PR #2997: a failed command no longer closes the game
 
 Evidence grade: not measured (STA64's own program behaviour; no rule of the originals changes).
 
