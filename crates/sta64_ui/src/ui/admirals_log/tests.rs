@@ -389,11 +389,21 @@ fn layout_mount() -> crate::shared::mounted::Mounted {
 }
 
 fn layout_mount_with(layout: &str) -> crate::shared::mounted::Mounted {
+    layout_mount_with_pictures(layout, &[])
+}
+
+/// The same with blank pictures of the given sizes, at paths under the data folder.
+fn layout_mount_with_pictures(layout: &str, pictures: &[(&str, UVec2)]) -> crate::shared::mounted::Mounted {
     let dir = std::env::temp_dir().join(format!("sta64_adlog_{}_{:?}", std::process::id(), std::thread::current().id()));
     let _ = std::fs::remove_dir_all(&dir);
     let file = dir.join("Data/odf/made_up/AdmiralsLog.odf");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, layout).unwrap();
+    for (path, size) in pictures {
+        let file = dir.join("Data").join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        image::RgbaImage::new(size.x, size.y).save(&file).unwrap();
+    }
     crate::shared::mounted::Mounted(sta_vfs::Vfs::mount_install(&dir, None).unwrap())
 }
 
@@ -623,6 +633,121 @@ fn the_timeline_screen_draws_the_graph_and_the_legend_icons_from_the_layout() {
     assert!(graph.is_some_and(|(n, _)| n.left == px(20) && n.top == px(30)), "the graph fills timeLineArea");
 }
 
+/// A layout made for a canvas larger than the 800x600 one, with a window background of that size
+/// (invented numbers and names).
+const LARGE_LAYOUT: &str = "adLogBG = \"bitmaps\\\\made_up\\\\wide.png\"\ntabRect1 = 150 20 60 30\nbetweenTabSpace = 2\n\
+playerButtonRect1 = 20 90 110 50\ninterPlayerHeight = 6\ndialogWinRect = 150 60 790 600\n\
+saveButtonRect = 30 680 100 24\ndoneButtonRect = 30 712 100 24\n";
+const LARGE_PICTURE: UVec2 = UVec2::new(1000, 750);
+
+fn parsed(layout: &str) -> sta_content::admirals_log::LogLayout {
+    sta_content::admirals_log::LogLayout::parse(&sta_odf::resolve("log.odf", &mut |_| Some(layout.to_owned())).unwrap())
+}
+
+#[test]
+fn a_layout_on_its_games_canvas_keeps_it_and_one_beyond_it_enlarges_it() {
+    let shell = Vec2::new(800.0, 600.0);
+    // Every rectangle on the canvas: the canvas stays.
+    assert_eq!(stock::window_canvas(shell, &parsed(LAYOUT), 8), shell);
+    assert_eq!(stock::window_canvas(shell, &parsed(""), 8), shell);
+    // Buttons below it: the canvas holds them and the screen rectangle, and no more.
+    let large = parsed(LARGE_LAYOUT);
+    assert_eq!(stock::window_canvas(shell, &large, 2), Vec2::new(940.0, 736.0));
+    assert_eq!(stock::window_canvas(shell, &parsed("dialogWinRect = 100 50 704 500\n"), 2), Vec2::new(804.0, 600.0));
+    // The same layout on a canvas that holds it changes nothing there.
+    assert_eq!(stock::window_canvas(Vec2::new(1200.0, 900.0), &large, 2), Vec2::new(1200.0, 900.0));
+    // Player buttons count as far as there are seats.
+    let seats = parsed("playerButtonRect1 = 10 50 80 200\ninterPlayerHeight = 10\n");
+    assert_eq!(stock::window_canvas(shell, &seats, 2), shell);
+    assert_eq!(stock::window_canvas(shell, &seats, 3), Vec2::new(800.0, 670.0));
+}
+
+/// A rectangle far off the screen stays there and shrinks nothing: the log keeps its usual size and
+/// its done button stays on it.
+#[test]
+fn a_rectangle_far_off_the_screen_does_not_shrink_the_log() {
+    let usual = "tabRect1 = 150 20 60 30\nbetweenTabSpace = 2\nplayerButtonRect1 = 20 90 110 50\ninterPlayerHeight = 6\n\
+dialogWinRect = 150 60 600 500\nsaveButtonRect = 30 480 100 24\ndoneButtonRect = 30 512 100 24\n";
+    let far_off = [
+        ("saveButtonRect = 30 480 100 24", "saveButtonRect = 10000 10000 80 20"),
+        ("saveButtonRect = 30 480 100 24", "saveButtonRect = 2147483600 2147483600 80 20"),
+        ("dialogWinRect = 150 60 600 500", "dialogWinRect = 150 60 2147483647 2147483647"),
+        ("betweenTabSpace = 2", "betweenTabSpace = 20000"),
+        ("betweenTabSpace = 2", "betweenTabSpace = 2147483647"),
+        ("interPlayerHeight = 6", "interPlayerHeight = 60000"),
+    ];
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (good, bad) in far_off {
+            let layout = usual.replace(good, bad);
+            assert_ne!(layout, usual, "{bad} replaces a line");
+            let mut app = app_with(profile, |app| {
+                app.insert_resource(layout_mount_with(&layout))
+                    .insert_resource(crate::shared::ui_profile::UiProfile::Armada2)
+                    .insert_resource(UiScale(1.0));
+                app.world_mut().spawn((Window { resolution: bevy::window::WindowResolution::new(1920, 1080), ..default() }, bevy::window::PrimaryWindow));
+            });
+            app.world_mut().resource_mut::<AdmiralsLog>().open(OpenLog::Current);
+            app.update();
+            let mut roots = app.world_mut().query_filtered::<&Children, With<LogRoot>>();
+            let window = roots.single(app.world()).expect("one log").first().copied().expect("the log window");
+            let window = app.world().get::<Node>(window).unwrap();
+            let (width, height) = (px_of(window.width), px_of(window.height));
+            assert!((width - 1440.0).abs() < 0.01 && (height - 1080.0).abs() < 0.01, "{profile:?}, {bad}: the window is {width} x {height}");
+            let mut buttons = app.world_mut().query::<(&Action, &Node)>();
+            let done = buttons.iter(app.world()).find(|(a, _)| matches!(a, Action::Done)).expect("a done button").1;
+            assert!(px_of(done.left) >= 0.0 && px_of(done.left) + px_of(done.width) <= width
+                && px_of(done.top) >= 0.0 && px_of(done.top) + px_of(done.height) <= height, "{profile:?}, {bad}: done is on the log");
+        }
+    }
+}
+
+fn px_of(v: Val) -> f32 {
+    match v { Val::Px(p) => p, other => panic!("not a pixel length: {other:?}") }
+}
+
+/// Every tab, player button and the save and done buttons lie inside the game window: at every
+/// window shape and size, at every UI scale, under every game's rules, also for a layout and a
+/// picture made for a larger canvas than that game has.
+#[test]
+fn the_whole_log_window_and_its_buttons_are_inside_the_game_window() {
+    let windows = [(800, 600), (1024, 768), (1600, 1200), (1280, 720), (1920, 1080), (1280, 800), (1920, 1200), (2560, 1080), (3440, 1440)];
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (layout, what) in [(LAYOUT, "small"), (LARGE_LAYOUT, "large")] {
+            for (width, height) in windows {
+                for ui_scale in [height as f32 / 1080.0, 0.75, 1.0, 1.5, 2.0] {
+                    let mut app = app_with(profile, |app| {
+                        app.insert_resource(layout_mount_with_pictures(layout, &[("bitmaps/made_up/wide.png", LARGE_PICTURE)]))
+                            .insert_resource(crate::shared::ui_profile::UiProfile::Armada2)
+                            .insert_resource(UiScale(ui_scale))
+                            .init_resource::<Assets<Image>>();
+                        app.world_mut().spawn((Window { resolution: bevy::window::WindowResolution::new(width, height), ..default() }, bevy::window::PrimaryWindow));
+                    });
+                    app.world_mut().resource_mut::<AdmiralsLog>().open(OpenLog::Current);
+                    app.update();
+                    let case = format!("{profile:?}, {what} layout, {width}x{height}, UI scale {ui_scale}");
+                    let mut roots = app.world_mut().query_filtered::<&Children, With<LogRoot>>();
+                    let window = roots.single(app.world()).expect("one log").first().copied().expect("the log window");
+                    let window = app.world().get::<Node>(window).unwrap();
+                    // Lengths of the UI are multiplied by the UI scale on the way to the game window.
+                    let size = Vec2::new(px_of(window.width), px_of(window.height));
+                    assert!(size.x * ui_scale <= width as f32 + 0.01 && size.y * ui_scale <= height as f32 + 0.01, "{case}: the window is {size}");
+                    let mut buttons = app.world_mut().query::<(&Action, &Node)>();
+                    let mut seen = 0;
+                    for (action, node) in buttons.iter(app.world()) {
+                        if !matches!(action, Action::Tab(_) | Action::Seat(_) | Action::Export | Action::Done) { continue; }
+                        seen += 1;
+                        let (left, top) = (px_of(node.left), px_of(node.top));
+                        let (right, bottom) = (left + px_of(node.width), top + px_of(node.height));
+                        assert!(left >= 0.0 && top >= 0.0 && right <= size.x + 0.01 && bottom <= size.y + 0.01 && right > left && bottom > top,
+                            "{case}: button {seen} at {left} {top} to {right} {bottom} in a window of {size}");
+                    }
+                    assert_eq!(seen, Tab::ALL.len() + 2 + 2, "{case}: tabs, two seats, save and done");
+                }
+            }
+        }
+    }
+}
+
 #[derive(Resource)]
 struct CaptureCamera(Entity);
 
@@ -632,7 +757,10 @@ fn aim_log(mut commands: Commands, camera: Res<CaptureCamera>, roots: Query<Enti
 
 /// Install-gated, windowless GPU frame of the classic log window: `STA64_GPU_TESTS=1` and
 /// `STA64_TEST_A2_STOCK_INSTALL=<install>` (read at run time); `STA64_LOG_CAPTURE_DIR` keeps the
-/// frame locally (install art: never commit it).
+/// frame locally (install art: never commit it). Optional: `STA64_LOG_CAPTURE_MOD=<mod folder>`
+/// mounts that mod of the install, `STA64_LOG_CAPTURE_SIZE=<width>x<height>` draws the log as in a
+/// game window of that size instead of one canvas pixel per pixel, and `STA64_LOG_CAPTURE_RULES=<profile
+/// name>` draws the mount's layout under another game's rules.
 #[test]
 fn installed_log_window_renders_on_gpu() {
     use bevy::asset::RenderAssetUsages;
@@ -647,8 +775,16 @@ fn installed_log_window_renders_on_gpu() {
         eprintln!("SKIP: set STA64_TEST_A2_STOCK_INSTALL=<install>");
         return;
     };
-    let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), None).expect("install mounts");
-    let profile = Profile::detect(&vfs);
+    let active_mod = std::env::var("STA64_LOG_CAPTURE_MOD").ok();
+    let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), active_mod.as_deref()).expect("install mounts");
+    let profile = match std::env::var("STA64_LOG_CAPTURE_RULES") {
+        Ok(name) => Profile::from_name(&name).expect("a profile name"),
+        Err(_) => Profile::detect(&vfs),
+    };
+    let window = std::env::var("STA64_LOG_CAPTURE_SIZE").ok().map(|s| {
+        let (w, h) = s.split_once('x').expect("<width>x<height>");
+        UVec2::new(w.parse().expect("a width"), h.parse().expect("a height"))
+    });
     let layout = sta_content::admirals_log::LogLayout::load(&vfs, profile).expect("the install's log layout");
     let (index, _) = sta_content::OdfIndex::build(&vfs);
     let (races, _) = sta_content::Races::load(&vfs, &index);
@@ -659,7 +795,7 @@ fn installed_log_window_renders_on_gpu() {
     report.set_races(&names.iter().enumerate().map(|(i, n)| (PlayerId(i as u8), n.clone())).collect::<Vec<_>>());
     report.mark_winners(Some(true));
     let colours = crate::shared::team_colours::TeamColours::load(&vfs);
-    let size = stock::canvas(profile).as_uvec2();
+    let size = window.unwrap_or_else(|| stock::canvas(profile).as_uvec2());
 
     let mut app = App::new();
     app.add_plugins(
@@ -679,6 +815,10 @@ fn installed_log_window_renders_on_gpu() {
         .init_resource::<ButtonInput<KeyCode>>()
         .add_plugins((crate::ui::theme::ThemePlugin, AdmiralsLogPlugin))
         .add_systems(Update, aim_log.before(GameSet::Ui));
+    if let Some(window) = window {
+        app.insert_resource(UiScale(window.y as f32 / 1080.0));
+        app.world_mut().spawn((Window { resolution: bevy::window::WindowResolution::new(window.x, window.y), ..default() }, bevy::window::PrimaryWindow));
+    }
     let mut image = Image::new_target_texture(size.x, size.y, bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb, None);
     image.asset_usage = RenderAssetUsages::RENDER_WORLD;
     let target = app.world_mut().resource_mut::<Assets<Image>>().add(image);
@@ -707,15 +847,17 @@ fn installed_log_window_renders_on_gpu() {
     }
     let shot = frames.lock().unwrap().first().cloned().expect("a GPU frame");
     let rgba = shot.try_into_dynamic().expect("GPU image").to_rgba8();
-    // The first player button shows its art: not black where the layout puts it.
-    let r = layout.player_button(0);
+    // The first player button shows its art: not black where the layout puts it (anywhere in the
+    // frame when the log is fitted into a game window).
+    let r = if window.is_some() { sta_content::admirals_log::Rect { x: 0, y: 0, w: size.x as i32, h: size.y as i32 } } else { layout.player_button(0) };
     let lit = (r.y.max(0)..(r.y + r.h).min(size.y as i32)).flat_map(|y| (r.x.max(0)..(r.x + r.w).min(size.x as i32)).map(move |x| (x, y)))
         .filter(|&(x, y)| rgba.get_pixel(x as u32, y as u32).0[..3].iter().any(|&c| c > 24)).count();
     eprintln!("{profile:?}: lit pixels in the first player button: {lit}");
     assert!(lit > 0, "the player button art is drawn");
     if let Ok(dir) = std::env::var("STA64_LOG_CAPTURE_DIR") {
         std::fs::create_dir_all(&dir).unwrap();
-        rgba.save(std::path::Path::new(&dir).join(format!("admirals-log-{profile:?}.png"))).unwrap();
+        let fitted = window.map_or_else(String::new, |w| format!("-{}x{}", w.x, w.y));
+        rgba.save(std::path::Path::new(&dir).join(format!("admirals-log-{profile:?}{fitted}.png"))).unwrap();
     }
 }
 
