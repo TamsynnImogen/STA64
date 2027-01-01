@@ -24,7 +24,8 @@
 //! - **Briefing.** The text of the book (the objectives file the mission's script names: title,
 //!   summary, goals). Start waits while a bridge scene is playing
 //!   ([`MissionMovieLog::busy`](crate::media::campaign::MissionMovieLog::busy)).
-//! - **Debrief.** After the mission ends (`game::mission_host`): won (next mission, or the
+//! - **Debrief.** STA64's own look only: under a stock look a mission's end leads back to Single Player with the
+//!   Admiral's Log over it (the Armada II family) or to the list (Armada I). After the mission ends (`game::mission_host`): won (next mission, or the
 //!   campaign is complete and what it opened), lost or abandoned (retry, mission list). The
 //!   result is recorded before the screen shows ([`Campaigns::finish`]) and saved.
 //! - **Progress** is [`CampaignProgress::save`]'s text in the platform config directory
@@ -164,6 +165,8 @@ pub struct Campaigns {
     pub campaign: Option<String>,
     /// The picked mission of that list.
     pub mission: usize,
+    /// The mission that follows the last one played, per campaign: what the campaign's card picks.
+    follows: std::collections::BTreeMap<String, usize>,
     /// The last mission's result, for the debrief.
     pub debrief: Option<Debrief>,
     /// Why saved progress was not used (shown once in the log).
@@ -184,7 +187,7 @@ impl Campaigns {
     pub fn new(book: CampaignBook, host: Arc<dyn MissionHost + Send + Sync>, store: ProgressStore) -> Campaigns {
         let (progress, load_warning) = store.load(&book);
         let blocked = book.blocked();
-        Campaigns { book, progress, store, host, blocked, campaign: None, mission: 0, debrief: None, load_warning, converted: Default::default(), edited: Default::default(), convertible: false }
+        Campaigns { book, progress, store, host, blocked, campaign: None, mission: 0, follows: Default::default(), debrief: None, load_warning, converted: Default::default(), edited: Default::default(), convertible: false }
     }
 
     /// Mark the missions whose script file exists under `converted` (a mounted conversion,
@@ -288,6 +291,28 @@ impl Campaigns {
         self.progress.is_open(&self.book, campaign)
     }
 
+    /// The last mission of `campaign` the player may start (the first one when there is none).
+    fn furthest_open(&self, campaign: &str) -> usize {
+        let count = self.book.campaign(campaign).map_or(0, |c| c.missions.len());
+        (0..count).rev().find(|m| self.progress.may_start(&self.book, campaign, *m)).unwrap_or(0)
+    }
+
+    /// The mission `campaign`'s card picks in its list: the one that follows the last one played in this
+    /// session (the next after a win, the same after a loss), else the furthest reached.
+    fn picked_by_card(&self, campaign: &str) -> usize {
+        self.follows.get(campaign).copied().unwrap_or_else(|| {
+            let last = self.book.campaign(campaign).map_or(0, |c| c.missions.len().saturating_sub(1));
+            self.progress.state(campaign).reached.min(last)
+        })
+    }
+
+    /// Carry what was played over from `old`, the same book loaded before.
+    pub(crate) fn keep_played(&mut self, old: &Campaigns) {
+        self.progress = old.progress.clone();
+        self.debrief = old.debrief.clone();
+        self.follows = old.follows.clone();
+    }
+
     /// The text of a campaign's card: its name, or what the shell says while it is locked.
     pub fn card_text(&self, c: &Campaign) -> String {
         if self.is_open(&c.id) || c.missions.is_empty() {
@@ -348,10 +373,13 @@ impl Campaigns {
             warn!("campaign: progress not saved: {e}");
         }
         self.campaign = Some(campaign.to_owned());
-        self.mission = match &transition {
+        let follows = match &transition {
             Transition::Next { mission, .. } => *mission,
             _ => mission,
         };
+        // A mission played from a save may lie beyond the stored progress: nothing locked is picked.
+        self.mission = if self.state(campaign, follows) == MissionState::Locked { self.furthest_open(campaign) } else { follows };
+        self.follows.insert(campaign.to_owned(), self.mission);
         self.debrief = Some(Debrief { campaign: campaign.to_owned(), mission, result, transition, save_error, blocked });
         self.debrief.as_ref()
     }
@@ -507,9 +535,9 @@ pub(crate) fn on_buttons(
                 if !campaigns.is_open(&c.id) {
                     continue;
                 }
-                let (id, furthest) = (c.id.clone(), campaigns.progress.state(&c.id).reached.min(c.missions.len().saturating_sub(1)));
+                let id = c.id.clone();
+                campaigns.mission = campaigns.picked_by_card(&id);
                 campaigns.campaign = Some(id);
-                campaigns.mission = furthest;
                 next.set(Screen::Missions);
             }
             CampaignAct::ToBriefing => {
@@ -532,15 +560,7 @@ pub(crate) fn on_buttons(
             }
             CampaignAct::Pick(m) => {
                 campaigns.mission = m;
-                // A stock look has no briefing screen: the next mission is loaded at once.
-                match campaigns.campaign.clone() {
-                    Some(id) if modal => {
-                        if !wait && campaigns.state(&id, m) != MissionState::Locked {
-                            start.write(StartMission { campaign: id, mission: m });
-                        }
-                    }
-                    _ => next.set(Screen::Briefing),
-                }
+                next.set(Screen::Briefing);
             }
             CampaignAct::Start => {
                 let Some(id) = campaigns.campaign.clone() else { continue };

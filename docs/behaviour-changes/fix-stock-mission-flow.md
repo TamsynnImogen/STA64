@@ -19,6 +19,5 @@ original to follow, the row says so.
 | briefing and objectives on the loading screen | stock looks | shown where the install has no loading picture (Armada I) | not shown | they belong to STA64's own look |
 | mission list rows and buttons | stock looks | STA64's list widget and kit buttons arranged in the window | the window's own row buttons at the original's places, pitch and pictures; confirmation and Cancel at the original's places | the originals' dialog definitions; Roots: measured on the running original |
 | Escape / Enter on the mission list | stock looks | no effect | Cancel / the confirmation | the original dialog's default buttons (Armada II); assumed alike for Armada I |
-| debrief "Next mission" / "Retry" | stock looks | opened STA64's briefing screen | starts the mission | a stock look has no briefing screen: the list starts missions itself |
 | deployment screen (briefing panel, tips, cinematic, Enter Battle, deployment options, arrival) | stock looks, campaign missions and Instant Action | shown after the load; the match waited for Enter Battle | not shown; the match starts when the loading screen is done | every original starts a loaded game by itself after its loading screen's fixed hold |
 | `deployment_cinematics`, `deployment_auto_entry`, `deployment_arrival` | stock looks | applied | no effect | they belong to the deployment screen |
