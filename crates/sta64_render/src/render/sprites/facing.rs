@@ -11,8 +11,8 @@
 //!
 //! A mesh says it faces the camera by carrying a tangent, a normal and a second uv set; the tangent's w
 //! is its [`Kind`](BOARD). Materials whose quads face the camera take [`vertex_shader`] as their vertex
-//! stage: the sprite nodes' looks (`sprites::material`) and the stock shots' material
-//! (`fx::stock_shots`). A mesh without a tangent goes through Bevy's own statements there.
+//! stage: the sprite nodes' looks (`sprites::material`), the stock shots' material (`fx::stock_shots`)
+//! and [`FacingMaterial`], the standard material with this stage (the particles). A mesh without a tangent goes through Bevy's own statements there.
 //!
 //! Culling: a board's box is flat in the map camera's plane, and another view may see the board where
 //! that flat box is out of its sight. [`board_bounds`] gives a box that holds the board however it is
@@ -21,7 +21,9 @@
 use bevy::asset::{AssetPath, embedded_asset};
 use bevy::camera::primitives::Aabb;
 use bevy::math::Vec3A;
+use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
+use bevy::render::render_resource::AsBindGroup;
 use bevy::shader::ShaderRef;
 
 /// Where the materials ask for the vertex stage (registered by [`FacingPlugin`]).
@@ -42,12 +44,27 @@ pub fn vertex_shader() -> ShaderRef {
     ShaderRef::Path(AssetPath::parse(SHADER).into_owned())
 }
 
-/// Registers the vertex stage; added by every plugin whose material uses it.
+/// Bevy's standard material with the facing vertex stage and nothing else: for what faces the camera and has no
+/// material of its own (the particles' batches).
+pub type FacingMaterial = ExtendedMaterial<StandardMaterial, ViewFacing>;
+
+/// The extension of [`FacingMaterial`]: it binds nothing.
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
+pub struct ViewFacing {}
+
+impl MaterialExtension for ViewFacing {
+    fn vertex_shader() -> ShaderRef {
+        vertex_shader()
+    }
+}
+
+/// Registers the vertex stage and [`FacingMaterial`]; added by every plugin whose material uses the stage.
 pub struct FacingPlugin;
 
 impl Plugin for FacingPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "facing.wesl");
+        app.add_plugins(MaterialPlugin::<FacingMaterial>::default());
     }
 }
 
