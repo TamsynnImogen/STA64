@@ -52,6 +52,8 @@ fn each_game_gets_its_build_reach() {
 fn each_game_gets_its_building_sites() {
     assert_eq!(games(|p| SiteRule::of(p) == SiteRule::ThreeLayers), ARMADA_2_FAMILY);
     assert_eq!(games(|p| SiteRule::of(p) == SiteRule::OverlapOnly), [Native, Sta1Classic]);
+    assert_eq!(games(|p| BeneficialOwners::of(p) == Some(BeneficialOwners::Allied)), [Fo4]);
+    assert_eq!(games(|p| BeneficialOwners::of(p) == Some(BeneficialOwners::Own)), [FleetOps4, Fo3]);
 }
 
 /// A class with `crew` crew, officer quarters or not.

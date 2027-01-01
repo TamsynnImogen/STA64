@@ -1493,6 +1493,26 @@ mod tests {
         }
     }
 
+    /// The `beneficialBuild` keys are read by the Fleet Operations hooks only, `beneficialBuildInvert` not by the 3.x
+    /// one. A radius that is not set takes the hooks' own, a list without a name switches the rule off. Invented values.
+    #[test]
+    fn the_beneficial_build_keys_are_read_by_the_fleet_operations_hooks_only() {
+        for profile in crate::Profile::ALL {
+            let def = |text: &str| unit_def_for_profile("u", &odf(&format!("classLabel = \"starbase\"\n{text}")), None, None, profile, false, &mut Vec::new())
+                .beneficial_build(profile);
+            let full = def("beneficialBuild = \"Depot relay.odf\"\nbeneficialBuildRadius = 40\nbeneficialBuildForce = 1\nbeneficialBuildInvert = 1\n");
+            assert_eq!(full.is_some(), profile.has_fo_hook(), "{profile:?}");
+            if let Some(rule) = full {
+                assert_eq!((rule.classes, rule.radius, rule.force), (vec!["depot".to_owned(), "relay".to_owned()], Fixed::from_int(40), true), "{profile:?}");
+                assert_eq!(rule.invert, profile != crate::Profile::Fo3, "{profile:?}");
+                let bare = def("beneficialBuild = \"depot\"\n").unwrap();
+                assert_eq!((bare.radius, bare.force, bare.invert), (Fixed::from_f64(crate::def::DEFAULT_BENEFICIAL_BUILD_RADIUS), false, false), "{profile:?}");
+            }
+            assert_eq!(def("beneficialBuildForce = 1\n"), None, "{profile:?}");
+            assert_eq!(def("beneficialBuild = \"\"\nbeneficialBuildForce = 1\n"), None, "{profile:?}");
+        }
+    }
+
     /// Every game's engine runs black holes with the same keys, the Fleet Operations engines included;
     /// Native has none. Invented values.
     #[test]

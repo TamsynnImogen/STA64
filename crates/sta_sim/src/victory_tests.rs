@@ -255,6 +255,17 @@ fn seat_with_a_surviving_unit_is_not_eliminated() {
     assert_eq!(sim.winners(), None);
 }
 
+/// A station under construction is no craft yet: it keeps nobody in the match.
+#[test]
+fn seat_with_only_a_construction_site_left_is_eliminated() {
+    let (mut sim, a, t) = fixture(&[(1, 1), (2, 2)]);
+    let station = sim.content().unwrap().key("fx_station").unwrap();
+    let site = sim.spawn_def(station, PlayerId(2), p(6000, 6000), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    sim.units.get_mut(site).unwrap().progress = Some(Fixed::from_f64(0.5));
+    let (dead, elim) = run(&mut sim, a, t, 1500);
+    assert_eq!(elim, vec![(dead.expect("the frigate dies"), PlayerId(2))]);
+}
+
 #[test]
 fn rec_round_trips() {
     let (mut sim, a, t) = fixture(&[(1, 1), (2, 2)]);

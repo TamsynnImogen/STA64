@@ -312,6 +312,21 @@ fn a_gathered_siege_fleet_forms_up_and_its_artillery_breaks_through_the_defence_
     assert!(attacks(&w.ticks(5)).is_empty(), "once per defence");
 }
 
+/// A station under construction is no defence; it becomes one when the list is made again after it is finished.
+#[test]
+fn a_siege_fleet_passes_over_a_station_under_construction() {
+    let mut w = siege(Profile::Sta2Classic, p(3100.0, 0.0));
+    let set = |w: &mut World, progress| w.view.units.iter_mut().find(|u| u.id == EntityId(4)).unwrap().progress = progress;
+    set(&mut w, Some(Fixed::ONE / Fixed::from_int(2)));
+    w.tick();
+    gathered(&mut w);
+    let o = w.ticks(3);
+    assert!(attacks(&o).is_empty());
+    assert!(moves(&o).contains(&(ids(&[1, 2, 3]), p(0.0, 0.0))), "on to the destination: {o:?}");
+    set(&mut w, None);
+    assert_eq!(attacks(&w.ticks(31 * HZ)), [(ids(&[1]), EntityId(4))]);
+}
+
 #[test]
 fn without_artillery_the_line_ships_assault_and_without_either_the_fleet_gathers_again() {
     let mut w = World::new(Profile::Sta2Classic, &[("t_line", 0, p(3000.0, 0.0)), ("t_frig", 0, p(3100.0, 0.0)), ("fx_station", 1, p(3100.0, 0.0))]);

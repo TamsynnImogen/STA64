@@ -1234,7 +1234,7 @@ pub struct CfgRules {
     pub biomatter_recycle_fraction: Option<Fixed>,
     /// `MAP_EDGE_BUFFER` (float): the Armada II family's build sites keep their
     /// footprint clearance strictly this far inside the map (read from the
-    /// executable, static). Unset leaves no margin.
+    /// executable, static). Read it through [`map_edge_margin`](CfgRules::map_edge_margin).
     pub map_edge_buffer: Option<Fixed>,
     /// `SYSTEM_HITPOINTS_BONUS` (int): added to every system with positive hit points when the
     /// install is loaded (`unit::add_system_hit_point_bonus`); not digested here, the unit hit
@@ -1281,6 +1281,16 @@ impl CfgRules {
     /// crew at a yard yet; this is the rate it will use.
     pub fn yard_crew_per_sec(&self) -> Fixed {
         self.base_crew_per_sec.unwrap_or(Fixed::from_int(Self::DEFAULT_CREW_PER_SEC)).max(Fixed::ZERO)
+    }
+
+    /// `MAP_EDGE_BUFFER` when the header does not set it: the engine's own value (read from the
+    /// executables, static; the same in every Armada II family engine).
+    pub const DEFAULT_MAP_EDGE_BUFFER: Fixed = Fixed::from_int(100);
+
+    /// How far inside the map the Armada II family keeps build sites, open spots and scout points:
+    /// `MAP_EDGE_BUFFER`, else the engine's own margin.
+    pub fn map_edge_margin(&self) -> Fixed {
+        self.map_edge_buffer.unwrap_or(Self::DEFAULT_MAP_EDGE_BUFFER)
     }
 
     /// The side of the station placement cells: `STATION_PLACEMENT_GRID_SIZE`, else the engine's own

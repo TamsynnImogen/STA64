@@ -139,10 +139,11 @@ fn authored_recharge_shares_the_budget_and_redistributes_surplus() {
     assert_eq!(now, [10, 0, 5, 10].map(Fixed::from_int));
 }
 
-/// Recharge every unit's shields by its definition's rate.
+/// Recharge every unit's shields by its definition's rate. A station under construction has none yet: the
+/// originals make the building when it is finished (read from the executables, static).
 #[allow(clippy::too_many_arguments)] // separate system state borrowed by the tick
 pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::switches::SwitchTable, subsystems: &Subsystems, transports: &mut super::boarding::Transports, holds: &mut ZeroShieldHolds, tick: Tick, specials: &crate::specials::Specials, returns: &crate::nebula::NebulaShields) {
-    for u in units.iter_mut() {
+    for u in units.iter_mut().filter(|u| !u.is_unfinished()) {
         let pools = if u.shields.directional { 4 } else { 1 };
         let mut held = [false; 4];
         #[allow(clippy::needless_range_loop)] // `pool` addresses the parallel per-pool arrays
@@ -261,8 +262,6 @@ fn regenerate_hull(u: &mut Entity, db: &ContentDb, switches: &crate::switches::S
         || u.hull[0] <= Fixed::ZERO
         || u.hull[0] >= u.hull[1]
         || u.flags.contains(UnitFlags::DYING)
-        // STA64's construction drives an unfinished unit's hull.
-        || u.is_unfinished()
         || switches.no_repair(u.id)
         || subsystems.get(u.id).is_some_and(|r| r.derelict)
     {
@@ -381,7 +380,8 @@ impl DamageChannels {
 }
 
 /// Apply the `Hit`s in `events[from..]`; returns `(killed, killer)` in the
-/// order the lethal hits came.
+/// order the lethal hits came. A hit on a station under construction does nothing, as the damage routine
+/// of the originals' placeholder (read from the executables, static).
 #[allow(clippy::too_many_arguments)] // separate system state borrowed by the tick
 pub(crate) fn apply(
     units: &mut Entities,
@@ -410,9 +410,10 @@ pub(crate) fn apply(
             events.push(e);
             continue;
         };
-        let (mut shield, mut hull, mut down) = (Fixed::ZERO, Fixed::ZERO, false);
+        let (mut shield, mut hull, mut down, mut people) = (Fixed::ZERO, Fixed::ZERO, false, Fixed::ZERO);
         if let Some(t) = units.get_mut(target).filter(|t| {
             t.hull[0] > Fixed::ZERO
+                && !t.is_unfinished()
                 && !t.flags.contains(crate::view::UnitFlags::DYING)
                 && (damage > Fixed::ZERO || db.weapon(weapon).is_none_or(|w| !crate::specials::is_special(w)))
                 && !specials.stasis(target, tick)
@@ -500,8 +501,8 @@ pub(crate) fn apply(
                 // SIM-30, a planet with a population row: damage that reaches the
                 // hull costs `0.1 x damage` people and the hull stays, so every hit
                 // of the tick counts in full (read from the executable, static).
-                // The event reports what the hull took: nothing; the people lost are the row's.
-                ctx.colonies.lose_population(target, wanted.max(Fixed::ZERO));
+                // The hit reports what the hull took: nothing; `PeopleLost` follows it with the people.
+                people = ctx.colonies.lose_population(target, wanted.max(Fixed::ZERO));
                 hull = Fixed::ZERO;
             } else {
                 match db.unit(t.def).filter(|def| db.unit_features(def).a1_compat && ctx.subsystems.get(target).is_some_and(|r| r.derelict)) {
@@ -549,6 +550,9 @@ pub(crate) fn apply(
             hull,
             at,
         });
+        if people > Fixed::ZERO {
+            events.push(SimEvent::PeopleLost { planet: target, by, people });
+        }
         if down {
             events.push(SimEvent::ShieldsDown { id: target, facing });
         }
