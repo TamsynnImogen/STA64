@@ -2313,6 +2313,33 @@ fn a_shot_without_a_picture_is_drawn_in_its_plain_colour() {
     assert_eq!(material.texture, Handle::default());
 }
 
+/// A tiled sprite repeats by the length of the drawn edge over its rectangle's width, as a square too; a posed
+/// sprite that needs its picture gets no batch without it.
+#[test]
+fn a_tiled_square_repeats_by_its_edge_and_a_glow_can_need_its_picture() {
+    use bevy::ecs::system::RunSystemOnce;
+    let table = SpriteTable::parse(b"sprite_table\n@referenceWidth=64\n@tmaterial=additive\nband tex_nowhere 0 0 32 32 @tile_u\n");
+    let db = ContentBuilder::default().weapon(weapon("w_band", "phaser", WeaponKind::Beam, ShotLook { life_span: Some(1.0), ..look("band") })).build().unwrap();
+    let sprites = ShotSprites::build(&table, &db);
+    let shot = authored_shot(ShotPath::Sprite, Geom::Billboard { c: Vec3::ZERO }, 40.0, "band");
+    let geo = lay_out(std::iter::once(&shot), std::iter::empty(), std::iter::empty(), &sprites, Vec3::Z * 100.0, Vec3::X, Vec3::Y);
+    let u = geo["band"].uv.iter().map(|uv| uv[0]).fold(0.0, f32::max);
+    assert_eq!(u, 80.0 / sprites.get_lower("band").unwrap().rect_width);
+
+    let mut world = World::new();
+    world.insert_resource(sprites);
+    world.insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::default()));
+    world.init_resource::<crate::render::textures::TextureCache>();
+    world.init_resource::<Assets<Image>>();
+    world.init_resource::<Assets<Mesh>>();
+    world.init_resource::<Assets<StockShotMaterial>>();
+    world.init_resource::<ShotBatches>();
+    world.spawn((Camera3d::default(), GlobalTransform::from_xyz(0.0, 0.0, 100.0)));
+    world.spawn((PoseSprite { sprite: "band".into(), at: Vec3::ZERO, half: 1.0, colour: Vec3::ONE, anim: None }, OnlyWithPicture));
+    world.run_system_once(draw_shots).unwrap();
+    assert!(world.resource::<ShotBatches>().map.is_empty(), "no picture, no glow");
+}
+
 /// A stock shot as the update system leaves it, for the layout and the frame tests.
 fn authored_shot(path: ShotPath, geom: Geom, radius: f32, sprite: &str) -> StockShot {
     StockShot {

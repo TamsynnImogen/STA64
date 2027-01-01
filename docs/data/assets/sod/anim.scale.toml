@@ -3,6 +3,6 @@ what = "Animation tracks of one size per key"
 code = ["crates/sta64_render/src/render/model_scene.rs", "crates/sta64_render/src/render/sprites.rs"]
 
 [support]
-status = "yes"
-note = "The size also goes to everything below the node, as in the original, and a sprite that faces the camera keeps its own size there and only moves. The size of the whole unit does apply to it, in both."
+status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "The size also goes to everything below the node, as in the original, and a sprite that faces the camera keeps its own size there and only moves. The size of the whole unit does apply to it, in both. Armada I's sprite sizing was not read."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

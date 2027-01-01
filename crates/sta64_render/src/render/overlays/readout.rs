@@ -154,13 +154,12 @@ pub struct RowArt {
     pub snap: bool,
 }
 
-/// `rect`, in the camera's logical pixels, with the left and top edge of a `@snap_to_pixel` sprite floored onto a
-/// whole pixel of the window (`pixels` of them to a logical one) and the size as it was. The original floors the
-/// two edges after it has scaled them and rounds no size (read from the executables, static). It adds a quarter
-/// pixel to the floored edges, and draws without correcting for the pixel centre; STA64 centres its interface art
-/// (`texture.filter.point-interface`) and so starts on the whole pixel, as a text does.
+/// `rect`, in the camera's logical pixels, with the left and top edge of a `@snap_to_pixel` sprite moved onto a whole
+/// pixel of the window (`pixels` of them to a logical one) and the size as it was. The original floors the two edges
+/// after it has scaled them, adds a quarter pixel and rounds no size (read from the executables, static). It does not
+/// correct for the pixel centre, so the first pixel it covers is the one after the floored edge.
 pub fn snapped(rect: Rect, pixels: f32) -> Rect {
-    let at = ((rect.min * pixels) + Vec2::splat(1e-3)).floor() / pixels;
+    let at = (((rect.min * pixels) + Vec2::splat(1e-3)).floor() + Vec2::ONE) / pixels;
     Rect { min: at, max: at + rect.size() }
 }
 
@@ -305,9 +304,9 @@ mod tests {
     #[test]
     fn a_snapped_bar_starts_on_a_whole_pixel_and_keeps_its_size() {
         let r = Rect::new(10.0, 7.0, 31.0, 9.0);
-        assert_eq!(snapped(r, 1.0), r, "already on a pixel");
+        assert_eq!(snapped(r, 1.0).min, Vec2::new(11.0, 8.0), "the pixel after an edge that is already on one");
         let half = snapped(r, 1.25);
-        assert_eq!(half.min * 1.25, Vec2::new(12.0, 8.0), "12.5 and 8.75, floored");
+        assert_eq!(half.min * 1.25, Vec2::new(13.0, 9.0), "12.5 and 8.75: floored, and the pixel after");
         assert!((half.size() - r.size()).length() < 1e-5);
     }
 

@@ -37,6 +37,27 @@ impl WorldSkip {
     }
 }
 
+/// Whether a shockwave ring or a star whose picture is missing is drawn in its plain colour, as a draw with no picture
+/// bound is; else it is not drawn.
+pub(crate) fn plain_rings_and_stars(profile: Profile) -> bool {
+    match profile {
+        // S: the device binds no picture and draws.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Armada I's ring and star draws were not followed; Native is ours.
+        Profile::Sta1Classic | Profile::Native => false,
+    }
+}
+
+/// The same for the transporter's and the chant's glow.
+pub(crate) fn plain_transport_glow(profile: Profile) -> bool {
+    match profile {
+        // S: as any draw of Armada II.
+        Profile::Sta2Classic => true,
+        // The glow under the Fleet Operations hooks and Armada I's were not followed; Native is ours.
+        Profile::Sta1Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 | Profile::Native => false,
+    }
+}
+
 /// The `@skip` colours of a mount's sprite tables by picture, and the game's rule for them.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SkipKeys {
@@ -105,6 +126,15 @@ mod tests {
     use bevy::prelude::*;
     use sta_assets::spr_anim::SpriteBlend;
     use sta_vfs::PictureSearch;
+
+    #[test]
+    fn a_draw_without_its_picture_is_plain_only_where_that_was_read() {
+        use Profile::*;
+        let by = |rule: fn(Profile) -> bool| Profile::ALL.into_iter().filter(|&p| rule(p)).collect::<Vec<_>>();
+        assert_eq!(by(plain_rings_and_stars).len(), 4);
+        assert!(!plain_rings_and_stars(Sta1Classic));
+        assert_eq!(by(plain_transport_glow), [Sta2Classic]);
+    }
 
     #[test]
     fn armada_one_keys_every_picture_and_the_late_fleet_operations_games_a_dds() {

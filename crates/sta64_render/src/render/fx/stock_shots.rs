@@ -1379,8 +1379,17 @@ fn refresh_sprites(tables: Option<Res<SpriteTables>>, content: Option<Res<Conten
     }
 }
 
-/// The whole of a sprite's texture rectangle.
-const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+/// A posed sprite that is not drawn while its picture is missing, where others are drawn plain.
+#[derive(Component)]
+pub(super) struct OnlyWithPicture;
+
+/// The end of the batch key of such sprites.
+const ONLY_WITH_PICTURE: &str = "\u{1}picture";
+
+/// How far `u` runs along a drawn edge `edge` long: once, or for a tiled sprite once per width of its rectangle.
+fn repeats(sprite: &ShotSprite, edge: f32) -> f32 {
+    if sprite.tile_u { edge / sprite.rect_width } else { 1.0 }
+}
 
 /// One quad per live shot, shown flare and posed sprite, by sprite: the shots' own geometry (a ribbon or streak
 /// from its texture's start to its end, a screen-aligned square for a sprite, a flare or a posed sprite).
@@ -1391,24 +1400,25 @@ fn lay_out<'a>(shots: impl Iterator<Item = &'a StockShot>, flares: impl Iterator
         let key = if s.own_blend { blend_key(&s.sprite, sprite.blend) } else { s.sprite.clone() };
         let g = geo.entry(key).or_default();
         match s.geom {
-            Geom::Segment { a, b } => {
-                let u_end = if s.path == ShotPath::Ribbon && sprite.tile_u { a.distance(b) / sprite.rect_width } else { 1.0 };
-                g.ribbon(eye, a, b, s.radius, u_end, s.colour);
-            }
-            Geom::Billboard { c } => g.board(c, right, up, s.radius, WHOLE, s.colour),
+            Geom::Segment { a, b } => g.ribbon(eye, a, b, s.radius, repeats(sprite, a.distance(b)), s.colour),
+            Geom::Billboard { c } => g.board(c, right, up, s.radius, [0.0, 0.0, repeats(sprite, 2.0 * s.radius), 1.0], s.colour),
             Geom::Model { .. } | Geom::None => {}
         }
     }
     for f in flares.filter(|f| f.shown) {
-        if sprites.get_lower(&f.sprite).is_some() {
-            geo.entry(f.sprite.clone()).or_default().board(f.at, right, up, f.half, WHOLE, f.colour);
+        if let Some(sprite) = sprites.get_lower(&f.sprite) {
+            geo.entry(f.sprite.clone()).or_default().board(f.at, right, up, f.half, [0.0, 0.0, repeats(sprite, 2.0 * f.half), 1.0], f.colour);
         }
     }
     for p in poses {
         let Some(sprite) = sprites.get_lower(&p.sprite) else { continue };
         match p.anim {
-            Some(t) => geo.entry(own_clock_key(&p.sprite)).or_default().board(p.at, right, up, p.half, sprite.rect_at(t), p.colour),
-            None => geo.entry(p.sprite.clone()).or_default().board(p.at, right, up, p.half, WHOLE, p.colour),
+            Some(t) => {
+                let [u, v, w, h] = sprite.rect_at(t);
+                let w = if sprite.tile_u { repeats(sprite, 2.0 * p.half) } else { w };
+                geo.entry(own_clock_key(&p.sprite)).or_default().board(p.at, right, up, p.half, [u, v, w, h], p.colour);
+            }
+            None => geo.entry(p.sprite.clone()).or_default().board(p.at, right, up, p.half, [0.0, 0.0, repeats(sprite, 2.0 * p.half), 1.0], p.colour),
         }
     }
     geo
@@ -1423,7 +1433,7 @@ fn draw_shots(
     camera: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
     shots: Query<&StockShot>,
     flares: Query<&Flare>,
-    poses: Query<&PoseSprite>,
+    poses: Query<(&PoseSprite, Has<OnlyWithPicture>)>,
     mut batches: ResMut<ShotBatches>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StockShotMaterial>>,
@@ -1433,26 +1443,31 @@ fn draw_shots(
     let Ok(cam) = camera.single() else { return };
     let (eye, right, up) = (cam.translation(), cam.right().as_vec3(), cam.up().as_vec3());
     let t = clock.shot_seconds();
-    let mut geo = lay_out(shots.iter(), flares.iter(), poses.iter(), &sprites, eye, right, up);
+    let posed = |only: bool| poses.iter().filter(move |(_, o)| *o == only).map(|(p, _)| p);
+    let mut geo = lay_out(shots.iter(), flares.iter(), posed(false), &sprites, eye, right, up);
+    for (key, g) in lay_out(std::iter::empty(), std::iter::empty(), posed(true), &sprites, eye, right, up) {
+        geo.insert(format!("{key}{ONLY_WITH_PICTURE}"), g);
+    }
     for k in batches.map.keys().cloned().collect::<Vec<_>>() {
         geo.entry(k).or_default();
     }
     for (key, g) in geo {
-        let own_clock = key.ends_with(OWN_CLOCK);
-        let (name, blend) = split_blend_key(key.trim_end_matches(OWN_CLOCK));
+        let base = key.trim_end_matches(ONLY_WITH_PICTURE);
+        let own_clock = base.ends_with(OWN_CLOCK);
+        let (name, blend) = split_blend_key(base.trim_end_matches(OWN_CLOCK));
         let Some(sprite) = sprites.get(name) else { continue };
         if !batches.map.contains_key(&key) {
             if g.idx.is_empty() {
                 continue;
             }
             // Without its picture the shot is still drawn, in its plain colour: the original binds no texture, which
-            // reads white (all five games; read from the executables, static). The default handle is white.
-            let texture = loader.loader().sprite(&sprite.texture, blend).unwrap_or_else(|| {
-                if missing.insert(key.clone()) {
-                    warn!("stock shot sprite {key}: its texture is not in the mounted files; drawn in its plain colour");
-                }
-                Handle::default()
-            });
+            // reads white (all five games; read from the executables, static). The default handle is white. A sprite
+            // marked `OnlyWithPicture` is left out instead.
+            let picture = loader.loader().sprite(&sprite.texture, blend);
+            if picture.is_none() && missing.insert(key.clone()) {
+                warn!("stock shot sprite {name}: its texture is not in the mounted files");
+            }
+            let Some(texture) = picture.or_else(|| (!key.ends_with(ONLY_WITH_PICTURE)).then(Handle::default)) else { continue };
             let material = mats.add(StockShotMaterial { params: ShotParams::default(), texture });
             let mesh = meshes.add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));
             let entity = cmds
@@ -1464,7 +1479,7 @@ fn draw_shots(
         // The flipbook frame is the sprite's, shared by every shot of it, on the sprites' clock.
         // Sprites on their own clock carry their frame in their vertices.
         let params = if own_clock {
-            ShotParams { rect: Vec4::new(0.0, 0.0, 1.0, 1.0), flags: Vec4::ZERO, tint: Vec4::ONE }
+            ShotParams { rect: Vec4::new(0.0, 0.0, 1.0, 1.0), flags: Vec4::new(f32::from(sprite.tile_u), 0.0, 0.0, 0.0), tint: Vec4::ONE }
         } else {
             ShotParams { rect: Vec4::from(sprite.rect_at(t)), flags: Vec4::new(f32::from(sprite.tile_u), 0.0, 0.0, blend_code(blend)), tint: Vec4::ONE }
         };

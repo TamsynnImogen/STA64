@@ -660,6 +660,7 @@ fn attach_visuals(
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StockShotMaterial>>,
     mut assets: ResMut<ExplosionAssets>,
+    content: Option<Res<crate::sim_link::ContentRes>>,
     mut fireballs: Query<(Entity, &mut StockExplosion)>,
     mut rings: Query<(Entity, &mut StockRing)>,
 ) {
@@ -690,10 +691,11 @@ fn attach_visuals(
         }
         ring.visuals = true;
         let name = ring.wave.texture_name().to_owned();
-        let texture = texture(&mut assets, &mut loader, &name).unwrap_or_else(|| {
-            warn!("stock explosions: the shockwave texture {name} is not in the mounted files; the ring is drawn in its plain colour");
-            Handle::default()
-        });
+        let plain = content.as_ref().is_some_and(|c| crate::render::textures::rules::plain_rings_and_stars(c.0.profile()));
+        let Some(texture) = texture(&mut assets, &mut loader, &name).or_else(|| plain.then(Handle::default)) else {
+            warn!("stock explosions: the shockwave texture {name} is not in the mounted files; the ring is not drawn");
+            continue;
+        };
         if ring.wave.ray_count() == 0 {
             continue;
         }

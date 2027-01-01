@@ -499,7 +499,7 @@ fn the_cluster_is_spawned_animated_and_hidden_and_the_ring_is_tinted_and_ended()
     let mut q = app.world_mut().query::<(&ExplosionSprite, &Transform, Has<Billboard>)>();
     let mut quads: Vec<(Vec3, Vec3, bool)> = q.iter(app.world()).map(|(_, t, b)| (t.translation, t.scale, b)).collect();
     quads.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
-    assert_eq!(quads, vec![(Vec3::new(-1.0, 0.0, 0.0), Vec3::new(4.0, 6.0, 1.0), false), (Vec3::new(1.0, 2.0, 3.0), Vec3::new(8.0, 12.0, 1.0), true)], "a node without a texture is skipped; a billboard is sized by half extents");
+    assert_eq!(quads, vec![(Vec3::new(-1.0, 0.0, 0.0), Vec3::new(4.0, 6.0, 1.0), false), (Vec3::ZERO, Vec3::new(2.0, 2.0, 1.0), true), (Vec3::new(1.0, 2.0, 3.0), Vec3::new(8.0, 12.0, 1.0), true)], "a node without a picture is drawn too, plain; a billboard is sized by half extents");
 
     // The cell written to the first sprite's material follows the age; at the end of the flipbook the sprite is hidden.
     let rect_of = |app: &mut App| {

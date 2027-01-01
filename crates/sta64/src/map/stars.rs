@@ -45,7 +45,7 @@ impl StarShell {
         let cfg = sta_content::layered::cfg_h(loader.vfs, "ART_CFG.h");
         let entries = space::stock_counts(self.profile, self.entries.clone(), cfg.as_ref(), self.row);
         let layers = space::layer_sizings(self.profile, cfg.as_ref(), self.row);
-        space::starfield_shell(commands, meshes, materials, loader, &tables.0, &entries, &layers, self.seed, root)
+        space::starfield_shell(commands, meshes, materials, loader, self.profile, &tables.0, &entries, &layers, self.seed, root)
     }
 }
 

@@ -3,6 +3,6 @@ what = "What is drawn when the picture is missing"
 code = ["crates/sta64_render/src/render/model_scene.rs", "crates/sta64_render/src/render/sprites.rs", "crates/sta64_render/src/render/fx/stock_shots.rs"]
 
 [support]
-status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
-note = "A mesh shows its vertex colour; a sprite node, a shot, a fireball's sprites, a shockwave ring, a warp flash and a star show a plain picture in their colour, as the originals do that bind no picture. A sprite node in Armada I is not verified: its drawing was not followed. Interface pictures are graded under sprite.table.gui."
+status = "partial"
+note = "A mesh shows its vertex colour. A sprite node, a shot, a fireball's sprites and a warp flash show a plain picture in their colour, as the originals do that bind no picture; so do shockwave rings and stars outside Armada I, and the transporter glow in Armada II. Special weapon bubbles and models for lost shields still draw nothing (todo). Armada I's sprite, ring and star drawing was not followed."
 verified = { A1 = "exe", A2 = "bench", FO3 = "exe", FO4 = "exe", Roots = "bench" }

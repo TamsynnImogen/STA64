@@ -137,6 +137,9 @@ pub struct Billboard;
 #[derive(Component, Debug, Clone, Copy)]
 pub struct OwnSize(pub Entity);
 
+/// The boards with a size of their own whose matrices changed.
+type MovedBoards<'w, 's> = Query<'w, 's, (&'static mut GlobalTransform, &'static Transform, &'static OwnSize), (With<Billboard>, Changed<GlobalTransform>)>;
+
 /// Gives every [`OwnSize`] board whose propagated matrix says otherwise its own size, facing the map camera, at
 /// the place the matrices gave it. The matrix itself is written, as a node's or an unevenly scaled unit's size
 /// shears a turned child, which no local transform takes back; every view reads the lengths of its axes
@@ -144,7 +147,7 @@ pub struct OwnSize(pub Entity);
 pub fn keep_own_size(
     camera: Query<&GlobalTransform, (crate::shared::camera::MainCamera, Without<Billboard>)>,
     units: Query<&GlobalTransform, Without<Billboard>>,
-    mut boards: Query<(&mut GlobalTransform, &Transform, &OwnSize), (With<Billboard>, Changed<GlobalTransform>)>,
+    mut boards: MovedBoards,
 ) {
     for (mut global, local, own) in &mut boards {
         let Ok(unit) = units.get(own.0) else { continue };

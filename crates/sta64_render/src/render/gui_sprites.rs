@@ -271,7 +271,7 @@ impl Face {
     pub(crate) fn page_of(sprite: &Sprite, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> Option<(std::sync::Arc<sta_assets::Rgba>, Rect)> {
         let page = cpu_page(sprite, AlphaRule::Blended, vfs, cache)?;
         let rect = crop(sprite, UVec2::new(page.width, page.height))?;
-        Some((page.into(), rect))
+        Some((page, rect))
     }
 
     /// The face of `rect` on `page` moved by `shift` texels; a rectangle over the page's edge wraps.
