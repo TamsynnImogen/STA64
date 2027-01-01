@@ -11,7 +11,8 @@
 //! Race variants (UI-45, read from data): Fleet Operations and Roots ship `<cursor>_<race>`
 //! sprites whose suffix is a race's `name` key (`_UnitedFederation` for `unitedfederation`,
 //! `_KlingonEmpire`, …; the table's lookup ignores case). The local player's race variant is used
-//! where the table has it, else the plain sprite; stock tables have none and are unchanged.
+//! where the table has it, else the plain sprite, in the games that look for one
+//! ([`looks_for_race_variant`]); Armada I and Armada II never do.
 //!
 //! Rules (read from data; see the package notes outside the repository): the hotspot is in
 //! texture pixels; a cell's size on screen is its texture size times the size factors of
@@ -86,6 +87,26 @@ pub fn has_a2_table(content: Option<&sta_content::ContentDb>) -> bool {
         // Ours: the pointer.
         Profile::Native => false,
     })
+}
+
+/// Whether the game looks for a cursor's race variant, `<cursor>_<race>`, before the plain cursor.
+pub fn looks_for_race_variant(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        // The hook library looks the suffixed name up first (read from the hook libraries of 3.x and Roots, static;
+        // Fleet Operations 4 has the same routine, its use not read).
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // The plain name only (read from the executables, static).
+        Profile::Sta1Classic | Profile::Sta2Classic => false,
+        // Ours: a mod may ship race cursors.
+        Profile::Native => true,
+    }
+}
+
+/// The race whose cursor variants are tried: the local one where the content's game looks for them. Without content
+/// the game is not known and the plain cursor is drawn.
+pub(crate) fn variant_race(profile: Option<sta_content::Profile>, race: Option<&str>) -> Option<&str> {
+    race.filter(|name| !name.is_empty() && profile.is_some_and(looks_for_race_variant))
 }
 
 /// The cursor name of an action: the valid column, or with `invalid` the invalid one. A row with no invalid name
@@ -373,7 +394,7 @@ fn place(
     let art = match (&mounted, pointer) {
         (Some(m), Some(_)) if !dragging => {
             let vfs = &m.0;
-            let race = race.as_deref().map(|r| r.name.as_str()).filter(|n| !n.is_empty());
+            let race = variant_race(content.as_deref().map(|c| c.0.profile()), race.as_deref().map(|r| r.name.as_str()));
             let first_row = has_a2_table(content.as_deref().map(|c| &*c.0));
             candidates(wanted.0, race, first_row).iter().find_map(|name| resolve(name, &mut sprites, vfs, &mut images, formats))
         }
@@ -724,6 +745,26 @@ mod tests {
         assert_eq!(table.sprite("c_attack_klingonempire").unwrap().name, "c_attack_KlingonEmpire");
         let plain = candidates("c_attack", Some("borg"), false).into_iter().find(|n| table.sprite(n).is_some());
         assert_eq!(plain.as_deref(), Some("c_attack"), "no Borg variant: the plain cursor");
+    }
+
+    /// Only the Fleet Operations family (and our own content) looks for `<cursor>_<race>`: in Armada I and Armada II a
+    /// table that defines one still draws the plain cursor.
+    #[test]
+    fn only_the_fleet_operations_family_and_our_own_content_try_a_race_variant() {
+        use sta_content::Profile;
+        let table = SpriteTable::parse(b"sprite_table\nc_attack page 0 0 8 8\nc_attack_klingonempire page 8 0 8 8\n");
+        let picked = |profile| {
+            let race = variant_race(profile, Some("klingonempire"));
+            candidates("c_attack", race, false).into_iter().find(|n| table.sprite(n).is_some()).unwrap()
+        };
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+            assert_eq!(picked(Some(profile)), "c_attack_klingonempire", "{profile:?}");
+        }
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
+            assert_eq!(picked(Some(profile)), "c_attack", "{profile:?}");
+        }
+        assert_eq!(picked(None), "c_attack", "no content: the game is not known");
+        assert_eq!(variant_race(Some(Profile::Fo4), Some("")), None, "a race without a name has no variant");
     }
 
     #[test]

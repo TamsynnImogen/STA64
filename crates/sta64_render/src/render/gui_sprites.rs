@@ -2,8 +2,8 @@
 //! selected table then the global table; missing art preserves text fallback.
 //! The table is read through the mounted VFS (D1, D3); no executable content is
 //! loaded (D2).
-//! Button art uses its static SPR rectangle. Art whose material does not blend
-//! ignores its picture's alpha ([`material_ignores_alpha`]) and can still use a colour key.
+//! Button art uses its static SPR rectangle. How art takes its picture's alpha follows its material in the
+//! mounted game ([`interface_alpha`]: blended, solid or cut at a threshold); a colour key stays clear in each.
 
 use std::collections::HashMap;
 
@@ -18,7 +18,7 @@ use crate::shared::mounted::Mounted;
 
 /// A display-space tint's factors as bit patterns (a hashable key).
 type TintKey = Option<[u32; 3]>;
-type PageKey = (String, Option<[u8; 3]>, bool, GuiImageSampling, TintKey);
+type PageKey = (String, Option<[u8; 3]>, AlphaRule, GuiImageSampling, TintKey);
 struct AtlasPage {
     size: UVec2,
     // An ordinary crop and one crossing an edge can share the same sheet.
@@ -33,8 +33,8 @@ fn wrapped_axes(sprite: &Sprite, size: UVec2) -> [bool; 2] {
 }
 type ArtKey = (Vec<String>, usize, GuiImageSource, bool, GuiImageSampling, TintKey);
 type ResolvedArt = Option<(Handle<Image>, Rect)>;
-/// Decoded page pixels by lower-case texture name, key colour and whether the alpha is ignored.
-type CpuPages = HashMap<(String, Option<[u8; 3]>, bool), Option<std::sync::Arc<sta_assets::Rgba>>>;
+/// Decoded page pixels by lower-case texture name, key colour and how the alpha is taken.
+type CpuPages = HashMap<(String, Option<[u8; 3]>, AlphaRule), Option<std::sync::Arc<sta_assets::Rgba>>>;
 
 #[derive(Resource, Default)]
 pub struct GuiSkin {
@@ -173,56 +173,79 @@ pub(crate) fn two_colour_sweep(rgba: &mut [u8], w: u32, h: u32, inside: [f32; 3]
     }
 }
 
-/// Whether the game draws interface art under `material` without blending and without an alpha test, so that the
-/// picture covers its whole rectangle whatever its alpha holds. A sprite without a material has `default`.
-fn material_ignores_alpha(profile: sta_content::Profile, material: &str) -> bool {
+/// How interface art takes the alpha of its picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AlphaRule {
+    /// Blended by the picture's alpha.
+    #[default]
+    Blended,
+    /// No blending and no alpha test: the picture covers its whole rectangle whatever its alpha holds.
+    Solid,
+    /// No blending, with an alpha test: a texel from [`CUT_FROM`] up is drawn at full strength, one below not at
+    /// all, so the rim is hard.
+    Cut,
+}
+
+/// The lowest alpha a cut picture keeps: the alpha test passes from half up (Armada I, read from the executable,
+/// static; in a frame of the original no kept texel is darkened).
+pub const CUT_FROM: u8 = 128;
+
+/// How the game draws interface art under `material`. A sprite without a material has `default`.
+pub fn interface_alpha(profile: sta_content::Profile, material: &str) -> AlphaRule {
     use sta_content::Profile;
     let default = material.is_empty() || material.eq_ignore_ascii_case("default");
+    let named = |name: &str| material.eq_ignore_ascii_case(name);
+    let solid = |solid: bool| if solid { AlphaRule::Solid } else { AlphaRule::Blended };
     match profile {
-        // Read from the executable, static; `opaque` is no material of this game and stays blended (not measured).
-        Profile::Sta1Classic => default,
-        // `default` seen in the original, the rest read from the executable, static.
-        Profile::Sta2Classic => default || material.eq_ignore_ascii_case("opaque"),
+        // Read from the executable, static: `default` has no blending and no test, `interface` no blending and the
+        // alpha test. `opaque` is no material of this game and stays blended (not measured).
+        Profile::Sta1Classic => if named("interface") { AlphaRule::Cut } else { solid(default) },
+        // `default` seen in the original, the rest read from the executable, static; `interface` is blended.
+        Profile::Sta2Classic => solid(default || named("opaque")),
         // The same table and draw as Armada II (read from the executables, static).
-        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => default || material.eq_ignore_ascii_case("opaque"),
-        Profile::Native => false, // Ours: the picture's alpha counts.
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => solid(default || named("opaque")),
+        Profile::Native => AlphaRule::Blended, // Ours: the picture's alpha counts.
     }
 }
 
-/// [`material_ignores_alpha`] for `sprite` in the mounted game.
-fn ignores_alpha(sprite: &Sprite, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> bool {
+/// [`interface_alpha`] for `sprite` in the mounted game.
+pub fn alpha_rule(sprite: &Sprite, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> AlphaRule {
     let profile = *cache.profile.get_or_insert_with(|| sta_content::Profile::detect(vfs));
-    material_ignores_alpha(profile, &sprite.material)
+    interface_alpha(profile, &sprite.material)
 }
 
-/// Apply a colour key and, where the alpha is ignored, make every other texel solid.
-fn settle_alpha(rgba: &mut [u8], key_colour: Option<[u8; 3]>, opaque: bool) {
-    if !opaque && key_colour.is_none() {
+/// Apply a colour key and the rule to every other texel.
+fn settle_alpha(rgba: &mut [u8], key_colour: Option<[u8; 3]>, rule: AlphaRule) {
+    if rule == AlphaRule::Blended && key_colour.is_none() {
         return;
     }
     for px in rgba.chunks_exact_mut(4) {
         if key_colour.is_some_and(|colour| px[..3] == colour) {
             px[3] = 0;
-        } else if opaque {
-            px[3] = 255;
+        } else {
+            px[3] = match rule {
+                AlphaRule::Blended => px[3],
+                AlphaRule::Solid => 255,
+                AlphaRule::Cut => if px[3] >= CUT_FROM { 255 } else { 0 },
+            };
         }
     }
 }
 
 /// The page pixels of a sprite on the CPU, colour key applied (as [`page_tinted`] reads them).
-fn cpu_page(sprite: &Sprite, opaque: bool, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> Option<std::sync::Arc<sta_assets::Rgba>> {
+fn cpu_page(sprite: &Sprite, rule: AlphaRule, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> Option<std::sync::Arc<sta_assets::Rgba>> {
     let key_colour = match sprite.skip {
         Skip::Colour(c) => Some(c),
         Skip::Unset | Skip::Off => None,
     };
-    let key = (sprite.texture.to_ascii_lowercase(), key_colour, opaque);
+    let key = (sprite.texture.to_ascii_lowercase(), key_colour, rule);
     if let Some(found) = cache.cpu_pages.get(&key) {
         return found.clone();
     }
     let found = (|| {
         let (path, format) = sta_assets::find_texture(vfs, &sprite.texture)?;
         let mut rgba = sta_assets::decode_rgba(vfs, &path, format).ok()?;
-        settle_alpha(&mut rgba.pixels, key_colour, opaque);
+        settle_alpha(&mut rgba.pixels, key_colour, rule);
         (rgba.width > 0 && rgba.height > 0).then(|| std::sync::Arc::new(rgba))
     })();
     cache.cpu_pages.insert(key, found.clone());
@@ -240,17 +263,17 @@ pub(crate) struct Face {
 impl Face {
     /// The face of `sprite` with its picture's alpha, `None` where the picture cannot be read on the CPU.
     pub(crate) fn of(sprite: &Sprite, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> Option<Face> {
-        Face::read(sprite, false, vfs, cache)
+        Face::read(sprite, AlphaRule::Blended, vfs, cache)
     }
 
-    /// The face of `sprite` as interface art: solid where its material ignores the alpha.
+    /// The face of `sprite` as interface art: its alpha as its material takes it ([`interface_alpha`]).
     fn of_interface(sprite: &Sprite, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> Option<Face> {
-        let opaque = ignores_alpha(sprite, vfs, cache);
-        Face::read(sprite, opaque, vfs, cache)
+        let rule = alpha_rule(sprite, vfs, cache);
+        Face::read(sprite, rule, vfs, cache)
     }
 
-    fn read(sprite: &Sprite, opaque: bool, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> Option<Face> {
-        let page = cpu_page(sprite, opaque, vfs, cache)?;
+    fn read(sprite: &Sprite, rule: AlphaRule, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> Option<Face> {
+        let page = cpu_page(sprite, rule, vfs, cache)?;
         Face::cut(&page, crop(sprite, UVec2::new(page.width, page.height))?)
     }
 
@@ -386,9 +409,16 @@ fn smoothed(sprite: &Sprite, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> bool
         && *cache.interface_smoothed.get_or_insert_with(|| interface_is_smoothed(sta_content::Profile::detect(vfs)))
 }
 
-/// How `sprite` is filtered where its user asks for `asked`.
+/// How `sprite` is filtered where its user asks for `asked`. A cut picture is never smoothed: its material has the
+/// point filter (read from the executable, static), and smoothing would blend the rim the cut makes hard.
 pub(crate) fn sampling_of(sprite: &Sprite, asked: GuiImageSampling, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> GuiImageSampling {
-    if smoothed(sprite, vfs, cache) { GuiImageSampling::Linear } else { asked }
+    if smoothed(sprite, vfs, cache) {
+        GuiImageSampling::Linear
+    } else if alpha_rule(sprite, vfs, cache) == AlphaRule::Cut {
+        GuiImageSampling::Nearest
+    } else {
+        asked
+    }
 }
 
 /// A static SPR picture. `names` are ordered prefix candidates; `frame` selects
@@ -496,7 +526,21 @@ pub fn page(
     images: &mut Assets<Image>,
     formats: CompressedImageFormats,
 ) -> Option<(Handle<Image>, UVec2)> {
-    page_tinted(sprite, sampling, vfs, cache, images, formats, None, false)
+    page_tinted(sprite, sampling, vfs, cache, images, formats, None, AlphaRule::Blended)
+}
+
+/// [`page`] for art the interface draws in 2D: its alpha as its material takes it in the mounted game
+/// ([`interface_alpha`]), a cut picture unsmoothed.
+pub fn interface_page(
+    sprite: &Sprite,
+    sampling: GuiImageSampling,
+    vfs: &sta_vfs::Vfs,
+    cache: &mut GuiSprites,
+    images: &mut Assets<Image>,
+    formats: CompressedImageFormats,
+) -> Option<(Handle<Image>, UVec2)> {
+    let rule = alpha_rule(sprite, vfs, cache);
+    page_tinted(sprite, sampling, vfs, cache, images, formats, None, rule)
 }
 
 /// [`page`], optionally multiplied in display space (decoded pages only: `None` for a format that is not
@@ -510,7 +554,7 @@ fn page_tinted(
     images: &mut Assets<Image>,
     formats: CompressedImageFormats,
     tint: Option<[f32; 3]>,
-    opaque: bool,
+    rule: AlphaRule,
 ) -> Option<(Handle<Image>, UVec2)> {
     let key_colour = match sprite.skip {
         Skip::Colour(c) => Some(c),
@@ -520,9 +564,13 @@ fn page_tinted(
     // the cell beside it, and at the edge of the page some of the opposite one (the former measured in Roots, the
     // latter from the textures' repeat, read from the executable, static).
     let smooth = smoothed(sprite, vfs, cache);
-    let sampling = if smooth { GuiImageSampling::Linear } else { sampling };
+    let sampling = match rule {
+        _ if smooth => GuiImageSampling::Linear,
+        AlphaRule::Cut => GuiImageSampling::Nearest, // See [`sampling_of`].
+        AlphaRule::Blended | AlphaRule::Solid => sampling,
+    };
     let wraps = |size| if smooth { [true; 2] } else { wrapped_axes(sprite, size) };
-    let key = (sprite.texture.to_ascii_lowercase(), key_colour, opaque, sampling, tint.and_then(tint_key));
+    let key = (sprite.texture.to_ascii_lowercase(), key_colour, rule, sampling, tint.and_then(tint_key));
     if let Some(found) = cache.pages.get(&key) {
         let page = found.as_ref()?;
         if let Some(handle) = page.handles.get(&wraps(page.size)) {
@@ -532,7 +580,7 @@ fn page_tinted(
     let result = (|| {
         let (path, format) = sta_assets::find_texture(vfs, &sprite.texture)?;
         let mut image = if let Ok(mut rgba) = sta_assets::decode_rgba(vfs, &path, format) {
-            settle_alpha(&mut rgba.pixels, key_colour, opaque);
+            settle_alpha(&mut rgba.pixels, key_colour, rule);
             if let Some(k) = tint {
                 display_multiply(&mut rgba.pixels, k);
             }
@@ -569,10 +617,10 @@ fn page_tinted(
             )
             .ok()?;
             // A PNG stands for the picture it replaces. A compressed KTX2 page keeps its alpha.
-            if opaque && image.texture_descriptor.format == TextureFormat::Rgba8UnormSrgb
+            if rule != AlphaRule::Blended && image.texture_descriptor.format == TextureFormat::Rgba8UnormSrgb
                 && let Some(data) = image.data.as_mut()
             {
-                settle_alpha(data, None, true);
+                settle_alpha(data, None, rule);
             }
             image
         };
@@ -614,6 +662,37 @@ fn page_tinted(
 /// `interfaceSpritesOverrideGlobal` of earlier STA64 versions is accepted and changes nothing.
 fn table_order<'a>(selected: Option<&'a SpriteTable>, global: Option<&'a SpriteTable>) -> [Option<&'a SpriteTable>; 2] {
     [selected, global]
+}
+
+/// The table a [`GuiSkin`] names, as a path in the mount.
+pub fn skin_path(skin: Option<&GuiSkin>) -> Option<String> {
+    skin.and_then(|s| s.table.as_deref()).and_then(table_path)
+}
+
+/// The interface's one list of a match, for users outside [`paint`] (the objectives panel, the bridge, the marks over
+/// units): the local race's table and the common one, looked up in [`table_order`]. The originals look their marks,
+/// the objectives panel and the bridge up in the same list as the HUD (read from the executables, static; for
+/// Armada I the list itself, not each user of it).
+pub struct InterfaceTables {
+    race: Option<SpriteTable>,
+    common: SpriteTable,
+}
+
+impl InterfaceTables {
+    /// Read the tables of `vfs`; `race` is the race's table ([`skin_path`]).
+    pub fn read(vfs: &sta_vfs::Vfs, race: Option<&str>) -> Self {
+        InterfaceTables { race: race.map(|path| read_table(vfs, path)), common: read_table(vfs, "sprites/gui_global.spr") }
+    }
+
+    /// The sprite `name`: the race's definition, else the common one.
+    pub fn sprite(&self, name: &str) -> Option<&Sprite> {
+        table_order(self.race.as_ref(), Some(&self.common)).into_iter().flatten().find_map(|table| table.sprite(name))
+    }
+
+    /// The animation `id`, looked up as a sprite is.
+    pub fn animation(&self, id: &str) -> Option<&sta_assets::a2fmt::spr::Animation> {
+        table_order(self.race.as_ref(), Some(&self.common)).into_iter().flatten().find_map(|table| table.animation(id))
+    }
 }
 
 /// The sprites of the candidate `names`, best first. The tables are one list in the originals, so a name is
@@ -688,8 +767,8 @@ fn art_tinted(
     };
     let mut found = None;
     for sprite in candidates {
-        let opaque = ignores_alpha(&sprite, vfs, cache);
-        let Some((handle, size)) = page_tinted(&sprite, sampling, vfs, cache, images, formats, tint, opaque) else {
+        let rule = alpha_rule(&sprite, vfs, cache);
+        let Some((handle, size)) = page_tinted(&sprite, sampling, vfs, cache, images, formats, tint, rule) else {
             continue;
         };
         if let Some(rect) = crop(&sprite, size) {
@@ -770,7 +849,7 @@ pub fn paint(
         }
         return;
     };
-    let selected_path = skin.as_ref().and_then(|s| s.table.as_deref()).and_then(table_path);
+    let selected_path = skin_path(skin.as_deref());
     let reload = !sprites.loaded
         || mounted.as_ref().is_some_and(|m| m.is_changed())
         || skin.as_ref().is_some_and(|s| s.is_changed())
@@ -904,8 +983,8 @@ pub fn paint(
                     });
                 sprite.rect = atlas_crop.0;
                 sprite.reference = [None; 2];
-                let opaque = ignores_alpha(&sprite, &mounted.0, &mut sprites);
-                let (handle, size) = page_tinted(&sprite, panel.sampling, &mounted.0, &mut sprites, &mut images, formats, None, opaque)?;
+                let rule = alpha_rule(&sprite, &mounted.0, &mut sprites);
+                let (handle, size) = page_tinted(&sprite, panel.sampling, &mounted.0, &mut sprites, &mut images, formats, None, rule)?;
                 // This is an explicit pixel crop of a GUI picture, not an SPR entry.
                 let rect = crop(&sprite, size)?;
                 (rect.min.cmpge(Vec2::ZERO).all() && rect.max.cmple(size.as_vec2()).all())
@@ -1034,6 +1113,7 @@ mod tests {
 
     /// `default` (also unnamed) and `opaque` art covers its rectangle in the games whose material ignores the alpha,
     /// however it is drawn; a colour key still cuts, and blended materials and our own content keep the alpha.
+    /// Armada I's `interface` is cut: the faint texel goes.
     #[test]
     fn interface_art_ignores_its_alpha_where_the_games_material_does() {
         const TABLE: &str = "implicit atlas 0 0 2 1\n@tmaterial=default\nface atlas 0 0 2 1\n@tmaterial=opaque\nsolid atlas 0 0 2 1\n\
@@ -1046,8 +1126,9 @@ mod tests {
             let ones = DisplayTint { normal: [1.0; 3], hovered: [1.0; 3], pressed: [1.0; 3], active: [1.0; 3], disabled: [1.0; 3] };
             let half = picture_fill::Fill { part: picture_fill::FillPart::Left, share: 0.5, inside: [1.0; 3], outside: [0.5; 3] };
             let mut expected = Vec::new();
+            let cut = profile == "sta1-classic";
             for (name, ignored) in [("implicit", default), ("face", default), ("solid", opaque), ("soft", false)] {
-                let alphas = if ignored { [255, 255] } else { [0, 80] };
+                let alphas = if ignored { [255, 255] } else if cut && name == "soft" { [0, 0] } else { [0, 80] };
                 let button = || (UiButton, WidgetState::Normal, GuiButton { names: vec![name.into()], keep_label: false });
                 let world = app.world_mut();
                 for (what, entity) in [
@@ -1070,6 +1151,61 @@ mod tests {
             for (what, entity, alphas) in expected {
                 assert_eq!(shown_alphas(&app, entity), alphas, "{what}");
             }
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    /// Armada I draws `interface` art without blending and with the alpha test: texels from half up at full strength
+    /// with their own colour, the rest not at all, and never smoothed, whoever draws it. Every other game blends it.
+    #[test]
+    fn armada_one_cuts_interface_art_at_half_alpha_and_keeps_the_rest_whole() {
+        const RAMP: [u8; 5] = [0, 100, 127, 128, 255];
+        for (profile, alphas) in [
+            ("sta1-classic", [0, 0, 0, 255, 255]), ("sta2-classic", RAMP), ("fo3", RAMP), ("fleetops4", RAMP), ("fo4", RAMP), ("native", RAMP),
+        ] {
+            let (mut app, root) = clear_art_app("interface-cut", profile, "@tmaterial=interface
+ramp ramp 0 0 5 1
+@tmaterial=alpha
+plain ramp 0 0 5 1
+");
+            let mut tga = vec![0u8; 18];
+            (tga[2], tga[12], tga[14], tga[16], tga[17]) = (2, 5, 1, 32, 8);
+            tga.extend(RAMP.iter().flat_map(|&a| [40, 100, 150, a]));
+            fs::write(root.join("Data/textures/rgb/ramp.tga"), tga).unwrap();
+            app.insert_resource(Mounted(sta_vfs::Vfs::mount_install(&root, None).unwrap()));
+            let ones = DisplayTint { normal: [1.0; 3], hovered: [1.0; 3], pressed: [1.0; 3], active: [1.0; 3], disabled: [1.0; 3] };
+            let half = picture_fill::Fill { part: picture_fill::FillPart::Left, share: 1.0, inside: [1.0; 3], outside: [0.5; 3] };
+            let button = || (UiButton, WidgetState::Normal, GuiButton { names: vec!["ramp".into()], keep_label: false });
+            let world = app.world_mut();
+            let users = [
+                ("button", world.spawn(button()).id()),
+                ("recharging button", world.spawn((button(), ones, RechargeFill(Some(0.5)))).id()),
+                ("picture", world.spawn(GuiImage::new("ramp")).id()),
+                ("picture asked smooth", world.spawn(GuiImage::new("ramp").with_sampling(GuiImageSampling::Linear)).id()),
+                ("filled picture", world.spawn((GuiImage::new("ramp").with_sampling(GuiImageSampling::Linear), PictureFill(Some(half)))).id()),
+                ("crop", world.spawn((GuiImage::new("ramp"), GuiAtlasCrop([0.0, 0.0, 5.0, 1.0]))).id()),
+            ];
+            let plain = world.spawn(GuiImage::new("plain").with_sampling(GuiImageSampling::Linear)).id();
+            app.update();
+            let linear = |entity| {
+                let image = app.world().get::<ImageNode>(entity).unwrap().image.clone();
+                let mut sampler = app.world().resource::<Assets<Image>>().get(&image).unwrap().sampler.clone();
+                sampler.get_or_init_descriptor().mag_filter == bevy::image::ImageFilterMode::Linear
+            };
+            for (what, entity) in users {
+                assert_eq!(shown_alphas(&app, entity), alphas, "{profile}: {what}");
+                if profile == "sta1-classic" {
+                    assert!(!linear(entity), "{profile}: {what} is not smoothed");
+                }
+                if what == "picture asked smooth" {
+                    assert_eq!(linear(entity), profile != "sta1-classic", "{profile}: {what}");
+                    let node = app.world().get::<ImageNode>(entity).unwrap();
+                    let image = app.world().resource::<Assets<Image>>().get(&node.image).unwrap();
+                    assert!(image.data.as_ref().unwrap().chunks_exact(4).all(|px| px[..3] == [150, 100, 40]), "{profile}: the colour is kept");
+                }
+            }
+            assert_eq!(shown_alphas(&app, plain), RAMP, "{profile}: a blended material keeps its alpha");
+            assert!(linear(plain), "{profile}: a blended picture keeps the filter asked for");
             fs::remove_dir_all(root).unwrap();
         }
     }
@@ -1357,6 +1493,28 @@ mod tests {
             assert!(!linear(letters) && !linear(hard), "{profile}: `font` and `nofilter`");
         }
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The list the objectives panel, the bridge and the marks over units read: the race's definition first, the
+    /// common one where the race has none.
+    #[test]
+    fn the_interface_list_finds_the_races_definition_before_the_common_one() {
+        let root = std::env::temp_dir().join(format!("sta64-interface-list-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let sprites = root.join("Data/sprites");
+        fs::create_dir_all(&sprites).unwrap();
+        fs::write(sprites.join("gui_global.spr"), b"sprite_table\nmark common 0 0 2 2\nplain common 0 0 2 2\n").unwrap();
+        fs::write(sprites.join("gui_race.spr"), b"sprite_table\nmark race 0 0 2 2\n").unwrap();
+        let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
+        let path = skin_path(Some(&GuiSkin { table: Some("gui_race.spr".into()) }));
+        assert_eq!(path.as_deref(), Some("sprites/gui_race.spr"));
+        let both = InterfaceTables::read(&vfs, path.as_deref());
+        assert_eq!(both.sprite("mark").unwrap().texture, "race");
+        assert_eq!(both.sprite("plain").unwrap().texture, "common");
+        assert!(both.sprite("absent").is_none());
+        let common = InterfaceTables::read(&vfs, skin_path(Some(&GuiSkin::default())).as_deref());
+        assert_eq!(common.sprite("mark").unwrap().texture, "common");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

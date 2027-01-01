@@ -4,6 +4,6 @@ code = ["crates/a2fmt/src/spr.rs"]
 
 [support]
 status = "parsed"
-note = "The option is read and not used. The original puts such a sprite on a whole pixel when it draws it in the interface."
+note = "The option is read and not used. The original moves the left and top edge of such a sprite onto a whole pixel when it draws it in the interface and leaves its size as it is. STA64's HUD pictures are laid out on whole pixels as a whole, edges and size, whether the sprite has the option or not; bars over ships are not snapped."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

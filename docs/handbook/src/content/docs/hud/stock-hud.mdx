@@ -579,9 +579,10 @@ the global table supplies the names the race's table lacks. Names are compared
 as they are written, number included: where the HUD asks for picture 0 of a
 name, an entry `my_art.0` in either table comes before a plain `my_art` in
 either, so the global table's `my_art.0` beats the race's plain `my_art`.
-Define `my_art.0` in the race's table too. (Three places still read the global
-table only in STA64: the objectives panel, the bridge scene and the marks drawn in
-the world, such as selection marks.) So a race that
+Define `my_art.0` in the race's table too. The objectives panel, the bridge
+scene and the marks drawn over units (selection marks, bars, rank and system
+icons, the backing of a group number) look in the same two tables, the race's
+first. So a race that
 wants its own art for a name of the global table only has to define that name
 in its own table. Earlier STA64 versions took the global table's art and had a
 race key, `interfaceSpritesOverrideGlobal = 1`, to turn that round: the key is
@@ -618,6 +619,14 @@ goes for an entry without `@tmaterial`, and, except in Armada I, for `opaque`.
 To let the alpha count, put the entry under `interface` or `alpha`. In content
 made for STA64 itself the alpha always counts.
 An authored `@skip` colour still makes matching pixels transparent.
+
+Armada I draws a picture under `interface` as a cut-out, without blending: a
+pixel whose alpha is one half or more is drawn at its full colour, a pixel
+below that not at all, and the picture is not smoothed. A soft edge or a
+half-clear shade in such a picture therefore becomes a hard rim in Armada I
+content; use `alpha` for a picture that has to blend. The other games blend
+`interface` by the alpha. The objectives panel and the bridge scene follow the
+same rules as buttons and panel pictures.
 Native files have one image per command, and STA64 tints it for hover, pressed
 and disabled states instead of looking for other files.
 
@@ -878,7 +887,7 @@ The mission's briefing and objectives window is drawn from the layout file's
 
 - **Picture.** `objectivesBackgroundPanelSize` pieces, each
   `objectivesBackgroundPanel_<n>` (`x y w h`) showing the sprite
-  `<objectivesBackgroundPanel>.<n>` of the global sprite table, stretched to its
+  `<objectivesBackgroundPanel>.<n>` of the race's sprite table or else the global one, stretched to its
   rectangle. In the Armada II family every piece, text rectangle, the OK button
   and `objectivesBlackArea` are placed at the top left of `objectivesPanelArea`
   plus their own rectangle; the panel area's width and height are not used, so
@@ -982,8 +991,10 @@ Cursors are sprites in the mod's cursor sprite table (the table the original
 game uses; found through the layers). A sprite's `@origin` is the hotspot in
 texture pixels and its `@anim` names a flipbook. A cell is drawn at its texture
 size times the HUD scale, so a mod that ships a larger texture under the same
-sprite names gets a larger cursor. A race variant `<cursor>_<race name>`
-(case-insensitive) is used where the table has it. With no cursor sprites the
+sprite names gets a larger cursor. In Fleet Operations 3.x, 4 and Roots and in
+content made for STA64, a race variant `<cursor>_<race name>`
+(case-insensitive) is used where the table has it; Armada I and Armada II
+never look for one, as in the originals. With no cursor sprites the
 operating system cursor stays. A panel can name its cursor with
 `<name>DefaultCursor`.
 

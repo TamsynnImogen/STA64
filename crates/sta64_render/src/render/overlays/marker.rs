@@ -54,6 +54,8 @@ pub struct MarkerArt {
     tried_for_mount: bool,
     /// The race the bracket was looked up for (`None` outside the Fleet Operations look).
     bracket_for: Option<String>,
+    /// The race's table the art was looked up with ([`gui_sprites::skin_path`]): another one reads again.
+    table: Option<String>,
 }
 
 #[derive(Clone)]
@@ -107,8 +109,10 @@ pub(super) fn load_art(
     mounted: Option<Res<Mounted>>,
     images: Option<ResMut<Assets<Image>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
-    (race, tables): (Option<Res<crate::shared::local_player::LocalRace>>, Option<Res<crate::render::sprites::SpriteTables>>),
+    (race, tables, skin): (Option<Res<crate::shared::local_player::LocalRace>>, Option<Res<crate::render::sprites::SpriteTables>>, Option<Res<gui_sprites::GuiSkin>>),
 ) {
+    // The mark is looked up in the interface's list: the race's table first (see [`gui_sprites::InterfaceTables`]).
+    let table = gui_sprites::skin_path(skin.as_deref());
     let on = wanted(profile.as_deref());
     let bracket_for = fleet_ops_look(profile.as_deref()).then(|| race.map_or(String::new(), |r| r.name.clone()));
     let (Some(mounted), Some(mut images), Some(mut materials)) = (mounted, images, materials) else {
@@ -124,7 +128,7 @@ pub(super) fn load_art(
         }
         return;
     }
-    if mounted.is_changed() || art.bracket_for != bracket_for {
+    if mounted.is_changed() || art.bracket_for != bracket_for || art.table != table {
         art.tried_for_mount = false;
     }
     if art.tried_for_mount {
@@ -132,13 +136,14 @@ pub(super) fn load_art(
     }
     art.tried_for_mount = true;
     art.bracket_for = bracket_for;
+    art.table = table;
     if let (Some(race), Some(tables)) = (&art.bracket_for, &tables)
         && let Some(bracket) = load_bracket(&mounted.0, &tables.0, race, &mut images, &mut materials)
     {
         art.art = Some(bracket);
         return;
     }
-    let table = gui_sprites::read_table(&mounted.0, "sprites/gui_global.spr");
+    let table = gui_sprites::InterfaceTables::read(&mounted.0, art.table.as_deref());
     art.art = table.sprite(SPRITE).and_then(|sprite| {
         let mut cache = GuiSprites::default();
         let (image, size) = gui_sprites::page(sprite, GuiImageSampling::Linear, &mounted.0, &mut cache, &mut images, CompressedImageFormats::empty())?;

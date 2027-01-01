@@ -169,3 +169,51 @@ fn smoothed_interface_art_takes_in_the_neighbouring_cells_at_its_edges() {
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
+
+/// Armada I's `interface` art over a bright ground: a texel below half alpha shows the ground untouched, one from
+/// half up its own colour untouched, so the rim has two colours. Armada II blends the same picture.
+#[test]
+fn armada_one_interface_art_has_a_hard_rim_over_a_bright_ground() {
+    if !sta_testkit::gpu_tests() {
+        return;
+    }
+    let _serial = sta_testkit::gpu_serial();
+    for (profile, cut) in [("sta1-classic", true), ("sta2-classic", false)] {
+        let root = std::env::temp_dir().join(format!("sta64-atlas-cut-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let data = root.join("Data");
+        std::fs::create_dir_all(data.join("sprites")).unwrap();
+        std::fs::create_dir_all(data.join("textures/rgb")).unwrap();
+        std::fs::write(data.join("manifest.toml"), format!("[mod]\nid = \"art\"\nname = \"Art\"\nversion = \"1.0.0\"\nprofile = \"{profile}\"\n")).unwrap();
+        std::fs::write(data.join("sprites/gui_global.spr"), b"sprite_table\nground ground 0 0 1 1\n@tmaterial=interface\nrim rim 0 0 4 1\n").unwrap();
+        let mut ground = vec![0u8; 18];
+        (ground[2], ground[12], ground[14], ground[16]) = (2, 1, 1, 24);
+        ground.extend([255, 255, 255]);
+        std::fs::write(data.join("textures/rgb/ground.tga"), ground).unwrap();
+        // Four red texels with the alphas 64, 127, 128 and 255.
+        let mut rim = vec![0u8; 18];
+        (rim[2], rim[12], rim[14], rim[16], rim[17]) = (2, 4, 1, 32, 0x28);
+        rim.extend([64u8, 127, 128, 255].iter().flat_map(|&alpha| [0, 0, 255, alpha]));
+        std::fs::write(data.join("textures/rgb/rim.tga"), rim).unwrap();
+        let frame = drawn(&root, &[(0., &["ground"]), (0., &["rim"])]);
+        if let Some(dir) = std::env::var_os("STA64_GPU_OUT") {
+            std::fs::create_dir_all(&dir).unwrap();
+            frame.save(std::path::Path::new(&dir).join(format!("gui-atlas-cut-{profile}.png"))).unwrap();
+        }
+        let texels = [8, 24, 40, 56].map(|x| frame.get_pixel(x, 32).0);
+        const GROUND: [u8; 4] = [255, 255, 255, 255];
+        const RED: [u8; 4] = [255, 0, 0, 255];
+        if cut {
+            assert_eq!(texels, [GROUND, GROUND, RED, RED], "{profile}");
+            // Nothing between the two along the whole row: the rim is one step.
+            assert!((0..64).all(|x| [GROUND, RED].contains(&frame.get_pixel(x, 32).0)), "{profile}: a blended pixel in the row");
+        } else {
+            assert_eq!(texels[3], RED, "{profile}");
+            for (at, texel) in texels[..3].iter().enumerate() {
+                assert!(texel[0] == 255 && texel[1] > 8 && texel[1] < 247 && texel[1] == texel[2], "{profile}: texel {at} is blended: {texel:?}");
+            }
+            assert!(texels[0][1] > texels[1][1] && texels[1][1] > texels[2][1], "{profile}: more alpha, less ground: {texels:?}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
