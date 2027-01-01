@@ -541,7 +541,7 @@ pub(crate) fn select_keys(
             cap(&mut selection.0, *max);
         }
     }
-    if let Some(n) = (0..GROUPS).find(|&n| bindings.just_pressed(Action::Group(n as u8), &keys)) {
+    if let Some(n) = (0..GROUPS).find(|&n| !builds(Action::Group(n as u8)) && bindings.just_pressed(Action::Group(n as u8), &keys)) {
         let ctrl = bindings.pressed(Action::GroupModifier, &keys);
         let add = bindings.pressed(Action::AddModifier, &keys);
         let alt = bindings.pressed(Action::CentreModifier, &keys);
@@ -1673,6 +1673,20 @@ mod tests {
         assert_eq!(sel(&app), [A], "after the last own ship ({last:?}) it wraps round");
     }
 
+    /// A group key that presses an item of the selected producers gives only that.
+    #[test]
+    fn a_group_key_gives_way_to_a_build_key() {
+        let mut app = app();
+        app.world_mut().resource_mut::<ControlGroups>().groups[0] = vec![B];
+        app.world_mut().resource_mut::<Selection>().0 = vec![A];
+        app.insert_resource(crate::shared::keys::BuildKeys(vec![KeyCode::Digit1]));
+        tap(&mut app, KeyCode::Digit1);
+        assert_eq!(sel(&app), [A], "the item takes the key");
+        app.insert_resource(crate::shared::keys::BuildKeys::default());
+        tap(&mut app, KeyCode::Digit1);
+        assert_eq!(sel(&app), [B]);
+    }
+
     /// #2400: in the Armada II family the next-ship cycle passes over a ship without a behaviour
     /// controller; a click still selects it. STA64's own profile keeps it in the cycle.
     #[test]
@@ -1695,7 +1709,8 @@ mod tests {
         edit(&mut view.units);
         app.insert_resource(SimLink::new(Box::new(Frozen(Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(0)));
         aim_at(&mut app, 400.0, 300.0);
-        tap(&mut app, KeyCode::KeyW);
+        let key = if profile == sta_content::Profile::Fo4 { KeyCode::KeyW } else { KeyCode::BracketLeft };
+        tap(&mut app, key);
         sel(&app)
     }
 

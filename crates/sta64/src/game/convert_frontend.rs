@@ -96,7 +96,8 @@ fn forward(
 }
 
 /// What the player is told when a run ends, as notices. (The mission list keeps the same in its status
-/// line; the files the Python tool left are moved aside quietly and only logged.)
+/// line; the files the Python tool left are moved aside quietly and only logged.) However the run ends, the player
+/// is told where the scripts they edited went.
 pub fn notices_for(outcome: &Outcome, state: &ConversionState) -> Vec<Notice> {
     let mut v = Vec::new();
     match outcome {
@@ -114,16 +115,19 @@ pub fn notices_for(outcome: &Outcome, state: &ConversionState) -> Vec<Notice> {
                 1 => v.push(Notice::new(Severity::Info, "1 edited script was kept as you left it")),
                 n => v.push(Notice::new(Severity::Info, format!("{n} edited scripts were kept as you left them"))),
             }
-            // an explicit replacement: where the edits went
-            if state.replacing && !state.moved_aside.is_empty() {
-                v.push(Notice::new(Severity::Info, format!("{} replaced scripts were moved aside as .old files in the missions folder", state.moved_aside.len())));
-            }
         }
         Outcome::Cancelled { .. } => v.push(Notice::new(Severity::Info, "Preparing the missions was cancelled")),
         Outcome::Aborted(why) => v.push(Notice::new(Severity::Bad, format!("Preparing the missions stopped: {why}"))),
         Outcome::Busy => v.push(Notice::new(Severity::Warn, "Another STA64 is preparing these missions")),
         Outcome::Refused(r) if r.is_fault() => v.push(Notice::new(Severity::Bad, format!("The missions cannot be prepared: {r}"))),
         Outcome::Refused(_) | Outcome::Skipped | Outcome::AlreadyRunning => {}
+    }
+    if outcome.changed() {
+        match state.edits_moved.len() {
+            0 => {}
+            1 => v.push(Notice::new(Severity::Info, "1 script you edited was moved aside as an .old file in the missions folder")),
+            n => v.push(Notice::new(Severity::Info, format!("{n} scripts you edited were moved aside as .old files in the missions folder"))),
+        }
     }
     v
 }
@@ -148,7 +152,7 @@ fn finished(
             notices.write(n);
         }
         if !state.moved_aside.is_empty() {
-            info!("mission conversion: {} files of the Python tool were moved aside", state.moved_aside.len());
+            info!("mission conversion: {} files were moved aside at the start", state.moved_aside.len());
         }
         *pending |= f.outcome.changed();
     }
@@ -588,5 +592,15 @@ mod tests {
             assert!(one(quiet.clone()).is_empty(), "{quiet:?}");
         }
         assert_eq!(one(Outcome::Refused(Refusal::NoDataDir)).len(), 1, "a fault is told");
+        // The player's edits that were moved aside are told however the run ended; the Python tool's files are not.
+        let pair = |n: usize| (format!("m{n}.lua"), format!("m{n}.lua.old"));
+        for (edits, text) in [(0, None), (1, Some("1 script you edited was moved aside")), (2, Some("2 scripts you edited were moved aside"))] {
+            let state = ConversionState { replacing: true, moved_aside: (0..5).map(pair).collect(), edits_moved: (0..edits).map(pair).collect(), ..default() };
+            for ending in [Outcome::Completed { total: 1, converted: 1, cached: 0, failed: 0 }, Outcome::Cancelled { converted: 0 }, Outcome::Aborted("boom".into())] {
+                let told: Vec<String> = notices_for(&ending, &state).into_iter().map(|n| n.text).filter(|t| t.contains(".old")).collect();
+                assert_eq!(told.len(), usize::from(text.is_some()), "{ending:?}: {told:?}");
+                assert!(text.is_none_or(|t| told[0].starts_with(t)), "{ending:?}: {told:?}");
+            }
+        }
     }
 }

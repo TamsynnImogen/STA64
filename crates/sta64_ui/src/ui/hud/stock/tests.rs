@@ -2224,13 +2224,18 @@ fn native_tara_requirements_gate_the_menu_and_dispatched_units() {
         .map(|u| u.id).collect::<Vec<_>>(), [EntityId(4)]);
     click(app.world_mut(), search);
     app.update();
+    app.update();
+    // The order closed the menu (`toggles::closes_menu`); the alerts below leave theirs open.
+    assert_eq!(app.world().resource::<HudState>().page, Page::Top);
+    let orders = cell(&mut app, Act::OpenNativeMenu(1));
+    click(app.world_mut(), orders);
+    app.update();
+    app.update();
     let scout = cell(&mut app, Act::NativeOrder("scout".into()));
     click(app.world_mut(), scout);
     app.update();
-    let back = cell(&mut app, Act::Back);
-    click(app.world_mut(), back);
     app.update();
-    app.update();
+    assert_eq!(app.world().resource::<HudState>().page, Page::Top);
     let ai = cell(&mut app, Act::OpenNativeMenu(0));
     click(app.world_mut(), ai);
     app.update();

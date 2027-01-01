@@ -13,8 +13,7 @@
 //!   attack order on it, any other special an attack order without a target (taken by a craft
 //!   with the COMBAT type bit and a regular weapon). With the key
 //!   off, `needTarget` on stops the craft and `needTarget` off (absent) leaves its order.
-//!   A computer player fires its specials without an order; STA64 gives its targeted ones the
-//!   follow-up all the same.
+//!   A special a craft fires by its own choice is no order: it leaves the craft's orders as they are.
 //!   Toggles (self-destruct, regeneration) and Fleet Operations rams take no follow-up: a
 //!   ram is the craft's own run at its target, which any later order ends in STA64.
 //!
@@ -25,7 +24,7 @@
 use sta_content::{A2Effect, ContentDb};
 use sta_core::{EntityId, PlayerId};
 
-use crate::command::{Command, CommandKind, Order, Target};
+use crate::command::{Order, Target};
 use crate::relations::Diplomacy;
 use crate::specials::SpecialKind;
 use crate::Sim;
@@ -75,7 +74,13 @@ impl Sim {
         let Some(def) = db.unit(unit.def) else { return };
         let Some((_, kind, w)) = crate::specials::with_assimilated(db, def, self.specials.assimilated(id)).nth(usize::from(slot)) else { return };
         let w = w.clone();
-        let fires = matches!(kind, SpecialKind::Cloak | SpecialKind::A2(_));
+        // An aimed special shared with Armada I is a commanded special like the family's own: the engine's follow-up asks
+        // no weapon class (read from the executable, static).
+        let fires = match kind {
+            SpecialKind::Cloak | SpecialKind::A2(_) => true,
+            SpecialKind::A1(kind) => crate::specials::a1::aim(kind).is_some(),
+            _ => false,
+        };
         self.follow_commanded_weapon(db, (player, seq), id, &w, fires, target, warp_left, mark);
     }
 
@@ -105,7 +110,7 @@ impl Sim {
             return;
         }
         let order = |this: &mut Sim, order: Order| {
-            this.apply_command(&Command { player, seq, kind: CommandKind::Order(order) })
+            this.apply_inner_order(player, seq, order)
         };
         let mut stopped = false;
         if !warp_left && w.base.warp_enable != Some(true) && (self.approach_warp.contains(id) || self.scripted.is_warp(id)) {

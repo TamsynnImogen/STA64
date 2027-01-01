@@ -323,7 +323,9 @@ fn a_party_that_empties_the_crew_captures_and_owner_race_and_order_change_on_one
     assert!(w.order());
     w.run(action - 1);
     assert_eq!((w.owner(w.target), w.sim.unit_race(w.target)), (PlayerId(1), Some("beta")));
-    w.run(1);
+    let events = w.sim.step(&[]).events;
+    let told: Vec<_> = events.iter().filter(|e| matches!(e, crate::SimEvent::Boarded { .. })).collect();
+    assert_eq!(told, [&crate::SimEvent::Boarded { id: w.target, by: PlayerId(0), race: "alpha".into() }]);
     // survivors = (kills - crew) x D / A
     assert_eq!(w.owner(w.target), PlayerId(0));
     assert_eq!(w.sim.unit_race(w.target), Some("alpha"));

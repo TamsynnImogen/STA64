@@ -102,7 +102,7 @@ fn a_warp_move_goes_on_at_warp_only_in_three_x() {
     for profile in HOOKS {
         let (mut sim, db) = swap_world(profile, "fx_cruiser", KEEP, |_| {});
         let old = spawn(&mut sim, &db, "fx_cruiser", 1, 0);
-        assert!(sim.apply_scripted(OWNER, &Order::MoveWarp { units: vec![old], to: at(0, 9000), queue: false }));
+        assert!(sim.apply_scripted(OWNER, &Order::MoveWarp { units: vec![old], to: at(0, 9000), queue: false, mode: None }));
         assert_eq!(sim.scripted.job(old), Some(&Job::Warp));
         let new = swap(&mut sim, &db, old);
         assert!(target(&sim, new).is_some(), "{profile:?}");
@@ -400,4 +400,31 @@ fn nothing_is_recorded_without_the_key() {
     assert!(sim.replacements.orders.is_empty());
     let new = swap(&mut sim, &db, old);
     assert_eq!(target(&sim, new), None);
+}
+
+/// The ships behind a formation's leader go on to the goal when a weapon swaps the leader on the way, whether or not
+/// the new craft gets its order: the next in line leads.
+#[test]
+fn a_formation_goes_on_when_its_leader_is_swapped() {
+    let goal = at(0, 5000);
+    for profile in HOOKS {
+        for keys in [KEEP, ""] {
+            let (mut sim, db) = swap_world(profile, "fx_cruiser", keys, |_| {});
+            let units: Vec<EntityId> = [0, 300, 600, 900].map(|x| spawn(&mut sim, &db, "fx_cruiser", 1, x)).to_vec();
+            give(&mut sim, Order::Move { units: units.clone(), to: goal, queue: false, mode: Some(MoveMode::Formation) });
+            for _ in 0..60 { sim.step(&[]); }
+            let leader = sim.groups.of_entity(units[0]).expect("a group").leader;
+            swap(&mut sim, &db, leader);
+            let rest: Vec<EntityId> = units.iter().copied().filter(|&id| id != leader).collect();
+            for _ in 0..180 * sta_core::TICK_HZ {
+                for e in sim.step(&[]).events {
+                    assert!(!matches!(e, crate::SimEvent::OrderAbandoned { .. }), "{profile:?} {keys:?}: {e:?}");
+                }
+            }
+            for id in rest {
+                let u = sim.unit(id).unwrap();
+                assert!(u.target.is_none() && (u.pos.z - goal.z).abs() < n(1200), "{profile:?} {keys:?}: {id:?} at {:?}", u.pos.to_f32());
+            }
+        }
+    }
 }

@@ -19,12 +19,13 @@ use bevy::prelude::*;
 use sta_sim::present::{Arg, Presentation};
 use sta_sim::{EntityId, SimEvent};
 
-use super::radar::{RADAR_SIDE, RadarSquare, RadarState, square_inner};
+use super::radar::{RADAR_SIDE, RadarSquare, RadarState, line_node, square_inner};
 use super::radar_layers::GRID;
 use crate::app::AppState;
 use crate::clock::AnimClock;
 use crate::input::camera_cinematic::ScenePaths;
 use crate::input::select::CameraFocus;
+use crate::render::fog_objects::FogRegions;
 use crate::sim_link::{EventShown, SimLink, SimMsg};
 
 /// The outline's sides.
@@ -80,14 +81,31 @@ fn reset(mut pings: ResMut<Pings>) {
     *pings = default();
 }
 
+/// Where the map object of a script's handle is: a unit, one that dies in this tick too, or one of the map's nebulae and
+/// asteroid fields. The original asks only that the handle names an object of the map (read from the executable,
+/// static).
+fn object_place(id: EntityId, link: &SimLink, regions: Option<&FogRegions>) -> Option<Vec2> {
+    let flat = |p: sta_sim::Vec3| Vec2::new(p.x.to_f32(), p.z.to_f32());
+    let view = link.curr();
+    let Some(index) = sta_sim::present::map_region_of(id) else {
+        return view.unit(id).or_else(|| link.prev().unit(id)).map(|u| flat(u.pos));
+    };
+    if let Some((_, state)) = view.region_rows.iter().find(|(i, _)| *i == index) {
+        return (!state.removed).then(|| flat(state.drawn));
+    }
+    if let Some((_, centre)) = view.field_centres.iter().find(|(i, _)| *i == index) {
+        return Some(flat(*centre));
+    }
+    regions?.0.get(index as usize).filter(|r| r.shape_known).map(|r| r.centre)
+}
+
 /// The ping `MinimapMessage(object, radius, step)` or `MinimapMessage(path, radius, step, point)`
 /// asks for; `None` where the original does nothing (no such object, path or point). Armada II
 /// passes the object as its raw handle, which is the entity id.
-fn ping_of(args: &[Arg], link: Option<&SimLink>, paths: &ScenePaths) -> Option<Ping> {
-    let unit = |id: EntityId| link?.curr().unit(id).map(|u| Vec2::new(u.pos.x.to_f32(), u.pos.z.to_f32()));
+fn ping_of(args: &[Arg], place: impl Fn(EntityId) -> Option<Vec2>, paths: &ScenePaths) -> Option<Ping> {
     let (at, radius, step) = match args {
-        [Arg::Entity(id), Arg::Int(radius), Arg::Num(step)] => (unit(*id)?, radius, step),
-        [Arg::Int(handle), Arg::Int(radius), Arg::Num(step)] => (unit(EntityId(u32::try_from(*handle).ok()?))?, radius, step),
+        [Arg::Entity(id), Arg::Int(radius), Arg::Num(step)] => (place(*id)?, radius, step),
+        [Arg::Int(handle), Arg::Int(radius), Arg::Num(step)] => (place(EntityId(u32::try_from(*handle).ok()?))?, radius, step),
         [Arg::Text(path), Arg::Int(radius), Arg::Num(step), Arg::Int(point)] => {
             let points = &paths.0.iter().find(|(name, _)| name == path)?.1;
             let p = points.get(usize::try_from(*point).ok()?)?;
@@ -112,28 +130,31 @@ fn mark_of(args: &[Arg]) -> Option<Ping> {
     (step > 0.0).then_some(Ping { at: Vec2::new(x.to_f32(), z.to_f32()), radius, full: radius, life: 0.0, step, into: 0.0, color })
 }
 
-/// The ring of an event's `Marker`; `None` for an empty one, as for `ping_of`.
-fn event_ping(EventShown { at, show }: &EventShown) -> Option<Ping> {
+/// The ring of an event's `Marker`; `None` for an empty one, as for `ping_of`, for an event raised at nothing and for a
+/// place outside the map (read from the executables, static).
+fn event_ping(EventShown { at, show }: &EventShown, state: Option<&RadarState>) -> Option<Ping> {
     let marker = show.marker?;
     let radius = u32::try_from(marker.radius).ok().filter(|r| *r > 0)?;
     let [red, green, blue] = marker.color;
-    let at = Vec2::new(at.x.to_f32(), at.z.to_f32());
+    let at = at.map(|at| Vec2::new(at.x.to_f32(), at.z.to_f32())).filter(|&at| state.is_some_and(|s| s.inside_map(at)))?;
     (marker.shrink > 0.0).then_some(Ping {
         at, radius, full: radius, life: marker.time.into(), step: marker.shrink.into(), into: 0.0, color: Color::srgb(red, green, blue),
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update(
     mut shown: MessageReader<EventShown>,
     mut events: MessageReader<SimMsg>,
     link: Option<Res<SimLink>>,
     paths: Option<Res<ScenePaths>>,
     clock: Option<Res<AnimClock>>,
+    (state, regions): (Option<Res<RadarState>>, Option<Res<FogRegions>>),
     mut pings: ResMut<Pings>,
     mut focus: MessageWriter<CameraFocus>,
 ) {
     pings.advance(clock.map_or(0.0, |c| c.now()));
-    pings.list.extend(shown.read().filter_map(event_ping));
+    pings.list.extend(shown.read().filter_map(|e| event_ping(e, state.as_deref())));
     let none = ScenePaths::default();
     for SimMsg(e) in events.read() {
         if let SimEvent::SpyPlanted { observer, at } = e {
@@ -160,7 +181,7 @@ fn update(
         let SimEvent::Present(Presentation::Call { name, args }) = e else { continue };
         match name.as_str() {
             "A1.MinimapMessage" | "A2.MinimapMessage" => {
-                pings.list.extend(ping_of(args, link.as_deref(), paths.as_deref().unwrap_or(&none)));
+                pings.list.extend(ping_of(args, |id| object_place(id, link.as_deref()?, regions.as_deref()), paths.as_deref().unwrap_or(&none)));
             }
             "UI.addMinimapMark" => pings.list.extend(mark_of(args)),
             _ => {}
@@ -224,18 +245,9 @@ fn draw(
     if let Some(((square, _), _)) = target {
         let width = side.x / GRID as f32;
         for &((a, b), color) in &lines {
-            let (mid, d) = ((a + b) / 2.0, b - a);
             commands.spawn((
                 RadarPing,
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(mid.x - d.length() / 2.0),
-                    top: Val::Px(mid.y - width / 2.0),
-                    width: Val::Px(d.length()),
-                    height: Val::Px(width),
-                    ..default()
-                },
-                UiTransform::from_rotation(Rot2::radians(d.y.atan2(d.x))),
+                line_node(a, b, width),
                 BackgroundColor(color),
                 ZIndex(LAYER),
                 Pickable::IGNORE,

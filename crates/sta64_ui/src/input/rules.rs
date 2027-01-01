@@ -1,4 +1,4 @@
-//! What differs between the games when the player selects.
+//! What differs between the games when the player selects and presses a command's key.
 
 use sta_content::Profile;
 
@@ -23,5 +23,14 @@ impl SelectRules {
             // STA64's own choice: a scene takes nothing from the player.
             Profile::Native => Self { cutscene_clears: false, box_prefers: false },
         }
+    }
+}
+
+/// Whether the HUD's command palette gives the stop command, and the install's input map the keys of the palette's
+/// commands (read from the executable, static). Elsewhere STA64's own keys give the orders.
+pub(super) fn palette_commands(profile: Profile) -> bool {
+    match profile {
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        Profile::Sta1Classic | Profile::Native => false,
     }
 }

@@ -37,7 +37,7 @@ fn object_location(c: &crate::api::Ctx, id: EntityId) -> Option<Vec3> {
 }
 
 pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::Result<()> {
-    // The original removes silently (see `replace_object`): the call is listed as a scripted removal.
+    // The original removes silently, as the sim's removal is (`Removal::Removed`).
     // A handle naming nothing live is a no-op (read from the executable, static; measured on the
     // original for 0); a nebula's handle removes the nebula (#1485).
     table.set("RemoveObject", def(lua, env, "RemoveObject", &["h"], |_, e, _, a| {
@@ -53,7 +53,6 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
             return Ok(Value::Nil);
         }
         e.edit("RemoveObject", Edit::Remove(id))?;
-        crate::api::spawn::note_removed(&mut e.ctx.borrow_mut(), id);
         Ok(Value::Nil)
     })?)?;
     table.set("CraftCannotDie", alias(lua, env, a2, "CraftCannotDie")?)?;

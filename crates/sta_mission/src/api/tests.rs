@@ -447,8 +447,8 @@ fn give_order_passes_the_target_kind_the_engine_command_reads() {
             Order::SearchAndDestroy { units: units.clone() },
             Order::Repair { units: units.clone(), yard: None },
             Order::AttackPoint { units: units.clone(), at: v(10, 20) },
-            Order::MoveWarp { units: units.clone(), to: v(30, 40), queue: false },
-            Order::MoveWarp { units: units.clone(), to: v(100, 0), queue: false },
+            Order::MoveWarp { units: units.clone(), to: v(30, 40), queue: false, mode: None },
+            Order::MoveWarp { units: units.clone(), to: v(100, 0), queue: false, mode: None },
             Order::Move { units: units.clone(), to: v(200, 0), queue: true, mode: None },
             Order::Patrol { units, points: vec![v(100, 0), v(200, 0)] },
         ]

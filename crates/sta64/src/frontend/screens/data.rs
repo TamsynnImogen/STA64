@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use bevy::prelude::*;
-use sta_content::{ContentDb, Fixed, MapDef, StartPos, StartingResources, StringTable, Vec3 as SimVec3};
+use sta_content::{ContentDb, Fixed, MapDef, StartPos, StringTable, Vec3 as SimVec3};
 use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::{PlayerId, TeamId};
 use crate::clock::{MatchSpeed, splitmix64};
@@ -141,6 +141,9 @@ pub struct ScreenData {
     /// Shell visibility of the map depth control (Armada II family; the Fleet Operations hooks'
     /// `GAME_OPTIONS_MAP_DEPTH` entry). A hidden control leaves the match depth normal.
     pub show_map_depth: bool,
+    /// The mounted game shows the cinematic window the Graphics page's switch is for
+    /// (`ui::hud::stock::has_cinematic_switch`).
+    pub cinematic_window: bool,
     pub maps: Vec<MapEntry>,
     pub mods: Vec<ModEntry>,
     /// What the mod select screen calls the plain install (its folder's name);
@@ -182,9 +185,9 @@ impl ScreenData {
         GameOptions::slider_offered(&self.content, slider)
     }
 
-    /// The setup offers any of the cost and computer-player sliders.
-    pub(crate) fn sliders_offered(&self) -> bool {
-        sta_content::setup_sliders::Slider::ALL.into_iter().any(|slider| self.slider_offered(slider))
+    /// The setup offers the Ferengi and automatic special weapons options: the Armada II family.
+    pub(crate) fn match_switches_offered(&self) -> bool {
+        crate::frontend::match_options::switches_offered(self.content.profile())
     }
 
     pub(crate) fn warp_offered(&self) -> bool {
@@ -206,12 +209,11 @@ impl ScreenData {
         races
     }
 
-    /// Display order includes the Random sentinel. Keep actual launch and
-    /// lobby choices free of that sentinel.
+    /// Display order: the sides, then the Random sentinel (read from the executable, static). Keep
+    /// actual launch and lobby choices free of that sentinel.
     pub(super) fn side_options(&self) -> Vec<String> {
         let mut options = self.races();
-        let at = if self.races.original_random_caption().is_some() { options.len() } else { 0 };
-        options.insert(at, RANDOM_SIDE.to_owned());
+        options.push(RANDOM_SIDE.to_owned());
         options
     }
 
@@ -306,6 +308,7 @@ impl ScreenData {
             show_officer_limit: true,
             show_warp: true,
             show_map_depth: true,
+            cinematic_window: true,
             maps: vec![MapEntry::new(two), MapEntry::new(four)],
             mods: vec![m("fx_balance", "Balance Pack", "Rebalances every ship.", None), m("fx_ships", "Extra Ships", "Adds a cruiser.", Some("fx_balance"))],
         }
@@ -752,31 +755,6 @@ impl SetupDraft {
         let choices = self.seats.len() + usize::from(seat.control == SeatControl::Human);
         let index = if self.observer_row() == Some(row) { 0 } else { (usize::from(seat.team) + 1) % choices };
         self.choose_team(row, index);
-    }
-
-    pub fn cycle_resources(&mut self) {
-        self.options.starting_resources = match self.options.starting_resources {
-            StartingResources::Normal => StartingResources::Lots,
-            StartingResources::Lots => StartingResources::Normal,
-        };
-    }
-
-    /// Skinny, normal, deep, and back to skinny. Does nothing where the setup does not offer the depth.
-    pub fn cycle_map_depth(&mut self, data: &ScreenData) {
-        if !data.map_depth_offered() { return; }
-        self.options.map_depth = match self.options.map_depth {
-            sta_content::MapDepth::Skinny => sta_content::MapDepth::Normal,
-            sta_content::MapDepth::Normal => sta_content::MapDepth::Deep,
-            sta_content::MapDepth::Deep => sta_content::MapDepth::Skinny,
-        };
-    }
-
-    pub fn cycle_officer_limit(&mut self, data: &ScreenData) {
-        if !data.show_officer_limit || data.content.profile() == sta_content::Profile::Sta1Classic { return; }
-        let count = data.content.rules().officer_limits.len();
-        if count > 0 {
-            self.options.officer_limit = ((self.options.officer_limit as usize + 1) % count) as u32;
-        }
     }
 
     /// Resolve random choices against the match seed and the map's authored starts.

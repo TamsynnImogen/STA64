@@ -174,6 +174,7 @@ fn a_run_keeps_an_edited_script_and_reports_it_as_an_event() {
     assert!(s.completed(), "{s:?}");
     assert!(!events.iter().any(|e| matches!(e, Event::KeptEdited { .. })), "{events:?}");
     assert!(events.contains(&Event::MovedAside { old: "fed1.lua".into(), new: "fed1.lua.old".into() }), "{events:?}");
+    assert_eq!(events.iter().filter(|e| matches!(e, Event::EditMoved { .. })).collect::<Vec<_>>(), [&Event::EditMoved { old: "fed1.lua".into(), new: "fed1.lua.old".into() }]);
     assert_eq!(fs::read(out.join("missions/fed1.lua")).unwrap(), b"-- invented 1\n");
     assert_eq!(fs::read(out.join("missions/fed1.lua.old")).unwrap(), b"-- the player's own\n");
 }

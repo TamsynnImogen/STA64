@@ -191,11 +191,12 @@ rendering. No replacement positions, pools or caps are inferred by the HUD.
 Unknown crew stays blank; authored zero is shown as zero. Integer formatting
 uses Fixed bits rather than a float conversion, preserving large exact counts.
 
-Setup retains Normal/Lots and the selected native MP officer row in GameOptions.
-Captions use mounted `label.map` keys `sr_normal`, `sr_lots` and the authored
+Setup retains the level of starting resources and the selected native MP officer row in GameOptions.
+Captions use mounted `label.map` keys `sr_normal`, `sr_lots`, `sr_unlimited`
+(Armada II family) and the authored
 `ol_*` keys, with translated/literal fallbacks. These are the existing frontend
 controls; full native frontend layout reproduction is outside this correction.
-Unlimited is not presented as Lots. Crew production/regeneration and officer
+Crew production/regeneration and officer
 queue reservations/admission remain separate missing gameplay systems.
 
 The installed GPU fixture now loads actual mounted definitions and faction

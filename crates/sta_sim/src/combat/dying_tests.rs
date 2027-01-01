@@ -352,7 +352,7 @@ fn a_unit_faster_than_the_threshold_takes_the_long_phase_and_drifts_on_its_headi
 }
 
 #[test]
-fn a_unit_killed_at_warp_drifts_from_no_more_than_its_impulse_speed() {
+fn native_cuts_a_unit_killed_at_warp_to_its_impulse_speed() {
     let mut g = game(db(true));
     let t = g.put("fx_frigate", 2, v(0, 0));
     g.put("fx_frigate", 1, v(3000, 0));
@@ -367,6 +367,29 @@ fn a_unit_killed_at_warp_drifts_from_no_more_than_its_impulse_speed() {
     let u = g.sim.unit(t).unwrap();
     assert!(u.speed > Fixed::ZERO && u.speed <= impulse);
     assert!(u.pos.z - z <= impulse / Fixed::from_int(sta_core::TICK_HZ as i32), "no step faster than impulse");
+}
+
+/// In the Armada II family a craft killed at warp keeps its warp speed, which decays as any dying craft's does.
+#[test]
+fn an_armada_two_craft_killed_at_warp_drifts_from_its_warp_speed() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut craft = UnitDef::new("regular", "craft");
+        craft.hull = Fixed::from_int(80);
+        craft.movement.max_speed = Fixed::from_int(80);
+        let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features()).unit(craft).build().unwrap());
+        let mut g = game(db);
+        let t = g.put("regular", 1, Vec3::ZERO);
+        g.run(1);
+        let warp = Fixed::from_int(600);
+        g.kill_by_damage(t);
+        g.sim.units.get_mut(t).unwrap().speed = warp;
+        let hz = Fixed::from_int(sta_core::TICK_HZ as i32);
+        let from = g.sim.unit(t).unwrap().pos.z;
+        g.run(1);
+        let u = g.sim.unit(t).unwrap();
+        assert_eq!(u.pos.z - from, warp / hz, "{profile:?}");
+        assert_eq!(u.speed, warp - warp * crate::kinematics::DRIFT_DECAY / hz, "{profile:?}");
+    }
 }
 
 /// A launcher whose one torpedo is in flight to a frigate at rest. Returns the game, the

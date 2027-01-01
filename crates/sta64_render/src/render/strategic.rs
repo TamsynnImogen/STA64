@@ -416,6 +416,7 @@ pub struct IconKey;
 
 fn toggle(
     keys: Res<ButtonInput<KeyCode>>,
+    fixed: crate::shared::keys::FunctionKeys,
     mut mode: ResMut<Mode>,
     patrol: Option<Res<crate::shared::selection::PatrolPick>>,
     settings: Option<Res<crate::shared::settings::Settings>>,
@@ -424,9 +425,9 @@ fn toggle(
 ) {
     // Tab is also the waypoint key: it cycles the icons when it is let go, unless it laid patrol waypoints (that
     // pick was armed when it went down) or the points of a move path while it was held. Only a release whose press
-    // this system saw counts: a handler that took the press (the editor's Back key clears it) keeps the release
-    // from cycling. `press` holds whether the patrol pick was armed at that press.
-    if keys.just_pressed(KeyCode::Tab) {
+    // this system saw counts: a handler that took the press (the editor's Back key clears it, a build key keeps it) keeps
+    // the release from cycling. `press` holds whether the patrol pick was armed at that press.
+    if fixed.just_pressed(KeyCode::Tab) {
         *press = Some(patrol.is_some_and(|p| p.0));
     }
     // With icons off there is no icon mode to cycle.
@@ -1161,6 +1162,14 @@ mod view_tests {
         tab(&mut app, false);
         app.update();
         assert_eq!(*app.world().resource::<Mode>(), after, "a release whose press was taken keeps the mode");
+        // So does a press that builds a selected producer's item.
+        app.insert_resource(crate::shared::keys::BuildKeys(vec![KeyCode::Tab]));
+        tab(&mut app, true);
+        app.update();
+        app.insert_resource(crate::shared::keys::BuildKeys::default());
+        tab(&mut app, false);
+        app.update();
+        assert_eq!(*app.world().resource::<Mode>(), after, "a build key keeps the mode");
     }
 
     #[test]

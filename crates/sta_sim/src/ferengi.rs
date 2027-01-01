@@ -48,7 +48,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Sim;
 use crate::command::Target;
-use crate::event::SimEvent;
+use crate::event::{Departure, SimEvent};
 use crate::economy::trade::TradeRules;
 use crate::view::UnitFlags;
 use crate::world::{Entities, Entity, EntityKind, Fnv, NEUTRAL, Table};
@@ -329,6 +329,7 @@ fn distance_sq(a: Vec3, b: Vec3) -> u128 {
 
 impl Sim {
     pub(crate) fn step_ferengi(&mut self) {
+        self.remove_barred_ferengi();
         if !self.ferengi.spawn && self.ferengi.actors.is_empty() {
             return;
         }
@@ -336,7 +337,7 @@ impl Sim {
             return;
         };
         if self.clock.is_multiple_of(SPAWN_INTERVAL) {
-            if self.ferengi.spawn && self.ferengi.policy.can_steal && self.ferengi.policy.marauders > 0 {
+            if self.ferengi.spawn && !self.match_switches.ferengi_off && self.ferengi.policy.can_steal && self.ferengi.policy.marauders > 0 {
                 let count = self
                     .ferengi
                     .actors
@@ -595,6 +596,7 @@ impl Sim {
     fn take_derelict(&mut self, wreck: EntityId) {
         let owner = self.units.get(wreck).map(|unit| unit.owner);
         self.retire(wreck);
+        self.events.push(SimEvent::Departed { id: wreck, how: Departure::Salvaged });
         if let Some(owner) = owner {
             self.check_robbed_seat(owner);
         }
@@ -942,6 +944,18 @@ mod tests {
         assert!(!at_home(sim.units.get(ship).unwrap().pos, home));
     }
 
+    /// A match set up without Ferengi sends no marauder in; the station's trader comes all the same.
+    #[test]
+    fn without_ferengi_only_the_trader_arrives() {
+        for off in [false, true] {
+            let (mut sim, _, _) = scenario();
+            sim.match_switches.ferengi_off = off;
+            sim.step(&[]);
+            let arrived = |role| sim.ferengi.actors.iter().filter(|(_, r)| **r == role).count();
+            assert_eq!((arrived(FerengiRole::Scavenger), arrived(FerengiRole::Trader)), (usize::from(!off), 1));
+        }
+    }
+
     /// One pushed off its home goes to the next station from where it is.
     #[test]
     fn a_free_trader_need_not_be_at_home() {
@@ -1219,7 +1233,14 @@ mod tests {
         // It comes back for another one, and is still the only one.
         let second = sim.spawn_def(db.key("wreck").unwrap(), PlayerId(1), Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
         derelict(&mut sim, second);
-        until(&mut sim, "the second derelict is taken", |sim| !sim.units.contains(second));
+        let mut told = Vec::new();
+        for _ in 0..(90 * TICK_HZ) {
+            told.extend(sim.step(&[]).events.into_iter().filter(|e| matches!(e, SimEvent::Departed { .. } | SimEvent::Destroyed { .. })));
+            if !sim.units.contains(second) {
+                break;
+            }
+        }
+        assert_eq!(told, [SimEvent::Departed { id: second, how: Departure::Salvaged }], "taken, not destroyed");
         assert_eq!(marauders(&sim), [scav]);
         assert_eq!(sim.ferengi.policy.marauders, MARAUDERS_PER_MATCH - 1);
         // Only its end makes room for the next.

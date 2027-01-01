@@ -28,8 +28,11 @@
 //!   their way still land (measured, repeated).
 //! - It drifts on its heading without thrust or turning, its speed decaying by
 //!   [`crate::kinematics::DRIFT_DECAY`] (measured, repeated: a fit to a roughly exponential
-//!   decay), from no more than its impulse speed: the one drift, `kinematics::coast`, that a
-//!   craft coasting with its engines off follows too.
+//!   decay): the drift, `kinematics::drift`, that a craft coasting with its engines off follows
+//!   too. A craft killed at warp starts from its warp speed: nothing at the start of the phase
+//!   touches its velocity (Armada II family, read from the executable, static; the decay is
+//!   measured at impulse speeds only). It neither turns nor burns meanwhile: the death sparks are all the
+//!   phase shows (Armada II family, read from the executable, static).
 //! - Other craft do not collide with it (measured, repeated); see `avoid::separate_units`.
 //! - It is not selectable in the view (a selected craft is deselected at hull zero: measured,
 //!   once).
@@ -42,12 +45,9 @@
 //!   decommission still leave without a combat death phase;
 //! - a dying unit stays a solid for craft when it is a station, and is still pushed out of
 //!   solids itself;
-//! - the speed is STA64's speed along the heading, read at hull zero;
+//! - the speed is read at hull zero; it is the speed along the craft's whole path, height included;
 //! - every `Hit` on a dying unit counts as a hit, whatever its weapon;
-//! - a dying yard's build queue holds (as in stasis) until removal;
-//! - the late ticks are counted in STA64 ticks, as many as the bench counted at its finer tick;
-//! - a unit killed at warp drifts from its impulse speed (dying was measured at impulse-range
-//!   speeds only).
+//! - a dying yard's build queue holds (as in stasis) until removal.
 
 use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, Profile};
@@ -64,9 +64,8 @@ use crate::Sim;
 pub const DYING_STANDING_TICKS: Tick = 3 * TICK_HZ as Tick;
 /// Phase length of a unit faster than [`DYING_MOVING_SPEED`] at hull zero (measured, repeated).
 pub const DYING_MOVING_TICKS: Tick = 5 * TICK_HZ as Tick;
-/// Removal comes this many ticks after the phase length (measured, repeated). INTERIM: the bench
-/// counted them at a finer tick than STA64's and attributes them to counting and rounding; the
-/// same count of STA64 ticks is a longer time.
+/// Removal comes this many ticks after the phase length: the game time of the late stretch the bench
+/// counted at its finer tick (measured, repeated).
 pub const DYING_LATE_TICKS: Tick = 2;
 /// What each further hit takes off the phase (measured, repeated).
 pub const DYING_HIT_STEP_TICKS: Tick = TICK_HZ as Tick / 2;
@@ -198,6 +197,7 @@ fn actors(order: &mut Order) -> Actors<'_> {
     match order {
         Move { units, .. }
         | Stop { units }
+        | StopKeepingQueue { units }
         | Attack { units, .. }
         | TacticalAttack { units, .. }
         | Formation { units, .. }
@@ -259,7 +259,8 @@ impl Sim {
         self.dying.ends(id)
     }
 
-    /// Dying units, ships awaiting priority repair, ships stuffed in a gate and, in a classic
+    /// Dying units, ships awaiting priority repair, ships stuffed in a gate, colony ships
+    /// descending to the planet they settled (read from the executable, static) and, in a classic
     /// profile, units without a behaviour controller take no new orders.
     ///
     /// No controller ([`sta_content::UnitDef::orders_refused`]): the classic engines store the
@@ -282,15 +283,15 @@ impl Sim {
         let controlled = refuses
             && !matches!(order, Order::GiftUnits { .. } | Order::Build { .. } | Order::BuildFacing { .. }
                 | Order::CancelBuild { .. } | Order::Rally { .. });
-        if !controlled && self.dying.is_empty() && !self.repairs.has_priority() && self.wormhole_transit.stuffed.is_empty() {
+        if !controlled && self.dying.is_empty() && !self.repairs.has_priority() && self.wormhole_transit.stuffed.is_empty() && !self.colonies.any_landing() {
             return Living::All;
         }
         let no_controller = |id| controlled && db.is_some_and(|db| {
             self.units.get(id).and_then(|u| db.unit(u.def)).is_some_and(|def| crate::controller::refuses_orders(db, def))
         });
-        let cancel_repair = matches!(order, Order::Stop { .. })
+        let cancel_repair = matches!(order, Order::Stop { .. } | Order::StopKeepingQueue { .. })
             && db.is_some_and(|db| crate::repair::rules::stop_ends_a_priority_repair(db.profile()));
-        let busy = |id| self.dying.contains(id) || self.wormhole_transit.is_stuffed(id)
+        let busy = |id| self.dying.contains(id) || self.wormhole_transit.is_stuffed(id) || self.colonies.is_landing(id)
             || (!cancel_repair && self.repairs.is_priority(id)) || no_controller(id);
         let mut order = order.clone();
         match actors(&mut order) {
@@ -348,7 +349,7 @@ impl Sim {
             u.target = None;
             u.omega = Fixed::ZERO;
             match DyingDrift::of(db.profile()) {
-                DyingDrift::KeepsSpeed => {}
+                DyingDrift::KeepsSpeed | DyingDrift::Decays => {}
                 DyingDrift::CutAndDecays => u.speed = u.speed.min(u.stats.max_speed),
             }
             // Its orders end: attack, scripted job, course, mining and the stuck-order watch.
@@ -447,7 +448,7 @@ impl Sim {
             u.omega = Fixed::ZERO;
             match drift {
                 DyingDrift::KeepsSpeed => self.black_hole_drift.coast_a1(u),
-                DyingDrift::CutAndDecays => crate::kinematics::coast(u),
+                DyingDrift::Decays | DyingDrift::CutAndDecays => crate::kinematics::drift(u),
             }
             if self.confinement.is_active() && u.pos != previous {
                 crate::avoid::constrain_position(&mut self.confinement, u, previous, radius, &obstacles, dock);

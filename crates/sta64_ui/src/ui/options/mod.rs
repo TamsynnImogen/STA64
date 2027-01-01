@@ -83,6 +83,11 @@ const SOUND_SLIDERS: [(&str, SettingKey); 4] = [
 
 const GAME_SLIDER: (&str, SettingKey) = ("Scroll speed", SettingKey::ScrollSpeed);
 
+/// STA64's own check box: the movies a game plays when it starts. The originals have a command-line argument for it.
+pub fn intro_switch<'a>(t: &'a Theme, s: &Settings) -> impl Bundle + use<'a> {
+    (crate::ui::theme::checkbox(t, &tr("Play the intro movies"), s.intro), SettingToggle(SettingKey::Intro))
+}
+
 pub fn options_node(theme: &Theme, body: Rect) -> Node {
     Node {
         position_type: PositionType::Absolute,
@@ -115,7 +120,10 @@ pub fn options_page(
                 slider(name, key);
             }
         }
-        OptionsPage::Game => slider(GAME_SLIDER.0, GAME_SLIDER.1),
+        OptionsPage::Game => {
+            slider(GAME_SLIDER.0, GAME_SLIDER.1);
+            p.spawn(intro_switch(t, s));
+        }
         OptionsPage::Graphics => graphics::body(p, t, s, &info.cloned().unwrap_or_default(), width),
         OptionsPage::Controls => controls::body(p, t, controls, width),
     }
@@ -151,7 +159,7 @@ pub(crate) fn track_tab(mut changes: MessageReader<crate::ui::theme::TabChanged>
 }
 
 /// Live display information. Device and backend selection belongs to renderer startup.
-/// `team_colors` is the front end's to set, which knows the mounted game.
+/// `team_colors` and `cinematic_window` are the front end's to set, which knows the mounted game.
 #[allow(clippy::too_many_arguments)]
 pub fn read_graphics_info(
     adapter: Option<Res<bevy::render::renderer::RenderAdapterInfo>>,
@@ -161,7 +169,7 @@ pub fn read_graphics_info(
     post: Option<Res<crate::render::post::PostFx>>,
     mut info: ResMut<GraphicsInfo>,
 ) {
-    let mut next = GraphicsInfo { team_colors: info.team_colors, ..default() };
+    let mut next = GraphicsInfo { team_colors: info.team_colors, cinematic_window: info.cinematic_window, ..default() };
     if let Some(adapter) = adapter {
         next.adapter = adapter.name.clone();
         next.renderer = format!("{:?}", adapter.backend);

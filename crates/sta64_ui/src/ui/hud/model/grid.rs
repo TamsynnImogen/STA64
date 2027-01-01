@@ -338,12 +338,7 @@ fn special_button(feed: &HudFeed, special: &commands::PaletteSpecial, cell: usiz
         let label = weapon.map_or("Replace", |w| w.raw.quoted("wpnName").unwrap_or(&w.odf));
         button(cell, &tr(label), act, &tooltip_key(label))
     };
-    // An aimed special shared with Armada I that waits (`commands::special_usable`) keeps its look while it shows its
-    // recharge, as long as it is researched.
-    let fills = || matches!(kind, sta_sim::specials::SpecialKind::A1(_))
-        && super::super::recharge_fill::special_fill(feed, *slot).is_some()
-        && feed.content.as_deref().is_some_and(|db| members.iter().any(|&(id, slot)| sta_sim::specials::a1_special_researched(&feed.view, db, id, slot)));
-    if !members.iter().any(|&(id, slot)| commands::special_usable(feed, *kind, id, slot)) && !fills() {
+    if !members.iter().any(|&(id, slot)| commands::special_usable(feed, *kind, id, slot)) {
         b.look = Look::Locked;
     }
     if let Some(weapon) = weapon {

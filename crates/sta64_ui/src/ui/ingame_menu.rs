@@ -265,6 +265,17 @@ impl OverlayStyle {
     fn is_stock(self) -> bool {
         self != Self::Kit
     }
+
+    /// Whether a Save that is not allowed is a dead entry. The Armada II family builds it disabled, in one colour for
+    /// its normal, hover and pressed looks (read from the executable, static). Armada I's text file has no caption for
+    /// it (read from data) and how its menu refuses is not established: there, and in STA64's own look, the entry
+    /// opens the Save screen, which gives the reason.
+    fn dead_save(self) -> bool {
+        match self {
+            Self::Armada2 | Self::FleetOps => true,
+            Self::Armada1 | Self::Kit => false,
+        }
+    }
 }
 
 /// Stock Armada I 4:3 art-aligned regions on the 800x600 design screen (`loadbg.bmp` 640x480
@@ -393,6 +404,18 @@ fn button(p: &mut Box_, theme: &Theme, slot: MenuSlot, b: Vec2, style: OverlaySt
     }
 }
 
+/// An entry of the main page that can neither be highlighted nor pressed.
+fn dead_entry(p: &mut Box_, theme: &Theme, slot: MenuSlot, b: Vec2, style: OverlayStyle, text: &str) {
+    let r = rect(slot, b, style);
+    if style.is_stock() {
+        let bt = fo_button_theme(theme, r.height());
+        let skin = if style == OverlayStyle::Armada2 { ShellButton::Wide } else { ShellButton::Main };
+        put(p, slot, b, style, (crate::ui::theme::disabled_button(&bt, text, r.width()), OverlayShellButton(skin)));
+    } else {
+        put(p, slot, b, style, crate::ui::theme::disabled_button(theme, text, r.width()));
+    }
+}
+
 fn title(p: &mut Box_, theme: &Theme, slot: MenuSlot, b: Vec2, style: OverlayStyle, text: &str) {
     let colour = if style == OverlayStyle::Armada1 { Color::BLACK } else { theme.title };
     let size = if style == OverlayStyle::Armada1 {
@@ -465,7 +488,7 @@ struct Parts<'a> {
     mission: bool,
     armada1: bool,
     diagnostics: Option<&'a Diagnostics>,
-    /// Save is not allowed now (V7): its entry carries the "not allowed" caption (the screen says why).
+    /// Save is not allowed now (V7): its entry carries the "not allowed" caption ([`OverlayStyle::dead_save`]).
     save_blocked: bool,
     /// A networked match: Load is off (it would leave the session).
     networked: bool,
@@ -503,18 +526,20 @@ fn spawn_menu(commands: &mut Commands, page: MenuPage, parts: &Parts, b: Vec2) {
                     }
                     button(p, t, MenuSlot::Resume, b, style, &caption(parts.strings, "return", "Return to game"), MenuAct::Resume);
                     // UI-56: Save and Load follow Resume; where V7 forbids a save the entry carries the
-                    // caption of the key `no_save_game` and its screen gives the reason.
-                    let save = if parts.save_blocked { caption(parts.strings, "no_save_game", "Save not allowed") } else { caption(parts.strings, "save_game", "Save game") };
-                    button(p, t, MenuSlot::Save, b, style, &save, MenuAct::Save);
+                    // caption of the key `no_save_game`.
+                    if parts.save_blocked {
+                        let save = caption(parts.strings, "no_save_game", "Save not allowed");
+                        if style.dead_save() {
+                            dead_entry(p, t, MenuSlot::Save, b, style, &save);
+                        } else {
+                            button(p, t, MenuSlot::Save, b, style, &save, MenuAct::Save);
+                        }
+                    } else {
+                        button(p, t, MenuSlot::Save, b, style, &caption(parts.strings, "save_game", "Save game"), MenuAct::Save);
+                    }
                     let load = caption(parts.strings, "load_game", "Load game");
                     if parts.networked {
-                        let r = rect(MenuSlot::Load, b, style);
-                        let bt = if style.is_stock() { fo_button_theme(t, r.height()) } else { t.clone() };
-                        if style.is_stock() {
-                            put(p, MenuSlot::Load, b, style, (crate::ui::theme::disabled_button(&bt, &load, r.width()), OverlayShellButton(row_skin)));
-                        } else {
-                            put(p, MenuSlot::Load, b, style, crate::ui::theme::disabled_button(t, &load, r.width()));
-                        }
+                        dead_entry(p, t, MenuSlot::Load, b, style, &load);
                     } else {
                         button(p, t, MenuSlot::Load, b, style, &load, MenuAct::Load);
                     }

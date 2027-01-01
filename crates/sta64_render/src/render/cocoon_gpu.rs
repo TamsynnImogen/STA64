@@ -35,6 +35,8 @@ fn mounted_cocoons_change_on_builder_swap_and_clear_on_cancel() {
         .insert_resource(crate::shared::mounted::Mounted(vfs))
         .insert_resource(ContentRes(db.clone()))
         .insert_resource(LocalPlayer(None))
+        .init_resource::<AnimClock>()
+        .add_message::<SimMsg>()
         .insert_resource(crate::render::sprites::SpriteTables(Arc::new(SpriteTable::default())))
         .init_resource::<crate::render::moons::MoonVariants>()
         .init_resource::<crate::render::textures::TextureCache>()

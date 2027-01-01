@@ -84,14 +84,13 @@ fields from each row: the ODF name (`unit_type_name`), the count
 (`units_to_build`), `m_base_num`, `m_buildMAX` (`-1` is no limit) and
 `m_techLevel`.
 
-:::note[Unverified]
-Which of the extra row fields the controller acts on, beyond name and count,
-was not checked for this page. Treat `m_base_num`, `m_buildMAX` and
-`m_techLevel` as read but possibly unused. With the Fleet Operations hooks,
-`m_base_num` tells which of the computer player's bases a station is for, and so
-where its `warpIn` reinforcements arrive ([Fleet Operations](../fleet-operations/)).
-STA64 does not move the station itself by it.
-:::
+In the Armada II family a station row asks for `units_to_build`, or for
+`m_buildMAX` where that is lower; the original counts everything the row ever
+ordered against `m_buildMAX`, STA64 only what stands. STA64 does not act on
+`m_techLevel` yet.
+
+`m_base_num` tells which of the computer player's bases a station is for, in the
+Armada II family ([Bases](#bases-armada-ii-family)).
 
 ### Loading a plan from a mission
 
@@ -114,7 +113,8 @@ Read from an AIP by the skirmish and mission AI:
 | `patrol_one_in_n` | Armada II family, outside missions: one craft with the ODF key `scout` in this many becomes an idle scout | 1 or more | the base plan's value, else 2 |
 | `scoutRandomlyRatio` | Armada II family, outside missions: the chance per step that a computer scout at its point picks a new random point of the map | 0 to 1 | the base plan's value, else 0 (scouts stay where they were sent) |
 | `the_build_list` | standing build requests, in order | rows | none |
-| `checkTechnologyAvailable` | Armada II family, a race's Instant Action plan: 0 lets the seat build the rows of its build list without the tech-tree test (a fleet-cap file with `affectsAI = 0` still refuses them); in Fleet Operations 4.0 also replacement weapons, read from the plan the seat holds at that moment ([Fleet Operations](../fleet-operations/)) | 0 or 1 | the base plan's value, else 0 |
+| `checkTechnologyAvailable` | Armada II family, the plan the seat holds at that moment: 0 lets the seat build the rows of its build list without the tech-tree test (a fleet-cap file with `affectsAI = 0` still refuses them); in Fleet Operations 4.0 also replacement weapons ([Fleet Operations](../fleet-operations/)) | 0 or 1 | the base plan's value, else 0 |
+| `resource_distance_multiplier`, `resource_health_multiplier` | Armada II family: weigh the nearness and the amount of the resource a base is founded at ([Bases](#bases-armada-ii-family)) | any | the base plan's value, else 0 |
 | `resource_dilithium_tendency`, `resource_latinum_tendency`, `resource_metal_tendency` | Armada II family: the last tie-breaker of the resource its freighters look for first ([Resources](../odf/economy/)) | any | the base plan's value, else 0 |
 
 {/* TODO: render from sta_ai::skirmish::params once the key list is data. */}
@@ -123,6 +123,40 @@ A computer player orders only what it can start: the resources, in the Armada II
 family the team crew (`crewCost`), and free officers (`officerCost`) for it must
 be there. Short of one of them, a yard or construction ship waits with the item of the
 build list it is at; it does not skip to a later one.
+
+### Bases (Armada II family)
+
+A computer player numbers its bases from 0 and holds ten of them, eleven in
+Roots. A station of the build list goes up round the base of its row's
+`m_base_num`:
+
+- Base 0 is founded with the first station, at the seat's starbase nearest the
+  construction ship.
+- A **starbase** asked for at a number without a base founds it beside the planet
+  nearest the first base, `cfgPLANET_BASE_BUILD_BUFFER` from its surface in a
+  random direction. With no planet left it goes to a resource, as below.
+- A **mining or trading station** founds it at the resource object that scores
+  highest among those with the resource the seat is shortest of, out of the
+  station's `resourcesCanHandle`. A station that does not name its resources
+  founds no base. The score is `resource_distance_multiplier` divided by the
+  distance to base 0, less the danger there, plus what the object holds times
+  `resource_health_multiplier`, all times the tendency of the resource. Objects
+  nearer than `cfgRESOURCE_LATINUM_SPACING` to those of other bases are out. With
+  all these keys at 0 nothing scores, so set them in your plan.
+- A mining station asked for at a base that already has one founds the next free
+  number instead.
+- Any other station founds nothing. Without a base of its number it goes to the
+  base used last.
+- Before each station the seat drops the bases that have become too dangerous:
+  too much lost or too much enemy strength there, and more than twice that of
+  the safest resource object. A base bears a few thousand points of lost
+  shields, base 0 far more. After the last base is given up, the next station
+  order founds base 0 again, so a seat never stops building.
+- A station listed in several rows is built that many times for each row, at
+  the row's own base.
+
+With the Fleet Operations hooks the base used last is also where the seat's
+`warpIn` reinforcements arrive ([Fleet Operations](../fleet-operations/)).
 
 ### The base plan and the plan model (Armada II family)
 
@@ -349,8 +383,12 @@ its own files under those names:
 - **All-out attack.** Late in the match, or earlier for a seat far behind the
   mean, at most once in a long while: every armed craft of the seat that is no
   station attacks one enemy unit its team sees, drawn at random, or, with none
-  in sight, heads for the main enemy base and leaves the planner. Roots does
-  this a little later and leaves its build-yard and fighter classes out.
+  in sight, heads for the main enemy base and leaves the planner. In stock
+  Armada II and Fleet Operations the seat blows up its craft that cannot join:
+  the derelict ones and those whose engines or life support are off (not its
+  freighters and construction ships). It spares not even its last unit, so a
+  seat can put itself out this way. Roots leaves such craft alone, attacks a
+  little later and leaves its build-yard and fighter classes out.
 
 Loading a plan copies only the keys the file defines, as every load does. The
 plan loads, the stance and the all-out attacks are kept in saved games.
@@ -364,7 +402,9 @@ seats never call; a mission's own seats count as normal. A call made near an
 earlier one waits a while (longer in missions).
 
 - A station's call makes its seat plan again at once.
-- The seat's armed ships near the caller attack the attacker, unless they
+- The seat's armed craft near the caller attack the attacker, also a class
+  with `canAttack = 0`, but no freighter, no construction ship and no class
+  without `combat = 1`. They do not when they
   already have a target, are on their way to repair, are kept by the planner
   (idle scouts, strike-force ships, ships an all-out attack sent) or by a
   script, or, with the Fleet Operations hooks, are warping. A mission script
@@ -373,8 +413,9 @@ earlier one waits a while (longer in missions).
   nor does one carried out for an attack goal (only a hard seat's would, for a
   caller of its own kind close by).
 - Unless the caller is scouting, every idle strike force heads for the
-  attacker. In a skirmish a craft that has lost its crew calls the strike
+  caller. In a skirmish a craft that has lost its crew calls the strike
   forces to itself the same way.
+- Outside missions a caller that is beaming crew over stops the transport.
 
 STA64 cannot see a ship's current target; it counts an attack order of the
 seat on a live unit, or a shot in the last few seconds, as one.
@@ -389,8 +430,8 @@ Other facts:
 - Station sites (Armada II family): the skirmish AI looks for a site on a fine
   square grid round its base's middle, ring by ring, and takes the first free
   point. It starts from the middle again for every station and leaves a point it
-  has just used out of the next searches. With nothing free there it tries wider
-  rings; the original goes on to its next base.
+  has just used out of the next searches. With nothing free there it goes on to
+  its next base.
 - Armada II family freighters: the skirmish AI gives them Mine without a node
   and sends its build plan, the entry it works on and the two after it, to the
   game whenever it changes. The entry it works on is the first row it has not
@@ -404,7 +445,7 @@ Other facts:
   unsigned comparison; STA64 does the same).
 - Armada II family idle scouts: outside missions, each computer craft whose ODF
   sets `scout` draws once, at the odds of `patrol_one_in_n`. A craft that wins
-  the draw gets the scout order once it stands still (a new one at its yard's rally
+  the draw gets the scout order once it has no other (a new one at its yard's rally
   point) and no other job from the AI, and still counts
   toward the build list. Armada I has no draw.
 - Armada II family scouting outside missions: a computer craft on the scout
@@ -416,9 +457,11 @@ Other facts:
   from every map edge, lies in the middle half of the map's height and is
   not inside a blocked part of the pathing grid. In missions, and for the
   player's craft, the scout order searches for unexplored ground near where
-  it was given instead.
+  it was given instead. A player's scout leaves out every point in a nebula
+  that does damage or sets `disableShields`; a computer player's does not look.
 - Scouts that flee (Armada II family): a craft on the scout order that is not
-  at red alert and was hit by an enemy in the last second flies once to its
+  at red alert, and was hit by an enemy in the last second or sees an armed
+  enemy within its `rangeScan` or weapon range, whichever is larger, flies once to its
   flee point, beside its nearest own shipyard or starbase (its own position
   without one). A computer player's scout goes to a `nebulaType 4` nebula
   instead: the first one the map lists, wherever it lies, as the engines'
@@ -426,6 +469,10 @@ Other facts:
   its centre lies within one unit of the scout ([Map objects](../odf/map-objects/)).
   Computer players never change alert levels, so their craft flee only when a
   mission or a class's `defaultGreenAlert` sets one.
+- Armada II family colony ships: a computer player sends each idle one to the
+  nearest planet nobody holds, a safe one before a dangerous one. Outside
+  missions a ship that can cleanse goes for another side's planet when no free
+  one is left. The `SetSpecialForcesFlag` of a mission keeps a ship out of this.
 - Armada II family recycling: a computer player's finished shipyard or starbase
   with the `RECYCLER` command flag and a positive `recycleExchangeRate` changes
   metal into dilithium, or dilithium into metal, one lot of 100 at a time. It

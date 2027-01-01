@@ -120,6 +120,16 @@ pub fn content_formation_kind(id: i32) -> Option<u8> {
         .map(|v| FORM_CONTENT_BASE + v)
 }
 
+/// The formation kind of the engine's formation number `id` in `db`: the content's formation file of that number,
+/// else the built-in X formation for 2 (read from the executable, static), else none. Content without any formation
+/// file has no built-in ones either ([`Sim::formation_kind_valid`]).
+pub fn engine_formation_kind(db: &sta_content::ContentDb, id: i32) -> Option<u8> {
+    if db.formations().by_id(id).is_some() {
+        return content_formation_kind(id);
+    }
+    (id == 2 && !db.formations().is_empty()).then_some(FORM_BUILTIN_X)
+}
+
 /// Decode a content formation `m_formationID` from `Order::Formation::kind`;
 /// returns `None` for SIM-02 kinds (`0..=3`), built-ins (`4..=6`), and
 /// unassigned values (`7..128`).
@@ -1246,10 +1256,11 @@ impl Sim {
         }
 
         // No group onto a gate: each craft flies to the gate itself (G1). A gate closed to their
-        // owner is an ordinary point.
+        // owner, or beyond the map's edge and out of reach of them all, is an ordinary point.
         let gates = self.paired_gates();
         let onto_gate = |sim: &Sim, dest: Vec3| {
             ids.iter().all(|&id| sim.units.get(id).is_some_and(|u| crate::wormholes::enters_gate_at(&gates, dest, u.owner)))
+                && ids.iter().any(|&id| sim.units.get(id).is_some_and(|u| sim.gate_takes_from_the_map(&gates, u, dest)))
         };
         if onto_gate(self, to) {
             return ids.iter().map(|&id| (id, vec![to])).collect();
@@ -1544,6 +1555,7 @@ impl Sim {
             // Movement-replacing orders: the ordered craft leave their group.
             Order::Stop { units }
             | Order::StandDown { units }
+            | Order::StopKeepingQueue { units }
             | Order::Attack { units, .. }
             | Order::TacticalAttack { units, .. }
             | Order::Mine { units, .. }
@@ -1556,10 +1568,18 @@ impl Sim {
             | Order::Guard { units, .. }
             | Order::Colonize { units, .. }
             | Order::Transport { units, .. }
-            | Order::Repair { units, .. }
-            | Order::PriorityRepair { units, .. }
             | Order::Decommission { units, .. }
             | Order::Trade { units, .. } => units,
+            // Only the craft the order took: those bound for a yard (which `apply_repair` took out already) and the
+            // repair ships sent to a target. A craft of the selection that needs no repair goes on with its group.
+            Order::Repair { units, .. } | Order::PriorityRepair { units, .. } => {
+                let taken: Vec<EntityId> = units.iter().copied()
+                    .filter(|&id| self.repairs.yard_of(id).is_some() || self.repairs.beam_of(id).is_some())
+                    .filter(|&id| self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player))
+                    .collect();
+                self.leave_groups(&taken);
+                return;
+            }
             Order::Build { builder, .. } | Order::BuildFacing { builder, .. } => std::slice::from_ref(builder),
         };
         let leaving: Vec<EntityId> = units.iter().copied()
@@ -1591,12 +1611,24 @@ impl Sim {
         rows
     }
 
+    /// The rows of [`crate::attrs::AttrsView::under_way`].
+    pub(crate) fn under_way(&self) -> Vec<EntityId> {
+        self.units.iter().filter(|u| u.kind == crate::world::EntityKind::Craft && u.target.is_some()).map(|u| u.id).collect()
+    }
+
     /// Raise [`SimEvent::Ordered`](crate::SimEvent) for an accepted order a mission's script
-    /// fleets react to (B1b): a move or warp move of one unit, and the build, mine, colonize,
+    /// fleets react to (B1b): a move or warp move of one unit or onto a wormhole gate, and the build, mine, colonize,
     /// repair, search-and-destroy and scout orders. The mission host applies each game's rule.
     /// `by_script`: a mission script gave it in the seat's name.
     pub(crate) fn report_fleet_order(&mut self, c: &crate::command::Command, order: &Order, by_script: bool) {
         use crate::event::OrderedKind as K;
+        // The engines' own order for it; a script sends its craft to a point, which takes none out.
+        if let Order::Move { units, to, .. } | Order::MoveWarp { units, to, .. } = order
+            && !by_script
+            && self.is_gate_destination(*to)
+        {
+            self.events.push(crate::SimEvent::Ordered { units: units.to_vec(), player: c.player, seq: c.seq, kind: K::Wormhole, by_script });
+        }
         let (units, kind): (&[EntityId], K) = match order {
             Order::Move { units, .. } if units.len() == 1 => (units, K::Move),
             Order::MoveWarp { units, .. } if units.len() == 1 => (units, K::MoveWarp),

@@ -26,6 +26,31 @@ pub struct GhostSite {
     pub status: Result<(), SiteError>,
     /// For an orbital station: its slot or why there is none; `None` otherwise.
     pub orbit: Option<Result<orbit::Slot, OrbitError>>,
+    /// The site is good for the class (`beneficialBuild`) and is shown so.
+    pub beneficial: bool,
+}
+
+/// The regions of a map that still stand: a nebula a mission removed keeps no site away, as in the sim.
+pub fn standing_regions<'a>(view: &'a WorldView, regions: &'a [sta_content::Region]) -> impl Iterator<Item = (usize, &'a sta_content::Region)> {
+    regions.iter().enumerate().filter(|&(index, _)| {
+        !view.region_rows.iter().any(|&(row, state)| row as usize == index && state.removed)
+    })
+}
+
+/// Whether a site at `at` is good for `what`, `(for the sim, for the eye)`: the first refuses the site
+/// ([`site::suits`]), the second colours the footprint. The Fleet Operations 4 hook colours it only where the keys do
+/// not force it; the 3.x and Roots hooks always (read from the hooks, static).
+fn beneficial(db: &ContentDb, view: &WorldView, what: ContentKey, builder: EntityId, at: Vec3) -> (bool, bool) {
+    let (Some(rule), Some(owner)) = (site::Beneficial::of(db, what), view.unit(builder).map(|unit| unit.owner)) else {
+        return (true, false);
+    };
+    let good = rule.good(at, site::beneficial_objects(view, owner));
+    let shown = match db.profile() {
+        sta_content::Profile::FleetOps4 => !rule.force,
+        sta_content::Profile::Fo3 | sta_content::Profile::Fo4 => true,
+        sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic | sta_content::Profile::Native => false,
+    };
+    (good || !rule.force, good && shown)
 }
 
 /// The ghost's pose and status for `what` with the cursor on the ground at
@@ -64,7 +89,7 @@ pub fn ghost_site_with_context(
         .filter(|row| row.builder != builder)
         .filter_map(|row| {
             let evolves = view.unit(row.builder).and_then(|u| db.unit(u.def)).is_some_and(sta_content::UnitDef::is_evolver);
-            row.site.as_ref().filter(|site| {
+            let site = row.site.as_ref().filter(|site| {
                 site.entity.is_none()
                     && db.unit(site.def).is_some_and(|def| {
                         if evolves {
@@ -74,7 +99,11 @@ pub fn ghost_site_with_context(
                                 && sta_sim::world::EntityKind::of_def(def) == sta_sim::world::EntityKind::Station
                         }
                     })
-            })
+            })?;
+            // Only a craft still on its way needs room to come to its site.
+            let on_its_way = row.jobs.first().is_some_and(|job| !job.started);
+            let builder = view.unit(row.builder).filter(|_| on_its_way).map_or(ContentKey::NONE, |unit| unit.def);
+            Some((builder, site))
         })
         .collect();
     let orbit = if db.unit(what).is_some_and(orbit::is_orbital) {
@@ -82,8 +111,8 @@ pub fn ghost_site_with_context(
         orbiters.extend(
             pending
                 .iter()
-                .filter(|site| db.unit(site.def).is_some_and(orbit::is_orbital))
-                .map(|site| site.pos),
+                .filter(|(_, site)| db.unit(site.def).is_some_and(orbit::is_orbital))
+                .map(|(_, site)| site.pos),
         );
         Some(orbit::snap(&planets, &orbiters, cursor))
     } else {
@@ -91,8 +120,8 @@ pub fn ghost_site_with_context(
     };
     // The orbit asks for nothing but a free slot, as the sim does.
     match orbit {
-        Some(Ok(slot)) => return GhostSite { at: slot.at, heading: slot.heading, status: Ok(()), orbit },
-        Some(Err(_)) => return GhostSite { at: cursor, heading: facing, status: Err(SiteError::Blocked), orbit },
+        Some(Ok(slot)) => return GhostSite { at: slot.at, heading: slot.heading, status: Ok(()), orbit, beneficial: false },
+        Some(Err(_)) => return GhostSite { at: cursor, heading: facing, status: Err(SiteError::Blocked), orbit, beneficial: false },
         None => {}
     }
     let (at, heading) = (site::aligned(db, what, cursor), facing);
@@ -106,9 +135,10 @@ pub fn ghost_site_with_context(
             })
         })
         .filter_map(|unit| site::obstacle(db, unit.def, unit.pos, unit.heading, depth));
-    let reserved = pending.iter().map(|pending| {
-        site::reserved(db, pending.def, pending.pos, pending.heading, depth)
+    let reserved = pending.iter().map(|&(builder, pending)| {
+        site::reserved_by(db, builder, pending.def, pending.pos, pending.heading, depth)
     });
+    let (suits, beneficial) = beneficial(db, view, what, builder, at);
     let status = site::check_candidate(
         bounds,
         site::candidate(db, what, at, heading, depth).for_builder(db, view.unit(builder).map_or(ContentKey::NONE, |unit| unit.def), at),
@@ -117,11 +147,13 @@ pub fn ghost_site_with_context(
             .chain(regions.iter().filter_map(|region| site::region_obstacle(db, region)))
             .chain(view.retained_footprints.iter().copied().map(site::Obstacle::from)),
     );
+    let status = if suits { status } else { Err(SiteError::Unsuited) };
     GhostSite {
         at,
         heading,
         status,
         orbit,
+        beneficial: beneficial && status.is_ok(),
     }
 }
 
@@ -151,6 +183,11 @@ mod tests {
     }
 
     fn world_in(planets: &[i32], regions: Vec<Region>, profile: sta_content::Profile, depth: sta_content::MapDepth) -> (Sim, Arc<ContentDb>, EntityId) {
+        world_of(content(profile, None), planets, regions, depth)
+    }
+
+    /// `relay`: whether the `fx_relay` that `fx_station` is good for forces the rule; `None`: no such class.
+    fn content(profile: sta_content::Profile, relay: Option<bool>) -> Arc<ContentDb> {
         let fake = sta_content::fake::db();
         let mut rig = UnitDef::new("fx_rig", "constructionrig");
         rig.race = "fx".into();
@@ -168,7 +205,17 @@ mod tests {
         for u in fake.units() {
             b = b.unit(u.clone());
         }
-        let db = Arc::new(b.build().unwrap());
+        if let Some(force) = relay {
+            let text = format!("classLabel = \"research\"\nbeneficialBuild = \"fx_station\"\nbeneficialBuildRadius = 400\nbeneficialBuildForce = {}\n", u8::from(force));
+            let mut relay = UnitDef::new("fx_relay", "research");
+            relay.raw = Arc::new(sta_odf::resolve("fx_relay", &mut |_| Some(text.clone())).unwrap());
+            relay.hull = Fixed::from_int(100);
+            b = b.unit(relay);
+        }
+        Arc::new(b.build().unwrap())
+    }
+
+    fn world_of(db: Arc<ContentDb>, planets: &[i32], regions: Vec<Region>, depth: sta_content::MapDepth) -> (Sim, Arc<ContentDb>, EntityId) {
         let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Human };
         let mut map = sta_content::MapDef::empty();
         map.regions = regions;
@@ -423,6 +470,65 @@ mod tests {
         let touching = v(3075, 3000);
         assert_eq!(ghost_site_with_context(&db, None, &view, what, second, touching, 0, &[], &production).status, Ok(()));
         assert!(build(&mut sim, second, what, touching));
+    }
+
+    /// `beneficialBuild` with its force and without: the ghost, the click and the sim agree, and the colour of a good
+    /// site follows the game's hook. Invented classes.
+    #[test]
+    fn the_ghost_shows_and_the_sim_keeps_the_beneficial_build_rule() {
+        use sta_content::{MapDepth, Profile};
+        for (profile, force, shown) in [
+            (Profile::Fo3, false, true), (Profile::Fo3, true, true),
+            (Profile::FleetOps4, false, true), (Profile::FleetOps4, true, false),
+            (Profile::Fo4, true, true), (Profile::Sta2Classic, true, false),
+        ] {
+            let (mut sim, db, rig) = world_of(content(profile, Some(force)), &[], Vec::new(), MapDepth::Normal);
+            let what = db.key("fx_relay").unwrap();
+            fund(&mut sim);
+            spawn_at(&mut sim, &db, "fx_station", v(2000, 0));
+            let (near, far) = (v(2200, 0), v(3000, 3000));
+            let view = sim.view();
+            let at = |at| ghost_site(&db, None, &view, what, rig, at);
+            assert_eq!((at(near).status, at(near).beneficial), (Ok(()), shown), "{profile:?} force {force}");
+            let refused = force && profile.has_fo_hook();
+            assert_eq!(at(far).status, if refused { Err(SiteError::Unsuited) } else { Ok(()) }, "{profile:?} force {force}");
+            assert!(!at(far).beneficial, "{profile:?} force {force}");
+            assert_eq!(build(&mut sim, rig, what, far), !refused, "{profile:?} force {force}: the sim");
+            assert!(build(&mut sim, rig, what, near), "{profile:?} force {force}: the sim");
+        }
+    }
+
+    /// Under Roots an ally's object counts, and only one that both sides call an ally: the ghost and the sim agree.
+    #[test]
+    fn a_one_sided_ally_makes_no_site_good() {
+        use sta_content::{MapDepth, Profile};
+        use sta_sim::view::Relation;
+        for (theirs, good) in [(Relation::Ally, true), (Relation::Enemy, false)] {
+            let (mut sim, db, rig) = world_of(content(Profile::Fo4, Some(true)), &[], Vec::new(), MapDepth::Normal);
+            fund(&mut sim);
+            let station = spawn_at(&mut sim, &db, "fx_station", v(2000, 0));
+            sim.units.get_mut(station).unwrap().owner = PlayerId(1);
+            for (from, to, relation) in [(0, 1, Relation::Ally), (1, 0, theirs)] {
+                let kind = CommandKind::Edit(Edit::SetRelation { from: PlayerId(from), to: PlayerId(to), relation });
+                sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind }]);
+            }
+            let (what, at) = (db.key("fx_relay").unwrap(), v(2200, 0));
+            let ghost = ghost_site(&db, None, &sim.view(), what, rig, at);
+            assert_eq!(ghost.status.is_ok(), good, "{theirs:?}");
+            assert_eq!(build(&mut sim, rig, what, at), good, "{theirs:?}: the sim");
+        }
+    }
+
+    #[test]
+    fn a_nebula_a_mission_removed_keeps_no_site_away() {
+        let region = |x| Region { kind: RegionKind::Nebula, odf: "synthetic_nebula".into(),
+            shape: RegionShape::Sphere { centre: v(x, 0), radius: Fixed::from_int(100) } };
+        let regions = [region(0), region(500)];
+        let mut view = WorldView::default();
+        let standing = |view: &WorldView| standing_regions(view, &regions).map(|(index, _)| index).collect::<Vec<_>>();
+        assert_eq!(standing(&view), [0, 1]);
+        view.region_rows = vec![(0, sta_sim::RegionState { removed: true, drawn: v(0, 0) }), (1, sta_sim::RegionState { removed: false, drawn: v(900, 0) })];
+        assert_eq!(standing(&view), [1]);
     }
 
     #[test]

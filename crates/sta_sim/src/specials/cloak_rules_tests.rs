@@ -35,6 +35,15 @@ fn each_game_gets_its_other_cloak_rules() {
     assert_eq!(games(mines_skip_a_changing_cloak), ARMADA_2_FAMILY);
     assert_eq!(games(a_stepless_cloak_engages_at_once), [Fo4]);
     assert_eq!(games(|p| fire_from_cloak_class(p).is_some()), [Fo4]);
+    assert_eq!(games(a_free_attack_decloaks), [Fo4]);
+    assert_eq!(games(a_computers_full_cloak_skips_the_recloak_wait), FLEET_OPS_HOOKS);
+}
+
+#[test]
+fn each_game_gets_its_computers_cloak() {
+    assert_eq!(games(|p| computer_cloak(p).is_some()), ARMADA_2_FAMILY);
+    assert_eq!(games(|p| computer_cloak(p).is_some_and(|rule| rule.shows_itself_for_allies)), [Fo4]);
+    assert_eq!(games(|p| computer_cloak(p).is_some_and(|rule| rule.quiet == 3 * u64::from(sta_core::TICK_HZ))), [Fo4]);
 }
 
 /// A rule without a class lets no unit fire, not even one without the key.

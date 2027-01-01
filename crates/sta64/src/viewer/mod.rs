@@ -52,6 +52,7 @@ impl Plugin for ViewerPlugin {
                 brightness: 60.0,
                 ..default()
             })
+            .init_resource::<crate::render::hulls::NeutralLight>()
             // ADR 0009: the sprite nodes' shared look materials and colour slots; adopts every sprite node.
             .add_plugins(sprites::material::SpriteMaterialPlugin)
             .add_systems(Startup, setup)

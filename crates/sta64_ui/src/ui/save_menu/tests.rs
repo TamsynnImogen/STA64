@@ -266,6 +266,77 @@ fn the_installs_caption_keys_win_over_the_screens_own_text() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Every question takes the install's words from its section: the message under its heading and both buttons. A blank
+/// heading and a missing section fall back to STA64's own words, which name the case.
+#[test]
+fn the_questions_take_the_installs_words() {
+    let dir = std::env::temp_dir().join(format!("sta64-save-menu-questions-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("label.map"),
+        "save_game {\n+ delete_game {Erase A}\n}\nload_game {\n+ delete_game {Erase B}\n}\nsave_over {\n+ warning { }\n+ message {Replace it?}\n+ ok_button {Do}\n+ cancel_button {Do not}\n}\nabort_mission_popup {\n+ message {Stop the mission?}\n+ ok_button {Leave}\n}\n",
+    )
+    .unwrap();
+    let mut vfs = sta_vfs::Vfs::default();
+    vfs.push_dir("authored".into(), dir.clone()).unwrap();
+    let strings = crate::shared::i18n::Strings::load(&vfs, "english");
+    let words = |head: &str, body: &str, yes: &str, no: &str| AskWords { head: head.into(), body: body.into(), yes: yes.into(), no: no.into() };
+    let over = Ask::Overwrite { file: "a".into(), description: "a".into() };
+    let (delete, leave) = (Ask::Delete { file: "a".into() }, Ask::Leave { file: "a".into() });
+    assert_eq!(ask_words(Some(&strings), &over), words("Warning", "Replace it?", "Do", "Do not"));
+    assert_eq!(ask_words(Some(&strings), &delete), words("Delete this game?", "The save is removed from the disk. This cannot be undone.", "Yes", "No"));
+    // The original's sentence is about ending a mission: the question about loading keeps STA64's own, its buttons not.
+    assert_eq!(ask_words(Some(&strings), &leave), words("Load game", "Leave this match? The match in progress is lost.", "Leave", "No"));
+    assert_eq!(ask_words(None, &over), words("Save over this game?", "It is replaced.", "Yes", "No"));
+    assert_eq!((delete_caption(Some(&strings), SaveMode::Save), delete_caption(Some(&strings), SaveMode::Load), delete_caption(None, SaveMode::Load)), ("Erase A".into(), "Erase B".into(), "Delete game".into()));
+
+    let mut a = bare(1280, 720);
+    a.world_mut().insert_resource(strings);
+    *a.world_mut().resource_mut::<SaveScreen>() = SaveScreen { open: true, mode: SaveMode::Save, origin: Some(AppState::InGame), entries: vec![entry("a.stasave", None)], selected: Some(0), ask: Some(over), ..default() };
+    settle(&mut a, 3);
+    let shown = texts(&mut a);
+    for text in ["Erase A", "Replace it?", "Do", "Do not"] {
+        assert!(shown.iter().any(|t| t.eq_ignore_ascii_case(text)), "no {text:?} in {shown:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Enter in the name field does what the Save button does: it saves, is refused with the reason, and does nothing
+/// behind a question or on the Load screen's list.
+#[test]
+fn enter_in_the_name_field_saves() {
+    use crate::ui::theme::{KitFocus, KitKey, TextField, kit_key};
+    let saves = |app: &App| app.world().resource::<Messages<SaveMatch>>().iter_current_update_messages().map(|s| s.description.clone()).collect::<Vec<_>>();
+    let type_and_enter = |app: &mut App| {
+        let field = app.world_mut().query_filtered::<Entity, With<SaveNameField>>().single(app.world()).unwrap();
+        app.world_mut().get_mut::<TextField>(field).unwrap().text = "typed".into();
+        app.world_mut().resource_mut::<KitFocus>().0 = Some(field);
+        kit_key(app.world_mut(), KitKey::code(KeyCode::Enter));
+        app.update();
+    };
+    for blocked in [false, true] {
+        let mut a = bare(1280, 720);
+        let why = crate::shared::saves::SaveBlock::Networked;
+        if blocked {
+            a.world_mut().insert_resource(SaveAvailability(Some(why.clone())));
+        }
+        a.world_mut().write_message(OpenSaveScreen(SaveMode::Save));
+        settle(&mut a, 3);
+        type_and_enter(&mut a);
+        assert_eq!(saves(&a), if blocked { vec![] } else { vec!["typed".to_owned()] });
+        if blocked {
+            assert_eq!(screen(&a).status, Some(why.to_string()));
+        }
+    }
+    let mut a = bare(1280, 720);
+    a.world_mut().write_message(OpenSaveScreen(SaveMode::Save));
+    settle(&mut a, 3);
+    a.world_mut().resource_mut::<SaveScreen>().ask = Some(Ask::Delete { file: "a.stasave".into() });
+    settle(&mut a, 3);
+    type_and_enter(&mut a);
+    assert!(saves(&a).is_empty(), "a question is modal");
+}
+
 #[test]
 fn fleet_ops_save_load_and_warning_confirm_stay_inside_4x3_frame() {
     let frame = fit_4x3(Vec2::new(1920.0, 1080.0));

@@ -665,8 +665,8 @@ fn spawn_mesh(
         let normal = match (&maps.height, &maps.bump) {
             _ if !ctx.normal_maps => None,
             _ if model.format == sta_assets::model::SourceFormat::Sod && !ctx.unlit => {
-                let (normal, enabled) = ctx.textures.sod_height(maps);
-                mapped_bump = enabled && normal.is_some();
+                let normal = ctx.textures.sod_height(maps);
+                mapped_bump = normal.is_some();
                 want(&maps.height, normal, stats)
             }
             (Some(h), _) => want(&maps.height, ctx.textures.normal_from_height(h), stats),
@@ -682,7 +682,7 @@ fn spawn_mesh(
             .map(crate::render::team_colour_option::plain_texture_name);
         let plain_texture = plain_name.as_deref().and_then(|n| swap(&texture, ctx.textures.colour(n, false)));
         let plain_bump = plain_texture.as_ref().filter(|_| normal.is_some() && maps.height.is_none()).and_then(|_| {
-            swap(&normal, ctx.textures.sod_height(&sta_assets::model::Maps { diffuse: plain_name.clone(), ..default() }).0)
+            swap(&normal, ctx.textures.sod_height(&sta_assets::model::Maps { diffuse: plain_name.clone(), ..default() }))
         });
         let spec = maps.specular.as_deref().and_then(|n| ctx.textures.roughness_from_specular(n));
         let spec = want(&maps.specular, spec, stats);

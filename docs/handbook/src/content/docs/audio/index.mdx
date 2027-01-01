@@ -163,8 +163,8 @@ Everything is decoded to stereo at the file's own sample rate.
   table that every hit of that ordnance triggers at the unit it hit, in every
   game and for every ordnance class. An empty name, or one the table does not
   have, triggers nothing. Like other unit events, it is heard when the unit hit
-  is yours, or when the event is `Global`. STA64 plays it in your race and
-  without a position for now.
+  is yours, or when the event is `Global`. STA64 plays it in the race of the
+  unit hit and without a position for now.
 - **Pause warnings** (Armada II, Fleet Operations, Roots). When a `temporal`
   ordnance takes hold, the engine triggers its own warning event at that place,
   whether or not it catches a ship. The event decides the rest: its `Sound`, its
@@ -175,7 +175,10 @@ Everything is decoded to stereo at the file's own sample rate.
   list (the list in `crates/sta64/src/audio/pause_warning.rs`, counted from 0),
   and a `Global` event whose `Marker` has `shrink 0.023` goes only to the
   launching team and its allies, one with `shrink 0.024` only to its enemies.
-  For other events STA64 does not show `Text` and `Marker` yet.
+- **An event's `Text` and `Marker`.** Every event that plays shows its `Text`,
+  as often as its `TriggerInterval` lets it play. Its `Marker` is drawn at the
+  unit the event is about, so an event about no unit, such as the refusal of a
+  transport, has a text but no ring.
 - **Replacement lines.** A replacement weapon's `replacementEvent` (Fleet
   Operations builds) is said by the new vessel, or by the old one when it
   stays. It is heard by the speaker's owner only. The weapon's `fireSound`
@@ -307,9 +310,9 @@ structure's officers do not fit (the rig then drops the build), and, under Fleet
 Operations 4 and Roots, when a replacement weapon's activation needs more
 officers than you have free. Those two starts test every cost in one order:
 dilithium, officers, crew, latinum, metal, biomatter; the first one short says
-its line (a fixed advisor line for the others) and nothing is charged. Roots
-says no line for a biomatter shortage yet: its engine sends that line elsewhere
-for some races.
+its line (a fixed advisor line for the others) and nothing is charged. In
+Roots a race that calls biomatter by its other name says another of the
+engine's events for that shortage.
 
 ```ini
 // my_race.odf
@@ -325,7 +328,9 @@ station the research lines, an evolver the upgrade lines. Under Fleet
 Operations the built item's `constructionVoice` overrides that choice: 1 picks
 the ship lines, 2 the facility lines, 3 the research lines, 4 the upgrade lines,
 and 5 says nothing. 0 and other values keep the producer's lines. Armada I
-announces the end of a build only, at the new unit.
+says begin and complete lines by the producer's class too (shipyard and
+starbase, construction rig, research station; no other producer speaks), as
+voices without a place.
 
 Cancelling the build that is running (deleting it from the queue, or stopping
 the producer) says the construction-cancelled line; deleting a build that has

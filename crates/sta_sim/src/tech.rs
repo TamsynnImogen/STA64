@@ -50,6 +50,9 @@ pub(crate) struct BuildContext<'a> {
     pub factions: &'a [(PlayerId, String)],
     pub victory: &'a crate::victory::Victory,
     pub ai_seats: &'a [PlayerId],
+    /// The computer players whose current plan skips the tech test
+    /// ([`CommandKind::PlanSkipsTech`](crate::command::CommandKind::PlanSkipsTech)), ascending.
+    pub plan_skips_tech: &'a [PlayerId],
 }
 
 impl<'a> BuildContext<'a> {
@@ -357,8 +360,10 @@ fn product_available(db: &ContentDb, b: &Entity, what: ContentKey, state: &Owned
     modules.is_none_or(|modules| modules.permits_product(what, |slot| slot.missing_technology(db, state).is_none()))
         && db.tech_tree().is_none_or(|tree| {
             let builder = db.name(b.def).unwrap_or("");
-            if context.ai_seats.contains(&b.owner) {
-                tree.allows_ai_build(db, name, builder, state, context.seat_race(b.owner))
+            let skips = context.plan_skips_tech.binary_search(&b.owner).is_ok();
+            // A mission's computer seat is no AI seat of the match, but reports its plan like one.
+            if skips || context.ai_seats.contains(&b.owner) {
+                tree.allows_ai_build(db, name, builder, state, skips)
             } else {
                 tree.availability_for_builder(db, name, builder, state, false).is_available()
             }

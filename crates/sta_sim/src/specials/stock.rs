@@ -614,22 +614,43 @@ impl Sim {
         target: &Entity,
         acquire: sta_core::ContentKey,
     ) {
-        let Some(def) = db.unit(target.def) else {
-            return;
-        };
-        let eligible: Vec<_> = super::super::specials_indexed(db, def)
-            .filter_map(|(_, _, w)| {
-                (w.assimilatable.is_some()
+        if let Some(taken) = self.assimilable_weapon(db, source, target) {
+            self.add_assimilated(db, source.id, taken, acquire);
+        }
+    }
+
+    /// Armada II family: the weapon a technology assimilation beam of `caster`'s takes from `target`, which its score
+    /// for a computer player asks for too: the first one, in mount order and then the ones `target` took, that has an
+    /// `assimilatable` technology, is available to `target` and that `caster` holds neither mounted nor taken, while
+    /// `caster` carries fewer extra weapons than its class allows (read from the executables, static). STA64 can carry
+    /// over a special only, so it passes over any other weapon.
+    pub(in crate::specials) fn assimilable_weapon(&self, db: &ContentDb, caster: &Entity, target: &Entity) -> Option<ContentKey> {
+        let own = db.unit(caster.def)?;
+        if self.specials.assimilated(caster.id).count() >= extra_weapon_cap(own) {
+            return None;
+        }
+        let held = |key: ContentKey| own.hardpoints.iter().any(|mount| mount.weapon.key == key)
+            || self.specials.assimilated(caster.id).any(|taken| taken == key);
+        let dip = Diplomacy::new(&self.players, &self.relations);
+        let def = db.unit(target.def)?;
+        def.hardpoints.iter().map(|mount| mount.weapon.key).chain(self.specials.assimilated(target.id)).find(|&key| {
+            db.weapon(key).is_some_and(|w| {
+                w.assimilatable.is_some()
                     && (w.a2_special.is_some() || w.a1_special.is_some())
                     && w.kind != sta_content::WeaponKind::PointDefence
-                    && !self.specials.assimilated(source.id).any(|key| key == w.key))
-                .then_some(w.key)
+                    && !held(key)
+                    && self.a2_researched(db, target, w, dip)
             })
-            .collect();
-        if !eligible.is_empty() {
-            let pick = self.rng.next_u64() % eligible.len() as u64;
-            self.add_assimilated(db, source.id, eligible[pick as usize], acquire);
-        }
+        })
+    }
+
+    /// Whether a shield-sharing technology weapon of `owner`'s would hand a weapon on from `donor` to another craft.
+    pub(in crate::specials) fn shares_technology(&self, db: &ContentDb, owner: sta_core::PlayerId, donor: EntityId) -> bool {
+        self.units.iter().any(|u| {
+            u.owner == owner && u.hull[0] > Fixed::ZERO && !u.is_unfinished() && u.id != donor
+                && db.unit(u.def).is_some_and(|def| self.specials.assimilated(u.id).count() < extra_weapon_cap(def))
+                && self.specials.assimilated(donor).any(|key| !self.specials.assimilated(u.id).any(|held| held == key))
+        })
     }
 
     fn add_assimilated(
@@ -1070,11 +1091,15 @@ impl Sim {
         db: &ContentDb,
         w: &WeaponDef,
         rule: A2SpecialDef,
-        shot: Shot,
+        mut shot: Shot,
         effect: StockSpecial,
     ) -> bool {
         match effect {
             StockSpecial::Field { kind, .. } => {
+                // One fired at a unit follows it; with the unit gone it goes where the unit was last.
+                if let Some(unit) = self.units.get(shot.aim) {
+                    shot.at = unit.pos;
+                }
                 if shot.expires > self.clock {
                     self.specials.a2.shots.push(shot);
                 } else if let Some(def) = w

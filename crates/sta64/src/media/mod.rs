@@ -65,8 +65,6 @@ use crate::sim_link::Bus;
 use crate::shared::mounted::Mounted;
 use decoder::{Decoder, Frame, Msg};
 pub use intro::IntroPlugin;
-#[cfg(test)]
-use crate::shared::movies::IntroSettings;
 pub use pcm::PcmStream;
 
 /// The bus movie sound plays on, which a script's `MuteSounds` does not scale (a script
@@ -416,7 +414,7 @@ fn finish(p: Player, commands: &mut Commands) -> (MovieId, String) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn drive(
+pub(crate) fn drive(
     time: Res<Time<Real>>,
     mut movies: ResMut<Movies>,
     vfs: Option<Res<Mounted>>,
