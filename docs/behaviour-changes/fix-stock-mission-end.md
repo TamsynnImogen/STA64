@@ -1,4 +1,4 @@
-# PR #0000: After a mission the stock looks go back to the mission list, without STA64's debrief screen
+# PR #3019: After a mission the stock looks go back to the mission list, without STA64's debrief screen
 
 Evidence grade: measured on the running original for Armada II after a win (no screen of its own; the
 Admiral's Log comes up and its Done leads back to Single Player). A loss is assumed alike. Armada I is not
