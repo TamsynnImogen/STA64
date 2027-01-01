@@ -283,10 +283,10 @@ pub(super) fn paint_focus(
         let want = focus.0 == Some(e);
         match (want, outline.is_some()) {
             (true, _) => {
-                commands.entity(e).try_insert(Outline::new(Val::Px(2.0), Val::Px(1.0), theme.focus));
+                commands.entity(e).insert(Outline::new(Val::Px(2.0), Val::Px(1.0), theme.focus));
             }
             (false, true) => {
-                commands.entity(e).try_remove::<Outline>();
+                commands.entity(e).remove::<Outline>();
             }
             _ => {}
         }
