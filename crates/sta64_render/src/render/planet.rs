@@ -1167,12 +1167,12 @@ fn update_cities(
                         .id();
                     state.layers.push(CityLayer { material, entity, alloc: None, shown: None });
                 }
-                commands.entity(parent).insert(state);
+                commands.entity(parent).try_insert(state);
             } else if state.is_some() {
                 // A planet without the two ground meshes draws no cities, but the engine eases its drawn race and
                 // population all the same (on every planet with a team, whatever it draws); its clouds are tinted
                 // by them.
-                commands.entity(parent).insert(PlanetCities { layers: Vec::new(), drawn: Drawn::default(), seen: false, painted: None });
+                commands.entity(parent).try_insert(PlanetCities { layers: Vec::new(), drawn: Drawn::default(), seen: false, painted: None });
             }
             continue;
         };

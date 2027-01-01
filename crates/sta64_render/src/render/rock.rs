@@ -343,7 +343,7 @@ fn revert_to_stock(
         return;
     }
     for (e, _part, stock) in &parts {
-        commands.entity(e).insert(MeshMaterial3d(stock.0.clone())).remove::<(RockMat, MeshMaterial3d<RockMaterial>, StockMaterial)>();
+        commands.entity(e).try_insert(MeshMaterial3d(stock.0.clone())).try_remove::<(RockMat, MeshMaterial3d<RockMaterial>, StockMaterial)>();
     }
 }
 
