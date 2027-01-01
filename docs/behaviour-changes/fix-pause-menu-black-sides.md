@@ -1,4 +1,4 @@
-# PR #0000: Black around the menu in a match where its picture fills the screen
+# PR #3008: Black around the menu in a match where its picture fills the screen
 
 Evidence grade: read from data (each of these pictures has the size of its game's shell screen, so the original's page fills its screen); what the originals show in a window wider than their screen is not measured.
 

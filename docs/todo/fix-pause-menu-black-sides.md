@@ -1,4 +1,4 @@
-# Black around the menu in a match where its picture fills the screen (PR #0000)
+# Black around the menu in a match where its picture fills the screen (PR #3008)
 
 ## Needs your check
 
