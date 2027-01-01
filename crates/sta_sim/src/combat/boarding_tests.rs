@@ -927,6 +927,49 @@ fn a_captured_yard_loses_its_queue_and_no_one_is_refunded() {
     assert_eq!(sim.economy.stock_of(PlayerId(0)), paid0, "the captor gets nothing either");
 }
 
+/// A producer paid as a job is queued gives all its jobs back to the old owner when it is boarded, the running one
+/// included. One paid as the job starts gives nothing back, and neither does any in the Native profile.
+#[test]
+fn a_boarded_yard_gives_its_jobs_back_only_if_it_is_paid_as_they_are_queued() {
+    for (profile, paid_on_queueing) in Profile::ALL.into_iter().flat_map(|profile| [(profile, false), (profile, true)]) {
+        let fake = sta_content::fake::db();
+        let mut features = profile.features();
+        features.pay_on_queue = paid_on_queueing;
+        let mut b = ContentDb::builder().profile(profile).features(features);
+        for w in fake.weapons() {
+            b = b.weapon(w.clone());
+        }
+        for u in fake.units() {
+            b = b.unit(u.clone());
+        }
+        let db = Arc::new(b.build().unwrap());
+        let seat = |id: u8| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Human };
+        let mut sim = Sim::from_setup(&GameSetup { seed: 7, map: Arc::new(MapDef::empty()), content: Arc::clone(&db), players: vec![seat(0), seat(1)], options: GameOptions::default() });
+        let (captor, old) = (PlayerId(0), PlayerId(1));
+        let carrier = sim.spawn_def(db.key("fx_cruiser").unwrap(), captor, at(0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let yard = sim.spawn_def(db.key("fx_yard").unwrap(), old, at(3000), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        for slot in 0..4 {
+            let cargo = CommandKind::Edit(crate::command::Edit::Cargo(old, slot, fx(5000.0)));
+            sim.step(&[Command { player: PlayerId::BENCH, seq: 0, kind: cargo }]);
+        }
+        // Armada I counts its officer limit from the stations that give officers; this fleet has none.
+        assert!(sim.economy.edit_officer_limit(old, fx(1000.0)));
+        let before = sim.economy.stock_of(old);
+        let what = db.key("fx_frigate").unwrap();
+        for seq in [1, 2] {
+            sim.step(&[Command { player: old, seq, kind: CommandKind::Order(Order::Build { builder: yard, what, at: None }) }]);
+        }
+        assert_eq!(sim.production.queue(yard).len(), 2, "{profile:?}");
+        let paid = sim.economy.stock_of(old);
+        assert_ne!(paid, before, "{profile:?}: the running job is paid");
+        let party = Party { arrive: 0, seq: 0, target: yard, size: fx(50.0), strength: Fixed::ONE, race: "fx".into(), team: captor, source: carrier };
+        assert!(sim.capture(yard, &party), "{profile:?}");
+        assert!(sim.production.queue(yard).is_empty(), "{profile:?}: no job goes to the captor");
+        let expected = if paid_on_queueing && profile != Profile::Native { before } else { paid };
+        assert_eq!(sim.economy.stock_of(old), expected, "{profile:?}, paid on queueing: {paid_on_queueing}");
+    }
+}
+
 #[test]
 fn armada_one_transports_run_beside_other_orders_and_only_the_stop_transport_order_ends_one() {
     let drive = |k: &str, u: &mut UnitDef| {

@@ -231,6 +231,7 @@ mod tests {
             unused: vec![false; 4],
             factor: None,
             unit_cost: Some(0.5f32.to_bits()),
+            crew_free: false,
         }];
         let n = needs(&feed, station(&db)).unwrap();
         assert_eq!((n.slots, n.officers), (vec![(0, 60)], 5), "officers are not scaled");

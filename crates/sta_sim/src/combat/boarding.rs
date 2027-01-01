@@ -87,6 +87,7 @@ use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 use super::casualty::{Ctx, kill_crew};
 use super::rules::{Transporter, captured_starbase_shares_its_sight};
 use crate::avoid::object_centre;
+use crate::production::rules::LostJobs;
 use crate::relations::Diplomacy;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv};
@@ -859,13 +860,15 @@ impl Sim {
 
     /// The boarders take the unit: owner and race on this tick, the perceived
     /// owner with them, the order Stop (by the shared guarded transfer).
-    fn capture(&mut self, id: EntityId, p: &Party) -> bool {
-        // A captured yard's queue is lost with nothing refunded to either side (M);
-        // the shared transfer would refund the old owner's paid items. Cargo and
+    pub(super) fn capture(&mut self, id: EntityId, p: &Party) -> bool {
+        // A captured yard's queue is lost with nothing refunded to either side (M), unless the game says
+        // otherwise ([`LostJobs`]): then the shared transfer refunds the old owner's paid items. Cargo and
         // special energy are not touched by the transfer (M).
-        let queue = self.production.take_queue_for_capture(id);
+        let queue = (!self.gives_jobs_back(id, LostJobs::of_boarded)).then(|| self.production.take_queue(id));
         if !self.transfer_owner(PlayerId::SCRIPT, id, p.team) {
-            self.production.restore_queue_after_refused_capture(id, queue);
+            if let Some(queue) = queue {
+                self.production.restore_queue_after_refused_capture(id, queue);
+            }
             return false;
         }
         // The transfer keeps what the unit showed; the boarders show themselves, which ends attacks on it
