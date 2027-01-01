@@ -585,7 +585,7 @@ impl Plugin for HullPlugin {
 
     /// The shared nebula light buffer, made before any hull material is.
     fn finish(&self, app: &mut App) {
-        let lights = app.world().resource::<crate::render::stock::nebula_light::NebulaLights>().0;
+        let lights = app.world().resource::<crate::render::stock::nebula_light::NebulaLights>().0.clone();
         let Some(mut buffers) = app.world_mut().get_resource_mut::<Assets<ShaderBuffer>>() else { return };
         let handle = crate::render::stock::nebula_light::new_buffer(&mut buffers, &lights);
         let fades = fade::new_buffer(&mut buffers);

@@ -263,7 +263,7 @@ impl ThreatMap {
     fn build(db: &ContentDb, units: &Entities, world: ChoiceWorld<'_>, ai: PlayerId) -> Option<ThreatMap> {
         let cfg = db.strategic_map();
         let grid = ThreatGrid::new(db, world.bounds)?;
-        // An absent entry reads as zero (interim: the engine's parser default was not read).
+        // The engine's parser gives an absent entry -1, which spreads nothing either (read from the executable, static).
         let coefficient = cfg.relaxation_coefficient.unwrap_or(Fixed::ZERO);
         let cycles = cfg.relaxation_cycles.unwrap_or(0).clamp(0, 64);
         let mut map = ThreatMap { cells: BTreeMap::new(), grid };

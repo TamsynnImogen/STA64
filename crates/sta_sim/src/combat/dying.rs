@@ -175,6 +175,22 @@ pub(crate) fn roots_phase_ticks(speed: Fixed, def: &sta_content::UnitDef) -> Tic
     length + DYING_LATE_TICKS
 }
 
+/// How long a unit of definition `def` that was at `speed` at hull zero takes to die in `profile`, the late ticks
+/// ([`DYING_LATE_TICKS`]) included. Hits while it dies shorten it.
+pub fn phase_length(profile: Profile, speed: Fixed, def: &sta_content::UnitDef) -> Tick {
+    match profile {
+        // Read from the executable, static; not measured.
+        Profile::Fo4 => roots_phase_ticks(speed, def),
+        // Measured in both games, the hero's long phase read from the executables, static; the Fleet
+        // Operations hooks keep the routine (static).
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => {
+            if def.stats.is_hero == Some(true) { DYING_HERO_TICKS + DYING_LATE_TICKS } else { phase_ticks(speed) }
+        }
+        // Ours: a hero has no phase of its own.
+        Profile::Native => phase_ticks(speed),
+    }
+}
+
 /// What an order becomes once the dying units it names are taken out.
 pub(crate) enum Living {
     /// It names no dying unit.
@@ -329,19 +345,7 @@ impl Sim {
                 now.push((id, by));
                 continue;
             };
-            let hero = def.stats.is_hero == Some(true);
-            let duration = match db.profile() {
-                // Read from the executable, static; not measured.
-                Profile::Fo4 => roots_phase_ticks(u.speed, def),
-                // Measured in both games, the hero's long phase read from the executables, static; the Fleet
-                // Operations hooks keep the routine (static).
-                Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => {
-                    if hero { DYING_HERO_TICKS + DYING_LATE_TICKS } else { phase_ticks(u.speed) }
-                }
-                // Ours: a hero has no phase of its own.
-                Profile::Native => phase_ticks(u.speed),
-            };
-            let ends = self.clock.saturating_add(duration);
+            let ends = self.clock.saturating_add(phase_length(db.profile(), u.speed, def));
             self.dying.rows.insert(id, Row { ends, by });
             let u = self.units.get_mut(id).expect("present");
             u.flags = u.flags.with(UnitFlags::DYING, true);

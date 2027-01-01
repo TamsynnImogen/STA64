@@ -146,7 +146,8 @@ fn add(a: Fixed, b: Fixed) -> Fixed {
     Fixed::from_bits(a.to_bits().saturating_add(b.to_bits()))
 }
 
-/// Armada I's dilithium writes clamp only at the upper bound (read from the executable, static).
+/// A team's stock of a resource after a write: cut at the upper bound only, as Armada I does with its dilithium (read
+/// from the executable, static).
 pub fn dilithium_after(stock: Fixed, amount: Fixed, capacity: Option<Fixed>, add_to_stock: bool) -> Fixed {
     let next = if add_to_stock { add(stock, amount) } else { amount };
     capacity.map_or(next, |cap| next.min(cap))

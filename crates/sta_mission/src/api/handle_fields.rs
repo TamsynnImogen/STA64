@@ -37,8 +37,65 @@ pub(crate) fn store(lua: &Lua, handle: &AnyUserData, key: Value, value: Value) -
     t.raw_set(key, value)
 }
 
+/// A member `key` that `owner` does not have and no script stored: nil, as on the loader's own
+/// objects (read from the loader source, static), so `if x.field` is false and a call of it raises.
+/// Counted like any unbound member ([`super::stub_member`]), so a gap still shows up.
+pub(crate) fn absent(lua: &Lua, owner: &str, key: Value) -> mlua::Result<Value> {
+    super::stub_member(lua, owner, key)?;
+    Ok(Value::Nil)
+}
+
+/// The members the Roots loader gives the objects behind an `owner` handle, every class of it together
+/// (read from the loader source, static). Only the ones STA64 does not bind yet are ever asked here.
+const LOADER_MEMBERS: &[(&str, &[&str])] = &[
+    ("entity", &[
+        // Entity and GameObject.
+        "accel", "addWeapon", "aiControlled", "alert", "alpha", "buildClass", "builder", "canCloak", "canPlayerSee",
+        "cloak", "cloaked", "crew", "decloak", "deltaPitch", "deltaRoll", "deltaYaw", "destroyed", "expireOnClose",
+        "explode", "forceOntoMap", "forward", "giveOrder", "hide", "hook", "hooks", "hull", "hullValue",
+        "immediateCloak", "impulseSpeed", "invincible", "isType", "label", "link", "maxCrew", "maxHull", "maxShields",
+        "maxSpecialEnergy", "movementAutonomy", "name", "odf", "officers", "omega", "perceivedTeam", "player",
+        "position", "race", "remove", "replace", "resources", "scale", "shields", "shieldsValue", "specialEnergy",
+        "specialEnergyValue", "specialWeaponAutonomy", "systems", "underAttack", "unhook", "valid", "velocity",
+        // Cargo ships, freighters and resource nodes.
+        "amount", "cargoAmount", "cargoName", "currentCargo", "destinationStation", "droppingOff", "full",
+        "getMaxAmount", "infinite", "maxAmount", "maxCargo", "miner", "nextCargo", "orbitalStation", "resource",
+        "source", "spaceRemaining", "startStation", "station", "trading",
+        // Planets, colony ships and producers.
+        "buildFreighter", "buildObjectTime", "buildQueue", "colonists", "colonyShip", "constructionObject",
+        "dockedFerengi", "dockedShip", "dockingState", "hasShields", "initialColonists", "initialPopulation",
+        "isShipDocked", "lastBuilt", "maxPopulation", "miningQueue", "numberOfHoldingBeams", "oldRace",
+        "orbitalOmega", "planet", "pods", "population", "populationLevel", "rallyPoint", "transferRates",
+        // Repair, wormholes, fields and mine arrays.
+        "allowConstruction", "deleteOnTransport", "home", "owner", "repairQueue", "repairTarget", "repairingShip",
+        "state", "status", "target", "timeLeft",
+    ]),
+    ("player", &[
+        "color", "getAmountTraded", "getRelation", "isAI", "loadAIP", "maxCrew", "maxOfficers", "name", "number",
+        "race", "racePostLoad", "resources", "setRelation", "slotType", "useWormholes",
+    ]),
+    ("Objectives", &["count", "load", "objectives", "visible"]),
+];
+
+/// Whether the loader's own objects behind an `owner` handle have a member `key`.
+pub(crate) fn loader_member(owner: &str, key: &Value) -> bool {
+    let Value::String(key) = key else { return false };
+    LOADER_MEMBERS.iter().any(|(o, names)| *o == owner && names.iter().any(|n| n.as_bytes() == &*key.as_bytes()))
+}
+
+/// A member `key` of an `owner` handle that STA64 binds nowhere and no script stored. A name the loader
+/// does not have either reads nil ([`absent`]). One of the loader's own members STA64 does not bind yet
+/// answers the permissive stub instead, so a script that calls it goes on as it does in the original; both
+/// are counted as `stub field <owner>.<key>` in the mission report.
+pub(crate) fn unbound(lua: &Lua, owner: &str, key: Value) -> mlua::Result<Value> {
+    if loader_member(owner, &key) {
+        return super::stub_member(lua, owner, key);
+    }
+    absent(lua, owner, key)
+}
+
 /// Unknown fields of `T`: a write is stored on the handle; a read returns what was stored, else
-/// the permissive stub of an unbound member of `owner` (counted, see [`super::stub_member`]).
+/// what an unbound member answers ([`unbound`]).
 pub(crate) fn add<T: UserData, M: UserDataMethods<T>>(m: &mut M, owner: &'static str) {
     m.add_meta_function(MetaMethod::Index, move |lua, (handle, key): (AnyUserData, Value)| {
         match stored(&handle, &key)? {
@@ -49,7 +106,7 @@ pub(crate) fn add<T: UserData, M: UserDataMethods<T>>(m: &mut M, owner: &'static
             None if owner == "entity" && matches!(&key, Value::String(s) if matches!(&*s.as_bytes(), b"type" | b"dropping" | b"soundPlayed")) => {
                 Ok(Value::Nil)
             }
-            None => super::stub_member(lua, owner, key),
+            None => unbound(lua, owner, key),
         }
     });
     m.add_meta_function(MetaMethod::NewIndex, |lua, (handle, key, value): (AnyUserData, Value, Value)| {

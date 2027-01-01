@@ -27,12 +27,16 @@
 
 use crate::{Field, Rec};
 
+/// The `pathType` of a path that loops; every other value is one-way (Armada I and Armada II; read
+/// from the executables, static).
+pub const LOOP: u32 = 2;
+
 /// One named path of a map.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MapPath {
     pub label: String,
     pub points: Vec<[f32; 3]>,
-    /// `pathType`: 0 plain, 2 (loop or patrol: not interpreted here).
+    /// `pathType`: [`LOOP`] goes back to the first point after the last, any other value ends there.
     pub path_type: u32,
     pub belt_speed: f32,
     pub nebula_type: i32,

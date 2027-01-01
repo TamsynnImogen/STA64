@@ -7,5 +7,5 @@ purpose = "Multiplier on craft subsystem repair rates inside"
 
 [support]
 status = "yes"
-note = "Whole-number per-second restore values of a nebula. Read by every game (read from the executable, static)."
+note = "Whole-number per-second restore values of a nebula. Read by every game (read from the executable, static). In the Armada II engine it also mends a destroyed system, which is on again once it is whole; a system whose disable timer runs or that a script disabled for good is not mended. STA64 mends only damaged systems in Armada I (its rule for destroyed ones is not traced)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

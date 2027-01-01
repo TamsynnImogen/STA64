@@ -4,6 +4,6 @@ code = ["crates/sta_assets/src/lib.rs"]
 
 [support]
 status = "partial"
-note = "Used; levels that are missing are generated, where the original has none. The name `<name>1` is accepted too, which no game reads. The levels of a bump map are generated, not read."
+note = "Read in the Armada II family, each level through the mod layers on its own, as in the originals; STA64's own mods use the same names, at exactly half the size. Below the last authored level STA64 generates smaller ones, where the original has none (todo). The levels of a bump map are generated, not read (todo)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -205,19 +205,20 @@ impl Sim {
     /// Whether the special order `id` holds asks a fully cloaked craft to decloak: once in reach
     /// of the order's unit target, with a weapon that does not set `cloakEnable` (Armada II
     /// family; read from the executables, static). Only Roots does so for an order at a point;
-    /// elsewhere such an order waits under the cloak until the player drops it.
-    pub(crate) fn held_special_decloaks(&self, db: &ContentDb, id: EntityId) -> bool {
+    /// elsewhere such an order waits under the cloak until the player drops it. `None`: it holds
+    /// no special order.
+    pub(crate) fn held_special_decloaks(&self, db: &ContentDb, id: EntityId) -> Option<bool> {
         if !db.profile().is_armada2() {
-            return false;
+            return None;
         }
-        let Some(held) = self.scripted.special_attacks.get(id) else { return false };
+        let held = self.scripted.special_attacks.get(id)?;
         let aimed = match held.target {
             Target::Entity(_) => true,
             Target::Point(_) => db.profile() == Profile::Fo4,
             Target::None => false,
         };
-        aimed && self.a2_special_in_reach(db, id, held.slot, held.target)
-            && self.a1_script_special(db, id, held.slot).is_some_and(|w| w.base.cloak_enable != Some(true))
+        Some(aimed && self.a2_special_in_reach(db, id, held.slot, held.target)
+            && self.a1_script_special(db, id, held.slot).is_some_and(|w| w.base.cloak_enable != Some(true)))
     }
 
     /// The regular weapons' target of each craft holding a commanded special (Armada II family;
@@ -227,7 +228,9 @@ impl Sim {
     /// approach's test) and the special is not `beneficial`; stock Armada II also gives it to a
     /// computer player's craft whatever the special. The Fleet Operations hooks drop that
     /// computer-player case, so under them a beneficial special never turns the regular weapons
-    /// on the unit it helps. Without a row the craft picks its target as it would idle (an
+    /// on the unit it helps. Under Roots a craft that is still closing in has no row either
+    /// ([`closing_in_for_a_special_fires_at_the_own_pick`](crate::combat::rules::closing_in_for_a_special_fires_at_the_own_pick)).
+    /// Without a row the craft picks its target as it would idle (an
     /// enemy, or none). The engine keeps the last commanded special's `beneficial`
     /// and applies the same test to a later attack order's target ([`Sim::beneficial_picks`]).
     pub(crate) fn special_fire_targets(&mut self, db: &ContentDb) -> Vec<(EntityId, EntityId)> {
@@ -247,7 +250,11 @@ impl Sim {
         let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(db), dip, &self.specials, &self.subsystems, self.clock, self.bounds).shared;
         let computer_case = !db.profile().has_fo_hook();
         let planets = crate::combat::fire_node::Planets::of(db, &self.units);
+        let own_pick_on_the_way = crate::combat::rules::closing_in_for_a_special_fires_at_the_own_pick(db.profile());
         held.into_iter().filter_map(|(id, slot, target)| {
+            if own_pick_on_the_way && !self.a2_special_in_reach(db, id, slot, Target::Entity(target)) {
+                return None;
+            }
             let caster = self.units.get(id)?;
             let owner = caster.owner;
             let beneficial = self.a1_script_special(db, id, slot)?.base.beneficial == Some(true);
@@ -255,7 +262,7 @@ impl Sim {
                 || visibility.iter().find(|(p, _)| *p == owner).is_some_and(|(_, ids)| ids.binary_search(&target).is_ok());
             // A target gone from the units blocks nothing: the computer-player case keeps its row.
             let blocked = self.units.get(target).is_some_and(|t| planets.block(caster.pos, t.pos, target));
-            let computer = computer_case && self.ai_seats.contains(&owner);
+            let computer = computer_case && self.a2_computer_seat(owner);
             ((visible && !blocked && !beneficial) || computer).then_some((id, target))
         }).collect()
     }
@@ -308,7 +315,7 @@ impl Sim {
         }
         let computer_case = !db.profile().has_fo_hook();
         let latched: Vec<(EntityId, EntityId)> = self.last_special_beneficial.rows().into_iter()
-            .filter(|&id| !(computer_case && self.units.get(id).is_some_and(|u| self.ai_seats.contains(&u.owner))))
+            .filter(|&id| !(computer_case && self.units.get(id).is_some_and(|u| self.a2_computer_seat(u.owner))))
             .filter_map(|id| Some((id, self.weapons.attack_of(id)?)))
             .collect();
         if latched.is_empty() {

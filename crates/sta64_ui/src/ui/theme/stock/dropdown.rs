@@ -400,7 +400,8 @@ fn paint_skin(
                 node.image = wanted.clone();
             }
         } else {
-            commands.entity(entity).insert((
+            // The widget may be gone when this is applied (a redraw in the same frame): nothing to paint then.
+            commands.entity(entity).try_insert((
                 DropdownSkinImage,
                 ImageNode { image: wanted.clone(), image_mode: bevy::ui::widget::NodeImageMode::Stretch, ..default() },
             ));
@@ -408,7 +409,7 @@ fn paint_skin(
         true
     } else {
         if supplied {
-            commands.entity(entity).remove::<(ImageNode, DropdownSkinImage)>();
+            commands.entity(entity).try_remove::<(ImageNode, DropdownSkinImage)>();
         }
         false
     }
@@ -592,7 +593,7 @@ pub(super) fn place_popups(
         if let Some(cam) = camera.get()
             && target.map(|t| t.0) != Some(cam)
         {
-            commands.entity(e).insert(UiTargetCamera(cam));
+            commands.entity(e).try_insert(UiTargetCamera(cam));
         }
         // Not laid out yet (first frame), or the field is not displayed: stay invisible.
         if field.size().x <= 0.0 || own.size().y <= 0.0 || !shown.get() {

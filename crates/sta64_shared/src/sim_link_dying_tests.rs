@@ -10,6 +10,7 @@ use sta_sim::{ContentKey, Fixed, TickOutput, UnitView};
 struct Frozen(Arc<WorldView>);
 
 impl WorldSource for Frozen {
+    sta_sim::stateless_source!();
     fn step(&mut self, _: &[Command]) -> TickOutput {
         TickOutput { view: self.0.clone(), events: vec![] }
     }

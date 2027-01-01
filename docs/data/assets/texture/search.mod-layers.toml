@@ -4,6 +4,6 @@ code = ["crates/sta_assets/src/lib.rs", "crates/sta_vfs/src/lib.rs"]
 
 [support]
 status = "partial"
-note = "The nearest mod wins, loose files before archives. The add-on folder of the original was not found in STA64; the whole order was not compared."
+note = "The nearest mod wins, then its parents, then the game below unless a mod is standalone (ADR 0004 D6). In Roots each mod's copy in the settings folder is a layer part too, ranked below the mod's own folder here, where the hooks ask it first; in Fleet Operations 3 and 4 that copy is not mounted (todo). The add-on folder is no layer for pictures in the originals (read from the hooks). STA64 also finds a picture inside an archive when no layer has it as a file, which the originals do not (DIFFERENCES.md)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

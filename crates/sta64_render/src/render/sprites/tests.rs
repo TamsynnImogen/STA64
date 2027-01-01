@@ -181,6 +181,48 @@ fn set_frame(app: &mut App, puffs: &[Entity], n: usize) {
     }
 }
 
+/// The Armada II family plays sprite animations on the game's clock: they stand in a pause, but for a movie in the
+/// cinematic window.
+#[test]
+fn sprite_animations_stand_in_a_pause_unless_a_movie_plays_in_the_cinematic_window() {
+    use crate::shared::movies::{MoviesPlaying, PanelKind, PanelScreen};
+    use sta_content::{ContentBuilder, Profile};
+    for profile in Profile::ALL {
+        let mut app = base_app(false);
+        app.insert_resource(crate::sim_link::ContentRes(Arc::new(ContentBuilder::default().profile(profile).build().unwrap())));
+        let (m, mut fx, _) = material_of(&table(), "blC");
+        let material = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(m);
+        fx.material = material.clone();
+        app.world_mut().spawn((fx, MeshMaterial3d(material.clone()), Visibility::default()));
+        // Whether the node's colour moves in the next eight frames (more than one turn of the animation), after one that
+        // settles the state asked for.
+        let moves = |app: &mut App, paused: bool| {
+            let mut last = None;
+            let mut changes = 0;
+            for _ in 0..9 {
+                let mut clock = app.world_mut().resource_mut::<AnimClock>();
+                clock.set_paused(paused);
+                for _ in 0..clock.begin_frame(0.0) {
+                    clock.ticked();
+                }
+                clock.end_frame();
+                app.update();
+                let now = bits(app.world().resource::<Assets<StandardMaterial>>().get(&material).unwrap().base_color);
+                changes += usize::from(last.is_some_and(|l| l != now));
+                last = Some(now);
+            }
+            changes > 0
+        };
+        assert!(moves(&mut app, false), "{profile:?}: runs with the game");
+        let on_game_clock = !matches!(profile, Profile::Native | Profile::Sta1Classic);
+        assert_eq!(moves(&mut app, true), !on_game_clock, "{profile:?}: in a pause");
+        let image = Handle::<Image>::default();
+        app.insert_resource(PanelScreen { image: image.clone(), kind: PanelKind::Cinematic });
+        app.insert_resource(MoviesPlaying { busy: true, panels: vec![image.id()] });
+        assert!(moves(&mut app, true), "{profile:?}: in a pause with a movie in the window");
+    }
+}
+
 #[test]
 fn animate_gives_every_shown_node_the_colour_and_uv_of_the_reference_at_every_frame() {
     let (mut old, mut new) = (base_app(true), base_app(false));

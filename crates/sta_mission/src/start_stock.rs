@@ -33,8 +33,8 @@
 //! client applies an Armada I map's own team colours itself.
 //!
 //! An Armada I map's own team table gives dilithium, crew and officer limit ([`from_a1_table`]); the install
-//! header's `cfgStartingDilithium`, `cfgStartingCrew` and `cfgMaxOfficers` apply only to a map without a
-//! table ([`StartStock::or_header`]). "A host placed a loadout" asks for a written crew pool or a written
+//! header's `cfgStartingDilithium`, `cfgStartingCrew` and `cfgMaxOfficers`, for the Armada II family its
+//! `STARTING_*` stocks, apply only to a map without a table ([`StartStock::or_header`]). "A host placed a loadout" asks for a written crew pool or a written
 //! officer limit, never the derived limit: Armada I content derives one for every seat.
 //!
 //! Order: the map's values first, then the script's own writes (it runs after them, so its `Set*`
@@ -187,11 +187,14 @@ pub fn from_table(table: &[sta_bzn::TeamStart]) -> Vec<SeatStart> {
         .collect()
 }
 
-/// The start values of an install whose `RTS_CFG.h` carries one start for every team (`cfgStartingDilithium`,
-/// `cfgStartingCrew`, `cfgMaxOfficers`), for each of `seats`: what a map without a team table gives its
-/// seats. Empty when the header has none of the keys, so a profile whose header does not carry them (the
-/// Armada II family) is unchanged by data, not by name. Each key that is absent leaves its field unset.
+/// The start values of an install whose `RTS_CFG.h` carries one start for every team, for each of `seats`:
+/// what a map without a team table gives its seats. The Armada II family writes `STARTING_*`
+/// ([`family_start`]), Armada I `cfgStartingDilithium`, `cfgStartingCrew` and `cfgMaxOfficers`, of which
+/// each absent key leaves its field unset. Empty when the header has none of the keys.
 pub fn header_start(rules: &sta_content::Rules, seats: impl IntoIterator<Item = PlayerId>) -> Vec<SeatStart> {
+    if rules.mission_start().is_set() {
+        return seats.into_iter().map(|seat| family_start(rules.mission_start(), seat)).collect();
+    }
     let h = rules.legacy_start();
     let whole = |v: Option<i64>| v.map(|v| v.clamp(0, i64::from(LIMIT as i32)) as i32).filter(|&v| v > 0);
     let (dilithium, crew, officers) = (h.dilithium.map(|v| v.clamp(0, i64::from(LIMIT as i32)) as i32), whole(h.crew), whole(h.officers));
@@ -199,6 +202,28 @@ pub fn header_start(rules: &sta_content::Rules, seats: impl IntoIterator<Item = 
         return Vec::new();
     }
     seats.into_iter().map(|seat| SeatStart { seat, dilithium, max_dilithium: None, latinum: None, metal: None, biomatter: None, crew, crew_capacity: None, officers, officers_include_stations: false, colour: None }).collect()
+}
+
+/// The Armada II family's start of a team without a team table: the four `STARTING_*` stocks, an absent
+/// one as zero, their sum as biomatter (`STARTING_BIOMATTER` is not read), and the officer limit
+/// `SINGLE_PLAYER_OFFICER_LIMIT` (at most `MAX_OFFICERS`). As in [`from_table`] crew and officer limit are written only above 0.
+/// Read from the Armada II executable, static; Fleet Operations and Roots keep the routine.
+fn family_start(h: sta_content::MissionStart, seat: PlayerId) -> SeatStart {
+    let [dilithium, latinum, metal, crew] = [h.dilithium, h.latinum, h.metal, h.crew].map(|v| v.unwrap_or(0).max(0));
+    let whole = |v: i64| v.min(i64::from(LIMIT as i32)) as i32;
+    SeatStart {
+        seat,
+        dilithium: Some(whole(dilithium)),
+        max_dilithium: None,
+        latinum: Some(whole(latinum)),
+        metal: Some(whole(metal)),
+        biomatter: Some(whole(dilithium + latinum + metal + crew)),
+        crew: Some(whole(crew)).filter(|&c| c > 0),
+        crew_capacity: None,
+        officers: h.officers.map(whole).filter(|&o| o > 0),
+        officers_include_stations: false,
+        colour: None,
+    }
 }
 
 impl StartStock {

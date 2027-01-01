@@ -143,7 +143,7 @@ pub struct Settings {
     /// The intro movies play at the start and when a mod is loaded; `--nointro` clears it for one run.
     pub intro: bool,
     /// The level a single-player campaign mission starts on (`GameOptions::campaign_difficulty`;
-    /// the settings file's `campaign_difficulty`, default normal). No options screen shows it yet.
+    /// the settings file's `campaign_difficulty`, default normal), chosen on the front end's Game options page.
     pub campaign_difficulty: sta_content::Difficulty,
     pub deployment: DeploymentOptions,
 }

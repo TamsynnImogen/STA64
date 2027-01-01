@@ -26,7 +26,7 @@ const MAP: &str = "zz_drop {\n+ keyboard J\n}\nzz_take {\n+ keyboard L\n+ keyboa
 pub(super) fn feed(profile: Profile, selected: &[u32], jobs: &[(u32, &[u64])]) -> HudFeed {
     let ship = UnitDef::new("cc_ship", "craft");
     let mut boarder = UnitDef::new("cc_boarder", "craft");
-    boarder.transport.welding_anim_speed = Some(Fixed::ZERO);
+    boarder.transport.assault = true;
     boarder.raw = Arc::new(sta_odf::resolve("cc_boarder", &mut |_| Some("classLabel = \"craft\"\nassault = 1\n".to_owned())).unwrap());
     let mut yard = UnitDef::new("cc_yard", "shipyard");
     yard.build.list = vec![sta_content::DefRef::new("cc_ship")];
@@ -133,12 +133,10 @@ fn the_capture_pair_starts_the_pick_only_for_craft_that_can_board() {
         assert!(key(&mut app, KeyCode::KeyL).is_empty(), "{profile:?}: a pick, no order yet");
         app.world().resource::<HudState>().targeting
     };
-    assert_eq!(press(Profile::Fo4, 5), Some(TargetMode::TransportAttack));
-    assert_eq!(press(Profile::Fo4, 6), None, "a ship that cannot board");
-    assert_eq!(press(Profile::Fo4, 1), None, "a yard");
-    // STA64 has the attack form of the transport order in Roots only (the ASSAULT key's open bench item).
-    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
-        assert_eq!(press(profile, 5), None, "{profile:?}");
+    for profile in FAMILY {
+        assert_eq!(press(profile, 5), Some(TargetMode::TransportAttack), "{profile:?}");
+        assert_eq!(press(profile, 6), None, "{profile:?}: a ship that cannot board");
+        assert_eq!(press(profile, 1), None, "{profile:?}: a yard");
     }
     // The command's own source flags decide too: a boarding ship without the flag gets no command.
     let mut commands = native();

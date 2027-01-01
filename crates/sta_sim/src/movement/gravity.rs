@@ -195,6 +195,10 @@ impl Sim {
             let dying = unit.flags.contains(UnitFlags::DYING);
             let unpowered_a1_craft = engines_out || unit.is_unfinished();
             let powered_a1_craft = armada_one && !unpowered_a1_craft && !derelict && !dying;
+            // The original asks a craft that cannot die to be destroyed at every update inside the event
+            // horizon and is refused each time; nothing else happens to it (Armada II family, read from the
+            // executable, static). So it is never taken, and the pull below stays the one of any craft:
+            // without engines it drifts to the centre and hangs there, with them it flies out as ordered.
             let can_fall = !dying && !unit.flags.contains(UnitFlags::IMMORTAL)
                 && (!armada_one || !unit.is_unfinished() && unit.hull[0] > Fixed::ZERO);
             let pulled = unit.stats.max_speed > Fixed::ZERO && if armada_one {

@@ -243,6 +243,8 @@ pub struct Rules {
     pub fields: FieldCfg,
     /// Armada I's header-level start (`cfgStarting*`), see [`LegacyStart`].
     legacy_start: LegacyStart,
+    /// The Armada II family's header-level mission start (`STARTING_*`), see [`MissionStart`].
+    mission_start: MissionStart,
     /// The Armada II family's team resource maxima, see [`TeamCaps`].
     team_caps: TeamCaps,
     /// Explicit `cfgMaxOfficers`, independently of the A2 officer limit keys.
@@ -320,7 +322,7 @@ const DEFAULT_FERENGI_VISIT: sta_core::Tick = 60 * sta_core::TICK_HZ as sta_core
 const CLOVERLEAF_RADIUS_KEY: &str = "cfgCLOVERLEAF_RADIUS_MODIFIER";
 const DOGFIGHT_RADIUS_KEY: &str = "cfgDOGFIGHT_RADIUS_MODIFIER";
 const FIRE_ARC_KEY: &str = "firearc";
-const TYPED_LEN: usize = 13 + A1BlackHolePathing::KEYS.len() + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len() + OverviewCfg::BAND_KEYS.len();
+const TYPED_LEN: usize = 13 + A1BlackHolePathing::KEYS.len() + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len() + OverviewCfg::BAND_KEYS.len() + MissionStart::KEYS.len();
 
 /// Every `RTS_CFG.h` key [`Rules`] reads.
 pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
@@ -380,6 +382,11 @@ pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
         out[5 + i + a + w + j + l + p + f + g + r + b] = OverviewCfg::BAND_KEYS[b];
         b += 1;
     }
+    let mut s = 0;
+    while s < MissionStart::KEYS.len() {
+        out[5 + i + a + w + j + l + p + f + g + r + b + s] = MissionStart::KEYS[s];
+        s += 1;
+    }
     out[TYPED_LEN - 14] = DOGFIGHT_RADIUS_KEY;
     out[TYPED_LEN - 13] = SYSTEM_HITPOINTS_BONUS_KEY;
     out[TYPED_LEN - 12] = USE_SYSTEM_HITPOINTS_KEY;
@@ -416,9 +423,8 @@ pub struct CrewRules {
 
 /// The two `RTS_CFG.h` keys that only change how weapon shots are drawn. Render only: not
 /// digested and not in [`TYPED_CFG_KEYS`] (D9, D10: peers that differ only in how a shot
-/// looks play together). `None`: the header does not set the key; the engine's own default
-/// for an absent key was not read (INTERIM: a render reads an absent colour flag as off, no
-/// team colour, and invents no miss lifetime).
+/// looks play together). `None`: the header does not set the key; [`ShotCfg::miss_lifetime`] and
+/// [`ShotCfg::team_colour`] give what then holds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ShotCfg {
     /// `BEAM_MISS_LIFETIME` (float, seconds): how long, counted from the shot, a beam whose
@@ -442,7 +448,20 @@ impl ShotCfg {
         "BEAM_MISS_LIFETIME", "NORMAL_WEAPON_TEAM_COLOR", "SHIELD_EFFECT_DAMAGE_COLORED", "SHIELD_EFFECT_RESCALE",
     ];
 
-    /// Whether normal weapons take the owner's team colour (absent: no, INTERIM).
+    /// [`beam_miss_lifetime`](Self::beam_miss_lifetime) in seconds, with the engine's own value for a header without
+    /// the key. `None`: a beam ends the moment its target is lost.
+    pub fn miss_lifetime(&self, profile: crate::Profile) -> Option<f32> {
+        let own = match profile {
+            // Read from the executables, static.
+            crate::Profile::Sta2Classic | crate::Profile::Fo3 | crate::Profile::FleetOps4 | crate::Profile::Fo4 => Some(0.1),
+            crate::Profile::Sta1Classic => None, // INTERIM: its own value was not read.
+            crate::Profile::Native => None,      // Ours.
+        };
+        self.beam_miss_lifetime.map(|m| m.to_f32()).or(own)
+    }
+
+    /// Whether normal weapons take the owner's team colour (absent: no; read from the Armada II family's executables,
+    /// static).
     pub fn team_colour(&self) -> bool {
         self.normal_weapon_team_color.unwrap_or(false)
     }
@@ -525,9 +544,20 @@ pub struct OverviewCfg {
     /// (read from the Armada II executable, static; the values are read from data).
     pub deep_combat_floor: Option<Fixed>,
     pub deep_combat_ceiling: Option<Fixed>,
-    /// `GRID_FX_MAX_SIZE`: the order-point square is a quarter of it on each side of the point (read from the
-    /// executable, static; the value is read from data).
+    /// `GRID_FX_MAX_SIZE`: the order-point square is a quarter of it on each side of the point, and the order
+    /// ring starts at this size (read from the executables, static; the value is read from data).
     pub grid_fx_max_size: Option<Fixed>,
+    /// `GRID_FX_MIN_SIZE`: the order ring goes once it is smaller than this (read from the executables, static).
+    pub grid_fx_min_size: Option<Fixed>,
+    /// `GRID_FX_GROWTH_RATE`: the factor of one step of the order ring's size (read from the executables, static).
+    /// Kept only between 0 and 1: STA64's own guard, since a ring that does not shrink would never go.
+    pub grid_fx_growth_rate: Option<Fixed>,
+    /// `GRID_FX_GROWTH_INTERVAL`: the seconds of real time that pass before the order ring's next step (read from
+    /// the executables, static).
+    pub grid_fx_growth_interval: Option<Fixed>,
+    /// `GRID_FX_ROTATION_SPEED`: the order ring's turn, in radians at its start size (read from the executables,
+    /// static).
+    pub grid_fx_rotation_speed: Option<Fixed>,
 }
 
 impl OverviewCfg {
@@ -635,6 +665,10 @@ impl OverviewCfg {
             deep_combat_floor: quiet("DEEP_SPACE_SHIP_COMBAT_FLOOR"),
             deep_combat_ceiling: quiet("DEEP_SPACE_SHIP_COMBAT_CEILING"),
             grid_fx_max_size: number("GRID_FX_MAX_SIZE", warnings).filter(|v| *v > Fixed::ZERO),
+            grid_fx_min_size: number("GRID_FX_MIN_SIZE", warnings).filter(|v| *v > Fixed::ZERO),
+            grid_fx_growth_rate: number("GRID_FX_GROWTH_RATE", warnings).filter(|v| *v > Fixed::ZERO && *v < Fixed::ONE),
+            grid_fx_growth_interval: number("GRID_FX_GROWTH_INTERVAL", warnings).filter(|v| *v >= Fixed::ZERO),
+            grid_fx_rotation_speed: number("GRID_FX_ROTATION_SPEED", warnings),
         }
     }
 }
@@ -1038,11 +1072,16 @@ pub struct TeamCaps {
 }
 
 impl TeamCaps {
+    /// The maximum of the stock slot `slot`; `None` when the header has no entry for it.
+    pub fn of_slot(self, slot: usize) -> Option<i64> {
+        [self.dilithium, self.latinum, self.metal, self.biomatter].get(slot).copied().flatten()
+    }
+
     const KEYS: [&'static str; 4] = ["MAX_DILITHIUM", "MAX_METAL", "MAX_LATINUM", "MAX_BIOMATTER"];
 
     /// Read for the mission queries `GetMaxDilithium`, `GetMaxMetal` and `GetMaxLatinum`, which
     /// answer the header's value for every team, and for the script resource writes
-    /// (`SetMetal`, `AddMetal`, ...), which clamp to it (read from the executable, static). The
+    /// (`SetMetal`, `AddMetal`, ...) and every income, which clamp to it (read from the executable, static). The
     /// setup's third level of starting resources gives a team these amounts
     /// (`StartingResources::Unlimited`), so they are digested when set.
     fn from_cfg(cfg: &CfgH, warnings: &mut Vec<Warning>) -> TeamCaps {
@@ -1101,6 +1140,52 @@ impl LegacyStart {
         } else {
             None
         } }
+    }
+}
+
+/// What `RTS_CFG.h` gives every team of a mission before the map's team table replaces it (Armada II
+/// family; read from the executables, static). Only a mission reads these: a skirmish starts from the
+/// race. A field is `None` where the header has no such entry, which counts as zero once the header
+/// has any of them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MissionStart {
+    /// `STARTING_DILITHIUM`.
+    pub dilithium: Option<i64>,
+    /// `STARTING_LATINUM`.
+    pub latinum: Option<i64>,
+    /// `STARTING_METAL`.
+    pub metal: Option<i64>,
+    /// `STARTING_CREW`.
+    pub crew: Option<i64>,
+    /// `SINGLE_PLAYER_OFFICER_LIMIT`, at most `MAX_OFFICERS`: the officer limit of a team whose map
+    /// gives none.
+    pub officers: Option<i64>,
+}
+
+impl MissionStart {
+    const KEYS: [&'static str; 4] = ["STARTING_DILITHIUM", "STARTING_LATINUM", "STARTING_METAL", "STARTING_CREW"];
+
+    fn from_cfg(cfg: &CfgH, warnings: &mut Vec<Warning>) -> MissionStart {
+        let value = |key: &str| cfg.i64(key).filter(|v| *v >= 0).map(|v| v.min(1_000_000_000));
+        let [dilithium, latinum, metal, crew] = Self::KEYS.map(|key| {
+            let v = value(key);
+            if v.is_none() && cfg.raw(key).is_some() {
+                warnings.push(Warning::new("RTS_CFG.h", format!("{key} is not a nonnegative integer; treated as unset")));
+            }
+            v
+        });
+        let officers = value("SINGLE_PLAYER_OFFICER_LIMIT").map(|v| value("MAX_OFFICERS").map_or(v, |max| v.min(max)));
+        MissionStart { dilithium, latinum, metal, crew, officers }
+    }
+
+    /// The header has at least one of the `STARTING_*` stocks.
+    pub fn is_set(&self) -> bool {
+        self.stocks().iter().any(Option::is_some)
+    }
+
+    /// The stocks in the order of [`Self::KEYS`].
+    fn stocks(&self) -> [Option<i64>; 4] {
+        [self.dilithium, self.latinum, self.metal, self.crew]
     }
 }
 
@@ -1171,6 +1256,18 @@ impl Difficulty {
             Difficulty::Normal => "normal",
             Difficulty::Hard => "hard",
             Difficulty::Hardcore => "hardcore",
+        }
+    }
+
+    /// The levels a player may choose in `profile`, in the order of [`Difficulty::ALL`].
+    pub fn offered(profile: crate::Profile) -> &'static [Difficulty] {
+        match profile {
+            // Read from the executable, static: the engine knows no fourth level.
+            crate::Profile::Sta1Classic => &[Difficulty::Easy, Difficulty::Normal, Difficulty::Hard],
+            // Read from the executable, static.
+            crate::Profile::Sta2Classic | crate::Profile::Fo3 | crate::Profile::FleetOps4 | crate::Profile::Fo4 => &Self::ALL,
+            // Ours, not chosen.
+            crate::Profile::Native => &Self::ALL,
         }
     }
 
@@ -1270,6 +1367,23 @@ pub struct CfgRules {
     pub planet_base_build_buffer: Option<Fixed>,
     /// `cfgRESOURCE_LATINUM_SPACING` (float): see [`resource_base_spacing`](CfgRules::resource_base_spacing).
     pub resource_latinum_spacing: Option<Fixed>,
+    /// `EASY_DAMAGE` (float): the factor on the damage the human player's units take in a single-player campaign
+    /// mission on the easy level ([`damage_difficulty_factor`](CfgRules::damage_difficulty_factor)).
+    pub easy_damage: Option<Fixed>,
+    /// `HARD_DAMAGE` (float): the same on the hard and hardcore levels.
+    pub hard_damage: Option<Fixed>,
+    /// `EASY_SPECIAL_WEAPON_FIRE_MODIFIER` (float): see
+    /// [`special_weapon_fire_modifier`](CfgRules::special_weapon_fire_modifier).
+    pub easy_special_weapon_fire: Option<Fixed>,
+    /// `DEFAULT_SPECIAL_WEAPON_FIRE_MODIFIER` (float).
+    pub default_special_weapon_fire: Option<Fixed>,
+    /// `HARD_SPECIAL_WEAPON_FIRE_MODIFIER` (float).
+    pub hard_special_weapon_fire: Option<Fixed>,
+    /// `MEDIUM_AI_COST_AND_SPEED_HANDICAP` (float, Armada I): see
+    /// [`ai_cost_and_speed_handicap`](CfgRules::ai_cost_and_speed_handicap).
+    pub medium_ai_cost_and_speed: Option<Fixed>,
+    /// `HARD_AI_COST_AND_SPEED_HANDICAP` (float, Armada I).
+    pub hard_ai_cost_and_speed: Option<Fixed>,
 }
 
 impl CfgRules {
@@ -1319,6 +1433,56 @@ impl CfgRules {
             crate::Difficulty::Hard | crate::Difficulty::Hardcore => {
                 Some(self.hard_mining_modifier.unwrap_or(Self::DEFAULT_HARD_MINING_MODIFIER))
             }
+        }
+    }
+
+    /// `EASY_DAMAGE` when the header does not set it: the engines' own value (read from the Armada I and the stock
+    /// Armada II executable, static).
+    pub const DEFAULT_EASY_DAMAGE: Fixed = Fixed::from_bits(Fixed::ONE.to_bits() / 2);
+    /// `HARD_DAMAGE` when the header does not set it (as [`DEFAULT_EASY_DAMAGE`](CfgRules::DEFAULT_EASY_DAMAGE)).
+    pub const DEFAULT_HARD_DAMAGE: Fixed = Fixed::from_int(2);
+
+    /// The factor a single-player campaign's difficulty puts on the damage the human player's craft and stations take:
+    /// easy takes `EASY_DAMAGE`, hard and hardcore take `HARD_DAMAGE`, normal none; each the header's value, else the
+    /// engine's (read from the executables, static). Armada I has no hardcore level: that it counts as hard there is
+    /// STA64's own. `None`: no factor.
+    pub fn damage_difficulty_factor(&self, difficulty: crate::Difficulty) -> Option<Fixed> {
+        match difficulty {
+            crate::Difficulty::Normal => None,
+            crate::Difficulty::Easy => Some(self.easy_damage.unwrap_or(Self::DEFAULT_EASY_DAMAGE)),
+            crate::Difficulty::Hard | crate::Difficulty::Hardcore => Some(self.hard_damage.unwrap_or(Self::DEFAULT_HARD_DAMAGE)),
+        }
+    }
+
+    /// The engines' `*_SPECIAL_WEAPON_FIRE_MODIFIER` when the header does not set them, easy, normal and hard (read
+    /// from the Armada I and the stock Armada II executable, static).
+    pub const DEFAULT_SPECIAL_WEAPON_FIRE_MODIFIERS: [Fixed; 3] = [Fixed::from_int(2), Fixed::ONE, Fixed::from_bits(Fixed::ONE.to_bits() / 4)];
+
+    /// The factor on the wait between two special weapons a team's units choose by themselves: the level's `EASY_`,
+    /// `DEFAULT_` or `HARD_SPECIAL_WEAPON_FIRE_MODIFIER`, else the engine's own. Hardcore takes the hard entry (read
+    /// from the executables, static).
+    pub fn special_weapon_fire_modifier(&self, level: crate::Difficulty) -> Fixed {
+        let [easy, normal, hard] = Self::DEFAULT_SPECIAL_WEAPON_FIRE_MODIFIERS;
+        match level {
+            crate::Difficulty::Easy => self.easy_special_weapon_fire.unwrap_or(easy),
+            crate::Difficulty::Normal => self.default_special_weapon_fire.unwrap_or(normal),
+            crate::Difficulty::Hard | crate::Difficulty::Hardcore => self.hard_special_weapon_fire.unwrap_or(hard),
+        }
+    }
+
+    /// The Armada I engine's `MEDIUM_` and `HARD_AI_COST_AND_SPEED_HANDICAP` when the header does not set them (read
+    /// from the executable, static).
+    pub const DEFAULT_AI_COST_AND_SPEED: (f32, f32) = (0.75, 0.5);
+
+    /// The one factor an Armada I computer player of `level` has on its costs and its build times: the level's
+    /// `MEDIUM_` or `HARD_AI_COST_AND_SPEED_HANDICAP`, else the engine's own; none on the easy level, which has no key
+    /// (read from the executable, static). In single precision.
+    pub fn ai_cost_and_speed_handicap(&self, level: AiDifficulty) -> Option<f32> {
+        let (medium, hard) = Self::DEFAULT_AI_COST_AND_SPEED;
+        match level {
+            AiDifficulty::Easy => None,
+            AiDifficulty::Medium => Some(self.medium_ai_cost_and_speed.map_or(medium, Fixed::to_f32)),
+            AiDifficulty::Hard => Some(self.hard_ai_cost_and_speed.map_or(hard, Fixed::to_f32)),
         }
     }
 
@@ -1397,7 +1561,7 @@ impl CfgRules {
     }
 
     /// The keys, in the order of [`texts`](CfgRules::texts).
-    pub const KEYS: [&'static str; 26] = [
+    pub const KEYS: [&'static str; 33] = [
         "BASE_CREW_PER_SEC",
         "HARD_AI_COST_HANDICAP",
         "HARD_AI_SPEED_HANDICAP",
@@ -1424,11 +1588,18 @@ impl CfgRules {
         "cfg_MIN_MOVE_DISTANCE_FOR_CLOAK",
         "cfgPLANET_BASE_BUILD_BUFFER",
         "cfgRESOURCE_LATINUM_SPACING",
+        "EASY_DAMAGE",
+        "HARD_DAMAGE",
+        "EASY_SPECIAL_WEAPON_FIRE_MODIFIER",
+        "DEFAULT_SPECIAL_WEAPON_FIRE_MODIFIER",
+        "HARD_SPECIAL_WEAPON_FIRE_MODIFIER",
+        "MEDIUM_AI_COST_AND_SPEED_HANDICAP",
+        "HARD_AI_COST_AND_SPEED_HANDICAP",
     ];
 
     /// Each value as the digest renders it (`unset` when absent), in
     /// [`KEYS`](CfgRules::KEYS) order.
-    fn texts(&self) -> [String; 26] {
+    fn texts(&self) -> [String; 33] {
         let real = |v: Option<Fixed>| v.map_or_else(|| "unset".to_owned(), crate::digest::fixed_text);
         let int = |v: Option<i64>| v.map_or_else(|| "unset".to_owned(), |v| v.to_string());
         [
@@ -1458,6 +1629,13 @@ impl CfgRules {
             real(self.min_move_for_cloak),
             real(self.planet_base_build_buffer),
             real(self.resource_latinum_spacing),
+            real(self.easy_damage),
+            real(self.hard_damage),
+            real(self.easy_special_weapon_fire),
+            real(self.default_special_weapon_fire),
+            real(self.hard_special_weapon_fire),
+            real(self.medium_ai_cost_and_speed),
+            real(self.hard_ai_cost_and_speed),
         ]
     }
 
@@ -1495,6 +1673,13 @@ impl CfgRules {
         let min_move_for_cloak = real("cfg_MIN_MOVE_DISTANCE_FOR_CLOAK");
         let planet_base_build_buffer = real("cfgPLANET_BASE_BUILD_BUFFER");
         let resource_latinum_spacing = real("cfgRESOURCE_LATINUM_SPACING");
+        let easy_damage = real("EASY_DAMAGE");
+        let hard_damage = real("HARD_DAMAGE");
+        let easy_special_weapon_fire = real("EASY_SPECIAL_WEAPON_FIRE_MODIFIER");
+        let default_special_weapon_fire = real("DEFAULT_SPECIAL_WEAPON_FIRE_MODIFIER");
+        let hard_special_weapon_fire = real("HARD_SPECIAL_WEAPON_FIRE_MODIFIER");
+        let medium_ai_cost_and_speed = real("MEDIUM_AI_COST_AND_SPEED_HANDICAP");
+        let hard_ai_cost_and_speed = real("HARD_AI_COST_AND_SPEED_HANDICAP");
         let mut int = |key: &str| {
             cfg.raw(key)?;
             let v = cfg.i64(key).map(|v| v.clamp(-1_000_000_000, 1_000_000_000));
@@ -1532,6 +1717,13 @@ impl CfgRules {
             min_move_for_cloak,
             planet_base_build_buffer,
             resource_latinum_spacing,
+            easy_damage,
+            hard_damage,
+            easy_special_weapon_fire,
+            default_special_weapon_fire,
+            hard_special_weapon_fire,
+            medium_ai_cost_and_speed,
+            hard_ai_cost_and_speed,
         }
     }
 }
@@ -1922,6 +2114,7 @@ impl Rules {
             }
         }
         rules.legacy_start = LegacyStart::from_cfg(&cfg, &mut warnings);
+        rules.mission_start = MissionStart::from_cfg(&cfg, &mut warnings);
         rules.team_caps = TeamCaps::from_cfg(&cfg, &mut warnings);
         let mut dogfight = A1DogfightRules::default();
         if cfg.raw(A1DogfightRules::KEYS[0]).is_some() {
@@ -2468,6 +2661,11 @@ impl Rules {
         self.legacy_start
     }
 
+    /// What the header gives every team of a mission ([`MissionStart`]).
+    pub fn mission_start(&self) -> MissionStart {
+        self.mission_start
+    }
+
     /// The header's team resource maxima (`MAX_DILITHIUM`, `MAX_METAL`, `MAX_LATINUM`).
     pub fn team_caps(&self) -> TeamCaps {
         self.team_caps
@@ -2676,6 +2874,14 @@ impl Rules {
                 out.push(DigestEntry::new(format!("RTS_CFG.h:{key}"), value.to_string()));
             }
         }
+        for (key, value) in MissionStart::KEYS.iter().zip(self.mission_start.stocks()) {
+            if let Some(value) = value {
+                out.push(DigestEntry::new(format!("RTS_CFG.h:{key}"), value.to_string()));
+            }
+        }
+        if let Some(officers) = self.mission_start.officers.filter(|_| self.mission_start.is_set()) {
+            out.push(DigestEntry::new("RTS_CFG.h:SINGLE_PLAYER_OFFICER_LIMIT", officers.to_string()));
+        }
         // SIM-30: only when set, so content without the keys keeps its hash.
         if let Some(p) = &self.population {
             for (key, value) in PopulationRules::KEYS.iter().zip(p.levels.into_iter().chain([p.civilian_rate_modifier])) {
@@ -2713,13 +2919,15 @@ impl Rules {
                 .seat_races
                 .iter()
                 .map(|(k, r)| {
-                    let row = format!("{}:{}:{}", quoted(k), crate::digest::fixed_text(r.officer_multiplier), crate::digest::fixed_text(r.latinum_scale));
-                    // Appended only when set, so rules without `uses<resource>` flags keep their text.
+                    let mut row = format!("{}:{}:{}", quoted(k), crate::digest::fixed_text(r.officer_multiplier), crate::digest::fixed_text(r.latinum_scale));
+                    // Appended only when set, so rules without the `uses…` flags keep their text.
                     if r.unused.contains(&true) {
-                        format!("{row}:unused={}", r.unused.map(|u| if u { '1' } else { '0' }).iter().collect::<String>())
-                    } else {
-                        row
+                        row.push_str(&format!(":unused={}", r.unused.map(|u| if u { '1' } else { '0' }).iter().collect::<String>()));
                     }
+                    if r.crew_free {
+                        row.push_str(":crew-free");
+                    }
+                    row
                 })
                 .collect::<Vec<_>>();
             out.push(DigestEntry::new("race:seat-rules", format!("[{}]", rows.join(","))));
@@ -2811,6 +3019,7 @@ impl Rules {
 #[cfg(test)]
 mod shot_cfg_tests {
     use super::*;
+    use crate::Profile;
 
     fn parse(text: &str) -> (ShotCfg, usize) {
         let mut w = Vec::new();
@@ -2831,6 +3040,22 @@ mod shot_cfg_tests {
         for bad in ["-1", "x", "1e5"] {
             let (c, w) = parse(&format!("float BEAM_MISS_LIFETIME = {bad};\n"));
             assert_eq!((c.beam_miss_lifetime, w), (None, 1), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_header_without_the_miss_lifetime_leaves_the_armada_two_engines_their_own() {
+        let absent = ShotCfg::default();
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert!(absent.miss_lifetime(profile).is_some_and(|s| s > 0.0), "{profile:?}");
+        }
+        for profile in [Profile::Sta1Classic, Profile::Native] {
+            assert_eq!(absent.miss_lifetime(profile), None, "{profile:?}");
+        }
+        // The header's value counts everywhere, zero included.
+        let (zero, _) = parse("float BEAM_MISS_LIFETIME = 0.0f;\n");
+        for profile in Profile::ALL {
+            assert_eq!(zero.miss_lifetime(profile), Some(0.0), "{profile:?}");
         }
     }
 
@@ -3475,6 +3700,41 @@ mod cfg_tests {
     }
 
     #[test]
+    fn campaign_difficulty_factors_read_the_header_and_fall_back_to_the_engine() {
+        use crate::Difficulty::*;
+        let (r, w) = Rules::from_header(
+            "float EASY_DAMAGE = 0.75;\nfloat DEFAULT_SPECIAL_WEAPON_FIRE_MODIFIER = 3.0;\nfloat HARD_SPECIAL_WEAPON_FIRE_MODIFIER = 0.5;\n",
+        );
+        assert!(w.is_empty(), "{w:?}");
+        let quarter = Fixed::ONE / Fixed::from_int(4);
+        assert_eq!(r.cfg.damage_difficulty_factor(Easy), Some(quarter * Fixed::from_int(3)));
+        assert_eq!(r.cfg.damage_difficulty_factor(Normal), None);
+        assert_eq!(r.cfg.damage_difficulty_factor(Hard), Some(CfgRules::DEFAULT_HARD_DAMAGE));
+        assert_eq!(r.cfg.damage_difficulty_factor(Hardcore), Some(CfgRules::DEFAULT_HARD_DAMAGE));
+        assert_eq!(r.cfg.special_weapon_fire_modifier(Easy), CfgRules::DEFAULT_SPECIAL_WEAPON_FIRE_MODIFIERS[0]);
+        assert_eq!(r.cfg.special_weapon_fire_modifier(Normal), Fixed::from_int(3));
+        assert_eq!(r.cfg.special_weapon_fire_modifier(Hardcore), quarter + quarter);
+    }
+
+    #[test]
+    fn hardcore_is_offered_in_every_game_but_armada_one() {
+        use crate::Profile;
+        for profile in Profile::ALL {
+            let hardcore = Difficulty::offered(profile).contains(&Difficulty::Hardcore);
+            assert_eq!(hardcore, profile != Profile::Sta1Classic, "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn armada_one_computer_players_have_one_factor_and_none_on_easy() {
+        let (r, w) = Rules::from_header("float MEDIUM_AI_COST_AND_SPEED_HANDICAP = 0.3;\n");
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(r.cfg.ai_cost_and_speed_handicap(AiDifficulty::Easy), None);
+        assert_eq!(r.cfg.ai_cost_and_speed_handicap(AiDifficulty::Medium), Some(0.3f32));
+        assert_eq!(r.cfg.ai_cost_and_speed_handicap(AiDifficulty::Hard), Some(CfgRules::DEFAULT_AI_COST_AND_SPEED.1));
+    }
+
+    #[test]
     fn every_typed_key_is_listed_once() {
         let mut keys = TYPED_CFG_KEYS.to_vec();
         keys.sort();
@@ -3493,6 +3753,7 @@ mod cfg_tests {
         assert_eq!(rules.ferengi_visit_ticks(), 90 * sta_core::TICK_HZ as sta_core::Tick);
         rules.upgrade_pod_maximum_tier = Some(9);
         rules.legacy_start = LegacyStart { dilithium: Some(1), crew: Some(2), ..LegacyStart::default() };
+        rules.mission_start = MissionStart { dilithium: Some(1), latinum: Some(2), metal: Some(3), crew: Some(4), officers: None };
         rules.cfg.facing_weight = Some(Fixed::ONE);
         rules.cfg.facing_constant = Some(3);
         rules.cfg.deconstruct_percent_time = Some(Fixed::ONE);
@@ -3513,6 +3774,13 @@ mod cfg_tests {
         rules.cfg.min_move_for_cloak = Some(Fixed::ONE);
         rules.cfg.planet_base_build_buffer = Some(Fixed::ONE);
         rules.cfg.resource_latinum_spacing = Some(Fixed::ONE);
+        rules.cfg.easy_damage = Some(Fixed::ONE);
+        rules.cfg.hard_damage = Some(Fixed::ONE);
+        rules.cfg.easy_special_weapon_fire = Some(Fixed::ONE);
+        rules.cfg.default_special_weapon_fire = Some(Fixed::ONE);
+        rules.cfg.hard_special_weapon_fire = Some(Fixed::ONE);
+        rules.cfg.medium_ai_cost_and_speed = Some(Fixed::ONE);
+        rules.cfg.hard_ai_cost_and_speed = Some(Fixed::ONE);
         rules.fields.planet_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.fields.black_hole_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.custom_fire_arcs = Some(false);
@@ -3559,6 +3827,18 @@ mod legacy_start_tests {
         let d = ContentDigest::from_entries(r.digest_entries());
         assert_eq!(d.get("RTS_CFG.h:cfgStartingDilithium"), Some("1234"));
         assert_eq!(d.get("RTS_CFG.h:cfgStartingCrew"), Some("2345"));
+    }
+
+    #[test]
+    fn the_mission_start_is_read_and_digested_when_set() {
+        let (r, w) = Rules::from_header("int STARTING_DILITHIUM = 11;\nint STARTING_METAL = 33;\nint STARTING_CREW = -4;\nint SINGLE_PLAYER_OFFICER_LIMIT = 9;\nint MAX_OFFICERS = 8;\n");
+        assert_eq!(w.len(), 1, "a negative stock is reported: {w:?}");
+        assert_eq!(r.mission_start(), MissionStart { dilithium: Some(11), latinum: None, metal: Some(33), crew: None, officers: Some(8) });
+        assert!(r.mission_start().is_set());
+        assert!(!Rules::from_header("int SINGLE_PLAYER_OFFICER_LIMIT = 9;\n").0.mission_start().is_set());
+        let digest = ContentDigest::from_entries(r.digest_entries());
+        assert_eq!((digest.get("RTS_CFG.h:STARTING_METAL"), digest.get("RTS_CFG.h:STARTING_LATINUM")), (Some("33"), None));
+        assert_eq!(digest.get("RTS_CFG.h:SINGLE_PLAYER_OFFICER_LIMIT"), Some("8"));
     }
 
     #[test]
@@ -3815,6 +4095,12 @@ mod overview_cfg_tests {
         let (c, w) = parse("int cfgTACTICAL_WHERE_MODE = 1;\nfloat SHIP_COMBAT_FLOOR = -20.0;\nfloat SHIP_COMBAT_CEILING = 30.0;\nfloat GRID_FX_MAX_SIZE = 12.0;\n");
         assert_eq!((c.where_mode(), c.height_bounds(), w), (1, (-20.0, 30.0), 0));
         assert_eq!(c.grid_fx_max_size, Some(Fixed::from_int(12)));
+        // The order ring's entries; a growth rate that would not shrink the ring is not taken.
+        let (c, w) = parse("float GRID_FX_MIN_SIZE = 3.0;\nfloat GRID_FX_GROWTH_RATE = 0.5;\nfloat GRID_FX_GROWTH_INTERVAL = 2.0;\nfloat GRID_FX_ROTATION_SPEED = -4.0;\n");
+        assert_eq!((c.grid_fx_min_size, c.grid_fx_growth_interval, w), (Some(Fixed::from_int(3)), Some(Fixed::from_int(2)), 0));
+        assert_eq!((c.grid_fx_growth_rate, c.grid_fx_rotation_speed), (Some(Fixed::from_f64(0.5)), Some(Fixed::from_int(-4))));
+        assert_eq!(parse("float GRID_FX_GROWTH_RATE = 1.5;\n").0.grid_fx_growth_rate, None);
+        assert_eq!(parse("float GRID_FX_GROWTH_RATE = later;\n").1, 1);
         assert_eq!(parse("int cfgTACTICAL_WHERE_MODE = soon;\n").1, 1);
     }
 

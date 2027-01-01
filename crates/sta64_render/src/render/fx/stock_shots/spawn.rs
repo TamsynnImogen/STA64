@@ -10,6 +10,7 @@ use sta_sim::command::Target;
 use sta_sim::{ContentKey, EntityId, TICK_HZ};
 
 use super::geometry::Body;
+use super::rules;
 use super::spec::*;
 use super::{Geom, ModelFlight, StockShot, beam_offset, model_rotation};
 use crate::clock::AnimClock;
@@ -18,6 +19,7 @@ use crate::render::fx::stock_flares::{self, FlareSpec};
 use crate::render::fx::stock_shield_hits;
 use crate::render::fx::weapons::{ShotRoll, point, shifted, shot_seed};
 use crate::render::fx;
+use crate::render::cull::{CullParams, ScriptView};
 use crate::render::profile::{Effect, ProfileEffects, RenderProfile};
 use crate::render::sprites::SpriteTables;
 use crate::render::units::{SelectRadius, to_bevy};
@@ -39,6 +41,9 @@ pub struct StockShots<'w, 's> {
     transforms: Query<'w, 's, &'static GlobalTransform>,
     geometry: Query<'w, 's, (Option<&'static SelectRadius>, Option<&'static ShieldHull>)>,
     drawn: Query<'w, 's, &'static crate::render::units::DrawnScale>,
+    limits: Option<Res<'w, CullParams>>,
+    script: Option<Res<'w, ScriptView>>,
+    camera: Query<'w, 's, &'static GlobalTransform, crate::shared::camera::MainCamera>,
 }
 
 /// Take the closest model node eligible for this firing event, skipping the
@@ -94,6 +99,36 @@ impl StockShots<'_, '_> {
     /// Whether the ground under the render-space point is in sight now (without a grid: yes).
     pub(in crate::render::fx) fn ground_in_sight(&self, at: Vec3) -> bool {
         self.fog.as_deref().is_none_or(|f| f.grid.visible_at(at.x, -at.z))
+    }
+
+    /// Whether the player may see a shot of `shooter` at `target` that is at `at` (render space) now.
+    /// `hidden_at_fire`: the client did not draw the shooter when it fired. Which question is asked is the game's
+    /// ([`rules::shot_sight`]).
+    pub(in crate::render::fx) fn shot_in_sight(&self, link: &SimLink, shooter: EntityId, target: &Target, hidden_at_fire: bool, at: Vec3) -> bool {
+        // Without a grid nothing is out of sight.
+        if self.fog.is_none() {
+            return true;
+        }
+        match self.content.as_deref().map(|c| rules::shot_sight(c.0.profile())) {
+            Some(rules::ShotSight::Parties) => {
+                let view = link.curr();
+                let seen = |id: EntityId| view.unit(id).is_some() && self.client_draws(id);
+                // A target a hiding nebula covers tells nothing of a shooter outside one.
+                let covered = |id: EntityId| view.target_tests.in_hiding_nebula(id) && !view.target_tests.in_hiding_nebula(shooter);
+                seen(shooter)
+                    || matches!(target, Target::Entity(id) if seen(*id) && !covered(*id))
+                    || self.within_culling_distance(at) && self.ground_in_sight(at)
+            }
+            Some(rules::ShotSight::ShooterAtFire) | None => !hidden_at_fire || self.ground_in_sight(at),
+        }
+    }
+
+    /// Whether the render-space point is within the object culling distance of the camera. Without a camera or limits
+    /// (a headless view), and where the game culls nothing by distance: yes.
+    fn within_culling_distance(&self, at: Vec3) -> bool {
+        let Some(file) = self.limits.as_deref() else { return true };
+        let limits = self.script.as_deref().map_or(*file, |s| file.with_script(s));
+        !limits.object_culling || self.camera.single().ok().is_none_or(|eye| eye.translation().distance(at) <= limits.cull)
     }
 
     /// Whether `object`'s model is visible (no model known: yes, unless the client does not draw the unit).
@@ -295,6 +330,39 @@ impl StockShots<'_, '_> {
             .map(|(node, _)| node)
     }
 
+    /// Where the drawing of a shot of `def` from `muzzle` that missed `target` ends (Armada II family; read from the
+    /// executable, static). The ordnance is made without a target, aimed at the target's centre moved by one bounding
+    /// radius in a random direction across the line of fire, and led by the target's velocity when the shot has a
+    /// speed. A flying shot goes straight on that course until its `lifeSpan` ends; a beam is drawn along it to the
+    /// weapon's range. STA64's own: the direction comes from the shot's hash and not from the simulation's random
+    /// numbers (nothing depends on it), the radius is the drawn model's, a shot without `lifeSpan` flies as far as
+    /// its weapon reaches, and a planet in the way does not stop it (INTERIM). `None` for a target the view lacks.
+    #[allow(clippy::too_many_arguments)]
+    fn missed_end(
+        &self, link: &SimLink, target: EntityId, alpha: f32, offsets: &Option<Res<crate::render::mining::VisualOffsets>>,
+        def: &WeaponDef, path: ShotPath, muzzle: Vec3, seed: f32,
+    ) -> Option<Vec3> {
+        let body = self.body(link, target, alpha, offsets, None)?;
+        // `shot_seed` gives 0 to 10.23 in hundredths.
+        let aim = super::miss_aim(muzzle, body.centre, body.radius, seed / 10.24)?;
+        let range = def.range.to_f32();
+        if path == ShotPath::Ribbon {
+            return Some(muzzle + (aim - muzzle).normalize_or(Vec3::Z) * range);
+        }
+        let per_tick = def.shot_speed.to_f32() / TICK_HZ as f32;
+        let velocity = match (link.prev().unit(target), link.curr().unit(target)) {
+            (Some(before), Some(now)) => to_bevy(now.pos.to_f32()) - to_bevy(before.pos.to_f32()),
+            _ => Vec3::ZERO,
+        };
+        let course = super::lead_direction(muzzle, aim, velocity, per_tick)?;
+        let reach = match def.base.life_span.map(|life| life.to_f32()).filter(|life| *life > 0.0) {
+            Some(life) => per_tick * life * TICK_HZ as f32,
+            None => range,
+        };
+        // Never short of the place it was aimed at.
+        Some(muzzle + course * reach.max(muzzle.distance(aim)))
+    }
+
     /// Spawn the stock drawing of a shot, if its weapon has one under this look. False: the caller
     /// draws what it draws today.
     #[allow(clippy::too_many_arguments)]
@@ -350,6 +418,25 @@ impl StockShots<'_, '_> {
             |at| at + shifted(offsets, shooter),
         );
         let seed = shot_seed(shooter, weapon, clock.tick());
+        let per_tick = def.shot_speed.to_f32() / TICK_HZ as f32;
+        let miss = content.0.rules().shots.miss_lifetime(content.0.profile()).map(|seconds| seconds * TICK_HZ as f32);
+        // A shot that missed its hit roll has no target: it is drawn at the place it is aimed at instead, and nothing
+        // hits ([`Self::missed_end`]).
+        let flies_past = roll.missed && super::rules::missed_shots_fly_past(content.0.profile());
+        // A weapon class without a miss of its own fires nothing when it misses: no shot is drawn.
+        if flies_past
+            && matches!(target, Target::Entity(_))
+            && !super::rules::a_miss_of_any_class_is_drawn(content.0.profile())
+            && !sta_sim::combat::hit_roll::miss_leaves_the_ship(&content.0, def)
+        {
+            return true;
+        }
+        let missed_end = match target {
+            Target::Entity(id) if flies_past && !pinned => self.missed_end(link, *id, alpha, offsets, def, spec.path, muzzle, seed),
+            _ => None,
+        };
+        let missed_target = missed_end.map(|end| Target::Point(sta_sim::Vec3::from_f32([end.x, end.y, -end.z])));
+        let (target, to) = (missed_target.as_ref().unwrap_or(target), missed_end.unwrap_or(to));
         let target_node = if a1_attachment.is_none() {
             self.resolve_target_node(link, &content.0, target, to, muzzle, seed, roll)
         } else {
@@ -367,7 +454,6 @@ impl StockShots<'_, '_> {
         if class == MICRO_CLASS && spec.path == ShotPath::Model && spec.life <= 0.0 {
             return true;
         }
-        let per_tick = def.shot_speed.to_f32() / TICK_HZ as f32;
         let flight = if per_tick > 0.0 { (muzzle.distance(to) / per_tick).ceil().max(1.0) } else { 1.0 };
         let model_flight = match class {
             MICRO_CLASS if spec.path == ShotPath::Model => {
@@ -406,7 +492,6 @@ impl StockShots<'_, '_> {
             ShotPath::Model if !matches!(model_flight, ModelFlight::TargetLerp) && spec.life > 0.0 => (spec.life * TICK_HZ as f32).max(1.0),
             _ => flight,
         };
-        let miss = content.0.rules().shots.beam_miss_lifetime.map(|m| m.to_f32() * TICK_HZ as f32);
         let ribbon = spec.path == ShotPath::Ribbon;
         // A beam's flares (`stock_flares`): the muzzle flare of a class that carries `flareSprite`, the impact flare.
         let muzzle_flare = def
@@ -438,6 +523,9 @@ impl StockShots<'_, '_> {
             travel: spec.travel,
             range: def.range.to_f32(),
             ignore_shield: def.base.ignore_shield.unwrap_or(false) || special.is_some_and(|s| s.skips_shield),
+            stops_at_shield: super::rules::shots_stop_at_the_shield(content.0.profile()) && !def.base.ignore_shield.unwrap_or(false),
+            missed: missed_end.is_some(),
+            course: (to - muzzle).normalize_or(Vec3::Z),
             beneficial: def.base.beneficial == Some(true),
             miss,
             node,
@@ -455,7 +543,8 @@ impl StockShots<'_, '_> {
             impact_flare,
             arrived: !phaser_timeline,
             hook_explosion: spec.path == ShotPath::Ribbon && phaser_timeline && def.look.impact_duration.is_some() && def.hull_impact.is_some(),
-            flown: spec.path != ShotPath::Ribbon && (sta_sim::combat::flight::flies(content.0.profile(), content.0.weapon_features(def), def)
+            // A shot that missed is not flown by the sim: the view never shows a row for it.
+            flown: missed_end.is_none() && spec.path != ShotPath::Ribbon && (sta_sim::combat::flight::flies(content.0.profile(), content.0.weapon_features(def), def)
                     || def.ground_ordnance.is_some() && matches!(target, Target::Point(_)) && sta_sim::specials::follows_artillery(content.0.profile())),
             bound: None,
             start_distance: 0.0,

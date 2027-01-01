@@ -143,6 +143,7 @@ mod tests {
     }
 
     impl WorldSource for Pods {
+        sta_sim::stateless_source!();
         fn step(&mut self, c: &[sta_sim::command::Command]) -> TickOutput {
             let mut out = self.0.step(c);
             out.view = self.patch(out.view);

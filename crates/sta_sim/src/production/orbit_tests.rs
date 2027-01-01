@@ -497,3 +497,36 @@ fn a_script_reads_and_moves_a_stations_bearing_on_its_orbit() {
     let back = sim.view().mission_objects.orbital(station).unwrap().bearing;
     assert!((f64::from(back.to_f32()) - std::f64::consts::FRAC_PI_2).abs() < 0.01, "{back:?}");
 }
+
+/// A station whose holding beam count is one or more stands still, and orbits on from there once the count
+/// is below one again; a count below zero holds nothing (read from the executable, static).
+#[test]
+fn a_station_held_by_a_beam_stops_orbiting_until_it_is_released() {
+    use crate::command::ScriptObjectWrite;
+    let mut sim = game_with(120);
+    let (world, station) = finished(&mut sim);
+    let beams = |sim: &mut Sim, n: i64| {
+        assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::ScriptObject(station, ScriptObjectWrite::HoldingBeams(n))));
+    };
+    beams(&mut sim, 1);
+    let held = sim.unit(station).unwrap().pos;
+    for _ in 0..90 {
+        sim.step(&[]);
+    }
+    assert_eq!(sim.unit(station).unwrap().pos, held, "held");
+    // Held after a load as well.
+    let mut back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    back.step(&[]);
+    assert_eq!(back.unit(station).unwrap().pos, held, "held after a load");
+    for free in [0, -2] {
+        beams(&mut sim, 1);
+        sim.step(&[]);
+        let from = sim.unit(station).unwrap().pos;
+        beams(&mut sim, free);
+        sim.step(&[]);
+        let moved = dist(sim.unit(station).unwrap().pos, from);
+        // One step of a 120-second orbit of radius 275: about half a unit, no jump over the time held.
+        assert!(moved > 0.3 && moved < 0.7, "count {free}: {moved}");
+        assert!((dist(sim.unit(station).unwrap().pos, world) - f64::from(RADIUS + orbit::ALTITUDE)).abs() < 0.01);
+    }
+}

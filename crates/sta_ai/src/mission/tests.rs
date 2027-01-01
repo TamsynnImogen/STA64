@@ -759,3 +759,25 @@ fn a_mission_seat_reports_its_current_plans_tech_switch() {
         assert!(run(profile, None).iter().all(Vec::is_empty), "{profile:?}");
     }
 }
+
+/// Armada II family: a mission seat tells the sim what its plan asks of each resource as a skirmish seat does, from the
+/// first plan the script loads.
+#[test]
+fn a_mission_seat_sends_what_its_plan_asks_of_each_resource() {
+    use sta_content::Profile;
+    let asked = |profile, requests: Vec<AiRequest>| {
+        let setup = content_as(profile, None);
+        let hub = MissionAiHub::new(library());
+        let mut ai = hub.controller(&setup, P0);
+        hub.submit_requests(requests);
+        let mut out = Vec::new();
+        ai.think(&world(&setup).view(), &[], &mut out);
+        out.iter().find_map(|c| match c.kind { CommandKind::ResourcePlan(plan) => Some(plan.costs[0]), _ => None })
+    };
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert_eq!(asked(profile, vec![AiRequest::Replan]), None, "{profile:?}: no plan yet");
+        // Two freighters of 400 each.
+        assert_eq!(asked(profile, vec![load("build.aip"), AiRequest::Replan]), Some(Fixed::from_int(800)), "{profile:?}");
+    }
+    assert_eq!(asked(Profile::Sta1Classic, vec![load("build.aip"), AiRequest::Replan]), None);
+}
