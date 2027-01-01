@@ -56,6 +56,9 @@ pub const NOTICE_MAX: usize = 4;
 /// (`map::HUD_TEXT_WIDTH_PCT`) at the top left. HUD.md puts event text in the middle
 /// of the screen and chat down the left, so nothing of ours takes the left column.
 pub const NOTICE_WIDTH_PCT: f32 = 30.0;
+/// Where notices stand outside a match: over the screens, their full-screen pictures and the Admiral's Log,
+/// which comes up as a match ends. In a match they stay under its menus, fades and bridge scenes.
+const FRONT_END_NOTICE_Z: i32 = super::admirals_log::LOG_Z + 15;
 /// Seconds a chat line shows on the left.
 pub const CHAT_SECS: f32 = 12.0;
 /// Chat lines on screen at once.
@@ -685,6 +688,7 @@ fn spawn_roots(mut commands: Commands, theme: Res<Theme>) {
     commands.spawn((
         NoticeRoot,
         Pickable::IGNORE,
+        GlobalZIndex(0),
         Node {
             position_type: PositionType::Absolute,
             top: Val::Px(theme.pad * 4.0),
@@ -796,6 +800,12 @@ fn tip_cfg_colours(
             t.color = text;
         }
     }
+}
+
+/// Notices stand over everything of the front end, and at their usual place in a match.
+fn raise_outside_a_match(state: Option<Res<State<crate::app::AppState>>>, mut root: Single<&mut GlobalZIndex, With<NoticeRoot>>) {
+    let in_game = state.is_none_or(|s| *s.get() == crate::app::AppState::InGame);
+    root.set_if_neq(GlobalZIndex(if in_game { 0 } else { FRONT_END_NOTICE_Z }));
 }
 
 fn draw_notices(
@@ -1216,7 +1226,7 @@ impl Plugin for NoticePlugin {
             .add_systems(Startup, (spawn_roots, feed::spawn_root, super::tooltip_frame::spawn_root))
             .add_systems(OnEnter(crate::app::AppState::Loading), feed::clear)
             .add_systems(Update, (feed::load, feed::advance, feed::collect, feed::draw).chain().in_set(GameSet::Ui).after(collect))
-            .add_systems(Update, ((stranded_notices.after(crate::ui::presentation::consume), events_to_notices, ownership_notices, engines_offline_hint, event_texts, collect).chain().in_set(crate::app::UiStep::Notices), age, retheme, tip_cfg_colours, load_tip_delays, unit_tip, (draw_notices, draw_chat, draw_tip), stock_tip_box, super::tooltip_frame::draw_frame).chain().in_set(GameSet::Ui).after(ProfileSync))
+            .add_systems(Update, ((stranded_notices.after(crate::ui::presentation::consume), events_to_notices, ownership_notices, engines_offline_hint, event_texts, collect).chain().in_set(crate::app::UiStep::Notices), age, retheme, tip_cfg_colours, load_tip_delays, unit_tip, (raise_outside_a_match, draw_notices, draw_chat, draw_tip), stock_tip_box, super::tooltip_frame::draw_frame).chain().in_set(GameSet::Ui).after(ProfileSync))
             .add_systems(PostUpdate, position_tip.after(bevy::ui::UiSystems::Layout).before(bevy::ui::UiSystems::PostLayout));
     }
 }
@@ -1534,6 +1544,20 @@ mod tests {
         assert!(notice_for(&SimEvent::ShieldsDown { id, facing: 0 }, me, theirs).is_none());
         assert_eq!(notice_for(&SimEvent::ShieldsDown { id, facing: 0 }, me, mine).unwrap().severity, Severity::Warn);
         assert!(notice_for(&SimEvent::Spawned { id }, me, mine).is_none());
+    }
+
+    #[test]
+    fn notices_stand_over_the_front_end_and_the_log_and_keep_their_place_in_a_match() {
+        use crate::app::AppState;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin)).insert_state(AppState::FrontEnd)
+            .add_systems(Startup, spawn_roots).init_resource::<Theme>().add_systems(Update, raise_outside_a_match);
+        for (state, over) in [(AppState::FrontEnd, true), (AppState::InGame, false), (AppState::FrontEnd, true)] {
+            app.world_mut().resource_mut::<NextState<AppState>>().set(state);
+            app.update();
+            let z = app.world_mut().query_filtered::<&GlobalZIndex, With<NoticeRoot>>().single(app.world()).unwrap().0;
+            assert_eq!(z > crate::ui::admirals_log::LOG_Z, over, "{state:?}: {z}");
+        }
     }
 
     #[test]

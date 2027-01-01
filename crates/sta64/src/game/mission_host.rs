@@ -55,9 +55,8 @@
 //! sim time and while a bridge scene plays ([`MissionMovieLog::busy`], with a limit), then writes
 //! [`LeaveMatch`]. Back at the front end [`finish_mission`] records the result
 //! ([`Campaigns::finish`](crate::frontend::campaign::Campaigns::finish): progress, saved) and opens
-//! the debrief; under a stock look, which has no such screen, the campaign's mission list with the
-//! next mission picked (a lost one again after a loss), or the campaigns after the last mission, with
-//! the Admiral's Log over it where the game has one. F10 before the end abandons the mission: a loss, progress unchanged. A mission
+//! the debrief; a stock look has no such screen and goes back to Single Player, under the Admiral's
+//! Log (the Armada II family), or to the campaign's mission list (Armada I). F10 before the end abandons the mission: a loss, progress unchanged. A mission
 //! whose script does not load never reaches `InGame` and goes back to the mission list.
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -629,9 +628,10 @@ fn run_mission(
 
 /// Back at the front end: record what happened and open the debrief (or the list, when the
 /// mission never started). Under a stock look there is no debrief: Armada II shows the Admiral's Log
-/// (it opens itself over the screen chosen here) and its Done leads back to the campaigns (measured);
-/// the list with the next mission picked is STA64's shorter way. INTERIM for Armada I, whose screens
-/// after a mission were not measured. Takes the mission's resources and what it left on the screen down.
+/// (it opens itself over the screen chosen here) and its Done leads back to Single Player (measured after
+/// a win; INTERIM after a loss), where the campaign's card picks the mission that follows. INTERIM for
+/// Armada I, whose screens after a mission were not measured: the mission list with that mission picked,
+/// Single Player after a campaign's last. Takes the mission's resources and what it left on the screen down.
 #[allow(clippy::too_many_arguments)]
 fn finish_mission(
     run: Option<Res<MissionRun>>,
@@ -685,6 +685,7 @@ fn finish_mission(
         Some(_) => RunResult::Lost,
         None => RunResult::Abandoned,
     };
+    let armada_ii = campaigns.book.layout == sta_mission::campaign::ShellLayout::Armada2;
     let stock = config.is_some_and(|c| crate::frontend::campaign::stock_modal(profile.as_deref(), c.layout));
     let Some(debrief) = campaigns.finish_blocked(&run.campaign, run.mission, result, run.blocked.clone()) else {
         next.set(Screen::Missions);
@@ -702,6 +703,7 @@ fn finish_mission(
         notices.write(Notice::new(Severity::Bad, format!("Progress could not be saved: {why}")));
     }
     next.set(match debrief.transition {
+        _ if armada_ii => Screen::SinglePlayer,
         sta_mission::campaign::Transition::CampaignComplete { .. } => Screen::SinglePlayer,
         _ => Screen::Missions,
     });

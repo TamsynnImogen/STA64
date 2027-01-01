@@ -250,75 +250,118 @@ fn winning_the_last_mission_completes_the_campaign_and_opens_the_next() {
     assert!(campaigns(&app).is_open("klingon"));
 }
 
-/// Under a stock look there is no debrief screen: the list with the next mission, the same one after a loss or a
-/// mission left, the campaigns after the last.
-#[test]
-fn under_a_stock_look_a_missions_end_leads_back_to_the_list_with_the_next_mission() {
+/// Play a federation mission to its end (or leave it at once), back to the settled front end.
+fn play_through(app: &mut App, mission: usize, leave: bool) {
+    app.world_mut().write_message(crate::frontend::campaign::StartMission { campaign: "federation".into(), mission });
+    until(app, 300, |a| state(a) == AppState::InGame);
+    if leave {
+        app.world_mut().write_message(LeaveMatch);
+    }
+    until(app, 200, |a| state(a) == AppState::FrontEnd);
+    settle(app, 4);
+}
+
+const STOCK_LOOKS: [crate::shared::ui_profile::UiProfile; 3] = {
     use crate::shared::ui_profile::UiProfile;
-    let play = |app: &mut App, mission: usize, leave: bool| {
-        app.world_mut().write_message(crate::frontend::campaign::StartMission { campaign: "federation".into(), mission });
-        until(app, 300, |a| state(a) == AppState::InGame);
-        if leave {
-            app.world_mut().write_message(LeaveMatch);
-        }
-        until(app, 200, |a| state(a) == AppState::FrontEnd);
-        settle(app, 4);
-    };
-    for look in [UiProfile::Armada1, UiProfile::Armada2, UiProfile::FleetOps] {
-        let mut lost = app(fixture(false, None));
-        lost.insert_resource(look);
-        settle(&mut lost, 4);
-        play(&mut lost, 0, false);
-        play(&mut lost, 1, false);
+    [UiProfile::Armada1, UiProfile::Armada2, UiProfile::FleetOps]
+};
+
+/// An app under a stock look whose campaigns follow `layout`'s shell.
+fn stock_app(mut campaigns: Campaigns, layout: sta_mission::campaign::ShellLayout, look: crate::shared::ui_profile::UiProfile) -> App {
+    campaigns.book.layout = layout;
+    let mut app = app(campaigns);
+    app.insert_resource(look);
+    settle(&mut app, 4);
+    app
+}
+
+/// Armada I's campaigns under a stock look: the list with the next mission, the same one after a loss or a
+/// mission left, Single Player after the campaign's last.
+#[test]
+fn a_missions_end_in_armada_i_leads_back_to_the_list_with_the_mission_that_follows() {
+    use sta_mission::campaign::ShellLayout::Armada1;
+    for look in STOCK_LOOKS {
+        let mut lost = stock_app(fixture(false, None), Armada1, look);
+        play_through(&mut lost, 0, false);
+        play_through(&mut lost, 1, false);
         assert_eq!(campaigns(&lost).debrief.as_ref().unwrap().result, RunResult::Lost);
         assert_eq!((screen(&lost), campaigns(&lost).mission), (Screen::Missions, 1), "{look:?}: lost, the same mission again");
-        let mut app = app(fixture(true, None));
-        app.insert_resource(look);
-        settle(&mut app, 4);
-        play(&mut app, 0, true);
+        let mut app = stock_app(fixture(true, None), Armada1, look);
+        play_through(&mut app, 0, true);
         assert_eq!((screen(&app), campaigns(&app).campaign.as_deref(), campaigns(&app).mission), (Screen::Missions, Some("federation"), 0), "{look:?}: left");
-        play(&mut app, 0, false);
-        assert_eq!(campaigns(&app).debrief.as_ref().unwrap().result, RunResult::Won);
+        play_through(&mut app, 0, false);
         assert_eq!((screen(&app), campaigns(&app).mission), (Screen::Missions, 1), "{look:?}: won, the next mission is picked");
         assert!(has(&mut app, CampaignAct::Row(1)) && has(&mut app, CampaignAct::Start), "{look:?}: and can be started");
-        play(&mut app, 1, false);
+        play_through(&mut app, 1, false);
         assert_eq!(screen(&app), Screen::SinglePlayer, "{look:?}: the campaign is complete");
         assert!(campaigns(&app).is_open("klingon"));
     }
 }
 
-/// The Armada II family's Admiral's Log stands over that list; the key that closes it does not leave the list too.
+/// The Armada II family's campaigns under a stock look: always Single Player, where the campaign's card opens
+/// the list with the mission that follows picked, also when that is not the furthest one.
 #[test]
-fn closing_the_admirals_log_after_a_mission_leaves_the_stock_mission_list_up() {
+fn a_missions_end_in_armada_ii_leads_back_to_single_player_and_the_card_picks_the_mission_that_follows() {
+    use sta_mission::campaign::ShellLayout::Armada2;
+    for look in STOCK_LOOKS {
+        let mut app = stock_app(fixture(false, None), Armada2, look);
+        let picked = |app: &mut App| {
+            assert_eq!(screen(app), Screen::SinglePlayer, "{look:?}");
+            press(app, CampaignAct::Card(1));
+            assert_eq!(screen(app), Screen::Missions, "{look:?}");
+            campaigns(app).mission
+        };
+        play_through(&mut app, 0, false);
+        assert_eq!(picked(&mut app), 1, "{look:?}: won, the next mission");
+        play_through(&mut app, 1, false);
+        assert_eq!(campaigns(&app).debrief.as_ref().unwrap().result, RunResult::Lost);
+        assert_eq!(picked(&mut app), 1, "{look:?}: lost, the same mission");
+        play_through(&mut app, 0, true);
+        assert_eq!(campaigns(&app).progress.state("federation").reached, 1);
+        assert_eq!(picked(&mut app), 0, "{look:?}: left, the same mission, not the furthest");
+    }
+}
+
+/// The Armada II family's Admiral's Log comes up over Single Player by itself, and what the player has to know
+/// about the mission's end is readable over it.
+#[test]
+fn the_admirals_log_after_a_mission_stands_over_single_player_and_under_the_notices() {
     use crate::shared::ui_profile::UiProfile;
-    use crate::ui::admirals_log::{AdmiralsLog, AdmiralsLogPlugin};
-    let mut app = app(fixture(false, None));
-    app.add_plugins(AdmiralsLogPlugin).insert_resource(UiProfile::Armada2).init_resource::<ButtonInput<KeyCode>>();
-    settle(&mut app, 4);
-    // The log is the Armada II family's: content of that game, without classes.
-    let content = std::sync::Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Sta2Classic).build().unwrap());
-    app.world_mut().resource_mut::<ScreenData>().content = content.clone();
-    app.world_mut().write_message(crate::frontend::campaign::StartMission { campaign: "federation".into(), mission: 0 });
-    until(&mut app, 60, |a| state(a) == AppState::Loading);
-    app.insert_resource(crate::sim_link::ContentRes(content));
-    until(&mut app, 300, |a| state(a) == AppState::InGame);
-    until(&mut app, 200, |a| state(a) == AppState::FrontEnd);
-    settle(&mut app, 4);
-    assert!(app.world().resource::<AdmiralsLog>().is_open(), "the log comes up by itself");
-    assert_eq!(screen(&app), Screen::Missions);
-    let escape = |app: &mut App| {
+    use crate::ui::admirals_log::{AdmiralsLog, AdmiralsLogPlugin, LOG_Z};
+    use crate::ui::notices::{NoticePlugin, NoticeRoot, Notices};
+    let dir = temp_dir("unsaved");
+    // The folder of the progress file is a file: nothing can be written there.
+    std::fs::write(dir.join("taken"), b"").unwrap();
+    let gap = "local gap = NoSuchBinding.x\nMMM.register(function(t) if t >= 0.2 then Mission:finish(false, 0) end end)\n";
+    for (said, script) in [("Progress could not be saved", "MMM.register(function(t) if t >= 0.2 then Mission:finish(true, 0) end end)\n"), ("not counted as a loss", gap)] {
+        let mut cs = with_first_script(script, false);
+        if script != gap {
+            cs.store = crate::frontend::campaign::ProgressStore::in_dir(&dir.join("taken"), &cs.book);
+        }
+        let mut app = app(cs);
+        app.add_plugins((AdmiralsLogPlugin, NoticePlugin)).insert_resource(UiProfile::Armada2);
+        settle(&mut app, 4);
+        // The log is the Armada II family's: content of that game, without classes.
+        let content = std::sync::Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Sta2Classic).build().unwrap());
+        app.world_mut().resource_mut::<ScreenData>().content = content.clone();
+        app.world_mut().write_message(crate::frontend::campaign::StartMission { campaign: "federation".into(), mission: 0 });
+        until(&mut app, 60, |a| state(a) == AppState::Loading);
+        app.insert_resource(crate::sim_link::ContentRes(content));
+        until(&mut app, 300, |a| state(a) == AppState::InGame);
+        until(&mut app, 200, |a| state(a) == AppState::FrontEnd);
+        settle(&mut app, 4);
+        assert!(app.world().resource::<AdmiralsLog>().is_open(), "the log comes up by itself");
+        assert_eq!(screen(&app), Screen::SinglePlayer);
+        let shown: Vec<String> = app.world().resource::<Notices>().active.iter().map(|n| n.text.clone()).collect();
+        assert!(shown.iter().any(|t| t.contains(said)), "{said}: {shown:?}");
+        let z = app.world_mut().query_filtered::<&GlobalZIndex, With<NoticeRoot>>().single(app.world()).unwrap().0;
+        assert!(z > LOG_Z, "the notices stand over the log: {z}");
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
-        app.update();
-        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-        keys.release(KeyCode::Escape);
-        keys.clear();
-        settle(app, 3);
-    };
-    escape(&mut app);
-    assert!(!app.world().resource::<AdmiralsLog>().is_open());
-    assert_eq!((screen(&app), campaigns(&app).mission), (Screen::Missions, 1), "the list with the next mission");
-    escape(&mut app);
-    assert_eq!(screen(&app), Screen::SinglePlayer, "the next press is the list's own Cancel");
+        settle(&mut app, 2);
+        assert!(!app.world().resource::<AdmiralsLog>().is_open());
+        assert_eq!(screen(&app), Screen::SinglePlayer, "Escape closes the log only");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

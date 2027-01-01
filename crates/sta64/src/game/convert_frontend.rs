@@ -312,9 +312,8 @@ pub fn keep_place(new: &mut Campaigns, old: &Campaigns) {
     if new.book.digest() != old.book.digest() {
         return;
     }
-    new.progress = old.progress.clone();
+    new.keep_played(old);
     new.load_warning = old.load_warning.clone();
-    new.debrief = old.debrief.clone();
     if let Some(c) = old.campaign.as_deref().and_then(|id| new.book.campaign(id)) {
         let last = c.missions.len().saturating_sub(1);
         new.campaign = Some(c.id.clone());

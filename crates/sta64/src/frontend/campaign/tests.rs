@@ -93,6 +93,22 @@ pub(crate) fn temp_dir(tag: &str) -> PathBuf {
 // The model
 // ---------------------------------------------------------------------------
 
+/// A save can lie further on than the stored progress (made under another user's or a lost progress file).
+#[test]
+fn the_end_of_a_mission_beyond_the_stored_progress_picks_no_locked_mission() {
+    for result in [RunResult::Lost, RunResult::Abandoned] {
+        let mut cs = fixture(true, None);
+        assert_eq!(cs.state("federation", 1), MissionState::Locked);
+        cs.finish("federation", 1, result);
+        assert_eq!(cs.mission, 0, "{result:?}");
+    }
+    let mut cs = fixture(true, None);
+    cs.book.campaigns.iter_mut().find(|c| c.id == "federation").unwrap().missions.extend_from_within(..);
+    cs.finish("federation", 1, RunResult::Won);
+    assert_eq!(cs.state("federation", 2), MissionState::Locked);
+    assert_eq!(cs.mission, 0, "won: the next one is locked, the furthest open one is picked");
+}
+
 #[test]
 fn locked_unlocked_and_blocked_follow_the_book_and_the_progress() {
     let cs = fixture(false, None);
