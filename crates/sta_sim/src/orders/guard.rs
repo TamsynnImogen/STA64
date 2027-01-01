@@ -19,7 +19,7 @@
 //! - When the order is given, the guard stores an offset ([`Job::Guard`]): the direction from
 //!   the ward to the guard, as long as the larger of a multiple of the two radii and the
 //!   rules file's `FORMATION_SPACING`. It is never re-expressed afterwards.
-//! - Its enemy, every tick: the ward's attacker when the ward took an enemy hit within
+//! - Its enemy, every tick: who hit the ward last when the ward took an enemy hit within
 //!   [`ATTACKER_WINDOW`], else what an idle craft would pick in its weapon reach. It fires at that
 //!   enemy without an attack order, so it never chases it.
 //! - Radii are the engine's class radii, and distances run between the middles of the shapes they
@@ -38,13 +38,18 @@
 //!   else on its position. That point takes the `avoidanceClass` follow
 //!   branch ([`crate::avoid::goal::guard_station`]): inside a stopped outsider it is displaced
 //!   while the ward moves and the guard is held (no new steering) while the ward is idle.
+//!   A held guard that makes no headway toward the target it has for [`crate::watchdog::REPLAN`]
+//!   rests where it is until the station is free or the ward moves on (STA64's own).
 //! - Roots only: the order is dropped when the ward is not in its team's sight.
 //!
-//! Not modelled: an AI fleet's guard flying its formation slot, the ward's wormhole transit,
-//! the guard's own fleet orientation, special weapons. INTERIM (STA64's own): the ward's
-//! attacker is the nearest enemy aiming at or ordered to attack the ward (STA64 keeps no
-//! last-attacker record); the guard flies at its own speed (the original scales it from the
-//! ward's speed as formation followers do), and turns toward an enemy at its own turn rate.
+//! A guard whose ward goes into a wormhole takes the same gate (`crate::wormholes`, "Escorts").
+//!
+//! While the ward is on its way, a guard that keeps station and is ahead of its place there flies at a share of the
+//! ward's speed, as a follower in a formation does ([`crate::group::pace::follower_share`]; that the original scales
+//! it by the ward's speed: read from the executable, static); one behind its place catches up at its own speed.
+//!
+//! Not modelled: an AI fleet's guard flying its formation slot, the guard's own fleet orientation, special weapons.
+//! INTERIM (STA64's own): the guard turns toward an enemy at its own turn rate.
 //!
 //! **Wards that are replaced** ([`Sim::ward_successor`]). When the ward is no live craft, the
 //! Fleet Operations hooks look for the craft that goes on under its log entry, which a
@@ -118,6 +123,8 @@ pub(crate) struct GuardTick {
     pub(crate) fire: Vec<(EntityId, EntityId)>,
     /// Guards near their far point with an enemy: they only turn toward it.
     pub(crate) face: Vec<(EntityId, EntityId)>,
+    /// Top speeds of guards that are ahead of their station beside a ward on its way.
+    pub(crate) pace: Vec<(EntityId, Fixed)>,
 }
 
 /// Armada I: how far past [`A1_SPACING`] the guard may drift before it flies back, and how far
@@ -169,7 +176,7 @@ impl Sim {
     }
 
     /// The ward an order names, or the one that goes on in its place when it is gone.
-    pub(super) fn current_ward(&self, ward: EntityId) -> EntityId {
+    pub(crate) fn current_ward(&self, ward: EntityId) -> EntityId {
         if self.live_ward(ward).is_some() { ward } else { self.ward_successor(ward).unwrap_or(ward) }
     }
 
@@ -240,6 +247,11 @@ impl Sim {
         if let Some(e) = enemy {
             self.scripted.guard_tick.fire.push((id, e));
         }
+        if self.wormhole_transit.ahead.contains_key(&id) {
+            // Through a gate the ward has yet to pass: it waits on the far side (`crate::wormholes`).
+            self.set_target(id, None);
+            return;
+        }
         let enemy_at = enemy.and_then(|e| self.units.get(e)).map(|e| object_centre(db, e));
         let reach = self.class_radius(u.def) + self.class_radius(w.def) + Fixed::from_int(FAR_MARGIN);
         let (u_at, w_at) = (object_centre(db, &u), object_centre(db, &w));
@@ -281,9 +293,23 @@ impl Sim {
             }
             None => Some(station),
         };
-        // Held: no new steering, the target it had stays (the original ignores the result).
-        if let Some(point) = point {
-            self.set_target(id, Some(point));
+        match point {
+            Some(point) => self.set_target(id, Some(point)),
+            // Held: no new steering, the target it had stays (the original ignores the result). STA64's own: without
+            // headway it rests where it is until its ward or the object goes, before the stuck-order watch acts.
+            None => {
+                if u.target.is_some_and(|goal| self.watchdog.idle(id, goal, self.clock) >= crate::watchdog::REPLAN) {
+                    self.set_target(id, None);
+                }
+            }
+        }
+        if self.on_plain_move(&w) {
+            let now = Vec3 { x: w_at.x + turned.x, y: w_at.y, z: w_at.z + turned.z };
+            let ahead = (u_at.x - now.x) * w.heading.0 + (u_at.z - now.z) * w.heading.1;
+            if let Some(share) = crate::group::pace::follower_share(ahead, w.stats.path_lead) {
+                let ward_speed = self.groups.of_entity(ward).map_or(w.stats.max_speed, |g| g.min_cruise_speed.min(w.stats.max_speed));
+                self.scripted.guard_tick.pace.push((id, ward_speed * share));
+            }
         }
     }
 
@@ -299,13 +325,8 @@ impl Sim {
         let ok = |t: &Entity| targeting::candidate(db, u, t, dip, &self.perception, seen, None, derelicts) && !self.marked_for(u, t) && !self.nebula_hides(db, u, t);
         let hit = self.alerts.since_hit(w.id, self.clock).is_some_and(|age| age < ATTACKER_WINDOW);
         if hit {
-            // INTERIM: STA64 keeps no last-attacker record; the nearest enemy aiming at the ward
-            // or ordered to attack it stands in for it. Saved state only (a fire target of the
-            // previous tick is not saved, so a loaded sim would pick otherwise).
-            let attacker = self.units.iter()
-                .filter(|t| matches!(t.kind, EntityKind::Craft | EntityKind::Station) && t.id != w.id)
-                .filter(|t| (self.alerts.aim_of(t.id) == Some(w.id) || self.weapons.attack_of(t.id) == Some(w.id)) && ok(t))
-                .min_by_key(|t| (flat(w.pos, t.pos), t.id));
+            let attacker = self.engagement.hit_of(w.id).and_then(|(_, by)| self.units.get(by))
+                .filter(|t| matches!(t.kind, EntityKind::Craft | EntityKind::Station) && t.id != w.id && ok(t));
             if let Some(t) = attacker {
                 return Some(t.id);
             }

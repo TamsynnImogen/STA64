@@ -19,6 +19,17 @@ pub(crate) enum PaceCap {
     MaxSpeeds { impulse: Option<Fixed>, warp: Option<Fixed> },
 }
 
+/// The share of its leader's speed at which a follower `ahead` of its place flies: 1 at the place, falling to a fifth
+/// one leader lead (`path_lead`) ahead of it. `None` behind the place, where it catches up at its own speed.
+pub(crate) fn follower_share(ahead: Fixed, path_lead: Fixed) -> Option<Fixed> {
+    if ahead < Fixed::ZERO {
+        return None;
+    }
+    let lead = path_lead.max(crate::kinematics::arrive_distance());
+    let f = (Fixed::ONE - ahead / lead).max(Fixed::ZERO).min(Fixed::ONE);
+    Some(Fixed::from_f64(0.8) * f + Fixed::from_f64(0.2))
+}
+
 impl Sim {
     pub(crate) fn is_group_member_warping(&self, u: &crate::Entity) -> bool {
         (self.warp_allowed() && self.scripted.is_warp(u.id) && u.stats.warp_speed > u.stats.max_speed)
@@ -64,9 +75,6 @@ impl Sim {
         }
         let rules = self.group_rules();
         let slowdown = rules.leader_slowdown.max(Fixed::ZERO);
-        let arrive_floor = crate::kinematics::arrive_distance();
-        let scale_8 = Fixed::from_f64(0.8);
-        let floor_2 = Fixed::from_f64(0.2);
         let mut out = Vec::new();
 
         for g in &self.groups.groups {
@@ -91,7 +99,6 @@ impl Sim {
             if g.mode != MoveMode::Formation {
                 continue;
             }
-            let lead = leader_u.stats.path_lead.max(arrive_floor);
             let leader_offset = g.leader_member().offset;
             let fwd = leader_u.heading;
 
@@ -123,9 +130,7 @@ impl Sim {
                 let dx = u.pos.x - slot_now.x;
                 let dz = u.pos.z - slot_now.z;
                 let ahead = dx * fwd.0 + dz * fwd.1;
-                if ahead >= Fixed::ZERO {
-                    let f = (Fixed::ONE - ahead / lead).max(Fixed::ZERO).min(Fixed::ONE);
-                    let factor = scale_8 * f + floor_2;
+                if let Some(factor) = follower_share(ahead, leader_u.stats.path_lead) {
                     let warping = self.is_group_member_warping(u);
                     let impulse = (!warping).then(|| (leader_speed * factor).max(Fixed::ZERO));
                     let in_warp = self.approach_warp.phase(u.id) == Some(crate::movement::approach::IN_WARP);

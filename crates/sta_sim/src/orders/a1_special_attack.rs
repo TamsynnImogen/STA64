@@ -429,7 +429,7 @@ impl Sim {
         let switch_off = refire && self.a2_special_in_reach(db, id, slot, target);
         if (!refire || switch_off)
             && self.commanded_a2_special(db, player, id, slot, target)
-                .or_else(|| self.order_a1_special(db, player, id, slot, target)) == Some(true)
+                .or_else(|| self.commanded_a1_special(db, player, id, slot, target)) == Some(true)
         {
             self.finish_a1_special_attack(id);
             if switch_off {

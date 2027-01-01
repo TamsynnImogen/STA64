@@ -215,7 +215,7 @@ fn a_whole_state_digest_with_a_guard_is_pinned() {
     assert_eq!(sim.digest(), PINNED_DIGEST);
 }
 
-const PINNED_DIGEST: u64 = 0x551b_dadb_c7d2_95ef;
+const PINNED_DIGEST: u64 = 0x3b0d_4011_b1fe_1d8a;
 
 // ---- Armada I (#1474): the rule measured on the original; the numbers are authored.
 

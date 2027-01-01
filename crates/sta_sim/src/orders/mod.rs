@@ -313,6 +313,8 @@ impl Scripted {
                 *radius > Fixed::ZERO && *radius <= Fixed::from_int(1_000_000) && explored.windows(2).all(|w| w[0] < w[1])
             }
             Job::A1Scout(job) => job.valid(),
+            // A forged far one would overflow the station's place.
+            Job::Guard { offset, .. } => [offset.x, offset.y, offset.z].iter().all(|c| c.abs() <= Fixed::from_int(1_000_000)),
             _ => true,
         };
         if !rows.iter().all(|(_, j)| sane(j)) {
