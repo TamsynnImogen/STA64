@@ -1442,7 +1442,7 @@ fn draw_panel(
                         row += 1;
                     }
                     if !c.notes.is_empty() {
-                        list.spawn((Node { grid_column: GridPlacement::start(3), grid_row: GridPlacement::start(row), min_width: Val::Px(0.0), flex_direction: FlexDirection::Column, ..default() }, children![text(c.notes.clone(), theme.text_size, op::LIST_COLOUR)]));
+                        list.spawn((Node { grid_column: GridPlacement::start(3), grid_row: GridPlacement::start(row), min_width: Val::Px(0.0), flex_direction: FlexDirection::Column, ..default() }, ListNotes, children![text(c.notes.clone(), theme.text_size, op::LIST_COLOUR)]));
                     }
                 });
             } else if c.message.is_none() && !c.lines.is_empty() {
@@ -1518,13 +1518,15 @@ fn draw_panel(
 /// right edge, as a grid of the mark column (as wide as the wider mark), the gap that puts the text column at that
 /// width plus [`crate::ui::objectives_panel::LIST_TEXT_AFTER_MARK`] from the panel's left edge, and the text column.
 fn a2_list_node(l: &ObjectivesLayout, lx: &dyn Fn(f32) -> Val, ty: &dyn Fn(f32) -> Val, wd: &dyn Fn(f32) -> Val) -> Node {
-    use crate::ui::objectives_panel::{LIST_MARK_X, LIST_TEXT_AFTER_MARK};
+    use crate::ui::objectives_panel::{LIST_MARK_X, LIST_SPACE, LIST_TEXT_AFTER_MARK};
+    let unit = l.canvas.0 / LIST_SPACE;
+    let mark_x = LIST_MARK_X * unit;
     let top = l.header[1] + l.header[3];
-    let width = (l.header[0] + l.header[2] - LIST_MARK_X).max(1.0);
-    let gap = LIST_TEXT_AFTER_MARK - LIST_MARK_X;
+    let width = (l.header[0] + l.header[2] - mark_x).max(1.0);
+    let gap = (LIST_TEXT_AFTER_MARK - LIST_MARK_X) * unit;
     Node {
         position_type: PositionType::Absolute,
-        left: lx(LIST_MARK_X),
+        left: lx(mark_x),
         top: ty(top),
         width: wd(width),
         display: Display::Grid,
@@ -1544,9 +1546,13 @@ struct ListLineProbe;
 #[derive(Component)]
 struct ListEntry;
 
+/// The notes after the Armada II family's objective list: they stand one more such gap below the last entry.
+#[derive(Component)]
+struct ListNotes;
+
 /// Space the list entries by the default font's height as last laid out (a frame after the list is drawn or the
 /// font changes).
-fn space_list_entries(mut last_height: Local<Option<f32>>, probe: Query<&ComputedNode, With<ListLineProbe>>, mut entries: Query<&mut Node, With<ListEntry>>) {
+fn space_list_entries(mut last_height: Local<Option<f32>>, probe: Query<&ComputedNode, With<ListLineProbe>>, mut entries: Query<&mut Node, With<ListEntry>>, mut notes: Query<&mut Node, (With<ListNotes>, Without<ListEntry>)>) {
     // A freshly spawned probe reports zero until layout runs. During a resize
     // every frame can have a new probe, so keep the last logical height.
     if let Some(height) = probe.iter().map(|n| n.size().y * n.inverse_scale_factor()).find(|h| h.is_finite() && *h > 0.0) {
@@ -1557,6 +1563,11 @@ fn space_list_entries(mut last_height: Local<Option<f32>>, probe: Query<&Compute
     for mut n in &mut entries {
         if n.margin.bottom != want {
             n.margin.bottom = want;
+        }
+    }
+    for mut n in &mut notes {
+        if n.margin.top != want {
+            n.margin.top = want;
         }
     }
 }
@@ -3230,7 +3241,7 @@ mod tests {
         /// fixed colour while its mark stays white; a failed one shows as open.
         #[test]
         fn the_armada_ii_list_has_fixed_columns_fixed_colours_and_no_failed_state() {
-            use crate::ui::objectives_panel::{LIST_COLOUR, LIST_COMPLETE_COLOUR, LIST_MARK_X, LIST_TEXT_AFTER_MARK};
+            use crate::ui::objectives_panel::{LIST_COLOUR, LIST_COMPLETE_COLOUR};
             let (vfs, _t) = art_install();
             let mut app = stock_app(CFG, 4.0 / 3.0, UiProfile::Armada2, Some(vfs));
             let obj = [
@@ -3244,15 +3255,17 @@ mod tests {
             app.update();
             // The panel of CFG is 400 units wide; the heading ends at 20 + 360.
             let g = grid_list(&mut app);
-            let width = 380.0 - LIST_MARK_X;
-            assert!((pct(g.left) - LIST_MARK_X / 400.0 * 100.0).abs() < 1e-3 && (pct(g.width) - width / 400.0 * 100.0).abs() < 1e-3, "{g:?}");
+            // The offsets count on a canvas 1600 wide; this one is 800: 15 and 21 are 7.5 and 10.5.
+            let width = 380.0 - 7.5;
+            assert!((pct(g.left) - 7.5 / 400.0 * 100.0).abs() < 1e-3 && (pct(g.width) - width / 400.0 * 100.0).abs() < 1e-3, "{g:?}");
             assert!((pct(g.top) - 230.0 / 300.0 * 100.0).abs() < 1e-3, "below the heading: {g:?}");
             assert_eq!(g.grid_template_columns.len(), 3);
-            assert_eq!(g.grid_template_columns[1], GridTrack::percent((LIST_TEXT_AFTER_MARK - LIST_MARK_X) / width * 100.0));
+            assert_eq!(g.grid_template_columns[1], GridTrack::percent(3.0 / width * 100.0));
             assert_eq!(colour_of(&mut app, "Find"), [LIST_COLOUR]);
             assert_eq!(colour_of(&mut app, "Hold"), [LIST_COMPLETE_COLOUR]);
             assert_eq!(colour_of(&mut app, "Lose"), [LIST_COLOUR], "no failed state");
             assert_eq!(colour_of(&mut app, "HINT: hold."), [LIST_COLOUR]);
+            assert_eq!(app.world_mut().query::<&ListNotes>().iter(app.world()).count(), 1);
             // One shown "[X]" (and the hidden measuring one), the open marks of the other two (and the hidden one).
             assert_eq!(colour_of(&mut app, "[X]"), [LIST_COLOUR; 2]);
             assert_eq!(colour_of(&mut app, "[  ]").len(), 3);
@@ -3301,6 +3314,10 @@ mod tests {
             let entry = app.world_mut().spawn((Node::default(), ListEntry)).id();
             app.update();
             assert_eq!(app.world().get::<Node>(entry).unwrap().margin.bottom, Val::Px(20.0 * 0.5 * crate::ui::objectives_panel::LIST_SPACING_LINES));
+            let notes = app.world_mut().spawn((Node::default(), ListNotes)).id();
+            app.update();
+            let node = app.world().get::<Node>(notes).unwrap();
+            assert_eq!((node.margin.top, node.margin.bottom), (Val::Px(5.0), Val::ZERO), "the notes one more half line below the list");
         }
 
         /// Both headings show whenever the objectives do: with no briefing text, with no objectives, and after a text

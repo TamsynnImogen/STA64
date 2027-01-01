@@ -20,13 +20,18 @@
 //! - Glyph texels are sampled nearest only when the chosen size equals the target, linear
 //!   otherwise (clamp to edge). Measured in one frame, matching the executable (static).
 //! - No drop shadow on HUD readouts. Measured on two frames.
+//! - Texels are those of the font's picture, in every rule of the family: where the picture is larger than the
+//!   reference size its table counts in, the glyphs are larger than the table's numbers by as much
+//!   ([`picture_space`](crate::render::sprite_font::picture_space), also for where they are on the picture). Measured
+//!   in Roots at three window sizes; for Armada II, which has the same text routine (static), no installed font shows it.
 //!
 //! The Fleet Operations engines (profiles `Fo3`, `FleetOps4` and `Fo4`) have their own rule beside it
 //! ([`FontRule::Roots`]), the engine's font setup replaced by the install's hook, the same in all three.
-//! Read from the executables, static; not seen on screen:
+//! Read from the executables, static; Roots also seen on screen at three window sizes:
 //! - the default role asks for a smaller base size, and an extra, smaller role (a fourth set,
 //!   [`StockRole::Small`]) is added; title and big keep the stock base sizes;
-//! - a glyph draws at one texel per physical pixel on both axes, whatever the font's tier;
+//! - a glyph draws at one texel of its picture per physical pixel on both axes, whatever the font's tier. Measured in
+//!   Roots: text does not grow with the window beyond the step from one font to the next;
 //! - a role font is always sampled linear: under the material `wormhole` at its exact size, under `interface`
 //!   at any other, and the hooks filter both ([`FontRule::filters_interface`]).
 //!
@@ -163,6 +168,15 @@ impl FontRule {
         }
     }
 
+    /// Whether the engine draws a font by the size of its picture rather than by its table's numbers, which differ
+    /// where a mod ships a finer picture (see the module doc). Not measured for Armada I, which keeps the numbers.
+    pub const fn draws_picture_texels(self) -> bool {
+        match self {
+            Self::Stock | Self::Roots => true,
+            Self::Armada1 => false,
+        }
+    }
+
     /// Whether `stem` (lower case) belongs to one of this rule's role sets.
     pub fn is_role_set(self, stem: &str) -> bool {
         stem.starts_with(STOCK_FONT_PREFIX) || (self == Self::Roots && stem.starts_with(ROOTS_SMALL_PREFIX))
@@ -254,7 +268,7 @@ pub fn effective_width(fit: HudFit, canvas_w: f32, window_w: f32) -> f32 {
     }
 }
 
-/// The glyph scale per axis (physical px per texel) for a font of tier `tier`. Stock: the HUD canvas's own
+/// The glyph scale per axis (physical px per texel of the font's picture) for a font of tier `tier`. Stock: the HUD canvas's own
 /// scale against the 1600x1200 space times `1600 / tier`, `canvas` being the HUD rectangle's
 /// size in physical px. Roots: one texel per physical pixel, whatever the tier. Armada I: the canvas
 /// against its base screen. `sheet` is the layout file's own canvas: the space has its shape, so a sheet that is
