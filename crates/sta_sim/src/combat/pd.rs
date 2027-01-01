@@ -387,7 +387,7 @@ impl Pd {
                 }
                 if feats.pd_energy || laser {
                     self.energy_cycle(
-                        u.id, i, w, cycle, feats.pd_debt_timer, u, units, teams, shots, specials, (&reaches, &node_at), || ammunition.spend(u, def, w.ammunition_cost), rng, events,
+                        u.id, i, w, cycle, feats.pd_debt_timer, u, units, teams, shots, specials, Reach { at: &reaches, node: &node_at }, || ammunition.spend(u, def, w.ammunition_cost), rng, events,
                     );
                     continue;
                 }
@@ -569,8 +569,7 @@ impl Pd {
         teams: crate::relations::Diplomacy<'_>,
         shots: &mut Vec<Shot>,
         specials: &mut Specials,
-        // Whether the weapon reaches a shot there, and from which node.
-        (reaches, node_at): (&dyn Fn(sta_core::Vec3) -> bool, &dyn Fn(sta_core::Vec3) -> Option<u16>),
+        reach: Reach<'_>,
         mut spend: impl FnMut() -> bool,
         rng: &mut Rng,
         events: &mut Vec<SimEvent>,
@@ -593,7 +592,7 @@ impl Pd {
             || !(debt || fixed_reload) || m.timer <= Fixed::ZERO,
             |c| c.tick >= m.ready,
         ) {
-            let Some(k) = Self::nearest(u, units, teams, shots, reaches) else { break };
+            let Some(k) = Self::nearest(u, units, teams, shots, reach.at) else { break };
             if !spend() { break; }
             let s = shots.remove(k);
             if let Some(cycle) = &mut cycle {
@@ -610,13 +609,22 @@ impl Pd {
                 hardpoint: i as u8,
                 target: Target::Point(s.pos),
             });
-            events.extend(SimEvent::node_of_a_shot_at_a_point(id, w.key, i as u8, node_at(s.pos)));
+            events.extend(SimEvent::node_of_a_shot_at_a_point(id, w.key, i as u8, (reach.node)(s.pos)));
         }
         if empty {
             m.on = false;
             events.push(SimEvent::PointDefenceChanged { id, on: false });
         }
     }
+}
+
+/// What one point defence reaches from where its unit stands.
+#[derive(Clone, Copy)]
+struct Reach<'a> {
+    /// Whether it reaches a shot at that place.
+    at: &'a dyn Fn(sta_core::Vec3) -> bool,
+    /// The listed node it fires from at that place, where the nodes ask the reach.
+    node: &'a dyn Fn(sta_core::Vec3) -> Option<u16>,
 }
 
 /// The row or column of the search grid `offset` from the map's corner lies in: cells of 200 units, taken row by row,

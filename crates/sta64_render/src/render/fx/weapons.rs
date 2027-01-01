@@ -682,7 +682,8 @@ fn shot_rolls(batch: &[&SimEvent]) -> std::collections::BTreeMap<usize, ShotRoll
             SimEvent::Fired { shooter, weapon, hardpoint, target } => {
                 let target = match target {
                     Target::Entity(id) => *id,
-                    Target::Point(_) | Target::None => EntityId::NONE,
+                    // A point, no target, or a kind added later: `ShotNodes` names no unit for it.
+                    _ => EntityId::NONE,
                 };
                 last_fired.insert((*shooter, *weapon, *hardpoint, target), index);
             }

@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// Whether `t` is within the longest regular weapon range of `u`, or a node of such a weapon reaches it (Armada I).
+pub(super) fn guns_reach(db: &ContentDb, u: &Entity, t: &Entity) -> bool {
+    db.unit(u.def).and_then(|d| crate::movement::approach::attack_range(db, d)).is_some_and(|r| flat(u.pos, t.pos).1 <= r)
+        || super::fire_node::a_node_reaches(db, u, t, false) == Some(true)
+}
+
 impl Weapons {
     pub(super) fn guard_target(&self, id: EntityId) -> Option<EntityId> {
         self.guard_fire.binary_search_by_key(&id, |r| r.0).ok().map(|i| self.guard_fire[i].1)
@@ -31,10 +37,10 @@ impl Weapons {
     }
 
     /// Whether `u` is the fire target of `t`: its ordered target or the one it holds, within
-    /// its reach (Armada I).
+    /// its reach or that of one of its nodes (Armada I).
     pub(super) fn fires_at(&self, db: &ContentDb, t: &Entity, u: &Entity, alerts: &crate::alert::Alerts) -> bool {
         (self.attack.get(t.id) == Some(&u.id) || alerts.aim_of(t.id) == Some(u.id))
-            && db.unit(t.def).and_then(|d| crate::movement::approach::attack_range(db, d)).is_some_and(|r| flat(t.pos, u.pos).1 <= r)
+            && guns_reach(db, t, u)
     }
 
     /// The target a mount of `u` shoots at, if any: the ordered one when it
@@ -155,7 +161,13 @@ impl Weapons {
                             && returns(t)
                             && !invalid(t)
                     });
-                    let best = super::targeting::best(db, u, reach, fire, candidates);
+                    let best = if fire {
+                        // Armada I: one that fires at the unit from beyond that range is answered by a node that reaches it.
+                        let answers = |t: &Entity| self.fires_at(db, t, u, alerts) && super::fire_node::a_node_reaches(db, u, t, false) == Some(true);
+                        super::targeting::best_of(db, u, candidates.filter(|t| in_fire_reach(db, u, t, reach) || answers(t)))
+                    } else {
+                        super::targeting::best(db, u, reach, candidates)
+                    };
                     *scored = Some((reach, best.map(|t| t.id)));
                     best
                 }

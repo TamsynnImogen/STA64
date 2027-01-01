@@ -1,12 +1,13 @@
 //! Native combat utility for the stock special weapon classes.
 
-use sta_content::{A1SpecialKind, A2Effect, A2Target, ContentDb, Profile, UnitDef, WeaponDef};
+use sta_content::{A1SpecialKind, A2Effect, A2Target, ContentDb, Profile, WeaponDef};
 use sta_content::stock_special::{Aura, Beam, FieldKind, StockSpecial};
 use sta_core::{Fixed, TICK_HZ, Vec3};
 
 use crate::combat::weapons::sphere_gap;
 use crate::command::{Subsystem, Target};
 use crate::relations::Diplomacy;
+use crate::specials::nodes::{self, Mounted};
 use crate::specials::rules::untargeted_special_asks_reach;
 use crate::specials::{a1, a2};
 use crate::view::{Relation, UnitFlags};
@@ -383,7 +384,7 @@ impl Sim {
         (self.specials.energy_of(unit.id).unwrap_or(max), max)
     }
 
-    pub(super) fn automatic_a1_utility(&self, db: &ContentDb, combat: &Situation<'_>, (def, mount): (&UnitDef, usize), weapon: &WeaponDef, data: sta_content::A1SpecialDef) -> Option<(Fixed, Target)> {
+    pub(super) fn automatic_a1_utility(&self, db: &ContentDb, combat: &Situation<'_>, Mounted { def, mount, weapon }: Mounted<'_>, data: sta_content::A1SpecialDef) -> Option<(Fixed, Target)> {
         use A1SpecialKind::*;
         let armada_one = Choice::of(db.profile()) == Choice::Armada1;
         let enemy_count = || Fixed::from_int(combat.enemies_in(weapon.range).count() as i32);
@@ -407,7 +408,7 @@ impl Sim {
                 combat.ally_support(weapon.range).filter(|target| {
                     a1::target_allowed(weapon, data.kind, target.kind == EntityKind::Craft, Relation::Ally)
                         && crate::combat::hit_roll::valid_target(db, weapon, target)
-                        && super::super::nodes::reaches(db, combat.caster, def, mount, weapon, target.pos, || true)
+                        && nodes::reaches(db, combat.caster, def, mount, weapon, target.pos, || true)
                         && target.hull[0] >= Fixed::from_int(100) && shield_ratio(target, armada_one) < data.shields_returned
                 }).map(|target| (data.shields_returned - shield_ratio(target, armada_one), Target::Entity(target.id))).max_by_key(|(score, target)| {
                     let Target::Entity(id) = target else { unreachable!() };
@@ -427,8 +428,7 @@ impl Sim {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn automatic_a2_utility(&self, db: &ContentDb, combat: &Situation<'_>, (def, mount): (&UnitDef, usize), weapon: &WeaponDef, rule: sta_content::A2SpecialDef, dip: Diplomacy<'_>, rng: &mut crate::Rng) -> Option<(Fixed, Target)> {
+    pub(super) fn automatic_a2_utility(&self, db: &ContentDb, combat: &Situation<'_>, Mounted { def, mount, weapon }: Mounted<'_>, rule: sta_content::A2SpecialDef, dip: Diplomacy<'_>, rng: &mut crate::Rng) -> Option<(Fixed, Target)> {
         let armada_one = Choice::of(db.profile()) == Choice::Armada1;
         let armada_two = Choice::of(db.profile()) == Choice::Armada2;
         let caster = combat.caster;
@@ -481,7 +481,7 @@ impl Sim {
             .filter(|target| ally || scores_by_its_launcher(rule.effect) || !enemy_special_asks_centre_reach(db.profile())
                 || distance(caster.pos, target.pos) <= weapon.range)
             .filter(|target| a2::target_in_reach(db, weapon, rule, caster, target, dip, weapon.range)
-                && super::super::nodes::reaches(db, caster, def, mount, weapon, target.pos, || true)
+                && nodes::reaches(db, caster, def, mount, weapon, target.pos, || true)
                 && crate::combat::hit_roll::valid_target(db, weapon, target))
         {
             if let Some(score) = self.unit_utility(db, combat, weapon, rule, target, rng)

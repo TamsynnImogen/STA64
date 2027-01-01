@@ -662,7 +662,11 @@ anew, but by the weapon's range:
   than its `range` from its centre, both ahead and astern. A ship with a node at
   one end only reaches less far on the other side.
 - A weapon with no usable node stays silent and does not reload. The ship still
-  picks the target and flies at it, because that choice does not ask the nodes.
+  picks the target, because that choice does not ask the nodes, and closes in
+  until a node reaches. It comes no nearer than both radii and a small gap, so a
+  ship whose nodes lie far behind its centre can end up silent there.
+- A ship hit from beyond its own range answers when one of its nodes reaches the
+  attacker.
   A slot without `weaponHardpoints#`, or one naming only nodes the model lacks,
   never fires. Name `root` to fire from the centre.
 - A beam keeps the node it started from. A restricted fire arc is tested once for

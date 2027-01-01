@@ -306,7 +306,8 @@ impl Sim {
             && !caster.flags.contains(UnitFlags::IMMORTAL)
             && self.special_misses(db, &caster, w, target);
         if matches!(rule.effect, A2Effect::Stock(_))
-            && let Some(accepted) = self.cast_stock(db, &caster, w, rule, slot, if missed_hole { Target::None } else { target }, start.at(&caster))
+            && let Some(accepted) = self.cast_stock(db, &caster, w, rule, slot,
+                nodes::Line { from: start.at(&caster), to: if missed_hole { Target::None } else { target } })
         {
             if accepted {
                 if self.units.contains(id) {

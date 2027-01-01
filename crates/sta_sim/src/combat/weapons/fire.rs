@@ -299,7 +299,7 @@ impl Weapons {
                         && !t.flags.contains(UnitFlags::DYING)
                         && !self.screened(u.id, t.id)
                         && (!t.flags.contains(UnitFlags::CLOAKED) || teams.confirmed_ally(t.owner, u.owner))
-                        && crate::movement::approach::attack_range(db, def).is_some_and(|r| flat(u.pos, t.pos).1 <= r)
+                        && guns_reach(db, u, t)
                         && (self.attack.get(u.id) == Some(&t.id)
                             || self.guard_target(u.id) == Some(t.id)
                             || opportunity == Opportunity::Any
@@ -527,6 +527,7 @@ impl Weapons {
                         });
                         specials.launch_stock_artillery(tick, u, muzzle.at(u), w, at, id);
                         events.push(SimEvent::Fired { shooter: u.id, weapon: w.key, hardpoint: i as u8, target: Target::Point(at) });
+                        events.extend(SimEvent::node_of_a_shot_at_a_point(u.id, w.key, i as u8, muzzle.index()));
                     }
                     continue;
                 }

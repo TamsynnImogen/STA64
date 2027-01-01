@@ -6,7 +6,7 @@ use sta_content::{A1SpecialDef, A1SpecialKind as Kind, A2Target, ContentDb, Prof
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use super::Specials;
-use super::nodes::Start;
+use super::nodes::{Line, Mounted, Start};
 use super::ordnance_effects::Shooter;
 use super::weapon_rules::MineFlight;
 use crate::Sim;
@@ -992,7 +992,7 @@ impl Sim {
         let target = if start == Start::Nothing {
             target
         } else {
-            let Some(target) = self.cast_a1(db, &caster, (def, mount), w, data, slot, target, start) else { return Some(false) };
+            let Some(target) = self.cast_a1(db, &caster, Mounted { def, mount, weapon: w }, data, slot, Line { from: start.at(&caster), to: target }) else { return Some(false) };
             target
         };
         if self.units.contains(id) {
@@ -1025,19 +1025,15 @@ impl Sim {
         Some(true)
     }
 
-    /// The effect of a cast by the weapon at `mount` of `u`, leaving from `start`. Where its shot goes, or `None` for a
-    /// cast that is refused.
-    #[allow(clippy::too_many_arguments)]
+    /// The effect of a cast by `u`. Where its shot goes, or `None` for a cast that is refused.
     fn cast_a1(
         &mut self,
         db: &ContentDb,
         u: &Entity,
-        (def, mount): (&UnitDef, usize),
-        w: &WeaponDef,
+        Mounted { def, mount, weapon: w }: Mounted<'_>,
         data: A1SpecialDef,
         slot: u8,
-        target: Target,
-        start: Start,
+        Line { from, to: target }: Line,
     ) -> Option<Target> {
         let until = self
             .clock
@@ -1050,7 +1046,7 @@ impl Sim {
             caster: u.id,
             owner: u.owner,
             weapon: w.key,
-            at: start.at(u),
+            at: from,
             target,
             until,
             visited: Vec::new(),
@@ -1062,7 +1058,7 @@ impl Sim {
                 .edit_hold(u.id, |h| h.reflector = Some((slot, w.key))),
             (Kind::Mines, Target::None) => {
                 if mines::stock_mine(db, w) {
-                    self.specials.a1.launch_mine(u, start.at(u), w.key, self.clock, launch_until);
+                    self.specials.a1.launch_mine(u, from, w.key, self.clock, launch_until);
                 } else {
                     self.specials.a1.launch(new_flight(None, launch_until));
                 }

@@ -20,6 +20,21 @@ use crate::world::Entity;
 /// How far behind the unit's centre an untargeted special looks for its nearest node.
 const BEHIND: i32 = 10;
 
+/// A special weapon with the mount that carries it.
+#[derive(Clone, Copy)]
+pub(in crate::specials) struct Mounted<'a> {
+    pub def: &'a UnitDef,
+    pub mount: usize,
+    pub weapon: &'a WeaponDef,
+}
+
+/// Where a cast goes, and where its ordnance leaves the caster.
+#[derive(Clone, Copy)]
+pub(in crate::specials) struct Line {
+    pub from: Vec3,
+    pub to: Target,
+}
+
 /// What becomes of a special that is about to go off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::specials) enum Start {

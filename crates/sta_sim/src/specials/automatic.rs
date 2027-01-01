@@ -391,9 +391,9 @@ impl Sim {
             } else if let Some(data) = weapon.a2_special {
                 // Ready first: the original scores, and draws for, only a weapon it could fire.
                 self.ready_automatic_a2(db, caster, def, weapon, slot)
-                    .then(|| self.automatic_a2_utility(db, combat, (def, mount), weapon, data, dip, rng)).flatten()
+                    .then(|| self.automatic_a2_utility(db, combat, super::nodes::Mounted { def, mount, weapon }, data, dip, rng)).flatten()
             } else if let Some(data) = weapon.a1_special {
-                self.automatic_a1_utility(db, combat, (def, mount), weapon, data)
+                self.automatic_a1_utility(db, combat, super::nodes::Mounted { def, mount, weapon }, data)
                     .filter(|_| self.ready_automatic_a1(db, caster, def, weapon, data, slot))
             } else {
                 None

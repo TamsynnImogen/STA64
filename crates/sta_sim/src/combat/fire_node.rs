@@ -33,6 +33,8 @@
 //! - **No usable node.** An ordinary weapon launches nothing, makes no sound and does not reload. An area cannon goes
 //!   off and reloads, and skips each target no node reaches. What specials do: `specials::nodes`.
 //! - **Target choice** does not ask the nodes: the unit takes its target by its own distance and may then stay silent.
+//!   STA64's own: a unit also answers one that fires at it from farther out when a node of its own reaches that one, and
+//!   an attacker closes in until a node reaches (`movement::approach`; `docs/DIFFERENCES.md`).
 //!
 //! Native keeps its own rule: every shot leaves from the unit's centre here ([`ShotOrigin`]).
 
@@ -109,6 +111,27 @@ pub(crate) struct Asks<'a> {
 /// ([`ShotOrigin::NodeInReach`]). Without a model the callers keep the distance from the unit's centre.
 pub(crate) fn nodes_ask_the_reach(db: &ContentDb, def: &UnitDef) -> bool {
     ShotOrigin::of(db.profile()) == ShotOrigin::NodeInReach && def.hit_hardpoints.resolved
+}
+
+/// Whether a node of one of the regular weapons of `u` reaches `t`, or with `specials` of any weapon that is fired at a
+/// unit. `None` where the nodes do not ask the reach, or no such weapon has a node: the distance from the unit's centre
+/// counts then.
+pub(crate) fn a_node_reaches(db: &ContentDb, u: &Entity, t: &Entity, specials: bool) -> Option<bool> {
+    let def = db.unit(u.def).filter(|def| nodes_ask_the_reach(db, def))?;
+    let mut any = None;
+    for (slot, hp) in def.hardpoints.iter().enumerate() {
+        let Some(w) = db.weapon(hp.weapon.key) else { continue };
+        let regular = super::weapons::attacks_units(w) && w.resource.is_none();
+        let special = specials && (w.base.special == Some(true) || crate::specials::is_special(w));
+        if !(regular || special) || def.hit_hardpoints.firing_nodes(slot, def.hardpoints.len()).is_empty() {
+            continue;
+        }
+        if choose_for_point(db, def, slot, u, t.pos, w.range).is_some() {
+            return Some(true);
+        }
+        any = Some(false);
+    }
+    any
 }
 
 /// The muzzle a shot from mount `slot` of `def` (on `shooter`) at `target` leaves from, or

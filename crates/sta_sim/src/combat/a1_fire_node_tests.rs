@@ -41,6 +41,10 @@ fn world(weapons: Vec<(WeaponDef, Vec<Vec3>)>, foe: Vec3) -> World {
 }
 
 fn world_with(weapons: Vec<(WeaponDef, Vec<Vec3>)>, foe: Vec3, edit: impl FnOnce(&mut UnitDef)) -> World {
+    world_of(weapons, foe, edit, |_| {}, None)
+}
+
+fn world_of(weapons: Vec<(WeaponDef, Vec<Vec3>)>, foe: Vec3, edit: impl FnOnce(&mut UnitDef), edit_foe: impl FnOnce(&mut UnitDef), play: Option<sta_content::A1Dynamics>) -> World {
     let mut hulk = UnitDef::new("hulk", "craft");
     hulk.hull = n(100_000);
     hulk.radius = n(12);
@@ -49,7 +53,7 @@ fn world_with(weapons: Vec<(WeaponDef, Vec<Vec3>)>, foe: Vec3, edit: impl FnOnce
     ship.odf = "ship".into();
     ship.special_energy_max = n(1000);
     ship.hit_hardpoints.resolved = true;
-    let mut builder = ContentDb::builder().profile(Profile::Sta1Classic).features(Profile::Sta1Classic.features());
+    let mut builder = ContentDb::builder().profile(Profile::Sta1Classic).features(Profile::Sta1Classic.features()).a1_play_physics(play);
     for (mount, (weapon, nodes)) in weapons.into_iter().enumerate() {
         ship.hardpoints.push(Hardpoint { weapon: DefRef::new(&weapon.odf), node: "fx".into(), arc: None });
         if !nodes.is_empty() {
@@ -58,6 +62,7 @@ fn world_with(weapons: Vec<(WeaponDef, Vec<Vec3>)>, foe: Vec3, edit: impl FnOnce
         builder = builder.weapon(weapon);
     }
     edit(&mut ship);
+    edit_foe(&mut hulk);
     let mut torpedo = gun(900);
     torpedo.odf = "fx_torpedo".into();
     torpedo.shot_speed = n(300);
@@ -379,6 +384,77 @@ fn a_scripted_special_closes_in_for_its_node_and_never_hangs() {
             assert_eq!(w.sim.unit(ship).unwrap().pos, Vec3::ZERO, "it does not chase what it can never hit");
         }
     }
+}
+
+/// Two long ships bow to bow, farther apart than the range from their centres: the one on yellow alert answers the one
+/// that hits it, for its bow node reaches as well. A neighbour that does not shoot at it is left alone at that distance.
+#[test]
+fn a_ship_hit_from_beyond_its_centre_s_range_answers_with_the_node_that_reaches() {
+    use crate::command::{AlertState, Edit};
+    for hostile in [true, false] {
+        let mut w = world(vec![(gun(250), vec![BOW, STERN])], v(0, 0, 5000));
+        let key = w.db.key("ship").unwrap();
+        let other = w.sim.spawn_def(key, PlayerId(1), v(0, 0, 300), (Fixed::ZERO, -Fixed::ONE)).unwrap();
+        let ship = w.ship;
+        let alert = |seq, id, state| Command { player: PlayerId::BENCH, seq, kind: CommandKind::Edit(Edit::Alert(id, state)) };
+        let mut events = w.sim.step(&[alert(0, other, AlertState::Yellow), alert(1, ship, AlertState::Yellow)]).events;
+        if hostile {
+            events.extend(w.step(Some(Order::Attack { units: vec![ship], target: other })));
+        }
+        for _ in 0..300 {
+            events.extend(w.step(None));
+        }
+        assert_eq!((fired(&events, ship) > 0, fired(&events, other) > 0), (hostile, hostile), "hostile: {hostile}");
+        if hostile {
+            let reached = events.iter().filter(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == other)).count();
+            assert!(reached > 1, "it goes on answering");
+        }
+    }
+}
+
+/// A large station, an attacker under Armada I flight and its one gun's node: the attacker that would rest just short
+/// closes in until the node reaches. One whose node never will stops at the usual goal, outside the station, and stays
+/// there facing it.
+#[test]
+fn an_attacker_closes_in_until_a_node_reaches_and_no_farther() {
+    // It would rest some 360 from the station's centre: the range less 50, half the station's radius and its own.
+    let (range, station) = (300, 200);
+    for (node, hits) in [(v(0, 0, 20), true), (v(0, 0, -400), false)] {
+        let mut w = world_of(vec![(gun(range), vec![node])], v(0, 0, 900),
+            |ship| ship.movement = MoveStats::from_f32(100.0, 1.5, 1.6, 1.6, 0.3),
+            |foe| { foe.radius = n(station); foe.class = sta_content::ClassLabel::new("starbase"); },
+            Some(crate::kinematics::a1_tests::play()));
+        let (ship, foe) = (w.ship, w.foe);
+        assert!(crate::kinematics::a1::params(&w.db, w.db.key("ship").unwrap()).is_some());
+        let mut events = w.attack(1500);
+        assert_eq!(fired(&events, ship) > 0, hits, "{node:?}");
+        let gap = |w: &World| w.sim.unit(foe).unwrap().pos.z - w.sim.unit(ship).unwrap().pos.z;
+        // The goal keeps both radii and 50 away from the centre.
+        assert!(gap(&w) >= n(station + 12 + 40), "{node:?}: {:?}", gap(&w));
+        let (rest, heading) = { let u = w.sim.unit(ship).unwrap(); (u.pos, u.heading) };
+        events.clear();
+        for _ in 0..300 {
+            events.extend(w.step(None));
+        }
+        let u = w.sim.unit(ship).unwrap();
+        assert_eq!((u.pos, u.heading), (rest, heading), "{node:?}: it rests");
+        assert!(heading.1 > Fixed::from_f64(0.99), "{node:?}: facing the station: {heading:?}");
+        assert_eq!(fired(&events, ship) > 0, hits, "{node:?}: and goes on as it was");
+        assert_eq!(w.sim.weapons.attack_of(ship), Some(foe));
+    }
+}
+
+/// An artillery round tells the drawing which node it left from.
+#[test]
+fn an_artillery_round_names_its_node() {
+    let mut shell = WeaponDef::new("fx_gun", "artillery", WeaponKind::Projectile);
+    shell.base.targets.location = Some(true);
+    (shell.range, shell.shot_speed, shell.refire) = (n(500), n(300), 90);
+    shell.initial_shot_delay_modifier = Some(Fixed::ZERO);
+    shell.ground_ordnance = Some(sta_content::def::GroundOrdnance { explosion: "blast".into(), radius: n(10), life: 180, blast: None });
+    let mut w = world(vec![(shell, vec![BOW, STERN])], v(0, 0, -300));
+    let ship = w.ship;
+    assert_eq!(nodes(&w.attack(200), ship).first(), Some(&(EntityId::NONE, Some(1))));
 }
 
 /// On an Armada I install: each ordinary weapon a craft carries launches from the nearest of its own nodes, ahead and

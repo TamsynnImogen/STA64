@@ -673,7 +673,7 @@ fn temporal_utility_of(sim: &Sim, db: &ContentDb, caster: EntityId) -> Option<(F
     };
     let weapon = db.weapon(db.key("automatic").unwrap()).unwrap();
     let def = db.unit(unit.def).unwrap();
-    sim.automatic_a1_utility(db, &situation, (def, 0), weapon, weapon.a1_special.unwrap())
+    sim.automatic_a1_utility(db, &situation, crate::specials::nodes::Mounted { def, mount: 0, weapon }, weapon.a1_special.unwrap())
 }
 
 /// A caster whose hull is below a quarter scores the fixed high score too (above the fraction that
@@ -949,7 +949,7 @@ fn utility_of(sim: &Sim, db: &ContentDb, caster: EntityId) -> Option<(Fixed, Tar
     let weapon = db.weapon(db.key("automatic").unwrap()).unwrap();
     let def = db.unit(unit.def).unwrap();
     let dip = Diplomacy::new(&sim.players, &sim.relations);
-    sim.automatic_a2_utility(db, &situation, (def, 0), weapon, weapon.a2_special.unwrap(), dip, &mut sim.rng.clone())
+    sim.automatic_a2_utility(db, &situation, crate::specials::nodes::Mounted { def, mount: 0, weapon }, weapon.a2_special.unwrap(), dip, &mut sim.rng.clone())
 }
 
 fn score_of(sim: &Sim, db: &ContentDb, caster: EntityId) -> Fixed {

@@ -724,9 +724,7 @@ impl Sim {
         weapon: &WeaponDef,
         rule: A2SpecialDef,
         slot: u8,
-        target: Target,
-        // Where its ordnance leaves the caster.
-        from: Vec3,
+        super::nodes::Line { from, to: target }: super::nodes::Line,
     ) -> Option<bool> {
         let A2Effect::Stock(effect) = rule.effect else {
             return None;

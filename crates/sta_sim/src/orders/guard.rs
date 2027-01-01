@@ -335,7 +335,7 @@ impl Sim {
             return None;
         }
         let candidates: Vec<&Entity> = self.units.iter().filter(|t| ok(t)).collect();
-        targeting::best(db, u, reach, false, candidates.iter().copied())
+        targeting::best(db, u, reach, candidates.iter().copied())
             .or_else(|| targeting::nearest(db, u, reach, candidates.iter().copied()))
             .map(|t| t.id)
     }
@@ -483,7 +483,7 @@ impl Sim {
                         && t.hull[0] > Fixed::ZERO && !t.flags.contains(UnitFlags::DYING)
                         && dip.is_enemy(u.owner, t.owner)
                         && (self.alerts.aim_of(t.id) == Some(ward) || self.weapons.attack_of(t.id) == Some(ward))
-                        && flat(u.pos, t.pos) <= reach
+                        && (flat(u.pos, t.pos) <= reach || crate::combat::fire_node::a_node_reaches(db, u, t, false) == Some(true))
                 })
                 .min_by_key(|t| (flat(u.pos, t.pos), t.id))
                 .map(|t| (id, t.id))
