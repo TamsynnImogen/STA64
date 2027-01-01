@@ -36,6 +36,9 @@ Work to do whenever the Bevy version in the workspace `Cargo.toml` changes:
   version and line range in its header and in `sprite.NOTICE.md`, then run the
   sprite GPU test with `STA64_GPU_TESTS=1` on a hardware adapter: drift shows
   only there.
+- Re-diff the `vertex` function of `crates/sta64_render/src/render/sprites/facing.wesl`
+  against the new `bevy_pbr` `src/render/mesh.wesl` the same way (its header lists what
+  it adds and leaves out), and run the facing GPU test (`sprites/facing_gpu.rs`).
 - Re-check the bindless path of the sprite material (ADR 0009, S2 as amended):
   `SpriteTint` binds a storage buffer as a bindless binding array, which Bevy's
   own documentation does not yet describe as supported. Check that the

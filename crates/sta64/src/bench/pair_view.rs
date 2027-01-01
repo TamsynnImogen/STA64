@@ -110,6 +110,18 @@ pub(super) fn add(app: &mut App, cfg: &LaunchConfig, scene_camera: Option<BenchC
         eprintln!("sprite nodes: per-node materials (reference path, {SPRITE_REFERENCE}=1)");
     }
 
+    // The action window's cameras, as in the client (plugins.rs): idle until a perf variant (`action`, `perf.rs`) or
+    // `ACTION_VIEW` stands in for the HUD's picture.
+    if !app.is_plugin_added::<crate::render::action_camera::ActionCameraPlugin>() {
+        app.add_plugins(crate::render::action_camera::ActionCameraPlugin);
+    }
+    if let Some(radius) = action_view() {
+        let (w, h) = cfg.frame_size.unwrap_or((640, 360));
+        app.insert_resource(crate::render::action_camera::ActionBench { size: Vec2::new(w as f32, h as f32), sky: true, scene: true, radius })
+            .add_systems(Update, write_action_view);
+        eprintln!("action window: its picture is written beside every frame ({ACTION_VIEW}={radius})");
+    }
+
     app.add_systems(Update, (adopt_views, aim_orbit).chain().in_set(GameSet::Bench).after(bench_frame))
         .add_systems(Update, (retarget, hide_text))
         .add_systems(PostUpdate, place_camera.before(TransformSystems::Propagate));
@@ -184,6 +196,24 @@ pub const SPRITE_REFERENCE: &str = "STA64_SPRITE_REFERENCE";
 
 fn sprite_reference() -> bool {
     std::env::var(SPRITE_REFERENCE).as_deref() == Ok("1")
+}
+
+/// The switch for the action window's picture: set to a radius in world units, and every frame gets a second file
+/// `<frame>-action.png`, the window's view of the ground point the scene's camera looks at, framed as a unit of that
+/// selection radius is (a headless run has no HUD to show the window).
+pub const ACTION_VIEW: &str = "STA64_BENCH_ACTION_VIEW";
+
+fn action_view() -> Option<f32> {
+    std::env::var(ACTION_VIEW).ok()?.parse().ok().filter(|r: &f32| *r > 0.0)
+}
+
+/// Hand the action window's picture to the capture once it exists.
+fn write_action_view(view: Option<Res<crate::render::action_camera::ActionView>>, mut capture: ResMut<Capture>) {
+    if let Some(view) = view
+        && !capture.has_beside()
+    {
+        capture.write_beside(view.image.clone());
+    }
 }
 
 /// The frame's offscreen image.

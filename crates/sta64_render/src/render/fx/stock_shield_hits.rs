@@ -204,7 +204,7 @@ type CapLayer = (Handle<Mesh>, Handle<Image>, Option<(String, f32)>);
 pub(super) struct CapExtras {
     layers: Vec<CapLayer>,
     sprites: Vec<super::stock_explosions::ClusterNode>,
-    quad: Option<Handle<Mesh>>,
+    quad: Option<super::stock_explosions::ClusterQuads>,
     legacy: bool,
     /// A legacy cap's `flags.y` ([`shield_tint_style`]).
     tint_style: f32,
@@ -778,7 +778,7 @@ pub(super) fn load_assets(
         let sprites = tables.as_ref().filter(|_| ShieldDrawing::of(profile).cap_sprites()).map_or_else(Vec::new, |tables| {
             super::stock_explosions::cluster(&model, &tables.0, &mut sprite_cache, &mut loader)
         });
-        let quad = (!sprites.is_empty()).then(|| quad.get_or_insert_with(|| meshes.add(super::stock_explosions::cluster_quad())).clone());
+        let quad = (!sprites.is_empty()).then(|| quad.get_or_insert_with(|| super::stock_explosions::ClusterQuads::new(&mut meshes)).clone());
         Some(ShieldCapAssets {
             mesh: meshes.add(geo.mesh), texture, flipbook: geo.flipbook,
             r_db: geo.r_db, smooth_ripple: geo.smooth_ripple,

@@ -262,7 +262,7 @@ fn a_glow_node_fades_in_and_out_on_a_living_fireball() {
             Transform::IDENTITY,
         ))
         .id();
-    app.world_mut().run_system_once(move |mut cmds: Commands, mut mats: ResMut<Assets<StockShotMaterial>>| spawn_cluster(&mut cmds, root, &nodes, &quad, &mut mats)).unwrap();
+    app.world_mut().run_system_once(move |mut cmds: Commands, mut mats: ResMut<Assets<StockShotMaterial>>| spawn_cluster(&mut cmds, root, &nodes, &ClusterQuads::both(quad.clone()), &mut mats)).unwrap();
     let state = |app: &mut App, x: f32| {
         let mut q = app.world_mut().query::<(&Transform, &MeshMaterial3d<StockShotMaterial>, &Visibility)>();
         let (m, v) = q.iter(app.world()).find(|(t, _, _)| (t.translation.x - x).abs() < 0.1).map(|(_, m, v)| (m.clone(), *v)).unwrap();
@@ -494,7 +494,7 @@ fn the_cluster_is_spawned_animated_and_hidden_and_the_ring_is_tinted_and_ended()
         .id();
     let table = app.world().resource::<SpriteTables>().0.clone();
     assert_eq!(table.sprite("atlas").and_then(|s| flipbook_end(&table, s)), Some(1.0), "the flipbook's length");
-    app.world_mut().run_system_once(move |mut cmds: Commands, mut mats: ResMut<Assets<StockShotMaterial>>| spawn_cluster(&mut cmds, root, &nodes, &quad, &mut mats)).unwrap();
+    app.world_mut().run_system_once(move |mut cmds: Commands, mut mats: ResMut<Assets<StockShotMaterial>>| spawn_cluster(&mut cmds, root, &nodes, &ClusterQuads::both(quad.clone()), &mut mats)).unwrap();
     app.update();
     let mut q = app.world_mut().query::<(&ExplosionSprite, &Transform, Has<Billboard>)>();
     let mut quads: Vec<(Vec3, Vec3, bool)> = q.iter(app.world()).map(|(_, t, b)| (t.translation, t.scale, b)).collect();
@@ -566,7 +566,7 @@ fn a_weapons_sprite_duration_leaves_the_explosions_pace_alone() {
         ring_made: false, axis: Vec3::Y, visuals: true, follow: None,
     };
     let root = app.world_mut().spawn((fireball, Transform::IDENTITY)).id();
-    app.world_mut().run_system_once(move |mut cmds: Commands, mut mats: ResMut<Assets<StockShotMaterial>>| spawn_cluster(&mut cmds, root, &nodes, &quad, &mut mats)).unwrap();
+    app.world_mut().run_system_once(move |mut cmds: Commands, mut mats: ResMut<Assets<StockShotMaterial>>| spawn_cluster(&mut cmds, root, &nodes, &ClusterQuads::both(quad.clone()), &mut mats)).unwrap();
     let shown = |app: &mut App| *app.world_mut().query_filtered::<&Visibility, With<ExplosionSprite>>().single(app.world()).unwrap();
     step(&mut app);
     assert_eq!(app.world().resource::<SpriteTables>().0.animation("flip4").unwrap().length, 9.0, "what lights and shots play at");
@@ -675,7 +675,7 @@ mod defect {
         let quad = app.world_mut().resource_mut::<Assets<Mesh>>().add(quad);
         let nodes = vec![ClusterNode { sprite: "atlas".into(), offset: Vec3::ZERO, size: Vec2::ONE, colour: Vec3::ONE, animation: None, billboard: false, texture: Some(image) }];
         let root = app.world_mut().spawn(Transform::IDENTITY).id();
-        app.world_mut().run_system_once(move |mut cmds: Commands, mut mats: ResMut<Assets<StockShotMaterial>>| spawn_cluster(&mut cmds, root, &nodes, &quad, &mut mats)).unwrap();
+        app.world_mut().run_system_once(move |mut cmds: Commands, mut mats: ResMut<Assets<StockShotMaterial>>| spawn_cluster(&mut cmds, root, &nodes, &ClusterQuads::both(quad.clone()), &mut mats)).unwrap();
         app
     }
 

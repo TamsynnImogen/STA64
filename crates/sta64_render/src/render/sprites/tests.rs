@@ -1522,6 +1522,24 @@ fn face_camera_skips_only_boards_that_already_face_the_camera() {
     assert!(every.windows(2).filter(|w| w[0] != w[1]).count() >= 5);
 }
 
+/// A board's box holds it from the start, and `face_camera` keeps it at the board's size.
+#[test]
+fn face_camera_writes_the_bounds_of_a_board() {
+    use bevy::camera::primitives::Aabb;
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, TransformPlugin)).add_systems(Update, face_camera);
+    let w = app.world_mut();
+    w.spawn((Camera3d::default(), Transform::from_xyz(0.0, 300.0, 500.0).looking_at(Vec3::ZERO, Vec3::Y)));
+    let ship = w.spawn(Transform::IDENTITY).id();
+    let board = w.spawn((Transform::from_scale(Vec3::new(40.0, 3.0, 1.0)), Billboard, ChildOf(ship))).id();
+    assert_eq!(w.get::<Aabb>(board), Some(&facing::board_bounds(Vec3::ONE)));
+    app.update();
+    assert_eq!(app.world().get::<Aabb>(board), Some(&facing::board_bounds(Vec3::new(40.0, 3.0, 1.0))));
+    app.world_mut().get_mut::<Transform>(board).unwrap().scale = Vec3::new(2.0, 8.0, 1.0);
+    app.update();
+    assert_eq!(app.world().get::<Aabb>(board), Some(&facing::board_bounds(Vec3::new(2.0, 8.0, 1.0))));
+}
+
 #[test]
 fn a_sprite_node_above_its_sprite_is_reported_with_file_and_line() {
     let table = sta_assets::a2fmt::spr::SpriteTable::load("root.spr", |name| match name {

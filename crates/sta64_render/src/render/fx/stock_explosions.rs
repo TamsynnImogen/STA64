@@ -390,6 +390,26 @@ pub fn cluster_quad() -> Mesh {
     crate::render::sprites::unit_quad().with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0f32; 4]; 4])
 }
 
+/// The quads of a cluster's sprite nodes: a flat node's, and a billboard's, whose vertices say that it faces the camera
+/// (`sprites::facing`: each view turns it to itself).
+#[derive(Clone)]
+pub struct ClusterQuads {
+    flat: Handle<Mesh>,
+    board: Handle<Mesh>,
+}
+
+impl ClusterQuads {
+    pub fn new(meshes: &mut Assets<Mesh>) -> Self {
+        Self { flat: meshes.add(cluster_quad()), board: meshes.add(crate::render::sprites::facing::board(cluster_quad())) }
+    }
+
+    /// One mesh for both kinds (tests that draw nothing).
+    #[cfg(test)]
+    pub(super) fn both(quad: Handle<Mesh>) -> Self {
+        Self { flat: quad.clone(), board: quad }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Entities
 // ---------------------------------------------------------------------------------------------
@@ -463,7 +483,7 @@ pub struct ExplosionAssets {
     clusters: HashMap<String, Option<Arc<Vec<ClusterNode>>>>,
     textures: HashMap<String, Option<Handle<Image>>>,
     rings: HashMap<String, Handle<Mesh>>,
-    quad: Option<Handle<Mesh>>,
+    quad: Option<ClusterQuads>,
 }
 
 #[cfg(test)]
@@ -603,13 +623,13 @@ fn node_scale(n: &ClusterNode) -> Vec3 {
 }
 
 /// Spawn the cluster's sprite quads under `parent`. Each quad plays its own flipbook (`animate_sprites`).
-pub(super) fn spawn_cluster(cmds: &mut Commands, parent: Entity, nodes: &[ClusterNode], quad: &Handle<Mesh>, mats: &mut Assets<StockShotMaterial>) {
+pub(super) fn spawn_cluster(cmds: &mut Commands, parent: Entity, nodes: &[ClusterNode], quad: &ClusterQuads, mats: &mut Assets<StockShotMaterial>) {
     for n in nodes {
         let Some(texture) = n.texture.clone() else { continue };
         let params = ShotParams { rect: Vec4::ZERO, flags: Vec4::ZERO, tint: n.colour.extend(1.0) };
         let mut c = cmds.spawn((
             ExplosionSprite { sprite: n.sprite.clone(), colour: n.colour, animation: n.animation.clone() },
-            Mesh3d(quad.clone()),
+            Mesh3d(if n.billboard { quad.board.clone() } else { quad.flat.clone() }),
             MeshMaterial3d(mats.add(StockShotMaterial { params, texture })),
             Transform::from_translation(n.offset).with_scale(node_scale(n)),
             // Explicit: `animate_sprites` shows and hides the quad through it.
@@ -660,7 +680,7 @@ fn attach_visuals(
             assets.clusters.insert(key.clone(), nodes);
         }
         let Some(nodes) = assets.clusters[&key].clone() else { continue };
-        let quad = assets.quad.get_or_insert_with(|| meshes.add(cluster_quad())).clone();
+        let quad = assets.quad.get_or_insert_with(|| ClusterQuads::new(&mut meshes)).clone();
         spawn_cluster(&mut cmds, e, &nodes, &quad, &mut mats);
     }
     for (e, mut ring) in &mut rings {

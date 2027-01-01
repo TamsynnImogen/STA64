@@ -32,8 +32,11 @@
 //!   one frame that the original's window has none of them.
 //! - Not drawn in the window: nebulae (their march belongs to the main camera) and, while the
 //!   main view shows a ship as a symbol (zoomed far out), its model, because the model is hidden
-//!   by that handoff for every camera. Billboarded effects face the main camera. All **not
-//!   measured** against the original.
+//!   by that handoff for every camera. Both **not measured** against the original.
+//! - What faces the camera faces the window's camera in the window (`render::sprites::facing`): the sprite
+//!   nodes' boards (a stock nebula's puffs, lights, glows), the fireballs' boards and the stock shots. Still turned
+//!   to the map camera: particles, the Refit look's quad effects, and a sprite node while it fades (see the TODO
+//!   file). A stock nebula's puffs keep the fade the map camera's eye gives them.
 //! - The fog and shroud layers ([`GROUND_LAYER`]) are drawn under the scene, as in the map view
 //!   (#1145). The window keeps showing them as it did before that change, by a ground camera of its
 //!   own at the scene camera's place (the sky camera sits at the map camera's, so it must not draw
@@ -211,6 +214,14 @@ pub struct ActionBench {
     pub size: Vec2,
     pub sky: bool,
     pub scene: bool,
+    /// With no subject, the window frames the ground point the map camera looks at as it frames a unit of this
+    /// selection radius.
+    pub radius: f32,
+}
+
+impl ActionBench {
+    /// The radius of the performance runs.
+    pub const RADIUS: f32 = 30.0;
 }
 
 pub struct ActionCameraPlugin;
@@ -425,7 +436,7 @@ fn sync_cameras(
         // Measurement only: look at the ground point the map camera looks at.
         let f = main_tf.forward().as_vec3();
         if f.y < -0.01 {
-            pose = Some(frame(main_tf.translation() + f * (-main_tf.translation().y / f.y), 30.0));
+            pose = Some(frame(main_tf.translation() + f * (-main_tf.translation().y / f.y), bench.as_ref().map_or(ActionBench::RADIUS, |b| b.radius)));
         }
     }
     if scene.is_empty() {
