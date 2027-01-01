@@ -280,19 +280,23 @@ impl Sim {
             return self.computer_seat(unit.owner) && !self.switches.get(unit.id).special_forces
                 && !matches!(job, Some(Job::AttackPoint { .. } | Job::TacticalAttackPoint { .. } | Job::StandDown | Job::Scout { .. } | Job::A1Scout(_)));
         }
-        // The attack routine casts whether or not the craft is special forces; the move, follow,
-        // guard, hunt and idle routines ask for a craft that is not (read from the executable, static).
-        if self.switches.get(unit.id).special_forces && !self.runs_attack_routine(unit.id)
-            || matches!(job, Some(Job::StandDown | Job::Scout { .. } | Job::A1Scout(_)))
-        {
+        if matches!(job, Some(Job::StandDown | Job::Scout { .. } | Job::A1Scout(_))) {
             return false;
         }
-        // The starbase controller's idle routine chooses whatever the station's autonomy (read from the executable,
-        // static); which stations it lets choose is [`Sim::idle_station_casts`].
+        // The starbase controller's idle routine goes straight to the choice for a computer player's station: it asks
+        // neither the station's autonomy, with its half-energy test, nor whether it is special forces (read from the
+        // executables and the hooks, static: stock Armada II, Fleet Operations 3 and 4, Roots). Which stations it lets
+        // choose is [`Sim::idle_station_casts`]. A station with an attack under way runs the attack routine and its
+        // tests below, and so does every station of a human player.
         if crate::controller::idle_routine(db, def) == crate::controller::IdleRoutine::Starbase
             && self.computer_seat(unit.owner) && !self.attacks(unit.id)
         {
             return true;
+        }
+        // The attack routine casts whether or not the craft is special forces; the move, follow,
+        // guard, hunt and idle routines of a craft ask for one that is not (read from the executable, static).
+        if self.switches.get(unit.id).special_forces && !self.runs_attack_routine(unit.id) {
+            return false;
         }
         let max = self.specials.max_energy(unit.id, def);
         let energy = self.specials.energy_of(unit.id).unwrap_or(max);

@@ -178,6 +178,11 @@ pub struct WorldView {
     /// ascending id. Other warp moves are not in it. Derived; no state of its own.
     #[serde(default)]
     pub ai_retreating: Vec<EntityId>,
+    /// Craft of computer sides that carry the mark of a repair trip they left for by themselves
+    /// ([`crate::repair::Repairs::trip_marked`]), ascending id: a computer player gives them no new goal. Copied from
+    /// the simulation's state each tick.
+    #[serde(default)]
+    pub trip_marked: Vec<EntityId>,
     /// Craft that take an order to a repair yard: they can get there and need something a yard repairs. Ascending id.
     /// Derived; no state of its own.
     #[serde(default)]
@@ -705,6 +710,11 @@ impl WorldView {
             .is_some_and(|i| self.attrs.order_rows[i].repair == crate::attrs::RepairJob::GettingRepaired)
     }
 
+    /// Whether the craft carries the mark of a repair trip ([`WorldView::trip_marked`]).
+    pub fn is_trip_marked(&self, id: EntityId) -> bool {
+        self.trip_marked.binary_search(&id).is_ok()
+    }
+
     /// Whether the craft is currently queued for yard repair or executing an AI retreat warp.
     pub fn is_retreating(&self, id: EntityId) -> bool {
         self.is_getting_repaired(id) || self.ai_retreating.binary_search(&id).is_ok()
@@ -722,6 +732,12 @@ impl WorldView {
         }
         let (unit, handicap) = (r.unit_cost.map_or(1.0, f32::from_bits), r.factor.map_or(1.0, f32::from_bits));
         scaled.into_iter().map(|c| crate::ai_handicap::scale_cost(c, unit, handicap)).collect()
+    }
+
+    /// Whether `player`'s builds take crew from the team:
+    /// [`Economy::uses_crew`](crate::economy::Economy::uses_crew) as the view carries it.
+    pub fn uses_crew(&self, player: PlayerId) -> bool {
+        !self.cost_rules.binary_search_by_key(&player, |r| r.player).is_ok_and(|i| self.cost_rules[i].crew_free)
     }
 
     pub fn player(&self, id: PlayerId) -> Option<&PlayerView> {
@@ -880,6 +896,9 @@ pub struct CostRule {
     /// The match's unit cost modifier, `f32` bits; `None` for one.
     #[serde(default)]
     pub unit_cost: Option<u32>,
+    /// The seat's race pays no crew for a build ([`WorldView::uses_crew`]).
+    #[serde(default)]
+    pub crew_free: bool,
 }
 
 /// One player.

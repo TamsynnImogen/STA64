@@ -1,5 +1,9 @@
-//! When an Armada II family miner earns: the mining beam's pulses, and the single-player campaign's
+//! When a miner with a mining beam earns: the beam's shots, and the single-player campaign's
 //! difficulty factor on the human player's mining.
+//!
+//! Armada I (read from the executable, static): each shot moves one fixed amount
+//! ([`MiningYield::LumpPerBeamShot`]), however long the beam is drawn. Its freighters fire by the same clock, which
+//! then holds no live shots. The rest of this text is the Armada II family's.
 //!
 //! Beam window (read from the executable, static; the Fleet Operations hooks and Roots leave it
 //! alone, derived): a freighter credits a node only while one of its mining-beam shots lives. The
@@ -14,7 +18,7 @@
 //! INTERIM, STA64's own: a shot mines from the tick it is fired for `lifeSpan` worth of ticks (at
 //! least one); the delay before the original's beam first hits and the frame its life runs out on
 //! are not measured. A shot still alive when the freighter stops working the node (a stop, a move,
-//! a full hold, the trip to the dock) keeps mining from the freighter's node for the rest of its
+//! a full hold, the trip to the dock, a pause) keeps mining from the freighter's node for the rest of its
 //! `lifeSpan` (read from the Armada II and Roots executables,
 //! static; FO3/FO4 derived), ending early only if the freighter or node is gone or the freighter
 //! switches to another resource. The shot delay is the weapon's own, without the crew and effect
@@ -55,10 +59,10 @@ pub(super) struct BeamClock {
 /// A saved [`BeamClock`]: `(freighter, resource, next shot, shot ends)`.
 pub(crate) type BeamRow = (EntityId, u8, Tick, Vec<Tick>);
 
-/// The mining weapon a freighter of `def` mines `res` with, when the Armada II family's beam window
-/// applies to it: a hardpoint whose weapon's ordnance is a mining beam.
+/// The mining weapon a freighter of `def` mines `res` with, in a game where the beam's shots decide what it
+/// brings in: a hardpoint whose weapon's ordnance is a mining beam.
 fn mining_weapon(db: &ContentDb, def: ContentKey, res: u8) -> Option<&sta_content::WeaponDef> {
-    if MiningYield::of(db.profile()) != MiningYield::NodeRatePerBeamShot {
+    if MiningYield::of(db.profile()) == MiningYield::FreighterRateEveryTick {
         return None;
     }
     let unit = db.unit(def)?;
@@ -83,10 +87,11 @@ pub(super) fn station_live_shots(w: &sta_content::WeaponDef, tick: Tick) -> u64 
 }
 
 impl Economy {
-    /// One tick of the beam window for the freighter `id` (of `def`) working its node for `res`:
-    /// fires a shot when its weapon is ready and says how many shots are alive. `None`: no window
-    /// applies (not the Armada II family, or no mining-beam weapon), so it mines every tick.
-    pub(super) fn beam_shots(&mut self, db: &ContentDb, def: ContentKey, id: EntityId, res: u8, tick: Tick) -> Option<u64> {
+    /// What the mining beam of the freighter `id` (of `def`), working its node for `res`, brings in on this tick,
+    /// before the limits: fires a shot when the weapon is ready. Armada II family: `rate` for each live shot;
+    /// Armada I: the shot's fixed amount. `None`: no beam decides (Native, or no mining-beam weapon), so it mines
+    /// `rate` every tick.
+    pub(super) fn beam_yield(&mut self, db: &ContentDb, def: ContentKey, id: EntityId, res: u8, rate: Fixed, tick: Tick) -> Option<Fixed> {
         let w = mining_weapon(db, def, res)?;
         let clock = self.beams.entry(id).or_insert_with(|| BeamClock { res, ..BeamClock::default() });
         if clock.res != res {
@@ -94,12 +99,18 @@ impl Economy {
             clock.ends.clear();
         }
         clock.ends.retain(|&end| end > tick);
-        if tick >= clock.next_shot {
-            let end = if w.endless_mining_beam { Tick::MAX } else { tick.saturating_add(w.duration.max(1)) };
-            clock.ends.push(end);
+        let fires = tick >= clock.next_shot;
+        if fires {
             clock.next_shot = tick.saturating_add(w.refire.max(1));
         }
-        Some((clock.ends.len() as u64).min(MAX_LIVE))
+        if MiningYield::of(db.profile()) == MiningYield::LumpPerBeamShot {
+            let lump = w.mining_lump.unwrap_or(w.damage).max(Fixed::ZERO);
+            return Some(if fires { lump } else { Fixed::ZERO });
+        }
+        if fires {
+            clock.ends.push(if w.endless_mining_beam { Tick::MAX } else { tick.saturating_add(w.duration.max(1)) });
+        }
+        Some(rate * Fixed::from_int((clock.ends.len() as u64).min(MAX_LIVE) as i32))
     }
 
     /// Number of still-live mining-beam shots for `id` on `res` at `tick`, without firing a new
@@ -110,6 +121,12 @@ impl Economy {
             return 0;
         };
         (clock.ends.iter().filter(|&&end| end > tick).count() as u64).min(MAX_LIVE)
+    }
+
+    /// The tick each freighter's mining weapon may fire again, which a pause puts off like every weapon's
+    /// ([`crate::Sim::hold_weapon_waits`]).
+    pub(crate) fn beam_waits(&mut self) -> impl Iterator<Item = (EntityId, &mut Tick)> {
+        self.beams.iter_mut().map(|(&id, clock)| (id, &mut clock.next_shot))
     }
 
     /// Whether `id` currently has any live mining-beam shot.
@@ -138,19 +155,20 @@ impl Economy {
     }
 
     /// Restore [`Self::beam_rows`]; `None` for rows out of order, with an unknown resource or a
-    /// resource the freighter has no mining beam for, for anything but a live mining freighter of
-    /// the Armada II family, or with shot ends out of order or more than [`MAX_LIVE`] of them. A row
-    /// whose shots have all ended is kept; the next step drops it.
+    /// resource the freighter has no mining beam for, for anything but a live mining freighter, in Native, or
+    /// with shot ends out of order, more than [`MAX_LIVE`] of them or any in Armada I. A row whose shots have
+    /// all ended is kept; the next step drops it once the weapon is ready.
     pub(crate) fn restore_beams(&mut self, rows: Vec<BeamRow>, units: &Entities, db: Option<&ContentDb>) -> Option<()> {
         if rows.windows(2).any(|w| w[0].0 >= w[1].0) {
             return None;
         }
         let mut beams = BTreeMap::new();
         for (id, res, next_shot, ends) in rows {
-            let db = db.filter(|db| MiningYield::of(db.profile()) == MiningYield::NodeRatePerBeamShot)?;
+            let db = db?;
+            let most = if MiningYield::of(db.profile()) == MiningYield::NodeRatePerBeamShot { MAX_LIVE } else { 0 };
             let def = units.get(id).filter(|u| super::cfg_of(db, u.def).is_some()).map(|u| u.def)?;
             if usize::from(res) >= super::RESOURCES || mining_weapon(db, def, res).is_none()
-                || ends.windows(2).any(|w| w[0] > w[1]) || ends.len() as u64 > MAX_LIVE
+                || ends.windows(2).any(|w| w[0] > w[1]) || ends.len() as u64 > most
             {
                 return None;
             }

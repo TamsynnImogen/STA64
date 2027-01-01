@@ -1007,6 +1007,10 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
                 if ord_class.as_deref() == Some(MINING_BEAM_CLASS) {
                     d.duration = o.ticks("lifespan");
                     d.endless_mining_beam = o.num("lifespan").is_none();
+                    if profile == crate::Profile::Sta1Classic {
+                        d.mining_lump = o.odf.list("damageBase").get(5).and_then(|v| v.parse::<f64>().ok())
+                            .filter(|v| v.is_finite()).map(Fixed::from_f64);
+                    }
                 }
             }
         }

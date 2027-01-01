@@ -379,6 +379,21 @@ fn a_scripted_cargo_route_uses_the_named_station_and_preserves_an_active_load() 
     assert_eq!(stock(&sim, AWAY, 2), n(40));
 }
 
+/// The lot is paid for in full and only what fits arrives, for a trade and for a yard's exchange.
+#[test]
+fn a_bought_lot_stops_at_the_teams_maximum() {
+    let (mut sim, content, home, _) = game_with(sta_content::Profile::Sta2Classic);
+    let rules = sta_content::Rules::from_header("int MAX_METAL = 160;\nint MAX_DILITHIUM = 170;\n").0;
+    sim.content = Some(Arc::new((*content).clone().with_rules(rules)));
+    assert!(command(&mut sim, home, TradeAction::Buy(TradeResource::Metal)));
+    assert_eq!(stock(&sim, HOME, 2), n(160));
+    assert_eq!(stock(&sim, HOME, 1), n(143) - BUY_PRICE);
+    // The exchange takes about 150 metal for a lot of dilithium.
+    assert!(sim.recycle_resources(HOME, &[home], TradeResource::Metal));
+    assert_eq!(stock(&sim, HOME, 0), n(170));
+    assert!(stock(&sim, HOME, 2) < n(11));
+}
+
 #[test]
 fn stock_armada_two_accepts_the_mission_repair_switch_on_stations() {
     let (mut sim, _, home, _) = game_with(sta_content::Profile::Sta2Classic);

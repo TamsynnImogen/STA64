@@ -17,6 +17,7 @@ use sta_content::{ContentDb, Region, StartPos, Warning};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3};
 
 use crate::command::{Edit, Subsystem};
+use crate::production::rules::LostJobs;
 use crate::setup::GameSetup;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, NEUTRAL};
@@ -514,7 +515,7 @@ impl Sim {
         }) else { return };
         if let Some(cost) = db.unit(u.def).and_then(|d| d.destroyed_cost) {
             let owner = u.owner;
-            self.economy.charge_destroyed(owner, &cost);
+            self.economy.charge_destroyed(Some(&db), owner, &cost);
         }
     }
 
@@ -534,9 +535,14 @@ impl Sim {
         {
             self.fleet_ops4.rules.retained_footprints.push(bounds);
         }
+        let gives_jobs_back = self.gives_jobs_back(id, LostJobs::of_destroyed);
         let Some(removed) = self.units.remove(id) else {
             return false;
         };
+        // Jobs left in the queue are refunded by the next production step.
+        if !gives_jobs_back {
+            self.production.take_queue(id);
+        }
         let removed_def = removed.def;
         self.remember_effect_object(&removed);
         self.weapons.forget_unit(id);

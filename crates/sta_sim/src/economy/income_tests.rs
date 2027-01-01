@@ -224,6 +224,18 @@ fn a_station_drains_its_first_handled_pool_and_banks_metal() {
     assert_eq!(dilithium, Fixed::ZERO);
 }
 
+/// The node still loses what a full store cannot take.
+#[test]
+fn a_station_pays_up_to_the_teams_maximum() {
+    let c = case();
+    // The header's rules replace the fixture's, so the race's mining modifier goes in again.
+    let rules = Rules::from_header("int MAX_METAL = 30;\n").0.with_race_mining(vec![("fx".to_owned(), c.race.unwrap())]);
+    let db = db_as(sta_content::Profile::Fo4, &c, true, true).with_rules(rules);
+    let (_, metal, left) = run(db, v(RING, 0), PlayerId(0), PERIOD * 10);
+    assert_eq!(metal, Fixed::from_int(30));
+    assert!(near(left.unwrap(), 1000.0 - 74.2), "{left:?}");
+}
+
 /// #1786: a node without `miningRate` mines at the engine's default in every Armada II family
 /// profile (the content reader resolves it for loaded data; the sim falls back the same way).
 #[test]
