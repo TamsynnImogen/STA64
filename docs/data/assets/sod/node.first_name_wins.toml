@@ -4,5 +4,5 @@ code = ["crates/a2fmt/src/sod.rs", "crates/sta64_render/src/render/model_scene.r
 
 [support]
 status = "partial"
-note = "Parents, tracks and texture animations follow it. An attachment point is still the first of its name. The nodes a craft's state switches are found by another search, see sod.node.crew."
+note = "Parents, tracks and texture animations follow it. An attachment point is still the first of its name. The nodes a craft's state switches (sod.node.damage, sod.node.crew, the system nodes, sod.node.lights, sod.node.borg) are found by another search in the original, from the root and newest child first; STA64 takes the first of the name in the file. No installed file was found where the two differ, a mod's can."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

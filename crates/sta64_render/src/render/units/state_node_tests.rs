@@ -404,6 +404,28 @@ fn borg_parts_follow_the_crafts_own_race() {
     }
 }
 
+/// A planet or a background object a script placed never has the assimilated look, whatever race its class or a script
+/// gives it, and keeps its drawing.
+#[test]
+fn scenery_never_has_the_assimilated_look() {
+    let nodes = [("root", None), ("mesh_body", Some(0)), ("damage", Some(0)), ("borg", Some(2)), ("lamp_b", Some(3))];
+    for profile in FAMILY.into_iter().chain([Profile::Sta1Classic, Profile::Native]) {
+        for class in ["planet_obj", "background_obj"] {
+            let mut bench = Bench::of_class(profile, class, 0, "borg", &[], model(&nodes));
+            bench.show(None);
+            let body = bench.node("mesh_body");
+            assert!(!bench.lamps().contains(&"lamp_b".to_owned()), "{profile:?} {class}: by its class");
+            for race in ["other", "borg"] {
+                for _ in 0..2 {
+                    bench.show_as(None, |view| view.attrs.races = vec![(ID, race.into())]);
+                }
+                assert_eq!(bench.node("mesh_body"), body, "{profile:?} {class}: not drawn anew");
+            }
+            assert!(!bench.lamps().contains(&"lamp_b".to_owned()), "{profile:?} {class}: by a script");
+        }
+    }
+}
+
 /// The repeating tracks of a unit whose class sets no `animation` rest, also where its model hangs on a pivot of its
 /// own (a planet, a black hole, a moon, a nebula). STA64's own content keeps looping them.
 #[test]

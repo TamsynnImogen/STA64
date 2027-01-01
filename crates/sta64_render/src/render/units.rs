@@ -876,12 +876,14 @@ pub fn attach_models(
         };
         // The assimilated look, on the class's own model only (`assimilated`): a unit of the sim by the race it has
         // now, a picture of one by its class's. A unit drawn with another model (a disguise, a build visual) is
-        // drawn without the look, whatever its race.
-        let of_race = sim
+        // drawn without the look, whatever its race. A planet or a background object never has it (read from the
+        // executables, static), so it is never drawn anew for it either.
+        let craft = !is_scenery_class(&def.class.0);
+        let of_race = craft && sim
             .and_then(|unit| link.curr().unit(unit.0).map(|_| assimilated::unit_is_assimilated(link.curr(), &content.0, unit.0)))
             .unwrap_or_else(|| assimilated::race_is_assimilated(&def.race));
         let borg = override_model.is_none() && of_race;
-        if sim.is_some() {
+        if sim.is_some() && craft {
             // What the race said, not what was drawn: a disguised unit must not be drawn anew every frame.
             commands.entity(e).insert(assimilated::Assimilated(of_race));
         }
