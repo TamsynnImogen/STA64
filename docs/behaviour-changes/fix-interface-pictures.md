@@ -1,4 +1,4 @@
-# PR #3035: Interface pictures: Armada I's cut-out, one list for the panel, the bridge and the marks, race cursors by game
+# PR #3035: Armada I cuts interface pictures; the objectives panel, the bridge and the marks read the race's table first
 
 Evidence grade: read from the executables and the hook libraries, static; the cut also seen in a frame of Armada I, the table order measured (see `table.gui`).
 

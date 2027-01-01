@@ -2,7 +2,8 @@
 
 ## Needs your check
 
-- [?] [A1] The HUD's rims under Armada I content: buttons, bars and icons whose pictures have half-clear texels now end in a hard rim, with nothing of the map showing through them. The selected unit's picture in the info panel is one of them: it was smoothed and now shows its texels, as the material's point filter has it (read from the executable, static). Compare both with the original at the same window size.
+- [x] [A1] The selected unit's picture in the info panel was smoothed and now shows its texels with a hard rim, as the material's point filter has it (read from the executable, static; seen in a frame of the original at the same resolution).
+- [?] [A1] The HUD's rims under Armada I content: buttons, bars and icons whose pictures have half-clear texels now end in a hard rim, with nothing of the map showing through them. Compare with the original at the same window size.
 
 ## Follow-ups
 
@@ -12,4 +13,5 @@
 - [ ] Rank marks are looked up for every number of a fixed range and skip gaps; the original counts up and stops at the first missing number (read from the executable, static; `render/overlays/rank.rs` `load_art`).
 - [ ] The bridge scene is not rebuilt when only the race's table changes while it is on screen; it reads the new table the next time it is built (`ui/bridge_scene.rs` `drive`).
 - [ ] The cut is made on the picture's texels, so a cut picture that is drawn larger than its texels shows their steps, as the original's point filter does; a PNG or DDS replacement at a higher resolution is cut at its own resolution. A KTX2 page is not cut (continues the line in `fix-asset-review-leftovers.md`).
+- [ ] Whether a cursor's race variant is tried follows the profile of the mounted content; the originals follow the program that runs it: with the hook library every mount tries it, without it none does (read from the hook libraries and the executables, static). No installed case differs (`ui/cursor.rs` `looks_for_race_variant`).
 - [ ] [FO3, FO4, Roots] The HUD panels that the hook library loads by name try `<name>_<race>` first; STA64 does so for cursors only (continues the line in `fix-assets-sprites.md`; `table.race-suffix`).
