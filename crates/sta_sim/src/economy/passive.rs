@@ -19,7 +19,8 @@
 //!   quirk, kept.
 //!
 //! - Amounts come from the weapon's ODF ([`sta_content::ResourceWeaponDef`]), never from a
-//!   constant here. They are signed; the stock never drops below zero.
+//!   constant here. They are signed; the stock never drops below zero and stops at
+//!   the team's maximum (`Economy::store_cap`).
 //! - The time base is [`SECONDS_PER_CYCLE`]: see the measurement note there.
 //! - Per-second fractions accumulate without drift and without stored state: the gain of tick
 //!   `t` is `floor(rate * (t + 1) / HZ) - floor(rate * t / HZ)` on the exact fixed-point bits, so
@@ -74,11 +75,12 @@ impl Economy {
     }
 
     /// Pay one application; the caller has checked [`Economy::affords`].
-    fn pay(&mut self, owner: PlayerId, g: &[Fixed; RESOURCES], crew_gain: Fixed) {
+    fn pay(&mut self, db: &ContentDb, owner: PlayerId, g: &[Fixed; RESOURCES], crew_gain: Fixed) {
         for (slot, add) in g.iter().enumerate() {
             if *add != Fixed::ZERO {
+                self.credit_stock(Some(db), owner, slot as u8, *add);
                 let s = &mut self.slot(owner)[slot];
-                *s = Fixed::from_bits(s.to_bits().saturating_add(add.to_bits())).max(Fixed::ZERO);
+                *s = (*s).max(Fixed::ZERO);
             }
         }
         if crew_gain != Fixed::ZERO
@@ -155,7 +157,7 @@ impl crate::Sim {
             if !self.economy.affords(owner, &g, crew) {
                 continue;
             }
-            self.economy.pay(owner, &g, crew);
+            self.economy.pay(db, owner, &g, crew);
             if cost != Fixed::ZERO
                 && let Some(e) = self.specials.energy_mut(id)
             {
@@ -311,6 +313,21 @@ mod tests {
         assert_eq!(&after[..3], &before[..3]);
         assert_eq!(stock(&sim, 1), [Fixed::ZERO; RESOURCES]);
         assert_eq!(stock(&sim, 2), [Fixed::ZERO; RESOURCES]);
+    }
+
+    #[test]
+    fn a_resource_weapon_pays_up_to_the_teams_maximum() {
+        let fake = sta_content::fake::db();
+        let mut b = sta_content::ContentDb::builder().profile(sta_content::Profile::Fo4).features(fake.features().clone()).weapon(load("ai_supply", AI_SUPPLY));
+        let mut u = UnitDef::new("fx_ai_supply", "starbase");
+        (u.race, u.hull) = ("fx".into(), Fixed::from_int(500));
+        u.hardpoints = vec![Hardpoint { weapon: DefRef::new("ai_supply"), node: "root".into(), arc: None }];
+        b = b.unit(u);
+        let rules = sta_content::Rules::from_header("int MAX_BIOMATTER = 12;\n").0;
+        let mut sim = game(Arc::new(b.build().unwrap().with_rules(rules)));
+        spawn(&mut sim, "fx_ai_supply", 1);
+        run(&mut sim, 10 * SECOND);
+        assert_eq!(stock(&sim, 1)[3], Fixed::from_int(12));
     }
 
     #[test]

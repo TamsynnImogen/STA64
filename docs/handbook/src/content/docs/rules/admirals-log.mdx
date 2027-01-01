@@ -84,8 +84,9 @@ it (interim: not traced in the original).
 
 In the classic looks the log is drawn from the Admiral's Log layout ODF your game already ships:
 a mod that provides a file of the same name, in any ODF folder, replaces it. Key names are not
-case sensitive. The art it names is read from the install (a Fleet Operations game tries a `.png`
-of the same name first). With the native UI profile (`UiProfile=lcars`, see
+case sensitive. The art it names is read from the install. A Fleet Operations game tries a `.png`
+of the same name first, mod by mod: your mod's own file, `.png` or not, is drawn before either
+file of a mod below it or of the game. With the native UI profile (`UiProfile=lcars`, see
 [UI profiles](../../hud/ui-profiles/)) the log keeps STA64's own dialog.
 
 | Key | Meaning |
@@ -133,7 +134,20 @@ or height draws nothing. The Timeline legend keeps the engine's own label colour
 Ships, Battles and Build have a scroll bar: the arrow, area and slider rectangles come from the
 screen's own `*ArrowUpRect`, `*ArrowDownRect` and `*ScrollAreaRect`, the art from the
 `SCROLL_*` keys (arrows normal, over and pressed; the slider's size from `SCROLL_TAB_WIDTH` and
-`SCROLL_TAB_HEIGHT`). Tally has none. `SCROLL_TAB_DOWN` is read by no game.
+`SCROLL_TAB_HEIGHT`). An arrow moves the list one line, a press beside the slider one page, and
+the slider can be dragged while the pointer stays on the bar. Tally has none and draws every
+row; `dialogWinRect` cuts what runs past it. `SCROLL_TAB_DOWN` is read by no game.
+
+The column headers of all screens are the texts of the label file's Admiral's Log section. The
+Ships filter buttons after the first, the line that ends a destroyed ship's entry and the class
+names on the Build and Tally screens are looked up in the string table; a name that is no key
+there is shown as written. Tally has one row per ship class (`shipClass`), not per unit. The
+Build screen opens sorted by date, earliest first; a press on the column it is sorted by turns
+the order round, a press on another column keeps the direction.
+
+A player button's second line is the team number in a skirmish or network match with teams. In
+a campaign mission, and in a match where no two sides share a team, it says how you stand to
+that side: ally, neutral or enemy.
 
 | Screen | What the layout decides |
 |---|---|
@@ -167,7 +181,9 @@ were destroyed by somebody, in Armada II also those that boarders took.
 
 Each entry of the Ships screen starts with the ship's own name, then its class in brackets. The name is
 the one the ship had last: drawn from `possibleCraftNames`, given by the map file or set by a
-mission. A ship without a name shows only the class in brackets. A replacement weapon with
+mission. A ship without a name shows only the class in brackets. The entry of a destroyed ship ends
+with the ship that destroyed it: its own name (its class when it has none) and, on the next line, its
+class and side in brackets. A replacement weapon with
 `replacementKeepName = 1` passes the old name on, so the log shows it; without the key the entry the new ship
 goes by has the new ship's name. See [Names for craft](../odf/units/#names-for-craft).
 
@@ -236,5 +252,6 @@ doubles, so the whole match stays on the graph.
 
 Exchange purchases and sales, trade profit and the crew counts are not recorded, so their
 columns read zero or a dash; "spent" counts the cost of the jobs started. On the four
-individual screens, the header and filter texts, the sort directions,
-and the wording and formula of the effectiveness text are STA64's own for now.
+individual screens, the texts of the Battles rows, the wording and formula of the effectiveness
+text and the first filter button's word are STA64's own for now, and a Ships entry does not yet
+list the fleets a ship joined or the ships it defeated.

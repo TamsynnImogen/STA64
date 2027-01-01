@@ -1,6 +1,6 @@
 file = "ART_CFG.h"
 entry = "DETAIL_2_STARFIELD_STAR_COUNT_SCALE"
 status = "yes"
-note = "Scale of the starfield total (Armada II family). Armada I has no such entry. The middle detail row stands in for the detail setting."
+note = "Scale of the starfield total (Armada II family). Armada I has no such entry. The row (0 to 4) follows the player's `graphics_detail` setting; an entry the row lacks reads as minus one, so a row without these entries draws no stars."
 ignored = ["A1"]
 verified = { A2 = "exe", FO3 = "exe", FO4 = "exe" }

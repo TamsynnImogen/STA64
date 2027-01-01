@@ -60,8 +60,8 @@ use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, Profile};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3};
 
-use self::rules::{BuildCrewRules, BuildReach, CrewCharge, DefaultRallyRules, LaunchRules};
-use crate::command::BuildQueueId;
+use self::rules::{BuildCrewRules, BuildReach, CrewCharge, DefaultRallyRules, LaunchRules, PriceTest};
+use crate::command::{BuildQueueId, TeamOp};
 use crate::economy::Economy;
 use crate::event::SimEvent;
 use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
@@ -71,6 +71,7 @@ mod free_unit;
 #[cfg(test)]
 mod afford_tests;
 mod launch;
+pub(crate) mod memory;
 pub(crate) mod rules;
 pub(crate) mod officers;
 pub mod orbit;
@@ -254,6 +255,8 @@ pub struct Production {
     /// The computer seats' build-time handicaps ([`crate::ai_handicap`]): set at the start, never
     /// changed.
     ai_build_time: crate::ai_handicap::TimeRows,
+    /// What producers keep of builds that are over, for mission scripts.
+    memory: memory::Memory,
 }
 
 /// The match's build-time modifier: the percent as it counts for the content, and the factor
@@ -384,8 +387,8 @@ fn job_ticks(db: &ContentDb, job: &Item, times: &BuildTimes) -> u64 {
 /// only its officer quarters' crew ([`officer_upgrades::crew_cost`]); Native none.
 fn can_pay(eco: &Economy, db: &ContentDb, p: PlayerId, def: ContentKey) -> bool {
     let Some(d) = db.unit(def) else { return false };
-    let crew_ok = BuildCrewRules::of(db.profile()).charge.admits(d, eco.crew_of(p));
-    afford::first_short(&eco.stock_of(p), &eco.build_cost(p, &d.build.cost)).is_none() && crew_ok
+    let crew_ok = BuildCrewRules::of(db.profile()).charge.admits(d, eco.uses_crew(p), eco.crew_of(p));
+    afford::first_short(PriceTest::of_build(db.profile()), &eco.stock_of(p), &eco.build_cost(p, &d.build.cost)).is_none() && crew_ok
 }
 
 /// Take the whole cost of `def` from `p`, or nothing.
@@ -394,16 +397,17 @@ fn pay(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, def: Co
     if !can_pay(eco, db, p, def) {
         return false;
     }
+    let stock = eco.stock_of(p);
     for (i, c) in eco.build_cost(p, &d.build.cost).into_iter().enumerate() {
         if c > Fixed::ZERO {
-            let ok = eco.spend(p, i as u8, c);
+            let ok = eco.spend(p, i as u8, self::rules::taken(stock[i], c));
             debug_assert!(ok);
         }
     }
     let charge = BuildCrewRules::of(db.profile()).charge;
-    let crew = charge.of_build(d);
+    let crew = charge.of_build(d, eco.uses_crew(p));
     match charge {
-        CrewCharge::WholeCrewCost => add_build_crew(eco, db, units, p, Fixed::from_bits(crew.to_bits().saturating_neg())),
+        CrewCharge::WholeCrewCost => add_build_crew(eco, db, units, p, Fixed::from_bits(crew.to_bits().saturating_neg()), TeamOp::CrewAddA2),
         CrewCharge::OfficerQuartersOnly => {
             let paid = eco.withdraw_crew(p, crew);
             debug_assert_eq!(paid, crew);
@@ -418,10 +422,11 @@ impl Production {
     pub(crate) fn start_shortfall(&self, units: &Entities, db: &ContentDb, eco: &Economy, p: PlayerId, def: ContentKey) -> Option<afford::Shortfall> {
         let d = db.unit(def)?;
         afford::start_shortfall(
+            PriceTest::of_build(db.profile()),
             &eco.stock_of(p),
             &eco.build_cost(p, &d.build.cost),
             !self.officers_admit(units, db, eco, p, def),
-            afford::crew_short(db, d, eco.crew_of(p)),
+            afford::crew_short(db, d, eco.uses_crew(p), eco.crew_of(p)),
         )
     }
 }
@@ -440,6 +445,16 @@ pub(crate) fn says_unpaid_order(profile: sta_content::Profile) -> bool {
     }
 }
 
+/// A player's stop of a rig that builds: what the unfinished station `what` cost its owner comes back in full, as for any
+/// other running build that is cancelled. A rig that is destroyed or captured gives nothing back.
+pub(crate) fn refund_stopped_site(eco: &mut Economy, db: &ContentDb, units: &Entities, owner: PlayerId, what: ContentKey) {
+    match db.profile() {
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => refund(eco, db, units, owner, what), // read from the executable, static
+        Profile::Sta1Classic => {} // not read
+        Profile::Native => {} // ours
+    }
+}
+
 fn refund(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, def: ContentKey) {
     let Some(d) = db.unit(def) else { return };
     for (i, c) in eco.build_cost(p, &d.build.cost).into_iter().enumerate() {
@@ -448,31 +463,29 @@ fn refund(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, def:
         }
     }
     let rules = BuildCrewRules::of(db.profile());
-    let crew = rules.charge.of_build(d);
-    if rules.refund_stops_at_capacity {
-        add_build_crew(eco, db, units, p, crew);
-    } else {
-        officer_upgrades::credit_crew(eco, p, crew);
+    let crew = rules.charge.of_build(d, eco.uses_crew(p));
+    match rules.refund.op() {
+        Some(op) => add_build_crew(eco, db, units, p, crew, op),
+        None => officer_upgrades::credit_crew(eco, p, crew),
     }
 }
 
-/// The Armada II family's team crew add for a build's `crewCost`: the start takes it, a cancel
-/// gives it back (read from the executables and hooks, static). The add clamps to the team's crew
-/// capacity, drops a positive add while the crew is above it, and has no floor (see
+/// The game's own team crew add (`op`) for a build's crew: the start of an Armada II family build takes it, a cancel
+/// gives it back in both games (read from the executables and hooks, static). The add clamps to the team's crew
+/// capacity and has no floor; the Armada II family drops a positive add while the crew is above the capacity (see
 /// [`crate::team_pool::crew_pool_after`]). Content without crew rules has no capacity to clamp to.
-fn add_build_crew(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, x: Fixed) {
+fn add_build_crew(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, x: Fixed, op: TeamOp) {
     if x != Fixed::ZERO {
         let capacity = eco.crew_capacity(units, db, p);
-        apply_build_crew(eco, p, x, capacity);
+        apply_build_crew(eco, p, x, capacity, op);
     }
 }
 
 /// [`add_build_crew`] with the capacity worked out beforehand.
-fn apply_build_crew(eco: &mut Economy, p: PlayerId, x: Fixed, capacity: Option<Fixed>) {
+fn apply_build_crew(eco: &mut Economy, p: PlayerId, x: Fixed, capacity: Option<Fixed>, op: TeamOp) {
     let Some(pool) = eco.crew_of(p) else { return };
     let to = match capacity {
-        Some(capacity) => crate::team_pool::crew_pool_after(crate::command::TeamOp::CrewAddA2, pool, x, capacity)
-            .expect("a crew op"),
+        Some(capacity) => crate::team_pool::crew_pool_after(op, pool, x, capacity).expect("a crew op"),
         None => Fixed::from_bits(pool.to_bits().saturating_add(x.to_bits())),
     };
     let limit = eco.officer_base(p);
@@ -607,6 +620,25 @@ impl Production {
         crate::ai_handicap::hash(&self.ai_build_time, "ai-build-time", h);
     }
 
+    /// What producers keep of builds that are over; nothing before the first.
+    pub(crate) fn hash_memory(&self, h: &mut Fnv) {
+        self.memory.hash_into(h);
+    }
+
+    pub(crate) fn memory_rec(&self) -> memory::MemoryRec {
+        self.memory.rec()
+    }
+
+    pub(crate) fn restore_memory(&mut self, rec: memory::MemoryRec, units: &Entities) -> Option<()> {
+        self.memory = memory::Memory::from_rec(rec, units)?;
+        Some(())
+    }
+
+    /// `id` left the match: no producer remembers it, nor it a build.
+    pub(crate) fn forget_memory(&mut self, id: EntityId) {
+        self.memory.forget(id);
+    }
+
     pub(crate) fn has_digest_state(&self) -> bool {
         self.last_job_id != 0 || !self.is_empty()
     }
@@ -663,6 +695,28 @@ impl Production {
             let out = launch::place(def, station.pos, station.heading);
             launch::default_rally(def, station.pos, out.heading, bounds)
         })
+    }
+
+    /// A yard whose class sets `alwaysRecomputeRallyPoint` works its rally point out again at each
+    /// use, a new or a repaired ship leaving it, so one that was set is gone from then on (read
+    /// from the executable, static). Call before the rally is read.
+    pub(crate) fn recompute_rally(&mut self, db: &ContentDb, units: &Entities, yard: EntityId) {
+        if units.get(yard).and_then(|u| db.unit(u.def)).is_some_and(|def| def.always_recompute_rally) {
+            self.rallies.remove_builder(yard);
+        }
+    }
+
+    /// Where a yard or trading station sends its craft while no rally point is set on it: what a
+    /// mission script reads there. `None` for a class or a game without that rule.
+    fn unset_rally(db: &ContentDb, station: &Entity, bounds: Option<(Vec3, Vec3)>) -> Option<Vec3> {
+        let def = db.unit(station.def).filter(|_| finished(station))?;
+        let rules = DefaultRallyRules::of(db.profile());
+        let heading = match def.class.0.as_str() {
+            "shipyard" | "buildyard" | "starbase" if rules.new_ship => launch::place(def, station.pos, station.heading).heading,
+            "trading_station" if rules.loaded_cargo_ship => crate::economy::dock::Berth::of(db, station).heading,
+            _ => return None,
+        };
+        launch::default_rally(def, station.pos, heading, bounds)
     }
 
     pub(crate) fn trade_rally(
@@ -788,14 +842,18 @@ impl Production {
         ids
     }
 
-    /// Explicit Stop preserves the existing non-refundable active-weld rule.
-    /// The caller removes these unfinished actors through ordinary despawn.
+    /// Take the unfinished stations of the rigs in `ids`, or in `ids` themselves, off the building list, without a
+    /// refund ([`refund_stopped_site`]). The caller removes these unfinished actors through ordinary despawn.
     /// Returns `(site, builder)` per cancelled weld.
     pub(crate) fn cancel_welds(&mut self, ids: &[EntityId]) -> Vec<(EntityId, EntityId)> {
         let sites: Vec<_> = self.welds.iter()
             .filter(|(site, weld)| ids.contains(site) || ids.contains(&weld.builder))
             .map(|(site, weld)| (site, weld.builder)).collect();
-        for &(site, _) in &sites { self.welds.remove(site); }
+        for &(site, builder) in &sites {
+            if let Some(weld) = self.welds.remove(site) {
+                self.memory.stopped(builder, weld.ticks.saturating_sub(weld.done));
+            }
+        }
         sites
     }
 
@@ -954,6 +1012,7 @@ impl Production {
     fn drop_queue_except(&mut self, db: &ContentDb, units: &Entities, eco: &mut Economy, yard: EntityId, stays: impl Fn(ContentKey) -> bool) {
         let (kept, dropped): (Vec<Item>, Vec<Item>) = self.queues.remove(yard).unwrap_or_default().into_iter().partition(|i| stays(i.def));
         for i in dropped {
+            self.memory.dropped(yard, &i);
             if i.paid {
                 refund(eco, db, units, i.owner, i.def);
             }
@@ -1006,6 +1065,7 @@ impl Production {
         if queue.is_empty() {
             self.queues.remove(builder.id);
         }
+        self.memory.dropped(builder.id, &item);
         if item.paid {
             refund(eco, db, units, item.owner, item.def);
         }
@@ -1088,6 +1148,7 @@ impl Production {
                     let target = self.rallies.destination(builder, owner, units).map(|p| clamp_combat_y(combat_band, p));
                     units.get_mut(id).expect("completed weld").target = target;
                 }
+                self.memory.built(builder, id);
                 events.push(SimEvent::Built { builder, id });
                 completed.welds_done.push(id);
                 if let Some(free) = free_unit::spawn(units, db, eco, id, confinement, events) {
@@ -1106,6 +1167,7 @@ impl Production {
             if paused(yard) { continue; }
             let Some(y) = units.get(yard) else {
                 self.drop_queue(db, units, eco, yard);
+                self.memory.forget(yard);
                 continue;
             };
             let (pos, heading, yard_def) = (y.pos, y.heading, y.def);
@@ -1168,6 +1230,7 @@ impl Production {
                             unit.stats.max_speed = Fixed::ZERO;
                         }
                         if unit.orderable() && !evolves {
+                            self.recompute_rally(db, units, yard);
                             let rally = self.rallies.destination(yard, owner, units).or_else(|| {
                                 builder.filter(|_| default_rally.new_ship)
                                     .and_then(|b| launch::default_rally(b, pos, out.heading, bounds))
@@ -1194,6 +1257,7 @@ impl Production {
                             completed.gate_rallies.push((id, rally));
                         }
                         confinement.initialize(units.get_mut(id).expect("spawned"));
+                        self.memory.built(yard, id);
                         events.push(SimEvent::Built { builder: yard, id });
                         events.push(SimEvent::Spawned { id });
                         newly_finished.push(id);
@@ -1238,6 +1302,7 @@ impl Production {
                 head.started = true;
                 head.done = 0;
                 head.ticks = Some(ticks_of(db, head.def, &times, head.owner));
+                self.memory.started(yard);
                 events.push(SimEvent::BuildStarted {
                     builder: yard,
                     what: head.def,
@@ -1294,6 +1359,7 @@ impl Production {
                 // Starting the build turns the embryo at the site into a
                 // cocoon (read from the executable, static). The product is constructed only when the build finishes.
                 self.last_job_id = id.0;
+                self.memory.started(rig);
                 self.queues.insert(rig, vec![Item { id, def: d.def, owner: d.owner, done: 0, started: true, paid: true, ticks: Some(ticks_of(db, d.def, &self.build_times(), d.owner)) }]);
                 events.push(SimEvent::BuildStarted { builder: rig, what: d.def });
                 continue;
@@ -1309,6 +1375,7 @@ impl Production {
             s.progress = Some(Fixed::ZERO);
             let id = units.spawn(s);
             confinement.initialize(units.get_mut(id).expect("spawned"));
+            self.memory.started(rig);
             self.welds.insert(
                 id,
                 Weld {
@@ -1392,6 +1459,7 @@ impl Production {
             officer_upgrades: _,
             setup_build_time: _,
             ai_build_time: _,
+            memory: _,
         } = self;
         ProductionRec {
             rallies: rallies.to_rec(),

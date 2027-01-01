@@ -18,8 +18,9 @@
 //! - **more** shows and hides the second row (menu, help, palette). Grades: the install's tooltip text
 //!   for it says it shows more buttons and names help, palette and the options menu (read from data); a
 //!   static reading of the executable agrees. An older reading took it as moving the panel between two
-//!   rectangles; the two readings are not reconciled. The start state is collapsed, at each new match too
-//!   (stated by a player). The split is STA64's rule, graded read from data: the second row is menu, help
+//!   rectangles; the two readings are not reconciled. The row is hidden when the program starts and
+//!   changes only with the more button: a new match in the same session finds it as the player left it
+//!   (read from the executable, static). The split is STA64's rule, graded read from data: the second row is menu, help
 //!   and palette ([`SECOND_ROW`]); idle, toggle, comm, objectives and more always show. INTERIM: what the original draws around the second row is not established: buttons only, no
 //!   invented art. Esc opens the in-game menu whatever is shown.
 //!
@@ -84,14 +85,11 @@ const fn keys(area: &'static str, sprite: &'static str, default_sprite: &'static
 /// The buttons that show only while "more" is on.
 pub(in crate::ui::hud) const SECOND_ROW: [&str; 3] = ["menuButtonArea", "helpButtonArea", "paletteButtonArea"];
 
-/// Whether the second row shows (the player's, kept while the HUD is rebuilt; false at each match start: stated by a player).
+/// Whether the second row shows: the player's, for the whole session. Hidden when the program starts
+/// and changed only by the more button; neither a HUD rebuild nor a new match resets it (read from
+/// the executable, static).
 #[derive(Resource, Default)]
 pub struct ShowMore(pub bool);
-
-/// A new match starts with the second row hidden.
-pub(in crate::ui::hud) fn reset_more(mut more: ResMut<ShowMore>) {
-    more.0 = ShowMore::default().0;
-}
 
 /// The button panel's group: its rectangle (the buttons' areas are relative to it).
 #[derive(Component)]

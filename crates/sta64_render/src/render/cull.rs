@@ -9,6 +9,7 @@
 //! | culling distance | `cfgOBJECT_CULLING_DISTANCE` | 2800 |
 //! | far clip plane | `FAR_CLIPPING_PLANE` | 20000 |
 //! | near clip plane | `NEAR_CLIPPING_PLANE` | 20 |
+//! | near clip plane of the cinematic window (`action_camera.rs`) | `CINEMATIC_NEAR_CLIPPING_PLANE` | the map camera's |
 //! | LOD distances | `DETAIL_2_LOD_0..3_DISTANCE` (middle detail level) | 1000, 500, 300, 100 |
 //!
 //! The fade is not a configuration value in the games: it is the engine's own rule (read
@@ -92,13 +93,15 @@ pub struct CullParams {
     pub object_culling: bool,
     /// The far plane while a cineractive runs (the game's own value; a script call moves it).
     pub cineractive_far: f32,
+    /// `CINEMATIC_NEAR_CLIPPING_PLANE`: the near plane of Armada II's cinematic window, when the file states one.
+    pub cinematic_near: Option<f32>,
     /// An enabled A2FO view-distance configuration applies the normal foreground far plane.
     pub a2fo_view_distance: bool,
 }
 
 impl Default for CullParams {
     fn default() -> Self {
-        CullParams { cull: DEFAULT_CULL, fade_from: FADE_FROM, far: DEFAULT_FAR, near: DEFAULT_NEAR, lod: DEFAULT_LOD, object_culling: true, cineractive_far: CINERACTIVE_FAR_A2, a2fo_view_distance: false }
+        CullParams { cull: DEFAULT_CULL, fade_from: FADE_FROM, far: DEFAULT_FAR, near: DEFAULT_NEAR, lod: DEFAULT_LOD, object_culling: true, cineractive_far: CINERACTIVE_FAR_A2, cinematic_near: None, a2fo_view_distance: false }
     }
 }
 
@@ -126,7 +129,8 @@ impl CullParams {
         let cull = pos("cfgOBJECT_CULLING_DISTANCE", d.cull.min(far));
         let object_culling = c.f32("cfgOBJECT_CULLING_DISTANCE").is_some_and(|x| x > 0.0);
         let cineractive_far = if object_culling { CINERACTIVE_FAR_A2 } else { CINERACTIVE_FAR_A1 };
-        CullParams { cull, far, near: pos("NEAR_CLIPPING_PLANE", d.near), lod, object_culling, cineractive_far, ..d }
+        let cinematic_near = c.f32("CINEMATIC_NEAR_CLIPPING_PLANE").filter(|x| *x > 0.0);
+        CullParams { cull, far, near: pos("NEAR_CLIPPING_PLANE", d.near), lod, object_culling, cineractive_far, cinematic_near, ..d }
     }
 
     fn raise_view_distance(&mut self, minimum: f32) {
@@ -359,6 +363,8 @@ mod tests {
         let p = CullParams::from_cfg(Some(&cfg));
         assert_eq!((p.cull, p.far, p.near), (3500.0, 100000.0, 35.0));
         assert_eq!(p.lod, [1200.0, 0.0, 0.0, 0.0], "a file's own levels, not A2's for the ones it lacks");
+        assert_eq!(p.cinematic_near, None, "the window takes the map camera's");
+        assert_eq!(CullParams::from_cfg(Some(&CfgH::parse("float CINEMATIC_NEAR_CLIPPING_PLANE = 12.0;\n"))).cinematic_near, Some(12.0));
         // Armada I: no culling key, a short far plane.
         let a1 = CfgH::parse("float FAR_CLIPPING_PLANE = 1400.0;");
         assert_eq!(CullParams::from_cfg(Some(&a1)).cull, 1400.0);

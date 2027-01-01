@@ -1680,7 +1680,8 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     // whether the sim reads it (then it is digested below) or not.
     // `transport` (SIM-46 P0): the sim reads `transporter`, `boardingPartyStrength`,
     // `disableShieldsOnTransport` and `shieldDelay` (SIM-69), digested below when
-    // set; `has_crew`, `assault`, `weldingAnimSpeed`, `eventTransport` are not read yet.
+    // set, and `assault` in the Armada II family (`sim_fields`); `has_crew`,
+    // `weldingAnimSpeed`, `eventTransport` are not read yet.
     // `holds` is not digested on its own: it follows from the profile and the digested
     // `max_dilithium` and `max_<slot>` fields.
     let UnitDef {
@@ -1688,9 +1689,9 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         a1_base_officers: _, a1_officer_upgrade_gain: _, trade_station: _, trade_cargo_capacity: _, ferengi_role: _, attack_modes_off: _, combat_orders_refused: _, controller: _, orders_refused: _,
         planet_colonizable: _, planet_civilian_population_modifier: _, planet_max_population: _, cleansing_weapon: _, weapon_for_ships: _, can_have_orbital_station: _, fleet_cap: _, required_allied_race: _, buildable_by_owner_race_only: _, orbit_time: _, a1_borg: _, a1_combat_dynamics: _, a1_attack_paths: _, station_mining: _, node_income: _, race: _,
         model: _, scale: _, movement: _, movement_control: _, hull: _, self_destruct_blast: _, wreckage: _, shields: _, shield_facings: _, shields_as_armour: _, initial_hull: _, initial_shields: _,
-        crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, turret_mounts: _, native_muzzles: _, mine_aim: _, hit_hardpoints: _, torpedo_origins: _, a1_beam_hardpoints: _, shield_geometry: _, build: _, launch: _, launch_rise: _, sphere_centre_height: _, build_radius: _, radius: _, sphere_radius: _,
+        crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, turret_mounts: _, native_muzzles: _, mine_aim: _, hit_hardpoints: _, torpedo_origins: _, a1_beam_hardpoints: _, shield_geometry: _, build: _, launch: _, launch_rise: _, dock_rise: _, always_recompute_rally: _, sphere_centre_height: _, build_radius: _, radius: _, sphere_radius: _,
         free_unit: _, dock: _, transwarp_gate: _, is_transwarp_gate: _, wormhole_transit: _, sounds: _, fx: _, special_energy_max: _, special_energy_rate: _, miner: _, miner_off: _, mining_resources: _,
-        max_dilithium: _, max_latinum: _, max_metal: _, max_biomatter: _, holds: _, mining_rate: _, transfer_rate: _, freight_transfer: _, freight_conversion: _, latinum_freighter: _, mine_array: _, destroyed_cost: _, resource: _, features: _,
+        max_dilithium: _, max_latinum: _, max_metal: _, max_biomatter: _, holds: _, mining_rate: _, transfer_rate: _, freight_transfer: _, personnel_transfer: _, freight_conversion: _, latinum_freighter: _, mine_array: _, destroyed_cost: _, resource: _, features: _,
         confinement: _, nebula_pathing: _, nebula_effects: _, black_hole: _, special_hazard: _, skip_craft_separation: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, freighter_size: _, life: _, auto_expire: _, a1_infinite_moon: _, scout: _,
         crew_gain: _, transport: _, sane_crew_loss: _, system_hit_points: _, shield_generator_absent: _, systems_absent: _, casualty: _, repair: _, repair_attachment: _, repair_bounds: _, research_slots: _, research_build: _, research_station_upgrade: _, system_upgrade: _, stats: _, raw: _,
     } = u;
@@ -2440,13 +2441,15 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     // Every field, as in `unit_text`.
     let WeaponDef {
         legacy_fire_arcs: _, // The owning unit's hardpoint digest records the effective gate.
+        arc: _, // Below, under the Fleet Operations hooks, which can give a craft the weapon in play.
         rear_arc: _, // Below, only when set, so other weapons keep their digest.
         rear_arc_event: _, // Digested through `rear_arc`.
         endless_mining_beam: _, // Below, only when set (the sim reads it), as `cloak_keeps_shields`.
+        mining_lump: _, // The same.
         key: _, odf: _, class: _, launcher: _, kind: _, range: _, damage: _, refire: _, shot_speed: _, ammunition_cost: _, resupply_filter: _, custom_arc: _, damage_controls: _,
         duration: _, fire_sound: _, fx: _, shot_scale: _, look: _, effect_ticks: _, energy_drain: _, energy_cost: _, shot_energy: _, recharge_need: _, a1_special: _, a2_special: _, ordnance_effect: _, federation: _, stock_object: _, stock_secondary: _, assimilatable: _,
         disable_weapons: _, decloak_on_hit: _, cloak_when_built: _, cloak_keeps_shields: _, initial_shot_delay_modifier: _, a1_utritium_scale: _, special_wave: _, // Presentation only (#1989).
-        ignore_shot_delay_effects: _, ordnance_defence: _, ordnance_name: _, valid_targets: _, cannon_cycle: _, cannon_targets: _, a1_area_cannon: _, area_launcher: _, area_volley: _, probe: _, fleet_policy: _, ground_ordnance: _, replacement_keeps_log: _, replacement_log_creation: _, hull_impact: _, shield_impact: _, uni_ordnance: _, unordered_regeneration: _, fleet_cloak: _, fleet_cloak_reveal: _, effect_icon: _, preserve_status: _, status_match: _, activate_on_team_change: _, toggle: _, starts_toggled_on: _, always_deduct_values: _, multi_ship: _, crew_loss: _, damage_variance: _, resource: _, replace: _, colonize: _, colonize_beam: _, base: _, sounds: _, features: _, raw: _,
+        ignore_shot_delay_effects: _, ordnance_defence: _, ordnance_name: _, valid_targets: _, cannon_cycle: _, cannon_targets: _, a1_area_cannon: _, area_launcher: _, area_volley: _, probe: _, fleet_policy: _, ground_ordnance: _, replacement_keeps_log: _, replacement_log_creation: _, hull_impact: _, shield_impact: _, uni_ordnance: _, drones: _, unordered_regeneration: _, fleet_cloak: _, fleet_cloak_reveal: _, effect_icon: _, preserve_status: _, status_match: _, activate_on_team_change: _, toggle: _, starts_toggled_on: _, always_deduct_values: _, multi_ship: _, crew_loss: _, damage_variance: _, resource: _, replace: _, colonize: _, colonize_beam: _, base: _, sounds: _, features: _, raw: _,
     } = w;
     // `base` (CON-54): only the keys a sim rule reads are digested, and only for a
     // weapon whose switch for that rule is on (SIM-73, below); the rest is typed only.
@@ -2456,6 +2459,9 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     }
     if w.rear_arc {
         c.flag("rear_arc", true);
+    }
+    if era == ContentEra::Current && db.profile.has_fo_hook() && let Some(arc) = w.arc {
+        c.list("arc", [arc.dir.0, arc.dir.1, arc.min_dot].map(fixed_text));
     }
     if let Some(rate) = w.unordered_regeneration {
         c.fixed("unordered_regeneration", rate);
@@ -2537,6 +2543,9 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     // Only when set, so content whose mining beams have a `lifeSpan` keeps its digest.
     if w.endless_mining_beam {
         c.flag("endless_mining_beam", true);
+    }
+    if let Some(lump) = w.mining_lump {
+        c.fixed("mining_lump", lump);
     }
     // SIM-29, SIM-39: only when set, so content without the keys keeps its digest.
     if w.activate_on_team_change {
@@ -3412,11 +3421,14 @@ fn blast_canon(rule: &mut Canon, blast: &crate::SelfDestructBlast) {
     if blast.variance > Fixed::ZERO {
         rule.fixed("variance", blast.variance);
     }
-    if blast.crew_loss != crate::OrdnanceCrewLoss::default() {
-        let law = blast.crew_loss;
+    crew_and_rows(rule, blast.crew_loss, blast.rows.as_deref());
+}
+
+fn crew_and_rows(rule: &mut Canon, law: crate::OrdnanceCrewLoss, rows: Option<&crate::def::BlastRows>) {
+    if law != crate::OrdnanceCrewLoss::default() {
         rule.fixed("crew_threshold", law.threshold).fixed("shield_crew", law.shield).fixed("hull_crew", law.hull);
     }
-    if let Some(rows) = blast.rows.as_deref() {
+    if let Some(rows) = rows {
         for (key, table) in [
             ("damage_rows", &rows.damage),
             ("variance_rows", &rows.variance),

@@ -116,6 +116,16 @@ local function negative(...)
     end
     return false
 end
+-- An array slot the script never set is nil here, where the engine reads 0: the
+-- null handle, which names no object (read from the executable, static). The
+-- arguments with 0 for every nil, or nothing when none is nil.
+local function nulls(...)
+    local args, found = table.pack(...), false
+    for i = 1, args.n do
+        if args[i] == nil then args[i] = 0 found = true end
+    end
+    return found and args or nil
+end
 local function A(name, ...)
     local f = A2 and A2[name]
     Mission.calls[name] = (Mission.calls[name] or 0) + 1
@@ -128,6 +138,15 @@ local function A(name, ...)
         return nil
     end
     local ok, v = pcall(f, ...)
+    if not ok and tostring(v):find('unsigned integer', 1, true) then
+        -- a nil handle: ask again with the null handle, which has the call's own answer
+        local args = nulls(...)
+        if args then
+            ok, v = pcall(f, table.unpack(args, 1, args.n))
+            -- counted with the other calls on no object, so a report shows them
+            if ok then Mission.invalid[name] = (Mission.invalid[name] or 0) + 1 end
+        end
+    end
     if not ok then
         if (tostring(v):find('unsigned integer', 1, true) and negative(...))
             or tostring(v):find(' is not alive', 1, true) then

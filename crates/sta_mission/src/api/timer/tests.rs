@@ -276,3 +276,34 @@ fn hook_with_a_receiver_object_gets_it_first() {
     assert!(eval::<bool>(&rt, "return state.replaced == nil and state.plain == 'recv:x'"));
     assert!(eval::<bool>(&rt, "local t = Timer.find('recv'); return t:unhook('h') == true and t:unhook('h') == false"));
 }
+
+#[test]
+fn the_timer_list_closes_up_after_a_stop_and_keeps_its_length() {
+    let mut rt = MissionRuntime::from_source(
+        "T.lua",
+        r#"
+        order = {}
+        function ids() local o = {}; for i, t in ipairs(Timer.getAll()) do o[i] = t.id end; return table.concat(o, ',') end
+        for _, id in ipairs({ 'a', 'b', 'c' }) do
+            local t = Timer(id, 1/30, Timer.State.Started)
+            t:hook('h', nil, function(timer) order[#order+1] = timer.id end, nil)
+            _G[id] = t
+        end
+    "#,
+        1,
+    );
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    assert_eq!(eval::<String>(&rt, "return ids()"), "a,b,c");
+    eval::<()>(&rt, "a:stop()");
+    assert_eq!(eval::<String>(&rt, "return ids()"), "b,c,c", "the last place keeps its timer");
+    assert!(eval::<bool>(&rt, "return Timer.find('a') == nil and Timer.find('b').id == 'b'"));
+    eval::<()>(&rt, "a:start()");
+    assert_eq!(eval::<String>(&rt, "return ids()"), "b,c,c,a", "started again: at the end");
+    step(&mut rt, 0);
+    step(&mut rt, 1);
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    assert_eq!(eval::<String>(&rt, "return table.concat(order, ',')"), "b,c,a", "fired in list order, each once");
+    assert!(eval::<bool>(&rt, "return #Timer.getAll() == 4 and Timer.find('a').state == 'Stopped'"), "the last one stays findable");
+    eval::<()>(&rt, "Timer.stopAll()");
+    assert!(eval::<bool>(&rt, "return #Timer.getAll() == 0 and Timer.find('a') == nil"));
+}

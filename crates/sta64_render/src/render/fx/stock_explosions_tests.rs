@@ -91,7 +91,14 @@ fn a_ring_without_its_keys_takes_the_engine_defaults() {
     let (_, k) = ring_state(&bare, 30.0, 5.4).unwrap();
     assert!((k - (120.0 - 108.0) / 24.0).abs() < 1e-4, "outer edge at 108: linear, got {k}");
     assert!(ring_state(&bare, 30.0, 6.01).is_none(), "past the end: removed");
-    assert!((ring_tint(&bare, 1.0) - Vec4::new(0.5, 0.5, 0.5, 1.0)).abs().max_element() < 1e-4, "mid grey");
+    // Mid grey by default, times the gain the ring shares with the shield-hit cap in the Armada II family; Armada I
+    // and STA64's own content keep the stored colour.
+    for profile in sta_content::Profile::ALL {
+        let gain = ring_gain(profile);
+        assert_eq!(gain, if profile.is_armada2() { crate::render::fx::stock_shield_hits::GAIN } else { 1.0 }, "{profile:?}");
+        assert!((ring_tint(&bare, gain, 1.0) - Vec4::splat(0.5 * gain).with_w(1.0)).abs().max_element() < 1e-4, "{profile:?}: mid grey times the gain");
+        assert!((ring_tint(&bare, gain, 0.5) - Vec4::splat(0.25 * gain).with_w(1.0)).abs().max_element() < 1e-4, "{profile:?}: the fade multiplies after the gain");
+    }
     assert!(!bare.texture_name().is_empty() && !bare_explosion().model_name().is_empty(), "a default texture and model are named");
 }
 
@@ -522,12 +529,13 @@ fn the_cluster_is_spawned_animated_and_hidden_and_the_ring_is_tinted_and_ended()
     let material = app.world_mut().resource_mut::<Assets<StockShotMaterial>>().add(StockShotMaterial { params: ShotParams { rect: Vec4::ZERO, flags: Vec4::ZERO, tint: Vec4::ZERO }, texture: ring_image });
     let now = app.world().resource::<AnimClock>().now() * TICK_HZ as f64;
     let ring = app.world_mut().spawn((StockRing { unit: EntityId(1), born: now, radius: 30.0, wave: w.clone(), visuals: true }, Transform::IDENTITY, MeshMaterial3d(material.clone()))).id();
+    let gain = app.world().get_resource::<ContentRes>().map_or(1.0, |content| ring_gain(content.0.profile()));
     for _ in 0..90 {
         step(&mut app);
         let t = (app.world().resource::<AnimClock>().now() * TICK_HZ as f64 - now) as f32 / TICK_HZ as f32;
         let Some((scale, k)) = ring_state(&w, 30.0, t.max(0.0)) else { continue };
         let tint = app.world().resource::<Assets<StockShotMaterial>>().get(&material).unwrap().params.tint;
-        assert!((tint - ring_tint(&w, k)).abs().max_element() < 1e-3, "at {t} s: {tint}");
+        assert!((tint - ring_tint(&w, gain, k)).abs().max_element() < 1e-3, "at {t} s: {tint}");
         assert!((app.world().get::<Transform>(ring).unwrap().scale.x - scale.max(1e-4)).abs() < 1e-3);
     }
     assert!(app.world().get::<Transform>(ring).unwrap().scale.x > 1.0);

@@ -29,6 +29,13 @@ pub struct GameSetup {
     pub options: GameOptions,
 }
 
+impl GameSetup {
+    /// Whether a seat is played on another machine, so that the game is not single-player.
+    pub(crate) fn networked(&self) -> bool {
+        self.players.iter().any(|p| matches!(p.control, Control::Remote | Control::RemoteAi(_)))
+    }
+}
+
 /// One seat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayerSetup {
@@ -94,9 +101,10 @@ pub struct GameOptions {
     #[serde(default = "build_time_default")]
     pub build_time_percent: u16,
     /// The difficulty the player chose for a single-player campaign mission; `None` for every
-    /// other game (skirmish, network). In the Armada II family it scales the human player's mining
-    /// (`economy::mining_difficulty`; read from the executable, static); it changes nothing else
-    /// yet.
+    /// other game (skirmish, network). It scales the human player's mining (Armada II family,
+    /// `economy::mining_difficulty`), the damage their units take (`combat::difficulty`) and the
+    /// wait between the special weapons units choose by themselves (`specials::automatic`; all
+    /// read from the executables, static).
     #[serde(default)]
     pub campaign_difficulty: Option<sta_content::Difficulty>,
     /// Resolved Armada I skirmish choices. Absent for missions, older

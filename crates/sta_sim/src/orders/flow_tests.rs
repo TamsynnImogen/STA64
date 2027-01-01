@@ -506,12 +506,15 @@ fn a_cease_fire_stops_a_waiting_special() {
 }
 
 /// A cloak pressed during an attack: the attack goes on without its target, whatever
-/// `switchToAttack` says, and does not bring the craft out of the cloak again.
+/// `switchToAttack` says, and does not bring the craft out of the cloak again, except in Roots
+/// (measured on stock Armada II and Roots).
 #[test]
-fn a_craft_that_cloaks_in_an_attack_stays_cloaked_and_a_move_goes_on() {
-    for (switch, attack_first) in [(None, true), (Some(false), true), (None, false), (Some(false), false)] {
-        let case = format!("switchToAttack {switch:?}, attack first {attack_first}");
-        let mut s = scene(Profile::Sta2Classic, "st_caster", |w| {
+fn a_craft_that_cloaks_in_an_attack_stays_cloaked_except_in_roots_and_a_move_goes_on() {
+    for (profile, switch, attack_first) in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4].into_iter()
+        .flat_map(|profile| [(None, true), (Some(false), true), (None, false), (Some(false), false)].map(|(switch, attack)| (profile, switch, attack)))
+    {
+        let case = format!("{profile:?}, switchToAttack {switch:?}, attack first {attack_first}");
+        let mut s = scene(profile, "st_caster", |w| {
             w.class = sta_content::ClassLabel("cloakingdevice".into());
             w.a2_special = None;
             w.base.special = None;
@@ -538,7 +541,35 @@ fn a_craft_that_cloaks_in_an_attack_stays_cloaked_and_a_move_goes_on() {
         for _ in 0..12 {
             s.sim.step(&[]);
         }
-        assert!(s.sim.unit(me).unwrap().flags.contains(crate::view::UnitFlags::CLOAKED), "{case}: it stays cloaked");
+        let cloaked = s.sim.unit(me).unwrap().flags.contains(crate::view::UnitFlags::CLOAKED);
+        assert_eq!(cloaked, profile != Profile::Fo4 || !attack_first, "{case}: it stays cloaked");
+    }
+}
+
+/// A cloak pressed during an attack the craft took up itself leaves it cloaked in every game of the family (measured on
+/// stock Armada II and Roots), also once the press has worn off.
+#[test]
+fn a_craft_that_cloaks_in_an_attack_of_its_own_stays_cloaked() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut s = scene(profile, "st_caster", |w| {
+            w.class = sta_content::ClassLabel("cloakingdevice".into());
+            w.a2_special = None;
+            w.base.special = None;
+            w.energy_cost = Fixed::ZERO;
+            w.effect_ticks = 3;
+            w.base.need_target = None;
+        });
+        let (me, enemy) = (s.me, s.enemy);
+        // The device's mount is ready after its first refire.
+        for _ in 0..10 {
+            s.sim.step(&[]);
+        }
+        s.sim.attack_own_pick(me, crate::watchdog::OwnPick { enemy, named: true });
+        assert!(s.sim.apply_command(&press(0, me)), "{profile:?}: the cloak engages");
+        for _ in 0..60 {
+            s.sim.step(&[]);
+        }
+        assert!(s.sim.unit(me).unwrap().flags.contains(crate::view::UnitFlags::CLOAKED), "{profile:?}");
     }
 }
 

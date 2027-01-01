@@ -5,6 +5,7 @@ status: works
 sources:
   - crates/sta_content/src/special_wave.rs
   - crates/sta64_render/src/render/replaced.rs
+  - crates/sta64_render/src/render/fx/held_models.rs
   - crates/sta_sim/src/kinematics/attitude.rs
   - crates/sta_sim/src/orders/flow.rs
   - crates/sta_sim/src/colony/
@@ -19,6 +20,7 @@ sources:
   - crates/sta64_ui/src/ui/hud/stock/drift.rs
   - crates/sta_sim/src/kinematics/borg.rs
   - crates/sta_sim/src/specials/stock.rs
+  - crates/sta64_render/src/render/fx/drones.rs
   - crates/sta_sim/src/specials/a2.rs
   - crates/sta_sim/src/specials/weapon_rules.rs
   - crates/sta_sim/src/specials/a2/
@@ -118,9 +120,10 @@ craft held while it is dying goes that much later.
   warns and uses half of `waveArc`.
 - **Repulsion field** (`rfield` ordnance, every game). A craft it hits is
   pushed away from the shooter by the ordnance's `repulsionForce`; stations are
-  not pushed. The push belongs to the ordnance, so any launcher class that fires
-  it pushes: a `cannon` hits at once, a `launcher` flies the ordnance to its
-  target first.
+  not pushed, and in the Armada II family take no damage from it either. The
+  push belongs to the ordnance, so any launcher class that fires it pushes: a
+  `cannon` hits at once, a `launcher` (and in Fleet Operations 4 and Roots a
+  `cannonimp`) flies the ordnance to its target first.
 - **Tractor beam** (every game). `targetRange` is read only by the holding,
   tech assimilation and tractor beam classes, and only the tractor beam uses
   it: each tick it pulls the target towards the owner, in three dimensions, by
@@ -160,9 +163,10 @@ craft held while it is dying goes that much later.
   without jumping. Stock Armada II jumps the caster to the map point nearest
   the world origin instead, wherever the unit is: an engine defect STA64 keeps
   in that profile. STA64's Armada I profile refuses the launch at a unit.
-- **Micro-organism and psionic disruption** `particleArt`: the originals draw
-  that model at the target's centre while the drain or the disruption lasts.
-  STA64 does not draw it yet.
+- **Micro-organism and psionic disruption** `particleArt`: in the
+  Armada II family that model is drawn at the target's place, turned with it,
+  while the drain or the disruption lasts. Without the key nothing is drawn
+  there. Armada I and Native draw none.
 - **Borg bore.** `duration` has no effect in any game, and STA64 ignores it too.
 - **Area launchers** (`areacannon` and `areamissile` weapons, every game). Only
   these two classes read `maxTargets` and `hitCondition`. `maxTargets` caps the
@@ -459,7 +463,8 @@ weapon changes what the craft is doing, by keys of the weapon:
   So a beneficial special never turns its craft's guns on the ally it helps,
   and a craft closing in on the target of any other special fires only at
   that target: other enemies in reach are left alone until it is in reach
-  (Roots alone keeps firing at them). A craft that holds its fire does not
+  (Roots alone differs: on the way there its craft fires at the enemy it would
+  pick when idle, which may be another one). A craft that holds its fire does not
   fire at the special's target either (STA64's choice; the original is not
   traced there).
   Stock Armada II makes one exception: a computer player's craft takes the
@@ -702,11 +707,23 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   the cloak starts to lift, and recharge under the cloak. A hit on the ship's
   empty shields sets the countdown to the ship's `shieldDelay` instead.
 - Firing never decloaks a ship. An attack order does, in `sta2classic`, `fo3`,
-  `fleetops4` and `fo4`: given to a fully cloaked ship it starts the disengage at
-  once, and a ship that took one while engaging disengages as soon as the
-  engage completes. A ship inside an allied cloak aura or with a `cloakEnable`
-  weapon stays cloaked. `sta1classic` and `native` leave the cloak alone (Armada
-  I decloaks only near its target; not implemented yet).
+  `fleetops4` and `fo4`: the fully cloaked ship flies in under its cloak and
+  starts the disengage once the target is in weapon range with no planet between
+  them, and a ship that was still engaging finishes that first. With an attack
+  pattern ordered it does not wait for the range, except in `fo4`. Only an order
+  that names its target does this; an enemy the ship finds itself, as on a search
+  and destroy, leaves the cloak on, except in `fo4`. An idle ship under its full
+  cloak does not answer a hit and stays cloaked. A ship inside an allied cloak
+  aura stays cloaked; a `cloakEnable` weapon aboard makes no difference. In `fo4`
+  a ship with a `cloakingdevice` that has an attack order fires while the cloak
+  engages and disengages, in the others only once it is gone.
+  `sta1classic` and `native` leave the cloak alone (Armada I decloaks
+  only near its target; not implemented yet).
+- Pressing the cloak's button during an attack clears the ordered target. The
+  ship then stays cloaked, except in `fo4`, where an ordered attack goes on and
+  the cloak drops as soon as it is full; an attack the ship took up itself ends
+  there. A mission script's cloak order leaves the attack as it is, so a ship
+  with an ordered target drops its cloak again in range.
 - The state change says itself once, when the engage is accepted and when a
   disengage starts: the ship's `eventCloakEngage` / `eventCloakDisengage` voice
   (the local player's ships) and the device's `fireSound` (engage) or `offSound`
@@ -721,7 +738,8 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   some points clearer and some fainter than the ramp (Roots draws its own
   variant; `sta1classic` has none). A fully cloaked ship with a stock device
   shows no ripple; one with a `cloakingdeviceimp` keeps it rippling. The
-  cloaked texture and the enhanced-cloak light are not drawn yet. A mission's
+  cloaked texture is not drawn yet. A craft whose cloak an ally's enhancer
+  strengthens carries a moving light band (Armada II family). A mission's
   immediate cloak shows the cloaked opacity at once, with no ramp, also when it
   cuts short an engage that was under way.
 - `shotDelay` and `initialShotDelayModifier` do nothing on the two stock device
@@ -829,6 +847,36 @@ shields over their maximum.
 shieldsReturned = 0.75
 ```
 
+## Transport attack
+
+A craft with `assault = 1` can attack to capture (Armada II family; Armada I has no such key). It closes in and
+fires like any attacker. Once the target's shields are down and it is in transporter range, the craft stops firing
+and beams boarding parties over, as long as it has more than a fixed small crew left. It fires again when it can no longer board.
+
+```ini title="my_boarder.odf"
+assault = 1
+boardingPartyStrength = 2.0
+```
+
+The capture command orders it. A plain attack becomes one as well:
+
+| Game | A computer's craft | A human's craft |
+|---|---|---|
+| Armada II, Fleet Operations 3.x and 4.0 | always | at medium or high special weapon autonomy |
+| Roots | at medium or high special weapon autonomy | never |
+
+- Against a target the craft picked itself, a human's craft boards at high special weapon autonomy, and at medium
+  only with more than half its crew aboard.
+- Under Fleet Operations and Roots a computer's craft boards only a target with less crew than half its own maximum,
+  and a human's craft that picked the target itself only one with less crew than its own maximum. A player's order
+  is not weighed.
+- The palette offers the capture command for `assault = 1`, and in Roots for now also for a craft with
+  `weldingAnimSpeed = 0`. In Roots any craft with `combat = 1` carries out the order, and the plain transport order
+  of a craft with `weldingAnimSpeed = 0` becomes a transport attack when it cannot start, for example because the
+  enemy's shields are up.
+- To have a craft with `assault = 1` simply destroy its target, set its special weapon autonomy to low before the
+  attack order.
+
 ## Captures by boarding
 
 A party takes its target by fighting when the defending crew reaches zero and
@@ -916,7 +964,12 @@ and a second hit does nothing while one is running. In the Armada II family
   back to their places.
 
 Panels bounce off the window edges and off each other, and their buttons keep
-working. Under `sta1classic` the command buttons trade places instead; the
+working. The panels that move are the cinematic view, the minimap, the ship
+display, the command palette, the button panel, the resource panel and the
+replay panel (`cinematicPanelArea`, `minimapPanelArea`, `infoPanelArea`,
+`buttonPanelArea`, `resourcePanelArea`, `replayPanelArea`). The communication,
+objectives, message and pause windows, and any other panel a GUI cfg adds,
+stay where they are. Under `sta1classic` the command buttons trade places instead; the
 four keys are read there but do nothing yet.
 
 ```ini
@@ -972,6 +1025,39 @@ shotSpeed = 0
 lifeSpan = 2
 rangeScan = 900
 detectCloak = 0
+```
+
+## Drones
+
+A weapon of class `drones_weapon` (Armada II family; Armada I has no such class)
+sends drones that hurt one target for a time. It has no ordnance: every key goes
+into the weapon's own ODF.
+
+- `damageBase`, `damageVariance`: `damageBase` plus a fixed share of `damageVariance`,
+  times a fixed factor per second, spread evenly and without a random draw. Both may
+  have rows per target class, as in an ordnance's ODF. The damage goes through shields as any hit does, and
+  `damageThreshold`, `shieldCrewModifier` and `hullCrewModifier` count.
+- `duration`: whole seconds; a built-in non-zero time without the key. A nebula with `nebulaType = 3` ends
+  the damage sooner.
+- `numDrones`: how many drones are drawn, a built-in number without the key (STA64 draws
+  at most 255). The damage does not depend on it.
+- `workerBeeName`, `weldingBeamSprite`, `weldingBeamWidth`: the drones' model and
+  beams, with the same defaults as a
+  [construction rig's](../../../graphics/effects/#construction-rig-models).
+
+Every shot sends new drones, which hurt beside those already there. A kill by drones is
+credited to nobody. The drones vanish when their ship is lost, but the damage goes on.
+
+```ini title="mymod_swarm.odf"
+classLabel = "drones_weapon"
+special = 1
+needTarget = 1
+specialEnergyCost = 100
+numDrones = 4
+duration = 12
+damageBase = 6
+"mymod_barge.odf" 2
+workerBeeName = "mymod_wasp"
 ```
 
 ## A freighter that mines ships

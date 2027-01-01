@@ -17,6 +17,7 @@ use sta_content::{ContentDb, Region, StartPos, Warning};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3};
 
 use crate::command::{Edit, Subsystem};
+use crate::production::rules::LostJobs;
 use crate::setup::GameSetup;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, NEUTRAL};
@@ -67,6 +68,7 @@ impl Sim {
         sim.economy.set_unit_cost(crate::ai_handicap::unit_cost(&s.content, &s.options));
         sim.production.set_build_time(Some(&s.content), s.options.build_time_counted(&s.content));
         sim.economy.set_mining_difficulty(crate::economy::mining_difficulty(s));
+        sim.subsystems.set_difficulty(crate::combat::difficulty::rows(s));
         sim.content = Some(Arc::clone(&s.content));
         if s.content.profile() == sta_content::Profile::Sta1Classic {
             sim.victory.armada_one = s.options.armada_one_diplomacy.map(crate::victory::ArmadaOneVictory::new);
@@ -520,7 +522,7 @@ impl Sim {
         }) else { return };
         if let Some(cost) = db.unit(u.def).and_then(|d| d.destroyed_cost) {
             let owner = u.owner;
-            self.economy.charge_destroyed(owner, &cost);
+            self.economy.charge_destroyed(Some(&db), owner, &cost);
         }
     }
 
@@ -540,9 +542,14 @@ impl Sim {
         {
             self.fleet_ops4.rules.retained_footprints.push(bounds);
         }
+        let gives_jobs_back = self.gives_jobs_back(id, LostJobs::of_destroyed);
         let Some(removed) = self.units.remove(id) else {
             return false;
         };
+        // Jobs left in the queue are refunded by the next production step.
+        if !gives_jobs_back {
+            self.production.take_queue(id);
+        }
         let removed_def = removed.def;
         self.remember_effect_object(&removed);
         self.weapons.forget_unit(id);
@@ -581,6 +588,7 @@ impl Sim {
         self.script_objects.forget(id);
         self.craft_systems.forget(id);
         self.script_draw.forget(id);
+        self.last_races.forget(id);
         self.economy.remove_trade_entity(&mut self.units, id);
         self.production.remove_rally_entity(id);
         // A construction site goes with its builder, whatever took that: the originals delete the placeholder
@@ -591,6 +599,8 @@ impl Sim {
             }
         }
         self.production.clear_officer_upgrades(id);
+        // After its welds: a stopped one is remembered by its rig.
+        self.production.forget_memory(id);
         // A pod that loses its station explodes (read from the executable, static), whatever
         // took the station.
         for pod in self.production.remove_research_entity(id) {
@@ -709,6 +719,7 @@ impl Sim {
             Edit::SeatColour(seat, rgb) => self.edit_seat_colour(seat, rgb),
             Edit::Invincible(id, on) => self.specials.set_invincible(&self.units, id, on),
             Edit::AiTeam { seat, ai, lobby } => self.edit_ai_team(seat, ai, lobby),
+            Edit::AddWeapon(id, weapon) => self.edit_add_weapon(id, weapon),
             Edit::A1MapLight { ref label, enabled } => {
                 if !self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
                     || !crate::valid_map_light_label(label)

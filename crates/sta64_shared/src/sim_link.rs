@@ -239,6 +239,12 @@ impl SimLink {
         self
     }
 
+    /// Seats one more computer player while the match runs (a networked host's computer that
+    /// plays on for a player who left): it thinks from the next tick on, like the others.
+    pub fn add_controller(&mut self, controller: Box<dyn Controller>) {
+        self.controllers.get().push(controller);
+    }
+
     pub fn with_mission_journal(mut self, mission: bool) -> Self {
         self.mission_journal = mission;
         self
@@ -275,6 +281,11 @@ impl SimLink {
     /// The view after the last tick, as the client draws it (every unit shown while the fog is lifted).
     pub fn curr(&self) -> &Arc<WorldView> {
         self.lifted.as_ref().map_or(&self.curr, |l| &l.1)
+    }
+
+    /// Whether a mission script had the world paused in the last tick: the tick went on, the game clock did not.
+    pub fn script_paused(&self) -> bool {
+        self.curr.tick > self.prev.tick && self.curr.clock == self.prev.clock
     }
 
     /// The sim's own view after the last tick, whatever the client shows: what captures, replays and
@@ -1215,6 +1226,7 @@ mod tests {
         use sta_sim::view::{WarpPhase, WarpRow};
         struct Phased(Arc<WorldView>);
         impl WorldSource for Phased {
+            sta_sim::stateless_source!(movement_plan path_debug placement_edits production_view cargo_view node_view recycle_view system_view weapon_waits snapshot);
             fn step(&mut self, _: &[Command]) -> sta_sim::view::TickOutput {
                 sta_sim::view::TickOutput { view: self.0.clone(), events: Vec::new() }
             }

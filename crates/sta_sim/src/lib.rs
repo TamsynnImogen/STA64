@@ -413,13 +413,14 @@ pub struct Sim {
     belts: belts::Belts,
     /// Armada II family mine arrays (`mine_array`); saved, and in the digest once any exists.
     mine_arrays: mine_array::MineArrays,
-    /// Engine fields missions wrote that no rule reads yet (`mission_objects`); saved, and in the
-    /// digest once any is written.
+    /// Engine fields missions wrote (`mission_objects`); saved, and in the digest once any is written.
     script_objects: mission_objects::ScriptObjects,
     /// The craft-system fields missions wrote (#2028 S1).
     craft_systems: craft_systems::CraftSystems,
     /// The draw scales and seat colours missions wrote (#2028 H1).
     script_draw: script_draw::ScriptDraw,
+    /// The race each planet last lived under (`colony::last_race`); saved, and in the digest once a planet has one.
+    last_races: colony::last_race::LastRaces,
 }
 
 impl Sim {
@@ -532,6 +533,7 @@ impl Sim {
             belts: Default::default(),
             mine_arrays: Default::default(),
             script_objects: Default::default(),
+            last_races: Default::default(),
             craft_systems: Default::default(),
             script_draw: Default::default(),
         }
@@ -707,6 +709,8 @@ impl Sim {
             CommandKind::Reserve(id) => return self.reserve_craft(c.player, *id),
             // Only a computer player blows its own craft up like this (`spawn`).
             CommandKind::Scuttle(id) => return self.scuttle_craft(c.player, *id),
+            // A player left for good: the seat is a computer's from here on (`ai_team`).
+            CommandKind::ComputerTakesOver => return self.computer_takes_over(c.player),
             CommandKind::Edit(e) => {
                 return match self.economy.apply_edit(c.player, e) {
                     Some(ok) => ok,
@@ -824,8 +828,11 @@ impl Sim {
                         running = self.production.cancel(&db, &self.units, &mut self.economy, c.player, &eligible);
                     }
                     for (site, builder) in self.production.cancel_welds(&eligible) {
-                        if let Some(what) = self.units.get(site).map(|u| u.def) {
+                        if let Some((owner, what)) = self.units.get(site).map(|u| (u.owner, u.def)) {
                             running.push((builder, what));
+                            if let Some(db) = &self.content {
+                                production::refund_stopped_site(&mut self.economy, db, &self.units, owner, what);
+                            }
                         }
                         self.despawn_removed(site);
                     }
@@ -1169,6 +1176,7 @@ impl Sim {
         // The computer seats' red-alert pursuit comes before the assist in the idle routine.
         self.step_computer_pursuit();
         self.assist_idle();
+        self.own_picks_leave_marked_enemies();
         self.step_green_flee();
         self.step_ai_retreat();
         self.step_scripted();
@@ -1177,7 +1185,7 @@ impl Sim {
         self.step_ferengi();
         let gravity_wells = self.gravity_wells();
         let nebulae = self.nebula_effects_skip_phased(nebulae);
-        self.hold_nebula_sensors(&nebulae);
+        self.hold_nebula_systems(&nebulae);
         let mut speed_caps = if nebulae.is_empty() { Vec::new() } else { self.nebula_speed_caps(&nebulae) };
         // Armada II family freighters carrying latinum (`speedFractionCarryingLatinum`).
         if let Some(db) = self.content.as_deref() {
@@ -1199,6 +1207,8 @@ impl Sim {
         plans.extend(self.guard_face_plans());
         // Fleet Operations fighters circling their carrier.
         plans.extend(self.fighter_plans());
+        // Idle craft turning to the enemy they hold in their own pick (`movement::idle_facing`).
+        plans.extend(self.idle_face_plans());
         plans.sort_by_key(|p| p.0);
         // Before routing and avoidance replace targets with detours.
         let gate_pairs = self.gate_pairs();
@@ -1207,9 +1217,11 @@ impl Sim {
         self.apply_formation_solo_targets();
         // Before routing: the displaced goal replaces the order's own (Armada II family).
         self.displace_move_goals();
-        self.rest_at_taken_goals();
-        // The collision solids of this tick: routing and steering change targets, not solids.
+        // The collision solids of this tick: resting, routing and steering change targets, not solids.
         let obstacles = self.obstacles();
+        // Before resting, so that the first tick after a load works with the same places.
+        self.nav.clear_goals = self.find_clear_goals(&obstacles);
+        self.rest_at_taken_goals();
         let mut routed = self.route_orders(&gravity_wells, &plans);
         let followers = self.update_and_steer_formation_followers(&gravity_wells, &routed, &obstacles);
         routed.extend(followers);
@@ -1237,7 +1249,8 @@ impl Sim {
         self.belts.step(&mut self.regions);
         self.push_out_of_fields();
         if let Some(db) = self.content.clone() {
-            production::orbit::step(&db, &mut self.units);
+            let held = self.held_by_beams();
+            production::orbit::step(&db, &mut self.units, &held);
             let race_modifiers: Vec<_> = self.players.iter().map(|p| (p.0, db.rules().race_mining_rate_modifier(self.seat_race(p.0).unwrap_or("")))).collect();
             self.economy.orbital_income(&db, &self.units, self.clock, &race_modifiers);
             self.step_shield_returns(&db);
@@ -1270,6 +1283,7 @@ impl Sim {
             self.begin_invalid_marks(&db, &hidden);
             self.specials.set_ordnance_pass(self.warp_ins.ids());
             let mut lost = self.step_a2_specials(&db, &hidden);
+            self.step_placed_storms(&db);
             self.step_death_rings(&db);
             lost.extend(died);
             lost.extend(fallen_into_wells);
@@ -1290,6 +1304,7 @@ impl Sim {
                 held.extend(self.wormhole_transit.transits.keys().copied());
             }
             held.extend(nebula_holds.held.iter().copied());
+            held.extend(self.step_transport_attacks(&db));
             self.weapons.hold_fire(held);
             self.weapons.quiet_idle_fire(self.fighters_holding_idle_fire(&db));
             self.weapons.set_unordered(if combat::rules::an_attack_outlives_its_target(db.profile()) { self.scripted.attacking_without_a_target() } else { Vec::new() });
@@ -1312,10 +1327,10 @@ impl Sim {
             }
             let blast_hits = std::mem::take(&mut self.specials.a2.blast_hits);
             if !blast_hits.is_empty() {
-                impact_rules.extend(blast_hits.into_iter().map(|(index, law, credit)| (index, combat::damage::ImpactRule::Blast(law, credit))));
+                impact_rules.extend(blast_hits.into_iter().map(|(index, law, credit, at)| (index, combat::damage::ImpactRule::Blast(law, credit, at))));
                 impact_rules.sort_by_key(|row| row.0);
             }
-            self.reflect_special_hits(&db, from, &mut impact_rules);
+            self.reflect_special_hits(&db, from, &impact_rules);
             self.record_engagement(from);
             self.record_enemy_hits(from);
             self.record_last_attackers(from);
@@ -1404,6 +1419,7 @@ impl Sim {
                 |u| self.specials.temporarily_controlled_by(u, self.clock));
         }
         self.step_colonies();
+        self.step_last_races();
         let colony_crew = self.content.as_deref().map(|db| self.colony_crew_income(db)).unwrap_or_default();
         if let Some(db) = self.content.clone() {
             self.step_ship_attacks(&db);
@@ -1488,7 +1504,7 @@ impl Sim {
                     self.set_craft_name(product, &name);
                 }
                 if self.units.get(product).is_some_and(|unit| unit.kind == world::EntityKind::Craft) {
-                    self.weapons.retarget_replacement_shots(builder, product);
+                    self.weapons.retarget_replacement_shots(db, &self.units, builder, product);
                 }
                 if self.units.get(builder).and_then(|unit| db.unit(unit.def)).is_some_and(sta_content::UnitDef::is_evolver) {
                     self.events.push(SimEvent::Transformed { old: vec![builder], new: vec![product], how: sta_content::def::LogOrigin::Evolved });
@@ -1685,7 +1701,7 @@ impl Sim {
         }).unwrap_or_default();
         let effect_bar_rows = self.content.as_deref().map(|db| self.specials.effect_bar_rows(db, self.clock)).unwrap_or_default();
         let ai_retreating = self.flying_to_retreat_spots();
-        let mut view = WorldView { armada_one_victory: self.victory.armada_one, mission_cargo: self.mission_cargo_view(), mission_objects: self.mission_objects_view(), construction_counts, ammunition, allied_repair_yards: self.fleet_ops4.ally_yards.iter().copied().collect(), ai_seats: self.ai_seats.clone(), cost_rules: self.economy.cost_rule_rows(players.iter().map(|p| p.id)), ai_retreating, launching_yards: self.repairs.launching_yards(), recycled_at_yard: self.recycles.started_at_yard(), yard_takes: self.yard_takes_rows(), tick: self.tick, clock: self.clock, digest: self.digest(), units, players, collect_latinum: self.collect_latinum.clone(), match_flags: self.match_flag_view(), a1_hero_flags: self.a1_hero_flags_view(), planet_majority: self.planet_majority.clone(), defended_planets: self.defended_planets.clone(), assault: self.assault.clone(), trade_display: self.economy.trade_display(), disabled_map_lights: self.disabled_map_lights.iter().cloned().collect(), visibility, scanned, sight: Some(map), sensor_range_overrides, perceived_owners, real_owners, dock_queued, retained_footprints: self.fleet_ops4.rules.retained_footprints.clone(), cease_fire_until: self.fleet_ops4.rules.cease_fire_until, refit_log: self.fleet_ops4.rules.refit_log.values().copied().collect(), gone_objects: self.gone_objects.rows(), appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, game_speed: self.game_speed_setting, match_warp_off: self.match_warp_off, map_depth: self.map_depth, build_time_factor: self.production.build_time_factor(), move_modes: self.groups.move_mode_rows(), attack_modes: self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect(), priority_repairs: self.repairs.priority_rows().to_vec(), a1_order_modes: self.a1_order_modes(), held_systems: self.held_system_rows(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), order_rows: self.order_rows(), under_way: self.under_way(), ..self.attrs.view() }, active_point_defence, effect_bar_rows, recrewing: self.recrew.active_ids(), a1_specials: self.specials.effect_view(self.clock, &self.units, self.content.as_deref(), &self.subsystems), warp_rows: self.warp_rows(), craft_names: self.craft_names.rows(), cloak_rows: self.specials.cloak_rows(self.content.as_deref(), &self.units), beam_rows: self.weapons.beam_rows(), shot_rows: self.shot_rows(), region_rows: self.region_states.rows().collect(), transport_rows: self.transports.pairs().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions), aura_rows, producer_rows: self.producer_rows(), script_reads: self.script_reads_view(), target_tests: self.target_tests_view() };
+        let mut view = WorldView { armada_one_victory: self.victory.armada_one, mission_cargo: self.mission_cargo_view(), mission_objects: self.mission_objects_view(), construction_counts, ammunition, allied_repair_yards: self.fleet_ops4.ally_yards.iter().copied().collect(), ai_seats: self.ai_seats.clone(), cost_rules: self.economy.cost_rule_rows(players.iter().map(|p| p.id)), ai_retreating, trip_marked: self.repairs.trip_mark_rows().to_vec(), launching_yards: self.repairs.launching_yards(), recycled_at_yard: self.recycles.started_at_yard(), yard_takes: self.yard_takes_rows(), tick: self.tick, clock: self.clock, digest: self.digest(), units, players, collect_latinum: self.collect_latinum.clone(), match_flags: self.match_flag_view(), a1_hero_flags: self.a1_hero_flags_view(), planet_majority: self.planet_majority.clone(), defended_planets: self.defended_planets.clone(), assault: self.assault.clone(), trade_display: self.economy.trade_display(), disabled_map_lights: self.disabled_map_lights.iter().cloned().collect(), visibility, scanned, sight: Some(map), sensor_range_overrides, perceived_owners, real_owners, dock_queued, retained_footprints: self.fleet_ops4.rules.retained_footprints.clone(), cease_fire_until: self.fleet_ops4.rules.cease_fire_until, refit_log: self.fleet_ops4.rules.refit_log.values().copied().collect(), gone_objects: self.gone_objects.rows(), appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, game_speed: self.game_speed_setting, match_warp_off: self.match_warp_off, map_depth: self.map_depth, build_time_factor: self.production.build_time_factor(), move_modes: self.groups.move_mode_rows(), attack_modes: self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect(), priority_repairs: self.repairs.priority_rows().to_vec(), a1_order_modes: self.a1_order_modes(), held_systems: self.held_system_rows(), mending_systems: self.mending_system_rows(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), order_rows: self.order_rows(), under_way: self.under_way(), ..self.attrs.view() }, active_point_defence, effect_bar_rows, recrewing: self.recrew.active_ids(), a1_specials: self.specials.effect_view(self.clock, &self.units, self.content.as_deref(), &self.subsystems), warp_rows: self.warp_rows(), craft_names: self.craft_names.rows(), cloak_rows: self.specials.cloak_rows(self.content.as_deref(), &self.units), beam_rows: self.weapons.beam_rows(), shot_rows: self.shot_rows(), region_rows: self.region_states.rows().collect(), transport_rows: self.transports.pairs().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions), aura_rows, producer_rows: self.producer_rows(), script_reads: self.script_reads_view(), target_tests: self.target_tests_view() };
         if let Some(db) = self.content.as_deref() {
             view.a1_specials.cloak_enhanced = self.specials.cloak_enhanced(db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations));
         }
@@ -1776,6 +1792,7 @@ impl Sim {
             self.production.hash_into(&mut h);
         }
         self.production.hash_build_time(&mut h);
+        self.production.hash_memory(&mut h);
         if !self.victory.is_empty() {
             self.victory.hash_into(&mut h);
         }
@@ -1895,11 +1912,28 @@ impl Sim {
         self.script_objects.hash_into(&mut h);
         self.craft_systems.hash_into(&mut h);
         self.script_draw.hash_into(&mut h);
+        self.last_races.hash_into(&mut h);
         // The script's game-speed setting (nothing is hashed before a script sets one).
         if let Some(setting) = self.game_speed_setting {
             h.str("script-game-speed-v1");
             h.u64(u64::from(setting));
         }
+        // What the section digests held and this one did not: peers compare this digest each turn, so two games that
+        // differed in a yard's line, a recycling, a recrewing, a gate's link or a moved nebula alone ran on unnoticed
+        // until a hull or a position followed. Each hashes nothing while it is empty.
+        if !self.recrew.is_empty() {
+            self.recrew.hash_into(&mut h);
+        }
+        if !self.repairs.is_empty() {
+            self.repairs.hash_into(&mut h);
+        }
+        self.repairs.hash_unreached(&mut h);
+        self.watchdog.hash_picks(&mut h);
+        self.repairs.hash_trip_marks(&mut h);
+        self.recycles.hash_into(&mut h);
+        self.wormhole_links.hash_into(&mut h);
+        self.region_states.hash_into(&mut h);
+        self.wormhole_transit.hash_into(&mut h);
         h.0
     }
 }

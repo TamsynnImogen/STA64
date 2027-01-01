@@ -738,7 +738,13 @@ fn drain_life_support(t: &mut Entity, def: &UnitDef, ctx: &mut Ctx, now: Fixed, 
 /// blast with the shockwave's; the location is rolled now, as for a weapon hit that carries none
 /// (read from the executables, static).
 pub(crate) fn after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &mut Ctx, pool: usize, d: Fixed, lc: sta_content::OrdnanceCrewLoss) -> (Fixed, Fixed, bool) {
-    resolve_after_variance(t, def, db, ctx, pool, d, lc, None, None)
+    after_variance_at(t, def, db, ctx, pool, d, lc, None)
+}
+
+/// [`after_variance`] with the hit's `location`; `None` rolls it.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn after_variance_at(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &mut Ctx, pool: usize, d: Fixed, lc: sta_content::OrdnanceCrewLoss, location: Option<sta_content::target_hardpoints::AimLocation>) -> (Fixed, Fixed, bool) {
+    resolve_after_variance(t, def, db, ctx, pool, d, lc, None, location.map(location_spot))
 }
 
 #[allow(clippy::too_many_arguments, reason = "weapons and hazards share casualty resolution but supply distinct impact rules")]

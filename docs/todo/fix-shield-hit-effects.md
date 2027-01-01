@@ -7,5 +7,5 @@
 
 ## Follow-ups
 
-- [ ] Armada II family: every flying shot and every beam makes a shield hit when the target is a craft with shields left, the ordnance does not set `ignoreShield` and its path crosses the shield ellipsoid, whatever amount the shield absorbed (read from the executable, static). STA64 does so for torpedoes only. Armada I is not read.
+- [ ] Armada II family: every beam makes a shield hit when the target is a craft with shields left, the ordnance does not set `ignoreShield` and its path crosses the shield ellipsoid, whatever amount the shield absorbed (read from the executable, static). STA64 does so for torpedoes, pulses and bolts; a beam still needs an absorbed amount. Armada I is not read.
 - [ ] A torpedo that absorbs nothing and switches the shields off with that very hit (`disableShieldsPercent`) draws no shield hit in STA64, whose view is taken after the effect; the original asks for the shields before the hit (executable, static), so it draws one. Also check a torpedo on shields a special already holds off: STA64 draws nothing, and whether the original's shield level is above zero there is not established.

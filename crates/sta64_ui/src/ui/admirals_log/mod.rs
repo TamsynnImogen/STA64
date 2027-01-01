@@ -20,7 +20,7 @@ use crate::ui::SEPARATOR;
 use crate::ui::theme::{ButtonClicked, Theme, disabled_button, kit_button, kit_text};
 use report::{Report, Tab};
 pub use report::SavedLog;
-use sta_content::admirals_log::individual::SortKey;
+use sta_content::admirals_log::individual::{BuildSort, SortKey, scroll_dragged};
 
 const PAGE_ROWS: usize = 8;
 /// The rules file the Armada II family parses for the scoring weights; its own includes bring in the
@@ -58,8 +58,8 @@ struct Dialog {
     status: Option<String>,
     /// The Ships screen's filter button (0 shows every ship).
     filter: usize,
-    /// The Build screen's sort key.
-    sort: SortKey,
+    /// What the Build screen is sorted by, and in which direction.
+    sort: BuildSort,
     /// How far the current individual screen's list is scrolled, in canvas pixels.
     scroll: i32,
 }
@@ -72,6 +72,36 @@ struct ScrollRange { max: i32, view: i32 }
 /// One press of a scroll button, in lines or in windows.
 #[derive(Clone, Copy)]
 enum Step { Line(i32), Page(i32) }
+
+/// The scroll area of the list on screen, in canvas pixels: its height, where the slider stands in it and how tall the
+/// slider is, and how far the list scrolls.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+struct ScrollTrack { height: i32, tab_top: i32, tab_height: i32, max: i32 }
+
+/// A slider held with the pointer: where in the scroll area it was taken, in canvas pixels from the area's top, and
+/// how far the list was scrolled then.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Grab { at: f32, scroll: i32 }
+
+/// One frame of dragging the slider. `pointer` is where the pointer is in the scroll area, from its centre in units
+/// of its size; `None` when it is not known. Returns the grab to keep and the list's new scroll offset, if it changes.
+/// The slider is taken by a press on it and follows the pointer only while the pointer is on the scroll area (read
+/// from the executable, static); it is let go when the button is.
+fn drag(grab: Option<Grab>, held: bool, pressed_now: bool, pointer: Option<Vec2>, track: &ScrollTrack, scroll: i32) -> (Option<Grab>, Option<i32>) {
+    if !held { return (None, None); }
+    let Some(pointer) = pointer.filter(|p| p.x.abs() <= 0.5 && p.y.abs() <= 0.5) else { return (grab, None) };
+    let at = (pointer.y + 0.5) * track.height as f32;
+    match grab {
+        None => {
+            let on_slider = at >= track.tab_top as f32 && at <= (track.tab_top + track.tab_height) as f32;
+            ((pressed_now && on_slider).then_some(Grab { at, scroll }), None)
+        }
+        Some(taken) => {
+            let to = scroll_dragged(taken.scroll, (at - taken.at) as i32, track.height, track.tab_height, track.max);
+            (grab, (to != scroll).then_some(to))
+        }
+    }
+}
 
 impl AdmiralsLog {
     pub fn is_open(&self) -> bool { self.dialog.is_some() }
@@ -98,7 +128,7 @@ impl AdmiralsLog {
         };
         if let Some(report) = report {
             report.build(&mut self.economy_totals);
-            self.dialog = Some(Dialog { source, tab: Tab::Score, seat: report.local, page: 0, status: None, filter: 0, sort: SortKey::default(), scroll: 0 });
+            self.dialog = Some(Dialog { source, tab: Tab::Score, seat: report.local, page: 0, status: None, filter: 0, sort: BuildSort::default(), scroll: 0 });
         }
     }
 
@@ -120,6 +150,7 @@ pub fn match_title(link: &SimLink, net: Option<&crate::shared::run::NetSetup>) -
     net.map_or_else(|| "Match".to_owned(), |game| game.map.clone())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn start(
     mut log: ResMut<AdmiralsLog>,
     link: Option<Res<SimLink>>,
@@ -128,6 +159,7 @@ fn start(
     net: Option<Res<crate::shared::run::NetSetup>>,
     editing: Option<Res<crate::shared::run::EditorOpen>>,
     authoring: Option<Res<crate::shared::run::AuthoringRun>>,
+    mission: Option<Res<crate::shared::mission_run::MissionRun>>,
 ) {
     log.dialog = None;
     log.current = None;
@@ -146,6 +178,7 @@ fn start(
     let replay = link.replay();
     let title = match_title(&link, net.as_deref());
     let mut report = Report::new(link.real_curr(), &content.0, title, link.player(), replay, cfg.as_ref());
+    report.campaign = mission.is_some();
     if replay.is_none() && let Some(net) = net {
         // A networked link keeps no replay; the seats' races come from the match setup.
         report.set_races(&net.races);
@@ -235,7 +268,7 @@ fn input(
             Action::Tab(tab) => { dialog.tab = tab; dialog.page = 0; dialog.scroll = 0; }
             Action::Seat(seat) => { dialog.seat = seat; dialog.page = 0; dialog.scroll = 0; }
             Action::Filter(filter) => { dialog.filter = filter; dialog.scroll = 0; }
-            Action::Sort(sort) => { dialog.sort = sort; dialog.scroll = 0; }
+            Action::Sort(key) => { dialog.sort = dialog.sort.pressed(key); dialog.scroll = 0; }
             Action::Scroll(step) => {
                 let delta = match step {
                     Step::Line(n) => n * sta_content::admirals_log::individual::LINE_HEIGHT,
@@ -253,6 +286,26 @@ fn input(
             Action::Done => log.dialog = None,
         }
     }
+}
+
+/// Moves the list with the slider while it is held.
+fn drag_slider(
+    mut log: ResMut<AdmiralsLog>,
+    mouse: Option<Res<ButtonInput<MouseButton>>>,
+    tracks: Query<(&ScrollTrack, &bevy::ui::RelativeCursorPosition)>,
+    mut grab: Local<Option<Grab>>,
+) {
+    let Some(mouse) = mouse else { return };
+    let Some(scroll) = log.dialog.as_ref().map(|d| d.scroll) else { *grab = None; return };
+    // The list is drawn anew after every step, and its new scroll area knows the pointer a frame later: the grab stays.
+    let Some((track, pointer)) = tracks.iter().next() else {
+        if !mouse.pressed(MouseButton::Left) { *grab = None; }
+        return;
+    };
+    let (kept, to) = drag(*grab, mouse.pressed(MouseButton::Left), mouse.just_pressed(MouseButton::Left), pointer.normalized, track, scroll);
+    *grab = kept;
+    // Only a step writes to the log: every write draws the dialog anew.
+    if let Some(to) = to && let Some(dialog) = log.dialog.as_mut() { dialog.scroll = to; }
 }
 
 fn export(report: &Report) -> std::io::Result<std::path::PathBuf> {
@@ -438,6 +491,7 @@ impl Plugin for AdmiralsLogPlugin {
             .add_systems(Update, follow_ticks.in_set(GameSet::SimLink).after(StepSim))
             // On Escape the pause menu must see that its overlay still owns the key.
             .add_systems(Update, input.in_set(GameSet::Ui).in_set(crate::app::UiStep::MatchLog))
+            .add_systems(Update, drag_slider.in_set(GameSet::Ui).after(input).before(draw))
             .add_systems(Update, draw.in_set(GameSet::Ui).after(input));
     }
 }

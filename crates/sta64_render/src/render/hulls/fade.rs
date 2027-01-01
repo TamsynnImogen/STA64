@@ -232,7 +232,8 @@ pub(crate) fn apply(
     for u in gone {
         dirty |= fades.release(u);
     }
-    let now = clock.as_deref().map_or(0.0, crate::clock::AnimClock::now) as f32;
+    // Real time: the waves run on in a pause, whatever the game speed (`wave_lights`).
+    let now = clock.as_deref().map_or(0.0, crate::clock::AnimClock::wall) as f32;
     for (root, fade, waves, shimmer) in &roots {
         let a = fade.as_ref().map_or(1.0, |f| f.alpha());
         let lit: &[_] = waves.as_ref().map_or(&[], |w| w.0.as_slice());
@@ -620,6 +621,38 @@ mod tests {
         assert!(!app.world().resource::<HullFades>().has_slot(u));
     }
 
+    /// The wave clock is real time: it runs on in a pause and does not follow the game speed.
+    #[test]
+    fn the_waves_run_on_real_time_through_a_pause() {
+        use crate::clock::{AnimClock, ClockMode};
+        use crate::render::stock::wave_lights::{WaveLight, SPEED, SPEED_COLOUR};
+        let mut app = app();
+        let mut clock = AnimClock::new(ClockMode::Wall, 0);
+        clock.set_game_speed(4.0);
+        app.insert_resource(clock);
+        let mat = hull_std(&mut app);
+        let u = unit(&mut app, OPAQUE);
+        let p = part(&mut app, u, &mat);
+        app.world_mut().entity_mut(u).insert(UnitWaves(vec![WaveLight { colour: SPEED_COLOUR, shape: SPEED }]));
+        app.update();
+        app.update();
+        let frame = |app: &mut App, dt: f64| {
+            let mut clock = app.world_mut().resource_mut::<AnimClock>();
+            for _ in 0..clock.begin_frame(dt) {
+                clock.ticked();
+            }
+            clock.end_frame();
+            app.update();
+            lanes(app, &drawn(app, p).unwrap())[0][2]
+        };
+        let start = frame(&mut app, 0.25);
+        let playing = frame(&mut app, 0.25);
+        assert!((playing - start - 0.25).abs() < 1e-4, "four times the game speed: {start} to {playing}");
+        app.world_mut().resource_mut::<AnimClock>().set_paused(true);
+        let paused = frame(&mut app, 0.25);
+        assert!((paused - playing - 0.25).abs() < 1e-4, "paused: {playing} to {paused}");
+    }
+
     /// The cloak's ripple reaches the shader through the unit's slot (phase and rule), and each part's copy holds that
     /// part's own bounding box, which follows the part's bounds when they come later.
     #[test]
@@ -653,5 +686,6 @@ mod tests {
     fn the_shader_reads_slots_of_the_same_size() {
         let src = include_str!("../hulls.wesl");
         assert!(src.contains(&format!("const SLOT_VEC4S: u32 = {SLOT_VEC4S}u;")), "hulls.wesl's SLOT_VEC4S matches");
+        assert!(src.contains(&format!("const MAX_WAVES: i32 = {MAX_WAVES};")), "hulls.wesl's MAX_WAVES matches");
     }
 }

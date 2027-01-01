@@ -275,6 +275,7 @@ mod tests {
 
     struct Frozen(Arc<WorldView>);
     impl WorldSource for Frozen {
+        sta_sim::stateless_source!();
         fn view(&self) -> Arc<WorldView> {
             self.0.clone()
         }

@@ -37,7 +37,7 @@ fn only_the_armada_i_profile_reads_a_moon_without_a_resource_key() {
         let db = load(profile, MOON);
         let a1 = profile == Profile::Sta1Classic;
         assert_eq!(resource(&db, "moon"), a1.then_some(0), "{profile:?}");
-        assert_eq!(resource(&db, "debris"), None, "{profile:?}: scrap pieces stay props");
+        assert_eq!(resource(&db, "debris"), a1.then_some(0), "{profile:?}: the class label alone makes a moon");
         if a1 {
             assert!(db.key("rock").is_none(), "Armada I has no asteroid class");
         } else {
@@ -49,16 +49,18 @@ fn only_the_armada_i_profile_reads_a_moon_without_a_resource_key() {
 }
 
 #[test]
-fn the_digest_moves_for_armada_i_only() {
+fn the_digest_counts_an_armada_i_moon_as_a_dilithium_node() {
     for profile in Profile::ALL {
         let moon = load(profile, MOON);
-        // The same node told apart from a moon only by a scrap key.
-        let debris = load(profile, &format!("{MOON}scrapValue = 3\n"));
+        // A `resource` key that says what an Armada I moon is anyway.
+        let named = load(profile, &format!("{MOON}resource = \"dilithium\"\n"));
         if profile == Profile::Sta1Classic {
-            assert_ne!(moon.hash(), debris.hash(), "{profile:?}");
+            assert_eq!(moon.hash(), named.hash(), "{profile:?}");
         } else {
-            assert_eq!(moon.hash(), debris.hash(), "{profile:?}");
+            assert_ne!(moon.hash(), named.hash(), "{profile:?}");
         }
+        // No game reads the scrap keys.
+        assert_eq!(moon.hash(), load(profile, &format!("{MOON}scrapValue = 3\n")).hash(), "{profile:?}");
     }
 }
 
@@ -88,17 +90,15 @@ fn install_scrap_class_units_follow_the_rule() {
         eprintln!("{root}: profile {:?}, not an Armada I install; skipped", db.profile());
         return;
     }
-    let (mut nodes, mut pieces, mut infinite) = (0, 0, 0);
+    let (mut nodes, mut infinite) = (0, 0);
     for u in db.units().filter(|u| u.class.0 == "scrap") {
-        let piece = u.raw.raw("scrapValue").is_some() || u.raw.raw("scrapCost").is_some();
-        assert_eq!(u.resource.is_some(), !piece || u.raw.raw("resource").is_some(), "{}", u.odf);
-        if !piece && u.raw.i64("infinite").is_some_and(|value| value != 0) {
+        assert!(u.resource.is_some(), "{}", u.odf);
+        if u.raw.i64("infinite").is_some_and(|value| value != 0) {
             assert!(u.a1_infinite_moon, "{}", u.odf);
             infinite += 1;
         }
-        nodes += u.resource.is_some() as usize;
-        pieces += piece as usize;
+        nodes += 1;
     }
-    eprintln!("{nodes} scrap-class nodes ({infinite} inexhaustible), {pieces} scrap pieces");
-    assert!(nodes > 0 && pieces > 0, "{nodes} nodes, {pieces} pieces");
+    eprintln!("{nodes} scrap-class nodes ({infinite} inexhaustible)");
+    assert!(nodes > 0);
 }
