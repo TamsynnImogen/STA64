@@ -1,4 +1,4 @@
-# PR #0: Armada I: fire from the weapon's node nearest the target
+# PR #3028: Armada I: fire from the weapon's node nearest the target
 
 Evidence grade for every row: read from the executable, static. Not yet confirmed in the running game.
 
