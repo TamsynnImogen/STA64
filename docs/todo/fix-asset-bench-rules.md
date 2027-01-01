@@ -6,3 +6,5 @@
 - [?] [FO3 FO4] The transporter glow without its picture: Fleet Operations 3 and 4 were not run; STA64 draws nothing there (`textures::rules::plain_transport_glow`).
 - [ ] [A1 A2 FO3 FO4 Roots] Colour and visibility animations of interface pictures are not played, and neither is any animation on the objectives panel, the bridge frame or the marks over units other than the rank (`render/gui_sprites.rs` `Motion`).
 - [?] [A2 Roots] A far ship whose texture has only one or two level files stays as sharp and restless as the last of them: compare with the original in motion.
+- [ ] [FO4 Roots] A keyed DDS on a sprite node under `default` keeps the cut, so its unkeyed texels under half alpha disappear too; the original ignores the alpha there. No installed picture shows it (`render/textures.rs` `node_blend`).
+- [?] [A1] Whether a texture without level files is drawn from its one size was not read for Armada I.

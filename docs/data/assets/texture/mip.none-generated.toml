@@ -4,5 +4,5 @@ code = ["crates/sta_assets/src/pixels.rs", "crates/sta64_render/src/render/textu
 
 [support]
 status = "yes"
-note = "The originals use the one size at every distance (measured in Armada II and Roots). STA64 generates the levels, so distant textures are calmer and small bright details dimmer: an accepted difference (docs/DIFFERENCES.md)."
-verified = { A1 = "exe", A2 = "bench", FO3 = "exe", FO4 = "exe", Roots = "bench" }
+note = "The originals use the one size at every distance (measured in Armada II and Roots; Armada I was not read). STA64 generates the levels, so distant textures are calmer and small bright details dimmer: an accepted difference (docs/DIFFERENCES.md)."
+verified = { A1 = "derived", A2 = "bench", FO3 = "exe", FO4 = "exe", Roots = "bench" }
