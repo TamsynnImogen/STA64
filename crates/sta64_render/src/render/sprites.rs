@@ -131,6 +131,38 @@ pub struct SpriteStill(pub f32);
 #[require(bevy::camera::primitives::Aabb = facing::board_bounds(Vec3::ONE), bevy::camera::visibility::NoAutoAabb)]
 pub struct Billboard;
 
+/// A sprite node's board of a SOD model, with the entity the model is drawn under. Its size is its table entry's
+/// times the drawn unit's own scale, whatever size its node or the nodes above it have (a size track included);
+/// only its place comes from them (all five games; read from the executables, static). [`keep_own_size`] holds it.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct OwnSize(pub Entity);
+
+/// The boards with a size of their own whose matrices changed.
+type MovedBoards<'w, 's> = Query<'w, 's, (&'static mut GlobalTransform, &'static Transform, &'static OwnSize), (With<Billboard>, Changed<GlobalTransform>)>;
+
+/// Gives every [`OwnSize`] board whose propagated matrix says otherwise its own size, facing the map camera, at
+/// the place the matrices gave it. The matrix itself is written, as a node's or an unevenly scaled unit's size
+/// shears a turned child, which no local transform takes back; every view reads the lengths of its axes
+/// ([`facing`]). The drawn unit's factor is the one along its own x, for both sides of the board (as the original).
+pub fn keep_own_size(
+    camera: Query<&GlobalTransform, (crate::shared::camera::MainCamera, Without<Billboard>)>,
+    units: Query<&GlobalTransform, Without<Billboard>>,
+    mut boards: MovedBoards,
+) {
+    for (mut global, local, own) in &mut boards {
+        let Ok(unit) = units.get(own.0) else { continue };
+        let want = local.scale.abs() * unit.affine().matrix3.x_axis.length();
+        let m = global.affine().matrix3;
+        let (x, y, z) = (m.x_axis.length(), m.y_axis.length(), m.z_axis.length());
+        let near = |have: f32, want: f32| (have - want).abs() <= want * 1e-4;
+        if near(x, want.x) && near(y, want.y) && near(z, want.z) && m.x_axis.dot(m.y_axis).abs() <= x * y * 1e-4 {
+            continue;
+        }
+        let rotation = camera.single().map_or_else(|_| global.rotation(), |c| c.rotation());
+        *global = GlobalTransform::from(Transform { translation: global.translation(), rotation, scale: want });
+    }
+}
+
 /// A SOD mesh part whose texture scrolls with a sprite-table `@animation`
 /// (SOD animation reference type 4).
 #[derive(Component)]

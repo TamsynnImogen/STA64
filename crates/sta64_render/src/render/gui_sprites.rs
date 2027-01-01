@@ -266,6 +266,19 @@ impl Face {
         Face::read(sprite, AlphaRule::Blended, vfs, cache)
     }
 
+    /// The page of `sprite` on the CPU, its alpha the picture's own, and the sprite's rectangle on it: for a face
+    /// that is cut again as the sprite's animation moves the rectangle ([`Face::moved`]).
+    pub(crate) fn page_of(sprite: &Sprite, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> Option<(std::sync::Arc<sta_assets::Rgba>, Rect)> {
+        let page = cpu_page(sprite, AlphaRule::Blended, vfs, cache)?;
+        let rect = crop(sprite, UVec2::new(page.width, page.height))?;
+        Some((page, rect))
+    }
+
+    /// The face of `rect` on `page` moved by `shift` texels; a rectangle over the page's edge wraps.
+    pub(crate) fn moved(page: &sta_assets::Rgba, rect: Rect, shift: Vec2) -> Option<Face> {
+        Face::cut(page, Rect { min: rect.min + shift, max: rect.max + shift })
+    }
+
     /// The face of `sprite` as interface art: its alpha as its material takes it ([`interface_alpha`]).
     fn of_interface(sprite: &Sprite, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> Option<Face> {
         let rule = alpha_rule(sprite, vfs, cache);

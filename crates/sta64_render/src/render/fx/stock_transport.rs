@@ -368,7 +368,10 @@ pub(super) fn update(
     }
     for (unit, look) in wanted {
         if let Some(pose) = pose_of(unit, &look) {
-            cmds.spawn((TransportGlow { unit }, pose));
+            let mut glow = cmds.spawn((TransportGlow { unit }, pose));
+            if !crate::render::textures::rules::plain_transport_glow(db.profile()) {
+                glow.insert(super::stock_shots::OnlyWithPicture);
+            }
         }
     }
 }

@@ -248,6 +248,13 @@ the game's own: the animations stand while the game is paused and follow the
 game speed. Only while a movie plays in the cinematic window do they run on
 real time.
 
+A sprite node that faces the camera has the size its `@sprite_node` line gives it,
+times the size of the whole unit. A node above it that has a size or a size
+animation moves the sprite and does not resize it (models in the SOD format).
+On an unevenly scaled unit the sprite takes the scale across the unit for both
+of its sides. A sprite whose picture is not in the mounted files is drawn as a
+plain shape in its colour.
+
 While a ship cloaks, its additive sprites fade out as light. A picture in a
 block-compressed KTX2 file (BC7, for example) keeps its alpha in the additive
 and translucent cases; give such a picture full alpha.

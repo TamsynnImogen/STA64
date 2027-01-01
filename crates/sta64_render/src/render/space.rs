@@ -422,6 +422,7 @@ pub fn starfield_shell(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     loader: &mut Loader,
+    profile: sta_content::Profile,
     table: &SpriteTable,
     entries: &[(String, u32, f32)],
     layers: &[StarSizing; 3],
@@ -437,7 +438,7 @@ pub fn starfield_shell(
         let b = batches.entry((sprite.texture.to_ascii_lowercase(), sprite_blend(&sprite.material))).or_default();
         b.quad(uv, -at.normalize_or(Vec3::Z), s.roll, at, s.half);
     }
-    spawn_batches(commands, meshes, materials, loader, batches, parent)
+    spawn_batches(commands, meshes, materials, loader, profile, batches, parent)
 }
 
 /// A sprite at least this many texels wide is a sheet of many stars, not one star.
@@ -510,7 +511,7 @@ pub fn star_quads(entries: &[(String, u32, f32)], sizing: &StarSizing, seed: u64
 
 /// Spawn the Remaster look's starfield under `parent` at `radius`. `entries` are the starfield
 /// ODF's `(sprite, count, scale)`. Returns the number of stars drawn (a sprite whose texture
-/// cannot be loaded is skipped with a warning).
+/// cannot be loaded gives plain squares or none, by `profile`: `textures::rules::plain_rings_and_stars`).
 ///
 /// Each star is a quad on a sphere of `radius` about the camera, sized by [`StarSizing`] (the
 /// background layer's row for every star) so it subtends what the engine's would. The Stock look
@@ -521,6 +522,7 @@ pub fn starfield(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     loader: &mut Loader,
+    profile: sta_content::Profile,
     table: &SpriteTable,
     entries: &[(String, u32, f32)],
     sizing: &StarSizing,
@@ -544,7 +546,7 @@ pub fn starfield(
         let b = batches.entry((sprite.texture.to_ascii_lowercase(), sprite_blend(&sprite.material))).or_default();
         b.quad(uv, q.dir, q.roll, q.dir * radius, radius * q.half_tan);
     }
-    spawn_batches(commands, meshes, materials, loader, batches, parent)
+    spawn_batches(commands, meshes, materials, loader, profile, batches, parent)
 }
 
 /// The stars to draw, by their texture and how it blends. Ordered, so batches at one place are spawned, and with it
@@ -585,14 +587,16 @@ fn spawn_batches(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     loader: &mut Loader,
+    profile: sta_content::Profile,
     batches: Batches,
     parent: Entity,
 ) -> usize {
     let mut drawn_stars = 0;
     for ((texture, blend), b) in batches {
-        // A texture that cannot be found or decoded is not drawn: the material of an
-        // untextured quad is an opaque white square, never a star.
-        let Some(tex) = loader.sprite(&texture, blend) else {
+        // Without its picture a star is a plain square where the game's draw binds no picture (the default handle is
+        // white), and is not drawn elsewhere.
+        let plain = crate::render::textures::rules::plain_rings_and_stars(profile);
+        let Some(tex) = loader.sprite(&texture, blend).or_else(|| plain.then(Handle::default)) else {
             warn!("starfield: texture {texture:?} not found or not readable; its {} stars are not drawn", b.pos.len() / 4);
             continue;
         };
@@ -674,27 +678,29 @@ mod tests {
             .to_vec()
     }
 
-    /// A star sprite whose texture is nowhere in the mount draws nothing (no white quads).
+    /// A star sprite whose texture is nowhere in the mount: plain squares in the Armada II family, nothing in Armada I.
     #[test]
-    fn stars_without_a_texture_are_not_drawn() {
+    fn stars_without_a_texture_follow_the_game() {
         use bevy::image::CompressedImageFormats;
+        use sta_content::Profile;
         let table = SpriteTable::load("sprites.spr", |_| Some(b"sprite_table\n@tmaterial=additive\n@reference=128\nbstar.0 no_such_texture 0 0 16 16\n".to_vec()));
         assert!(table.sprite("bstar.0").is_some());
-        assert_eq!(star_quads(&[("bstar.0".to_owned(), 50, 1.0)], &StarSizing::default(), 1).len(), 50, "stars are generated; only the texture is missing");
-        let mut world = World::new();
-        let (mut meshes, mut materials, mut images) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default(), Assets::<Image>::default());
-        let mut cache = crate::render::textures::TextureCache::default();
-        let vfs = sta_vfs::Vfs::default();
-        let parent = world.spawn_empty().id();
-        let n = {
-            let mut commands = world.commands();
-            let mut loader = Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::NONE };
-            starfield(&mut commands, &mut meshes, &mut materials, &mut loader, &table, &[("bstar.0".to_owned(), 50, 1.0)], &StarSizing::default(), 1000.0, parent)
-        };
-        world.flush();
-        assert_eq!(n, 0, "no star is counted as drawn");
-        assert_eq!(world.query::<&Mesh3d>().iter(&world).count(), 0, "no untextured quad is spawned");
-        assert!(materials.is_empty());
+        let entries = [("bstar.0".to_owned(), 50, 1.0)];
+        assert_eq!(star_quads(&entries, &StarSizing::default(), 1).len(), 50, "stars are generated; only the texture is missing");
+        for (profile, stars, quads) in [(Profile::Sta2Classic, 50, 1), (Profile::Sta1Classic, 0, 0)] {
+            let mut world = World::new();
+            let (mut meshes, mut materials, mut images) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default(), Assets::<Image>::default());
+            let mut cache = crate::render::textures::TextureCache::default();
+            let vfs = sta_vfs::Vfs::default();
+            let parent = world.spawn_empty().id();
+            let n = {
+                let mut commands = world.commands();
+                let mut loader = Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::NONE };
+                starfield(&mut commands, &mut meshes, &mut materials, &mut loader, profile, &table, &entries, &StarSizing::default(), 1000.0, parent)
+            };
+            world.flush();
+            assert_eq!((n, world.query::<&Mesh3d>().iter(&world).count()), (stars, quads), "{profile:?}");
+        }
     }
 
     /// An additive star adds its whole colour whatever its picture's alpha holds, in both looks; an `alpha` one keeps it.
@@ -720,9 +726,9 @@ mod tests {
             let mut commands = world.commands();
             let mut loader = Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: bevy::image::CompressedImageFormats::NONE };
             let n = if shell {
-                starfield_shell(&mut commands, &mut meshes, &mut materials, &mut loader, &table, &entries, &[StarSizing::default(); 3], 1, parent)
+                starfield_shell(&mut commands, &mut meshes, &mut materials, &mut loader, sta_content::Profile::Sta2Classic, &table, &entries, &[StarSizing::default(); 3], 1, parent)
             } else {
-                starfield(&mut commands, &mut meshes, &mut materials, &mut loader, &table, &entries, &StarSizing::default(), 1000.0, parent)
+                starfield(&mut commands, &mut meshes, &mut materials, &mut loader, sta_content::Profile::Sta2Classic, &table, &entries, &StarSizing::default(), 1000.0, parent)
             };
             world.flush();
             assert_eq!(n, 5);

@@ -1946,7 +1946,7 @@ fn rebuild(
         };
         let n = if remaster {
             let sizing = space::StarSizing::from_cfg(art_cfg.as_ref());
-            space::starfield(&mut commands, &mut meshes, &mut materials, &mut loader, &tables.0, &entries, &sizing, sky::STARFIELD_RADIUS, root)
+            space::starfield(&mut commands, &mut meshes, &mut materials, &mut loader, content.profile(), &tables.0, &entries, &sizing, sky::STARFIELD_RADIUS, root)
         } else {
             // Render-only random numbers, seeded off the match seed the clock carries (no sim state).
             let seed = crate::clock::splitmix64(clock.seed() ^ 0x5741_3634);
