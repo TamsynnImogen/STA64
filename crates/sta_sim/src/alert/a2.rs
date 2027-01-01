@@ -46,6 +46,7 @@ use crate::combat::target_lists::TargetLists;
 use crate::combat::targeting::{Derelicts, best, candidate, in_scan_reach, scan_radius, unit_may_pick};
 use crate::command::AlertState;
 use crate::view::UnitFlags;
+use crate::watchdog::OwnPick;
 
 impl Sim {
     /// Computer seats' idle craft at red take up the pursuit (see the module docs). Runs before
@@ -103,7 +104,7 @@ impl Sim {
         let picks = self.idle_picks(&db, ready.clone());
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
         let derelicts = Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
-        let mut orders: Vec<(EntityId, EntityId)> = Vec::new();
+        let mut orders: Vec<(EntityId, OwnPick)> = Vec::new();
         for id in ready {
             let Some(u) = self.units.get(id) else { continue };
             let pick = picks.binary_search_by_key(&id, |row| row.0).ok().map(|i| picks[i].1);
@@ -113,12 +114,14 @@ impl Sim {
                 let (_, by) = self.engagement.hit_of(u.id).filter(|_| hit)?;
                 self.units.get(by).filter(|t| candidate(&db, u, t, dip, &self.perception, None, None, derelicts) && !self.nebula_hides(&db, u, t) && !self.watchdog.given_up(u.id, t.id)).map(|t| t.id)
             };
-            if let Some(t) = pick.or_else(answer) {
-                orders.push((u.id, t));
+            // The order for the last attacker names it, the other does not (read from the executable, static).
+            let pick = pick.map(|enemy| OwnPick { enemy, named: false }).or_else(|| Some(OwnPick { enemy: answer()?, named: true }));
+            if let Some(pick) = pick {
+                orders.push((u.id, pick));
             }
         }
-        for (u, t) in orders {
-            self.attack_own_pick(u, t);
+        for (u, pick) in orders {
+            self.attack_own_pick(u, pick);
         }
     }
 
