@@ -63,6 +63,7 @@ pub(crate) mod a1;
 mod a2;
 mod a1_support;
 mod hook_rules;
+pub(crate) mod nodes;
 pub(crate) mod automatic;
 pub(crate) mod cloak_rules;
 mod computer_cloak;

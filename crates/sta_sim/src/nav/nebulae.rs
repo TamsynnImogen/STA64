@@ -9,7 +9,7 @@
 use std::sync::{Arc, Mutex};
 
 use sta_content::{ContentDb, Region};
-use sta_core::Vec3;
+use sta_core::{Fixed, Vec3};
 
 use super::grid::{BLOCKED, Hazard, ceil_units, floor_units};
 use super::{Nebula, Speeds, circle, inside, segment_near};
@@ -36,7 +36,8 @@ pub(crate) struct NebulaPlan {
     buckets: Option<Buckets>,
     /// The nebulae that end a cloak or a tow and are costed by time
     /// ([`NebulaRule::Time`](super::NebulaRule::Time)), with what they end, as a craft that has it
-    /// ([`Keeps`]) pays them: at the danger cost over their radius times the safety coefficient.
+    /// ([`Keeps`]) pays them: at the danger cost where they act, at [`MARGIN`] of it over the rest of
+    /// their radius times the safety coefficient (the [`Nebula::hazard`]).
     /// Every other craft does not see them here.
     enders: Vec<(Keeps, Nebula)>,
     /// Whether some nebula's time cost depends on a craft's own speeds
@@ -76,6 +77,27 @@ impl Keeps {
 /// What [`NebulaPlan::hazards_for`] costs the hazards for: a craft's speeds and what it keeps.
 type Costed = (Speeds, Keeps);
 
+/// What the safety margin round a nebula that ends something ([`Keeps`]) costs: this share of the danger cost.
+/// A craft inside the margin flies out or along it rather than across the nebula (the way round inside it is less
+/// than twice as long as the way across), and the margin is still dearer than any way round.
+pub(super) const MARGIN: u32 = 4;
+
+/// How far outside its radius a nebula can act on a craft: it acts on the cells whose centre it covers, so up to
+/// half a cell's diagonal (rounded up).
+fn touch() -> Fixed {
+    Fixed::from_int(crate::nebula::CELL * 3 / 4)
+}
+
+/// What a craft that loses something to the nebula `n` of [`NebulaPlan::enders`] pays for it: the margin, and
+/// the danger cost where it acts.
+fn danger(n: &Nebula) -> [Hazard; 2] {
+    let acts = match n.core {
+        Solid::Sphere { centre, radius } => Solid::Sphere { centre, radius: radius + touch() },
+        solid => solid,
+    };
+    [n.hazard, Hazard { shape: acts, cost: n.hazard.cost.saturating_mul(MARGIN) }]
+}
+
 /// How many speed sets [`NebulaPlan::hazards_for`] keeps.
 const SPEED_SETS: usize = 16;
 
@@ -99,12 +121,17 @@ impl NebulaPlan {
 
     /// The extent a craft's grid is grown by: that of the hazards it sees.
     pub(super) fn extent_for(&self, keeps: Keeps) -> Option<Extent> {
-        self.extent.into_iter().chain(self.ending(keeps).map(|n| hazard_extent(&n.hazard))).reduce(union)
+        self.extent.into_iter().chain(self.dangers(keeps).map(|h| hazard_extent(&h))).reduce(union)
     }
 
     /// The nebulae a craft that `keeps` something stays out of besides the others, as danger.
     pub(super) fn ending(&self, keeps: Keeps) -> impl Iterator<Item = &Nebula> {
         self.enders.iter().filter(move |(ended, _)| keeps.loses(*ended)).map(|(_, n)| n)
+    }
+
+    /// What the nebulae of [`NebulaPlan::ending`] cost that craft.
+    pub(super) fn dangers(&self, keeps: Keeps) -> impl Iterator<Item = Hazard> {
+        self.ending(keeps).flat_map(danger)
     }
 
     /// Whether some nebula matters only to craft that keep something.
@@ -137,7 +164,7 @@ impl NebulaPlan {
                 _ => n.hazard,
             })
             .chain(self.asteroids().iter().copied())
-            .chain(self.ending(keeps).map(|n| n.hazard))
+            .chain(self.dangers(keeps))
             .collect();
         let shared = if *built == *self.hazards {
             Arc::clone(&self.hazards)
@@ -167,7 +194,7 @@ impl NebulaPlan {
     /// `goal`. The nebulae the goal lies in are flown into; every other hazard is planned round,
     /// whatever its cost against theirs (#1502). A craft that `keeps` something also plans round the
     /// nebulae that end it ([`NebulaPlan::ending`]) on the same terms, and clear of every cell they act on.
-    pub(super) fn blocks(&self, p: Vec3, goal: Vec3, body: sta_core::Fixed, floor: u32, keeps: Keeps) -> bool {
+    pub(super) fn blocks(&self, p: Vec3, goal: Vec3, body: Fixed, floor: u32, keeps: Keeps) -> bool {
         if self.asteroids().iter().any(|h| {
             (h.cost == BLOCKED || h.cost > floor && !inside(goal, &h.shape)) && {
                 let (centre, radius) = circle(&h.shape);
@@ -176,22 +203,20 @@ impl NebulaPlan {
         }) {
             return true;
         }
-        let near = |n: &Nebula, room: sta_core::Fixed| {
+        let near = |n: &Nebula, room: Fixed| {
             hazard(n, floor) && !inside(goal, &n.core) && {
                 let (c, r) = circle(&n.core);
                 segment_near(p, goal, c, r + room)
             }
         };
         let test = |n: &Nebula| near(n, body);
-        // A nebula acts on the cells whose centre it covers, so on a craft up to half a cell's diagonal outside its
-        // radius too. One touch ends what the craft keeps, so this leg stays clear of that as well.
-        let touch = body.max(sta_core::Fixed::from_int(crate::nebula::CELL * 3 / 4));
-        if self.ending(keeps).any(|n| near(n, touch)) {
+        // One touch ends what the craft keeps, so this leg stays clear of everything such a nebula acts on.
+        if self.ending(keeps).any(|n| near(n, body.max(touch()))) {
             return true;
         }
         let grow = ceil_units(body) as i128 + 2;
-        let lo = |a: sta_core::Fixed, b: sta_core::Fixed| (floor_units(a).min(floor_units(b)) as i128 - grow) << 32;
-        let hi = |a: sta_core::Fixed, b: sta_core::Fixed| (floor_units(a).max(floor_units(b)) as i128 + grow) << 32;
+        let lo = |a: Fixed, b: Fixed| (floor_units(a).min(floor_units(b)) as i128 - grow) << 32;
+        let hi = |a: Fixed, b: Fixed| (floor_units(a).max(floor_units(b)) as i128 + grow) << 32;
         let rect = (lo(p.x, goal.x), lo(p.z, goal.z), hi(p.x, goal.x), hi(p.z, goal.z));
         match self.buckets.as_ref().and_then(|b| b.visit(rect, |i| test(&self.nebulae[i as usize]))) {
             Some(found) => found,
@@ -330,8 +355,6 @@ impl Buckets {
 
 #[cfg(test)]
 mod tests {
-    use sta_core::Fixed;
-
     use super::*;
 
     fn rng(seed: u64) -> impl FnMut() -> u64 {

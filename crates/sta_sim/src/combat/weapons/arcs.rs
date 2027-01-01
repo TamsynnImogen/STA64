@@ -88,6 +88,8 @@ pub(in crate::combat) struct ArcGate {
     traverse: Option<[[Fixed; 2]; 2]>,
     /// The Armada II family: the hardpoint arc takes the engines' test ([`in_cone`]).
     cone: bool,
+    /// The hardpoint arc is asked of a shot at a unit alone, not of one at a point.
+    units_only: bool,
     /// Roots: the arc is about the rear axis ([`sta_content::WeaponDef::rear_arc`]).
     rear: bool,
     /// The Armada II family, a unit the engines give no movement control: its arc is about the
@@ -109,6 +111,12 @@ impl ArcGate {
                 Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
                 // Not established.
                 Profile::Sta1Classic => false,
+                // Ours.
+                Profile::Native => false,
+            },
+            units_only: match db.profile() {
+                // Read from the executables, static.
+                Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
                 // Ours.
                 Profile::Native => false,
             },
@@ -135,11 +143,11 @@ impl ArcGate {
         self.arc_allows(owner, target) && self.traverse_allows(owner, target)
     }
 
-    /// [`allows`](Self::allows) for fire at a point: the Armada II engines test no hardpoint
-    /// arc there (read from the executable, static); a turret's traverse still holds, and
-    /// Armada I and Native keep their arcs.
+    /// [`allows`](Self::allows) for fire at a point: the original engines test no hardpoint
+    /// arc there (read from the executables, static); a turret's traverse still holds, and
+    /// Native keeps its arcs.
     pub(in crate::combat) fn allows_point(self, owner: &Entity, at: Vec3) -> bool {
-        (self.cone && self.custom.is_none() || self.arc_allows(owner, at)) && self.traverse_allows(owner, at)
+        (self.units_only && self.custom.is_none() || self.arc_allows(owner, at)) && self.traverse_allows(owner, at)
     }
 
     fn arc_allows(self, owner: &Entity, target: Vec3) -> bool {

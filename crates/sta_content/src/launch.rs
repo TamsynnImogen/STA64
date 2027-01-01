@@ -9,7 +9,7 @@
 //! as good as none; both take the stated fallback: the builder's centre,
 //! facing ahead, clear once outside the model's bounding circle (or
 //! [`DEFAULT_CLEAR`] when no model is found). `root` is the model origin.
-//! The Armada II family differs: see [`launch_point`].
+//! The original games differ: see [`launch_point`].
 
 use std::collections::BTreeMap;
 
@@ -152,25 +152,31 @@ pub fn attach_radii<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut 
     warnings
 }
 
-/// Node a producer launches from when `buildHardpoint` is absent in the Armada II family
-/// (fixed lookup name of the producer's geometry setup; read from the executable, static).
+/// Node a producer launches from when `buildHardpoint` is absent in the original games
+/// (fixed lookup name of the producer's geometry setup; read from the executables, static).
 const DEFAULT_BUILD_NODE: &str = "hp01";
 
 /// Distance ahead of the producer's origin, in bounding radii, where a unit appears when its build
-/// node is not found (Armada II family; read from the executable, static).
+/// node is not found (the original games; read from the executables, static).
 const BUILD_FALLBACK_AHEAD: f32 = 1.5;
 
 /// The launch point of `def` from its model (`None`: model not readable).
 ///
-/// Armada II family: an absent key tries [`DEFAULT_BUILD_NODE`]; a node not found in the model
+/// The original games: an absent key tries [`DEFAULT_BUILD_NODE`]; a node not found in the model
 /// (including an authored empty value) puts the unit [`BUILD_FALLBACK_AHEAD`] radii ahead of the
-/// producer's origin, facing ahead. Armada I and Native keep the builder's centre.
+/// producer's origin, facing ahead. The Armada II family measures by the class radius, Armada I by
+/// the model's own bounding sphere, for which the bounding circle stands in. Native keeps the
+/// builder's centre.
 pub fn launch_point(def: &UnitDef, sod: Option<&Sod>, profile: Profile) -> LaunchPoint {
     let key = def.raw.str("buildHardpoint").map(str::trim);
-    if !profile.is_armada2() {
-        return point_at(def, sod, key.filter(|s| !s.is_empty()), false);
+    match profile {
+        // Read from the executables, static.
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
+            point_at(def, sod, Some(key.unwrap_or(DEFAULT_BUILD_NODE)), true)
+        }
+        // Ours.
+        Profile::Native => point_at(def, sod, key.filter(|s| !s.is_empty()), false),
     }
-    point_at(def, sod, Some(key.unwrap_or(DEFAULT_BUILD_NODE)), true)
 }
 
 /// The Armada II family: the vertical part of the build node's forward axis, unit length in three
@@ -297,7 +303,6 @@ pub fn attach<'a>(
     units: impl Iterator<Item = &'a mut UnitDef>,
     gate_weapons: &std::collections::BTreeSet<String>,
     torpedo_weapons: &std::collections::BTreeSet<String>,
-    a1_phasers: &std::collections::BTreeSet<String>,
     profile: Profile,
 ) -> Vec<Warning> {
     let mut warnings = Vec::new();
@@ -307,13 +312,12 @@ pub fn attach<'a>(
         let has_generator = u.hardpoints.iter().any(|hp| gate_weapons.contains(&hp.weapon.odf));
         let mine_target = profile.is_armada2() && mine_lists(u, profile).any(|names| !names.is_empty());
         let has_torpedo = u.hardpoints.iter().any(|hp| torpedo_weapons.contains(&hp.weapon.odf));
-        let has_phaser = u.hardpoints.iter().any(|hp| a1_phasers.contains(&hp.weapon.odf));
         // Armada I reads `hullTargetHardpoints` and `criticalTargetHardpoints` and never uses
         // them (executable, static): only the system lists aim its beams.
         let beam_target = profile == Profile::Sta1Classic && u.stats.system_target_hardpoints.iter().any(|points| !points.is_empty());
-        // Armada II family: every armed unit's firing nodes and every unit's aim lists, for the
-        // hit location rolled when a shot is made (see `crate::target_hardpoints`).
-        let hit_target = profile.is_armada2() && (!u.hardpoints.is_empty() || mine_target);
+        // Every armed unit's firing nodes, and in the Armada II family every unit's aim lists, for
+        // the hit location rolled when a shot is made (see `crate::target_hardpoints`).
+        let hit_target = crate::target_hardpoints::fires_from_listed_nodes(profile) && (!u.hardpoints.is_empty() || mine_target);
         u.mine_aim = None;
         u.hit_hardpoints = Default::default();
         u.launch_rise = Fixed::ZERO;
@@ -322,7 +326,7 @@ pub fn attach<'a>(
         u.torpedo_origins.clear();
         u.a1_beam_hardpoints = Default::default();
         if u.build.list.is_empty() && u.free_unit.is_none() && u.research_slots.is_empty() && !u.receives_freight_in(profile)
-            && !has_generator && !mine_target && !has_torpedo && !has_phaser && !beam_target && !hit_target
+            && !has_generator && !mine_target && !has_torpedo && !beam_target && !hit_target
         {
             continue;
         }
@@ -370,7 +374,7 @@ pub fn attach<'a>(
                 Some((mount, crate::repair_geometry::scale_position(local, u.scale)))
             }).collect();
         }
-        if (has_phaser || beam_target) && let Some(sod) = sod.as_ref() {
+        if beam_target && let Some(sod) = sod.as_ref() {
             let node_offset = |name: &str| {
                 if name.eq_ignore_ascii_case("root") {
                     return Some(Vec3::ZERO);
@@ -380,10 +384,6 @@ pub fn attach<'a>(
             };
             let group = |names: &[String]| names.iter().filter_map(|name| node_offset(name)).collect();
             u.a1_beam_hardpoints = crate::def::A1BeamHardpoints {
-                origins: u.hardpoints.iter().enumerate().filter_map(|(mount, hp)| {
-                    a1_phasers.contains(&hp.weapon.odf).then(|| node_offset(&hp.node)).flatten()
-                        .filter(|&point| point != Vec3::ZERO).map(|point| (mount, point))
-                }).collect(),
                 systems: std::array::from_fn(|i| group(&u.stats.system_target_hardpoints[i])),
             };
         }
@@ -412,8 +412,8 @@ fn mine_lists(def: &UnitDef, profile: Profile) -> impl Iterator<Item = &[String]
     locations.map(move |location| crate::target_hardpoints::aim_names(&def.stats, profile, location))
 }
 
-/// An Armada II family unit's firing nodes (every listed node per mount) and per-location aim
-/// nodes, scaled model offsets:
+/// A unit's firing nodes (every listed node per mount) and, in the Armada II family, per-location
+/// aim nodes (Armada I keeps its own, [`crate::def::A1BeamHardpoints`]), scaled model offsets:
 /// names the model lacks are dropped (the original drops them too, with a warning in stock and
 /// silently in the Fleet Operations hook; static executable), `root` is the origin.
 fn hit_hardpoints(def: &UnitDef, sod: &Sod, profile: Profile) -> crate::target_hardpoints::HitHardpoints {
@@ -424,7 +424,10 @@ fn hit_hardpoints(def: &UnitDef, sod: &Sod, profile: Profile) -> crate::target_h
         let local = Vec3::from_f32(sod.model_transform(sod.find(name)?).translation());
         Some(crate::repair_geometry::scale_position(local, def.scale))
     };
-    let lists: Vec<&[String]> = mine_lists(def, profile).collect();
+    let lists: Vec<&[String]> = match profile {
+        Profile::Sta1Classic => vec![&[]; 7],
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 | Profile::Native => mine_lists(def, profile).collect(),
+    };
     crate::target_hardpoints::HitHardpoints {
         origins: (0..def.hardpoints.len())
             .map(|mount| (mount, crate::target_hardpoints::weapon_nodes(def, profile, mount).into_iter().filter_map(node_offset).collect::<Vec<_>>()))

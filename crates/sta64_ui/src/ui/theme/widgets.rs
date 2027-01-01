@@ -150,7 +150,7 @@ pub fn progress_bar(theme: &Theme, w: f32, value: f32) -> impl Bundle {
 }
 
 /// A selectable list of rows: hover `row_hot`, selected `row_sel` with a gold
-/// half-pill at the left, odd rows faintly lit.
+/// half-pill at the left, odd rows faintly lit. A text wider than its row is cut at the row's edge.
 pub fn list(theme: &Theme, items: &[&str], selected: Option<usize>) -> impl Bundle {
     let rows: Vec<_> = items
         .iter()
@@ -163,6 +163,7 @@ pub fn list(theme: &Theme, items: &[&str], selected: Option<usize>) -> impl Bund
                     height: Val::Px(theme.list_row_h),
                     padding: UiRect::axes(Val::Px(theme.pad), Val::Px(2.0)),
                     align_items: AlignItems::Center,
+                    overflow: Overflow::clip_x(),
                     ..default()
                 },
                 BackgroundColor(if selected == Some(i) { theme.row_sel } else { Color::NONE }),
@@ -283,6 +284,8 @@ pub fn panel_with(theme: &Theme, title: impl Bundle, content: impl Bundle) -> im
                     (
                         Node {
                             flex_grow: 1.0,
+                            // No wider than the panel leaves it, whatever is in it: a list's long row is cut there.
+                            min_width: Val::Px(0.0),
                             flex_direction: FlexDirection::Column,
                             row_gap: Val::Px(theme.gap),
                             padding: UiRect::all(Val::Px(theme.pad)),

@@ -48,6 +48,8 @@ mod pool_regen_tests;
 #[cfg(test)]
 mod a1_derelict_tests;
 #[cfg(test)]
+mod a1_fire_node_tests;
+#[cfg(test)]
 pub(crate) mod pd_tests;
 #[cfg(test)]
 mod hit_roll_tests;

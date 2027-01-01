@@ -483,7 +483,7 @@ impl Sim {
                         && t.hull[0] > Fixed::ZERO && !t.flags.contains(UnitFlags::DYING)
                         && dip.is_enemy(u.owner, t.owner)
                         && (self.alerts.aim_of(t.id) == Some(ward) || self.weapons.attack_of(t.id) == Some(ward))
-                        && flat(u.pos, t.pos) <= reach
+                        && (flat(u.pos, t.pos) <= reach || crate::combat::fire_node::a_node_reaches(db, u, t, false) == Some(true))
                 })
                 .min_by_key(|t| (flat(u.pos, t.pos), t.id))
                 .map(|t| (id, t.id))

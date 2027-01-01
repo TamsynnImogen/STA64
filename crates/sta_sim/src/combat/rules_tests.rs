@@ -20,6 +20,7 @@ fn every_original_flies_its_torpedoes_by_the_missile_routine() {
 #[test]
 fn each_game_gets_its_shot_origin() {
     assert_eq!(games(|p| ShotOrigin::of(p) == ShotOrigin::ClearNode), ARMADA_2_FAMILY);
+    assert_eq!(games(|p| ShotOrigin::of(p) == ShotOrigin::NodeInReach), [Sta1Classic]);
 }
 
 #[test]

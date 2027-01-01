@@ -557,6 +557,34 @@ fn a_rotated_armada_one_repair_queue_uses_its_own_buffer_and_exit() {
     panic!("repair did not complete, at berth {at_berth}");
 }
 
+/// A yard whose model lacks the repair node takes ships 1.5 of its radii ahead of its origin, and the waiting line
+/// begins the docking buffer behind that.
+#[test]
+fn an_armada_one_yard_without_a_repair_node_repairs_ahead_of_itself() {
+    let db = db_on(Some(sta_content::Profile::Sta1Classic), |u| {
+        if u.odf == "fx_yard" {
+            u.radius = Fixed::from_int(80);
+            u.stats.docking_buffer = Some(Fixed::from_int(20));
+            u.repair_attachment = None;
+        }
+    });
+    let (bay, craft) = (db.unit(db.key("fx_yard").unwrap()).unwrap(), db.unit(db.key("fx_cruiser").unwrap()).unwrap());
+    let ahead = bay.class_radius() * Fixed::from_f64(1.5) - Fixed::from_int(20);
+    assert!(ahead > Fixed::ZERO);
+    let mut w = world(Arc::clone(&db), -200);
+    let frame = super::dock::DockFrame::new(db.profile(), w.sim.unit(w.yard).unwrap(), bay, craft, Fixed::ZERO).expect("a berth without the node");
+    assert_eq!((frame.point, frame.heading), (Vec3 { z: ahead, ..Vec3::ZERO }, (Fixed::ZERO, Fixed::ONE)));
+
+    let ship = w.ship;
+    w.sim.units.get_mut(ship).unwrap().hull[0] = Fixed::ONE;
+    assert!(!rejected(&w.order(vec![ship], Some(w.yard))));
+    let reached = (0..3000).any(|_| {
+        w.sim.step(&[]);
+        w.sim.repairs.guided(ship) && w.sim.unit(ship).unwrap().pos == frame.point
+    });
+    assert!(reached, "{:?}", w.sim.unit(ship).unwrap().pos);
+}
+
 #[test]
 fn a_derelict_on_approach_releases_the_repair_queue() {
     let db = db_on(Some(sta_content::Profile::Sta1Classic), |u| {

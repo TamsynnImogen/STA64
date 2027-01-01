@@ -208,10 +208,10 @@ fn installed_stock_artillery_fires_its_shockwave() {
     }
 }
 
-/// The Armada II engines test no arc at a point target: a restricted shell fires at a point
-/// behind the gunship. Aimed at a unit there it does not; Armada I keeps its arc for both.
+/// The original engines test no arc at a point target: a restricted shell fires at a point
+/// behind the gunship. Aimed at a unit there it does not.
 #[test]
-fn armada_two_point_fire_ignores_the_restricted_arc() {
+fn point_fire_ignores_the_restricted_arc() {
     for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         for at_unit in [false, true] {
             let mut artillery = WeaponDef::new("shell", "artillery", WeaponKind::Projectile);
@@ -252,12 +252,12 @@ fn armada_two_point_fire_ignores_the_restricted_arc() {
                 fired |= out.events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == ship));
             }
             assert_eq!(sim.unit(ship).unwrap().heading, (Fixed::ZERO, Fixed::ONE), "{profile:?}");
-            assert_eq!(fired, profile != Profile::Sta1Classic && !at_unit, "{profile:?}, at a unit: {at_unit}");
+            assert_eq!(fired, !at_unit, "{profile:?}, at a unit: {at_unit}");
         }
     }
 }
 
-/// Fire at a point skips only the Armada II hardpoint arc: a turret's traverse still limits it.
+/// Fire at a point skips only the hardpoint arc: a turret's traverse still limits it.
 #[test]
 fn point_fire_keeps_the_turret_traverse() {
     let (mut sim, db) = game(Profile::Sta2Classic, 400);

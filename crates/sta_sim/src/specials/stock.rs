@@ -724,7 +724,7 @@ impl Sim {
         weapon: &WeaponDef,
         rule: A2SpecialDef,
         slot: u8,
-        target: Target,
+        super::nodes::Line { from, to: target }: super::nodes::Line,
     ) -> Option<bool> {
         let A2Effect::Stock(effect) = rule.effect else {
             return None;
@@ -746,7 +746,7 @@ impl Sim {
                     return Some(false);
                 }
                 if a1::stock_gravity_mine(db, weapon) {
-                    self.specials.a1.launch_mine(caster, weapon.key, self.clock, self.clock.saturating_add(rule.flight.max(1)));
+                    self.specials.a1.launch_mine(caster, from, weapon.key, self.clock, self.clock.saturating_add(rule.flight.max(1)));
                 } else {
                     launch(&mut self.specials.a2.shots, caster.pos, EntityId(0), rule.flight.max(1));
                 }

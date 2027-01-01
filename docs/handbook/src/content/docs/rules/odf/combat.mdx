@@ -64,6 +64,7 @@ sources:
   - crates/sta64_render/src/render/fx/stock_shots/spawn.rs
   - crates/sta64_render/src/render/fx/stock_shots/spec.rs
   - crates/sta_sim/src/combat/fire_node.rs
+  - crates/sta_sim/src/specials/nodes.rs
   - crates/sta_sim/src/combat/flight.rs
   - crates/sta_sim/src/combat/ordnance_motion.rs
   - crates/sta64_render/src/render/fx/weapons.rs
@@ -649,8 +650,40 @@ Range and arc are tested once for the weapon, from the ship's centre.
   from last unless no other node is usable, so its shots alternate between its
   best two usable nodes; the end of its firing cycle starts it over.
 
-Armada I and Native fire from the slot's first node, or the centre, and ignore
-planets in the way.
+### Firing nodes in Armada I
+
+Armada I drops unknown names from the list too, and each shot picks its node
+anew, but by the weapon's range:
+
+- A node is usable when the target's centre is no farther from that node than
+  the weapon's `range`, measured in space. The shot leaves from the usable node
+  nearest the target, the first listed winning a tie. Planets do not matter.
+- So a long ship with a node at the bow and one at the stern reaches farther
+  than its `range` from its centre, both ahead and astern. A ship with a node at
+  one end only reaches less far on the other side.
+- A weapon with no usable node stays silent and does not reload. The ship still
+  picks the target, because that choice does not ask the nodes, and closes in
+  until a node reaches. It comes no nearer than both radii and a small gap, so a
+  ship whose nodes lie far behind its centre can end up silent there.
+- A ship hit from beyond its own range answers when one of its nodes reaches the
+  attacker.
+  A slot without `weaponHardpoints#`, or one naming only nodes the model lacks,
+  never fires. Name `root` to fire from the centre.
+- A beam keeps the node it started from. A restricted fire arc is tested once for
+  the weapon, and only for shots at a ship or station, not at a point.
+- An `areacannon` or `areamissile` goes off and reloads whatever its nodes reach;
+  each target that no node reaches is skipped. A `pointdefenselaser` shoots only
+  at missiles a node reaches, and uses energy while it is on either way.
+- A special you aim at a ship or a point needs a node within `range` of it. If
+  none is, it is not used and costs nothing. A special without a target, such as
+  a mine layer, starts from the node nearest a point just behind the ship's
+  centre.
+- Cloaks, reflectors, detectors, regeneration and self-destruct use no node and
+  work without `weaponHardpoints#`. A `toggleweapon` without a node switches on
+  and costs energy, but makes no object.
+
+Native fires from the slot's first node, or the centre, and ignores planets in
+the way.
 
 ```ini title="mymod_cruiser.odf"
 weapon1 = "mymod_phaser"

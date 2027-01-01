@@ -162,10 +162,11 @@ pub enum SimEvent {
     /// the same on every peer and in replays. Not hashed. Appended to preserve event tags.
     Ordered { units: Vec<EntityId>, player: PlayerId, seq: u32, kind: OrderedKind, by_script: bool },
     /// After a [`SimEvent::Fired`] at a unit (and its [`SimEvent::HitLocationRolled`], if any),
-    /// before that mount's next `Fired` at that target, Armada II family: `firing`, the node of
+    /// before that mount's next `Fired` at that target, in the original games: `firing`, the node of
     /// the weapon's resolved list the shot leaves from (`combat::fire_node`); `aim`, the node of
     /// the rolled location's resolved aim list it flies to. Indices count the listed names the
-    /// unit's model has, in list order (`root` included). Sent when either is known. Appended to
+    /// unit's model has, in list order (`root` included). Sent when either is known. Armada I
+    /// sends it for a shot at a point too, with [`EntityId::NONE`] as the target. Appended to
     /// preserve event tags.
     ShotNodes { shooter: EntityId, weapon: ContentKey, hardpoint: u8, target: EntityId, firing: Option<u16>, aim: Option<u16> },
     /// Fleet Operations hooks: a replacement weapon's `replacementEvent`, said by `speaker` (the
@@ -248,6 +249,11 @@ pub enum Departure {
 }
 
 impl SimEvent {
+    /// The [`SimEvent::ShotNodes`] that follows the `Fired` of a shot at a point or at nothing, when a node fired it.
+    pub(crate) fn node_of_a_shot_at_a_point(shooter: EntityId, weapon: ContentKey, hardpoint: u8, firing: Option<u16>) -> Option<Self> {
+        firing.map(|_| Self::ShotNodes { shooter, weapon, hardpoint, target: EntityId::NONE, firing, aim: None })
+    }
+
     /// The unit hit and its attacker, when this is a hit the target registers: its alert, answer to the
     /// attacker, under-attack voice, distress call and fleet timing follow such hits only. Not registered:
     ///

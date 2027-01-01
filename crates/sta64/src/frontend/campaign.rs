@@ -775,14 +775,16 @@ fn missions(p: &mut Box_, ctx: &Ctx) {
     }
 }
 
-/// A button of the stock list window: the install's picture under a word.
+/// A button of the stock list window: the install's picture under a word. The word is centred by the room left beside
+/// it; a word wider than the button leaves none, so it starts at the left edge and is cut at the right one.
 fn stock_button(theme: &Theme, node: Node, word: &str, size: f32, ink: Color, on: bool) -> impl Bundle {
+    let room = || (Node { flex_grow: 1.0, flex_basis: Val::Px(0.0), ..default() }, Pickable::IGNORE);
     (
         UiButton,
         if on { WidgetState::Normal } else { WidgetState::Disabled },
-        Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, overflow: Overflow::clip(), ..node },
+        Node { align_items: AlignItems::Center, overflow: Overflow::clip(), ..node },
         BackgroundColor(Color::NONE),
-        children![kit_text(theme, word.to_owned(), size, ink)],
+        children![room(), kit_text(theme, word.to_owned(), size, ink), room()],
     )
 }
 
