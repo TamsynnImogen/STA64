@@ -1,4 +1,4 @@
-# The Admiral's Log always fits the game window (fix/admirals-log-fits-screen, PR #3009)
+# An Admiral's Log made for a larger screen fits the game window (fix/admirals-log-fits-screen, PR #3009)
 
 ## Needs your check
 
@@ -6,5 +6,5 @@
 
 ## Follow-ups
 
-- [ ] [A2 FO3 FO4 Roots] What the engines draw of a log layout that reaches beyond their shell canvas is not measured; STA64 enlarges the canvas and scales the log down (`window_canvas` in `admirals_log/stock.rs`). A rectangle with a negative position is still cut off at the canvas edge.
+- [ ] [A2 FO3 FO4 Roots] What the engines draw of a log layout that reaches beyond their shell canvas is not measured; STA64 enlarges the canvas and scales the log down (`window_canvas` in `admirals_log/stock.rs`). A rectangle with a negative position or beyond `LARGEST_CANVAS` is still cut off, and so is the part of a large background picture beyond the last rectangle.
 - [ ] [FO4] A layout made for the larger Roots canvas that runs under Fleet Operations 4 rules fits now, but keeps that game's race icon place, text insets and font size in its buttons, so they sit a little off in the larger art.

@@ -647,20 +647,58 @@ fn parsed(layout: &str) -> sta_content::admirals_log::LogLayout {
 #[test]
 fn a_layout_on_its_games_canvas_keeps_it_and_one_beyond_it_enlarges_it() {
     let shell = Vec2::new(800.0, 600.0);
-    let picture = Some(LARGE_PICTURE.as_vec2());
-    // Every rectangle on the canvas: the canvas stays, whatever size the background picture has.
-    assert_eq!(stock::window_canvas(shell, &parsed(LAYOUT), 8, picture), shell);
-    assert_eq!(stock::window_canvas(shell, &parsed(""), 8, picture), shell);
-    // Buttons below it: the canvas holds them, the screen rectangle and the picture.
+    // Every rectangle on the canvas: the canvas stays.
+    assert_eq!(stock::window_canvas(shell, &parsed(LAYOUT), 8), shell);
+    assert_eq!(stock::window_canvas(shell, &parsed(""), 8), shell);
+    // Buttons below it: the canvas holds them and the screen rectangle, and no more.
     let large = parsed(LARGE_LAYOUT);
-    assert_eq!(stock::window_canvas(shell, &large, 2, picture), LARGE_PICTURE.as_vec2());
-    assert_eq!(stock::window_canvas(shell, &large, 2, None), Vec2::new(940.0, 736.0));
+    assert_eq!(stock::window_canvas(shell, &large, 2), Vec2::new(940.0, 736.0));
+    assert_eq!(stock::window_canvas(shell, &parsed("dialogWinRect = 100 50 704 500\n"), 2), Vec2::new(804.0, 600.0));
     // The same layout on a canvas that holds it changes nothing there.
-    assert_eq!(stock::window_canvas(Vec2::new(1200.0, 900.0), &large, 2, picture), Vec2::new(1200.0, 900.0));
+    assert_eq!(stock::window_canvas(Vec2::new(1200.0, 900.0), &large, 2), Vec2::new(1200.0, 900.0));
     // Player buttons count as far as there are seats.
     let seats = parsed("playerButtonRect1 = 10 50 80 200\ninterPlayerHeight = 10\n");
-    assert_eq!(stock::window_canvas(shell, &seats, 2, None), shell);
-    assert_eq!(stock::window_canvas(shell, &seats, 3, None), Vec2::new(800.0, 670.0));
+    assert_eq!(stock::window_canvas(shell, &seats, 2), shell);
+    assert_eq!(stock::window_canvas(shell, &seats, 3), Vec2::new(800.0, 670.0));
+}
+
+/// A rectangle far off the screen stays there and shrinks nothing: the log keeps its usual size and
+/// its done button stays on it.
+#[test]
+fn a_rectangle_far_off_the_screen_does_not_shrink_the_log() {
+    let usual = "tabRect1 = 150 20 60 30\nbetweenTabSpace = 2\nplayerButtonRect1 = 20 90 110 50\ninterPlayerHeight = 6\n\
+dialogWinRect = 150 60 600 500\nsaveButtonRect = 30 480 100 24\ndoneButtonRect = 30 512 100 24\n";
+    let far_off = [
+        ("saveButtonRect = 30 480 100 24", "saveButtonRect = 10000 10000 80 20"),
+        ("saveButtonRect = 30 480 100 24", "saveButtonRect = 2147483600 2147483600 80 20"),
+        ("dialogWinRect = 150 60 600 500", "dialogWinRect = 150 60 2147483647 2147483647"),
+        ("betweenTabSpace = 2", "betweenTabSpace = 20000"),
+        ("betweenTabSpace = 2", "betweenTabSpace = 2147483647"),
+        ("interPlayerHeight = 6", "interPlayerHeight = 60000"),
+    ];
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (good, bad) in far_off {
+            let layout = usual.replace(good, bad);
+            assert_ne!(layout, usual, "{bad} replaces a line");
+            let mut app = app_with(profile, |app| {
+                app.insert_resource(layout_mount_with(&layout))
+                    .insert_resource(crate::shared::ui_profile::UiProfile::Armada2)
+                    .insert_resource(UiScale(1.0));
+                app.world_mut().spawn((Window { resolution: bevy::window::WindowResolution::new(1920, 1080), ..default() }, bevy::window::PrimaryWindow));
+            });
+            app.world_mut().resource_mut::<AdmiralsLog>().open(OpenLog::Current);
+            app.update();
+            let mut roots = app.world_mut().query_filtered::<&Children, With<LogRoot>>();
+            let window = roots.single(app.world()).expect("one log").first().copied().expect("the log window");
+            let window = app.world().get::<Node>(window).unwrap();
+            let (width, height) = (px_of(window.width), px_of(window.height));
+            assert!((width - 1440.0).abs() < 0.01 && (height - 1080.0).abs() < 0.01, "{profile:?}, {bad}: the window is {width} x {height}");
+            let mut buttons = app.world_mut().query::<(&Action, &Node)>();
+            let done = buttons.iter(app.world()).find(|(a, _)| matches!(a, Action::Done)).expect("a done button").1;
+            assert!(px_of(done.left) >= 0.0 && px_of(done.left) + px_of(done.width) <= width
+                && px_of(done.top) >= 0.0 && px_of(done.top) + px_of(done.height) <= height, "{profile:?}, {bad}: done is on the log");
+        }
+    }
 }
 
 fn px_of(v: Val) -> f32 {

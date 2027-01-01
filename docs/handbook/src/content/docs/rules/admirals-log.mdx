@@ -124,9 +124,10 @@ it.
 The window is scaled to fit the game window and centred. A layout whose tabs, buttons and
 `dialogWinRect` all lie on the canvas of its game keeps that canvas. When one of them reaches
 beyond it, for example because the layout was made for the larger Roots canvas and the mod runs
-under another game's rules, STA64 enlarges the canvas until it holds them and the background
-picture, and scales the whole log down to fit: nothing is cut off, but everything is drawn smaller.
-Rectangles with a negative position are not covered by this.
+under another game's rules, STA64 enlarges the canvas just enough to hold them and scales the log
+down to fit. The background picture does not count: what of it lies beyond the canvas is cut off. The
+canvas grows to at most 1600x1200; a rectangle that reaches beyond that, or has a negative position,
+stays cut off and does not change the size of the log.
 
 ## The Ships, Build, Battles and Tally screens
 

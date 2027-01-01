@@ -55,20 +55,25 @@ pub(super) fn canvas(profile: Profile) -> Vec2 {
     if profile == Profile::Fo4 { Vec2::new(1200.0, 900.0) } else { Vec2::new(800.0, 600.0) }
 }
 
+/// The largest canvas a layout can ask for, in pixels; STA64's own rule, with room beyond the largest shell canvas.
+const LARGEST_CANVAS: Vec2 = Vec2::new(1600.0, 1200.0);
+
 /// The canvas the log window takes. It is the game's shell canvas as long as every tab, button and
 /// the screen rectangle of the layout lie on it, so a layout made for its game keeps its place and
 /// size. A layout that puts one of them beyond it (one made for a larger canvas than the game it is
-/// loaded under has) gets the smallest canvas that also holds them all and the window's background
-/// picture, so the whole log is scaled into the window and nothing of it is cut off. STA64's own
-/// rule; what the engines draw of such a layout is not measured.
-pub(super) fn window_canvas(shell: Vec2, l: &LogLayout, seats: usize, background: Option<Vec2>) -> Vec2 {
-    let placed = (0..Tab::ALL.len()).map(|i| l.tab(i))
+/// loaded under has) enlarges it just enough to hold them, so the log is scaled into the window with
+/// its buttons. A rectangle that reaches beyond [`LARGEST_CANVAS`] (a button parked off the screen, a
+/// mistyped spacing) is left out: it stays cut off and does not shrink the rest. The background
+/// picture does not count; what of it lies beyond the canvas is cut off. STA64's own rule; what the
+/// engines draw of such a layout is not measured.
+pub(super) fn window_canvas(shell: Vec2, l: &LogLayout, seats: usize) -> Vec2 {
+    (0..Tab::ALL.len()).map(|i| l.tab(i))
         .chain((0..seats).map(|i| l.player_button(i)))
         .chain([l.save_rect, l.done_rect, l.dialog_rect])
         .filter(|r| r.w > 0 && r.h > 0)
         .map(|r| Vec2::new(r.x.saturating_add(r.w) as f32, r.y.saturating_add(r.h) as f32))
-        .fold(Vec2::ZERO, Vec2::max);
-    if placed.cmple(shell).all() { shell } else { shell.max(placed).max(background.unwrap_or(Vec2::ZERO)) }
+        .filter(|corner| corner.cmple(LARGEST_CANVAS).all())
+        .fold(shell, Vec2::max)
 }
 
 /// Drawing constants the engine keeps in code, not in the layout (read from the executable, static;
@@ -332,7 +337,7 @@ pub(super) fn draw(commands: &mut Commands, report: &Report, dialog: &Dialog, cl
         path.and_then(|p| f.art.get(f.vfs, f.images.as_deref_mut(), p, fo, mask_by))
     };
     let background = art(f, Some(&l.background), None);
-    let canvas = window_canvas(canvas(classic.profile), l, report.seats().count(), background.as_ref().map(|(_, size)| *size));
+    let canvas = window_canvas(canvas(classic.profile), l, report.seats().count());
     let k = scale(f.avail, canvas);
     let frame = art(f, l.screen_backgrounds[screen].as_deref(), None);
     let tabs: Vec<_> = (0..Tab::ALL.len()).map(|i| {
