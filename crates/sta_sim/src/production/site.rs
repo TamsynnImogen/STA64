@@ -38,7 +38,7 @@
 //! class is no longer passed over, and it holds no station-grid cells since the planners do not
 //! register it.
 
-use sta_content::{ContentDb, MapDepth};
+use sta_content::{ContentDb, MapDepth, UnitDef};
 use sta_core::{ContentKey, Fixed, Vec3};
 
 use super::rules::{BeneficialOwners, SiteObjects, SiteRule};
@@ -338,6 +338,13 @@ pub(crate) fn obstacle_among(
     if crate::world::EntityKind::never_blocks(db.profile(), unit) {
         return None;
     }
+    let rule = SiteRule::of(db.profile());
+    // A nebula a special weapon or a script made registers itself as a map's nebula does. What a script writes
+    // over its class's `canWeBuildInHere` later is not asked (`mission_objects`).
+    if rule == SiteRule::ThreeLayers && unit.class.0.eq_ignore_ascii_case("nebula_obj") {
+        let reach = unit.special_hazard.map_or(unit.radius, |hazard| hazard.radius);
+        return nebula_obstacle(Some(unit), objects, at, reach);
+    }
     let solid = crate::avoid::solid_shape(db, unit, at, heading);
     let Some(footprint) = oriented_obstacle_bounds(db, def, at, heading) else {
         return solid.is_some().then_some(Obstacle { body: None, grid: None, height: None, solid, room: None });
@@ -345,7 +352,6 @@ pub(crate) fn obstacle_among(
     let body = object_square(db, unit, at, heading).unwrap_or(footprint);
     let buffer = footprint_buffer(db, def);
     // Only a station the planners register blocks the grid, and only with a positive buffer.
-    let rule = SiteRule::of(db.profile());
     let deep = is_deep(rule, depth);
     let planned = unit.stats.add_to_planner != Some(false) && !(deep && unit.is_starbase);
     let grid = (buffer > Fixed::ZERO && planned).then(|| grow(footprint, buffer));
@@ -619,9 +625,15 @@ pub fn region_obstacle(db: &ContentDb, region: &sta_content::Region) -> Option<O
     }
     let sta_content::RegionShape::Sphere { centre, radius } = region.shape else { return Some(bounds.into()) };
     let def = db.key(&region.odf).and_then(|key| db.unit(key));
+    nebula_obstacle(def, SiteObjects::of(db.profile()), centre, radius)
+}
+
+/// What a nebula of class `def` with this `effectRadius` holds against a new site in the Armada II family
+/// ([`region_obstacle`]), the map's and those made in the match alike.
+fn nebula_obstacle(def: Option<&UnitDef>, objects: SiteObjects, centre: Vec3, radius: Fixed) -> Option<Obstacle> {
     let body = def
         .filter(|d| d.nebula_effects.is_some_and(|e| e.role() == sta_content::NebulaKind::Blocking))
-        .filter(|d| !SiteObjects::of(db.profile()).passes_over(d))
+        .filter(|d| !objects.passes_over(d))
         .map(|d| {
             let half = Some(d.class_radius()).filter(|&r| r > Fixed::ZERO).unwrap_or(radius);
             Bounds::centered(centre, half, half)

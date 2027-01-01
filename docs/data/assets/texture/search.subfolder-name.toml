@@ -3,6 +3,6 @@ what = "A texture name that contains a folder"
 code = ["crates/sta_assets/src/lib.rs"]
 
 [support]
-status = "no"
-note = "The folder is dropped and the picture is looked up by its name alone."
+status = "yes"
+note = "Looked up as written below each texture folder, then by the bare name. A name never leaves the texture folders."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

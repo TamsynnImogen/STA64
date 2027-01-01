@@ -471,6 +471,18 @@ fn look_num(r: &mut Reader, key: &str) -> Option<f32> {
     r.num(key).filter(|v| v.is_finite() && *v >= 0.0).map(|v| v as f32)
 }
 
+/// Whether a micro-organism drain and a psionic disruption beam draw their `particleArt` on the target.
+fn draws_held_model(profile: crate::Profile) -> bool {
+    match profile {
+        // Read from the executables, static.
+        crate::Profile::Sta2Classic | crate::Profile::Fo3 | crate::Profile::FleetOps4 | crate::Profile::Fo4 => true,
+        // Armada I: not read whether its micro-organism drain draws it; it has no psionic disruption beam.
+        crate::Profile::Sta1Classic => false,
+        // Ours.
+        crate::Profile::Native => false,
+    }
+}
+
 /// The ordnance look keys (see [`ShotLook`]). Read from data (key presence); the classes
 /// that read `travelTimeFraction` and the flare keys, and their defaults, are read from the
 /// executable, static.
@@ -500,6 +512,7 @@ fn shot_look(o: &mut Reader, class: &str, profile: crate::Profile) -> ShotLook {
             between: look_num(o, "timeBetweenSystems").unwrap_or(0.0),
             target: (!profile.is_armada2()).then(|| look_num(o, "targetSystemDuration").unwrap_or(0.0)),
         }),
+        held_model: if ["micro", "psidisrupt"].contains(&class) && draws_held_model(profile) { o.text("particleArt") } else { None },
         commando_fall: (class == "klingoncommandoteam").then(|| {
             let mut signed = |key: &str| o.num(key).filter(|v| v.is_finite()).map_or(0.0, |v| v as f32);
             crate::def::CommandoFall {
@@ -994,11 +1007,15 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
                 if ord_class.as_deref() == Some(MINING_BEAM_CLASS) {
                     d.duration = o.ticks("lifespan");
                     d.endless_mining_beam = o.num("lifespan").is_none();
+                    if profile == crate::Profile::Sta1Classic {
+                        d.mining_lump = o.odf.list("damageBase").get(5).and_then(|v| v.parse::<f64>().ok())
+                            .filter(|v| v.is_finite()).map(Fixed::from_f64);
+                    }
                 }
             }
         }
         d.shot_scale = model_beam_scale(&mut o, ord_class.as_deref(), a2);
-    } else if !matches!(own.as_str(), "wormholegen" | "separatingweapon" | "fusingweapon" | "selfdestruct")
+    } else if !matches!(own.as_str(), "wormholegen" | "separatingweapon" | "fusingweapon" | "selfdestruct" | "drones_weapon")
         && (kind != WeaponKind::Beam || odf.raw("range").is_some() && d.range > Fixed::ZERO && d.effect_ticks == 0 && d.energy_cost == Fixed::ZERO)
     {
         // A weapon that shoots but has no ordnance to read damage from.
@@ -1045,6 +1062,20 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
                     rule.projectile = ordnance.is_some() && kind == WeaponKind::Projectile;
                     rule.flight = d.duration;
                 }
+                // A cannon of the hooks sends its repulsion field out as a launcher does.
+                let field_flies = match profile {
+                    // Read from the hook, static.
+                    crate::Profile::FleetOps4 | crate::Profile::Fo4 => true,
+                    // Not established.
+                    crate::Profile::Fo3 => false,
+                    // They have no such cannon.
+                    crate::Profile::Sta1Classic | crate::Profile::Sta2Classic | crate::Profile::Native => false,
+                };
+                if let Some(rule) = d.a2_special.as_mut().filter(|rule| field_flies && own == "cannonimp"
+                    && matches!(rule.effect, A2Effect::Stock(StockSpecial::Repulsion { cone_cos: None, .. })))
+                {
+                    rule.projectile = true;
+                }
                 if matches!(d.a2_special.map(|rule| rule.effect), Some(A2Effect::RestoreShields(_)))
                     && let Some(odf) = ordnance && let Some(amount) = odf.f32("shieldAmount")
                     && let Some(rule) = &mut d.a2_special
@@ -1058,6 +1089,9 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             }
         }
         let effect = d.a2_special.map(|s| s.effect);
+        if matches!(effect, Some(A2Effect::Stock(StockSpecial::Drones))) {
+            d.drones = Some(Box::new(crate::odf::class_damage(&mut Reader { odf, file: &file, warnings })));
+        }
         if a2 {
             d.assimilatable = odf.str("assimilatable").map(str::trim)
                 .filter(|value| !value.is_empty() && *value != "0").map(stem);
@@ -2151,6 +2185,23 @@ mod look_tests {
         }
     }
 
+    /// The Armada II family reads the model a drain and a psionic disruption draw on their target; no other class does.
+    #[test]
+    fn a_drain_and_a_disruption_read_their_model_in_the_armada_two_family() {
+        use crate::Profile;
+        for (profile, reads) in [
+            (Profile::Sta1Classic, false), (Profile::Sta2Classic, true), (Profile::Fo3, true),
+            (Profile::FleetOps4, true), (Profile::Fo4, true), (Profile::Native, false),
+        ] {
+            for class in ["micro", "psidisrupt"] {
+                let model = |body: &str| def_in(profile, class, body).look.held_model;
+                assert_eq!(model("particleArt = \"fx_cloud\"\n"), reads.then(|| "fx_cloud".to_owned()), "{profile:?} {class}");
+                assert_eq!(model(""), None, "{profile:?} {class}: no key, no model");
+            }
+            assert_eq!(def_in(profile, "phaser", "particleArt = \"fx_cloud\"\n").look.held_model, None, "{profile:?}");
+        }
+    }
+
     /// R5: the computer override reads its visual's model and timers in every game, absent ones skipping their phase. In the Armada II
     /// family the model stays on the target until the takeover ends, whatever `targetSystemDuration` says; Armada I
     /// and Native keep the earlier reading. Invented values.
@@ -2660,6 +2711,54 @@ mod look_tests {
         assert_eq!(effect(crate::Profile::Sta1Classic), chant(1));
     }
 
+    /// The drones' damage keys are the launcher's own, with rows per target class, and `numDrones` is no factor.
+    #[test]
+    fn a_drones_weapon_reads_its_damage_and_time_from_the_launcher() {
+        use crate::stock_special::StockSpecial;
+        let read = |profile, keys: &str| {
+            let odf = sta_odf::resolve("w", &mut |_| Some(format!("classLabel = \"drones_weapon\"\nspecial = 1\nneedTarget = 1\n{keys}"))).unwrap();
+            let mut warnings = Vec::new();
+            let weapon = weapon_def_for_profile("w", &odf, None, profile, false, &mut warnings).0;
+            assert!(warnings.is_empty(), "{warnings:?}");
+            weapon
+        };
+        for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            let w = read(profile, "numDrones = 7\ndamageBase = 3\n\"hulk\" 9\ndamageVariance = 2\nduration = 4.9\nhullCrewModifier = 0.5\n");
+            let rule = w.a2_special.unwrap();
+            assert_eq!(rule.effect, A2Effect::Stock(StockSpecial::Drones), "{profile:?}");
+            assert_eq!(rule.duration, sta_core::seconds_to_ticks(4.0), "whole seconds");
+            let drones = w.drones.unwrap();
+            let law = crate::OrdnanceCrewLoss { hull: Fixed::from_f64(0.5), ..Default::default() };
+            assert_eq!(drones.against("tug"), (Fixed::from_int(3), Fixed::from_int(2), law));
+            assert_eq!(drones.against("hulk"), (Fixed::from_int(9), Fixed::from_int(2), law));
+            assert_eq!(read(profile, "").a2_special.unwrap().duration, sta_core::seconds_to_ticks(crate::stock_special::DRONES_SECONDS), "{profile:?}: the engine's own time");
+        }
+        assert!(read(crate::Profile::Sta1Classic, "").drones.is_none(), "Armada I has no such class");
+    }
+
+    #[test]
+    fn specials_without_their_keys_take_the_engine_defaults() {
+        use super::specials::{CHAIN_PULSAR_HITS, SELF_DESTRUCT_RADIUS, SELF_DESTRUCT_SECONDS};
+        use crate::stock_special::{ASSIMILATION_SECONDS, Beam, StockSpecial};
+        for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            let (_, destruct) = special_for(profile, "classLabel = \"selfdestruct\"\nspecial = 1\n", "classLabel = \"phaser\"\n");
+            assert_eq!((destruct.effect, destruct.duration), (A2Effect::SelfDestruct(Fixed::from_f64(SELF_DESTRUCT_RADIUS)), sta_core::seconds_to_ticks(SELF_DESTRUCT_SECONDS)));
+            let (_, set) = special_for(profile, "classLabel = \"selfdestruct\"\nspecial = 1\nradius = 0\ntimer = 0\n", "classLabel = \"phaser\"\n");
+            assert_eq!((set.effect, set.duration), (A2Effect::SelfDestruct(Fixed::ZERO), 0), "zero is a value");
+            let (_, beam) = special_for(profile, "classLabel = \"toggleweapon\"\nspecial = 1\n", "classLabel = \"tech_assim_beam\"\n");
+            let A2Effect::Stock(StockSpecial::Beam { effect: Beam::TechAssimilation { time }, .. }) = beam.effect else { panic!("{beam:?}") };
+            assert_eq!(time, sta_core::seconds_to_ticks(ASSIMILATION_SECONDS));
+        }
+        for profile in [crate::Profile::Sta1Classic, crate::Profile::Sta2Classic, crate::Profile::Fo4] {
+            let limit = |keys: &str| {
+                let gun = sta_odf::resolve("w", &mut |_| Some("classLabel = \"minelayer\"\nspecial = 1\nordName = \"o\"\n".to_owned())).unwrap();
+                let shot = sta_odf::resolve("o", &mut |_| Some(format!("classLabel = \"chainpulsar\"\n{keys}"))).unwrap();
+                weapon_def_for_profile("w", &gun, Some(&shot), profile, false, &mut Vec::new()).0.a1_special.unwrap().limit
+            };
+            assert_eq!((limit(""), limit("maxHits = 0\n")), (CHAIN_PULSAR_HITS, 0), "{profile:?}");
+        }
+    }
+
     #[test]
     fn stock_gates_ignore_lifetime_and_drain_while_a1_compat_keeps_its_timer() {
         let launcher = "classLabel = \"wormholegen\"\nspecial = 1\nwormholeID = \"portal\"\nlifetime = 7\ndrainRate = 25\n";
@@ -2887,20 +2986,24 @@ mod look_tests {
     }
 
     /// #2387: the repulsion field's push belongs to its ordnance, so a plain launcher firing it pushes as a
-    /// cannon does, flying to its target first.
+    /// cannon does, flying to its target first; so does the Fleet Operations 4 and Roots hooks' own cannon.
     #[test]
     fn any_launcher_class_firing_a_repulsion_field_pushes() {
         use crate::stock_special::StockSpecial;
         let ordnance = sta_odf::resolve("o", &mut |_| Some("classLabel = \"rfield\"\nrepulsionForce = 7\n".to_owned())).unwrap();
-        for class in ["cannon", "launcher"] {
+        let (roots, fo4, fo3) = (crate::Profile::Fo4, crate::Profile::FleetOps4, crate::Profile::Fo3);
+        let all = [crate::Profile::Sta1Classic, crate::Profile::Sta2Classic, fo3, fo4, roots];
+        for (class, profiles, flies) in [
+            ("cannon", &all[..], &[][..]), ("launcher", &all[..], &all[..]), ("cannonimp", &[fo3, fo4, roots][..], &[fo4, roots][..]),
+        ] {
             let launch = sta_odf::resolve("w", &mut |_| Some(
                 format!("classLabel = \"{class}\"\nspecial = 1\nneedTarget = 1\nordName = \"o\"\n")
             )).unwrap();
-            for profile in [crate::Profile::Sta1Classic, crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            for &profile in profiles {
                 let special = weapon_def_for_profile("w", &launch, Some(&ordnance), profile, false, &mut Vec::new())
                     .0.a2_special.unwrap_or_else(|| panic!("{class} {profile:?}"));
                 assert_eq!(special.effect, A2Effect::Stock(StockSpecial::Repulsion { force: Fixed::from_int(7), cone_cos: None }), "{class} {profile:?}");
-                assert_eq!(special.projectile, class == "launcher", "{class} {profile:?}");
+                assert_eq!(special.projectile, flies.contains(&profile), "{class} {profile:?}");
             }
         }
     }

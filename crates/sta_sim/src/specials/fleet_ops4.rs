@@ -7,7 +7,7 @@ use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, seconds_to_
 use super::super::hook_rules;
 use super::{Effect, Shot, Status as A2Status};
 use crate::combat::weapons::CannonProgress;
-use crate::production::afford::{Shortfall, start_shortfall};
+use crate::production::{afford::{Shortfall, start_shortfall}, rules::{PriceTest, taken}};
 use crate::{Sim, SimEvent, command::{Subsystem, Target}, relations::Diplomacy, view::UnitFlags, world::{Entity, EntityKind}};
 
 const DISABLE: [Subsystem; 5] = [Subsystem::Weapons, Subsystem::Engines, Subsystem::Shields, Subsystem::LifeSupport, Subsystem::Sensors];
@@ -76,6 +76,8 @@ pub(super) fn valid(db: Option<&ContentDb>, weapon: ContentKey, status: Status) 
     if status == Status::GrantRunning { return w.unordered_regeneration.is_some(); }
     if let Status::GrantCycle(progress) = status { return progress.fits(db, w); }
     if status == Status::ExtraCooldown { return crate::combat::weapons::attacks_units(w); }
+    // Added by a mission script: the effect names the weapon itself ([`Sim::edit_add_weapon`]).
+    if status == Status::ExtraWeapon(weapon) { return true; }
     if matches!(status, Status::Ramming(_)) { return w.a2_special.is_some_and(|rule| rule.effect.is_ram()); }
     let Some(rule) = w.uni_ordnance.as_deref() else { return false };
     match status {
@@ -118,6 +120,7 @@ impl super::Specials {
         }
         let mut rows: Vec<EffectBarRow> = self.a2.effects.iter().filter(|e| e.until > now).filter_map(|e| {
             let (kind, ticks_left) = match e.status {
+                _ if added_by_script(e) => return None,
                 A2Status::Fleet(Status::ExtraWeapon(granted)) => (EffectBarKind::ExtraWeapon { granted }, Some(e.until - now)),
                 A2Status::Fleet(Status::Spy(_)) => (EffectBarKind::LineOfSight, Some(e.until - now)),
                 A2Status::Stock(super::stock::Status::Intel { .. })
@@ -137,10 +140,11 @@ impl super::Specials {
     /// `transferExtraWeapons`: recreate `from`'s running extra-weapon effects on `to`, each with
     /// the time it has left (the hooks build each copy with the old effect's remaining time; read
     /// from the hooks, static). One whose weapon class `to`, of the class `def`, is built with is left
-    /// out: the add routine never adds a class that is aboard (read from the executable, static).
+    /// out: the add routine never adds a class that is aboard (read from the executable, static). A weapon a
+    /// mission script added is no effect, so it stays behind (inferred).
     pub(crate) fn copy_fleet_extra_weapons(&mut self, from: EntityId, to: EntityId, def: &UnitDef, now: Tick) {
         let copies: Vec<Effect> = self.a2.effects.iter()
-            .filter(|e| e.target == from && e.until > now && matches!(e.status, A2Status::Fleet(Status::ExtraWeapon(key)) if !built_with(def, key)))
+            .filter(|e| e.target == from && e.until > now && !added_by_script(e) && matches!(e.status, A2Status::Fleet(Status::ExtraWeapon(key)) if !built_with(def, key)))
             .map(|e| Effect { target: to, ..*e })
             .collect();
         for effect in copies {
@@ -231,6 +235,11 @@ impl super::Specials {
     }
 }
 
+/// Whether a mission script added this weapon ([`Sim::edit_add_weapon`]): it stays as long as its craft.
+fn added_by_script(e: &Effect) -> bool {
+    matches!(e.status, A2Status::Fleet(Status::ExtraWeapon(_))) && e.until == Tick::MAX
+}
+
 /// Whether the class `def` carries a weapon of the class `weapon`.
 fn built_with(def: &UnitDef, weapon: ContentKey) -> bool {
     def.hardpoints.iter().any(|hp| hp.weapon.key == weapon)
@@ -282,14 +291,14 @@ impl Sim {
 
     /// Takes what an activation costs, or names the first thing the team lacks and takes nothing. The hooks' refusal
     /// says that lack's advisor line (read from the hooks, static); its test order is taken to be the build start's.
-    pub(super) fn pay_fleet_special(&mut self, player: PlayerId, ability: FleetSpecial) -> Result<(), Shortfall> {
+    pub(super) fn pay_fleet_special(&mut self, db: &ContentDb, player: PlayerId, ability: FleetSpecial) -> Result<(), Shortfall> {
         if ability.cost == [Fixed::ZERO; 4] && ability.crew_cost == Fixed::ZERO { return Ok(()); }
-        let cost = self.economy.scaled_cost(player, &ability.cost);
+        let cost = self.economy.weapon_cost(player, &ability.cost);
         let Ok(mut stock): Result<[Fixed; 4], _> = self.economy.stock_of(player).try_into() else { return Err(Shortfall::Resource(0)) };
         let crew = self.economy.crew_of(player).unwrap_or(Fixed::ZERO);
-        if let Some(lack) = start_shortfall(&stock, &cost, false, crew < ability.crew_cost) { return Err(lack); }
+        if let Some(lack) = start_shortfall(PriceTest::of_weapon(db.profile()), &stock, &cost, false, crew < ability.crew_cost) { return Err(lack); }
         for (available, cost) in stock.iter_mut().zip(cost) {
-            *available = Fixed::from_bits(available.to_bits().saturating_sub(cost.to_bits()));
+            *available = Fixed::from_bits(available.to_bits().saturating_sub(taken(*available, cost).to_bits()));
         }
         self.economy.set_stock(player, stock);
         if ability.crew_cost != Fixed::ZERO {
@@ -391,11 +400,12 @@ impl Sim {
         // A remodulation this drops ends like one that runs out: it clears the invincible flag.
         let remodulated = self.specials.a2.effects.iter().any(|e| e.target == target && e.status == A2Status::Remodulate);
         if let Some(db) = self.content.clone() {
-            self.end_given_weapons(&db, |e| e.target == target);
+            self.end_given_weapons(&db, |e| e.target == target && !added_by_script(e));
         }
         self.specials.a2.effects.retain(|effect| effect.target != target || matches!(effect.status,
             A2Status::Disable(_) | A2Status::Destruct(_) | A2Status::Regenerate(_)
-                | A2Status::Stock(super::stock::Status::Assimilated(_))));
+                | A2Status::Stock(super::stock::Status::Assimilated(_)))
+            || added_by_script(effect));
         if remodulated {
             self.end_remodulation(target);
         }
@@ -563,6 +573,31 @@ impl Sim {
             }
             _ => None,
         }
+    }
+
+    /// `Edit::AddWeapon`, the Roots loader's `entity:addWeapon(name)`: the craft carries the weapon from now on,
+    /// beside those of its class, and fires it from the nodes of its gained weapons. Nothing happens on a craft
+    /// that carries the class already, that has all the extra weapons its class allows, or whose class has no
+    /// weapon slot (read from the loader source and the executable, static). False for a unit that is gone or
+    /// dying and for anything that is no weapon.
+    pub(crate) fn edit_add_weapon(&mut self, id: EntityId, weapon: ContentKey) -> bool {
+        let Some(db) = self.content.clone().filter(|db| hook_rules::has_the_hooks_weapons(db.profile())) else { return false };
+        let unit = self.units.get(id).filter(|u| !u.flags.contains(UnitFlags::DYING));
+        let (Some(def), Some(_)) = (unit.and_then(|u| db.unit(u.def)), db.weapon(weapon)) else { return false };
+        let aboard = built_with(def, weapon) || self.specials.assimilated(id).any(|gained| gained == weapon);
+        let full = self.specials.assimilated(id).count() >= super::stock::extra_weapon_cap(def);
+        if aboard || full || def.hardpoints.is_empty() {
+            return true;
+        }
+        self.start_granted_wait(&db, id, weapon);
+        self.specials.a2.record_effect(Effect {
+            source: id,
+            target: id,
+            weapon,
+            until: Tick::MAX,
+            status: A2Status::Fleet(Status::ExtraWeapon(weapon)),
+        });
+        true
     }
 
     /// A granted weapon is built like any other, so it starts on its first wait (read from the executable, static).
@@ -1008,6 +1043,28 @@ mod tests {
             let until: Vec<_> = sim.specials.a2.effects.iter()
                 .filter(|e| matches!(e.status, A2Status::Fleet(Status::ExtraWeapon(_)))).map(|e| e.until).collect();
             assert_eq!(until, vec![expected * HZ], "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn a_weapon_a_script_adds_stays_and_is_added_once_within_the_class_limit() {
+        for (room, added) in [(1, true), (0, false)] {
+            let (mut sim, db, _, target, ray) = uni_sim_of(Profile::Fo4, rule(1, &[]), |_, ship| ship.stats.max_extra_weapons = Some(room));
+            let extra = db.key("fixture_extra").unwrap();
+            assert!(!sim.edit_add_weapon(EntityId(999), extra), "nothing there");
+            assert!(!sim.edit_add_weapon(target, db.key("fixture_scout").unwrap()), "no weapon");
+            assert!(sim.edit_add_weapon(target, ray), "built in: nothing to add");
+            assert!(sim.specials.assimilated(target).next().is_none());
+            assert!(sim.edit_add_weapon(target, extra) && sim.edit_add_weapon(target, extra));
+            let want = if added { vec![extra] } else { Vec::new() };
+            assert_eq!(sim.specials.assimilated(target).collect::<Vec<_>>(), want, "room for {room}");
+            assert!(sim.specials.effect_bar_rows(&db, sim.clock).is_empty(), "no timed effect to show");
+            run(&mut sim, &db, 120 * HZ);
+            assert_eq!(sim.specials.assimilated(target).collect::<Vec<_>>(), want, "it does not run out");
+            assert!(sim.specials.a2.effects.iter().all(|e| match e.status {
+                A2Status::Fleet(status) => valid(Some(&db), e.weapon, status),
+                _ => true,
+            }), "a save with it loads");
         }
     }
 

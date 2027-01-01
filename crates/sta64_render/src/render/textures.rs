@@ -478,7 +478,7 @@ mod sprite_picture_tests {
         for blend in [SpriteBlend::Alpha, SpriteBlend::Cut] {
             assert_eq!(loader.sprite("Clear", blend), Some(shared.clone()));
         }
-        for (blend, alpha) in [(SpriteBlend::Add, 255), (SpriteBlend::Half, 128)] {
+        for (blend, alpha) in [(SpriteBlend::Add, 255), (SpriteBlend::Half, 128), (SpriteBlend::Solid, 255)] {
             let copy = loader.sprite("clear", blend).unwrap();
             assert_ne!(copy, shared);
             assert_eq!(loader.sprite("CLEAR", blend), Some(copy.clone()));

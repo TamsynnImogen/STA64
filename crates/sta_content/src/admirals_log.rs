@@ -69,6 +69,12 @@ pub const TABLE_LABELS: [&[&str]; 3] = [
     &["dilithium", "latinum", "metal", "crew", "trade", "total"],
 ];
 
+/// The same of the Battles, Build and Tally screens, in column order (lookup names; read from the executable, static).
+/// The Build screen's sort buttons show its four.
+pub const BATTLES_LABELS: [&str; 4] = ["battleName", "fleetsInvolved", "alliedShips", "enemyShips"];
+pub const BUILD_LABELS: [&str; 4] = ["class", "stardate", "num_built", "num_lost"];
+pub const TALLY_LABELS: [&str; 5] = ["class", "built", "lost", "kills_with", "destroyed"];
+
 /// One table screen: the header rectangles (column `i` takes header `i`'s x and width) and the row
 /// height.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

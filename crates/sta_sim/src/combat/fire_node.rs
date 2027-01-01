@@ -22,6 +22,8 @@
 //!   the hit location's facing blend and aim node, and what the client draws the muzzle at
 //!   ([`crate::event::SimEvent::ShotNodes`]).
 //!
+//! - **Artillery** fires at a point: the listed node nearest it, whatever stands between ([`choose_for_point`]).
+//!
 //! Armada I and Native keep their own rules: every shot leaves from the unit's centre here
 //! ([`ShotOrigin`]).
 
@@ -114,6 +116,25 @@ pub(crate) fn choose(db: &ContentDb, def: &UnitDef, slot: usize, shooter: &Entit
         }
     }
     best.map(|(_, index, at)| Muzzle::Node { index, at }).or(last)
+}
+
+/// The muzzle an artillery round from mount `slot` of `def` (on `shooter`) to the point `at` leaves from: the listed
+/// node nearest the point, the first listed winning ties. The engines ask no arc and no planet at a point; without any
+/// node the weapon does not fire (read from the executables, static). An object it fires at is a point too, the
+/// object's place.
+pub(crate) fn choose_for_point(db: &ContentDb, def: &UnitDef, slot: usize, shooter: &Entity, at: Vec3) -> Option<Muzzle> {
+    if ShotOrigin::of(db.profile()) == ShotOrigin::Centre {
+        return Some(Muzzle::Centre);
+    }
+    let hit = &def.hit_hardpoints;
+    let nodes = hit.firing_nodes(slot, def.hardpoints.len());
+    if nodes.is_empty() {
+        // Without a model the unit's centre stands in, as in [`choose`].
+        return (!hit.resolved).then_some(Muzzle::Centre);
+    }
+    nodes.iter().enumerate()
+        .filter_map(|(index, &local)| Some(Muzzle::Node { index: u16::try_from(index).ok()?, at: on_unit(shooter, local) }))
+        .min_by_key(|muzzle| distance_sq(muzzle.at(shooter), at))
 }
 
 /// `local` (scaled model space) on `unit` in world space.

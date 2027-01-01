@@ -34,6 +34,9 @@ pub struct ScriptReadsView {
     pub invincible: Vec<EntityId>,
     /// Units a script barred from being decommissioned (`SetCanBeDecommissioned`), ascending id.
     pub no_decommission: Vec<EntityId>,
+    /// The campaign level's factor on the damage a seat's craft and stations take, ascending seat; a seat not listed
+    /// has none ([`crate::combat::difficulty`]).
+    pub damage_taken: Vec<(PlayerId, Fixed)>,
 }
 
 /// A wormhole gate's link state ([`ScriptReadsView::gates`]).
@@ -86,6 +89,11 @@ impl ScriptReadsView {
         self.systems.binary_search_by_key(&id, |r| r.id).ok().map(|i| &self.systems[i])
     }
 
+    /// A script's `damage` to a system of a craft or station of `owner`, on the mission's level.
+    pub fn damage_on_level(&self, owner: PlayerId, damage: Fixed) -> Fixed {
+        self.damage_taken.binary_search_by_key(&owner, |r| r.0).map_or(damage, |i| crate::combat::difficulty::scaled(damage, self.damage_taken[i].1))
+    }
+
     /// Crew, dilithium and metal `from`'s cargo ships unloaded at `to`'s stations.
     pub fn traded(&self, from: PlayerId, to: PlayerId) -> [Fixed; 3] {
         self.traded.binary_search_by_key(&(from, to), |r| (r.from, r.to)).map_or([Fixed::ZERO; 3], |i| self.traded[i].amounts)
@@ -109,6 +117,7 @@ impl Sim {
             systems: self.craft_system_rows(),
             invincible: self.units.iter().filter(|u| self.specials.invincible(self.content.as_deref(), u, self.clock)).map(|u| u.id).collect(),
             no_decommission,
+            damage_taken: self.subsystems.difficulty_rows().clone(),
         }
     }
 

@@ -41,7 +41,8 @@ impl Sim {
         let costing = self.costing(u, t, wants_warp, false);
         // An attack's aim that stays put, and a goal the planner looks for no narrow way to (`Turn::Never`), may
         // show a way that is not flown: this tick's attack plans are not at hand here.
-        let Some((spec, goal)) = self.unit_nav_spec(u, t, self.watchdog.settled(id, t, self.clock), body, self.over_stations.contains(id), wants_warp, costing.speeds, self.routes_cloaked(id), &rules, &nebulae, &obstacles, &fields, &wells, &routing, default_cost, off_map, resolution) else {
+        let end = crate::avoid::clear_goal::clear_goal_of(&self.nav.clear_goals, id, t).unwrap_or(t);
+        let Some((spec, goal)) = self.unit_nav_spec(u, end, self.watchdog.settled(id, t, self.clock), body, self.over_stations.contains(id), wants_warp, costing.speeds, self.routes_cloaked(id), &rules, &nebulae, &obstacles, &fields, &wells, &routing, default_cost, off_map, resolution) else {
             return Vec::new();
         };
         let p = u.pos;

@@ -2,9 +2,13 @@
 //! producer fields and its `BuildQueue`, #2028 batch R2). Rules STA64 follows (read from the
 //! executable, static):
 //!
-//! - Push: the engine appends the class to the list (at most ten entries) and charges nothing.
-//!   STA64 admits it through the producer's ordinary queue rules (its queue limit, research and
-//!   officer-upgrade checks), charging only where queueing charges.
+//! - Push: the class goes to the back of the list while the list is under its cap, and nothing
+//!   happens at the cap. None of a player order's checks apply (build list, research, officers,
+//!   cost) and nothing is charged, not even where queueing charges: the item pays as it starts and
+//!   waits at the head until it can. The cap is the producer's own queue limit (STA64's choice).
+//!   At the head it is an unpaid job like any other: it starts once its officers fit and, where
+//!   the game tests an unpaid head's technology again before it starts, it is dropped when that
+//!   test fails (what the original does with a pushed head there is not read).
 //! - Pop and clear unlink list entries and refund nothing. The list's first entry is the build in
 //!   progress: the engine keeps building it after its entry is gone and, when it finishes, takes
 //!   the next entry off the list in its place. STA64 keeps a started head and takes the entry
@@ -16,7 +20,11 @@
 //!
 //! An accepted edit that finds nothing to change is not rejected: the engine's routines return
 //! quietly too (an idle rig, an evolver that is not evolving, a push the queue does not take).
-//! Only an entity of a class without a build queue is rejected.
+//! Only an entity of a class without a build queue is rejected. A push onto a rig or an evolver
+//! does nothing yet: what an evolver does with one is not read.
+//!
+//! A row also has what a producer keeps of builds that are over ([`super::memory`]) and where a
+//! yard or trading station without a rally point sends its craft.
 //!
 //! The station rows ([`crate::Sim::producer_rows`]) add the berth and repair parts, and two more
 //! script edits act on stations and repair ships:
@@ -30,19 +38,21 @@
 use std::collections::BTreeMap;
 
 use sta_content::ContentDb;
-use sta_core::EntityId;
+use sta_core::{ContentKey, EntityId, Vec3};
 
-use super::{Production, finished, job_ticks};
-use crate::command::BuildQueueEdit;
+use super::{Item, Production, finished, job_ticks};
+use crate::command::{BuildQueueEdit, BuildQueueId};
 use crate::economy::Economy;
 use crate::view::ProducerRow;
-use crate::world::{Entities, EntityKind};
+use crate::world::{Entities, Entity, EntityKind};
 
 use ProducerRow as Row;
 
 impl Production {
     /// The queue, weld, pod and rally parts of [`crate::view::WorldView::producer_rows`].
-    fn fill_producer_rows(&self, db: &ContentDb, units: &Entities, rows: &mut BTreeMap<EntityId, ProducerRow>) {
+    fn fill_producer_rows(
+        &self, db: &ContentDb, units: &Entities, bounds: Option<(Vec3, Vec3)>, rows: &mut BTreeMap<EntityId, ProducerRow>,
+    ) {
         for (yard, queue) in self.queues.iter() {
             if !units.contains(yard) || queue.is_empty() {
                 continue;
@@ -74,6 +84,33 @@ impl Production {
                 Row::entry(rows, id).rally = Some(at);
             }
         }
+        for station in units.iter().filter(|u| u.kind == EntityKind::Station) {
+            if let Some(at) = Self::unset_rally(db, station, bounds) {
+                Row::entry(rows, station.id).default_rally = Some(at);
+            }
+        }
+        for (producer, unit) in self.memory.last_built() {
+            Row::entry(rows, producer).last_built = Some(unit);
+        }
+        for (producer, left) in self.memory.time_left() {
+            Row::entry(rows, producer).time_left = left;
+        }
+    }
+
+    /// A script's push onto `builder`'s queue: no check but the queue's cap, and no charge.
+    fn push_script_item(&mut self, db: &ContentDb, builder: &Entity, what: ContentKey) {
+        let Some(def) = db.unit(builder.def).filter(|def| finished(builder) && EntityKind::producer_def(def)) else { return };
+        let queued = self.queues.get(builder.id).map_or(0, Vec::len);
+        if db.unit(what).is_none() || queued >= db.build_queue_limit(def) as usize {
+            return;
+        }
+        let Some(id) = self.last_job_id.checked_add(1) else { return };
+        self.last_job_id = id;
+        let item = Item { id: BuildQueueId(id), def: what, owner: builder.owner, done: 0, started: false, paid: false, ticks: None };
+        match self.queues.get_mut(builder.id) {
+            Some(queue) => queue.push(item),
+            None => { self.queues.insert(builder.id, vec![item]); }
+        }
     }
 
     fn script_edit(&mut self, db: &ContentDb, units: &Entities, eco: &mut Economy, id: EntityId, edit: BuildQueueEdit) -> bool {
@@ -88,7 +125,7 @@ impl Production {
         }
         match edit {
             BuildQueueEdit::Push(what) => {
-                self.push_build_item(db, units, eco, id, what);
+                self.push_script_item(db, builder, what);
             }
             BuildQueueEdit::Pop | BuildQueueEdit::Clear => {
                 let Some(queue) = self.queues.get_mut(id) else { return true };
@@ -129,7 +166,7 @@ impl crate::Sim {
     pub(crate) fn producer_rows(&self) -> Vec<ProducerRow> {
         let Some(db) = self.content.as_deref() else { return Vec::new() };
         let mut rows = BTreeMap::new();
-        self.production.fill_producer_rows(db, &self.units, &mut rows);
+        self.production.fill_producer_rows(db, &self.units, self.bounds, &mut rows);
         self.economy.fill_berth_rows(&self.units, &mut rows);
         self.fill_repair_rows(db, &mut rows);
         rows.into_values().collect()
@@ -165,6 +202,7 @@ impl crate::Sim {
         {
             self.attrs.set_race(id, &race);
         }
+        self.cloak_spawned_unit(id);
         self.events.push(crate::SimEvent::ScriptSpawned { request, id });
         true
     }

@@ -225,6 +225,21 @@ pub struct Vfs {
     /// Per mod layer: the Roots settings-folder copy found at mount, indexed
     /// only by [`Vfs::mount_roots_app_copies`] (the profile decides).
     app_copies: Arc<Vec<(usize, PathBuf)>>,
+    picture_search: PictureSearch,
+}
+
+/// Whose rules find a picture's files: which of several files of one name is shown, and which files beside it
+/// are its smaller levels. The mount itself does not know the game; the profile sets it after detection
+/// (`sta_content::profile::mount_install`), and `sta_assets` holds the rules.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum PictureSearch {
+    /// STA64's own mods, and a mount made without a profile.
+    #[default]
+    Own,
+    ArmadaOne,
+    ArmadaTwo,
+    /// Fleet Operations 3 and 4 and Roots: the file system of their hooks.
+    FleetOperations,
 }
 
 /// Locate the data layer for mounting and mod discovery. An explicit child
@@ -436,6 +451,14 @@ impl Vfs {
         &self.layers
     }
 
+    pub fn picture_search(&self) -> PictureSearch {
+        self.picture_search
+    }
+
+    pub fn set_picture_search(&mut self, search: PictureSearch) {
+        self.picture_search = search;
+    }
+
     /// The mods of the mounted chain, the active one first, then its parents: the layers that are folders of the
     /// install's `Mods`. Empty for the base game and for a data folder mounted directly.
     pub fn mod_names(&self) -> Vec<&str> {
@@ -455,6 +478,18 @@ impl Vfs {
         let key = normalize(path);
         let (i, s) = self.index.iter().enumerate().find_map(|(i, m)| m.get(&key).map(|s| (i, s)))?;
         (*s != Source::Whiteout).then_some((i, s))
+    }
+
+    /// As [`Self::resolve`], but only a loose file answers: a layer that holds `path` in an archive is passed
+    /// over, as by an engine that opens pictures as plain files.
+    pub fn resolve_loose(&self, path: &str) -> Option<(usize, &Source)> {
+        let key = normalize(path);
+        self.index
+            .iter()
+            .enumerate()
+            .filter_map(|(i, m)| m.get(&key).map(|s| (i, s)))
+            .take_while(|(_, s)| **s != Source::Whiteout)
+            .find(|(_, s)| matches!(s, Source::Loose(_)))
     }
 
     /// All layers providing `path`, highest priority first (for override

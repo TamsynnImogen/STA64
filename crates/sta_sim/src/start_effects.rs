@@ -10,7 +10,8 @@
 //! - **Expiry.** A hidden object with `autoExpireTime` (else `lifeTimer`) removes
 //!   itself that many seconds after it appears. Under Fo4 (Roots) a visible
 //!   object of class `latinum` with `lifeTimer` does too (Roots' engine change;
-//!   read from the executable, static).
+//!   read from the executable, static). An ion storm no weapon made goes at the end of its life
+//!   (`specials::storms`).
 //!   Authored ReplaceWeapon ODFs use the shared replacement runtime. This
 //!   scheduler also retains the original startup behavior for synthetic rules
 //!   which do not supply the native options.
@@ -108,10 +109,25 @@ impl StartEffects {
         self.add(Row { at, id, act: Act::Expire });
     }
 
+    /// Move the pending expiry of `id` to `at`; false when it has none.
+    pub(crate) fn move_expiry(&mut self, id: EntityId, at: Tick) -> bool {
+        if !self.rows.iter().any(|r| r.id == id && r.act == Act::Expire) {
+            return false;
+        }
+        self.drop_expiry(id);
+        self.expire(id, at);
+        true
+    }
+
     /// Drop the pending expiry of `id`, keeping its replacement rows: for an object whose life
     /// something else times.
     pub(crate) fn drop_expiry(&mut self, id: EntityId) {
         self.rows.retain(|r| r.id != id || r.act != Act::Expire);
+    }
+
+    /// The objects with a pending expiry and the tick of it.
+    pub(crate) fn expiries(&self) -> impl Iterator<Item = (EntityId, Tick)> + '_ {
+        self.rows.iter().filter(|r| r.act == Act::Expire).map(|r| (r.id, r.at))
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -216,6 +232,8 @@ impl Sim {
         let Some(def) = db.unit(u.def) else { return };
         if crate::combat::a1_area_cannon::is_area_hazard(&db, def) {
             self.start_effects.expire(id, self.clock.saturating_add(def.life.unwrap_or(1).max(1)));
+        } else if let Some(life) = crate::specials::placed_storm_life(&db, def) {
+            self.start_effects.expire(id, self.clock.saturating_add(life));
         } else if expires_by_class(&db, def) {
             // The ball's update counts down before it tests, so it goes in its `life`-th update
             // (a row due at `clock` runs in the next step); one without a positive `lifeTimer`
@@ -232,6 +250,28 @@ impl Sim {
         for (i, hp) in def.hardpoints.iter().enumerate().take(256) {
             self.schedule_replacement(&db, id, i, hp.weapon.key);
         }
+        self.close_overlapped_storms(&db, id);
+    }
+
+    /// The utritium balls their class's `lifeTimer` expires and the updates each has left, in no order. A ball a
+    /// special weapon made is timed by its effect and is not among them.
+    pub(crate) fn balls_timed_by_class(&self, db: &ContentDb) -> Vec<(EntityId, Tick)> {
+        self.start_effects.rows.iter()
+            .filter(|r| r.act == Act::Expire && self.expires_as_ball(db, r.id))
+            // A row due at `clock` runs in the next step, the ball's last update.
+            .map(|r| (r.id, (r.at + 1).saturating_sub(self.clock)))
+            .collect()
+    }
+
+    /// A script writes the seconds counter of such a ball: it goes in its `updates`-th update from now, in the
+    /// next one at or below zero. False for anything else.
+    pub(crate) fn time_ball(&mut self, db: &ContentDb, id: EntityId, updates: i64) -> bool {
+        let wait = Tick::try_from(updates.max(1) - 1).unwrap_or(0);
+        self.expires_as_ball(db, id) && self.start_effects.move_expiry(id, self.clock.saturating_add(wait))
+    }
+
+    fn expires_as_ball(&self, db: &ContentDb, id: EntityId) -> bool {
+        self.units.get(id).and_then(|u| db.unit(u.def)).is_some_and(|def| expires_by_class(db, def))
     }
 
     /// Starts the timers of a `replaceweapon` that `id` is given for a while. It is built like any other weapon (read
@@ -758,6 +798,38 @@ mod tests {
         let spark = put(&mut sim, &db, "spark", PlayerId(0));
         sim.step(&[]);
         assert!(sim.unit(spark).is_none(), "its first update expires it");
+    }
+
+    /// A ball no special weapon made (a map's or a script's) runs on the same counter: a script reads the seconds
+    /// left, and a write sets them, at or below zero ending it in the next update (read from the executable, static).
+    #[test]
+    fn a_script_reads_and_writes_the_life_of_a_ball_no_weapon_made() {
+        use crate::command::Edit;
+        let (mut sim, db) = game(&[(0, Control::Human)]);
+        let glow = put(&mut sim, &db, "glow", PlayerId(0));
+        let other = put(&mut sim, &db, "glow", PlayerId(0));
+        let left = |sim: &Sim, id| sim.view().mission_objects.field(id).map(|r| (r.kind, r.time_left, r.owner));
+        let ball = |ticks: i32| Some((crate::mission_objects::FieldKind::UtritiumBall, Fixed::from_int(ticks) / Fixed::from_int(30), None));
+        assert_eq!(left(&sim, glow), ball(21));
+        sim.step(&[]);
+        assert_eq!(left(&sim, glow), ball(20));
+        // Two seconds from now, saved with the match.
+        assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::FieldTimeLeft(glow, Fixed::from_int(2))));
+        assert_eq!(left(&sim, glow), ball(60));
+        let mut sim = Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).unwrap();
+        for _ in 0..59 {
+            sim.step(&[]);
+        }
+        assert!(sim.unit(other).is_none(), "the other one kept its class's time");
+        assert_eq!(left(&sim, glow), ball(1));
+        sim.step(&[]);
+        assert!(sim.unit(glow).is_none(), "gone when the written time is up");
+        let last = put(&mut sim, &db, "glow", PlayerId(0));
+        assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::FieldTimeLeft(last, -Fixed::ONE)));
+        sim.step(&[]);
+        assert!(sim.unit(last).is_none(), "none left: gone in the next update");
+        let ship = put(&mut sim, &db, "plain", PlayerId(0));
+        assert!(!sim.apply_edit(PlayerId::SCRIPT, &Edit::FieldTimeLeft(ship, Fixed::ONE)), "no ball");
     }
 
     /// No engine reads `lifeTimer` on a pod or craft: only `autoExpireTime` under the hooks ends one

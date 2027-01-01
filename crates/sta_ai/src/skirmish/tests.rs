@@ -1901,9 +1901,19 @@ fn the_resource_plan_covers_the_entry_worked_on_and_the_two_after_it() {
             continue;
         }
         // The miner row is built: the window is two frigates, a cruiser and three frigates; with
-        // the frigate withheld, a cruiser, three frigates and nine cruisers.
-        let n = Fixed::from_int;
-        let costs = if tree.is_some() { [n(10 * 600 + 3 * 250), n(3 * 100), n(3 * 7)] } else { [n(5 * 250 + 600), n(5 * 100), n(5 * 7)] };
+        // the frigate withheld, a cruiser, three frigates and nine cruisers. Each class counts at what
+        // the seat pays for it, its handicap included.
+        let view = sim.view();
+        let paid = |odf: &str| view.build_cost(P0, &db.unit(db.key(odf).unwrap()).unwrap().build.cost);
+        let (frigate, cruiser) = (paid("fx_frigate"), paid("fx_cruiser"));
+        let (frigates, cruisers) = if tree.is_some() { (3, 10) } else { (5, 1) };
+        let costs = {
+            use sta_content::resources::{DILITHIUM, LATINUM, METAL};
+            // A class lists its costs only as far as it has any.
+            let of = |cost: &[Fixed], res: usize| cost.get(res).copied().unwrap_or(Fixed::ZERO);
+            [DILITHIUM, LATINUM, METAL].map(|res| of(&frigate, res) * Fixed::from_int(frigates) + of(&cruiser, res) * Fixed::from_int(cruisers))
+        };
+        assert_ne!(frigate, db.unit(db.key("fx_frigate").unwrap()).unwrap().build.cost, "{profile:?}: the seat has a handicap");
         assert_eq!(sent, [ResourcePlan { costs, tendencies: [Fixed::ZERO, Fixed::from_f64(0.5), Fixed::ZERO] }], "{profile:?} {tree:?}");
         if tree.is_some() {
             // The cruiser it queued meets the cruiser goal (the first row of a unit sets it):
@@ -1951,7 +1961,7 @@ fn the_plan_cursor_passes_a_row_it_has_sat_on_too_long() {
     let db = sta_content::fake::db();
     let row = |unit: &str| BuildItem { unit: unit.into(), count: Fixed::ONE, base: None, max: None, tech_level: None };
     let rows = [row("fx_frigate"), row("fx_cruiser")];
-    let plan = |floor| SkirmishController::resource_plan(&db, &rows, &Params::default(), floor, |_| 0, |_| Some(1), |_| false);
+    let plan = |floor| SkirmishController::resource_plan(&db, &rows, &Params::default(), floor, |_| true, <[Fixed]>::to_vec);
     assert_eq!(plan(0).1, 0);
     assert_eq!(plan(1), (ResourcePlan { costs: [Fixed::from_int(600), Fixed::ZERO, Fixed::ZERO], tendencies: [Fixed::ZERO; 3] }, 1));
 }
@@ -1999,7 +2009,9 @@ fn the_plan_cursor_never_passes_a_row_it_is_saving_for() {
         last = out.iter().find_map(|c| match c.kind { CommandKind::ResourcePlan(p) => Some(p), _ => None }).or(last);
     }
     assert_eq!(ai.plan_cursor.floor, 0);
-    assert_eq!(last.map(|p| p.costs[1]), Some(Fixed::from_int(100_000)));
+    // At what the seat pays, its handicap included.
+    let paid = sim.view().build_cost(P0, &[Fixed::ZERO, Fixed::from_int(100_000), Fixed::ZERO]);
+    assert_eq!(last.map(|p| p.costs[1]), Some(paid[1]));
 }
 
 /// A save in the middle of a stall keeps the count: restored at 100 plans, the row is passed at

@@ -1,0 +1,5 @@
+file = "RTS_CFG.h"
+entry = "GRID_FX_MIN_SIZE"
+status = "yes"
+note = "The order ring goes once it is smaller than this; an absent entry takes the executables' own default."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

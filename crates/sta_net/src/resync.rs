@@ -1037,6 +1037,8 @@ pub(crate) struct NetState {
     /// When this peer first found itself stopped by a desync it is not part
     /// of (waiting for the host to repair the others).
     waiting_since: Option<Instant>,
+    /// [`ResyncEvent::RepairOverdue`] was given for the wait that `waiting_since` counts: once
+    /// per wait, so cleared with it and given again when a later desync is not repaired in time.
     overdue_noted: bool,
     /// After a transient refusal (`Busy`, `Timeout`): ask again after this.
     retry_after: Option<Instant>,
@@ -1126,6 +1128,14 @@ impl Peer {
     /// stall logic must not drop a seat that is on its way back.
     pub fn rejoin_in_progress(&self, slot: PlayerId) -> bool {
         self.net.host.jobs.iter().any(|j| j.seat == slot && j.kind == SnapshotKind::Rejoin)
+    }
+
+    /// Host: whether the repair of a diverged seat is under way: asked for and waiting for the
+    /// other diverged seats or a turn boundary, being sent, or sent and not answered yet. A
+    /// repair whose answer did not match has failed and is not under way. While a desync holds
+    /// the match and this is false, nothing will end the stop by itself.
+    pub fn repair_in_progress(&self) -> bool {
+        self.net.host.jobs.iter().any(|j| j.kind == SnapshotKind::Resync) || self.net.host.group.as_ref().is_some_and(|g| !g.failed)
     }
 
     /// Takes the events since the last call.
@@ -1273,6 +1283,7 @@ impl Peer {
                         self.router.clear_desync_at(r.turn);
                     }
                     self.net.waiting_since = None;
+                    self.net.overdue_noted = false;
                 }
             }
             Message::Arrived(a) => {
@@ -1352,6 +1363,7 @@ impl Peer {
         if self.net.client.is_some() || self.net.failed || !self.router.halted() {
             if !self.router.halted() {
                 self.net.waiting_since = None;
+                self.net.overdue_noted = false;
             }
             return;
         }
@@ -1451,6 +1463,7 @@ impl Peer {
         self.replay.end_tick = d.offer.tick;
         self.net.client = None;
         self.net.waiting_since = None;
+        self.net.overdue_noted = false;
         self.net.notes.push(ResyncNote {
             first_differing: first,
             had,

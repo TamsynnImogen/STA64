@@ -18,6 +18,7 @@ mod platform;
 mod audio;
 mod capture;
 mod save;
+mod command_errors;
 mod crash_report;
 mod shutdown;
 #[cfg(any(windows, target_os = "linux"))]
@@ -245,6 +246,15 @@ pub fn run(mut cfg: LaunchConfig) {
     );
 
     let mut app = App::new();
+    // A player's session: a command that fails is logged and the match goes on. Automated runs
+    // (scripted playtests, frames, footage, STA64_AUTOMATED=1) keep Bevy's rule, as the tests do.
+    #[cfg(any(windows, target_os = "linux"))]
+    let player = maintenance::interactive(&cfg);
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let player = cfg.mission_render.is_none() && std::env::var_os("STA64_AUTOMATED").is_none();
+    if player {
+        app.set_error_handler(command_errors::carry_on_after_a_failed_command);
+    }
     let mut catalogue = map::Catalogue::with_report(report.clone());
     app.insert_resource(report)
         .init_resource::<shared::diagnostics::Diagnostics>()
@@ -334,6 +344,7 @@ pub fn run(mut cfg: LaunchConfig) {
             .insert_resource(map::MapSeat(None))
             .insert_resource(map::CameraLimits::from_cfg(rts.as_ref()))
             .insert_resource(input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()))
+            .insert_resource(input::camera_cinematic::ZoomHeights::from_cfg(rts.as_ref()))
             .insert_resource(crate::shared::mounted::Mounted(vfs))
             .insert_resource(maps);
     } else if cfg.windowed_scene() {
@@ -349,6 +360,7 @@ pub fn run(mut cfg: LaunchConfig) {
                 app.insert_resource(catalogue)
                     .insert_resource(map::CameraLimits::from_cfg(rts.as_ref()))
                     .insert_resource(input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()))
+                    .insert_resource(input::camera_cinematic::ZoomHeights::from_cfg(rts.as_ref()))
                     .insert_resource(crate::shared::mounted::Mounted(vfs))
                     .insert_resource(maps);
             }
@@ -371,6 +383,7 @@ pub fn run(mut cfg: LaunchConfig) {
             .insert_resource(catalogue)
             .insert_resource(map::CameraLimits::from_cfg(rts.as_ref()))
             .insert_resource(input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()))
+            .insert_resource(input::camera_cinematic::ZoomHeights::from_cfg(rts.as_ref()))
             .insert_resource(crate::shared::mounted::Mounted(vfs))
             .insert_resource(maps);
     } else {

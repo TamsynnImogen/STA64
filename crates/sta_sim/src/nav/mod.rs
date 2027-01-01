@@ -256,6 +256,8 @@ pub(crate) struct Cache {
     /// kinematics in the same step, so it never outlives a tick; not in the digest or the
     /// snapshot.
     pub(crate) formation_trail: Vec<crate::group::solids::Trail>,
+    /// The goals of the last tick without room for their craft (`avoid::clear_goal`), ascending by craft.
+    pub(crate) clear_goals: Vec<crate::avoid::clear_goal::ClearGoal>,
     /// The same rule in a group move: the craft held in file this tick and their speeds
     /// (`Sim::file_pace`), as short-lived.
     pub(crate) file_pace: Vec<(sta_core::EntityId, Fixed)>,
@@ -1438,9 +1440,11 @@ impl Sim {
             };
             let fields = if keep_out.is_some() { &own_fields } else { &black_holes };
             let settled = approach.is_none() && self.watchdog.settled(id, t, self.clock);
+            // A goal without room for the craft: the way goes to the place steering takes it to.
+            let end = crate::avoid::clear_goal::clear_goal_of(&self.nav.clear_goals, id, t).unwrap_or(t);
             let spec_of = |sim: &Sim, obstacles: &[crate::avoid::Obstacle], fields: &[Hazard], over: bool, settled: bool| sim.unit_nav_spec(
                 u,
-                t,
+                end,
                 settled,
                 body,
                 over,

@@ -17,6 +17,7 @@ struct Frozen {
 }
 
 impl WorldSource for Frozen {
+    sta_sim::stateless_source!(movement_plan path_debug placement_edits cargo_view node_view recycle_view system_view weapon_waits impulse_caps snapshot);
     fn view(&self) -> Arc<WorldView> {
         self.view.clone()
     }

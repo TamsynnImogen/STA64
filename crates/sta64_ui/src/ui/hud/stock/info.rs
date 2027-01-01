@@ -146,6 +146,13 @@ fn node_fill(area: &str, fill: &'static str, slot: usize, family: bool) -> Vec<&
     if area == "infoSinglePlanetMetalBarArea" || slot == 0 && !family { vec![fill] } else { Vec::new() }
 }
 
+/// The cfg key that names a node bar's picture. The Armada II family's engines draw a planet's metal bar with
+/// the picture `infoSingleDilithiumBar` names and read no `infoSinglePlanetMetalBar` (read from the executable,
+/// static); outside the family each bar keeps the key of its own area.
+fn node_sprite_key(area: &'static str, family: bool) -> &'static str {
+    if family { "infoSingleDilithiumBar" } else { area.trim_end_matches("Area") }
+}
+
 /// `family`: an Armada II family game, whose dilithium bar takes the resource palette's colour and reads no key for it
 /// (read from the executable, static); the planet-metal bar has its key.
 #[allow(clippy::too_many_arguments)]
@@ -158,7 +165,7 @@ pub(super) fn spawn_node_bar(
     let slot = super::super::status::node_slot(def).expect("node bar has a resource");
     let fill_keys = node_fill(area, fill, slot, family);
     let fallback_tint = resource_colour(layout, slot + 2, theme.accent);
-    cfg_bar(commands, root, layout, r, 1.0, (&[track], &fill_keys, fallback_tint), StockBar::Node(r.w), area.trim_end_matches("Area"));
+    cfg_bar(commands, root, layout, r, 1.0, (&[track], &fill_keys, fallback_tint), StockBar::Node(r.w), node_sprite_key(area, family));
     readouts::at(commands, root, r, unit, Readout::Deposit);
 }
 
@@ -978,14 +985,15 @@ fn spawn_single(
         spawn_node_bar(commands, root, layout, origin, def, hull_rect, theme, single.id,
             feed.content.as_deref().is_some_and(|db| crate::ui::hud::cargo_label::written(db.profile())));
     }
-    if let Some(population) = super::super::status::population_text(feed, single.id) {
-        // Reuse alignment from the planet owner row when present. A separate
-        // line preserves the CFG's resource bar and title geometry.
-        let anchor = layout.at(origin, "infoSinglePlanetTeamTextArea")
-            .or_else(|| layout.at(origin, "infoSingleClassTextArea"));
-        if let Some(r) = anchor {
-            let line = R::new(r.x, r.bottom() + 3.0, r.w.max(190.0 * layout.scale_x), r.h);
-            let entity = text(commands, root, line, population, theme.text, theme.micro_size, Some(StockText::Population(single.id)));
+    if let Some(population) = super::super::status::population_text(feed, single.id)
+        && let Some((r, captain_area)) = population_rect(layout, origin)
+    {
+        let kind = Some(StockText::Population(single.id));
+        if captain_area {
+            let colour = layout.colour("infoSingleCaptainTextColor").or_else(|| layout.colour("infoTextColor")).unwrap_or(theme.text);
+            text(commands, root, r, population, colour, theme.small_size, kind);
+        } else {
+            let entity = text(commands, root, r, population, theme.text, theme.micro_size, kind);
             clip_to_rect(commands, entity, false);
         }
     }
@@ -1171,6 +1179,18 @@ pub(super) fn spawn(
         Info::Single(single) => spawn_single(commands, root, layout, feed, theme, origin, single),
         Info::Group(tiles) => spawn_group(commands, root, layout, feed, theme, origin, variant, tiles),
     }
+}
+
+/// Where a planet's population is written, and whether that is the cfg's `infoSingleCaptainTextArea`. The
+/// Armada II family's engines write it into that area, which also holds a producer's job and a freighter's
+/// cargo (read from the executable, static). A sheet without the area gets STA64's own line under the owner
+/// row (or the class row), which leaves the sheet's bars and title where they are.
+fn population_rect(layout: &StockLayout, origin: Vec2) -> Option<(R, bool)> {
+    if let Some(r) = layout.at(origin, "infoSingleCaptainTextArea") {
+        return Some((r, true));
+    }
+    let r = layout.at(origin, "infoSinglePlanetTeamTextArea").or_else(|| layout.at(origin, "infoSingleClassTextArea"))?;
+    Some((R::new(r.x, r.bottom() + 3.0, r.w.max(190.0 * layout.scale_x), r.h), false))
 }
 
 /// The stock info panel uses the captain row for the producer's active item
@@ -2258,6 +2278,11 @@ mod tests {
         assert_eq!(node_fill(area, fill, 0, false), [fill]);
         let (area, _, fill) = node_bar(&planet).unwrap();
         assert_eq!(node_fill(area, fill, 2, true), [fill]);
+        // The family's engines name both bars' picture with the dilithium bar's key; other games keep each bar's own.
+        assert_eq!(node_sprite_key("infoSinglePlanetMetalBarArea", true), "infoSingleDilithiumBar");
+        assert_eq!(node_sprite_key("infoSingleDilithiumBarArea", true), "infoSingleDilithiumBar");
+        assert_eq!(node_sprite_key("infoSinglePlanetMetalBarArea", false), "infoSinglePlanetMetalBar");
+        assert_eq!(node_sprite_key("infoSingleDilithiumBarArea", false), "infoSingleDilithiumBar");
         let node = |amount: i32, infinite| sta_sim::economy::view::NodeView { entity: EntityId(5), resource: 0, amount: Fixed::from_int(amount), start: Fixed::from_int(400), infinite };
         let feed = |n| crate::ui::hud::status::StatusFeed { nodes: vec![n], ..Default::default() };
         assert_eq!(node_fraction(Some(&feed(node(100, false))), EntityId(5)), 0.25);
@@ -2388,6 +2413,25 @@ mod tests {
         assert!(images.contains(&("large_hull_bar".to_owned(), green)), "{images:?}");
         assert!(images.contains(&("large_shield_bar".to_owned(), Color::srgba(0.0, 0.0, 1.0, 1.0))), "{images:?}");
         assert_eq!(images.len(), 2, "no sprite named: the construction bar stays flat");
+    }
+
+    /// A planet's population stands in the captain's area when the sheet has one; else on STA64's own line
+    /// under the owner row.
+    #[test]
+    fn a_planets_population_takes_the_captains_area_when_the_sheet_has_it() {
+        let mut cfg = GuiLayout { canvas: (1600, 1200), ..Default::default() };
+        cfg.rects.insert("infoSinglePlanetTeamTextArea".into(), Rect { x: 10, y: 40, w: 300, h: 20 });
+        let origin = Vec2::new(5.0, 7.0);
+        let own_line = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0));
+        assert_eq!(population_rect(&own_line, origin), Some((R::new(15.0, 70.0, 300.0, 20.0), false)));
+        cfg.rects.insert("infoSingleCaptainTextArea".into(), Rect { x: 100, y: 200, w: 400, h: 40 });
+        let captain = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0));
+        assert_eq!(population_rect(&captain, origin), Some((R::new(105.0, 207.0, 400.0, 40.0), true)));
+        // A zero-sized area is no area.
+        cfg.rects.insert("infoSingleCaptainTextArea".into(), Rect { x: 100, y: 200, w: 0, h: 40 });
+        let empty = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0));
+        assert_eq!(population_rect(&empty, origin).map(|p| p.1), Some(false));
+        assert_eq!(population_rect(&StockLayout::new(&GuiLayout { canvas: (1600, 1200), ..Default::default() }, Vec2::new(1600.0, 1200.0)), origin), None);
     }
 
     /// UI-48: a group tile carries its shield share; a bar is drawn at `infoMultiShipShield_<n>`.
