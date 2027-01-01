@@ -492,7 +492,8 @@ fn billboard(
     cam: Query<(Entity, &Camera, &Projection), crate::shared::camera::MainCamera>,
     parents: Query<(Option<&ModelBounds>, Option<&SelectRadius>), Without<Billboard>>,
     style: Res<GaugeStyle>,
-    metadata: Query<(Entity, &Overlay, &ChildOf), With<Billboard>>,
+    bar_art: Option<Res<readout::BarArt>>,
+    metadata: Query<(Entity, &Overlay, &ChildOf, Has<ReadoutBar>), With<Billboard>>,
     mut transforms: ParamSet<(TransformHelper, Query<(&mut Transform, &mut Visibility), With<Billboard>>)>,
     mut updates: Local<Vec<(Entity, Option<Transform>)>>,
 ) {
@@ -506,10 +507,11 @@ fn billboard(
             let transform = helper.compute_global_transform(entity).ok()?;
             let size = camera.logical_viewport_size()?;
             let clip = projection.get_clip_from_view() * transform.to_matrix().inverse();
-            Some((size, clip, clip.inverse(), transform.compute_transform().rotation))
+            let pixels = camera.target_scaling_factor().unwrap_or(1.0);
+            Some((size, clip, clip.inverse(), transform.compute_transform().rotation, pixels))
         });
-        for (entity, overlay, p) in &metadata {
-            let layout = camera.and_then(|(size, clip, inverse, rotation)| {
+        for (entity, overlay, p, is_readout) in &metadata {
+            let layout = camera.and_then(|(size, clip, inverse, rotation, pixels)| {
                 let parent = helper.compute_global_transform(p.parent()).ok()?;
                 let (bounds, radius) = parents.get(p.parent()).ok()?;
                 let bounds = bounds.copied().unwrap_or_else(|| ModelBounds::fallback(radius.map_or(DEFAULT_RADIUS, |r| r.0)));
@@ -519,7 +521,10 @@ fn billboard(
                     OverlayKind::EnergyBar => 1,
                     _ => 0,
                 };
-                let rect = geometry::bar_row_rect(screen, row, *style)?;
+                let mut rect = geometry::bar_row_rect(screen, row, *style)?;
+                if is_readout && bar_art.as_ref().and_then(|art| art.rows[(row + 1) as usize].as_ref()).is_some_and(|a| a.snap) {
+                    rect = readout::snapped(rect, pixels);
+                }
                 let world = geometry::world_bar(rect, depth, inverse, size, rotation)?;
                 Some(GlobalTransform::from(world).reparented_to(&parent))
             });
@@ -708,6 +713,44 @@ mod tests {
             },
         ));
         camera_tf
+    }
+
+    /// On a window whose logical pixels are not whole ones, a `@snap_to_pixel` bar's left and top edge still are.
+    #[test]
+    fn a_snapped_readout_bar_starts_on_a_whole_pixel_of_the_window() {
+        let mut app = rig(MIXED);
+        app.update();
+        app.world_mut().insert_resource(UiProfile::Armada2);
+        add_camera(&mut app);
+        for mut camera in app.world_mut().query::<&mut Camera>().iter_mut(app.world_mut()) {
+            camera.computed.target_info.as_mut().unwrap().scale_factor = 1.25;
+        }
+        let art = |snap| readout::RowArt { image: Handle::default(), rect: Rect::new(0.0, 0.0, 1.0, 1.0), size: UVec2::ONE, snap };
+        let corners = |app: &mut App, snap: bool| {
+            app.world_mut().resource_mut::<readout::BarArt>().rows = [None, Some(art(snap)), None];
+            select(app, &[1, 2, 3]);
+            hover(app, Some((2, 0)), 1.0);
+            sync(app);
+            app.world_mut().run_system_once(billboard).unwrap();
+            let mut cameras = app.world_mut().query::<(&Camera, &Projection, &Transform)>();
+            let (camera, projection, at) = cameras.single(app.world()).unwrap();
+            let clip = projection.get_clip_from_view() * at.to_matrix().inverse();
+            let size = camera.logical_viewport_size().unwrap();
+            let mut bars = app.world_mut().query_filtered::<(&Transform, &ChildOf), With<ReadoutBar>>();
+            let bars: Vec<_> = bars.iter(app.world()).map(|(tf, parent)| (*tf, parent.parent())).collect();
+            bars.into_iter()
+                .map(|(tf, parent)| {
+                    let helper = app.world().get::<Transform>(parent).copied().unwrap();
+                    let p = clip.project_point3(helper.transform_point(tf.transform_point(Vec3::new(-0.5, 0.5, 0.0))));
+                    Vec2::new(p.x + 1.0, 1.0 - p.y) * size * 0.5 * 1.25
+                })
+                .collect::<Vec<_>>()
+        };
+        let off = |p: &Vec2| (*p - p.round()).abs().max_element();
+        let plain = corners(&mut app, false);
+        assert!(!plain.is_empty() && plain.iter().any(|p| off(p) > 0.1), "{plain:?}");
+        let snapped = corners(&mut app, true);
+        assert!(snapped.iter().all(|p| off(p) < 0.05), "{snapped:?}");
     }
 
     #[test]

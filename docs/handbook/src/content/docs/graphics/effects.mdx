@@ -107,6 +107,14 @@ lightColor = 1.0 0.4 0.1
 For a different look, write a recipe section named after the weapon's ODF.
 Examples are on the [Recipes](../recipes/#a-beam-a-bolt-and-a-cone) page.
 
+### A shot's picture
+
+A sprite with `@tile_u` repeats once per width of the sprite's rectangle along the
+drawn edge of its beam or square, in world units, and each repeat shows the whole picture from the rectangle's left
+edge. Give the rectangle the picture's full width to tile exactly the picture. A
+shot whose picture is not in the mounted files is drawn in its plain colour. The
+transporter glow without its picture is drawn that way in Armada II only.
+
 ### Flash at a firing hardpoint
 
 With `A2FOMuzzleFlashes` selected in an Armada II or Fleet Operations installation,

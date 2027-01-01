@@ -6,7 +6,8 @@
 //! - **Look.** At full strength while hovered or selected, else at half of it.
 //! - **Place.** 16 by 16, its corner [`OFFSET`] from the top left corner of the unit's box, in camera pixels.
 //! - **Art.** The install's global GUI sprite table has one entry per rank ([`SPRITE`]), read at run time; a rank without
-//!   one has no icon.
+//!   one has no icon. An entry that names an animation plays it (read from the executables, static), at the table's
+//!   own length on the sprites' clock; the pace in the running original is not settled.
 //!
 //! Stock Armada II and Armada I have no ranks (static). The icons lie under the HUD's panels, and there are none
 //! while a cineractive runs (our choices, as for the system icons).
@@ -17,6 +18,8 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::transform::helper::TransformHelper;
 use bevy::ui::UiScale;
+use sta_assets::a2fmt::spr::Animation;
+use sta_assets::spr_anim;
 use sta_sim::view::UnitFlags;
 use sta_sim::{EntityId, UnitView};
 
@@ -45,17 +48,51 @@ const RANKS: i32 = 32;
 /// The picture of each rank the install has one for.
 #[derive(Resource, Default)]
 pub struct RankArt {
-    icons: BTreeMap<i32, Handle<Image>>,
+    icons: BTreeMap<i32, Icon>,
     tried_for_mount: bool,
     /// The race's table the art was looked up with ([`gui_sprites::skin_path`]): another one reads again.
     table: Option<String>,
+}
+
+/// One rank's picture.
+struct Icon {
+    picture: Handle<Image>,
+    moving: Option<Moving>,
+}
+
+/// An icon whose entry names animations: its page, its rectangle there and the frames cut so far, by the texels the
+/// rectangle has moved.
+struct Moving {
+    page: std::sync::Arc<sta_assets::Rgba>,
+    rect: Rect,
+    anims: Vec<Animation>,
+    frames: BTreeMap<[i32; 2], Handle<Image>>,
+}
+
+impl Icon {
+    /// The picture at `seconds` of the sprites' clock; `None` while it cannot be cut.
+    fn at(&mut self, seconds: f32, images: Option<&mut Assets<Image>>) -> Handle<Image> {
+        let (Some(moving), Some(images)) = (self.moving.as_mut(), images) else { return self.picture.clone() };
+        let offset = moving.anims.iter().fold(Vec2::ZERO, |at, a| at + Vec2::from_array(spr_anim::offset_of(spr_anim::value(a, seconds, spr_anim::LOOP))));
+        let shift = (offset * Vec2::new(moving.page.width as f32, moving.page.height as f32)).round();
+        if shift == Vec2::ZERO || !shift.is_finite() {
+            return self.picture.clone();
+        }
+        if let Some(frame) = moving.frames.get(&[shift.x as i32, shift.y as i32]) {
+            return frame.clone();
+        }
+        let Some(Face { pixels, w, h }) = Face::moved(&moving.page, moving.rect, shift) else { return self.picture.clone() };
+        let frame = images.add(gui_sprites::face_image(pixels, w, h, GuiImageSampling::Linear));
+        moving.frames.insert([shift.x as i32, shift.y as i32], frame.clone());
+        frame
+    }
 }
 
 #[cfg(test)]
 impl RankArt {
     /// Art with a picture for each of these ranks.
     pub(super) fn for_test(ranks: &[i32]) -> Self {
-        RankArt { icons: ranks.iter().map(|&n| (n, Handle::default())).collect(), tried_for_mount: true, table: None }
+        RankArt { icons: ranks.iter().map(|&n| (n, Icon { picture: Handle::default(), moving: None })).collect(), tried_for_mount: true, table: None }
     }
 }
 
@@ -74,8 +111,15 @@ pub(super) fn load_art(mut art: ResMut<RankArt>, profile: Option<Res<UiProfile>>
     let mut cache = GuiSprites::default();
     let icons = (1..=RANKS)
         .filter_map(|n| {
-            let Face { pixels, w, h } = Face::of(table.sprite(&format!("{SPRITE}{n}"))?, &mounted.0, &mut cache)?;
-            Some((n, images.add(gui_sprites::face_image(pixels, w, h, GuiImageSampling::Linear))))
+            let sprite = table.sprite(&format!("{SPRITE}{n}"))?;
+            let Face { pixels, w, h } = Face::of(sprite, &mounted.0, &mut cache)?;
+            let picture = images.add(gui_sprites::face_image(pixels, w, h, GuiImageSampling::Linear));
+            let anims: Vec<Animation> = sprite.anims.iter().filter_map(|id| table.animation(id).cloned()).collect();
+            let moving = (!anims.is_empty())
+                .then(|| Face::page_of(sprite, &mounted.0, &mut cache))
+                .flatten()
+                .map(|(page, rect)| Moving { page, rect, anims, frames: BTreeMap::new() });
+            Some((n, Icon { picture, moving }))
         })
         .collect();
     *art = RankArt { icons, tried_for_mount: true, table: path };
@@ -113,7 +157,9 @@ type IconQuery<'w, 's> = Query<'w, 's, (Entity, &'static RankIcon, &'static mut 
 pub(super) fn sync_icons(
     mut commands: Commands,
     who: Who,
-    art: Res<RankArt>,
+    mut art: ResMut<RankArt>,
+    mut images: Option<ResMut<Assets<Image>>>,
+    clock: crate::render::sprites::SpriteClock,
     ui_scale: Option<Res<UiScale>>,
     link: Res<SimLink>,
     ents: Res<SimEntities>,
@@ -135,8 +181,9 @@ pub(super) fn sync_icons(
         let ui = ui_scale.map_or(1.0, |s| s.0).max(1e-3);
         let view = link.curr();
         let local = who.local.as_ref().and_then(|l| l.0);
+        let seconds = clock.seconds();
         for u in &view.units {
-            let Some(picture) = shown_rank(view, &content.0, local, u).and_then(|rank| art.icons.get(&rank)) else { continue };
+            let Some(icon) = shown_rank(view, &content.0, local, u).and_then(|rank| art.icons.get_mut(&rank)) else { continue };
             // Only a drawn unit has a root: what the player does not see has none.
             let Some(&root) = ents.0.get(&u.id) else { continue };
             let (Ok(world), Ok((bounds, radius))) = (helper.compute_global_transform(root), parents.get(root)) else { continue };
@@ -152,7 +199,8 @@ pub(super) fn sync_icons(
                 ..default()
             };
             let k = if who.readout.unit == Some(u.id) || who.selection.0.contains(&u.id) { 1.0 } else { IDLE_STRENGTH };
-            want.insert(RankIcon { unit: u.id }, (node, picture.clone(), Color::srgb(k, k, k)));
+            let picture = icon.at(seconds, images.as_deref_mut());
+            want.insert(RankIcon { unit: u.id }, (node, picture, Color::srgb(k, k, k)));
         }
     }
     let mut have = BTreeSet::new();
@@ -172,5 +220,53 @@ pub(super) fn sync_icons(
             let image = ImageNode { image: picture, color: colour, ..default() };
             commands.spawn((Name::new("rank icon"), icon, node, image, GlobalZIndex(-1), bevy::picking::Pickable::IGNORE));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A rank mark whose entry names an animation shows the animation's frames, one after the other.
+    #[test]
+    fn an_animated_rank_mark_moves_and_a_plain_one_does_not() {
+        let root = std::env::temp_dir().join(format!("sta64-rank-anim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let data = root.join("Data");
+        std::fs::create_dir_all(data.join("sprites")).unwrap();
+        std::fs::create_dir_all(data.join("textures/rgb")).unwrap();
+        std::fs::write(
+            data.join("sprites/gui_global.spr"),
+            b"@referenceWidth=8\n@referenceHeight=4\nselect_rank_1 marks 0 0 4 4 @anim=two\nselect_rank_2 marks 0 0 4 4\n@animation two\noffset 2 1.0 step\n@reference=8\n@keyframes\n0 0 0\n0.5 4 0\n",
+        )
+        .unwrap();
+        // An 8 x 4 picture: the left half blue, the right half red (TGA stores blue first).
+        let mut tga = vec![0u8; 18];
+        (tga[2], tga[12], tga[14], tga[16]) = (2, 8, 4, 24);
+        for _ in 0..4 {
+            for x in 0..8 {
+                tga.extend(if x < 4 { [255u8, 0, 0] } else { [0, 0, 255] });
+            }
+        }
+        std::fs::write(data.join("textures/rgb/marks.tga"), tga).unwrap();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Assets<Image>>()
+            .init_resource::<RankArt>()
+            .insert_resource(UiProfile::FleetOps)
+            .insert_resource(Mounted(sta_vfs::Vfs::mount_install(&root, None).unwrap()))
+            .add_systems(Update, load_art);
+        app.update();
+        let colour = |app: &mut App, rank: i32, seconds: f32| {
+            app.world_mut().resource_scope(|world, mut art: Mut<RankArt>| {
+                let mut images = world.resource_mut::<Assets<Image>>();
+                let picture = art.icons.get_mut(&rank).expect("the rank has art").at(seconds, Some(&mut images));
+                images.get(&picture).unwrap().data.as_ref().unwrap()[..3].to_vec()
+            })
+        };
+        let (blue, red) = (vec![0, 0, 255], vec![255, 0, 0]);
+        assert_eq!([0.1, 0.7, 1.1].map(|t| colour(&mut app, 1, t)), [blue.clone(), red, blue.clone()]);
+        assert_eq!([0.1, 0.7].map(|t| colour(&mut app, 2, t)), [blue.clone(), blue]);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -440,15 +440,15 @@ fn attach(
             .map_or(CompressedImageFormats::BC, |device| {
                 CompressedImageFormats::from_features(device.features())
             });
-        let Some(texture) = (Loader {
+        // A missing picture leaves the flash white, as the originals draw it (static).
+        let texture = (Loader {
             vfs: &mounted.0,
             cache: &mut cache,
             images: &mut images,
             formats,
         })
-        .sprite(&sprite.texture, blend) else {
-            return;
-        };
+        .sprite(&sprite.texture, blend)
+        .unwrap_or_default();
         art.material = Some(materials.add(StandardMaterial {
             base_color_texture: Some(texture),
             uv_transform: sprites::uv_affine(spr_anim::sprite_uv(&tables.0, sprite, 0.0)),

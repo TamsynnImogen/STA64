@@ -329,7 +329,11 @@ stands on a dark blue sprite from the global GUI sprite table.
 The rank icon stands beside the unit's top left corner. A unit has one when its ODF
 sets `XPlevel` above 0 and its owner's race sets `canGainXP`; the global GUI sprite
 table has one picture per rank, and a rank without a picture shows none. The icon is
-at half strength until the unit is selected or under the pointer.
+at half strength until the unit is selected or under the pointer. A rank's
+sprite that names an `@animation` plays it.
+
+A bar sprite with `@snap_to_pixel` starts on a whole pixel of the window at its
+left and top edge, placed as the original places it; its size is not rounded.
 
 ### Effect bar
 

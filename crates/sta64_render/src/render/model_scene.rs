@@ -482,7 +482,8 @@ fn spawn_impl(
         }
         match &node.kind {
             NodeKind::Sprite if drawn => {
-                spawn_sprite_node(ctx, node.sprite_node_id(), id, &quad, construction.map(|_| root), &mut stats);
+                let own_size = sod.then_some(sprites::OwnSize(visual_parent));
+                spawn_sprite_node(ctx, node.sprite_node_id(), id, &quad, own_size, construction.map(|_| root), &mut stats);
             }
             NodeKind::Emitter(emitter) if drawn => {
                 match crate::render::particles::Template::new(ctx.sprites, emitter) {
@@ -539,7 +540,7 @@ impl SpriteQuads {
     }
 }
 
-fn spawn_sprite_node(ctx: &mut SpawnCtx, id: &str, parent: Entity, quad: &SpriteQuads,
+fn spawn_sprite_node(ctx: &mut SpawnCtx, id: &str, parent: Entity, quad: &SpriteQuads, own_size: Option<sprites::OwnSize>,
     construction_owner: Option<Entity>,
     stats: &mut SpawnStats,
 ) -> Option<Entity> {
@@ -588,6 +589,9 @@ fn spawn_sprite_node(ctx: &mut SpawnCtx, id: &str, parent: Entity, quad: &Sprite
     ));
     if billboard {
         e.insert(Billboard);
+        if let Some(own_size) = own_size {
+            e.insert(own_size);
+        }
     }
     // The moons' round nimbus is spawned hidden; `rock::moon_nimbus` shows it under the Stock look
     // (as the original draws it: read from data) and leaves it hidden under Refit's (cracks carry the light, RND-05).
@@ -620,7 +624,7 @@ pub fn spawn_planet_nimbus(ctx: &mut SpawnCtx, model_name: &str, root: Entity) -
     }
     let quad = SpriteQuads::new(ctx.meshes);
     let mut stats = SpawnStats::default();
-    match spawn_sprite_node(ctx, id, root, &quad, None, &mut stats) {
+    match spawn_sprite_node(ctx, id, root, &quad, None, None, &mut stats) {
         Some(e) => {
             ctx.commands.entity(e).insert(crate::render::rock::MoonNimbus::default());
             true
@@ -1868,6 +1872,52 @@ mod tests {
         let own = Some([0.25, 0.5, 0.75]);
         assert_eq!(found, [(0, Some(Color::WHITE), true, own), (1, None, true, None), (2, Some(Color::WHITE), false, own), (3, None, false, None)]);
         let _ = std::fs::remove_dir_all(root_dir);
+    }
+
+    /// A SOD model's board holds its own size ([`sprites::OwnSize`]) under the entity the model is drawn under;
+    /// another format's keeps the sizes above it, and a flat sprite node is not turned at all.
+    #[test]
+    fn a_sod_models_board_keeps_its_own_size() {
+        use bevy::ecs::world::CommandQueue;
+        use bevy::image::CompressedImageFormats;
+        use sta_assets::model::{Node, NodeKind, SourceFormat};
+        let table = SpriteTable::parse(
+            b"sprite_table\n@tmaterial=additive\nglow tex 0 0 8 8\n@sprite_node lamp glow const (1,1) (1,1,1) billboard\n@sprite_node pane glow const (1,1) (1,1,1)\n",
+        );
+        let vfs = sta_vfs::Vfs::default();
+        for (format, name, held) in [(SourceFormat::Sod, "lamp", true), (SourceFormat::M3d, "lamp", false), (SourceFormat::Sod, "pane", false)] {
+            let node = Node { name: name.to_owned(), parent: None, children: vec![], transform: Matrix34::IDENTITY, kind: NodeKind::Sprite };
+            let model = Model { format, version: 1.8, materials: vec![], nodes: vec![node], channels: vec![], flipbooks: vec![], warnings: vec![], pbr: None };
+            let (mut meshes, mut materials, mut images) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default(), Assets::<Image>::default());
+            let mut cache = crate::render::textures::TextureCache::default();
+            let mut world = World::new();
+            let root = world.spawn((Transform::IDENTITY, Visibility::default())).id();
+            let mut queue = CommandQueue::default();
+            {
+                let mut commands = Commands::new(&mut queue, &world);
+                let mut ctx = SpawnCtx {
+                    commands: &mut commands,
+                    meshes: &mut meshes,
+                    materials: &mut materials,
+                    textures: Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::NONE },
+                    team: Color::WHITE,
+                    borg: false,
+                    sprites: &table,
+                    damage: crate::render::model_scene::DamageNodes::LeftOut,
+                    normal_maps: false,
+                    parts: None,
+                    model_key: "lamp".into(),
+                    unlit: false,
+                    scale: 1.0,
+                    diffuse_tint: false,
+                };
+                spawn(&mut ctx, &model, root);
+            }
+            queue.apply(&mut world);
+            let mut q = world.query_filtered::<Option<&sprites::OwnSize>, With<SpriteFx>>();
+            let own: Vec<_> = q.iter(&world).map(|own| own.map(|o| o.0)).collect();
+            assert_eq!(own, [held.then_some(root)], "{name}");
+        }
     }
 
     /// A planet's nimbus is the sprite node named by its model (synthetic table, no game data):

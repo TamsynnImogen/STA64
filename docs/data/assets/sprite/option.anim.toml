@@ -1,8 +1,8 @@
 feature = "sprite.option.anim"
 what = "`@anim`: plays an animation on the sprite"
-code = ["crates/sta64_render/src/render/sprites.rs", "crates/sta64_ui/src/ui/cursor.rs", "crates/sta64_render/src/render/gui_sprites.rs"]
+code = ["crates/sta64_render/src/render/sprites.rs", "crates/sta64_ui/src/ui/cursor.rs", "crates/sta64_render/src/render/gui_sprites.rs", "crates/sta64_render/src/render/overlays/rank.rs"]
 
 [support]
 status = "partial"
-note = "Played in the world, on shots, on cursors and on the layers of the Armada I bridge. Buttons, panel pictures and the rank marks over ships stay still; in the original every interface picture plays its animation. For buttons and panel pictures in Armada II that is an accepted difference (docs/DIFFERENCES.md): none installed names an animation; installed files of Armada I and of the Fleet Operations family reach it (todo). The cursor's clock runs on in a pause (todo). The pace on an interface picture is not settled: a frame of the original showed a slower step than the animation's own length gives."
+note = "Played in the world, on shots, on cursors, on the layers of the Armada I bridge and on the rank marks over ships. Buttons and panel pictures stay still; in the original every interface picture plays its animation. For Armada II that is an accepted difference (docs/DIFFERENCES.md): none installed names an animation; installed files of Armada I reach it (todo). The cursor's clock runs on in a pause (todo). The pace on an interface picture is not settled: a frame of the original showed a slower step than the animation's own length gives."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

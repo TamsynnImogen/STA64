@@ -4,6 +4,7 @@
 //! against the same reference, without rendering.
 use super::material::{self, SpriteMaterial, SpriteSlots, SpriteState};
 use super::*;
+use bevy::transform::TransformSystems;
 use crate::clock::{AnimClock, ClockMode};
 use crate::render::fx::specials::{UnitFade, apply_fade};
 use crate::render::ghost::{Ghost, tint_ghost};
@@ -1549,4 +1550,40 @@ fn a_sprite_node_above_its_sprite_is_reported_with_file_and_line() {
     });
     assert_eq!(table_messages(&table), ["nodes.spr:3: @sprite_node names a sprite that is not defined above it"]);
     assert!(table_messages(&sta_assets::a2fmt::spr::SpriteTable::parse(b"sprite_table\nglow tex 0 0 8 8\n@sprite_node lamp glow const (1,1) (1,1,1)\n")).is_empty());
+}
+
+/// A board keeps its table size under a sized node and an unevenly scaled unit (the unit's own x factor, for both
+/// sides); only its place comes from the matrices. Without an [`OwnSize`] the sizes above it apply.
+#[test]
+fn a_board_keeps_its_own_size_under_sized_nodes_and_an_uneven_unit() {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, TransformPlugin))
+        .add_systems(Update, face_camera)
+        .add_systems(PostUpdate, keep_own_size.after(TransformSystems::Propagate));
+    let w = app.world_mut();
+    let cam = w.spawn((Camera3d::default(), Transform::from_xyz(0.0, 300.0, 500.0).looking_at(Vec3::ZERO, Vec3::Y))).id();
+    let unit = w.spawn(Transform::from_xyz(7.0, 0.0, 0.0).with_rotation(Quat::from_rotation_y(0.7)).with_scale(Vec3::new(2.0, 0.5, 3.0))).id();
+    let node = w.spawn((Transform::from_xyz(5.0, 1.0, 0.0).with_rotation(Quat::from_rotation_x(0.4)), ChildOf(unit))).id();
+    let table = Vec3::new(4.0, 6.0, 1.0);
+    let own = w.spawn((Transform::from_scale(table), Billboard, OwnSize(unit), ChildOf(node))).id();
+    let plain = w.spawn((Transform::from_scale(table), Billboard, ChildOf(node))).id();
+    for (frame, node_size) in [1.0f32, 3.0, 3.0, 0.25].into_iter().enumerate() {
+        app.world_mut().get_mut::<Transform>(node).unwrap().scale = Vec3::splat(node_size);
+        // The third frame turns the camera over a node that keeps its size.
+        if frame == 2 {
+            app.world_mut().get_mut::<Transform>(cam).unwrap().rotate_y(0.5);
+        }
+        app.update();
+        app.update();
+        let w = app.world();
+        let (board, node_at) = (w.get::<GlobalTransform>(own).unwrap(), w.get::<GlobalTransform>(node).unwrap());
+        let axes = board.affine().matrix3;
+        let want = table * 2.0;
+        assert!((axes.x_axis.length() - want.x).abs() < 1e-3 && (axes.y_axis.length() - want.y).abs() < 1e-3, "frame {frame}: {} {}", axes.x_axis.length(), axes.y_axis.length());
+        let view = w.get::<GlobalTransform>(cam).unwrap();
+        assert!(Vec3::from(axes.x_axis).normalize().dot(view.right().as_vec3()) > 0.999, "frame {frame}: faces the camera");
+        assert!((board.translation() - node_at.translation()).length() < 1e-4, "frame {frame}: its place is the node's");
+        let other = w.get::<GlobalTransform>(plain).unwrap().affine().matrix3;
+        assert!((other.x_axis.length() - want.x).abs() > 0.1, "frame {frame}: the matrices alone give another size");
+    }
 }
