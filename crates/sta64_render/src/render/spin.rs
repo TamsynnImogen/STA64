@@ -127,8 +127,9 @@ pub fn planet_turn(key: u64, rotation_speed: Option<f32>) -> Option<f32> {
 /// Armada I: a background planet (`planet_obj`) turns as in the Armada II family: the whole object about its own up
 /// axis at `Rotation` rad/s of game time, counter-clockwise seen from above for a positive value, at
 /// [`BACKGROUND_DEFAULT_RATE`] without the key (read from the executable, static; measured on three planets, which
-/// all turn that way at that rate while their models' tracks rest). A `background_obj` and a black hole turn at
-/// `-Rotation` (not measured, kept as it was; INTERIM: by the reading a `background_obj` has no turn).
+/// all turn that way at that rate while their models' tracks rest). A `background_obj` never turns, as in the family
+/// (read from the executable, static; measured on a moon of that class). A black hole turns at `-Rotation` (not
+/// measured, kept as it was; INTERIM).
 pub fn background_rate(class: &str, rotation: Option<f32>, family: bool) -> Option<f32> {
     let class = class.to_ascii_lowercase();
     let rate = if family {
@@ -141,7 +142,6 @@ pub fn background_rate(class: &str, rotation: Option<f32>, family: bool) -> Opti
     } else {
         match class.as_str() {
             "planet_obj" => rotation.unwrap_or(BACKGROUND_DEFAULT_RATE),
-            "background_obj" => -rotation.unwrap_or(BACKGROUND_DEFAULT_RATE),
             "blackhole_obj" => -rotation.unwrap_or(BLACKHOLE_DEFAULT_RATE),
             _ => return None,
         }
@@ -528,9 +528,10 @@ mod tests {
 
     /// Armada I is not measured: it keeps its previous rule.
     #[test]
-    fn armada_one_keeps_its_background_object_rule() {
-        assert_eq!(background_rate("background_obj", None, false), Some(-BACKGROUND_DEFAULT_RATE));
-        assert_eq!(background_rate("background_obj", Some(0.5), false), Some(-0.5));
+    fn armada_one_turns_its_planets_and_black_holes_only() {
+        // A background object of Armada I stands still: measured on a moon of that class over half a minute.
+        assert_eq!(background_rate("background_obj", None, false), None);
+        assert_eq!(background_rate("background_obj", Some(0.5), false), None);
         // An Armada I planet turns the way the family's does, at the same rate without the key: measured at a little
         // over half a degree a second, counter-clockwise from above, on planets whose models' tracks rest.
         assert_eq!(background_rate("planet_obj", Some(0.5), false), Some(0.5));
