@@ -407,20 +407,14 @@ fn installed_stock_torpedo_leaves_the_authored_muzzle_and_climbs() {
         let first = (0..720).find_map(|tick| {
             let out = sim.step(if tick == 0 { std::slice::from_ref(&order) } else { &[] });
             let shot = out.view.shot_rows.iter().find(|s| s.shooter == shooter && s.target == target && s.weapon == weapon.key)?;
-            let craft = out.view.unit(shooter).unwrap();
-            let muzzle = if profile.is_armada2() {
-                // The usable node of the weapon nearest the target's centre (`combat::fire_node`); no planet is in the way.
-                let at = out.view.unit(target).unwrap().pos;
-                let nodes = ship.hit_hardpoints.firing_nodes(mount, ship.hardpoints.len());
-                assert!(nodes.contains(&offset), "the mount's own node, read separately, is one of its firing nodes");
-                nodes.iter()
-                    .map(|&node| crate::combat::fire_node::on_unit(sim.units.get(shooter).unwrap(), node))
-                    .min_by_key(|&node| crate::combat::fire_node::distance_sq(node, at))
-                    .expect("the torpedo has a firing node")
-            } else {
-                let offset_world = crate::group::rotate_offset(offset, craft.heading);
-                Vec3 { x: craft.pos.x + offset_world.x, y: craft.pos.y + offset_world.y, z: craft.pos.z + offset_world.z }
-            };
+            // The usable node of the weapon nearest the target's centre (`combat::fire_node`); no planet is in the way.
+            let at = out.view.unit(target).unwrap().pos;
+            let nodes = ship.hit_hardpoints.firing_nodes(mount, ship.hardpoints.len());
+            assert!(nodes.contains(&offset), "the mount's own node, read separately, is one of its firing nodes");
+            let muzzle = nodes.iter()
+                .map(|&node| crate::combat::fire_node::on_unit(sim.units.get(shooter).unwrap(), node))
+                .min_by_key(|&node| crate::combat::fire_node::distance_sq(node, at))
+                .expect("the torpedo has a firing node");
             assert_eq!(shot.pos, muzzle, "{profile:?} {}", weapon.odf);
             assert!(shot.heading_y > Fixed::ZERO);
             Some(shot.id)

@@ -1,6 +1,7 @@
 //! Carrying out the order to use a special: its targets, its cost and its recharge.
 
 use super::*;
+use crate::combat::fire_node::{self, Muzzle};
 
 /// How a special is asked for.
 #[derive(Clone, Copy)]
@@ -212,7 +213,7 @@ impl Sim {
                     .units
                     .get(target)
                     .filter(|t| target_ok(db, w, rule, &caster, t, dip, None, self.mine_cast.then(|| self.perceived_owner(t.id)).flatten())
-                        && (rule.effect.is_ram() || special_in_reach(db, &caster, t, w.range))
+                        && (rule.effect.is_ram() || nodes::reaches(db, &caster, def, mount, w, t.pos, || special_in_reach(db, &caster, t, w.range)))
                         && !self.assimilation_refused(rule, t.id))
                 else {
                     return Some(false);
@@ -220,7 +221,7 @@ impl Sim {
                 t.pos
             }
             (A2Target::Point, Target::Point(at))
-                if a1::in_range(caster.pos, at, w.range)
+                if nodes::reaches(db, &caster, def, mount, w, at, || a1::in_range(caster.pos, at, w.range))
                     && (super::authored_a1_gate_exit(db, player, w) || self.bounds.is_none_or(|(min, max)| {
                         at.x >= min.x && at.x <= max.x && at.z >= min.z && at.z <= max.z
                     })) =>
@@ -240,6 +241,22 @@ impl Sim {
         {
             return Some(false);
         }
+        let start = match nodes::start(db, &caster, def, mount, w, target, at) {
+            // A ram needs no node to fly into its target.
+            nodes::Start::Refused if rule.effect.is_ram() => nodes::Start::From(Muzzle::Centre),
+            nodes::Start::Refused => return Some(false),
+            nodes::Start::Nothing => {
+                self.charge_a2_special(db, &caster, def, w, slot, cooldown);
+                self.events.push(SimEvent::Fired { shooter: id, weapon: w.key, hardpoint: mount as u8, target });
+                return Some(true);
+            }
+            from => from,
+        };
+        // Told after each `Fired` a node fired.
+        let node_of = |target: Target, node: Option<u16>| match target {
+            Target::Entity(t) => node.map(|_| SimEvent::ShotNodes { shooter: id, weapon: w.key, hardpoint: mount as u8, target: t, firing: node, aim: None }),
+            _ => SimEvent::node_of_a_shot_at_a_point(id, w.key, mount as u8, node),
+        };
         if let A2Effect::TranswarpDrive { initial } = rule.effect {
             // A launcher with `targetLocation` clear fires the drive at an object ([`DriveAtAnObject`]);
             // shipped data sets it on every launcher.
@@ -289,13 +306,14 @@ impl Sim {
             && !caster.flags.contains(UnitFlags::IMMORTAL)
             && self.special_misses(db, &caster, w, target);
         if matches!(rule.effect, A2Effect::Stock(_))
-            && let Some(accepted) = self.cast_stock(db, &caster, w, rule, slot, if missed_hole { Target::None } else { target })
+            && let Some(accepted) = self.cast_stock(db, &caster, w, rule, slot, if missed_hole { Target::None } else { target }, start.at(&caster))
         {
             if accepted {
                 if self.units.contains(id) {
                     self.charge_a2_special(db, &caster, def, w, slot, cooldown);
                 }
                 self.events.push(SimEvent::Fired { shooter: id, weapon: w.key, hardpoint: mount as u8, target });
+                self.events.extend(node_of(target, start.node()));
             }
             return Some(accepted);
         }
@@ -379,6 +397,17 @@ impl Sim {
             return Some(false);
         }
 
+        // An area launcher's nodes are asked for each target it has found, and one that none reaches is passed over;
+        // every other shot leaves from the node chosen above.
+        let mut firing = vec![start.node(); targets.len()];
+        let asks_each = rules::LaunchNode::of(w) == rules::LaunchNode::PerTarget && fire_node::nodes_ask_the_reach(db, def);
+        if asks_each {
+            (targets, firing) = targets.into_iter().filter_map(|t| {
+                let at = self.units.get(t)?.pos;
+                let muzzle = fire_node::choose_for_point(db, def, mount, &caster, at, w.range)?;
+                Some((t, muzzle.index()))
+            }).unzip();
+        }
         if w.kind == sta_content::WeaponKind::Projectile {
             targets.truncate(shots);
         }
@@ -411,7 +440,7 @@ impl Sim {
                 target: Target::None,
             });
         }
-        if fires_without_targets && targets.is_empty() {
+        if (fires_without_targets || asks_each) && targets.is_empty() {
             let target = if area_search(db, w, rule) { Target::None } else { target };
             self.events.push(SimEvent::Fired { shooter: id, weapon: w.key, hardpoint: mount as u8, target });
         }
@@ -425,6 +454,7 @@ impl Sim {
                 hardpoint: mount as u8,
                 target: past.map_or(Target::Entity(target), Target::Point),
             });
+            self.events.extend(node_of(past.map_or(Target::Entity(target), Target::Point), firing[i]));
             if missed {
                 continue;
             }

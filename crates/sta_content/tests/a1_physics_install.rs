@@ -36,7 +36,7 @@ fn the_armada_i_install_supplies_the_play_block_and_per_craft_keys() {
         && u.raw.str("attack_path0").is_none()).expect("a craft with the default attack path");
     assert_eq!(fallback.a1_attack_paths[0].len(), 9);
     assert!(fallback.a1_attack_paths[0].iter().any(|point| point.y > Fixed::ZERO));
-    assert!(db.units().any(|unit| !unit.a1_beam_hardpoints.origins.is_empty()));
+    assert!(db.units().any(|unit| unit.hit_hardpoints.resolved && !unit.hit_hardpoints.origins.is_empty()));
     assert!(db.units().any(|unit| unit.a1_beam_hardpoints.systems.iter().any(|group| !group.is_empty())));
 }
 
@@ -49,5 +49,5 @@ fn the_same_install_under_another_profile_reads_nothing_of_it() {
     let (db, _) = ContentDb::load_as(&vfs, Profile::Native, &index).unwrap();
     assert!(db.a1_play_physics().is_none() && db.units().all(|u| u.a1_borg.is_none()));
     assert!(db.units().all(|u| u.a1_attack_paths.is_empty()));
-    assert!(db.units().all(|u| u.a1_beam_hardpoints.origins.is_empty()));
+    assert!(db.units().all(|u| u.a1_beam_hardpoints.systems.iter().all(Vec::is_empty)));
 }

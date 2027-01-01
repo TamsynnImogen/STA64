@@ -337,7 +337,7 @@ pub(crate) fn spawn_fx(
                     && (def.fleet_policy.shift_hardpoint
                         || def.raw.class_label().is_some_and(|class| class.eq_ignore_ascii_case("cannonimp")));
                 let roll = if fired { rolled.get(&index).copied().unwrap_or_default() } else { ShotRoll::default() };
-                // Armada II family: the node the simulation fired from (`ShotNodes`), `HardpointShift`
+                // The node the simulation fired from (`ShotNodes`), `HardpointShift`
                 // alternation included; without it the drawing's own choice.
                 let fired_from = roll.firing.and_then(|index| {
                     let unit = content.0.unit(link.curr().unit(*shooter)?.def)?;
@@ -659,7 +659,7 @@ fn apply_alpha(clock: Res<AnimClock>, mats: Option<ResMut<Assets<FxQuadMaterial>
     }
 }
 
-/// What the simulation chose for one shot when it was made (Armada II family): the hit location
+/// What the simulation chose for one shot when it was made (the original games): the hit location
 /// it rolled, the node of its weapon it leaves from and the node of the location it flies to; and
 /// whether the shot missed its hit roll (`SimEvent::ShotMissed`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -673,14 +673,18 @@ pub(super) struct ShotRoll {
 /// What each `Fired` of `batch` chose, by the `Fired`'s place in the batch. The simulation sends
 /// a shot's `HitLocationRolled`, `ShotNodes` and `ShotMissed` after its `Fired` and before the next
 /// `Fired` of that mount at that target, so two shots of one mount at one target in the same batch
-/// each keep their own (a shot that missed rolls no location).
+/// each keep their own (a shot that missed rolls no location). A shot at a point names no target there.
 fn shot_rolls(batch: &[&SimEvent]) -> std::collections::BTreeMap<usize, ShotRoll> {
     let mut last_fired = std::collections::BTreeMap::new();
     let mut rolled: std::collections::BTreeMap<usize, ShotRoll> = std::collections::BTreeMap::new();
     for (index, ev) in batch.iter().enumerate() {
         match ev {
-            SimEvent::Fired { shooter, weapon, hardpoint, target: Target::Entity(id) } => {
-                last_fired.insert((*shooter, *weapon, *hardpoint, *id), index);
+            SimEvent::Fired { shooter, weapon, hardpoint, target } => {
+                let target = match target {
+                    Target::Entity(id) => *id,
+                    Target::Point(_) | Target::None => EntityId::NONE,
+                };
+                last_fired.insert((*shooter, *weapon, *hardpoint, target), index);
             }
             SimEvent::HitLocationRolled { shooter, weapon, hardpoint, target, location } => {
                 if let Some(&fired) = last_fired.get(&(*shooter, *weapon, *hardpoint, *target)) {
@@ -732,6 +736,10 @@ mod tests {
         assert_eq!(rolls.get(&3), Some(&ShotRoll { location: None, firing: Some(0), aim: None, missed: true }), "a shot that missed rolled no location and says so");
         assert_eq!(rolls.get(&6), Some(&ShotRoll { location: Some(6), firing: Some(2), aim: Some(0), missed: false }), "the miss is the second shot's alone");
         // A miss with no nodes sent (a model without them) is still its own shot's.
+        let at_a_point = SimEvent::Fired { shooter, weapon, hardpoint: 0, target: Target::Point(sta_sim::Vec3::ZERO) };
+        let point_node = SimEvent::ShotNodes { shooter, weapon, hardpoint: 0, target: EntityId::NONE, firing: Some(1), aim: None };
+        let points = shot_rolls(&[&fired, &at_a_point, &point_node]);
+        assert_eq!((points.get(&0), points.get(&1).and_then(|r| r.firing)), (None, Some(1)), "a shot at a point keeps its node");
         let bare = shot_rolls(&[&fired, &told, &fired, &second]);
         assert_eq!((bare.get(&0).map(|r| r.missed), bare.get(&2).map(|r| r.missed)), (Some(true), Some(false)));
     }

@@ -249,7 +249,8 @@ impl Weapons {
                         damage_factor: Fixed::ONE, enhancer: Fixed::ONE, chant: None };
                     for t in targets.into_iter().filter_map(|t| units.get(t)) {
                         // An object whose model names no node fires from its centre.
-                        let muzzle = super::fire_node::choose(db, def, i, u, t, planets(), None).unwrap_or(super::fire_node::Muzzle::Centre);
+                        let asks = super::fire_node::Asks { planets: planets(), skip: None, range: w.range };
+                        let muzzle = super::fire_node::choose(db, def, i, u, t, asks).unwrap_or(super::fire_node::Muzzle::Centre);
                         self.launch_if_it_acts(&launch, t, muzzle, specials, rng, events, &mut impact_rules);
                     }
                 }
@@ -404,7 +405,14 @@ impl Weapons {
                 // The node a shot at `t` leaves from; `None`: no usable node, no shot (`fire_node`).
                 // `validTargets` is part of the same test.
                 let fires_from = |t: &Entity| super::hit_roll::valid_target(db, w, t)
-                    .then(|| super::fire_node::choose(db, def, i, u, t, planets(), skip)).flatten();
+                    .then(|| super::fire_node::choose(db, def, i, u, t, super::fire_node::Asks { planets: planets(), skip, range: w.range * range_factor })).flatten();
+                let a1_area = w.a1_area_cannon.filter(|_| super::a1_area_cannon::area_cannons_search_the_grid(db.profile()));
+                // Armada I asks the nodes for the reach, except of an area cannon: it goes off at a target its unit
+                // reaches and asks them for each target it finds.
+                let nodes_reach = super::fire_node::nodes_ask_the_reach(db, def);
+                let reaches = |t: &Entity, range| nodes_reach && a1_area.is_none() || in_fire_reach(db, u, t, range);
+                let hits = |t: &Entity| reaches(t, w.range * range_factor)
+                    && if a1_area.is_some() { super::hit_roll::valid_target(db, w, t) } else { fires_from(t).is_some() };
                 let masked = db.weapon_features(w).weapon_target_masks.then_some(w);
                 let trigger = opportunity != Opportunity::No || self.ordered_target(u.id, opportunity).is_some() || self.guard_target(u.id).is_some();
                 let rogue = specials.rogue(u.id, tick);
@@ -432,11 +440,11 @@ impl Weapons {
                 } else if rogue {
                     self.attack_of(u.id).and_then(|id| units.get(id)).filter(|target|
                         target.hull[0] > Fixed::ZERO && !self.screened(u.id, target.id)
-                            && in_fire_reach(db, u, target, w.range)
+                            && reaches(target, w.range)
                             && arc.allows(u, target.pos))
                 } else if trigger {
                     let primary_only = arc.custom.is_some() && w.cannon_targets.is_some_and(|rule| rule.primary);
-                    self.pick(db, u, w.range * range_factor, arc, &|t| fires_from(t).is_some(), &mut lists, seen, derelicts, (opportunity, alerts), masked, primary_only, &mut scored)
+                    self.pick(db, u, w.range * range_factor, arc, &hits, &mut lists, seen, derelicts, (opportunity, alerts), masked, primary_only, &mut scored)
                 } else {
                     None
                 };
@@ -452,7 +460,6 @@ impl Weapons {
                 if shot_energy > Fixed::ZERO && specials.energy_left(u.id, def) < shot_energy {
                     continue;
                 }
-                let a1_area = w.a1_area_cannon.filter(|_| super::a1_area_cannon::area_cannons_search_the_grid(db.profile()));
                 let spread = if let Some(rule) = a1_area {
                     if target.is_none() && !area_hazard {
                         continue;
@@ -483,9 +490,9 @@ impl Weapons {
                 let impact = if artillery {
                     point_aim.or_else(|| first.map(|(target, _)| target.pos)).filter(|&at| {
                         (teams.players.is_empty() || sight.covers(u.owner, at))
-                            && flat(u.pos, at).1 <= w.range * range_factor
+                            && (nodes_reach || flat(u.pos, at).1 <= w.range * range_factor)
                             && if point_aim.is_some() { arc.allows_point(u, at) } else { arc.allows(u, at) }
-                    }).and_then(|at| Some((at, super::fire_node::choose_for_point(db, def, i, u, at)?)))
+                    }).and_then(|at| Some((at, super::fire_node::choose_for_point(db, def, i, u, at, w.range * range_factor)?)))
                 } else {
                     None
                 };
@@ -508,6 +515,10 @@ impl Weapons {
                 let chant = specials.a2_chant(db, u.id, tick);
                 let launch = Launch { tick, db, units, teams, shields, subsystems, upgrades: &upgrades, u, def, w, i, turret, damage_factor, enhancer, chant };
                 self.start_reload(&launch, temporary, progress, specials, rng, events);
+                if a1_area.is_some() && first.is_none() && !area_hazard {
+                    // It has gone off with nobody in reach of its nodes: it is heard all the same.
+                    events.push(SimEvent::WeaponFireSound { shooter: u.id, weapon: w.key });
+                }
                 if let Some((at, muzzle)) = impact {
                     if self.ammunition.spend(u, def, w.ammunition_cost) {
                         let id = crate::specials::follows_artillery(db.profile()).then(|| {
@@ -650,7 +661,8 @@ impl Weapons {
             }
         };
         for t in targets.into_iter().take(affordable).filter_map(|t| units.get(t)) {
-            let Some(muzzle) = super::fire_node::choose(db, def, i, u, t, planets(), None) else { continue };
+            let asks = super::fire_node::Asks { planets: planets(), skip: None, range };
+            let Some(muzzle) = super::fire_node::choose(db, def, i, u, t, asks) else { continue };
             if !self.ammunition.spend(u, def, w.ammunition_cost) { break; }
             self.launch_if_it_acts(volley, t, muzzle, specials, rng, events, impact_rules);
         }
@@ -780,7 +792,8 @@ impl Weapons {
                 } else {
                     (damage, None)
                 };
-                (damage, super::a1_beam::BeamAim::new(u, def, i, t, victim_def, location))
+                let source = muzzle.index().and_then(|n| def.hit_hardpoints.firing_nodes(i, def.hardpoints.len()).get(usize::from(n)).copied());
+                (damage, super::a1_beam::BeamAim::new(u, i, source.unwrap_or(Vec3::ZERO), t, victim_def, location))
             } else {
                 (damage, None)
             };

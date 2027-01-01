@@ -46,7 +46,7 @@ impl Weapons {
         u: &Entity,
         range: Fixed,
         arc: ArcGate,
-        // Whether a node of the mount can fire at the target (`fire_node`).
+        // Whether the weapon reaches the target, and a node of the mount can fire at it (`fire_node`).
         clear: &dyn Fn(&Entity) -> bool,
         lists: &mut crate::combat::target_lists::TargetLists<'a>,
         seen: Option<&[EntityId]>,
@@ -96,7 +96,6 @@ impl Weapons {
                 && !self.screened(u.id, t.id)
                 && t.hull[1] > Fixed::ZERO
                 && !t.flags.contains(UnitFlags::DYING)
-                && in_fire_reach(db, u, t, range)
                 && arc.allows(u, t.pos)
                 && clear(t)
         };

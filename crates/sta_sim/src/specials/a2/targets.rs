@@ -178,9 +178,10 @@ pub fn a2_special_target_ok(
     let Some(u) = view.unit(unit) else {
         return false;
     };
-    let Some((_, w, rule)) = db.unit(u.def).and_then(|def| weapon_at_with(db, def, slot, view.a1_specials.assimilated_for(unit))) else {
+    let Some((mount, w, rule)) = db.unit(u.def).and_then(|def| weapon_at_with(db, def, slot, view.a1_specials.assimilated_for(unit))) else {
         return false;
     };
+    let reaches = |at, from_centre: &dyn Fn() -> bool| nodes::reaches_in_view(db, u, mount, w, at, from_centre);
     let target = if terrain_artillery(w, rule) && let Target::Entity(id) = target {
         let Some(target) = view.unit(id).filter(|t| t.hull[0] > Fixed::ZERO && !t.flags.contains(UnitFlags::DYING)) else {
             return false;
@@ -195,7 +196,7 @@ pub fn a2_special_target_ok(
     let closes_in = closes_in(db, u, w.range);
     match (rule.target, target) {
         (A2Target::Immediate, Target::None) => true,
-        (A2Target::Point, Target::Point(at)) => closes_in || a1::in_range(u.pos, at, w.range),
+        (A2Target::Point, Target::Point(at)) => closes_in || reaches(at, &|| a1::in_range(u.pos, at, w.range)),
         (A2Target::Entity, Target::Entity(id)) => view.unit(id).is_some_and(|t| {
             let relation = if u.owner == t.owner {
                 Relation::Ally
@@ -220,7 +221,7 @@ pub fn a2_special_target_ok(
                 && db
                     .unit(t.def)
                     .is_some_and(|def| valid_def(w, def) && allowed(w, rule, def, relation, None))
-                && (rule.effect.is_ram() || closes_in || view_in_reach(db, u, t, w.range))
+                && (rule.effect.is_ram() || closes_in || reaches(t.pos, &|| view_in_reach(db, u, t, w.range)))
         }),
         _ => false,
     }

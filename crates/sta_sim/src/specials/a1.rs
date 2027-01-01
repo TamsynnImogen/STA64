@@ -6,6 +6,7 @@ use sta_content::{A1SpecialDef, A1SpecialKind as Kind, A2Target, ContentDb, Prof
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use super::Specials;
+use super::nodes::Start;
 use super::ordnance_effects::Shooter;
 use super::weapon_rules::MineFlight;
 use crate::Sim;
@@ -416,11 +417,12 @@ pub fn a1_special_target_ok(
     let Some(u) = view.unit(unit) else {
         return false;
     };
-    let Some((_, w, data)) = db.unit(u.def).and_then(|d| special(db, d, slot, view.a1_specials.assimilated_for(unit))) else {
+    let Some((mount, w, data)) = db.unit(u.def).and_then(|d| special(db, d, slot, view.a1_specials.assimilated_for(unit))) else {
         return false;
     };
+    let reaches = |at, from_centre: &dyn Fn() -> bool| super::nodes::reaches_in_view(db, u, mount, w, at, from_centre);
     match (data.kind, target) {
-        (Kind::Stasis, Target::Point(at)) => super::a2::closes_in(db, u, w.range) || in_range(u.pos, at, w.range),
+        (Kind::Stasis, Target::Point(at)) => super::a2::closes_in(db, u, w.range) || reaches(at, &|| in_range(u.pos, at, w.range)),
         (Kind::Gemini | Kind::EngineeringTeam, Target::Entity(id)) => {
             view.unit(id).is_some_and(|t| {
                 let relation = if u.owner == t.owner {
@@ -438,7 +440,7 @@ pub fn a1_special_target_ok(
                             && !d.invalid_as_target
                             && target_allowed(w, data.kind, kind == EntityKind::Craft, relation)
                     })
-                    && (super::a2::closes_in(db, u, w.range) || super::a2::view_in_reach(db, u, t, w.range))
+                    && (super::a2::closes_in(db, u, w.range) || reaches(t.pos, &|| super::a2::view_in_reach(db, u, t, w.range)))
                     && (data.kind != Kind::Gemini
                         || view.a1_specials.copies.binary_search(&id).is_err())
             })
@@ -978,11 +980,21 @@ impl Sim {
             );
         }
         let out_of_reach = reach == Reach::Range && data.kind == Kind::Stasis
-            && matches!(target, Target::Point(at) if !in_range(caster.pos, at, w.range));
-        if out_of_reach || self.weapons.ammunition.affordable(&caster, def, w.ammunition_cost) == 0 {
+            && matches!(target, Target::Point(at) if !super::nodes::reaches(db, &caster, def, mount, w, at, || in_range(caster.pos, at, w.range)));
+        let at = match target {
+            Target::Entity(t) => self.units.get(t).map_or(caster.pos, |t| t.pos),
+            _ => caster.pos,
+        };
+        let start = super::nodes::start(db, &caster, def, mount, w, target, at);
+        if out_of_reach || start == Start::Refused || self.weapons.ammunition.affordable(&caster, def, w.ammunition_cost) == 0 {
             return Some(false);
         }
-        let Some(target) = self.cast_a1(db, &caster, w, data, slot, target) else { return Some(false) };
+        let target = if start == Start::Nothing {
+            target
+        } else {
+            let Some(target) = self.cast_a1(db, &caster, (def, mount), w, data, slot, target, start) else { return Some(false) };
+            target
+        };
         if self.units.contains(id) {
             self.weapons.ammunition.spend(&caster, def, w.ammunition_cost);
         }
@@ -1004,18 +1016,28 @@ impl Sim {
             hardpoint: mount as u8,
             target,
         });
+        self.events.extend(match (target, start.node()) {
+            (Target::Entity(target), Some(node)) => Some(SimEvent::ShotNodes {
+                shooter: id, weapon: w.key, hardpoint: mount as u8, target, firing: Some(node), aim: None,
+            }),
+            (_, node) => SimEvent::node_of_a_shot_at_a_point(id, w.key, mount as u8, node),
+        });
         Some(true)
     }
 
-    /// The effect of a cast. Where its shot goes, or `None` for a cast that is refused.
+    /// The effect of a cast by the weapon at `mount` of `u`, leaving from `start`. Where its shot goes, or `None` for a
+    /// cast that is refused.
+    #[allow(clippy::too_many_arguments)]
     fn cast_a1(
         &mut self,
         db: &ContentDb,
         u: &Entity,
+        (def, mount): (&UnitDef, usize),
         w: &WeaponDef,
         data: A1SpecialDef,
         slot: u8,
         target: Target,
+        start: Start,
     ) -> Option<Target> {
         let until = self
             .clock
@@ -1028,7 +1050,7 @@ impl Sim {
             caster: u.id,
             owner: u.owner,
             weapon: w.key,
-            at: u.pos,
+            at: start.at(u),
             target,
             until,
             visited: Vec::new(),
@@ -1040,7 +1062,7 @@ impl Sim {
                 .edit_hold(u.id, |h| h.reflector = Some((slot, w.key))),
             (Kind::Mines, Target::None) => {
                 if mines::stock_mine(db, w) {
-                    self.specials.a1.launch_mine(u, w.key, self.clock, launch_until);
+                    self.specials.a1.launch_mine(u, start.at(u), w.key, self.clock, launch_until);
                 } else {
                     self.specials.a1.launch(new_flight(None, launch_until));
                 }
@@ -1055,7 +1077,15 @@ impl Sim {
             (Kind::EngineOverload | Kind::ShieldDisruptor, Target::None) => {
                 let targets =
                     self.a1_area_targets(db, u.owner, u.id, u.pos, w.range, Pick::Launcher(w, data.hit_condition));
-                for target in targets.into_iter().take(data.limit as usize) {
+                // Each target is asked of the nodes; one that none reaches is passed over.
+                let reached = targets.into_iter().take(data.limit as usize).filter_map(|target| {
+                    let at = self.units.get(target)?.pos;
+                    match super::nodes::start(db, u, def, mount, w, Target::Entity(target), at) {
+                        Start::From(muzzle) => Some((target, muzzle.at(u))),
+                        Start::Nothing | Start::Refused => None,
+                    }
+                }).collect::<Vec<_>>();
+                for (target, from) in reached {
                     if data.kind == Kind::EngineOverload {
                         self.specials
                             .a1
@@ -1064,7 +1094,7 @@ impl Sim {
                     } else {
                         self.specials
                             .a1
-                            .launch(new_flight(Some(target), launch_until));
+                            .launch(Flight { at: from, ..new_flight(Some(target), launch_until) });
                     }
                 }
             }
@@ -1072,7 +1102,7 @@ impl Sim {
                 if !self.units.get(id).is_some_and(|t| {
                     self.a1_target_ok(db, w, data, u, t)
                         && crate::combat::hit_roll::valid_target(db, w, t)
-                        && super::a2::special_in_reach(db, u, t, w.range)
+                        && super::nodes::reaches(db, u, def, mount, w, t.pos, || super::a2::special_in_reach(db, u, t, w.range))
                 }) {
                     return None;
                 }

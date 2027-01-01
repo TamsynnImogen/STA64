@@ -73,10 +73,10 @@ fn gravity(weapon: &WeaponDef) -> Option<(Fixed, Fixed)> {
 }
 
 impl State {
-    pub(in crate::specials) fn launch_mine(&mut self, caster: &Entity, weapon: ContentKey, now: Tick, until: Tick) {
+    pub(in crate::specials) fn launch_mine(&mut self, caster: &Entity, at: Vec3, weapon: ContentKey, now: Tick, until: Tick) {
         self.launch(Flight {
             id: 0, caster: caster.id, owner: caster.owner, weapon,
-            at: caster.pos, target: None, until, visited: Vec::new(),
+            at, target: None, until, visited: Vec::new(),
         });
         self.mines.insert(self.next_effect, MineMotion::launched(caster, now));
     }

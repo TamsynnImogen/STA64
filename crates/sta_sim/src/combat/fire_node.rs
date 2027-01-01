@@ -1,6 +1,6 @@
-//! The node a shot leaves from, and planets in the line of fire (Armada II family).
+//! The node a shot leaves from, and planets in the line of fire.
 //!
-//! Rules, read from the executable (static) of stock Armada II; the Fleet Operations hooks
+//! Armada II family, read from the executable (static) of stock Armada II; the Fleet Operations hooks
 //! (FO 3.x, FO 4) and Roots' own engine keep these routines unchanged:
 //!
 //! - **Node pick.** Over the weapon's resolved node list in list order
@@ -24,8 +24,17 @@
 //!
 //! - **Artillery** fires at a point: the listed node nearest it, whatever stands between ([`choose_for_point`]).
 //!
-//! Armada I and Native keep their own rules: every shot leaves from the unit's centre here
-//! ([`ShotOrigin`]).
+//! Armada I, read from its executable (static), chooses from the same list by another rule
+//! ([`ShotOrigin::NodeInReach`]):
+//!
+//! - **Node pick.** The node nearest the target's centre, the first listed winning ties, among those no farther from
+//!   it than the weapon's range, measured in space from each node. The reach is asked of the nodes alone, not of the
+//!   unit's centre, and of no radius; no planet is asked. The same at a point, where the arc is not asked either.
+//! - **No usable node.** An ordinary weapon launches nothing, makes no sound and does not reload. An area cannon goes
+//!   off and reloads, and skips each target no node reaches. What specials do: `specials::nodes`.
+//! - **Target choice** does not ask the nodes: the unit takes its target by its own distance and may then stay silent.
+//!
+//! Native keeps its own rule: every shot leaves from the unit's centre here ([`ShotOrigin`]).
 
 use sta_content::{ContentDb, UnitDef};
 use sta_core::{EntityId, Fixed, Vec3};
@@ -42,8 +51,9 @@ impl Planets {
     /// shot ([`ShotOrigin`]). The engines' planet query answers yes for the planet class only; background
     /// planets and moons do not block (read from the executable, static).
     pub(crate) fn of(db: &ContentDb, units: &Entities) -> Self {
-        if ShotOrigin::of(db.profile()) == ShotOrigin::Centre {
-            return Self::default();
+        match ShotOrigin::of(db.profile()) {
+            ShotOrigin::Centre | ShotOrigin::NodeInReach => return Self::default(),
+            ShotOrigin::ClearNode => {}
         }
         Self(units.iter().filter_map(|unit| {
             let def = db.unit(unit.def)?;
@@ -85,12 +95,30 @@ impl Muzzle {
     }
 }
 
+/// What a shot at a unit asks of the nodes.
+#[derive(Clone, Copy)]
+pub(crate) struct Asks<'a> {
+    pub planets: &'a Planets,
+    /// A `HardpointShift` mount's last node, taken only when no other node is usable.
+    pub skip: Option<u16>,
+    /// The weapon's reach, asked of the nodes under [`ShotOrigin::NodeInReach`] alone.
+    pub range: Fixed,
+}
+
+/// Whether a weapon of `def` reaches whatever one of its nodes reaches, and nothing else
+/// ([`ShotOrigin::NodeInReach`]). Without a model the callers keep the distance from the unit's centre.
+pub(crate) fn nodes_ask_the_reach(db: &ContentDb, def: &UnitDef) -> bool {
+    ShotOrigin::of(db.profile()) == ShotOrigin::NodeInReach && def.hit_hardpoints.resolved
+}
+
 /// The muzzle a shot from mount `slot` of `def` (on `shooter`) at `target` leaves from, or
-/// `None` when the weapon has no usable node and does not fire (see the module notes).
-/// `skip`: a `HardpointShift` mount's last node, taken only when no other node is usable.
-pub(crate) fn choose(db: &ContentDb, def: &UnitDef, slot: usize, shooter: &Entity, target: &Entity, planets: &Planets, skip: Option<u16>) -> Option<Muzzle> {
-    if ShotOrigin::of(db.profile()) == ShotOrigin::Centre {
-        return Some(Muzzle::Centre);
+/// `None` when the weapon has no usable node and launches nothing (see the module notes).
+pub(crate) fn choose(db: &ContentDb, def: &UnitDef, slot: usize, shooter: &Entity, target: &Entity, asks: Asks<'_>) -> Option<Muzzle> {
+    let Asks { planets, skip, range } = asks;
+    match ShotOrigin::of(db.profile()) {
+        ShotOrigin::Centre => return Some(Muzzle::Centre),
+        ShotOrigin::NodeInReach => return choose_for_point(db, def, slot, shooter, target.pos, range),
+        ShotOrigin::ClearNode => {}
     }
     let hit = &def.hit_hardpoints;
     let nodes = hit.firing_nodes(slot, def.hardpoints.len());
@@ -121,11 +149,14 @@ pub(crate) fn choose(db: &ContentDb, def: &UnitDef, slot: usize, shooter: &Entit
 /// The muzzle an artillery round from mount `slot` of `def` (on `shooter`) to the point `at` leaves from: the listed
 /// node nearest the point, the first listed winning ties. The engines ask no arc and no planet at a point; without any
 /// node the weapon does not fire (read from the executables, static). An object it fires at is a point too, the
-/// object's place.
-pub(crate) fn choose_for_point(db: &ContentDb, def: &UnitDef, slot: usize, shooter: &Entity, at: Vec3) -> Option<Muzzle> {
-    if ShotOrigin::of(db.profile()) == ShotOrigin::Centre {
-        return Some(Muzzle::Centre);
-    }
+/// object's place. Under [`ShotOrigin::NodeInReach`] only the nodes within `range` of the point count, for every weapon.
+pub(crate) fn choose_for_point(db: &ContentDb, def: &UnitDef, slot: usize, shooter: &Entity, at: Vec3, range: Fixed) -> Option<Muzzle> {
+    let reach = match ShotOrigin::of(db.profile()) {
+        ShotOrigin::Centre => return Some(Muzzle::Centre),
+        ShotOrigin::ClearNode => u128::MAX,
+        ShotOrigin::NodeInReach if range < Fixed::ZERO => return None,
+        ShotOrigin::NodeInReach => u128::from(range.to_bits().unsigned_abs()).pow(2),
+    };
     let hit = &def.hit_hardpoints;
     let nodes = hit.firing_nodes(slot, def.hardpoints.len());
     if nodes.is_empty() {
@@ -134,12 +165,18 @@ pub(crate) fn choose_for_point(db: &ContentDb, def: &UnitDef, slot: usize, shoot
     }
     nodes.iter().enumerate()
         .filter_map(|(index, &local)| Some(Muzzle::Node { index: u16::try_from(index).ok()?, at: on_unit(shooter, local) }))
+        .filter(|muzzle| distance_sq(muzzle.at(shooter), at) <= reach)
         .min_by_key(|muzzle| distance_sq(muzzle.at(shooter), at))
 }
 
 /// `local` (scaled model space) on `unit` in world space.
 pub(crate) fn on_unit(unit: &Entity, local: Vec3) -> Vec3 {
-    let offset = crate::kinematics::attitude::body_offset(unit, local);
+    // An Armada I Director's Cut craft banks and pitches by its own flight.
+    let offset = if unit.a1_flight.is_some() {
+        crate::kinematics::a1::flight::model_offset(unit, local)
+    } else {
+        crate::kinematics::attitude::body_offset(unit, local)
+    };
     Vec3 { x: unit.pos.x + offset.x, y: unit.pos.y + offset.y, z: unit.pos.z + offset.z }
 }
 

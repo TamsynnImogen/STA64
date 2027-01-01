@@ -230,6 +230,26 @@ fn allowing_multiple_or_using_an_always_special_class_bypasses_the_team_timer() 
     }
 }
 
+/// An Armada I computer player passes over a special none of whose nodes reaches the enemy, so it does not hold the
+/// team's turn for a shot that would be refused.
+#[test]
+fn armada_one_chooses_a_targeted_special_only_where_a_node_reaches() {
+    for (nodes, cast) in [(vec![Vec3::ZERO], true), (vec![Vec3::from_f32([0.0, 0.0, -300.0])], false), (Vec::new(), false)] {
+        let (mut sim, _, casters, _) = scene_with(
+            Profile::Sta1Classic, Control::Ai("skirmish".into()), true,
+            A2Effect::ShieldInversion(Fixed::from_int(50)), A2Target::Entity, |_| {},
+            |user, _| {
+                user.hit_hardpoints.resolved = true;
+                if !nodes.is_empty() {
+                    user.hit_hardpoints.origins.push((0, nodes.clone()));
+                }
+            },
+        );
+        assert_eq!(casts(&sim.step(&[])), if cast { casters.to_vec() } else { Vec::new() }, "{nodes:?}");
+        assert!(sim.automatic_specials.get(PlayerId(0)).queued.is_none());
+    }
+}
+
 /// A computer player's new craft fires no special before its first wait (`shotDelay` here) is over, alone or through
 /// the team's timer.
 #[test]
@@ -652,7 +672,8 @@ fn temporal_utility_of(sim: &Sim, db: &ContentDb, caster: EntityId) -> Option<(F
         scan: Fixed::from_int(1000),
     };
     let weapon = db.weapon(db.key("automatic").unwrap()).unwrap();
-    sim.automatic_a1_utility(db, &situation, weapon, weapon.a1_special.unwrap())
+    let def = db.unit(unit.def).unwrap();
+    sim.automatic_a1_utility(db, &situation, (def, 0), weapon, weapon.a1_special.unwrap())
 }
 
 /// A caster whose hull is below a quarter scores the fixed high score too (above the fraction that
@@ -926,8 +947,9 @@ fn utility_of(sim: &Sim, db: &ContentDb, caster: EntityId) -> Option<(Fixed, Tar
         scan: Fixed::from_int(1000),
     };
     let weapon = db.weapon(db.key("automatic").unwrap()).unwrap();
+    let def = db.unit(unit.def).unwrap();
     let dip = Diplomacy::new(&sim.players, &sim.relations);
-    sim.automatic_a2_utility(db, &situation, weapon, weapon.a2_special.unwrap(), dip, &mut sim.rng.clone())
+    sim.automatic_a2_utility(db, &situation, (def, 0), weapon, weapon.a2_special.unwrap(), dip, &mut sim.rng.clone())
 }
 
 fn score_of(sim: &Sim, db: &ContentDb, caster: EntityId) -> Fixed {
