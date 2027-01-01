@@ -1,4 +1,4 @@
-# PR #0000: Ships that tow or cloak do not cut across a nebula from its margin
+# PR #3030: Ships that tow or cloak do not cut across a nebula from its margin
 
 Evidence grade: STA64's own rules for routes; the original goes round by the nebula's `pathing_cost`, towing or cloaked
 or not.
