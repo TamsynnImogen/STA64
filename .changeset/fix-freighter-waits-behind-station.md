@@ -2,4 +2,4 @@
 "sta64": patch
 ---
 
-Armada II family: a freighter that waits for a busy moon no longer flies a small loop beside a station that stands in its way. It goes round the station and waits on the circle round the moon.
+A freighter that circles while it waits for a busy moon no longer turns back and forth beside a station in its way, unless the station is very large. It goes round the station and waits on the circle round the moon. This holds for the Armada II family and every other game profile whose freighters circle while they wait.
