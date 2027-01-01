@@ -3,6 +3,6 @@ what = "A level file of the wrong size"
 code = ["crates/sta_assets/src/lib.rs"]
 
 [support]
-status = "partial"
-note = "STA64 ends the chain there and generates the rest. Armada II draws the wrong level; Roots does not refuse the texture, and whether it uses the level was not seen. Armada I refuses the texture (static). Not known for Fleet Operations 3 and 4."
-verified = { A1 = "exe", A2 = "bench", Roots = "bench" }
+status = "yes"
+note = "In the Armada II family the level is used, stretched to the size of its place: Armada II draws it (measured), and the Fleet Operations hooks and Roots leave that level reader as it is (read from the hooks; Roots does not refuse the texture, measured). Armada I refuses the whole texture (read from the executable); STA64 shows it, with generated levels from that one on (DIFFERENCES.md). In STA64's own mods such a file is no level."
+verified = { A1 = "exe", A2 = "bench", FO3 = "exe", FO4 = "exe", Roots = "bench" }
