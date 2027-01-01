@@ -10,6 +10,7 @@ sources:
   - crates/sta64/src/frontend/screens/mod.rs
   - crates/sta64/src/frontend/screens/mod_manager.rs
   - crates/sta64/src/frontend/screens/stock/main_menu.rs
+  - crates/sta64/src/frontend/screens/stock/campaign_art.rs
   - crates/sta64/src/frontend/screens/stock/screens.rs
   - crates/sta64_shared/src/shared/i18n.rs
   - crates/sta64_ui/src/ui/profile.rs
@@ -74,6 +75,32 @@ The button places belong to the game, not to the mod: draw your picture's
 panel where that game's form puts the column. Button art in your mod replaces
 the stock pills at those places. Which form you get follows your mod's
 profile (see [Profiles](../start/profiles/)).
+
+Stock Armada I has no Instant Action on its main menu: as in the original it is
+the lowest big button of the Multiplayer screen, and Previous Menu of the game
+set-up leads back there.
+
+### Campaign pictures (stock Armada I and II)
+
+The Single Player backdrop of the two stock games does not carry the campaign
+pictures. Each campaign card has its own movies (one that plays all the time,
+one under the pointer) and, in Armada II, a gray picture for a locked third or
+fourth campaign. STA64 takes them from the same paths the original opens, so a
+mod of one of these games that replaces them gets its own:
+
+- A picture or movie is drawn at its own size from the card's upper left
+  corner, scaled with the screen. One that is smaller than the card leaves the
+  rest of the card to the backdrop; one that is larger is fitted into the card.
+- The movie loops while the screen is up. While a mission list is open the
+  cards stay behind the list window, still, and the chosen campaign's card
+  shows the first frame of its pointer movie.
+- The list window stands at the place the game puts it and has the size of its
+  picture.
+- Armada II's main menu plays the flare movie across the logo now and then; a
+  mod without that movie gets none.
+
+Mods of Fleet Operations and Roots keep their own Single Player screen and
+list, also when they choose the Armada II look.
 
 STA64 draws the mod's name as a title only when the mount has no main menu
 picture, or under the native (LCARS-style) look, which has no picture.

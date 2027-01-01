@@ -65,8 +65,10 @@
 //!   is. A class whose turning circle is wider than `tooCloseToTurn` so
 //!   stands beside a goal between the two (measured on Roots with an invented
 //!   class; no shipped physics file is like that).
-//! - *Paths.* The chase point runs `pathLeadDistance` ahead of the unit on
-//!   its path and moves at cruise speed, at rest on the last leg. A unit
+//! - *Paths.* The chase point runs `pathLeadDistance` ahead of the unit, or its
+//!   bounding radius and ten units where that is more (STA64's own: never
+//!   nearer than its turning circle is wide), on its path and moves at
+//!   cruise speed, at rest on the last leg. A unit
 //!   moves on to the next waypoint once within `pathLeadDistance` of the
 //!   current one, or within its bounding radius and ten units where that is
 //!   more ([`Model::waypoint_radius`]), so it flies through waypoints without
@@ -174,7 +176,8 @@ pub struct Leg<'a> {
     /// The legs queued after the current target, in order (empty for
     /// models that stop at every waypoint).
     pub queued: &'a [Vec3],
-    /// [`Model::waypoint_radius`] of this unit (smooth model; the path lead at least).
+    /// [`Model::waypoint_radius`] of this unit (smooth model; the path lead at least): how near a
+    /// waypoint is passed, and how far ahead the craft steers.
     pub waypoint: Fixed,
     /// The Armada I parameters of this unit ([`Model::A1`] only).
     pub a1: Option<&'a a1::A1Params>,
@@ -1329,7 +1332,17 @@ mod smooth {
             halt(u, &lim, dt);
             return;
         };
-        let lead = st.path_lead.max(arrive_distance());
+        // How far ahead the chase point runs: `pathLeadDistance`, or the bounding radius and ten
+        // units where that is more, as for passing a waypoint (read from the executable, static).
+        let pass = st.path_lead.max(arrive_distance()).max(leg.waypoint);
+        // STA64's own: never inside the turning circle. A craft at rest neither turns to such a point
+        // beside it nor moves, and would stand under its order, however far its goal. Before a goal
+        // that is itself nearer than the circle is wide it still stands, as in the original.
+        let lead = if lim.omega_full > Fixed::ZERO {
+            pass.max(st.max_speed / lim.omega_full * Fixed::from_int(2) + Fixed::ONE)
+        } else {
+            pass
+        };
         let near = st.too_close_to_turn.max(arrive_distance());
         let final_point = leg.queued.last().copied().unwrap_or(target);
 
@@ -1341,7 +1354,7 @@ mod smooth {
             (dx, dy, dz, (dx * dx + dy * dy + dz * dz).sqrt())
         };
         let (aim, last_leg) = match leg.queued.first() {
-            Some(&next) if to(target).3 < lead.max(leg.waypoint) => {
+            Some(&next) if to(target).3 < pass => {
                 u.target = None;
                 (next, leg.queued.len() == 1)
             }
@@ -1484,6 +1497,8 @@ mod smooth {
     }
 }
 
+#[cfg(test)]
+mod slow_turn_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
