@@ -876,9 +876,9 @@ fn a_freighter_waiting_behind_the_station_goes_round_it_onto_the_circle() {
             let mut sim = orbit_content(builder);
             let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(0, 0));
             spawn(&mut sim, "fx_station", PlayerId(0), v(aside, 660));
-            let first = spawn(&mut sim, "fx_orbiter", PlayerId(0), v(0, -600));
+            let first = spawn(&mut sim, "fx_orbiter", PlayerId(0), v(0, -1500));
             assert!(mine(&mut sim, 0, first, moon));
-            until(&mut sim, first, MinerPhase::Mining, 600);
+            until(&mut sim, first, MinerPhase::Mining, 3000);
             let waiter = spawn(&mut sim, "fx_orbiter", PlayerId(0), v(0, 900));
             assert!(mine(&mut sim, 0, waiter, moon));
             // Once round a quarter of the circle it is past the station.
@@ -899,6 +899,34 @@ fn a_freighter_waiting_behind_the_station_goes_round_it_onto_the_circle() {
         }
     }
     assert!(looped.is_empty(), "{looped:?}");
+}
+
+/// A freighter takes to the waiting circle at one distance and leaves it only a quarter farther out, so that going round
+/// something beyond that distance does not turn it back to the node.
+#[test]
+fn a_waiting_freighter_leaves_the_circle_farther_out_than_it_takes_to_it() {
+    for profile in WAITING_PROFILES {
+        let mut sim = orbit_content(orbit_builder(Some(profile), 500, None));
+        let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(0, 0));
+        let first = spawn(&mut sim, "fx_orbiter", PlayerId(0), v(0, -1500));
+        assert!(mine(&mut sim, 0, first, moon));
+        until(&mut sim, first, MinerPhase::Mining, 3000);
+        let waiter = spawn(&mut sim, "fx_orbiter", PlayerId(0), v(0, 2000));
+        assert!(mine(&mut sim, 0, waiter, moon));
+        let to_node = |sim: &Sim| sim.unit(waiter).unwrap().target.is_some_and(|to| to.x == Fixed::ZERO && to.z == Fixed::ZERO);
+        sim.step(&[]);
+        assert!(to_node(&sim), "{profile:?}: from afar it flies at the node");
+        assert!((0..3000).any(|_| { sim.step(&[]); !to_node(&sim) }), "{profile:?}: near the node it takes to the circle");
+        let near = flat(&sim, waiter, Vec3::ZERO).0;
+        let mut aims_at_node_from = |times: f32| {
+            sim.units.get_mut(waiter).unwrap().pos = v(0, (near * times) as i32);
+            sim.step(&[]);
+            to_node(&sim)
+        };
+        assert!(!aims_at_node_from(1.15), "{profile:?}: a little farther out it stays with the circle");
+        assert!(aims_at_node_from(1.35), "{profile:?}: far out it flies at the node again");
+        assert!(aims_at_node_from(1.15), "{profile:?}: and takes to the circle no sooner than before");
+    }
 }
 
 /// Rocks of the radius a station of radius `r` has for the flight, at `at`.
