@@ -142,7 +142,7 @@ fn the_front_end_keeps_the_tables_as_written() {
     let mut app = app(Some(content(Profile::Sta1Classic, &[("bolt", Some(0.5))])));
     app.insert_resource(crate::shared::run::Flow);
     for (state, want) in [(AppState::FrontEnd, 1.0), (AppState::Loading, 0.5), (AppState::InGame, 0.5), (AppState::FrontEnd, 1.0)] {
-        app.insert_resource(State::new(state.clone()));
+        app.insert_resource(State::new(state));
         app.update();
         assert_eq!(shown(&app), want, "{state:?}");
     }

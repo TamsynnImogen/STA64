@@ -3,7 +3,7 @@
 ## Needs your check
 
 - [?] Armada I: the blinking lights of a ship stand still in a pause and go faster at a higher game speed.
-- [?] Armada II and Roots: some explosions, transporter glows and lights play at another pace than before, as they share an animation with a weapon's shot; compare one of each with the original.
+- [?] Armada II and Roots: muzzle flares, transporter glows and the glow of a wormhole can play at another pace than before, as they share an animation with a weapon's shot; compare one of each with the original.
 
 ## Follow-ups
 
