@@ -896,11 +896,13 @@ pub(crate) fn clear_match(
 /// What a map object's model needs besides its place, whoever draws it later: the class rule for its repeating tracks
 /// where the model's root (`under`) is no unit of the sim, and for a unit whether its race asked for the assimilated look
 /// (`units::sync_units` draws it anew once that changes). Returns whether to build it with that look: by its class's
-/// race, which a unit has at the start.
+/// race, which a unit has at the start. A planet never has the look, whoever holds it (read from the executables,
+/// static), so it keeps the drawing the map made.
 fn dress_object(commands: &mut Commands, entity: Entity, under: Entity, is_unit: bool, profile: sta_content::Profile, def: &sta_content::UnitDef) -> bool {
     use crate::render::units::assimilated::{Assimilated, race_is_assimilated};
-    let assimilated = race_is_assimilated(&def.race);
-    if is_unit {
+    let craft = !crate::render::units::is_scenery_class(&def.class.0);
+    let assimilated = craft && race_is_assimilated(&def.race);
+    if is_unit && craft {
         commands.entity(entity).insert(Assimilated(assimilated));
     }
     if under != entity || !is_unit {
@@ -2250,22 +2252,23 @@ mod tests {
         use crate::render::units::assimilated::Assimilated;
         let mut world = World::new();
         let profile = sta_content::Profile::Sta2Classic;
-        let class = |race: &str| {
-            let mut def = sta_content::UnitDef::new("t_object", "craft");
+        let class = |class: &str, race: &str| {
+            let mut def = sta_content::UnitDef::new("t_object", class);
             def.race = race.into();
             def
         };
-        let mut dress = |race: &str, pivot: bool, is_unit: bool| {
+        let mut dress = |of: &str, race: &str, pivot: bool, is_unit: bool| {
             let entity = world.spawn_empty().id();
             let under = if pivot { world.spawn_empty().id() } else { entity };
-            let look = dress_object(&mut world.commands(), entity, under, is_unit, profile, &class(race));
+            let look = dress_object(&mut world.commands(), entity, under, is_unit, profile, &class(of, race));
             world.flush();
             (look, world.get::<Assimilated>(entity).copied(), world.get::<SceneryTracks>(under).is_some())
         };
-        assert_eq!(dress("borg", false, true), (true, Some(Assimilated(true)), false));
-        assert_eq!(dress("other", false, true), (false, Some(Assimilated(false)), false));
-        assert_eq!(dress("other", true, true), (false, Some(Assimilated(false)), true), "a planet or moon on its pivot");
-        assert_eq!(dress("", false, false), (false, None, true), "a nebula the sim does not hold");
+        assert_eq!(dress("craft", "borg", false, true), (true, Some(Assimilated(true)), false));
+        assert_eq!(dress("craft", "other", false, true), (false, Some(Assimilated(false)), false));
+        assert_eq!(dress("craft", "other", true, true), (false, Some(Assimilated(false)), true), "a unit on a pivot");
+        assert_eq!(dress("planet", "borg", true, true), (false, None, true), "a planet has no such look and is never drawn anew for it");
+        assert_eq!(dress("nebula", "", false, false), (false, None, true), "a nebula the sim does not hold");
     }
 
     /// The camera's sky follows it; the star shell stays where the map put it (parallax).
