@@ -399,10 +399,19 @@ fn the_material_adds_exactly_and_writes_no_depth() {
 #[test]
 fn the_shader_preserves_stock_colour_and_alpha_in_ldr() {
     let src = include_str!("stock_shots.wesl");
-    super::super::validate_wgsl(&src.replace(
-        "import bevy_pbr::render::mesh_view_bindings::view;",
-        "struct TestView { world_position: vec4<f32> }; @group(0) @binding(0) var<uniform> view: TestView;",
-    ));
+    // The two entry points the shader defs choose between (`STORED_OUT`, set for the stored layer's views): each
+    // variant is the shared part and its own entry point, as the loader's conditional step leaves it.
+    let (stored, plain) = ("@if(STORED_OUT)\n", "@if(!STORED_OUT)\n");
+    let (a, b) = (src.find(stored).expect("the stored entry point"), src.find(plain).expect("the plain entry point"));
+    assert!(a < b, "the stored entry point stands before the plain one");
+    for entry in [&src[a + stored.len()..b], &src[b + plain.len()..]] {
+        let variant = format!("{}{entry}", &src[..a]);
+        assert!(!variant.contains("@if("), "no other conditional part in this shader");
+        super::super::validate_wgsl(&variant.replace(
+            "import bevy_pbr::render::mesh_view_bindings::view;",
+            "struct TestView { world_position: vec4<f32> }; @group(0) @binding(0) var<uniform> view: TestView;",
+        ));
+    }
     assert!(src.contains("let emission = texel.rgb * in.color.rgb * k.tint.rgb;"));
     assert!(src.contains("vec4<f32>(emission, 0.0)"));
     // Only the blend code (flags.w) makes a drawing other than additive: alpha 0 out, the frame's alpha untouched.

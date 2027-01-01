@@ -151,7 +151,7 @@ fn frame_pose(view: &View, bench: &sta_bench::run::Bench, run: Option<&FrameCame
 fn report_nebulae(
     bench: ResMut<BenchRes>,
     mut run: ResMut<FrameCameraRun>,
-    main: Query<(&GlobalTransform, &Camera), With<Retargeted>>,
+    main: Query<(&GlobalTransform, &Camera), (With<Retargeted>, Without<crate::shared::camera::StoredLayerCamera>)>,
     nebulae: Query<(&GlobalTransform, &crate::render::nebula::NebulaBoards)>,
 ) {
     let mut bench = bench;
@@ -288,7 +288,8 @@ pub(super) fn place_camera(
     view: Res<View>,
     run: Option<Res<FrameCameraRun>>,
     clock: Res<AnimClock>,
-    mut main: Query<(&mut Transform, &Camera), With<Retargeted>>,
+    // Not the stored layer's camera (#2949), a child of the main camera that draws after it.
+    mut main: Query<(&mut Transform, &Camera), (With<Retargeted>, Without<crate::shared::camera::StoredLayerCamera>)>,
 ) {
     let mut bench = bench;
     let bench = bench.0.get();
