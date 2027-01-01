@@ -369,6 +369,15 @@ fn a_human_freighter_skips_a_node_its_team_has_not_seen() {
     assert_eq!(node_of(&sim, f), Some(seen), "a higher seat's sight does not count in stock Armada II");
 }
 
+/// Nor does an ally's sight (read from the executable, static).
+#[test]
+fn a_human_freighter_skips_a_node_only_an_ally_has_seen() {
+    let (mut sim, f, _, seen) = unseen_setup(Profile::Sta2Classic);
+    assert!(sim.set_relation(HUMAN, AI, crate::view::Relation::Ally) && sim.set_relation(AI, HUMAN, crate::view::Relation::Ally));
+    assert!(mine_anywhere(&mut sim, HUMAN, f));
+    assert_eq!(node_of(&sim, f), Some(seen));
+}
+
 #[test]
 fn fleet_operations_also_counts_a_node_a_higher_seat_has_seen() {
     let (mut sim, f, unseen, _) = unseen_setup(Profile::Fo4);
