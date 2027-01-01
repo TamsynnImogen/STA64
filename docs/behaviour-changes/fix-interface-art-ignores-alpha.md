@@ -1,4 +1,4 @@
-# PR #0000: Interface pictures whose material ignores the alpha are drawn solid
+# PR #3024: Interface pictures whose material ignores the alpha are drawn solid
 
 Evidence grade: `default` in Armada II seen in the original game; the rest read from the executables, static.
 
