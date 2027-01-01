@@ -295,7 +295,9 @@ fn the_icons_of_the_separate_readouts_take_the_local_players_map_colour() {
     let mut app = app_with_content_and_config(content(), single_file_config(A1_RESOURCES), crate::shared::ui_profile::UiProfile::Armada1);
     let tints = |app: &mut App| -> Vec<[f32; 3]> {
         app.update();
-        app.world_mut().query_filtered::<&GuiImageDisplayTint, With<info::ResourceIcon>>().iter(app.world()).map(|tint| tint.0).collect()
+        app.world_mut().query_filtered::<&GuiImageDisplayTint, With<info::ResourceIcon>>().iter(app.world())
+            // White goes through linear light and back, so it comes out a hair off.
+            .map(|tint| tint.0.map(|v| (v * 1000.0).round() / 1000.0)).collect()
     };
     assert_eq!(tints(&mut app), [[1.0; 3]; 3], "no palette");
     let local = app.world().resource::<HudFeed>().player;
