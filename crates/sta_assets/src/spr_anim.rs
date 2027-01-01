@@ -108,7 +108,8 @@ pub fn value(a: &Animation, t: f32, flags: u32) -> Option<Value> {
         (Field::Offset, KeyValue::Offset(o)) => Value::Offset(offset01(a, o)),
         (Field::UOffset, KeyValue::Scalar(s)) => Value::U(offset01(a, [s, s])[0]),
         (Field::UOffset, KeyValue::Offset(o)) => Value::U(offset01(a, o)[0]),
-        (Field::VOffset, KeyValue::Scalar(s)) => Value::V(offset01(a, [s, s])[1]),
+        // A lone vertical key is scaled by the width, as the engines do (read from the executables, static).
+        (Field::VOffset, KeyValue::Scalar(s)) => Value::V(offset01(a, [s, s])[0]),
         (Field::VOffset, KeyValue::Offset(o)) => Value::V(offset01(a, o)[0]),
         (Field::Width, KeyValue::Scalar(s)) => Value::Width(s),
         _ => return None,

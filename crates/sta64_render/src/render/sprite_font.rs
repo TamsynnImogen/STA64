@@ -4,12 +4,14 @@
 //!
 //! **File format** (as the original Tooltip Lab and Refit read it). A font `.spr` is a
 //! table with a `@referenceWidth`/`@referenceHeight` (the texel space of the numbers;
-//! absent in Armada II's own files, where the texture's size stands in) and one or more
+//! where a file has none, the texture's size stands in) and one or more
 //! `page<a,b,c>` lines: `pagea<TAB>texture<TAB>..<TAB>glyph height<TAB>@anim=<uv><TAB>@anim=<w>`.
 //! Each page names two animation strips (`@animation <id>` ... `@keyframes`, one line per
 //! glyph): `<id>_uv` holds each glyph's top left corner `x y`, `<id>_w` its width. Pages
 //! continue one another: page a holds codes 0x20.., page b the codes after page a's last
-//! entry, and so on. The byte -> glyph table is therefore the strips themselves; it
+//! entry, and so on. Each page has its own reference size: the one declared last above
+//! its `page` line, as for any sprite (a font's pages differ in it where their
+//! textures differ in size; read from data). The byte -> glyph table is therefore the strips themselves; it
 //! differs per mod (Roots has one page per font on a 1024 wide sheet, the Classic mod
 //! three on 256 wide ones) and holds the single-byte glyphs the game draws as pictures
 //! (resource symbols at 0x80 and up) like any other code. Text is Windows-1252.
@@ -71,6 +73,12 @@ pub struct Page {
     pub glyphs: Vec<GlyphEntry>,
     /// The `@tmaterial=` the file declares before this page line (lower case), if any.
     pub material: Option<String>,
+    /// The texel space of this page's glyph numbers: the `@referenceWidth`/`@referenceHeight`
+    /// (or Armada I's single `@reference=`) declared last above its page line, per axis, as
+    /// the sprite tables set it for any sprite. `None` when the file declares none above
+    /// the line: the texture's own size stands in. A font's pages differ where their
+    /// textures do (read from data).
+    pub reference: Option<[f32; 2]>,
 }
 
 /// How a page's declared material samples it: `wormhole`, `default` and `alpha` filter
@@ -89,14 +97,16 @@ pub fn material_filter(material: Option<&str>) -> GlyphFilter {
 pub struct SpriteFont {
     /// File stem as the VFS reports it (lower case), e.g. `fontsmall`.
     pub name: String,
-    /// `@referenceWidth`/`@referenceHeight`, or Armada I's single `@reference=`, when the file sets them.
-    pub reference: Option<[f32; 2]>,
     /// Texels the pen advances past each glyph beyond its strip width. Armada I's `char`
     /// form: the engine adds a constant 1.0 per drawn character to the glyph's width (read
     /// from the executable, static), which is the one column the sheets leave between
     /// cells. Armada II's `page` form: 0, its strip widths already are the advances.
     pub spacing: f32,
     pub pages: Vec<Page>,
+    /// Codes whose cell on the page holds no ink although the table gives it a width: a
+    /// letter the font's artist left out (see [`SpriteFont::mark_blank`]). Found from the
+    /// page pixels when the font is loaded; empty for a font that was only parsed.
+    pub blank: BTreeSet<u8>,
 }
 
 /// Where a code lives: page, index in the page.
@@ -106,20 +116,22 @@ impl SpriteFont {
     /// Read one font file. `None` when it holds no page with a glyph strip.
     pub fn parse(name: &str, text: &str) -> Option<SpriteFont> {
         let lines: Vec<&str> = text.lines().map(|l| l.trim_end_matches('\r')).collect();
-        let num = |key: &str| {
-            lines
-                .iter()
-                .find_map(|l| l.strip_prefix(key))
-                .and_then(|v| v.split('#').next()?.trim().parse::<f32>().ok())
-        };
-        // Armada II's form sets `@referenceWidth`/`@referenceHeight`; Armada I's sets one
-        // `@reference=<n>` for both axes.
-        let reference = num("@referenceWidth=")
-            .zip(num("@referenceHeight="))
-            .map(|(w, h)| [w, h])
-            .or_else(|| num("@reference=").map(|n| [n, n]));
         let mut pages = Vec::new();
         for (line_no, l) in lines.iter().enumerate().filter(|(_, l)| is_page_line(l)) {
+            // The reference size in force at a page line is the last declaration above it,
+            // per axis. Armada II's form sets `@referenceWidth`/`@referenceHeight`; Armada
+            // I's sets one `@reference=<n>` for both axes.
+            let num = |key: &str| {
+                lines[..line_no]
+                    .iter()
+                    .rev()
+                    .find_map(|l| l.strip_prefix(key))
+                    .and_then(|v| v.split('#').next()?.trim().parse::<f32>().ok())
+            };
+            let reference = num("@referenceWidth=")
+                .zip(num("@referenceHeight="))
+                .map(|(w, h)| [w, h])
+                .or_else(|| num("@reference=").map(|n| [n, n]));
             // The material in force at a page line is the last declaration above it.
             let material = lines[..line_no].iter().rev().find_map(|m| {
                 let v = m.strip_prefix("@tmaterial=")?;
@@ -175,14 +187,15 @@ impl SpriteFont {
                 height,
                 glyphs,
                 material,
+                reference,
             });
         }
         let spacing = if lines.iter().any(|l| is_char_line(l)) { 1.0 } else { 0.0 };
         (!pages.is_empty()).then(|| SpriteFont {
             name: name.to_owned(),
-            reference,
             spacing,
             pages,
+            blank: BTreeSet::new(),
         })
     }
 
@@ -204,14 +217,57 @@ impl SpriteFont {
     }
 
     /// Whether the font cannot draw `ch`: it is not a Windows-1252 character, or the
-    /// table has no drawable glyph for its byte, so `layout` would show `?` (ADR 0007 T4).
-    /// A real `?`, `\n` and control characters are not "lacking".
+    /// table has no drawable glyph for its byte, so `layout` would show `?` (ADR 0007 T4),
+    /// or it is a letter whose cell is empty ([`blank`](Self::blank)), so `layout` would leave a gap.
+    /// A real `?`, `\n`, control characters and white space are not "lacking".
     pub fn lacks(&self, ch: char) -> bool {
         if ch == '?' || (ch as u32) < 0x20 {
             return false;
         }
         let code = windows_1252(ch);
-        code == b'?' || self.glyph(code).is_none_or(|(_, g)| g.w <= 0.0)
+        code == b'?' || self.glyph(code).is_none_or(|(_, g)| g.w <= 0.0) || self.blank.contains(&code)
+    }
+
+    /// The reference size of `page`'s glyph numbers (see [`Page::reference`]).
+    pub fn reference(&self, page: usize) -> Option<[f32; 2]> {
+        self.pages.get(page).and_then(|p| p.reference)
+    }
+
+    /// Give every page the reference size `reference` (a font built in a test).
+    #[cfg(test)]
+    pub(crate) fn set_reference(&mut self, reference: Option<[f32; 2]>) {
+        for p in &mut self.pages {
+            p.reference = reference;
+        }
+    }
+
+    /// Record the letters of `page` whose cell holds no glyph in the page's pixels (`tex`,
+    /// `rgba`): no ink, or a single pixel fainter than [`STRAY_LIGHT`], although the table
+    /// gives them a width. The stock fonts keep a narrow empty cell for each letter they
+    /// were not drawn with (several accented and Nordic ones), in the largest size with a
+    /// faint stray pixel in it (read from data): drawn as it is, the word shows a gap. Such
+    /// a letter counts as one the font [`lacks`](Self::lacks) and is borrowed from another
+    /// font. Everything else that is empty is taken as meant: a sign that is no letter (`$`
+    /// is a spacer in some mods' fonts), and a code `pictures` names, which the font uses
+    /// for a picture and may leave out in one size.
+    pub fn mark_blank(&mut self, page: usize, tex: UVec2, rgba: &[u8], pictures: &GlyphWords) {
+        let Some(p) = self.pages.get(page) else { return };
+        let mut found = Vec::new();
+        for code in FIRST_CODE..=255u8 {
+            let Some((gp, g)) = self.glyph(code) else { continue };
+            if gp != page || g.w <= 0.0 || !is_letter(code) || pictures.0.contains_key(&code) {
+                continue;
+            }
+            let r = texel_rect(p.reference, tex, [g.x, g.y, g.w, p.height]);
+            let (x0, x1) = (r.min.x.round() as i64, r.max.x.round() as i64);
+            let (y0, y1) = (r.min.y.round() as i64, r.max.y.round() as i64);
+            let mut ink = (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).map(|(x, y)| light(tex, rgba, x, y)).filter(|l| *l > INK_LIGHT);
+            // Nothing, or one faint pixel alone: a thin faint sign in a small font has several.
+            if ink.next().is_none_or(|first| first < STRAY_LIGHT && ink.next().is_none()) {
+                found.push(code);
+            }
+        }
+        self.blank.extend(found);
     }
 
     /// `line` cut into runs the font draws (`false`) and runs it lacks (`true`).
@@ -335,6 +391,24 @@ pub fn wrap_lines(text: &str, max: f32, measure: &dyn Fn(&str) -> f32) -> Vec<St
     out
 }
 
+/// The index in `text` (in characters) at which each of its wrapped `lines` starts.
+fn line_starts(text: &str, lines: &[String]) -> Vec<usize> {
+    let all: Vec<char> = text.chars().collect();
+    let mut start = 0;
+    lines
+        .iter()
+        .map(|line| {
+            let at = start;
+            start += line.chars().count();
+            // The wrap drops one space or line break where it breaks a line.
+            if matches!(all.get(start), Some(' ' | '\n')) {
+                start += 1;
+            }
+            at
+        })
+        .collect()
+}
+
 impl SpriteFont {
     /// Width of one line of `text` at `scale` (no `\n`).
     pub fn measure(&self, text: &str, scale: f32) -> f32 {
@@ -398,11 +472,9 @@ impl SpriteFont {
         let block = self.layout_block_xy(text, scale, round_up, max_width, align).width;
         let h = self.height() * scale.y;
         let thick = scale.y.round().max(1.0);
-        let all: Vec<char> = text.chars().collect();
         let width = |chars: &[char]| self.layout_xy(&chars.iter().collect::<String>(), scale, round_up).width;
         let mut out = Vec::new();
-        let mut start = 0usize;
-        for (row, line) in lines.iter().enumerate() {
+        for (row, (start, line)) in line_starts(text, &lines).into_iter().zip(&lines).enumerate() {
             let chars: Vec<char> = line.chars().collect();
             let dx = match align {
                 Align::Left => 0.0,
@@ -412,11 +484,6 @@ impl SpriteFont {
             for &m in marks.iter().filter(|&&m| m >= start && m < start + chars.len()) {
                 let k = m - start;
                 out.push([width(&chars[..k]) + dx, row as f32 * h + h - thick, width(&chars[k..=k]), thick]);
-            }
-            start += chars.len();
-            // The wrap drops one space or line break where it breaks a line.
-            if matches!(all.get(start), Some(' ' | '\n')) {
-                start += 1;
             }
         }
         out
@@ -480,7 +547,7 @@ pub fn coloured_glyphs(font: &SpriteFont, page: usize, tex: UVec2, rgba: &[u8]) 
         if gp != page || g.w <= 0.0 || code.is_ascii_alphanumeric() {
             continue;
         }
-        let r = texel_rect(font.reference, tex, [g.x, g.y, g.w, p.height]);
+        let r = texel_rect(p.reference, tex, [g.x, g.y, g.w, p.height]);
         let (mut ink, mut colour) = (0u32, 0u32);
         for y in (r.min.y.round() as i64).max(0)..(r.max.y.round() as i64).min(i64::from(tex.y)) {
             for x in (r.min.x.round() as i64).max(0)..(r.max.x.round() as i64).min(i64::from(tex.x)) {
@@ -638,15 +705,7 @@ pub fn texel_rect(reference: Option<[f32; 2]>, tex: UVec2, src: [f32; 4]) -> Rec
 /// page has none of those glyphs.
 pub fn page_fit(font: &SpriteFont, page: usize, tex: UVec2, rgba: &[u8]) -> Option<f32> {
     let p = font.pages.get(page)?;
-    let ink = |x: i64, y: i64| {
-        if x < 0 || y < 0 || x >= i64::from(tex.x) || y >= i64::from(tex.y) {
-            return false;
-        }
-        let i = (y as usize * tex.x as usize + x as usize) * 4;
-        let px = rgba.get(i..i + 4).unwrap_or(&[0; 4]);
-        let lum = u32::from(px[0].max(px[1]).max(px[2]));
-        u32::from(px[3]) * lum / 255 > 24
-    };
+    let ink = |x: i64, y: i64| has_ink(tex, rgba, x, y);
     let (mut tested, mut good) = (0u32, 0u32);
     for code in (b'0'..=b'9').chain(b'A'..=b'Z').chain(b'a'..=b'z') {
         let Some((gp, g)) = font.glyph(code) else {
@@ -655,7 +714,7 @@ pub fn page_fit(font: &SpriteFont, page: usize, tex: UVec2, rgba: &[u8]) -> Opti
         if gp != page || g.w <= 0.0 {
             continue;
         }
-        let r = texel_rect(font.reference, tex, [g.x, g.y, g.w, p.height]);
+        let r = texel_rect(p.reference, tex, [g.x, g.y, g.w, p.height]);
         let (x0, x1) = (r.min.x.round() as i64, r.max.x.round() as i64);
         let (y0, y1) = (r.min.y.round() as i64, r.max.y.round() as i64);
         let inside = (y0..y1).any(|y| (x0..x1).any(|x| ink(x, y)));
@@ -668,8 +727,35 @@ pub fn page_fit(font: &SpriteFont, page: usize, tex: UVec2, rgba: &[u8]) -> Opti
     (tested > 0).then(|| good as f32 / tested as f32)
 }
 
+/// A pixel lighter than this is ink.
+const INK_LIGHT: u32 = 24;
+
+/// A single ink pixel below this, alone in its cell, is a stray one, not a glyph (see [`SpriteFont::mark_blank`]).
+const STRAY_LIGHT: u32 = 112;
+
+/// How light the pixel `(x, y)` of a page (`tex` wide and high, `rgba`) is, weighted by its alpha, 0 to 255.
+/// Outside the page nothing is.
+fn light(tex: UVec2, rgba: &[u8], x: i64, y: i64) -> u32 {
+    if x < 0 || y < 0 || x >= i64::from(tex.x) || y >= i64::from(tex.y) {
+        return 0;
+    }
+    let i = (y as usize * tex.x as usize + x as usize) * 4;
+    let px = rgba.get(i..i + 4).unwrap_or(&[0; 4]);
+    u32::from(px[3]) * u32::from(px[0].max(px[1]).max(px[2])) / 255
+}
+
+/// Whether the pixel `(x, y)` of a page is part of a glyph: light enough and opaque enough.
+fn has_ink(tex: UVec2, rgba: &[u8], x: i64, y: i64) -> bool {
+    light(tex, rgba, x, y) > INK_LIGHT
+}
+
 /// Fonts scoring below this are not drawn (see [`page_fit`]).
 pub const MIN_FIT: f32 = 0.9;
+
+/// Whether the game's byte `code` is a letter in Windows-1252.
+fn is_letter(code: u8) -> bool {
+    sta_content::strings::decode_text(&[code]).chars().all(char::is_alphabetic)
+}
 
 /// A character as the game's single byte (Windows-1252); anything else is `?`.
 pub fn windows_1252(c: char) -> u8 {
@@ -954,6 +1040,7 @@ fn upload_page(pixels: Vec<u8>, size: UVec2, images: &mut Assets<Image>, linear:
 fn load_fonts(
     vfs: Option<Res<Mounted>>,
     images: Option<ResMut<Assets<Image>>>,
+    words: Option<Res<GlyphWords>>,
     mut fonts: ResMut<SpriteFonts>,
 ) {
     let (Some(vfs), Some(mut images)) = (vfs, images) else {
@@ -966,7 +1053,8 @@ fn load_fonts(
     let profile = sta_content::Profile::detect(&vfs.0);
     let rule = FontRule::of(profile);
     fonts.rule = rule;
-    for font in read_fonts(&vfs.0) {
+    let words = words.map(|w| w.clone()).unwrap_or_default();
+    for mut font in read_fonts(&vfs.0) {
         if rule.is_some_and(|r| !r.opens(&font.name.to_ascii_lowercase())) {
             continue;
         }
@@ -988,6 +1076,9 @@ fn load_fonts(
                 font.name
             );
             continue;
+        }
+        for (i, (px, size)) in decoded.iter().enumerate() {
+            font.mark_blank(i, *size, px, &words);
         }
         let coloured: BTreeSet<u8> = decoded
             .iter()
@@ -1087,8 +1178,8 @@ pub struct SpriteTextStyle {
     /// rectangle: the plain placement of the node.
     pub place: Option<StockPlace>,
     /// Indices of characters of the text to draw underlined, in the text colour, on the stock path
-    /// ([`SpriteFont::underline_rects`]). Ignored on every other path (text with a character the
-    /// font lacks included).
+    /// ([`SpriteFont::underline_rects`]), also where a letter the font lacks takes the text off it.
+    /// Ignored where the stock rule does not apply.
     pub underline: Vec<usize>,
     /// Render through the scalable sans-serif TTF path instead of a mounted sprite font.
     pub scalable: bool,
@@ -1258,25 +1349,27 @@ fn load_glyph_words(vfs: Option<Res<Mounted>>, mut words: ResMut<GlyphWords>) {
     if !vfs.is_changed() {
         return;
     }
+    *words = glyph_words(&vfs.0);
+}
+
+/// The glyph table of a mounted install: the mod's own, else the built-in one of its family, else none.
+fn glyph_words(vfs: &Vfs) -> GlyphWords {
     let found = ["ui.ini", "info.ini"].into_iter().find_map(|name| {
-        let bytes = vfs.0.read(name)?.ok()?;
-        let table = GlyphWords::parse(&String::from_utf8_lossy(&bytes));
+        let bytes = vfs.read(name)?.ok()?;
+        let table = GlyphWords::parse(&sta_vfs::text::decode_text(&bytes));
         (!table.0.is_empty()).then_some(table)
     });
     // Roots' fonts draw its resource icons and unit classes as pictures: without a table
     // from the mod, the TTF shows the words Refit's fleetops set names for them.
-    let builtin = || {
-        (sta_content::Profile::detect(&vfs.0) == sta_content::Profile::Fo4)
-            .then(|| GlyphWords::parse(include_str!("../../assets/ui/glyphs-fleetops.ini")))
-    };
-    *words = found.or_else(builtin).unwrap_or_default();
+    let builtin = || (sta_content::Profile::detect(vfs) == sta_content::Profile::Fo4).then(|| GlyphWords::parse(include_str!("../../assets/ui/glyphs-fleetops.ini")));
+    found.or_else(builtin).unwrap_or_default()
 }
 
 /// One glyph quad as a UI image child.
 fn glyph_node(f: &LoadedFont, q: &GlyphQuad, inv: f32, crisp: bool, colour: Color, filter: GlyphFilter) -> Option<impl Bundle> {
     let (_, tex) = f.pages.get(q.page)?;
     let image = f.image(q.page, filter)?;
-    let rect = texel_rect(f.font.reference, *tex, q.src);
+    let rect = texel_rect(f.font.reference(q.page), *tex, q.src);
     Some((
         ImageNode { image: image.clone(), rect: Some(rect), color: colour, ..default() },
         // Crisp glyph offsets and sizes are whole physical pixels already; taffy's
@@ -1298,7 +1391,8 @@ fn glyph_node(f: &LoadedFont, q: &GlyphQuad, inv: f32, crisp: bool, colour: Colo
 /// sprite glyphs and the others as TTF text of the label's size (the SDF face is not drawn
 /// yet; the baked TTF is the same face). `unit` is the layout scale (the whole multiple for
 /// crisp text), `inv` turns its units into logical px. Wrapping measures a lacking
-/// character as the font's `?`, so a wrapped line can run a little over its box.
+/// character as the font's `?`, so a wrapped line can run a little over its box. `marks` are
+/// the characters of the text to underline.
 #[allow(clippy::too_many_arguments)]
 fn spawn_mixed(
     commands: &mut Commands,
@@ -1310,6 +1404,8 @@ fn spawn_mixed(
     inv: f32,
     crisp: bool,
     styled: bool,
+    host: Option<&ScalableFonts>,
+    marks: &[usize],
 ) {
     let wrap = style.wrap.map(|w| w / inv);
     let lines: Vec<String> = match wrap {
@@ -1337,9 +1433,15 @@ fn spawn_mixed(
         ..default()
     });
     commands.entity(e).despawn_related::<Children>();
+    // The rule of a marked character, on the bottom row of the line (as `underline_rects` places it).
+    let thick = unit.round().max(1.0);
+    let rule = |left: Val, width: Val| {
+        let node = Node { position_type: PositionType::Absolute, left, top: Val::Px((line_h - thick) * inv), width, height: Val::Px(thick * inv), ..default() };
+        (UnderlineRule, node, BackgroundColor(t.color), Pickable::IGNORE)
+    };
     let mut untinted = Vec::new();
     commands.entity(e).with_children(|p| {
-        for line in &lines {
+        for (mut at, line) in line_starts(&t.text, &lines).into_iter().zip(&lines) {
             p.spawn((
                 Node {
                     flex_direction: FlexDirection::Row,
@@ -1354,15 +1456,42 @@ fn spawn_mixed(
             ))
             .with_children(|row| {
                 for (lacking, run) in f.font.runs(line) {
+                    let start = at;
+                    at += run.chars().count();
+                    let marked = |k: usize| marks.contains(&(start + k));
                     if lacking {
-                        row.spawn((
-                            Text::new(run),
-                            TextFont { font_size: bevy::text::FontSize::Px(t.size), ..default() },
-                            TextColor(t.color),
-                            TextLayout::new(bevy::text::Justify::Left, bevy::text::LineBreak::NoWrap),
-                            Node { flex_shrink: 0.0, ..default() },
-                            Pickable::IGNORE,
-                        ));
+                        let face = host.and_then(|h| h.beyond_ascii(&run));
+                        // A marked letter stands alone, so that its rule is as wide as it is.
+                        let mut pieces: Vec<(bool, String)> = Vec::new();
+                        for (k, c) in run.chars().enumerate() {
+                            match pieces.last_mut() {
+                                Some((false, s)) if !marked(k) => s.push(c),
+                                _ => pieces.push((marked(k), c.to_string())),
+                            }
+                        }
+                        for (ruled, piece) in pieces {
+                            let text = (
+                                Text::new(piece),
+                                TextFont {
+                                    font: face.clone().map(bevy::text::FontSource::from).unwrap_or_default(),
+                                    font_size: bevy::text::FontSize::Px(t.size),
+                                    ..default()
+                                },
+                                TextColor(t.color),
+                                TextLayout::new(bevy::text::Justify::Left, bevy::text::LineBreak::NoWrap),
+                                Node { flex_shrink: 0.0, ..default() },
+                                Pickable::IGNORE,
+                            );
+                            if !ruled {
+                                row.spawn(text);
+                                continue;
+                            }
+                            let cell = Node { height: Val::Px(line_h * inv), align_items: AlignItems::Center, flex_shrink: 0.0, ..default() };
+                            row.spawn((cell, Pickable::IGNORE)).with_children(|cell| {
+                                cell.spawn(text);
+                                cell.spawn(rule(Val::Px(0.0), Val::Percent(100.0)));
+                            });
+                        }
                         continue;
                     }
                     let lay = if crisp {
@@ -1389,6 +1518,13 @@ fn spawn_mixed(
                                 run_node.spawn(glyph);
                             }
                         }
+                        let chars: Vec<char> = run.chars().collect();
+                        let width = |chars: &[char]| f.font.measure(&chars.iter().collect::<String>(), unit);
+                        for k in (0..chars.len()).filter(|k| marked(*k)) {
+                            let (x, w) = (width(&chars[..k]), width(&chars[k..=k]));
+                            let (x, w) = if crisp { (x.round(), w.round()) } else { (x, w) };
+                            run_node.spawn(rule(Val::Px(x * inv), Val::Px(w * inv)));
+                        }
                     });
                 }
             });
@@ -1399,12 +1535,23 @@ fn spawn_mixed(
 
 /// Proportional sans-serif TTF handles loaded from the host OS for scalable shell text
 /// (Liberation Sans / Arial / Noto Sans / DejaVu Sans, regular and bold), falling back to
-/// Bevy's default font when no system TTF is available.
+/// Bevy's default font when no system TTF is available. Letters borrowed for a label of a
+/// sprite font come from here only until the baked font (`assets/ui/font-regular.bin`, which
+/// has them all) can be drawn: ADR 0007 T4.
 #[derive(Resource, Default)]
 struct ScalableFonts {
     loaded: bool,
     regular: Option<Handle<Font>>,
     bold: Option<Handle<Font>>,
+}
+
+impl ScalableFonts {
+    /// The face for `text` drawn outside the sprite fonts without the scalable look: Bevy's built-in face (`None`)
+    /// holds ASCII only and shows a box for any other letter, so such a text takes the host's sans-serif
+    /// (interim, ADR 0007 T4 names the baked font). Without one the box stays.
+    fn beyond_ascii(&self, text: &str) -> Option<Handle<Font>> {
+        if text.is_ascii() { None } else { self.regular.clone().or_else(|| self.bold.clone()) }
+    }
 }
 
 fn load_system_ttf(paths: &[&str], fonts: &mut Assets<Font>) -> Option<Handle<Font>> {
@@ -1427,9 +1574,16 @@ fn load_scalable_fonts(mut cache: ResMut<ScalableFonts>, mut assets: Option<ResM
         "/usr/share/fonts/TTF/LiberationSans-Regular.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
         "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/liberation-sans/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/liberation-sans-fonts/LiberationSans-Regular.ttf",
         "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
         "/usr/share/fonts/TTF/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+        "/system/fonts/Roboto-Regular.ttf",
+        "/system/fonts/NotoSans-Regular.ttf",
         "C:\\Windows\\Fonts\\arial.ttf",
         "C:\\Windows\\Fonts\\tahoma.ttf",
         "/System/Library/Fonts/Supplemental/Arial.ttf",
@@ -1440,9 +1594,16 @@ fn load_scalable_fonts(mut cache: ResMut<ScalableFonts>, mut assets: Option<ResM
         "/usr/share/fonts/TTF/LiberationSans-Bold.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
         "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/liberation-sans/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/liberation-sans-fonts/LiberationSans-Bold.ttf",
         "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
         "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",
+        "/system/fonts/Roboto-Bold.ttf",
+        "/system/fonts/NotoSans-Bold.ttf",
         "C:\\Windows\\Fonts\\arialbd.ttf",
         "C:\\Windows\\Fonts\\tahomabd.ttf",
         "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
@@ -1541,11 +1702,12 @@ fn resolve_text(
         // `scaled` text keeps its own fractional size.
         // Stock HUD text of an install with a font rule: the rule's font, glyph scale and filter.
         // Text holding a character the font lacks keeps the plain path (the TTF run has no scale).
-        let stock = style
+        let ruled = style
             .stock
             .filter(|_| !style.native && !style.scaled && scalable.is_none())
-            .and_then(|role| fonts.stock_choice(role, if style.in_window { &whole_window } else { canvas }, px))
-            .filter(|(f, ..)| !t.text.chars().any(|c| f.font.lacks(c)));
+            .and_then(|role| fonts.stock_choice(role, if style.in_window { &whole_window } else { canvas }, px));
+        let marks: &[usize] = if ruled.is_some() { &style.underline } else { &[] };
+        let stock = ruled.filter(|(f, ..)| !t.text.chars().any(|c| f.font.lacks(c)));
         let crisp = if stock.is_none() && !style.native && !style.scaled && scalable.is_none() {
             // A sprite font's nominal height carries leading above and below its ink; a
             // label with a readable floor asks for the font that inks as tall as the
@@ -1589,7 +1751,7 @@ fn resolve_text(
                     }
                 })
             } else {
-                None
+                scalable_fonts.as_deref().and_then(|sf| sf.beyond_ascii(&shown))
             };
             let label = (
                 Text::new(shown),
@@ -1646,7 +1808,7 @@ fn resolve_text(
             } else {
                 (t.size / f.font.height(), 1.0)
             };
-            spawn_mixed(&mut commands, e, f, &t, &style, unit, inv, crisp.is_some(), styled);
+            spawn_mixed(&mut commands, e, f, &t, &style, unit, inv, crisp.is_some(), styled, scalable_fonts.as_deref(), marks);
             continue;
         }
         // `inv` turns the layout's units into logical px (physical for crisp text).
@@ -1707,9 +1869,15 @@ fn resolve_text(
         for &stale in existing.iter().skip(used) {
             commands.entity(stale).despawn();
         }
-        if let Some((_, _, k)) = stock.filter(|_| !style.underline.is_empty()) {
-            for r in f.font.underline_rects(&t.text, &style.underline, k, true, style.wrap.map(|w| w * px), style.align) {
-                let r = r.map(f32::round);
+        if !marks.is_empty() {
+            // The scale and wrap `lay` was laid out with.
+            let (k, wrap) = match (stock, crisp) {
+                (Some((_, _, k)), _) => (k, style.wrap.map(|w| w * px)),
+                (None, Some((_, k))) => (Vec2::splat(k as f32), style.wrap.map(|w| w * px)),
+                (None, None) => (Vec2::splat(if style.native { 1.0 } else { t.size / f.font.height() }), style.wrap),
+            };
+            for r in f.font.underline_rects(&t.text, marks, k, stock.is_some(), wrap, style.align) {
+                let r = if physical { r.map(f32::round) } else { r };
                 commands.entity(e).with_child((
                     UnderlineRule,
                     Node {
@@ -1767,7 +1935,7 @@ impl Plugin for SpriteFontPlugin {
             .add_systems(Update, fit_wrap)
             .add_systems(
                 PostUpdate,
-                (load_fonts, load_scalable_fonts, load_glyph_words, apply_stock_roles, resolve_text)
+                (load_glyph_words, load_fonts, load_scalable_fonts, apply_stock_roles, resolve_text)
                     .chain()
                     .before(bevy::ui::UiSystems::Prepare)
                     .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
@@ -1785,7 +1953,7 @@ mod tests {
     fn parse_reads_pages_as_one_continuing_table() {
         let f = SpriteFont::parse("F", SAMPLE).unwrap();
         assert_eq!(
-            (f.reference, f.pages.len(), f.len(), f.height()),
+            (f.reference(0), f.pages.len(), f.len(), f.height()),
             (Some([256.0, 128.0]), 2, 5, 12.0)
         );
         assert_eq!(
@@ -1882,7 +2050,7 @@ mod tests {
         );
 
         let mut f = SpriteFont::parse("F", SAMPLE).unwrap();
-        f.reference = None;
+        f.set_reference(None);
         app.world_mut().resource_mut::<SpriteFonts>().fonts.insert(
             "F".into(),
             LoadedFont::new(
@@ -2115,6 +2283,214 @@ mod tests {
         assert!(f.runs("").is_empty());
     }
 
+    /// Every letter of Windows-1252 above ASCII that a Western European text can
+    /// hold (German, French, Spanish, Italian, Portuguese, the Nordic languages).
+    fn western_letters() -> Vec<char> {
+        (0xc0u32..=0xff).chain([0x8a, 0x8c, 0x8e, 0x9a, 0x9c, 0x9e, 0x9f, 0xaa, 0xba]).filter(|u| !matches!(*u, 0xd7 | 0xf7)).map(|u| sta_content::strings::decode_text(&[u as u8]).chars().next().unwrap()).collect()
+    }
+
+    /// An authored font in Armada II's form with a full table (0x20 to 0xff) on two pages,
+    /// as the stock fonts of the larger sizes are built: the first page is `first` glyphs on
+    /// a 64 x 64 sheet, the second holds the rest on a sheet half as high, and each page
+    /// line has its own reference size above it. Cells are 4 x 4, sixteen to a row.
+    fn two_page_font(first: usize) -> SpriteFont {
+        SpriteFont::parse("two", &two_page_text(first)).expect("authored two-page font")
+    }
+
+    fn two_page_text(first: usize) -> String {
+        let strips = |id: &str, n: usize| {
+            let mut s = format!("@animation {id}_uv\noffset {n} 0.0 step\n@keyframes\n");
+            for i in 0..n {
+                s += &format!("{}\t{}\n", (i % 16) * 4, (i / 16) * 4);
+            }
+            s += &format!("\n@animation {id}_w\nwidth {n} 0.0 step\n@keyframes\n");
+            for _ in 0..n {
+                s += "3\n";
+            }
+            s
+        };
+        format!(
+            "sprite_table\n@referenceWidth=64\n@referenceHeight=64\n@tmaterial=font\n\n{}\npagea\tfa\t0\t0\t0\t4\t@anim=fa_uv\t@anim=fa_w\r\n\n@referenceWidth=64\n@referenceHeight=32\n@tmaterial=font\n\n{}\npageb\tfb\t0\t0\t0\t4\t@anim=fb_uv\t@anim=fb_w\n",
+            strips("fa", first),
+            strips("fb", 224 - first)
+        )
+    }
+
+    /// The fault behind umlauts drawn as another sign or as a gap in the larger font sizes:
+    /// a font's later page has a reference size of its own, and its glyphs must be cut from
+    /// the sheet with that size, not with the first page's.
+    #[test]
+    fn each_page_cuts_its_glyphs_with_its_own_reference_size() {
+        // The second page starts at 0xc0, so every accented letter lives on it.
+        let f = two_page_font(0xc0 - 0x20);
+        assert_eq!((f.reference(0), f.reference(1)), (Some([64.0, 64.0]), Some([64.0, 32.0])));
+        let sheets = [UVec2::new(64, 64), UVec2::new(64, 32)];
+        for ch in western_letters() {
+            let lay = f.layout(&ch.to_string(), 1.0);
+            let q = lay.quads[0];
+            assert_eq!(q.code, windows_1252(ch), "{ch}");
+            let (page, g) = f.glyph(q.code).unwrap();
+            assert_eq!(q.page, page, "{ch}");
+            // Reference and sheet sizes are equal per page: the cell is cut where the strips say.
+            let cut = texel_rect(f.reference(q.page), sheets[q.page], q.src);
+            assert_eq!(cut, Rect::new(g.x, g.y, g.x + 3.0, g.y + 4.0), "{ch} ({:#x}) is cut from the wrong place of page {page}", q.code);
+        }
+        // A sheet stored at twice its reference size is scaled on both axes, per page.
+        let q = f.layout("\u{fc}", 1.0).quads[0];
+        let g = f.glyph(0xfc).unwrap().1;
+        assert_eq!(texel_rect(f.reference(q.page), UVec2::new(128, 64), q.src), Rect::new(g.x * 2.0, g.y * 2.0, (g.x + 3.0) * 2.0, (g.y + 4.0) * 2.0));
+    }
+
+    /// A page line with no reference size above it takes none (the sheet's own size stands
+    /// in), and a size declared for a later page does not reach back to it.
+    #[test]
+    fn a_reference_size_applies_from_its_line_on() {
+        let text = SAMPLE.replace("@referenceWidth=256\n@referenceHeight=128\n", "").replace("pageb\t", "@referenceWidth=256\n@referenceHeight=128\npageb\t");
+        let f = SpriteFont::parse("F", &text).unwrap();
+        assert_eq!((f.reference(0), f.reference(1)), (None, Some([256.0, 128.0])));
+    }
+
+    /// A cell with a width and no ink is a letter the font was not drawn with: it counts as
+    /// lacking, so the text falls to the scalable font instead of showing a gap. The space
+    /// and cells with ink stay the font's.
+    #[test]
+    fn an_empty_cell_counts_as_a_letter_the_font_lacks() {
+        let mut f = two_page_font(0xc0 - 0x20);
+        let sheets = [UVec2::new(64, 64), UVec2::new(64, 32)];
+        // Ink in every cell of both sheets, except three letters, a letter's code the font
+        // uses for a picture, a spacer, a sign that is no letter, and the space.
+        let pictures = GlyphWords::parse("[Glyphs]\nD8 = Picture\n");
+        let empty = [0xe5u8, 0xeb, 0xf8, 0xd8, b'$', 0xa2, b' '];
+        let mut pixels: Vec<Vec<u8>> = sheets.iter().map(|s| vec![0u8; (s.x * s.y * 4) as usize]).collect();
+        for code in FIRST_CODE..=255u8 {
+            let (page, g) = f.glyph(code).unwrap();
+            if empty.contains(&code) {
+                continue;
+            }
+            let i = ((g.y as usize + 1) * sheets[page].x as usize + g.x as usize + 1) * 4;
+            pixels[page][i..i + 4].copy_from_slice(&[255; 4]);
+        }
+        // A faint stray pixel in an otherwise empty cell is no glyph.
+        let (page, g) = f.glyph(0xeb).unwrap();
+        let i = ((g.y as usize + 1) * sheets[page].x as usize + g.x as usize + 1) * 4;
+        pixels[page][i..i + 4].copy_from_slice(&[64, 64, 64, 255]);
+        // A thin letter as faint as that, but of two pixels, is one.
+        let (page, g) = f.glyph(b'l').unwrap();
+        let i = ((g.y as usize + 1) * sheets[page].x as usize + g.x as usize + 1) * 4;
+        pixels[page][i..i + 8].copy_from_slice(&[64, 64, 64, 255, 64, 64, 64, 255]);
+        assert!(western_letters().into_iter().all(|c| !f.lacks(c)), "nothing is known to be empty before the sheets are read");
+        for (page, px) in pixels.iter().enumerate() {
+            f.mark_blank(page, sheets[page], px, &pictures);
+        }
+        assert_eq!(f.blank, BTreeSet::from([0xe5, 0xeb, 0xf8]));
+        for ch in western_letters() {
+            assert_eq!(f.lacks(ch), matches!(ch, '\u{e5}' | '\u{eb}' | '\u{f8}'), "{ch}");
+        }
+        // What is empty on purpose stays a gap of its own width in the font.
+        for ch in ['$', '\u{d8}', '\u{a2}'] {
+            assert!(!f.lacks(ch), "{ch}");
+            assert_eq!(f.layout(&ch.to_string(), 1.0).width, 3.0, "{ch}");
+        }
+        assert_eq!(f.runs("250$125"), vec![(false, "250$125".to_owned())]);
+        assert!(!f.lacks(' ') && !f.lacks('\u{a0}'));
+        assert_eq!(f.runs("Bl\u{e5}b\u{e6}r"), vec![(false, "Bl".to_owned()), (true, "\u{e5}".to_owned()), (false, "b\u{e6}r".to_owned())]);
+    }
+
+    /// Loading a mounted mod's fonts looks for their empty letters, after its glyph table: a code the table names is
+    /// not borrowed. The table is read as Windows-1252 when it is not UTF-8.
+    #[test]
+    fn loading_the_fonts_marks_empty_letters_and_keeps_the_glyph_tables_codes() {
+        let dir = std::env::temp_dir().join(format!("sta64-blankfont-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for d in ["Sprites", "Textures/RGB"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        let first = 0xc0 - 0x20;
+        std::fs::write(dir.join("Sprites/font.spr"), two_page_text(first)).unwrap();
+        std::fs::write(dir.join("ui.ini"), b"[Glyphs]\nD8 = Gr\xfcn\n").unwrap();
+        let f = two_page_font(first);
+        for (page, (name, w, h)) in [("fa", 64u16, 64u16), ("fb", 64, 32)].into_iter().enumerate() {
+            let mut px = vec![0u8; usize::from(w) * usize::from(h) * 4];
+            for code in (FIRST_CODE..=255).filter(|c| ![0xd8, 0xf8].contains(c)) {
+                let (p, g) = f.glyph(code).unwrap();
+                if p == page {
+                    let i = ((g.y as usize + 1) * usize::from(w) + g.x as usize + 1) * 4;
+                    px[i..i + 4].copy_from_slice(&[255; 4]);
+                }
+            }
+            // Uncompressed, 32 bits, top row first.
+            let mut tga = vec![0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            tga.extend(w.to_le_bytes());
+            tga.extend(h.to_le_bytes());
+            tga.extend([32, 0x28]);
+            tga.extend(px);
+            std::fs::write(dir.join(format!("Textures/RGB/{name}.tga")), tga).unwrap();
+        }
+        let mut vfs = Vfs::default();
+        vfs.push_dir("root".into(), dir.clone()).unwrap();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).init_resource::<Assets<Image>>().init_resource::<SpriteFonts>().init_resource::<GlyphWords>();
+        app.insert_resource(Mounted(vfs)).add_systems(Update, (load_glyph_words, load_fonts).chain());
+        app.update();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(app.world().resource::<GlyphWords>().0.get(&0xd8).map(String::as_str), Some("Gr\u{fc}n"));
+        assert_eq!(app.world().resource::<SpriteFonts>().fonts["font"].font.blank, BTreeSet::from([0xf8]));
+    }
+
+    /// Install-gated: in every install's fonts that load, each page's reference size has
+    /// the proportions of its own texture (a later page cut with the first page's size
+    /// does not), and every Western European letter is either drawn from a cell with ink
+    /// inside its sheet or counted as lacking, so it is drawn in the scalable font.
+    #[test]
+    fn installed_fonts_draw_every_western_letter_or_hand_it_to_the_scalable_font() {
+        for (label, root, m) in installs() {
+            let Ok(vfs) = Vfs::mount_install(&root, m.as_deref()) else {
+                eprintln!("{label}: skipped");
+                continue;
+            };
+            let pictures = glyph_words(&vfs);
+            for mut f in read_fonts(&vfs) {
+                let decoded: Vec<_> = f.pages.iter().filter_map(|p| decode_page(&vfs, &p.texture)).collect();
+                if decoded.len() != f.pages.len() || !decoded.iter().enumerate().all(|(i, (px, size))| page_fit(&f, i, *size, px).is_none_or(|v| v >= MIN_FIT)) {
+                    continue;
+                }
+                for (i, (px, size)) in decoded.iter().enumerate() {
+                    if let Some([rw, rh]) = f.reference(i) {
+                        let (sheet, declared) = (size.x as f32 / size.y as f32, rw / rh);
+                        assert!((sheet / declared - 1.0).abs() < 0.03, "{label}: {} page {i} is {size} but is read in {rw} x {rh}", f.name);
+                    }
+                    f.mark_blank(i, *size, px, &pictures);
+                }
+                assert!(f.blank.iter().all(|c| is_letter(*c) && !pictures.0.contains_key(c)), "{label}: {} borrows a picture or a spacer", f.name);
+                // No basic letter that has any ink is mistaken for an empty cell.
+                let lost: Vec<(char, u32)> = f.blank.iter().filter(|c| c.is_ascii_graphic()).map(|c| {
+                    let (page, g) = f.glyph(*c).unwrap();
+                    let (px, size) = &decoded[page];
+                    let r = texel_rect(f.reference(page), *size, [g.x, g.y, g.w, f.pages[page].height]);
+                    let lightest = (r.min.y.round() as i64..r.max.y.round() as i64).flat_map(|y| (r.min.x.round() as i64..r.max.x.round() as i64).map(move |x| (x, y))).map(|(x, y)| light(*size, px, x, y)).max();
+                    (char::from(*c), lightest.unwrap_or(0))
+                }).filter(|(_, l)| *l > INK_LIGHT).collect();
+                assert!(lost.is_empty(), "{label}: {} lost {lost:?}", f.name);
+                let (mut own, mut handed) = (0, 0);
+                for ch in western_letters().into_iter().filter(|c| !pictures.0.contains_key(&windows_1252(*c))) {
+                    if f.lacks(ch) {
+                        handed += 1;
+                        continue;
+                    }
+                    own += 1;
+                    let q = f.layout(&ch.to_string(), 1.0).quads[0];
+                    let (px, size) = &decoded[q.page];
+                    let r = texel_rect(f.reference(q.page), *size, q.src);
+                    assert!(r.min.x >= 0.0 && r.min.y >= 0.0 && r.max.x <= size.x as f32 + 0.5 && r.max.y <= size.y as f32 + 0.5, "{label}: {} cuts {:#x} outside its sheet", f.name, q.code);
+                    // A glyph has height; a stray pixel is not one.
+                    let rows = (r.min.y.round() as i64..r.max.y.round() as i64).filter(|y| (r.min.x.round() as i64..r.max.x.round() as i64).any(|x| has_ink(*size, px, x, *y))).count();
+                    assert!(rows as f32 >= (r.max.y - r.min.y) / 8.0, "{label}: {} would draw {:#x} as a gap", f.name, q.code);
+                }
+                eprintln!("{label}: {}: {own} letters its own, {handed} from the scalable font", f.name);
+            }
+        }
+    }
+
     #[test]
     fn a_character_the_font_lacks_is_drawn_in_the_ttf_not_as_a_question_mark() {
         let mut app = App::new();
@@ -2161,6 +2537,28 @@ mod tests {
             found |= c.0 == Color::BLACK;
         }
         assert!(found, "the TTF run took the new colour");
+    }
+
+    /// Bevy's built-in face holds ASCII only: a lacking letter beyond it is set in the host's sans-serif, in a
+    /// label of the sprite font and in one that has no sprite font at all. ASCII keeps the built-in face.
+    #[test]
+    fn a_lacking_letter_beyond_ascii_takes_the_hosts_face() {
+        let host = Assets::<Font>::default().reserve_handle();
+        for with_font in [true, false] {
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins).init_resource::<SpriteFonts>().add_systems(Update, resolve_text);
+            app.insert_resource(ScalableFonts { loaded: true, regular: Some(host.clone()), bold: None });
+            if with_font {
+                app.world_mut().resource_mut::<SpriteFonts>().fonts.insert("F".into(), test_font());
+            }
+            app.world_mut().spawn(sprite_text("!\u{c5}!", 18.0, Color::WHITE));
+            app.world_mut().spawn(sprite_text("!A!", 18.0, Color::WHITE));
+            app.update();
+            let mut q = app.world_mut().query::<(&Text, &TextFont)>();
+            let faces: Vec<(bool, bool)> = q.iter(app.world()).map(|(t, f)| (t.0.is_ascii(), f.font == bevy::text::FontSource::from(host.clone()))).collect();
+            assert_eq!(faces.len(), 2, "one TTF run per label");
+            assert!(faces.iter().all(|(ascii, hosts)| ascii != hosts), "{with_font}: {faces:?}");
+        }
     }
 
     #[test]
@@ -2329,7 +2727,7 @@ mod tests {
             .find(|f| f.name.eq_ignore_ascii_case("FontSmall"))
             .expect("FontSmall");
         assert_eq!(
-            (font.reference, font.height()),
+            (font.reference(0), font.height()),
             (Some([1024.0, 256.0]), 23.0)
         );
         let l = font.layout("DILITHIUM 4000", 1.0);
@@ -2363,7 +2761,7 @@ mod tests {
         let zero = digits.quads[0].src;
         assert_eq!((zero[0], zero[1]), (234.0, 2.0));
         // Equal texture and reference size: the texel rect is the source rect.
-        let r = texel_rect(font.reference, UVec2::new(1024, 256), l.quads[0].src);
+        let r = texel_rect(font.reference(0), UVec2::new(1024, 256), l.quads[0].src);
         assert_eq!(
             (r.min.x, r.min.y, r.max.x, r.max.y),
             (561.0, 2.0, 572.0, 25.0)
@@ -2409,7 +2807,7 @@ mod tests {
             })
             .collect();
         f.pages[0].height = 10.0;
-        f.reference = Some([256.0, 128.0]);
+        f.set_reference(Some([256.0, 128.0]));
         let tex = UVec2::new(256, 128);
         let mut px = vec![0u8; 256 * 128 * 4];
         for g in &f.pages[0].glyphs {
@@ -2422,7 +2820,7 @@ mod tests {
         }
         assert_eq!(page_fit(&f, 0, tex, &px), Some(1.0));
         // A reference twice the sheet: every rectangle lands at the wrong place.
-        f.reference = Some([512.0, 256.0]);
+        f.set_reference(Some([512.0, 256.0]));
         assert!(page_fit(&f, 0, tex, &px).unwrap() < MIN_FIT);
     }
 
@@ -2439,9 +2837,9 @@ mod tests {
             .collect();
         SpriteFont {
             name: "T".into(),
-            reference: None,
             spacing: 0.0,
-            pages: vec![Page { texture: "t".into(), height: h, glyphs, material: None }],
+            pages: vec![Page { texture: "t".into(), height: h, glyphs, material: None, reference: None }],
+            blank: BTreeSet::new(),
         }
     }
 
@@ -2532,7 +2930,7 @@ mod tests {
             .map(|n| GlyphEntry { x: 12.0 * n as f32, y: 0.0, w: 10.0 })
             .collect();
         f.pages[0].height = 10.0;
-        f.reference = Some([128.0, 16.0]);
+        f.set_reference(Some([128.0, 16.0]));
         let tex = UVec2::new(128, 16);
         let mut px = vec![0u8; 128 * 16 * 4];
         let fill = |px: &mut Vec<u8>, n: usize, rgba: [u8; 4]| {
@@ -2796,7 +3194,7 @@ mod tests {
         let mut f = ttf_like(19.0);
         f.name = "fontmedium".into();
         let mut lf = LoadedFont::new(f, vec![(Handle::default(), UVec2::new(256, 256))]);
-        lf.font.reference = None;
+        lf.font.set_reference(None);
         app.world_mut().resource_mut::<SpriteFonts>().fonts.insert("fontmedium".into(), lf);
         let e = app.world_mut().spawn(sprite_text_styled("Federation campaign", 20.0, Color::WHITE, SpriteTextStyle::role(FontRole::Medium))).id();
         app.update();
@@ -2833,7 +3231,7 @@ mod tests {
             let mut f = ttf_like(*h);
             f.name = format!("font{i}");
             let mut lf = LoadedFont::new(f, vec![(Handle::default(), UVec2::new(256, 256))]);
-            lf.font.reference = None;
+            lf.font.set_reference(None);
             app.world_mut().resource_mut::<SpriteFonts>().fonts.insert(format!("font{i}"), lf);
         }
         let e = app.world_mut().spawn(sprite_text("Federation campaign", size, Color::WHITE)).id();
@@ -2936,7 +3334,7 @@ mod tests {
         let mut font = ttf_like(23.0);
         font.name = "fontsmall".into();
         let mut loaded = LoadedFont::new(font, vec![(Handle::default(), UVec2::new(256,256))]);
-        loaded.font.reference = None;
+        loaded.font.set_reference(None);
         app.world_mut().resource_mut::<SpriteFonts>().fonts.insert("fontsmall".into(), loaded);
         let e = app.world_mut().spawn(sprite_text_styled("USS Dunlop", 12.0, Color::WHITE,
             SpriteTextStyle { scaled: true, ..SpriteTextStyle::role(FontRole::Small).wrapped(86.0) })).id();
@@ -2962,7 +3360,7 @@ mod tests {
         let mut font = ttf_like(23.0);
         font.name = "fontsmall".into();
         let mut loaded = LoadedFont::new(font, vec![(Handle::default(), UVec2::new(256, 256))]);
-        loaded.font.reference = None;
+        loaded.font.set_reference(None);
         app.world_mut().resource_mut::<SpriteFonts>().fonts.insert("fontsmall".into(), loaded);
         let height = |app: &mut App, style: SpriteTextStyle, scale: f32| {
             app.insert_resource(UiScale(scale));
@@ -3031,7 +3429,7 @@ mod tests {
     #[test]
     fn armada_i_form_parses_with_labels_and_a_single_reference() {
         let f = SpriteFont::parse("font", &a1_form(20)).unwrap();
-        assert_eq!(f.reference, Some([64.0, 64.0]));
+        assert_eq!(f.reference(0), Some([64.0, 64.0]));
         assert_eq!((f.pages.len(), f.len(), f.height()), (1, 20, 8.0));
         assert_eq!(f.pages[0].texture, "sheet");
         // Code 0x2A is glyph 10: column 2, row 1; widths cycle 3, 4, 5.
@@ -3156,7 +3554,7 @@ mod tests {
         fonts.sort_by(|a, b| a.name.cmp(&b.name));
         assert_eq!(fonts.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["fontfinal4_13", "fontfinal4_14", "fontfinal4_18", "fontfinal4_31"]);
         // The settings of the including file do not reach the included one.
-        assert!(fonts.iter().all(|f| f.height() == fonts[0].height() && f.pages.len() == fonts[0].pages.len() && f.reference == fonts[0].reference));
+        assert!(fonts.iter().all(|f| f.height() == fonts[0].height() && f.pages.len() == fonts[0].pages.len() && f.reference(0) == fonts[0].reference(0)));
     }
 
     /// Install-gated: Armada I's `font.spr` and `font_jag.spr` load, and every printable
@@ -3183,7 +3581,7 @@ mod tests {
             for code in 0x20u8..0x7f {
                 let (p, g) = f.glyph(code).unwrap_or_else(|| panic!("{stem}: no glyph {code:#x}"));
                 assert!(g.w > 0.0, "{stem}: empty glyph {code:#x}");
-                let r = texel_rect(f.reference, size, [g.x, g.y, g.w, f.pages[p].height]);
+                let r = texel_rect(f.reference(p), size, [g.x, g.y, g.w, f.pages[p].height]);
                 assert!(
                     r.min.x >= 0.0 && r.min.y >= 0.0 && r.max.x <= size.x as f32 && r.max.y <= size.y as f32,
                     "{stem}: glyph {code:#x} outside its texture"
@@ -3206,14 +3604,15 @@ mod tests {
     fn authored(name: &str, h: f32, w: f32, material: Option<&str>) -> SpriteFont {
         SpriteFont {
             name: name.into(),
-            reference: None,
             spacing: 0.0,
             pages: vec![Page {
                 texture: "t".into(),
                 height: h,
                 glyphs: (0x20u8..=0x7e).map(|_| GlyphEntry { x: 0.0, y: 0.0, w }).collect(),
                 material: material.map(str::to_owned),
+                reference: None,
             }],
+            blank: BTreeSet::new(),
         }
     }
 
@@ -3598,6 +3997,47 @@ mod tests {
         app.update();
         assert!(rules(&app, a).is_empty());
         assert_eq!(app.world().get::<Children>(a).unwrap().len(), 2);
+    }
+
+    /// A letter the font lacks takes the text off the stock path, not its underline: the rule stays under the
+    /// marked character, a glyph of the font or the borrowed letter itself, also on a later wrapped line.
+    #[test]
+    fn a_borrowed_letter_keeps_the_underline() {
+        use crate::shared::settings::HudFit::Centred;
+        let mut images = Assets::<Image>::default();
+        let fonts = authored_family(&mut images);
+        let sq = Vec2::new(1600.0, 1200.0);
+        let mut app = resolve_app(fonts, canvas(sq, sq, Centred));
+        let red = Color::srgb(1.0, 0.0, 0.0);
+        let marked = |at: usize, wrap: Option<f32>| SpriteTextStyle { underline: vec![at], wrap, ..SpriteTextStyle::default().stock_label() };
+        let rules = |app: &App, root: Entity| {
+            let (mut out, mut stack) = (Vec::new(), vec![root]);
+            while let Some(e) = stack.pop() {
+                let Some(kids) = app.world().get::<Children>(e) else { continue };
+                for k in kids.iter() {
+                    if app.world().get::<UnderlineRule>(k).is_some() {
+                        assert_eq!(app.world().get::<BackgroundColor>(k).unwrap().0, red);
+                        let beside: Vec<String> = kids.iter().filter_map(|s| app.world().get::<Text>(s).map(|t| t.0.clone())).collect();
+                        let n = app.world().get::<Node>(k).unwrap();
+                        out.push((beside, n.left, n.width));
+                    }
+                    stack.push(k);
+                }
+            }
+            out
+        };
+        let mut spawn = |text: &str, style| app.world_mut().spawn(sprite_text_styled(text, 18.0, red, style)).id();
+        let glyph = spawn("\u{4e2d}ab", marked(2, None));
+        let borrowed = spawn("a\u{4e2d}\u{4e2d}", marked(2, None));
+        let wrapped = spawn("\u{4e2d} ab", marked(3, Some(1.0)));
+        let outside = spawn("\u{4e2d}ab", SpriteTextStyle { underline: vec![2], ..SpriteTextStyle::default().at_least_size() });
+        app.update();
+        let r = rules(&app, glyph);
+        assert_eq!(r.len(), 1);
+        assert!(r[0].0.is_empty() && r[0].1 == r[0].2, "`b` follows one advance as wide as itself: {r:?}");
+        assert_eq!(rules(&app, borrowed), vec![(vec!["\u{4e2d}".to_owned()], Val::Px(0.0), Val::Percent(100.0))]);
+        assert_eq!(rules(&app, wrapped).len(), 1);
+        assert!(rules(&app, outside).is_empty(), "outside the stock rule nothing is underlined");
     }
 
     /// STA64's fallback labels keep the plain path: no role font, no placement, the same

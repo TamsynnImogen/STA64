@@ -366,7 +366,9 @@ pub(crate) fn drive_load(
                     p.report(&LoadReport::finished(stage));
                 }
             }
-            if p.is_active() && (deployment.is_none() || stock.as_ref().is_some_and(|s| s.plan.is_some())) {
+            // The loading screen stays up to the end of its hold where nothing follows it: no
+            // deployment, one that enters directly, or the stock screen ahead of the briefing.
+            if p.is_active() && (deployment.as_ref().is_none_or(|d| d.enters_directly()) || stock.as_ref().is_some_and(|s| s.plan.is_some())) {
                 return;
             }
         }
