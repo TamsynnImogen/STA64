@@ -26,7 +26,8 @@ pub const MAGIC: [u8; 4] = *b"STAG";
 /// Version 10: `GameOptions` gained the AI build-time, AI resource-cost and unit cost sliders.
 /// Version 11: `GameOptions` gained the Ferengi and automatic special weapons options, and
 /// `StartingResources` its third level.
-pub const CONTAINER_VERSION: u16 = 11;
+/// Version 12: `GameOptions` gained `all_nodes_seen`.
+pub const CONTAINER_VERSION: u16 = 12;
 
 /// Largest header a file may declare. The encoded header is checked against it
 /// at save and at load, before any allocation sized by the file.

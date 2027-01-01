@@ -142,6 +142,11 @@ pub struct GameOptions {
     /// special-weapon autonomy. As [`GameOptions::ferengi`] for profiles and default.
     #[serde(default = "on")]
     pub auto_special_weapons: bool,
+    /// The match has neither fog nor shroud: every seat counts as having seen every resource node,
+    /// so its freighters pick from all of them. Off by default; the Armada II family only
+    /// (`crate::match_switches`). What is drawn is the client's own.
+    #[serde(default)]
+    pub all_nodes_seen: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,7 +172,7 @@ impl Default for GameOptions {
         GameOptions { starting_resources: Default::default(), officer_limit: 0, directors_cut: false, allow_warp: true, armada_one_diplomacy: None,
             tech_level: sta_content::tech_level::DEFAULT_TECH_LEVEL, build_time_percent: sta_content::build_time::DEFAULT_PERCENT, campaign_difficulty: None, armada_one_start: None,
             map_depth: sta_content::MapDepth::Normal, ai_build_time_percent: slider_default(), ai_resource_cost_percent: slider_default(),
-            unit_cost_percent: slider_default(), ferengi: true, auto_special_weapons: true }
+            unit_cost_percent: slider_default(), ferengi: true, auto_special_weapons: true, all_nodes_seen: false }
     }
 }
 

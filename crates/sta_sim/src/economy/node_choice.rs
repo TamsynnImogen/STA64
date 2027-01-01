@@ -62,6 +62,7 @@
 //! What a seat has seen: every resource node in its own sight at the end of a tick is remembered,
 //! saved and hashed (`Economy::record_seen`). An ally's sight does not count: the engine sets the
 //! bit of the seat whose sensors, or borrowed sensors, cover the node (read from the executable, static).
+//! In a match without fog and shroud every seat has seen every node (`crate::match_switches`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -453,6 +454,11 @@ impl<'a> PickCtx<'a> {
     }
 }
 
+/// The seen bits of every seat of the setup.
+fn seat_bits(players: &[(PlayerId, sta_core::TeamId)]) -> u64 {
+    players.iter().filter_map(|(p, _)| 1u64.checked_shl(u32::from(p.0))).fold(0, |all, bit| all | bit)
+}
+
 impl Economy {
     /// The bits of the seats that have seen the node `id`.
     fn seen_mask(&self, id: EntityId) -> u64 {
@@ -473,6 +479,14 @@ impl Economy {
         self.seen.retain(|&id, _| units.contains(id));
     }
 
+    /// Every seat has seen every resource node: a match without fog and shroud.
+    pub(crate) fn mark_all_seen(&mut self, units: &Entities, players: &[(PlayerId, sta_core::TeamId)]) {
+        let seats = seat_bits(players);
+        for node in units.iter().filter(|u| u.kind == EntityKind::Resource && seats != 0) {
+            self.seen.insert(node.id, seats);
+        }
+    }
+
     /// The seen rows, ascending id, for the snapshot.
     pub(crate) fn seen_rows(&self) -> Vec<(EntityId, u64)> {
         self.seen.iter().map(|(&id, &bits)| (id, bits)).collect()
@@ -481,7 +495,7 @@ impl Economy {
     /// Restore [`Economy::seen_rows`]; `None` for rows out of order, of anything but a node,
     /// without a bit, or with the bit of a seat the setup does not have.
     pub(crate) fn restore_seen(&mut self, rows: Vec<(EntityId, u64)>, units: &Entities, players: &[(PlayerId, sta_core::TeamId)]) -> Option<()> {
-        let seats = players.iter().filter_map(|(p, _)| 1u64.checked_shl(u32::from(p.0))).fold(0, |all, bit| all | bit);
+        let seats = seat_bits(players);
         if rows.windows(2).any(|w| w[0].0 >= w[1].0)
             || !rows.iter().all(|&(id, bits)| bits != 0 && bits & !seats == 0 && units.get(id).is_some_and(|u| u.kind == EntityKind::Resource))
         {

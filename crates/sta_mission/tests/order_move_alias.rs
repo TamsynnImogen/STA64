@@ -73,7 +73,7 @@ fn runtime(sim: &Sim, content: Arc<sta_content::ContentDb>, script: &str) -> Mis
 }
 
 #[test]
-fn move_alias_matches_go_for_vectors_and_latest_entity_target_position() {
+fn move_alias_matches_go_for_vectors_and_entities() {
     let setup = setup();
     let mut sim = Sim::from_setup(&setup);
     let (actor, target) = units(&sim);
@@ -106,11 +106,6 @@ fn move_alias_matches_go_for_vectors_and_latest_entity_target_position() {
         out = sim.step(&[]);
     }
     let latest_target_pos = out.view.unit(target).unwrap().pos;
-    let expected_target_pos = Vec3::from_f32([
-        latest_target_pos.x.to_f32(),
-        latest_target_pos.y.to_f32(),
-        latest_target_pos.z.to_f32(),
-    ]);
     assert_ne!(
         latest_target_pos, initial_target_pos,
         "target should have moved in the sim"
@@ -148,11 +143,10 @@ fn move_alias_matches_go_for_vectors_and_latest_entity_target_position() {
     );
     assert_eq!(
         commands[2].kind,
-        CommandKind::ScriptOrder(Order::Move {
+        CommandKind::ScriptOrder(Order::Follow {
             units: vec![actor],
-            to: expected_target_pos,
-            queue: false,
-            mode: None,
+            target,
+            warp: false,
         })
     );
     let result = sim.step(&commands);
@@ -164,6 +158,10 @@ fn move_alias_matches_go_for_vectors_and_latest_entity_target_position() {
     );
     assert!(rt.errors().is_empty(), "{:?}", rt.errors());
     assert!(rt.unsupported().is_empty());
+
+    // Queued behind another order it is the point where the object is now.
+    rt.eval::<()>("actor:giveOrder(Order.Go, target, true)").unwrap();
+    assert!(matches!(&rt.take_commands()[0].kind, CommandKind::ScriptOrder(Order::Move { queue: true, .. })));
 
     rt.eval::<()>("actor:giveOrder(Order.Move, 'not a point')")
         .unwrap();

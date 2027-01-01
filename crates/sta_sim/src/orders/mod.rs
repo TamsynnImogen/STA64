@@ -86,6 +86,10 @@ pub(crate) mod missile_detonator;
 pub use a1_scout::A1Scout;
 pub use a2_scout::ScoutWatch;
 use a1_special_attack::SpecialAttack;
+mod follow;
+pub(crate) use follow::{Go, Toward};
+#[cfg(test)]
+mod follow_tests;
 mod guard;
 pub use guard::{can_guard, takes_any_ward};
 #[cfg(test)]
@@ -168,6 +172,9 @@ pub enum Job {
     /// The entity target is carried by the normal weapons attack row.
     TacticalAttack,
     A1Scout(A1Scout),
+    /// Appended: see [`follow`](self::follow). `offset`: its place beside the ship. `warp`: it may warp on its way there.
+    /// `rest`: where the ship was when the follower could get no nearer; it waits until the ship has moved from there.
+    Follow { target: EntityId, offset: Vec3, warp: bool, rest: Option<Vec3> },
 }
 
 /// Active process modes queried by mission scripts (Armada I and II).
@@ -217,6 +224,8 @@ impl Sim {
 #[derive(Debug, Clone, Default)]
 pub struct Scripted {
     rows: Table<Job>,
+    /// The moves made to an object that stands still ([`follow`](self::follow)).
+    toward: Table<Toward>,
     special_attacks: Table<SpecialAttack>,
     /// This tick's Armada II family guard decisions, made by [`Sim::step_scripted`] and read
     /// by the weapons and the kinematics later in the same tick; not state of its own (never
@@ -226,15 +235,19 @@ pub struct Scripted {
 
 impl Scripted {
     pub(crate) fn is_empty(&self) -> bool {
-        self.rows.is_empty() && self.special_attacks.is_empty()
+        self.rows.is_empty() && self.toward.is_empty() && self.special_attacks.is_empty()
     }
     pub(crate) fn remove(&mut self, id: EntityId) {
         self.rows.remove(id);
+        self.toward.remove(id);
         self.special_attacks.remove(id);
     }
     pub(crate) fn replace_actor(&mut self, old: EntityId, new: EntityId) {
         if let Some(job) = self.rows.remove(old) {
             self.rows.insert(new, job);
+        }
+        if let Some(toward) = self.toward.remove(old) {
+            self.toward.insert(new, toward);
         }
         if let Some(process) = self.special_attacks.remove(old) {
             self.special_attacks.insert(new, process);
@@ -248,6 +261,19 @@ impl Scripted {
             process.replace_target(old, new);
         }
     }
+    /// Whoever goes to or follows `old` goes on with `new`, which takes its place.
+    pub(crate) fn replace_goal(&mut self, old: EntityId, new: EntityId) {
+        for (_, job) in self.rows.iter_mut() {
+            if let Job::Follow { target, .. } = job && *target == old {
+                *target = new;
+            }
+        }
+        for (_, toward) in self.toward.iter_mut() {
+            if toward.object == old {
+                toward.object = new;
+            }
+        }
+    }
     /// The guard `id` goes on with another ward, at the offset it has.
     fn set_ward(&mut self, id: EntityId, next: EntityId) {
         if let Some(Job::Guard { ward, .. }) = self.rows.get_mut(id) {
@@ -258,7 +284,11 @@ impl Scripted {
         self.rows.get(id)
     }
     pub(crate) fn is_warp(&self, id: EntityId) -> bool {
-        !self.a1_special_detouring(id) && matches!(self.rows.get(id), Some(Job::Warp))
+        !self.a1_special_detouring(id) && matches!(self.rows.get(id), Some(Job::Warp | Job::Follow { warp: true, .. }))
+    }
+    /// The warp move `id` goes on as an ordinary one.
+    fn warp_no_more(&mut self, id: EntityId) {
+        self.rows.remove(id);
     }
     pub(crate) fn stand_down(&mut self, id: EntityId) {
         self.rows.insert(id, Job::StandDown);
@@ -300,6 +330,7 @@ impl Scripted {
     pub(crate) fn to_rows(&self) -> Vec<(EntityId, Job)> {
         let Scripted {
             rows,
+            toward: _,          // `toward_rows`
             special_attacks: _, // `a1_special_rows`
             guard_tick: _,      // made and read within one tick
         } = self;
@@ -308,19 +339,29 @@ impl Scripted {
     pub(crate) fn from_rows(rows: Vec<(EntityId, Job)>) -> Option<Scripted> {
         // A scout's explored cells ascend and its radius is a sane size (a
         // forged huge one would stall the destination search).
+        let near = |at: &Vec3| [at.x, at.y, at.z].iter().all(|c| c.abs() <= Fixed::from_int(1_000_000));
         let sane = |j: &Job| match j {
             Job::Scout { radius, explored, .. } => {
                 *radius > Fixed::ZERO && *radius <= Fixed::from_int(1_000_000) && explored.windows(2).all(|w| w[0] < w[1])
             }
             Job::A1Scout(job) => job.valid(),
             // A forged far one would overflow the station's place.
-            Job::Guard { offset, .. } => [offset.x, offset.y, offset.z].iter().all(|c| c.abs() <= Fixed::from_int(1_000_000)),
+            Job::Guard { offset, .. } => near(offset),
+            Job::Follow { offset, rest, .. } => near(offset) && rest.as_ref().is_none_or(near),
             _ => true,
         };
         if !rows.iter().all(|(_, j)| sane(j)) {
             return None;
         }
-        Some(Scripted { rows: Table::from_rows(rows)?, special_attacks: Table::default(), guard_tick: guard::GuardTick::default() })
+        Some(Scripted { rows: Table::from_rows(rows)?, toward: Table::default(), special_attacks: Table::default(), guard_tick: guard::GuardTick::default() })
+    }
+    pub(crate) fn toward_rows(&self) -> Vec<(EntityId, Toward)> {
+        self.toward.iter().map(|(id, t)| (id, *t)).collect()
+    }
+    /// The objects of moves, from a snapshot; `None` unless ascending.
+    pub(crate) fn restore_toward(&mut self, rows: Vec<(EntityId, Toward)>) -> Option<()> {
+        self.toward = Table::from_rows(rows)?;
+        Some(())
     }
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
         h.str("scripted-orders-v1");
@@ -383,6 +424,25 @@ impl Scripted {
                     h.u64(ward.0 as u64);
                     v3(h, offset);
                 }
+                Job::Follow { target, offset, warp, rest } => {
+                    h.u64(12);
+                    h.u64(target.0 as u64);
+                    v3(h, offset);
+                    h.u64(u64::from(*warp));
+                    h.u64(u64::from(rest.is_some()));
+                    if let Some(at) = rest {
+                        v3(h, at);
+                    }
+                }
+            }
+        }
+        if !self.toward.is_empty() {
+            h.str("moves-to-objects");
+            h.u64(self.toward.len() as u64);
+            for (id, Toward { object, at }) in self.toward.iter() {
+                h.u64(u64::from(id.0));
+                h.u64(u64::from(object.0));
+                v3(h, at);
             }
         }
         if !self.special_attacks.is_empty() {
@@ -417,7 +477,8 @@ impl Sim {
             if ramming { self.specials.cancel_fleet_ram(id); }
             self.watchdog.ordered(id);
             self.scripted.special_attacks.remove(id);
-            if matches!(self.scripted.rows.remove(id), Some(Job::Warp)) {
+            self.scripted.toward.remove(id);
+            if matches!(self.scripted.rows.remove(id), Some(Job::Warp | Job::Follow { warp: true, .. })) {
                 self.approach_warp.end(id);
             }
         }
@@ -448,12 +509,14 @@ impl Sim {
             | Order::AttackPoint { units, .. }
             | Order::TacticalAttackPoint { units, .. }
             | Order::MoveWarp { units, .. }
-            | Order::Guard { units, .. } => units,
+            | Order::Guard { units, .. }
+            | Order::Follow { units, .. } => units,
             _ => return false,
         };
         let ids = self.scripted_takers(player, units);
         let ids = match order {
             Order::Guard { ward, .. } => self.guard_takers(player, ids, self.current_ward(*ward)),
+            Order::Follow { target, .. } => ids.into_iter().filter(|id| id != target && self.units.get(*id).is_some_and(|u| u.kind == EntityKind::Craft)).collect(),
             // An unarmed craft drops an attack at a point as it drops one on a unit, and keeps
             // what it was doing.
             Order::SearchAndDestroy { .. } => match self.content.clone() {
@@ -482,7 +545,11 @@ impl Sim {
         }
         // A warp course replacement is evaluated against the ship's current
         // phase. An aligned extension keeps cruising; a turn starts warp-out.
-        if !matches!(order, Order::MoveWarp { .. }) {
+        if matches!(order, Order::MoveWarp { .. }) {
+            for &id in &ids {
+                self.scripted.toward.remove(id);
+            }
+        } else {
             self.clear_scripted(player, &ids);
         }
         for &id in &ids {
@@ -592,6 +659,13 @@ impl Sim {
                     self.scripted.rows.insert(id, Job::Guard { ward, offset });
                 }
             }
+            Order::Follow { target, warp, .. } => {
+                for &id in &ids {
+                    let offset = self.follow_offset(id, *target);
+                    self.set_target(id, None);
+                    self.scripted.rows.insert(id, Job::Follow { target: *target, offset, warp: *warp, rest: None });
+                }
+            }
             _ => return false,
         }
         true
@@ -601,8 +675,14 @@ impl Sim {
         if self.scripted.is_empty() { return; }
         let replaced: Vec<_> = ids.iter().copied()
             // An attack without a target ends with the enemy it is on, as an ordered one does before a queued move.
-            .filter(|&id| matches!(self.scripted.job(id), Some(Job::Patrol { .. } | Job::StandDown)) || self.attacks_without_a_target(id))
+            .filter(|&id| matches!(self.scripted.job(id), Some(Job::Patrol { .. } | Job::StandDown | Job::Follow { .. })) || self.attacks_without_a_target(id))
             .collect();
+        // A follower never gets to the end of its way: it leaves for the new point at once.
+        for &id in &replaced {
+            if matches!(self.scripted.job(id), Some(Job::Follow { .. })) && self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
+                self.set_target(id, None);
+            }
+        }
         self.clear_scripted(player, &replaced);
     }
 
@@ -708,8 +788,10 @@ impl Sim {
             ids.sort_unstable();
             ids.dedup();
         }
-        if ids.is_empty() { return; }
+        if ids.is_empty() && self.scripted.toward.is_empty() { return; }
         let Some(db) = self.content.clone() else { return };
+        self.step_toward();
+        let unplaced = self.settle_follow_places(&db);
         let armada_one = db.profile() == sta_content::Profile::Sta1Classic;
         let (players, rel, unlike) = (self.players.clone(), self.relations.clone(), self.enemy_of_all.clone());
         let dip = crate::relations::Diplomacy::new(&players, &rel).with_unlike(&unlike);
@@ -856,6 +938,7 @@ impl Sim {
                     let seen = seats.then(|| visibility.iter().find(|(p, _)| *p == owner).map_or(&[][..], |(_, ids)| ids.as_slice()));
                     self.step_guard(id, ward, offset, &db, dip, seen);
                 }
+                Job::Follow { target, .. } => self.step_follow(id, target, &unplaced, &db),
                 Job::A1Scout(job) => {
                     let job = self.step_a1_scout(id, pos, owner, has_target, job);
                     self.scripted.rows.insert(id, Job::A1Scout(job));
@@ -977,7 +1060,7 @@ impl Sim {
         if self.scripted.is_empty() {
             return plans;
         }
-        let ids: Vec<EntityId> = self.scripted.rows.iter().filter(|(_, j)| matches!(j, Job::Warp)).map(|(id, _)| id).collect();
+        let ids: Vec<EntityId> = self.scripted.rows.iter().filter(|(_, j)| matches!(j, Job::Warp | Job::Follow { warp: true, .. })).map(|(id, _)| id).collect();
         for id in ids {
             let Some(u) = self.units.get(id) else { continue };
             let Some(goal) = u.target.filter(|_| u.kind == EntityKind::Craft && u.mobile()) else {

@@ -707,7 +707,7 @@ impl OrderKind {
     pub fn of(order: &Order) -> Option<OrderKind> {
         Some(match order {
             // The move-type commands (go, warp, guard, scout, patrol) say the same topic.
-            Order::Move { .. } | Order::MoveWarp { .. } | Order::Guard { .. } | Order::Scout { .. } | Order::Patrol { .. } => OrderKind::Move,
+            Order::Move { .. } | Order::MoveWarp { .. } | Order::Guard { .. } | Order::Follow { .. } | Order::Scout { .. } | Order::Patrol { .. } => OrderKind::Move,
             Order::Stop { .. } | Order::StopKeepingQueue { .. } | Order::StandDown { .. } => OrderKind::Stop,
             // An attack at a point answers as an attack on a unit (the same command and voice topic in Armada II,
             // read from the executable, static).

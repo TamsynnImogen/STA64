@@ -99,7 +99,7 @@ type Shift = (EntityId, (Fixed, Fixed));
 /// A craft's gain in height.
 type Lift = (EntityId, Fixed);
 /// Extra room kept round a solid when steering, units.
-const MARGIN: i32 = 12;
+pub(crate) const MARGIN: i32 = 12;
 
 /// Ticks without progress (the stuck-order watch's) before a craft counts as standing when a push is
 /// shared by speed: 5 s.
@@ -169,7 +169,7 @@ impl Obstacle {
     /// Whether `p` (with `slack`) is within the circle's bounding box: a
     /// cheap test that keeps far-off obstacles out of squared distances,
     /// which overflow past about 46000 units.
-    fn near(&self, p: Vec3, slack: Fixed) -> bool {
+    pub(crate) fn near(&self, p: Vec3, slack: Fixed) -> bool {
         let (c, r) = self.circle;
         let reach = r + slack;
         (p.x - c.x).abs() <= reach && (p.z - c.z).abs() <= reach

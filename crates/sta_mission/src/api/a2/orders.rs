@@ -11,7 +11,7 @@
 //!   counted, so a script that orders a unit in the tick it built it is seen. An
 //!   argument of the wrong shape is a Lua error before anything is queued.
 //! - `Goto` is the engine's GO command (GO_WARP when the bool is true) with a
-//!   path or an object; the trailing `int` is never read. `Stop`, `Attack`,
+//!   path or an object (`Order::Follow`: to wherever it is); the trailing `int` is never read. `Stop`, `Attack`,
 //!   `AI_Attack(unit, object)` are STOP / ATTACK orders; the extra `int` of
 //!   `Stop` and `Attack` is never read. `Mine` is MINE with an object, or
 //!   without a target when the object is absent (nearest node, see `spawn.rs`).
@@ -312,28 +312,21 @@ pub(super) fn nothing() -> mlua::Result<Value> {
     Ok(Value::Nil)
 }
 
-/// `Goto` and `Order::Move`: along the path's points in order, or to the object.
+/// `Goto`: along the path's points in order (`Order::Move`), or to the object, wherever it goes (`Order::Follow`).
 fn goto(lua: &Lua, env: &Env, overload: usize, a: &[P]) -> mlua::Result<Value> {
     let Some(unit) = env.alive(a[0].id()) else { return nothing() };
-    let dest = if overload == 0 {
-        None
-    } else {
+    let warp = a[2].boolean();
+    if overload != 0 {
         // The engine ignores an absent or dying destination object too.
         let Some(target) = env.alive(a[1].id()) else { return nothing() };
-        Some(target.pos)
+        env.order("Goto", unit.id, |units| Order::Follow { units, target: target.id, warp })?;
+        return nothing();
+    }
+    // An absent path name: the engine's lookup is null and nothing happens.
+    let Some(points) = env.find_path(lua, "Goto", a[1].text())? else {
+        env.note_absent("Goto", a[1].text());
+        return nothing();
     };
-    let points = match dest {
-        Some(p) => vec![p],
-        // An absent path name: the engine's lookup is null and nothing happens.
-        None => match env.find_path(lua, "Goto", a[1].text())? {
-            Some(points) => points,
-            None => {
-                env.note_absent("Goto", a[1].text());
-                return nothing();
-            }
-        },
-    };
-    let warp = a[2].boolean();
     for (n, to) in points.into_iter().enumerate() {
         // GO_WARP asks for warp on its first leg (SIM-56); the rest are plain legs.
         if warp && n == 0 {
@@ -488,7 +481,7 @@ fn guard(e: &Env, name: &str, unit: EntityId, ward: EntityId) -> mlua::Result<Va
 
 /// SET_COMMAND `what` from `unit` toward the object `target` (`SetCommandWhatWhoVO`, and
 /// `SetCommandWhatWhoParamVO` for every command that does not read its parameter): the commands
-/// that ignore their target (`engine_command`), the move commands (a move to the object; GO_WARP
+/// that ignore their target (`engine_command`), the move commands (to the object, wherever it goes; GO_WARP
 /// and GO_WARP_SINGLE ask for warp, as `Goto(unit, object, true)` does), ATTACK, GUARD, MINE,
 /// PATROL (between where the unit is and where the object is), SET_RALLY_POINT (the object's
 /// position) and the cargo route ends. BUILD and COLONIZE do nothing with a craft as target. One of
@@ -502,8 +495,10 @@ fn command_toward(e: &Env, name: &str, what: i64, unit: &UnitView, target: &Unit
         return nothing();
     }
     match what {
-        CMD_GO_WARP | CMD_GO_WARP_SINGLE => e.order(name, unit.id, |units| Order::MoveWarp { units, to: target.pos, queue: false, mode: None })?,
-        n if moves(n) => e.order(name, unit.id, |units| Order::Move { units, to: target.pos, queue: false, mode: None })?,
+        n if moves(n) => {
+            let warp = matches!(n, CMD_GO_WARP | CMD_GO_WARP_SINGLE);
+            e.order(name, unit.id, |units| Order::Follow { units, target: target.id, warp })?;
+        }
         CMD_ATTACK => return attack(e, name, unit.id, target.id),
         CMD_GUARD => return guard(e, name, unit.id, target.id),
         CMD_MINE => e.order(name, unit.id, |units| Order::Mine { units, node: target.id })?,

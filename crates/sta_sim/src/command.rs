@@ -262,6 +262,10 @@ pub enum Order {
     /// work and the queue stay. The palette's stop command of the Armada II family gives it with a
     /// [`Self::CancelBuild`] of the item in work, where a stop would drop the whole queue. Appended tag 40.
     StopKeepingQueue { units: Vec<EntityId> },
+    /// A mission script's go command toward an object: to where the object is at any time, at a station until the craft
+    /// is there, behind a ship until another order or the ship's loss; see [`crate::orders`]' `follow`. `warp`: as
+    /// [`Self::MoveWarp`]. Refused from a player. Appended tag 41.
+    Follow { units: Vec<EntityId>, target: EntityId, warp: bool },
 }
 
 /// A manually selected Armada II combat flight pattern.
@@ -1427,6 +1431,7 @@ mod tests {
             (23, Order::Trade { units: u, action: TradeAction::Source(id) }),
             (24, Order::CancelBuild { builder: id, slot: 1, job: BuildQueueId(9) }),
             (25, Order::StopTransport { units: vec![id] }),
+            (41, Order::Follow { units: vec![id], target: id, warp: true }),
         ];
         for (tag, o) in orders {
             let bytes = postcard::to_allocvec(&o).unwrap();

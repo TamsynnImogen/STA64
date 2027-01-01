@@ -79,6 +79,8 @@ pub(crate) enum Post {
     Follow(EntityId),
     Attack(EntityId),
     Move(Vec3),
+    /// A script's go command toward a ship (`crate::orders::follow`).
+    Go(EntityId),
 }
 
 /// A craft sent through a gate, still flying to it.
@@ -355,6 +357,20 @@ impl Transits {
         }
     }
 
+    /// The craft that go after `object` through a gate: on their way to it, and in a queue.
+    pub(crate) fn going_after(&self, object: EntityId) -> Vec<EntityId> {
+        let posts = self.pending.iter().map(|(id, p)| (id, p.post)).chain(self.transits.iter().map(|(id, t)| (id, t.post)));
+        posts.filter(|(_, post)| *post == Some(Post::Go(object))).map(|(id, _)| *id).collect()
+    }
+
+    /// The craft that go after `old` go after `new`, which takes its place.
+    pub(crate) fn replace_goal(&mut self, old: EntityId, new: EntityId) {
+        let posts = self.pending.values_mut().map(|p| &mut p.post).chain(self.transits.values_mut().map(|t| &mut t.post));
+        for post in posts.filter(|post| **post == Some(Post::Go(old))) {
+            *post = Some(Post::Go(new));
+        }
+    }
+
     /// A fresh order for `id` drops the order it carried.
     pub(crate) fn drop_post(&mut self, id: EntityId) {
         self.pending.remove(&id);
@@ -393,6 +409,10 @@ impl Transits {
                 h.fixed(to.x);
                 h.fixed(to.y);
                 h.fixed(to.z);
+            }
+            Some(Post::Go(id)) => {
+                h.u64(4);
+                h.u64(u64::from(id.0));
             }
         };
         let v = |h: &mut Fnv, a: Vec3| {

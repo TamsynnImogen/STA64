@@ -63,12 +63,14 @@ pub(crate) enum CarriedOrder {
     Mine(Option<EntityId>),
     Repair { yard: Option<EntityId>, priority: bool },
     Decommission(Option<EntityId>),
+    /// After a ship: a script's go command.
+    Follow { target: EntityId, warp: bool },
 }
 
 impl CarriedOrder {
     fn target(self) -> Option<EntityId> {
         match self {
-            Self::Attack(id) | Self::Guard(id) => Some(id),
+            Self::Attack(id) | Self::Guard(id) | Self::Follow { target: id, .. } => Some(id),
             Self::Mine(id) | Self::Repair { yard: id, .. } | Self::Decommission(id) => id,
             Self::Move(_) | Self::Warp(_) | Self::Patrol(_) | Self::AttackPoint(_) | Self::SearchAndDestroy | Self::Scout => None,
         }
@@ -84,6 +86,7 @@ impl CarriedOrder {
             Self::Attack(target) => Order::Attack { units, target },
             Self::AttackPoint(at) => Order::AttackPoint { units, at },
             Self::Guard(ward) => Order::Guard { units, ward },
+            Self::Follow { target, warp } => Order::Follow { units, target, warp },
             Self::SearchAndDestroy => Order::SearchAndDestroy { units },
             Self::Scout => Order::Scout { units },
             Self::Mine(node) => Order::Mine { units, node: node.unwrap_or(EntityId::NONE) },
@@ -257,6 +260,7 @@ impl Sim {
         }
         let order = match self.scripted.job(id) {
             Some(Job::Guard { ward, .. }) => Some(CarriedOrder::Guard(*ward)),
+            Some(&Job::Follow { target, warp, .. }) => Some(CarriedOrder::Follow { target, warp: warp && rules.whole_order }),
             Some(Job::SearchAndDestroy) => Some(CarriedOrder::SearchAndDestroy),
             Some(Job::Scout { .. } | Job::A1Scout(_)) => Some(CarriedOrder::Scout),
             // The engine flies a script's patrol as a move along a looped path.

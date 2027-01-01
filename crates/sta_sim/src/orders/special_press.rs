@@ -108,8 +108,9 @@ impl Sim {
     pub(crate) fn go_on_at_impulse(&mut self, id: EntityId) -> bool {
         let ordered = matches!(self.scripted.job(id), Some(Job::Warp));
         if ordered {
-            self.scripted.remove(id);
+            self.scripted.warp_no_more(id);
         }
+        let ordered = ordered || self.follow_at_impulse(id);
         let warping = self.approach_warp.contains(id);
         let fast = self.units.get(id).is_some_and(|u| u.mobile() && u.speed > u.stats.max_speed);
         self.approach_warp.stop(id, fast);

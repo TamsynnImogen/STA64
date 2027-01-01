@@ -97,7 +97,7 @@ pub const MIN_SPACING: i32 = 100;
 pub const A1_SPACING: i32 = 100;
 /// Armada II family: the station offset's length is at least the two radii times this,
 /// 1.25 (read from the executable, static).
-const OFFSET_RADII: Fixed = Fixed::from_bits(5 << 30);
+pub(super) const OFFSET_RADII: Fixed = Fixed::from_bits(5 << 30);
 /// Armada II family: the far point lies this far past the two radii from the ward's centre,
 /// units (read from the executable, static).
 pub(crate) const FAR_MARGIN: i32 = 50;
@@ -110,7 +110,7 @@ const ATTACKER_WINDOW: u64 = TICK_HZ as u64;
 /// Armada II family: the original's move-to-object planning distance, a constant in the
 /// executable, units: farther than this from the far point the guard flies there by the path
 /// planner (read from the executable, static).
-const PLANNING_DISTANCE: i32 = 1000;
+pub(super) const PLANNING_DISTANCE: i32 = 1000;
 /// The class label of the orbital mining station class, whose wards are not circled (the
 /// engine tests that class; read from the executable, static).
 const ORBITAL_MINING_CLASS: &str = "p_mining";
@@ -160,7 +160,7 @@ impl Sim {
     /// The live craft or station that goes on under the log entry of `ward`, however many swaps
     /// later: the oldest one, should several live. Only the Fleet Operations games keep these links
     /// ([`crate::view::RefitRecord`]).
-    fn ward_successor(&self, ward: EntityId) -> Option<EntityId> {
+    pub(super) fn ward_successor(&self, ward: EntityId) -> Option<EntityId> {
         let mut line = vec![ward];
         // Ascending ids, and a result is younger than its source, so one pass follows the whole line.
         for row in self.fleet_ops4.rules.refit_log.values() {
@@ -282,14 +282,20 @@ impl Sim {
             self.scripted.guard_tick.face.push((id, e));
             return;
         }
-        // Keep station: the offset in the ward's facing frame, on the ward's goal while it moves.
-        let anchor = if self.on_plain_move(&w) { w.target.map_or(w_at, |goal| crate::avoid::centre_at(db, w.def, goal, w.heading)) } else { w_at };
-        let turned = crate::group::rotate_offset(offset, w.heading);
-        let station = Vec3 { x: anchor.x + turned.x, y: anchor.y + turned.y, z: anchor.z + turned.z };
+        // The offset in the ward's facing frame.
+        self.keep_station(&u, &w, crate::group::rotate_offset(offset, w.heading), db);
+    }
+
+    /// `u` keeps station at `offset` from `w`, on that craft's goal while it is on a move (module docs).
+    pub(super) fn keep_station(&mut self, u: &Entity, w: &Entity, offset: Vec3, db: &ContentDb) {
+        let (id, ward) = (u.id, w.id);
+        let (u_at, w_at) = (object_centre(db, u), object_centre(db, w));
+        let anchor = if self.on_plain_move(w) { w.target.map_or(w_at, |goal| crate::avoid::centre_at(db, w.def, goal, w.heading)) } else { w_at };
+        let station = Vec3 { x: anchor.x + offset.x, y: anchor.y + offset.y, z: anchor.z + offset.z };
         let point = match self.follower_obstacles() {
             Some((db, obstacles)) => {
                 let group = self.groups.of_entity(id).map(|g| g.id);
-                crate::avoid::goal::guard_station(&db, &obstacles, &u, group, station, self.leader_idle(ward))
+                crate::avoid::goal::guard_station(&db, &obstacles, u, group, station, self.leader_idle(ward))
             }
             None => Some(station),
         };
@@ -303,8 +309,8 @@ impl Sim {
                 }
             }
         }
-        if self.on_plain_move(&w) {
-            let now = Vec3 { x: w_at.x + turned.x, y: w_at.y, z: w_at.z + turned.z };
+        if self.on_plain_move(w) {
+            let now = Vec3 { x: w_at.x + offset.x, y: w_at.y, z: w_at.z + offset.z };
             let ahead = (u_at.x - now.x) * w.heading.0 + (u_at.z - now.z) * w.heading.1;
             if let Some(share) = crate::group::pace::follower_share(ahead, w.stats.path_lead) {
                 let ward_speed = self.groups.of_entity(ward).map_or(w.stats.max_speed, |g| g.min_cruise_speed.min(w.stats.max_speed));

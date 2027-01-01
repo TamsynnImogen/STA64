@@ -198,15 +198,15 @@ fn goto_a_path_moves_through_its_points_in_order_as_the_owner() {
 }
 
 #[test]
-fn goto_an_object_moves_to_its_position_and_ignores_the_trailing_int() {
+fn goto_an_object_goes_after_it_and_ignores_the_trailing_int() {
     let s = scene();
     let (rt, commands) = run(&s, "A2.Goto(a, b, false, 1); A2.Goto(a, s, false, 99)");
     let a = s.ids[0];
     assert_eq!(
         orders(&commands),
         vec![
-            (PlayerId(0), Order::Move { units: vec![a], to: at(100), queue: false, mode: None }),
-            (PlayerId(0), Order::Move { units: vec![a], to: at(300), queue: false, mode: None }),
+            (PlayerId(0), Order::Follow { units: vec![a], target: s.ids[1], warp: false }),
+            (PlayerId(0), Order::Follow { units: vec![a], target: s.ids[2], warp: false }),
         ]
     );
     assert!(rt.unsupported().is_empty());
@@ -223,7 +223,7 @@ fn goto_with_the_warp_flag_is_a_warp_move_on_the_first_leg() {
             (PlayerId(0), Order::MoveWarp { units: vec![a], to: at(10), queue: false, mode: None }),
             (PlayerId(0), Order::Move { units: vec![a], to: at(20), queue: true, mode: None }),
             (PlayerId(0), Order::Move { units: vec![a], to: at(30), queue: true, mode: None }),
-            (PlayerId(0), Order::MoveWarp { units: vec![a], to: at(100), queue: false, mode: None }),
+            (PlayerId(0), Order::Follow { units: vec![a], target: s.ids[1], warp: true }),
         ]
     );
 }
@@ -643,7 +643,7 @@ fn command_calls_map_the_supported_commands_to_orders() {
         orders(&commands),
         vec![
             (PlayerId(0), Order::Attack { units: vec![a], target: b }),
-            (PlayerId(0), Order::Move { units: vec![a], to: at(100), queue: false, mode: None }),
+            (PlayerId(0), Order::Follow { units: vec![a], target: s.ids[1], warp: false }),
             (PlayerId(0), Order::Mine { units: vec![a], node: s.ids[2] }),
             (PlayerId(0), build),
         ]
@@ -665,7 +665,7 @@ fn command_calls_map_the_supported_commands_to_orders() {
     assert_eq!(
         orders(&commands),
         [
-            (PlayerId(0), Order::Move { units: vec![a], to: at(100), queue: false, mode: None }),
+            (PlayerId(0), Order::Follow { units: vec![a], target: s.ids[1], warp: false }),
             (PlayerId(0), Order::Build { builder: a, what: station, at: Some(Vec3::from_f32([7.0, 0.0, 9.0])) }),
         ]
     );
@@ -682,7 +682,7 @@ fn command_calls_map_the_supported_commands_to_orders() {
         [
             (PlayerId(0), Order::Patrol { units: vec![a], points: vec![at(0), at(100)] }),
             (PlayerId(0), Order::Rally { builders: vec![s.ids[2]], at: sta_sim::command::Target::Point(at(100)) }),
-            (PlayerId(0), Order::Move { units: vec![a], to: at(100), queue: false, mode: None }),
+            (PlayerId(0), Order::Follow { units: vec![a], target: s.ids[1], warp: false }),
         ]
     );
     let (_, err) = fails(&s, "A2.SetCommandWhatWhoVO(a, 57, b, false)");
@@ -718,7 +718,7 @@ fn command_calls_give_the_commands_that_ignore_their_target() {
             p0(Order::SearchAndDestroy { units: vec![a] }),
             p0(Order::Repair { units: vec![a], yard: None }),
             p0(Order::Alert { units: vec![a], level: AlertState::Yellow }),
-            p0(Order::MoveWarp { units: vec![a], to: at(100), queue: false, mode: None }),
+            p0(Order::Follow { units: vec![a], target: s.ids[1], warp: true }),
             p0(Order::Autonomy { units: vec![a], kind: AutonomyKind::SpecialWeapon, level: AutonomyLevel::High }),
             p0(Order::Stop { units: vec![a] }),
         ]

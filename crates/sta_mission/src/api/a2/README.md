@@ -582,7 +582,8 @@ constants. Orders are sent as the unit's owner; edits are SCRIPT edits.
 - `Goto(unit, path|object, warp, int)` is GO (GO_WARP when `warp`); the `int`
   is never read. A path is `A2.paths[name]` (host-filled, as for
   `GetDistance`): `Order::Move` to its first point, the rest queued. An object
-  is a snapshot of its position (whether the engine tracks it: not measured).
+  is `Order::Follow`: the unit goes to where the object is now, whatever it does
+  (`sta_sim::orders::follow`; read from the executable, static).
   `warp = true` is `Order::MoveWarp` on the first leg (SIM-56; the sim warps like
   an attack approach when the goal is over 800 away).
 - `Patrol(unit, path)`, `SearchAndDestroy`, `Scout`, `AI_Attack(unit)` (attack
@@ -656,8 +657,8 @@ constants. Orders are sent as the unit's owner; edits are SCRIPT edits.
   carries out without reading a target (STOP, RECREW, GET_REPAIR, DECOMMISSION, SEARCH_AND_DESTROY,
   SCOUT, the three alerts, the six autonomy levels, GET_SUPER_REPAIR) are one table, `api/engine_command.rs`, shared by
   `CommandAllShips`, `SetCommandWhatWhoVO`, `SetCommandWhatWhoParamVO` and Roots' `giveOrder`.
-  `SetCommandWhatWhoVO` also takes GO_SINGLE (as GO) and GO_WARP / GO_WARP_SINGLE (a move to the
-  object that asks for warp, as `Goto(unit, object, true)`). `CommandAllShips` with MINE gives
+  `SetCommandWhatWhoVO` also takes GO_SINGLE (as GO) and GO_WARP / GO_WARP_SINGLE (going
+  to the object and asking for warp, as `Goto(unit, object, true)`). `CommandAllShips` with MINE gives
   each craft MINE without a node (the freighter picks its own). What the other commands are without
   a target is in the same module (#2942); the engine's own commands are counted and give no order.
 - `SetAngularVelocity` sends `Edit::Spin`, three rates for a craft not under power

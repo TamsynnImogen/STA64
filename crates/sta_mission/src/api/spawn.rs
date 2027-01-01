@@ -478,6 +478,10 @@ fn dispatch(c: &mut Ctx, actor: EntityRef, action: EntityAction) -> bool {
         EntityAction::Order(intent) => match intent {
             OrderIntent::Move { to, queue } => c.order(id, |units| Order::Move { units, to, queue, mode: None }),
             OrderIntent::MoveWarp { to, queue } => c.order(id, |units| Order::MoveWarp { units, to, queue, mode: None }),
+            OrderIntent::Follow { target, warp } => match target.id() {
+                Some(target) => c.order(id, |units| Order::Follow { units, target, warp }),
+                None => false,
+            },
             // As `Goto` along a path: the first leg asks for warp under GO_WARP, the rest queue.
             OrderIntent::Path { points, warp } => points.into_iter().enumerate().all(|(n, to)| {
                 if warp && n == 0 {
