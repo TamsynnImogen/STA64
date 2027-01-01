@@ -12,5 +12,5 @@
 - [ ] A computer player's idle freighter in a skirmish: the original sends one with damage or few crew to a yard before it mines again (read from the executable, static); STA64 mines at once.
 - [ ] A special-forces ship in an ordinary (non-strike) fleet of the computer player leaves the fleet in STA64; the original keeps it (read from the executable, static).
 - [ ] Fleet Operations 3: whether its hook's terrain artillery asks sight of a commanded target is not read; Fleet Operations 4 and Roots use the stock hit tests, which do not (`sta_sim::specials::rules`).
-- [ ] A match with fog and shroud both off: the original marks every node as seen for every team (read from the executable, static), so a freighter picks the nearest of all. The sim is not told of the setting (it is the client's, not in `GameOptions`) and counts only nodes the team's own sensors have covered.
+- [x] A match with fog and shroud both off: the original marks every node as seen for every team (read from the executable, static), so a freighter picks the nearest of all. The sim is not told of the setting (it is the client's, not in `GameOptions`) and counts only nodes the team's own sensors have covered.
 - [ ] Armada I: whether a script's order stands against the computer player's in the same update is not read; the computer player's wins (`sta_ai::skirmish::rules`).

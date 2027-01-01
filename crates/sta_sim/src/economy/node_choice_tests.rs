@@ -378,6 +378,28 @@ fn a_human_freighter_skips_a_node_only_an_ally_has_seen() {
     assert_eq!(node_of(&sim, f), Some(seen));
 }
 
+/// A match without fog and shroud, in the setup a game starts with: no seat has to find a node first.
+#[test]
+fn with_all_nodes_seen_a_human_freighter_takes_the_nearest_of_all() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for all in [false, true] {
+            let mut sim = game(content(profile, |_| {}));
+            spawn(&mut sim, "fx_station", HUMAN, v(3000, 0));
+            let unseen = spawn(&mut sim, "fx_moon", NEUTRAL, v(-700, 0));
+            let seen = spawn(&mut sim, "fx_moon", NEUTRAL, v(1700, 0));
+            let f = spawn(&mut sim, "fx_miner", HUMAN, v(0, 0));
+            let options = crate::setup::GameOptions { all_nodes_seen: all, ..Default::default() };
+            sim.match_switches = crate::match_switches::MatchSwitches::of(&options, sim.content.as_ref().unwrap());
+            sim.step(&[]);
+            assert!(mine_anywhere(&mut sim, HUMAN, f));
+            assert_eq!(node_of(&sim, f), Some(if all { unseen } else { seen }), "{profile:?}");
+            let db = sim.content.clone();
+            let restored = Sim::from_snapshot(&sim.snapshot(), db).unwrap();
+            assert_eq!(restored.match_switches, sim.match_switches);
+        }
+    }
+}
+
 #[test]
 fn fleet_operations_also_counts_a_node_a_higher_seat_has_seen() {
     let (mut sim, f, unseen, _) = unseen_setup(Profile::Fo4);

@@ -7,6 +7,10 @@
 //! - Automatic special weapons off: nothing sets a craft's special-weapon autonomy after its class
 //!   defaults, neither the player's buttons and scripts nor the step that gives a computer
 //!   player's craft the high level (read from the executable, static).
+//!
+//! With them, what a match without fog and shroud changes in the simulation (`GameOptions::all_nodes_seen`):
+//! every resource node counts as seen by every seat (read from the executable, static), so a freighter that
+//! picks for itself picks from all.
 
 use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, Profile, def::FerengiRole};
@@ -15,12 +19,13 @@ use crate::Sim;
 use crate::command::AutonomyKind;
 use crate::setup::GameOptions;
 
-/// Which of the two options are off, as they count for the match's content. Set at the start and
-/// never changed; the default is a match with both on.
+/// Which of the options are not at their default, as they count for the match's content. Set at the start and
+/// never changed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MatchSwitches {
     pub ferengi_off: bool,
     pub auto_specials_off: bool,
+    pub all_nodes_seen: bool,
 }
 
 impl MatchSwitches {
@@ -36,7 +41,7 @@ impl MatchSwitches {
         if !Self::offered(content.profile()) {
             return Self::default();
         }
-        MatchSwitches { ferengi_off: !options.ferengi, auto_specials_off: !options.auto_special_weapons }
+        MatchSwitches { ferengi_off: !options.ferengi, auto_specials_off: !options.auto_special_weapons, all_nodes_seen: options.all_nodes_seen }
     }
 
     /// Whether a saved record can belong to a match on `content`.
@@ -70,14 +75,17 @@ impl Sim {
         }
     }
 
-    /// A marker only where an option is off, so a match with both on keeps its digest.
+    /// A marker only where an option is not at its default, so a match with the defaults keeps its digest.
     pub(crate) fn hash_match_switches(&self, hash: &mut crate::world::Fnv) {
-        let MatchSwitches { ferengi_off, auto_specials_off } = self.match_switches;
+        let MatchSwitches { ferengi_off, auto_specials_off, all_nodes_seen } = self.match_switches;
         if ferengi_off {
             hash.str("match-ferengi-off");
         }
         if auto_specials_off {
             hash.str("match-auto-specials-off");
+        }
+        if all_nodes_seen {
+            hash.str("match-all-nodes-seen");
         }
     }
 }

@@ -784,12 +784,14 @@ impl SetupDraft {
             PlayerSetup { id, team: TeamId(team), race, control: seat.control.control() }
         }).collect();
         players.sort_by_key(|player| player.id);
+        let mut options = self.options.clone();
+        options.all_nodes_seen = self.fog == SetupFog::Neither;
         Some(GameSetup {
             seed: self.seed,
             map: map.def.clone(),
             content: data.content.clone(),
             players,
-            options: self.options.clone(),
+            options,
         })
     }
 

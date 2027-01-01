@@ -526,6 +526,10 @@ fn fog_choice_carries_into_launch_and_defaults_restore_settings() {
     assert!(draft(&app).random_placement);
     press(&mut app, Act::Launch);
     assert_eq!(app.world().resource::<Seen>().fog, [SetupFog::FogOnly]);
+    for fog in [SetupFog::Both, SetupFog::FogOnly, SetupFog::ShroudOnly, SetupFog::Neither] {
+        let setup = SetupDraft { fog, ..draft(&app).clone() }.to_setup(app.world().resource::<ScreenData>()).unwrap();
+        assert_eq!(setup.options.all_nodes_seen, fog == SetupFog::Neither, "the simulation is told of a match without both");
+    }
     press(&mut app, Act::DefaultOptions);
     assert_eq!(draft(&app).fog, SetupFog::Both);
     assert!(!draft(&app).random_placement);

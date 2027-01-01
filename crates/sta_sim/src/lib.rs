@@ -257,7 +257,7 @@ pub struct Sim {
     /// The match option "warp allowed" is off for this match (#1102): set at the start from
     /// `GameOptions::allow_warp` under the profile it counts for, never changed afterwards.
     match_warp_off: bool,
-    /// The match options "Ferengi" and "automatic special weapons" that are off (`match_switches`).
+    /// The match options "Ferengi", "automatic special weapons" and "all nodes seen" (`match_switches`).
     match_switches: match_switches::MatchSwitches,
     /// The match's map depth, which picks the Armada II family combat height band
     /// (`GameOptions::map_depth`): set at the start under the profile it counts for, never
@@ -1557,6 +1557,9 @@ impl Sim {
         // The Armada II family's freighters pick only nodes their team has seen (`economy::node_choice`).
         if self.content.as_deref().is_some_and(economy::picks_in_step) {
             self.economy.record_seen(&sight.own, &self.units);
+            if self.match_switches.all_nodes_seen {
+                self.economy.mark_all_seen(&self.units, &self.players);
+            }
         }
         let map = self.nav.sight.sight_map();
         TickOutput { view: Arc::new(self.build_view_with(sight, map)), events: std::mem::take(&mut self.events) }

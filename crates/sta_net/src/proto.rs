@@ -175,7 +175,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// seat the host dropped.
 /// 125 appends `Edit::AddWeapon`, tag 82, a weapon a mission script adds to a craft.
 /// 126 appends `Edit::Spin`, tag 83, the three turn rates a mission script gives a craft.
-/// 127 appends `Order::Follow`, tag 41, a mission script's go command toward an object.
+/// 127 appends `Order::Follow`, tag 41, a mission script's go command toward an object, and the match
+/// option `GameOptions::all_nodes_seen`.
 pub const PROTOCOL_VERSION: u16 = 127;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
@@ -2126,6 +2127,7 @@ mod tests {
                 options.unit_cost_percent = 125;
                 options.ferengi = false;
                 options.auto_special_weapons = false;
+                options.all_nodes_seen = true;
                 options.armada_one_diplomacy = Some(sta_sim::setup::ArmadaOneDiplomacy::Teams);
                 options
             },
@@ -2542,7 +2544,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0x2cef_f8ba_b362_15d7;
+    const GOLDEN: u64 = 0xf5e0_75cc_dc85_96a6;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.
@@ -3351,6 +3353,7 @@ mod tests {
         let set = [
             |o: &mut GameOptions| o.ferengi = false,
             |o: &mut GameOptions| o.auto_special_weapons = false,
+            |o: &mut GameOptions| o.all_nodes_seen = true,
             |o: &mut GameOptions| o.starting_resources = sta_content::StartingResources::Unlimited,
         ];
         for change in set {

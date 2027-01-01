@@ -65,7 +65,7 @@ fn both_options_are_on_by_default_and_count_only_in_the_armada_ii_family() {
     for profile in Profile::ALL {
         let counts = FAMILY.contains(&profile);
         let sim = Sim::from_setup(&setup(&db(profile), off()));
-        assert_eq!(sim.match_switches(), MatchSwitches { ferengi_off: counts, auto_specials_off: counts }, "{profile:?}");
+        assert_eq!(sim.match_switches(), MatchSwitches { ferengi_off: counts, auto_specials_off: counts, all_nodes_seen: false }, "{profile:?}");
         assert_eq!(Sim::from_setup(&setup(&db(profile), default.clone())).match_switches(), MatchSwitches::default());
     }
     // Options written before the fields existed read as on.

@@ -56,7 +56,7 @@ fn a_follower_goes_after_a_ship_that_took_a_gate() {
         sim.step(&[go(vec![id], lead), go(vec![lead], gate)]);
         assert_eq!(step_through(&mut sim, HZ * 200), [lead], "{profile:?}: only the ship that was sent there");
         assert!(follows(&sim, id), "{profile:?}: the command stays");
-        let (a, b) = (pos(&sim, lead), pos(&sim, id));
-        assert!((a.0 - b.0).hypot(a.1 - b.1) < 600.0, "{profile:?}: {b:?} is not at {a:?}");
+        let apart = super::super::flat_distance(sim.unit(lead).unwrap().pos, sim.unit(id).unwrap().pos).to_f32();
+        assert!(apart < 600.0, "{profile:?}: {apart} away");
     }
 }
