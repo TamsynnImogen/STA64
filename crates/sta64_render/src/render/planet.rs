@@ -261,7 +261,8 @@ impl Plugin for PlanetPlugin {
             .init_resource::<CityRaces>()
             .add_systems(Update, (add_surface_systems(), place_glows))
             .add_systems(Update, (turn_clouds, wobble_clouds).after_weak(crate::render::profile::ProfileKey).distributive_run_if(resource_exists::<crate::clock::AnimClock>))
-            .add_systems(Update, colony_systems())
+            // After the units' view has taken planets off the screen: one that goes gets no new layers.
+            .add_systems(Update, colony_systems().after(crate::app::GameSet::Interpolate))
             .add_systems(PostUpdate, update.after(TransformSystems::Propagate));
     }
 }
@@ -1167,12 +1168,12 @@ fn update_cities(
                         .id();
                     state.layers.push(CityLayer { material, entity, alloc: None, shown: None });
                 }
-                commands.entity(parent).try_insert(state);
+                commands.entity(parent).insert(state);
             } else if state.is_some() {
                 // A planet without the two ground meshes draws no cities, but the engine eases its drawn race and
                 // population all the same (on every planet with a team, whatever it draws); its clouds are tinted
                 // by them.
-                commands.entity(parent).try_insert(PlanetCities { layers: Vec::new(), drawn: Drawn::default(), seen: false, painted: None });
+                commands.entity(parent).insert(PlanetCities { layers: Vec::new(), drawn: Drawn::default(), seen: false, painted: None });
             }
             continue;
         };
