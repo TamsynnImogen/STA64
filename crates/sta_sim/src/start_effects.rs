@@ -10,7 +10,8 @@
 //! - **Expiry.** A hidden object with `autoExpireTime` (else `lifeTimer`) removes
 //!   itself that many seconds after it appears. Under Fo4 (Roots) a visible
 //!   object of class `latinum` with `lifeTimer` does too (Roots' engine change;
-//!   read from the executable, static).
+//!   read from the executable, static). An ion storm no weapon made goes at the end of its life
+//!   (`specials::storms`).
 //!   Authored ReplaceWeapon ODFs use the shared replacement runtime. This
 //!   scheduler also retains the original startup behavior for synthetic rules
 //!   which do not supply the native options.
@@ -109,7 +110,7 @@ impl StartEffects {
     }
 
     /// Move the pending expiry of `id` to `at`; false when it has none.
-    fn move_expiry(&mut self, id: EntityId, at: Tick) -> bool {
+    pub(crate) fn move_expiry(&mut self, id: EntityId, at: Tick) -> bool {
         if !self.rows.iter().any(|r| r.id == id && r.act == Act::Expire) {
             return false;
         }
@@ -122,6 +123,11 @@ impl StartEffects {
     /// something else times.
     pub(crate) fn drop_expiry(&mut self, id: EntityId) {
         self.rows.retain(|r| r.id != id || r.act != Act::Expire);
+    }
+
+    /// The objects with a pending expiry and the tick of it.
+    pub(crate) fn expiries(&self) -> impl Iterator<Item = (EntityId, Tick)> + '_ {
+        self.rows.iter().filter(|r| r.act == Act::Expire).map(|r| (r.id, r.at))
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -226,6 +232,8 @@ impl Sim {
         let Some(def) = db.unit(u.def) else { return };
         if crate::combat::a1_area_cannon::is_area_hazard(&db, def) {
             self.start_effects.expire(id, self.clock.saturating_add(def.life.unwrap_or(1).max(1)));
+        } else if let Some(life) = crate::specials::placed_storm_life(&db, def) {
+            self.start_effects.expire(id, self.clock.saturating_add(life));
         } else if expires_by_class(&db, def) {
             // The ball's update counts down before it tests, so it goes in its `life`-th update
             // (a row due at `clock` runs in the next step); one without a positive `lifeTimer`
@@ -242,6 +250,7 @@ impl Sim {
         for (i, hp) in def.hardpoints.iter().enumerate().take(256) {
             self.schedule_replacement(&db, id, i, hp.weapon.key);
         }
+        self.close_overlapped_storms(&db, id);
     }
 
     /// The utritium balls their class's `lifeTimer` expires and the updates each has left, in no order. A ball a

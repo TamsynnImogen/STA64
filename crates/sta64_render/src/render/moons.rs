@@ -17,12 +17,19 @@
 //! itself, a `scrap`-class resource, not the marker. Nothing here is named
 //! after a resource, so mods with other triggers or more variants work
 //! unchanged.
+//!
+//! A mined moon shows what is left of it ([`ResourceShare`]): it shrinks, and its glow shell darkens.
 
 use std::collections::HashMap;
 
+use bevy::mesh::MeshTag;
 use bevy::prelude::*;
-use sta_content::{ContentDb, ContentKey, OdfIndex, UnitDef};
+use sta_content::{ContentDb, ContentKey, OdfIndex, Profile, UnitDef};
 use sta_vfs::Vfs;
+
+use crate::render::fog_objects::GhostLight;
+use crate::render::rock::{MoonKind, MoonPart};
+use crate::sim_link::{ContentRes, SimEntities, SimLink};
 
 /// The moon variants each marker definition can turn into, read once per
 /// definition from the weapon ODFs.
@@ -68,9 +75,200 @@ pub fn variants_of(
     })
 }
 
+/// Whether a resource moon shows the share of its resource that is left, by its size and its glow.
+fn moons_show_their_share(profile: Profile) -> bool {
+    match profile {
+        // Read from the executable, static; the size of a mined moon and its glow are not measured.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Not read: interim, the full size and glow.
+        Profile::Sta1Classic => false,
+        // STA64's own choice.
+        Profile::Native => false,
+    }
+}
+
+/// The share (0 to 1) of its resource a moon has left, on the entity drawn for it.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct ResourceShare(pub f32);
+
+impl ResourceShare {
+    /// The scale the moon is drawn at: half its size when nothing is left (read from the executable, static).
+    pub fn scale(self) -> f32 {
+        0.5 + 0.5 * self.0
+    }
+
+    /// The tag on the glow shell's mesh: the factor on its linear light (see `hulls.wesl`), which scales the displayed
+    /// colour by the share. Never the bits of zero, which mean no factor.
+    fn tag(self) -> MeshTag {
+        MeshTag::new(self.0.powf(2.2).max(1.0e-6).to_bits())
+    }
+}
+
+/// Keep the [`ResourceShare`] of every drawn moon (`classLabel = scrap` with a resource) at what the sim says.
+pub(crate) fn follow_shares(mut commands: Commands, link: Res<SimLink>, content: Res<ContentRes>, map: Res<SimEntities>, mut shares: Query<&mut ResourceShare>) {
+    if !moons_show_their_share(content.0.profile()) {
+        return;
+    }
+    for node in link.nodes() {
+        let Some(&e) = map.0.get(&node.entity) else { continue };
+        if !link.curr().unit(node.entity).and_then(|u| content.0.unit(u.def)).is_some_and(|d| d.class.0.eq_ignore_ascii_case("scrap")) {
+            continue;
+        }
+        let (left, start) = (node.amount.to_f32(), node.start.to_f32());
+        let now = ResourceShare(if node.infinite || start <= 0.0 { 1.0 } else { (left / start).clamp(0.0, 1.0) });
+        match shares.get_mut(e) {
+            Ok(mut was) => {
+                was.set_if_neq(now);
+            }
+            Err(_) => {
+                commands.entity(e).try_insert(now);
+            }
+        }
+    }
+}
+
+/// Darken the glow shell of each moon with its share (rule: read from the executable, static). A moon out of sight has
+/// the tags of its still copy (`fog_objects::tag_ghost_meshes`), which are left alone. Every frame, over the few moon
+/// parts: the still copy's end takes the tags off again, and the shell gets its own back in the next frame.
+pub(crate) fn darken_shells(
+    mut commands: Commands,
+    shares: Query<&ResourceShare, Without<GhostLight>>,
+    parents: Query<&ChildOf>,
+    parts: Query<(Entity, &MoonPart, Option<&MeshTag>)>,
+) {
+    for (e, part, tag) in &parts {
+        if part.kind != MoonKind::Shell {
+            continue;
+        }
+        let Some(share) = parents.iter_ancestors(e).find_map(|a| shares.get(a).ok()) else { continue };
+        let want = share.tag();
+        // A whole moon needs no tag.
+        if tag.map_or(share.0 < 1.0, |t| t.value != want.value) {
+            commands.entity(e).try_insert(want);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sta_sim::EntityId;
+
+    /// One view with fixed resource nodes: `(id, amount, start, infinite)`.
+    struct Mined(std::sync::Arc<sta_sim::WorldView>, Vec<(u32, i32, i32, bool)>);
+    impl sta_sim::source::WorldSource for Mined {
+        sta_sim::stateless_source!(movement_plan path_debug placement_edits production_view cargo_view recycle_view system_view weapon_waits impulse_caps snapshot);
+        fn step(&mut self, _: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
+            sta_sim::TickOutput { view: self.0.clone(), events: Vec::new() }
+        }
+        fn view(&self) -> std::sync::Arc<sta_sim::WorldView> {
+            self.0.clone()
+        }
+        fn node_view(&self) -> Vec<sta_sim::economy::view::NodeView> {
+            let n = sta_sim::Fixed::from_int;
+            self.1
+                .iter()
+                .map(|&(id, amount, start, infinite)| sta_sim::economy::view::NodeView { entity: EntityId(id), resource: 0, amount: n(amount), start: n(start), infinite })
+                .collect()
+        }
+    }
+
+    fn unit(id: u32, def: ContentKey) -> sta_sim::UnitView {
+        use sta_sim::Fixed;
+        sta_sim::UnitView {
+            id: EntityId(id),
+            def,
+            owner: sta_sim::world::NEUTRAL,
+            pos: sta_sim::Vec3::ZERO,
+            heading: (Fixed::ZERO, Fixed::ONE),
+            speed: Fixed::ZERO,
+            hull: [Fixed::from_int(100); 2],
+            shields: [[Fixed::ZERO; 2]; 4],
+            crew: None,
+            energy: None,
+            autonomy: None,
+            flags: sta_sim::view::UnitFlags::default(),
+            progress: None,
+        }
+    }
+
+    /// A mined moon is drawn smaller, down to half its size, and its shell darker; a whole or endless moon and a
+    /// resource cloud are not touched, and Armada I and Native keep every moon whole.
+    #[test]
+    fn a_mined_moon_shrinks_and_its_glow_shell_darkens() {
+        use crate::clock::{AnimClock, ClockMode};
+        for (profile, shown) in [
+            (Profile::Sta1Classic, false),
+            (Profile::Sta2Classic, true),
+            (Profile::Fo3, true),
+            (Profile::FleetOps4, true),
+            (Profile::Fo4, true),
+            (Profile::Native, false),
+        ] {
+            let db = ContentDb::builder().profile(profile).unit(UnitDef::new("t_moon", "scrap")).unit(UnitDef::new("t_cloud", "latinum")).build().unwrap();
+            let (moon, cloud) = (db.key("t_moon").unwrap(), db.key("t_cloud").unwrap());
+            let view = sta_sim::WorldView { units: vec![unit(1, moon), unit(2, moon), unit(3, moon), unit(4, moon), unit(5, cloud)], ..default() };
+            // Half left, nothing left, whole, endless, and a half-empty cloud.
+            let nodes = vec![(1, 50, 100, false), (2, 0, 100, false), (3, 100, 100, false), (4, 10, 100, true), (5, 50, 100, false)];
+            let source = Mined(std::sync::Arc::new(view), nodes);
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins)
+                .insert_resource(SimLink::new(Box::new(source), Box::new(sta_sim::command::LocalRouter::new()), sta_sim::PlayerId::BENCH))
+                .insert_resource(AnimClock::new(ClockMode::Bench { step: 0.0 }, 0))
+                .insert_resource(ContentRes(std::sync::Arc::new(db)))
+                .init_resource::<SimEntities>()
+                .add_systems(Update, (follow_shares, crate::render::units::place, darken_shells).chain());
+            let mut drawn = Vec::new();
+            for id in 1..=5 {
+                let root = app.world_mut().spawn((crate::sim_link::SimEntity(EntityId(id)), Transform::IDENTITY)).id();
+                let pivot = app.world_mut().spawn((Transform::IDENTITY, ChildOf(root))).id();
+                let [shell, rock] = [MoonKind::Shell, MoonKind::Rock]
+                    .map(|kind| app.world_mut().spawn((MoonPart { source: Handle::default(), kind }, Transform::IDENTITY, ChildOf(pivot))).id());
+                app.world_mut().resource_mut::<SimEntities>().0.insert(EntityId(id), root);
+                drawn.push((root, shell, rock));
+            }
+            app.update();
+            app.update();
+            let scale = |i: usize| app.world().get::<Transform>(drawn[i].0).unwrap().scale;
+            let glow = |i: usize| app.world().get::<MeshTag>(drawn[i].1).map(|t| f32::from_bits(t.value));
+            let [half, gone] = if shown { [0.75, 0.5] } else { [1.0, 1.0] };
+            assert_eq!([scale(0), scale(1)], [Vec3::splat(half), Vec3::splat(gone)], "{profile:?}");
+            if shown {
+                assert!((glow(0).unwrap() - 0.5f32.powf(2.2)).abs() < 1e-6, "{profile:?}: half the displayed colour");
+                assert!(glow(1).is_some_and(|g| g > 0.0 && g < 1e-3), "{profile:?}: dark, and not the tag that means none");
+            } else {
+                assert_eq!([glow(0), glow(1)], [None, None], "{profile:?}");
+            }
+            for i in 2..5 {
+                assert_eq!((scale(i), glow(i)), (Vec3::ONE, None), "{profile:?}: object {}", i + 1);
+            }
+            assert!(drawn.iter().all(|d| app.world().get::<MeshTag>(d.2).is_none()), "{profile:?}: the rock keeps its light");
+            // In sight again after a still copy, whose end took every tag off: the shell is dark again, the share unchanged.
+            app.world_mut().entity_mut(drawn[0].1).remove::<MeshTag>();
+            app.update();
+            app.update();
+            let back = app.world().get::<MeshTag>(drawn[0].1).map(|t| f32::from_bits(t.value));
+            assert_eq!(back.is_some_and(|g| (g - 0.5f32.powf(2.2)).abs() < 1e-6), shown, "{profile:?}: the tag comes back");
+        }
+    }
+
+    /// A moon's own size replaces a script's scale, as every class that scales itself does.
+    #[test]
+    fn a_moon_scale_wins_over_a_script_scale() {
+        use crate::clock::{AnimClock, ClockMode};
+        let n = sta_sim::Fixed::from_int;
+        let mut view = sta_sim::WorldView { units: vec![unit(1, ContentKey::NONE)], ..default() };
+        view.appearance.script_scales.push((EntityId(1), [n(2), n(2), n(2)]));
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(SimLink::new(Box::new(Mined(std::sync::Arc::new(view), Vec::new())), Box::new(sta_sim::command::LocalRouter::new()), sta_sim::PlayerId::BENCH))
+            .insert_resource(AnimClock::new(ClockMode::Bench { step: 0.0 }, 0))
+            .add_systems(Update, crate::render::units::place);
+        let moon = app.world_mut().spawn((crate::sim_link::SimEntity(EntityId(1)), ResourceShare(0.5), Transform::IDENTITY)).id();
+        app.update();
+        assert_eq!(app.world().get::<Transform>(moon).unwrap().scale, Vec3::splat(0.75));
+    }
+
 
     fn db() -> (ContentDb, ContentKey) {
         let mut marker = UnitDef::new("trigger_dilithium", "craft");

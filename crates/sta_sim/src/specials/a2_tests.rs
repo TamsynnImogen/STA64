@@ -536,6 +536,84 @@ fn a_shrinking_ion_storm_does_no_harm() {
     assert!(hull[0] > hull[20], "damage while growing and holding");
 }
 
+/// A storm weapon and its storm: four counts, radius 75, holding for `hold` steps. Invented values.
+fn storm_db(profile: Profile, hold: u64) -> ContentDb {
+    use sta_content::stock_special::{FieldKind, Hazard, StockSpecial, StormGrowth};
+    let mut project = special("launch_storm", A2Effect::Stock(StockSpecial::Field {
+        kind: FieldKind::IonStorm, growth: 0, shrink: 0, scale: Fixed::ONE,
+    }), A2Target::Point, false);
+    project.stock_object = Some("storm_fixture".into());
+    let mut field = UnitDef::new("storm_fixture", "ionstorm_obj");
+    field.special_hazard = Some(Hazard { radius: fixed(75), damage: fixed(60), lifetime: hold, storm: Some(StormGrowth::new(Some(4.0), None)) });
+    ContentDb::builder().profile(profile)
+        .unit(ship("caster", &["launch_storm"])).unit(ship("target", &[])).unit(field)
+        .weapon(project).build().unwrap()
+}
+
+/// A new ion storm makes the storms whose centre it covers shrink at once, whoever made them; one further away holds
+/// on. Not in Armada I, whose rule is not read.
+#[test]
+fn a_new_ion_storm_closes_the_storms_it_covers() {
+    for (profile, closes) in [(Profile::Sta2Classic, true), (Profile::Fo3, true), (Profile::FleetOps4, true), (Profile::Fo4, true), (Profile::Native, true), (Profile::Sta1Classic, false)] {
+        for placed in [false, true] {
+            let mut sim = setup(storm_db(profile, 600));
+            let casters = [0; 3].map(|x| spawn(&mut sim, "caster", 0, x));
+            let storm = sim.content().unwrap().key("storm_fixture").unwrap();
+            let far = Vec3 { z: fixed(80), ..pos(50) };
+            let near = pos(100);
+            if placed {
+                for at in [far, near] {
+                    sim.spawn_def(storm, crate::world::NEUTRAL, at, (Fixed::ONE, Fixed::ZERO)).unwrap();
+                }
+            } else {
+                sim.step(&[cast(0, casters[0], 0, Target::Point(far))]);
+                sim.step(&[cast(0, casters[1], 0, Target::Point(near))]);
+            }
+            for _ in 0..20 { sim.step(&[]); }
+            let standing = |sim: &Sim| -> Vec<Vec3> { sim.view().units.iter().filter(|u| u.def == storm).map(|u| u.pos).collect() };
+            assert_eq!(standing(&sim).len(), 2, "{profile:?}: the two do not cover each other");
+            sim.step(&[cast(0, casters[2], 0, Target::Point(pos(50)))]);
+            for _ in 0..20 { sim.step(&[]); }
+            let left = standing(&sim);
+            assert!(left.contains(&far) && left.contains(&pos(50)), "{profile:?}, placed {placed}: {left:?}");
+            assert_eq!(left.contains(&near), !closes, "{profile:?}, placed {placed}: {left:?}");
+        }
+    }
+}
+
+/// An ion storm that no weapon made grows, harms, shrinks and goes like a weapon's, also over a save. In Armada I,
+/// whose rule is not read, it stands and does nothing.
+#[test]
+fn a_placed_ion_storm_runs_the_life_of_a_storm() {
+    for (profile, lives) in [(Profile::Sta2Classic, true), (Profile::Fo3, true), (Profile::FleetOps4, true), (Profile::Fo4, true), (Profile::Native, true), (Profile::Sta1Classic, false)] {
+        let mut sim = setup(storm_db(profile, 5));
+        let target = spawn(&mut sim, "target", 1, 100);
+        let storm = spawn(&mut sim, "storm_fixture", 0, 100);
+        let full = sim.view().unit(target).unwrap().hull[0];
+        let (mut scales, mut hulls) = (Vec::new(), Vec::new());
+        for step in 0..30 {
+            if step == 4 {
+                let content = sim.content.clone();
+                sim = Sim::from_snapshot(&sim.snapshot(), content).unwrap();
+            }
+            let view = sim.step(&[]).view;
+            if view.unit(storm).is_none() {
+                break;
+            }
+            scales.push(view.appearance.model_scale(storm).map(|s| s.to_f32() as i32));
+            hulls.push(view.unit(target).unwrap().hull[0]);
+        }
+        if !lives {
+            assert_eq!((scales, sim.view().unit(target).unwrap().hull[0]), (vec![None; 30], full), "{profile:?}");
+            continue;
+        }
+        let want: Vec<_> = [2, 3, 4, 4, 4, 4, 4, 4, 3, 2, 1, 1].map(Some).to_vec();
+        assert_eq!(scales, want, "{profile:?}");
+        assert!(hulls[8] < hulls[0] && hulls[0] < full, "{profile:?}: harm while it grows and holds: {hulls:?}");
+        assert!(hulls[9..].iter().all(|h| *h == hulls[9]), "{profile:?}: none while it shrinks: {hulls:?}");
+    }
+}
+
 #[test]
 fn a_raised_nebula_holds_the_craft_inside_it() {
     use sta_content::stock_special::{FieldKind, Hazard, StockSpecial};
@@ -558,6 +636,12 @@ fn a_raised_nebula_holds_the_craft_inside_it() {
     let inside = sim.nebula_contents();
     assert!(inside.contains(caster) && inside.contains(near));
     assert!(!inside.contains(far));
+    // The view lists the creator at its cloud, for its light, until the cloud ends.
+    let rows = sim.view().appearance.nebula_creators.clone();
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].weapon, rows[0].owner, rows[0].at), (sim.content().unwrap().key("raise_gas").unwrap(), PlayerId(0), sim.unit(caster).unwrap().pos));
+    while sim.clock < rows[0].ends { sim.step(&[]); }
+    assert!(sim.view().appearance.nebula_creators.is_empty(), "gone with its cloud");
 }
 
 #[test]
@@ -1755,6 +1839,50 @@ fn the_view_names_the_craft_each_aura_reaches() {
     assert!(has(friend, AuraKind::Weapons, kb) && has(friend, AuraKind::Sensors, kj), "{rows:?}");
     assert!(rows.iter().all(|r| r.unit != far && r.unit != enemy), "out of reach or not allied: {rows:?}");
     assert!(rows.windows(2).all(|w| (w[0].unit, w[0].kind) < (w[1].unit, w[1].kind)), "sorted, one row per craft and kind");
+}
+
+/// The view names the object whose own speed boost runs, a station too, and the craft a psionic insanity holds, for as
+/// long as each runs; a computer override gets no row (the renderer's wave lights).
+#[test]
+fn the_view_names_boosted_objects_and_craft_held_by_an_insanity() {
+    use crate::view::{AuraKind, AuraRow};
+    use sta_content::stock_special::StockSpecial;
+    let mut boost = special("boost", A2Effect::Stock(StockSpecial::SpeedBoost { multiplier: fixed(2) }), A2Target::Immediate, false);
+    (boost.energy_cost, boost.toggle) = (Fixed::ZERO, true);
+    let held = |name: &str, effect| {
+        let mut w = special(name, A2Effect::Stock(effect), A2Target::Entity, false);
+        w.energy_cost = Fixed::ZERO;
+        w.a2_special.as_mut().unwrap().duration = 5;
+        w
+    };
+    let mut yard = UnitDef::new("yard", "shipyard");
+    let racer = ship("racer", &["boost", "mad", "take"]);
+    (yard.hardpoints, yard.hull, yard.crew, yard.special_energy_max) = (racer.hardpoints[..1].to_vec(), fixed(200), fixed(40), fixed(200));
+    let db = ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features())
+        .unit(racer).unit(yard).unit(ship("target", &[]))
+        .weapon(boost).weapon(held("mad", StockSpecial::Insanity)).weapon(held("take", StockSpecial::ComputerOverride))
+        .build().unwrap();
+    let (kb, km) = (db.key("boost").unwrap(), db.key("mad").unwrap());
+    let mut sim = setup(db);
+    let racer = spawn(&mut sim, "racer", 0, 0);
+    let yard = spawn(&mut sim, "yard", 0, 900);
+    let (mad, taken) = (spawn(&mut sim, "target", 1, 50), spawn(&mut sim, "target", 1, -50));
+    assert!(sim.view().aura_rows.is_empty(), "nothing cast: no rows");
+    sim.step(&[cast(0, racer, 0, Target::None), cast(0, yard, 0, Target::None)]);
+    let rows = sim.view().aura_rows.clone();
+    assert!(rows.contains(&AuraRow { unit: racer, kind: AuraKind::Speed, weapon: kb }), "{rows:?}");
+    assert!(rows.contains(&AuraRow { unit: yard, kind: AuraKind::Speed, weapon: kb }), "a station too: {rows:?}");
+    sim.step(&[cast(0, racer, 1, Target::Entity(mad))]);
+    sim.step(&[cast(0, racer, 2, Target::Entity(taken))]);
+    let rows = sim.view().aura_rows.clone();
+    assert_eq!(sim.view().unit(taken).unwrap().owner, PlayerId(0), "the override took its target");
+    assert!(rows.contains(&AuraRow { unit: mad, kind: AuraKind::Insanity, weapon: km }), "{rows:?}");
+    assert!(rows.iter().all(|r| r.unit != taken), "a computer override lights nothing: {rows:?}");
+    assert!(rows.windows(2).all(|w| (w[0].unit, w[0].kind) < (w[1].unit, w[1].kind)), "sorted");
+    // The boost switched off, the takeover run out.
+    sim.step(&[cast(0, racer, 0, Target::None), cast(0, yard, 0, Target::None)]);
+    for _ in 0..8 { sim.step(&[]); }
+    assert!(sim.view().aura_rows.is_empty(), "{:?}", sim.view().aura_rows);
 }
 
 /// Of two scramblers over a craft the one switched on first counts, whichever is stronger.
@@ -3645,6 +3773,39 @@ fn an_invincible_craft_loses_crew_to_a_crew_drain_but_no_hull_to_a_hull_drain() 
         let u = sim.units.get(target).unwrap();
         assert_eq!(u.crew.unwrap()[0] < crew, crew_falls, "type {system}: crew");
         assert_eq!(u.hull[0], hull, "type {system}: hull");
+    }
+}
+
+/// A micro drain's target carries a view row while the drain runs, for its model; none once it is over.
+#[test]
+fn a_micro_drains_target_has_a_view_row_while_it_runs() {
+    use crate::specials::StatusKind;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut drain = special("drain", A2Effect::MicroDrain { system: 7, per_second: fixed(1) }, A2Target::Entity, false);
+        drain.a2_special.as_mut().unwrap().duration = 20;
+        let db = ContentDb::builder().profile(profile)
+            .unit(ship("caster", &["drain"])).unit(ship("target", &[])).weapon(drain)
+            .build().unwrap();
+        let weapon = db.key("drain").unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 50);
+        let rows = |sim: &Sim| -> Vec<(EntityId, StatusKind)> {
+            sim.view().a1_specials.statuses.iter().filter(|s| matches!(s.kind, StatusKind::Held { .. })).map(|s| (s.unit, s.kind)).collect()
+        };
+        assert!(rows(&sim).is_empty(), "{profile:?}");
+        sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+        let mut listed = 0;
+        for _ in 0..60 {
+            sim.step(&[]);
+            let now = rows(&sim);
+            if !now.is_empty() {
+                assert_eq!(now, [(target, StatusKind::Held { weapon, source: caster })], "{profile:?}");
+                listed += 1;
+            }
+        }
+        assert!((10..=20).contains(&listed), "{profile:?}: {listed} ticks");
+        assert!(rows(&sim).is_empty(), "{profile:?}: the drain is over");
     }
 }
 

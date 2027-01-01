@@ -4,10 +4,13 @@ description: Nebulae, starfields, asteroid fields, wormholes and station clearan
 status: works
 sources:
   - crates/sta_sim/src/nebula.rs
+  - crates/sta_sim/src/nebula/rules.rs
+  - crates/sta_sim/src/specials/storms.rs
   - crates/sta_sim/src/regions.rs
   - crates/sta_content/src/map.rs
   - crates/sta64_render/src/render/space.rs
   - crates/sta64_render/src/render/spin.rs
+  - crates/sta64_render/src/render/moons.rs
   - crates/sta_content/src/lifecycle.rs
   - crates/sta_content/src/unit.rs
   - crates/sta_sim/src/avoid.rs
@@ -51,6 +54,22 @@ Part of [ODF files](../). The key table is on that page.
 - **Nebula damage.** Each tick a craft inside a nebula with `damageValue`
   takes `damageValue` plus `damageVariance` times a random number between -1
   and 1 (2 when `damageVariance` is absent), per second, in every game.
+- **Nebula repair and switched-off systems.** `repairValue` mends every damaged
+  system of a craft inside by that many hit points a second; in the Armada II family also
+  a destroyed one, which works again once it is whole. `disableWeapons` leaves the
+  weapons of freighters on, and those of colony ships in the Armada II family. There
+  the systems that `disableWeapons`, `disableCrew` and `disableSensors` switch
+  off stay off for a second after the craft has left, and a damaged system stays off
+  until it is repaired in full. Inside the nebula and for that second nothing repairs
+  such a system, so a nebula with both `disableWeapons` and `repairValue` does not mend
+  the weapons. After the second the craft's own repair, a yard or a repair ship mends
+  it, and it switches on again when it is whole. Life support that is off costs crew
+  all that time (classes with a `lifeSupportLoss` above zero), also outside the nebula:
+  a craft that entered with damaged life support and few crew can lose them all.
+  No nebula switches the engines off.
+- **Nebulae made during the match.** A nebula that a mission script or a replacement
+  creates acts on craft like one placed on the map (not in Armada I). Ships do not
+  plan their routes round it.
 - **Nebula type** (`nebulaType` on a nebula, Armada II family: `sta2classic`,
   `fo3`, `fleetops4`, `fo4`; Armada I has no such key). `1` and `2` make the
   computer warn the owner of a craft that enters the nebula, once for each
@@ -334,9 +353,13 @@ the key's own name), with `<n>` below the limit `ART_CFG.h` sets per layer
 keeps the engine's own small built-in limit for that layer, never another
 layer's); `<key>.scale` scales
 an entry's stars. Any other key in that file draws nothing. Armada I reads no
-starfield ODF: its three layers take their counts from `ART_CFG.h`, each drawn
-with its one `.0` sprite at full size. A mission script can name another
-starfield ODF during the match (`Map:loadStarfield(model, odf)`).
+starfield ODF: its three layers take their counts from `ART_CFG.h`
+(`DETAIL_<row>_STARFIELD_BACKGROUND_STAR_COUNT` and its `MEDIUM` and `CLOSE`
+siblings). Each star takes one of its layer's sprites (`bstar.0`, `bstar.1` and
+so on) at random, as many as `STARFIELD_BACKGROUND_STAR_NUM_REPRESENTATIONS`
+(and siblings) says, at full size.
+In the Armada II family a mission script can name another starfield ODF
+during the match (`Map:loadStarfield(model, odf)`).
 
 A star blends as its sprite's `@tmaterial` says, like any other sprite (see
 [Sprites and particles on a model](../../../graphics/models/#sprites-and-particles-on-a-model)):
@@ -346,15 +369,19 @@ holds.
 The three layers (`bstar`, `mstar`, `cstar`) each have their own size and
 distance rows in `ART_CFG.h`. The stars stand in a shell about the map centre,
 fixed in the world, so they shift against each other as the camera moves across
-the map. In the Armada II and Fleet Operations profiles the detail row of
-`ART_CFG.h` follows the player's `graphics_detail` setting and bounds the
-total. The original has five detail rows and the setting has five steps
+the map. In every original game's profile the detail row of `ART_CFG.h` follows
+the player's `graphics_detail` setting. The original has five detail rows and the setting has five steps
 (lowest, low, medium, high, highest), one per row; unset is the middle row (a
-setting saved by an older build with three steps keeps the same row). The row is read when the map is built, so a change applies from
-the next map load. The row bounds the total: if the ODF's counts add up to more or fewer stars
+setting saved by an older build with three steps keeps the same row). A change
+of the setting redraws the stars at once. In the Armada II and Fleet Operations
+profiles the row also bounds the total: if the ODF's counts add up to more or fewer stars
 than the row's limits and scale allow, every entry is cut or raised by the same
 factor and rounded to the nearest whole star. A mod that wants exactly its
-numbers keeps the sum between the row's minimum and maximum. The Remaster look
+numbers keeps the sum between the row's minimum and maximum. In these profiles
+an entry the row lacks counts as minus one, as in the originals: a row without
+its `MIN_STAR_COUNT`, `MAX_STAR_COUNT` and `STAR_COUNT_SCALE` entries draws no
+stars, and neither does a layer without a `MAX_DISTANCE`. An `ART_CFG.h` that
+replaces the game's own should therefore give all five rows. The Remaster look
 keeps its own sky and draws the ODF's counts as they are.
 
 ```ini
@@ -461,6 +488,10 @@ game applies it to them. This holds in stock Armada II, Fleet Operations 3.x,
 `background_obj` never turns (both measured); a black hole keeps STA64's
 earlier rule there for now (positive turns clockwise).
 
+A resource moon (`classLabel = "scrap"`) shrinks as it is mined, down to half its
+size when nothing is left, and its glow shell darkens with it (Armada II and
+Fleet Operations profiles). This is drawing only: its click radius stays.
+
 An ion storm grows when it appears: a counter starts at 1 and rises by 1 every
 simulation step while it is below `scalingCount` (default 2), and the model is
 drawn at the counter times `scalingStepSize` (default 1). The storm then holds
@@ -468,6 +499,12 @@ for its `lifeTimer`, shrinks back the same way and goes; it harms craft until it
 starts to shrink. With `lifeTimer = 0` or no key it holds for no time at all:
 it is not permanent. A fractional `scalingCount` ends at the next whole count. The
 utritium ball reads `scalingCount` but nothing uses it.
+
+This holds for every ion storm in the Armada II family, also for one that a map or
+a mission places. There a new storm also ends the older ones it overlaps: every
+storm whose centre lies within the new one's `effectRadius`, whatever its height,
+starts to shrink at once. In Armada I a storm that no weapon made stands unchanged
+and does nothing, and storms do not end each other.
 
 A computer override's ordnance (class `override`) draws its `particleArt` model
 on a target hardpoint of the firer for `ownerSystemDuration` seconds, then

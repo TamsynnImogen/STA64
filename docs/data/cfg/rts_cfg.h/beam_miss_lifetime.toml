@@ -1,4 +1,4 @@
 file = "RTS_CFG.h"
 entry = "BEAM_MISS_LIFETIME"
 status = "partial"
-note = "How long a beam that lost its target, or missed its hit roll, is still drawn to its range. Absent-value default is interim: without the entry such a beam is not drawn."
+note = "How long a beam that lost its target, or missed its hit roll, is still drawn to its range. Left out, the Armada II family uses the engine's own time. What Armada I does then was not read: such a beam is not drawn."
