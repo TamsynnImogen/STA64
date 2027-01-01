@@ -2745,7 +2745,9 @@ mod tests {
         let (db, index) = (Arc::new(db), Arc::new(index));
         let mut names: Vec<String> = vfs.list("bzn").into_iter().filter(|p| p.ends_with(".bzn")).collect();
         names.sort();
-        let (mut maps, mut linked) = (0, 0);
+        let (mut maps, mut linked, mut moved) = (0, 0, 0);
+        // Every map is tried; what failed is listed at the end.
+        let mut failed: Vec<String> = Vec::new();
         for path in names.iter().step_by((names.len() / 8).max(1)) {
             let Some(Ok(data)) = vfs.read(path) else { continue };
             let Ok(bzn) = sta_bzn::parse(&data) else { continue };
@@ -2760,13 +2762,16 @@ mod tests {
             let units = sim.view().units.len();
             println!("{path}: {units} sim units, {}/{wanted} objects linked, {} unlinked, {} seats, {} warnings", wanted - missed.len(), placed.rest().len(), setup.players.len(), warnings.len());
             linked += wanted;
-            assert!(missed.is_empty(), "{path}: placed objects without an entity: {missed:?}");
+            if !missed.is_empty() {
+                failed.push(format!("{path}: placed objects without an entity: {missed:?}"));
+            }
             maps += 1;
 
-            // A ship moves when told to (the bench speaks for any seat).
+            // A seat's ship moves when told to (the bench speaks for any seat). Not an unowned one: a match takes the
+            // traders of a map without a trading station out of play (`sta_sim::ferengi`).
             let view = sim.view();
             let ship = view.units.iter().find(|u| {
-                u.hull[0] > Fixed::ZERO && u.crew.is_none_or(|crew| crew[0] >= Fixed::ONE)
+                u.owner.is_player() && u.hull[0] > Fixed::ZERO && u.crew.is_none_or(|crew| crew[0] >= Fixed::ONE)
                     && db.unit(u.def).is_some_and(sta_sim::world::EntityKind::orderable_def)
             });
             if let Some(ship) = ship {
@@ -2777,16 +2782,21 @@ mod tests {
                 let cmd = Command { player: PlayerId::BENCH, seq: 0, kind: CommandKind::Order(Order::Move { units: vec![ship.id], to, queue: false, mode: None }) };
                 let start = ship.pos;
                 let out = sim.step(&[cmd]);
-                assert!(!out.events.iter().any(|event| matches!(event, sta_sim::SimEvent::Rejected{..})), "{path}: accepted move for {:?}", ship.id);
+                if out.events.iter().any(|event| matches!(event, sta_sim::SimEvent::Rejected { .. })) {
+                    failed.push(format!("{path}: the move of {:?} was rejected", db.name(ship.def)));
+                    continue;
+                }
                 let mut v = out.view;
                 for _ in 0..300 {
                     v = sim.step(&[]).view;
                 }
-                let now = v.unit(ship.id).expect("ship still there").pos;
-                assert!(now != start, "{path}: the ship moved");
+                match v.unit(ship.id).map(|now| now.pos) {
+                    None => failed.push(format!("{path}: {:?} is gone after its move order", db.name(ship.def))),
+                    Some(now) if now == start => failed.push(format!("{path}: {:?} did not move", db.name(ship.def))),
+                    Some(_) => moved += 1,
+                }
             }
         }
-        assert!(maps > 0 && linked > 0, "no map with units to test on");
 
         // Two armed ships of different seats, in range, shoot.
         // "Armed" means a weapon that can hurt at a distance and fires within the window: mods
@@ -2830,7 +2840,13 @@ mod tests {
             v = out.view;
         }
         println!("{}: {hits} hits in 30 s, units left {}", a.odf, v.units.len());
-        assert!(hits > 0, "{}: armed ships in range hit each other", a.odf);
+        if hits == 0 {
+            failed.push(format!("{}: armed ships in range do not hit each other", a.odf));
+        }
+        assert!(failed.is_empty(), "{} failed:\n{}", failed.len(), failed.join("\n"));
+        // A mod with multiplayer maps alone may place no seat's ship.
+        println!("{maps} maps, a ship moved on {moved}");
+        assert!(maps > 0 && linked > 0, "no map with units to test on");
     }
 
     /// With an install variable (docs/GATED_TESTS.md): every mobile builder in the
