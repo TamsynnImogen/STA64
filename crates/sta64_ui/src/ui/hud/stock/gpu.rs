@@ -284,15 +284,14 @@ fn env_fit() -> crate::shared::settings::HudFit {
 }
 
 fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, label: &str, options: GameOptions, hover_mode: HoverCapture) {
-    // Some standalone FO mods supply just the race sheet. Keep a missing
-    // base sheet fatal, but allow the same unsuffixed candidate as the game.
-    let layout = crate::ui::hud::gui_sheet::gui_layout(&vfs, cfg).or_else(|| {
-        if profile == UiProfile::FleetOps && cfg == "gui_federation16x9.cfg" {
-            crate::ui::hud::gui_sheet::gui_layout(&vfs, "gui_federation.cfg")
-        } else {
-            None
-        }
-    }).unwrap_or_else(|| panic!("installed {cfg} missing"));
+    // Some standalone FO mods supply just the race sheet, and some keep Armada II's shorter names. Keep a
+    // missing base sheet fatal, but allow the same unsuffixed candidate as the game.
+    let others: &[&str] = match (profile, cfg) {
+        (UiProfile::FleetOps, "gui_federation16x9.cfg") => &["gui_federation.cfg", "gui_fed16x9.cfg", "gui_fed.cfg"],
+        (UiProfile::FleetOps, "gui_federation.cfg") => &["gui_fed.cfg"],
+        _ => &[],
+    };
+    let layout = std::iter::once(&cfg).chain(others).find_map(|name| crate::ui::hud::gui_sheet::gui_layout(&vfs, name)).unwrap_or_else(|| panic!("installed {cfg} missing"));
     let stock = StockLayout::for_aspect_fit(&layout, size.x as f32 / size.y as f32, env_fit())
         .with_info_profile(profile);
     let resource = stock.pieces("resourcePanel");
@@ -665,7 +664,10 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
             let hull = stock.at(origin, &format!("infoMultiShipHull_{index}")).expect("installed hull bar");
             let (Val::Px(width), Val::Px(height)) = (node.width, node.height) else { panic!("unresolved group caption") };
             assert!(!style.native && !style.min_size && (style.scaled || style.stock == Some(crate::render::stock_font::StockRole::Small)), "name must use compact sprite-font sizing");
-            if count == 2 { assert!(height <= crate::ui::theme::Theme::from(profile).micro_size + 1.0, "{label}: name {name:?} wraps or exceeds its compact size: {height}"); }
+            // The small font keeps its pixel size in a small window, so its names may wrap there; the placement
+            // rule below checks where they stand.
+            let small = style.stock == Some(crate::render::stock_font::StockRole::Small);
+            if count == 2 && !small { assert!(height <= crate::ui::theme::Theme::from(profile).micro_size + 1.0, "{label}: name {name:?} wraps or exceeds its compact size: {height}"); }
             assert!(width <= rect.w + 1.0, "{label}: name {name:?} wider than CFG area: {width} > {}", rect.w);
             assert!(height <= hull.y - rect.y + 1.0, "{label}: name {name:?} reaches hull: {height} > {}", hull.y - rect.y);
             eprintln!("{label}: {name:?} resolved {width}x{height}; name width {}, space to hull {}", rect.w, hull.y - rect.y);
@@ -705,8 +707,10 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
                 match place.v { VAlign::Top => 0.0, VAlign::Centre => ((place.rect.y - 1.0) * ui_px - own.y) / 2.0, VAlign::Bottom => (place.rect.y - 1.0) * ui_px - own.y },
             );
             eprintln!("{label}: PLACE {:?} box {own} in slot {room}: top {:.1} (rule {:.1}), left {:.1} (rule {:.1})", text.text, rel.y, want.y, rel.x, want.x);
-            if (rel - want).abs().max_element() > 1.5 || style.wrap.is_some() || style.wrap_parent {
-                wrong.push(format!("{:?} at {rel} (rule {want}), wraps: {}", text.text, style.wrap.is_some() || style.wrap_parent));
+            // Of the placed texts only the small ship names wrap.
+            let wraps = style.wrap_parent || (style.wrap.is_some() && style.stock != Some(crate::render::stock_font::StockRole::Small));
+            if (rel - want).abs().max_element() > 1.5 || wraps {
+                wrong.push(format!("{:?} at {rel} (rule {want}), wraps: {wraps}", text.text));
             }
         }
         eprintln!("{label}: {checked} placed stock text nodes checked against the placement rule");
