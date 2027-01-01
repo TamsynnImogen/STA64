@@ -9,8 +9,10 @@
 //! What is implemented here, and its grade:
 //! - A second camera pair renders the scene into [`ActionView::image`]; the HUD shows it inside
 //!   `cinematicDisplayArea` (`ui::hud::stock::a1::action`). The pair is a sky camera (the sky is a
-//!   direction-only picture, so it sits at the main camera's place with the action camera's
-//!   orientation) and a scene camera. Neither is the map's [`crate::shared::camera::MainCamera`].
+//!   direction-only picture, kept centred on the map camera, so this camera sits at that place with the action
+//!   camera's orientation) and a scene camera. What is behind the scene but stands in the world (the star shell,
+//!   the background objects) is drawn from the scene camera's place, by the ground camera below. None of them is
+//!   the map's [`crate::shared::camera::MainCamera`].
 //! - What the window shows (a player of the originals says: the original games choose it this way;
 //!   **stated by a player of the originals, not measured**): a fight the local player's ships are
 //!   in, else a local construction ship that is building, else the local player's idle ships one
@@ -40,7 +42,7 @@
 //! - The fog and shroud layers ([`GROUND_LAYER`]) are drawn under the scene, as in the map view
 //!   (#1145). The window keeps showing them as it did before that change, by a ground camera of its
 //!   own at the scene camera's place (the sky camera sits at the map camera's, so it must not draw
-//!   them). What the original's window does with the shroud and fog is **not established**; this
+//!   them; the same camera draws [`BACKDROP_LAYER`]). What the original's window does with the shroud and fog is **not established**; this
 //!   keeps today's picture (grade: not measured).
 
 pub mod a2;
@@ -53,7 +55,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
 use sta_sim::EntityId;
 
-use crate::shared::camera::BackgroundCamera;
+use crate::shared::camera::{BACKDROP_LAYER, BackgroundCamera};
 use crate::shared::match_markers::MatchEntity;
 use crate::clock::AnimClock;
 use crate::render::overlays::Overlay;
@@ -202,8 +204,9 @@ pub fn picture_size(size: Vec2) -> UVec2 {
 #[derive(Component)]
 pub struct ActionSky;
 
-/// The action view's camera for [`GROUND_LAYER`]: placed and switched like [`ActionCamera`] (it has that
-/// marker too), drawn between the sky and the scene.
+/// The action view's camera for what lies under the scene and stands in the world ([`BACKDROP_LAYER`] and
+/// [`GROUND_LAYER`]): placed and switched like [`ActionCamera`] (it has that marker too), drawn between the sky
+/// and the scene.
 #[derive(Component)]
 pub struct ActionGround;
 
@@ -462,7 +465,8 @@ fn sync_cameras(
             eye,
             GlobalTransform::from(eye),
         ));
-        // The fog and shroud layers, under the scene, from the scene camera's own place.
+        // The stars, the background objects and the fog and shroud layers, under the scene, from the scene
+        // camera's own place.
         commands.spawn((
             MatchEntity,
             ActionCamera,
@@ -472,7 +476,7 @@ fn sync_cameras(
             bevy::core_pipeline::tonemapping::DebandDither::Disabled,
             Camera { order: -9, clear_color: ClearColorConfig::None, ..default() },
             RenderTarget::from(view.image.clone()),
-            RenderLayers::layer(GROUND_LAYER),
+            RenderLayers::from_layers(&[BACKDROP_LAYER, GROUND_LAYER]),
             projection.clone(),
             eye,
             GlobalTransform::from(eye),
@@ -500,7 +504,7 @@ fn sync_cameras(
             *t = pose;
             *g = GlobalTransform::from(pose);
         }
-        // The sky is a direction-only picture drawn from the map camera's place.
+        // The sky is a direction-only picture centred on the map camera, so it is drawn from that place.
         for (mut t, mut g, _) in &mut sky {
             *t = Transform { translation: main_tf.translation(), ..pose };
             *g = GlobalTransform::from(*t);
@@ -643,7 +647,7 @@ mod tests {
         cams.sort_by_key(|c| c.0);
         assert_eq!(cams.iter().map(|c| c.0).collect::<Vec<_>>(), [-10, -9, -8]);
         assert_eq!((cams[0].2, cams[0].1.clone()), (true, Some(RenderLayers::layer(crate::shared::camera::BACKGROUND_LAYER))), "the sky camera draws the background layer only");
-        assert_eq!((cams[1].3, cams[1].1.clone()), (true, Some(RenderLayers::layer(GROUND_LAYER))), "the ground camera draws the fog and shroud layers only (no grid)");
+        assert_eq!((cams[1].3, cams[1].1.clone()), (true, Some(RenderLayers::from_layers(&[BACKDROP_LAYER, GROUND_LAYER]))), "the ground camera draws the backdrop and the fog and shroud layers (no grid)");
         assert_eq!(cams[2].1, None, "the scene camera draws the default layer: never the ground layers");
         app.insert_resource(PanelMovie(true));
         app.update();

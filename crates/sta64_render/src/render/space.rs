@@ -17,6 +17,7 @@
 //! like everything else.
 
 use crate::render::textures::Loader;
+use crate::shared::camera::BACKDROP_LAYER;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::mesh::Indices;
@@ -414,6 +415,9 @@ pub struct WorldFixed;
 /// not move). Stars are world-space quads, so the camera moving across the map shows parallax.
 /// The offsets are mirrored on Z here, like the rest of the scene. Returns the stars drawn.
 ///
+/// `parent` and with it the stars go to [`BACKDROP_LAYER`]: they stand in the world, so every view draws them
+/// from its own eye.
+///
 /// Not applied: the engine's own far clip for the stars (read from the executable, static); the
 /// background camera's far plane stands (interim, the shell is within reach of every camera).
 #[allow(clippy::too_many_arguments)]
@@ -429,6 +433,7 @@ pub fn starfield_shell(
     seed: u64,
     parent: Entity,
 ) -> usize {
+    commands.entity(parent).insert(bevy::app::Propagate(bevy::camera::visibility::RenderLayers::layer(BACKDROP_LAYER)));
     let drawn: Vec<(String, u32, f32)> = entries.iter().filter(|e| table.sprite(&e.0).is_some()).cloned().collect();
     let mut batches = Batches::new();
     for s in shell_stars(&drawn, layers, seed) {
@@ -743,6 +748,34 @@ mod tests {
             assert_eq!(drawn, [(false, [60, 90, 120, 1]), (true, [60, 90, 120, 255])], "shell {shell}");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The shell's stars go to the backdrop layer, also when they are built again under the same root, which starts
+    /// on the sky's layer.
+    #[test]
+    fn the_shells_stars_are_on_the_backdrop_layer() {
+        use crate::shared::camera::BACKGROUND_LAYER;
+        use bevy::app::{HierarchyPropagatePlugin, Propagate};
+        use bevy::camera::visibility::RenderLayers;
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.add_plugins(HierarchyPropagatePlugin::<RenderLayers>::new(PostUpdate)).init_resource::<Assets<Mesh>>().init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<Image>>();
+        let root = app.world_mut().spawn(Propagate(RenderLayers::layer(BACKGROUND_LAYER))).id();
+        let draw = move |mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>| {
+            let table = SpriteTable::load("sprites.spr", |_| Some(b"sprite_table\n@tmaterial=additive\n@reference=128\nbstar.0 fxstar 0 0 16 16\n".to_vec()));
+            let mut cache = crate::render::textures::TextureCache::default();
+            let vfs = sta_vfs::Vfs::default();
+            let mut loader = Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: bevy::image::CompressedImageFormats::NONE };
+            commands.entity(root).despawn_children();
+            starfield_shell(&mut commands, &mut meshes, &mut materials, &mut loader, sta_content::Profile::Sta2Classic, &table, &[("bstar.0".to_owned(), 8, 1.0)], &[StarSizing::default(); 3], 1, root);
+        };
+        for pass in ["first", "rebuilt"] {
+            app.world_mut().run_system_once(draw).unwrap();
+            app.update();
+            let mut stars = app.world_mut().query_filtered::<&RenderLayers, With<Mesh3d>>();
+            let layers: Vec<_> = stars.iter(app.world()).cloned().collect();
+            assert_eq!(layers, [RenderLayers::layer(BACKDROP_LAYER)], "{pass}");
+        }
     }
 
     #[test]

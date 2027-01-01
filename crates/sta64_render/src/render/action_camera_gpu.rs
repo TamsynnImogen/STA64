@@ -277,3 +277,120 @@ fn the_shot_directors_picture_shows_a_craft_in_sight_in_every_armada_two_game_on
         eprintln!("{profile:?}: {} px of the subject", count(&shot, is_magenta));
     }
 }
+
+/// What stands behind the scene in the world (the star shell, a background object) is drawn in the picture from
+/// the action camera's own eye: the map camera moving changes nothing there, the action camera moving shows
+/// parallax. The sky, which follows the map camera, stays behind them.
+#[test]
+fn the_pictures_backdrop_follows_the_action_camera_alone_on_gpu() {
+    use crate::render::space;
+    use crate::shared::camera::BACKGROUND_LAYER;
+    use crate::shared::match_markers::BackgroundObject;
+    use bevy::ecs::system::RunSystemOnce;
+    if !sta_testkit::gpu_tests() {
+        return;
+    }
+    let _serial = sta_testkit::gpu_serial();
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins
+            .set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() })
+            .set(RenderPlugin { synchronous_pipeline_compilation: true, ..default() })
+            .disable::<bevy::winit::WinitPlugin>()
+            .disable::<bevy::log::LogPlugin>(),
+    );
+    app.insert_resource(ClearColor(Color::BLACK)).insert_resource(SimEntities::default()).add_plugins((bevy::app::HierarchyPropagatePlugin::<RenderLayers>::new(PostUpdate), ActionCameraPlugin));
+
+    let mut main_image = Image::new_target_texture(64, 64, TextureFormat::Rgba8UnormSrgb, None);
+    main_image.asset_usage = RenderAssetUsages::RENDER_WORLD;
+    let main_target = app.world_mut().resource_mut::<Assets<Image>>().add(main_image);
+    let projection = Projection::Perspective(PerspectiveProjection { far: crate::shared::camera::SCENE_FAR, ..default() });
+    let place = |eye: Vec3| Transform::from_translation(eye).looking_at(Vec3::ZERO, Vec3::Y);
+    // The map's pair: the scene camera and its background camera, a child.
+    let main = app
+        .world_mut()
+        .spawn((Camera3d::default(), Camera { order: 1, clear_color: ClearColorConfig::None, ..default() }, RenderTarget::from(main_target.clone()), Msaa::Off, projection.clone(), place(Vec3::new(0.0, 400.0, 300.0))))
+        .with_child((
+            crate::shared::camera::BackgroundCamera,
+            Camera3d::default(),
+            Camera { order: 0, ..default() },
+            RenderTarget::from(main_target.clone()),
+            Msaa::Off,
+            projection,
+            RenderLayers::from_layers(&[BACKGROUND_LAYER, BACKDROP_LAYER]),
+        ))
+        .id();
+
+    let flat = |app: &mut App, c: Color| app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial { base_color: c, unlit: true, cull_mode: None, ..default() });
+    let (magenta, green, blue) = (flat(&mut app, Color::srgb(1.0, 0.0, 1.0)), flat(&mut app, Color::srgb(0.0, 1.0, 0.0)), flat(&mut app, Color::srgb(0.0, 0.0, 0.4)));
+    let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(Cuboid::new(20.0, 20.0, 20.0));
+    // The sky: a box about the map camera, as `sky_follows_camera` keeps it.
+    let sky = app.world_mut().spawn((Mesh3d(mesh.clone()), MeshMaterial3d(blue), RenderLayers::layer(BACKGROUND_LAYER), Transform::from_xyz(0.0, 400.0, 300.0).with_scale(Vec3::splat(5000.0)))).id();
+    let unit = app.world_mut().spawn((Mesh3d(mesh.clone()), MeshMaterial3d(magenta), Transform::default(), SelectRadius(14.0))).id();
+    app.world_mut().resource_mut::<SimEntities>().0.insert(EntityId(1), unit);
+    app.world_mut().resource_mut::<ActionCandidates>().idle = vec![EntityId(1)];
+    // A background object beyond the subject, off to one side.
+    let pose = frame(Vec3::ZERO, 14.0);
+    let beyond = pose.forward().as_vec3() * 400.0 + pose.right().as_vec3() * 110.0;
+    app.world_mut()
+        .spawn((BackgroundObject, Transform::from_translation(beyond), Visibility::default()))
+        .with_child((Mesh3d(mesh), MeshMaterial3d(green), Transform::from_scale(Vec3::splat(2.0))));
+    // The star shell about the map centre, on a root that starts on the sky's layer as the map's does; the
+    // star picture is nowhere, so the stars are plain white squares.
+    app.world_mut()
+        .run_system_once(|mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>| {
+            let table = sta_assets::a2fmt::spr::SpriteTable::load("sprites.spr", |_| Some(b"sprite_table\n@tmaterial=additive\n@reference=128\nbstar.0 fxstar 0 0 16 16\n".to_vec()));
+            let root = commands.spawn((bevy::app::Propagate(RenderLayers::layer(BACKGROUND_LAYER)), Transform::default(), Visibility::default())).id();
+            let mut cache = crate::render::textures::TextureCache::default();
+            let vfs = sta_vfs::Vfs::default();
+            let mut loader = crate::render::textures::Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: bevy::image::CompressedImageFormats::NONE };
+            let sizing = space::StarSizing { size: 40.0, size_variation: 0.0, distance: 3000.0, distance_variation: 500.0 };
+            space::starfield_shell(&mut commands, &mut meshes, &mut materials, &mut loader, sta_content::Profile::Sta2Classic, &table, &[("bstar.0".to_owned(), 600, 1.0)], &[sizing; 3], 1, root);
+        })
+        .unwrap();
+    app.world_mut().spawn((ActionPicture, InheritedVisibility::VISIBLE, ComputedNode { size: Vec2::new(226.0, 160.0), ..default() }));
+
+    app.finish();
+    app.cleanup();
+    for _ in 0..12 {
+        app.update();
+    }
+    let adapter = app
+        .world()
+        .get_resource::<bevy::render::renderer::RenderAdapterInfo>()
+        .cloned()
+        .or_else(|| app.get_sub_app(bevy::render::RenderApp).and_then(|r| r.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>().cloned()));
+    let Some(_) = adapter.filter(|a| !crate::shared::adapter::is_software_adapter(a.device_type, &a.name)) else {
+        eprintln!("SKIP: no hardware render adapter available");
+        return;
+    };
+    let view = app.world().resource::<ActionView>().image.clone();
+    let is_star = |p: &[u8; 4]| p[0] > 150 && p[1] > 150;
+    let is_object = |p: &[u8; 4]| p[1] > 150 && p[0] < 80;
+    let stars = |img: &image::RgbaImage| img.pixels().map(|p| is_star(&p.0)).collect::<Vec<_>>();
+    let first = shoot(&mut app, &view);
+    assert!(count(&first, is_star) > 30, "stars in the picture ({} px)", count(&first, is_star));
+    assert!(count(&first, is_object) > 100, "the background object ({} px)", count(&first, is_object));
+    assert!(count(&first, |p| p[2] > 80 && p[0] < 40 && p[1] < 40) > 1000, "the sky behind them");
+
+    // The map camera goes elsewhere, and the sky with it.
+    let eye = Vec3::new(900.0, 700.0, -600.0);
+    app.world_mut().entity_mut(main).insert(place(eye));
+    app.world_mut().get_mut::<Transform>(sky).unwrap().translation = eye;
+    for _ in 0..8 {
+        app.update();
+    }
+    let moved_map = shoot(&mut app, &view);
+    let changed = first.pixels().zip(moved_map.pixels()).filter(|(a, b)| a != b).count();
+    assert_eq!(changed, 0, "the map camera's place does not show in the picture");
+
+    // The subject goes elsewhere, and the action camera with it: the subject stays in the middle, the stars move.
+    app.world_mut().get_mut::<Transform>(unit).unwrap().translation = Vec3::new(500.0, 0.0, -300.0);
+    for _ in 0..8 {
+        app.update();
+    }
+    let moved_action = shoot(&mut app, &view);
+    assert!(count(&moved_action, is_star) > 30, "stars from the new place");
+    let moved = stars(&first).iter().zip(stars(&moved_action)).filter(|(a, b)| **a != *b).count();
+    assert!(moved > count(&first, is_star) / 2, "the stars show parallax ({moved} px differ)");
+}

@@ -11,6 +11,12 @@ use sta_sim::EntityId;
 /// camera draws the scene over it with its own depth.
 pub const BACKGROUND_LAYER: usize = 1;
 
+/// The layer of what is drawn behind the scene but stands at a place in the world: the Stock look's star shell
+/// and the background objects. The map's background camera draws it together with [`BACKGROUND_LAYER`]. It is a
+/// layer of its own for the action view, which draws these from its own eye, while it draws the sky, a picture
+/// that has directions only, from the map camera's place.
+pub const BACKDROP_LAYER: usize = 6;
+
 /// The camera that draws [`BACKGROUND_LAYER`], a child of the main camera. The action view, the bridge's
 /// screen and the bench give their own scene cameras one too, and the shadow camera carries the marker to
 /// stay out of the queries for the scene's camera. Set at the spawn by `map`, `render::action_camera`,

@@ -35,7 +35,7 @@ use sta_sim::command::LocalRouter;
 use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::{EntityId, Fixed, PlayerId, Sim, TeamId};
 
-use crate::shared::camera::{BACKGROUND_LAYER, BackgroundCamera, MainCamera, SCENE_FAR};
+use crate::shared::camera::{BACKDROP_LAYER, BACKGROUND_LAYER, BackgroundCamera, MainCamera, SCENE_FAR};
 use crate::shared::match_markers::{MapLightSource, BackgroundObject, MatchEntity};
 use crate::shared::run::DebugOverlay;
 use crate::shared::map_objects::{
@@ -623,7 +623,7 @@ impl ArmadaOneLights {
             let mut light = DirectionalLight::default();
             aim_map_light(slot, true, Some(authored), &mut source, &mut transform, &mut light);
             commands.spawn((MapLight(slot), source, light, transform, ChildOf(root),
-                RenderLayers::from_layers(&[0, BACKGROUND_LAYER])));
+                RenderLayers::from_layers(&[0, BACKGROUND_LAYER, BACKDROP_LAYER])));
         }
     }
 }
@@ -983,13 +983,13 @@ fn setup(mut commands: Commands) {
             Camera { order: 0, ..default() },
             crate::render::render_scale::SceneScaled::default(),
             projection,
-            RenderLayers::from_layers(&[BACKGROUND_LAYER, crate::render::action_camera::GROUND_LAYER, crate::render::action_camera::GRID_LAYER]),
+            RenderLayers::from_layers(&[BACKGROUND_LAYER, BACKDROP_LAYER, crate::render::action_camera::GROUND_LAYER, crate::render::action_camera::GRID_LAYER]),
         ));
     commands.spawn((
         MatchEntity,
         MapLight(0),
         MapLightSource(false),
-        RenderLayers::from_layers(&[0, BACKGROUND_LAYER]),
+        RenderLayers::from_layers(&[0, BACKGROUND_LAYER, BACKDROP_LAYER]),
         DirectionalLight {
             illuminance: 6000.0,
             ..default()
@@ -1000,7 +1000,7 @@ fn setup(mut commands: Commands) {
         MatchEntity,
         MapLight(1),
         MapLightSource(false),
-        RenderLayers::from_layers(&[0, BACKGROUND_LAYER]),
+        RenderLayers::from_layers(&[0, BACKGROUND_LAYER, BACKDROP_LAYER]),
         DirectionalLight {
             illuminance: 1500.0,
             ..default()
@@ -3016,7 +3016,7 @@ mod sight_gate_tests {
         assert_eq!(scene_layers, RenderLayers::from_layers(&[0, OVERLAY_LAYER]));
         assert!(!scene_layers.intersects(&RenderLayers::from_layers(&[GROUND_LAYER, GRID_LAYER])), "the scene camera never draws the ground layers");
         assert_eq!(bg_order, 0, "the background camera is drawn first");
-        assert_eq!(bg_layers, RenderLayers::from_layers(&[BACKGROUND_LAYER, GROUND_LAYER, GRID_LAYER]));
+        assert_eq!(bg_layers, RenderLayers::from_layers(&[BACKGROUND_LAYER, BACKDROP_LAYER, GROUND_LAYER, GRID_LAYER]));
         assert_eq!(bg_parent, scene_e, "it follows the main camera");
     }
 
