@@ -5,7 +5,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/run-gated-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 export TMPDIR="$tmp"
-mkdir -p "$tmp/tools" "$tmp/install" "$tmp/crates/sta_fake/src" "$tmp/crates/sta_fake/tests"
+mkdir -p "$tmp/tools" "$tmp/install/BZN" "$tmp/crates/sta_fake/src" "$tmp/crates/sta_fake/tests"
 cp "$here/run-gated" "$here/gated_tests.py" "$tmp/tools/"
 # Gated tests under other names: by a helper of another file, and in an integration test whose file says "install".
 cat > "$tmp/crates/sta_fake/src/helpers.rs" <<'RUST'
@@ -121,7 +121,7 @@ for form in light client; do
   if [ "$form" = client ]; then
     [[ "$made" == *"-p sta64 "* && "$made" != *--workspace* && "$made" != *STA64_TEST_INSTALL* ]]
   else
-    [[ "$made" == *"--exclude sta64 "* && "$made" == *STA64_TEST_INSTALL* ]]
+    [[ "$made" == *"--exclude sta64 "* && "$made" == *STA64_TEST_INSTALL* && "$made" == *STA64_TEST_BMP_DIRS*"$tmp/install"* && "$made" == *STA64_TEST_BZN_DIRS*"$tmp/install/BZN"* ]]
   fi || { echo "wrong crates or variables ($form): $made" >&2; exit 1; }
   want=heavy; [ "$form" = light ] && want=light
   if ! grep -Eq "^class: +$want$" <<< "$said"; then
@@ -129,4 +129,10 @@ for form in light client; do
     exit 1
   fi
 done
+# With a mod the map folders are the install's, its Data's and that mod's; another mod's are not.
+mkdir -p "$tmp/modded/bzn" "$tmp/modded/Data/BZN" "$tmp/modded/Data/Mods/My Mod/bzn" "$tmp/modded/Data/Mods/Other/bzn"
+printf 'STA64_TEST_ROOTS_INSTALL=%s\nSTA64_TEST_ROOTS_MOD=My Mod\n' "$tmp/modded" > "$tmp/tools/gated.local"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "%s/args"\n' "$tmp" > "$tmp/dry-cargo"
+STA64_AGENT_CARGO="$tmp/dry-cargo" "$tmp/tools/run-gated" --group mod-family > /dev/null
+grep -qxF "env.STA64_TEST_BZN_DIRS.value=\"$tmp/modded/bzn:$tmp/modded/Data/BZN:$tmp/modded/Data/Mods/My Mod/bzn\"" "$tmp/args" || { echo "wrong map folders: $(grep BZN_DIRS "$tmp/args")" >&2; exit 1; }
 echo 'run-gated self-test passed'
