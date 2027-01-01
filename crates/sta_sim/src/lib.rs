@@ -1163,7 +1163,6 @@ impl Sim {
         self.refresh_ship_upgrades();
         self.hold_welding_builders();
         self.constrain_targets();
-        self.drop_points_that_end_something();
         self.step_files();
         self.watch_orders();
         // SIM-75: who is in which nebula, from the positions at the tick's start. Before the target

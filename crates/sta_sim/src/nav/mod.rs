@@ -726,12 +726,6 @@ impl KeepOut {
         self.plan.keeps_out(p, anchor, self.floor, keeps)
     }
 
-    /// Whether `p`, a point on the way of a craft that `keeps` something and is bound for `place`, lies in the
-    /// area planned round a nebula that would end it and does not hold `place`.
-    pub(crate) fn ends_at(&self, p: Vec3, place: Vec3, keeps: Keeps) -> bool {
-        self.plan.ends_at(p, place, keeps)
-    }
-
     /// Keep a shifted lane point outside a powered craft's collision shell.
     /// The other offsets still apply when the leader is also inside the shell.
     pub(crate) fn clear_black_holes(&self, mut p: Vec3, anchor: Vec3, hull: Fixed) -> Vec3 {

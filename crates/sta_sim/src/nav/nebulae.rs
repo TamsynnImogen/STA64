@@ -65,7 +65,7 @@ impl Keeps {
         self.cloak && ended.cloak || self.tow && ended.tow
     }
 
-    pub(crate) fn any(self) -> bool {
+    pub(super) fn any(self) -> bool {
         self.cloak || self.tow
     }
 
@@ -132,11 +132,6 @@ impl NebulaPlan {
     /// What the nebulae of [`NebulaPlan::ending`] cost that craft.
     pub(super) fn dangers(&self, keeps: Keeps) -> impl Iterator<Item = Hazard> {
         self.ending(keeps).flat_map(danger)
-    }
-
-    /// [`KeepOut::ends_at`](super::KeepOut::ends_at).
-    pub(super) fn ends_at(&self, p: Vec3, place: Vec3, keeps: Keeps) -> bool {
-        self.ending(keeps).any(|n| inside(p, &n.hazard.shape) && !inside(place, &n.core))
     }
 
     /// Whether some nebula matters only to craft that keep something.

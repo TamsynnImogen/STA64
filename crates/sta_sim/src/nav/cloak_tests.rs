@@ -29,7 +29,6 @@ fn content(profile: Profile) -> Arc<ContentDb> {
         b = b.unit(u);
     }
     b = b.unit(nebula("fx_shroud", "effectRadius = 400\ncraft_speed_coefficient = 1\ndisableCloak = 1\n"));
-    b = b.unit(nebula("fx_burn", "effectRadius = 400\ncraft_speed_coefficient = 1\ndamageValue = 5\n"));
     Arc::new(b.build().unwrap())
 }
 
@@ -261,37 +260,6 @@ fn a_cloaked_craft_keeps_clear_of_the_outermost_cells_a_nebula_acts_on() {
         assert!(closest > 435.0, "{profile:?}: {closest} from the centre");
         assert!(gap(sim.unit(ship).unwrap().pos, v(0, 3000)) < 20.0, "{profile:?}");
     }
-}
-
-/// The points a group move stored on its way, round another nebula, lie in nebulae that decloak: once a member
-/// cloaks, nobody flies to them any more.
-#[test]
-fn a_cloak_engaged_on_a_group_move_drops_the_stored_points_in_the_nebula() {
-    let shrouds = [v(900, 1500), v(-900, 1500)];
-    let mut regions = vec![sphere(RegionKind::Nebula, "fx_burn", 0, 1500, 400)];
-    regions.extend(shrouds.iter().map(|_| sphere(RegionKind::Nebula, "fx_shroud", 0, 0, 300)));
-    for (r, at) in regions[1..].iter_mut().zip(shrouds) {
-        r.shape = sta_content::RegionShape::Sphere { centre: at, radius: Fixed::from_int(300) };
-    }
-    let mut sim = sim_with(regions, content(Profile::Sta2Classic));
-    let ids = [put(&mut sim, "fx_cloaker_plain", v(-60, 0)), put(&mut sim, "fx_cloaker", v(60, 0)), put(&mut sim, "fx_cloaker", v(0, -100))];
-    go(&mut sim, ids.to_vec(), v(0, 3500), Some(MoveMode::Group));
-    for _ in 0..10 {
-        sim.step(&[]);
-    }
-    let stored = |sim: &Sim| {
-        ids.iter().flat_map(|&id| sim.movement.course(id).map_or(Vec::new(), |c| c.waypoints.clone()).into_iter().chain(sim.unit(id).unwrap().target)).filter(|&p| shrouds.iter().any(|&c| gap(p, c) < 300.0)).count()
-    };
-    assert!(stored(&sim) > 0, "the scene stores points in a shroud");
-    cloak(&mut sim, ids[0]);
-    assert_eq!(stored(&sim), 0);
-    let mut closest = f64::MAX;
-    for _ in 0..9000 {
-        sim.step(&[]);
-        closest = ids.iter().flat_map(|&id| shrouds.map(|c| gap(sim.unit(id).unwrap().pos, c))).fold(closest, f64::min);
-    }
-    assert!(closest > 300.0, "a member entered: {closest}");
-    assert!(ids.iter().all(|&id| gap(sim.unit(id).unwrap().pos, v(0, 3500)) < 300.0), "all arrive");
 }
 
 /// What a moved and then removed nebula leaves behind counts by its own height at each of its two places.

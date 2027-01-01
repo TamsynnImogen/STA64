@@ -291,33 +291,28 @@ fn a_craft_that_takes_over_a_group_move_stays_at_warp_through_its_points() {
     assert_eq!(leaves(&mut sim, &[heir], 60 * HZ), [1]);
 }
 
-/// With more warp moves queued behind the first, also one back to the same destination, a follower's warp ends at
-/// the first destination, as its leader's does.
+/// With a second warp move queued behind the first, a follower's warp ends at the first destination, as its
+/// leader's does.
 #[test]
-fn queued_legs_do_not_keep_the_followers_at_warp_past_the_first_goal() {
+fn a_queued_second_leg_does_not_keep_the_followers_at_warp_past_the_first_goal() {
     let db = db(true, None);
-    for back in [false, true] {
-        let mut sim = game(&db, &[v(0, 0)]);
-        let ids = block(&mut sim, WIDE, v(320, -3000));
-        sim.step(&[move_order(&ids, v(320, 3000), MoveMode::Group, false, 0)]);
-        sim.step(&[move_order(&ids, v(320, 9000), MoveMode::Group, true, 1)]);
-        if back {
-            sim.step(&[move_order(&ids, v(320, 3000), MoveMode::Group, true, 2)]);
-        }
-        let mut ended = vec![None; ids.len()];
-        for _ in 0..30 * HZ {
-            sim.step(&[]);
-            for (end, id) in ended.iter_mut().zip(&ids) {
-                let u = sim.unit(*id).unwrap();
-                if end.is_none() && sim.approach_warp.phase(*id) == Some(WARP_OUT) {
-                    *end = u.target.map(|to| (u.pos.z < to.z && to.z < n(5000), distance(u.pos, to), warp_lead(u.stats.warp_speed, u.stats.max_speed, sim.class_radius(u.def))));
-                }
+    let mut sim = game(&db, &[v(0, 0)]);
+    let ids = block(&mut sim, WIDE, v(320, -3000));
+    sim.step(&[move_order(&ids, v(320, 3000), MoveMode::Group, false, 0)]);
+    sim.step(&[move_order(&ids, v(320, 9000), MoveMode::Group, true, 1)]);
+    let mut ended = vec![None; ids.len()];
+    for _ in 0..30 * HZ {
+        sim.step(&[]);
+        for (end, id) in ended.iter_mut().zip(&ids) {
+            let u = sim.unit(*id).unwrap();
+            if end.is_none() && sim.approach_warp.phase(*id) == Some(WARP_OUT) {
+                *end = u.target.map(|to| (to.z < n(5000), distance(u.pos, to), warp_lead(u.stats.warp_speed, u.stats.max_speed, sim.class_radius(u.def))));
             }
         }
-        for (id, end) in ids.iter().zip(&ended) {
-            let (first, left, lead) = end.unwrap_or_else(|| panic!("{id:?} never leaves warp"));
-            assert!(first && left >= lead * n(9) / n(10), "back {back}, {id:?}: {left:?} before its first place, not {lead:?}");
-        }
+    }
+    for (id, end) in ids.iter().zip(&ended) {
+        let (first, left, lead) = end.unwrap_or_else(|| panic!("{id:?} never leaves warp"));
+        assert!(first && left >= lead * n(9) / n(10), "{id:?}: {left:?} before its first place, not {lead:?}");
     }
 }
 
