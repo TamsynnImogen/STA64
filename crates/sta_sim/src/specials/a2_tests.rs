@@ -2978,13 +2978,13 @@ fn a_special_ordered_with_the_weapons_off_waits_until_they_are_back() {
 
 /// buttonSlot: a special without a target is tried once. Unready, it is taken but fires nothing,
 /// then or later; the craft keeps its move; the trigger's `regularWeaponDelay` applies unless the
-/// weapons are off.
+/// weapons are off. A mission script's order is the same press.
 #[test]
 fn an_untargeted_special_ordered_unready_is_tried_once() {
-    for profile in A2_FAMILY {
+    for (profile, by) in A2_FAMILY.into_iter().flat_map(|p| [(p, PlayerId(0)), (p, PlayerId::SCRIPT)]) {
         for state in ["cooling", "short", "off"] {
             let (mut sim, caster, _) = unready_scene(profile);
-            let label = format!("{profile:?} {state}");
+            let label = format!("{profile:?} {by:?} {state}");
             let away = Order::Move { units: vec![caster], to: pos(3000), queue: false, mode: None };
             sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(away) }]);
             let db = sim.content.clone().unwrap();
@@ -2993,7 +2993,7 @@ fn an_untargeted_special_ordered_unready_is_tried_once() {
                 "short" => { sim.specials.set_energy(&sim.units, &db, caster, fixed(1)); }
                 _ => { sim.set_system_switch(caster, 1, true); sim.step(&[]); }
             }
-            assert!(!rejected(&sim.step(&[cast(0, caster, 1, Target::None)])), "{label}");
+            assert!(!rejected(&sim.step(&[cast(by.0, caster, 1, Target::None)])), "{label}");
             assert!(!sim.scripted.a1_special_pending(caster), "{label}: nothing waits");
             assert!(sim.unit(caster).unwrap().target.is_some(), "{label}: the move goes on");
             assert_eq!(regular_weapon_held(&sim, caster), state != "off", "{label}: regularWeaponDelay");
@@ -4447,6 +4447,40 @@ fn rams_drives_and_artillery_ordered_unready_follow_the_common_rule() {
             sim.set_system_switch(caster, 1, false);
             for _ in 0..20 { sim.step(&[]); }
             assert!(!sim.scripted.a1_special_pending(caster) && fired(&sim, caster), "{label}: fires");
+        }
+    }
+}
+
+/// A commanded shot asks no sight (read from the executable, static): ordered out of reach at a unit its owner does
+/// not see, a terrain artillery craft closes in and fires as soon as it is in reach, as one ordered in reach does.
+/// The owner's own press still asks.
+#[test]
+fn a_scripts_artillery_order_fires_at_a_unit_its_owner_does_not_see() {
+    use sta_content::def::{FleetSpecial, FleetSpecialKind};
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (at, by_script) in [(100, true), (900, true), (100, false)] {
+            let effect = A2Effect::FleetOps(FleetSpecial { kind: FleetSpecialKind::TerrainArtillery, cost: [Fixed::ZERO; 4], crew_cost: Fixed::ZERO });
+            let mut w = special("barrage", effect, A2Target::Point, true);
+            w.fleet_policy.terrain_only = true;
+            let mut blind = ship("caster", &["barrage"]);
+            blind.sensor = fixed(10);
+            let db = ContentDb::builder().profile(profile).features(profile.features())
+                .unit(blind).unit(ship("target", &[])).weapon(w).build().unwrap();
+            let mut sim = setup(db);
+            let caster = spawn(&mut sim, "caster", 0, 0);
+            let target = spawn(&mut sim, "target", 1, at);
+            sim.step(&[]);
+            assert!(!sim.view().visible_to(PlayerId(0)).iter().any(|u| u.id == target), "{profile:?} {at}");
+            let order = Order::Special { units: vec![caster], slot: 0, target: Target::Entity(target) };
+            let (player, kind) = if by_script { (PlayerId::SCRIPT, CommandKind::ScriptOrder(order)) } else { (PlayerId(0), CommandKind::Order(order)) };
+            sim.step(&[Command { player, seq: 0, kind }]);
+            let mut fired = false;
+            for _ in 0..600 {
+                fired |= sim.specials.energy_of(caster).is_some_and(|e| e < fixed(200));
+                if fired { break; }
+                sim.step(&[]);
+            }
+            assert_eq!(fired, by_script, "{profile:?} at {at}, script {by_script}");
         }
     }
 }

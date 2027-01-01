@@ -10,6 +10,9 @@ struct Asks {
     research: bool,
     /// A team that cannot pay for it is told what it lacks.
     says_lack: bool,
+    /// Terrain artillery asks that the player sees the unit it is aimed at
+    /// ([`a_commanded_special_asks_sight`](crate::specials::rules::a_commanded_special_asks_sight)).
+    sight: bool,
 }
 
 impl Sim {
@@ -33,8 +36,7 @@ impl Sim {
     /// stores no order in the original and is left out here; its press without a target still counts
     /// (`orders::special_press`).
     pub(crate) fn take_unready_a2_special(&mut self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) -> bool {
-        // A script's press without a target keeps its own way (`lib.rs`).
-        if !db.features().special_order_approach || self.ai_seats.contains(&player) || !player.is_player() && target == Target::None {
+        if !db.features().special_order_approach || self.ai_seats.contains(&player) {
             return false;
         }
         let Some(caster) = self.units.get(id).filter(|u| (!player.is_player() || u.owner == player) && u.hull[0] > Fixed::ZERO && !u.is_unfinished()).cloned() else { return false };
@@ -77,22 +79,23 @@ impl Sim {
     /// Uses `id`'s special in `slot` at `target`, if its weapon is researched and may fire now. `None` when the slot
     /// holds no Armada II family special.
     pub(crate) fn order_a2_special(&mut self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) -> Option<bool> {
-        self.cast_a2_special(db, player, id, slot, target, Asks { research: true, says_lack: false })
+        self.cast_a2_special(db, player, id, slot, target, Asks { research: true, says_lack: false, sight: true })
     }
 
     /// [`Sim::order_a2_special`] for a player's own command, which says what the team lacks for it
     /// ([`SimEvent::StartRefused`]). A craft that uses its special of its own accord, or tries a held order again,
     /// says nothing: it would repeat the line for as long as it tries.
     pub(crate) fn pressed_a2_special(&mut self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) -> Option<bool> {
-        self.cast_a2_special(db, player, id, slot, target, Asks { research: true, says_lack: true })
+        self.cast_a2_special(db, player, id, slot, target, Asks { research: true, says_lack: true, sight: true })
     }
 
     /// [`Sim::order_a2_special`] for a special already commanded: a behaviour controller's order to its own craft, a
-    /// mission script's order, or a held order that comes in reach. Whether that asks for the research is the game's
-    /// rule ([`a_commanded_special_asks_research`](crate::specials::rules::a_commanded_special_asks_research)).
+    /// mission script's order, or a held order that comes in reach. Whether that asks for the research and
+    /// for sight of the target is the game's rule (`a_commanded_special_asks_research`, `a_commanded_special_asks_sight`).
     pub(crate) fn commanded_a2_special(&mut self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) -> Option<bool> {
         let research = crate::specials::rules::a_commanded_special_asks_research(db.profile());
-        self.cast_a2_special(db, player, id, slot, target, Asks { research, says_lack: false })
+        let sight = crate::specials::rules::a_commanded_special_asks_sight(db.profile());
+        self.cast_a2_special(db, player, id, slot, target, Asks { research, says_lack: false, sight })
     }
 
     fn cast_a2_special(
@@ -124,7 +127,7 @@ impl Sim {
             let Some(target) = self.units.get(id).filter(|t| t.hull[0] > Fixed::ZERO && !t.flags.contains(UnitFlags::DYING)) else {
                 return Some(false);
             };
-            if player.is_player() && !self.players.is_empty() {
+            if asks.sight && player.is_player() && !self.players.is_empty() {
                 let shared = crate::sensors::compute_memo(
                     &mut self.nav.sight, &self.units, Some(db), Diplomacy::new(&self.players, &self.relations),
                     &self.specials, &self.subsystems, self.clock, self.bounds,

@@ -653,13 +653,15 @@ constants. Orders are sent as the unit's owner; edits are SCRIPT edits.
   the executable, static). `GetDistance(object, path, point)` answers 1e30 for a dead handle or a
   path the map lacks and clamps the point index.
 - #2028 C2 (read from the executable, static): the commands the engine's craft command handler
-  carries out without reading a target (STOP, GET_REPAIR, SEARCH_AND_DESTROY, SCOUT, the three
-  alerts, the six autonomy levels) are one table, `api/engine_command.rs`, shared by
+  carries out without reading a target (STOP, RECREW, GET_REPAIR, DECOMMISSION, SEARCH_AND_DESTROY,
+  SCOUT, the three alerts, the six autonomy levels, GET_SUPER_REPAIR) are one table, `api/engine_command.rs`, shared by
   `CommandAllShips`, `SetCommandWhatWhoVO`, `SetCommandWhatWhoParamVO` and Roots' `giveOrder`.
   `SetCommandWhatWhoVO` also takes GO_SINGLE (as GO) and GO_WARP / GO_WARP_SINGLE (a move to the
   object that asks for warp, as `Goto(unit, object, true)`). `CommandAllShips` with MINE gives
-  each craft MINE without a node (the freighter picks its own). Other commands still raise and are
-  counted; the list is in `docs/todo/mission-script-commands.md`.
+  each craft MINE without a node (the freighter picks its own). What the other commands are without
+  a target is in the same module (#2942); the engine's own commands are counted and give no order.
+- `SetAngularVelocity` sends `Edit::Spin`, three rates for a craft not under power
+  (`sta_sim::kinematics::tumble`).
 
 `GetMainEnemyBaseLocation(team)` returns the centre of the strategic grid cell
 with the most enemy stations. `AttackMainEnemyBase(craft, bool)` sends a point

@@ -130,6 +130,19 @@ pub(crate) fn a_commanded_special_asks_research(profile: Profile) -> bool {
     }
 }
 
+/// Whether a commanded special (see [`a_commanded_special_asks_research`]) aimed at a unit asks that the owner sees it
+/// as it fires. The engine's shot tests range and obstacles only: an order given stands when its target is not seen.
+pub(crate) fn a_commanded_special_asks_sight(profile: Profile) -> bool {
+    match profile {
+        // Ours, not chosen.
+        Profile::Native => true,
+        // Its executable is not read for this.
+        Profile::Sta1Classic => true,
+        // Read from the stock executable, static; the hooks' own weapon classes are not read for it.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,
+    }
+}
+
 /// A mission's weapon switch and the hold a cloak has on the weapons are two things: weapons a script
 /// switched off under a cloak stay off when it lifts. Else the end of the cloak switches them on.
 pub(crate) fn script_switch_is_not_the_cloaks(db: &ContentDb) -> bool {
