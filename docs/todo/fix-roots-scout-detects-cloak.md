@@ -1,4 +1,4 @@
-# Cloak detectors show the cloaked ships they mark (PR #0)
+# Cloak detectors show the cloaked ships they mark (PR #3043)
 
 ## Needs your check
 

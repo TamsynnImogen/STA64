@@ -1,4 +1,4 @@
-# PR #0: Cloak detectors show the cloaked ships they mark
+# PR #3043: Cloak detectors show the cloaked ships they mark
 
 Evidence grade: read from the hooks, static (the same class in all three builds); which ships detect is read from data.
 
