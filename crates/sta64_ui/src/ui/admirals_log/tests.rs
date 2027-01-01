@@ -687,6 +687,8 @@ dialogWinRect = 150 60 600 500\nsaveButtonRect = 30 480 100 24\ndoneButtonRect =
                 app.world_mut().spawn((Window { resolution: bevy::window::WindowResolution::new(1920, 1080), ..default() }, bevy::window::PrimaryWindow));
             });
             app.world_mut().resource_mut::<AdmiralsLog>().open(OpenLog::Current);
+            // The line about a saved log stands below the screen rectangle, wherever that ends.
+            app.world_mut().resource_mut::<AdmiralsLog>().dialog.as_mut().unwrap().status = Some("Saved".into());
             app.update();
             let mut roots = app.world_mut().query_filtered::<&Children, With<LogRoot>>();
             let window = roots.single(app.world()).expect("one log").first().copied().expect("the log window");

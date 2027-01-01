@@ -278,7 +278,7 @@ fn gltf_nodes_stay_shown(name: &str) {
     world
         .run_system_once(crate::render::units::show_damage)
         .unwrap();
-    let mut nodes = world.query::<(&Name, &Visibility, &NativeNode)>();
+    let mut nodes = world.query::<(&Name, &Visibility, &crate::render::appearance::ModelNode)>();
     let named: Vec<_> = nodes
         .iter(&world)
         .map(|(name, visibility, _)| (name.as_str().to_owned(), *visibility))

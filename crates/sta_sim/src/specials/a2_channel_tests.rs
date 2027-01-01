@@ -252,6 +252,11 @@ fn tractor(profile: Profile) -> (Sim, EntityId, EntityId) {
 }
 
 fn tractor_with_life(profile: Profile, life: sta_core::Tick) -> (Sim, EntityId, EntityId) {
+    tractor_beside(profile, life, &[], &[])
+}
+
+/// [`tractor_with_life`] on a map with `regions` of the classes `fields`.
+fn tractor_beside(profile: Profile, life: sta_core::Tick, fields: &[UnitDef], regions: &[sta_content::Region]) -> (Sim, EntityId, EntityId) {
     let mut beam = WeaponDef::new("tractor", "tractor_bm", WeaponKind::Beam);
     beam.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
     beam.base.special = Some(true);
@@ -260,11 +265,13 @@ fn tractor_with_life(profile: Profile, life: sta_core::Tick) -> (Sim, EntityId, 
         effect: A2Effect::TractorBeam(Fixed::from_int(50)),
         target: A2Target::Entity, duration: 0, flight: life, max_targets: 1, hit_condition: 0, projectile: false,
     });
-    let db = ContentDb::builder().profile(profile).features(profile.features())
+    let db = fields.iter().cloned().fold(ContentDb::builder().profile(profile).features(profile.features()), |db, field| db.unit(field))
         .unit(ship("caster", &["tractor"])).unit(ship("target", &[])).weapon(beam).build().unwrap();
+    let mut map = MapDef::empty();
+    map.regions = regions.to_vec();
     let seat = |p| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "test".into(), control: Control::Idle };
     let mut sim = Sim::from_setup(&GameSetup {
-        seed: 3, content: Arc::new(db), map: Arc::new(MapDef::empty()), options: GameOptions::default(),
+        seed: 3, content: Arc::new(db), map: Arc::new(map), options: GameOptions::default(),
         players: vec![seat(0), seat(1)],
     });
     let mut spawn = |name: &str, player: u8, x: i32| {
@@ -279,6 +286,35 @@ fn tractor_with_life(profile: Profile, life: sta_core::Tick) -> (Sim, EntityId, 
     sim.step(&[]);
     assert_eq!(beams(&sim), 1, "{profile:?}: the tow holds");
     (sim, caster, target)
+}
+
+/// A nebula that switches weapons off ends a running tow in the whole Armada II family: switching the weapons off
+/// triggers every weapon that is on, and a tractor's trigger switches it off (read from the executables, static; measured on stock Armada II).
+/// Once out of the nebula the tow does not start again by itself.
+#[test]
+fn a_weapons_nebula_ends_a_tow_for_good() {
+    let nebula = crate::nebula::tests::nebula("no_weapons", "craft_speed_coefficient = 1\ndisableWeapons = 1\n");
+    let harmless = crate::nebula::tests::nebula("calm", "craft_speed_coefficient = 1\n");
+    for profile in PROFILES.into_iter().filter(|p| p.is_armada2()) {
+        for (kind, held) in [("no_weapons", false), ("calm", true)] {
+            let (mut sim, caster, target) = tractor_beside(profile, 10_000, &[nebula.clone(), harmless.clone()], &[
+                crate::nebula::tests::neb(kind, Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::from_int(1000) }, 100),
+            ]);
+            let enter = |sim: &mut Sim, z: i32| for (id, x) in [(caster, 0), (target, 200)] {
+                sim.units.get_mut(id).unwrap().pos = Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) };
+            };
+            enter(&mut sim, 1000);
+            for _ in 0..3 {
+                sim.step(&[]);
+            }
+            assert_eq!(beams(&sim), usize::from(held), "{profile:?}: inside {kind}");
+            enter(&mut sim, 0);
+            for _ in 0..3 * sta_core::TICK_HZ {
+                sim.step(&[]);
+            }
+            assert_eq!(beams(&sim), usize::from(held), "{profile:?}: out of {kind}");
+        }
+    }
 }
 
 /// Every game tows in three dimensions at the distance beyond `targetRange` per second (before: the Armada II

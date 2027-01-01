@@ -172,6 +172,11 @@ impl Specials {
         self.a2.effects.retain(|e| e.status != Status::Disable(Subsystem::Engines) || !safe(e.target));
     }
 
+    /// Whether any sustained beam is on.
+    pub(crate) fn a2_beams(&self) -> bool {
+        !self.a2.channels.is_empty()
+    }
+
     pub(crate) fn a2_held(&self, id: EntityId, sub: Subsystem, now: Tick) -> bool {
         self.a2
             .effects
