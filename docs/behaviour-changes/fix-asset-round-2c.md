@@ -1,4 +1,4 @@
-# PR #0: Billboards keep their size, missing pictures, tiled beams, bars over ships, rank marks
+# PR #3040: Billboards keep their size, missing pictures, tiled beams, bars over ships, rank marks
 
 Evidence grade: read from the executable, static (Armada I and Armada II; the rank marks' hooks).
 
