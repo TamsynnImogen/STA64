@@ -235,7 +235,7 @@ impl Sim {
     /// The arrival test (see the module docs).
     fn warp_in_admitted(&self, db: &ContentDb, id: EntityId, flight: &Flight) -> bool {
         let owner = flight.owner;
-        if !self.players.iter().any(|&(p, _)| p == owner) || self.victory.is_eliminated(owner) {
+        if !self.players.iter().any(|&(p, _)| p == owner) || self.is_eliminated(owner) {
             return false;
         }
         if !flight.tested {
