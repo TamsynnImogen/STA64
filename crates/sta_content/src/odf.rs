@@ -446,6 +446,27 @@ pub fn load_with(profile: Profile, mod_overrides: &Overrides, stems: &[String], 
     load_with_mount(profile, mod_overrides, stems, loader, None)
 }
 
+/// The damage keys of an ODF, with their rows per target class. A key that is absent or negative is zero.
+pub(crate) fn class_damage(reader: &mut Reader<'_>) -> crate::def::ClassDamage {
+    // Each key's plain value, and its rows per target class when it has any.
+    let mut keyed = |key: &str| match crate::weapon::lookup(reader, key).filter(|table| table.iter().next().is_some()) {
+        Some(table) => (table.base, table),
+        None => (reader.fixed(key), crate::Lookup::default()),
+    };
+    let (damage, damage_rows) = keyed("damageBase");
+    let (variance, variance_rows) = keyed("damageVariance");
+    let (threshold, threshold_rows) = keyed("damageThreshold");
+    let (shield, shield_crew) = keyed("shieldCrewModifier");
+    let (hull, hull_crew) = keyed("hullCrewModifier");
+    let rows = crate::def::BlastRows { damage: damage_rows, variance: variance_rows, threshold: threshold_rows, shield_crew, hull_crew };
+    crate::def::ClassDamage {
+        damage,
+        variance: variance.max(Fixed::ZERO),
+        crew_loss: crate::OrdnanceCrewLoss { threshold, shield, hull },
+        rows: (rows != crate::def::BlastRows::default()).then(|| std::sync::Arc::new(rows)),
+    }
+}
+
 pub(crate) fn explosion_blast(name: &str, profile: Profile, direct_shockwave: bool, loader: &mut Loader<'_>, warnings: &mut Vec<Warning>) -> Option<crate::SelfDestructBlast> {
     let explosion = match resolve_for_profile(name, profile, loader) {
         Ok(odf) => odf,
@@ -476,21 +497,8 @@ pub(crate) fn explosion_blast(name: &str, profile: Profile, direct_shockwave: bo
     // An absent `radiusFactor` or `rate` takes the engine's value (read from the executable, static).
     let present = |reader: &mut Reader<'_>, key: &str| reader.num(key).map(|v| Fixed::from_f64(v.max(0.0)));
     let (radius_factor, rate) = crate::explosion::blast_defaults(present(&mut reader, "radiusFactor"), present(&mut reader, "rate"));
-    // Each key's plain value, and its rows per target class when it has any.
-    let mut keyed = |key: &str| match crate::weapon::lookup(&mut reader, key).filter(|table| table.iter().next().is_some()) {
-        Some(table) => (table.base, table),
-        None => (reader.fixed(key), crate::Lookup::default()),
-    };
-    let (damage, damage_rows) = keyed("damageBase");
-    let (variance, variance_rows) = keyed("damageVariance");
-    let (threshold, threshold_rows) = keyed("damageThreshold");
-    let (shield, shield_crew) = keyed("shieldCrewModifier");
-    let (hull, hull_crew) = keyed("hullCrewModifier");
-    let variance = variance.max(Fixed::ZERO);
-    let crew_loss = crate::OrdnanceCrewLoss { threshold, shield, hull };
-    let hurts = damage > Fixed::ZERO || damage_rows.iter().any(|(_, v)| v > Fixed::ZERO);
-    let rows = crate::def::BlastRows { damage: damage_rows, variance: variance_rows, threshold: threshold_rows, shield_crew, hull_crew };
-    let rows = (rows != crate::def::BlastRows::default()).then(|| std::sync::Arc::new(rows));
+    let crate::def::ClassDamage { damage, variance, crew_loss, rows } = class_damage(&mut reader);
+    let hurts = damage > Fixed::ZERO || rows.as_deref().is_some_and(|r| r.damage.iter().any(|(_, v)| v > Fixed::ZERO));
     let blast = crate::SelfDestructBlast { damage, radius_factor, rate, variance, crew_loss, rows };
     (hurts && blast.radius_factor > Fixed::ZERO && blast.rate > Fixed::ZERO).then_some(blast)
 }
@@ -1017,7 +1025,7 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
         {
             station.multiplier = Some(Fixed::ONE);
         }
-        if profile == Profile::Sta2Classic && def.class.0 == "freighter" && def.mines() {
+        if profile.is_armada2() && def.class.0 == "freighter" && def.mines() {
             def.mining_resources = crate::orbital_income::resource_mask(&file, odf, &model, &mut warnings);
         }
         builder = builder.unit(def);
@@ -1655,7 +1663,7 @@ mod tests {
     }
 
     #[test]
-    fn stock_freighter_resources_are_resolved_without_changing_other_profiles_or_missing_keys() {
+    fn armada2_family_freighters_mine_only_the_resources_they_name() {
         // Pin the separate node key because Armada I looks up its first matching prefix.
         let ship = "classLabel = \"freighter\"\nunitName = \"Prospector\"\nresource = \"dilithium\"\nmaxdilithium = 150\nmaxmetal = 75\n";
         let authored = format!("{ship}resourcesCanHandle = \"DILITHIUM\" \"tritan\"\n");
@@ -1664,18 +1672,20 @@ mod tests {
                 (name == "prospector.odf").then(|| text.to_owned())
             }).unwrap().0
         };
-        let stock = load(Profile::Sta2Classic, &authored);
-        let fallback = load(Profile::Sta2Classic, ship);
-        let miner = stock.unit(stock.key("prospector").unwrap()).unwrap();
-        // `tritan` names no resource in any engine: only the dilithium is handled.
-        assert_eq!(miner.mining_resources, Some([true, false, false, false]));
-        assert!(miner.can_mine_resource(crate::resources::DILITHIUM));
-        assert!(!miner.can_mine_resource(crate::resources::LATINUM));
-        assert!(!miner.can_mine_resource(crate::resources::METAL));
-        let miner = fallback.unit(fallback.key("prospector").unwrap()).unwrap();
-        assert!(miner.can_mine_resource(crate::resources::METAL));
-        assert_ne!(stock.hash(), fallback.hash());
-        for profile in [Profile::Native, Profile::Sta1Classic, Profile::FleetOps4, Profile::Fo4] {
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let named = load(profile, &authored);
+            let fallback = load(profile, ship);
+            let miner = named.unit(named.key("prospector").unwrap()).unwrap();
+            // `tritan` names no resource in any engine: only the dilithium is handled.
+            assert_eq!(miner.mining_resources, Some([true, false, false, false]), "{profile:?}");
+            assert!(miner.can_mine_resource(crate::resources::DILITHIUM), "{profile:?}");
+            assert!(!miner.can_mine_resource(crate::resources::LATINUM), "{profile:?}");
+            assert!(!miner.can_mine_resource(crate::resources::METAL), "{profile:?}: it has a hold for metal and does not name it");
+            let miner = fallback.unit(fallback.key("prospector").unwrap()).unwrap();
+            assert!(miner.can_mine_resource(crate::resources::METAL), "{profile:?}");
+            assert_ne!(named.hash(), fallback.hash(), "{profile:?}");
+        }
+        for profile in [Profile::Native, Profile::Sta1Classic] {
             let authored = load(profile, &authored);
             assert_eq!(authored.unit(authored.key("prospector").unwrap()).unwrap().mining_resources, None);
             assert_eq!(authored.hash(), load(profile, ship).hash());

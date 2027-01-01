@@ -6,7 +6,7 @@ kind = "bool"
 purpose = "If false the faction ignores crew costs and hides them in tooltips"
 
 [support]
-status = "no"
-note = "Race ODF flag of the Evolution and Roots hooks (crew build cost 0 with 0). Not read yet: what the hooks' crew cost getter feeds is not traced. Armada I, stock Armada II and the 3.x hook have no such key."
+status = "yes"
+note = "Race ODF flag, default 1. With 0 the Evolution and Roots hooks' crew cost getter returns zero for the team, so its builds take no crew, need none and give none back at a cancel, for the player and the computer player, and the tooltip leaves the crew out; the built ship has its class's crew all the same. Read under Fleet Operations 4 and Roots only; Armada I, stock Armada II and the 3.x hook have no such key. A replacement weapon's own `CrewCost` is not affected. Not modelled: Roots lets a station of such a race recrew without taking crew from the team."
 ignored = ["A1", "A2", "FO3"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

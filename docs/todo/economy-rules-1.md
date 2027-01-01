@@ -3,7 +3,3 @@
 ## Needs your check
 
 - [?] Armada I, a yard without a rally point: does a repaired ship fly to a point ahead of the yard, and does a new ship? STA64 sends the repaired one there and the new one only out of the build output.
-
-## Follow-ups
-
-- [ ] Armada I refunds pass the store maximum (every gain stops there; read from the executable, static): the crew of officer quarters on a cancel and on a capture (`refund_stops_at_capacity` in `production/rules.rs`), and the dilithium of a captured yard's queue (`production/transfer.rs`). Fix with the change that gives every game one credit function.

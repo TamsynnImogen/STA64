@@ -2163,7 +2163,8 @@ fn a_hiding_nebula_ends_the_drones_damage_over_time_on_a_craft_inside() {
     use crate::nebula::tests::{neb, nebula};
     use sta_content::stock_special::StockSpecial;
     let drones = |profile, odf: &str| {
-        let mut drones = special("swarm", A2Effect::Stock(StockSpecial::Drones { damage: fixed(30) }), A2Target::Entity, false);
+        let mut drones = special("swarm", A2Effect::Stock(StockSpecial::Drones), A2Target::Entity, false);
+        drones.drones = Some(Box::new(sta_content::def::ClassDamage { damage: fixed(3), ..Default::default() }));
         drones.a2_special.as_mut().unwrap().duration = 100;
         let db = ContentDb::builder().profile(profile)
             .unit(ship("caster", &["swarm"])).unit(ship("target", &[]))
@@ -2189,6 +2190,83 @@ fn a_hiding_nebula_ends_the_drones_damage_over_time_on_a_craft_inside() {
     assert_eq!(drones(Profile::Sta2Classic, "cloud_hide").1, 0, "ended inside a type 3 nebula");
     assert!(drones(Profile::Sta2Classic, "cloud_plain").1 > 0, "type 0 leaves them running");
     assert!(drones(Profile::Sta1Classic, "cloud_hide").1 > 0, "Armada I has no nebulaType");
+}
+
+/// Drones hurt their target every tick by its class's `damageBase` and a share of its `damageVariance`, without a
+/// draw. The hull takes it, never a system; the hit names nobody, and drones sent later hurt beside the first.
+#[test]
+fn drones_hurt_by_the_targets_class_every_tick_and_each_flight_on_its_own() {
+    use super::a2::stock::{DRONE_HITS_PER_SECOND, DRONE_VARIANCE_DIVISOR};
+    use crate::specials::StatusKind;
+    use sta_content::def::{BlastRows, ClassDamage};
+    use sta_content::stock_special::StockSpecial;
+    use sta_core::{ContentKey, TICK_HZ};
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (class, base) in [("soft", 3), ("hard", 12)] {
+            let mut drones = special("swarm", A2Effect::Stock(StockSpecial::Drones), A2Target::Entity, false);
+            drones.a2_special.as_mut().unwrap().duration = 40;
+            drones.drones = Some(Box::new(ClassDamage {
+                damage: fixed(3), variance: fixed(2), crew_loss: Default::default(),
+                rows: Some(Arc::new(BlastRows {
+                    damage: sta_content::Lookup { base: fixed(3), rows: vec![("hard".into(), fixed(12))].into() },
+                    ..BlastRows::default()
+                })),
+            }));
+            let mut target = ship(class, &[]);
+            target.casualty.system_hit_percent = [fixed(20); 5];
+            let db = ContentDb::builder().profile(profile).features(profile.features())
+                .unit(ship("caster", &["swarm"])).unit(target).weapon(drones).build().unwrap();
+            let mut sim = setup(db);
+            let caster = spawn(&mut sim, "caster", 0, 0);
+            let target = spawn(&mut sim, class, 1, 40);
+            let per_tick = (fixed(base) + fixed(2) / fixed(DRONE_VARIANCE_DIVISOR)) / fixed(TICK_HZ as i32) * fixed(DRONE_HITS_PER_SECOND);
+            let hits = |events: &[SimEvent]| events.iter().filter_map(|e| match *e {
+                SimEvent::Hit { target: t, by, weapon, hull, .. } if t == target => Some((by, weapon, hull)),
+                _ => None,
+            }).collect::<Vec<_>>();
+            let one = (EntityId::NONE, ContentKey::NONE, per_tick);
+            sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+            let before = sim.unit(target).unwrap().hull[0];
+            let mut out = sim.step(&[]);
+            for _ in 0..9 {
+                assert_eq!(hits(&out.events), [one], "{profile:?} {class}");
+                out = sim.step(&[]);
+            }
+            assert_eq!(sim.unit(target).unwrap().hull[0], before - per_tick * fixed(10), "{profile:?}: all of it on the hull");
+            sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+            let out = sim.step(&[]);
+            assert_eq!(hits(&out.events), [one, one], "{profile:?} {class}: two flights");
+            let rows: Vec<_> = out.view.a1_specials.statuses.iter().filter_map(|s| match s.kind {
+                StatusKind::Drones { source, .. } => Some((s.unit, source, s.until)),
+                _ => None,
+            }).collect();
+            assert_eq!(rows.iter().map(|r| (r.0, r.1)).collect::<Vec<_>>(), [(target, caster); 2], "{profile:?}");
+            assert!(rows[0].2 < rows[1].2, "the first sent first: {rows:?}");
+        }
+    }
+}
+
+/// Drones hurt on as many ticks as their `duration` has: none is lost to the tick they arrive on.
+#[test]
+fn drones_hurt_for_the_whole_of_their_time() {
+    use sta_content::stock_special::StockSpecial;
+    use sta_core::ContentKey;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut drones = special("swarm", A2Effect::Stock(StockSpecial::Drones), A2Target::Entity, false);
+        drones.a2_special.as_mut().unwrap().duration = 40;
+        drones.drones = Some(Box::new(sta_content::def::ClassDamage { damage: fixed(3), ..Default::default() }));
+        let db = ContentDb::builder().profile(profile).features(profile.features())
+            .unit(ship("caster", &["swarm"])).unit(ship("target", &[])).weapon(drones).build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 40);
+        let mut events = sim.step(&[cast(0, caster, 0, Target::Entity(target))]).events;
+        for _ in 0..60 {
+            events.extend(sim.step(&[]).events);
+        }
+        let hurt = events.iter().filter(|e| matches!(e, SimEvent::Hit { target: t, by: EntityId::NONE, weapon: ContentKey::NONE, .. } if *t == target)).count();
+        assert_eq!(hurt, 40, "{profile:?}");
+    }
 }
 
 #[test]
@@ -4399,6 +4477,36 @@ fn a_hook_weapon_the_team_cannot_pay_names_its_lack() {
         sim.economy.set_stock(PlayerId(0), [0, 0, 0, 0].map(fixed));
         assert_eq!(sim.order_a2_special(&db, PlayerId(0), caster, 0, Target::None), Some(false), "{profile:?}");
         assert!(!sim.events.iter().any(|e| matches!(e, SimEvent::StartRefused { .. })), "{profile:?}");
+    }
+}
+
+/// A hook weapon costs its team the authored resources times the team's cost factor, not truncated, and asks for no more
+/// than that.
+#[test]
+fn a_hook_weapon_costs_its_team_the_cost_factor() {
+    use sta_content::def::{FleetSpecial, FleetSpecialKind};
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let ability = FleetSpecial { kind: FleetSpecialKind::Repair, cost: [fixed(5), Fixed::ZERO, fixed(8), Fixed::ZERO], crew_cost: fixed(3) };
+        let db = ContentDb::builder().profile(profile).features(profile.features()).unit(ship("caster", &["mend"]))
+            .weapon(special("mend", A2Effect::FleetOps(ability), A2Target::Immediate, false)).build().unwrap();
+        // The price is 2.5 dilithium and 4 metal. Half a unit of dilithium may miss in the 4.x hooks
+        // ([`crate::production::rules::PriceTest::of_weapon`]); paying then leaves none.
+        let cases: &[(i32, Option<f64>)] = match profile {
+            Profile::Fo3 => &[(2, None), (3, Some(0.5))],
+            _ => &[(1, None), (2, Some(0.0)), (3, Some(0.5))],
+        };
+        for &(dilithium, left) in cases {
+            let paid = left.is_some();
+            let mut sim = setup(db.clone());
+            sim.economy.set_ai_cost(vec![(PlayerId(0), 0.5f32.to_bits())]);
+            let caster = spawn(&mut sim, "caster", 0, 0);
+            sim.economy.set_stock(PlayerId(0), [dilithium, 0, 4, 0].map(fixed));
+            sim.economy.edit_team_crew(PlayerId(0), fixed(10));
+            sim.step(&[cast(0, caster, 0, Target::None)]);
+            let left = left.map_or([f64::from(dilithium), 0.0, 4.0, 0.0], |d| [d, 0.0, 0.0, 0.0]);
+            assert_eq!(sim.economy.stock_of(PlayerId(0)), left.map(Fixed::from_f64), "{profile:?} {dilithium}");
+            assert_eq!(sim.economy.crew_of(PlayerId(0)), Some(fixed(if paid { 7 } else { 10 })), "{profile:?}: the crew is not scaled");
+        }
     }
 }
 

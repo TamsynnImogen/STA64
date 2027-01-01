@@ -85,6 +85,7 @@ pub(crate) const FILED: usize = 139;
 pub(crate) const OVER_STATIONS: usize = 140;
 pub(crate) const ESCORTS_AHEAD: usize = 142;
 pub(crate) const DEATH_RINGS: usize = 144;
+pub(crate) const OVER: usize = 145;
 
 fn cut<T: serde::de::DeserializeOwned>(rest: &mut &[u8], out: &mut Vec<Vec<u8>>) {
     let (_, tail): (T, _) = postcard::take_from_bytes(rest).expect("record parses");

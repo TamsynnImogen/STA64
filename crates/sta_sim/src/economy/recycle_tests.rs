@@ -293,20 +293,25 @@ fn fo_recycle_amounts_and_time_replace_the_fractions_and_build_share() {
     assert!(near(w.stock(0) - before[0], 273.0) && near(w.stock(1) - before[1], 100.0) && near(w.stock(2) - before[2], 0.0) && near(w.stock(3) - before[3], 9.0), "{got:?}");
 }
 
-/// A station's shield is down so the authored transport launches a real party;
-/// default content gives it a 30-tick flight. Both seats have different teams.
 fn boarded_yard(profile: Profile) -> (W, EntityId) {
-    let d = db_profile(profile, |u| if u.odf == "fx_yard" { u.shields.recharge = Fixed::ZERO });
+    boarded(profile, |w| w.yard, v(0, 100))
+}
+
+/// The shield of `pick`'s unit is down so the authored transport launches a real party from a carrier at `from`;
+/// default content gives it a 30-tick flight. Both seats have different teams.
+fn boarded(profile: Profile, pick: fn(&W) -> EntityId, from: Vec3) -> (W, EntityId) {
+    let d = db_profile(profile, |u| if matches!(u.odf.as_str(), "fx_yard" | "fx_cruiser") { u.shields.recharge = Fixed::ZERO });
     let mut w = world(Arc::clone(&d), 600);
-    let carrier = w.sim.spawn_def(d.key("fx_cruiser").unwrap(), PlayerId(2), v(0, 100), (Fixed::ZERO, Fixed::ONE)).unwrap();
-    w.sim.units.get_mut(w.yard).unwrap().shields.now = [Fixed::ZERO; 4];
-    let transport = Command { player: PlayerId(2), seq: 1, kind: CommandKind::Order(Order::Transport { units: vec![carrier], target: w.yard, attack: false }) };
+    let target = pick(&w);
+    let carrier = w.sim.spawn_def(d.key("fx_cruiser").unwrap(), PlayerId(2), from, (Fixed::ZERO, Fixed::ONE)).unwrap();
+    w.sim.units.get_mut(target).unwrap().shields.now = [Fixed::ZERO; 4];
+    let transport = Command { player: PlayerId(2), seq: 1, kind: CommandKind::Order(Order::Transport { units: vec![carrier], target, attack: false }) };
     let events = w.sim.step(&[transport]).events;
     assert!(!events.iter().any(|e| matches!(e, SimEvent::Rejected { seq: 1, .. })));
-    assert_eq!(w.sim.transports().incoming(w.yard), 1, "a party launched on the order tick");
+    assert_eq!(w.sim.transports().incoming(target), 1, "a party launched on the order tick");
     let stop = Command { player: PlayerId(2), seq: 2, kind: CommandKind::Order(Order::Stop { units: vec![carrier] }) };
     w.sim.step(&[stop]);
-    assert_eq!(w.sim.transports().incoming(w.yard), 1, "stopping the carrier keeps its launched party");
+    assert_eq!(w.sim.transports().incoming(target), 1, "stopping the carrier keeps its launched party");
     (w, carrier)
 }
 
@@ -322,6 +327,17 @@ fn fo4_station_with_hostile_party_in_flight_refuses_decommission_until_arrival()
     assert_eq!(w.sim.unit(yard).unwrap().owner, PlayerId(1), "the strong station survives boarding");
     assert!(!rejected(&w.order(vec![yard], None)), "normal decommission follows arrival");
     assert!(w.sim.recycles.job_of(yard).is_some());
+}
+
+#[test]
+fn a_ship_with_a_hostile_party_in_flight_refuses_decommission_in_roots_only() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut w, _) = boarded(profile, |w| w.ship, v(0, 700));
+        let (ship, yard) = (w.ship, w.yard);
+        let refused = profile == Profile::Fo4;
+        assert_eq!(rejected(&w.order(vec![ship], Some(yard))), refused, "{profile:?}");
+        assert_eq!(w.sim.recycles.job_of(ship).is_none(), refused, "{profile:?}");
+    }
 }
 
 #[test]

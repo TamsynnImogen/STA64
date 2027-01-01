@@ -984,6 +984,10 @@ fn setup(mut commands: Commands) {
             right: Val::Px(12.0),
             ..default()
         },
+        // Over the pages that cover the match (the menu, the save and load screens, the log), under notices: the
+        // counter is the player's own setting and stays readable on their black.
+        GlobalZIndex(990),
+        bevy::picking::Pickable::IGNORE,
     ));
     commands.spawn((
         MatchEntity,
