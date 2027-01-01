@@ -417,6 +417,9 @@ struct Mode {
     only: Vec<String>,
 }
 
+/// How long a cached conversion is kept unused, as after a whole run of the converter.
+const UNUSED_ENTRY_AGE: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 3600);
+
 fn run(plan: &Plan, mode: Mode, cancel: &AtomicBool, tx: &Sender<Msg>, converter: &ConverterFn) -> Done {
     let Mode { forced, replace_edited, only } = mode;
     // A run for named missions leaves the rest of the folder as it is, so it neither reads nor
@@ -479,6 +482,17 @@ fn run(plan: &Plan, mode: Mode, cancel: &AtomicBool, tx: &Sender<Msg>, converter
                     );
                 }
             }
+        }
+    }
+    // The game converts one mission at a time, so the housekeeping of a whole run (cache entries of earlier
+    // converters and of missions not played for a month, files of killed runs) is done here. It goes by age
+    // alone: an entry or a file another process works with is younger.
+    if !whole && summary.completed() {
+        if let Some(c) = &cache {
+            c.prune(UNUSED_ENTRY_AGE);
+        }
+        if let Err(why) = out.tidy() {
+            warn!("mission conversion: the output folder was not tidied: {why}");
         }
     }
     if summary.completed()
@@ -1405,6 +1419,37 @@ mod tests {
         assert_eq!(asked.lock().unwrap().len(), 3, "the stamp does not skip it: the cache answers for the mission");
         assert_eq!(std::fs::read(&plan.stamp_path).unwrap(), stamp);
         assert!(seen(&app).iter().all(|o| matches!(o, Outcome::Completed { .. })));
+    }
+
+    /// The game never makes a whole run, so a run for one mission does the housekeeping, by age alone.
+    #[test]
+    fn a_run_for_one_mission_drops_old_cache_entries_and_old_temporary_files_and_leaves_young_ones() {
+        let t = Tmp::new("tidy");
+        let (root, data) = (t.0.join("Armada"), t.0.join("data"));
+        install(&root, b"junk");
+        let plan = decide_with(&root, None, Some(&data), &env()).unwrap();
+        let missions = plan.out_dir.join("missions");
+        std::fs::create_dir_all(&missions).unwrap();
+        std::fs::create_dir_all(&plan.cache_dir).unwrap();
+        let hours = |h: u64| std::time::SystemTime::now() - std::time::Duration::from_secs(h * 3600);
+        let file = |p: PathBuf, age: u64| {
+            std::fs::write(&p, b"x").unwrap();
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(hours(age)).unwrap();
+            p
+        };
+        let old = [file(plan.cache_dir.join(format!("{}.entry", "a".repeat(64))), 31 * 24), file(missions.join(".one.lua.tmp-1-1"), 2)];
+        let young = [file(plan.cache_dir.join(format!("{}.entry", "b".repeat(64))), 24), file(missions.join(".two.lua.tmp-1-2"), 0)];
+        let mut app = app(
+            &data,
+            fake(|_i, _o, out, _c, _cancel, _sink| {
+                let _ = out.finish();
+                Summary::default()
+            }),
+        );
+        app.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: None, forced: false, replace_edited: false, only: vec!["one".into()] });
+        finish_run(&mut app);
+        assert!(old.iter().all(|p| !p.exists()), "{old:?}");
+        assert!(young.iter().all(|p| p.exists()), "another process may be using them: {young:?}");
     }
 
     #[test]

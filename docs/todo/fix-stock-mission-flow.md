@@ -18,3 +18,5 @@
 - [ ] The conversion of one mission reads the engine's files each time (Armada II); measure a cached start on a slow disk and keep the engine data between starts if it is noticeable.
 - [ ] The first conversion of a stock Armada II mission takes a few seconds behind a bar that moves in three steps; report finer steps from the converter if that reads as a stall.
 - [ ] The deployment options are settings no stock-look screen shows; decide whether the options menu of STA64's own look should carry them once the deployment panel is not the only place.
+- [ ] Planning a conversion (it mounts the install) and loading the campaigns again after it run on the main thread, behind the loading screen that is already drawn: the bar stands still for that moment. Move both to the conversion's thread.
+- [ ] STA64's own debrief screen still comes after a mission under the stock looks. Armada II has none (measured): after a win the Admiral's Log comes up and its Done leads back to the campaign. Armada I was not measured. Done in the next change, on top of this one.

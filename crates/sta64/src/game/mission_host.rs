@@ -379,6 +379,7 @@ pub(super) fn on_start_mission(
     browser: Option<ResMut<crate::map::MapBrowser>>,
     settings: Option<Res<crate::shared::settings::Settings>>,
     mut prep: Option<ResMut<Preparation>>,
+    look: Option<Res<crate::shared::ui_profile::UiProfile>>,
 ) {
     let Some(StartMission { campaign, mission }) = starts.read().last().cloned() else { return };
     let Some(campaigns) = campaigns else { return };
@@ -395,7 +396,12 @@ pub(super) fn on_start_mission(
         Ok(l) => MissionLaunch { difficulty: settings.as_deref().map(|s| s.campaign_difficulty).unwrap_or_default(), ..l },
         Err(e) => {
             warn!("mission: {e}");
-            notices.write(Notice::new(Severity::Bad, format!("Cannot start: {e}")));
+            // The reason of a mission without a script is the log's: it names files and packages.
+            let text = match campaigns.mission(&campaign, mission) {
+                Some((_, m)) if campaigns.waits_for_conversion(&campaign, mission) => format!("{} cannot be started: it has no script STA64 can run", mission_name(m)),
+                _ => format!("Cannot start: {e}"),
+            };
+            notices.write(Notice::new(Severity::Bad, text));
             if let (true, Some(mut p)) = (prepared, progress) {
                 p.dismiss();
             }
@@ -405,7 +411,9 @@ pub(super) fn on_start_mission(
     info!("mission: {} ({}, {}) from {}", launch.title, campaign, launch.map, launch.script);
     if let Some(mut info) = info {
         let m = campaigns.mission(&campaign, mission).map(|(_, m)| m);
-        let b = m.and_then(|m| m.briefing.as_ref());
+        // STA64's own text, for its own look: Armada II's loading screen is a picture and a bar; what Armada I's shows is
+        // not established, and its list window shows no briefing either.
+        let b = m.and_then(|m| m.briefing.as_ref()).filter(|_| look.is_none_or(|l| !l.is_stock()));
         *info = LoadInfo {
             kicker: format!("{} {}", campaigns.book.campaign(&campaign).map_or_else(String::new, crate::frontend::campaign::campaign_name), mission + 1),
             title: launch.title.clone(),

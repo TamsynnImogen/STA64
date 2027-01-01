@@ -451,6 +451,7 @@ pub(crate) struct Surroundings<'w> {
     config: Option<Res<'w, crate::frontend::screens::ScreensConfig>>,
     keys: Option<Res<'w, ButtonInput<KeyCode>>>,
     screen: Option<Res<'w, State<Screen>>>,
+    log: Option<Res<'w, MissionMovieLog>>,
 }
 
 impl Surroundings<'_> {
@@ -467,9 +468,7 @@ pub(crate) fn on_buttons(
     acts: Query<&CampaignAct>,
     lists: Query<(), With<MissionList>>,
     campaigns: Option<ResMut<Campaigns>>,
-    log: Option<Res<MissionMovieLog>>,
-    mut next: ResMut<NextState<Screen>>,
-    mut start: MessageWriter<StartMission>,
+    (mut next, mut start): (ResMut<NextState<Screen>>, MessageWriter<StartMission>),
     around: Surroundings,
 ) {
     let Some(mut campaigns) = campaigns else {
@@ -489,7 +488,7 @@ pub(crate) fn on_buttons(
         }
     }
     let modal = around.modal();
-    let wait = log.as_ref().is_some_and(|l| l.busy());
+    let wait = around.log.as_ref().is_some_and(|l| l.busy());
     let mut todo: Vec<CampaignAct> = clicks.read().filter_map(|ButtonClicked(e)| acts.get(*e).ok().copied()).collect();
     if modal
         && around.screen.as_ref().is_some_and(|s| *s.get() == Screen::Missions)
@@ -556,6 +555,9 @@ pub(crate) fn on_buttons(
     }
 }
 
+/// What a campaign screen is drawn from besides the campaigns: the layout, the game's content and its texts.
+type DrawnFrom<'w> = (Option<Res<'w, crate::frontend::screens::ScreensConfig>>, Option<Res<'w, crate::frontend::screens::ScreenData>>, Option<Res<'w, Strings>>);
+
 /// Draw the campaign screen when it is shown, or what it shows changed. The screens'
 /// own `rebuild` has taken the old roots down when the screen changed (and draws nothing
 /// for these screens); a root already there is replaced when this screen's data changed.
@@ -573,7 +575,7 @@ pub(crate) fn rebuild(
     mut busy: Local<bool>,
     admirals_log: Option<Res<crate::ui::admirals_log::AdmiralsLog>>,
     profile: Option<Res<crate::shared::ui_profile::UiProfile>>,
-    (config, data, strings): (Option<Res<crate::frontend::screens::ScreensConfig>>, Option<Res<crate::frontend::screens::ScreenData>>, Option<Res<Strings>>),
+    (config, data, strings): DrawnFrom,
 ) {
     let (screen, Some(campaigns)) = (*screen.get(), campaigns) else { return };
     if !covers(screen) {

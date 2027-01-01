@@ -64,16 +64,14 @@ pub(super) fn prepare(
     campaigns: Option<Res<Campaigns>>,
     flow: Option<Res<FlowConfig>>,
     active: Option<Res<ActiveMod>>,
-    state: Res<ConversionState>,
     mut prep: ResMut<Preparation>,
-    mut start: MessageWriter<StartConversion>,
+    mut next: ResMut<NextRun>,
     mut notices: MessageWriter<Notice>,
     (progress, info): (Option<ResMut<LoadProgress>>, Option<ResMut<LoadInfo>>),
 ) {
     let Some(StartMission { campaign, mission }) = starts.read().last().cloned() else { return };
     let Some(campaigns) = campaigns else { return };
-    // A run that was cancelled a moment ago is still ending: this click is passed over, the next one counts.
-    if *prep != Preparation::Idle || state.running || !campaigns.converts_on_start(&campaign, mission) {
+    if *prep != Preparation::Idle || !campaigns.converts_on_start(&campaign, mission) {
         return;
     }
     let Some((c, m)) = campaigns.mission(&campaign, mission) else { return };
@@ -91,13 +89,34 @@ pub(super) fn prepare(
     info!("mission: {} ({campaign}, {}): its script is checked against the install first", mission_name(m), m.stem());
     // The converter knows a mission by its own name or by the map that runs it.
     let only = vec![m.stem().to_ascii_lowercase()];
-    start.write(StartConversion { install_root: root, active_mod: active.as_ref().and_then(|a| a.0.clone()), forced: false, replace_edited: false, only });
+    let request = StartConversion { install_root: root, active_mod: active.as_ref().and_then(|a| a.0.clone()), forced: false, replace_edited: false, only };
+    next.0 = Some((request, 0));
     *prep = Preparation::Running { campaign, mission };
 }
 
+/// The run the player's start asks for, until it begins, and the frames it has waited. It begins once
+/// the loading screen has been drawn (planning a run reads the install on the main thread) and a run
+/// that is still ending after Escape is over.
+#[derive(Resource, Default)]
+pub(super) struct NextRun(Option<(StartConversion, u8)>);
+
+/// Frames after which the loading screen is on the player's monitor.
+const SCREEN_DRAWN_FRAMES: u8 = 3;
+
+fn launch_next(mut next: ResMut<NextRun>, state: Res<ConversionState>, mut start: MessageWriter<StartConversion>) {
+    let Some((_, waited)) = next.0.as_mut() else { return };
+    *waited = waited.saturating_add(1);
+    if *waited >= SCREEN_DRAWN_FRAMES
+        && !state.running
+        && let Some((request, _)) = next.0.take()
+    {
+        start.write(request);
+    }
+}
+
 /// The loading screen's script stage follows the run.
-fn show_progress(prep: Res<Preparation>, state: Res<ConversionState>, progress: Option<ResMut<LoadProgress>>) {
-    let (true, Some(mut progress)) = (prep.is_running(), progress) else { return };
+fn show_progress(prep: Res<Preparation>, next: Res<NextRun>, state: Res<ConversionState>, progress: Option<ResMut<LoadProgress>>) {
+    let (true, None, Some(mut progress)) = (prep.is_running(), &next.0, progress) else { return };
     let done = if state.done > 0 {
         2
     } else if state.current.is_some() || state.total > 0 {
@@ -115,12 +134,16 @@ fn show_progress(prep: Res<Preparation>, state: Res<ConversionState>, progress: 
 fn cancel_on_escape(
     keys: Option<Res<ButtonInput<KeyCode>>>,
     mut prep: ResMut<Preparation>,
+    mut next: ResMut<NextRun>,
     mut cancel: MessageWriter<CancelConversion>,
     progress: Option<ResMut<LoadProgress>>,
 ) {
     if prep.is_running() && keys.is_some_and(|k| k.just_pressed(KeyCode::Escape)) {
         info!("mission: the start was cancelled while its script was made");
-        cancel.write(CancelConversion);
+        // A run that has not begun is dropped; one that goes on is asked to stop.
+        if next.0.take().is_none() {
+            cancel.write(CancelConversion);
+        }
         *prep = Preparation::Idle;
         if let Some(mut p) = progress {
             p.dismiss();
@@ -128,26 +151,42 @@ fn cancel_on_escape(
     }
 }
 
-/// Why a mission could not be made ready, in the player's words.
-pub fn failure_text(outcome: &Outcome, state: &ConversionState, campaigns: Option<&Campaigns>, campaign: &str, mission: usize) -> String {
+/// What the player reads when the converter could not make the script, whatever its reason was.
+const NOT_MADE: &str = "its script could not be made from your game files. The log says why (Report a problem collects it)";
+
+/// Why a mission could not be made ready, in one plain sentence for the player; the converter's own
+/// words go to the log ([`failure_detail`]).
+pub fn failure_text(outcome: &Outcome) -> String {
+    match outcome {
+        Outcome::Busy => "another STA64 is preparing this install's missions; try again in a moment".to_owned(),
+        // What is missing and where to name it: written for the player.
+        Outcome::Refused(r) => r.to_string(),
+        Outcome::Cancelled { .. } => "it was cancelled".to_owned(),
+        Outcome::Completed { total: 0, .. } => "the install has no mission file for it".to_owned(),
+        _ => NOT_MADE.to_owned(),
+    }
+}
+
+/// Why a mission could not be made ready, for the log.
+fn failure_detail(outcome: &Outcome, state: &ConversionState, campaigns: Option<&Campaigns>, campaign: &str, mission: usize) -> String {
     let named = campaigns.and_then(|cs| {
         let (_, m) = cs.mission(campaign, mission)?;
         cs.conversion_failure(m, &state.failures).map(str::to_owned)
     });
-    if let Some(why) = named {
-        return why;
-    }
-    match outcome {
-        Outcome::Aborted(why) => why.clone(),
-        Outcome::Busy => "another STA64 is preparing this install's missions; try again in a moment".to_owned(),
-        Outcome::Refused(r) => r.to_string(),
-        Outcome::Cancelled { .. } => "it was cancelled".to_owned(),
-        Outcome::Completed { total: 0, .. } => "the install has no mission file for it".to_owned(),
-        _ => match campaigns.map(|cs| cs.state(campaign, mission)) {
+    match (named, outcome) {
+        (Some(why), _) => why,
+        (None, Outcome::Aborted(why)) => why.clone(),
+        (None, _) => match campaigns.map(|cs| cs.state(campaign, mission)) {
             Some(MissionState::Blocked(why)) => why,
-            _ => "its script is missing".to_owned(),
+            _ => failure_text(outcome),
         },
     }
+}
+
+/// Why the run did not check or make the script of a mission that has one all the same; none when it did.
+fn went_wrong(outcome: &Outcome, state: &ConversionState, campaigns: &Campaigns, campaign: &str, mission: usize) -> Option<String> {
+    let fine = matches!(outcome, Outcome::Skipped | Outcome::Completed { failed: 0, total: 1.., .. });
+    (!fine).then(|| failure_detail(outcome, state, Some(campaigns), campaign, mission))
 }
 
 /// What has ended and still waits for the front end.
@@ -158,6 +197,9 @@ pub(super) struct Ended {
     changed: bool,
 }
 
+/// What a reload of the campaigns needs: the install, the active mod and the mounted files.
+type MountFacts<'w> = (Option<Res<'w, FlowConfig>>, Option<Res<'w, ActiveMod>>, Option<Res<'w, Mounted>>);
+
 /// A run ended: the campaigns are loaded again when a script appeared or was made anew, and the
 /// mission the player asked for starts, or the player is told why it cannot.
 #[allow(clippy::too_many_arguments)]
@@ -166,10 +208,10 @@ pub(super) fn finished(
     mut ended: Local<Ended>,
     state: Res<ConversionState>,
     app_state: Option<Res<State<AppState>>>,
-    (flow, active, mounted): (Option<Res<FlowConfig>>, Option<Res<ActiveMod>>, Option<Res<Mounted>>),
+    (flow, active, mounted): MountFacts,
     old: Option<Res<Campaigns>>,
     loader: Res<CampaignLoader>,
-    mut prep: ResMut<Preparation>,
+    (mut prep, next): (ResMut<Preparation>, Res<NextRun>),
     progress: Option<ResMut<LoadProgress>>,
     mut notices: MessageWriter<Notice>,
     mut starts: MessageWriter<StartMission>,
@@ -193,7 +235,8 @@ pub(super) fn finished(
     let Some(outcome) = ended.outcome.take() else { return };
     let changed = std::mem::take(&mut ended.changed);
     let waiting = match &*prep {
-        Preparation::Running { campaign, mission } => Some((campaign.clone(), *mission)),
+        // With a run still to begin, the one that ended is an earlier, cancelled start's.
+        Preparation::Running { campaign, mission } if next.0.is_none() => Some((campaign.clone(), *mission)),
         _ => None,
     };
     // The mission ran a script already and the run found it unchanged (the cache answered): the
@@ -219,6 +262,10 @@ pub(super) fn finished(
         };
         let mut progress = progress;
         if now.is_some_and(|cs| cs.state(&campaign, mission) == MissionState::Ready) {
+            // An earlier conversion is there: better an older script than no mission.
+            if let Some(why) = now.and_then(|cs| went_wrong(&outcome, &state, cs, &campaign, mission)) {
+                warn!("mission: the script of {campaign} {mission} could not be made again, the earlier one is played: {why}");
+            }
             if let Some(p) = progress.as_mut() {
                 p.report(&LoadReport::finished(LoadStage::Script));
             }
@@ -226,9 +273,9 @@ pub(super) fn finished(
             *prep = Preparation::Ready { campaign, mission };
         } else {
             let name = now.and_then(|cs| cs.mission(&campaign, mission)).map_or_else(|| campaign.clone(), |(_, m)| mission_name(m));
-            let why = failure_text(&outcome, &state, now, &campaign, mission);
-            warn!("mission: {name} ({campaign} {mission}) could not be made ready: {why} ({outcome:?})");
-            notices.write(Notice::new(Severity::Bad, format!("{name} cannot be started: {why}")));
+            let detail = failure_detail(&outcome, &state, now, &campaign, mission);
+            warn!("mission: {name} ({campaign} {mission}) could not be made ready: {detail} ({outcome:?})");
+            notices.write(Notice::new(Severity::Bad, format!("{name} cannot be started: {}", failure_text(&outcome))));
             if let Some(p) = progress.as_mut() {
                 p.dismiss();
             }
@@ -282,10 +329,11 @@ impl Plugin for ConvertFrontendPlugin {
         app.add_message::<StartMission>()
             .add_message::<Notice>()
             .init_resource::<Preparation>()
+            .init_resource::<NextRun>()
             .init_resource::<CampaignLoader>()
             .add_systems(Update, (
-                // The start is taken here before the mission host sees it, and the run begins in the same frame.
-                prepare.run_if(in_state(AppState::FrontEnd)).before(super::mission_host::on_start_mission).before_weak(super::mission_convert::start),
+                // The start is taken here before the mission host sees it.
+                (prepare.run_if(in_state(AppState::FrontEnd)).before(super::mission_host::on_start_mission), launch_next.before_weak(super::mission_convert::start)).chain(),
                 // After the mission list's own keys, which are off while a start is prepared: one press ends the start and
                 // leaves the list up.
                 cancel_on_escape.after_weak(crate::frontend::campaign::on_buttons),
@@ -438,6 +486,25 @@ mod tests {
         panic!("the run did not end");
     }
 
+    /// Frames until the hook has been asked for `n` runs.
+    fn until_asked(app: &mut App, n: usize) {
+        for _ in 0..10 {
+            if app.world().resource::<Seen>().conversions.len() >= n {
+                return;
+            }
+            app.update();
+        }
+        panic!("no run was asked for");
+    }
+
+    fn press_escape(app: &mut App) {
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+        app.update();
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.release(KeyCode::Escape);
+        keys.clear();
+    }
+
     const SECOND: (&str, usize) = ("federation", 1);
 
     fn start(app: &mut App, (campaign, mission): (&str, usize)) {
@@ -524,8 +591,9 @@ mod tests {
         assert!(p.is_active() && p.has_script_stage());
         assert_eq!(p.current(), Some(LoadStage::Script));
         assert_eq!(app.world().resource::<LoadInfo>().title, "Second Wind");
+        assert!(app.world().resource::<Seen>().conversions.is_empty(), "the run waits until the screen has been drawn");
+        until_asked(&mut app, 1);
         let asked = &app.world().resource::<Seen>().conversions;
-        assert_eq!(asked.len(), 1);
         assert_eq!((asked[0].only.as_slice(), asked[0].forced, asked[0].replace_edited), (&["syn_fed02".to_owned()][..], false, false));
         run_until_idle(&mut app);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -643,7 +711,7 @@ mod tests {
         start(&mut app, SECOND);
         run_until_idle(&mut app);
         let told = &app.world().resource::<Told>().0;
-        assert_eq!(told.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), ["Second Wind cannot be started: DecodeError: not a mission"]);
+        assert_eq!(told.iter().map(|n| n.text.clone()).collect::<Vec<_>>(), [format!("Second Wind cannot be started: {NOT_MADE}")], "one plain sentence; the detail is the log's");
         let _ = std::fs::remove_dir_all(&site.tmp);
     }
 
@@ -666,13 +734,10 @@ mod tests {
             true,
         );
         start(&mut app, SECOND);
-        for _ in 0..4 {
-            app.update();
-        }
-        assert_eq!(*app.world().resource::<Preparation>(), running());
-        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+        until_asked(&mut app, 1);
         app.update();
-        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        assert_eq!(*app.world().resource::<Preparation>(), running());
+        press_escape(&mut app);
         assert_eq!(*app.world().resource::<Preparation>(), Preparation::Idle);
         assert!(!app.world().resource::<LoadProgress>().is_active());
         run_until_idle(&mut app);
@@ -682,6 +747,116 @@ mod tests {
         assert!(app.world().resource::<Told>().0.is_empty(), "the player's own cancel is not a fault");
         assert!(blocked(&app) && app.world().resource::<Campaigns>().can_start(SECOND.0, SECOND.1), "the mission is as it was and can be started again");
         assert!(!site.conv.join("missions/syn_fed02.lua").exists(), "no half-made script");
+        let _ = std::fs::remove_dir_all(&site.tmp);
+    }
+
+    #[test]
+    fn a_start_while_a_cancelled_run_is_still_ending_waits_for_it_behind_the_loading_screen() {
+        let site = site("escape-again");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let let_go = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (counter, gate) = (calls.clone(), let_go.clone());
+        // The first run ends only when the test lets it; the second writes the script.
+        let mut app = site.app(
+            fake(move |_i, _o, out, _c, _cancel, sink| {
+                if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+                    while !gate.load(Ordering::SeqCst) {
+                        std::thread::yield_now();
+                    }
+                    let _ = out.finish();
+                    return Summary { total: 1, cancelled: true, ..Summary::default() };
+                }
+                sink(&Event::Planned { total: 1 });
+                out.write("syn_fed02.lua", SCRIPT.as_bytes()).unwrap();
+                out.finish().unwrap();
+                let one = MissionResult { mission: "syn_fed02".into(), converted: true, written: vec!["syn_fed02.lua".into()], ..MissionResult::default() };
+                Summary { total: 1, missions: vec![one], ..Summary::default() }
+            }),
+            false,
+        );
+        start(&mut app, SECOND);
+        until_asked(&mut app, 1);
+        app.update();
+        press_escape(&mut app);
+        // Started again at once: the screen is up, and no second run is asked for while the first goes on.
+        start(&mut app, SECOND);
+        for _ in 0..8 {
+            app.update();
+        }
+        assert_eq!(*app.world().resource::<Preparation>(), running());
+        assert!(app.world().resource::<LoadProgress>().is_active());
+        assert_eq!(app.world().resource::<Seen>().conversions.len(), 1);
+        // Escape leaves this wait too, and a third start waits again.
+        press_escape(&mut app);
+        assert_eq!(*app.world().resource::<Preparation>(), Preparation::Idle);
+        assert!(!app.world().resource::<LoadProgress>().is_active());
+        start(&mut app, SECOND);
+        let_go.store(true, Ordering::SeqCst);
+        for _ in 0..2_000_000 {
+            app.update();
+            let s = app.world().resource::<ConversionState>();
+            if s.runs == 2 && !s.running {
+                break;
+            }
+            std::thread::yield_now();
+        }
+        for _ in 0..6 {
+            app.update();
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(app.world().resource::<Seen>().starts.len(), 4, "three starts of the player's and the one that loads the mission");
+        assert!(!blocked(&app));
+        assert!(app.world().resource::<Told>().0.is_empty(), "the cancelled run's end is not this start's");
+        let _ = std::fs::remove_dir_all(&site.tmp);
+    }
+
+    /// The install's file changed, or the converter did, and the script cannot be made again: the earlier one is played.
+    #[test]
+    fn a_failed_conversion_of_a_mission_that_has_an_earlier_script_plays_that_script() {
+        let site = site("earlier");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        let mut app = site.app(
+            fake(move |_i, _o, out, _c, _cancel, sink| {
+                let first = counter.fetch_add(1, Ordering::SeqCst) == 0;
+                sink(&Event::Planned { total: 1 });
+                let mut one = MissionResult { mission: "syn_fed02".into(), converted: first, ..MissionResult::default() };
+                if first {
+                    out.write("syn_fed02.lua", SCRIPT.as_bytes()).unwrap();
+                    one.written = vec!["syn_fed02.lua".into()];
+                } else {
+                    sink(&Event::Failed { mission: "syn_fed02".into(), name: "syn_fed02.lua".into(), message: "DecodeError: not a mission".into() });
+                    one.failures = vec!["DecodeError: not a mission".into()];
+                }
+                out.finish().unwrap();
+                Summary { total: 1, missions: vec![one], ..Summary::default() }
+            }),
+            false,
+        );
+        start(&mut app, SECOND);
+        run_until_idle(&mut app);
+        for _ in 0..6 {
+            app.update();
+        }
+        start(&mut app, SECOND);
+        for _ in 0..2_000_000 {
+            app.update();
+            let s = app.world().resource::<ConversionState>();
+            if s.runs == 2 && !s.running {
+                break;
+            }
+            std::thread::yield_now();
+        }
+        app.update();
+        app.update();
+        let (state, cs) = (app.world().resource::<ConversionState>(), app.world().resource::<Campaigns>());
+        let outcome = state.outcome.clone().expect("it ended");
+        assert_eq!(went_wrong(&outcome, state, cs, SECOND.0, SECOND.1).as_deref(), Some("DecodeError: not a mission"), "what the log says");
+        assert_eq!(app.world().resource::<Seen>().starts.len(), 4, "it starts all the same");
+        assert!(app.world().resource::<Told>().0.is_empty());
+        assert!(site.conv.join("missions/syn_fed02.lua").is_file(), "the earlier script is kept");
+        let fine = Outcome::Completed { total: 1, converted: 1, cached: 1, failed: 0 };
+        assert_eq!(went_wrong(&fine, &ConversionState::default(), cs, SECOND.0, SECOND.1), None);
         let _ = std::fs::remove_dir_all(&site.tmp);
     }
 
@@ -707,6 +882,7 @@ mod tests {
         let mut app = site.app(does_nothing(calls.clone()), true);
         app.insert_resource(ActiveMod(Some("Some Mod".into())));
         start(&mut app, SECOND);
+        until_asked(&mut app, 1);
         let asked = &app.world().resource::<Seen>().conversions;
         assert_eq!(asked.iter().map(|a| a.active_mod.as_deref()).collect::<Vec<_>>(), [Some("Some Mod")], "D6: the conversion follows the mod");
         // The install has no such mod: the hook refuses, and the player is told instead of waiting.
@@ -723,8 +899,10 @@ mod tests {
     #[test]
     fn why_a_mission_could_not_be_made_ready() {
         let state = ConversionState::default();
-        let one = |o: Outcome| failure_text(&o, &state, None, "federation", 1);
-        assert_eq!(one(Outcome::Aborted("no room on the disk".into())), "no room on the disk");
+        let detail = failure_detail(&Outcome::Aborted("no room on the disk".into()), &state, None, "federation", 1);
+        assert_eq!(detail, "no room on the disk");
+        let one = |o: Outcome| failure_text(&o);
+        assert_eq!(one(Outcome::Aborted("no room on the disk".into())), NOT_MADE);
         assert!(one(Outcome::Busy).starts_with("another STA64"));
         assert_eq!(one(Outcome::Cancelled { converted: 0 }), "it was cancelled");
         assert_eq!(one(Outcome::Completed { total: 0, converted: 0, cached: 0, failed: 0 }), "the install has no mission file for it");

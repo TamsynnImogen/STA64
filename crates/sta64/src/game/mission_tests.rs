@@ -1395,7 +1395,7 @@ mod prepared_start {
     fn a_failed_conversion_returns_to_the_mission_list_with_a_message() {
         let mut app = waiting_app();
         app.world_mut().write_message(StartMission { campaign: "klingon".into(), mission: 0 });
-        settle(&mut app, 3);
+        settle(&mut app, 6);
         app.world_mut().resource_mut::<Converter>().end = Some(Outcome::Aborted("the disk is full".into()));
         // The campaigns load again as they were: the mission still waits.
         app.insert_resource(CampaignLoader(Arc::new(|_, _, _| Some((waiting(), Default::default())))));
@@ -1407,14 +1407,14 @@ mod prepared_start {
         let told = &app.world().resource::<Converter>().told;
         assert_eq!(told.len(), 1, "{told:?}");
         assert_eq!(told[0].severity, Severity::Bad);
-        assert!(told[0].text.contains("cannot be started") && told[0].text.contains("the disk is full"), "{:?}", told[0].text);
+        assert!(told[0].text.contains("cannot be started") && !told[0].text.contains("the disk is full"), "{:?}", told[0].text);
     }
 
     #[test]
     fn escape_during_the_conversion_cancels_the_start() {
         let mut app = waiting_app();
         app.world_mut().write_message(StartMission { campaign: "klingon".into(), mission: 0 });
-        settle(&mut app, 3);
+        settle(&mut app, 6);
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
         app.update();
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
@@ -1441,7 +1441,7 @@ mod prepared_start {
             cs.mission = 0;
         }
         app.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Missions);
-        settle(&mut app, 3);
+        settle(&mut app, 6);
         let escape = |app: &mut App| {
             app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
             app.update();
@@ -1451,7 +1451,7 @@ mod prepared_start {
             settle(app, 2);
         };
         app.world_mut().write_message(StartMission { campaign: "klingon".into(), mission: 0 });
-        settle(&mut app, 3);
+        settle(&mut app, 6);
         assert!(app.world().resource::<Preparation>().is_running());
         escape(&mut app);
         assert_eq!(*app.world().resource::<Preparation>(), Preparation::Idle);
@@ -1475,5 +1475,20 @@ mod prepared_start {
         assert!(why.contains("start the mission once"), "{why}");
         // With the script in place the same save finds it.
         assert!(MissionLaunch::from_save(&with_the_script(), &sta_sim::save::MissionIdentity { campaign_digest: with_the_script().book.digest(), ..id }, 1).is_ok());
+    }
+    /// The briefing and the objectives on the loading screen are STA64's own look's.
+    #[test]
+    fn a_stock_looks_loading_screen_has_no_briefing_and_no_objectives() {
+        use crate::shared::ui_profile::UiProfile;
+        for (look, own) in [(UiProfile::Armada1, false), (UiProfile::Armada2, false), (UiProfile::Lcars, true)] {
+            let mut app = app(fixture(false, None));
+            app.insert_resource(look);
+            settle(&mut app, 4);
+            app.world_mut().write_message(StartMission { campaign: "federation".into(), mission: 0 });
+            settle(&mut app, 2);
+            let info = app.world().resource::<crate::frontend::loading::LoadInfo>();
+            assert!(!info.title.is_empty(), "{look:?}");
+            assert_eq!(!info.briefing.is_empty() || !info.objectives.is_empty(), own, "{look:?}: {info:?}");
+        }
     }
 }

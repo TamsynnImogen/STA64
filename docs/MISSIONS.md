@@ -600,16 +600,22 @@ the converter's cache. Nothing is converted before a mission is asked for.
 made anew (the player's place and progress are kept), and the mission loads
 behind the same loading screen. A mission that could not be made ready takes
 the loading screen down and leaves the player on the mission list, with a
-notice that names the mission and the reason (the converter's reason for that
-mission, a fault's text, a refusal, or that another STA64 is converting the
-same install: a lock beside the output keeps two game processes from
-converting one install at once). The same text goes to the log, which "Report
-a problem" collects. Each script is written under a temporary name and then
+notice that names the mission and says in one sentence why (its script could
+not be made, a refusal, or that another STA64 is converting the same install: a
+lock beside the output keeps two game processes from converting one install at
+once). The converter's own reason goes to the log, which "Report a problem"
+collects. A mission that still has the script of an earlier conversion is
+played with that script when it cannot be made again; only the log says so. Each script is written under a temporary name and then
 renamed, so a failed or interrupted run never leaves half a script.
 
 **Escape** while the mission is prepared gives the mission list back at once
 and asks the run to stop. What it had written stays and is used by the next
-start.
+start. A mission started while that run is still ending waits for it behind the
+loading screen.
+
+**Housekeeping.** After each run, cached conversions not used for a month
+(those of earlier converter versions among them) and temporary files of killed
+runs over an hour old are removed.
 
 **Edited scripts.** A converted script the player has changed since the
 converter wrote it is the player's: a start keeps it as it is, and STA64's own
@@ -652,7 +658,7 @@ refused, as the folder it would mean depends on where the game was started). Whe
 neither has them the run is refused, and the notice says which files are
 missing, from which folder, and which line of which file (its full path) to set.
 Engine files at the install's root that the converter does not accept do not block the
-setting: the run then goes on with the `stock_folder` when it is set, and says so
+setting: the run then goes on with the `stock_folder` when it is set, and the log says so
 when it is not.
 
 The run is refused, with its reason in the notice, when no user data folder is known,
