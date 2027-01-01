@@ -36,7 +36,10 @@ fn one_far_behind_on(profile: Profile, n: i32, halfway: Vec3, warp: bool) -> (Si
     }
     dart.hull = Fixed::from_int(1000);
     dart.radius = Fixed::from_int(25);
-    let db = ContentDb::builder().profile(profile).features(profile.features()).unit(dart).build().expect("builds");
+    let mut barge = dart.clone();
+    barge.odf = "fx_barge".into();
+    barge.radius = Fixed::from_int(150);
+    let db = ContentDb::builder().profile(profile).features(profile.features()).unit(dart).unit(barge).build().expect("builds");
     let mut sim = Sim::from_setup(&GameSetup {
         seed: 3,
         map: Arc::new(MapDef::empty()),
@@ -95,6 +98,26 @@ fn a_straggler_on_a_warp_move_flies_on_to_its_place_too() {
         }
         let u = sim.unit(last).unwrap();
         assert!(u.target.is_none() && flat_dist_xz(u.pos, v(GOAL.0, GOAL.1)) < Fixed::from_int(400), "{profile:?}: ends at {:?}", u.pos);
+    }
+}
+
+/// A parked craft stands on the late one's place: it comes to rest against it, at impulse and on a warp move,
+/// before the stuck-order watch ends its order.
+#[test]
+fn a_straggler_whose_place_is_taken_rests_beside_it() {
+    for profile in PROFILES.into_iter().filter(|p| p.is_armada2()) {
+        for warp in [false, true] {
+            let halfway = v(0, 3700);
+            let (mut sim, _, last) = one_far_behind_on(profile, 4, halfway, warp);
+            let place = target_after_dissolving(&mut sim, last, halfway);
+            let key = sim.content().unwrap().key("fx_barge").unwrap();
+            sim.spawn_def(key, PlayerId(0), place, (Fixed::ZERO, Fixed::ONE)).unwrap();
+            let mut given_up = false;
+            for _ in 0..2400 {
+                given_up |= sim.step(&[]).events.iter().any(|e| matches!(e, crate::SimEvent::OrderAbandoned { .. }));
+            }
+            assert!(!given_up && sim.unit(last).unwrap().target.is_none(), "{profile:?}, warp {warp}: given up {given_up}");
+        }
     }
 }
 

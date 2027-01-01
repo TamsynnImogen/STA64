@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::command::MoveMode;
+use crate::movement::approach::IN_WARP;
 
 /// What a group did on its way.
 #[derive(Debug, Default)]
@@ -165,8 +166,9 @@ fn a_group_of_small_and_wide_craft_keeps_every_hull_out_of_the_field() {
     }
 }
 
-/// A goal beyond the field that only the group's largest hull would reach into it from: the small leader still
-/// goes round, as it does alone.
+/// A goal beyond the field that only the group's largest hull would reach into it from: the small leader goes
+/// round, as it does alone, and the wide craft with it. Each comes no nearer the planet than its own hull may
+/// or, where its place at the goal is nearer, than that place, within a cell of the planner.
 #[test]
 fn a_goal_just_outside_a_field_is_flown_to_round_it_in_a_mixed_group_too() {
     let db = db(true, None);
@@ -177,17 +179,140 @@ fn a_goal_just_outside_a_field_is_flown_to_round_it_in_a_mixed_group_too() {
         let mut sim = game(&db, &[v(0, 0)]);
         let mut ids = vec![craft(&mut sim, v(0, -2000))];
         ids.extend([-300, 300].map(|x| craft_of(&mut sim, WIDE, v(x, -2300))));
-        let small = ids[0];
-        let first = Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::MoveWarp { units: ids, to: goal, queue: false, mode: Some(mode) }) };
-        let mut nearest = n(100_000);
-        for i in 0..120 * HZ {
-            sim.step(if i == 0 { std::slice::from_ref(&first) } else { &[] });
-            if i == 0 {
-                assert_eq!(sim.group_of(small).map(|g| g.leader), Some(small), "{mode:?}: the small craft leads");
+        sim.step(&[move_order(&ids, goal, mode, false, 0)]);
+        assert_eq!(sim.group_of(ids[0]).map(|g| g.leader), Some(ids[0]), "{mode:?}: the small craft leads");
+        let mut nearest = [n(100_000); 3];
+        for _ in 0..120 * HZ {
+            sim.step(&[]);
+            for (near, id) in nearest.iter_mut().zip(&ids) {
+                *near = (*near).min(distance(sim.unit(*id).unwrap().pos, v(0, 0)));
             }
-            nearest = nearest.min(distance(sim.unit(small).unwrap().pos, v(0, 0)));
         }
-        assert!(nearest >= field(), "{mode:?}: it goes round: {nearest:?}");
+        for (k, (id, hull)) in ids.iter().zip([hull(&db), wide, wide]).enumerate() {
+            let u = sim.unit(*id).unwrap();
+            assert!(u.target.is_none() && distance(u.pos, goal) < n(600), "{mode:?}: craft {k} arrives: {:?}", u.pos.to_f32());
+            let least = (field() + hull).min(distance(u.pos, v(0, 0))) - n(CELL);
+            assert!(nearest[k] >= least, "{mode:?}: craft {k} came to {:?}, not under {least:?}; ends at {:?}", nearest[k], u.pos.to_f32());
+        }
+    }
+}
+
+fn move_order(ids: &[EntityId], to: Vec3, mode: MoveMode, queue: bool, seq: u32) -> Command {
+    Command { player: PlayerId(1), seq, kind: CommandKind::Order(Order::MoveWarp { units: ids.to_vec(), to, queue, mode: Some(mode) }) }
+}
+
+/// Whether the craft is at warp although the way left to the point it steers at no longer allows it: its warp
+/// is held up by the leader's. One tick's flight is left out.
+fn held_at_warp(sim: &Sim, id: EntityId) -> bool {
+    let u = sim.unit(id).unwrap();
+    let Some(to) = u.target.filter(|_| sim.approach_warp.phase(id) == Some(IN_WARP)) else { return false };
+    let lead = warp_lead(u.stats.warp_speed, u.stats.max_speed, sim.class_radius(u.def));
+    distance(u.pos, to) + n(2) * u.stats.warp_speed / n(HZ as i32) < lead
+}
+
+/// In a mission script's fleet every ship's warp ends by its own way left (ADR 0011 G13), also while the leader
+/// goes round a field; a player's group stays at warp with its leader there.
+#[test]
+fn a_script_fleets_followers_end_their_warp_by_their_own_way_left_on_the_way_round_too() {
+    let db = db(true, None);
+    for mode in MODES {
+        let held = |script: bool| {
+            let mut sim = game(&db, &[v(0, 0)]);
+            let ids = block(&mut sim, WIDE, v(0, -3000));
+            sim.step(&[move_order(&ids, v(0, 3000), mode, false, 0)]);
+            if script {
+                assert!(sim.groups.mark_script_fleet(&ids));
+            }
+            let mut held = 0;
+            for _ in 0..60 * HZ {
+                sim.step(&[]);
+                held += ids.iter().filter(|&&id| sim.group_of(id).is_some_and(|g| g.leader != id) && held_at_warp(&sim, id)).count();
+            }
+            held
+        };
+        assert!(held(false) > 0, "{mode:?}: the scene has followers the rule holds at warp");
+        assert_eq!(held(true), 0, "{mode:?}");
+    }
+}
+
+/// A leader that is not at warp itself, here still in the field it starts in, holds nobody at warp: a follower
+/// ahead of it would fly circles round its place.
+#[test]
+fn a_leader_that_is_not_at_warp_holds_no_follower_at_warp() {
+    let db = db(true, None);
+    let planets = [v(0, 0), v(0, 2200)];
+    let mut sim = game(&db, &planets);
+    let ids = block(&mut sim, WIDE, v(0, 900));
+    sim.step(&[move_order(&ids, v(0, 6000), MoveMode::Formation, false, 0)]);
+    let leader = sim.group_of(ids[0]).unwrap().leader;
+    sim.unit_mut(leader).unwrap().pos = v(0, 150);
+    let mut alone = 0;
+    for _ in 0..60 * HZ {
+        sim.step(&[]);
+        if sim.group_of(leader).is_none() || sim.approach_warp.phase(leader).is_some() {
+            break;
+        }
+        for &id in ids.iter().filter(|&&id| id != leader) {
+            alone += usize::from(sim.approach_warp.phase(id) == Some(IN_WARP));
+            assert!(!held_at_warp(&sim, id), "{id:?} is held at warp at {:?}", sim.unit(id).unwrap().pos.to_f32());
+        }
+    }
+    assert!(alone > 0, "the scene has followers at warp while the leader is not");
+}
+
+/// How often each of `ids` leaves warp in `ticks`.
+fn leaves(sim: &mut Sim, ids: &[EntityId], ticks: u32) -> Vec<u32> {
+    let mut out = vec![0; ids.len()];
+    let mut was = vec![false; ids.len()];
+    for _ in 0..ticks {
+        sim.step(&[]);
+        for (k, id) in ids.iter().enumerate() {
+            let now = sim.approach_warp.phase(*id) == Some(WARP_OUT);
+            out[k] += u32::from(now && !was[k]);
+            was[k] = now;
+        }
+    }
+    out
+}
+
+/// The leader of a group move is lost on the way: the craft that takes over still flies its shifted route, and
+/// leaves warp once, before its goal.
+#[test]
+fn a_craft_that_takes_over_a_group_move_stays_at_warp_through_its_points() {
+    let db = db(true, None);
+    let mut sim = game(&db, &[v(0, 0)]);
+    let ids = block(&mut sim, WIDE, v(320, -3000));
+    sim.step(&[move_order(&ids, v(320, 3000), MoveMode::Group, false, 0)]);
+    let leader = sim.group_of(ids[0]).unwrap().leader;
+    assert!(sim.despawn(leader, None));
+    sim.step(&[]);
+    let heir = ids.iter().filter(|id| **id != leader).find_map(|id| sim.group_of(*id)).unwrap().leader;
+    assert!(sim.movement.course(heir).is_some_and(|c| !c.waypoints.is_empty()), "it has points on its way");
+    assert_eq!(leaves(&mut sim, &[heir], 60 * HZ), [1]);
+}
+
+/// With a second warp move queued behind the first, a follower's warp ends at the first destination, as its
+/// leader's does.
+#[test]
+fn a_queued_second_leg_does_not_keep_the_followers_at_warp_past_the_first_goal() {
+    let db = db(true, None);
+    let mut sim = game(&db, &[v(0, 0)]);
+    let ids = block(&mut sim, WIDE, v(320, -3000));
+    sim.step(&[move_order(&ids, v(320, 3000), MoveMode::Group, false, 0)]);
+    sim.step(&[move_order(&ids, v(320, 9000), MoveMode::Group, true, 1)]);
+    let mut ended = vec![None; ids.len()];
+    for _ in 0..30 * HZ {
+        sim.step(&[]);
+        for (end, id) in ended.iter_mut().zip(&ids) {
+            let u = sim.unit(*id).unwrap();
+            if end.is_none() && sim.approach_warp.phase(*id) == Some(WARP_OUT) {
+                *end = u.target.map(|to| (to.z < n(5000), distance(u.pos, to), warp_lead(u.stats.warp_speed, u.stats.max_speed, sim.class_radius(u.def))));
+            }
+        }
+    }
+    for (id, end) in ids.iter().zip(&ended) {
+        let (first, left, lead) = end.unwrap_or_else(|| panic!("{id:?} never leaves warp"));
+        assert!(first && left >= lead * n(9) / n(10), "{id:?}: {left:?} before its first place, not {lead:?}");
     }
 }
 

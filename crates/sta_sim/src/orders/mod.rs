@@ -997,29 +997,38 @@ impl Sim {
                 .flatten();
             let to_goal = real.map_or(to_aim, |t| approach::warp_leg(u, t).0);
             // A follower in formation steers at its place beside the leader's aim point, which on the leader's
-            // way round something is only its next sight point: while the leader flies such a point, the
-            // follower's warp ends no earlier than its leader's would (STA64's own; groups stay together).
+            // way round something is only its next sight point: while the leader flies such a point at warp, the
+            // follower's warp ends no earlier than its leader's would (STA64's own; groups stay together). Not
+            // in a mission script's fleet, where each ship's warp ends by its own way left (ADR 0011 G13).
             let to_goal = routing
-                .then(|| self.groups.of_entity(id).filter(|_| self.is_formation_follower_following(id)))
+                .then(|| self.groups.of_entity(id).filter(|g| !g.script_fleet && self.is_formation_follower_following(id)))
                 .flatten()
+                .filter(|g| self.approach_warp.phase(g.leader).is_some_and(|phase| phase != approach::WARP_OUT))
                 .and_then(|g| {
                     let leader = self.units.get(g.leader)?;
                     let (_, goal) = routed.iter().chain(detoured).find(|(other, _)| *other == g.leader)?;
                     Some(to_goal.max(approach::warp_leg(leader, *goal).0))
                 })
                 .unwrap_or(to_goal);
-            // A follower in a group move flies its leader's route shifted by its slot: the points on the way are
-            // no goals, so its warp ends by the way left to the last of them, as its leader's does by the way
-            // to its goal (STA64's own).
-            let to_goal = match self.movement.course(id).filter(|c| routing && !c.waypoints.is_empty()) {
-                Some(course) if self.groups.of_entity(id).is_some_and(|g| g.mode == crate::command::MoveMode::Group && g.leader != id) => {
+            // A craft in a group move flies its leader's route shifted by its slot, also once it has taken over
+            // as leader: the points on the way are no goals, so its warp ends by the way left to its place at
+            // the group's destination (STA64's own). What is queued after that place counts as before.
+            let to_goal = match (self.movement.course(id), self.groups.of_entity(id)) {
+                (Some(course), Some(g)) if routing && g.mode == crate::command::MoveMode::Group && !g.script_fleet => {
                     let mut from = real.unwrap_or(goal);
                     let mut rest = to_goal;
-                    for next in &course.waypoints {
+                    // The last of them that can be its place: with wide places a point on the way may lie as near
+                    // the destination. None, where its place was moved off something: each point counts alone.
+                    let mut to_place = None;
+                    for next in course.waypoints.iter().map(Some).chain([None]) {
+                        if g.has_its_place_at(id, from) {
+                            to_place = Some(rest);
+                        }
+                        let Some(next) = next else { break };
                         rest = rest + crate::group::formation_move::flat_dist_xz(from, *next);
                         from = *next;
                     }
-                    rest
+                    to_place.unwrap_or(to_goal)
                 }
                 _ => to_goal,
             };

@@ -154,6 +154,12 @@ impl Sim {
         u.target.is_some() && !self.has_own_job(u.id)
     }
 
+    /// As [`Sim::on_plain_move`], on a warp move as well: whether the rules for a goal without room or a taken one
+    /// hold for `u`. That they hold at warp is STA64's own (else the craft pushes until the watch ends its order).
+    pub(crate) fn on_plain_or_warp_move(&self, u: &crate::world::Entity) -> bool {
+        u.target.is_some() && !self.has_own_job_beyond_a_move(u.id)
+    }
+
     /// Whether `id` is on a job that aims it itself (attack, scripted order, mining, a
     /// freighter's approach to mine a ship, trade, docking, colonizing, repair, construction,
     /// wormhole transit, a fighter's circles round its carrier) rather than on a plain move or idle.
@@ -229,7 +235,7 @@ impl Sim {
         (!obstacles.is_empty()).then_some((db, obstacles))
     }
 
-    /// End the plain moves of craft that are as near as they get to a goal a parked craft stands on
+    /// End the moves, at impulse or warp, of craft that are as near as they get to a goal a parked craft stands on
     /// (module notes). Armada II family only.
     pub(crate) fn rest_at_taken_goals(&mut self) {
         let Some(db) = self.goal_rule_content() else { return };
@@ -271,7 +277,7 @@ impl Sim {
                 let near = within(u.pos, goal, radius * Fixed::from_int(TAKEN_REACH));
                 parked.iter().any(|p| on_goal(p) && (near || touches(p)))
                     && parked.iter().any(touches)
-                    && self.on_plain_move(u)
+                    && self.on_plain_or_warp_move(u)
                     && self.movement.course(u.id).is_none_or(|c| c.waypoints.is_empty())
                     // The group sends a follower on again (module notes).
                     && self.groups.of_entity(u.id).is_none_or(|g| g.leader == u.id || g.mode != crate::command::MoveMode::Formation)
@@ -296,7 +302,7 @@ impl Sim {
         let gates = self.paired_gates();
         let mut moved = Vec::new();
         for u in self.units.iter() {
-            if u.kind != EntityKind::Craft || u.mobile_station || dying(u) || !self.on_plain_move(u) {
+            if u.kind != EntityKind::Craft || u.mobile_station || dying(u) || !self.on_plain_or_warp_move(u) {
                 continue;
             }
             let Some(d) = db.unit(u.def) else { continue };
