@@ -1030,6 +1030,40 @@ fn a_repairable_desync_is_repaired_and_the_reports_are_still_written() {
     assert!(apps[1].world().resource::<NetStatus>().0.iter().any(|l| l.contains("repaired")));
 }
 
+/// A desync after a repaired one is noted like the first: its own report and its own words. Before: only the
+/// first desync of a match was.
+#[test]
+fn a_second_desync_after_a_repair_writes_its_own_report() {
+    let _one = one_at_a_time();
+    let (r, dir) = (fast_relay(), tmp("repair-twice"));
+    let o = NetOptions { limits: Some(ResyncLimits { min_attempt_interval: Duration::from_millis(1), bytes_per_sec: 100_000_000, burst_bytes: 100_000_000, ..ResyncLimits::default() }), ..opts(&dir) };
+    let mut apps = launch(&r, 1, 0, &[], &o);
+    run_to(&mut apps, 300);
+    game(&apps[1]).inject(spoil());
+    until(&mut apps, "the guest is repaired", |a| game(&a[1]).read(|s| s.desync.as_ref().is_some_and(|d| d.stage == DesyncStage::Repaired)) && game(&a[0]).tick() > 400);
+    let first = game(&apps[1]).read(|s| s.desync.as_ref().map(|d| d.tick)).unwrap();
+    let now = game(&apps[0]).tick();
+    run_to(&mut apps, now + 300);
+    game(&apps[1]).inject(spoil());
+    until(&mut apps, "the guest is repaired again", |a| game(&a[1]).read(|s| s.desync.as_ref().is_some_and(|d| d.tick > first && d.stage == DesyncStage::Repaired)));
+    let own: Vec<_> = reports(&dir).into_iter().filter(|p| p.file_name().unwrap().to_string_lossy().contains("seat1")).collect();
+    assert_eq!(own.len(), 2, "one report for each desync: {own:?}");
+    let said = apps[1].world().resource::<NetStatus>().0.iter().filter(|l| l.contains("out of step at tick")).count();
+    assert!(said >= 1, "the second one is told too");
+}
+
+/// Which stop is a desync not noted yet: the first, and one at a later tick once the noted one was repaired.
+#[test]
+fn a_stop_after_a_repaired_desync_is_a_new_desync() {
+    use super::net_match::{DesyncInfo, is_new_desync};
+    let noted = |stage| DesyncInfo { tick: 100, report: None, error: None, stage };
+    assert!(is_new_desync(None, 100));
+    assert!(!is_new_desync(Some(&noted(DesyncStage::Repairing)), 250), "still being repaired");
+    assert!(!is_new_desync(Some(&noted(DesyncStage::Stopped("for good".into()))), 250));
+    assert!(!is_new_desync(Some(&noted(DesyncStage::Repaired)), 100), "the repaired one's own tick");
+    assert!(is_new_desync(Some(&noted(DesyncStage::Repaired)), 250));
+}
+
 // ---------------------------------------------------------------------------
 // The same map
 // ---------------------------------------------------------------------------

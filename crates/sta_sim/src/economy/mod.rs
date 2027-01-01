@@ -585,6 +585,20 @@ pub(super) fn capacity_for(db: &ContentDb, def: ContentKey, resource: u8, defaul
     }).unwrap_or(default)
 }
 
+/// [`Economy::store_cap`] of stock slot `slot`, for the simulation and for a reader of the view
+/// ([`WorldView::store_cap`](crate::view::WorldView::store_cap)): `own_dilithium` answers the team's own dilithium
+/// maximum where only dilithium has one.
+pub(crate) fn store_cap_of(db: &ContentDb, slot: usize, own_dilithium: impl FnOnce() -> Option<Fixed>) -> Option<Fixed> {
+    match StoreLimit::of(db.profile()) {
+        StoreLimit::Unlimited => None,
+        StoreLimit::DilithiumWaits if slot == sta_content::resources::DILITHIUM => own_dilithium(),
+        StoreLimit::DilithiumWaits => None,
+        StoreLimit::EveryResourceSpills => {
+            db.rules().team_caps().of_slot(slot).map(|max| Fixed::from_int(max.clamp(0, 1_000_000_000) as i32))
+        }
+    }
+}
+
 impl Economy {
     /// What is left of `res` in the node `id` (definition `def`).
     fn left_of(&self, db: &ContentDb, id: EntityId, def: ContentKey, res: u8) -> Fixed {
@@ -759,15 +773,7 @@ impl Economy {
     /// The most of `resource` the team of `player` can have ([`StoreLimit`]). `None`: no maximum, also (interim, ours)
     /// for a resource whose entry the header leaves out.
     pub(crate) fn store_cap(&self, db: &ContentDb, player: PlayerId, resource: u8) -> Option<Fixed> {
-        let slot = usize::from(resource);
-        match StoreLimit::of(db.profile()) {
-            StoreLimit::Unlimited => None,
-            StoreLimit::DilithiumWaits if slot == sta_content::resources::DILITHIUM => self.a1_dilithium_cap(db, player),
-            StoreLimit::DilithiumWaits => None,
-            StoreLimit::EveryResourceSpills => {
-                db.rules().team_caps().of_slot(slot).map(|max| Fixed::from_int(max.clamp(0, 1_000_000_000) as i32))
-            }
-        }
+        store_cap_of(db, usize::from(resource), || self.a1_dilithium_cap(db, player))
     }
 
     /// `stock` cut to the maxima of the team of `player` ([`Self::store_cap`]).
