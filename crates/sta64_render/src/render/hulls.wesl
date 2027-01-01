@@ -526,10 +526,10 @@ fn fragment(i: FragInInstance) -> @location(0) vec4<f32> {
     let c = shade(n, wp, t, sm, em);
     let out = vec4<f32>(c.rgb * ghost_light(i.instance_index), c.a);
     // An additive group adds its lit colour whatever the texture's alpha holds (zero alpha: the premultiplied blend
-    // then only adds); a blended one covers by the texture's alpha, a `translucent` one by one half and a `fog`
-    // one by three tenths.
+    // then only adds); a blended one covers by the texture's alpha, a `translucent` one by one half of it and a
+    // `fog` one by three tenths of it.
     if k.nmod.y > 2.5 {
-        return vec4<f32>(out.rgb, out.a * select(0.5, 0.3, k.nmod.y > 3.5));
+        return vec4<f32>(out.rgb, out.a * t.a * select(0.5, 0.3, k.nmod.y > 3.5));
     }
     if k.nmod.y > 1.5 {
         return vec4<f32>(out.rgb, out.a * t.a);

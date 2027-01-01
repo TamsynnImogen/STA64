@@ -1,10 +1,10 @@
-//! Headless GPU check of the cut-out and of the fixed half under the Stock look, through the game's own conversion
+//! Headless GPU check of the cut-out and of `translucent` under the Stock look, through the game's own conversion
 //! ([`super::apply`]). Everything is authored: flat textures of one colour whose alpha is 0, 119, 136 or 255, on quads
 //! that face the light, in front of an unlit surface.
 //! Rules: a cut-out part drops the texels under half alpha and draws the others whole (measured on Armada I, Armada II,
-//! Fleet Operations 4 and Roots); a `translucent` part covers by one half whatever its texture's alpha holds (same
-//! games); a blended table entry of a model file before 1.7 covers by the alpha and drops the texels under one half
-//! (read from the executables, static).
+//! Fleet Operations 4 and Roots); a `translucent` part covers by one half of its texture's alpha, and a blended table
+//! entry of a model file before 1.7 covers by the alpha and drops the texels under one half (both measured on Armada II
+//! and Roots).
 //! Needs `STA64_GPU_TESTS=1` and a hardware adapter; skips otherwise. `STA64_GPU_OUT` keeps the frame.
 use super::*;
 use crate::render::stock::hulls::StockLight;
@@ -62,7 +62,7 @@ fn assert_near(got: [u8; 3], want: [u8; 3], what: &str) {
 }
 
 #[test]
-fn parts_are_cut_at_half_alpha_and_translucent_ones_cover_by_one_half() {
+fn parts_are_cut_at_half_alpha_and_translucent_ones_cover_by_half_their_alpha() {
     if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
         eprintln!("SKIP: set STA64_GPU_TESTS=1 to run the GPU test");
         return;
@@ -151,7 +151,7 @@ fn parts_are_cut_at_half_alpha_and_translucent_ones_cover_by_one_half() {
         let kept = alpha >= 128;
         let share = f32::from(alpha) / 255.0;
         assert_near(at(&frame, x, Y[0]), if kept { COLOUR } else { BEHIND }, &format!("cut out, alpha {alpha}"));
-        assert_near(at(&frame, x, Y[1]), over(0.5), &format!("translucent, alpha {alpha}"));
+        assert_near(at(&frame, x, Y[1]), over(share * 0.5), &format!("translucent, alpha {alpha}"));
         assert_near(at(&frame, x, Y[2]), if kept { over(share) } else { BEHIND }, &format!("a blended table entry, alpha {alpha}"));
         assert_near(at(&frame, x, Y[3]), over(share), &format!("blended, alpha {alpha}"));
     }

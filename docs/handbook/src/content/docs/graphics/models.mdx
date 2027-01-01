@@ -131,12 +131,19 @@ What a SOD mesh's texture alpha does depends on the mesh's texture material and
 its lighting material, as in the original engine:
 
 - `alphathreshold`: texels with alpha below one half are cut out.
+- A file before version 1.7 names an entry of its own texture-material table.
+  An entry that names a picture is cut out at half alpha unless its two blend
+  factors are both "one" (added light); one that blends by the picture's alpha
+  is cut under one half and blended above. An entry whose picture name is
+  empty is drawn solid, with the picture of the entry's own name.
 - `default`, in a file of version 1.7 or later: cut out in the same way **if the
   texture's file has an alpha channel**. That is decided by the file, not by what
   the picture holds: a 32-bit TGA, a 16-bit TGA whose header names alpha bits, an
   uncompressed DDS with an alpha mask and a PNG with an alpha channel count; a
   24-bit TGA, a block-compressed DDS (DXT1, DXT3, DXT5) and a KTX2 file do not,
-  whatever their texels hold. A hull drawn with a bump map is not cut. If the
+  whatever their texels hold. A hull drawn with a bump map is not cut; in Fleet
+  Operations and Roots a mesh that carries the bump flag is never cut, with the
+  bump option on or off. If the
   alpha channel of a hull texture holds other data, such a part gets holes, as
   it does in the original: name the texture material `opaque`, or save the
   texture without an alpha channel. The file the mesh names decides, never its
@@ -153,10 +160,10 @@ its lighting material, as in the original engine:
   self-illuminating lighting material glows there, on that group alone.
 - `alpha`, `atmosphere` and `wormhole`: the mesh is laid over what is behind
   it by the texture's alpha.
-- `translucent`: laid over at a fixed half (in the Stock look; the Remaster
-  look and an `.m3d` model still use the texture's alpha). Use a texture
-  without an alpha channel with it: whether the original also scales the half
-  by the texture's alpha has not been measured.
+- `translucent`: laid over at one half of the texture's alpha, so a texture
+  without an alpha channel is half see-through and a texel of alpha zero is
+  clear (in the Stock look; the Remaster look and an `.m3d` model use the
+  texture's alpha alone).
 - `additive`: adds its colour; in the Stock look the alpha is ignored. To dim an
   additive part, darken its texture.
 - `opaque`: the alpha is ignored and the mesh draws whole.
@@ -168,7 +175,7 @@ its lighting material, as in the original engine:
 - The engine also knows `default_persp`, `nofilter`, `self_illuminating` and
   `wireframe` (drawn like `opaque`), `add_nomipf` and `cloaked` (like `additive`),
   `alpha_nof`, `interface` and `font` (like `alpha`), `bink` (like `opaque`)
-  and `fog` (laid over at a fixed three tenths). STA64 draws them with the
+  and `fog` (laid over at three tenths of the texture's alpha). STA64 draws them with the
   usual texture filter and no wire frame. Armada I draws `interface` solid and
   cut out at half alpha instead; STA64 does not tell that apart.
 

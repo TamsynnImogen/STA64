@@ -842,6 +842,7 @@ fn spawn_mesh(
             self_illum,
             mesh_glow: glow_mesh,
             mapped_bump,
+            bump_flag: sod_group && mesh.flags & sta_assets::model::Mesh::BUMP != 0,
             stock: lm.map(crate::render::stock::hulls::StockLight::from_material),
             team_face: team && !crate::render::stock::hulls::is_borg_glow(&group.material),
             team,

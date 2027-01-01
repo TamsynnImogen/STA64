@@ -84,6 +84,18 @@ pub(crate) fn texture_bias(profile: sta_content::Profile) -> f32 {
     }
 }
 
+/// A mesh that carries the bump flag is never cut out by its texture's alpha, with relief drawn or not. Under the Fleet
+/// Operations and Roots hooks that is so (measured on Roots with the bump option on and off; Fleet Operations 3.x and 4
+/// share the hook's bump drawing, not measured). Armada II's own engine draws such a mesh as an ordinary one while
+/// relief is off, cut-out included (read from the executable, static); Armada I has no bump path.
+pub(crate) fn bump_mesh_is_never_cut(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile::*;
+    match profile {
+        Fo3 | FleetOps4 | Fo4 => true,
+        Native | Sta1Classic | Sta2Classic => false,
+    }
+}
+
 /// Writes the stock look into a hull material's parameters (a part with no lighting
 /// material, e.g. a glTF, takes the engine's default white one; an M3D's material carries
 /// no ambient colour); that default is of lighting model 1, the plain lit one (read from the executables, static). A bump strength left in `p.cut.y` is a part drawn with relief: `hull_material` clears it on every

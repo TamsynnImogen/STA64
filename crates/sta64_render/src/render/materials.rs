@@ -43,7 +43,7 @@ const TABLE: &[(&str, MaterialSpec)] = &[
     ("phong", spec(AlphaMode::Opaque, false, 0.5)),
     ("phon", spec(AlphaMode::Opaque, false, 0.5)),
     ("alpha", BLEND),
-    // A fixed half under the Stock look (`hulls::HullBlend::Half`); by the picture's alpha elsewhere.
+    // Half the picture's alpha under the Stock look (`hulls::HullBlend::Half`); the picture's alpha elsewhere.
     ("translucent", BLEND),
     // Planet shells: a cloud layer over the ground sphere, blended by the texture's alpha (mostly clear) and lit.
     ("atmosphere", BLEND),
@@ -66,7 +66,7 @@ const TABLE: &[(&str, MaterialSpec)] = &[
     ("interface", BLEND),
     ("bink", OPAQUE),
     ("font", BLEND),
-    // A fixed three tenths under the Stock look (`hulls::HullBlend::Fog`); by the picture's alpha elsewhere.
+    // Three tenths of the picture's alpha under the Stock look (`hulls::HullBlend::Fog`); the picture's alpha elsewhere.
     ("fog", BLEND),
 ];
 
