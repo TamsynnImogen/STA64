@@ -9,4 +9,3 @@
 
 - [ ] Armada I: which screens follow a won and a lost mission is not measured; the mission list is INTERIM.
 - [ ] Armada II: what follows a lost mission and one that was left is not measured; the log and Single Player, as after a win, are INTERIM.
-- [ ] While a mission's script is made, the sides beside Armada II's loading picture in a wide window are black; the game's own sky shows there only from the load on (seen in headless frames). Likely the menu, which is still up under the loading screen, covers the sky.

@@ -506,7 +506,9 @@ impl Plugin for LoadingPlugin {
             )
             // Once the size and scale drawn at are known, before they are laid out: the picture
             // follows a resize in the same frame.
-            .add_systems(PostUpdate, place_stock_picture.after(UiSystems::Propagate).before(UiSystems::Content));
+            .add_systems(PostUpdate, place_stock_picture.after(UiSystems::Propagate).before(UiSystems::Content))
+            // After every system that may have drawn the menu anew this frame.
+            .add_systems(PostUpdate, hide_the_menu_below.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate));
     }
 }
 
@@ -1024,6 +1026,16 @@ fn despawn_all(mut commands: Commands, parts: &Query<Entity, ScreenParts>) {
     }
 }
 
+/// A menu screen still up under the loading screen (a mission's script is made before the front end is left) is not
+/// drawn. Its nodes go to the camera of the highest order, which is the loading screen's own, and would
+/// cover the sky beside the picture.
+fn hide_the_menu_below(loading: Query<(), With<LoadingRoot>>, mut menus: Query<&mut Visibility, With<crate::frontend::screens::ScreenRoot>>) {
+    let want = if loading.is_empty() { Visibility::Inherited } else { Visibility::Hidden };
+    for mut v in &mut menus {
+        v.set_if_neq(want);
+    }
+}
+
 /// Take the screen down once the load is over.
 fn hide_screen(
     commands: Commands, progress: Res<LoadProgress>, parts: Query<Entity, ScreenParts>,
@@ -1377,6 +1389,32 @@ mod tests {
         }
         assert_eq!(count::<LoadingRoot>(&mut app), 0);
         assert_eq!(count::<LoadingCamera>(&mut app), 0);
+    }
+
+    /// The preparation of a mission shows the loading screen while the front end is still there.
+    #[test]
+    fn the_menu_below_is_not_drawn_while_the_loading_screen_is_up() {
+        use crate::frontend::screens::{Screen, ScreenRoot};
+        let mut app = app();
+        let menu = app.world_mut().spawn((ScreenRoot(Screen::Missions), Node::default())).id();
+        let shown = |app: &App, e: Entity| *app.world().get::<Visibility>(e).unwrap();
+        app.update();
+        assert_eq!(shown(&app, menu), Visibility::Inherited);
+        app.world_mut().write_message(LoadReport::counts(LoadStage::Script, 0, 1));
+        app.update();
+        assert_eq!(count::<LoadingRoot>(&mut app), 1);
+        assert_eq!(shown(&app, menu), Visibility::Hidden, "in the loading screen's first frame");
+        // The campaigns are loaded again meanwhile, which draws the menu anew.
+        let again = app.world_mut().spawn((ScreenRoot(Screen::Missions), Node::default())).id();
+        app.update();
+        assert_eq!(shown(&app, again), Visibility::Hidden);
+        // The start failed or was cancelled: the menu is back.
+        app.world_mut().resource_mut::<LoadProgress>().dismiss();
+        for _ in 0..=HOLD_FRAMES {
+            app.update();
+        }
+        assert_eq!(count::<LoadingRoot>(&mut app), 0);
+        assert_eq!((shown(&app, menu), shown(&app, again)), (Visibility::Inherited, Visibility::Inherited));
     }
 
     #[test]
