@@ -145,7 +145,12 @@ impl Loader<'_> {
     /// The texture with `alpha` in every texel of every level; `None` when the shared texture serves as well.
     fn decode_with_alpha(&self, path: &str, fmt: Fmt, alpha: u8) -> Option<Image> {
         // A file that cannot be read is reported by `colour`, which the caller falls back to.
-        let mut image = self.decode_colour(path, fmt).ok()?;
+        let data = sta_assets::read(self.vfs, path).ok()?;
+        if fmt == Fmt::Dds && self.goes_up_as_bc1(&data) {
+            // Known before its levels are made: BC1 holds 255 as it is ([`set_alpha`]), any other alpha wants texels.
+            return if alpha == 255 { None } else { self.bc1_with_alpha(path, &data, alpha) };
+        }
+        let mut image = self.decode_colour_data(path, fmt, &data).ok()?;
         match set_alpha(&mut image, alpha) {
             AlphaSet::Changed => Some(image),
             AlphaSet::Held => None,

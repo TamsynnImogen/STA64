@@ -1,6 +1,7 @@
 //! Pictures far away and pictures too large: the smaller levels of a DDS, and what does not fit the graphics card.
 //! The level chains are built in `sta_assets::dds`, the cutting in `sta_assets::fit`.
 use super::*;
+use bevy::render::render_resource::TextureDataOrder;
 use bevy::render::renderer::RenderDevice;
 use sta_assets::dds::{self, DdsKind, PackedLevels};
 use sta_assets::fit::{Picture, Texels, fit};
@@ -26,16 +27,30 @@ impl Loader<'_> {
     /// The picture of a DDS. Which smaller levels it has is the game's rule ([`sta_assets::dds_levels_completed`]).
     pub(crate) fn dds_image(&self, data: &[u8], srgb: bool) -> Result<Image, String> {
         let packed = dds::kind(data).map_err(|e| e.to_string())? != DdsKind::Uncompressed && self.formats.contains(CompressedImageFormats::BC);
-        let completed = sta_assets::dds_levels_completed(self.vfs);
-        if packed && completed && let Some(levels) = dds::pack_levels(data).map_err(|e| e.to_string())? {
+        if packed && sta_assets::dds_levels_completed(self.vfs) && let Some(levels) = dds::pack_levels(data).map_err(|e| e.to_string())? {
             return Ok(packed_image(levels, srgb));
         }
         if packed {
             return Image::from_buffer(data, ImageType::Extension("dds"), self.formats, srgb, repeat_sampler(), RenderAssetUsages::RENDER_WORLD)
                 .map_err(|e| e.to_string());
         }
-        let levels = if completed { dds::complete_levels(data) } else { dds::decode(data).map(|base| sta_assets::pixels::generate_mips(&base)) };
-        levels.map(|levels| upload(&levels, srgb)).map_err(|e| e.to_string())
+        self.dds_texels(data).map(|levels| upload(&levels, srgb)).map_err(|e| e.to_string())
+    }
+
+    /// All levels of a DDS, decoded, by the same rule.
+    fn dds_texels(&self, data: &[u8]) -> Result<Vec<Rgba>, dds::DdsError> {
+        if sta_assets::dds_levels_completed(self.vfs) { dds::complete_levels(data) } else { dds::decode(data).map(|base| sta_assets::pixels::generate_mips(&base)) }
+    }
+
+    pub(super) fn goes_up_as_bc1(&self, data: &[u8]) -> bool {
+        self.formats.contains(CompressedImageFormats::BC) && dds::kind(data) == Ok(DdsKind::Bc1)
+    }
+
+    /// A BC1 file with `alpha` in every texel, which that format cannot hold.
+    pub(super) fn bc1_with_alpha(&self, path: &str, data: &[u8], alpha: u8) -> Option<Image> {
+        let mut levels = self.dds_texels(data).map_err(|e| warn!("{path}: a sprite that ignores its picture's alpha is drawn with it: {e}")).ok()?;
+        levels.iter_mut().for_each(|level| level.pixels.chunks_exact_mut(4).for_each(|px| px[3] = alpha));
+        Some(upload(&levels, true))
     }
 
     /// A DDS that holds a normal map in Direct3D's convention, its levels by the same rule as [`Self::dds_image`].
@@ -73,6 +88,10 @@ fn fit_to_card(mut image: Image, limit: u32) -> Result<Image, String> {
         return Ok(image);
     }
     let refused = || format!("a picture of {} x {} is larger than the graphics card takes ({limit}) and cannot be made smaller", size.width, size.height);
+    // A layered KTX2 stores level by level, each with all layers; `Picture` holds layer by layer.
+    if size.depth_or_array_layers > 1 && image.data_order != TextureDataOrder::LayerMajor {
+        return Err(refused());
+    }
     let picture = Picture {
         texels: texels(image.texture_descriptor.format).ok_or_else(refused)?,
         width: size.width,
@@ -164,7 +183,12 @@ pub(super) mod tests {
         let pictures = Pictures::new("one-level", &[("hull.dds", dds_file(Some(b"DXT1"), 16, 1, &block.repeat(16)))]);
         let image = load(&pictures.mount(PictureSearch::FleetOperations), |l| l.colour("hull", false));
         assert_eq!((image.texture_descriptor.mip_level_count, image.texture_descriptor.format), (5, TextureFormat::Bc1RgbaUnormSrgb));
-        assert_eq!(image.data.unwrap(), block.repeat(16 + 4 + 1 + 1 + 1), "one colour in every level");
+        let data = image.data.unwrap();
+        assert_eq!(data[..block.len() * 16], block.repeat(16), "the file's own blocks");
+        assert_eq!(data.len(), block.len() * (16 + 4 + 1 + 1 + 1));
+        // One row of blocks: a made block may spell the same colour in another way.
+        let texels = dds::decode_blocks(DdsKind::Bc1, &data, 4 * 23, 4).unwrap();
+        assert!(texels.chunks_exact(4).all(|px| px == &texels[..4]), "one colour in every level");
         for search in OTHERS {
             let image = load(&pictures.mount(search), |l| l.colour("hull", false));
             assert_eq!((image.texture_descriptor.mip_level_count, image.data.unwrap()), (1, block.repeat(16)), "{search:?}");
@@ -199,5 +223,24 @@ pub(super) mod tests {
         sealed.texture_descriptor.size = Extent3d { width: 8, height: 8, depth_or_array_layers: 1 };
         sealed.texture_descriptor.format = TextureFormat::Bc7RgbaUnormSrgb;
         assert!(fit_to_card(sealed, 4).is_err());
+        let mut by_level = chain;
+        by_level.texture_descriptor.size.depth_or_array_layers = 2;
+        by_level.data_order = TextureDataOrder::MipMajor;
+        assert!(fit_to_card(by_level, 4).is_err());
+    }
+
+    /// A sprite that adds its colour shares a BC1 picture; one at a fixed half gets its texels, in every level.
+    #[test]
+    fn a_sprites_alpha_over_a_bc1_picture() {
+        let block = [0x1f, 0xf8, 0, 0, 0, 0, 0, 0];
+        let pictures = Pictures::new("sprite", &[("glow.dds", dds_file(Some(b"DXT1"), 8, 1, &block.repeat(4)))]);
+        let vfs = pictures.mount(PictureSearch::FleetOperations);
+        let (mut cache, mut images) = (TextureCache::default(), Assets::<Image>::default());
+        let mut loader = Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::BC };
+        assert_eq!(loader.sprite("glow", SpriteBlend::Add), loader.colour("glow", false));
+        let half = loader.sprite("glow", SpriteBlend::Half).unwrap();
+        let half = loader.images.get(&half).unwrap();
+        assert_eq!((half.texture_descriptor.format, half.texture_descriptor.mip_level_count), (TextureFormat::Rgba8UnormSrgb, 4));
+        assert!(half.data.as_ref().unwrap().chunks_exact(4).all(|px| px == [255, 0, 255, 128]));
     }
 }
