@@ -832,7 +832,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         // A special weapon's own reader warns of a bad value.
         let mut heard = Vec::new();
         let warnings = if d.base.special == Some(true) { &mut heard } else { &mut *r.warnings };
-        d.ordnance_effect = OrdnanceEffect::read(ord, class, &ord_file, warnings);
+        d.ordnance_effect = OrdnanceEffect::read(profile, ord, class, &ord_file, warnings);
     }
     // The probe torpedo is an engine class in every Armada II family game: a non-special area launcher fires one
     // at each target it hits; it scans `rangeScan` around it for `lifeSpan`. Only Roots copies `detectCloak`
@@ -943,9 +943,6 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         }
         if fo_hook && matches!(class.as_str(), "unitorpedo" | "unibeam") {
             d.uni_ordnance = uni_ordnance(&mut o, profile);
-        }
-        if fo_hook && class == "cloakdetector" {
-            d.fleet_cloak_reveal = o.ticks("specialValue");
         }
         d.damage = o.fixed("damageBase");
         ordnance_base(&mut o, &mut d.base);

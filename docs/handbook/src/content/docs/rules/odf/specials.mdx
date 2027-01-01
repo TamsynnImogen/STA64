@@ -17,6 +17,9 @@ sources:
   - crates/sta_content/src/stock_special.rs
   - crates/sta_content/src/weapon.rs
   - crates/sta_content/src/weapon/specials.rs
+  - crates/sta_content/src/weapon/ordnance_effect.rs
+  - crates/sta_sim/src/specials/ordnance_effects.rs
+  - crates/sta_sim/src/sensors.rs
   - crates/sta64_ui/src/ui/hud/stock/drift.rs
   - crates/sta_sim/src/kinematics/borg.rs
   - crates/sta_sim/src/specials/stock.rs
@@ -1025,6 +1028,57 @@ shotSpeed = 0
 lifeSpan = 2
 rangeScan = 900
 detectCloak = 0
+```
+
+## Cloak detectors
+
+Under the Fleet Operations hooks (FO 3.x, FO 4 and Roots) an ordnance with
+`classLabel = "cloakdetector"` marks the unit its weapon picked. It acts in the
+moment of the shot: it does not fly, hits nothing and does no damage, so
+`shotSpeed` and `damageBase` do nothing.
+
+While the mark lasts (`specialValue`, seconds), the team that fired it and its
+confirmed allies see the unit even when it is fully cloaked, and can select and
+attack it. The unit stays cloaked, and other teams do not see it. The mark takes
+only the cloak away: the unit is seen where the marking team's own sensors reach.
+A new mark before the old one ends keeps the unit in sight without a gap.
+
+Nothing else of the mark depends on the launcher: which units it reaches, cloaked
+ones too, is up to the launcher's own keys (`hitCondition` of an area launcher,
+`hitMode` and `hitCloaked` of a `cannonimp`, `validTargets`, `range`). A ship that
+detects all the time carries a `replaceweapon` that makes a short-lived hidden
+object with such a launcher again and again:
+
+```ini
+// my_detector.odf, on the ship
+classLabel = "replaceweapon"
+special = 1
+replacement0class0 = "my_ping"
+concurrentChilds = 1
+replacementKeepOwner = 1
+replacementInstantPlayer = 1
+replacementInstantAI = 1
+replacementInstantDelay = 1
+replacementInstantCycle = 3
+
+// my_ping.odf, the object
+classLabel = "u_ball_obj"
+lifeTimer = 0.1
+hidden = 1
+clearsFog = 0
+weapon1 = "my_ping_launcher"
+
+// my_ping_launcher.odf
+classLabel = "areamissile"
+special = 0
+ordName = "my_mark"
+range = 500
+hitCondition = 2
+initialShotDelayModifier = 0.0
+
+// my_mark.odf
+classLabel = "cloakdetector"
+specialValue = 3.2
 ```
 
 ## Drones

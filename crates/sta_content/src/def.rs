@@ -2394,7 +2394,6 @@ pub struct WeaponDef {
     /// (`sta_sim::specials`).
     pub unordered_regeneration: Option<Fixed>,
     pub fleet_cloak: Option<FleetCloak>,
-    pub fleet_cloak_reveal: Tick,
     /// The Fleet Operations effect-bar keys of the weapon class (see [`EffectIconDef`]).
     pub effect_icon: EffectIconDef,
     pub preserve_status: bool,
@@ -3238,7 +3237,6 @@ impl WeaponDef {
             drones: None,
             unordered_regeneration: None,
             fleet_cloak: None,
-            fleet_cloak_reveal: 0,
             effect_icon: EffectIconDef::default(),
             fleet_policy: FleetWeaponPolicy::default(),
             ground_ordnance: None,

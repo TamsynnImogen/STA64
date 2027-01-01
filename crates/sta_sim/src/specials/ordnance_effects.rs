@@ -1,6 +1,6 @@
 //! What an ordnance with an effect of its own does when it lands, whatever launched it
-//! ([`sta_content::weapon::OrdnanceEffect`]): the chant, the shield charge, the pause and the made object. The same in
-//! every Armada II family game (read from the executables, static).
+//! ([`sta_content::weapon::OrdnanceEffect`]): the chant, the shield charge, the pause and the made object, the same in
+//! every Armada II family game (read from the executables, static), and the Fleet Operations hooks' cloak detector.
 //!
 //! The running shield charges are sim state: hashed, and saved as a record of their own.
 
@@ -141,6 +141,12 @@ impl Sim {
                 let Some(target) = target.filter(|t| craft(t)).map(|t| t.id) else { return false };
                 let until = self.clock.saturating_add((*duration).max(1));
                 self.specials.disable_weapons_by(target, shooter.id, weapon, until);
+                true
+            }
+            // It marks any craft, and the mark counts only while that is fully cloaked.
+            OrdnanceEffect::RevealCloak { duration } => {
+                let Some(target) = target.filter(|t| craft(t)).map(|t| t.id).filter(|_| shooter.owner.is_player()) else { return false };
+                self.specials.reveal_cloak(target, shooter.id, shooter.owner, weapon, self.clock.saturating_add(*duration));
                 true
             }
             OrdnanceEffect::MakeObject { object } => {

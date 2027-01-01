@@ -1,12 +1,13 @@
 //! What an ordnance does when it lands, for the classes whose effect is the ordnance's own: it is the same whatever
 //! launcher fired it, `special` or not. An effect object's weapons are such launchers.
 //!
-//! The classes are identical in every Armada II family game (read from the executables, static).
+//! The classes are identical in every Armada II family game (read from the executables, static); the cloak detector is
+//! the Fleet Operations hooks' own (read from the hooks, static).
 
 use sta_core::{Fixed, Tick};
 use sta_odf::Odf;
 
-use crate::Warning;
+use crate::{Profile, Warning};
 use crate::def::A2Effect;
 use crate::odf::{Reader, stem};
 
@@ -25,10 +26,13 @@ pub enum OrdnanceEffect {
     /// `myotron`: a flown shot that switches its target's weapons off for `duration` ticks (`specialValue`) when it
     /// hits. The others act at once, without a flight.
     DisableWeapons { duration: Tick },
+    /// `cloakdetector` (Fleet Operations hooks): shows its target to the shooter's team for `duration` ticks
+    /// (`specialValue`), also while the target is fully cloaked.
+    RevealCloak { duration: Tick },
 }
 
 impl OrdnanceEffect {
-    pub(super) fn read(ordnance: &Odf, class: &str, file: &str, warnings: &mut Vec<Warning>) -> Option<OrdnanceEffect> {
+    pub(super) fn read(profile: Profile, ordnance: &Odf, class: &str, file: &str, warnings: &mut Vec<Warning>) -> Option<OrdnanceEffect> {
         let mut o = Reader { odf: ordnance, file, warnings };
         Some(match class {
             "deathchant" => {
@@ -39,6 +43,7 @@ impl OrdnanceEffect {
             "temporal" => OrdnanceEffect::Pause { radius: o.fixed("Radius").max(Fixed::ZERO), duration: o.ticks("lifeSpan") },
             "utribeam" => OrdnanceEffect::MakeObject { object: ordnance.str("objectName").map(stem).filter(|name| !name.is_empty())? },
             "myotron" => OrdnanceEffect::DisableWeapons { duration: o.ticks("specialValue") },
+            "cloakdetector" if profile.has_fo_hook() => OrdnanceEffect::RevealCloak { duration: o.ticks("specialValue") },
             _ => return None,
         })
     }
@@ -68,7 +73,6 @@ pub(super) fn chant_factors(o: &mut Reader<'_>) -> [Fixed; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Profile;
     use crate::weapon::weapon_def_for_profile;
 
     fn effect(profile: Profile, launcher: &str, ordnance: &str) -> Option<OrdnanceEffect> {
@@ -102,6 +106,18 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_cloak_detector_reveals_for_its_special_value_under_the_hooks_only() {
+        let detector = "classLabel = \"CloakDetector\"\nspecialValue = 2.5\n";
+        for launcher in ["cannonimp", "areamissile"] {
+            let read = |profile| effect(profile, &format!("classLabel = \"{launcher}\""), detector);
+            for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+                assert_eq!(read(profile), Some(OrdnanceEffect::RevealCloak { duration: sta_core::seconds_to_ticks(2.5) }), "{profile:?} {launcher}");
+            }
+            assert_eq!(read(Profile::Sta2Classic), None, "{launcher}: no such class without the hooks");
         }
     }
 
