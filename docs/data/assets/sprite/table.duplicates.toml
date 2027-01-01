@@ -5,4 +5,4 @@ code = ["crates/a2fmt/src/spr.rs"]
 [support]
 status = "yes"
 note = "The last definition wins for a lookup by name. A line that uses a name (a sprite its animation, a sprite node its sprite and animation, an emitter its sprite node) takes the newest definition above it and keeps it. A sprite or a sprite node that follows only further down is not found, which the log says with file and line; an emitter that finds no sprite node is not made and leaves an older emitter of its name in place; an animation is, which is an accepted difference (docs/DIFFERENCES.md)."
-verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
+verified = { A1 = "bench", A2 = "bench", FO3 = "exe", FO4 = "exe", Roots = "bench" }

@@ -829,7 +829,13 @@ impl SpriteTable {
                 let value = match field {
                     // An integer read: `0.8` and `.8` are 0, so off.
                     Field::Draw => arg(0).and_then(parse_f32).map(|v| KeyValue::Bool(v as i32 != 0)).ok_or(KeyValue::Bool(false)),
-                    Field::Colour => arg(0).and_then(parse_tuple::<3>).map(KeyValue::Colour).ok_or(KeyValue::Colour([0.0; 3])),
+                    // A colour outside 0 to 1 is white, as on a sprite node. What the engines take for a colour that
+                    // is not there was not determined; white here too.
+                    Field::Colour => arg(0)
+                        .and_then(parse_tuple::<3>)
+                        .filter(|c| c.iter().all(|v| (0.0..=1.0).contains(v)))
+                        .map(KeyValue::Colour)
+                        .ok_or(KeyValue::Colour([1.0; 3])),
                     Field::Offset => match (arg(0).and_then(parse_i32), arg(1).and_then(parse_i32)) {
                         (Some(u), Some(v)) => Ok(KeyValue::Offset([u as f32, v as f32])),
                         (u, v) => Err(KeyValue::Offset([u.unwrap_or(0) as f32, v.unwrap_or(0) as f32])),
@@ -840,7 +846,7 @@ impl SpriteTable {
                     }
                 };
                 let value = value.unwrap_or_else(|zero| {
-                    self.warn(file, i, "keyframe value unreadable (read as 0)");
+                    self.warn(file, i, "keyframe value unreadable (read as 0, a colour as white)");
                     zero
                 });
                 anim.keys.push(Key { time, value });
@@ -1244,6 +1250,9 @@ own y 0 0 1 1
         let t = SpriteTable::parse(b"@animation k\noffset 3 0 step\n@keyframes\n8 8 # first\n\n# not a key\n16 0 // third\n24 0\n");
         let keys: Vec<_> = t.animation("k").unwrap().keys.iter().map(|k| k.value).collect();
         assert_eq!(keys, [KeyValue::Offset([8.0, 8.0]), KeyValue::Offset([0.0, 0.0]), KeyValue::Offset([16.0, 0.0])]);
+        // A colour key outside 0 to 1 is white.
+        let t = SpriteTable::parse(b"@animation hot\ncolour 2 0 step\n@keyframes\n(0.5,0,0)\n(2,0,0)\n");
+        assert_eq!(t.animation("hot").unwrap().keys.iter().map(|k| k.value).collect::<Vec<_>>(), [KeyValue::Colour([0.5, 0.0, 0.0]), KeyValue::Colour([1.0; 3])]);
         // `@auto`, `@origin` and `@size` split as every word does; a blank before the sign leaves the value empty.
         let t = SpriteTable::parse(b"@animation a\noffset 4 1 step\n@auto row\n@origin=(8,0)\n@size = (4,4)\n@keyframes\n");
         let a = t.animation("a").unwrap();
