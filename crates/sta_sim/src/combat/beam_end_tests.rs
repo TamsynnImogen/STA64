@@ -503,7 +503,7 @@ fn a_beam_in_flight_follows_a_replaced_target() {
     let mut g = game(db(true, |_, _| {}));
     let fired = g.until_fired();
     let stand_in = g.sim.spawn_def(g.db.key("fx_frigate").unwrap(), PlayerId(2), v(2100, 2300), (Fixed::ZERO, Fixed::ONE)).unwrap();
-    g.sim.weapons.retarget_replacement_shots(g.target, stand_in);
+    g.sim.weapons.retarget_replacement_shots(&g.db, &g.sim.units, g.target, stand_in);
     let mut hit_on = Vec::new();
     for _ in 0..LIFE {
         for e in g.sim.step(&[]).events {

@@ -32,6 +32,7 @@ fn patch(view: Arc<WorldView>, vanish: u64) -> Arc<WorldView> {
 }
 
 impl WorldSource for Script {
+    sta_sim::stateless_source!();
     fn step(&mut self, c: &[sta_sim::command::Command]) -> TickOutput {
         let mut o = self.0.step(c);
         o.view = patch(o.view, self.1);
@@ -344,6 +345,7 @@ impl Chants {
 }
 
 impl WorldSource for Chants {
+    sta_sim::stateless_source!();
     fn step(&mut self, c: &[sta_sim::command::Command]) -> TickOutput {
         let mut o = self.source.step(c);
         o.view = self.patch(o.view);

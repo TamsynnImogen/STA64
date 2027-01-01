@@ -13,7 +13,8 @@
 //! | `rng` | the sim generator |
 //!
 //! Every part of the state [`Sim::digest`] covers is in exactly one section,
-//! so the full digest differs only if some section does. `Sim::digest` hashes
+//! so the full digest differs only if some section does, and it covers all that the sections do: it is the one
+//! peers compare each turn, the sections only say where. `Sim::digest` hashes
 //! the AI seats (once any exist) beside the players, as the roster does. A
 //! system added to the digest picks its section here (the exhaustive `Entity` destructuring below breaks
 //! the build when an entity field is added without one).
@@ -67,7 +68,7 @@ fn _every_sim_field_is_decided(s: &Sim) {
     let Sim {
         tick: _, clock: _, rng: _, units: _, labels: _, craft_names: _, players: _, ai_seats: _, plan_skips_tech: _, ai_levels: _, base_sites: _, script_order: _, mine_cast: _, idle_seats: _, scripted_mission: _, ai_team: _, content: _, directors_cut: _, match_warp_off: _, match_switches: _, map_depth: _, starts: _, regions: _, a1_hero_flags: _,
         bounds: _, confinement: _, perception: _, events: _, weapons: _, movement: _, black_hole_drift: _, a1_maneuvers: _, a1_exploration: _, scout_plans: _, ship_upgrades: _, economy: _,
-        production: _, victory: _, collect_latinum: _, match_flags: _, planet_majority: _, defended_planets: _, assault: _, disabled_map_lights: _, specials: _, automatic_specials: _, threat_peaks: _, retreat_spots: _, autonomy: _, attack_modes: _, flyby_runs: _, ferengi: _, start_effects: _, replacements: _, warp_ins: _, ranks: _, fleet_ops4: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, owner_changes: _, appearance_factions: _, approach_warp: _, engagement: _, invalid_targets: _, enemy_of_all: _, last_special_beneficial: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, script_paused: _, held_orders: _, groups: _, dying: _, gone_objects: _, over_stations: _, death_rings: _, wormhole_links: _, region_states: _, wormhole_transit: _, belts: _, mine_arrays: _, script_objects: _, craft_systems: _, script_draw: _, game_speed_setting: _,
+        production: _, victory: _, collect_latinum: _, match_flags: _, planet_majority: _, defended_planets: _, assault: _, disabled_map_lights: _, specials: _, automatic_specials: _, threat_peaks: _, retreat_spots: _, autonomy: _, attack_modes: _, flyby_runs: _, ferengi: _, start_effects: _, replacements: _, warp_ins: _, ranks: _, fleet_ops4: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, owner_changes: _, appearance_factions: _, approach_warp: _, engagement: _, invalid_targets: _, enemy_of_all: _, last_special_beneficial: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, script_paused: _, held_orders: _, groups: _, dying: _, gone_objects: _, over_stations: _, death_rings: _, wormhole_links: _, region_states: _, wormhole_transit: _, belts: _, mine_arrays: _, script_objects: _, craft_systems: _, script_draw: _, last_races: _, game_speed_setting: _,
     } = s;
 }
 
@@ -236,6 +237,8 @@ impl Sim {
         self.craft_systems.hash_into(&mut h);
         // #2028 H1: draw scales and seat colours missions wrote (nothing is hashed before one is).
         self.script_draw.hash_into(&mut h);
+        // The race each planet last lived under (nothing is hashed before a planet has one).
+        self.last_races.hash_into(&mut h);
         self.a1_exploration.hash_into(&mut h);
         self.scout_plans.hash_into(&mut h);
         h.0
@@ -321,6 +324,7 @@ impl Sim {
         // the stuck-order watch ended attacks on and the idle craft's own picks (nothing is hashed without any).
         self.repairs.hash_unreached(&mut h);
         self.watchdog.hash_picks(&mut h);
+        self.repairs.hash_trip_marks(&mut h);
         self.recycles.hash_into(&mut h);
         self.nebula_shields.hash_into(&mut h);
         if !self.relations.is_empty() {
@@ -351,6 +355,7 @@ impl Sim {
             self.production.hash_into(&mut h);
         }
         self.production.hash_build_time(&mut h);
+        self.production.hash_memory(&mut h);
         // SIM-30: population and crew income feed the economy.
         if !self.colonies.is_empty() {
             self.colonies.hash_into(&mut h);
@@ -491,6 +496,9 @@ impl Sim {
                 if !self.script_draw.is_empty() {
                     row(None, "script-written draw scales and seat colours (hash)", block("script draw", &|h| self.script_draw.hash_into(h)));
                 }
+                if !self.last_races.is_empty() {
+                    row(None, "planets' last races", format!("{:?}", self.last_races.rows()));
+                }
                 if !self.wormhole_transit.is_empty() {
                     row(None, "wormhole transit (hash)", block("wormhole transit", &|h| self.wormhole_transit.hash_into(h)));
                 }
@@ -628,6 +636,9 @@ impl Sim {
                 if self.production.has_digest_state() {
                     row(None, "yards, rigs, rallies (hash)", block("production", &|h| self.production.hash_into(h)));
                 }
+                if self.production.memory_rec() != Default::default() {
+                    row(None, "builds that are over, by producer", format!("{:?}", self.production.memory_rec()));
+                }
                 if !self.colonies.is_empty() {
                     row(None, "planet population, colony orders (hash)", block("colonies", &|h| self.colonies.hash_into(h)));
                 }
@@ -662,12 +673,16 @@ mod tests {
         sim
     }
 
-    /// The sections that differ after `change`, and whether the full digest did.
+    /// The sections that differ after `change`, and whether the full digest did. The full digest is the one peers
+    /// compare each turn, so it has to move whenever a section does: every test that goes through here checks it.
     fn effect(change: impl FnOnce(&mut Sim)) -> (Vec<&'static str>, bool) {
         let before = sim();
         let mut after = before.clone();
         change(&mut after);
-        (before.section_digests().differing(&after.section_digests()), before.digest() != after.digest())
+        let sections = before.section_digests().differing(&after.section_digests());
+        let full = before.digest() != after.digest();
+        assert_eq!(full, !sections.is_empty(), "the full digest and the sections {sections:?} must move together");
+        (sections, full)
     }
 
     #[test]
@@ -726,14 +741,16 @@ mod tests {
     fn given_up_yards_and_enemies_and_own_picks_are_in_the_combat_section() {
         let ids: Vec<EntityId> = sim().units.iter().map(|u| u.id).collect();
         let (a, b) = (ids[0], ids[1]);
-        let cases: [fn(&mut Sim, EntityId, EntityId); 3] = [
+        let cases: [fn(&mut Sim, EntityId, EntityId); 4] = [
             |s, a, b| assert!(s.repairs.restore_unreached(vec![(a, b, v(3, 4), 7)], &s.units)),
             |s, a, b| s.watchdog.give_up_for_test(a, b, v(3, 4)),
-            |s, a, b| s.watchdog.picked(a, b),
+            |s, a, b| s.watchdog.picked(a, crate::watchdog::OwnPick { enemy: b, named: false }),
+            |s, a, _| s.repairs.mark_trip(a),
         ];
         for (i, case) in cases.into_iter().enumerate() {
-            let (sections, _) = effect(|s| case(s, a, b));
+            let (sections, full) = effect(|s| case(s, a, b));
             assert_eq!(sections, ["combat"], "case {i}");
+            assert!(full, "case {i}: peers compare the full digest");
         }
     }
 

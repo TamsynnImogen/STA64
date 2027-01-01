@@ -177,7 +177,12 @@ pub fn launch_point(def: &UnitDef, sod: Option<&Sod>, profile: Profile) -> Launc
 /// dimensions (the node [`launch_point`] resolves; `root` and a node the model lacks face level
 /// ahead). The new unit's exit leg follows that axis (read from the executable, static).
 pub fn build_rise(def: &UnitDef, sod: &Sod) -> Fixed {
-    let name = def.raw.str("buildHardpoint").map(str::trim).unwrap_or(DEFAULT_BUILD_NODE);
+    node_rise(sod, def.raw.str("buildHardpoint").map(str::trim).unwrap_or(DEFAULT_BUILD_NODE))
+}
+
+/// The vertical part of the node `name`'s forward axis, unit length in three dimensions; zero for
+/// `root` and a node the model lacks.
+fn node_rise(sod: &Sod, name: &str) -> Fixed {
     if name.eq_ignore_ascii_case("root") {
         return Fixed::ZERO;
     }
@@ -312,6 +317,7 @@ pub fn attach<'a>(
         u.mine_aim = None;
         u.hit_hardpoints = Default::default();
         u.launch_rise = Fixed::ZERO;
+        u.dock_rise = Fixed::ZERO;
         u.sphere_centre_height = Fixed::ZERO;
         u.torpedo_origins.clear();
         u.a1_beam_hardpoints = Default::default();
@@ -345,7 +351,11 @@ pub fn attach<'a>(
             u.sphere_centre_height = fx(crate::model_sphere::centre_height(sod, if scale > 0.0 { scale } else { 1.0 }, &mut crate::model_sphere::Loaded { vfs, table: &mut table }));
         }
         if u.free_unit.is_some() || u.receives_freight_in(profile) {
-            u.dock = Some(station_dock(u, sod.as_ref(), profile));
+            let dock = station_dock(u, sod.as_ref(), profile);
+            if let (Some(sod), Some(node)) = (sod.as_ref(), dock.node.as_deref()) {
+                u.dock_rise = node_rise(sod, node);
+            }
+            u.dock = Some(dock);
         }
         if has_generator {
             let point = point_at(u, sod.as_ref(), Some("gate"), false);

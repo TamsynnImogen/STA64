@@ -78,9 +78,9 @@ pub use sta_sim::threat_peak::{AI_STEP_TICKS, map_pass_due};
 /// class value, as the rest of STA64 takes it (read from data).
 pub const ROOT_CLASS_VALUE: Fixed = Fixed::from_bits(1 << 31);
 
-/// A grid larger than this many cells is not built (STA64's rule: a tiny cell width over a large
-/// map would take the host's memory).
-const MAX_CELLS: usize = 1 << 22;
+/// The most cells of one layer, as many as 256 by 256 (STA64's rule: every computer seat holds its layers
+/// and every save writes them, so a tiny cell width over a large map would take the host's memory).
+const MAX_CELLS: usize = 1 << 16;
 
 /// One layer's cells: how many and how wide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,20 +102,24 @@ fn whole(v: Fixed) -> i128 {
 impl Grid {
     /// The grid at `resolution` over `bounds`: `ceil(span / resolution)` rows and columns. `None`
     /// for a cell width below one (a missing settings entry: the engines would build a grid of
-    /// negative size; STA64 builds none) or a grid above [`MAX_CELLS`].
+    /// negative size; STA64 builds none). A width that needs more than [`MAX_CELLS`] is doubled until
+    /// they are enough, so the seat still has its map.
     pub fn new(bounds: (Vec3, Vec3), resolution: i32) -> Option<Grid> {
         if resolution < 1 {
             return None;
         }
         let (min, max) = bounds;
-        let width = i128::from(resolution) << 32;
-        let count = |lo: Fixed, hi: Fixed| {
+        let count = |lo: Fixed, hi: Fixed, resolution: i32| {
+            let width = i128::from(resolution) << 32;
             let span = (i128::from(hi.to_bits()) - i128::from(lo.to_bits())).max(0);
             // At least one cell, so a map of no extent still has a cell to read (STA64's rule).
-            usize::try_from(((span + width - 1) / width).max(1)).ok()
+            usize::try_from(((span + width - 1) / width).max(1)).unwrap_or(usize::MAX)
         };
-        let (rows, cols) = (count(min.z, max.z)?, count(min.x, max.x)?);
-        (rows.checked_mul(cols)? <= MAX_CELLS).then_some(Grid { rows, cols, resolution, z_max: max.z, x_min: min.x })
+        // The widest cell needs three rows and columns at most, whatever the bounds, so one of these fits.
+        std::iter::successors(Some(resolution), |width| (*width < i32::MAX).then(|| width.saturating_mul(2)))
+            .map(|resolution| (count(min.z, max.z, resolution), count(min.x, max.x, resolution), resolution))
+            .find(|&(rows, cols, _)| rows.saturating_mul(cols) <= MAX_CELLS)
+            .map(|(rows, cols, resolution)| Grid { rows, cols, resolution, z_max: max.z, x_min: min.x })
     }
 
     pub fn len(&self) -> usize {

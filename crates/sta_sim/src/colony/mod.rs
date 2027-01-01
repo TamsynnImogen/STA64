@@ -69,6 +69,7 @@ use crate::world::{Entity, Fnv, NEUTRAL};
 use crate::Sim;
 
 mod beam;
+pub(crate) mod last_race;
 mod pod;
 pub use beam::{beam_ship_ready, can_cleanse};
 pub(crate) use beam::BeamTransfersRec;

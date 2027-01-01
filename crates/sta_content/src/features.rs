@@ -151,9 +151,8 @@ pub struct Features {
     /// engines keep the stock mask routine (read from the executable and the hook, static; the
     /// hook's extra target gate is not implemented); off in Armada I (not compared).
     pub weapon_target_masks: bool,
-    /// SIM-46 (Roots): a carrier whose `weldingAnimSpeed` is 0 may be ordered
-    /// to transport attack a target that still has shields; never by an AI
-    /// seat. On in Fo4 (the Roots engine); off elsewhere.
+    /// Roots: the plain transport order of a carrier whose `weldingAnimSpeed` is 0 becomes a transport attack
+    /// where it cannot start.
     pub transport_attack_by_weld: bool,
     /// A fully cloaked craft fires only its weapons with `cloakEnable` set
     /// (SIM-73). Off in every profile: no original asks `cloakEnable` for an ordinary weapon (read

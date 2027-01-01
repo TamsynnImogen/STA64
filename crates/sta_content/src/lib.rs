@@ -216,7 +216,7 @@ pub use rules::FieldCfg;
 pub use rules::GameSpeed;
 pub use rules::GroupCfg;
 pub use rules::GroupRules;
-pub use rules::LegacyStart;
+pub use rules::{LegacyStart, MissionStart};
 pub use rules::OfficerLimit;
 pub use rules::OverviewCfg;
 pub use rules::StrategicViewCfg;

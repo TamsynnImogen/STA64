@@ -3,6 +3,6 @@ what = "The detail setting drops the largest levels"
 code = ["crates/sta64_render/src/render/textures.rs"]
 
 [support]
-status = "no"
-note = "The setting does not change textures."
+status = "yes"
+note = "STA64 has no such setting and always draws the largest level, as the originals do at their best detail (DIFFERENCES.md)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

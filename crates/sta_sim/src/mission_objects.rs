@@ -3,10 +3,15 @@
 //! binary, read statically); these rows give the state STA64 keeps for each. The rows are
 //! presentation of sim state for mission scripts, outside the digest.
 //!
-//! [`ScriptObjects`] keeps the engine fields STA64 has no rule for yet but a mission may write and
-//! read back: a wormhole's display name (which the map file gives first), an orbital station's
-//! holding beam count and a nebula's building switch. They are saved and hashed (once any is
-//! set), so a load reads them back.
+//! [`ScriptObjects`] keeps engine fields a mission may write and read back: a wormhole's display
+//! name (which the map file gives first), an orbital station's holding beam count, which stops its
+//! orbiting while it is one or more ([`crate::production::orbit`]), and a nebula's building switch.
+//! They are saved and hashed (once any is set), so a load reads them back.
+//!
+//! The building switch blocks and allows nothing: the engine copies it from the class
+//! (`canWeBuildInHere`) into the object and asks the object's copy only while it registers the
+//! new nebula's ground in the station grid, before any script holds the object. A later write is
+//! read back and changes no building site (read from the executable, static).
 
 use std::collections::BTreeMap;
 
@@ -56,13 +61,14 @@ fn live_def<'a>(units: &Entities, db: &'a sta_content::ContentDb, id: EntityId) 
     units.get(id).filter(|u| !u.flags.contains(UnitFlags::DYING)).and_then(|u| db.unit(u.def))
 }
 
-/// Engine fields missions wrote that no STA64 rule reads yet, by unit, each ascending id. A
-/// wormhole's name also starts as the one its map gives it.
+/// Engine fields missions wrote, by unit, each ascending id. A wormhole's name also starts as the
+/// one its map gives it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ScriptObjects {
     gate_names: BTreeMap<EntityId, Vec<u8>>,
     /// The written holding beam count less the live beams at the write: later beams add to it.
     beam_offsets: BTreeMap<EntityId, i64>,
+    /// Read back only: no building site asks it (see the module's head).
     nebula_build: BTreeMap<EntityId, bool>,
 }
 
@@ -172,6 +178,10 @@ pub struct MissionObjectsView {
     /// Nebula building switches scripts wrote.
     #[serde(default)]
     pub nebula_build: Vec<(EntityId, bool)>,
+    /// The race each planet last lived under (`colony::last_race`): its holder's, or the one before while that
+    /// one's people leave. A planet nobody ever held has no row.
+    #[serde(default)]
+    pub last_races: Vec<(EntityId, String)>,
 }
 
 /// A mining freighter's hold and job (`Freighter`).
@@ -210,7 +220,7 @@ pub enum FieldKind {
     UtritiumBall,
 }
 
-/// An ion storm or utritium ball a special weapon made (`IonStorm`, `UtritiumBall`).
+/// An ion storm a special weapon made or a utritium ball (`IonStorm`, `UtritiumBall`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FieldRow {
     pub id: EntityId,
@@ -221,8 +231,8 @@ pub struct FieldRow {
     /// Seconds left: a storm's hold (all of it while it grows, 0 once it shrinks), a ball's life.
     pub time_left: Fixed,
     /// A ball's owner: the live ship whose weapon made it, traced back through balls (the Roots
-    /// loader's `UtritiumBall.owner`; read from the executable, static). `None` for a storm, and
-    /// when that ship is gone.
+    /// loader's `UtritiumBall.owner`; read from the executable, static). `None` for a storm,
+    /// for a ball no weapon made, and when that ship is gone.
     #[serde(default)]
     pub owner: Option<EntityId>,
 }
@@ -268,6 +278,11 @@ impl MissionObjectsView {
     pub fn nebula_build(&self, id: EntityId) -> Option<bool> {
         self.nebula_build.binary_search_by_key(&id, |r| r.0).ok().map(|i| self.nebula_build[i].1)
     }
+
+    /// The race the planet `id` last lived under.
+    pub fn last_race(&self, id: EntityId) -> Option<&str> {
+        self.last_races.binary_search_by_key(&id, |r| r.0).ok().map(|i| self.last_races[i].1.as_str())
+    }
 }
 
 impl Sim {
@@ -278,11 +293,12 @@ impl Sim {
         MissionObjectsView {
             freighters: self.economy.freighter_rows(db, &self.units),
             nodes,
-            fields: self.specials.field_rows(db, &self.units, self.clock),
+            fields: self.mission_field_rows(db),
             orbitals,
             holding_beams: self.holding_beam_rows(),
             gate_names: self.script_objects.gate_names.iter().map(|(&id, n)| (id, n.clone())).collect(),
             nebula_build: self.script_objects.nebula_build.iter().map(|(&id, &on)| (id, on)).collect(),
+            last_races: self.last_races.races(),
         }
     }
 
@@ -293,6 +309,12 @@ impl Sim {
             *rows.entry(id).or_insert(0) += offset;
         }
         rows.into_iter().collect()
+    }
+
+    /// The units whose holding beam count is one or more, live beams and a script's write together,
+    /// ascending id.
+    pub(crate) fn held_by_beams(&self) -> Vec<EntityId> {
+        self.holding_beam_rows().into_iter().filter(|r| r.1 >= 1).map(|r| r.0).collect()
     }
 
     /// The display names the map gives its wormholes (`MapDef::wormhole_names`); `placed` is the

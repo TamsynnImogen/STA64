@@ -18,6 +18,8 @@ const A2_FAMILY: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::Fl
 /// The node's rate: 0.2 a tick.
 const RATE: i32 = 6;
 const DELAY: u64 = 45;
+/// What a shot moves in Armada I.
+const LUMP: i32 = 9;
 
 /// How the freighter's mining beam is set up: the shot's life in ticks (`None`: no `lifeSpan`).
 #[derive(Clone, Copy)]
@@ -40,6 +42,7 @@ fn content(profile: Profile, beam: Option<Beam>, cfg: impl Fn(&mut sta_content::
             if let Some(b) = beam {
                 let mut w = WeaponDef::new("fx_extractor", "minebm", WeaponKind::Projectile);
                 w.refire = DELAY;
+                w.damage = Fixed::from_int(LUMP);
                 w.duration = b.life.unwrap_or(0);
                 w.endless_mining_beam = b.life.is_none();
                 builder = builder.weapon(w);
@@ -156,9 +159,9 @@ fn a_stopped_freighter_finishes_its_live_shots_without_firing_new_ones() {
         sim.step(&[stop]);
         // The live shot stays alive and mines for its remaining 20 ticks (1 on the stop tick + 19 more),
         // then stops; no second shot fires even after DELAY ticks.
-        let after_stop = gained(&mut sim, miner, DELAY * 2);
-        let total = before_stop + (cargo(&sim, miner) - before_stop);
-        assert!(near(total, per_tick() * 30.0), "{profile:?}: total={total} after_stop={after_stop}");
+        gained(&mut sim, miner, DELAY * 2);
+        let total = cargo(&sim, miner);
+        assert!(near(total, per_tick() * 30.0), "{profile:?}: {total}");
         assert!(sim.economy.beam_rows().iter().all(|(_, _, _, ends)| ends.is_empty()), "{profile:?}: {:?}", sim.economy.beam_rows());
     }
 }
@@ -197,14 +200,55 @@ fn live_shots_stop_when_the_node_runs_dry_or_disappears() {
 }
 
 #[test]
-fn freighters_outside_the_armada2_family_or_without_a_beam_mine_every_tick() {
-    for (profile, beam) in [(Profile::Native, Some(Beam { life: Some(1) })), (Profile::Sta1Classic, Some(Beam { life: Some(1) })), (Profile::Sta2Classic, None)] {
+fn freighters_of_native_or_without_a_beam_mine_every_tick() {
+    for (profile, beam) in [(Profile::Native, Some(Beam { life: Some(1) })), (Profile::Sta1Classic, None), (Profile::Sta2Classic, None)] {
         let mut sim = game(content(profile, beam, |_| {}), Control::Human, None);
         let miner = start(&mut sim, 0);
         let got = gained(&mut sim, miner, DELAY * 10);
         // Native and Armada I mine at the freighter's own rate, which this one sets to the node's.
         assert!(near(got, per_tick() * 450.0), "{profile:?}: {got}");
     }
+}
+
+/// Each shot moves the whole lump at once and nothing moves between shots; the difficulty does not count.
+#[test]
+fn an_armada_one_shot_moves_one_lump() {
+    // How long the beam is drawn does not matter.
+    for life in [Some(1), Some(DELAY * 3), None] {
+        let mut sim = game(content(Profile::Sta1Classic, Some(Beam { life }), |_| {}), Control::Human, Some(Difficulty::Easy));
+        let miner = start(&mut sim, 0);
+        let mut loads = vec![cargo(&sim, miner)];
+        for _ in 0..DELAY * 4 {
+            sim.step(&[]);
+            loads.push(cargo(&sim, miner));
+        }
+        let gains: Vec<f64> = loads.windows(2).map(|w| w[1] - w[0]).filter(|&gain| gain != 0.0).collect();
+        assert_eq!(gains, [f64::from(LUMP); 4], "{life:?}");
+        assert!(!sim.economy.beam_rows().is_empty());
+        let mut back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).expect("the snapshot loads");
+        assert_eq!(back.digest(), sim.digest());
+        assert_eq!(gained(&mut back, miner, DELAY), f64::from(LUMP), "{life:?}");
+    }
+}
+
+/// The last shots take what the moon still holds or the hold has room for.
+#[test]
+fn an_armada_one_lump_stops_at_the_moon_and_the_hold() {
+    let mut sim = game(content(Profile::Sta1Classic, Some(Beam { life: Some(1) }), |_| {}), Control::Human, None);
+    let miner = start(&mut sim, 0);
+    let node = sim.economy.miners.get(miner).unwrap().node;
+    let before = cargo(&sim, miner);
+    sim.economy.nodes.insert(node, Fixed::from_int(4));
+    assert_eq!(gained(&mut sim, miner, DELAY), 4.0, "the moon");
+    assert_eq!(cargo(&sim, miner), before + 4.0);
+
+    let mut sim = game(content(Profile::Sta1Classic, Some(Beam { life: Some(1) }), |_| {}), Control::Human, None);
+    let miner = start(&mut sim, 0);
+    let mut m = *sim.economy.miners.get(miner).unwrap();
+    m.cargo = Fixed::from_int(100_000 - 5);
+    sim.economy.miners.insert(miner, m);
+    gained(&mut sim, miner, DELAY);
+    assert_eq!(cargo(&sim, miner), 100_000.0, "the hold");
 }
 
 #[test]
@@ -223,6 +267,51 @@ fn live_shots_survive_a_snapshot() {
     assert_eq!(cargo(&back, miner), cargo(&sim, miner));
 }
 
+/// Saved after the freighter stopped and before its last shot ended: the shot goes on mining in the restored match.
+#[test]
+fn the_last_shots_of_a_stopped_freighter_survive_a_snapshot() {
+    for profile in A2_FAMILY {
+        let mut sim = game(content(profile, Some(Beam { life: Some(30) }), |_| {}), Control::Human, None);
+        let miner = start(&mut sim, 0);
+        gained(&mut sim, miner, 10);
+        sim.step(&[Command { player: PlayerId(0), seq: 2, kind: crate::command::CommandKind::Order(crate::command::Order::Stop { units: vec![miner] }) }]);
+        gained(&mut sim, miner, 5);
+        assert_eq!(sim.economy.miners.get(miner).unwrap().phase, Phase::Idle, "{profile:?}");
+        assert!(sim.economy.has_live_beam(miner), "{profile:?}");
+        let saved = cargo(&sim, miner);
+        let mut back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).expect("the snapshot loads");
+        for _ in 0..DELAY {
+            sim.step(&[]);
+            back.step(&[]);
+            assert_eq!(back.digest(), sim.digest(), "{profile:?}");
+        }
+        let total = cargo(&back, miner);
+        assert!(total > saved && near(total, per_tick() * 30.0), "{profile:?}: {saved}, then {total}");
+    }
+}
+
+/// A shot fired before its freighter is paused still brings its load; the paused freighter fires none, and its weapon's
+/// wait stands still with it.
+#[test]
+fn a_paused_freighter_takes_in_what_its_live_shots_mine() {
+    for profile in A2_FAMILY {
+        let mut sim = game(content(profile, Some(Beam { life: Some(30) }), |_| {}), Control::Human, None);
+        let miner = start(&mut sim, 0);
+        gained(&mut sim, miner, 10);
+        sim.specials.hold_stasis_for_test(miner, sim.clock + 200);
+        gained(&mut sim, miner, 100);
+        let paused = cargo(&sim, miner);
+        assert!(near(paused, per_tick() * 30.0), "{profile:?}: {paused}");
+        let wait = |sim: &Sim| sim.economy.beam_rows().iter().find(|row| row.0 == miner).unwrap().2 - sim.clock;
+        let left = wait(&sim);
+        assert!(left > 0 && left < DELAY, "{profile:?}: {left}");
+        gained(&mut sim, miner, 10);
+        assert_eq!(wait(&sim), left, "{profile:?}: the wait went on during the pause");
+        let again = gained(&mut sim, miner, 200);
+        assert!(again > 1.0, "{profile:?}: goes on afterwards, {again}");
+    }
+}
+
 #[test]
 fn bad_mining_shot_and_difficulty_rows_are_refused() {
     let db = content(Profile::Fo3, Some(Beam { life: Some(37) }), |_| {});
@@ -239,6 +328,11 @@ fn bad_mining_shot_and_difficulty_rows_are_refused() {
     // A factor below zero, or one outside the Armada II family.
     assert!(e.restore_mining_difficulty(vec![(PlayerId(0), -1)], db.as_deref()).is_none());
     let a1 = Arc::new(content(Profile::Sta1Classic, None, |_| {}));
+    // A freighter without a mining beam has no row, and a row of Armada I has no live shots.
+    assert!(e.restore_beams(vec![(miner, 0, 5, vec![])], &units, Some(&a1)).is_none());
+    let a1_beam = content(Profile::Sta1Classic, Some(Beam { life: Some(1) }), |_| {});
+    assert!(e.restore_beams(vec![(miner, 0, 5, vec![40])], &units, Some(&a1_beam)).is_none());
+    assert!(e.restore_beams(vec![(miner, 0, 5, vec![])], &units, Some(&a1_beam)).is_some());
     assert!(e.restore_mining_difficulty(vec![(PlayerId(0), Fixed::ONE.to_bits())], Some(&a1)).is_none());
     assert!(e.restore_mining_difficulty(vec![(PlayerId(0), Fixed::ONE.to_bits())], db.as_deref()).is_some());
 }

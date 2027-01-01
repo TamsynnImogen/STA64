@@ -663,14 +663,15 @@ fn escape_opens_the_menu_while_the_button_panels_second_row_is_hidden() {
     assert_eq!(menu(&app), InGameMenu { open: true, page: MenuPage::Main });
 }
 
-/// The second row starts hidden at each match (stated by a player).
+/// The second row is hidden when the program starts and changes only with the more button: a new
+/// match in the same session finds it as the player left it (read from the executable, static).
 #[test]
-fn a_new_match_hides_the_second_row_again() {
+fn a_new_match_keeps_the_second_row_as_the_player_left_it() {
     let mut app = app();
     start_match(&mut app);
     assert!(!app.world().resource::<crate::ui::hud::stock::buttons::ShowMore>().0, "hidden at the first match");
     app.world_mut().resource_mut::<crate::ui::hud::stock::buttons::ShowMore>().0 = true;
     // What entering the loading state of a match runs.
     app.world_mut().run_schedule(OnEnter(AppState::Loading));
-    assert!(!app.world().resource::<crate::ui::hud::stock::buttons::ShowMore>().0, "hidden again after a new match loads");
+    assert!(app.world().resource::<crate::ui::hud::stock::buttons::ShowMore>().0, "still shown when the next match loads");
 }

@@ -711,6 +711,8 @@ pub fn consume(
             // (read from the executable, static). The grid hides itself while a cineractive runs and
             // comes back with the normal view (`render::map_grid`; measured on the original).
             Presentation::Call { name, args } if name == "A2.GridVisible" && matches!(args.as_slice(), [Arg::Bool(_)]) => {}
+            // Armada I's sets whether the grid is drawn (`render::map_grid`).
+            Presentation::Call { name, args } if name == "A1.GridVisible" && matches!(args.as_slice(), [Arg::Bool(_)]) => {}
             // A2 `MessageDisplay_Set_Text_From_File(name)`: a title and a body in the objectives window's art
             // (read from the executable, static). The game has one such window: a new text replaces the last.
             Presentation::Call { name, args } if name == "A2.MessageDisplay_Set_Text_From_File" => {
@@ -732,8 +734,8 @@ pub fn consume(
             // A2 `SetObjectCullingDistance(d)`, `RestoreObjectCullingDistance()` and
             // `SetClippingDistance(d)`: the view's limits ([`crate::render::cull::ScriptView`]).
             Presentation::Call { name, args } if view.apply(name, args.first().and_then(num)) => {}
-            Presentation::Call { name, args } if name.starts_with("A1.") && BridgeScene::from_call(name, args).is_some() => {
-                bridge.write(BridgeScene::from_call(name, args).unwrap());
+            Presentation::Call { name, args } if let Some(scene) = BridgeScene::from_call(name, args) => {
+                bridge.write(scene);
             }
             Presentation::Call { name, .. } if matches!(name.split_once('.').map_or("", |x| x.1), "CenterCamera" | "SetCameraZoom" | "CineractiveConstantSpeed" | "CineractiveCameraOffset" | "CineractiveShot" | "CineractiveTargetOffset" | "CineractiveShotTrackLeft" | "SetPathSegmentSpeedModifier") => {}
             // A2 `PlayMusic(script, file, dont_wait)`: the engine's audio overlay numbers music and
@@ -1839,9 +1841,10 @@ mod tests {
     }
 
     #[test]
-    fn the_armada_i_minimap_message_is_not_listed_as_unhandled() {
+    fn the_armada_i_minimap_message_and_grid_call_are_not_listed_as_unhandled() {
         let mut app = app();
         send(&mut app, Presentation::Call { name: "A1.MinimapMessage".into(), args: Vec::new() });
+        send(&mut app, Presentation::Call { name: "A1.GridVisible".into(), args: vec![Arg::Bool(false)] });
         assert_eq!(app.world().resource::<Unhandled>().list(), Vec::<(&str, u32)>::new());
     }
 

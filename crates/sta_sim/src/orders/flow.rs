@@ -48,25 +48,25 @@ impl Sim {
             self.press_special(db, order.0, id, slot, true);
             return;
         }
-        self.follow_commanded_special(db, order, id, slot, target, warp_left, true);
+        self.follow_commanded_special(db, order, id, slot, target, warp_left);
     }
 
     /// [`Sim::after_commanded_special`] for an order that switched a toggled special off in
-    /// reach ([`Sim::a2_toggle_refire`]): the order counts as fired, but no shot leaves, so the
-    /// target is not marked invalid.
+    /// reach ([`Sim::a2_toggle_refire`]): the order counts as fired although no shot leaves, and it
+    /// marks its target invalid like any cast.
     pub(crate) fn after_toggle_switch_off(&mut self, db: &ContentDb, order: (PlayerId, u32), id: EntityId, slot: u8, target: Target) {
-        self.follow_commanded_special(db, order, id, slot, target, false, false);
+        self.follow_commanded_special(db, order, id, slot, target, false);
     }
 
     /// [`Sim::after_commanded_special`] for a held order spent in reach while the special was
-    /// not ready ([`Sim::a2_special_unready`]): no shot leaves, so the target is not marked
-    /// invalid (STA64 reading, as for a switch-off).
+    /// not ready ([`Sim::a2_special_unready`]): no shot leaves, but the tried cast marks its target
+    /// invalid all the same (read from the executable, static).
     pub(crate) fn after_unfired_special(&mut self, db: &ContentDb, order: (PlayerId, u32), id: EntityId, slot: u8, target: Target) {
-        self.follow_commanded_special(db, order, id, slot, target, false, false);
+        self.follow_commanded_special(db, order, id, slot, target, false);
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn follow_commanded_special(&mut self, db: &ContentDb, (player, seq): (PlayerId, u32), id: EntityId, slot: u8, target: Target, warp_left: bool, mark: bool) {
+    fn follow_commanded_special(&mut self, db: &ContentDb, (player, seq): (PlayerId, u32), id: EntityId, slot: u8, target: Target, warp_left: bool) {
         if !db.profile().is_armada2() {
             return;
         }
@@ -81,24 +81,23 @@ impl Sim {
             SpecialKind::A1(kind) => crate::specials::a1::aim(kind).is_some(),
             _ => false,
         };
-        self.follow_commanded_weapon(db, (player, seq), id, &w, fires, target, warp_left, mark);
+        self.follow_commanded_weapon(db, (player, seq), id, &w, fires, target, warp_left);
     }
 
     /// What follows a shot of the weapon an order commanded, a special in its slot or a regular
     /// `missileDetonator` weapon (see the module docs). `fires`: the shot takes a follow-up;
-    /// a kind that fires nothing takes none (the mark still applies). `mark`: the shot marks its target invalid.
+    /// a kind that fires nothing takes none (the mark still applies).
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn follow_commanded_weapon(&mut self, db: &ContentDb, (player, seq): (PlayerId, u32), id: EntityId, w: &sta_content::WeaponDef, fires: bool, target: Target, warp_left: bool, mark: bool) {
+    pub(crate) fn follow_commanded_weapon(&mut self, db: &ContentDb, (player, seq): (PlayerId, u32), id: EntityId, w: &sta_content::WeaponDef, fires: bool, target: Target, warp_left: bool) {
         if !db.profile().is_armada2() {
             return;
         }
         let Some(unit) = self.units.get(id) else { return };
         let (owner, hull) = (unit.owner, unit.hull[0]);
         let Some(refused) = db.unit(unit.def).map(|def| def.combat_orders_refused) else { return };
-        // The cast marks its target invalid for the caster's team (`combat::invalid_target`).
-        if let Target::Entity(t) = target
-            && mark
-        {
+        // The cast marks its target invalid for the caster's team, whether it took or not
+        // (`combat::invalid_target`).
+        if let Target::Entity(t) = target {
             self.mark_on_commanded_special(db, w, id, t);
         }
         // A toggle or a point-defence switch is no cast that fires. A Fleet Operations ram is

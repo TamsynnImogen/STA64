@@ -428,7 +428,7 @@ impl Sim {
             None,
             self.bound_federation_point(offset(source.pos, side, -distance)),
         );
-        self.weapons.retarget_replacement_shots(source.id, first);
+        self.weapons.retarget_replacement_shots(db, &self.units, source.id, first);
         self.retire(source.id);
         self.events.push(SimEvent::Transformed {
             old: vec![source.id],
@@ -761,7 +761,7 @@ impl Sim {
             how: sta_content::def::LogOrigin::Fused,
         });
         for old in fusion.ships {
-            self.weapons.retarget_replacement_shots(old, id);
+            self.weapons.retarget_replacement_shots(db, &self.units, old, id);
             self.retire(old);
             self.events.push(SimEvent::Replaced {
                 old,

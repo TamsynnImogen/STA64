@@ -218,7 +218,7 @@ fn a1_every_maps_start_cap_is_its_record_from_install() {
         let mut sim = sta_sim::Sim::from_setup(&setup);
         let reader: ScriptReader = Arc::new(|p| (p == "m.lua").then(Vec::new));
         let start = sta_mission::start_stock::read_start_stock(&host.vfs, bzn);
-        let mut rt = launch_runtime_with_start("m.lua", reader, 1, (PlayerId(0), sta_mission::api::PlayerNumbering::ArmadaTeams), &setup, &sim, Vec::new(), Vec::new(), start).expect("launch");
+        let mut rt = launch_runtime_with_start("m.lua", reader, 1, (PlayerId(0), sta_mission::api::PlayerNumbering::ArmadaTeams), &setup, &sim, Default::default(), Vec::new(), start).expect("launch");
         let mut view = (*sim.view()).clone();
         for _ in 0..2 {
             let mut out = Vec::new();

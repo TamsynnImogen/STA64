@@ -8,13 +8,18 @@
 //! - STA64 native: static glTF/GLB models with PNG/JPEG material images.
 //!
 //! Lookup by bare name searches the known folders. A file in a higher-priority
-//! mod layer always wins. Within one layer the newest format wins:
+//! mod layer wins. Within one layer the newest format wins:
 //! KTX2 > DDS > TGA > PNG, and GLB > glTF > SOD > M3D. Lookup ranking does
 //! not imply every texture format has a CPU decoder.
+//!
+//! A texture is first asked for the way the mounted game's engine asks
+//! ([`PictureSearch`]), so that the file the original shows is the file
+//! shown here; the wider search above answers only where that finds nothing,
+//! or where a nearer layer holds the name in one of STA64's own formats.
 
 extern crate alloc;
 
-use sta_vfs::Vfs;
+use sta_vfs::{PictureSearch, Vfs};
 
 pub use a2fmt;
 
@@ -98,7 +103,11 @@ fn stem(name: &str) -> &str {
 /// Find the best file for `name` over `dirs` x `exts`: the lowest layer index
 /// wins, then the earliest extension in `exts`.
 fn find_best<F: Copy>(vfs: &Vfs, name: &str, dirs: &[&str], formats: &[(F, &str)]) -> Option<(String, F)> {
-    let stem = stem(name);
+    find_ranked(vfs, stem(name), dirs, formats).map(|(_, p, f)| (p, f))
+}
+
+/// As [`find_best`] for a name already without its extension, with the layer the file is in.
+fn find_ranked<F: Copy>(vfs: &Vfs, stem: &str, dirs: &[&str], formats: &[(F, &str)]) -> Option<(usize, String, F)> {
     let mut best: Option<(usize, usize, String, F)> = None;
     for dir in dirs {
         for (rank, (fmt, ext)) in formats.iter().enumerate() {
@@ -114,18 +123,68 @@ fn find_best<F: Copy>(vfs: &Vfs, name: &str, dirs: &[&str], formats: &[(F, &str)
             }
         }
     }
-    best.map(|(_, _, p, f)| (p, f))
+    best.map(|(layer, _, p, f)| (layer, p, f))
 }
 
+/// A texture name that carries a folder, as the engines use it: written out below the texture folder, the
+/// extension left off (`sub\name.tga` is `sub/name`). `None` for a bare name, and for one that would leave the
+/// folder. The originals paste the name between folder and extension as it is written (read from the
+/// executables, static).
+fn with_folder(name: &str) -> Option<String> {
+    let path = name.replace('\\', "/");
+    let (folder, _) = path.rsplit_once('/')?;
+    let folder = folder.trim_matches('/');
+    let plain = !folder.is_empty() && folder.split('/').all(|part| !part.is_empty() && part != "." && part != "..");
+    plain.then(|| format!("{folder}/{}", stem(name)))
+}
+
+const LEGACY_FORMATS: [(TextureFormat, &str); 2] = [(TextureFormat::Dds, "dds"), (TextureFormat::Tga, "tga")];
+
+/// The file the Fleet Operations hooks open for `stem`: `textures/<stem>.dds` in the nearest layer that has
+/// it, else `textures/<stem>.tga` likewise. No other folder and no other format, and loose files only: the
+/// hooks open no archive for a picture (read from the hooks, static).
+fn find_dds_before_tga(vfs: &Vfs, stem: &str) -> Option<(usize, String, TextureFormat)> {
+    LEGACY_FORMATS.iter().find_map(|(format, ext)| {
+        let path = format!("{}/{stem}.{ext}", TEXTURE_DIRS[0]).to_ascii_lowercase();
+        vfs.resolve_loose(&path).map(|(layer, _)| (layer, path, *format))
+    })
+}
+
+/// One spelling of a texture name over `formats`: the engine's own question first, then every texture folder.
+fn find_texture_spelt(vfs: &Vfs, stem: &str, formats: &[(TextureFormat, &str)]) -> Option<(String, TextureFormat)> {
+    let wide = find_ranked(vfs, stem, &TEXTURE_DIRS, formats);
+    // The Armada games read one format from one folder, so nothing in them ranks files of one name.
+    let engine = match vfs.picture_search() {
+        PictureSearch::Own | PictureSearch::ArmadaOne | PictureSearch::ArmadaTwo => None,
+        PictureSearch::FleetOperations => find_dds_before_tga(vfs, stem),
+    };
+    let chosen = match (engine, wide) {
+        // A format the engine does not know is STA64's own. One in a nearer layer replaces the picture; in the
+        // engine's own layer only a KTX2 does, the newest format there (a PNG ranks below DDS and TGA).
+        (Some(engine), Some(wide)) if !LEGACY_FORMATS.iter().any(|(format, _)| *format == wide.2) && wide.0 <= engine.0 => wide,
+        (Some(engine), _) => engine,
+        (None, wide) => wide?,
+    };
+    Some((chosen.1, chosen.2))
+}
+
+fn find_texture_in(vfs: &Vfs, name: &str, formats: &[(TextureFormat, &str)]) -> Option<(String, TextureFormat)> {
+    with_folder(name)
+        .and_then(|written| find_texture_spelt(vfs, &written, formats))
+        .or_else(|| find_texture_spelt(vfs, stem(name), formats))
+}
+
+/// The file that shows the texture `name`. A name with a folder is looked up as written below each texture
+/// folder first, as the originals do, and by its bare name where that finds nothing.
 pub fn find_texture(vfs: &Vfs, name: &str) -> Option<(String, TextureFormat)> {
     let formats = TextureFormat::PREFERENCE.map(|f| (f, f.extension()));
-    find_best(vfs, name, &TEXTURE_DIRS, &formats)
+    find_texture_in(vfs, name, &formats)
 }
 
 /// Native Storm3D texture lookup for extension-derived bump maps. Limit the
 /// candidates before ranking layers so an unrelated PNG cannot hide a DDS/TGA.
 pub fn find_legacy_texture(vfs: &Vfs, name: &str) -> Option<(String, TextureFormat)> {
-    find_best(vfs, name, &TEXTURE_DIRS, &[(TextureFormat::Dds, "dds"), (TextureFormat::Tga, "tga")])
+    find_texture_in(vfs, name, &LEGACY_FORMATS)
 }
 
 pub fn find_model(vfs: &Vfs, name: &str) -> Option<(String, ModelFormat)> {
@@ -266,12 +325,29 @@ pub fn decode_rgba(vfs: &Vfs, path: &str, fmt: TextureFormat) -> Result<Rgba, As
     }
 }
 
-/// The full mip chain of a TGA: the base, then hand-authored levels named
-/// `<base>_<n>` or `<base><n>` beside it (accepted only at exactly half size per
-/// level, as the engine does), then box-filtered levels down to 1x1.
+/// How a game spells the file of level `n` of a TGA, and whether it takes one that is not half the size of the
+/// level before. Armada I reads `<base>.<n>` and refuses a texture with a level of another size; the Armada II
+/// family reads `<base>_<n>` (read from the executables, static; the Fleet Operations hooks leave that reader as
+/// it is) and draws a level of another size (measured in Armada II). STA64's own mods use the underscore.
+/// Where the size must fit, a file of another size is no level and the authored levels end before it: so two
+/// pictures that merely share a name up to `_1` stay apart, and Armada I's texture is shown, which the original
+/// would refuse.
+fn level_spelling(search: PictureSearch) -> (char, bool) {
+    match search {
+        PictureSearch::ArmadaOne => ('.', false),
+        PictureSearch::ArmadaTwo | PictureSearch::FleetOperations => ('_', true),
+        PictureSearch::Own => ('_', false),
+    }
+}
+
+/// The full mip chain of a TGA: the base, then the hand-authored levels beside it ([`level_spelling`]), counted
+/// until the first one that is missing, then box-filtered levels down to 1x1. Each level is found through the
+/// layers on its own, so a mod's picture can take the levels of the game below it, as in the originals. A level
+/// of another size, where the game takes it, is stretched to its place.
 pub fn tga_mip_chain(vfs: &Vfs, path: &str, base: Rgba) -> Vec<Rgba> {
     let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
     let stem = file.strip_suffix(".tga").unwrap_or(file);
+    let (mark, any_size) = level_spelling(vfs.picture_search());
     let mut levels = vec![base];
     for level in 1u32.. {
         let last = levels.last().unwrap();
@@ -279,14 +355,12 @@ pub fn tga_mip_chain(vfs: &Vfs, path: &str, base: Rgba) -> Vec<Rgba> {
         if last.width == 1 && last.height == 1 {
             break;
         }
-        let found = [format!("{stem}_{level}"), format!("{stem}{level}")].into_iter().find_map(|n| {
-            let p = if dir.is_empty() { format!("{n}.tga") } else { format!("{dir}/{n}.tga") };
-            vfs.resolve(&p)?;
-            let img = decode_tga(&p, &read(vfs, &p).ok()?).ok()?;
-            (img.width == want_w && img.height == want_h).then_some(img)
+        let p = if dir.is_empty() { format!("{stem}{mark}{level}.tga") } else { format!("{dir}/{stem}{mark}{level}.tga") };
+        let found = vfs.resolve(&p).and_then(|_| decode_tga(&p, &read(vfs, &p).ok()?).ok()).filter(|img| {
+            (img.width, img.height) == (want_w, want_h) || (any_size && img.width > 0 && img.height > 0)
         });
         match found {
-            Some(img) => levels.push(img),
+            Some(img) => levels.push(pixels::stretch(img, want_w, want_h)),
             None => break,
         }
     }

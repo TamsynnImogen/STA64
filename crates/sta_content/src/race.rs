@@ -353,6 +353,10 @@ pub struct RaceScriptValues {
 ///   that resource's build cost. The Evolution and Roots hooks' cost getters
 ///   return 0 for it (read from the hooks, static); no other engine has the
 ///   keys.
+/// - `usesCrew` (flag, default 1; the same two games): `0` makes the hooks'
+///   crew cost getter return 0, so the team's builds take no crew, need none
+///   and give none back. The built ship has its class's crew all the same
+///   (read from the hooks, static).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SeatRaceRule {
     pub officer_multiplier: Fixed,
@@ -360,11 +364,13 @@ pub struct SeatRaceRule {
     /// Per stock slot: the race does not use the resource (`uses<resource> = 0`),
     /// so its build cost is not charged.
     pub unused: [bool; crate::resources::SLOTS],
+    /// The race's builds take no crew from the team (`usesCrew = 0`).
+    pub crew_free: bool,
 }
 
 impl Default for SeatRaceRule {
     fn default() -> Self {
-        SeatRaceRule { officer_multiplier: Fixed::ONE, latinum_scale: Fixed::ONE, unused: [false; crate::resources::SLOTS] }
+        SeatRaceRule { officer_multiplier: Fixed::ONE, latinum_scale: Fixed::ONE, unused: [false; crate::resources::SLOTS], crew_free: false }
     }
 }
 
@@ -704,6 +710,7 @@ impl Races {
                             profile.is_fleet_ops4_family()
                                 && o.bool(&format!("uses{}", crate::resources::KEYS[slot])) == Some(false)
                         }),
+                        crew_free: profile.is_fleet_ops4_family() && o.bool("usescrew") == Some(false),
                     };
                     if rule != SeatRaceRule::default() {
                         seat_rules.push((name.clone(), rule));
@@ -1232,19 +1239,16 @@ impl Races {
                 StartingResources::Unlimited => {
                     let caps = db.rules().team_caps();
                     let mut stock = r.lots_stock;
-                    for (slot, cap) in [
-                        (crate::resources::DILITHIUM, caps.dilithium), (crate::resources::LATINUM, caps.latinum),
-                        (crate::resources::METAL, caps.metal), (crate::resources::BIOMATTER, caps.biomatter),
-                    ] {
-                        stock[slot] = cap.unwrap_or(stock[slot]);
+                    for (slot, amount) in stock.iter_mut().enumerate() {
+                        *amount = caps.of_slot(slot).unwrap_or(*amount);
                     }
                     (stock, db.rules().crew().and_then(|c| c.max_crew).or(r.lots_crew))
                 }
             };
             // Armada II family: a race without the key starts at zero of that resource, crew
             // included; skirmish never falls back to the header (read from the executables,
-            // static, and no hook changes it). The originals' mission maps take the header's
-            // start instead; STA64 has no such path yet (interim, `docs/todo/odf-economy-sweep.md`).
+            // static, and no hook changes it). A mission takes the map's team
+            // table, else the header's start, and never comes here (`sta_mission::start_stock`).
             if db.profile().is_armada2() {
                 crew = crew.or(Some(0));
             }
@@ -2249,9 +2253,10 @@ mod tests {
     #[test]
     fn uses_flags_free_a_resource_under_the_evolution_and_roots_hooks_only() {
         let files: &[(&str, &str)] = &[
-            ("races", "numberOfRaces=3\nrace0=plain
+            ("races", "numberOfRaces=4\nrace0=plain
 race1=frugal
-race2=spelled"),
+race2=spelled
+race3=machine"),
             ("plain", "name=plain
 usesLatinum=1"),
             ("frugal", "name=frugal
@@ -2260,6 +2265,8 @@ usesBiomatter=false"),
             ("spelled", "name=spelled
 USESMETAL=0
 latinumCostModifier=0.5"),
+            ("machine", "name=machine
+usesCrew=0"),
         ];
         for profile in [Profile::FleetOps4, Profile::Fo4] {
             let (races, warnings) = Races::load_with_profile(profile, &mut loader(files));
@@ -2269,6 +2276,7 @@ latinumCostModifier=0.5"),
                 vec![
                     ("frugal", SeatRaceRule { unused: [true, false, false, true], ..SeatRaceRule::default() }),
                     ("spelled", SeatRaceRule { latinum_scale: Fixed::from_f64(0.5), unused: [false, false, true, false], ..SeatRaceRule::default() }),
+                    ("machine", SeatRaceRule { crew_free: true, ..SeatRaceRule::default() }),
                 ],
                 "{profile:?}"
             );
@@ -2276,7 +2284,7 @@ latinumCostModifier=0.5"),
         // No other engine has the flags.
         for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::Native] {
             let (races, _) = Races::load_with_profile(profile, &mut loader(files));
-            assert!(races.seat_rules().all(|(_, rule)| rule.unused == [false; 4]), "{profile:?}");
+            assert!(races.seat_rules().all(|(_, rule)| rule.unused == [false; 4] && !rule.crew_free), "{profile:?}");
         }
     }
 

@@ -410,6 +410,9 @@ fn status_lines(ctx: &Ctx, s: &Session, view: &LobbyView) -> Vec<(String, Color)
                     Some(why) => out.push((why, t.text_dim)),
                     None => out.push((tr("Everyone is ready. Launch when you are."), t.good)),
                 }
+            } else if s.waits_for_table() {
+                // Not a fault of this player's: said as a wait, not as a reason in red.
+                out.push((tr("Waiting for the host."), t.text_dim));
             } else {
                 match s.ready_block() {
                     Some(why) => out.push((why, t.bad)),
@@ -437,6 +440,8 @@ fn map_window(p: &mut Box_, ctx: &Ctx, s: &Session, view: &LobbyView) {
             trf("Map: {0}  ({1} players)", &[&ctx.data.maps.get(i).map_or(m.name.as_str(), |e| e.title()), &m.slots])
         }
         (Some(_), false) => trf("Map: {0}  (your copy is not the host's)", &[&view.map]),
+        // Before the host's first table a joiner knows no map: that is not a missing map.
+        (None, _) if s.waits_for_table() => tr("Waiting for the host."),
         (None, _) if view.map.is_empty() => tr("No maps found."),
         (None, _) => trf("Map: {0}  (you do not have this map)", &[&view.map]),
     };

@@ -225,7 +225,7 @@ impl Sim {
         if near && takes_up && !self.repairs.guided(id) {
             self.repairs.end(id);
             self.stop_order(id);
-            self.attack_own_pick(id, threat);
+            self.attack_own_pick(id, crate::watchdog::OwnPick { enemy: threat, named: false });
         }
     }
 

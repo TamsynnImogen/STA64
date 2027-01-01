@@ -83,6 +83,12 @@ pub(super) fn tracked_kind(profile: sta_content::Profile, weapon: &sta_content::
     }
 }
 
+/// Whether a fire of a tracked `kind` at `target` is a shot that missed. A miss starts no copy, so the view has no row
+/// to draw it from: it is drawn from the fire, past its target. A copy under way is always fired at its unit.
+pub(super) fn flies_past(kind: A1SpecialKind, target: &sta_sim::command::Target) -> bool {
+    kind == A1SpecialKind::Gemini && matches!(target, sta_sim::command::Target::Point(_))
+}
+
 /// The stock sprite a chain pulsar or gemini shot is drawn with under the Stock look: its `Sprite` (lower
 /// case) and half size `Radius`, when the sprite is an additive one of the table and `Radius` is above 0.
 pub fn stock_sprite(weapon: &sta_content::WeaponDef, kind: A1SpecialKind, table: &SpriteTable) -> Option<(String, f32)> {

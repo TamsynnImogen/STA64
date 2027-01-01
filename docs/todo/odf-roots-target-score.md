@@ -2,7 +2,7 @@
 
 ## Needs your check
 
-- [ ] Roots: a craft that closes in to use an ordered special fires its regular weapons at the best target it can reach on the way (read from the executable, static). STA64 holds them, which is right for stock Armada II and Fleet Operations.
+- [x] Roots: a craft that closes in to use an ordered special fires its regular weapons at the best target it can reach on the way (read from the executable, static). STA64 holds them, which is right for stock Armada II and Fleet Operations. (done: branch `fix/weapon-targets`, `special_fire_targets`: until the special is in reach the regular weapons fire at the craft's own best target, not at green alert; in reach they take the special's target as before)
 
 ## Follow-ups
 

@@ -319,7 +319,8 @@ impl Sim {
             let passes = bars_goal().any(|o| o.near(real, ur + margin))
                 && on_way.binary_search_by_key(&id, |r| r.0).is_ok_and(|i| on_way[i].1 != real)
                 && bars_goal().all(|o| crate::boundary::contact::keeps_clear(real, &o.shape(), ur + clearance_margin()));
-            let mut t = if passes { real } else { out_of_solids(bars_goal(), real, ur) };
+            // Where that edge has no room for the craft: the nearest place that has (`clear_goal`).
+            let mut t = if passes { real } else { clear_goal::clear_goal_of(&self.nav.clear_goals, id, real).unwrap_or_else(|| out_of_solids(bars_goal(), real, ur)) };
             let p = u.pos;
             // A point on the way is near and the real target far: at the target's height the craft would be
             // back there within the short leg, and lose what separation lifted it over a parked craft.
@@ -1205,6 +1206,7 @@ fn detours(p: Vec3, dir: (Fixed, Fixed), c: Vec3, ring: Fixed, y: Fixed, far: Fi
     [first, second].map(|(rx, rz)| Vec3 { x: c.x + rx * ring, y, z: c.z + rz * ring })
 }
 
+pub(crate) mod clear_goal;
 pub(crate) mod goal;
 pub(crate) mod moving;
 pub(crate) mod over_stations;

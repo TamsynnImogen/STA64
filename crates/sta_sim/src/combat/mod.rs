@@ -8,6 +8,7 @@ pub(crate) mod cannon_targets;
 pub mod casualty;
 pub mod damage;
 pub(crate) mod death_rings;
+pub(crate) mod difficulty;
 pub mod dying;
 pub(crate) mod effect_objects;
 pub mod flight;
@@ -32,6 +33,8 @@ mod artillery_defence_tests;
 mod boarding_tests;
 #[cfg(test)]
 mod casualty_tests;
+#[cfg(test)]
+mod transport_attack_tests;
 #[cfg(test)]
 mod rules_tests;
 #[cfg(test)]

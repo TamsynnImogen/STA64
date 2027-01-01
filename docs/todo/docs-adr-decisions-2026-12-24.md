@@ -9,6 +9,6 @@
 - [ ] ADR 0014: macOS has no update package; build one or say in the menu that macOS updates are installed by hand.
 - [ ] ADR 0014: add a button that opens a pre-filled GitHub issue, and remove the relay (`tools/maintenance/relay.py`, its tests, the submit path in `crates/sta_maintenance/src/web.rs` and the `STA64_REPORT_URL` build variable).
 - [ ] ADR 0014: update `docs/MAINTENANCE.md` and `tools/maintenance/README.md` (GitHub Releases as the source, no relay).
-- [ ] NET.md questions 5 and 9: on a final leave the host schedules the drop with AI takeover and starts a computer player for the seat (`crates/sta64/src/game/net_match.rs` records an elimination without effect today); remove the unused vote message at the next protocol change. Continues the two INT-M5 lines in `later.md`.
+- [x] NET.md questions 5 and 9: on a final leave the host schedules the drop with AI takeover and starts a computer player for the seat. Built with protocol 124 (`CommandKind::ComputerTakesOver`); the unused vote message is its own line in `fix-frozen-players-takeover.md`.
 - [ ] ADR 0007 T4: characters a sprite font lacks are drawn with the ordinary TTF text for now; the SDF text material is not built.
 - [ ] ADR 0010 V1: the freeze of the replay and snapshot numbers lasts until the beta. Change "until the first alpha" in ADR 0015 (the golden mission scenario) and the comments and test messages in `crates/sta_sim`.

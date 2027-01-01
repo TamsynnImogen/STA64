@@ -91,14 +91,10 @@ pub fn node_slot(odf: &Odf) -> Option<usize> {
 }
 
 /// Whether an Armada I ODF is a resource moon. Armada I marks none with a `resource` key or an
-/// `amt<slot>` amount: the moon is class `scrap` without the `scrapValue` and `scrapCost` keys the
-/// scrap pieces (wrecks, salvage) carry, and the game's only stock slot is dilithium (its freighters
-/// "mine Dilithium from Dilithium Moons"). Read from data (the install's ODFs); that the executable
-/// keys on the same absence is not measured.
+/// `amt<slot>` amount: every object of the class label `scrap` is one, whatever keys it carries (read from
+/// the executable, static), and the game's only stock slot is dilithium.
 pub fn is_sta1_moon(odf: &Odf) -> bool {
     odf.class_label().is_some_and(|c| c.trim().eq_ignore_ascii_case("scrap"))
-        && odf.raw("scrapValue").is_none()
-        && odf.raw("scrapCost").is_none()
 }
 
 /// What a game calls its stock slots.

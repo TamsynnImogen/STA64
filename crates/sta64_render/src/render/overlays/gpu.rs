@@ -24,6 +24,7 @@ const UNIT: EntityId = EntityId(1);
 struct FrozenWorldSource(Arc<WorldView>);
 
 impl WorldSource for FrozenWorldSource {
+    sta_sim::stateless_source!();
     fn view(&self) -> Arc<WorldView> {
         self.0.clone()
     }
@@ -428,6 +429,7 @@ fn installed_roots_bracket_shows_on_hover_at_the_shield_scale_on_hardware() {
     ] {
         let mut def = sta_content::UnitDef::new("tx_craft", "craft");
         def.raw = Arc::new(sta_odf::resolve("tx_craft", &mut |_| Some(format!("shieldScale = {scale}\n"))).unwrap());
+        def.stats.shield_scale = def.raw.f32("shieldScale").map(|s| sta_sim::Fixed::from_f64(f64::from(s)));
         let db = sta_content::ContentDb::builder().profile(profile).unit(def).build().unwrap();
         let mut unit = UnitView {
             id: UNIT,

@@ -1576,6 +1576,7 @@ mod tests {
                 unused: vec![false; 4],
                 factor: None,
                 unit_cost: Some(0.5f32.to_bits()),
+                crew_free: false,
             }];
             assert!(waits(&half, &[head(7, false, false)]).is_empty(), "{profile:?}");
             // Two yards short of the same thing ask for one line.

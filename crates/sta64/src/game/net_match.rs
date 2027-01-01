@@ -22,14 +22,35 @@
 //!   drop), resync events (a seat that keeps abusing the host's patience is kicked), the
 //!   desync report (written once when the match halts), stalls and endings. What the
 //!   player sees is in [`super::net_overlay`].
-//! - **Not built**: a seat that is connected but frozen is waited for without end (NET.md
-//!   section 8's vote: wait, eliminate, AI takeover), and a deliberate quit is held for the
-//!   same grace as a lost connection (no `Leave` is sent or read).
-//! - **What a drop does to the dropped player's units is an open design question**
-//!   (docs/NET.md section 8, open question 9): this layer keeps NET-02's behaviour. The seat
-//!   is closed in the router (`Action::Drop`, recorded as `DropChoice::Eliminate`, the only
-//!   non-AI choice) and no command exists to eliminate it, so its units stay as they are and
-//!   take no orders. Nothing is eliminated or handed to the AI here.
+//! - **A seat that is waited for** (#2590): once the match has waited [`NetOptions::drop_after`]
+//!   for a seat, the host may stop waiting ([`NetGame::drop_waited_for`], the button of the
+//!   waiting box). A seat that is still connected (a frozen game) is first closed by the relay,
+//!   so its departure marker fixes its last record as for any drop (NET.md section 8, "Drop,
+//!   without a race"); a seat whose connection is already gone loses the rest of its rejoin
+//!   grace. There is no vote (decided 2026-12-24): only the host decides, the others see the
+//!   box without the button. A frozen host cannot be dropped: the host leaving ends the match,
+//!   so the others can only leave.
+//! - **A desync nobody repairs** ends the match with the reason: on a host that is the
+//!   authority, once no repair has been under way for `ResyncLimits::repair_wait`
+//!   ([`NetShared::end_unrepaired`]), which ends it for the others too, who are told why (a
+//!   host that goes while the match is stopped). A peer that waits for the authority's word
+//!   is only told at `ResyncEvent::RepairOverdue` that the repair takes long: a repair the
+//!   host is still sending may take longer than that. It ends the match itself once the host
+//!   has shown no sign for as long as one repair may take ([`NetShared::end_overdue`]), which
+//!   is what is left when the host's game does not answer.
+//! - **A player who leaves through the menu** says so first (`Message::Leave`, then the
+//!   connection closes): the host drops that seat when its departure marker is read, with no
+//!   wait for a rejoin, and every peer reads that the player left. A game that is closed or
+//!   crashes says nothing and is held for the grace like a lost connection.
+//! - **The computer plays on for a dropped seat** (decided 2026-12-24; docs/NET.md section 8).
+//!   The host's record that drops the seat (`Action::Drop` with `DropChoice::AiTakeover`)
+//!   carries `CommandKind::ComputerTakesOver` in the seat's name, so every peer's sim makes
+//!   the seat a computer's at the same tick, and a snapshot (a resync) and the replay hold it.
+//!   When that turn has run, the host seats the ordinary skirmish computer for the seat
+//!   ([`seat_takeovers`]); its commands go through the router like those of any computer
+//!   seat, which the drop lets the host send. A seat that had already lost is only closed
+//!   (`DropChoice::Eliminate`): nothing is left to play. The host's own seat is never
+//!   dropped: the host leaving ends the match.
 //!
 //! Evidence grades: lockstep, drop and resync behaviour are NET-02/NET-04's (tested there);
 //! this module's claims are measured by `net_match_tests` over a relay on 127.0.0.1.
@@ -46,7 +67,7 @@ use sta_net::lockstep::{Fault, Peer, RouterEvent, StepOutcome};
 use sta_net::proto::{self, Action, Chat, ChatScope, DropChoice, Start};
 use sta_net::resync::{ResyncEvent, ResyncLimits};
 use sta_net::transport::{CloseReason, NetControl};
-use sta_sim::command::{Command, CommandRouter};
+use sta_sim::command::{Command, CommandKind, CommandRouter};
 use sta_sim::replay::StartRec;
 use sta_sim::setup::{Controller, GameSetup};
 use sta_sim::{Sim, TickOutput, WorldSource, WorldView};
@@ -80,11 +101,15 @@ pub struct NetOptions {
     /// Host: how long a seat whose connection ended is kept for a rejoin before it is
     /// dropped. **A named default**: the design leaves the wait open.
     pub drop_grace: Duration,
+    /// Host: the waiting box offers to drop a seat once the match has waited for it this long.
+    /// **A named default** of STA64's own: in the originals the wait is the transport's and
+    /// depends on the session's connection setting (not measured).
+    pub drop_after: Duration,
 }
 
 impl Default for NetOptions {
     fn default() -> NetOptions {
-        NetOptions { limits: None, report_dir: None, stall_after: Duration::from_secs(3), drop_grace: Duration::from_secs(30) }
+        NetOptions { limits: None, report_dir: None, stall_after: Duration::from_secs(3), drop_grace: Duration::from_secs(30), drop_after: Duration::from_secs(10) }
     }
 }
 
@@ -112,6 +137,10 @@ pub enum Ending {
     HostProtocol(String),
     /// This player left on purpose.
     Left,
+    /// The match went out of step and was not repaired in the time the host has for it
+    /// (`ResyncLimits::repair_wait`): nothing more would happen, so it is over. With the
+    /// desync report, if one was written.
+    NotRepaired(Option<PathBuf>),
 }
 
 impl Ending {
@@ -123,6 +152,8 @@ impl Ending {
             Ending::ConnectionLost(why) => format!("The connection to the relay was lost: {why}."),
             Ending::HostProtocol(why) => format!("The host sent something the game cannot accept ({why}); the game is over."),
             Ending::Left => "You left the game.".into(),
+            Ending::NotRepaired(Some(report)) => format!("The game went out of step and was not repaired in time, so the game is over. The report is {}.", report.display()),
+            Ending::NotRepaired(None) => "The game went out of step and was not repaired in time, so the game is over.".into(),
         }
     }
 }
@@ -148,10 +179,39 @@ pub struct DesyncInfo {
     pub stage: DesyncStage,
 }
 
+/// How many desync reports one match writes at most (STA64's own): a match that goes out of step
+/// again and again is still told so, and does not fill the folder.
+pub(super) const DESYNC_REPORTS: u32 = 8;
+
+/// Whether a stop on a digest mismatch at `tick` is a desync this peer has not noted yet: the
+/// match's first, or one at a later tick than a noted one that was repaired. One that is still
+/// being repaired, or that stopped the match for good, is the same one.
+pub(super) fn is_new_desync(noted: Option<&DesyncInfo>, tick: Tick) -> bool {
+    noted.is_none_or(|d| d.stage == DesyncStage::Repaired && tick > d.tick)
+}
+
 /// A dropped seat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dropped {
     pub last_turn: u32,
+    /// The computer plays on for it (`false`: the seat had lost already and was only closed).
+    pub computer: bool,
+}
+
+/// A seat the match has been waiting for, as the waiting box shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitedFor {
+    pub seat: PlayerId,
+    /// The host's game may stop waiting for it now ([`NetGame::drop_waited_for`]). Never set on
+    /// another peer, and never for the host's own seat.
+    pub may_drop: bool,
+}
+
+/// The waiting box: how long the next turn has been waited for, and for whom.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    pub waited: Duration,
+    pub seats: Vec<WaitedFor>,
 }
 
 /// The chat's destinations as the lockstep peer knows them.
@@ -227,13 +287,31 @@ pub struct NetShared {
     /// Seats whose connection ended and that are not dropped yet, with the time the
     /// marker was read.
     pub departed: BTreeMap<PlayerId, Instant>,
-    /// Seats to take out at once (kicked for a protocol violation).
+    /// Seats to take out at once: kicked for a protocol violation, no longer waited for by the
+    /// host, or left by their player.
     drop_now: BTreeSet<PlayerId>,
+    /// Host: the match as it was set up, which a computer that takes a seat over is built from.
+    setup: Option<GameSetup>,
+    /// Host: per seat handed to the computer, the number its commands start from: one past the
+    /// `CommandKind::ComputerTakesOver` sent in its name, which is past all its player sent.
+    takeover_seq: BTreeMap<PlayerId, u32>,
+    /// Host: computer players to seat on the link, made when their seat's drop took effect.
+    takeovers: Vec<Box<dyn Controller>>,
     pub dropped: BTreeMap<PlayerId, Dropped>,
     pub stall: Option<(Instant, Vec<PlayerId>)>,
     pub desync: Option<DesyncInfo>,
+    /// The desync reports this match has written ([`DESYNC_REPORTS`]).
+    desync_reports: u32,
     /// When this peer was first seen stopped while it ran on to the differing tick.
     running_on_since: Option<Instant>,
+    /// Host: since when a desync has held the match with no repair under way.
+    unrepaired_since: Option<Instant>,
+    /// A peer that waits for the host to repair the others: since when the host has shown no
+    /// sign of it, counted from the cue that the repair is overdue.
+    overdue_since: Option<Instant>,
+    /// Seats whose player said that they leave (`Message::Leave`). Host: such a seat is dropped
+    /// when its connection ends, with no wait for a rejoin.
+    left: BTreeSet<PlayerId>,
     pub ending: Option<Ending>,
     /// Every line said to the player, oldest first (the overlay shows the newest).
     pub said: VecDeque<String>,
@@ -268,6 +346,59 @@ impl NetShared {
 
     pub fn opts_drop_grace(&self) -> Duration {
         self.opts.drop_grace
+    }
+
+    pub fn opts_drop_after(&self) -> Duration {
+        self.opts.drop_after
+    }
+
+    /// The waiting box at `now`: `None` while the match runs, has ended or is stopped by a
+    /// desync, and while the wait is shorter than [`NetOptions::stall_after`]. A desync that
+    /// was repaired is over: the match waits for seats again as before it.
+    pub fn waiting(&self, now: Instant) -> Option<Waiting> {
+        let (since, seats) = self.stall.as_ref()?;
+        let waited = now.saturating_duration_since(*since);
+        let stopped = self.desync.as_ref().is_some_and(|d| d.stage != DesyncStage::Repaired);
+        if self.ending.is_some() || stopped || waited < self.opts.stall_after {
+            return None;
+        }
+        let seats = seats.iter().map(|&seat| WaitedFor { seat, may_drop: self.may_drop(seat, now) }).collect();
+        Some(Waiting { waited, seats })
+    }
+
+    /// Whether this is the host and it may stop waiting for `seat` at `now`: the next turn has
+    /// waited for the seat for [`NetOptions::drop_after`], and the seat is neither the host's
+    /// own, dropped, on its way out, nor rejoining. Never while a desync holds the match: the
+    /// drop would not be scheduled ([`NetShared::drop_departed`]).
+    pub fn may_drop(&self, seat: PlayerId, now: Instant) -> bool {
+        self.is_host()
+            && seat != self.me
+            && self.ending.is_none()
+            && !self.peer.router().halted()
+            && !self.dropped.contains_key(&seat)
+            && !self.drop_now.contains(&seat)
+            && !self.rejoining.contains(&seat)
+            && !self.peer.rejoin_in_progress(seat)
+            && self.stall.as_ref().is_some_and(|(since, waiting)| waiting.contains(&seat) && now.saturating_duration_since(*since) >= self.opts.drop_after)
+    }
+
+    /// Host: stops waiting for `seat` ([`NetShared::may_drop`]). A seat whose connection is
+    /// still open is closed by the relay first, and dropped when its departure marker is read;
+    /// one that is already gone is dropped by the next [`NetShared::drop_departed`]. Whether
+    /// anything was done.
+    fn drop_waited_for(&mut self, seat: PlayerId, now: Instant) -> bool {
+        if !self.may_drop(seat, now) {
+            return false;
+        }
+        let why = "the host stopped waiting for them";
+        if self.departed.contains_key(&seat) {
+            self.drop_now.insert(seat);
+            let name = self.name(seat);
+            self.say_of(seat, Severity::Bad, format!("{name} was removed from the game: {why}."));
+        } else {
+            self.kick(seat, why);
+        }
+        self.drop_now.contains(&seat)
     }
 
     fn say(&mut self, sev: Severity, text: String) {
@@ -337,9 +468,29 @@ impl NetGame {
         }
     }
 
+    /// Host: stops waiting for `seat`, once the match has waited [`NetOptions::drop_after`] for it
+    /// (the waiting box's button). Whether anything was done: nothing on another peer, for the
+    /// host's own seat, before the wait is over or while the seat rejoins.
+    pub fn drop_waited_for(&self, seat: PlayerId) -> bool {
+        self.lock().drop_waited_for(seat, Instant::now())
+    }
+
     /// Reaches the peer itself (tests inject faults and read digests through it).
     pub fn with_peer<R>(&self, f: impl FnOnce(&mut Peer) -> R) -> R {
         f(&mut self.lock().peer)
+    }
+
+    /// Tests: hands the duties a resync event as the peer would.
+    #[cfg(test)]
+    pub(super) fn on_resync_event(&self, e: ResyncEvent) {
+        self.lock().on_resync_event(e);
+    }
+
+    /// Tests: the match has waited for `seats` since `since`, as a step that found the next
+    /// turn incomplete records it.
+    #[cfg(test)]
+    pub(super) fn set_stall(&self, since: Instant, seats: Vec<PlayerId>) {
+        self.lock().stall = Some((since, seats));
     }
 
     /// The connection's handle (tests cut or kick through it).
@@ -400,6 +551,10 @@ impl CommandRouter for PeerRouter {
                 None
             }
             StepOutcome::Halted => {
+                // A desync stop is not a wait for a seat: the time it takes must not count
+                // against whoever the match waits for first when it plays on (the host's
+                // drop button goes by that time).
+                s.stall = None;
                 // The first halt writes the report, before any repair changes the sim.
                 s.note_desync();
                 None
@@ -441,12 +596,35 @@ impl WorldSource for PeerSource {
         self.0.lock().peer.sim().recycle_view()
     }
 
+    fn system_view(&self) -> Vec<sta_sim::combat::damage::SystemView> {
+        self.0.lock().peer.sim().system_view()
+    }
+
     fn weapon_waits(&self) -> Vec<sta_sim::combat::weapons::WeaponWait> {
         self.0.lock().peer.sim().weapon_waits()
     }
 
     fn impulse_caps(&self) -> Vec<(sta_sim::EntityId, sta_sim::Fixed)> {
         self.0.lock().peer.sim().impulse_caps()
+    }
+
+    /// The two movement diagnostics stay local-match tools: the plan borrows from the sim, which
+    /// is behind the match's lock here, and the path picture could be asked for any seat's routes.
+    fn movement_plan(&self, _id: sta_sim::EntityId) -> Option<(Option<sta_sim::Vec3>, &[sta_sim::Vec3])> {
+        None
+    }
+
+    fn path_debug(&self, _ids: &[sta_sim::EntityId], _map: bool) -> Option<sta_sim::path_debug::PathDebug> {
+        None
+    }
+
+    /// A placement made on one machine only would end the match as a desync.
+    fn supports_placement_edits(&self) -> bool {
+        false
+    }
+
+    fn edit_placement(&mut self, _edit: sta_sim::source::PlacementEdit) -> Option<sta_sim::EntityId> {
+        None
     }
 }
 
@@ -534,10 +712,17 @@ pub fn link(mut nm: NetMatch, setup: &GameSetup, sim: Sim, races: &Races, contro
         departures,
         departed: BTreeMap::new(),
         drop_now: BTreeSet::new(),
+        setup: is_host.then(|| setup.clone()),
+        takeover_seq: BTreeMap::new(),
+        takeovers: Vec::new(),
         dropped: BTreeMap::new(),
         stall: None,
         desync: None,
+        desync_reports: 0,
         running_on_since: None,
+        unrepaired_since: None,
+        overdue_since: None,
+        left: BTreeSet::new(),
         ending: None,
         said: VecDeque::new(),
         fresh: Vec::new(),
@@ -634,6 +819,11 @@ pub fn on_start_failed(mut failed: ResMut<NetStartFailed>, mut start: ResMut<Net
 // Duties
 // ---------------------------------------------------------------------------
 
+/// The computer player that plays on for a dropped seat, by `sta_ai` registry name: the
+/// ordinary skirmish computer, of the medium level. STA64's own choice; the decision of
+/// 2026-12-24 leaves the computer and its level open (docs/NET.md, open question 5).
+pub const TAKEOVER_AI: &str = sta_ai::SKIRMISH;
+
 /// What a protocol violation by `from` leads to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reaction {
@@ -716,17 +906,22 @@ impl NetShared {
                     Reaction::Note => {}
                 }
             }
-            RouterEvent::SeatDropped { slot, last_turn, .. } => {
-                self.dropped.insert(slot, Dropped { last_turn });
+            RouterEvent::SeatDropped { slot, last_turn, then } => {
+                let computer = matches!(then, DropChoice::AiTakeover(_));
+                self.dropped.insert(slot, Dropped { last_turn, computer });
                 self.departed.remove(&slot);
                 self.drop_now.remove(&slot);
                 self.rejoining.remove(&slot);
                 let name = self.name(slot);
                 self.say_of(slot, Severity::Bad, format!("{name} dropped out of the game."));
-                self.say(
-                    Severity::Bad,
-                    format!("The ships of {name} stay where they are and take no orders; what should happen to a dropped player's forces is not decided yet, so nothing is eliminated or handed to the computer."),
-                );
+                if computer {
+                    self.say_of(slot, Severity::Info, format!("The computer plays on for {name}."));
+                    // The turn of the drop has run here, so the sim holds the seat as a computer's:
+                    // the host's computer for it thinks from the next tick.
+                    if let (Some(setup), Some(&base)) = (self.setup.as_ref(), self.takeover_seq.get(&slot)) {
+                        self.takeovers.push(sta_ai::SkirmishController::taking_over(setup, slot, base));
+                    }
+                }
             }
             RouterEvent::Transport(_) => {}
             RouterEvent::Chat(line) => self.show_chat(line),
@@ -753,11 +948,20 @@ impl NetShared {
                 if let Some(d) = self.desync.as_mut() {
                     d.stage = DesyncStage::Repaired;
                 }
+                self.overdue_since = None;
                 self.say(Severity::Good, "This game was repaired from the host's state and plays on.".into());
             }
             ResyncEvent::Resynced { last: true, .. } => {
                 if let Some(d) = self.desync.as_mut() {
                     d.stage = DesyncStage::Repaired;
+                }
+                self.overdue_since = None;
+            }
+            // One seat is repaired and others follow: the host is at work, so the wait for
+            // its word starts again.
+            ResyncEvent::Resynced { last: false, .. } => {
+                if self.overdue_since.is_some() {
+                    self.overdue_since = Some(Instant::now());
                 }
             }
             ResyncEvent::Failed(why) => {
@@ -773,23 +977,31 @@ impl NetShared {
                 let name = self.name(slot);
                 self.say(Severity::Bad, format!("{name} has been repaired as often as the game allows. The match stays stopped."));
             }
-            ResyncEvent::RepairOverdue => {
-                if let Some(d) = self.desync.as_mut() {
-                    d.stage = DesyncStage::Stopped("the host did not repair the game in time".into());
-                }
+            // A cue, not the end: the host may still be sending its state to a seat, which
+            // takes longer than `repair_wait` for a large game or over a slow line, and
+            // that match plays on when the host says so. A host that gives up ends the
+            // match itself. What is left is a host whose game does not answer:
+            // `end_overdue` ends the match when no sign of it has come for long enough.
+            ResyncEvent::RepairOverdue if self.overdue_since.is_none() => {
+                self.overdue_since = Some(Instant::now());
+                self.say(Severity::Warn, "The host is taking long to repair the game. The game ends by itself if the host does not answer.".into());
             }
             _ => {}
         }
     }
 
-    /// Once, when the match halts on a digest mismatch: the report that
-    /// `sta-bench desync` and `sta_net::diagnose` read.
+    /// Once for every desync, when the match halts on a digest mismatch: the report that
+    /// `sta-bench desync` and `sta_net::diagnose` read. A desync after a repaired one is a new
+    /// one ([`is_new_desync`]); a match writes at most [`DESYNC_REPORTS`] reports.
     fn note_desync(&mut self) {
         let r = self.peer.router();
-        if self.desync.is_some() || !r.halted() {
+        if !r.halted() {
             return;
         }
         let Some(tick) = r.desync().map(|n| n.theirs.tick).or_else(|| r.peer_desync().map(|(_, n)| n.ours.tick)) else { return };
+        if !is_new_desync(self.desync.as_ref(), tick) {
+            return;
+        }
         // A peer stopped before it reached the differing tick runs on to it first: its report
         // then holds that tick. One that cannot get there in time writes what it has.
         if r.runs_on_to().is_some() && Instant::now().saturating_duration_since(*self.running_on_since.get_or_insert_with(Instant::now)) < RUN_ON_WAIT {
@@ -797,22 +1009,73 @@ impl NetShared {
         }
         let dir = self.opts.dir();
         let stem = report_stem(self, tick);
-        let written = std::fs::create_dir_all(&dir).and_then(|()| self.peer.write_desync_report(&dir, &stem));
+        let written = (self.desync_reports < DESYNC_REPORTS).then(|| std::fs::create_dir_all(&dir).and_then(|()| self.peer.write_desync_report(&dir, &stem)));
         let (report, error) = match written {
-            Ok(f) => (Some(f.replay), None),
-            Err(e) => (None, Some(e.to_string())),
+            Some(Ok(f)) => (Some(f.replay), None),
+            Some(Err(e)) => (None, Some(e.to_string())),
+            None => (None, None),
         };
+        if self.desync_reports < DESYNC_REPORTS {
+            self.desync_reports += 1;
+        }
         let line = match (&report, &error) {
             (Some(p), _) => format!("The game went out of step at tick {tick}. The match is stopped while it is repaired from the host's state. The report is {}; compare yours with another player's using `sta-bench desync`.", p.display()),
             (_, Some(e)) => format!("The game went out of step at tick {tick}. The report could not be written ({e})."),
-            _ => String::new(),
+            _ => format!("The game went out of step at tick {tick}. The match is stopped while it is repaired from the host's state. No further report is written in this match."),
         };
         self.say(Severity::Bad, line);
         self.desync = Some(DesyncInfo { tick, report, error, stage: DesyncStage::Repairing });
+        // The next desync runs on to its own tick.
+        self.running_on_since = None;
+    }
+
+    /// Host: a match that a desync holds and that nobody is repairing ends after
+    /// `ResyncLimits::repair_wait`, as it does on a peer that waits for the host
+    /// (`ResyncEvent::RepairOverdue`). No seat asked for the host's state, or the host will not
+    /// send it again: nothing else would end the stop.
+    fn end_unrepaired(&mut self, now: Instant) {
+        // With a referee as the authority the host waits like any peer (`RepairOverdue`).
+        let held = self.is_host() && self.peer.router().host_is_authority() && self.ending.is_none() && self.desync.is_some() && self.peer.router().halted() && !self.peer.repair_in_progress();
+        if !held {
+            self.unrepaired_since = None;
+            return;
+        }
+        let wait = self.opts.limits.as_ref().map_or_else(|| ResyncLimits::default().repair_wait, |l| l.repair_wait);
+        if now.saturating_duration_since(*self.unrepaired_since.get_or_insert(now)) > wait {
+            let report = self.desync.as_ref().and_then(|d| d.report.clone());
+            self.end(Ending::NotRepaired(report));
+        }
+    }
+
+    /// A peer that waits for the host to repair the others ends the match when the host has
+    /// shown no sign of a repair for as long as the host itself gives one transfer
+    /// (`ResyncLimits::send_deadline` and `ack_wait`), counted from the cue that the repair
+    /// is overdue and again from every seat the host reports repaired. Nothing else ends that
+    /// stop: a host that works ends it by its word, and one that gives up by leaving.
+    fn end_overdue(&mut self, now: Instant) {
+        let Some(since) = self.overdue_since else { return };
+        if self.ending.is_some() {
+            return;
+        }
+        let wait = self.opts.limits.as_ref().map_or_else(
+            || {
+                let limits = ResyncLimits::default();
+                limits.send_deadline + limits.ack_wait
+            },
+            |l| l.send_deadline + l.ack_wait,
+        );
+        if now.saturating_duration_since(since) > wait {
+            if let Some(d) = self.desync.as_mut() {
+                d.stage = DesyncStage::Stopped("the host did not repair the game in time".into());
+            }
+            let report = self.desync.as_ref().and_then(|d| d.report.clone());
+            self.end(Ending::NotRepaired(report));
+        }
     }
 
     /// Host: a seat whose connection ended is dropped once its rejoin grace has passed (never
-    /// while its rejoin is in progress), or at once when it was kicked for a violation.
+    /// while its rejoin is in progress), or at once when it was kicked for a violation, when
+    /// the host stopped waiting for it or when its player had said that they leave.
     fn drop_departed(&mut self, now: Instant) {
         if !self.is_host() || self.peer.router().halted() {
             return;
@@ -828,17 +1091,38 @@ impl NetShared {
         for seat in due {
             // The marker was read after every record the seat sent: the last one is final.
             let last_turn = self.peer.router().last_record(seat).unwrap_or(0);
-            // NET-02's behaviour, said plainly in the overlay: see the module notes.
-            self.peer.router_mut().schedule(Action::Drop { slot: seat, last_turn, then: DropChoice::Eliminate });
+            // The computer plays on, unless the seat has lost already: then it is only closed.
+            let lost = self.peer.sim().view().player(seat).is_none_or(|p| p.eliminated);
+            let then = if lost { DropChoice::Eliminate } else { DropChoice::AiTakeover(TAKEOVER_AI.into()) };
+            // Scheduled first: the drop is what lets the host send commands in the seat's name.
+            self.peer.router_mut().schedule(Action::Drop { slot: seat, last_turn, then });
+            if !lost {
+                // In the same record as the drop, so every peer's sim switches the seat at the
+                // tick the drop takes effect. Numbered past everything the seat's player sent.
+                let seq = self.peer.router().last_seq(seat).map_or(0, |last| last.saturating_add(1));
+                self.peer.submit(Command { player: seat, seq, kind: CommandKind::ComputerTakesOver });
+                self.takeover_seq.insert(seat, seq.saturating_add(1));
+            }
             // One extension per drop: `extend_lead` is documented as called once per drop.
             self.peer.router_mut().extend_lead();
             self.departed.remove(&seat);
             self.drop_now.remove(&seat);
-            self.dropped.insert(seat, Dropped { last_turn });
+            self.dropped.insert(seat, Dropped { last_turn, computer: !lost });
         }
     }
 
     fn duties(&mut self, now: Instant) {
+        // Taken before the departures are read: a player's word that they leave comes before
+        // their departure marker, and decides what the marker means.
+        let events = self.peer.router_mut().take_events();
+        for e in &events {
+            if let RouterEvent::Left { slot, .. } = e
+                && self.left.insert(*slot)
+            {
+                let name = self.name(*slot);
+                self.say_of(*slot, Severity::Warn, format!("{name} left the game."));
+            }
+        }
         // The connection first: a closed one ends the match whatever else is pending.
         if self.ending.is_none() {
             // Only one reader takes departure markers: on the host that is the peer's departure
@@ -850,6 +1134,10 @@ impl NetShared {
                 for seat in seen {
                     if seat != self.me {
                         self.departed.entry(seat).or_insert(now);
+                        // Whoever said that they leave does not come back: no rejoin to wait for.
+                        if self.left.contains(&seat) {
+                            self.drop_now.insert(seat);
+                        }
                         let name = self.name(seat);
                         if !self.dropped.contains_key(&seat) && !self.drop_now.contains(&seat) {
                             self.say_of(seat, Severity::Warn, format!("{name} lost the connection. Their seat is held for {} seconds for a rejoin.", self.opts.drop_grace.as_secs()));
@@ -859,7 +1147,10 @@ impl NetShared {
             }
             let host_gone = gone.contains(&self.host);
             if host_gone {
-                self.end(Ending::HostLeft);
+                // A host that ends a match it could not repair goes like any host that leaves
+                // (`end_unrepaired`): while a desync holds the match, that is the reason.
+                let why = if self.peer.router().halted() { Ending::NotRepaired(self.desync.as_ref().and_then(|d| d.report.clone())) } else { Ending::HostLeft };
+                self.end(why);
             }
             if let Some(r) = self.control.close_reason() {
                 // A host whose room closes, or a peer whose connection ended.
@@ -872,7 +1163,7 @@ impl NetShared {
             }
         }
         self.note_desync();
-        for e in self.peer.router_mut().take_events() {
+        for e in events {
             self.on_router_event(e);
         }
         for e in self.peer.take_resync_events() {
@@ -892,6 +1183,8 @@ impl NetShared {
         {
             d.stage = DesyncStage::Repaired;
         }
+        self.end_unrepaired(now);
+        self.end_overdue(now);
         self.drop_departed(now);
     }
 }
@@ -915,6 +1208,16 @@ pub fn net_duties(game: Option<Res<NetGame>>, mut notices: MessageWriter<Notice>
     }
 }
 
+/// Host: seats the computer players that take over dropped seats on the link, once the turn
+/// of their drop has run (`NetShared::on_router_event`). Chained after [`net_duties`].
+pub fn seat_takeovers(game: Option<Res<NetGame>>, link: Option<ResMut<SimLink>>) {
+    let (Some(game), Some(mut link)) = (game, link) else { return };
+    let waiting = std::mem::take(&mut game.lock().takeovers);
+    for controller in waiting {
+        link.add_controller(controller);
+    }
+}
+
 /// The match runs over the network from here: its link, its peer, [`NetGameRunning`], which tells the renderer, and
 /// [`NetSetup`], which tells the Admiral's Log what the link keeps no record of. [`clear_net`] takes the last three away.
 pub fn enter(commands: &mut Commands, link: SimLink, game: NetGame) {
@@ -927,8 +1230,14 @@ pub fn enter(commands: &mut Commands, link: SimLink, game: NetGame) {
 /// The match's resources go with it: the peer's connection closes when the last handle drops.
 pub fn clear_net(mut commands: Commands, game: Option<Res<NetGame>>, start: Option<ResMut<NetStart>>) {
     if let Some(g) = game {
-        let s = g.lock();
-        // Leaving a running match on purpose: tell the relay now rather than at drop time.
+        let mut s = g.lock();
+        // Leaving a running match on purpose: the others are told first, so that the host need
+        // not hold the seat for a rejoin (the frame goes out before the connection closes).
+        // The host's own leaving ends the match, which its departure says.
+        if s.ending.is_none() && !s.is_host() {
+            s.peer.router_mut().send_message(sta_net::lockstep::Destination::All, &proto::Message::Leave(proto::LeaveReason::Quit)).ok();
+        }
+        // And the relay, now rather than at drop time.
         s.control.leave();
     }
     commands.remove_resource::<NetGame>();
@@ -959,6 +1268,7 @@ impl Plugin for NetMatchPlugin {
                     on_ready.before_weak(crate::frontend::screens::on_buttons).run_if(in_state(AppState::FrontEnd)),
                     on_start_failed,
                     net_duties.in_set(crate::app::UiStep::NetMatch).run_if(resource_exists::<NetGame>).run_if(crate::shared::run::match_running),
+                    seat_takeovers.in_set(crate::app::UiStep::NetMatch).run_if(resource_exists::<NetGame>).run_if(crate::shared::run::match_running),
                 )
                     .chain()
                     .in_set(GameSet::Ui),

@@ -1731,6 +1731,7 @@ mod tests {
     struct Held(std::sync::Arc<sta_sim::WorldView>);
 
     impl sta_sim::WorldSource for Held {
+        sta_sim::stateless_source!();
         fn view(&self) -> std::sync::Arc<sta_sim::WorldView> {
             self.0.clone()
         }

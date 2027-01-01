@@ -479,3 +479,18 @@ fn a_version_7_record_restores_with_fresh_goals_and_a_record_whose_grid_does_not
     let err = controller(&other, &text).restore_state(&saved).unwrap_err();
     assert!(err.contains("goals do not fit"), "{err}");
 }
+
+/// Stock Armada II, Fleet Operations 3 and 4, Roots: a ship that carries the mark of a repair trip takes no new goal,
+/// also when it is no longer on its way to the yard.
+#[test]
+fn a_ship_with_the_mark_of_a_repair_trip_takes_no_goal() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = content(profile);
+        let ai = controller(&db, "");
+        let mut v = view(&db, 1, &[(1, ME, "fx_frigate", at(0, 0)), (2, ME, "fx_frigate", at(0, 100))]);
+        v.trip_marked = vec![EntityId(2)];
+        let sight = ai.sight(&v);
+        assert!(sight[&EntityId(1)].free, "{profile:?}");
+        assert!(!sight[&EntityId(2)].free, "{profile:?}");
+    }
+}
