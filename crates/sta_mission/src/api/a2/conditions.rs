@@ -359,19 +359,17 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         Ok(fixture || derelict || owner != Some(team))
     })?)?;
     derelict::install(lua, ctx, table)?;
-    // IsShipAliveAndOffMap(object): a live craft whose x or z is not strictly inside the
-    // map's bounds, so a craft exactly on an edge is off the map (read from the executable,
-    // static; nothing measured). STA64's class mapping stands in for the engine's craft flag
-    // (no content: a craft). The campaign host always passes the bounds; a host that passes
-    // none makes the call raise.
+    // IsShipAliveAndOffMap(object): any live object, whatever its class, whose x or z is not
+    // strictly inside the map's bounds, so one exactly on an edge is off the map (read from the
+    // executable, static; nothing measured). The campaign host always passes the bounds; a host
+    // that passes none makes the call raise.
     let known = query(lua, ctx, "IsShipAliveAndOffMap", 1, |c, a| {
         let id = handle("IsShipAliveAndOffMap", a, 0)?;
         let Some((lo, hi)) = c.map_bounds else { return Ok(false) };
         c.note_query(id, "IsShipAliveAndOffMap");
         let Some(u) = c.alive(id) else { return Ok(false) };
-        let craft = c.def(u).is_none_or(|d| EntityKind::of_def(d) == EntityKind::Craft);
         let p = u.pos;
-        Ok(craft && (p.x <= lo.x || p.x >= hi.x || p.z <= lo.z || p.z >= hi.z))
+        Ok(p.x <= lo.x || p.x >= hi.x || p.z <= lo.z || p.z >= hi.z)
     })?;
     let unknown = no_data_fn(lua, ctx, "IsShipAliveAndOffMap", "the host passed no map bounds")?;
     let c = ctx.clone();

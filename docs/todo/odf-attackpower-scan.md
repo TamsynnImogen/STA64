@@ -2,7 +2,10 @@
 
 ## Needs your check
 
-- [ ] Stock Armada II: an idle craft that is not on hold fire takes the best target within the larger of its scan and weapon reach. Inside the leash of its hold point it turns to a target beyond weapon reach and stays, or manoeuvres when an attack pattern is set; a computer's craft attacks (read from the executable, static). STA64 leaves the craft as it is. Roots changed this routine: build stock first, then look at Roots on the bench (#2946).
+- [x] Stock Armada II: an idle craft that is not on hold fire takes the best target within the larger of its scan and weapon reach, turns to it and stays; a computer's craft attacks (read from the executable, static). (done: branch `fix/weapon-targets`, `movement/idle_facing.rs`, for stock Armada II, FO 3.x and FO 4, whose hooks keep the routine; the computer's part was already there, `alert/a2.rs`)
+- [ ] The same idle craft with an attack pattern set flies the pattern round its target instead of only turning, while it is inside the leash of its hold point (the end of its last course); outside the leash, or without a target, it goes back to that point or its place behind its leader (read from the executable, static). STA64 only turns it. Needs a hold point per craft in the snapshot, and the stuck count before and after.
+- [?] Roots changes the idle craft's routine: whether its idle craft still turns to a target out of weapon reach. STA64 leaves it as it stands until it is seen on the bench (#2946).
+- [ ] STA64 leaves a craft whose group is still under way as it stands, because its followers' places turn with the leader; the original asks only for the hold point.
 
 ## Follow-ups
 

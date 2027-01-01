@@ -8,13 +8,18 @@ use sta_content::{ContentDb, OdfIndex, Overrides, Profile, WeaponKind, odf::load
 use sta_vfs::Vfs;
 
 fn db(class: &str) -> ContentDb {
-    let ord = format!("classLabel = \"{class}\"\nlifeSpan = 2.0\nshotSpeed = 1000\n");
+    db_with(Profile::Sta2Classic, class, "")
+}
+
+/// `more`: lines added to the ordnance.
+fn db_with(profile: Profile, class: &str, more: &str) -> ContentDb {
+    let ord = format!("classLabel = \"{class}\"\nlifeSpan = 2.0\nshotSpeed = 1000\n{more}");
     let files = [
         ("w_a", "wpnName = \"a\"\nclassLabel = \"cannon\"\nordName = \"o_a\"\nrange = 150\nshotDelay = 3\n".to_owned()),
         ("o_a", ord),
     ];
     let stems: Vec<String> = files.iter().map(|f| f.0.to_owned()).collect();
-    load_with(Profile::Sta2Classic, &Overrides::default(), &stems, &mut |n, v| {
+    load_with(profile, &Overrides::default(), &stems, &mut |n, v| {
         files.iter().find(|f| f.0 == n.trim_end_matches(".odf") && v == 0).map(|f| f.1.clone())
     })
     .unwrap()
@@ -30,6 +35,23 @@ fn a_mining_beam_keeps_its_kind_and_takes_the_ordnance_life_span() {
     // Another projectile class keeps no duration, as before.
     let d = db("torpedo");
     assert_eq!(d.weapons().find(|w| w.odf == "w_a").unwrap().duration, 0);
+}
+
+#[test]
+fn an_armada_one_mining_beam_moves_the_sixth_damage_value() {
+    let lump = |profile, class, value: &str| {
+        let d = db_with(profile, class, &format!("damageBase = {value}\n"));
+        let w = d.weapons().find(|w| w.odf == "w_a").unwrap();
+        (w.damage, w.mining_lump)
+    };
+    let n = sta_core::Fixed::from_int;
+    let list = "3 4 5 6 7 8";
+    assert_eq!(lump(Profile::Sta1Classic, "minebm", list), (n(3), Some(n(8))));
+    assert_eq!(lump(Profile::Sta1Classic, "minebm", "9"), (n(9), None), "one value stands for the whole list");
+    assert_eq!(lump(Profile::Sta1Classic, "torpedo", list).1, None);
+    assert_eq!(lump(Profile::Sta2Classic, "minebm", list).1, None);
+    let hash = |value: &str| db_with(Profile::Sta1Classic, "minebm", &format!("damageBase = {value}\n")).hash();
+    assert_ne!(hash(list), hash("3 4 5 6 7 9"));
 }
 
 #[test]

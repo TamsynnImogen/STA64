@@ -8,6 +8,7 @@
 //! Controls: left click/drag select, right click move, Space stop, Left/Right
 //! map, PgUp/PgDn x10, WASD pan, middle-drag orbit, wheel zoom, R reset view.
 
+mod rules;
 mod sky;
 mod stars;
 
@@ -800,7 +801,7 @@ impl Plugin for MapPlugin {
                     input.after_weak(crate::input::camera_cinematic::consume).run_if(crate::shared::run::menu_closed)
                         .run_if(crate::shared::text_entry::game_input_free)
                         .run_if(not(crate::shared::run::cutscene_running)),
-                    (rebuild.in_set(MapRebuild).after_weak(crate::input::camera_cinematic::consume), stars::follow_detail).chain(),
+                    (rebuild.in_set(MapRebuild).after_weak(crate::input::camera_cinematic::consume), stars::follow_detail, stars::apply_script_stars).chain(),
                     (crate::render::stock::nebula::follow_regions, crate::render::stock::nebula::switch).chain(),
                     radar_click.run_if(crate::shared::run::menu_closed).run_if(crate::shared::text_entry::game_input_free),
                     // Under the in-game menu (UI-34) the camera stands still.
@@ -820,7 +821,7 @@ impl Plugin for MapPlugin {
                     radar_camera,
                     pause_spin,
                     move_rocks.after(pause_spin),
-                    (crate::render::spin::spin_mesh_nodes, crate::render::spin::turn, crate::render::spin::up_spin),
+                    crate::render::spin::turn_systems(),
                     (sky::apply_script_background, sky_follows_camera
                         // The sky is centred on where a scripted shot puts the camera in this frame.
                         .after_weak(crate::input::camera_cinematic::hold)).chain(),
@@ -983,6 +984,10 @@ fn setup(mut commands: Commands) {
             right: Val::Px(12.0),
             ..default()
         },
+        // Over the pages that cover the match (the menu, the save and load screens, the log), under notices: the
+        // counter is the player's own setting and stays readable on their black.
+        GlobalZIndex(990),
+        bevy::picking::Pickable::IGNORE,
     ));
     commands.spawn((
         MatchEntity,
@@ -1445,7 +1450,7 @@ fn rebuild(
         commands.insert_resource(crate::ui::hud::ghost::PlacementBounds(Some((lo, hi))));
         // The map grid's first mode per view, from the mounted `RTS_CFG.h` (a new match starts from it again).
         let rts = sta_content::layered::cfg_h(&vfs.0, "RTS_CFG.h");
-        commands.insert_resource(crate::render::map_grid::GridModes::from_cfg(rts.as_ref()));
+        commands.insert_resource(crate::render::map_grid::GridModes::from_cfg(content.profile(), rts.as_ref()));
         commands.insert_resource(crate::input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()));
         commands.insert_resource(crate::render::fog::FogBounds {
             min: Vec2::new(lo.x.to_f32(), lo.z.to_f32()),

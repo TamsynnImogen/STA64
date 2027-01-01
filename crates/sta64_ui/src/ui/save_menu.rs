@@ -52,7 +52,7 @@ use bevy::math::{Rect, Vec2};
 use bevy::prelude::*;
 
 use crate::app::{AppState, GameSet};
-use crate::ui::shell_layout::{Grade, Region, ScreensCamera, StockBox};
+use crate::ui::shell_layout::{Grade, Region, ScreensCamera, StockBox, page_surround};
 use crate::ui::shell_art::{A1_CONFIRM_PICTURE, A1_LOAD_PICTURE, A2_LOAD_SAVE_PICTURE, FO_LOAD_PICTURE, FO_SAVE_PICTURE, FO_WARNING_PICTURE, OverlayShellButton, ShellArt, ShellButton};
 use crate::shared::run::MatchMap;
 use crate::shared::saves::{ListSaves, ListedSave, LoadMatch, LoadOutcome, LoadPending, SaveAvailability, SaveMatch, SaveOutcome, SavesListed, SavesRead};
@@ -472,13 +472,18 @@ const fn a2_region(slot: SaveSlot, save: bool) -> Region {
     }
 }
 
-fn rect(slot: SaveSlot, b: Vec2, style: OverlayStyle, save: bool) -> Rect {
+/// The region of `slot` on the design screen in the look `style`.
+fn region_in(slot: SaveSlot, style: OverlayStyle, save: bool) -> Region {
     match style {
-        OverlayStyle::FleetOps => fo_region(slot, save).px(b),
-        OverlayStyle::Armada2 => a2_region(slot, save).px(b),
-        OverlayStyle::Armada1 => a1_region(slot, save).px(b),
-        OverlayStyle::Kit => region(slot).px(b),
+        OverlayStyle::FleetOps => fo_region(slot, save),
+        OverlayStyle::Armada2 => a2_region(slot, save),
+        OverlayStyle::Armada1 => a1_region(slot, save),
+        OverlayStyle::Kit => region(slot),
     }
+}
+
+fn rect(slot: SaveSlot, b: Vec2, style: OverlayStyle, save: bool) -> Rect {
+    region_in(slot, style, save).px(b)
 }
 
 fn put(p: &mut Box_, slot: SaveSlot, b: Vec2, style: OverlayStyle, save: bool, content: impl Bundle) {
@@ -575,7 +580,8 @@ fn spawn_screen(commands: &mut Commands, s: &SaveScreen, parts: &Parts, b: Vec2)
         SaveRoot,
         GlobalZIndex(SAVE_Z),
         Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, if style.is_stock() { 0.85 } else { 0.55 })),
+        // The screen's mounted picture, where it is drawn, decides whether the match shows around the box.
+        BackgroundColor(page_surround(parts.backdrop.as_ref().map(|_| region_in(SaveSlot::Panel, style, save)), style.is_stock())),
     ));
     if let Some(cam) = parts.camera {
         root.insert(UiTargetCamera(cam));

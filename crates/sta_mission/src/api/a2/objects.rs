@@ -5,7 +5,7 @@ use mlua::{Lua, MultiValue, Table, Value};
 use sta_core::{EntityId, Fixed};
 use sta_sim::command::{Edit, Order};
 
-use crate::api::{PENDING_TOKEN_BASE, Shared, entity_action::EntityAction, entity_ref::EntityRef, pos_f64, spawn, vector};
+use crate::api::{Ctx, PENDING_TOKEN_BASE, Shared, entity_action::EntityAction, entity_ref::EntityRef, pos_f64, spawn, vector};
 
 pub(super) fn integer(name: &str, value: &Value) -> mlua::Result<u32> {
     let n = match value {
@@ -246,7 +246,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         lua.create_function(move |_, args: MultiValue| {
             let id = handle("ImmediateCloak", &args, 1)?;
             let Some(id) = live_craft(&c, "ImmediateCloak", id)? else { return Ok(()) };
-            if has_cloak(&c, id) {
+            if has_cloak(&c.borrow(), id) {
                 c.borrow_mut().edit(Edit::ImmediateCloak(id));
             }
             Ok(())
@@ -256,8 +256,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
 }
 
 /// Whether the unit `id` names carries a cloaking device.
-pub(crate) fn has_cloak(ctx: &Shared, id: EntityId) -> bool {
-    let c = ctx.borrow();
+pub(crate) fn has_cloak(c: &Ctx, id: EntityId) -> bool {
     let Some(db) = c.content.as_deref() else { return false };
     c.alive(id).and_then(|u| db.unit(u.def)).is_some_and(|d| sta_sim::specials::cloak_def(db, d).is_some())
 }

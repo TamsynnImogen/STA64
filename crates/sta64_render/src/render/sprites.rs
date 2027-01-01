@@ -25,6 +25,55 @@ use std::sync::Arc;
 #[derive(Resource, Clone)]
 pub struct SpriteTables(pub Arc<SpriteTable>);
 
+/// Which clock the sprites' animations read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SpriteTime {
+    /// The game's clock, which stands in a pause and follows the game speed; real time while a movie plays in the
+    /// cinematic window.
+    Game,
+    /// Real time, through a pause.
+    Real,
+}
+
+fn sprite_time(profile: sta_content::Profile) -> SpriteTime {
+    use sta_content::Profile;
+    match profile {
+        // Read from the executables, static.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => SpriteTime::Game,
+        Profile::Sta1Classic => SpriteTime::Real, // INTERIM: not read there.
+        Profile::Native => SpriteTime::Real, // Ours.
+    }
+}
+
+/// The one clock every sprite animation plays on.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct SpriteClock<'w> {
+    clock: Option<Res<'w, crate::clock::AnimClock>>,
+    content: Option<Res<'w, crate::sim_link::ContentRes>>,
+    movies: Option<Res<'w, crate::shared::movies::MoviesPlaying>>,
+    screen: Option<Res<'w, crate::shared::movies::PanelScreen>>,
+}
+
+impl SpriteClock<'_> {
+    /// The time of this frame in seconds.
+    pub fn seconds(&self) -> f32 {
+        let Some(clock) = self.clock.as_deref() else { return 0.0 };
+        let time = self.content.as_deref().map_or(SpriteTime::Real, |c| sprite_time(c.0.profile()));
+        let seconds = match time {
+            SpriteTime::Game if !self.movie_in_window() => clock.game_time(),
+            SpriteTime::Game | SpriteTime::Real => clock.wall(),
+        };
+        seconds as f32
+    }
+
+    fn movie_in_window(&self) -> bool {
+        match (self.movies.as_deref(), self.screen.as_deref()) {
+            (Some(movies), Some(screen)) => screen.kind == crate::shared::movies::PanelKind::Cinematic && movies.panel_busy_for(&screen.image),
+            _ => false,
+        }
+    }
+}
+
 /// A sprite-node quad and what animates it.
 #[derive(Component)]
 #[require(SpriteKeys)]
@@ -43,8 +92,8 @@ pub struct SpriteFade(pub f32);
 
 /// A sprite node under an object that is out of sight stands at the animation time it had when the object went out
 /// of sight (#1146; a still copy does not animate: rule read from the executable, static; whether a colour pulse
-/// stops is not established: interim). Its colour and blink are those of the node's animation at this time of the
-/// wall clock; the shared sprite flipbook (`uv`) is the look's and keeps running (declared). Taken off when the
+/// stops is not established: interim). Its colour and blink are those of the node's animation at this time of
+/// [`SpriteClock`]; the shared sprite flipbook (`uv`) is the look's and keeps running (declared). Taken off when the
 /// object is in sight again: the node then takes the clock's time, as the sprite channels are functions of
 /// absolute time. Put on and taken off by `fog_objects::still_sprites`.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
@@ -83,6 +132,7 @@ pub fn alpha_mode(blend: SpriteBlend) -> AlphaMode {
         SpriteBlend::Add => AlphaMode::Add,
         SpriteBlend::Cut => AlphaMode::Mask(0.5),
         SpriteBlend::Alpha | SpriteBlend::Half => AlphaMode::Blend,
+        SpriteBlend::Solid => AlphaMode::Opaque,
     }
 }
 
@@ -264,7 +314,7 @@ fn settled(s: &material::SpriteState) -> bool {
 ///   that propagation. They cost what any node with the same inputs costs.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn animate(
-    clock: Res<crate::clock::AnimClock>,
+    clock: SpriteClock,
     tables: Res<SpriteTables>,
     mut fx: Query<(
         Ref<SpriteFx>,
@@ -288,7 +338,7 @@ pub fn animate(
     mut writes: Local<Vec<(bevy::mesh::MeshTag, [f32; 4])>>,
     mut played: Local<Played>,
 ) {
-    let t = clock.wall() as f32;
+    let t = clock.seconds();
     let table = &tables.0;
     let parity = material::parity() && !marks.as_ref().is_some_and(|m| m.off());
     let all = tables.is_changed();

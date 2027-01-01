@@ -339,6 +339,9 @@ fn an_allys_sight_does_not_count_for_a_script_sight_read() {
     assert!(step.view.visible_to(PlayerId(0)).iter().any(|u| u.id == far), "the allied view holds it");
     assert!(!eval::<bool>(&rt, "return A2.IsVisibleToTeam(far, 0)"));
     assert!(eval::<bool>(&rt, "return A2.IsVisibleToTeam(far, 1)"), "its own team");
+    let entity = |player: u8| format!("for _, e in ipairs(EntityFinder():find()) do if e.id == far then return e:canPlayerSee({player}) end end");
+    assert!(!eval::<bool>(&rt, &entity(0)), "the entity method reads the same scan");
+    assert!(eval::<bool>(&rt, &entity(1)));
     // Team 1's other cruiser is next to team 0's, the far frigate is out of every team-0 range.
     assert_eq!(eval::<i64>(&rt, "return A2.CountVisibleUnits(0, 1, false, nil)"), 1);
     assert_eq!(eval::<i64>(&rt, "return A2.CountVisibleUnitsNearObject(a, 99999, 1, true, nil)"), 1);
@@ -377,6 +380,19 @@ fn is_ship_alive_and_off_map_reads_the_map_bounds_the_host_passes() {
     let cfg = MissionConfig { content: Some(s.db.clone()), view: Some(s.view.clone()), map_bounds: Some(edge), ..MissionConfig::default() };
     let rt = MissionRuntime::from_source_with("cond.lua", "", 3, cfg);
     assert!(eval::<bool>(&rt, &format!("return A2.IsShipAliveAndOffMap({})", s.ids[0].0)), "strictly inside only");
+}
+
+/// The engine's guard asks for a live object only, not for a ship.
+#[test]
+fn is_ship_alive_and_off_map_answers_for_a_station_too() {
+    let s = scene();
+    let station = s.view.unit(s.ids[2]).expect("the station").pos;
+    for (west, want) in [(station.x, true), (station.x - Fixed::ONE, false)] {
+        let bounds = (Vec3 { x: west, ..Vec3::from_f32([0.0, -9000.0, -9000.0]) }, Vec3::from_f32([9000.0; 3]));
+        let cfg = MissionConfig { content: Some(s.db.clone()), view: Some(s.view.clone()), map_bounds: Some(bounds), ..MissionConfig::default() };
+        let rt = MissionRuntime::from_source_with("cond.lua", "", 3, cfg);
+        assert_eq!(eval::<bool>(&rt, &format!("return A2.IsShipAliveAndOffMap({})", s.ids[2].0)), want);
+    }
 }
 
 #[test]

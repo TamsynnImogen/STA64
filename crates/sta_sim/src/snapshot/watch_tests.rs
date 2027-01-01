@@ -30,3 +30,29 @@ fn malformed_watch_records_are_rejected_for_the_right_reason() {
     let trailing = chain::trailing(&bytes, &[0]);
     assert_eq!(chain::corrupt(&trailing, Some(db.clone())), "trailing bytes");
 }
+
+/// The record of builds and trade visits that are over is checked on load: a row of a unit that is gone, a stopped
+/// build with no time left and rows out of order are refused.
+#[test]
+fn malformed_records_of_what_is_over_are_rejected() {
+    let (sim, id, db) = world();
+    let bytes = sim.snapshot();
+    let with = |rec: OverRec| chain::with(&bytes, chain::OVER, chain::enc(&rec));
+    let gone = EntityId(999);
+    let ok = with(((vec![(id, id)], vec![(id, 3)]), vec![(id, id)]));
+    assert!(Sim::from_snapshot(&ok, Some(db.clone())).is_ok());
+    let builds: [crate::production::memory::MemoryRec; 4] = [
+        (vec![(gone, id)], vec![]),
+        (vec![(id, gone)], vec![]),
+        (vec![(id, id), (id, id)], vec![]),
+        (vec![], vec![(id, 0)]),
+    ];
+    for rec in builds {
+        let why = chain::corrupt(&with((rec.clone(), vec![])), Some(db.clone()));
+        assert!(why.contains("producers' last builds"), "{rec:?}: {why}");
+    }
+    for visits in [vec![(gone, id)], vec![(id, gone)], vec![(id, id), (id, id)]] {
+        let why = chain::corrupt(&with((Default::default(), visits.clone())), Some(db.clone()));
+        assert!(why.contains("trade visits that ended"), "{visits:?}: {why}");
+    }
+}

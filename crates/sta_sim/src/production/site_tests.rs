@@ -433,6 +433,30 @@ fn a_nebula_blocks_the_station_grid_only_when_it_lets_no_one_build_inside() {
     assert_eq!(beside_nebula(Profile::Sta1Classic, true, false, 300), Ok(()));
 }
 
+/// The Armada II family: a nebula made in the match (a special weapon's or a script's) blocks the station grid by its
+/// class as a map's nebula does, and never as a plain object (read from the executable, static).
+#[test]
+fn a_nebula_made_in_the_match_blocks_by_its_class_like_a_map_nebula() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let beside = |planned: bool, build_inside: bool, d: i32| {
+            let base = stations(profile, &[("bare", &yard(0))]);
+            let mut nebula = sta_content::UnitDef::new("neb", "nebula_obj");
+            nebula.radius = Fixed::from_int(100);
+            nebula.special_hazard = Some(sta_content::stock_special::Hazard { radius: Fixed::from_int(100), damage: Fixed::ZERO, lifetime: 300, storm: None });
+            nebula.nebula_pathing = Some(sta_content::NebulaPathing { cost: None, planned, build_inside, cost_authoritative: false });
+            let mut builder = ContentDb::builder().profile(profile).unit(nebula);
+            for unit in base.units() {
+                builder = builder.unit(unit.clone());
+            }
+            place(&builder.build().unwrap(), "bare", v(d, 0), &[("neb", v(0, 0))])
+        };
+        assert_eq!(beside(true, false, 149), Err(SiteError::Blocked), "{profile:?}");
+        assert_eq!(beside(true, false, 150), Ok(()), "{profile:?}");
+        assert_eq!(beside(true, true, 0), Ok(()), "{profile:?}: its class lets anyone build inside");
+        assert_eq!(beside(false, false, 0), Ok(()), "{profile:?}: not registered");
+    }
+}
+
 /// A nebula that does nothing.
 fn plain_effects() -> sta_content::NebulaEffects {
     sta_content::NebulaEffects {

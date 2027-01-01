@@ -255,6 +255,8 @@ const PRE_FLEET_OPS_STATE_FORMAT: u16 = 76;
 const PRE_RANK_FORMAT: u16 = 75;
 const PRE_ALPHA_PARITY_FORMAT: u16 = 74;
 type CommandPolicyRec = (Vec<EntityId>, Vec<(EntityId, crate::command::AttackMode)>, crate::ferengi::FerengiRec);
+/// Builds and trade visits that are over, as mission scripts read them.
+type OverRec = (crate::production::memory::MemoryRec, Vec<(EntityId, EntityId)>);
 type AlphaParityRec = (crate::combat::weapons::CannonProgressRec, crate::colony::BeamTransfersRec);
 type FleetOpsRec = (crate::fleet_ops4::Record, crate::combat::cannon_targets::Record);
 const PRE_PARITY_FORMAT: u16 = 72;
@@ -691,6 +693,8 @@ pub(crate) struct NextTickRec {
     own_picks: Vec<(EntityId, crate::watchdog::OwnPick)>,
     /// The yards computers' ships did not get to (`repair::service`).
     unreached_yards: Vec<crate::repair::Unreached>,
+    /// The ships that carry the mark of a repair trip (`repair::service`).
+    trip_marks: Vec<EntityId>,
 }
 
 impl EntityRec {
@@ -852,7 +856,7 @@ impl Sim {
             scripted, a1_exploration, scout_plans, switches, relations, appearance_factions, colonies,
             transports, recrew, repairs, recycles, nebula_shields, mission_switches, game_speed_setting,
             script_paused, held_orders, groups, dying, gone_objects, over_stations, death_rings, wormhole_links, region_states, wormhole_transit,
-            belts, mine_arrays, script_objects, craft_systems, script_draw,
+            belts, mine_arrays, script_objects, craft_systems, script_draw, last_races,
             // `ai_team_rows`, a method of `Sim`.
             ai_team: _,
             // Set and cleared around one command.
@@ -1088,6 +1092,12 @@ impl Sim {
         out.extend(postcard::to_allocvec(match_switches).expect("snapshot serialises"));
         // Appended in the development format: the death shockwaves and the units' last attackers.
         out.extend(postcard::to_allocvec(&death_rings.rec()).expect("snapshot serialises"));
+        // Appended in the development format: what scripts read of builds and trade visits that are over.
+        out.extend(postcard::to_allocvec(&(production.memory_rec(), economy.trade_exit_rows())).expect("snapshot serialises"));
+        // Appended in the development format: the race each planet last lived under.
+        out.extend(postcard::to_allocvec(&last_races.rows()).expect("snapshot serialises"));
+        // Appended in the development format: the campaign level's factors on damage (`combat::difficulty`).
+        out.extend(postcard::to_allocvec(subsystems.difficulty_rows()).expect("snapshot serialises"));
         let quad_overrides: Vec<_> = entities.iter().filter_map(|unit|
             Some((unit.id, unit.shields.instance_template()?))).collect();
         if !quad_overrides.is_empty() {
@@ -1111,6 +1121,7 @@ impl Sim {
             given_up: self.watchdog.given_up_rec(),
             own_picks: self.watchdog.own_picks_rec(),
             unreached_yards: self.repairs.unreached_rows().to_vec(),
+            trip_marks: self.repairs.trip_mark_rows().to_vec(),
         }
     }
 
@@ -2006,6 +2017,25 @@ impl Sim {
         } else {
             (Default::default(), rest)
         };
+        // Appended in the development format: what scripts read of builds and trade visits that are over
+        // (`production::memory`, `economy::trade`).
+        let ((producer_memory, trade_exits), rest): (OverRec, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
+        // Appended in the development format: the race each planet last lived under (`colony::last_race`).
+        let (last_race_rows, rest): (crate::colony::last_race::Rows, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
+        // Appended in the development format: the campaign level's factors on damage (`combat::difficulty`).
+        let (damage_difficulty, rest): (crate::combat::difficulty::Rows, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         let quad_overrides: Vec<(EntityId, [Fixed; 4])> = if let Some(data) = rest.strip_prefix(b"QCAP").filter(|_| format > PRE_DEV_FORMAT) {
             let (rows, tail): (Vec<(EntityId, [Fixed; 4])>, _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
             if !tail.is_empty() || rows.is_empty() || rows.windows(2).any(|r| r[0].0 >= r[1].0) {
@@ -2316,9 +2346,12 @@ impl Sim {
             .ok_or_else(|| corrupt("stock anti-matter mine flight rows"))?;
         let start_effects = crate::start_effects::StartEffects::from_rec(effect_rows, |id| units.contains(id))
             .ok_or_else(|| corrupt("start effect rows"))?;
-        let mut subsystems = crate::combat::damage::Subsystems::from_rows(subsystem_rows).ok_or_else(|| SnapshotError::Corrupt("invalid subsystem rows".into()))?;
+        let mut subsystems = crate::combat::damage::Subsystems::from_rows(subsystem_rows, |id, n| {
+            craft_system_rows.binary_search_by_key(&id, |r| r.0).is_ok_and(|i| craft_system_rows[i].1.max[n].is_some())
+        }).ok_or_else(|| SnapshotError::Corrupt("invalid subsystem rows".into()))?;
         subsystems.restore_a1_remainders(a1_remainders, &units, content.as_deref())
             .ok_or_else(|| corrupt("Armada I fractional damage rows"))?;
+        subsystems.restore_difficulty(damage_difficulty, content.as_deref()).ok_or_else(|| corrupt("campaign damage factors"))?;
         if subsystems.to_rows().iter().any(|(id, _)| !units.get(*id).is_some_and(can_store_craft_state)) {
             return Err(SnapshotError::Corrupt("subsystem entity is not a craft or station".into()));
         }
@@ -2507,6 +2540,7 @@ impl Sim {
             belts: Default::default(),
             mine_arrays: Default::default(),
             script_objects: Default::default(),
+            last_races: Default::default(),
             craft_systems: Default::default(),
             script_draw: Default::default(),
         };
@@ -2538,6 +2572,8 @@ impl Sim {
         sim.death_rings = crate::combat::death_rings::DeathRings::from_rec(death_rings, sim.content.as_deref(), |id| {
             sim.units.contains(id) || sim.specials.a2.has_ring_of(id)
         }).ok_or_else(|| corrupt("death shockwaves"))?;
+        sim.production.restore_memory(producer_memory, &sim.units).ok_or_else(|| corrupt("producers' last builds"))?;
+        sim.economy.restore_trade_exits(trade_exits, &sim.units).ok_or_else(|| corrupt("trade visits that ended"))?;
         sim.retreat_spots = crate::repair::retreat_spots::RetreatSpots::from_rows(retreat_spots, &sim.units)
             .filter(|rows| fo_hook || rows.is_empty())
             .ok_or_else(|| corrupt("retreat spots"))?;
@@ -2577,6 +2613,8 @@ impl Sim {
         let seats: Vec<PlayerId> = sim.players.iter().map(|p| p.0).collect();
         sim.script_draw = crate::script_draw::ScriptDraw::restore(script_draw_rows, &sim.units, &seats)
             .ok_or_else(|| corrupt("script-written draw rows"))?;
+        sim.last_races = crate::colony::last_race::LastRaces::restore(last_race_rows, &sim.units)
+            .ok_or_else(|| corrupt("planets' last races"))?;
         if let Some(record) = region_states {
             sim.region_states = crate::regions::state::RegionStates::from_rec(record, &sim.regions).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         }
@@ -2624,6 +2662,9 @@ impl Sim {
         sim.wormhole_transit.emptied = emptied_gates;
         if !sim.repairs.restore_unreached(next_tick.unreached_yards, &sim.units) {
             return Err(corrupt("yards out of reach"));
+        }
+        if !sim.repairs.restore_trip_marks(next_tick.trip_marks, &sim.units) {
+            return Err(corrupt("repair trip marks"));
         }
         if escorts_ahead.iter().any(|(&id, &gate)| !sim.units.contains(id) || !sim.is_a2_gate(gate)) {
             return Err(corrupt("escorts ahead of their ward"));

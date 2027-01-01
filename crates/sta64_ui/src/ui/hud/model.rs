@@ -500,6 +500,12 @@ pub(super) fn tech_state<'a>(feed: &'a HudFeed, db: &'a ContentDb, race: &str, p
     tech_state_in_view(&feed.view, db, race, player)
 }
 
+/// The player's [`tech_state`] for what a producer of `def` builds: the tree asks for the player's race, also in a
+/// captured station.
+pub(super) fn producer_tech_state<'a>(feed: &'a HudFeed, db: &'a ContentDb, def: &UnitDef) -> HudTechState<'a> {
+    tech_state(feed, db, sta_sim::tech::producer_race_in_view(&feed.view, feed.player, def), feed.player)
+}
+
 /// [`tech_state`] from a world view alone.
 pub(super) fn tech_state_in_view<'a>(view: &'a WorldView, db: &'a ContentDb, race: &str, player: PlayerId) -> HudTechState<'a> {
     let mut state = Owned::new(&race.to_ascii_lowercase());
@@ -2028,6 +2034,44 @@ mod tests {
         assert_eq!(item_cells(&f), all, "a captured yard offers the foreign item");
     }
 
+    /// A yard built from modules shows every item: its page never asks the availability keys.
+    #[test]
+    fn a_module_yards_page_ignores_the_availability_flags() {
+        use sta_content::build_availability::flag;
+        for (class, cells) in [("shipyard", 2), ("buildyard", 3)] {
+            let db = availability_db(flag::OWN_RACE, 2, AVAILABILITY_TREE, |u| if u.odf == "fx_yard" { u.class.0 = class.into(); });
+            let mut f = feed_of(db);
+            seat(&mut f, 1, "Starfarers");
+            assert_eq!(item_cells(&f).len(), cells, "{class}");
+        }
+    }
+
+    /// The tree's race requirement asks for the player's race, also in a captured yard of another race.
+    #[test]
+    fn a_captured_yards_buttons_lock_by_the_owning_seats_race() {
+        let tree = r#"<techtree><object ODF="fx_yard"/><object ODF="fx_miner"/>
+            <object ODF="fx_cruiser"><requirement race="fx"/></object>
+            <object ODF="fx_frigate"><requirement race="starfarers"/></object></techtree>"#;
+        let db = {
+            let mut b = ContentDb::builder().profile(sta_content::Profile::FleetOps4);
+            let fake = availability_db(0, 2, AVAILABILITY_TREE, |_| {});
+            for w in fake.weapons() { b = b.weapon(w.clone()); }
+            for u in fake.units() {
+                let mut u = u.clone();
+                u.build.availability.clear();
+                b = b.unit(u);
+            }
+            b.features(fake.features().clone()).tech_tree(TechTree::parse("t.xml", tree).0).build().unwrap()
+        };
+        for (race, locked) in [("fx", "fx_frigate"), ("Starfarers", "fx_cruiser")] {
+            let mut f = feed_of(db.clone());
+            seat(&mut f, 1, race);
+            let items = build_items(&f, builder(&f).unwrap());
+            let found: Vec<_> = items.iter().filter(|item| item.look == Look::Locked).map(|item| item.odf.as_str()).collect();
+            assert_eq!(found, [locked], "{race}");
+        }
+    }
+
     #[test]
     fn a_flagged_requirement_hides_its_build_button_whatever_the_other_groups_say() {
         // The frigate needs the station (flagged) or the yard; only the yard stands.
@@ -2444,6 +2488,7 @@ mod tests {
                     unused: vec![unused, false, false, false],
                     factor: None,
                     unit_cost: factor.map(f32::to_bits),
+                    crew_free: false,
                 }];
                 let label = format!("{profile:?}: {factor:?}, unused {unused}, stock {stock}");
                 let items = build_items(&f, builder(&f).unwrap());
@@ -2452,6 +2497,15 @@ mod tests {
                 assert_eq!(item.cost, [price], "{label}");
                 assert_eq!(build_tip_parts(&f, what, &[]).unwrap().cost[0].amount, price, "{label}");
                 assert_eq!(ghost::affordable(&f, &armed), pays, "{label}");
+            }
+            // A race that pays no crew (`usesCrew = 0`) reads no crew cost.
+            let class = f.content.as_ref().unwrap().unit(what).unwrap().crew.to_f32();
+            assert!(class > 0.0);
+            for (crew_free, crew) in [(false, class), (true, 0.0)] {
+                Arc::make_mut(&mut f.view).cost_rules[0].crew_free = crew_free;
+                let tip = build_tip_parts(&f, what, &[]).unwrap();
+                let part = tip.cost.iter().find(|part| part.key == "GUI_CP_CREW_RES").unwrap();
+                assert_eq!(part.amount, crew, "{profile:?}: crew free {crew_free}");
             }
         }
     }

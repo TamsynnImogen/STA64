@@ -62,6 +62,11 @@
 //! artillery; `B`, `C`, `D` or `X` combat; `F` fleet defence; `S` scout; anything else repair
 //! (a repair ship) or non-combat. Attack orders go only to ships that can attack.
 //!
+//! A fleet's orders also go to its ships that are on their way to repair, and take them off it; only the defenders'
+//! order leaves them out, under the hooks. Such a ship keeps the mark of its trip and stays in its fleet: it does not
+//! leave for repair again and no goal takes it. Once its fleet has ended, STA64 sends it to a yard and frees it
+//! ([`give_back`]; the engines leave it standing).
+//!
 //! # Strike forces (outside missions)
 //!
 //! When a craft of a skirmish seat is first finished it draws once whether it joins the strike
@@ -466,20 +471,15 @@ impl Step<'_> {
         fleet.ships.iter().copied().filter(|&s| self.def(s).is_some_and(|d| bucket(d) == b)).collect()
     }
 
-    /// Whether the fleets may order `ship`: not on its way to repair (the repair trip keeps it
-    /// until it is done). Special forces are in no fleet but a strike force.
-    fn orderable(&self, ship: EntityId) -> bool {
-        !self.view.is_retreating(ship)
-    }
-
-    /// Queue `order` for those of `units` the fleets may order ([`Step::orderable`]).
+    /// Queue `order` for `units`. A ship on its way to repair gets it like the others, and the order takes it off its
+    /// way: the engines give a fleet's orders to every ship the fleet lists and ask for no repair trip (read from the
+    /// executables and hooks, static, by two readers; stock Armada II, Fleet Operations 3 and 4, Roots). Only the
+    /// defenders' order leaves such ships out, under the hooks ([`send_defenders`]).
     fn act(&mut self, units: Vec<EntityId>, order: Order, key: Option<OrderKey>) {
-        let kept: Vec<EntityId> = units.iter().copied().filter(|&u| self.orderable(u)).collect();
-        if kept.is_empty() {
+        if units.is_empty() {
             return;
         }
-        let order = if kept.len() == units.len() { order } else { with_units(order, kept.clone()) };
-        self.acts.push(Act { units: kept, order, key });
+        self.acts.push(Act { units, order, key });
     }
 
     /// The fleet's ships go to `to` in the formation of its kind, at warp where far (`warp`), else by an ordinary
@@ -777,25 +777,12 @@ fn explore_fleet(fleet: &mut Fleet, s: &mut Step) {
         }
         _ => {
             let key = if s.tuning == Tuning::Roots { OrderKey::SearchAndDestroy } else { OrderKey::Scout };
-            let idle: Vec<EntityId> = fleet.ships.iter().copied().filter(|ship| s.orders.get(ship) != Some(&key)).collect();
+            // Not to a ship on its way to repair, whose order the controller has forgotten: the engines send the
+            // order again only to a ship that has stopped.
+            let idle: Vec<EntityId> = fleet.ships.iter().copied()
+                .filter(|&ship| s.orders.get(&ship) != Some(&key) && !s.view.is_retreating(ship)).collect();
             scout(idle, s);
         }
-    }
-}
-
-/// `order` given to `units` instead of its own.
-fn with_units(order: Order, units: Vec<EntityId>) -> Order {
-    match order {
-        Order::Move { to, queue, mode, .. } => Order::Move { units, to, queue, mode },
-        Order::MoveWarp { to, queue, mode, .. } => Order::MoveWarp { units, to, queue, mode },
-        Order::Formation { kind, .. } => Order::Formation { units, kind },
-        Order::Attack { target, .. } => Order::Attack { units, target },
-        Order::AttackAny { .. } => Order::AttackAny { units },
-        Order::Scout { .. } => Order::Scout { units },
-        Order::SearchAndDestroy { .. } => Order::SearchAndDestroy { units },
-        Order::Cloak { on, .. } => Order::Cloak { units, on },
-        Order::Alert { level, .. } => Order::Alert { units, level },
-        other => other,
     }
 }
 
@@ -1206,6 +1193,7 @@ impl SkirmishController {
             list.append(&mut fleets.fleets);
             fleets.fleets = list;
             fleets.strike_members.retain(|&ship| s.view.unit(ship).is_some_and(|u| u.owner == s.seat));
+            give_back(fleets, &mut s);
             acts.append(&mut s.acts);
         }
         self.give(tick, acts, out);
@@ -1215,6 +1203,37 @@ impl SkirmishController {
     pub fn fleets(&self) -> Option<&Fleets> {
         self.fleets.as_ref()
     }
+}
+
+/// A ship that an order called off its repair trip keeps the trip's mark: it does not leave for repair again and no
+/// goal takes it ([`WorldView::is_trip_marked`]). In the engines it stays so for the rest of the match once its fleet
+/// gives no more orders. STA64's own, an accepted difference: such a ship with nothing to do, whose fleet has ended
+/// ([`ended`]) or which is in no fleet, leaves the fleet and is ordered to a yard. The order ends the mark, whether or
+/// not a yard takes the ship, so the goals take it again and it can leave for repair as before. A ship that is
+/// special forces is left alone: a mission's script has it, or the seat took it out of its planner for good, and the
+/// mark changes nothing for it while it is flagged (clearing the flag ends the mark).
+fn give_back(fleets: &mut Fleets, s: &mut Step) {
+    let back: Vec<EntityId> = s.view.trip_marked.iter().copied().filter(|&ship| {
+        s.view.unit(ship).is_some_and(|u| u.owner == s.seat && !u.flags.contains(UnitFlags::DYING))
+            && !s.view.is_retreating(ship)
+            && !s.view.is_busy(ship)
+            && !s.view.is_special_forces(ship)
+            && !fleets.strike_members.contains(&ship)
+            && fleets.fleet_of(ship).is_none_or(|fleet| ended(fleet, &*s))
+    }).collect();
+    for ship in back {
+        fleets.leave(ship);
+        s.acts.push(Act { units: vec![ship], order: Order::Repair { units: vec![ship], yard: None }, key: None });
+    }
+}
+
+/// Whether `fleet` has ended for [`give_back`]: it is no strike force, and it stands idle with nowhere to go (an attack
+/// fleet after its attack), or every live ship left in it carries the mark of a repair trip (the goals have taken its
+/// other ships for new fleets and can take none of these).
+fn ended(fleet: &Fleet, s: &Step) -> bool {
+    fleet.strike.is_none()
+        && (fleet.stage == Stage::Idle && fleet.dest.is_none()
+            || fleet.ships.iter().all(|&ship| !s.live(ship) || s.view.is_trip_marked(ship)))
 }
 
 /// Whether a committed strike force sent at `priority` is sent again to a goal of priority `raw`:

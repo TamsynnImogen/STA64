@@ -47,9 +47,10 @@
 //!   the unit's radius times `radiusFactor`, fading linearly to nothing from `fadeFactor` of that distance
 //!   (read from the executable, static). INTERIM at its end: a measurement found the ring still clearly lit
 //!   when it is removed, so either the fade or the radius used differs from this reading (not resolved). It is
-//!   the texture `texture` names times `color`, added; the gain on the colour was measured above one, its
-//!   factor not separated (INTERIM: one). Whether scene light touches the ring is not measured (INTERIM: it
-//!   does not). The ring is not drawn before it has reached a small minimum age (read from the executable,
+//!   the texture `texture` names times `color` times the gain of the game ([`ring_gain`]), added: the ring has the
+//!   shield-hit cap's unlit material, so scene light does not touch it and it takes the cap's gain (read from the
+//!   executable, static; its own frames measured above one in Armada II). Armada I and STA64's own content keep
+//!   the stored colour. The ring is not drawn before it has reached a small minimum age (read from the executable,
 //!   static; INTERIM: not applied). A key the shockwave ODF leaves out takes the engine's default (read from the
 //!   executable, static: `ShockwaveDef`'s accessors). The radius used is [`death_radius`]; the measurements differ
 //!   from the model's own.
@@ -79,8 +80,25 @@ use crate::render::sprites::{Billboard, SpriteTables};
 pub const SPIN_PER_FRAME: f32 = 0.01;
 /// The ring's height above and below its plane for the two crossed bands (read from the executable, static).
 pub const CROSSED_HEIGHT: f32 = 2.0;
-/// The gain on the ring's colour: measured above one, the factor not separated (INTERIM: one).
-pub const RING_GAIN: f32 = 1.0;
+/// The gain on the ring's colour in the Armada II family: the shield-hit cap's (`stock_shield_hits::GAIN`, measured on
+/// Armada II's frames). The ring is built with the cap's unlit material (black ambient and specular, diffuse =
+/// `color`), so scene light does not touch it and it takes the same gain (read from the executable, static; the ring's
+/// own frames measured above one, the factor not separated).
+pub const RING_GAIN: f32 = super::stock_shield_hits::GAIN;
+
+/// The gain on a ring's colour under `profile`.
+pub fn ring_gain(profile: sta_content::Profile) -> f32 {
+    use sta_content::Profile;
+    match profile {
+        // Measured above one on Armada II's frames; the Fleet Operations and Roots engines keep the stock explosion
+        // routines (read from the executables, static).
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => RING_GAIN,
+        // Not measured there, and its shield hit is not either: the stored colour stays.
+        Profile::Sta1Classic => 1.0,
+        // Ours: the stored colour.
+        Profile::Native => 1.0,
+    }
+}
 
 /// The radius of the self-destruct that removed unit `id` (of definition `def`) when the removal names `by` as its
 /// killer: the launcher's `radius`, when `by` is the unit itself and `view` (the one before the removal) has the unit's
@@ -520,7 +538,12 @@ fn update_explosions(
 }
 
 /// Place each ring and end it where the rules end it.
-pub(super) fn update_rings(mut cmds: Commands, clock: Res<AnimClock>, mut rings: Query<(Entity, &StockRing, &mut Transform, Option<&MeshMaterial3d<StockShotMaterial>>)>, mut mats: Option<ResMut<Assets<StockShotMaterial>>>) {
+pub(super) fn update_rings(
+    mut cmds: Commands, clock: Res<AnimClock>, content: Option<Res<crate::sim_link::ContentRes>>,
+    mut rings: Query<(Entity, &StockRing, &mut Transform, Option<&MeshMaterial3d<StockShotMaterial>>)>, mut mats: Option<ResMut<Assets<StockShotMaterial>>>,
+) {
+    // Without content there is no game to ask: the stored colour.
+    let gain = content.as_ref().map_or(1.0, |content| ring_gain(content.0.profile()));
     for (e, ring, mut tf, material) in &mut rings {
         let t = secs_since(&clock, ring.born).max(0.0);
         let Some((scale, k)) = ring_state(&ring.wave, ring.radius, t) else {
@@ -529,7 +552,7 @@ pub(super) fn update_rings(mut cmds: Commands, clock: Res<AnimClock>, mut rings:
         };
         tf.scale = Vec3::new(scale.max(1e-4), 1.0, scale.max(1e-4));
         // A material is written only when its value changes (a write marks it changed and prepares it again).
-        if let (Some(m), Some(tint), Some(mats)) = (material, Some(ring_tint(&ring.wave, k)), mats.as_mut())
+        if let (Some(m), Some(tint), Some(mats)) = (material, Some(ring_tint(&ring.wave, gain, k)), mats.as_mut())
             && mats.get(&m.0).is_some_and(|mat| mat.params.tint != tint)
             && let Some(mut mat) = mats.get_mut(&m.0)
         {
@@ -600,10 +623,10 @@ pub(super) fn spawn_cluster(cmds: &mut Commands, parent: Entity, nodes: &[Cluste
     }
 }
 
-/// The ring's colour factor: `color` (else the engine's default) times the gain times the fade.
-fn ring_tint(wave: &ShockwaveDef, fade: f32) -> Vec4 {
+/// The ring's colour factor: `color` (else the engine's default) times the game's `gain` ([`ring_gain`]) times the fade.
+fn ring_tint(wave: &ShockwaveDef, gain: f32, fade: f32) -> Vec4 {
     let c = wave.tint();
-    (Vec3::new(c[0].to_f32(), c[1].to_f32(), c[2].to_f32()) * (RING_GAIN * fade)).extend(1.0)
+    (Vec3::new(c[0].to_f32(), c[1].to_f32(), c[2].to_f32()) * (gain * fade)).extend(1.0)
 }
 
 /// Give each new fireball its sprite nodes (loading the model of its `dbName` once) and each new ring its mesh and texture.

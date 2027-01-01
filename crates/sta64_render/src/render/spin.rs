@@ -174,6 +174,12 @@ pub struct NodeSpin {
     pub rate: f32,
 }
 
+/// The frame's turn systems. The mesh nodes of a new ion storm get their [`Turn`] before [`turn`] runs, so they never
+/// show their file pose; the walk over new nodes runs only while a storm exists.
+pub fn turn_systems() -> impl bevy::ecs::schedule::IntoScheduleConfigs<bevy::ecs::system::ScheduleSystem, ()> {
+    (spin_mesh_nodes.run_if(any_with_component::<NodeSpin>), (turn, up_spin)).chain()
+}
+
 /// Give each newly spawned mesh node of a model whose root carries [`NodeSpin`] its own [`Turn`] about its up axis. A
 /// node that plays a model animation keeps the animation (INTERIM: the original's order of the two is not traced).
 #[allow(clippy::type_complexity)]
@@ -717,6 +723,29 @@ mod tests {
         assert!(world(inner).angle_between(own(tilt) * own(Quat::IDENTITY)) < 1e-4, "compounds with its parent's turn");
         assert_eq!(rotation(&app, null), Quat::IDENTITY);
         assert!(rotation(&app, under_null).angle_between(own(Quat::IDENTITY)) < 1e-4);
+        assert_eq!(rotation(&app, still), Quat::IDENTITY);
+    }
+
+    /// A storm that appears in a running match shows its turned pose in its first frame, and nodes that came while no
+    /// storm existed do not turn.
+    #[test]
+    fn a_new_ion_storm_is_turned_in_its_first_frame() {
+        use crate::render::appearance::ModelNode;
+        use crate::render::model_scene::MeshNode;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, TransformPlugin))
+            .insert_resource(AnimClock::new(ClockMode::Bench { step: 1.0 / TICK_HZ as f64 }, 1))
+            .insert_resource(SimLink::new(Box::new(Held(view_at(0))), Box::new(sta_sim::command::LocalRouter::new()), sta_sim::PlayerId::BENCH))
+            .add_systems(Update, turn_systems());
+        let other = app.world_mut().spawn(Transform::IDENTITY).id();
+        let still = app.world_mut().spawn((Transform::IDENTITY, ModelNode { root: other, index: 0 }, MeshNode, ChildOf(other))).id();
+        run(&mut app, 30);
+        let rate = -0.6;
+        let storm = app.world_mut().spawn((Transform::IDENTITY, NodeSpin { rate })).id();
+        let node = app.world_mut().spawn((Transform::IDENTITY, ModelNode { root: storm, index: 0 }, MeshNode, ChildOf(storm))).id();
+        run(&mut app, 1);
+        let t = 31.0 / TICK_HZ as f32;
+        assert!(rotation(&app, node).angle_between(Quat::from_rotation_y(rate * t)) < 1e-3, "turned at once");
         assert_eq!(rotation(&app, still), Quat::IDENTITY);
     }
 }
