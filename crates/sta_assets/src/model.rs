@@ -310,15 +310,12 @@ impl Model {
                 transform: n.transform,
                 kind: match &n.kind {
                     SodKind::Mesh(m) => {
-                        // Before 1.7 the texture comes from the file's material table. An entry that names no
-                        // picture makes no material in the engine: the mesh then shows the picture of its
-                        // material's name, solid, whatever the entry's factors (measured on Armada II and Roots; Armada I
+                        // Before 1.7 the mesh names an entry of the file's material table and shows the picture of
+                        // that name (`a2fmt` hands it out as the mesh's texture). An entry that names no picture
+                        // makes no material in the engine: the mesh is then solid, whatever the entry's factors (measured on Armada II and Roots; Armada I
                         // shows no picture there, an accepted difference).
                         let entry = sod.texture_materials.iter().find(|t| t.ident.eq_ignore_ascii_case(&m.texture_material));
-                        let diffuse = m
-                            .diffuse_texture()
-                            .map(str::to_owned)
-                            .or_else(|| entry.map(|t| if t.texture.is_empty() { t.ident.clone() } else { t.texture.clone() }));
+                        let diffuse = m.diffuse_texture().map(str::to_owned).or_else(|| entry.map(|t| t.texture.clone()));
                         let maps = Maps {
                             diffuse,
                             height: m.height_map().map(str::to_owned),
@@ -486,7 +483,7 @@ mod tests {
         let model = Model::from_sod(&sod);
         let drawn: Vec<(&str, Option<&str>)> =
             model.nodes.iter().filter_map(|n| n.mesh()).map(|m| (m.groups[0].blend.as_str(), m.groups[0].maps.diffuse.as_deref())).collect();
-        assert_eq!(drawn, [("mat0", Some("mat0")), ("mat1", Some("mat1")), ("mat2", Some("mat2"))]);
+        assert_eq!(drawn, [("mat0", Some("MAT0")), ("mat1", Some("MAT1")), ("mat2", Some("MAT2"))]);
     }
 
     /// The order the parts of `crew` appear in: side by side from the last in the file, a chain from its top, and
