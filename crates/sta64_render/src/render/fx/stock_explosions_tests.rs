@@ -545,6 +545,38 @@ fn the_cluster_is_spawned_animated_and_hidden_and_the_ring_is_tinted_and_ended()
     assert!(app.world().get_entity(ring).is_err(), "the ring ended");
 }
 
+/// A weapon of the match that makes the explosion's flipbook longer neither slows the explosion nor keeps it alive.
+#[test]
+fn a_weapons_sprite_duration_leaves_the_explosions_pace_alone() {
+    use sta_content::{DefRef, Hardpoint, ShotLook};
+    let mut app = drawing_app();
+    let mut gun = WeaponDef::new("gun", "phaser", WeaponKind::Beam);
+    gun.look = ShotLook { sprite: Some("atlas".into()), sprite_duration: Some(9.0), ..default() };
+    let mut ship = UnitDef::new("ship", "craft");
+    ship.hardpoints = vec![Hardpoint { weapon: DefRef::new("gun"), node: String::new(), arc: None }];
+    let db = ContentBuilder::default().profile(sta_content::Profile::Sta1Classic).weapon(gun).unit(ship).build().unwrap();
+    let source = ScriptedSource::from_json5("{units: [{id: 1, def: \"ship\", hull: 1, rails: [{at: 0, pos: {x: 0, y: 0, z: 0}}]}]}", &db).unwrap();
+    app.insert_resource(SimLink::new(Box::new(source), Box::new(LocalRouter::new()), PlayerId(0))).insert_resource(ContentRes(Arc::new(db)));
+    crate::render::sprites::build_pace(&mut app);
+    let image = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
+    let quad = app.world_mut().resource_mut::<Assets<Mesh>>().add(cluster_quad());
+    let nodes = vec![ClusterNode { sprite: "atlas".into(), offset: Vec3::ZERO, size: Vec2::ONE, colour: Vec3::ONE, animation: None, billboard: true, texture: Some(image) }];
+    let fireball = StockExplosion {
+        unit: EntityId(1), born: 0.0, radius: 30.0, explosion: explosion("a", Some(5.0), None, None, None), wave: None,
+        ring_made: false, axis: Vec3::Y, visuals: true, follow: None,
+    };
+    let root = app.world_mut().spawn((fireball, Transform::IDENTITY)).id();
+    app.world_mut().run_system_once(move |mut cmds: Commands, mut mats: ResMut<Assets<StockShotMaterial>>| spawn_cluster(&mut cmds, root, &nodes, &quad, &mut mats)).unwrap();
+    let shown = |app: &mut App| *app.world_mut().query_filtered::<&Visibility, With<ExplosionSprite>>().single(app.world()).unwrap();
+    step(&mut app);
+    assert_eq!(app.world().resource::<SpriteTables>().0.animation("flip4").unwrap().length, 9.0, "what lights and shots play at");
+    assert_eq!(shown(&mut app), Visibility::Inherited);
+    for _ in 0..TICK_HZ + 2 {
+        step(&mut app);
+    }
+    assert_eq!(shown(&mut app), Visibility::Hidden, "the written second is over");
+}
+
 /// Every mesh the explosion module hands to the stock shot material carries the attributes its fragment stage reads
 /// (#1418: a ring and a cluster quad without a vertex colour made the pipeline fail validation and ended the game).
 #[test]

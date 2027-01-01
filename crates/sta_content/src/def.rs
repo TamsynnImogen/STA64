@@ -1787,11 +1787,10 @@ impl UnitDef {
     }
 
     /// Whether a shipyard's model follows its building (`buildAnimation`, class `shipyard`, every game; default off;
-    /// read from the executables, static). The value is read as a number, any non-zero value on. In the Armada II
-    /// family a starbase reads it too: its update runs the shipyard's (read from the executables, static); Armada I
-    /// keeps it to shipyards (its starbases are not checked).
+    /// read from the executables, static). The value is read as a number, any non-zero value on. In the original games a
+    /// starbase reads it too: its class is built on the shipyard's (read from the executables, static).
     pub fn animates_builds(&self, profile: crate::Profile) -> bool {
-        (self.class.0 == "shipyard" || (profile.is_armada2() && self.class.0 == "starbase"))
+        (self.class.0 == "shipyard" || (profile.is_original_game() && self.class.0 == "starbase"))
             && self.raw.i64("buildAnimation").map(|v| v != 0).or_else(|| self.raw.bool("buildAnimation")).unwrap_or(false)
     }
 
@@ -2487,9 +2486,9 @@ pub struct ShotLook {
     /// `shotGeometry`: the SOD model an ordnance is drawn with (mines, the shield disruptor's shot, the stasis
     /// field). Kept apart from `Sprite`, which [`WeaponDef::fx`] folds it together with.
     pub geometry: Option<String>,
-    /// `spriteDuration`: when above 0 and the sprite is animated, it replaces the length of
-    /// the sprite's first animation channel. The sprite is shared between shots, so which
-    /// class wins when several name it is INTERIM: class load order not determined.
+    /// `spriteDuration` as the files have it, zero and below included: the length the sprite's
+    /// animation gets. What a missing one sets and whom it reaches differs by game: the client's `render::sprites::pace`. The
+    /// Roots mining rule tells zero from missing, so no default is filled in here.
     pub sprite_duration: Option<f32>,
     /// `Radius`: a ribbon's full width, or a billboard's half size (class dependent).
     pub radius: Option<f32>,

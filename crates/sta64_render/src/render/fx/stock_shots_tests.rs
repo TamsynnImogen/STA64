@@ -6,7 +6,7 @@ use crate::render::profile::RenderProfile;
 use crate::sim_link::SimEntities;
 use crate::sim_link::SimLinkPlugin;
 use bevy::time::TimeUpdateStrategy;
-use sta_content::{ContentBuilder, ContentDb, DefRef, Hardpoint, ShotCfg, ShotLook, UnitDef, WeaponKind};
+use sta_content::{ContentBuilder, ContentDb, DefRef, Hardpoint, ShotCfg, ShotLook, UnitDef, WeaponDef, WeaponKind};
 use sta_sim::command::LocalRouter;
 use sta_sim::fake::ScriptedSource;
 use sta_sim::{Fixed, PlayerId, TickOutput, WorldSource, WorldView};
@@ -382,15 +382,6 @@ fn a_flipbook_frame_follows_the_game_time_and_the_duration_override() {
     assert_eq!(still.rect_at(0.0), still.rect_at(7.7));
     assert!(ShotSprite::resolve(&t, "nosuchsprite", None).is_none());
     assert!(ShotSprite::resolve(&t, "tilespr", None).unwrap().tile_u);
-}
-
-#[test]
-fn which_ordnance_wins_a_shared_sprite_is_the_last_in_content_order_and_zero_counts_for_nothing() {
-    let w = |s: &str, d: Option<f32>| WeaponDef { look: ShotLook { sprite: Some(s.into()), sprite_duration: d, ..default() }, ..WeaponDef::new("x", "phaser", WeaponKind::Beam) };
-    let list = [w("a", Some(1.0)), w("A", Some(0.5)), w("a", Some(0.0)), w("b", Some(9.0)), w("a", None)];
-    assert_eq!(duration_override(list.iter(), "a"), Some(0.5));
-    assert_eq!(duration_override(list.iter(), "b"), Some(9.0));
-    assert_eq!(duration_override(list.iter(), "c"), None);
 }
 
 #[test]
@@ -1646,7 +1637,7 @@ fn sprites_resolve_with_the_ordnance_duration_of_their_content() {
     let mut fast = torpedo();
     fast.odf = "w_torp_fast".into();
     fast.look.sprite_duration = Some(0.5);
-    let db = ContentBuilder::default().weapon(phaser()).weapon(torpedo()).weapon(fast).build().unwrap();
+    let db = ContentBuilder::default().profile(sta_content::Profile::Native).weapon(phaser()).weapon(torpedo()).weapon(fast).build().unwrap();
     let sprites = ShotSprites::build(&table(), &db);
     assert!(sprites.get("BEAMSPR").is_some() && sprites.get("torpspr").is_some() && sprites.get("pulsespr").is_none(), "only the sprites the content names");
     // The torpedo sprite is shared and the one override wins for both.

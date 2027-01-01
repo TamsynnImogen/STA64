@@ -20,10 +20,8 @@
 //!   table, keeps today's drawing in both looks. The switch is [`Effect::Shots`], registered as
 //!   stock here and checked per class in `weapons::spawn_fx`; `Effect::Weapons` is not.
 //! - **Sprite.** `Sprite` names a sprite of the whole sprite table (the includes followed); its
-//!   rectangle and flipbook are the table's. `spriteDuration` above 0 replaces the length of the
-//!   sprite's first animation channel (read from the executable, static). Of several
-//!   that name one sprite the last in content order wins; the original takes the class it loaded last, which changes from
-//!   match to match (docs/DIFFERENCES.md). All shots of one sprite show one flipbook frame, on the game
+//!   rectangle and flipbook are the table's. The length `spriteDuration` sets is in that table already, or the
+//!   sprite's own in STA64's content (`render/sprites/pace.rs`). All shots of one sprite show one flipbook frame, on the game
 //!   clock, which stands while the game is paused (measured).
 //! - **Material.** Unlit, texture times vertex colour, added to the frame exactly (the texture's
 //!   alpha darkens nothing; measured), depth test on, depth write off (the test measured; the
@@ -100,7 +98,6 @@ use bevy::render::render_resource::{AsBindGroup, BlendComponent, BlendFactor, Bl
 use bevy::shader::ShaderRef;
 use sta_assets::a2fmt::spr::{Animation, Sprite, SpriteTable};
 use sta_assets::spr_anim::{self, SpriteBlend};
-use sta_content::WeaponDef;
 use sta_sim::command::Target;
 use sta_sim::{ContentKey, EntityId, SimEvent, TICK_HZ, Tick};
 
@@ -111,6 +108,7 @@ use crate::app::GameSet;
 use crate::clock::AnimClock;
 use crate::render::profile::{Effect, ProfileEffects};
 use crate::render::sprites::SpriteTables;
+use crate::render::sprites::pace::own_shot_length;
 use crate::render::units::to_bevy;
 use crate::sim_link::{ContentRes, SimLink, SimMsg};
 
@@ -130,7 +128,8 @@ pub use spec::*;
 // ---------------------------------------------------------------------------------------------
 
 /// A shot sprite resolved against the table: the texture, the rectangle and the flipbook channels,
-/// the first one's length replaced by the ordnance's `spriteDuration` where it has one.
+/// the first one's length replaced by the ordnance's `spriteDuration` in the games where that is the shots' own
+/// ([`own_shot_length`]; in the others the table already has it).
 #[derive(Debug, Clone)]
 pub struct ShotSprite {
     pub texture: String,
@@ -146,7 +145,7 @@ pub struct ShotSprite {
 }
 
 impl ShotSprite {
-    /// `name` in `table`; `duration` is `spriteDuration` (0 or `None`: no override).
+    /// `name` in `table`; `duration` replaces the first animation's length (0 or `None`: as the table has it).
     pub fn resolve(table: &SpriteTable, name: &str, duration: Option<f32>) -> Option<ShotSprite> {
         let sprite: &Sprite = table.sprite(name)?;
         let rect = sprite.uv_rect().unwrap_or_else(|| {
@@ -171,15 +170,6 @@ impl ShotSprite {
         }
         [self.rect[0] + off[0], self.rect[1] + off[1], self.rect[2], self.rect[3]]
     }
-}
-
-/// `spriteDuration` for `sprite` over all ordnance naming it: the last in content order wins
-/// (the original: the class loaded last, on demand; docs/DIFFERENCES.md). 0 counts as no override.
-pub fn duration_override<'a>(weapons: impl Iterator<Item = &'a WeaponDef>, sprite: &str) -> Option<f32> {
-    weapons
-        .filter(|w| w.look.sprite.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(sprite)))
-        .filter_map(|w| w.look.sprite_duration.filter(|d| *d > 0.0))
-        .last()
 }
 
 /// Every shot sprite of the content, resolved, by lower-case name.
@@ -225,7 +215,7 @@ impl ShotSprites {
             if map.contains_key(&key) {
                 continue;
             }
-            if let Some(s) = ShotSprite::resolve(table, name, duration_override(db.weapons(), name)) {
+            if let Some(s) = ShotSprite::resolve(table, name, own_shot_length(db, name)) {
                 map.insert(key, s);
             }
         }
@@ -1380,7 +1370,7 @@ fn lay_out<'a>(shots: impl Iterator<Item = &'a StockShot>, flares: impl Iterator
 #[allow(clippy::too_many_arguments)]
 fn draw_shots(
     mut cmds: Commands,
-    clock: Res<AnimClock>,
+    clock: crate::render::sprites::SpriteClock,
     sprites: Res<ShotSprites>,
     camera: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
     shots: Query<&StockShot>,
@@ -1394,7 +1384,7 @@ fn draw_shots(
 ) {
     let Ok(cam) = camera.single() else { return };
     let (eye, right, up) = (cam.translation(), cam.right().as_vec3(), cam.up().as_vec3());
-    let t = clock.now() as f32;
+    let t = clock.shot_seconds();
     let mut geo = lay_out(shots.iter(), flares.iter(), poses.iter(), &sprites, eye, right, up);
     for k in batches.map.keys().cloned().collect::<Vec<_>>() {
         geo.entry(k).or_default();
@@ -1421,7 +1411,7 @@ fn draw_shots(
             batches.map.insert(key.clone(), Batch { mesh, material, entity });
         }
         let b = &batches.map[&key];
-        // The flipbook frame is the sprite's, shared by every shot of it, on the game clock.
+        // The flipbook frame is the sprite's, shared by every shot of it, on the sprites' clock.
         // Sprites on their own clock carry their frame in their vertices.
         let params = if own_clock {
             ShotParams { rect: Vec4::new(0.0, 0.0, 1.0, 1.0), flags: Vec4::ZERO, tint: Vec4::ONE }

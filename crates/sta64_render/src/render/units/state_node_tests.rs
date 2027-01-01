@@ -426,39 +426,47 @@ fn scenery_never_has_the_assimilated_look() {
     }
 }
 
-/// The repeating tracks of a unit whose class sets no `animation` rest, also where its model hangs on a pivot of its
+/// The tracks of a unit whose class sets no `animation` move with its whole model, which rests, also where its model hangs on a pivot of its
 /// own (a planet, a black hole, a moon, a nebula). STA64's own content keeps looping them.
 #[test]
 fn keyless_scenery_on_a_pivot_rests_its_repeating_tracks() {
-    use crate::render::anim::{AmbientGate, assign_gates};
+    use crate::render::anim::{ModelMotions, WithModel, whole_models};
     for profile in FAMILY.into_iter().chain([Profile::Sta1Classic, Profile::Native]) {
         for class in ["planet_obj", "blackhole_obj", "scrap", "nebula_obj", "background_obj", "craft"] {
             let mut model = model(&[("root", None), ("mesh_body", Some(0))]);
             let key = |x| Matrix34 { m: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, x, 0.0, 0.0] };
-            model.channels = vec![sta_assets::model::Channel { node: "mesh_body".into(), period: 1.0, keys: sta_assets::model::Keys::Matrix(vec![key(0.0), key(5.0), key(0.0)]) }];
+            model.channels = vec![sta_assets::model::Channel { node: "mesh_body".into(), period: 1.0, keys: sta_assets::model::Keys::Matrix(vec![key(5.0), key(9.0), key(5.0)]) }];
             let mut bench = Bench::of_class(profile, class, 0, "", &[], model);
-            bench.app.add_systems(Update, assign_gates.after(attach_models));
+            bench.app.init_resource::<ModelMotions>().add_message::<crate::sim_link::SimMsg>();
+            if !bench.app.world().contains_resource::<crate::clock::AnimClock>() {
+                bench.app.init_resource::<crate::clock::AnimClock>();
+            }
+            bench.app.add_systems(Update, whole_models().after(attach_models));
             bench.show(None);
+            bench.app.update();
             let body = bench.node("mesh_body");
             let world = bench.app.world();
             assert!(world.get::<model_scene::NodeAnim>(body).is_some(), "{profile:?} {class}: the body has its track");
-            let gate = world.get::<AmbientGate>(body).copied();
-            assert_eq!(gate, (profile != Profile::Native).then_some(AmbientGate::Rest), "{profile:?} {class}");
+            let original = profile != Profile::Native;
+            assert_eq!(world.get::<WithModel>(body).is_some(), original, "{profile:?} {class}");
+            if original {
+                assert_eq!(world.get::<Transform>(body).unwrap().translation.x, 5.0, "{profile:?} {class}: on its first key");
+            }
             // A picture of the class that is no unit: a placement ghost, a hull in its yard, a disguise.
             let key = bench.key;
             let picture = bench.app.world_mut().spawn((NeedsModel(key), TeamColour(Color::WHITE), Transform::IDENTITY, Visibility::default())).id();
             bench.app.update();
             bench.app.update();
             let world = bench.app.world_mut();
-            let mut nodes = world.query_filtered::<(Entity, Option<&AmbientGate>), With<model_scene::NodeAnim>>();
-            let of_picture: Vec<Option<AmbientGate>> = nodes.iter(world).filter(|(e, _)| {
+            let mut nodes = world.query_filtered::<(Entity, Has<WithModel>), With<model_scene::NodeAnim>>();
+            let of_picture: Vec<bool> = nodes.iter(world).filter(|(e, _)| {
                 let mut at = *e;
                 while let Some(up) = world.get::<ChildOf>(at) {
                     at = up.parent();
                 }
                 at == picture
-            }).map(|(_, gate)| gate.copied()).collect();
-            assert_eq!(of_picture, [(profile != Profile::Native).then_some(AmbientGate::Rest)], "{profile:?} {class}: a picture");
+            }).map(|(_, whole)| whole).collect();
+            assert_eq!(of_picture, [original], "{profile:?} {class}: a picture");
         }
     }
 }

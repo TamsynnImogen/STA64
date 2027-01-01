@@ -193,18 +193,18 @@ pub fn turn_systems() -> impl bevy::ecs::schedule::IntoScheduleConfigs<bevy::ecs
 #[allow(clippy::type_complexity)]
 pub fn spin_mesh_nodes(
     mut commands: Commands,
-    fresh: Query<(Entity, &crate::render::appearance::ModelNode, &Transform, Option<&crate::render::model_scene::NodeAnim>), (Added<crate::render::appearance::ModelNode>, With<crate::render::model_scene::MeshNode>, Without<crate::render::anim::EventAnim>)>,
+    fresh: Query<(Entity, &crate::render::appearance::ModelNode, &Transform, Option<&crate::render::model_scene::NodeAnim>, Option<&crate::render::anim::EventAnim>), (Added<crate::render::appearance::ModelNode>, With<crate::render::model_scene::MeshNode>)>,
     roots: Query<&NodeSpin>,
 ) {
-    for (e, node, tf, track) in &fresh {
+    for (e, node, tf, track, open_ended) in &fresh {
         let Ok(spin) = roots.get(node.root) else { continue };
-        let pose = match track {
+        let pose = match track.or(open_ended.map(|event| &event.track)) {
             None => *tf,
             Some(track) if spin.tracks_rest => track.pose_at(0.0),
             Some(_) => continue,
         };
         // The storm may be taken off the screen in the same frame.
-        commands.entity(e).try_remove::<crate::render::model_scene::NodeAnim>().try_insert((pose, Turn { base: pose.rotation, axis: Vec3::Y, rate: spin.rate }));
+        commands.entity(e).try_remove::<(crate::render::model_scene::NodeAnim, crate::render::anim::EventAnim)>().try_insert((pose, Turn { base: pose.rotation, axis: Vec3::Y, rate: spin.rate }));
     }
 }
 
@@ -771,6 +771,11 @@ mod tests {
             let node = app.world_mut().spawn((Transform::IDENTITY, ModelNode { root, index: 0 }, MeshNode, track, ChildOf(root))).id();
             run(&mut app, 2);
             assert_eq!(app.world().get::<Turn>(node).is_some(), turns, "{text:?}");
+            let track = NodeAnim { period: 1.0, base: Transform::from_xyz(3.0, 0.0, 0.0), keys: AnimKeys::Scale(vec![2.0, 3.0, 4.0]) };
+            let track = crate::render::anim::EventAnim::new(track, root);
+            let open_ended = app.world_mut().spawn((Transform::IDENTITY, ModelNode { root, index: 0 }, MeshNode, track, ChildOf(root))).id();
+            run(&mut app, 2);
+            assert_eq!(app.world().get::<Turn>(open_ended).is_some(), turns, "{text:?}: an open-ended track");
             if turns {
                 let at = app.world().get::<Transform>(node).unwrap();
                 assert_eq!((at.translation.x, at.scale.x), (3.0, 2.0), "the first key");

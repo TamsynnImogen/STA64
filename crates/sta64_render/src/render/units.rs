@@ -226,6 +226,7 @@ impl Plugin for UnitsRenderPlugin {
         app.add_systems(PostUpdate, swarm::advance.before(TransformSystems::Propagate)
             .run_if(resource_exists::<AnimClock>));
         crate::render::seat_colours::build(app);
+        crate::render::sprites::build_pace(app);
         app.add_systems(Update, crate::render::sprites::report_tables.run_if(resource_exists_and_changed::<crate::render::sprites::SpriteTables>));
         app.init_resource::<crate::render::construction::ConstructionEdges>()
             .init_resource::<crate::render::construction::ConstructionWork>()
@@ -907,7 +908,7 @@ pub fn attach_models(
         if sim.is_none() && override_model.is_none() {
             // A picture of a class (a placement ghost, a hull in its yard, a disguise, a copy a save had): its tracks follow
             // the class. An effect's model (`override_model`) loops.
-            commands.entity(e).insert(crate::render::anim::SceneryTracks::of(content.0.profile(), def));
+            commands.entity(e).insert(crate::render::anim::SceneryTracks::of(def));
         }
         parts.set_game(content.0.profile());
         let mut ctx = SpawnCtx {
@@ -963,7 +964,7 @@ pub fn attach_models(
             };
             if under != e {
                 // The model's root is the pivot, not the unit: its tracks still follow the unit's class.
-                ctx.commands.entity(under).insert(crate::render::anim::SceneryTracks::of(content.0.profile(), def));
+                ctx.commands.entity(under).insert(crate::render::anim::SceneryTracks::of(def));
             }
             model_scene::spawn_with_odf(&mut ctx, &model, under, &def.raw)
         };

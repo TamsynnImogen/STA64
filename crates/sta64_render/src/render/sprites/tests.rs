@@ -181,10 +181,10 @@ fn set_frame(app: &mut App, puffs: &[Entity], n: usize) {
     }
 }
 
-/// The Armada II family plays sprite animations on the game's clock: they stand in a pause, but for a movie in the
-/// cinematic window.
+/// The original games play sprite animations on the game's clock: they stand in the player's pause, with or
+/// without a movie in the cinematic window.
 #[test]
-fn sprite_animations_stand_in_a_pause_unless_a_movie_plays_in_the_cinematic_window() {
+fn sprite_animations_stand_in_the_players_pause() {
     use crate::shared::movies::{MoviesPlaying, PanelKind, PanelScreen};
     use sta_content::{ContentBuilder, Profile};
     for profile in Profile::ALL {
@@ -214,12 +214,12 @@ fn sprite_animations_stand_in_a_pause_unless_a_movie_plays_in_the_cinematic_wind
             changes > 0
         };
         assert!(moves(&mut app, false), "{profile:?}: runs with the game");
-        let on_game_clock = !matches!(profile, Profile::Native | Profile::Sta1Classic);
+        let on_game_clock = profile != Profile::Native;
         assert_eq!(moves(&mut app, true), !on_game_clock, "{profile:?}: in a pause");
         let image = Handle::<Image>::default();
         app.insert_resource(PanelScreen { image: image.clone(), kind: PanelKind::Cinematic });
         app.insert_resource(MoviesPlaying { busy: true, panels: vec![image.id()] });
-        assert!(moves(&mut app, true), "{profile:?}: in a pause with a movie in the window");
+        assert_eq!(moves(&mut app, true), !on_game_clock, "{profile:?}: in a pause with a movie in the window");
     }
 }
 
