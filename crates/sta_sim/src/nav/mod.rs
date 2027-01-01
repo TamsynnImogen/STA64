@@ -76,7 +76,10 @@
 //!   flat, like the whole grid, while the gate measures in space: a craft far above or below
 //!   a planet is routed round it although the gate would not stop it (INTERIM divergence).
 //!   Black holes, nebulae and asteroid fields have no layer of their own in the warp planner
-//!   here (INTERIM).
+//!   here (INTERIM). In a movement group the footprint is grown by the class radius of the
+//!   group's largest member for every member ([`Sim::warp_hull`]), and a follower on a warp
+//!   move keeps out of the fields as its leader does (`crate::group::formation_move`,
+//!   `crate::group::group_move`; STA64's own, the originals' followers hold their places).
 //!
 //! Every rule constant above is a [`PathingRules`](sta_content::PathingRules)
 //! field read from `RTS_CFG.h` (the stock values when absent);
@@ -671,6 +674,39 @@ pub(crate) fn warp_routing(db: Option<&sta_content::ContentDb>, u: &crate::world
     db.is_some_and(|db| db.unit(u.def).map_or(db.features(), |d| db.unit_features(d)).warp_routing)
 }
 
+/// The planets' fields as the planner prices them for one craft on a warp course (`warp_routing`): each field's
+/// centre, the radius the craft is kept out of (in a group by its largest hull) and the radius by its own hull,
+/// and the cost of a cell inside. Empty for a craft that does not plan round them.
+#[derive(Default)]
+pub(crate) struct WarpFields {
+    cost: u32,
+    circles: Vec<(Vec3, Fixed, Fixed)>,
+}
+
+impl WarpFields {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.circles.is_empty()
+    }
+
+    /// Whether `p`, a follower's point on the way, lies in a field that the leader's matching point `anchor` is
+    /// clear of (as [`KeepOut::keeps_out`] for hazard nebulae).
+    pub(crate) fn keeps_out(&self, p: Vec3, anchor: Vec3) -> bool {
+        self.circles.iter().any(|&(centre, radius, _)| within(p, centre, radius) && !within(anchor, centre, radius))
+    }
+
+    /// The fields a craft bound for `goal` is taken round: those `goal` does not lie in. A goal that only the
+    /// group's largest hull would reach into a field from counts by the craft's own hull, as for a craft alone.
+    fn round(&self, goal: Vec3) -> impl Iterator<Item = (Vec3, Fixed)> + '_ {
+        self.circles.iter().filter_map(move |&(centre, group, own)| [group, own].into_iter().find(|&radius| !within(goal, centre, radius)).map(|radius| (centre, radius)))
+    }
+
+    /// Whether the straight leg from `a` to `b` passes a field that `b` does not lie in: the planner would
+    /// take the craft round it.
+    pub(crate) fn crosses(&self, a: Vec3, b: Vec3) -> bool {
+        self.round(b).any(|(centre, radius)| segment_near(a, b, centre, radius))
+    }
+}
+
 /// The formation hazards from [`Sim::formation_keep_out`].
 pub(crate) struct KeepOut {
     plan: Arc<nebulae::NebulaPlan>,
@@ -1127,11 +1163,53 @@ impl Sim {
         Costing { speeds, bend }
     }
 
+    /// The fields the craft `u` plans round while its order asks for warp ([`WarpFields`]), by this tick's
+    /// `wells`. None unless the content has the switch on for it, it is faster at warp, and a field's cell
+    /// is dearer than open space or impassable. Each field is grown by the buffer or by `hull`, whichever is
+    /// larger ([`Sim::warp_hull`]).
+    fn warp_fields_priced(&self, u: &crate::world::Entity, hull: Fixed, wells: &GravityWells, routing: &sta_content::WarpRoutingRules, rules: &PathingRules, default_cost: u32) -> WarpFields {
+        let cost = cell_cost(routing.cost, rules);
+        let planned = !wells.planet_fields().is_empty()
+            && (cost == BLOCKED || cost > default_cost)
+            && u.kind == EntityKind::Craft
+            && u.stats.warp_speed > u.stats.max_speed
+            && warp_routing(self.content.as_deref(), u);
+        if !planned {
+            return WarpFields::default();
+        }
+        let own = whole(self.class_radius(u.def));
+        let hull = whole(hull).max(own);
+        let circles = wells.planet_fields().iter().map(|&(centre, radius)| (centre, radius + routing.buffer.max(hull), radius + routing.buffer.max(own))).collect();
+        WarpFields { cost, circles }
+    }
+
+    /// The hull by which the planner keeps the craft `u` out of a planet's field: its class radius, which the
+    /// warp gate counts; in a movement group that of the largest member, so that every member keeps the
+    /// distance its leader plans with (STA64's own).
+    pub(crate) fn warp_hull(&self, u: &crate::world::Entity) -> Fixed {
+        let own = self.class_radius(u.def);
+        match self.groups.of_entity(u.id) {
+            Some(g) => g.members.iter().filter_map(|m| self.units.get(m.entity)).map(|m| self.class_radius(m.def)).fold(own, Fixed::max),
+            None => own,
+        }
+    }
+
+    /// [`WarpFields`] of the craft `u` with `hull` under the content's rules, for the followers of a group on a
+    /// warp move.
+    pub(crate) fn warp_fields(&self, u: &crate::world::Entity, hull: Fixed, wells: &GravityWells) -> WarpFields {
+        if wells.planet_fields().is_empty() {
+            return WarpFields::default();
+        }
+        let rules = self.pathing_rules();
+        let routing = self.content.as_deref().map(|db| db.rules().warp_routing()).unwrap_or_default();
+        self.warp_fields_priced(u, hull, wells, &routing, &rules, cell_cost(rules.default_cost, &rules).max(1))
+    }
+
     /// Shared setup for `route_orders` and `capture_leader_route`: returns the
     /// framed `Spec` and pushed `goal` when the straight leg from `u.pos` to
     /// `t` is blocked by a solid, nebula, or (when `wants_warp`) warp field. `settled`: `t`
     /// is where it was a tick ago ([`Watchdog::settled`]) and no attack's aim. `over_stations`: with no
-    /// station in the way ([`crate::avoid::over_stations`]).
+    /// station in the way ([`crate::avoid::over_stations`]). `warp_hull`: [`Sim::warp_hull`].
     #[allow(clippy::too_many_arguments)]
     fn unit_nav_spec(
         &self,
@@ -1141,6 +1219,7 @@ impl Sim {
         body: Fixed,
         over_stations: bool,
         wants_warp: bool,
+        warp_hull: Fixed,
         speeds: Speeds,
         cloaked: bool,
         rules: &PathingRules,
@@ -1154,7 +1233,6 @@ impl Sim {
         resolution: i64,
     ) -> Option<(Spec, Vec3)> {
         let p = u.pos;
-        let db = self.content.as_deref();
         let dock = self.economy.collision_dock_of(u.id);
         let solids: Vec<Shape> = obstacles
             .iter()
@@ -1170,22 +1248,10 @@ impl Sim {
             goal.x = goal.x + dx;
             goal.z = goal.z + dz;
         }
-        let field_cost = cell_cost(routing.cost, rules);
-        let use_warp_layer = wants_warp
-            && !wells.planet_fields().is_empty()
-            && (field_cost == BLOCKED || field_cost > default_cost)
-            && u.kind == EntityKind::Craft
-            && u.stats.warp_speed > u.stats.max_speed
-            && warp_routing(db, u);
         let mut fields = black_holes.to_vec();
-        if use_warp_layer {
-            let hull = whole(db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.class_radius()));
-            fields.extend(wells
-                .planet_fields()
-                .iter()
-                .map(|&(centre, radius)| (centre, radius + routing.buffer.max(hull)))
-                .filter(|&(centre, radius)| !within(goal, centre, radius))
-                .map(|(centre, radius)| Hazard { shape: Solid::Sphere { centre, radius }, cost: field_cost }));
+        if wants_warp {
+            let priced = self.warp_fields_priced(u, warp_hull, wells, routing, rules, default_cost);
+            fields.extend(priced.round(goal).map(|(centre, radius)| Hazard { shape: Solid::Sphere { centre, radius }, cost: priced.cost }));
         }
         let blocked = solids.iter().any(|s| {
             // A solid the target lies in (as SIM-21 sees it) is left to SIM-21, which flies to its edge,
@@ -1231,7 +1297,8 @@ impl Sim {
 
     /// Capture the leader's route as a list of world points ending at
     /// `leader_dest` (SIM-79, ADR 0011 G5). Uses the same planner spec and
-    /// `warp_routing` layer as `route_orders`. `cloaked`: some member of the group is cloaked or
+    /// `warp_routing` layer as `route_orders`. `max_hull`: the largest class radius of the group's members
+    /// ([`Sim::warp_hull`], before the group is recorded). `cloaked`: some member of the group is cloaked or
     /// engaging its cloak, so the group's one route keeps out of the nebulae that switch cloaks
     /// off ([`Sim::routes_cloaked`]).
     pub(crate) fn capture_leader_route(
@@ -1239,6 +1306,7 @@ impl Sim {
         leader_id: EntityId,
         leader_dest: Vec3,
         max_body: Fixed,
+        max_hull: Fixed,
         wants_warp: bool,
         cloaked: bool,
     ) -> Vec<Vec3> {
@@ -1270,6 +1338,7 @@ impl Sim {
             body,
             self.over_stations.contains(leader_id),
             wants_warp,
+            max_hull.max(self.class_radius(u.def)),
             costing.speeds,
             cloaked,
             &rules,
@@ -1417,13 +1486,20 @@ impl Sim {
             // otherwise).
             let filing = followers.is_some() && self.nav.formation_trail.binary_search_by_key(&id, |t| t.follower).is_ok();
             let cloaked = cloak_off && self.routes_cloaked(id);
-            if followers.is_some() && !armada_one && !filing && !nebulae.blocks(p, t, body, default_cost, cloaked) {
-                continue;
-            }
             let approach = plans.binary_search_by_key(&id, |p| p.0).ok().map(|i| plans[i].1);
             let wants_warp = self.scripted.is_warp(id)
                 || self.approach_warp.contains(id)
                 || approach.is_some_and(|a| a.wants_warp);
+            let warp_hull = if wants_warp { self.warp_hull(u) } else { Fixed::ZERO };
+            // A follower at warp plans its leg round a planet's field too, as its leader does (`crate::group`).
+            if followers.is_some()
+                && !armada_one
+                && !filing
+                && !nebulae.blocks(p, t, body, default_cost, cloaked)
+                && !(wants_warp && self.warp_fields_priced(u, warp_hull, wells, &routing, &rules, default_cost).crosses(p, t))
+            {
+                continue;
+            }
             let costing = self.costing(u, t, wants_warp, approach.is_some_and(|a| a.a1_no_warp));
             self.nav.turn = if !self.watchdog.may_look(id, t, self.clock) {
                 Turn::TooSoon
@@ -1449,6 +1525,7 @@ impl Sim {
                 body,
                 over,
                 wants_warp,
+                warp_hull,
                 costing.speeds,
                 cloaked,
                 &rules,

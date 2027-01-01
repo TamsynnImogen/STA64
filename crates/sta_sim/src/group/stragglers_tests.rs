@@ -23,9 +23,17 @@ const PROFILES: [Profile; 6] =
 /// on its own way back into the formation (ADR 0011 G6), toward a point halfway. Returns the leader and
 /// the last craft.
 fn one_far_behind(profile: Profile, n: i32, halfway: Vec3) -> (Sim, EntityId, EntityId) {
+    one_far_behind_on(profile, n, halfway, false)
+}
+
+/// [`one_far_behind`], on a warp move when `warp`.
+fn one_far_behind_on(profile: Profile, n: i32, halfway: Vec3, warp: bool) -> (Sim, EntityId, EntityId) {
     let mut dart = UnitDef::new("fx_dart", "craft");
     dart.race = "fx".into();
     dart.movement = MoveStats::from_f32(120.0, 1.0, 1.0, 1.0, 0.2);
+    if warp {
+        dart.movement.warp_speed = Fixed::from_int(600);
+    }
     dart.hull = Fixed::from_int(1000);
     dart.radius = Fixed::from_int(25);
     let db = ContentDb::builder().profile(profile).features(profile.features()).unit(dart).build().expect("builds");
@@ -39,7 +47,8 @@ fn one_far_behind(profile: Profile, n: i32, halfway: Vec3) -> (Sim, EntityId, En
     let key = sim.content().unwrap().key("fx_dart").unwrap();
     let ids: Vec<EntityId> = (0..n).map(|i| sim.spawn_def(key, PlayerId(0), v(i * 100 - 150, 0), (Fixed::ZERO, Fixed::ONE)).unwrap()).collect();
     let units = ids.clone();
-    let order = Order::Move { units, to: v(GOAL.0, GOAL.1), queue: false, mode: Some(MoveMode::Formation) };
+    let (to, mode) = (v(GOAL.0, GOAL.1), Some(MoveMode::Formation));
+    let order = if warp { Order::MoveWarp { units, to, queue: false, mode } } else { Order::Move { units, to, queue: false, mode } };
     sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(order) }]);
     let leader = sim.group_of(ids[0]).expect("one group").leader;
     let last = *ids.iter().rev().find(|&&id| id != leader).unwrap();
@@ -68,6 +77,24 @@ fn a_straggler_flies_on_to_its_place_when_the_formation_dissolves() {
         let left = flat_dist_xz(u.pos, v(GOAL.0, GOAL.1));
         assert!(left < Fixed::from_int(400), "{profile:?}: {left:?} short of the goal after {ticks} ticks");
         assert!(u.target.is_none(), "{profile:?}: its move never ends, {left:?} from the goal, bound for {:?}", u.target);
+    }
+}
+
+/// A warp move is no job that aims the craft itself: its straggler gets its place as well, at warp still.
+#[test]
+fn a_straggler_on_a_warp_move_flies_on_to_its_place_too() {
+    for profile in PROFILES {
+        let halfway = v(0, 3700);
+        let (mut sim, _, last) = one_far_behind_on(profile, 4, halfway, true);
+        assert!(sim.scripted.is_warp(last), "{profile:?}: on a warp move");
+        let place = target_after_dissolving(&mut sim, last, halfway);
+        assert!(flat_dist_xz(place, v(GOAL.0, GOAL.1)) < Fixed::from_int(700), "{profile:?}: bound for {place:?}");
+        assert!(sim.scripted.is_warp(last), "{profile:?}: still on it");
+        for _ in 0..3000 {
+            sim.step(&[]);
+        }
+        let u = sim.unit(last).unwrap();
+        assert!(u.target.is_none() && flat_dist_xz(u.pos, v(GOAL.0, GOAL.1)) < Fixed::from_int(400), "{profile:?}: ends at {:?}", u.pos);
     }
 }
 

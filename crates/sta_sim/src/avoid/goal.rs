@@ -158,8 +158,18 @@ impl Sim {
     /// freighter's approach to mine a ship, trade, docking, colonizing, repair, construction,
     /// wormhole transit, a fighter's circles round its carrier) rather than on a plain move or idle.
     pub(crate) fn has_own_job(&self, id: EntityId) -> bool {
-        self.scripted.job(id).is_some()
-            || self.weapons.attack_of(id).is_some()
+        self.scripted.job(id).is_some() || self.has_job_beside_orders(id)
+    }
+
+    /// As [`Sim::has_own_job`], but a warp move counts as a move: its craft flies to a point like one on a
+    /// plain move.
+    pub(crate) fn has_own_job_beyond_a_move(&self, id: EntityId) -> bool {
+        self.scripted.job(id).is_some_and(|job| !matches!(job, crate::orders::Job::Warp)) || self.has_job_beside_orders(id)
+    }
+
+    /// The jobs of [`Sim::has_own_job`] that are no scripted order.
+    fn has_job_beside_orders(&self, id: EntityId) -> bool {
+        self.weapons.attack_of(id).is_some()
             || self.production.is_deploying(id)
             || self.production.is_welding(id)
             || self.economy.is_mining(id)

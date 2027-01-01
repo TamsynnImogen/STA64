@@ -1647,7 +1647,7 @@ impl Sim {
     /// from the destination, flies on to its own place there, beside the leader. Until now it steered at a
     /// point that moved with the group, at a point of the leader's track, or at the solo point of its way
     /// back into the formation (ADR 0011 G6); kept as its order, one of those would end its move early.
-    /// `constrain_targets` then keeps the place on the map.
+    /// `constrain_targets` then keeps the place on the map. The same on a warp move.
     ///
     /// The original's ships stay in their fleet when the move ends, and its followers hold a command to
     /// follow the leader at their offset, not a point (read from the executable, static, in part,
@@ -1664,9 +1664,9 @@ impl Sim {
             .units
             .get(g.leader)
             .and_then(|l| l.target)
-            .filter(|_| leader.is_none() && !self.has_own_job(g.leader));
+            .filter(|_| leader.is_none() && !self.has_own_job_beyond_a_move(g.leader));
         for m in g.members.iter().filter(|m| m.entity != g.leader) {
-            if self.has_own_job(m.entity) {
+            if self.has_own_job_beyond_a_move(m.entity) {
                 continue;
             }
             let Some(u) = self.units.get(m.entity) else { continue };

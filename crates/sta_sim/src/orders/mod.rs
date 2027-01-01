@@ -991,10 +991,38 @@ impl Sim {
             // tick. The distances that end a warp near its goal are measured to the real goal
             // (else the craft would leave warp before every aim point); the heading is still
             // tested against the aim, which is where the craft flies.
-            let real = crate::nav::warp_routing(self.content.as_deref(), u)
+            let routing = crate::nav::warp_routing(self.content.as_deref(), u);
+            let real = routing
                 .then(|| routed.iter().chain(detoured).find(|(other, _)| *other == id).map(|(_, t)| *t))
                 .flatten();
             let to_goal = real.map_or(to_aim, |t| approach::warp_leg(u, t).0);
+            // A follower in formation steers at its place beside the leader's aim point, which on the leader's
+            // way round something is only its next sight point: while the leader flies such a point, the
+            // follower's warp ends no earlier than its leader's would (STA64's own; groups stay together).
+            let to_goal = routing
+                .then(|| self.groups.of_entity(id).filter(|_| self.is_formation_follower_following(id)))
+                .flatten()
+                .and_then(|g| {
+                    let leader = self.units.get(g.leader)?;
+                    let (_, goal) = routed.iter().chain(detoured).find(|(other, _)| *other == g.leader)?;
+                    Some(to_goal.max(approach::warp_leg(leader, *goal).0))
+                })
+                .unwrap_or(to_goal);
+            // A follower in a group move flies its leader's route shifted by its slot: the points on the way are
+            // no goals, so its warp ends by the way left to the last of them, as its leader's does by the way
+            // to its goal (STA64's own).
+            let to_goal = match self.movement.course(id).filter(|c| routing && !c.waypoints.is_empty()) {
+                Some(course) if self.groups.of_entity(id).is_some_and(|g| g.mode == crate::command::MoveMode::Group && g.leader != id) => {
+                    let mut from = real.unwrap_or(goal);
+                    let mut rest = to_goal;
+                    for next in &course.waypoints {
+                        rest = rest + crate::group::formation_move::flat_dist_xz(from, *next);
+                        from = *next;
+                    }
+                    rest
+                }
+                _ => to_goal,
+            };
             let phase = self.approach_warp.phase(id);
             let was = self.approach_warp.contains(id);
             let shape = self.warp_shape_on(u);
