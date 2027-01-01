@@ -1125,8 +1125,8 @@ impl SkirmishController {
         // A station's distress call forces the whole pass, matching included, on the next AI step
         // (read from the executable, static).
         let forced = self.forced_now(view.clock);
-        let planning = map_pass_due(view.clock, period, seat) || forced;
-        let matching = matching_due(view.clock, period, seat) || forced;
+        let planning = map_pass_due(self.strategy_clock(view.clock), period, seat) || forced;
+        let matching = matching_due(self.strategy_clock(view.clock), period, seat) || forced;
         let mut made = Vec::new();
         if !(planning || matching) {
             return (false, made);

@@ -1222,6 +1222,7 @@ impl ActiveMission {
         // requests are applied here, once, before any seat thinks (sta_ai::mission docs).
         let ai_requests = self.runtime.take_ai_requests();
         self.ai_hub.submit_requests(ai_requests.iter().cloned());
+        self.ai_hub.submit_orders(&commands);
         for ai in &mut self.ai_seats {
             ai.think(&view, &self.events, &mut commands);
         }

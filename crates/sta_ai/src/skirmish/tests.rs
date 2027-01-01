@@ -258,8 +258,8 @@ fn armada_one_strategy_uses_the_game_clock_and_staggers_teams_after_reset() {
     let config = |seat| SkirmishConfig::from_setup(&setup, seat).unwrap().with_aip(&aip);
     let mut first = SkirmishController::new(config(P0));
     let mut second = SkirmishController::new(config(P1));
-    assert!(first.reset_a1_strategy_cycle(11));
-    assert!(second.reset_a1_strategy_cycle(11));
+    assert!(first.reset_strategy_cycle(11));
+    assert!(second.reset_strategy_cycle(11));
     let mut view = (*Sim::from_setup(&setup).view()).clone();
     view.tick = 53;
     view.clock = 12;

@@ -32,3 +32,8 @@ fn the_armada_two_family_takes_its_freighters_from_the_build_list() {
 fn the_armada_two_family_flags_the_computers_special_forces() {
     assert_eq!(games(flags_its_special_forces), [Fo4, FleetOps4, Fo3, Sta2Classic]);
 }
+
+#[test]
+fn the_armada_two_familys_scripts_order_after_the_computer_player() {
+    assert_eq!(games(a_scripts_order_stands), [Fo4, FleetOps4, Fo3, Sta2Classic]);
+}

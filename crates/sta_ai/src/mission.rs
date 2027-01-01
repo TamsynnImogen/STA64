@@ -47,9 +47,17 @@
 //!   rules (`sta_sim::ai_team`).
 //! - `Replan` (`ResetStrategyCycle`): timing only. Armada I plans with an
 //!   authored `recompute_strategy_period` restart their game-clock cycle and
-//!   stagger strategic evaluations by team. Other seats plan on their next
-//!   think instead of waiting for the next period tick. Unloaded and disabled
-//!   seats defer strategic work until they can plan again.
+//!   stagger strategic evaluations by team. In the Armada II family the one
+//!   cycle count of all teams starts again at 0 with the next AI step, so each
+//!   team's map, goal and matching passes fall on its own slots from there;
+//!   nobody plans at once, and a seat that is off or has no plan is on the new
+//!   count too (read from the executable, static). Other seats plan on their
+//!   next think instead of waiting for the next period tick; unloaded and
+//!   disabled ones defer that until they can plan again.
+//! - Orders a script gives to a seat's ships ([`MissionAiHub::submit_orders`]): the
+//!   Armada II family's engines run the computer players before the mission's script in
+//!   every update, and a craft takes the last order it got. The seats think after the script
+//!   here, so what they order a ship the script ordered in the same tick is left out.
 //!
 //! What a loaded seat does: enabled, as before; disabled, only the unit-level
 //! part (point defence, [`crate::skirmish::Think::UnitsOnly`]) and it still
@@ -100,13 +108,13 @@
 //! and the AI's emitted commands on every tick. Ordinary replays still use the
 //! recorded commands alone. Network peers run neither the AI nor the script.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use sta_content::Aip;
-use sta_core::{Fixed, PlayerId};
+use sta_core::{EntityId, Fixed, PlayerId};
 use sta_sim::SimEvent;
-use sta_sim::command::Command;
+use sta_sim::command::{Command, CommandKind};
 use sta_sim::setup::{Controller, GameSetup};
 use sta_sim::view::WorldView;
 
@@ -213,6 +221,8 @@ struct Seat {
     /// Plans loaded since the seat last thought, in order.
     plans: Vec<Arc<Aip>>,
     replan: bool,
+    /// Ships a script ordered this tick ([`MissionAiHub::submit_orders`]), ascending.
+    ordered: BTreeSet<EntityId>,
     distress_range: Option<Fixed>,
     /// A script set the seat's lobby kind to human ([`AiRequest::SeatAi`] with false): the
     /// flag-back no longer applies to it.
@@ -310,6 +320,21 @@ impl MissionAiHub {
         }
     }
 
+    /// The script's commands of this tick, given before any seat thinks: each seat leaves out its own orders to the
+    /// ships in them (module docs).
+    pub fn submit_orders(&self, commands: &[Command]) {
+        let mut s = lock(&self.shared);
+        for seat in s.seats.values_mut() {
+            seat.ordered.clear();
+        }
+        for command in commands {
+            let (Some(seat), CommandKind::Order(order)) = (s.seats.get_mut(&command.player), &command.kind) else { continue };
+            if let Some(units) = order.clone().unit_list_mut() {
+                seat.ordered.extend(units.iter().copied());
+            }
+        }
+    }
+
     /// Whether `seat` has an AI team here (`AI::IsAITeam`).
     pub fn is_ai(&self, seat: PlayerId) -> bool {
         lock(&self.shared).seats.get(&seat).and_then(|s| s.flags).is_some_and(|f| f.ai)
@@ -391,12 +416,13 @@ impl ScriptedAi {
 
     /// Take what the hub holds for the seat: plans (overlaid in order), the replan flag, and the
     /// flags as they stand.
-    fn take_requests(&mut self) -> (Flags, bool) {
+    fn take_requests(&mut self) -> (Flags, bool, BTreeSet<EntityId>) {
         let mut s = lock(&self.hub.shared);
         let off = Flags { ai: false, enabled: false };
-        let Some(seat) = s.seats.get_mut(&self.seat) else { return (off, false) };
+        let Some(seat) = s.seats.get_mut(&self.seat) else { return (off, false, BTreeSet::new()) };
         let plans = std::mem::take(&mut seat.plans);
         let replan = std::mem::take(&mut seat.replan);
+        let ordered = std::mem::take(&mut seat.ordered);
         let distress_range = seat.distress_range.take();
         let flags = seat.flags.unwrap_or(off);
         drop(s);
@@ -408,23 +434,49 @@ impl ScriptedAi {
             self.ai.set_params(self.params.clone());
             self.loaded = true;
         }
-        (flags, replan)
+        (flags, replan, ordered)
+    }
+
+    /// Take the ships of `ordered` out of the orders in `out[from..]` (module docs).
+    fn leave_to_the_script(&self, ordered: &BTreeSet<EntityId>, from: usize, out: &mut Vec<Command>) {
+        if ordered.is_empty() || !self.ai.a_scripts_order_stands() {
+            return;
+        }
+        let mine = out.split_off(from);
+        out.extend(mine.into_iter().filter_map(|mut command| {
+            if let CommandKind::Order(order) = &mut command.kind
+                && let Some(units) = order.unit_list_mut()
+            {
+                let before = units.len();
+                units.retain(|id| !ordered.contains(id));
+                if units.is_empty() && before > 0 {
+                    return None;
+                }
+            }
+            Some(command)
+        }));
     }
 }
 
 impl Controller for ScriptedAi {
     fn think(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>) {
-        let (flags, replan) = self.take_requests();
-        let replan = std::mem::take(&mut self.replan) || replan;
+        let from = out.len();
+        let (flags, replan, ordered) = self.take_requests();
+        // The one cycle of the Armada II family's teams starts again whatever the seat's state.
+        let family_reset = replan && self.ai.shares_the_strategy_cycle();
+        let replan = std::mem::take(&mut self.replan) || replan && !family_reset;
         // A seat a script took off the AI (`SeatAi` false) is not an AI team: nothing runs for it,
         // and its plan no longer skips the replacement tech test.
         self.ai.report_plan_tech(flags.ai, out);
         if !flags.ai {
             self.replan = replan;
+            if family_reset {
+                self.ai.reset_strategy_cycle(view.clock);
+            }
             return;
         }
         let enabled = flags.enabled;
-        let immediate = replan && !self.ai.reset_a1_strategy_cycle(view.clock);
+        let immediate = replan && !self.ai.reset_strategy_cycle(view.clock);
         if self.loaded {
             let mode = match (enabled, immediate) {
                 (false, _) => Think::UnitsOnly,
@@ -440,6 +492,10 @@ impl Controller for ScriptedAi {
             self.ai.idle_colony_ships(view, out);
         }
         self.ai.answer_distress(view, events, out);
+        if family_reset {
+            self.ai.reset_strategy_cycle(view.clock);
+        }
+        self.leave_to_the_script(&ordered, from, out);
     }
 }
 

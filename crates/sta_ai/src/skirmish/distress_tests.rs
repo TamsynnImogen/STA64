@@ -327,6 +327,10 @@ fn a_map_pass_is_reported_where_a_weapon_is_aimed_at_the_threat_peak() {
         };
         assert_eq!(passes(&mut ai, slot), usize::from(reports));
         assert_eq!(passes(&mut ai, 2 * slot), 0);
+        // A strategy reset in step 2: step 3 is step 0 of the cycle, and the team's slot is the step after it.
+        let mut reset = controller(&db, Difficulty::Hard, true);
+        assert!(reset.reset_strategy_cycle(2 * slot + 1));
+        assert_eq!([3, 4, 5].map(|step| passes(&mut reset, step * slot)), [0, usize::from(reports), 0]);
         answered(&mut ai, &view(&db, 2 * slot, &field()), &[hit(STATION)]);
         assert_eq!(passes(&mut ai, 3 * slot), usize::from(reports), "forced");
     }
