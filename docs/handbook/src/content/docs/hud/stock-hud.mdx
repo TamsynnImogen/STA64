@@ -132,7 +132,10 @@ draws one piece per index below its `<panel>Size` (default zero), each from
 sprite `<configured name>.<n>` and layout key `<panel>_<n>`; zero does not mean
 one full-panel sprite. Info panels have three variants: 0 for no selection, 1
 for a single object or a group up to eight, 2 for a builder display or a larger
-group. A builder display leaves out the race icon (`infoSingleRaceIconArea`,
+group. In the Armada II family only an object of class `shipyard` or `starbase` has the builder display
+(`infoBuild...`), whoever owns it and whether or not it builds. Planets, research stations, module yards and
+all other objects use the single display (`infoSingle...`, `infoSystem...`), also when they have `buildItem` keys.
+A builder display leaves out the race icon (`infoSingleRaceIconArea`,
 `infoSingleRaceIconDisplayArea`) while the builder's queue holds as many items as the card has queue slots; in Roots a
 class with `percentNebulaWarn = 0` keeps it. Six resource ids (numbered 0 to 5,
 in the order of the game's resource list) take a rectangle `resource_<id>` unless the flag
@@ -1037,6 +1040,8 @@ For four separate directional pictures, each SPR frame represents a 128-unit
 canvas. The HUD samples the top strip of `dsb`, the right strip of `dsr`,
 the bottom strip of `dsf` and the left strip of `dsl`. The track and the
 charged part use the same strip even when the frame shares an atlas with other art.
+The strips are 20 units deep and 76 long, centred on each edge: art outside them is not drawn, so an arc
+that reaches further inwards or towards the corners ends in a straight cut.
 
 The per-facing GUI area takes priority over the unit's `forwardShieldPos`,
 `aftShieldPos`, `portShieldPos` or `starboardShieldPos`. The latter are
