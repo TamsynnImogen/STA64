@@ -180,8 +180,12 @@ fn a_text_wider_than_its_row_is_drawn_smaller_from_its_left_edge() {
 
 #[test]
 fn every_list_row_fits_its_text() {
+    // The gallery shows the scrolling list; the plain one is the menus' own.
     let mut app = app();
+    let gallery = count::<ListItem>(&mut app);
+    app.world_mut().spawn(list(&Theme::default(), &["one", "two"], None));
     let rows = count::<ListItem>(&mut app);
+    assert_eq!(rows, gallery + 2);
     let fitted = app.world_mut().query_filtered::<(), (With<ListItem>, With<FitWidth>)>().iter(app.world()).count();
     assert_eq!(fitted, rows);
 }

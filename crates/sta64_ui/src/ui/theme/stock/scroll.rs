@@ -52,6 +52,7 @@ pub fn scroll_list(theme: &Theme, items: &[&str], selected: Option<usize>, rows:
         .map(|(i, s)| {
             (
                 ListItem(i),
+                crate::ui::theme::FitWidth,
                 WidgetState::Normal,
                 Node {
                     height: Val::Px(h),
@@ -89,7 +90,7 @@ pub fn scroll_list(theme: &Theme, items: &[&str], selected: Option<usize>, rows:
             flex_direction: FlexDirection::Column,
             flex_shrink: 0.0,
             height: Val::Px(h * shown as f32),
-            overflow: Overflow::scroll_y(),
+            overflow: Overflow { x: OverflowAxis::Clip, y: OverflowAxis::Scroll },
             ..default()
         },
         BackgroundColor(theme.track),
