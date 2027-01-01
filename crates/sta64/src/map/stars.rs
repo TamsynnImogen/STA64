@@ -103,7 +103,7 @@ pub(super) fn apply_script_stars(
     };
     let cfg = sta_content::layered::cfg_h(loader.vfs, "ART_CFG.h");
     for (root, mut shell) in &mut shells {
-        if !shell.profile.is_armada2() {
+        if !super::rules::scripts_replace_the_stars(shell.profile) {
             continue;
         }
         let Some(entries) = space::star_entries(shell.profile, Some(&odf), cfg.as_ref()) else { continue };
