@@ -246,9 +246,13 @@ pub fn run(mut cfg: LaunchConfig) {
     );
 
     let mut app = App::new();
-    // The game itself: a command that fails is logged and the match goes on. The headless mission
-    // render is a test run and keeps Bevy's rule, as the tests do.
-    if cfg.mission_render.is_none() {
+    // A player's session: a command that fails is logged and the match goes on. Automated runs
+    // (scripted playtests, frames, footage, STA64_AUTOMATED=1) keep Bevy's rule, as the tests do.
+    #[cfg(any(windows, target_os = "linux"))]
+    let player = maintenance::interactive(&cfg);
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let player = cfg.mission_render.is_none() && std::env::var_os("STA64_AUTOMATED").is_none();
+    if player {
         app.set_error_handler(command_errors::carry_on_after_a_failed_command);
     }
     let mut catalogue = map::Catalogue::with_report(report.clone());
