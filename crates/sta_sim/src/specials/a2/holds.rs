@@ -96,7 +96,7 @@ impl Specials {
             Status::Drain | Status::Remodulate | Status::Chant => true,
             Status::Stock(status) => matches!(status, stock::Status::Intel { .. }),
             Status::Fleet(status) => matches!(status,
-                fleet_ops4::Status::Drain { .. } | fleet_ops4::Status::Spy(_) | fleet_ops4::Status::Reveal),
+                fleet_ops4::Status::Drain { .. } | fleet_ops4::Status::Spy(_) | fleet_ops4::Status::Reveal(_)),
             _ => false,
         }
     }
@@ -113,7 +113,7 @@ impl Specials {
             "boost" => Status::Stock(stock::Status::Boost(0)),
             "fleet_drain" => Status::Fleet(fleet_ops4::Status::Drain { index: 0, per_second: Fixed::ONE }),
             "spy" => Status::Fleet(fleet_ops4::Status::Spy(PlayerId(1))),
-            "reveal" => Status::Fleet(fleet_ops4::Status::Reveal),
+            "reveal" => Status::Fleet(fleet_ops4::Status::Reveal(PlayerId(1))),
             "boarding" => Status::Boarding { size: Fixed::ONE, team: PlayerId(1) },
             "fleet_boarding" => Status::Fleet(fleet_ops4::Status::Boarding { team: PlayerId(1), size: Fixed::ONE }),
             "repair" => Status::Fleet(fleet_ops4::Status::Repair),

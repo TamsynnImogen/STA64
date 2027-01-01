@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use sta_content::{A2Effect, A2SpecialDef, ContentDb, Lookup, UnitDef, WeaponDef, def::{FleetCloak, FleetSpecial, FleetSpecialKind}};
+use sta_content::weapon::OrdnanceEffect;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, seconds_to_ticks};
 
 use super::super::hook_rules;
@@ -28,7 +29,9 @@ pub(super) enum Status {
     Repair,
     CloakControl,
     InitialCloak,
-    Reveal,
+    /// A cloak detector's shot by this team: the team and its confirmed allies see the craft fully cloaked too, where
+    /// the team's own sensors cover it (read from the hooks, static).
+    Reveal(PlayerId),
     ExtraCooldown,
     Ramming(EntityId),
     /// A `resourceweapon` with `oneTimeMode` on hardpoint `.0` that has made its one grant.
@@ -72,7 +75,9 @@ pub(super) fn valid(db: Option<&ContentDb>, weapon: ContentKey, status: Status) 
             Some(A2Effect::FleetOps(FleetSpecial { kind: FleetSpecialKind::CloakControl(_), .. })));
     }
     if status == Status::InitialCloak { return w.fleet_cloak.is_some(); }
-    if status == Status::Reveal { return w.fleet_cloak_reveal > 0; }
+    if let Status::Reveal(team) = status {
+        return team.is_player() && matches!(w.ordnance_effect, Some(OrdnanceEffect::RevealCloak { .. }));
+    }
     if status == Status::GrantRunning { return w.unordered_regeneration.is_some(); }
     if let Status::GrantCycle(progress) = status { return progress.fits(db, w); }
     if status == Status::ExtraCooldown { return crate::combat::weapons::attacks_units(w); }
@@ -99,8 +104,17 @@ impl super::Specials {
         }
     }
 
-    pub(crate) fn fleet_cloak_reveals(&self, tick: Tick) -> impl Iterator<Item = EntityId> + '_ {
-        self.a2.effects.iter().filter(move |e| e.status == A2Status::Fleet(Status::Reveal) && e.until > tick).map(|e| e.target)
+    /// The craft cloak detectors have marked, each with the team that did.
+    pub(crate) fn fleet_cloak_reveals(&self, tick: Tick) -> impl Iterator<Item = (EntityId, PlayerId)> + '_ {
+        self.a2.effects.iter().filter_map(move |e| match e.status {
+            A2Status::Fleet(Status::Reveal(team)) if e.until > tick => Some((e.target, team)),
+            _ => None,
+        })
+    }
+
+    /// `team`'s cloak detector, the shot of `source`, has reached `target`.
+    pub(in crate::specials) fn reveal_cloak(&mut self, target: EntityId, source: EntityId, team: PlayerId, weapon: ContentKey, until: Tick) {
+        self.a2.record_effect(Effect { source, target, weapon, status: A2Status::Fleet(Status::Reveal(team)), until });
     }
 
     pub(crate) fn fleet_extra_weapons(&self, target: EntityId, now: Tick) -> impl Iterator<Item = ContentKey> + '_ {
@@ -451,7 +465,7 @@ impl Sim {
         if !hook_rules::has_the_hooks_weapons(db.profile()) { return; }
         let hits: Vec<_> = self.events[from..].iter().filter_map(|event| match *event {
             SimEvent::Hit { by: source, target, weapon, .. } if db.weapon(weapon).is_some_and(|w|
-                w.fleet_cloak_reveal > 0 || w.uni_ordnance.as_deref().is_some_and(|r| r.rolls > 0)) => Some((source, target, weapon)),
+                w.uni_ordnance.as_deref().is_some_and(|r| r.rolls > 0)) => Some((source, target, weapon)),
             _ => None,
         }).collect();
         for (source, target, weapon) in hits {
@@ -462,10 +476,6 @@ impl Sim {
             }).map(|u| u.def) else { continue };
             let Some(name) = db.name(ship_def) else { continue };
             let w = db.weapon(weapon).expect("filtered ordnance hit");
-            if w.fleet_cloak_reveal > 0 {
-                self.specials.a2.record_effect(Effect { source, target, weapon, status: A2Status::Fleet(Status::Reveal),
-                    until: self.clock.saturating_add(w.fleet_cloak_reveal) });
-            }
             let Some(rule) = w.uni_ordnance.as_deref() else { continue };
             let chances = rule.effects.each_ref().map(|(chance, _)| for_target(chance, name));
             let mut counts = [0u16; 11];

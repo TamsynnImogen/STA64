@@ -25,7 +25,8 @@
 //! - A live probe torpedo's scanner sees for its owner as a craft's sensors do
 //!   ([`crate::specials::probe`]).
 //! - Cloaked entities require a researched Armada I tachyon detector, a Roots probe that detects
-//!   cloaks, or shared allied sight.
+//!   cloaks, or shared allied sight. A Fleet Operations cloak detector (`cloakdetector`) marks its target for a
+//!   while: its team's own sensors then see it cloaked too (read from the hooks, static).
 //! - An object with `clearsFog = 0` (Fleet Operations hooks) sees nothing, but uncovers explored ground
 //!   ([`SightMap::explored`]).
 //! - A station under construction sees and explores nothing: until it is finished the originals keep a
@@ -242,7 +243,7 @@ struct Seer {
 /// the default without one), the [`range_override`] of its sensor system (failed, switched off
 /// or held on this tick), its owner's sensor upgrades, its class radius against the map's size, and for one that sees at all the
 /// detector test (hull, construction state, its weapons' definitions and research). Of the
-/// seats: their order, who is a confirmed ally of whom (teams and mission relations), whose sight
+/// running marks of cloak detectors: the craft and the team. Of the seats: their order, who is a confirmed ally of whom (teams and mission relations), whose sight
 /// each seat shares through a running starbase capture view, and the entities whose sight each
 /// seat borrows through a stock intel effect on this tick.
 /// Nothing else is read: not the fog a client draws, no nebula, no mission switch, no dying or
@@ -258,6 +259,9 @@ pub(crate) struct Inputs {
     /// `intel[p]`: the ids, ascending, of the entities whose sensors seat `p` uses as its own
     /// through a stock intel effect (on one target, or on the target's whole fleet).
     intel: Vec<Vec<EntityId>>,
+    /// The entities cloak detectors have marked and the teams that did ([`Specials::fleet_cloak_reveals`]), ascending.
+    /// Only the marking team's own sensors see through the cloak.
+    revealed: Vec<(EntityId, PlayerId)>,
     /// The live probe torpedoes' scanners, in launch order ([`crate::specials::probe`]): each sees for
     /// its owner as a craft's sensors do.
     eyes: Vec<crate::specials::probe::Eye>,
@@ -268,6 +272,7 @@ impl Inputs {
         let upgrades = content.map(|db| crate::ship_upgrades::ShipUpgrades::collect(db, units));
         let mut revealed: Vec<_> = specials.fleet_cloak_reveals(tick).collect();
         revealed.sort_unstable();
+        revealed.dedup();
         let seers = units
             .iter()
             .map(|e| {
@@ -283,7 +288,7 @@ impl Inputs {
                 };
                 let shown_to_owner = def.is_none_or(|(_, def)| def.clears_fog);
                 let detector = range > Fixed::ZERO && content.is_some_and(|db| crate::specials::Specials::a1_detector(db, units, dip, e));
-                let cloaked = e.flags.contains(UnitFlags::CLOAKED) && revealed.binary_search(&e.id).is_err();
+                let cloaked = e.flags.contains(UnitFlags::CLOAKED);
                 // A cloaked one goes by its middle, also while something reveals it.
                 let edge = if e.flags.contains(UnitFlags::CLOAKED) { None } else { content.zip(bounds).and_then(|(db, bounds)| edge_radius(db, db.unit(e.def)?, bounds)) };
                 Seer { id: e.id, owner: e.owner, pos: e.pos, cloaked, range, explores, shown_to_owner, edge: edge.unwrap_or(Fixed::ZERO), detector }
@@ -317,7 +322,7 @@ impl Inputs {
                 ids
             })
             .collect();
-        Inputs { seers, players, allies, intel, eyes: specials.probe_eyes(content) }
+        Inputs { seers, players, allies, intel, revealed, eyes: specials.probe_eyes(content) }
     }
 
     /// The discs of seat `q` that explore without clearing ([`SightMap::explored`]).
@@ -370,17 +375,18 @@ fn sight(inputs: &Inputs) -> Passes {
         .zip(&inputs.intel)
         .map(|(&owner, borrowed)| {
             let mut seen = vec![false; inputs.seers.len()];
+            let plain = |j: usize| !inputs.seers[j].cloaked || inputs.revealed.binary_search(&(inputs.seers[j].id, owner)).is_ok();
             for (i, e) in inputs.seers.iter().enumerate().filter(|(_, e)| e.owner == owner || borrowed.binary_search(&e.id).is_ok()) {
                 seen[i] |= e.shown_to_owner;
                 if e.range > Fixed::ZERO {
                     for j in in_reach(e.pos, e.range) {
-                        seen[j] |= e.detector || !inputs.seers[j].cloaked;
+                        seen[j] |= e.detector || plain(j);
                     }
                 }
             }
             for eye in inputs.eyes.iter().filter(|eye| eye.owner == owner && eye.range > Fixed::ZERO) {
                 for j in in_reach(eye.pos, eye.range) {
-                    seen[j] |= eye.sees_cloaked || !inputs.seers[j].cloaked;
+                    seen[j] |= eye.sees_cloaked || plain(j);
                 }
             }
             seen
