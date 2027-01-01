@@ -65,9 +65,12 @@ fn a_freighter_mines_every_moon_kind_a_map_places() {
         }
     }
     assert!(!moons.is_empty(), "the map places resource moons");
-    // A freighter and a station of one race.
-    let miner = db.units().find(|u| u.mines() && u.movement.max_speed > Fixed::ZERO && u.race != "norace" && u.odf.ends_with("miner")).or_else(|| db.units().find(|u| u.mines() && u.movement.max_speed > Fixed::ZERO)).expect("a miner").key;
-    let station = db.units().find(|u| u.race == db.unit(miner).unwrap().race && EntityKind::of_def(u) == EntityKind::Station && u.movement.max_speed == Fixed::ZERO).expect("a station of that race").key;
+    // A freighter and a station of one race. Not every race that has a freighter has a station.
+    let station_of = |race: &str| db.units().find(|u| u.race == race && EntityKind::of_def(u) == EntityKind::Station && u.movement.max_speed == Fixed::ZERO);
+    let mut miners: Vec<_> = db.units().filter(|u| u.mines() && u.movement.max_speed > Fixed::ZERO).collect();
+    miners.sort_by_key(|u| !(u.race != "norace" && u.odf.ends_with("miner")));
+    let races: Vec<&str> = miners.iter().map(|u| u.race.as_str()).collect();
+    let (miner, station) = miners.iter().find_map(|m| Some((m.key, station_of(&m.race)?.key))).unwrap_or_else(|| panic!("no race of {races:?} has a station"));
     let mut failed = Vec::new();
     for (odf, pos, node) in &moons {
         let node = *node;

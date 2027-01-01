@@ -5,7 +5,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/run-gated-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 export TMPDIR="$tmp"
-mkdir -p "$tmp/tools" "$tmp/install" "$tmp/crates/sta_fake/src" "$tmp/crates/sta_fake/tests"
+mkdir -p "$tmp/tools" "$tmp/install/BZN" "$tmp/crates/sta_fake/src" "$tmp/crates/sta_fake/tests"
 cp "$here/run-gated" "$here/gated_tests.py" "$tmp/tools/"
 # Gated tests under other names: by a helper of another file, and in an integration test whose file says "install".
 cat > "$tmp/crates/sta_fake/src/helpers.rs" <<'RUST'
@@ -121,7 +121,7 @@ for form in light client; do
   if [ "$form" = client ]; then
     [[ "$made" == *"-p sta64 "* && "$made" != *--workspace* && "$made" != *STA64_TEST_INSTALL* ]]
   else
-    [[ "$made" == *"--exclude sta64 "* && "$made" == *STA64_TEST_INSTALL* ]]
+    [[ "$made" == *"--exclude sta64 "* && "$made" == *STA64_TEST_INSTALL* && "$made" == *STA64_TEST_BMP_DIRS*"$tmp/install"* && "$made" == *STA64_TEST_BZN_DIRS*"$tmp/install/BZN"* ]]
   fi || { echo "wrong crates or variables ($form): $made" >&2; exit 1; }
   want=heavy; [ "$form" = light ] && want=light
   if ! grep -Eq "^class: +$want$" <<< "$said"; then

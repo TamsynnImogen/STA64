@@ -27,6 +27,7 @@
 # unset and the group's own are given in cargo's forced `env` form, so only that group's variables are in effect.
 # Without --client a group also sets the old general STA64_TEST_INSTALL (and, for mod-family, STA64_TEST_MOD) to its
 # install: many tests of the light crates still read those, and return without a word when they are unset.
+# It also gives the tests that walk folders theirs: STA64_TEST_BMP_DIRS (the install), STA64_TEST_BZN_DIRS (its maps).
 # STA64_AGENT_CARGO names another cargo wrapper to use (a machine's own copy of tools/agent-cargo; it must know --light).
 # An #[ignore]d test is not run.
 set -u
@@ -176,6 +177,12 @@ for g in "${selected[@]}"; do
     config+=(--config "env.STA64_TEST_INSTALL.value=\"$path\"" --config 'env.STA64_TEST_INSTALL.force=true')
     mod=""; [ "$g" = mod-family ] && mod="${val[STA64_TEST_ROOTS_MOD]:-}"
     [ -n "$mod" ] && config+=(--config "env.STA64_TEST_MOD.value=\"$mod\"" --config 'env.STA64_TEST_MOD.force=true')
+  fi
+  # The readers of pictures and maps walk folders: the install, and its map folder whatever its case.
+  if [ $light -eq 1 ] && [ "$g" != together ]; then
+    config+=(--config "env.STA64_TEST_BMP_DIRS.value=\"$path\"" --config 'env.STA64_TEST_BMP_DIRS.force=true')
+    maps="$(find -L "$path" -mindepth 1 -maxdepth 1 -type d -iname bzn | paste -sd :)"
+    [ -n "$maps" ] && config+=(--config "env.STA64_TEST_BZN_DIRS.value=\"$maps\"" --config 'env.STA64_TEST_BZN_DIRS.force=true')
   fi
   if [ $gpu -eq 1 ]; then
     config+=(--config 'env.STA64_GPU_TESTS.value="1"' --config 'env.STA64_GPU_TESTS.force=true')
