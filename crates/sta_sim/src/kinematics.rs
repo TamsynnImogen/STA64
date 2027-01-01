@@ -652,25 +652,29 @@ fn drifts(db: Option<&sta_content::ContentDb>, u: &Unit) -> bool {
         && db.is_some_and(|db| db.unit(u.def).map_or(db.features(), |d| db.unit_features(d)).engines_off_drift)
 }
 
-/// One tick of drifting for a craft that is not under power, the one function for a craft
-/// coasting with its engines off and for a dying craft: straight on along the heading at the
-/// present speed, which then falls by [`DRIFT_DECAY`]. No turn and no power: the heading is
-/// left as it is (a spin a script gave an engines-off craft is `step_drifting_spin`'s,
-/// unchanged) and nothing steers towards a target; a coasting craft keeps its target for when
-/// its engines return.
+/// One tick of a craft coasting with its engines off ([`drift`]). A spin a script gave it is
+/// `step_drifting_spin`'s, unchanged, and it keeps its target for when its engines return.
 ///
 /// A craft that was at warp is first brought down to its impulse speed and drifts from there
 /// (measured for engines going off: the normal warp exit on the next tick, then the drift).
 /// Under `warp_shape` the caller adds the exit's forward shift ([`leave_step`]); without it the
 /// drop is all there is.
+pub(crate) fn coast(u: &mut Unit) {
+    u.speed = u.speed.min(u.stats.max_speed);
+    drift(u);
+}
+
+/// One tick of drifting for a craft that is not under power, the one function for a craft
+/// coasting with its engines off and for a dying craft: straight on along the heading at the
+/// present speed, which then falls by [`DRIFT_DECAY`]. No turn and no power: the heading is
+/// left as it is and nothing steers towards a target.
 ///
 /// The map's edge needs nothing here: the confinement that holds every unit on the map holds a
 /// drifting craft too (the caller applies it to this step's result).
-pub(crate) fn coast(u: &mut Unit) {
+pub(crate) fn drift(u: &mut Unit) {
     let hz = Fixed::from_int(TICK_HZ as i32);
     // A Borg craft drifts along its velocity.
     let dir = borg::travel_dir(u);
-    u.speed = u.speed.min(u.stats.max_speed);
     u.pos.x = u.pos.x + dir.0 * u.speed / hz;
     u.pos.z = u.pos.z + dir.1 * u.speed / hz;
     u.speed = u.speed - u.speed * DRIFT_DECAY / hz;
@@ -807,8 +811,8 @@ impl Sim {
                 !db.profile().is_armada2()
                     || db.unit(u.def).is_some_and(|d| d.movement.control == sta_content::FlightControl::Hover)
             });
-            // The chant changes no turn rate in any game (`TurnModifier` has no effect, read from the
-            // executable, static).
+            // The chant changes no turn rate in any game (`TurnModifier` is no factor; read from the executables,
+            // static).
             if let Some(sta_content::A2Effect::DeathChant { speed, .. }) =
                 db.filter(|_| chant_speed).and_then(|db| self.specials.a2_chant(db, u.id, self.clock))
             {

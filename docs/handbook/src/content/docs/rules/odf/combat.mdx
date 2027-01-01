@@ -18,6 +18,8 @@ sources:
   - crates/sta64_ui/src/ui/hud/model.rs
   - crates/sta64_ui/src/ui/hud/model/grid.rs
   - crates/sta_content/src/explosion.rs
+  - crates/sta_content/src/explosion_object.rs
+  - crates/sta_sim/src/combat/death_rings.rs
   - crates/sta64_render/src/render/fx/stock_explosions.rs
   - crates/sta64_render/src/render/fx/stock_rumble.rs
   - crates/sta_content/src/explosion_object.rs
@@ -239,7 +241,8 @@ models and an always-visible outline have their own lifetimes.
 
 A unit's `fireball` names an explosion ODF; its `shockwave` names the ring that
 follows. In Armada II and Fleet Operations both are sized by the object's class radius
-(see [Firing reach](#firing-reach)), so `shieldPad` changes them too. A ship, station or other craft whose ODF (with its `#include`s) leaves
+(see [Firing reach](#firing-reach)), so `shieldPad` changes them too, and the
+ring hurts what it passes: give it a `damageBase` of 0 for a harmless one. A ship, station or other craft whose ODF (with its `#include`s) leaves
 `fireball` out dies with the game's own default explosion, as in every original
 game; set `fireball = "null"` for none. A key the explosion or shockwave ODF
 (with its `#include`s) leaves out
@@ -277,11 +280,16 @@ self-destruct explosion cannot be resolved. Native keeps its explicit choices.
 In Armada II and every Fleet Operations build the same `selfDestruct`
 explosion also goes off when a freighter explodes with latinum aboard, and a
 mine array sets it off on its target. A `selfDestruct` that names a shockwave
-ODF directly is the blast itself (STA64 draws it as a plain fireball for now).
-Who is credited with the ring's kills follows the original: set
-`blameTheExploder = 1` on the self-destruct explosion to credit the craft that
-blew up; without it the kills name no killer. A unit's death `fireball` and a
-mine array's blast never credit anyone. Armada I does not read the key.
+ODF directly is the blast itself, drawn as its ring with no fireball. A mine
+array and a freighter whose load can explode use the default explosion too when
+they omit the key.
+
+Who is credited with a ring's kills follows the original. Set
+`blameTheExploder = 1` on the `selfDestruct` explosion to credit the craft that
+blew up, or `blameTheShooter = 1` to credit the last craft that hit it. Without
+either, and always for the ring of a death `fireball` or a mine array, the kill
+goes to the last craft that hit the victim, and to nobody if there was none.
+Armada I does not read these keys, and its death rings do no damage in STA64.
 
 Every explosion object, a shockwave ring included, plays its `explSound` once,
 as a 3D sound at the explosion, when it is made: for a unit's death, a weapon
@@ -291,8 +299,8 @@ that limit; a longer name is cut and the cut name is looked up, so it
 silently finds nothing. Native uses the whole name. A missing file is silent. An omitted
 key inherits the parent class's value. Under the Fleet Operations profiles a
 `rumbleexplode` explosion sounds the same way, once, on its first moment. STA64
-does not make the explosions of mines, the omega weapon or the latinum blast
-yet, so an `explSound` on those stays silent.
+does not make the explosion of the omega weapon yet, so an `explSound` on that
+stays silent.
 
 Artillery ordnance (`classLabel = "artillery"`) fired at a location makes its
 `objectName` explosion where it lands, with `blastRadius`, in Armada I, Armada

@@ -128,6 +128,7 @@ pub use def::PitchServo;
 pub use def::RepairDef;
 pub use def::ResourceWeaponDef;
 pub use def::SelfDestructBlast;
+pub use explosion_object::DeathRing;
 pub use def::Wreckage;
 pub use def::ShieldDef;
 pub use def::SmoothAttitude;

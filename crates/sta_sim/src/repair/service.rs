@@ -94,7 +94,9 @@ pub struct Repairs {
     motions: Vec<(EntityId, EntityId, DockMotion)>,
     priority: Vec<EntityId>,
     /// The yards a computer's ship did not get to, with where and when that was, ascending by ship and yard
-    /// ([`Sim::end_repair_trip`]).
+    /// ([`Sim::end_repair_trip`]). Saved, and in the digest beside the lines once any exists
+    /// ([`Repairs::hash_unreached`]): a row decides for two minutes which yard the ship goes to and whether it
+    /// retreats at all, long after the positions it was made from.
     unreached: Vec<Unreached>,
 }
 
@@ -296,6 +298,23 @@ impl Repairs {
         true
     }
 
+    /// The yards given up, for the digest; nothing while there are none, so other worlds hash as before.
+    pub(crate) fn hash_unreached(&self, h: &mut Fnv) {
+        if self.unreached.is_empty() {
+            return;
+        }
+        h.str("unreached-yards-v1");
+        h.u64(self.unreached.len() as u64);
+        for &(ship, yard, at, since) in &self.unreached {
+            h.u64(u64::from(ship.0));
+            h.u64(u64::from(yard.0));
+            for part in [at.x, at.y, at.z] {
+                h.fixed(part);
+            }
+            h.u64(since);
+        }
+    }
+
     fn push(&mut self, yard: EntityId, ship: EntityId) {
         self.end(ship);
         match self.queues.binary_search_by_key(&yard, |(y, _)| *y) {
@@ -451,12 +470,13 @@ impl Sim {
         })
     }
 
-    /// The yard a craft with no named one goes to, of those `open` to it.
+    /// The yard a craft with no named one goes to, of those `open` to it. A yard that is being recycled is not
+    /// chosen: it would be gone before the ship is done (STA64's own rule; not measured). A player may still name it.
     fn choose_yard(&self, db: &ContentDb, u: &Entity, open: impl Fn(EntityId) -> bool) -> Option<EntityId> {
         let candidates: Vec<YardCandidate> = self
             .units
             .iter()
-            .filter(|y| self.repair_yard_ok(db, y.id, u.owner) && open(y.id))
+            .filter(|y| self.repair_yard_ok(db, y.id, u.owner) && self.recycles.job_of(y.id).is_none() && open(y.id))
             .map(|y| YardCandidate {
                 id: y.id,
                 surface_distance: surface_gap(db, u, y),
@@ -588,6 +608,9 @@ impl Sim {
         // Also when no order sent it (a computer seat's retreat): a group must not follow its leader to the yard.
         self.leave_groups(&taken);
         for &id in &taken {
+            // Only for those the yard takes: a ship of the order that needs no repair goes on with its work.
+            self.recycles.end(id);
+            self.colonies.end_process(id, false);
             self.watchdog.remove(id);
             self.movement.clear_waypoints(id);
             let to = self.repairs.yard_of(id).and_then(|y| self.units.get(y)).map(|y| y.pos);
@@ -626,14 +649,17 @@ impl Sim {
             _ => return,
         };
         for &id in units {
-            // Steer to the new target only after clearing the hull. Otherwise
-            // collision resolution can eject a ship from inside the builder.
-            if matches!(self.repairs.motion(id), Some(DockMotion::Launching { .. } | DockMotion::Leaving)) {
-                continue;
-            }
             if self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
-                self.repairs.end(id);
+                self.leave_yard_line(id);
             }
+        }
+    }
+
+    /// A new order takes `id` out of its yard's line, unless it is on its way out of the yard already: it steers to
+    /// the new target only after clearing the hull, or collision resolution could eject it from inside the builder.
+    pub(crate) fn leave_yard_line(&mut self, id: EntityId) {
+        if !matches!(self.repairs.motion(id), Some(DockMotion::Launching { .. } | DockMotion::Leaving)) {
+            self.repairs.end(id);
         }
     }
 

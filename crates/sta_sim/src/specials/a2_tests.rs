@@ -2590,6 +2590,35 @@ fn held_special_unready_on_arrival_is_spent() {
     }
 }
 
+/// A special ordered out of reach replaces the caster's work like any other order, with or without `warpEnable`: a
+/// caster that was being recycled is not recycled on the way. Before: the order's own stop ran none of the hooks
+/// that end such work, and both went on.
+#[test]
+fn a_held_special_ends_the_casters_recycling() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for warp in [false, true] {
+            let mut caster = ship("caster", &["jammer"]);
+            caster.repair.recycles_in_place = Some(true);
+            caster.build.ticks = 3000;
+            let mut jammer = special("jammer", A2Effect::SensorJammer, A2Target::Entity, false);
+            jammer.base.warp_enable = Some(warp);
+            let db = ContentDb::builder().profile(profile).features(profile.features())
+                .unit(caster).unit(ship("target", &[]))
+                .weapon(jammer)
+                .build().unwrap();
+            let mut sim = setup(db);
+            let caster = spawn(&mut sim, "caster", 0, 0);
+            let target = spawn(&mut sim, "target", 1, 700);
+            let recycle = Order::Decommission { units: vec![caster], yard: None };
+            sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(recycle) }]);
+            assert!(sim.recycles.job_of(caster).is_some(), "{profile:?}: being recycled");
+            sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+            assert!(sim.scripted.a1_special_pending(caster), "{profile:?}, warp {warp}: held");
+            assert!(sim.recycles.job_of(caster).is_none(), "{profile:?}, warp {warp}: no longer recycled");
+        }
+    }
+}
+
 /// A held special whose trigger itself refuses (weapons switched off) is not spent on arrival:
 /// the engine's trigger returns false and the order is retried (read from the executable,
 /// static). Unreadiness alone (a running cooldown) spends it.

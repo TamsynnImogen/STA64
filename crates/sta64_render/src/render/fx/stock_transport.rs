@@ -1,5 +1,6 @@
-//! The Stock look's transporter effect (#1551 Armada I, #1790 the Armada II family): while a transport runs, an
-//! animated glow on the carrier and on the target. The gate is
+//! The Stock look's glow on an object: the transporter effect (#1551 Armada I, #1790 the Armada II family), an
+//! animated glow on the carrier and on the target while a transport runs, and the chant's glow on every craft an
+//! ordnance of the chant kind holds. The gate is
 //! [`Effect::SpecialWeapons`](crate::render::profile::Effect::SpecialWeapons), registered by `a1.rs`; the Refit look
 //! and the Native profile draw nothing here.
 //!
@@ -34,14 +35,24 @@
 //!   it, a running transport's glow included. There is no timer and no fade: a removed object takes its glow with it
 //!   at once. A script's transporter-effect request names only the object; in the Armada II family it fills the slot
 //!   with [`DEFAULT_TRANSPORT_SPRITE`] (read from the executable, static).
+//! - **Chant** (every original; read from the executables, static): a chant that starts on a craft fills the same slot
+//!   with the sprite node [`CHANT_NODE`], drawn at the size and place of the transporter glow, in the node's own
+//!   colour. Nothing else is asked: a derelict keeps it, and it shows whenever its craft is drawn (fog, cloak). Every
+//!   chant on a craft has its own time, and the end of any one of them empties the slot for good, so where two overlap
+//!   the glow goes with the first. In Roots a chant whose `TurnModifier` is exactly
+//!   [`ShotLook::CHANT_GLOW_OFF`](sta_content::def::ShotLook::CHANT_GLOW_OFF) fills nothing (its end still empties the
+//!   slot). Not copied: Roots lights such a chant too after a save is loaded.
+//!   A sprite table may define the node black, which draws nothing, or leave it out, which fills nothing.
 //! - **Whose race**: the carrier's current race (a script's set-race row, else its definition's).
 
 use bevy::prelude::*;
 use sta_assets::a2fmt::spr::{EmitterType, SpriteTable};
 use sta_assets::model::{Model, NodeKind};
+use sta_assets::spr_anim::{self, Value};
 use sta_content::race::DEFAULT_TRANSPORT_SPRITE;
 use sta_content::{ContentDb, ContentKey, Profile};
-use sta_sim::EntityId;
+use sta_sim::specials::{StatusKind, StatusView};
+use sta_sim::{EntityId, Tick};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::stock_shield_hits::database_radius;
@@ -54,7 +65,11 @@ use crate::sim_link::{ContentRes, SimLink};
 /// table may define it.
 pub const SPRITE: &str = "xtransport";
 
-/// The effect on one unit.
+/// The sprite node of the chant's glow (a lookup name of the originals; read from the executables, static). A mod's
+/// sprite table may define it.
+pub const CHANT_NODE: &str = "wdeathchant";
+
+/// The glow on one unit.
 #[derive(Component, Debug, Clone)]
 pub struct TransportGlow {
     pub unit: EntityId,
@@ -83,20 +98,33 @@ pub fn race_sprite(db: &ContentDb, race: &str) -> String {
     db.rules().race_boarding(race).transport_sprite.filter(|s| !s.trim().is_empty()).as_deref().unwrap_or(DEFAULT_TRANSPORT_SPRITE).trim().to_ascii_lowercase()
 }
 
-/// The objects whose single transporter-effect slot is full (#1700), each with the sprite of the transport that
-/// filled it (`None`: a script's request). The client's presentation consumer fills and clears it for the script's
-/// calls; [`update`] applies transports starting and ending and draws it.
+/// What filled an object's effect slot, which is what it draws.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Glow {
+    /// The engine's fixed transporter sprite: a script's request, and every transport of Armada I.
+    Fixed,
+    /// A transport of the Armada II family: the sprite of the carrier's race.
+    Race(String),
+    /// A chant: [`CHANT_NODE`].
+    Chant,
+}
+
+/// The objects whose single effect slot is full (#1700), each with what filled it. The client's presentation consumer
+/// fills and clears it for the script's calls; [`update`] applies transports and chants starting and ending and draws
+/// it.
 #[derive(Resource, Default, Debug)]
 pub struct TransporterSlots {
-    filled: BTreeMap<EntityId, Option<String>>,
+    filled: BTreeMap<EntityId, Glow>,
     /// The transports seen last frame, to find the ones that started or ended.
     running: BTreeSet<(EntityId, EntityId)>,
+    /// The chants seen last frame: the craft, the weapon and the end that names the chant.
+    chants: BTreeSet<(EntityId, ContentKey, Tick)>,
 }
 
 impl TransporterSlots {
     /// A fill request: does nothing when the slot is already full.
     pub fn add(&mut self, on: EntityId) {
-        self.filled.entry(on).or_insert(None);
+        self.filled.entry(on).or_insert(Glow::Fixed);
     }
     /// The script's removal: empties the slot whoever filled it.
     pub fn remove(&mut self, on: EntityId) {
@@ -105,29 +133,45 @@ impl TransporterSlots {
     pub fn ids(&self) -> impl Iterator<Item = EntityId> + '_ {
         self.filled.keys().copied()
     }
-    /// The sprite of the transport that filled `on`'s slot (`None`: empty, or filled by a script's request).
-    pub fn sprite(&self, on: EntityId) -> Option<&str> {
-        self.filled.get(&on)?.as_deref()
-    }
     /// Mission end, restart, quit or load: nothing carries over to the next match.
     pub fn clear(&mut self) {
         *self = Self::default();
     }
-    /// Apply the transports `rows` (`(carrier, target)`) that started or ended since the last call; `sprite` gives a
-    /// starting transport's sprite from its carrier.
-    fn follow(&mut self, rows: &[(EntityId, EntityId)], alive: impl Fn(EntityId) -> bool, sprite: impl Fn(EntityId) -> Option<String>) {
+    /// Apply the transports `rows` (`(carrier, target)`) that started or ended since the last call; `glow` gives what
+    /// a starting transport fills the slots with, from its carrier.
+    fn follow(&mut self, rows: &[(EntityId, EntityId)], alive: impl Fn(EntityId) -> bool, glow: impl Fn(EntityId) -> Glow) {
         let now: BTreeSet<_> = rows.iter().copied().collect();
         for &(a, b) in self.running.difference(&now) {
             self.filled.remove(&a);
             self.filled.remove(&b);
         }
         for &(a, b) in now.difference(&self.running) {
-            let s = sprite(a);
-            self.filled.entry(a).or_insert_with(|| s.clone());
-            self.filled.entry(b).or_insert(s);
+            let g = glow(a);
+            self.filled.entry(a).or_insert_with(|| g.clone());
+            self.filled.entry(b).or_insert(g);
         }
         self.running = now;
         self.filled.retain(|&id, _| alive(id));
+    }
+    /// Apply the chants of `statuses` that ended or started since the last call; `lights`: a chant of this weapon
+    /// fills the slot.
+    fn follow_chants(&mut self, statuses: &[StatusView], lights: impl Fn(ContentKey) -> bool) {
+        let now: BTreeSet<_> = statuses
+            .iter()
+            .filter_map(|s| match s.kind {
+                StatusKind::Chant { weapon, ends } => Some((s.unit, weapon, ends)),
+                _ => None,
+            })
+            .collect();
+        for (unit, ..) in self.chants.difference(&now) {
+            self.filled.remove(unit);
+        }
+        for &(unit, weapon, _) in now.difference(&self.chants) {
+            if lights(weapon) {
+                self.filled.entry(unit).or_insert(Glow::Chant);
+            }
+        }
+        self.chants = now;
     }
 }
 
@@ -208,11 +252,24 @@ pub fn engine_model_sphere(model: &Model, tables: Option<&SpriteTable>, scale: f
 
 /// Place the transport glow billboard from the unit's world position (Bevy space), its model
 /// bounding sphere (added unrotated), and the camera position.
-pub fn glow_pose(body_centre: Vec3, sphere: ModelSphere, eye: Option<Vec3>, sprite: &str) -> PoseSprite {
+pub fn glow_pose(body_centre: Vec3, sphere: ModelSphere, eye: Option<Vec3>, sprite: &str, colour: Vec3) -> PoseSprite {
     let centre = body_centre + to_bevy(sphere.centre.to_array());
     let half = sphere.radius;
     let toward = eye.and_then(|eye| (eye - centre).try_normalize()).unwrap_or(Vec3::Y);
-    PoseSprite { sprite: sprite.to_owned(), at: centre + toward * half, half, anim: None }
+    PoseSprite { sprite: sprite.to_owned(), at: centre + toward * half, half, colour, anim: None }
+}
+
+/// The sprite (lower case) and the linear colour of the chant's glow at game time `t` seconds: [`CHANT_NODE`]'s own.
+/// `None` where the table has no such node, or while the node is black or off: an added sprite then shows nothing.
+fn chant_look(table: &SpriteTable, t: f32) -> Option<(String, Vec3)> {
+    let node = table.sprite_node(CHANT_NODE)?;
+    let colour = match node.animation.as_deref().and_then(|a| table.animation(a)).and_then(|a| spr_anim::value(a, t, spr_anim::LOOP)) {
+        Some(Value::Draw(false)) => return None,
+        Some(Value::Colour(c)) => c,
+        _ => node.colour,
+    };
+    let colour = Color::srgb(colour[0], colour[1], colour[2]).to_linear().to_vec3();
+    (colour.max_element() > 0.0).then(|| (node.sprite.to_ascii_lowercase(), colour))
 }
 
 /// The effect's bounding sphere per unit definition, in world units (after `scaleSOD`).
@@ -220,7 +277,7 @@ pub fn glow_pose(body_centre: Vec3, sphere: ModelSphere, eye: Option<Vec3>, spri
 #[derive(Resource, Default)]
 pub struct GlowRadii(pub BTreeMap<ContentKey, Option<ModelSphere>>);
 
-/// Keep one [`TransportGlow`] with its posed sprite on every drawn unit that takes part in a running transport.
+/// Keep one [`TransportGlow`] with its posed sprite on every drawn unit whose effect slot is full.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn update(
     mut cmds: Commands,
@@ -248,18 +305,28 @@ pub(super) fn update(
         };
         Some(race_sprite(db, race))
     };
-    slots.follow(&view.transport_rows, |id| view.unit(id).is_some(), |carrier| (family == Some(Family::ArmadaTwo)).then(|| carrier_sprite(carrier)).flatten());
-    let mut wanted: BTreeMap<EntityId, String> = BTreeMap::new();
+    let transport_glow = |carrier| match family {
+        Some(Family::ArmadaTwo) => carrier_sprite(carrier).map_or(Glow::Fixed, Glow::Race),
+        Some(Family::ArmadaOne) | None => Glow::Fixed,
+    };
+    slots.follow(&view.transport_rows, |id| view.unit(id).is_some(), transport_glow);
+    // The engine leaves the slot empty when the table has no such node (read from the executables, static).
+    let has_node = ctx.sprite_table().is_some_and(|t| t.sprite_node(CHANT_NODE).is_some());
+    slots.follow_chants(&view.a1_specials.statuses, |weapon| has_node && db.weapon(weapon).is_none_or(|w| !w.look.chant_glow_off));
+    let chant = ctx.sprite_table().and_then(|t| chant_look(t, clock.now() as f32));
+    let mut wanted: BTreeMap<EntityId, (String, Vec3)> = BTreeMap::new();
     if ctx.special_weapons_stock() {
-        for id in slots.ids() {
-            let sprite = match family {
-                Some(Family::ArmadaOne) => Some(SPRITE.to_owned()),
+        for (&id, glow) in &slots.filled {
+            let look = match (family, glow) {
+                (None, _) => None,
+                (Some(_), Glow::Chant) => chant.clone(),
+                (Some(Family::ArmadaOne), _) => Some((SPRITE.to_owned(), Vec3::ONE)),
                 // A script's request carries no sprite: the engine's fixed default (read from the executable, static).
-                Some(Family::ArmadaTwo) => Some(slots.sprite(id).map_or(DEFAULT_TRANSPORT_SPRITE, |s| s).to_owned()),
-                None => None,
+                (Some(Family::ArmadaTwo), Glow::Fixed) => Some((DEFAULT_TRANSPORT_SPRITE.to_owned(), Vec3::ONE)),
+                (Some(Family::ArmadaTwo), Glow::Race(sprite)) => Some((sprite.clone(), Vec3::ONE)),
             };
-            if let Some(sprite) = sprite {
-                wanted.insert(id, sprite);
+            if let Some(look) = look {
+                wanted.insert(id, look);
             }
         }
     }
@@ -268,7 +335,7 @@ pub(super) fn update(
     }
     let eye = camera.single().ok().map(|c| c.translation());
     let alpha = clock.alpha();
-    let mut pose_of = |id: EntityId, sprite: &str| -> Option<PoseSprite> {
+    let mut pose_of = |id: EntityId, (sprite, colour): &(String, Vec3)| -> Option<PoseSprite> {
         if !ctx.object_visible(id, &visibility) {
             return None;
         }
@@ -287,10 +354,10 @@ pub(super) fn update(
             }
         }))?;
         let body_centre = ctx.body(&link, id, alpha, &offsets, None)?.centre;
-        Some(glow_pose(body_centre, sphere, eye, sprite))
+        Some(glow_pose(body_centre, sphere, eye, sprite, *colour))
     };
     for (e, glow, mut pose) in &mut live {
-        match wanted.remove(&glow.unit).and_then(|sprite| pose_of(glow.unit, &sprite)) {
+        match wanted.remove(&glow.unit).and_then(|look| pose_of(glow.unit, &look)) {
             Some(next) => {
                 if *pose != next {
                     *pose = next;
@@ -299,8 +366,8 @@ pub(super) fn update(
             None => cmds.entity(e).try_despawn(),
         }
     }
-    for (unit, sprite) in wanted {
-        if let Some(pose) = pose_of(unit, &sprite) {
+    for (unit, look) in wanted {
+        if let Some(pose) = pose_of(unit, &look) {
             cmds.spawn((TransportGlow { unit }, pose));
         }
     }

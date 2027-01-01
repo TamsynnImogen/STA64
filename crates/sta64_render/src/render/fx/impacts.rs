@@ -507,11 +507,15 @@ pub(super) fn spawn_impacts(
                 dying.0.remove(id);
                 let Some(s) = seen.0.remove(id) else { continue };
                 if matches!(cause, sta_sim::Removal::YardFragmented | sta_sim::Removal::YardDisassembled | sta_sim::Removal::BlackHole { .. }) { continue; }
-                let p = s.pos;
+                // A mine array goes off at its target's place.
+                let p = match cause {
+                    sta_sim::Removal::Detonated { at, .. } => to_bevy(at.to_f32()),
+                    _ => s.pos,
+                };
                 let born = clock.now() * TICK_HZ as f64;
                 let self_destruct = |db: &sta_content::ContentDb, def| {
                     let view = link.as_ref()?.prev();
-                    super::stock_explosions::self_destruct_radius(db, view, db.unit(def)?, *id, *by)
+                    super::stock_explosions::self_explosion_radius(db, view, db.unit(def)?, *id, *by, *cause)
                 };
                 if stock
                     && let (Some(queue), Some(content), Some(def)) = (explosions.as_mut(), content.as_ref(), s.def)

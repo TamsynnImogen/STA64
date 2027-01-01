@@ -52,3 +52,63 @@ fn only_the_armada_two_family_tints_its_shields_with_the_stored_colour() {
     assert_eq!(games(|p| shield_tint_style(p) == STORED_TINT), [Fo4, FleetOps4, Fo3, Sta2Classic]);
     assert_eq!(games(|p| shield_tint_style(p) == 0.0), [Native, Sta1Classic]);
 }
+
+/// A craft with `now` of `max` shields.
+fn shielded(now: i32, max: i32) -> sta_sim::UnitView {
+    let n = sta_sim::Fixed::from_int;
+    sta_sim::UnitView {
+        id: sta_sim::EntityId(2),
+        def: sta_sim::ContentKey::NONE,
+        owner: sta_sim::PlayerId(1),
+        pos: sta_sim::Vec3 { x: n(0), y: n(0), z: n(0) },
+        heading: (n(0), n(1)),
+        speed: n(0),
+        hull: [n(100), n(100)],
+        shields: [[n(now), n(max)]; 4],
+        crew: None,
+        energy: None,
+        autonomy: None,
+        flags: sta_sim::view::UnitFlags::SELECTABLE,
+        progress: None,
+    }
+}
+
+/// The standing effects `beam` raises on a craft with `now` of 80 shields, for ordnance made by `edit`.
+fn effects(profile: Profile, beam: ShieldBeam, now: i32, edit: impl Fn(&mut WeaponDef)) -> Vec<(BeamEnd, usize)> {
+    let mut def = WeaponDef::new("fixture", "beam", WeaponKind::Beam);
+    edit(&mut def);
+    beam.effects(profile, &def, &shielded(now, 80), &sta_content::UnitDef::new("t_target", "cruiser"))
+}
+
+/// Read from the executables, static: only Roots lets `ignoreShield` take the converter's effect away and damage turn
+/// shield inversion's effect at its target into the plain hit.
+#[test]
+fn only_roots_reads_ignore_shield_on_the_converter_and_damage_on_shield_inversion() {
+    use stock_shield_hits::{PLAIN_HIT, SHIELD_ADD, SHIELD_SUB};
+    let family = [Fo4, FleetOps4, Fo3, Sta2Classic];
+    let ignoring = |def: &mut WeaponDef| def.base.ignore_shield = Some(true);
+    let hurting = |def: &mut WeaponDef| def.damage = sta_sim::Fixed::from_f64(0.01);
+    let add = vec![(BeamEnd::Target, SHIELD_ADD)];
+    let sub = vec![(BeamEnd::Target, SHIELD_SUB), (BeamEnd::Owner, SHIELD_ADD)];
+    let plain = vec![(BeamEnd::Target, PLAIN_HIT), (BeamEnd::Owner, SHIELD_ADD)];
+    for p in family {
+        assert_eq!(effects(p, ShieldBeam::Converter, 40, |_| ()), add, "{p:?}");
+        assert_eq!(effects(p, ShieldBeam::Converter, 40, ignoring), if p == Fo4 { vec![] } else { add.clone() }, "{p:?}");
+        assert_eq!(effects(p, ShieldBeam::Converter, 40, hurting), add, "{p:?}");
+        assert_eq!(effects(p, ShieldBeam::Inversion, 40, |_| ()), sub, "{p:?}");
+        assert_eq!(effects(p, ShieldBeam::Inversion, 40, ignoring), vec![], "{p:?}");
+        assert_eq!(effects(p, ShieldBeam::Inversion, 40, hurting), if p == Fo4 { plain.clone() } else { sub.clone() }, "{p:?}");
+    }
+}
+
+/// The converter asks for a pool, however full; shield inversion for shields above zero.
+#[test]
+fn the_converter_raises_its_effect_on_empty_and_full_shields_and_inversion_not_on_empty_ones() {
+    for now in [0, 40, 80] {
+        assert_eq!(effects(Sta2Classic, ShieldBeam::Converter, now, |_| ()).len(), 1, "{now}");
+        assert_eq!(effects(Sta2Classic, ShieldBeam::Inversion, now, |_| ()).len(), if now == 0 { 0 } else { 2 }, "{now}");
+    }
+    let def = WeaponDef::new("fixture", "beam", WeaponKind::Beam);
+    let target = sta_content::UnitDef::new("t_target", "cruiser");
+    assert_eq!(ShieldBeam::Converter.effects(Sta2Classic, &def, &shielded(0, 0), &target), vec![], "a craft without shields");
+}

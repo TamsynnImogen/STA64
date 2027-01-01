@@ -222,6 +222,8 @@ fn idle_colony_ships_go_for_the_nearest_free_planet() {
             ai.idle_colony_ships(&view, &mut out);
             out.iter().filter_map(|c| match &c.kind {
                 CommandKind::Order(Order::Colonize { units, planet }) => Some((units[0].0, planet.0)),
+                // To a yard of the simulation's choice, written as planet 0.
+                CommandKind::Order(Order::Repair { units, yard: None }) => Some((units[0].0, 0)),
                 _ => None,
             }).collect()
         };
@@ -244,6 +246,23 @@ fn idle_colony_ships_go_for_the_nearest_free_planet() {
             view.players[0].relations = vec![(enemy, Relation::Ally)];
         }), [], "{label}: an ally's planet");
         assert_eq!(ask(&|view| view.tick = 1), [], "{label}: between two periods");
+        // A planet the map gave to a seat that is not in the match is somebody's, as the simulation's order has it:
+        // taken last and only by a ship that may. Before: it counted as free, and the order was refused there.
+        let absent: Vec<(u32, u32)> = if instant_action { vec![(1, 3), (2, 5)] } else { vec![(1, 3)] };
+        assert_eq!(ask(&|view| view.units[3].owner = PlayerId(7)), absent, "{label}: a planet of a seat not in the match");
+        // A beam ship at the red mark, where colonising left it, gets no order the simulation would refuse and keeps
+        // no planet from the next ship; it goes to a yard when one takes it. One that only recharges waits.
+        let at_red = |view: &mut WorldView| view.units[0].crew = Some([n(25), n(100)]);
+        assert_eq!(ask(&|view| at_red(view)), [(2, 4)], "{label}: short of crew, no yard takes it");
+        assert_eq!(ask(&|view| {
+            at_red(view);
+            view.yard_takes = vec![EntityId(1)];
+        }), [(2, 4), (1, 0)], "{label}: short of crew");
+        assert_eq!(ask(&|view| {
+            view.units[0].energy = Some([n(5), n(10)]);
+            view.yard_takes = vec![EntityId(1)];
+        }), [(2, 4)], "{label}: recharging");
+        assert_eq!(ask(&|view| view.units[0].crew = Some([n(26), n(100)])), [(1, 4), (2, 3)], "{label}: crewed");
     }
 }
 

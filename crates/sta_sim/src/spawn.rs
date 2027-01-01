@@ -328,6 +328,11 @@ impl Sim {
         self.despawn_as(id, None, Removal::Removed)
     }
 
+    /// A mine array that went off at `at` with its explosion of radius `radius`, its blast already queued.
+    pub(crate) fn despawn_detonated(&mut self, id: EntityId, at: Vec3, radius: Fixed) -> bool {
+        self.despawn_as(id, None, Removal::Detonated { at, radius })
+    }
+
     /// A craft a black hole swallows. The hooks' destroy routine runs for it as for any other
     /// destruction, so its owner pays its `destroyed*Cost` and loses its officer-cap share, once:
     /// a unit already in its dying phase paid when the phase started (Fleet Operations hooks,
@@ -438,6 +443,9 @@ impl Sim {
             let (latinum, blast) = self.queue_latinum_explosion(id);
             let self_destructed = self_destructed || !blast && self.release_self_destruct(id);
             self.build_explosion_object(id, latinum || self_destructed);
+            if !latinum && !self_destructed {
+                self.queue_death_ring(id);
+            }
             // A unit that went through its dying phase paid when the phase started.
             if charge && !self.units.get(id).is_some_and(|u| u.flags.contains(UnitFlags::DYING)) {
                 self.charge_destroyed_cost(id);
@@ -446,6 +454,9 @@ impl Sim {
             if let Some(killer) = by {
                 self.credit_rank_kill(id, killer);
             }
+        }
+        if cause == Removal::Decommissioned {
+            self.queue_death_ring(id);
         }
         let researched = self.units.get(id).and_then(|u| self.content.as_deref()?.unit(u.def))
             .is_some_and(|def| def.system_upgrade.is_some())
@@ -533,6 +544,10 @@ impl Sim {
         self.ranks.remove(id);
         self.retreat_spots.remove(id);
         self.over_stations.remove(id);
+        // Its self-destruct ring may still kill in its last attacker's name.
+        if !self.specials.a2.has_ring_of(id) {
+            self.death_rings.forget(id);
+        }
         self.fleet_ops4.remove(id);
         self.forget_carrier(id);
         self.labels.remove(id);
@@ -609,7 +624,8 @@ impl Sim {
         self.remove_wormhole_actor(id, gate);
         if let Some((by, cause)) = destroyed {
             self.events.push(SimEvent::Destroyed { id, by, cause });
-            if matches!(removed.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station) {
+            // A building site is no craft yet and counts for no seat: the computer players log no loss for it.
+            if matches!(removed.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station) && !removed.is_unfinished() {
                 self.events.push(SimEvent::Lost { id, owner: removed.owner, at: removed.pos, max_shields: removed.shields.max });
             }
         }

@@ -7,5 +7,5 @@ purpose = "Visual only: hide shield impact so the shot appears to hit the hull"
 
 [support]
 status = "yes"
-note = "Armada I: the shot pierces shields. Armada II family: affects collision and the shield cap only, not damage allocation. A colonizer pod lands through a planet's raised shields with or without it. STA64 follows all of it. Read in all five games."
-verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
+note = "Armada I: the shot pierces shields. Armada II family: affects collision and the shield cap only, not damage allocation. A colonizer pod lands through a planet's raised shields with or without it. On the shield inversion beam it leaves out the shield effects that stand at its ends, in Roots also on the energy-shield converter; both beams end on the shield shape all the same (read from the executables, static). STA64 follows all of it. Read in all five games."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

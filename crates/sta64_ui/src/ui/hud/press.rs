@@ -212,9 +212,8 @@ pub(super) fn press(
                 }
             }
             Act::Stop if cancel::one_at_a_time(&feed) => {
-                for order in cancel::stop(&feed, stock.as_deref(), false, &mut state) {
-                    issue_command(order, &mut queue, &mut issued, &mut targets);
-                }
+                let orders = cancel::stop(&feed, stock.as_deref(), false, &mut state);
+                issue_stop(orders, &feed.selected, true, &mut queue, &mut issued, &mut targets);
             }
             other => {
                 if let Act::Special(slot) = other
@@ -286,6 +285,8 @@ pub(super) fn press(
         }
         // Every command the key names is tried, as a press of its button; the selection decides which take.
         let mut gave = false;
+        // Whether a stop of this frame's keys was answered already.
+        let mut stop_said = false;
         let cancels = pressed.iter().any(|(_, act, fire)| *act == Act::CancelBuild && *fire == stock::toggles::Fire::Press);
         for (_, act, fire) in &pressed {
             let repeat = *fire == stock::toggles::Fire::Repeat;
@@ -317,16 +318,22 @@ pub(super) fn press(
                 // A cancel ends a build only: an armed pick or placement stays (`cancel`).
                 Act::CancelBuild => {
                     for order in cancel::press(&feed, stock.as_deref(), &Act::CancelBuild, &mut state, &queue.0) {
-                        issue_command(order, &mut queue, &mut issued, &mut targets);
+                        // A rig's cancel is a stop: with the stop of the same key it is one press, answered once.
+                        if is_stop(&order.0) && std::mem::replace(&mut stop_said, true) {
+                            queue_command(order, &mut queue, &mut targets);
+                        } else {
+                            issue_command(order, &mut queue, &mut issued, &mut targets);
+                        }
                         gave = true;
                     }
                 }
                 // So does a stop; a producer whose build the same press cancels takes the cancel only.
                 Act::Stop if cancel::one_at_a_time(&feed) => {
-                    for order in cancel::stop(&feed, stock.as_deref(), cancels, &mut state) {
-                        issue_command(order, &mut queue, &mut issued, &mut targets);
-                        gave = true;
-                    }
+                    let orders = cancel::stop(&feed, stock.as_deref(), cancels, &mut state);
+                    gave |= !orders.is_empty();
+                    let say = !stop_said;
+                    stop_said |= orders.iter().any(|order| is_stop(&order.0));
+                    issue_stop(orders, &feed.selected, say, &mut queue, &mut issued, &mut targets);
                 }
                 Act::NativeOrder(odf) => {
                     if let Some(order) = stock.as_deref().and_then(|stock| stock.command(&feed, &odf)) {
@@ -472,19 +479,50 @@ fn kept_on(orders: &[(CommandKind, Vec<EntityId>)]) -> Option<OrderIssued> {
     })
 }
 
+fn is_stop(kind: &CommandKind) -> bool {
+    matches!(kind, CommandKind::Order(Order::Stop { .. } | Order::StopKeepingQueue { .. } | Order::StandDown { .. }))
+}
+
 fn issue_command(
     (kind, units): (CommandKind, Vec<EntityId>),
     queue: &mut CommandQueue,
     issued: &mut MessageWriter<OrderIssued>,
     targets: &mut OrderTargets,
 ) {
-    if matches!(&kind, CommandKind::Order(Order::Stop { .. } | Order::StopKeepingQueue { .. } | Order::StandDown { .. })) { clear_order_targets(targets, &units); }
     if let CommandKind::Order(o) = &kind
         && let Some(k) = OrderKind::of(o)
     {
-        issued.write(OrderIssued { units, kind: k, to: OrderKind::destination(o) });
+        issued.write(OrderIssued { units: units.clone(), kind: k, to: OrderKind::destination(o) });
     }
+    queue_command((kind, units), queue, targets);
+}
+
+/// [`issue_command`] without the word to the player.
+fn queue_command((kind, units): (CommandKind, Vec<EntityId>), queue: &mut CommandQueue, targets: &mut OrderTargets) {
+    if is_stop(&kind) { clear_order_targets(targets, &units); }
     queue.0.push(kind);
+}
+
+/// The orders of one stop press ([`cancel::stop`]): ships and producers get orders of their own, but it is one
+/// command, answered once (`say`) for every unit it stops, in the order of the selection `selected`, so that the
+/// unit that answers a plain stop answers this one. Before: each order was answered, two lines at once.
+fn issue_stop(
+    orders: Vec<(CommandKind, Vec<EntityId>)>,
+    selected: &[EntityId],
+    say: bool,
+    queue: &mut CommandQueue,
+    issued: &mut MessageWriter<OrderIssued>,
+    targets: &mut OrderTargets,
+) {
+    let stopped: Vec<EntityId> = orders.iter().filter(|(kind, _)| is_stop(kind)).flat_map(|(_, units)| units.iter().copied()).collect();
+    let units: Vec<EntityId> = selected.iter().copied().filter(|id| stopped.contains(id))
+        .chain(stopped.iter().copied().filter(|id| !selected.contains(id))).collect();
+    if say && !units.is_empty() {
+        issued.write(OrderIssued { units, kind: OrderKind::Stop, to: None });
+    }
+    for order in orders {
+        queue_command(order, queue, targets);
+    }
 }
 
 #[cfg(test)]
