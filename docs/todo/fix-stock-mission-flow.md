@@ -13,7 +13,7 @@
 - [ ] Armada I has no stock loading picture in STA64 (its loading screen is STA64's own layout, with the mission's briefing text); what the original's loading screen shows was not established.
 - [ ] Stock Armada II holds a finished loading screen for a fixed short time before the match starts (executable, static); STA64 applies the configured hold only where the install's configuration names one.
 - [ ] The in-match objectives window that some stock missions open at their start, with the match paused until it is confirmed, is the one wait the originals have; STA64 does not pause there yet.
-- [ ] Fleet Operations 3.x and 4 hide Single Player in the original unless their rules file switches it on (hook and install data); STA64 shows the screen whenever the install has campaigns. Their mission list, where a mod of theirs has missions, is drawn as the Armada II window.
+- [ ] Fleet Operations 3.x and 4 hide Single Player in the original unless their rules file switches it on (hook and install data); STA64 shows the screen whenever the install has campaigns. Their mission list, where a mod of theirs has missions, is drawn as the Roots window.
 - [ ] A campaign with more missions than the stock list window has rows scrolls in STA64; what the originals do with more was not looked at.
 - [ ] The conversion of one mission reads the engine's files each time (Armada II); measure a cached start on a slow disk and keep the engine data between starts if it is noticeable.
 - [ ] The first conversion of a stock Armada II mission takes a few seconds behind a bar that moves in three steps; report finer steps from the converter if that reads as a stall.

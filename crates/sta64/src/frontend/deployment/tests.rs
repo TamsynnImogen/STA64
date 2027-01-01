@@ -449,7 +449,8 @@ fn a_stock_look_enters_the_match_as_soon_as_it_is_loaded() {
             assert_eq!(app.world_mut().query::<&Act>().iter(app.world()).count(), 0, "{look:?}: no deployment panel");
             if app.world().get_resource::<Deployment>().is_some() {
                 assert!(app.world().resource::<Deployment>().enters_directly());
-                assert!(app.world().resource::<LoadProgress>().is_active(), "{look:?}: the loading screen is up until the match starts");
+                let screens = app.world_mut().query_filtered::<(), With<crate::shared::camera::LoadingCamera>>().iter(app.world()).count();
+                assert_eq!(screens, 1, "{look:?}: the loading screen is up until the match starts");
                 loading_screen_frames += 1;
             }
         }

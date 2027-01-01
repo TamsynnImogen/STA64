@@ -649,13 +649,19 @@ impl Ctx<'_> {
     /// The install's text for a part of the list window (the section and keys the Armada II
     /// executable asks its text table for; static), else STA64's.
     fn list_word(&self, key: &str, fallback: &str) -> String {
-        self.strings.and_then(|s| s.section_label("mission_select", key)).map(str::to_owned).filter(|w| !w.trim().is_empty()).unwrap_or_else(|| tr(fallback))
+        list_word(self.strings.and_then(|s| s.section_label("mission_select", key)), fallback)
     }
 }
 
 /// Whether the mission list is the stock modal: a stock-drawn profile under the stock layout.
 pub fn stock_modal(profile: Option<&crate::shared::ui_profile::UiProfile>, layout: crate::frontend::screens::stock::ScreenLayout) -> bool {
     layout == crate::frontend::screens::stock::ScreenLayout::Stock && crate::frontend::shell_art::drawn_under(profile)
+}
+
+/// A word of the list window. An entry the install leaves blank stays blank: Roots' window picture
+/// carries the heading itself, and its text table empties the entry (read from data).
+fn list_word(entry: Option<&str>, fallback: &str) -> String {
+    entry.map_or_else(|| tr(fallback), |w| w.trim().to_owned())
 }
 
 type Box_<'a> = RelatedSpawnerCommands<'a, ChildOf>;
@@ -727,7 +733,7 @@ fn current<'a>(ctx: &'a Ctx) -> Option<(&'a Campaign, &'a CampaignMission)> {
     ctx.campaigns.mission(id, ctx.campaigns.mission)
 }
 
-/// The ink of the stock list window's words: dark on its light buttons and rows, as the
+/// The ink of the stock list window's heading and rows, and of Armada I's buttons: dark, as the
 /// originals draw them (seen on the running originals).
 const LIST_INK: Color = Color::srgb(0.03, 0.03, 0.05);
 
@@ -746,14 +752,14 @@ fn missions(p: &mut Box_, ctx: &Ctx) {
     }
 }
 
-/// A button of the stock list window: the install's picture under a word in the window's ink.
-fn stock_button(theme: &Theme, node: Node, word: &str, size: f32, on: bool) -> impl Bundle {
+/// A button of the stock list window: the install's picture under a word.
+fn stock_button(theme: &Theme, node: Node, word: &str, size: f32, ink: Color, on: bool) -> impl Bundle {
     (
         UiButton,
         if on { WidgetState::Normal } else { WidgetState::Disabled },
         Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, overflow: Overflow::clip(), ..node },
         BackgroundColor(Color::NONE),
-        children![kit_text(theme, word.to_owned(), size, LIST_INK)],
+        children![kit_text(theme, word.to_owned(), size, ink)],
     )
 }
 
@@ -811,7 +817,7 @@ fn stock_missions(p: &mut Box_, ctx: &Ctx, list: StockList) {
         let Some(c) = chosen else { return };
         for m in c.missions.iter().filter(|m| cs.state(&c.id, m.index) != MissionState::Locked) {
             let node = Node { width: Val::Px(row.width()), height: Val::Px(row.height()), flex_shrink: 0.0, ..default() };
-            let mut e = rows.spawn((stock_button(t, node, &mission_name(m), size, true), ShellSpriteButton(row_art), plain, CampaignAct::Row(m.index)));
+            let mut e = rows.spawn((stock_button(t, node, &mission_name(m), size, LIST_INK, true), ShellSpriteButton(row_art), plain, CampaignAct::Row(m.index)));
             if m.index == cs.mission {
                 e.insert(SpriteHeld);
             }
@@ -823,7 +829,9 @@ fn stock_missions(p: &mut Box_, ctx: &Ctx, list: StockList) {
         (CSlot::ListBack, plan.cancel.px(ctx.b), ctx.list_word("cancel_button", "Cancel"), CampaignAct::ToSinglePlayer, true),
     ] {
         let size = (r.height() * 0.62).max(8.0);
-        let mut e = p.spawn((CPlaced(slot), stock_button(t, placed(r), &word, size, on)));
+        // Dark on Armada I's light pictures, light on the others' dark ones (seen on the running originals).
+        let ink = if button_art.is_some() { LIST_INK } else if on { t.kit_text_on } else { t.text_off };
+        let mut e = p.spawn((CPlaced(slot), stock_button(t, placed(r), &word, size, ink, on)));
         match button_art {
             Some(stems) => e.insert((ShellSpriteButton(stems), plain)),
             None => e.insert(if slot == CSlot::ListPlay { ShellButton::SmallLeft } else { ShellButton::SmallRight }),

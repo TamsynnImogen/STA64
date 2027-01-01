@@ -1357,6 +1357,8 @@ mod prepared_start {
             .add_message::<CancelConversion>()
             .add_message::<ConversionFinished>()
             .insert_resource(FlowConfig { install_root: Some(std::path::PathBuf::from("no-such-install")) })
+            .insert_resource(crate::map::Catalogue::default())
+            .insert_resource(crate::map::MapBrowser { maps: vec!["blueamber".into()], index: 0, dirty: false, mount_summary: String::new(), info: String::new() })
             .insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::default()))
             .insert_resource(CampaignLoader(Arc::new(|_, _, _| Some((with_the_script(), Default::default())))))
             .add_systems(Update, stand_in.after(crate::game::convert_frontend::prepare).before(crate::game::convert_frontend::finished));

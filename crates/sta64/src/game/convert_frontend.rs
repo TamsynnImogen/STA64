@@ -244,8 +244,9 @@ pub(super) fn finished(
 
 /// A prepared start that did not reach its load (the mission could not be launched after all)
 /// leaves nothing behind: the screens take clicks again and the next start is checked afresh.
-fn settle(mut prep: ResMut<Preparation>, starts: MessageReader<StartMission>, mut waited: Local<u8>, progress: Option<ResMut<LoadProgress>>) {
-    if matches!(*prep, Preparation::Ready { .. }) && starts.is_empty() {
+fn settle(mut prep: ResMut<Preparation>, mut starts: MessageReader<StartMission>, mut waited: Local<u8>, progress: Option<ResMut<LoadProgress>>) {
+    let asked = starts.read().count() > 0;
+    if matches!(*prep, Preparation::Ready { .. }) && !asked {
         *waited += 1;
         if *waited > 2 {
             *prep = Preparation::Idle;
@@ -580,6 +581,9 @@ mod tests {
         start(&mut app, SECOND);
         run_until_idle(&mut app);
         assert_eq!((calls.load(Ordering::SeqCst), loads.load(Ordering::SeqCst)), (1, 1));
+        for _ in 0..6 {
+            app.update();
+        }
         assert_eq!(*app.world().resource::<Preparation>(), Preparation::Idle, "no mission host here: the prepared start is dropped");
         assert!(app.world().resource::<Campaigns>().converts_on_start(SECOND.0, SECOND.1), "a converted script is checked at every start");
         // The second start: the converter answers from its cache, the campaigns stay as they are.

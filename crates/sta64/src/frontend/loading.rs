@@ -728,6 +728,12 @@ fn presenting(deployment: Option<Res<super::deployment::Deployment>>) -> Option<
     deployment.filter(|d| !d.enters_directly())
 }
 
+/// A load that enters the match directly is over but the match is not up yet: the finished screen stays for those
+/// frames, so nothing of the scene behind it shows before the match.
+fn entering(deployment: &Option<Res<super::deployment::Deployment>>, progress: &LoadProgress) -> bool {
+    !progress.is_active() && deployment.as_ref().is_some_and(|d| d.enters_directly())
+}
+
 /// Put the screen up when a load is under way and none is shown.
 #[allow(clippy::too_many_arguments)]
 fn show_screen(
@@ -997,6 +1003,9 @@ fn rebuild_on_info_or_theme_change(
     // A stock screen hands off to the briefing only after its completed bar has been held.
     // Only the briefing displays LoadInfo. Late title/briefing changes must
     // not replace an already visible stock picture, tip and bar.
+    if entering(&deployment, &progress) {
+        return;
+    }
     let deployment = presenting(deployment);
     let stock = !stock_bar.is_empty();
     let handoff = if stock {
@@ -1022,6 +1031,9 @@ fn hide_screen(
 ) {
     if !progress.is_active() && stock.plan.is_some() {
         stock.plan = None; // the next load picks its own tip
+    }
+    if entering(&deployment, &progress) {
+        return;
     }
     if presenting(deployment).as_ref().map_or(!progress.is_active(), |d| !d.show_briefing()) {
         despawn_all(commands, &parts);

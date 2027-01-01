@@ -1088,6 +1088,33 @@ fn row_names(app: &mut App) -> Vec<String> {
         .collect()
 }
 
+#[test]
+fn a_blank_text_of_the_install_stays_blank_and_a_missing_one_is_stood_in_for() {
+    assert_eq!(super::list_word(Some(""), "Select Mission"), "");
+    assert_eq!(super::list_word(Some("Choose "), "Select Mission"), "Choose");
+    assert_eq!(super::list_word(None, "Select Mission"), "Select Mission");
+}
+
+/// Armada II and the Fleet Operations family draw the confirmation and Cancel on dark pictures: their words are light.
+#[test]
+fn the_words_of_the_stock_list_buttons_are_light_on_dark_pictures_and_dark_on_armada_ones() {
+    for (look, light) in [("armada1", false), ("armada2", true), ("fleetops", true)] {
+        let (mut app, dir) = stock_list_app("stock-list-ink", look, false, (1600, 1200));
+        let mut seen = 0;
+        for (e, slot) in app.world_mut().query::<(Entity, &CPlaced)>().iter(app.world()).map(|(e, s)| (e, s.0)).collect::<Vec<_>>() {
+            if !matches!(slot, CSlot::ListPlay | CSlot::ListBack) {
+                continue;
+            }
+            let kids = app.world().get::<Children>(e).expect("a button has its word");
+            let word = kids.iter().find_map(|k| app.world().get::<crate::render::sprite_font::SpriteText>(k)).expect("the word");
+            assert_eq!(word.color.to_linear().green > 0.3, light, "{look} {slot:?}: {:?}", word.color);
+            seen += 1;
+        }
+        assert_eq!(seen, 2, "{look}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 const STOCK_LOOKS: [&str; 3] = ["armada1", "armada2", "fleetops"];
 
 #[test]

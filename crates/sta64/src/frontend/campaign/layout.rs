@@ -9,8 +9,8 @@
 //! - **Mission list.** Under a stock look it is the original's window ([`stock_list`]): a
 //!   heading, one row button per mission that can be reached, confirmation at the left and Cancel
 //!   at the right, and nothing else; the confirmation starts the mission. The rectangles of
-//!   Armada I and Armada II are the executables' (static, [`Grade::Executable`]); Roots draws the Armada II window with its rectangles made larger (its executable,
-//!   static: layout only), here the same parts on the larger picture ([`Grade::Arranged`]).
+//!   Armada I and Armada II are the executables' (static, [`Grade::Executable`]); Roots draws the same dialog with its own
+//!   picture and proportions (measured on the running original), here on the centred picture ([`Grade::Arranged`]).
 //!   Fleet Operations 3.x and 4 have no Single Player screen in the original (their hook hides it),
 //!   so a mod of theirs that has missions gets the same window. STA64's own layout keeps the full
 //!   screen list with the selected mission's details and goes through its briefing screen.
@@ -89,7 +89,7 @@ pub const A1_MISSION_PANEL: Region = m(224.0 * 1.25, 46.0 * 1.25, 192.0 * 1.25, 
 pub enum StockList {
     Armada1,
     Armada2,
-    /// The Armada II window, larger and centred.
+    /// The Armada II dialog with the family's own picture and proportions, centred.
     FleetOps,
 }
 
@@ -116,18 +116,18 @@ impl ListPlan {
 }
 
 /// The window of `list`. Every rectangle of Armada I and II is the executable's (static); the
-/// Fleet Operations window is Armada II's, scaled with its picture.
+/// Fleet Operations family's parts are where the running original (Roots) draws them in its window (measured on a frame).
 pub fn stock_list(list: StockList) -> ListPlan {
     // Rectangles inside the window, on the game's own canvas; `k` brings that canvas to the design screen.
     let plan = |panel: Region, k: f32, title: [f32; 4], row: [f32; 4], pitch: f32, rows: usize, ok: [f32; 4], cancel: [f32; 4]| {
         let at = |[x, y, w, h]: [f32; 4]| Region { x: panel.x + x * k, y: panel.y + y * k, w: w * k, h: h * k, grade: panel.grade };
         ListPlan { panel, title: at(title), row: at(row), pitch: pitch * k, rows, ok: at(ok), cancel: at(cancel) }
     };
-    let armada2 = |panel: Region, k: f32| plan(panel, k, [30.0, 15.0, 152.0, 16.0], [29.0, 64.0, 173.0, 17.0], 32.0, 10, [8.0, 413.0, 104.0, 22.0], [118.0, 413.0, 104.0, 22.0]);
     match list {
         StockList::Armada1 => plan(A1_MISSION_PANEL, 1.25, [19.0, 29.0, 152.0, 16.0], [10.0, 100.0, 172.0, 17.0], 27.0, 6, [4.0, 340.0, 83.0, 17.0], [104.0, 340.0, 83.0, 17.0]),
-        StockList::Armada2 => armada2(A2_MISSION_PANEL, 1.0),
-        StockList::FleetOps => armada2(FO_MISSION_PANEL, FO_MISSION_PANEL.w / A2_MISSION_PANEL.w),
+        StockList::Armada2 => plan(A2_MISSION_PANEL, 1.0, [30.0, 15.0, 152.0, 16.0], [29.0, 64.0, 173.0, 17.0], 32.0, 10, [8.0, 413.0, 104.0, 22.0], [118.0, 413.0, 104.0, 22.0]),
+        // In pixels of the running original's window, whose picture is this wide.
+        StockList::FleetOps => plan(FO_MISSION_PANEL, FO_MISSION_PANEL.w / 344.0, [45.0, 15.0, 254.0, 26.0], [42.0, 73.0, 260.0, 26.0], 40.0, 10, [19.0, 622.0, 116.0, 22.0], [211.0, 622.0, 116.0, 22.0]),
     }
 }
 
@@ -199,12 +199,13 @@ mod stock_list_tests {
     }
 
     #[test]
-    fn the_fleet_operations_window_is_the_armada_two_window_larger() {
+    fn the_fleet_operations_window_is_centred_with_the_armada_two_rows_closer_together() {
         let (fo, a2) = (stock_list(StockList::FleetOps), stock_list(StockList::Armada2));
-        let k = fo.panel.w / a2.panel.w;
-        assert!((fo.row.w - a2.row.w * k).abs() < 0.01 && (fo.pitch - a2.pitch * k).abs() < 0.01);
         assert_eq!(fo.rows, a2.rows);
-        assert!((fo.panel.x + fo.panel.w / 2.0 - 400.0).abs() < 0.01, "centred");
+        assert!(fo.pitch / fo.row.h < a2.pitch / a2.row.h);
+        for (left, right) in [(fo.panel, fo.panel), (fo.row, fo.row), (fo.ok, fo.cancel)] {
+            assert!(((left.x + right.x + right.w) / 2.0 - 400.0).abs() < 1.5, "{left:?} {right:?}");
+        }
     }
 
     #[test]
