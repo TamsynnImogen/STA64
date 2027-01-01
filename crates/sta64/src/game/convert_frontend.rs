@@ -284,7 +284,10 @@ impl Plugin for ConvertFrontendPlugin {
             .init_resource::<CampaignLoader>()
             .add_systems(Update, (
                 // The start is taken here before the mission host sees it, and the run begins in the same frame.
-                (cancel_on_escape, prepare.run_if(in_state(AppState::FrontEnd))).chain().before(super::mission_host::on_start_mission).before_weak(super::mission_convert::start),
+                prepare.run_if(in_state(AppState::FrontEnd)).before(super::mission_host::on_start_mission).before_weak(super::mission_convert::start),
+                // After the mission list's own keys, which are off while a start is prepared: one press ends the start and
+                // leaves the list up.
+                cancel_on_escape.after_weak(crate::frontend::campaign::on_buttons),
                 show_progress,
                 // After the mission host: the start written here is read next frame, with the campaigns loaded again in place.
                 (finished, settle).chain().after(super::mission_host::on_start_mission),

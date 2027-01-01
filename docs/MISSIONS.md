@@ -618,6 +618,10 @@ the file; the next start of the mission writes a fresh one. (The converter's
 command line can also replace edited scripts, keeping each under an `.old`
 name.)
 
+**Saves.** A save names its mission's script and does not convert anything. When
+the converted script was deleted since, loading the save is refused with a
+message that says to start the mission once; that start makes the script again.
+
 **All missions at once.** The command line converts a whole install in one
 run ("Converting an install's missions" below); the game then finds every
 script in place and each start only checks its own.
@@ -664,12 +668,11 @@ the key), with the cache in `convert-cache/<key>/` and the record of the last
 complete run and the lock as `<key>.stamp` and `<key>.lock` beside the output
 folder. The game mounts the output *below* the install (D6: a script at the
 same path in the install wins; a differently named script the resolver tries
-later loses to the converted one, a known limit), and the mission list marks
-those missions "(experimental)". The DLLs are only read as bytes, never loaded
-or run (D2), and converted Lua runs in the same restricted state as every
-script (D13).
+later loses to the converted one, a known limit). The DLLs are only read as
+bytes, never loaded or run (D2), and converted Lua runs in the same restricted
+state as every script (D13).
 
-Experimental means: the conversion reproduces the rules and steps of the DLL but not
+**Limits.** The conversion reproduces the rules and steps of the DLL but not
 every engine call (see "Converted Armada II missions: progress"); a mission can stop
 advancing or end early. A script that raises on an unhandled call is reported, its
 callback is disabled and the match goes on (it neither crashes the game nor loses the

@@ -143,6 +143,9 @@ impl MissionLaunch {
         }
         let (campaign, index) = identity.mission.rsplit_once('/').ok_or("the saved mission name is invalid")?;
         let mission = index.parse().map_err(|_| "the saved mission number is invalid")?;
+        if campaigns.convertible && campaigns.waits_for_conversion(campaign, mission) {
+            return Err("the mission's script, which is made from your game files, is not there any more; start the mission once to have it made again, then load the save".into());
+        }
         let launch = Self::from_book(campaigns, campaign, mission, seed)?;
         if launch.script != identity.script_path {
             return Err("the saved mission's script path changed".into());

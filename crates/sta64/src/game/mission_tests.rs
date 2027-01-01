@@ -1427,4 +1427,51 @@ mod prepared_start {
         assert!(!app.world().contains_resource::<MissionLaunch>());
         assert!(app.world().resource::<Converter>().told.is_empty());
     }
+    /// Under a stock look Escape is also the mission list's own Cancel: the press that ends the start leaves the list up.
+    #[test]
+    fn the_escape_that_cancels_the_start_does_not_also_leave_the_stock_mission_list() {
+        use crate::shared::ui_profile::UiProfile;
+        let mut app = waiting_app();
+        app.insert_resource(UiProfile::Armada2);
+        {
+            let mut cs = app.world_mut().resource_mut::<Campaigns>();
+            cs.campaign = Some("klingon".into());
+            cs.mission = 0;
+        }
+        app.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Missions);
+        settle(&mut app, 3);
+        let escape = |app: &mut App| {
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+            app.update();
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::Escape);
+            keys.clear();
+            settle(app, 2);
+        };
+        app.world_mut().write_message(StartMission { campaign: "klingon".into(), mission: 0 });
+        settle(&mut app, 3);
+        assert!(app.world().resource::<Preparation>().is_running());
+        escape(&mut app);
+        assert_eq!(*app.world().resource::<Preparation>(), Preparation::Idle);
+        assert_eq!(*app.world().resource::<State<Screen>>().get(), Screen::Missions, "the list is back");
+        // The next press is the list's own.
+        escape(&mut app);
+        assert_eq!(*app.world().resource::<State<Screen>>().get(), Screen::SinglePlayer);
+    }
+
+    #[test]
+    fn a_save_whose_converted_script_is_gone_says_what_to_do() {
+        let cs = waiting();
+        let id = sta_sim::save::MissionIdentity {
+            campaign_digest: cs.book.digest(),
+            mission: "klingon/0".into(),
+            script_path: "missions/syn_kl01.lua".into(),
+            script_hash: 0,
+            converter_version: 0,
+        };
+        let why = MissionLaunch::from_save(&cs, &id, 1).unwrap_err();
+        assert!(why.contains("start the mission once"), "{why}");
+        // With the script in place the same save finds it.
+        assert!(MissionLaunch::from_save(&with_the_script(), &sta_sim::save::MissionIdentity { campaign_digest: with_the_script().book.digest(), ..id }, 1).is_ok());
+    }
 }
