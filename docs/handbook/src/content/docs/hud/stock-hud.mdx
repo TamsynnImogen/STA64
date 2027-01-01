@@ -917,6 +917,9 @@ themselves and differs per mod. Text is Windows-1252 and the pen advances by
 the strip width, plus one texel for the older single-reference form. Both forms
 are detected by content. A font file may consist of one `@include <file>` line:
 it then has the glyphs of that file, so one drawing can serve several sizes.
+Lines that hold only a `#` comment may stand inside the strips, to label a run
+of glyphs. Give every corner its width: where a `page` has fewer widths than
+corners, STA64 repeats the last one, and the original may do something else.
 Where the mod has no font, STA64's own baked font is the fallback.
 
 A reference size applies to the `page` lines below it, up to the next one, so a
@@ -946,7 +949,8 @@ on its size; STA64 follows that rule. Fleet Operations 3.x, 4 and Roots replace
 it: their default text is set smaller, there is an extra smaller role with a font set of its own, each
 glyph texel covers exactly one screen pixel, and the choice between smooth and
 pixel-exact sampling is the opposite of Armada II's. In Roots the smaller role
-writes the ship's name on each icon of a group of up to 16 ships. Armada I has
+writes the ship's name on each icon of a group of up to 16 ships: centred on
+the bottom edge of `infoMultiShipName_#`, a long name going up by a line. Armada I has
 one font for all text and scales it with the screen; it loads `font` and
 `font_jag` and no other font file. STA64 follows that for the labels of the HUD;
 titles, tooltips and chat lines keep its own size there. The proportions of a glyph follow the
