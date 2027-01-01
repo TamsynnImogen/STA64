@@ -1,9 +1,9 @@
 feature = "texture.mip.dds-chain"
 what = "Levels inside a DDS; missing ones are generated"
-code = ["crates/sta64_render/src/render/textures.rs", "crates/sta_assets/src/dds.rs"]
+code = ["crates/sta_assets/src/dds/levels.rs", "crates/sta_assets/src/dds/encode.rs", "crates/sta64_render/src/render/textures/distance.rs"]
 
 [support]
 status = "partial"
-note = "A block-compressed file keeps its levels; one with a single level is drawn from it at every distance, where the hooks' loader generates the rest (todo). An uncompressed file loses its own levels, and all are generated (todo)."
+note = "In the Fleet Operations family a file keeps its own levels, block-compressed or not, and the missing ones are made from the last one it holds; made levels of a compressed file are packed in its own format. A normal map follows the same rule, block-compressed or not. Emissive maps declared in `ART_CFG.h` get all levels from their largest (todo). Not yet checked by a second reader, nor compared with the original at a distance (todo). STA64's own mods and the Armada profiles, whose games read no DDS, show a compressed file with the levels it holds and make those of an uncompressed one from its largest."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

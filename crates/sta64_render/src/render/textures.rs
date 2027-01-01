@@ -4,7 +4,8 @@
 //!   and box-filtered levels below them.
 //! - DDS: block-compressed files go to the GPU as they are (with their own mips)
 //!   when it supports BC; uncompressed files, and every DDS on GPUs without BC,
-//!   are decoded on the CPU.
+//!   are decoded on the CPU. Smaller levels a file lacks: `distance`.
+//! - A picture larger than the graphics card takes: `distance`.
 //! - KTX2 / PNG: Bevy's decoders.
 //! - Height maps (SOD 1.93 bump path) become tangent-space normal maps.
 
@@ -12,12 +13,15 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, ImageAddressMode, ImageSampler, ImageSamplerDescriptor, ImageType};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension};
-use sta_assets::dds::DdsKind;
 use sta_assets::spr_anim::SpriteBlend;
 use sta_assets::{Rgba, TextureFormat as Fmt};
 use std::collections::HashMap;
 
+mod distance;
+#[cfg(test)]
+mod distance_gpu;
 mod pbr;
+pub(crate) use distance::note_card_limit;
 pub(crate) use pbr::TextureUse;
 
 /// Decoded textures by key; `None` caches a miss.
@@ -56,7 +60,7 @@ impl Loader<'_> {
         if let Some(h) = self.cache.map.get(&key) { return h.clone(); }
         let handle = crate::render::appearance::factions::find_faction_texture(self.vfs, name, suffix)
             .and_then(|(path, fmt)| self.decode_colour(&path, fmt).ok())
-            .map(|image| self.images.add(image));
+            .and_then(|image| self.keep(image));
         self.cache.map.insert(key, handle.clone());
         handle
     }
@@ -66,7 +70,7 @@ impl Loader<'_> {
         if let Some(h) = self.cache.map.get(&key) { return h.clone(); }
         let handle = crate::render::appearance::factions::find_faction_texture(self.vfs, name, suffix)
             .and_then(|(path, fmt)| sta_assets::decode_rgba(self.vfs, &path, fmt).ok())
-            .map(|pixels| self.images.add(upload(&sta_assets::pixels::generate_mips(&sta_assets::pixels::roughness_from_specular(&pixels)), false)));
+            .and_then(|pixels| self.keep(upload(&sta_assets::pixels::generate_mips(&sta_assets::pixels::roughness_from_specular(&pixels)), false)));
         self.cache.map.insert(key, handle.clone());
         handle
     }
@@ -81,7 +85,7 @@ impl Loader<'_> {
             }
             p
         });
-        let handle = pixels.map(|p| self.images.add(upload(&sta_assets::pixels::generate_mips(&p), true)));
+        let handle = pixels.and_then(|p| self.keep(upload(&sta_assets::pixels::generate_mips(&p), true)));
         self.cache.map.insert(key, handle.clone());
         handle
     }
@@ -100,7 +104,7 @@ impl Loader<'_> {
         if !borg {
             self.cache.alpha.insert(name.to_ascii_lowercase(), img.as_ref().is_some_and(|(_, alpha)| *alpha));
         }
-        let handle = img.map(|(i, _)| self.images.add(i));
+        let handle = img.and_then(|(i, _)| self.keep(i));
         self.cache.map.insert(key, handle.clone());
         handle
     }
@@ -131,7 +135,7 @@ impl Loader<'_> {
         }
         let copy = sta_assets::find_texture_variant(self.vfs, name, false).and_then(|(path, fmt)| self.decode_with_alpha(&path, fmt, alpha));
         let handle = match copy {
-            Some(image) => Some(self.images.add(image)),
+            Some(image) => self.keep(image),
             None => self.colour(name, false),
         };
         self.cache.map.insert(key, handle.clone());
@@ -141,7 +145,12 @@ impl Loader<'_> {
     /// The texture with `alpha` in every texel of every level; `None` when the shared texture serves as well.
     fn decode_with_alpha(&self, path: &str, fmt: Fmt, alpha: u8) -> Option<Image> {
         // A file that cannot be read is reported by `colour`, which the caller falls back to.
-        let mut image = self.decode_colour(path, fmt).ok()?;
+        let data = sta_assets::read(self.vfs, path).ok()?;
+        if fmt == Fmt::Dds && self.goes_up_as_bc1(&data) {
+            // Known before its levels are made: BC1 holds 255 as it is ([`set_alpha`]), any other alpha wants texels.
+            return if alpha == 255 { None } else { self.bc1_with_alpha(path, &data, alpha) };
+        }
+        let mut image = self.decode_colour_data(path, fmt, &data).ok()?;
         match set_alpha(&mut image, alpha) {
             AlphaSet::Changed => Some(image),
             AlphaSet::Held => None,
@@ -163,9 +172,9 @@ impl Loader<'_> {
             return h.clone();
         }
         let img = sta_assets::find_texture(self.vfs, name).and_then(|(path, fmt)| self.decode_colour(&path, fmt).map_err(|e| warn!("{path}: {e}")).ok());
-        let handle = img.map(|mut i| {
+        let handle = img.and_then(|mut i| {
             i.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor::linear()); // clamps to the edge
-            self.images.add(i)
+            self.keep(i)
         });
         self.cache.map.insert(key, handle.clone());
         handle
@@ -193,20 +202,13 @@ impl Loader<'_> {
             return h.clone();
         }
         let img = find(self.vfs).and_then(|(path, fmt)| {
-            sta_assets::decode_rgba(self.vfs, &path, fmt)
-                .map_err(|e| warn!("{e}"))
-                .ok()
-                .map(|mut px| {
-                    let normal = if fmt == Fmt::Dds {
-                        sta_assets::pixels::convert_direct3d_normal_map(&mut px);
-                        px
-                    } else {
-                        sta_assets::pixels::height_to_normal(&px)
-                    };
-                    upload(&sta_assets::pixels::generate_normal_mips(&normal), false)
-                })
+            if fmt == Fmt::Dds {
+                return self.dds_normal_map(&path);
+            }
+            let px = sta_assets::decode_rgba(self.vfs, &path, fmt).map_err(|e| warn!("{e}")).ok()?;
+            Some(upload(&sta_assets::pixels::generate_normal_mips(&sta_assets::pixels::height_to_normal(&px)), false))
         });
-        let handle = img.map(|i| self.images.add(i));
+        let handle = img.and_then(|i| self.keep(i));
         self.cache.map.insert(key, handle.clone());
         handle
     }
@@ -228,7 +230,7 @@ impl Loader<'_> {
             };
             upload(&sta_assets::pixels::generate_normal_mips(&normal), false)
         });
-        let handle = img.map(|i| self.images.add(i));
+        let handle = img.and_then(|i| self.keep(i));
         self.cache.map.insert(key, handle.clone());
         handle
     }
@@ -242,7 +244,7 @@ impl Loader<'_> {
         let img = self
             .decode_rgba(name)
             .map(|px| upload(&sta_assets::pixels::generate_mips(&sta_assets::pixels::roughness_from_specular(&px)), false));
-        let handle = img.map(|i| self.images.add(i));
+        let handle = img.and_then(|i| self.keep(i));
         self.cache.map.insert(key, handle.clone());
         handle
     }
@@ -273,16 +275,7 @@ impl Loader<'_> {
                 let base = sta_assets::decode_tga(path, data).map_err(|e| e.to_string())?;
                 Ok(upload(&sta_assets::tga_mip_chain(self.vfs, path, base), true))
             }
-            Fmt::Dds => {
-                let kind = sta_assets::dds::kind(data).map_err(|e| e.to_string())?;
-                let bc = matches!(kind, DdsKind::Bc1 | DdsKind::Bc2 | DdsKind::Bc3);
-                if bc && self.formats.contains(CompressedImageFormats::BC) {
-                    gpu("dds")
-                } else {
-                    let base = sta_assets::dds::decode(data).map_err(|e| e.to_string())?;
-                    Ok(upload(&sta_assets::pixels::generate_mips(&base), true))
-                }
-            }
+            Fmt::Dds => self.dds_image(data, true),
             Fmt::Ktx2 => gpu("ktx2"),
             Fmt::Png => gpu("png"),
         }
