@@ -59,7 +59,7 @@ pub const TOGGLES: &[(&str, &str)] = &[
     ("neb-quarter", "nebula march at a quarter size per axis"),
     ("action", "the Armada I HUD's action cameras (sky and scene) on, rendering a picture of the panel's size (`STA64_PERF_ACTION_SIZE`, WxH)"),
     ("action-sky", "only the action view's sky camera on"),
-    ("action-scene", "only the action view's scene camera on"),
+    ("action-scene", "only the action view's scene and under-scene cameras on"),
     ("action-msaa4", "with `action`: the action cameras multisampled 4x, as before the fix (default now: off)"),
     ("freeze-rocks", "rock materials not rewritten when the camera moves (lighting goes stale: measurement only)"),
     ("freeze-hulls", "hull materials not rewritten when the camera moves (measurement only)"),
