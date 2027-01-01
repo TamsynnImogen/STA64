@@ -5,10 +5,13 @@ use std::sync::Arc;
 use bevy::prelude::*;
 use sta_content::Profile::{self, *};
 use sta_content::{ContentKey, UnitDef};
+use sta_sim::EntityId;
 
 use super::motion::{Doing, UnitMotion};
 use super::rules::Cue;
 use super::*;
+use crate::render::fx::specials::ConstructionBays;
+use crate::sim_link::SimLink;
 
 const ARMADA_TWO: [Profile; 4] = [Sta2Classic, Fo3, FleetOps4, Fo4];
 const ORIGINALS: [Profile; 5] = [Sta1Classic, Sta2Classic, Fo3, FleetOps4, Fo4];
@@ -41,9 +44,13 @@ fn light() -> NodeAnim {
     NodeAnim { period: 1.0, base: Transform::IDENTITY, keys: AnimKeys::Scale(vec![1.0, 2.0, 3.0, 2.0]) }
 }
 
-/// The key each of the two tracks shows.
+/// The key each of the two tracks shows, in a match that began at `match_start`.
+fn shown_in(unit: &UnitMotion, now: f64, match_start: f64) -> (f32, f32) {
+    (unit.motion().pose(&door(), now, match_start).translation.x, unit.motion().pose(&light(), now, match_start).scale.x)
+}
+
 fn shown(unit: &UnitMotion, now: f64) -> (f32, f32) {
-    (unit.motion().pose(&door(), now).translation.x, unit.motion().pose(&light(), now).scale.x)
+    shown_in(unit, now, 0.0)
 }
 
 const FIRST: (f32, f32) = (0.0, 1.0);
@@ -233,12 +240,12 @@ fn native_units_keep_their_tracks_apart() {
     assert!(UnitMotion::new(Native, ContentKey(0), &class("research", "animation = 2"), false, 0.0).is_none());
 }
 
-/// The fake content as `profile` has it.
-fn content(profile: Profile) -> sta_content::ContentDb {
+/// The fake content as `profile` has it, with `more` units.
+fn content(profile: Profile, more: Vec<UnitDef>) -> sta_content::ContentDb {
     let fake = sta_content::fake::db();
     let mut builder = sta_content::ContentDb::builder().profile(profile).features(fake.features().clone());
-    for u in fake.units() {
-        builder = builder.unit(u.clone());
+    for u in fake.units().cloned().chain(more) {
+        builder = builder.unit(u);
     }
     for w in fake.weapons() {
         builder = builder.weapon(w.clone());
@@ -251,7 +258,7 @@ fn content(profile: Profile) -> sta_content::ContentDb {
 /// effect loops as before.
 #[test]
 fn in_a_match_the_models_move_as_wholes() {
-    let db = content(Sta2Classic);
+    let db = content(Sta2Classic, Vec::new());
     let weapon = db.unit(db.key("fx_cruiser").unwrap()).unwrap().hardpoints[0].weapon.key;
     let text = format!(
         "{{ units: [{{ id: 1, def: \"fx_cruiser\", owner: 0, hull: 800, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 0 }} }}] }}],
@@ -278,7 +285,7 @@ fn in_a_match_the_models_move_as_wholes() {
         ]
     };
     let moving = class("research", "animation = 2");
-    let unit = app.world_mut().spawn(crate::sim_link::SimEntity(sta_sim::EntityId(1))).id();
+    let unit = app.world_mut().spawn(crate::sim_link::SimEntity(EntityId(1))).id();
     let pivot = app.world_mut().spawn((SceneryTracks::of(&moving), ChildOf(unit))).id();
     let ghost = app.world_mut().spawn((SceneryTracks::of(&moving), crate::render::ghost::Ghost::new(ContentKey(0), None))).id();
     let hull = app.world_mut().spawn((SceneryTracks::of(&moving), crate::render::construction::ConstructionPreview(0.5))).id();
@@ -310,15 +317,148 @@ fn in_a_match_the_models_move_as_wholes() {
     assert!(looped.windows(2).filter(|w| w[1] < w[0] && w[1] == 1.0).count() >= 4, "the effect loops");
 }
 
+/// A client that only follows the units of a match.
+struct Follower(App);
+
+/// Ids of the units in [`Follower::new`].
+const YARD: EntityId = EntityId(1);
+const MINING: EntityId = EntityId(2);
+const RIG: EntityId = EntityId(3);
+
+impl Follower {
+    fn new(profile: Profile) -> Follower {
+        let named = |odf: &str, mut def: UnitDef| {
+            def.odf = odf.into();
+            def
+        };
+        let units = vec![
+            named("fx_moving_yard", class("shipyard", "buildAnimation = 1\nrepairAnimation = 1")),
+            named("fx_moving_mining", class("mining", "")),
+            named("fx_moving_rig", class("constructionrig", "")),
+            named("fx_moving_once", class("research", "animation = 1")),
+        ];
+        let db = Arc::new(content(profile, units));
+        let text = r#"{ units: [
+            { id: 1, def: "fx_moving_yard", rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] },
+            { id: 2, def: "fx_moving_mining", rails: [{ at: 0, pos: { x: 500, y: 0, z: 0 } }] },
+            { id: 3, def: "fx_moving_rig", rails: [{ at: 0, pos: { x: 900, y: 0, z: 0 } }] },
+        ] }"#;
+        let source = sta_sim::fake::ScriptedSource::from_json5(text, &db).unwrap();
+        let mut app = App::new();
+        app.insert_resource(crate::sim_link::ContentRes(db))
+            .insert_resource(SimLink::new(Box::new(source), Box::new(sta_sim::command::LocalRouter::new()), sta_sim::PlayerId(0)))
+            .init_resource::<AnimClock>()
+            .init_resource::<ConstructionBays>()
+            .init_resource::<ModelMotions>()
+            .add_message::<SimMsg>()
+            .add_systems(Update, motion::follow_units);
+        app.update();
+        Follower(app)
+    }
+
+    /// Lets `seconds` go by, then gives the view `change` makes of the last one, in which the yard builds or not.
+    fn then(&mut self, seconds: f64, building: bool, change: impl FnOnce(&mut Vec<sta_sim::UnitView>)) {
+        self.0.world_mut().resource_mut::<AnimClock>().advance_idle(seconds);
+        let job = sta_sim::production::view::ProductionJobView { queue_id: None, def: ContentKey(0), progress: sta_sim::Fixed::ZERO, paid: true, started: true };
+        let row = sta_sim::production::view::ProductionView { builder: YARD, jobs: vec![job], site: None, portal: None, research: None, officer_upgrades: None };
+        let mut link = self.0.world_mut().resource_mut::<SimLink>();
+        let mut view = (**link.curr()).clone();
+        view.tick += 1;
+        change(&mut view.units);
+        link.feed_with_production(Arc::new(view), if building { vec![row] } else { Vec::new() });
+        self.0.update();
+    }
+
+    fn dock(&mut self, at: EntityId, docked: bool) {
+        self.then(5.0, false, |units| {
+            let unit = units.iter_mut().find(|u| u.id == at).unwrap();
+            unit.flags = if docked { sta_sim::view::UnitFlags::DOCKED } else { sta_sim::view::UnitFlags::default() };
+        });
+    }
+
+    /// What `unit` shows `seconds` from now.
+    fn shows(&self, unit: EntityId, seconds: f64) -> Option<(f32, f32)> {
+        let motions = self.0.world().resource::<ModelMotions>();
+        let now = self.0.world().resource::<AnimClock>().game_time();
+        motions.units.get(&unit).map(|u| shown_in(u, now + seconds, motions.match_start))
+    }
+}
+
+#[test]
+fn a_match_moves_its_docks_yards_and_construction_ships_and_forgets_a_removed_unit() {
+    for (profile, freighter_gone, idle_yard) in [(Sta1Classic, LAST, FIRST), (Sta2Classic, FIRST, LAST), (Fo4, FIRST, LAST)] {
+        let mut game = Follower::new(profile);
+        assert_eq!([YARD, MINING, RIG].map(|u| game.shows(u, 9.0)), [Some(idle_yard), Some(FIRST), Some(FIRST)], "{profile:?}");
+
+        game.dock(MINING, true);
+        assert_eq!(game.shows(MINING, 4.5), Some((2.0, 3.0)), "{profile:?}: it loops");
+        game.dock(MINING, false);
+        assert_eq!(game.shows(MINING, 9.0), Some(freighter_gone), "{profile:?}");
+
+        game.dock(YARD, true);
+        assert_eq!([game.shows(YARD, 0.0), game.shows(YARD, 9.0)], [Some(FIRST), Some(LAST)], "{profile:?}");
+        game.dock(YARD, false);
+        assert_eq!(game.shows(YARD, 9.0), Some(idle_yard), "{profile:?}: what the yard asks for comes last");
+
+        game.then(5.0, true, |_| {});
+        assert_eq!([game.shows(YARD, 0.0), game.shows(YARD, 9.0)], [Some(LAST), Some(FIRST)], "{profile:?}: a build shuts it");
+        game.then(5.0, false, |_| {});
+        assert_eq!(game.shows(YARD, 9.0), Some(LAST), "{profile:?}: its end opens it");
+
+        game.0.world_mut().resource_mut::<ConstructionBays>().open.insert(RIG);
+        game.then(5.0, false, |_| {});
+        assert_eq!([game.shows(RIG, 0.0), game.shows(RIG, 9.0)], [Some(FIRST), Some(LAST)], "{profile:?}");
+        game.0.world_mut().resource_mut::<ConstructionBays>().open.clear();
+        game.then(5.0, false, |_| {});
+        assert_eq!([game.shows(RIG, 0.0), game.shows(RIG, 9.0)], [Some(LAST), Some(FIRST)], "{profile:?}");
+
+        game.then(5.0, false, |units| units.retain(|u| u.id != RIG));
+        assert_eq!(game.shows(RIG, 0.0), None, "{profile:?}");
+        assert!(game.shows(YARD, 0.0).is_some(), "{profile:?}");
+    }
+}
+
+/// A load puts the saved match into the link of a freshly built one, and the client's clock stands near 0.
+#[test]
+fn a_loaded_save_shows_its_units_settled_and_forgets_the_match_it_replaces() {
+    let mut game = Follower::new(Sta2Classic);
+    assert_eq!(game.shows(YARD, 0.0), Some(FIRST), "a new match's idle yard opens");
+    let db = game.0.world().resource::<crate::sim_link::ContentRes>().0.clone();
+    let setup = sta_sim::setup::GameSetup {
+        seed: 1,
+        map: Arc::new(sta_content::MapDef::empty()),
+        content: db.clone(),
+        players: Vec::new(),
+        options: Default::default(),
+    };
+    let mut sim = sta_sim::Sim::from_setup(&setup);
+    let [yard, once] = ["fx_moving_yard", "fx_moving_once"].map(|odf| {
+        sim.spawn_def(db.key(odf).unwrap(), sta_sim::PlayerId(0), sta_sim::Vec3::ZERO, (sta_sim::Fixed::ZERO, sta_sim::Fixed::ONE)).unwrap()
+    });
+    assert_eq!(yard, YARD, "the id a unit of the replaced match had");
+    for _ in 0..300 {
+        sta_sim::WorldSource::step(&mut sim, &[]);
+    }
+    let restored = crate::sim_link::Restored { sim, replay: sta_sim::replay::Replay::new(&setup), controllers: Vec::new(), in_flight: Vec::new(), next_seq: 0 };
+    game.0.world_mut().resource_mut::<SimLink>().restore(restored);
+    game.0.update();
+    assert!(game.0.world().resource::<AnimClock>().game_time() < 1.0);
+    assert_eq!([yard, once].map(|u| game.shows(u, 0.0)), [Some(LAST); 2]);
+    assert_eq!(game.shows(MINING, 0.0), None);
+    // From here on it moves as in any match.
+    game.then(5.0, true, |_| {});
+    assert_eq!([game.shows(yard, 0.0), game.shows(yard, 9.0)], [Some(LAST), Some(FIRST)]);
+}
+
 /// A unit keeps its motion while nothing draws it, and a last-seen copy the pose it had.
 #[test]
 fn a_drawing_that_is_no_unit_any_more_keeps_its_pose() {
     let mut app = App::new();
     app.insert_resource(AnimClock::default())
-        .insert_resource(crate::sim_link::ContentRes(Arc::new(content(Fo4))))
+        .insert_resource(crate::sim_link::ContentRes(Arc::new(content(Fo4, Vec::new()))))
         .init_resource::<ModelMotions>()
         .add_systems(Update, (motion::adopt_tracks, motion::pose_models).chain());
-    let root = app.world_mut().spawn(crate::sim_link::SimEntity(sta_sim::EntityId(1))).id();
+    let root = app.world_mut().spawn(crate::sim_link::SimEntity(EntityId(1))).id();
     let held = Transform::from_xyz(5.0, 0.0, 0.0);
     let track = app.world_mut().spawn((EventAnim::new(door(), root), held)).id();
     app.update();

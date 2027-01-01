@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::prelude::*;
 use sta_content::{Profile, UnitDef};
-use sta_sim::{ContentKey, EntityId, Fixed, SimEvent, Tick};
+use sta_sim::{ContentKey, EntityId, Fixed, SimEvent, TICK_HZ};
 
 use super::rules::{self, Cue, Dock, Play, Since, YardAsks};
 use super::{EventAnim, PlayOnArrival, SceneryTracks, owner_animates, unit_docked, unit_launching};
@@ -26,7 +26,8 @@ use crate::sim_link::{ContentRes, SimEntity, SimLink, SimMsg};
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct Motion {
     play: Play,
-    since: f64,
+    /// `None`: since the match began ([`ModelMotions::match_start`]).
+    since: Option<f64>,
 }
 
 impl Motion {
@@ -34,19 +35,19 @@ impl Motion {
         rules::at_creation(profile, class, key).map(|(play, since)| Motion {
             play,
             since: match since {
-                Since::MatchStart => 0.0,
-                Since::Creation => now,
+                Since::MatchStart => None,
+                Since::Creation => Some(now),
             },
         })
     }
 
     /// A model still being built, which runs on the match's clock: past one period it stands on its last key.
     fn under_construction(profile: Profile) -> Option<Motion> {
-        rules::play(profile, Cue::UnderConstruction).map(|play| Motion { play, since: 0.0 })
+        rules::play(profile, Cue::UnderConstruction).map(|play| Motion { play, since: None })
     }
 
-    pub(super) fn pose(self, track: &NodeAnim, now: f64) -> Transform {
-        let elapsed = (now - self.since).max(0.0) as f32;
+    pub(super) fn pose(self, track: &NodeAnim, now: f64, match_start: f64) -> Transform {
+        let elapsed = (now - self.since.unwrap_or(match_start)).max(0.0) as f32;
         match self.play {
             Play::Rest => track.pose_at(0.0),
             Play::Loop => track.loop_at(elapsed),
@@ -109,7 +110,7 @@ impl UnitMotion {
     /// Plays the model as `cue` does, from its start, whatever it was playing.
     pub(super) fn cue(&mut self, cue: Cue, now: f64) {
         if self.unfinished.is_none() && let Some(play) = rules::play(self.profile, cue) {
-            self.motion = Motion { play, since: now };
+            self.motion = Motion { play, since: Some(now) };
         }
     }
 
@@ -165,13 +166,13 @@ impl UnitMotion {
 /// The motion of every unit in the match, seen or not.
 #[derive(Resource, Debug, Default)]
 pub struct ModelMotions {
-    units: BTreeMap<EntityId, UnitMotion>,
-    tick: Tick,
+    pub(super) units: BTreeMap<EntityId, UnitMotion>,
+    /// When tick 0 of the match was on the client's clock. That clock starts at 0 with every map, so for a loaded save
+    /// this lies before it.
+    pub(super) match_start: f64,
+    /// [`SimLink::game`] of the units above.
+    game: Option<u64>,
 }
-
-/// A client that first sees the match this many seconds into it (a loaded save, a late join) takes what stands there to
-/// have been so for long: nothing opens or shuts again at its first frame.
-const JOINED_LATE: f64 = 1.0;
 
 /// Keeps every unit's motion by what the match reports.
 #[allow(clippy::too_many_arguments)]
@@ -186,12 +187,15 @@ pub(super) fn follow_units(
 ) {
     let Some(db) = content.as_deref().map(|c| &*c.0).filter(|db| rules::moves_whole_models(db.profile())) else { return };
     let view = link.curr();
-    if link.is_added() || view.tick < motions.tick {
-        motions.units.clear();
-    }
     let now = clock.game_time();
-    let now = if motions.units.is_empty() && now > JOINED_LATE { 0.0 } else { now };
-    motions.tick = view.tick;
+    let new_game = motions.game.replace(link.game()) != Some(link.game());
+    if new_game {
+        motions.units.clear();
+        motions.match_start = now - f64::from(view.tick) / f64::from(TICK_HZ);
+    }
+    // What the client finds in a match that is already on (a loaded save, a late join) is taken to have been so since
+    // the match began: nothing opens or shuts again at its first frame.
+    let seen_since = if new_game { motions.match_start } else { now };
 
     motions.units.retain(|id, _| view.unit(*id).is_some());
     for u in &view.units {
@@ -199,11 +203,11 @@ pub(super) fn follow_units(
         match motions.units.get_mut(&u.id) {
             Some(unit) if unit.def == u.def => {
                 if !unfinished {
-                    unit.finished(now);
+                    unit.finished(seen_since);
                 }
             }
             _ => {
-                if let Some(unit) = db.unit(u.def).and_then(|def| UnitMotion::new(db.profile(), u.def, def, unfinished, now)) {
+                if let Some(unit) = db.unit(u.def).and_then(|def| UnitMotion::new(db.profile(), u.def, def, unfinished, seen_since)) {
                     motions.units.insert(u.id, unit);
                 }
             }
@@ -242,7 +246,7 @@ pub(super) fn follow_units(
                 building: building.contains(&id),
                 launching: unit_launching(&link, id),
             },
-            now,
+            seen_since,
         );
     }
 }
@@ -307,7 +311,7 @@ pub(super) fn pose_models(
     for (track, with, mut at) in &mut tracks {
         let Ok((unit, picture, ghost, preview)) = roots.get(with.root) else { continue };
         let motion = if ghost {
-            rules::play(profile, Cue::Ghost).map(|play| Motion { play, since: 0.0 })
+            rules::play(profile, Cue::Ghost).map(|play| Motion { play, since: None })
         } else if preview {
             Motion::under_construction(profile)
         } else if let Some(unit) = unit {
@@ -317,7 +321,7 @@ pub(super) fn pose_models(
         };
         // None: a unit's drawing that is no unit any more, a station's last-seen copy. It keeps the pose it had.
         if let Some(motion) = motion {
-            at.set_if_neq(motion.pose(track, now));
+            at.set_if_neq(motion.pose(track, now, motions.match_start));
         }
     }
 }
