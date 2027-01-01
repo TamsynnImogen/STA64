@@ -39,6 +39,7 @@ use crate::shared::team_colours::TeamColours;
 
 use crate::shared::local_player::LocalPlayer;
 
+pub mod assimilated;
 mod diagnostics;
 pub mod state_nodes;
 mod swarm;
@@ -292,10 +293,10 @@ type SeenKey = (Arc<WorldView>, Option<PlayerId>, bool, Option<u32>);
 const MIN_SCRIPT_SCALE: f32 = 1.0 / 64.0;
 
 /// The view-spawned units `sync_units` updates in place.
-type LiveUnits = (&'static mut HullShare, &'static mut UnitOwner, Has<Cloaked>, Option<&'static mut SystemsOff>, Option<&'static mut CrewState>);
+type LiveUnits = (&'static mut HullShare, &'static mut UnitOwner, Has<Cloaked>, Option<&'static mut SystemsOff>, Option<&'static mut CrewState>, Option<&'static assimilated::Assimilated>);
 
 /// The damage state of a unit the scene placed itself.
-type PlacedUnits = (Option<&'static mut HullShare>, Option<&'static mut SystemsOff>, Option<&'static mut CrewState>);
+type PlacedUnits = (Option<&'static mut HullShare>, Option<&'static mut SystemsOff>, Option<&'static mut CrewState>, Option<&'static assimilated::Assimilated>);
 
 /// Give `e` this state: written only where it differs from what it `has`.
 fn follow<T: Component<Mutability = bevy::ecs::component::Mutable> + PartialEq>(commands: &mut Commands, e: Entity, has: Option<Mut<T>>, now: T) {
@@ -428,6 +429,17 @@ pub fn sync_units(
             commands.entity(e).try_despawn();
         }
     }
+    // A unit whose race changed sides since its model was built is drawn anew (`assimilated`), one the map view placed
+    // as well: from then on it is drawn from the view, like a unit that comes into sight again.
+    if let Some(content) = &content {
+        let built = |e: Entity| live.get(e).ok().and_then(|unit| unit.5).or_else(|| placed.get(e).ok().and_then(|unit| unit.3)).copied();
+        let changed: Vec<EntityId> = map.0.iter().filter(|(id, e)| assimilated::built_otherwise(built(**e), curr, &content.0, **id)).map(|(id, _)| *id).collect();
+        for id in changed {
+            if let Some(e) = map.0.remove(&id) {
+                commands.entity(e).try_despawn();
+            }
+        }
+    }
     let mut stale: BTreeSet<EntityId> = BTreeSet::new();
     for (id, u) in want {
         let share = hull_share(u);
@@ -435,7 +447,7 @@ pub fn sync_units(
         let crew = CrewState::of(curr, content.as_ref().map(|c| &*c.0), u);
         let cloaked = u.flags.contains(UnitFlags::CLOAKED);
         if let Some(&e) = map.0.get(&id) {
-            if let Ok((mut h, mut o, was_cloaked, was_off, was_crew)) = live.get_mut(e) {
+            if let Ok((mut h, mut o, was_cloaked, was_off, was_crew, _)) = live.get_mut(e) {
                 if h.0 != share {
                     h.0 = share;
                 }
@@ -452,7 +464,7 @@ pub fn sync_units(
                         commands.entity(e).remove::<Cloaked>();
                     }
                 }
-            } else if let Ok((was_hull, was_off, was_crew)) = placed.get_mut(e) {
+            } else if let Ok((was_hull, was_off, was_crew, _)) = placed.get_mut(e) {
                 // A ship the map view drew for its own object: its damage state follows the
                 // view too (it is the same unit), or its system and hull nodes, hull bar and
                 // smoke would never change.
@@ -862,6 +874,25 @@ pub fn attach_models(
         } else {
             model_scene::DamageNodes::LeftOut
         };
+        // The assimilated look, on the class's own model only (`assimilated`): a unit of the sim by the race it has
+        // now, a picture of one by its class's. A unit drawn with another model (a disguise, a build visual) is
+        // drawn without the look, whatever its race. A planet or a background object never has it (read from the
+        // executables, static), so it is never drawn anew for it either.
+        let craft = !is_scenery_class(&def.class.0);
+        let of_race = craft && sim
+            .and_then(|unit| link.curr().unit(unit.0).map(|_| assimilated::unit_is_assimilated(link.curr(), &content.0, unit.0)))
+            .unwrap_or_else(|| assimilated::race_is_assimilated(&def.race));
+        let borg = override_model.is_none() && of_race;
+        if sim.is_some() && craft {
+            // What the race said, not what was drawn: a disguised unit must not be drawn anew every frame.
+            commands.entity(e).insert(assimilated::Assimilated(of_race));
+        }
+        if sim.is_none() && override_model.is_none() {
+            // A picture of a class (a placement ghost, a hull in its yard, a disguise, a copy a save had): its tracks follow
+            // the class. An effect's model (`override_model`) loops.
+            commands.entity(e).insert(crate::render::anim::SceneryTracks::of(content.0.profile(), def));
+        }
+        parts.set_game(content.0.profile());
         let mut ctx = SpawnCtx {
             commands: &mut commands,
             meshes: &mut meshes,
@@ -869,7 +900,7 @@ pub fn attach_models(
             textures: Loader { vfs: &vfs.0, cache: &mut cache, images: &mut images, formats,
             },
             team: team.0,
-            borg: false,
+            borg,
             sprites: &tables.0,
             damage,
             normal_maps: true,
@@ -913,6 +944,10 @@ pub fn attach_models(
                 // identity stands in for its frame in a background planet's spin.
                 crate::render::spin::scenery_pivot(ctx.commands, e, &def.class.0, &def.raw, sim.map_or(0, |s| s.0.0 as u64), content.0.profile().is_armada2(), Quat::IDENTITY)
             };
+            if under != e {
+                // The model's root is the pivot, not the unit: its tracks still follow the unit's class.
+                ctx.commands.entity(under).insert(crate::render::anim::SceneryTracks::of(content.0.profile(), def));
+            }
             model_scene::spawn_with_odf(&mut ctx, &model, under, &def.raw)
         };
         if damage == model_scene::DamageNodes::Live {

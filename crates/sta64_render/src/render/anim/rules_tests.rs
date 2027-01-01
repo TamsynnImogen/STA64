@@ -40,3 +40,22 @@ fn only_the_armada_two_family_restarts_the_motion_on_each_change() {
     };
     assert_eq!(Profile::ALL.into_iter().filter(jumps).collect::<Vec<_>>(), [Fo4, FleetOps4, Fo3, Sta2Classic]);
 }
+
+/// A dish or a ring that nothing in the unit's content plays stands still in every original game.
+#[test]
+fn idle_tracks_loop_only_in_the_native_profile_and_on_asteroid_fields() {
+    let rests = |class: &str| Profile::ALL.into_iter().filter(|&p| rules::idle_tracks_rest(p, class)).collect::<Vec<_>>();
+    assert_eq!(rests("sensor"), [Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
+    assert_eq!(rests("research"), [Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
+    assert_eq!(rests("planet_obj"), [Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
+    assert!(rests("AsteroidField").is_empty());
+}
+
+/// A starbase and a trading station move while a freighter is docked, without a dock named in their ODF.
+#[test]
+fn starbases_and_trading_stations_dock_freighters_in_the_original_games() {
+    let docks = |class: &str| Profile::ALL.into_iter().filter(|&p| rules::docks_freighters(p, class)).collect::<Vec<_>>();
+    assert_eq!(docks("starbase"), [Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
+    assert_eq!(docks("Trading_Station"), [Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
+    assert!(docks("research").is_empty());
+}

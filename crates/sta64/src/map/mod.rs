@@ -893,6 +893,24 @@ pub(crate) fn clear_match(
     }
 }
 
+/// What a map object's model needs besides its place, whoever draws it later: the class rule for its repeating tracks
+/// where the model's root (`under`) is no unit of the sim, and for a unit whether its race asked for the assimilated look
+/// (`units::sync_units` draws it anew once that changes). Returns whether to build it with that look: by its class's
+/// race, which a unit has at the start. A planet never has the look, whoever holds it (read from the executables,
+/// static), so it keeps the drawing the map made.
+fn dress_object(commands: &mut Commands, entity: Entity, under: Entity, is_unit: bool, profile: sta_content::Profile, def: &sta_content::UnitDef) -> bool {
+    use crate::render::units::assimilated::{Assimilated, race_is_assimilated};
+    let craft = !crate::render::units::is_scenery_class(&def.class.0);
+    let assimilated = craft && race_is_assimilated(&def.race);
+    if is_unit && craft {
+        commands.entity(entity).insert(Assimilated(assimilated));
+    }
+    if under != entity || !is_unit {
+        commands.entity(under).insert(crate::render::anim::SceneryTracks::of(profile, def));
+    }
+    assimilated
+}
+
 /// The gate under `root` that hides a nebula, asteroid field or planet while the local player's side
 /// has never had it in sight (#1146): `o` is the map's object, `radius` its footprint. A nebula or field
 /// (`kind` given) has the region of the map at its place, or one made for it (decided by its own footprint, like a
@@ -1330,6 +1348,8 @@ fn rebuild(
         };
         with_match_tech_tree(content, &vfs.0, &index, tree, &name)
     };
+    // The map's own models are built by the game's mesh rules, as the units' are.
+    parts.set_game(content.profile());
     let side = match net_match.take() {
         Some(nm) => {
             let converted = MapDef::convert_bzn_named_in(&map, &name, &content, &vfs.0, &index);
@@ -1867,6 +1887,7 @@ fn rebuild(
         // A resource rock's model turns on a pivot below the object, which `render::units::place` leaves alone. The
         // map's own orientation of the object (under the untilted map root) sets a background planet's spin axis.
         let under = crate::render::spin::scenery_pivot(ctx.commands, entity, &class, odf, crate::render::spin::object_key(o.entity_id, [o.transform[9], o.transform[10], o.transform[11]]), content.profile().is_armada2(), tf.rotation);
+        ctx.borg = dress_object(ctx.commands, entity, under, is_sim_object, content.profile(), def);
         let stats = model_scene::spawn(&mut ctx, &model, under);
         if damage == model_scene::DamageNodes::Live {
             crate::render::units::state_nodes::mark(ctx.commands, content.profile(), &model, &stats);
@@ -2222,6 +2243,34 @@ mod unit_model_install_tests;
 
 #[cfg(test)]
 mod tests {
+    /// A map's own ship of the Borg race is built with the assimilated look and remembers it, so a later change of its
+    /// race is seen; a model whose root is no unit has its class's rule for its tracks.
+    #[test]
+    fn a_map_object_is_dressed_by_its_class() {
+        use super::*;
+        use crate::render::anim::SceneryTracks;
+        use crate::render::units::assimilated::Assimilated;
+        let mut world = World::new();
+        let profile = sta_content::Profile::Sta2Classic;
+        let class = |class: &str, race: &str| {
+            let mut def = sta_content::UnitDef::new("t_object", class);
+            def.race = race.into();
+            def
+        };
+        let mut dress = |of: &str, race: &str, pivot: bool, is_unit: bool| {
+            let entity = world.spawn_empty().id();
+            let under = if pivot { world.spawn_empty().id() } else { entity };
+            let look = dress_object(&mut world.commands(), entity, under, is_unit, profile, &class(of, race));
+            world.flush();
+            (look, world.get::<Assimilated>(entity).copied(), world.get::<SceneryTracks>(under).is_some())
+        };
+        assert_eq!(dress("craft", "borg", false, true), (true, Some(Assimilated(true)), false));
+        assert_eq!(dress("craft", "other", false, true), (false, Some(Assimilated(false)), false));
+        assert_eq!(dress("craft", "other", true, true), (false, Some(Assimilated(false)), true), "a unit on a pivot");
+        assert_eq!(dress("planet", "borg", true, true), (false, None, true), "a planet has no such look and is never drawn anew for it");
+        assert_eq!(dress("nebula", "", false, false), (false, None, true), "a nebula the sim does not hold");
+    }
+
     /// The camera's sky follows it; the star shell stays where the map put it (parallax).
     #[test]
     fn the_sky_follows_the_camera_but_the_star_shell_does_not() {

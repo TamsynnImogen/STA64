@@ -33,8 +33,8 @@ pub const ROCK_DEFAULT_RATE: f32 = 0.2;
 /// Rate in rad/s of a planet whose definition has no `rotationSpeed` (read from the executable,
 /// static).
 pub const PLANET_DEFAULT_RATE: f32 = 0.07;
-/// Rate in rad/s of a background planet (`classLabel = planet_obj` in the Armada II family, `background_obj` in
-/// Armada I) whose definition has no `Rotation` (read from the executable, static; the same in Armada I).
+/// Rate in rad/s of a background planet (`classLabel = planet_obj`) whose definition has no `Rotation` (read from the
+/// executables, static; the same in Armada I, measured there).
 pub const BACKGROUND_DEFAULT_RATE: f32 = 0.01;
 /// Rate in rad/s of a black hole (`blackhole_obj`) whose definition has no `Rotation` (read from
 /// the executable, static; the same in Armada I).
@@ -124,8 +124,12 @@ pub fn planet_turn(key: u64, rotation_speed: Option<f32>) -> Option<f32> {
 /// other way (clockwise), `Rotation` radians per update rather than per second ([`IONSTORM_STEP_HZ`], INTERIM). A
 /// wormhole and a utritium ball store the key and nothing applies it; every other class has no such turn.
 ///
-/// Armada I (not measured, kept as it was; INTERIM): a `background_obj` and a black hole turn at `-Rotation`, and
-/// nothing else does.
+/// Armada I: a background planet (`planet_obj`) turns as in the Armada II family: the whole object about its own up
+/// axis at `Rotation` rad/s of game time, counter-clockwise seen from above for a positive value, at
+/// [`BACKGROUND_DEFAULT_RATE`] without the key (read from the executable, static; measured on three planets, which
+/// all turn that way at that rate while their models' tracks rest). A `background_obj` never turns, as in the family
+/// (read from the executable, static; measured on a moon of that class). A black hole turns at `-Rotation` (not
+/// measured, kept as it was; INTERIM).
 pub fn background_rate(class: &str, rotation: Option<f32>, family: bool) -> Option<f32> {
     let class = class.to_ascii_lowercase();
     let rate = if family {
@@ -136,9 +140,9 @@ pub fn background_rate(class: &str, rotation: Option<f32>, family: bool) -> Opti
             _ => return None,
         }
     } else {
-        -match class.as_str() {
-            "background_obj" => rotation.unwrap_or(BACKGROUND_DEFAULT_RATE),
-            "blackhole_obj" => rotation.unwrap_or(BLACKHOLE_DEFAULT_RATE),
+        match class.as_str() {
+            "planet_obj" => rotation.unwrap_or(BACKGROUND_DEFAULT_RATE),
+            "blackhole_obj" => -rotation.unwrap_or(BLACKHOLE_DEFAULT_RATE),
             _ => return None,
         }
     };
@@ -156,10 +160,11 @@ pub fn scenery_pivot(commands: &mut Commands, parent: Entity, class: &str, odf: 
     }
     let Some(rate) = background_rate(class, odf.f32("Rotation"), family) else { return parent };
     if family && class.eq_ignore_ascii_case("ionstorm_obj") {
-        commands.entity(parent).insert(NodeSpin { rate });
+        let tracks_rest = crate::render::anim::AnimMode::of_odf(odf) == crate::render::anim::AnimMode::Off;
+        commands.entity(parent).insert(NodeSpin { rate, tracks_rest });
         return parent;
     }
-    if family && class.eq_ignore_ascii_case("planet_obj") {
+    if class.eq_ignore_ascii_case("planet_obj") {
         return commands.spawn((Transform::IDENTITY, Visibility::default(), UpSpin::new(frame, rate), ChildOf(parent))).id();
     }
     commands.spawn((Transform::IDENTITY, Visibility::default(), Turn { base: Quat::IDENTITY, axis: Vec3::Y, rate }, ChildOf(parent))).id()
@@ -172,6 +177,8 @@ pub fn scenery_pivot(commands: &mut Commands, parent: Entity, class: &str, odf: 
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct NodeSpin {
     pub rate: f32,
+    /// The class's `animation` key rests the model's tracks, so a node with one turns from its first key.
+    pub tracks_rest: bool,
 }
 
 /// The frame's turn systems. The mesh nodes of a new ion storm get their [`Turn`] before [`turn`] runs, so they never
@@ -181,18 +188,23 @@ pub fn turn_systems() -> impl bevy::ecs::schedule::IntoScheduleConfigs<bevy::ecs
 }
 
 /// Give each newly spawned mesh node of a model whose root carries [`NodeSpin`] its own [`Turn`] about its up axis. A
-/// node that plays a model animation keeps the animation (INTERIM: the original's order of the two is not traced).
+/// node that plays a model animation keeps the animation (INTERIM: the original's order of the two is not traced); one
+/// whose track rests stands on its first key and turns from there.
 #[allow(clippy::type_complexity)]
 pub fn spin_mesh_nodes(
     mut commands: Commands,
-    fresh: Query<(Entity, &crate::render::appearance::ModelNode, &Transform), (Added<crate::render::appearance::ModelNode>, With<crate::render::model_scene::MeshNode>, Without<crate::render::model_scene::NodeAnim>, Without<crate::render::anim::EventAnim>)>,
+    fresh: Query<(Entity, &crate::render::appearance::ModelNode, &Transform, Option<&crate::render::model_scene::NodeAnim>), (Added<crate::render::appearance::ModelNode>, With<crate::render::model_scene::MeshNode>, Without<crate::render::anim::EventAnim>)>,
     roots: Query<&NodeSpin>,
 ) {
-    for (e, node, tf) in &fresh {
-        if let Ok(spin) = roots.get(node.root) {
-            // The storm may be taken off the screen in the same frame.
-            commands.entity(e).try_insert(Turn { base: tf.rotation, axis: Vec3::Y, rate: spin.rate });
-        }
+    for (e, node, tf, track) in &fresh {
+        let Ok(spin) = roots.get(node.root) else { continue };
+        let pose = match track {
+            None => *tf,
+            Some(track) if spin.tracks_rest => track.pose_at(0.0),
+            Some(_) => continue,
+        };
+        // The storm may be taken off the screen in the same frame.
+        commands.entity(e).try_remove::<crate::render::model_scene::NodeAnim>().try_insert((pose, Turn { base: pose.rotation, axis: Vec3::Y, rate: spin.rate }));
     }
 }
 
@@ -530,12 +542,18 @@ mod tests {
         assert_eq!(background_rate("background_obj", Some(0.5), true), None);
     }
 
-    /// Armada I is not measured: it keeps its previous rule.
+    /// Armada I: planets turn as in the family, background objects stand still, a black hole keeps its earlier rule.
     #[test]
-    fn armada_one_keeps_its_background_object_rule() {
-        assert_eq!(background_rate("background_obj", None, false), Some(-BACKGROUND_DEFAULT_RATE));
-        assert_eq!(background_rate("background_obj", Some(0.5), false), Some(-0.5));
-        assert_eq!(background_rate("planet_obj", Some(0.5), false), None);
+    fn armada_one_turns_its_planets_and_black_holes_only() {
+        // A background object of Armada I stands still: measured on a moon of that class over half a minute.
+        assert_eq!(background_rate("background_obj", None, false), None);
+        assert_eq!(background_rate("background_obj", Some(0.5), false), None);
+        // An Armada I planet turns the way the family's does, at the same rate without the key: measured at a little
+        // over half a degree a second, counter-clockwise from above, on planets whose models' tracks rest.
+        assert_eq!(background_rate("planet_obj", Some(0.5), false), Some(0.5));
+        assert_eq!(background_rate("planet_obj", Some(0.0), false), None);
+        let measured = background_rate("planet_obj", None, false).expect("a planet without the key turns").to_degrees();
+        assert!((0.5..0.65).contains(&measured), "{measured} degrees a second");
         assert_eq!(background_rate("blackhole_obj", Some(0.3), false), Some(-0.3));
         assert_eq!(background_rate("ionstorm_obj", Some(0.04), false), None);
     }
@@ -586,6 +604,12 @@ mod tests {
         assert_ne!(under, parent);
         let mut spin = *world.get::<UpSpin>(under).unwrap();
         // Half a second of game time.
+        let p = spin.at(TICK_HZ as u64 / 2, 0.0) * Vec3::X;
+        assert!((p - Vec3::new(0.5f32.cos(), 0.0, -0.5f32.sin())).length() < 1e-5, "{p}");
+        // Armada I turns its planets the same way.
+        let first = scenery_pivot(&mut world.commands(), parent, "planet_obj", &planet, 1, false, Quat::IDENTITY);
+        world.flush();
+        let mut spin = *world.get::<UpSpin>(first).expect("an Armada I planet turns too");
         let p = spin.at(TICK_HZ as u64 / 2, 0.0) * Vec3::X;
         assert!((p - Vec3::new(0.5f32.cos(), 0.0, -0.5f32.sin())).length() < 1e-5, "{p}");
         let bare = odf("classLabel = \"planet_obj\"\n");
@@ -705,7 +729,7 @@ mod tests {
         let mut app = rig();
         app.add_systems(Update, spin_mesh_nodes.before(turn));
         let rate = -0.6;
-        let storm = app.world_mut().spawn((Transform::IDENTITY, NodeSpin { rate })).id();
+        let storm = app.world_mut().spawn((Transform::IDENTITY, NodeSpin { rate, tracks_rest: false })).id();
         let tilt = Quat::from_rotation_x(0.5);
         let outer = app.world_mut().spawn((Transform::from_rotation(tilt), ModelNode { root: storm, index: 0 }, MeshNode, ChildOf(storm))).id();
         let inner = app.world_mut().spawn((Transform::from_xyz(2.0, 0.0, 0.0), ModelNode { root: storm, index: 1 }, MeshNode, ChildOf(outer))).id();
@@ -727,6 +751,34 @@ mod tests {
         assert_eq!(rotation(&app, still), Quat::IDENTITY);
     }
 
+    /// A storm's mesh with a track of its own turns too while the class's key rests the track, from the track's first
+    /// key; a track that plays keeps the node.
+    #[test]
+    fn a_storm_mesh_with_a_resting_track_turns() {
+        use crate::render::appearance::ModelNode;
+        use crate::render::model_scene::{AnimKeys, MeshNode, NodeAnim};
+        for (text, turns) in [("", true), ("animation = 2\n", false)] {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, TransformPlugin))
+                .insert_resource(AnimClock::new(ClockMode::Bench { step: 1.0 / TICK_HZ as f64 }, 1))
+                .insert_resource(SimLink::new(Box::new(Held(view_at(0))), Box::new(sta_sim::command::LocalRouter::new()), sta_sim::PlayerId::BENCH))
+                .add_systems(Update, turn_systems());
+            let root = app.world_mut().spawn(Transform::IDENTITY).id();
+            let class = odf(&format!("classLabel = \"ionstorm_obj\"\nRotation = 0.02\n{text}"));
+            scenery_pivot(&mut app.world_mut().commands(), root, "ionstorm_obj", &class, 1, true, Quat::IDENTITY);
+            app.world_mut().flush();
+            let track = NodeAnim { period: 1.0, base: Transform::from_xyz(3.0, 0.0, 0.0), keys: AnimKeys::Scale(vec![2.0, 1.0]) };
+            let node = app.world_mut().spawn((Transform::IDENTITY, ModelNode { root, index: 0 }, MeshNode, track, ChildOf(root))).id();
+            run(&mut app, 2);
+            assert_eq!(app.world().get::<Turn>(node).is_some(), turns, "{text:?}");
+            if turns {
+                let at = app.world().get::<Transform>(node).unwrap();
+                assert_eq!((at.translation.x, at.scale.x), (3.0, 2.0), "the first key");
+                assert_ne!(at.rotation, Quat::IDENTITY);
+            }
+        }
+    }
+
     /// A storm that appears in a running match shows its turned pose in its first frame, and nodes that came while no
     /// storm existed do not turn.
     #[test]
@@ -742,7 +794,7 @@ mod tests {
         let still = app.world_mut().spawn((Transform::IDENTITY, ModelNode { root: other, index: 0 }, MeshNode, ChildOf(other))).id();
         run(&mut app, 30);
         let rate = -0.6;
-        let storm = app.world_mut().spawn((Transform::IDENTITY, NodeSpin { rate })).id();
+        let storm = app.world_mut().spawn((Transform::IDENTITY, NodeSpin { rate, tracks_rest: false })).id();
         let node = app.world_mut().spawn((Transform::IDENTITY, ModelNode { root: storm, index: 0 }, MeshNode, ChildOf(storm))).id();
         run(&mut app, 1);
         let t = 31.0 / TICK_HZ as f32;
