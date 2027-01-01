@@ -117,6 +117,7 @@ pub(super) fn apply_script_stars(
 mod tests {
     use super::*;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     use crate::render::textures::TextureCache;
     use crate::shared::mounted::Mounted;
@@ -131,7 +132,9 @@ mod tests {
     /// An invented mount: one star sprite with its texture, and star counts that rise with the detail row (a limit for
     /// the ODF's counts, and Armada I's own layer count).
     fn app(profile: Profile) -> (App, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("sta64-star-shell-{profile:?}-{}", std::process::id()));
+        // Several tests of one process use the same profiles: each call gets a folder of its own.
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!("sta64-star-shell-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("textures/RGB")).unwrap();
         // An uncompressed 2x2 TGA.
