@@ -328,25 +328,24 @@ fn a_craft_without_an_order_cloaks_before_an_enemy_and_stays_cloaked() {
     }
 }
 
-/// An idle craft under a full cloak turns on the enemy that hit it, not on one that hit an ally, also when both were hit.
+/// An idle craft under a full cloak answers no hit, neither one on itself nor one on an ally, at any movement autonomy.
 #[test]
-fn a_cloaked_craft_hit_while_idle_turns_on_its_own_attacker() {
+fn a_cloaked_idle_craft_that_is_hit_stays_cloaked() {
     for (profile, _) in DECLOAKING {
-        for (own, allys) in [(true, false), (false, true), (true, true)] {
+        for level in 0..=2 {
             let (mut sim, craft, enemy) = cloaked_before_an_enemy(profile, 500);
-            // The ally has the lower id, so it is looked at first.
             let ally = sim.units.iter().find(|u| u.owner == PlayerId(3)).unwrap().id;
-            assert!(ally < craft);
+            sim.autonomy.set_for_test(craft, [level, 0]);
             let db = sim.content().unwrap().clone();
-            let other = sim.spawn_def(db.key("fx_frigate").unwrap(), PlayerId(2), v(400, 300), AHEAD).unwrap();
-            let hit = |target, by| SimEvent::Hit {
-                target, by, weapon: sta_content::ContentKey::NONE, facing: 0, shield: Fixed::ONE, hull: Fixed::ZERO, at: Vec3::ZERO,
-            };
-            let hits: Vec<SimEvent> = [own.then(|| hit(craft, enemy)), allys.then(|| hit(ally, other))].into_iter().flatten().collect();
+            let hits = [craft, ally].map(|target| SimEvent::Hit {
+                target, by: enemy, weapon: sta_content::ContentKey::NONE, facing: 0, shield: Fixed::ONE, hull: Fixed::ZERO, at: Vec3::ZERO,
+            });
             let clock = sim.clock;
             sim.engagement.record(Some(&db), clock, &hits);
             sim.assist_idle();
-            assert_eq!(sim.weapons.attack_of(craft), own.then_some(enemy), "{profile:?}, itself {own}, the ally {allys}");
+            assert_eq!(sim.weapons.attack_of(craft), None, "{profile:?}, movement autonomy {level}");
+            run(&mut sim, &[], 2);
+            assert!(!shows_itself(&sim, craft), "{profile:?}, movement autonomy {level}");
         }
     }
 }

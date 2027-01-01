@@ -443,8 +443,7 @@ impl Sim {
         }
     }
 
-    /// A unit that actually cloaked forgets its last hit. For the idle assist one under a Fleet Operations cloak keeps
-    /// it: that device does not clear it (read from the hook DLLs, static).
+    /// A unit that actually cloaked forgets its last hit.
     pub(crate) fn forget_hits_of_cloakers(&mut self, from: usize) {
         let ids: Vec<EntityId> = self.events[from..]
             .iter()
@@ -455,10 +454,6 @@ impl Sim {
             .collect();
         for id in ids {
             self.alerts.clear_hit(id);
-            let fleet = self.content.as_deref().zip(self.units.get(id)).is_some_and(|(db, unit)| self.specials.fleet_fully_cloaked(db, unit));
-            if !fleet {
-                self.engagement.clear_hit(id);
-            }
         }
     }
 
