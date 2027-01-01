@@ -1082,6 +1082,8 @@ mod tests {
             let image = Image::new(Extent3d { width: 2, height: 1, depth_or_array_layers: 1 }, TextureDimension::D2,
                 vec![150, 100, 40, 0, 200, 120, 60, 80], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
             image.try_into_dynamic().unwrap().save(root.join("Data/textures/rgb/sheet.png")).unwrap();
+            // A mount lists its files when it is made.
+            app.insert_resource(Mounted(sta_vfs::Vfs::mount_install(&root, None).unwrap()));
             let face = app.world_mut().spawn(GuiImage::new("face")).id();
             app.update();
             assert_eq!(shown_alphas(&app, face), alphas, "{profile}");
@@ -1551,8 +1553,7 @@ mod tests {
             200
         );
         assert_eq!(app.world().get::<Visibility>(label), Some(&Visibility::Hidden));
-        // The race's art wins in Armada I as in the Armada II family; the common table's art
-        // shows once there is no race table.
+        // The race's art stays; the common table's art shows once there is no race table.
         app.update();
         let image = app.world().get::<ImageNode>(button).unwrap();
         assert_eq!(
