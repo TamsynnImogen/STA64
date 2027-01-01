@@ -39,9 +39,6 @@ type CpuPages = HashMap<(String, Option<[u8; 3]>, bool), Option<std::sync::Arc<s
 #[derive(Resource, Default)]
 pub struct GuiSkin {
     pub table: Option<String>,
-    /// The race ODF's `interfaceSpritesOverrideGlobal` (STA64 extension, not read by the original
-    /// engines): the race table wins over the global file for names it defines.
-    pub override_global: bool,
 }
 
 #[derive(Resource, Default)]
@@ -49,12 +46,10 @@ pub struct GuiSprites {
     selected_path: Option<String>,
     selected: Option<SpriteTable>,
     global: Option<SpriteTable>,
-    /// Race table before the global file (Armada I's order, or the race ODF's override); else
-    /// the global file first, as in the Armada II family (first definition wins; read from the
-    /// executable, static).
-    race_first: bool,
     /// The game whose content is mounted, asked once per load.
     profile: Option<sta_content::Profile>,
+    /// [`interface_is_smoothed`] of the mount, asked once per load.
+    interface_smoothed: Option<bool>,
     pages: HashMap<PageKey, Option<AtlasPage>>,
     /// Decoded, colour-keyed page pixels on the CPU, by texture, key colour and whether the alpha is ignored:
     /// only composites read them.
@@ -317,10 +312,11 @@ fn recharge_art(
     if let Some(held) = held.filter(|h| h.key == key) {
         return Some((held.handle.clone(), held.rect));
     }
-    let candidates = ordered_sprites(names, cache.selected.as_ref(), cache.global.as_ref(), cache.race_first);
-    let Face { mut pixels, w, h } = candidates.iter().find_map(|sprite| Face::of_interface(sprite, vfs, cache))?;
+    let candidates = ordered_sprites(names, cache.selected.as_ref(), cache.global.as_ref());
+    let (sprite, Face { mut pixels, w, h }) = candidates.iter().find_map(|sprite| Some((sprite, Face::of_interface(sprite, vfs, cache)?)))?;
     sweep_composite(&mut pixels, w, h, k, f);
-    let handle = images.add(face_image(pixels, w, h, GuiImageSampling::Nearest));
+    let sampling = sampling_of(sprite, GuiImageSampling::Nearest, vfs, cache);
+    let handle = images.add(face_image(pixels, w, h, sampling));
     let rect = Rect::new(0.0, 0.0, w as f32, h as f32);
     commands.entity(entity).insert(RechargeArt { handle: handle.clone(), rect, key });
     Some((handle, rect))
@@ -353,7 +349,8 @@ pub enum GuiImageSource {
 }
 
 /// Texture filtering for one GUI picture. Buttons and ordinary pictures keep
-/// the existing crisp sampling unless a consumer explicitly opts in.
+/// the crisp sampling unless a consumer explicitly opts in or the game smooths
+/// the sprite's material ([`interface_is_smoothed`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum GuiImageSampling {
     #[default]
@@ -368,6 +365,30 @@ impl GuiImageSampling {
             Self::Linear => ImageSampler::linear(),
         }
     }
+}
+
+/// Whether the engine filters art under its built-in `interface` material linearly. `font` and `nofilter` stay
+/// unfiltered in every game.
+fn interface_is_smoothed(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        // The hooks change the material's filter (read from the hooks, static; seen in a frame of Roots).
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        Profile::Sta1Classic => false, // Read from the executable, static.
+        Profile::Sta2Classic => false, // Measured.
+        Profile::Native => false,      // Ours.
+    }
+}
+
+/// Whether `sprite` is drawn smoothed because of its material, whatever its user asked for.
+fn smoothed(sprite: &Sprite, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> bool {
+    sprite.material.eq_ignore_ascii_case("interface")
+        && *cache.interface_smoothed.get_or_insert_with(|| interface_is_smoothed(sta_content::Profile::detect(vfs)))
+}
+
+/// How `sprite` is filtered where its user asks for `asked`.
+pub(crate) fn sampling_of(sprite: &Sprite, asked: GuiImageSampling, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> GuiImageSampling {
+    if smoothed(sprite, vfs, cache) { GuiImageSampling::Linear } else { asked }
 }
 
 /// A static SPR picture. `names` are ordered prefix candidates; `frame` selects
@@ -495,10 +516,16 @@ fn page_tinted(
         Skip::Colour(c) => Some(c),
         Skip::Unset | Skip::Off => None,
     };
+    // Smoothed interface art is cut at the plain edges of its rectangle, as in the originals: an edge takes in some of
+    // the cell beside it, and at the edge of the page some of the opposite one (the former measured in Roots, the
+    // latter from the textures' repeat, read from the executable, static).
+    let smooth = smoothed(sprite, vfs, cache);
+    let sampling = if smooth { GuiImageSampling::Linear } else { sampling };
+    let wraps = |size| if smooth { [true; 2] } else { wrapped_axes(sprite, size) };
     let key = (sprite.texture.to_ascii_lowercase(), key_colour, opaque, sampling, tint.and_then(tint_key));
     if let Some(found) = cache.pages.get(&key) {
         let page = found.as_ref()?;
-        if let Some(handle) = page.handles.get(&wrapped_axes(sprite, page.size)) {
+        if let Some(handle) = page.handles.get(&wraps(page.size)) {
             return Some((handle.clone(), page.size));
         }
     }
@@ -557,7 +584,7 @@ fn page_tinted(
         if size.x == 0 || size.y == 0 {
             return None;
         }
-        let wrap = wrapped_axes(sprite, size);
+        let wrap = wraps(size);
         let sampler = image.sampler.get_or_init_descriptor();
         if wrap[0] {
             sampler.address_mode_u = ImageAddressMode::Repeat;
@@ -579,47 +606,45 @@ fn page_tinted(
     Some((handle, size))
 }
 
-fn table_order<'a>(
-    selected: Option<&'a SpriteTable>,
-    global: Option<&'a SpriteTable>,
-    race_first: bool,
-) -> [Option<&'a SpriteTable>; 2] {
-    if race_first { [selected, global] } else { [global, selected] }
+/// The tables in the order a name is looked up: the race's table, then the common one. Every game
+/// reads the common table first and the race's table after it into one list, and finds the
+/// definition read last, so the race's definition wins where both define a name (Armada II,
+/// Roots and Armada I: measured; Fleet Operations 4: measured on one button; 3.x: Armada II's code,
+/// no change found in the hook library, static). The race key
+/// `interfaceSpritesOverrideGlobal` of earlier STA64 versions is accepted and changes nothing.
+fn table_order<'a>(selected: Option<&'a SpriteTable>, global: Option<&'a SpriteTable>) -> [Option<&'a SpriteTable>; 2] {
+    [selected, global]
 }
 
+/// The sprites of the candidate `names`, best first. The tables are one list in the originals, so a name is
+/// looked for in both of them before the next name is tried.
 fn ordered_sprites(
     names: &[String],
     selected: Option<&SpriteTable>,
     global: Option<&SpriteTable>,
-    race_first: bool,
 ) -> Vec<Sprite> {
-    table_order(selected, global, race_first)
-        .into_iter()
-        .flatten()
-        .flat_map(|table| names.iter().filter_map(|name| table.sprite(name)))
-        .cloned()
-        .collect()
+    let tables = table_order(selected, global);
+    names.iter().flat_map(|name| tables.into_iter().flatten().filter_map(move |table| table.sprite(name))).cloned().collect()
 }
 
+/// As [`ordered_sprites`] for frame `frame` of each name: `<name>.<frame>` in both tables, then, for the first
+/// frame, the bare name in both.
 fn frame_sprites(
     names: &[String],
     frame: usize,
     selected: Option<&SpriteTable>,
     global: Option<&SpriteTable>,
-    race_first: bool,
 ) -> Vec<Sprite> {
-    table_order(selected, global, race_first)
-        .into_iter()
-        .flatten()
-        .flat_map(|table| {
-            names.iter().filter_map(move |name| {
-                let suffix = format!(".{frame}");
-                let entry = if name.ends_with(&suffix) { name.clone() } else { format!("{name}{suffix}") };
-                table.sprite(&entry).or_else(|| (frame == 0).then(|| table.sprite(name)).flatten())
-            })
-        })
-        .cloned()
-        .collect()
+    let suffix = format!(".{frame}");
+    let mut entries = Vec::new();
+    for name in names {
+        let numbered = name.ends_with(&suffix);
+        entries.push(if numbered { name.clone() } else { format!("{name}{suffix}") });
+        if frame == 0 && !numbered {
+            entries.push(name.clone());
+        }
+    }
+    ordered_sprites(&entries, selected, global)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -656,11 +681,10 @@ fn art_tinted(
     if let Some(found) = cache.resolved.get(&key) {
         return found.clone();
     }
-    // Try every candidate in the first table (global file, or the race table when it opts in) before the second.
     let candidates = match source {
-        GuiImageSource::Gui if button => ordered_sprites(names, cache.selected.as_ref(), cache.global.as_ref(), cache.race_first),
-        GuiImageSource::Gui => frame_sprites(names, frame, cache.selected.as_ref(), cache.global.as_ref(), cache.race_first),
-        GuiImageSource::SharedSprites => frame_sprites(names, frame, shared, None, false),
+        GuiImageSource::Gui if button => ordered_sprites(names, cache.selected.as_ref(), cache.global.as_ref()),
+        GuiImageSource::Gui => frame_sprites(names, frame, cache.selected.as_ref(), cache.global.as_ref()),
+        GuiImageSource::SharedSprites => frame_sprites(names, frame, shared, None),
     };
     let mut found = None;
     for sprite in candidates {
@@ -679,11 +703,10 @@ fn art_tinted(
 
 /// Which of the button names have no picture in the race table `table` and the global one of a mounted install (for
 /// tests).
-pub fn without_art(vfs: &sta_vfs::Vfs, table: Option<&str>, override_global: bool, buttons: &[Vec<String>]) -> Vec<bool> {
+pub fn without_art(vfs: &sta_vfs::Vfs, table: Option<&str>, buttons: &[Vec<String>]) -> Vec<bool> {
     let mut cache = GuiSprites {
         selected: table.and_then(table_path).map(|path| read_table(vfs, &path)),
         global: Some(read_table(vfs, "sprites/gui_global.spr")),
-        race_first: override_global,
         ..default()
     };
     let mut images = Assets::<Image>::default();
@@ -748,12 +771,7 @@ pub fn paint(
         return;
     };
     let selected_path = skin.as_ref().and_then(|s| s.table.as_deref()).and_then(table_path);
-    // Every game loads the global sprite file before the race's table and keeps the first
-    // definition of a name, so the global entry wins in Armada I too (read from the executables,
-    // static). Only the STA64 race key `interfaceSpritesOverrideGlobal` puts the race first.
-    let race_first = skin.as_ref().is_some_and(|s| s.override_global);
     let reload = !sprites.loaded
-        || sprites.race_first != race_first
         || mounted.as_ref().is_some_and(|m| m.is_changed())
         || skin.as_ref().is_some_and(|s| s.is_changed())
         || shared.as_ref().is_some_and(|s| s.is_changed())
@@ -764,8 +782,8 @@ pub fn paint(
         sprites.generation = sprites.generation.wrapping_add(1);
         sprites.resolved.clear();
         sprites.selected_path = selected_path.clone();
-        sprites.race_first = race_first;
         sprites.profile = None;
+        sprites.interface_smoothed = None;
         sprites.selected = mounted
             .as_ref()
             .and_then(|m| selected_path.as_deref().map(|p| read_table(&m.0, p)));
@@ -782,6 +800,7 @@ pub fn paint(
         sprites.cpu_pages.clear();
         sprites.generation = sprites.generation.wrapping_add(1);
         sprites.resolved.clear();
+        sprites.interface_smoothed = None;
         sprites.selected = None;
         sprites.global = None;
         sprites.profile = None;
@@ -842,7 +861,7 @@ pub fn paint(
             }
             // The widget painter fills the face again every frame.
             if blank && has_sources && let Some(mut background) = background && background.0 != Color::NONE
-                && ordered_sprites(&button.names, sprites.selected.as_ref(), sprites.global.as_ref(), sprites.race_first).is_empty()
+                && ordered_sprites(&button.names, sprites.selected.as_ref(), sprites.global.as_ref()).is_empty()
             {
                 background.0 = Color::NONE;
             }
@@ -864,7 +883,7 @@ pub fn paint(
         });
         let color = if filled.is_some() { Color::WHITE } else { panel.color };
         let source = match panel.source {
-            GuiImageSource::Gui if has_sources => Some((GuiImageSource::Gui, None)),
+            GuiImageSource::Gui if has_sources => Some((panel.source, None)),
             GuiImageSource::SharedSprites if mounted.is_some() =>
                 shared.as_ref().map(|table| (GuiImageSource::SharedSprites, Some(table.0.as_ref()))),
             _ => None,
@@ -875,7 +894,7 @@ pub fn paint(
         } else if let Some(atlas_crop) = atlas_crop {
             mounted.as_ref().and_then(|mounted| {
                 let name = panel.names.first()?;
-                let mut sprite = frame_sprites(&panel.names, panel.frame, sprites.selected.as_ref(), sprites.global.as_ref(), sprites.race_first)
+                let mut sprite = frame_sprites(&panel.names, panel.frame, sprites.selected.as_ref(), sprites.global.as_ref())
                     .into_iter().next().unwrap_or_else(|| Sprite {
                         name: name.clone(), texture: name.clone(), rect: atlas_crop.0,
                         // No table names it, so no material hides its alpha.
@@ -1092,7 +1111,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<Assets<Image>>()
             .init_resource::<GuiSprites>()
-            .insert_resource(GuiSkin { table: None, ..default() })
+            .insert_resource(GuiSkin { table: None })
             .insert_resource(Mounted(vfs))
             .add_systems(Update, paint);
         let tint = DisplayTint { normal: [0.5, 0.75, 1.0], hovered: [1.25, 0.5, 0.8], pressed: [1.5, 1.0, 0.5], active: [0.2, 1.0, 2.0], disabled: [1.0, 0.5, 0.0] };
@@ -1157,7 +1176,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<Assets<Image>>()
             .init_resource::<GuiSprites>()
-            .insert_resource(GuiSkin { table: None, ..default() })
+            .insert_resource(GuiSkin { table: None })
             .insert_resource(Mounted(vfs))
             .add_systems(Update, paint);
         let colour = Color::srgba(0.5, 0.75, 1.0, 0.5);
@@ -1202,7 +1221,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<Assets<Image>>()
             .init_resource::<GuiSprites>()
-            .insert_resource(GuiSkin { table: None, ..default() })
+            .insert_resource(GuiSkin { table: None })
             .insert_resource(Mounted(vfs))
             .add_systems(Update, paint);
         let tint = DisplayTint { normal: [1.0; 3], hovered: [1.0; 3], pressed: [1.0; 3], active: [1.0; 3], disabled: [0.5; 3] };
@@ -1297,45 +1316,88 @@ mod tests {
         assert!(Face::cut(&page, Rect::new(0., 0., 100_000., 100_000.)).is_none());
     }
 
+    /// The Fleet Operations family filters art under `interface`; no other game and no other material is touched.
     #[test]
-    fn global_table_precedes_race_table_by_default() {
-        // A name both define comes from the global file; a name only the race defines from the race.
+    fn interface_art_is_smoothed_in_the_fleet_operations_family_only() {
+        let root = std::env::temp_dir().join(format!("sta64-smoothed-art-{}", std::process::id()));
+        for (profile, smoothed) in [("fo3", true), ("fleetops4", true), ("fo4", true), ("sta1-classic", false), ("sta2-classic", false), ("native", false)] {
+            let _ = fs::remove_dir_all(&root);
+            let data = root.join("Data");
+            fs::create_dir_all(data.join("sprites")).unwrap();
+            fs::create_dir_all(data.join("textures/rgb")).unwrap();
+            fs::write(data.join("manifest.toml"), format!("[mod]\nid = \"art\"\nname = \"Art\"\nversion = \"1.0.0\"\nprofile = \"{profile}\"\n")).unwrap();
+            fs::write(data.join("sprites/gui_global.spr"), b"sprite_table\n@referenceWidth=4\n@referenceHeight=4\n@tmaterial=interface\nsoft page 0 0 2 2\n\
+                @tmaterial=font\nletters page 0 0 2 2\n@tmaterial=nofilter\nhard page 0 0 2 2\n").unwrap();
+            let mut tga = vec![0u8; 18];
+            (tga[2], tga[12], tga[14], tga[16]) = (2, 4, 4, 24);
+            tga.extend([90u8; 48]);
+            fs::write(data.join("textures/rgb/page.tga"), tga).unwrap();
+            let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
+            assert_eq!(sta_content::Profile::detect(&vfs), sta_content::Profile::from_name(profile).unwrap());
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins).init_resource::<Assets<Image>>().init_resource::<GuiSprites>().init_resource::<GuiSkin>()
+                .insert_resource(Mounted(vfs)).add_systems(Update, paint);
+            let button = app.world_mut().spawn((UiButton, WidgetState::Normal, GuiButton { names: vec!["soft".into()], keep_label: false }, Node::default())).id();
+            let filling = app.world_mut().spawn((UiButton, WidgetState::Normal, GuiButton { names: vec!["soft".into()], keep_label: false }, Node::default(),
+                DisplayTint { normal: [1.0; 3], hovered: [1.0; 3], pressed: [1.0; 3], active: [1.0; 3], disabled: [1.0; 3] }, RechargeFill(Some(0.5)))).id();
+            let [soft, letters, hard] = ["soft", "letters", "hard"].map(|name| app.world_mut().spawn((GuiImage::new(name), Node::default())).id());
+            let weapon = app.world_mut().spawn((GuiImage::new("soft"), Node::default(),
+                PictureFill(Some(picture_fill::Fill { part: picture_fill::FillPart::Left, share: 0.5, inside: [1.0; 3], outside: [0.5; 3] })))).id();
+            app.update();
+            let linear = |entity| {
+                let image = app.world().get::<ImageNode>(entity).unwrap().image.clone();
+                let mut sampler = app.world().resource::<Assets<Image>>().get(&image).unwrap().sampler.clone();
+                sampler.get_or_init_descriptor().mag_filter == bevy::image::ImageFilterMode::Linear
+            };
+            for (what, entity) in [("button", button), ("recharging button", filling), ("picture", soft), ("filled picture", weapon)] {
+                assert_eq!(linear(entity), smoothed, "{profile}: {what}");
+            }
+            assert!(!linear(letters) && !linear(hard), "{profile}: `font` and `nofilter`");
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn race_table_wins_over_the_common_table() {
+        // A name both define comes from the race's table; a name only one defines from that one.
         let selected = SpriteTable::parse(b"both chosen 0 0 8 8\nonly_race chosen 0 0 8 8\n");
         let global = SpriteTable::parse(b"both global 0 0 8 8\nonly_global global 0 0 8 8\n");
         let both = vec!["both".into()];
-        assert_eq!(ordered_sprites(&both, Some(&selected), Some(&global), false)[0].texture, "global");
+        assert_eq!(ordered_sprites(&both, Some(&selected), Some(&global))[0].texture, "chosen");
+        assert_eq!(frame_sprites(&both, 0, Some(&selected), Some(&global))[0].texture, "chosen");
         let race_only = vec!["only_race".into()];
-        assert_eq!(ordered_sprites(&race_only, Some(&selected), Some(&global), false)[0].texture, "chosen");
-        // Candidate names: the global file is tried for every name before the race table.
-        let names = vec!["only_race".into(), "only_global".into()];
-        assert_eq!(ordered_sprites(&names, Some(&selected), Some(&global), false)[0].texture, "global");
-        assert_eq!(ordered_sprites(&both, None, Some(&global), false)[0].texture, "global");
-        assert!(ordered_sprites(&both, None, None, false).is_empty());
-    }
-
-    #[test]
-    fn race_table_wins_when_it_opts_in_or_in_armada_one() {
-        let selected = SpriteTable::parse(b"both chosen 0 0 8 8\n");
-        let global = SpriteTable::parse(b"both global 0 0 8 8\nonly_global global 0 0 8 8\n");
-        let both = vec!["both".into()];
-        assert_eq!(ordered_sprites(&both, Some(&selected), Some(&global), true)[0].texture, "chosen");
+        assert_eq!(ordered_sprites(&race_only, Some(&selected), Some(&global))[0].texture, "chosen");
         let only_global = vec!["only_global".into()];
-        assert_eq!(ordered_sprites(&only_global, Some(&selected), Some(&global), true)[0].texture, "global");
+        assert_eq!(ordered_sprites(&only_global, Some(&selected), Some(&global))[0].texture, "global");
+        // Candidate names: the first name that either table has, whichever table that is.
+        let names = vec!["only_global".into(), "only_race".into()];
+        assert_eq!(ordered_sprites(&names, Some(&selected), Some(&global))[0].texture, "global");
+        assert_eq!(frame_sprites(&names, 0, Some(&selected), Some(&global))[0].texture, "global");
+        let names = vec!["absent".into(), "both".into(), "only_global".into()];
+        let found: Vec<_> = ordered_sprites(&names, Some(&selected), Some(&global)).into_iter().map(|s| (s.name, s.texture)).collect();
+        assert_eq!(found, [("both", "chosen"), ("both", "global"), ("only_global", "global")].map(|(n, t)| (n.to_owned(), t.to_owned())));
+        // No race table: the common one alone.
+        assert_eq!(ordered_sprites(&both, None, Some(&global))[0].texture, "global");
+        assert!(ordered_sprites(&both, None, None).is_empty());
     }
 
     #[test]
-    fn numbered_frames_follow_table_priority_and_are_distinct() {
-        let selected = SpriteTable::parse(b"second.0 chosen 0 0 2 2\nsecond.1 chosen 2 0 2 2\n");
-        let global = SpriteTable::parse(b"first.0 global 0 0 2 2\nfirst.1 global 0 0 2 2\n");
+    fn numbered_frames_follow_name_then_table_priority_and_are_distinct() {
+        let selected = SpriteTable::parse(b"first.0 chosen 0 0 2 2\nfirst.1 chosen 2 0 2 2\nbare chosen 0 0 2 2\n");
+        let global = SpriteTable::parse(b"first.0 global 0 0 2 2\nfirst.1 global 0 0 2 2\nfirst.2 global 4 0 2 2\nsecond.2 global 6 0 2 2\nbare.0 global 0 0 2 2\n");
         let names = vec!["first".into(), "second".into()];
-        let first = frame_sprites(&names, 0, Some(&selected), Some(&global), true);
-        let second = frame_sprites(&names, 1, Some(&selected), Some(&global), true);
+        let first = frame_sprites(&names, 0, Some(&selected), Some(&global));
+        let second = frame_sprites(&names, 1, Some(&selected), Some(&global));
         assert_eq!(first[0].texture, "chosen");
         assert_eq!(second[0].texture, "chosen");
         assert_eq!(first[0].rect, [0.0, 0.0, 2.0, 2.0]);
         assert_eq!(second[0].rect, [2.0, 0.0, 2.0, 2.0]);
-        assert_eq!(frame_sprites(&names, 0, Some(&selected), Some(&global), false)[0].texture, "global");
-        assert_eq!(ordered_sprites(&names, Some(&selected), Some(&global), true).len(), 0);
+        // A frame the race's table lacks is the common table's, and the earlier name comes first.
+        assert_eq!(frame_sprites(&names, 2, Some(&selected), Some(&global))[0].rect, [4.0, 0.0, 2.0, 2.0]);
+        // The numbered entry of either table comes before the bare name of either.
+        assert_eq!(frame_sprites(&["bare".into()], 0, Some(&selected), Some(&global))[0].texture, "global");
+        assert_eq!(frame_sprites(&names, 0, None, Some(&global))[0].texture, "global");
+        assert_eq!(ordered_sprites(&names, Some(&selected), Some(&global)).len(), 0);
     }
 
     #[test]
@@ -1343,8 +1405,8 @@ mod tests {
         let selected = SpriteTable::parse(b"wire gui 0 0 2 2\n");
         let shared = SpriteTable::parse(b"wire.0 shared 1 0 2 2\n");
         let names = vec!["wire".into()];
-        assert_eq!(ordered_sprites(&names, Some(&selected), None, false)[0].texture, "gui");
-        assert_eq!(frame_sprites(&names, 0, Some(&shared), None, false)[0].texture, "shared");
+        assert_eq!(ordered_sprites(&names, Some(&selected), None)[0].texture, "gui");
+        assert_eq!(frame_sprites(&names, 0, Some(&shared), None)[0].texture, "shared");
     }
 
     #[test]
@@ -1369,8 +1431,8 @@ mod tests {
         fs::create_dir_all(data.join("sprites")).unwrap();
         fs::create_dir_all(data.join("textures/rgb")).unwrap();
         fs::write(data.join("sprites/gui_choice.spr"), b"@include parts.spr\n").unwrap();
-        fs::write(data.join("sprites/parts.spr"), b"second chosen 0 0 2 2\npanel.0 chosen 0 0 2 2\npanel.1 chosen 2 0 2 2\n").unwrap();
-        fs::write(data.join("sprites/gui_global.spr"), b"first global 0 0 2 2\nlost missing 0 0 2 2\n").unwrap();
+        fs::write(data.join("sprites/parts.spr"), b"first chosen 0 0 2 2\ntorn missing 0 0 2 2\npanel.0 chosen 0 0 2 2\npanel.1 chosen 2 0 2 2\ntwice chosen 2 0 2 2\n").unwrap();
+        fs::write(data.join("sprites/gui_global.spr"), b"first global 0 0 2 2\nlost missing 0 0 2 2\ntwice global 0 0 2 2\nplain global 0 0 2 2\ntorn global 0 0 2 2\n").unwrap();
         let tga = |red: u8| {
             let mut bytes = vec![0u8; 18];
             bytes[2] = 2; // uncompressed true colour
@@ -1389,10 +1451,8 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<Assets<Image>>()
             .init_resource::<GuiSprites>()
-            .insert_resource(GuiSkin {
-                // The race opts in, so its table wins over the global file (the default is the reverse).
-                table: Some("gui_choice.spr".into()), override_global: true,
-            })
+            // Both tables define the button's first candidate name: the race's picture is drawn.
+            .insert_resource(GuiSkin { table: Some("gui_choice.spr".into()) })
             .insert_resource(Mounted(vfs))
             .add_systems(Update, paint);
         let label = app.world_mut().spawn((GuiButtonLabel, Visibility::Inherited)).id();
@@ -1432,6 +1492,12 @@ mod tests {
             GuiImage::new("panel").with_frame(1).with_sampling(GuiImageSampling::Linear),
             Node::default(),
         )).id();
+        // One name in both tables: the race's rectangle.
+        let doubled = app.world_mut().spawn((GuiImage::new("twice"), Node::default())).id();
+        // Only the common table has this name.
+        let common = app.world_mut().spawn((GuiImage::new("plain"), Node::default())).id();
+        // The race's entry has no texture: the common table's entry of that name is drawn.
+        let torn = app.world_mut().spawn((GuiImage::new("torn"), Node::default())).id();
         app.insert_resource(crate::render::sprites::SpriteTables(std::sync::Arc::new(
             SpriteTable::parse(b"wire.0 chosen 0 0 2 2\n"),
         )));
@@ -1441,6 +1507,8 @@ mod tests {
         )).id();
         app.update();
         assert_eq!(app.world().get::<ImageNode>(wire).unwrap().rect, Some(Rect::new(0.0, 0.0, 2.0, 2.0)));
+        assert_eq!(app.world().get::<ImageNode>(doubled).unwrap().rect, Some(Rect::new(2.0, 0.0, 4.0, 2.0)));
+        assert_eq!(app.world().get::<ImageNode>(torn).unwrap().image, app.world().get::<ImageNode>(common).unwrap().image);
         // Without art an opener draws nothing; any other button keeps STA64's face under its text.
         assert_eq!(app.world().get::<BackgroundColor>(blank).unwrap().0, Color::NONE);
         assert_eq!(app.world().get::<BackgroundColor>(faced).unwrap().0, Color::WHITE);
@@ -1457,12 +1525,12 @@ mod tests {
         assert_eq!(images.get(&nearest).unwrap().sampler, ImageSampler::nearest());
         assert_eq!(images.get(&linear).unwrap().sampler, ImageSampler::linear());
         assert_eq!(images.get(&nearest).unwrap().data, images.get(&linear).unwrap().data);
-        assert_eq!(app.world().resource::<GuiSprites>().pages.len(), 3, "two samplings and the missing texture");
-        assert_eq!(app.world().resource::<GuiSprites>().resolved.len(), 6);
+        assert_eq!(app.world().resource::<GuiSprites>().pages.len(), 4, "two samplings, the common page and the missing texture");
+        assert_eq!(app.world().resource::<GuiSprites>().resolved.len(), 9);
         app.update();
         assert_eq!(app.world().get::<ImageNode>(panel).unwrap().image, nearest);
         assert_eq!(app.world().get::<ImageNode>(smooth_panel).unwrap().image, linear);
-        assert_eq!(app.world().resource::<GuiSprites>().pages.len(), 3, "two samplings and the missing texture");
+        assert_eq!(app.world().resource::<GuiSprites>().pages.len(), 4, "two samplings, the common page and the missing texture");
         app.world_mut().get_mut::<GuiImage>(panel).unwrap().sampling = GuiImageSampling::Linear;
         app.update();
         assert_eq!(app.world().get::<ImageNode>(panel).unwrap().image, linear);
@@ -1483,15 +1551,13 @@ mod tests {
             200
         );
         assert_eq!(app.world().get::<Visibility>(label), Some(&Visibility::Hidden));
-        // Without the opt-in the global file's art wins for the name both tables could supply,
-        // in Armada I as in the Armada II family (both keep the first definition, global first).
-        app.insert_resource(crate::shared::ui_profile::UiProfile::Armada1);
-        app.world_mut().resource_mut::<GuiSkin>().override_global = false;
+        // The race's art wins in Armada I as in the Armada II family; the common table's art
+        // shows once there is no race table.
         app.update();
         let image = app.world().get::<ImageNode>(button).unwrap();
         assert_eq!(
             app.world().resource::<Assets<Image>>().get(&image.image).unwrap().data.as_ref().unwrap()[0],
-            80
+            200
         );
         app.world_mut().resource_mut::<GuiSkin>().table = None;
         app.update();

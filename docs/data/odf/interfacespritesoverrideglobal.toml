@@ -2,8 +2,9 @@ key = "interfaceSpritesOverrideGlobal"
 
 [manual]
 kind = "int"
-purpose = "STA64 extension: 1 lets the race's sprite table win over the global GUI sprite file (default 0)"
+purpose = "Key of earlier STA64 versions: accepted without a warning, no effect"
 
 [support]
-status = "yes"
-note = "STA64 extension, not read by the original engines: 1 = this race's interfaceSprites table wins over the global GUI sprite file"
+status = "no"
+note = "Key of earlier STA64 versions, not read by the original engines. Accepted without a warning and without effect: the race's interfaceSprites table wins over the common interface table in every game, whatever is written here."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]

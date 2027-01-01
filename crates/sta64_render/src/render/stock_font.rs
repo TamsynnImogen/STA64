@@ -25,8 +25,8 @@
 //! - the default role asks for a smaller base size, and an extra, smaller role (a fourth set,
 //!   [`StockRole::Small`]) is added; title and big keep the stock base sizes;
 //! - a glyph draws at one texel per physical pixel on both axes, whatever the font's tier;
-//! - the sampling choice is the stock rule's inverse: linear when the chosen size equals the
-//!   target, nearest otherwise.
+//! - a role font is always sampled linear: under the material `wormhole` at its exact size, under `interface`
+//!   at any other, and the hooks filter both ([`FontRule::filters_interface`]).
 //!
 //! Armada I ([`FontRule::Armada1`]) has one font and no roles, sizes or tiers: its glyphs draw at the
 //! viewport's size over the 640x480 base screen, a continuous factor per axis (the same on both where
@@ -109,6 +109,15 @@ impl FontRule {
         }
     }
 
+    /// Whether the engine filters what is drawn under its built-in `interface` material: the Fleet Operations hooks
+    /// switch that on (read from the hooks, static; seen on interface art in a frame of Roots).
+    pub const fn filters_interface(self) -> bool {
+        match self {
+            Self::Roots => true,
+            Self::Stock | Self::Armada1 => false,
+        }
+    }
+
     /// Whether `stem` (lower case) belongs to one of this rule's role sets.
     pub fn is_role_set(self, stem: &str) -> bool {
         stem.starts_with(STOCK_FONT_PREFIX) || (self == Self::Roots && stem.starts_with(ROOTS_SMALL_PREFIX))
@@ -178,16 +187,11 @@ pub fn choose(rule: FontRule, role: StockRole, w: f32, has: &dyn Fn(u32) -> bool
         .copied()
         .rfind(|(s, _)| *s <= target)
         .or_else(|| loaded.first().copied())?;
-    // Roots' sampling is the stock rule's inverse (read from the executable, static).
-    let exact = match rule {
-        FontRule::Stock | FontRule::Armada1 => GlyphFilter::Nearest,
-        FontRule::Roots => GlyphFilter::Linear,
+    let filter = match rule {
+        FontRule::Stock | FontRule::Armada1 if size == target => GlyphFilter::Nearest,
+        // Roots: at every size (read from the hooks, static).
+        FontRule::Stock | FontRule::Armada1 | FontRule::Roots => GlyphFilter::Linear,
     };
-    let other = match exact {
-        GlyphFilter::Nearest => GlyphFilter::Linear,
-        GlyphFilter::Linear => GlyphFilter::Nearest,
-    };
-    let filter = if size == target { exact } else { other };
     Some(StockChoice { size, tier, target, filter })
 }
 
@@ -387,7 +391,7 @@ mod tests {
     }
 
     /// Roots' rule beside the stock one: other base sizes and an extra role, title and big
-    /// as stock, a texel per physical pixel, and the sampling inverted.
+    /// as stock, a texel per physical pixel, and linear sampling throughout.
     #[test]
     fn the_roots_rule_differs_from_the_stock_one() {
         let all = |_: u32| true;
@@ -406,10 +410,10 @@ mod tests {
         assert!(Roots.is_role_set("fontsmall_8") && !Stock.is_role_set("fontsmall_8") && Stock.is_role_set("fontfinal4_9"));
 
         // 1600 wide: the target is the top size, drawn linear (the stock rule draws it nearest);
-        // 1920 wide: the target 22 is past the top size 18, drawn nearest.
+        // 1920 wide: the target 22 is past the top size 18, drawn linear too.
         let at = |w| choose(Roots, StockRole::Default, w, &all).unwrap();
         assert_eq!((at(1600.0).size, at(1600.0).filter), (18, GlyphFilter::Linear));
-        assert_eq!((at(1920.0).size, at(1920.0).target, at(1920.0).filter), (18, 22, GlyphFilter::Nearest));
+        assert_eq!((at(1920.0).size, at(1920.0).target, at(1920.0).filter), (18, 22, GlyphFilter::Linear));
         assert_eq!(choose(Stock, StockRole::Default, 1600.0, &all).unwrap().filter, GlyphFilter::Nearest);
 
         // The scale is 1 on both axes on any canvas and at every tier; the stock one is not.

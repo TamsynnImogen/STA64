@@ -71,10 +71,11 @@ pub(super) fn art(
     if let Some(held) = held.filter(|h| h.key.0 == names && (h.key.1, h.key.2, h.key.3) == (sampling, fill, cache.generation)) {
         return Some((held.handle.clone(), held.rect));
     }
-    let candidates = ordered_sprites(names, cache.selected.as_ref(), cache.global.as_ref(), cache.race_first);
-    let Face { mut pixels, w, h } = candidates.iter().find_map(|sprite| Face::of_interface(sprite, vfs, cache))?;
+    let candidates = ordered_sprites(names, cache.selected.as_ref(), cache.global.as_ref());
+    let (sprite, Face { mut pixels, w, h }) = candidates.iter().find_map(|sprite| Some((sprite, Face::of_interface(sprite, vfs, cache)?)))?;
     composite(&mut pixels, w, h, fill);
-    let handle = images.add(face_image(pixels, w, h, sampling));
+    let filter = sampling_of(sprite, sampling, vfs, cache);
+    let handle = images.add(face_image(pixels, w, h, filter));
     let rect = Rect::new(0.0, 0.0, w as f32, h as f32);
     commands.entity(entity).insert(PictureFillArt { handle: handle.clone(), rect, key: (names.to_vec(), sampling, fill, cache.generation) });
     Some((handle, rect))
@@ -119,7 +120,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<Assets<Image>>()
             .init_resource::<GuiSprites>()
-            .insert_resource(GuiSkin { table: None, ..default() })
+            .insert_resource(GuiSkin { table: None })
             .insert_resource(Mounted(sta_vfs::Vfs::mount_install(&root, None).unwrap()))
             .add_systems(Update, paint);
         let fill = Fill { part: FillPart::Left, share: 0.5, inside: [0.0, 1.0, 0.0], outside: [0.0, 0.25, 0.0] };

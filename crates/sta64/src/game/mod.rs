@@ -134,7 +134,6 @@ pub fn local_race(races: &Races, name: &str) -> LocalRace {
         interface: def.and_then(|r| r.interface.clone()),
         interface_sprites: def.and_then(|r| r.interface_sprites.clone()),
         music: def.map(|r| races.playlist(r, true)).unwrap_or_default(),
-        sprites_override_global: def.is_some_and(|r| r.interface_sprites_override_global),
         button_sounds: def.and_then(|r| races.button_sounds(&r.name)).cloned(),
     }
 }
@@ -201,28 +200,16 @@ pub fn apply_race(
         candidates.source = None;
         candidates.mounted = false;
         candidates.layouts.clear();
-        if let Some(mut skin) = skin {
-            if skin.table.is_some() {
-                skin.table = None;
-            }
-            // No race, no opt-in: a previous race's `interfaceSpritesOverrideGlobal` must not
-            // keep its table order after the race is gone.
-            if skin.override_global {
-                skin.override_global = false;
-            }
+        if let Some(mut skin) = skin && skin.table.is_some() {
+            skin.table = None;
         }
         if let Some(mut hud) = hud && hud.gui.is_some() {
             hud.gui = None;
         }
         return;
     };
-    if let Some(mut skin) = skin {
-        if skin.table != race.interface_sprites {
-            skin.table.clone_from(&race.interface_sprites);
-        }
-        if skin.override_global != race.sprites_override_global {
-            skin.override_global = race.sprites_override_global;
-        }
+    if let Some(mut skin) = skin && skin.table != race.interface_sprites {
+        skin.table.clone_from(&race.interface_sprites);
     }
     let source = race.interface.as_ref();
     if race.is_changed()
@@ -480,7 +467,7 @@ mod gui_selection_tests {
             .add_systems(Update, apply_race);
         app.insert_resource(LocalRace {
             name: "test".into(), interface: Some("gui_test.cfg".into()),
-            interface_sprites: Some("gui_test.spr".into()), music: Vec::new(), sprites_override_global: false, button_sounds: None,
+            interface_sprites: Some("gui_test.spr".into()), music: Vec::new(), button_sounds: None,
         });
         app.update();
         assert_eq!(app.world().resource::<HudConfig>().gui.as_ref().unwrap().canvas, (1600, 1200));

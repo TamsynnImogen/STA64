@@ -1059,7 +1059,7 @@ fn gpu_frame_of_the_framed_mode_with_the_installed_sheet() {
         .insert_resource(fonts())
         .insert_resource(canvas(hud, hud, HudFit::Centred))
         .insert_resource(crate::shared::mounted::Mounted(vfs))
-        .insert_resource(GuiSkin { table: Some("gui_federation.spr".into()), ..default() })
+        .insert_resource(GuiSkin { table: Some("gui_federation.spr".into()) })
         .insert_resource(HudConfig { gui: Some(gui), ..default() })
         .insert_resource(TooltipMode::Framed)
         .init_resource::<GuiSprites>()

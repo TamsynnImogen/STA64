@@ -109,8 +109,7 @@ pub(in crate::ui::hud) fn select_quad_art(
     if changed { *available = None; }
     if quads.is_empty() { return; }
     let compact = *available.get_or_insert_with(|| mounted.as_ref().is_some_and(|m| {
-        let missing = without_art(&m.0, skin.as_ref().and_then(|s| s.table.as_deref()),
-            skin.as_ref().is_some_and(|s| s.override_global), &[vec!["dsq".into()], vec!["dsqs".into()]]);
+        let missing = without_art(&m.0, skin.as_ref().and_then(|s| s.table.as_deref()), &[vec!["dsq".into()], vec!["dsqs".into()]]);
         missing == [false, false]
     }));
     for (quad, mut image, mut mirror) in &mut quads {
