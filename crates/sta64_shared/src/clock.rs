@@ -44,6 +44,8 @@ pub struct AnimClock {
     paused: bool,
     seed: u64,
     wall: f64,
+    /// Seconds of frames shown with no sim to step.
+    idle: f64,
     /// Seconds the last frame added to `wall`.
     frame_dt: f64,
     /// Seconds of frames shown while the game ran ([`played`](Self::played)).
@@ -84,7 +86,7 @@ impl AnimClock {
     pub const MAX_TICKS_PER_FRAME: u32 = 8;
 
     pub fn new(mode: ClockMode, seed: u64) -> AnimClock {
-        AnimClock { mode, game_speed: 1.0, tick: 0, debt: 0.0, alpha: 0.0, paused: false, seed, wall: 0.0, frame_dt: 0.0, played: 0.0, skip_dt: false }
+        AnimClock { mode, game_speed: 1.0, tick: 0, debt: 0.0, alpha: 0.0, paused: false, seed, wall: 0.0, idle: 0.0, frame_dt: 0.0, played: 0.0, skip_dt: false }
     }
 
     pub fn mode(&self) -> ClockMode {
@@ -114,6 +116,12 @@ impl AnimClock {
     /// Anim time in seconds: sim time at the last tick plus alpha of a tick.
     pub fn now(&self) -> f64 {
         (self.tick as f64 + self.alpha as f64) / TICK_HZ as f64
+    }
+
+    /// Seconds of the game's own clock: anim time, which stands in a pause and follows the game speed, running on in
+    /// frames with no sim to step (a map before its sim is linked, the model viewer).
+    pub fn game_time(&self) -> f64 {
+        self.now() + self.idle
     }
 
     /// Interpolation between the last two ticks, 0..1.
@@ -204,13 +212,14 @@ impl AnimClock {
     }
 
     /// A frame with no sim to step (the model viewer, a map before its sim is
-    /// linked): only `wall` and `frame_dt` advance.
+    /// linked): only `wall`, `game_time` and `frame_dt` advance.
     pub fn advance_idle(&mut self, real_dt: f64) {
         let dt = match self.mode {
             ClockMode::Wall => real_dt.max(0.0),
             ClockMode::Bench { step } => step,
         };
         self.wall += dt;
+        self.idle += dt;
         self.frame_dt = dt;
     }
 
@@ -354,6 +363,20 @@ mod tests {
         c.end_frame();
         c.set_paused(false);
         assert_eq!(c.begin_frame(5.0), OPENING_TICKS);
+    }
+
+    #[test]
+    fn game_time_stands_in_a_pause_and_runs_with_no_sim_to_step() {
+        let mut c = AnimClock::new(ClockMode::Wall, 1);
+        c.advance_idle(2.0);
+        assert!((c.game_time() - 2.0).abs() < 1e-9);
+        frames(&mut c, 1.0 / 60.0, 60);
+        let ran = c.game_time();
+        assert!((ran - 3.0).abs() < 0.05, "{ran}");
+        c.set_paused(true);
+        frames(&mut c, 1.0 / 60.0, 60);
+        assert_eq!(c.game_time(), ran);
+        assert!(c.wall() > 3.9);
     }
 
     #[test]

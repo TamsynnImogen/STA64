@@ -423,9 +423,8 @@ pub struct CrewRules {
 
 /// The two `RTS_CFG.h` keys that only change how weapon shots are drawn. Render only: not
 /// digested and not in [`TYPED_CFG_KEYS`] (D9, D10: peers that differ only in how a shot
-/// looks play together). `None`: the header does not set the key; the engine's own default
-/// for an absent key was not read (INTERIM: a render reads an absent colour flag as off, no
-/// team colour, and invents no miss lifetime).
+/// looks play together). `None`: the header does not set the key; [`ShotCfg::miss_lifetime`] and
+/// [`ShotCfg::team_colour`] give what then holds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ShotCfg {
     /// `BEAM_MISS_LIFETIME` (float, seconds): how long, counted from the shot, a beam whose
@@ -449,7 +448,20 @@ impl ShotCfg {
         "BEAM_MISS_LIFETIME", "NORMAL_WEAPON_TEAM_COLOR", "SHIELD_EFFECT_DAMAGE_COLORED", "SHIELD_EFFECT_RESCALE",
     ];
 
-    /// Whether normal weapons take the owner's team colour (absent: no, INTERIM).
+    /// [`beam_miss_lifetime`](Self::beam_miss_lifetime) in seconds, with the engine's own value for a header without
+    /// the key. `None`: a beam ends the moment its target is lost.
+    pub fn miss_lifetime(&self, profile: crate::Profile) -> Option<f32> {
+        let own = match profile {
+            // Read from the executables, static.
+            crate::Profile::Sta2Classic | crate::Profile::Fo3 | crate::Profile::FleetOps4 | crate::Profile::Fo4 => Some(0.1),
+            crate::Profile::Sta1Classic => None, // INTERIM: its own value was not read.
+            crate::Profile::Native => None,      // Ours.
+        };
+        self.beam_miss_lifetime.map(|m| m.to_f32()).or(own)
+    }
+
+    /// Whether normal weapons take the owner's team colour (absent: no; read from the Armada II family's executables,
+    /// static).
     pub fn team_colour(&self) -> bool {
         self.normal_weapon_team_color.unwrap_or(false)
     }
@@ -3000,6 +3012,7 @@ impl Rules {
 #[cfg(test)]
 mod shot_cfg_tests {
     use super::*;
+    use crate::Profile;
 
     fn parse(text: &str) -> (ShotCfg, usize) {
         let mut w = Vec::new();
@@ -3020,6 +3033,22 @@ mod shot_cfg_tests {
         for bad in ["-1", "x", "1e5"] {
             let (c, w) = parse(&format!("float BEAM_MISS_LIFETIME = {bad};\n"));
             assert_eq!((c.beam_miss_lifetime, w), (None, 1), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_header_without_the_miss_lifetime_leaves_the_armada_two_engines_their_own() {
+        let absent = ShotCfg::default();
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert!(absent.miss_lifetime(profile).is_some_and(|s| s > 0.0), "{profile:?}");
+        }
+        for profile in [Profile::Sta1Classic, Profile::Native] {
+            assert_eq!(absent.miss_lifetime(profile), None, "{profile:?}");
+        }
+        // The header's value counts everywhere, zero included.
+        let (zero, _) = parse("float BEAM_MISS_LIFETIME = 0.0f;\n");
+        for profile in Profile::ALL {
+            assert_eq!(zero.miss_lifetime(profile), Some(0.0), "{profile:?}");
         }
     }
 

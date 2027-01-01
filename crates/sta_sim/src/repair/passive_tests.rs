@@ -210,3 +210,27 @@ fn a_ship_with_only_a_permanently_disabled_system_damaged_needs_no_yard() {
         assert_eq!(needs(&sim), [false; 2], "{profile:?}: disabled for good");
     }
 }
+
+/// The view lists the systems the crew mends: none under `CraftCanRepair(false)`, on a derelict or in Native, which has
+/// no repair by the crew. A class without crew is no derelict.
+#[test]
+fn the_view_lists_the_systems_the_crew_mends() {
+    let shown = |sim: &Sim| sim.view().attrs.mending_systems.clone();
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, id) = game(profile);
+        assert!(shown(&sim).is_empty(), "{profile:?}: whole");
+        assert!(sim.edit_subsystem_damage(id, Subsystem::Weapons, Fixed::from_int(5)));
+        assert_eq!(shown(&sim), [(id, 1 << 1)], "{profile:?}: damaged weapons");
+        sim.units.get_mut(id).unwrap().crew = None;
+        sim.step(&[]);
+        assert_eq!(shown(&sim), [(id, 1 << 1)], "{profile:?}: without crew places");
+        sim.switches.edit(id, |s| s.no_repair = true);
+        assert!(shown(&sim).is_empty(), "{profile:?}: the script's switch");
+        sim.switches.edit(id, |s| s.no_repair = false);
+        sim.subsystems.edit(id, |r| r.derelict = true);
+        assert!(shown(&sim).is_empty(), "{profile:?}: derelict");
+    }
+    let (mut sim, id) = game(Profile::Native);
+    assert!(sim.edit_subsystem_damage(id, Subsystem::Weapons, Fixed::from_int(5)));
+    assert!(shown(&sim).is_empty(), "Native has no passive repair");
+}
