@@ -107,7 +107,6 @@ pub use monitor::MonitorKind;
 pub(crate) use monitor::MonitorState;
 pub(crate) use spawn::note_class_labels;
 pub(crate) use a2::note_replacements;
-pub(crate) use roots_production::note_built;
 
 /// `due`: the loader's update pass runs this tick (`Game.updateTime`, [`roots_fields`]). The
 /// loader runs everything in one pass (`mmm_loader.dll`, read from its source): text input,
@@ -519,8 +518,6 @@ pub(crate) struct Ctx {
     pub(crate) roots: roots_fields::Store,
     /// What Roots scripts wrote to `accel` and `alpha` ([`roots_objects`]).
     pub(crate) motion: roots_objects::Store,
-    /// The unit each producer last finished ([`roots_production`]).
-    pub(crate) production: roots_production::Store,
     /// Which unit replaced which, for `GetReplacementChild` (Fleet Operations hook profiles).
     pub(crate) replacements: a2::Replacements,
     /// The shared references of the script's unit handles ([`entity_ref::UnitRefs`]).
@@ -640,7 +637,6 @@ impl Ctx {
             game_speed_written: None,
             roots: roots_fields::Store::default(),
             motion: roots_objects::Store::default(),
-            production: roots_production::Store::default(),
             replacements: a2::Replacements::default(),
             unit_refs: RefCell::default(),
             pass_events: Vec::new(),

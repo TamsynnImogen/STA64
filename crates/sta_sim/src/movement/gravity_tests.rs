@@ -526,3 +526,50 @@ fn a_stock_black_hole_loss_charges_nothing() {
     assert!(sim.unit(lost).is_none());
     assert_eq!(sim.economy.stock_of(PlayerId(1))[METAL], n(100));
 }
+
+/// A craft that cannot die survives the event horizon of every Armada II engine: the kill is refused at each update and
+/// nothing else is done to it. Without engines it is pulled in like any craft and hangs about the centre; once they run
+/// again it flies out (read from the executable, static).
+#[test]
+fn a_craft_that_cannot_die_hangs_in_a_black_hole_and_flies_out_again() {
+    use crate::view::UnitFlags;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = black_hole_fixture(profile, true);
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 5, map: Arc::new(sta_content::MapDef::empty()), content: db.clone(),
+            players: vec![PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "st".into(), control: Control::Idle }],
+            options: GameOptions::default(),
+        });
+        let heading = (Fixed::ZERO, Fixed::ONE);
+        sim.spawn_def(db.key("well").unwrap(), PlayerId::BENCH, Vec3::ZERO, heading).unwrap();
+        let craft = sim.spawn_def(db.key("craft").unwrap(), PlayerId(1), at(-60, 0, 0), heading).unwrap();
+        let hull = sim.unit(craft).unwrap().hull;
+        let flag = |sim: &mut Sim, flag: UnitFlags, on: bool| {
+            let unit = sim.units.get_mut(craft).unwrap();
+            unit.flags = unit.flags.with(flag, on);
+        };
+        flag(&mut sim, UnitFlags::IMMORTAL, true);
+        flag(&mut sim, UnitFlags::ENGINES_OFF, true);
+        let mut inside = false;
+        for step in 0..3000 {
+            assert!(sim.step_black_holes().is_empty(), "{profile:?}: nothing is lost");
+            let unit = sim.unit(craft).unwrap();
+            let pos = unit.pos;
+            inside |= pos.x.abs() <= n(10);
+            // Never flung out of the hole's reach, however close to the centre it passes.
+            assert!(pos.x.abs() <= n(100) && pos.y == Fixed::ZERO && pos.z == Fixed::ZERO, "{profile:?}, step {step}: {pos:?}");
+        }
+        assert!(inside, "{profile:?}: pulled over the event horizon");
+        assert_eq!(sim.unit(craft).unwrap().hull, hull, "{profile:?}: unhurt");
+        // Inside the horizon with its engines back, an ordinary order takes it out.
+        sim.units.get_mut(craft).unwrap().pos = at(-5, 0, 0);
+        flag(&mut sim, UnitFlags::ENGINES_OFF, false);
+        let to = at(-600, 0, 0);
+        sim.step(&[Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(Order::move_to(vec![craft], to, false)) }]);
+        for _ in 0..1800 {
+            sim.step(&[]);
+        }
+        let x = sim.unit(craft).unwrap().pos.x;
+        assert!(x < n(-500), "{profile:?}: flew out to {x:?}");
+    }
+}

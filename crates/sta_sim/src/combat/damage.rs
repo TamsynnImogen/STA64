@@ -428,6 +428,7 @@ pub(crate) fn apply(
                 && !specials.passes_ordnance(target)
                 && !specials.invincible(Some(db), t, tick)
         }) {
+            let damage = ctx.subsystems.difficulty_scaled(t.owner, t.kind, damage);
             let sectors = (!placed && t.shields.directional && t.shields.facing_template.is_some()
                 && an_unplaced_hit_drains_every_sector(db.profile())).then_some(t.shields.now);
             let pool = if let Some(sectors) = sectors {
@@ -691,11 +692,14 @@ pub struct Subsystems {
     /// The units that became derelicts since [`Self::take_lost_crews`]. Emptied after the setup, after every order
     /// and at the end of the tick, so it is not saved.
     lost_crews: Vec<EntityId>,
+    /// The campaign level's factor on the damage each human seat's units take ([`super::difficulty`]). Here because
+    /// every way damage reaches a unit already has this table.
+    pub(super) difficulty: super::difficulty::Rows,
 }
 
 impl Subsystems {
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty() && self.a1_remainders.is_empty()
+        self.rows.is_empty() && self.a1_remainders.is_empty() && self.difficulty.is_empty()
     }
 
     pub fn get(&self, id: EntityId) -> Option<SubsystemRow> {
@@ -768,17 +772,21 @@ impl Subsystems {
             rows,
             a1_remainders: _, // `a1_remainder_rows`
             lost_crews: _,    // empty between ticks
+            difficulty: _,    // `difficulty_rows`
         } = self;
         rows.iter().map(|(id, r)| (id, *r)).collect()
     }
 
-    /// `None` for rows out of order, with unknown switch bits or negative damage.
-    pub(crate) fn from_rows(rows: Vec<(EntityId, SubsystemRow)>) -> Option<Subsystems> {
+    /// `None` for rows out of order, with unknown switch bits or damage below zero on a system without a maximum a script
+    /// wrote (`own_maximum`): only such a one is mended past its class's points.
+    pub(crate) fn from_rows(rows: Vec<(EntityId, SubsystemRow)>, own_maximum: impl Fn(EntityId, usize) -> bool) -> Option<Subsystems> {
         // Every bit of `off` is a switch (2 to 4) or a destroyed latch (the others), and a latch
         // is set only while its system has damage left to mend.
-        let latches_hold_damage = |r: &SubsystemRow| (0..5).all(|n| !r.destroyed(n) || r.damage[n] > 0);
-        let valid = rows.iter().all(|(_, r)| r.damage.iter().all(|d| *d >= 0) && latches_hold_damage(r) && *r != SubsystemRow::default());
-        valid.then(|| Table::from_rows(rows)).flatten().map(|rows| Self { rows, a1_remainders: Table::default(), lost_crews: Vec::new() })
+        let valid = rows.iter().all(|(id, r)| {
+            *r != SubsystemRow::default()
+                && (0..5).all(|n| own_maximum(*id, n) || r.damage[n] >= 0 && (!r.destroyed(n) || r.damage[n] > 0))
+        });
+        valid.then(|| Table::from_rows(rows)).flatten().map(|rows| Self { rows, ..Self::default() })
     }
 
     pub(crate) fn a1_remainder_rows(&self) -> Vec<(EntityId, Fixed)> {
@@ -816,6 +824,7 @@ impl Subsystems {
                 h.fixed(*amount);
             }
         }
+        self.hash_difficulty(h);
     }
 }
 
@@ -918,22 +927,27 @@ impl Sim {
             return false;
         }
         let latched = self.subsystems.get(id).is_some_and(|r| r.destroyed(n));
-        // A script's write is raw: it mends a permanently disabled system without switching it on.
-        if (latched || !the_first_mended_point_revives(db.profile())) && points < Fixed::ZERO && !self.permanently_disabled(id, n) {
+        // A script's write is raw: it mends a permanently disabled system without switching it on, and so one whose
+        // written maximum is zero.
+        if (latched || !the_first_mended_point_revives(db.profile())) && points < Fixed::ZERO && !self.permanently_disabled(id, n)
+            && self.whole_at(id, n).is_some()
+        {
             // Where a system comes back only when it is whole, mended points work as any repair: they bring it back
             // then, and clear its latch.
             self.yard_repair_system(id, n, Fixed::from_bits(points.to_bits().saturating_neg()));
             return true;
         }
         let before = self.subsystems.get(id).map_or(0, |r| r.damage[n]);
+        // A maximum a script wrote: above the class's points it lets the system have more of them.
+        let whole = self.whole_at(id, n).unwrap_or(0);
         self.subsystems.edit(id, |r| {
             let now = Fixed::from_bits(r.damage[n]);
-            r.damage[n] = (now.to_bits().saturating_add(points.to_bits())).clamp(0, hp.to_bits());
+            r.damage[n] = (now.to_bits().saturating_add(points.to_bits())).clamp(whole.min(0), hp.to_bits());
         });
         // `ScriptSystemDamage::AsAHit`: a raw write that leaves a destroyed system whole (it was held by
         // the permanent-disable flag) drops the latch; like any whole system switched off, it comes
         // back on once the flag is cleared (read from the executable, static).
-        if latched && as_a_hit && self.subsystems.get(id).is_some_and(|r| r.damage[n] == 0) {
+        if latched && as_a_hit && self.subsystems.get(id).is_some_and(|r| r.damage[n] <= whole) {
             self.subsystems.edit(id, |r| r.set_destroyed(n, false));
             self.mark_returning(id, n);
         }
@@ -974,7 +988,8 @@ impl Sim {
     /// executable, static). In STA64's own profile a dead system is switched back on with its first
     /// mended point. A derelict unit stays off. A system with the permanent-disable flag (Roots) is
     /// neither mended nor switched on: every repair of the Armada II family skips it (read from
-    /// the executable, static).
+    /// the executable, static). A system is whole at its maximum, the class's or the one a script
+    /// wrote ([`Sim::whole_at`]), and no repair takes it further.
     pub(crate) fn yard_repair_system(&mut self, id: EntityId, n: usize, healed: Fixed) {
         if self.permanently_disabled(id, n) {
             return;
@@ -982,12 +997,16 @@ impl Sim {
         let Some((hp, first_point_revives)) = self.content.as_deref().and_then(|db| Some((db.unit(self.units.get(id)?.def)?.system_hit_points[n], the_first_mended_point_revives(db.profile())))) else {
             return;
         };
+        let Some(whole) = self.whole_at(id, n) else { return };
         let before = self.subsystems.get(id).unwrap_or_default();
         let dead_before = hp > Fixed::ZERO && before.damage[n] >= hp.to_bits();
-        self.subsystems.edit(id, |r| r.damage[n] = r.damage[n].saturating_sub(healed.to_bits().max(0)).max(0));
+        // One a script left above its maximum keeps what it has.
+        let mended = before.damage[n].saturating_sub(healed.to_bits().max(0)).max(whole.min(before.damage[n]));
+        self.subsystems.edit(id, |r| r.damage[n] = mended);
         let after = self.subsystems.get(id).unwrap_or_default();
-        let back = if !first_point_revives || before.destroyed(n) { before.destroyed(n) && after.damage[n] == 0 } else { dead_before && after.damage[n] < hp.to_bits() };
-        if after.damage[n] == 0 && after.destroyed(n) {
+        let is_whole = mended <= whole;
+        let back = if !first_point_revives || before.destroyed(n) { before.destroyed(n) && is_whole } else { dead_before && mended < hp.to_bits() };
+        if is_whole && after.destroyed(n) {
             self.subsystems.edit(id, |r| r.set_destroyed(n, false));
         }
         if after.derelict {
@@ -995,7 +1014,7 @@ impl Sim {
         }
         if back {
             self.set_system_on(id, n, true);
-        } else if before.damage[n] > 0 && after.damage[n] == 0 && self.systems_have_two_flags() {
+        } else if before.damage[n] > whole && is_whole && self.systems_have_two_flags() {
             self.mark_returning(id, n);
         }
     }
@@ -1024,6 +1043,7 @@ impl Sim {
         ids.extend(self.specials.a1.disabled_units());
         ids.extend(self.specials.a2_disabled_units());
         ids.extend(self.nebula_shields.generators_off());
+        ids.extend(self.craft_systems.ids());
         ids.sort();
         ids.dedup();
         ids.into_iter()
@@ -1031,11 +1051,14 @@ impl Sim {
                 let def = db.unit(self.units.get(id)?.def)?;
                 let mut out = SystemView { entity: id, health: [Fixed::ONE; 5], on: [true; 5] };
                 for (n, sub) in [Subsystem::Engines, Subsystem::Weapons, Subsystem::Shields, Subsystem::LifeSupport, Subsystem::Sensors].into_iter().enumerate() {
-                    let (on, damage) = self.subsystem_state(id, sub)?;
-                    let hp = def.system_hit_points[n];
+                    let (on, _) = self.subsystem_state(id, sub)?;
                     out.on[n] = on;
-                    if hp > Fixed::ZERO {
-                        out.health[n] = ((hp - damage) / hp).max(Fixed::ZERO).min(Fixed::ONE);
+                    // Of the craft's own maximum, where a script wrote one.
+                    if def.system_hit_points[n] > Fixed::ZERO
+                        && let Some([now, max, _]) = self.system_points(id, n)
+                        && max > Fixed::ZERO
+                    {
+                        out.health[n] = (now / max).min(Fixed::ONE);
                     }
                 }
                 Some(out)

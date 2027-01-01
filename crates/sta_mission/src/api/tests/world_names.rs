@@ -82,6 +82,10 @@ fn scene_with(owner_of_globe: PlayerId, written: bool) -> Scene {
     ];
     o.orbitals = vec![OrbitalRow { id: ring, planet: globe, bearing: Fixed::from_f64(0.5) }];
     o.holding_beams = vec![(ring, 2)];
+    if owner_of_globe != sta_sim::world::NEUTRAL {
+        // Taken from another race, whose people are still leaving.
+        o.last_races = vec![(globe, "eta".into())];
+    }
     if written {
         o.gate_names = vec![(gate, b"Old Gate".to_vec())];
         o.nebula_build = vec![(cloud, false)];
@@ -162,10 +166,10 @@ fn a_resource_node_reads_its_flag_its_miner_and_its_orbital_station() {
 }
 
 #[test]
-fn a_planet_reads_its_owners_race_and_no_shields() {
+fn a_planet_reads_the_race_it_last_lived_under_and_no_shields() {
     let s = scene(PlayerId(0));
-    let read: (String, bool, bool) = s.rt.eval("local g = U('w_globe'); return g.oldRace.name, g.oldRace == Race.find('zeta'), g.hasShields").unwrap();
-    assert_eq!(read, ("zeta".into(), true, false));
+    let read: (String, bool) = s.rt.eval("local g = U('w_globe'); return g.oldRace.name, g.hasShields").unwrap();
+    assert_eq!(read, ("eta".into(), false), "not its new holder's yet");
     let neutral = scene(sta_sim::world::NEUTRAL);
     let none: bool = neutral.rt.eval("return U('w_globe').oldRace == nil").unwrap();
     assert!(none, "a planet no one holds has had no race");
