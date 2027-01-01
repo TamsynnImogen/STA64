@@ -499,7 +499,7 @@ fn spawn_sprite_node(ctx: &mut SpawnCtx, id: &str, parent: Entity, quad: &Handle
         return None;
     };
     let Some(sprite) = table.sprite(&def.sprite) else {
-        stats.unknown_sprite_nodes.push(format!("{id} (sprite {})", def.sprite));
+        stats.unknown_sprite_nodes.push(format!("{id} (sprite {})", sta_assets::a2fmt::spr::written_name(&def.sprite)));
         return None;
     };
     let blend = spr_anim::sprite_blend(&sprite.material);
