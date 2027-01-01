@@ -51,6 +51,28 @@ impl Region {
     pub const fn arranged(self) -> Region {
         Region { grade: Grade::Arranged, ..self }
     }
+
+    /// Whether the region is the whole design screen.
+    pub fn is_whole_screen(self) -> bool {
+        self.x <= 0.0 && self.y <= 0.0 && self.x + self.w >= DESIGN.x && self.y + self.h >= DESIGN.y
+    }
+}
+
+/// What the root of a page over a match is filled with. The root is the whole window and lies under the page's box,
+/// so this is what shows wherever the box is not: beside it in a wide window, above and below it in a narrow one.
+///
+/// `picture` is the region the page's mounted picture is drawn in, if the page has one. A picture over the whole
+/// design screen is one the original fills its screen with, so nothing of the match is seen while it is up (the menu
+/// in a match and its save and load pages: each picture has the size of its game's shell screen, in Armada I,
+/// Armada II, Fleet Operations 3 and 4 and Roots; read from data). The window is black there, opaque, and because the
+/// black lies under the picture and not beside it, no line of the match shows at the picture's edge at any scale.
+/// Every other page is a window over the running match, which stays visible, dimmed: the small dialogs, STA64's own
+/// look, and a stock look whose picture is not mounted.
+pub fn page_surround(picture: Option<Region>, stock: bool) -> Color {
+    match picture {
+        Some(region) if region.is_whole_screen() => Color::BLACK,
+        _ => Color::srgba(0.0, 0.0, 0.0, if stock { 0.85 } else { 0.55 }),
+    }
 }
 
 /// The box a screen is laid out in, for a window `avail` logical pixels large (the
