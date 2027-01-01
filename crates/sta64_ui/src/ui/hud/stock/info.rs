@@ -716,7 +716,8 @@ pub(super) const SEPARATE_READOUT_TEXT: Color = Color::srgb(0.5, 0.5, 0.5);
 pub(in crate::ui::hud) struct ResourceIcon;
 
 /// Armada I multiplies the icons of its three resource readouts by the local player's map colour, in stored values
-/// (read from the executable, static; a frame of stock tables shows it). Nothing else of the readout takes it.
+/// (measured with a red, a blue and a green player). Nothing else of the readout takes it. The product is not
+/// brightened: a yellow icon is dark green for a blue player, as in the original.
 pub(in crate::ui::hud) fn tint_resource_icons(
     feed: Res<HudFeed>,
     palette: Option<Res<TeamColours>>,

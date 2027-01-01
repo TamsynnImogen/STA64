@@ -1,9 +1,5 @@
 # The race's interface table wins over the common one
 
-## Needs your check
-
-- [?] Armada I's three resource icons in the player's colour: the original was seen with a red player only. Times a blue one the stock icons, which have hardly any blue, come out nearly black. Look at one frame of the original with a blue player (`ui/hud/stock/info.rs` `tint_resource_icons`).
-
 ## Follow-ups
 
 - [ ] The objectives panel and the bridge scene read the common interface table only; in the originals they look in the same list as the rest of the HUD, where the race's definition wins (read from the executable, static; `ui/objectives_panel.rs` and `ui/bridge_scene.rs` `load_art`, `table.gui`).
