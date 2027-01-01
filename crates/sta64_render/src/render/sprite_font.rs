@@ -241,11 +241,11 @@ impl SpriteFont {
         }
     }
 
-    /// Record the codes of `page` whose cell holds no ink in the page's pixels (`tex`,
-    /// `rgba`) although the table gives them a width. The stock fonts keep a narrow empty
+    /// Record the codes of `page` whose cell holds no glyph in the page's pixels (`tex`,
+    /// `rgba`): no ink, or a single pixel fainter than [`STRAY_LIGHT`], although the table gives them a width. The stock fonts keep a narrow empty
     /// cell for each letter they were not drawn with (several accented and Nordic letters,
-    /// some punctuation; read from data): drawn as it is, the word shows a gap. Such a
-    /// code counts as one the font [`lacks`](Self::lacks), so the text is drawn in the
+    /// some punctuation), in the largest size with a faint stray pixel in it (read from
+    /// data): drawn as it is, the word shows a gap. Such a code counts as one the font [`lacks`](Self::lacks), so the text is drawn in the
     /// scalable font at the same size. The space, the no-break space and the soft hyphen
     /// are empty by nature and stay the font's.
     pub fn mark_blank(&mut self, page: usize, tex: UVec2, rgba: &[u8]) {
@@ -259,7 +259,9 @@ impl SpriteFont {
             let r = texel_rect(p.reference, tex, [g.x, g.y, g.w, p.height]);
             let (x0, x1) = (r.min.x.round() as i64, r.max.x.round() as i64);
             let (y0, y1) = (r.min.y.round() as i64, r.max.y.round() as i64);
-            if !(y0..y1).any(|y| (x0..x1).any(|x| has_ink(tex, rgba, x, y))) {
+            let mut ink = (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).map(|(x, y)| light(tex, rgba, x, y)).filter(|l| *l > INK_LIGHT);
+            // Nothing, or one faint pixel alone: a thin faint sign (an underscore in a small font) has several.
+            if ink.next().is_none_or(|first| first < STRAY_LIGHT && ink.next().is_none()) {
                 found.push(code);
             }
         }
@@ -712,16 +714,26 @@ pub fn page_fit(font: &SpriteFont, page: usize, tex: UVec2, rgba: &[u8]) -> Opti
     (tested > 0).then(|| good as f32 / tested as f32)
 }
 
-/// Whether the pixel `(x, y)` of a page (`tex` wide and high, `rgba`) is part of a glyph:
-/// light enough and opaque enough. Outside the page nothing is.
-fn has_ink(tex: UVec2, rgba: &[u8], x: i64, y: i64) -> bool {
+/// A pixel lighter than this is ink.
+const INK_LIGHT: u32 = 24;
+
+/// A single ink pixel below this, alone in its cell, is a stray one, not a glyph (see [`SpriteFont::mark_blank`]).
+const STRAY_LIGHT: u32 = 112;
+
+/// How light the pixel `(x, y)` of a page (`tex` wide and high, `rgba`) is, weighted by its alpha, 0 to 255.
+/// Outside the page nothing is.
+fn light(tex: UVec2, rgba: &[u8], x: i64, y: i64) -> u32 {
     if x < 0 || y < 0 || x >= i64::from(tex.x) || y >= i64::from(tex.y) {
-        return false;
+        return 0;
     }
     let i = (y as usize * tex.x as usize + x as usize) * 4;
     let px = rgba.get(i..i + 4).unwrap_or(&[0; 4]);
-    let lum = u32::from(px[0].max(px[1]).max(px[2]));
-    u32::from(px[3]) * lum / 255 > 24
+    u32::from(px[3]) * u32::from(px[0].max(px[1]).max(px[2])) / 255
+}
+
+/// Whether the pixel `(x, y)` of a page is part of a glyph: light enough and opaque enough.
+fn has_ink(tex: UVec2, rgba: &[u8], x: i64, y: i64) -> bool {
+    light(tex, rgba, x, y) > INK_LIGHT
 }
 
 /// Fonts scoring below this are not drawn (see [`page_fit`]).
@@ -1369,6 +1381,7 @@ fn spawn_mixed(
     inv: f32,
     crisp: bool,
     styled: bool,
+    host: Option<&ScalableFonts>,
 ) {
     let wrap = style.wrap.map(|w| w / inv);
     let lines: Vec<String> = match wrap {
@@ -1414,9 +1427,14 @@ fn spawn_mixed(
             .with_children(|row| {
                 for (lacking, run) in f.font.runs(line) {
                     if lacking {
+                        let face = host.and_then(|h| h.beyond_ascii(&run));
                         row.spawn((
                             Text::new(run),
-                            TextFont { font_size: bevy::text::FontSize::Px(t.size), ..default() },
+                            TextFont {
+                                font: face.map(bevy::text::FontSource::from).unwrap_or_default(),
+                                font_size: bevy::text::FontSize::Px(t.size),
+                                ..default()
+                            },
                             TextColor(t.color),
                             TextLayout::new(bevy::text::Justify::Left, bevy::text::LineBreak::NoWrap),
                             Node { flex_shrink: 0.0, ..default() },
@@ -1464,6 +1482,14 @@ struct ScalableFonts {
     loaded: bool,
     regular: Option<Handle<Font>>,
     bold: Option<Handle<Font>>,
+}
+
+impl ScalableFonts {
+    /// The face for `text` drawn outside the sprite fonts without the scalable look: Bevy's built-in face (`None`)
+    /// holds ASCII only and shows a box for any other letter, so such a text takes the host's sans-serif.
+    fn beyond_ascii(&self, text: &str) -> Option<Handle<Font>> {
+        if text.is_ascii() { None } else { self.regular.clone().or_else(|| self.bold.clone()) }
+    }
 }
 
 fn load_system_ttf(paths: &[&str], fonts: &mut Assets<Font>) -> Option<Handle<Font>> {
@@ -1648,7 +1674,7 @@ fn resolve_text(
                     }
                 })
             } else {
-                None
+                scalable_fonts.as_deref().and_then(|sf| sf.beyond_ascii(&shown))
             };
             let label = (
                 Text::new(shown),
@@ -1705,7 +1731,7 @@ fn resolve_text(
             } else {
                 (t.size / f.font.height(), 1.0)
             };
-            spawn_mixed(&mut commands, e, f, &t, &style, unit, inv, crisp.is_some(), styled);
+            spawn_mixed(&mut commands, e, f, &t, &style, unit, inv, crisp.is_some(), styled, scalable_fonts.as_deref());
             continue;
         }
         // `inv` turns the layout's units into logical px (physical for crisp text).
@@ -2257,6 +2283,14 @@ mod tests {
             let i = ((g.y as usize + 1) * sheets[page].x as usize + g.x as usize + 1) * 4;
             pixels[page][i..i + 4].copy_from_slice(&[255; 4]);
         }
+        // A faint stray pixel in an otherwise empty cell is no glyph.
+        let (page, g) = f.glyph(0xeb).unwrap();
+        let i = ((g.y as usize + 1) * sheets[page].x as usize + g.x as usize + 1) * 4;
+        pixels[page][i..i + 4].copy_from_slice(&[64, 64, 64, 255]);
+        // A thin sign as faint as that, but of two pixels, is one.
+        let (page, g) = f.glyph(b'_').unwrap();
+        let i = ((g.y as usize + 1) * sheets[page].x as usize + g.x as usize + 1) * 4;
+        pixels[page][i..i + 8].copy_from_slice(&[64, 64, 64, 255, 64, 64, 64, 255]);
         assert!(western_letters().into_iter().all(|c| !f.lacks(c)), "nothing is known to be empty before the sheets are read");
         for (page, px) in pixels.iter().enumerate() {
             f.mark_blank(page, sheets[page], px);
@@ -2292,6 +2326,15 @@ mod tests {
                     }
                     f.mark_blank(i, *size, px);
                 }
+                // No basic sign that has any ink is mistaken for an empty cell.
+                let lost: Vec<(char, u32)> = f.blank.iter().filter(|c| c.is_ascii_graphic()).map(|c| {
+                    let (page, g) = f.glyph(*c).unwrap();
+                    let (px, size) = &decoded[page];
+                    let r = texel_rect(f.reference(page), *size, [g.x, g.y, g.w, f.pages[page].height]);
+                    let lightest = (r.min.y.round() as i64..r.max.y.round() as i64).flat_map(|y| (r.min.x.round() as i64..r.max.x.round() as i64).map(move |x| (x, y))).map(|(x, y)| light(*size, px, x, y)).max();
+                    (char::from(*c), lightest.unwrap_or(0))
+                }).filter(|(_, l)| *l > INK_LIGHT).collect();
+                assert!(lost.is_empty(), "{label}: {} lost {lost:?}", f.name);
                 let (mut own, mut handed) = (0, 0);
                 for ch in western_letters() {
                     if f.lacks(ch) {
@@ -2303,8 +2346,9 @@ mod tests {
                     let (px, size) = &decoded[q.page];
                     let r = texel_rect(f.reference(q.page), *size, q.src);
                     assert!(r.min.x >= 0.0 && r.min.y >= 0.0 && r.max.x <= size.x as f32 + 0.5 && r.max.y <= size.y as f32 + 0.5, "{label}: {} cuts {:#x} outside its sheet", f.name, q.code);
-                    let ink = (r.min.y.round() as i64..r.max.y.round() as i64).any(|y| (r.min.x.round() as i64..r.max.x.round() as i64).any(|x| has_ink(*size, px, x, y)));
-                    assert!(ink, "{label}: {} would draw {:#x} as a gap", f.name, q.code);
+                    // A glyph has height; a stray pixel is not one.
+                    let rows = (r.min.y.round() as i64..r.max.y.round() as i64).filter(|y| (r.min.x.round() as i64..r.max.x.round() as i64).any(|x| has_ink(*size, px, x, *y))).count();
+                    assert!(rows as f32 >= (r.max.y - r.min.y) / 8.0, "{label}: {} would draw {:#x} as a gap", f.name, q.code);
                 }
                 eprintln!("{label}: {}: {own} letters its own, {handed} from the scalable font", f.name);
             }
@@ -2357,6 +2401,28 @@ mod tests {
             found |= c.0 == Color::BLACK;
         }
         assert!(found, "the TTF run took the new colour");
+    }
+
+    /// Bevy's built-in face holds ASCII only: a lacking letter beyond it is set in the host's sans-serif, in a
+    /// label of the sprite font and in one that has no sprite font at all. ASCII keeps the built-in face.
+    #[test]
+    fn a_lacking_letter_beyond_ascii_takes_the_hosts_face() {
+        let host = Assets::<Font>::default().reserve_handle();
+        for with_font in [true, false] {
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins).init_resource::<SpriteFonts>().add_systems(Update, resolve_text);
+            app.insert_resource(ScalableFonts { loaded: true, regular: Some(host.clone()), bold: None });
+            if with_font {
+                app.world_mut().resource_mut::<SpriteFonts>().fonts.insert("F".into(), test_font());
+            }
+            app.world_mut().spawn(sprite_text("!\u{c5}!", 18.0, Color::WHITE));
+            app.world_mut().spawn(sprite_text("!A!", 18.0, Color::WHITE));
+            app.update();
+            let mut q = app.world_mut().query::<(&Text, &TextFont)>();
+            let faces: Vec<(bool, bool)> = q.iter(app.world()).map(|(t, f)| (t.0.is_ascii(), f.font == bevy::text::FontSource::from(host.clone()))).collect();
+            assert_eq!(faces.len(), 2, "one TTF run per label");
+            assert!(faces.iter().all(|(ascii, hosts)| ascii != hosts), "{with_font}: {faces:?}");
+        }
     }
 
     #[test]
