@@ -5,6 +5,7 @@ status: partial
 sidebar:
   order: 8
 sources:
+  - crates/a2fmt/src/spr.rs
   - docs/data/assets/
   - tools/asset_data.py
 ---
@@ -46,5 +47,28 @@ and [Hull customisation](../hulls/).
 <AssetTable family="texture" />
 
 ## Sprite tables
+
+How a table (`Sprites/*.spr`) is read, in every game:
+
+- A table read through `@include` starts with settings of its own. It does not
+  take over `@reference`, `@tmaterial` or `@skip` from the table that includes
+  it, and what it sets ends with it. Set them in each file that needs them.
+- A word ends at a blank or at an equals sign. `@tmaterial=additive` and
+  `@tmaterial additive` are the same; `@tmaterial = additive`, with a blank
+  before the sign, names no material.
+- Only a line that starts with `#` is a comment. After the six fields of a
+  sprite line the rest of the line is read as options.
+- Order counts. A `@sprite_node` needs its sprite above it and an emitter its
+  sprite node; otherwise it is not drawn. When a name is defined twice, lines
+  above the second definition keep the first, and everything after it gets the
+  second.
+- The numbers of a sprite line and of `@reference` are whole numbers; a
+  fraction is dropped.
+- Inside an `@animation` or `@emitter` block every line counts except a line
+  that starts with `#`: put no blank lines between keys. An `@animation`
+  needs its `@keyframes` line, or it takes the keys of the next animation.
+- What the reader cannot take as written goes to the log with file and line.
+- An `@animation` needs at least two keys. Key times count for `draw` and
+  `colour` only; the other fields play their keys evenly.
 
 <AssetTable family="sprite" />

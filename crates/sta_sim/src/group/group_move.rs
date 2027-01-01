@@ -63,12 +63,12 @@ impl Sim {
             .map(|u| self.body_radius(u.def))
             .fold(Fixed::ZERO, Fixed::max);
         let wants_warp = self.scripted.is_warp(leader);
-        // One route for the group: while any member is cloaked or engaging, it keeps out of the
-        // nebulae that switch cloaks off (`Sim::routes_cloaked`).
-        let cloaked = self.any_cloaked(members.iter().map(|m| m.entity));
+        // One route for the group: it keeps out of the nebulae that would end a member's cloak
+        // or tow (`Sim::route_keeps`).
+        let keeps = self.keeps_among(members.iter().map(|m| m.entity));
         // The group is recorded after its routes are made: its largest hull is taken here ([`Sim::warp_hull`]).
         let max_hull = members.iter().filter_map(|m| self.units.get(m.entity)).map(|u| self.class_radius(u.def)).fold(Fixed::ZERO, Fixed::max);
-        let leader_route = self.capture_leader_route(leader, leader_dest, max_body, max_hull, wants_warp, cloaked);
+        let leader_route = self.capture_leader_route(leader, leader_dest, max_body, max_hull, wants_warp, keeps);
         let leader_offset = members
             .iter()
             .find(|m| m.entity == leader)
@@ -128,7 +128,7 @@ impl Sim {
                 let (body, dock, hull) = self.units.get(id).map_or((Fixed::ZERO, None, Fixed::ZERO), |u| (self.body_radius(u.def), self.economy.collision_dock_of(id), self.full_radius(u.def)));
                 let point = match &keep_out {
                     Some(k) if i != last => {
-                        if k.keeps_out(shifted, pt, cloaked) {
+                        if k.keeps_out(shifted, pt, keeps) {
                             continue;
                         }
                         k.clear_black_holes(shifted, pt, hull)

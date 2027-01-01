@@ -1466,8 +1466,8 @@ impl Sim {
                     .iter()
                     .map(|m| (place(m.offset), self.unit(m.entity).map_or(Fixed::ZERO, |u| self.body_radius(u.def))))
                     .collect();
-                let cloaked = self.any_cloaked(members.iter().map(|m| m.entity));
-                given.settle(self, cluster_dest, to, (bearing.1, -bearing.0), &places, cloaked)
+                let keeps = self.keeps_among(members.iter().map(|m| m.entity));
+                given.settle(self, cluster_dest, to, (bearing.1, -bearing.0), &places, keeps)
             } else {
                 cluster_dest
             };
