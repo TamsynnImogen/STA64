@@ -66,7 +66,9 @@ Part of [ODF files](../). The key table is on that page.
   it, and it switches on again when it is whole. Life support that is off costs crew
   all that time (classes with a `lifeSupportLoss` above zero), also outside the nebula:
   a craft that entered with damaged life support and few crew can lose them all.
-  No nebula switches the engines off.
+  No nebula switches the engines off. In the Armada II family a nebula with
+  `disableWeapons` also ends a running tractor beam, which does not come back on
+  leaving.
 - **Nebulae made during the match.** A nebula that a mission script or a replacement
   creates acts on craft like one placed on the map (not in Armada I). Ships do not
   plan their routes round it.
@@ -153,7 +155,9 @@ Part of [ODF files](../). The key table is on that page.
   way round, and a group with such a ship keeps out of it together. A class
   whose declared cost applies (`pathingCostAuthoritative = 1`, `-1`, or no known
   effects) keeps that cost for cloaked ships too. Uncloaked ships cost it by
-  time as above. This is STA64's own rule in every game; the
+  time as above. In the Armada II family the same goes for a ship that tows with a
+  tractor beam and a nebula with `disableWeapons = 1`, which ends the tow for good
+  (not for freighters and colony ships, whose weapons stay on). This is STA64's own rule; the
   originals do not route by cloak.
   The tracks of Armada I's moving asteroid belts cost nothing to cross: ships
   steer round the moving fields themselves. An `ASTEROID_BELT_PATHING_COST` of
