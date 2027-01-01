@@ -284,8 +284,12 @@ fn armada1_separate_panels_draw_three_readouts_with_live_values() {
     assert_eq!(resource_label(&mut app, 0).unwrap().1, "4000");
     assert_eq!(resource_label(&mut app, 1).unwrap().1, "7/100");
     // Three backgrounds and three icons are drawn as pictures.
-    let pictures = app.world_mut().query::<&crate::render::gui_sprites::GuiImage>().iter(app.world()).count();
-    assert_eq!(pictures, 6);
+    use crate::render::gui_sprites::{GuiImage, GuiImageSource};
+    let sources: Vec<_> = app.world_mut().query::<&GuiImage>().iter(app.world()).map(|image| image.source).collect();
+    assert_eq!(sources.len(), 6);
+    // The icons take the common table's sprite before the race's, the backgrounds the race's first.
+    assert_eq!(sources.iter().filter(|s| **s == GuiImageSource::GuiCommonFirst).count(), 3);
+    assert_eq!(sources.iter().filter(|s| **s == GuiImageSource::Gui).count(), 3);
 }
 
 /// With `STA64_TEST_A1_INSTALL=<Armada I root>`: every race's real GUI cfg draws the three

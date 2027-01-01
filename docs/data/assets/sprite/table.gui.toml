@@ -4,5 +4,5 @@ code = ["crates/sta64_render/src/render/gui_sprites.rs"]
 
 [support]
 status = "partial"
-note = "Where both define a name the race's table wins, in every game: the original reads it second into the same list and finds the newest definition first (measured in Armada II and in Roots; read from the executable, static, in Armada I; Fleet Operations runs Armada II's code here). The objectives panel, the bridge scene and the marks drawn in the world read the common table only. A race that names no table gets none; the original then reads a default table."
-verified = { A1 = "exe", A2 = "bench", FO3 = "exe", FO4 = "exe", Roots = "bench" }
+note = "Where both define a name the race's table wins, in every game: the original reads it second into the same list and finds the newest definition first (measured in Armada II, Roots and Armada I; Fleet Operations runs Armada II's code here). One exception, measured: the icons of Armada I's three resource readouts show the common table's definition. The objectives panel, the bridge scene and the marks drawn in the world read the common table only. A race that names no table gets none; the original then reads a default table."
+verified = { A1 = "bench", A2 = "bench", FO3 = "exe", FO4 = "exe", Roots = "bench" }

@@ -301,6 +301,9 @@ pub struct BlankWithoutArt;
 pub enum GuiImageSource {
     #[default]
     Gui,
+    /// The interface tables with the common one before the race's: for the few pictures where the original shows
+    /// the common table's definition although the race's table has one too (see the users).
+    GuiCommonFirst,
     SharedSprites,
 }
 
@@ -526,9 +529,9 @@ fn page_tinted(
 
 /// The tables in the order a name is looked up: the race's table, then the common one. Every game
 /// reads the common table first and the race's table after it into one list, and finds the
-/// definition read last, so the race's definition wins where both define a name (Armada II and
-/// Roots: measured; Armada I: read from the executable, static; Fleet Operations: Armada II's
-/// code, no change found in the hook library, static). The race key
+/// definition read last, so the race's definition wins where both define a name (Armada II,
+/// Roots and Armada I: measured; Fleet Operations: Armada II's code, no change found in the hook
+/// library, static). The pictures that differ are [`GuiImageSource::GuiCommonFirst`]. The race key
 /// `interfaceSpritesOverrideGlobal` of earlier STA64 versions is accepted and changes nothing.
 fn table_order<'a>(selected: Option<&'a SpriteTable>, global: Option<&'a SpriteTable>) -> [Option<&'a SpriteTable>; 2] {
     [selected, global]
@@ -605,6 +608,7 @@ fn art_tinted(
     let candidates = match source {
         GuiImageSource::Gui if button => ordered_sprites(names, cache.selected.as_ref(), cache.global.as_ref()),
         GuiImageSource::Gui => frame_sprites(names, frame, cache.selected.as_ref(), cache.global.as_ref()),
+        GuiImageSource::GuiCommonFirst => frame_sprites(names, frame, cache.global.as_ref(), cache.selected.as_ref()),
         GuiImageSource::SharedSprites => frame_sprites(names, frame, shared, None),
     };
     let mut found = None;
@@ -810,7 +814,7 @@ pub fn paint(
         });
         let color = if filled.is_some() { Color::WHITE } else { panel.color };
         let source = match panel.source {
-            GuiImageSource::Gui if has_sources => Some((GuiImageSource::Gui, None)),
+            GuiImageSource::Gui | GuiImageSource::GuiCommonFirst if has_sources => Some((panel.source, None)),
             GuiImageSource::SharedSprites if mounted.is_some() =>
                 shared.as_ref().map(|table| (GuiImageSource::SharedSprites, Some(table.0.as_ref()))),
             _ => None,
@@ -1225,8 +1229,8 @@ keyed atlas 0 0 2 1
         fs::create_dir_all(data.join("sprites")).unwrap();
         fs::create_dir_all(data.join("textures/rgb")).unwrap();
         fs::write(data.join("sprites/gui_choice.spr"), b"@include parts.spr\n").unwrap();
-        fs::write(data.join("sprites/parts.spr"), b"second chosen 0 0 2 2\npanel.0 chosen 0 0 2 2\npanel.1 chosen 2 0 2 2\n").unwrap();
-        fs::write(data.join("sprites/gui_global.spr"), b"first global 0 0 2 2\nlost missing 0 0 2 2\n").unwrap();
+        fs::write(data.join("sprites/parts.spr"), b"second chosen 0 0 2 2\npanel.0 chosen 0 0 2 2\npanel.1 chosen 2 0 2 2\ntwice chosen 2 0 2 2\n").unwrap();
+        fs::write(data.join("sprites/gui_global.spr"), b"first global 0 0 2 2\nlost missing 0 0 2 2\ntwice global 0 0 2 2\n").unwrap();
         let tga = |red: u8| {
             let mut bytes = vec![0u8; 18];
             bytes[2] = 2; // uncompressed true colour
@@ -1286,6 +1290,11 @@ keyed atlas 0 0 2 1
             GuiImage::new("panel").with_frame(1).with_sampling(GuiImageSampling::Linear),
             Node::default(),
         )).id();
+        // One name in both tables: the race's rectangle by default, the common one for a common-first picture.
+        let (doubled, doubled_common) = (
+            app.world_mut().spawn((GuiImage::new("twice"), Node::default())).id(),
+            app.world_mut().spawn((GuiImage::new("twice").with_source(GuiImageSource::GuiCommonFirst), Node::default())).id(),
+        );
         app.insert_resource(crate::render::sprites::SpriteTables(std::sync::Arc::new(
             SpriteTable::parse(b"wire.0 chosen 0 0 2 2\n"),
         )));
@@ -1295,6 +1304,8 @@ keyed atlas 0 0 2 1
         )).id();
         app.update();
         assert_eq!(app.world().get::<ImageNode>(wire).unwrap().rect, Some(Rect::new(0.0, 0.0, 2.0, 2.0)));
+        assert_eq!(app.world().get::<ImageNode>(doubled).unwrap().rect, Some(Rect::new(2.0, 0.0, 4.0, 2.0)));
+        assert_eq!(app.world().get::<ImageNode>(doubled_common).unwrap().rect, Some(Rect::new(0.0, 0.0, 2.0, 2.0)));
         // Without art an opener draws nothing; any other button keeps STA64's face under its text.
         assert_eq!(app.world().get::<BackgroundColor>(blank).unwrap().0, Color::NONE);
         assert_eq!(app.world().get::<BackgroundColor>(faced).unwrap().0, Color::WHITE);
@@ -1311,12 +1322,12 @@ keyed atlas 0 0 2 1
         assert_eq!(images.get(&nearest).unwrap().sampler, ImageSampler::nearest());
         assert_eq!(images.get(&linear).unwrap().sampler, ImageSampler::linear());
         assert_eq!(images.get(&nearest).unwrap().data, images.get(&linear).unwrap().data);
-        assert_eq!(app.world().resource::<GuiSprites>().pages.len(), 3, "two samplings and the missing texture");
-        assert_eq!(app.world().resource::<GuiSprites>().resolved.len(), 6);
+        assert_eq!(app.world().resource::<GuiSprites>().pages.len(), 4, "two samplings, the common page and the missing texture");
+        assert_eq!(app.world().resource::<GuiSprites>().resolved.len(), 8);
         app.update();
         assert_eq!(app.world().get::<ImageNode>(panel).unwrap().image, nearest);
         assert_eq!(app.world().get::<ImageNode>(smooth_panel).unwrap().image, linear);
-        assert_eq!(app.world().resource::<GuiSprites>().pages.len(), 3, "two samplings and the missing texture");
+        assert_eq!(app.world().resource::<GuiSprites>().pages.len(), 4, "two samplings, the common page and the missing texture");
         app.world_mut().get_mut::<GuiImage>(panel).unwrap().sampling = GuiImageSampling::Linear;
         app.update();
         assert_eq!(app.world().get::<ImageNode>(panel).unwrap().image, linear);

@@ -15,8 +15,9 @@ Load that SPR table and its includes through the existing mounted VFS. The
 selected table is searched first and the shared global GUI table second: the
 originals read the global table first and the race's table after it into one
 list and find the newest definition, so the race's definition of a name wins
-(measured in Armada II and in Roots; read from the executable, static, in
-Armada I; Fleet Operations runs Armada II's code here). The race ODF key
+(measured in Armada II, Roots and Armada I; Fleet Operations runs Armada II's
+code here). One exception, measured: the icons of Armada I's three resource
+readouts take the global table's definition first. The race ODF key
 `interfaceSpritesOverrideGlobal` of earlier STA64 versions is accepted and has
 no effect. Never
 scan other factions' tables or derive a filename from the race/config name.

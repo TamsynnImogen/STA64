@@ -10,7 +10,7 @@ use super::super::model::{self, HudFeed, Info};
 use super::super::panels::GroupTile;
 use super::super::status::node_fraction;
 use super::layout::StockLayout;
-use crate::render::gui_sprites::{GuiAtlasCrop, GuiImage, GuiImageSampling};
+use crate::render::gui_sprites::{GuiAtlasCrop, GuiImage, GuiImageSampling, GuiImageSource};
 use crate::ui::notices::Tooltip;
 use crate::ui::hud::{portrait, readouts::{self, Readout}};
 use crate::render::sprite_font::{FontRole, SpriteText, SpriteTextStyle, sprite_text_styled};
@@ -716,10 +716,12 @@ fn spawn_separate_resources(commands: &mut Commands, root: Entity, layout: &Stoc
         for piece in layout.pieces_in(prefix, &format!("{prefix}BackgroundPanel")) {
             picture(commands, root, place(origin, piece.rect), &piece.name, piece.frame);
         }
+        // The icons of Armada I's three readouts show the common table's sprite where both tables define the
+        // name, unlike every other picture of its HUD seen (measured; the mechanism is not known).
         if let Some(name) = layout.name(&format!("{prefix}Icon"))
             && let Some(r) = layout.at(origin, &format!("{prefix}IconArea"))
         {
-            picture(commands, root, r, name, 0);
+            commands.entity(root).with_child((node(r), Pickable::IGNORE, GuiImage::new(name).with_source(GuiImageSource::GuiCommonFirst)));
         }
         let Some(r) = layout.at(origin, &format!("{prefix}TextArea")) else {
             continue;
