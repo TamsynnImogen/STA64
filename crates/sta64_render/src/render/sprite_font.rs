@@ -843,11 +843,11 @@ impl SpriteFonts {
     /// the install has no font rule, the role has no font file, or no HUD is
     /// shown: the caller then keeps the plain path. Reusable by any stock-look text.
     pub fn stock_choice(&self, role: StockRole, canvas: &StockTextCanvas, px: f32) -> Option<(&LoadedFont, StockChoice, Vec2)> {
-        use crate::render::stock_font::{ARMADA1_FONT, STOCK_TIERS, choose, glyph_scale};
+        use crate::render::stock_font::{STOCK_TIERS, choose, glyph_scale};
         let rule = self.rule?;
         let canvas = canvas.0.as_ref()?;
         if rule == FontRule::Armada1 {
-            let font = self.named(ARMADA1_FONT).filter(|f| f.font.height() > 0.0)?;
+            let font = FontRule::armada1_fonts(role).iter().find_map(|stem| self.named(stem).filter(|f| f.font.height() > 0.0))?;
             let size = font.font.height() as u32;
             let choice = StockChoice { size, tier: STOCK_TIERS[0], target: size, filter: font.declared_filter(0) };
             return Some((font, choice, glyph_scale(rule, choice.tier, canvas.physical(px), canvas.sheet)));
@@ -970,10 +970,16 @@ impl SpriteFonts {
     }
 
     /// The fonts a text without a stock role may take: all but the extra small set where the font rule has that
-    /// role (the Fleet Operations hooks open it for nothing else).
+    /// role (the Fleet Operations hooks open it for nothing else), and but the file a rule keeps for one role
+    /// (Armada I's title font).
     fn general(&self) -> impl Iterator<Item = &LoadedFont> {
         let own_role = self.rule.is_some_and(|rule| rule.base(StockRole::Small).is_some());
-        self.fonts.iter().filter(move |(name, _)| !own_role || !name.to_ascii_lowercase().starts_with(ROOTS_SMALL_PREFIX)).map(|(_, f)| f)
+        let own_file = self.rule.and_then(FontRule::own_file);
+        self.fonts
+            .iter()
+            .filter(move |(name, _)| !own_role || !name.to_ascii_lowercase().starts_with(ROOTS_SMALL_PREFIX))
+            .filter(move |(name, _)| own_file.is_none_or(|stem| !name.eq_ignore_ascii_case(stem)))
+            .map(|(_, f)| f)
     }
 
     /// The font whose glyph height is nearest `size` px.
@@ -1004,6 +1010,15 @@ pub fn read_fonts(vfs: &Vfs) -> Vec<SpriteFont> {
         }
     }
     out
+}
+
+/// The font of the one file `Sprites/<stem>.spr`, for a font file whose name does not start with `font`
+/// ([`FontRule::own_file`]). `None` when the file is missing or holds no font.
+pub fn read_named_font(vfs: &Vfs, stem: &str) -> Option<SpriteFont> {
+    let wanted = format!("{stem}.spr");
+    let path = vfs.list("sprites").into_iter().find(|p| p.rsplit('/').next().is_some_and(|f| f.eq_ignore_ascii_case(&wanted)))?;
+    let bytes = vfs.read(&path)?.ok()?;
+    read_font(vfs, stem, &String::from_utf8_lossy(&bytes), &mut { MAX_FONT_INCLUDES })
 }
 
 /// Most files one font file may open through `@include`: a loop ends here (STA64's own limit).
@@ -1080,7 +1095,8 @@ fn load_fonts(
     let rule = FontRule::of(profile);
     fonts.rule = rule;
     let words = words.map(|w| w.clone()).unwrap_or_default();
-    for mut font in read_fonts(&vfs.0) {
+    let own = rule.and_then(FontRule::own_file).and_then(|stem| read_named_font(&vfs.0, stem));
+    for mut font in read_fonts(&vfs.0).into_iter().chain(own) {
         if rule.is_some_and(|r| !r.opens(&font.name.to_ascii_lowercase())) {
             continue;
         }
@@ -3937,6 +3953,62 @@ mod tests {
             let (f, ch, k) = fonts.stock_choice(role, &c, 1.0).unwrap();
             assert_eq!((f.font.name.as_str(), ch.filter, k), ("Font", GlyphFilter::Nearest, Vec2::splat(2.25)));
         }
+    }
+
+    /// Armada I's typed mission title is drawn in its title font, at the same scale; where an install has no
+    /// such file the text font stands in. No other text takes the title font, by role or by size.
+    #[test]
+    fn armada_one_draws_a_mission_title_in_its_title_font_and_nothing_else() {
+        use crate::shared::settings::HudFit::Centred;
+        let mut images = Assets::<Image>::default();
+        let mut fonts = SpriteFonts { rule: Some(FontRule::Armada1), ..default() };
+        let mut add = |fonts: &mut SpriteFonts, name: &str, h: f32| {
+            let near = images.add(Image::default());
+            fonts.fonts.insert(name.into(), LoadedFont::new(authored(name, h, 5.5, None), vec![(near, UVec2::new(256, 256))]));
+        };
+        add(&mut fonts, "font", 10.0);
+        let c = StockTextCanvas(Some(crate::render::stock_font::StockCanvas {
+            hud: Vec2::new(1440.0, 1080.0), window: Vec2::new(1920.0, 1080.0), sheet: Vec2::new(640.0, 480.0), fit: Centred,
+        }));
+        let name = |fonts: &SpriteFonts, role| fonts.stock_choice(role, &c, 1.0).map(|(f, ch, k)| (f.font.name.clone(), ch.size, k));
+        assert_eq!(name(&fonts, StockRole::MissionTitle), Some(("font".into(), 10, Vec2::splat(2.25))), "no title file: the text font");
+        add(&mut fonts, "Title", 30.0);
+        assert_eq!(name(&fonts, StockRole::MissionTitle), Some(("Title".into(), 30, Vec2::splat(2.25))));
+        for role in [StockRole::Default, StockRole::Title, StockRole::Big, StockRole::Small] {
+            assert_eq!(name(&fonts, role), Some(("font".into(), 10, Vec2::splat(2.25))), "{role:?}");
+        }
+        // A text without a stock role never takes it either, however near its size is.
+        assert_eq!(fonts.pick(30.0).unwrap().font.name, "font");
+        assert_eq!(fonts.crisp(None, 30.0).unwrap().0.font.name, "font");
+        // The other rules keep a font of that name like any other, and give the mission title their title role.
+        fonts.rule = Some(FontRule::Stock);
+        assert_eq!(fonts.pick(30.0).unwrap().font.name, "Title");
+        let stock = authored_family(&mut images);
+        let sq = Vec2::new(1600.0, 1200.0);
+        let pick = |role| stock.stock_choice(role, &canvas(sq, sq, Centred), 1.0).map(|(f, ch, k)| (f.font.name.clone(), ch, k));
+        assert_eq!(pick(StockRole::MissionTitle), pick(StockRole::Title));
+        assert!(pick(StockRole::MissionTitle).is_some());
+    }
+
+    /// The title font is read by its own name, whatever the case of the file, and only when asked for:
+    /// `read_fonts` keeps to the `font*` files.
+    #[test]
+    fn the_title_font_file_is_read_by_name() {
+        let dir = std::env::temp_dir().join(format!("sta64-a1title-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Sprites")).unwrap();
+        for name in ["font.spr", "Title.spr"] {
+            std::fs::write(dir.join("Sprites").join(name), a1_form(95)).unwrap();
+        }
+        let mut vfs = Vfs::default();
+        vfs.push_dir("root".into(), dir.clone()).unwrap();
+        let listed: Vec<_> = read_fonts(&vfs).into_iter().map(|f| f.name).collect();
+        let title = read_named_font(&vfs, crate::render::stock_font::ARMADA1_TITLE_FONT).map(|f| (f.name, f.pages.len()));
+        let missing = read_named_font(&vfs, "headline").is_none();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(listed, ["font"]);
+        assert_eq!(title, Some(("title".to_owned(), 1)));
+        assert!(missing);
     }
 
     #[test]

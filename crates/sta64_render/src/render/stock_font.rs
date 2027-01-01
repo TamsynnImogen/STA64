@@ -28,9 +28,11 @@
 //! - a role font is always sampled linear: under the material `wormhole` at its exact size, under `interface`
 //!   at any other, and the hooks filter both ([`FontRule::filters_interface`]).
 //!
-//! Armada I ([`FontRule::Armada1`]) has one font and no roles, sizes or tiers: its glyphs draw at the
-//! viewport's size over the 640x480 base screen, a continuous factor per axis (the same on both where
-//! the HUD keeps its shape). Read from the executable, static; the sampling is the page's declared one.
+//! Armada I ([`FontRule::Armada1`]) has no roles, sizes or tiers. It opens one text font (of two files, by
+//! a setting) and a font of its own for the typed title of a mission ([`StockRole::MissionTitle`]), which
+//! nothing else is drawn in. Glyphs of both draw at the viewport's size over the 640x480 base screen, a
+//! continuous factor per axis (the same on both where the HUD keeps its shape). Read from the executable,
+//! static; the sampling is the page's declared one.
 //!
 //! Interim, STA64's rule for a case the original does not have: the effective width `w`
 //! (see [`effective_width`]) when the HUD is centred on a window wider than its sheet.
@@ -53,6 +55,9 @@ pub const ROOTS_SMALL_PREFIX: &str = "fontsmall_";
 pub const ARMADA1_FONT: &str = "font";
 /// Its other font, which a game setting picks instead; STA64 has no such setting. Same grade.
 pub const ARMADA1_JAGGED_FONT: &str = "font_jag";
+/// Armada I's font for the typed title of a mission: a fixed name the executable opens, used by nothing else
+/// (read from the executable, static; not seen on screen).
+pub const ARMADA1_TITLE_FONT: &str = "title";
 /// The width of Armada I's base screen, which its glyph scale is counted from. Same grade.
 pub const ARMADA1_BASE_WIDTH: f32 = 640.0;
 
@@ -63,7 +68,7 @@ pub enum FontRule {
     Stock,
     /// The Fleet Operations hooks' (Roots' among them), which replaces it (see the module doc).
     Roots,
-    /// Armada I's one font (see the module doc).
+    /// Armada I's text font and its title font (see the module doc).
     Armada1,
 }
 
@@ -80,11 +85,30 @@ impl FontRule {
     }
 
     /// Whether the engine this rule belongs to opens the font file `stem` (lower case). Armada I names
-    /// its two files; the others open every size a role finds.
+    /// its three files; the others open every size a role finds.
     pub fn opens(self, stem: &str) -> bool {
         match self {
-            FontRule::Armada1 => stem == ARMADA1_FONT || stem == ARMADA1_JAGGED_FONT,
+            FontRule::Armada1 => stem == ARMADA1_FONT || stem == ARMADA1_JAGGED_FONT || stem == ARMADA1_TITLE_FONT,
             FontRule::Stock | FontRule::Roots => true,
+        }
+    }
+
+    /// The font file (a stem, lower case) this rule opens besides the `font*` files, and draws only the
+    /// texts of one role in; `None` where the engine has none. Armada I: its title font.
+    pub const fn own_file(self) -> Option<&'static str> {
+        match self {
+            FontRule::Armada1 => Some(ARMADA1_TITLE_FONT),
+            FontRule::Stock | FontRule::Roots => None,
+        }
+    }
+
+    /// Armada I's font files for `role`, the first that is there counts: a mission's typed title has a
+    /// font of its own (read from the executable, static), every other text the text font. The fallback
+    /// to the text font where an install lacks the title font is STA64's own.
+    pub const fn armada1_fonts(role: StockRole) -> &'static [&'static str] {
+        match role {
+            StockRole::MissionTitle => &[ARMADA1_TITLE_FONT, ARMADA1_FONT],
+            StockRole::Default | StockRole::Title | StockRole::Big | StockRole::Small => &[ARMADA1_FONT],
         }
     }
 
@@ -96,7 +120,7 @@ impl FontRule {
             (Self::Roots, StockRole::Default) => Some(9),
             (Self::Roots, StockRole::Small) => Some(5),
             (Self::Stock, StockRole::Small) | (Self::Armada1, _) => None,
-            (_, StockRole::Title) => Some(15),
+            (_, StockRole::Title | StockRole::MissionTitle) => Some(15),
             (_, StockRole::Big) => Some(24),
         }
     }
@@ -131,8 +155,11 @@ pub enum StockRole {
     /// Readouts, labels, button labels, tooltips, selection names.
     #[default]
     Default,
-    /// Notices, headers, mission titles.
+    /// Notices and headers.
     Title,
+    /// The typed title of a mission. The Armada II family draws it as [`Title`](Self::Title) (read from the
+    /// executable, static); Armada I has a font file of its own for it.
+    MissionTitle,
     /// Only reached through text markup.
     Big,
     /// The Fleet Operations hooks' extra, smaller role; the stock rule has none. Its one text is the ship's name
@@ -388,6 +415,29 @@ mod tests {
         assert_eq!((c.size, c.filter), (16, GlyphFilter::Nearest));
         let s = glyph_scale(FontRule::Stock, c.tier, Vec2::new(w, h), STOCK_SPACE);
         assert!((s.x - 1.0).abs() < 1e-6 && (s.y - 0.75).abs() < 1e-6, "{s:?}");
+    }
+
+    /// Armada I opens its two text fonts and its title font and no other; only a mission's typed title asks
+    /// for the title font, with the text font behind it. The other rules have no such file, and give that
+    /// title their title role's sizes.
+    #[test]
+    fn armada_one_keeps_a_font_file_for_mission_titles() {
+        use FontRule::{Armada1, Roots, Stock};
+        for (stem, opened) in [("font", true), ("font_jag", true), ("title", true), ("fontfinal4_10", false), ("titles", false)] {
+            assert_eq!(Armada1.opens(stem), opened, "{stem}");
+            assert!(Stock.opens(stem) && Roots.opens(stem));
+        }
+        assert_eq!((Armada1.own_file(), Stock.own_file(), Roots.own_file()), (Some(ARMADA1_TITLE_FONT), None, None));
+        assert_eq!(FontRule::armada1_fonts(StockRole::MissionTitle), [ARMADA1_TITLE_FONT, ARMADA1_FONT]);
+        for role in [StockRole::Default, StockRole::Title, StockRole::Big, StockRole::Small] {
+            assert_eq!(FontRule::armada1_fonts(role), [ARMADA1_FONT], "{role:?}");
+        }
+        let all = |_: u32| true;
+        for rule in [Stock, Roots] {
+            assert_eq!(rule.base(StockRole::MissionTitle), rule.base(StockRole::Title));
+            assert_eq!(choose(rule, StockRole::MissionTitle, 1280.0, &all), choose(rule, StockRole::Title, 1280.0, &all));
+        }
+        assert_eq!(Armada1.base(StockRole::MissionTitle), None);
     }
 
     /// Roots' rule beside the stock one: other base sizes and an extra role, title and big

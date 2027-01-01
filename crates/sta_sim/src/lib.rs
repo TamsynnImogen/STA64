@@ -1454,6 +1454,7 @@ impl Sim {
                 self.retire(old);
             }
             self.inherit_builder_races(from, &completed.weld_starts, &completed.welds_done);
+            self.inherit_station_races(&completed.free_units);
             self.grant_officer_cap_bonuses(from);
             if let Some(db) = self.content.clone() { self.fleet_built(&db, from); }
             let built: Vec<EntityId> = self.events[from..].iter().filter_map(|e| match e { SimEvent::Spawned { id } => Some(*id), _ => None }).collect();

@@ -4,5 +4,5 @@ code = ["crates/sta64_render/src/render/sprites/material.rs", "crates/sta64_rend
 
 [support]
 status = "no"
-note = "STA64 blends in linear light, so overlapping glows and soft edges look different. A single shot over black is right. Not known for Armada I and Fleet Operations 3; in Fleet Operations 4 measured on model parts."
-verified = { A2 = "bench", FO4 = "bench", Roots = "bench" }
+note = "STA64 blends in linear light, so glows, nebula puffs and shots that overlap come out dimmer than in the originals, which add the stored numbers, and soft edges differ. A single layer over black is right. Measured in Armada II and Roots, and on model parts in Armada I and Fleet Operations 4; Fleet Operations 3 was not measured. Not worked on for now (#2949): what a later version has to keep is in docs/todo/fix-asset-records.md."
+verified = { A1 = "bench", A2 = "bench", FO4 = "bench", Roots = "bench" }
