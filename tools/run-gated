@@ -27,7 +27,7 @@
 # unset and the group's own are given in cargo's forced `env` form, so only that group's variables are in effect.
 # Without --client a group also sets the old general STA64_TEST_INSTALL (and, for mod-family, STA64_TEST_MOD) to its
 # install: many tests of the light crates still read those, and return without a word when they are unset.
-# It also gives the tests that walk folders theirs: STA64_TEST_BMP_DIRS (the install), STA64_TEST_BZN_DIRS (its maps).
+# It also gives the tests that walk folders theirs: STA64_TEST_BMP_DIRS (the install), STA64_TEST_BZN_DIRS (its maps and the mod's).
 # STA64_AGENT_CARGO names another cargo wrapper to use (a machine's own copy of tools/agent-cargo; it must know --light).
 # An #[ignore]d test is not run.
 set -u
@@ -126,6 +126,8 @@ fi
 # The gated tests the name "install" does not select.
 others="$(python3 "$here/gated_tests.py")" || { echo "run-gated: tools/gated_tests.py failed" >&2; exit 2; }
 mapfile -t others < <(grep . <<< "$others")
+# The folder named $2 in $1, whatever its case; nothing when there is none.
+folder() { [ -d "$1" ] && find -L "$1" -mindepth 1 -maxdepth 1 -type d -iname "$2"; }
 failed_groups=0
 ran=0
 # One line per test and group: "ran" or "skipped", the program and test, the reason of a skip.
@@ -178,10 +180,11 @@ for g in "${selected[@]}"; do
     mod=""; [ "$g" = mod-family ] && mod="${val[STA64_TEST_ROOTS_MOD]:-}"
     [ -n "$mod" ] && config+=(--config "env.STA64_TEST_MOD.value=\"$mod\"" --config 'env.STA64_TEST_MOD.force=true')
   fi
-  # The readers of pictures and maps walk folders: the install, and its map folder whatever its case.
+  # The readers of pictures and maps walk folders: the install, and the map folders of it, its Data and the mod.
   if [ $light -eq 1 ] && [ "$g" != together ]; then
     config+=(--config "env.STA64_TEST_BMP_DIRS.value=\"$path\"" --config 'env.STA64_TEST_BMP_DIRS.force=true')
-    maps="$(find -L "$path" -mindepth 1 -maxdepth 1 -type d -iname bzn | paste -sd :)"
+    data="$(folder "$path" data)"
+    maps="$(for d in "$path" ${data:+"$data"} ${mod:+"$(folder "$data" mods)/$mod"}; do folder "$d" bzn; done | paste -sd :)"
     [ -n "$maps" ] && config+=(--config "env.STA64_TEST_BZN_DIRS.value=\"$maps\"" --config 'env.STA64_TEST_BZN_DIRS.force=true')
   fi
   if [ $gpu -eq 1 ]; then

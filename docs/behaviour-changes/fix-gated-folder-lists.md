@@ -1,4 +1,4 @@
-# PR #3003: A black hole's model is drawn at its scaleSize
+# PR #3003: Gated tests that never ran, and the size of a map's black hole
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|

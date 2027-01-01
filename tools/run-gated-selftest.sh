@@ -129,4 +129,10 @@ for form in light client; do
     exit 1
   fi
 done
+# With a mod the map folders are the install's, its Data's and that mod's; another mod's are not.
+mkdir -p "$tmp/modded/bzn" "$tmp/modded/Data/BZN" "$tmp/modded/Data/Mods/My Mod/bzn" "$tmp/modded/Data/Mods/Other/bzn"
+printf 'STA64_TEST_ROOTS_INSTALL=%s\nSTA64_TEST_ROOTS_MOD=My Mod\n' "$tmp/modded" > "$tmp/tools/gated.local"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "%s/args"\n' "$tmp" > "$tmp/dry-cargo"
+STA64_AGENT_CARGO="$tmp/dry-cargo" "$tmp/tools/run-gated" --group mod-family > /dev/null
+grep -qxF "env.STA64_TEST_BZN_DIRS.value=\"$tmp/modded/bzn:$tmp/modded/Data/BZN:$tmp/modded/Data/Mods/My Mod/bzn\"" "$tmp/args" || { echo "wrong map folders: $(grep BZN_DIRS "$tmp/args")" >&2; exit 1; }
 echo 'run-gated self-test passed'
