@@ -136,31 +136,65 @@ fn completed_station_gets_exactly_one_free_unit_for_its_owner_at_the_dock() {
     assert_eq!(miners(&sim).len(), 1);
 }
 
-/// The free unit takes the race of its station, which took it from its construction ship when the build
-/// started; a station of its class's own race leaves the unit its class's race. Kept across a save.
-#[test]
-fn the_free_unit_takes_the_race_of_its_station() {
-    let (mut plain, _) = built_station(content_free(Some("fx_miner"), true));
-    plain.step(&[]);
-    let miner = miners(&plain)[0];
-    assert_eq!(plain.attrs.race(miner), None, "no override where the races agree");
+/// `content_free` under another game's rules.
+fn content_free_in(profile: sta_content::Profile) -> Arc<ContentDb> {
+    let base = content_free(Some("fx_miner"), true);
+    let mut b = ContentDb::builder().profile(profile).features(base.features().clone());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in base.units() {
+        b = b.unit(u.clone());
+    }
+    Arc::new(b.build().unwrap())
+}
 
-    let content = content_free(Some("fx_miner"), true);
-    let mut sim = game_with(content.clone());
+/// A station a re-raced construction ship builds, finished; returns (sim, station, its free unit).
+fn station_of_another_race(content: Arc<ContentDb>) -> (Sim, EntityId, EntityId) {
+    let mut sim = game_with(content);
     let rig = spawn(&mut sim, "fx_rig", v(0, 0));
     fund(&mut sim, 1500);
     sim.attrs.set_race(rig, "other_race");
     assert!(build(&mut sim, rig, "fx_station", Some(v(10, 0))));
     let station = EntityId(rig.0 + 1);
-    for _ in 0..1800 {
+    for _ in 0..3000 {
         sim.step(&[]);
+        if !miners(&sim).is_empty() {
+            break;
+        }
     }
     assert_eq!(sim.unit(station).unwrap().progress, None);
     assert_eq!(sim.unit_race(station), Some("other_race"));
     let miner = miners(&sim)[0];
-    assert_eq!(sim.unit_race(miner), Some("other_race"));
-    let restored = Sim::from_snapshot(&sim.snapshot(), Some(content)).unwrap();
-    assert_eq!(restored.unit_race(miner), Some("other_race"));
+    (sim, station, miner)
+}
+
+/// In the Armada II family the free unit takes the race of its station, which took it from its construction
+/// ship when the build started; a station of its class's own race leaves the unit its class's race. Kept
+/// across a save.
+#[test]
+fn the_free_unit_takes_the_race_of_its_station_in_the_armada_two_family() {
+    use sta_content::Profile;
+    let (mut plain, _) = built_station(content_free(Some("fx_miner"), true));
+    plain.step(&[]);
+    let miner = miners(&plain)[0];
+    assert_eq!(plain.attrs.race(miner), None, "no override where the races agree");
+
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        let content = content_free_in(profile);
+        let (sim, _, miner) = station_of_another_race(content.clone());
+        assert_eq!(sim.unit_race(miner), Some("other_race"), "{profile:?}");
+        let restored = Sim::from_snapshot(&sim.snapshot(), Some(content)).unwrap();
+        assert_eq!(restored.unit_race(miner), Some("other_race"), "{profile:?}");
+    }
+}
+
+/// Armada I makes the free unit without handing the station's race on: it keeps its class's.
+#[test]
+fn armada_one_leaves_the_free_unit_the_race_of_its_class() {
+    let (sim, _, miner) = station_of_another_race(content_free_in(sta_content::Profile::Sta1Classic));
+    assert_eq!(sim.attrs.race(miner), None);
+    assert_eq!(sim.unit_race(miner), Some("fx"));
 }
 
 #[test]

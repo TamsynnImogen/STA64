@@ -82,11 +82,17 @@ impl Sim {
         }
     }
 
-    /// The free unit of a mining station takes the station's race (`free_units`, `(station, unit)`), as a
-    /// mission's `buildFreighter` gives it (read from the executables, static; not seen on screen). So the
-    /// freighter of a station that an assimilated construction ship built has that look too.
+    /// The free unit of a mining station takes the station's race (`free_units`, `(station, unit)`) in the
+    /// Armada II family, as a mission's `buildFreighter` gives it; in Armada I it keeps its class's
+    /// ([`FreeUnitRace`](crate::production::rules::FreeUnitRace); read from the executables, static; not
+    /// seen on screen). So the freighter of a station that an assimilated construction ship built has
+    /// that look too.
     pub(crate) fn inherit_station_races(&mut self, free_units: &[(EntityId, EntityId)]) {
+        use crate::production::rules::FreeUnitRace;
         let Some(db) = self.content.clone() else { return };
+        if FreeUnitRace::of(db.profile()) == FreeUnitRace::Class {
+            return;
+        }
         for &(station, id) in free_units {
             let (Some(race), Some(def)) = (self.unit_race(station), self.units.get(id).and_then(|u| db.unit(u.def))) else { continue };
             if !race.trim().is_empty() && !race.trim().eq_ignore_ascii_case(def.race.trim()) {

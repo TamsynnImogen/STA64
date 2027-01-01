@@ -10,7 +10,7 @@ SPR (syntax is covered: every directive, material, track kind, interpolation, ro
 - [x] `[A1 A2 FO]` an unknown emitter type silently becomes `spray`; warn instead. (done: a2fmt/src/spr.rs:744)
 - [ ] `[A1]` `@tmaterial=wormhole`, `[A1 A2]` `alphathreshold`: named; check they are drawn, not only parsed.
 - [ ] `gui_credits.spr` is read by nothing (the Credits menu button is disabled): build the credits screen or record the sheet as unused.
-- [ ] Draw @snap_to_pixel and @chromakey sprites as the originals do (`crates/a2fmt/src/spr.rs` only parses them), and compare sprite animation timing and emitter motion on the bench.
+- [ ] Draw @snap_to_pixel sprites as the originals do (`crates/a2fmt/src/spr.rs` only parses the option; `@chromakey` not being applied is an accepted difference, `docs/DIFFERENCES.md`), and compare sprite animation timing and emitter motion on the bench.
 
 AIP:
 - [ ] `[A1]` `UNIT_CONSTRUCTION_PROGRAM` rows and the `aipdef.h` constants (`NUMBER_TO_HAVE`, `NUMBER_TO_BUILD`, `RATIO_TO_BUILD`, `RATIO_TO_HAVE`; placement `CENTER_OF_BASE`, `PERIMETER`, `OUTSIDE_OF_BASE`, `NEAR_ENEMY_BASE`, `NEAR_ENEMY_TROOPS`) have no effect in Armada I: the executable has no reader for these names and no stock plan file uses them (the header that declares them is a design leftover; the plan files include a different header that does not). STA64 ignores them; document them as no effect. (build-ready: A1 (executable, static; read from data): none of the names is a string in the executable; no stock AIP references them; the AIP directory's own header declares only the build-list structures. A2, FO 3.x, FO 4, Roots: not concerned (names absent))

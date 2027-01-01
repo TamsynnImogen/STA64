@@ -12,7 +12,7 @@
 - [ ] `@snap_to_pixel`: the original puts such a sprite on a whole pixel in the interface; STA64 does not read the option (`option.snap-to-pixel`).
 - [ ] `@tile_u`: the original repeats the whole picture along a beam, STA64 the sprite's rectangle; look at the installed beams whose rectangle is not the whole picture (`render/fx/stock_shots.rs`, `option.tile-u`).
 - [ ] `@cursor`: compare how cursors are drawn (the original cuts them out at half alpha and does not tint them) and refuse a line whose sprite is far wider than its reference, as the original does (`ui/cursor.rs`, `option.cursor`).
-- [ ] A table without a reference size: interface art (`render/gui_sprites.rs` `crop`), cursors (`ui/cursor.rs`) and fonts (`render/sprite_font.rs`) take the size of the picture; the originals take 256 by 256. Many of our own test tables rely on it.
+- [x] A table without a reference size: interface art (`render/gui_sprites.rs` `crop`), cursors (`ui/cursor.rs`) and fonts (`render/sprite_font.rs`) take the size of the picture; the originals take 256 by 256. Many of our own test tables rely on it. (accepted: a row in `docs/DIFFERENCES.md`, Drawing) (done in `fix/asset-records`)
 - [ ] A sprite line under no `@tmaterial` is drawn additive, STA64's own rule; the originals give it `default` (`sta_assets::spr_anim::sprite_blend`).
 - [ ] A `width` animation changes the cut-out of any sprite in the original; STA64 reads it for fonts only (`sta_assets::spr_anim::sprite_uv`, `anim.width`).
 - [ ] Armada I draws interface art as a cut-out, not blended (`render/gui_sprites.rs`, `blend.interface-a1`).

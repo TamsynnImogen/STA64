@@ -16,6 +16,30 @@ use sta_core::Fixed;
 
 use crate::command::TeamOp;
 
+// The free unit of a mining station.
+
+/// Which race the free freighter of a mining station has when a construction ship finishes the station.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FreeUnitRace {
+    /// The race of its own class.
+    Class,
+    /// The station's race, where that is not its class's own.
+    Station,
+}
+
+impl FreeUnitRace {
+    pub fn of(profile: Profile) -> FreeUnitRace {
+        match profile {
+            // S: Armada I's freighter routine writes no race.
+            Profile::Sta1Classic => FreeUnitRace::Class,
+            // S: the Armada II engine hands the station's race on; not seen on screen.
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => FreeUnitRace::Station,
+            // ours
+            Profile::Native => FreeUnitRace::Station,
+        }
+    }
+}
+
 // Team crew.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
