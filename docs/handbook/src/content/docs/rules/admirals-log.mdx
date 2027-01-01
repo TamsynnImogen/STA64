@@ -121,6 +121,13 @@ modding guide describes, and `SCROLL_TAB_DOWN`, are read by no game and do nothi
 no log and reads none of these keys. In Roots the canvas is larger and its layout is authored for
 it.
 
+The window is scaled to fit the game window and centred. A layout whose tabs, buttons and
+`dialogWinRect` all lie on the canvas of its game keeps that canvas. When one of them reaches
+beyond it, for example because the layout was made for the larger Roots canvas and the mod runs
+under another game's rules, STA64 enlarges the canvas until it holds them and the background
+picture, and scales the whole log down to fit: nothing is cut off, but everything is drawn smaller.
+Rectangles with a negative position are not covered by this.
+
 ## The Ships, Build, Battles and Tally screens
 
 These four screens (the individual screens) are laid out from their own keys of the same layout

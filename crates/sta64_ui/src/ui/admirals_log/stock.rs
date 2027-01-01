@@ -4,7 +4,7 @@
 //!
 //! Rules, in our own words (read from the executable, static, unless marked):
 //! - The window is drawn on the game's shell canvas; every screen is a child at the layout's dialog
-//!   rectangle.
+//!   rectangle. A layout that reaches beyond that canvas enlarges it (`window_canvas`, STA64's own).
 //! - One player button per seat, the first at the layout's first button, each next one lower by the
 //!   button height plus the gap. Its highlighted art shows only for the selected player and only on
 //!   the four individual screens (Battles, Ships, Build, Tally); the table screens ignore the
@@ -53,6 +53,22 @@ use crate::shared::widgets::{UiButton, WidgetState};
 /// display defaults).
 pub(super) fn canvas(profile: Profile) -> Vec2 {
     if profile == Profile::Fo4 { Vec2::new(1200.0, 900.0) } else { Vec2::new(800.0, 600.0) }
+}
+
+/// The canvas the log window takes. It is the game's shell canvas as long as every tab, button and
+/// the screen rectangle of the layout lie on it, so a layout made for its game keeps its place and
+/// size. A layout that puts one of them beyond it (one made for a larger canvas than the game it is
+/// loaded under has) gets the smallest canvas that also holds them all and the window's background
+/// picture, so the whole log is scaled into the window and nothing of it is cut off. STA64's own
+/// rule; what the engines draw of such a layout is not measured.
+pub(super) fn window_canvas(shell: Vec2, l: &LogLayout, seats: usize, background: Option<Vec2>) -> Vec2 {
+    let placed = (0..Tab::ALL.len()).map(|i| l.tab(i))
+        .chain((0..seats).map(|i| l.player_button(i)))
+        .chain([l.save_rect, l.done_rect, l.dialog_rect])
+        .filter(|r| r.w > 0 && r.h > 0)
+        .map(|r| Vec2::new(r.x.saturating_add(r.w) as f32, r.y.saturating_add(r.h) as f32))
+        .fold(Vec2::ZERO, Vec2::max);
+    if placed.cmple(shell).all() { shell } else { shell.max(placed).max(background.unwrap_or(Vec2::ZERO)) }
 }
 
 /// Drawing constants the engine keeps in code, not in the layout (read from the executable, static;
@@ -309,15 +325,15 @@ fn text(f: &Frame, s: impl Into<String>, size: f32, colour: Color, centred: bool
 pub(super) fn draw(commands: &mut Commands, report: &Report, dialog: &Dialog, classic: &Classic, f: &mut Frame) -> (i32, i32) {
     let mut range = (0, 0);
     let l = &*classic.layout;
-    let canvas = canvas(classic.profile);
     let metrics = Metrics::of(classic.profile);
     let fo = classic.profile.has_fo_hook();
-    let k = scale(f.avail, canvas);
     let screen = Tab::ALL.iter().position(|&t| t == dialog.tab).unwrap_or(0);
     let art = |f: &mut Frame, path: Option<&str>, mask_by: Option<[u8; 3]>| {
         path.and_then(|p| f.art.get(f.vfs, f.images.as_deref_mut(), p, fo, mask_by))
     };
     let background = art(f, Some(&l.background), None);
+    let canvas = window_canvas(canvas(classic.profile), l, report.seats().count(), background.as_ref().map(|(_, size)| *size));
+    let k = scale(f.avail, canvas);
     let frame = art(f, l.screen_backgrounds[screen].as_deref(), None);
     let tabs: Vec<_> = (0..Tab::ALL.len()).map(|i| {
         let path = if i == screen { &l.tab_art_current[i] } else { &l.tab_art[i] };
