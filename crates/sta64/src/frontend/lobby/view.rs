@@ -6,12 +6,13 @@ use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::math::{Rect, Vec2};
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
-use sta_content::StartingResources;
 
 use super::layout::{self, MSlot, ROWS, region};
 use super::{Kind, LobbyView, MpFields, Multiplayer, Phase, SeatView, Session};
 use crate::app::AppState;
-use crate::frontend::screens::{Screen, ScreenData, ScreenRoot};
+use crate::frontend::match_options;
+use crate::frontend::screens::stock::OptionsDialog;
+use crate::frontend::screens::{Act, Screen, ScreenData, ScreenRoot};
 use crate::ui::shell_art::ShellButton;
 use crate::shared::i18n::{tr, trf};
 use crate::render::sprite_font::{SpriteTextStyle, sprite_text_styled};
@@ -39,20 +40,13 @@ pub enum MpAct {
     /// A joiner's Ready.
     ToggleReady,
     PickMap,
-    CycleResources,
-    ArmadaOneStart(crate::frontend::a1_start::Field),
-    CycleTechLevel,
-    SetBuildTime(u16),
-    /// One of the game setup's cost and computer-player sliders (Armada II family): the host's,
-    /// read-only for a joiner.
-    SetSlider(sta_content::setup_sliders::Slider, u16),
-    CycleOfficers,
-    ToggleDirectorsCut,
+    /// Changes one of the match options (`match_options`): the host's while the room is open, and
+    /// the buttons of the options' dialog.
+    Option(Act),
+    /// Open the dialog with the match options.
+    OpenOptions,
+    /// Armada I: teams or alliances.
     ToggleDiplomacy,
-    /// The match option "warp allowed" (#1102, #1402): the host's, read-only for a joiner.
-    ToggleWarp,
-    /// The match's map depth (Armada II family): the host's, read-only for a joiner.
-    CycleMapDepth,
     /// Leave the room.
     Leave,
 }
@@ -238,7 +232,7 @@ fn join_form(p: &mut Box_, ctx: &Ctx) {
 /// What the lobby shows when there is no room yet (still connecting) or it is over.
 fn empty_lobby(p: &mut Box_, ctx: &Ctx) {
     title(p, ctx, &cap(ctx, "multiplayer", "Multiplayer"));
-    block(p, MSlot::Status, layout::status_region(ctx.data.map_depth_offered()).px(ctx.b), |d| {
+    block(p, MSlot::Status, region(MSlot::Status).px(ctx.b), |d| {
         d.spawn(line(ctx.theme, tr("Connecting to the relay..."), ctx.theme.text_size, ctx.theme.text));
     });
     act_button(p, ctx, MSlot::Leave, &cap(ctx, "previous_menu", "Leave"), MpAct::Leave, true);
@@ -264,6 +258,9 @@ fn lobby(p: &mut Box_, ctx: &Ctx) {
     let host = s.is_host();
     let view = s.view();
     title(p, ctx, &cap(ctx, "multiplayer", "Multiplayer"));
+    if ctx.mp.options_open() {
+        return options_dialog(p, ctx, &view, host);
+    }
     for (slot, text) in [(MSlot::HeadPlayer, tr("Player")), (MSlot::HeadSide, tr("Side")), (MSlot::HeadTeam, tr("Team"))] {
         put(p, slot, region(slot).px(ctx.b), label(t, &text));
     }
@@ -336,7 +333,7 @@ fn lobby(p: &mut Box_, ctx: &Ctx) {
         }
     }
     // The log and the chat line.
-    let log_r = layout::log_region(ctx.data.sliders_offered()).px(ctx.b);
+    let log_r = region(MSlot::Log).px(ctx.b);
     let rows = ((log_r.height() / (t.small_size * 1.5)).floor() as usize).max(1);
     let lines: Vec<String> = s.chat().iter().map(|c| format!("{}: {}", c.from, c.text)).collect();
     block(p, MSlot::Log, log_r, |d| {
@@ -358,7 +355,7 @@ fn lobby(p: &mut Box_, ctx: &Ctx) {
     }
     // What to do next, in plain words.
     let status = status_lines(ctx, s, &view);
-    block(p, MSlot::Status, layout::status_region(ctx.data.map_depth_offered()).px(ctx.b), |d| {
+    block(p, MSlot::Status, region(MSlot::Status).px(ctx.b), |d| {
         for (text, colour) in &status {
             d.spawn(line(t, text.clone(), t.text_size, *colour));
         }
@@ -372,6 +369,25 @@ fn lobby(p: &mut Box_, ctx: &Ctx) {
         let text = if ready { tr("Not ready") } else { tr("Ready") };
         act_button(p, ctx, MSlot::Launch, &text, MpAct::ToggleReady, s.ready_block().is_none() && matches!(s.phase, Phase::Open));
     }
+}
+
+/// The match options over an otherwise empty room screen, so nothing behind the dialog takes a
+/// click or a key. A guest sees the host's choices and cannot change them.
+fn options_dialog(p: &mut Box_, ctx: &Ctx, view: &LobbyView, host: bool) {
+    let dialog = OptionsDialog {
+        theme: ctx.theme, data: ctx.data, strings: ctx.strings, options: &view.options,
+        speed: None, editable: host, act: MpAct::Option,
+    };
+    let b = dialog.design_box(ctx.b);
+    let at = (ctx.b - b) * 0.5;
+    p.spawn(Node {
+        position_type: PositionType::Absolute,
+        left: Val::Px(at.x),
+        top: Val::Px(at.y),
+        width: Val::Px(b.x),
+        height: Val::Px(b.y),
+        ..default()
+    }).with_children(|p| dialog.draw(p, b));
 }
 
 fn proto_chat_len() -> usize {
@@ -457,17 +473,14 @@ fn map_window(p: &mut Box_, ctx: &Ctx, s: &Session, view: &LobbyView) {
             theme.text_size = theme.micro_size.min(r.height() * 0.72);
             theme.pad = theme.pad.min(r.height() * 0.32);
             if host && open && row.enabled {
-                put(p, slot, r, (kit_button(&theme, &row.caption, r.width()), ShellButton::Center, MpAct::ArmadaOneStart(row.field)));
+                put(p, slot, r, (kit_button(&theme, &row.caption, r.width()), ShellButton::Center, MpAct::Option(Act::ArmadaOneStart(row.field))));
             } else {
                 put(p, slot, r, (disabled_button(&theme, &row.caption, r.width()), ShellButton::Center));
             }
         }
     } else {
-        let (key, fallback) = match view.options.starting_resources {
-            StartingResources::Normal => ("sr_normal", "Resources: Normal"),
-            StartingResources::Lots => ("sr_lots", "Resources: Lots"),
-        };
-        act_button(p, ctx, MSlot::Resources, &cap(ctx, key, fallback), MpAct::CycleResources, host && open);
+        let caption = match_options::resources_caption(&view.options, ctx.strings);
+        act_button(p, ctx, MSlot::Resources, &caption, MpAct::Option(Act::CycleResources), host && open);
     }
     let profile = ctx.data.content.profile();
     if crate::frontend::tech_level::count(profile) > 1 {
@@ -478,63 +491,20 @@ fn map_window(p: &mut Box_, ctx: &Ctx, s: &Session, view: &LobbyView) {
             ctx,
             MSlot::TechLevel,
             &caption,
-            MpAct::CycleTechLevel,
+            MpAct::Option(Act::CycleTechLevel),
             host && open,
         );
     }
-    let r = region(MSlot::BuildTime).px(ctx.b);
-    if let Some(control) = crate::frontend::build_time::control(
-        t, r.size(), profile, view.options.build_time_percent, host && open, MpAct::SetBuildTime,
-    ) {
-        put(p, MSlot::BuildTime, r, control);
-    }
-    if profile != sta_content::Profile::Sta1Classic && ctx.data.show_officer_limit {
-        let officer = ctx.data.content.rules().officer_limits.get(view.options.officer_limit as usize).map(|choice| {
-            let caption = ctx
-                .strings
-                .and_then(|st| st.native_label(&choice.key))
-                .filter(|c| !c.trim().is_empty())
-                .or_else(|| (!choice.key.trim().is_empty()).then_some(choice.key.as_str()))
-                .map_or_else(|| tr("Officer limit unavailable"), str::to_owned);
-            format!("{caption}: {}", choice.value)
-        });
-        match officer {
-            Some(c) => act_button(p, ctx, MSlot::Officers, &c, MpAct::CycleOfficers, host && open),
-            None => act_button(p, ctx, MSlot::Officers, &tr("Officer limit unavailable"), MpAct::CycleOfficers, false),
-        }
-    }
-    if ctx.data.content.profile() == sta_content::Profile::Sta1Classic {
-        // Armada I label.map reverses the state key names: directors_on reads Off.
-        let caption = if view.options.directors_cut {
-            cap(ctx, "directors_off", "Director's Cut: On")
-        } else {
-            cap(ctx, "directors_on", "Director's Cut: Off")
-        };
-        act_button(p, ctx, MSlot::DirectorsCut, &caption, MpAct::ToggleDirectorsCut, host && open);
+    if let Some(caption) = match_options::directors_caption(ctx.data, &view.options, ctx.strings) {
+        act_button(p, ctx, MSlot::DirectorsCut, &caption, MpAct::Option(Act::ToggleDirectorsCut), host && open);
         let (key, fallback) = match view.options.armada_one_diplomacy {
             Some(sta_sim::setup::ArmadaOneDiplomacy::Teams) => ("alliances_teams_off", "Teams"),
             _ => ("alliances_teams_on", "Alliances"),
         };
         act_button(p, ctx, MSlot::Diplomacy, &cap(ctx, key, fallback), MpAct::ToggleDiplomacy, host && open);
     }
-    // The same slot as Director's Cut (different profiles, never together). Where the content offers the option the
-    // host sets it while the room is open; a joiner sees the host's choice and cannot change it. STA64's own, INTERIM:
-    // offered here as in the skirmish, in the slot of Director's Cut.
-    if ctx.data.warp_offered() {
-        let (key, fallback) = crate::frontend::screens::view::warp_label(view.options.allow_warp);
-        act_button(p, ctx, MSlot::DirectorsCut, &cap(ctx, key, fallback), MpAct::ToggleWarp, host && open);
-    }
-    if ctx.data.map_depth_offered() {
-        let caption = crate::frontend::screens::view::map_depth_label(view.options.map_depth);
-        act_button(p, ctx, MSlot::MapDepth, &caption, MpAct::CycleMapDepth, host && open);
-    }
-    for slider in sta_content::setup_sliders::Slider::ALL {
-        let r = region(MSlot::Slider(slider)).px(ctx.b);
-        if let Some(control) = crate::frontend::build_time::slider_control(
-            t, r.size(), profile, slider, view.options.slider_percent(slider), host && open, MpAct::SetSlider,
-        ) {
-            put(p, MSlot::Slider(slider), r, control);
-        }
+    if super::has_options_dialog(profile) {
+        act_button(p, ctx, MSlot::Options, &tr("Advanced"), MpAct::OpenOptions, open);
     }
 }
 

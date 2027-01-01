@@ -26,6 +26,22 @@ struct Session {
     revision: usize,
 }
 
+impl Session {
+    fn write(&mut self, line: &str) {
+        if let Some((path, file)) = &mut self.file
+            && let Err(err) = writeln!(file, "{line}")
+        {
+            let _ = writeln!(io::stderr(), "STA64 could not write {}: {err}", path.display());
+            self.file = None;
+        }
+    }
+}
+
+/// One line of the file: line breaks and other control characters become spaces.
+fn plain_line(category: &str, detail: &str) -> String {
+    format!("{category} — {detail}").chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+}
+
 #[derive(Resource, Clone, Default)]
 pub(crate) struct Report(Arc<Mutex<Session>>);
 
@@ -51,6 +67,14 @@ impl Report {
         self.record_all(category, [detail]);
     }
 
+    /// Writes `detail` to the file only: a fact about the session, not one of the problems the game shows. Written
+    /// each time, so the order of the file tells what was mounted when.
+    pub(crate) fn note(&self, category: &str, detail: &str) {
+        let Ok(mut session) = self.0.lock() else { return };
+        let line = plain_line(category, detail);
+        session.write(&line);
+    }
+
     pub(crate) fn record_all(
         &self,
         category: &str,
@@ -60,23 +84,11 @@ impl Report {
             return;
         };
         for detail in details {
-            let line = format!("{category} — {}", detail.as_ref())
-                .chars()
-                .map(|c| if c.is_control() { ' ' } else { c })
-                .collect::<String>();
+            let line = plain_line(category, detail.as_ref());
             if !session.seen.insert(line.clone()) {
                 continue;
             }
-            if let Some((path, file)) = &mut session.file
-                && let Err(err) = writeln!(file, "{line}")
-            {
-                let _ = writeln!(
-                    io::stderr(),
-                    "STA64 could not write {}: {err}",
-                    path.display()
-                );
-                session.file = None;
-            }
+            session.write(&line);
             if session.recent.len() == RECENT_LIMIT {
                 session.recent.pop_front();
             }
@@ -222,6 +234,33 @@ mod tests {
         assert!(!disk.contains("ordinary startup message"));
         drop(app);
         drop(catalogue);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The mount goes to the file each time (a mod and back again is two mounts more), with the mod's own version,
+    /// and does not push a warning out of the panel.
+    #[test]
+    fn the_mount_and_the_mods_version_go_to_the_file_only() {
+        let dir = std::env::temp_dir().join(format!("sta64-diagnostics-mount-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (path, file) = open_file(&dir.join("logs")).unwrap();
+        let report = Report::default();
+        report.0.lock().unwrap().file = Some((path.clone(), file));
+        let (base, made) = (dir.join("Data"), dir.join("Data/Mods/Invented"));
+        std::fs::create_dir_all(&made).unwrap();
+        std::fs::write(made.join("info.ini"), "[Mod]\nName=Invented\nVersion=2.5\n").unwrap();
+        let mut vfs = sta_vfs::Vfs::default();
+        vfs.push_dir("Invented".into(), made).unwrap();
+        vfs.push_dir("Data".into(), base).unwrap();
+        let summary = crate::mount_summary(&dir, &vfs);
+        assert!(summary.contains("active mod Invented (version 2.5)"), "{summary}");
+        for _ in 0..2 {
+            crate::note_mount(&report, &summary, &vfs);
+        }
+        let disk = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(disk.matches("Mount — Mounted: Invented -> Data").count(), 2, "{disk}");
+        assert_eq!(disk.matches("(version 2.5)").count(), 2, "{disk}");
+        assert!(report.0.lock().unwrap().recent.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

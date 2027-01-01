@@ -967,3 +967,14 @@ fn list_placement_follows_the_field_at_every_scale_and_flips_near_the_bottom() {
         assert!(t >= 0.0 && t + 1400.0 * inv < 1440.0 * inv, "over the field at inverse scale {inv}");
     }
 }
+
+/// A list grows for an entry longer than its field, moves left at the window's right edge and never
+/// grows past the window; entries that fit leave it at the field.
+#[test]
+fn a_list_is_as_wide_as_its_longest_entry() {
+    use super::widen;
+    assert_eq!(widen(40.0, 100.0, 80.0, 800.0), (40.0, 100.0));
+    assert_eq!(widen(40.0, 100.0, 160.0, 800.0), (40.0, 160.0));
+    assert_eq!(widen(690.0, 100.0, 160.0, 800.0), (640.0, 160.0));
+    assert_eq!(widen(690.0, 100.0, 900.0, 800.0), (0.0, 800.0));
+}

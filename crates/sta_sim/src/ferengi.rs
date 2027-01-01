@@ -329,6 +329,7 @@ fn distance_sq(a: Vec3, b: Vec3) -> u128 {
 
 impl Sim {
     pub(crate) fn step_ferengi(&mut self) {
+        self.remove_barred_ferengi();
         if !self.ferengi.spawn && self.ferengi.actors.is_empty() {
             return;
         }
@@ -336,7 +337,7 @@ impl Sim {
             return;
         };
         if self.clock.is_multiple_of(SPAWN_INTERVAL) {
-            if self.ferengi.spawn && self.ferengi.policy.can_steal && self.ferengi.policy.marauders > 0 {
+            if self.ferengi.spawn && !self.match_switches.ferengi_off && self.ferengi.policy.can_steal && self.ferengi.policy.marauders > 0 {
                 let count = self
                     .ferengi
                     .actors
@@ -941,6 +942,18 @@ mod tests {
         }
         assert!(!sim.ferengi.homebound.contains(&ship));
         assert!(!at_home(sim.units.get(ship).unwrap().pos, home));
+    }
+
+    /// A match set up without Ferengi sends no marauder in; the station's trader comes all the same.
+    #[test]
+    fn without_ferengi_only_the_trader_arrives() {
+        for off in [false, true] {
+            let (mut sim, _, _) = scenario();
+            sim.match_switches.ferengi_off = off;
+            sim.step(&[]);
+            let arrived = |role| sim.ferengi.actors.iter().filter(|(_, r)| **r == role).count();
+            assert_eq!((arrived(FerengiRole::Scavenger), arrived(FerengiRole::Trader)), (usize::from(!off), 1));
+        }
     }
 
     /// One pushed off its home goes to the next station from where it is.

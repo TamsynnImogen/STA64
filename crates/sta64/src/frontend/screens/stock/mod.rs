@@ -13,6 +13,7 @@
 //!   preview of its start positions; match mode outside the seat rows, resources
 //!   and officer limit beside the preview and on Advanced;
 //!   Launch writes [`StartGame`](super::StartGame) with the draft's `GameSetup`.
+//! - `options_dialog`: the Advanced dialog, which the multiplayer lobby shows too.
 //! - Texts: the mounted `label.map` key where there is one, else translated English.
 
 use bevy::prelude::*;
@@ -20,6 +21,7 @@ use bevy::prelude::*;
 pub(crate) mod campaign_art;
 pub mod layout;
 mod main_menu;
+mod options_dialog;
 pub(crate) use main_menu::InstantActionEntry;
 pub(super) mod a2_options;
 pub(super) mod fo_options;
@@ -40,6 +42,7 @@ pub(crate) use screens::{CaptionBox, fit_captions};
 pub use screens::{Placed, SeatDrop, StockBoxNode, cap, preview_dots, spawn};
 pub(crate) use main_menu::paint as paint_main_menu;
 pub(crate) use main_menu::PictureCard;
+pub(crate) use options_dialog::{MapDepthSlider, OptionsDialog, on_depth_slider};
 #[cfg(test)]
 pub(crate) use main_menu::{MainMenuLabel, PictureCardHoverLabel};
 
@@ -111,10 +114,12 @@ pub fn set_control(draft: &mut SetupDraft, row: usize, to: SeatControl) {
     draft.select_control(row, to);
 }
 
-/// The shared Graphics page offers Team Colors where the mounted game has the option.
-pub(crate) fn offer_team_colors(data: Option<Res<ScreenData>>, mut info: ResMut<GraphicsInfo>) {
-    let team_colors = data.is_some_and(|d| crate::render::team_colour_option::offered(d.content.profile()));
-    if info.team_colors != team_colors { info.team_colors = team_colors; }
+/// The Graphics pages offer Team Colors and the cinematic window's switch where the mounted game has them.
+pub(crate) fn offer_graphics_switches(data: Option<Res<ScreenData>>, mut info: ResMut<GraphicsInfo>) {
+    let (team_colors, cinematic_window) = data.map_or((false, false), |d| (crate::render::team_colour_option::offered(d.content.profile()), d.cinematic_window));
+    if (info.team_colors, info.cinematic_window) != (team_colors, cinematic_window) {
+        (info.team_colors, info.cinematic_window) = (team_colors, cinematic_window);
+    }
 }
 
 pub(super) fn open_controls(mut commands: Commands) {

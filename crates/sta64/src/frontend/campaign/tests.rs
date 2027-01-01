@@ -976,7 +976,7 @@ fn setup_and_options_layer_mounted_art_and_restore_the_fallback_when_it_is_missi
     use crate::ui::options::OptionsPage;
     use crate::frontend::shell_art::{ADVANCED_PICTURE, AdvancedBackdrop, SETUP_PICTURE};
     use crate::ui::shell_art::OPTIONS_PICTURE;
-    use crate::ui::theme::{DropdownOption, DropdownPopup, kit_click};
+    use crate::ui::theme::{Dropdown, DropdownOption, DropdownPopup, kit_click};
 
     let dir = authored_mount("setup-options-art", false);
     let put_bmp = |stem: &str, pixels| {
@@ -1031,12 +1031,13 @@ fn setup_and_options_layer_mounted_art_and_restore_the_fallback_when_it_is_missi
     kit_click(app.world_mut(), field);
     settle(&mut app);
     assert_eq!(pixels(&app, field)[..3], [70, 80, 90]);
-    let popup = app.world_mut().query::<(Entity, &DropdownPopup)>().single(app.world()).unwrap().0;
+    let (popup, count) = app.world_mut().query::<(Entity, &DropdownPopup)>().single(app.world()).map(|(e, list)| (e, list.count)).unwrap();
+    // A fresh seat has the random side, the last of the list.
+    assert_eq!(app.world().get::<Dropdown>(field).unwrap().selected, count - 1);
     for row in app.world().get::<Children>(popup).unwrap().iter() {
         let index = app.world().get::<DropdownOption>(row).unwrap().0;
-        assert_eq!(pixels(&app, row)[..3], if index == 0 { [150, 175, 200] } else { [105, 115, 125] });
+        assert_eq!(pixels(&app, row)[..3], if index == count - 1 { [150, 175, 200] } else { [105, 115, 125] });
     }
-
 
     go(&mut app, Screen::Advanced);
     let base = backdrop(&mut app);
