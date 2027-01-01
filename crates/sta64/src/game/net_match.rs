@@ -734,7 +734,8 @@ pub fn link(mut nm: NetMatch, setup: &GameSetup, sim: Sim, races: &Races, contro
         races: setup.players.iter().map(|p| (p.id, p.race.clone())).collect(),
     };
     let game = NetGame(Arc::new(Mutex::new(shared)));
-    let link = SimLink::new(Box::new(PeerSource(game.clone())), Box::new(PeerRouter(game.clone())), nm.me).with_controllers(controllers);
+    let link = SimLink::new(Box::new(PeerSource(game.clone())), Box::new(PeerRouter(game.clone())), nm.me).with_controllers(controllers)
+        .with_seat_races(setup.players.iter().map(|p| p.race.clone()).collect());
     Ok((link, game))
 }
 

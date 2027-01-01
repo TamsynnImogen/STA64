@@ -161,6 +161,8 @@ pub(super) struct Paced {
     content: Arc<ContentDb>,
     /// [`SimLink::game`].
     game: u64,
+    /// The tick and the number of units at the last look for new classes; an editor places units between ticks.
+    looked: Option<(sta_sim::Tick, usize)>,
     classes: MatchClasses,
     shown: Arc<SpriteTable>,
 }
@@ -168,8 +170,9 @@ pub(super) struct Paced {
 /// Gives the match tables with its weapons' lengths, and the written ones back when it ends. Tables loaded from a new
 /// mount are taken as the written ones.
 ///
-/// The match's weapons are those its units lead to ([`MatchClasses`]), seen by the player or not. A unit of a class
-/// that none of the others led to (a mission's reinforcement) adds its own when it comes in.
+/// The match's weapons are those its units and the classes its seats' races preload lead to ([`MatchClasses`]), seen by
+/// the player or not. A unit of a class that none of the others led to (a mission's reinforcement) adds its own when it
+/// comes in.
 pub(super) fn follow_weapons(
     mut commands: Commands,
     tables: Option<ResMut<SpriteTables>>,
@@ -195,10 +198,22 @@ pub(super) fn follow_weapons(
     let Some((content, link)) = of_match else { return };
     let p = paced_now.get_or_insert_with(|| {
         commands.insert_resource(WrittenTables(tables.0.clone()));
-        Paced { written: tables.0.clone(), content: content.0.clone(), game: link.game(), classes: default(), shown: tables.0.clone() }
+        Paced { written: tables.0.clone(), content: content.0.clone(), game: link.game(), looked: None, classes: default(), shown: tables.0.clone() }
     });
+    let units = &link.curr().units;
+    let now = Some((link.curr().tick, units.len()));
+    if p.looked == now {
+        return;
+    }
     let mut more = false;
-    for unit in &link.curr().units {
+    if p.looked.is_none() {
+        let preloaded = link.seat_races().iter().flat_map(|race| p.content.race_preload_units(race));
+        for unit in preloaded.filter_map(|odf| p.content.key(odf)) {
+            more |= p.classes.add(&p.content, unit);
+        }
+    }
+    p.looked = now;
+    for unit in units {
         more |= p.classes.add(&p.content, unit.def);
     }
     if !more {

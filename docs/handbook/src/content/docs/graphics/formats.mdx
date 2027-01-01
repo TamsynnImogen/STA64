@@ -86,8 +86,9 @@ How fast an animation plays:
   particle, another shot. Give a weapon's sprite an `@animation` of its own if
   nothing else should change. Explosions always play at the length in the table.
 - Only weapons of the match count: those of the units on the map and of
-  everything these can have built, step by step. A weapon of a race nobody plays
-  changes nothing.
+  everything these can have built, step by step. In the Fleet Operations games
+  and Roots, the units a player's race lists in `preloadUnits#` count as well. A
+  weapon of a race nobody plays changes nothing.
 - Leaving the key out does not keep the length the table gives. The engine's own
   length is used then, unless a file the ordnance includes sets the key. Write
   the key into every ordnance file whose sprite is animated.

@@ -212,6 +212,15 @@ pub fn track_rule(profile: Profile) -> TrackRule {
     }
 }
 
+/// Whether the engine loads the classes a seat's race lists in `preloadUnits#` when a match starts (read from the
+/// executables and hooks, static). Ours does not read the key.
+pub fn reads_preload_units(profile: Profile) -> bool {
+    match profile {
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Native => false,
+    }
+}
+
 /// What a seat starts with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Loadout {
@@ -430,6 +439,8 @@ pub struct Races {
     /// The officer text keys of races that author any, by race key.
     officer_text: Vec<(String, RaceOfficerText)>,
     log_labels: Vec<(String, RaceLogLabels)>,
+    /// `preloadUnits#` by ODF stem, races that list any ([`reads_preload_units`]).
+    preload_units: Vec<(String, Vec<String>)>,
     /// `clickSound` / `rolloverSound` with their defaults, by race key; empty in Armada I ([`RaceButtonSounds`]).
     button_sounds: Vec<(String, RaceButtonSounds)>,
     /// `insufficientOfficersEvent` by race key and by ODF stem, races that author one (Armada II family only).
@@ -560,13 +571,13 @@ impl Races {
             Ok(o) => o,
             Err(e) => {
                 warnings.push(Warning::new("races.odf", e.to_string()));
-                return (Races { original_sides: None, races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new(), unit_names: Vec::new() }, warnings);
+                return (Races { original_sides: None, races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), preload_units: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new(), unit_names: Vec::new() }, warnings);
             }
         };
         let declared = nonnegative_integer(&list, "numberofraces");
         if list.raw("numberofraces").is_some() && declared.is_none() {
             warnings.push(Warning::new("races.odf", "numberOfRaces must be a nonnegative integer"));
-            return (Races { original_sides: None, races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new(), unit_names: Vec::new() }, warnings);
+            return (Races { original_sides: None, races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), preload_units: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new(), unit_names: Vec::new() }, warnings);
         }
         // Both stock loaders initialise the count to zero before reading it, and the Fleet
         // Operations engines run the stock loader (read from the executables, static). Native
@@ -605,6 +616,7 @@ impl Races {
         let mut owner_suffixes = Vec::new();
         let mut officer_text: Vec<(String, RaceOfficerText)> = Vec::new();
         let mut log_labels: Vec<(String, RaceLogLabels)> = Vec::new();
+        let mut preload_units: Vec<(String, Vec<String>)> = Vec::new();
         let mut button_sounds: Vec<(String, RaceButtonSounds)> = Vec::new();
         let mut officer_events: Vec<(String, String)> = Vec::new();
         let mut alternative_biomatter: Vec<String> = Vec::new();
@@ -833,6 +845,13 @@ impl Races {
                     if labels != RaceLogLabels::default() {
                         log_labels.push((name.clone(), labels));
                     }
+                    if reads_preload_units(profile) {
+                        // From 0 up to the first missing one (read from the hooks, static).
+                        let units: Vec<_> = (0..).map_while(|i| o.raw(&format!("preloadUnits{i}"))).map(stem).filter(|u| !u.is_empty()).collect();
+                        if !units.is_empty() {
+                            preload_units.push((s.clone(), units));
+                        }
+                    }
                     if profile != Profile::Sta1Classic {
                         // The default is built from `name` as written (the lookup ignores case).
                         let authored = o.str("name").map_or_else(|| name.clone(), |n| n.trim().to_owned());
@@ -924,7 +943,7 @@ impl Races {
         collect_latinum_denied.dedup();
         xp_denied.sort();
         xp_denied.dedup();
-        (Races { original_sides: None, races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, collect_latinum_denied, ctf_denied, colonize_denied, ctf_units, xp_denied, owner_suffixes, officer_text, log_labels, button_sounds, officer_events, alternative_biomatter, gift_denied, mining: mining_rates, tracks: track_rule(profile), authoritative, authored_names, unit_names }, warnings)
+        (Races { original_sides: None, races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, collect_latinum_denied, ctf_denied, colonize_denied, ctf_units, xp_denied, owner_suffixes, officer_text, log_labels, preload_units, button_sounds, officer_events, alternative_biomatter, gift_denied, mining: mining_rates, tracks: track_rule(profile), authoritative, authored_names, unit_names }, warnings)
     }
 
     pub fn from_defs(races: Vec<RaceDef>) -> Races {
@@ -935,7 +954,7 @@ impl Races {
                 unit_names.push((r.name.clone(), r.stem.clone()));
             }
         }
-        Races { original_sides: None, authored_names, unit_names, races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: TrackRule::InPlaceOfFile, authoritative: true }
+        Races { original_sides: None, authored_names, unit_names, races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), preload_units: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: TrackRule::InPlaceOfFile, authoritative: true }
     }
 
     /// The race whose `name` a unit's `race` value matches only when letter case is ignored, if
@@ -1066,6 +1085,14 @@ impl Races {
     pub fn button_sounds(&self, name: &str) -> Option<&RaceButtonSounds> {
         let n = name.trim().to_ascii_lowercase();
         self.button_sounds.iter().find(|(k, _)| *k == n).map(|(_, t)| t)
+    }
+
+    pub(crate) fn preload_table(&self) -> Vec<(String, Vec<String>)> {
+        // By stem, then by key: a key finds the race that [`Self::get`] finds.
+        let of = |race: &RaceDef| self.preload_units.iter().find(|(s, _)| *s == race.stem).map(|(_, u)| u.clone());
+        let stems = self.races.iter().map(|r| &r.stem);
+        let names = self.races.iter().map(|r| &r.name);
+        stems.chain(names).filter_map(|n| Some((n.clone(), of(self.get(n)?)?))).collect()
     }
 
     pub(crate) fn log_label_table(&self) -> &[(String, RaceLogLabels)] {
@@ -2095,6 +2122,25 @@ mod tests {
         assert_eq!(db.race_script_values("nosuchrace"), None);
         // Presentation and script lookups only: the content digest does not see them.
         assert_eq!(db.digest(), crate::fake::db().digest());
+    }
+
+    #[test]
+    fn the_preload_list_runs_from_zero_to_the_first_gap_in_the_fleet_operations_games() {
+        let files = [
+            ("races", "numberOfRaces=3\nrace0=old\nrace1=alpha_odf\nrace2=plain"),
+            ("old", "name=Alpha\npreloadUnits0=\"wrong\""),
+            ("alpha_odf", "name=Alpha\ninstantActionSlot=0\npreloadUnits0=\"Rig.odf\"\npreloadUnits1=\"yard\"\npreloadUnits3=\"late\""),
+            ("plain", "name=plain\ninstantActionSlot=1"),
+        ];
+        for profile in Profile::ALL {
+            let (races, _) = Races::load_with_profile(profile, &mut loader(&files));
+            let db = crate::fake::db().with_race_preload_units(races.preload_table());
+            let read = !matches!(profile, Profile::Sta1Classic | Profile::Sta2Classic | Profile::Native);
+            let want: &[&str] = if read { &["rig", "yard"] } else { &[] };
+            assert_eq!(db.race_preload_units("ALPHA"), want, "{profile:?}: the playable race of the key");
+            assert_eq!(db.race_preload_units("alpha_odf"), want, "{profile:?}");
+            assert!(db.race_preload_units("plain").is_empty() && db.race_preload_units("nobody").is_empty());
+        }
     }
 
     #[test]

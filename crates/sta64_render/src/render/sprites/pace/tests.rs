@@ -197,6 +197,27 @@ fn only_the_weapons_this_match_can_bring_into_play_count() {
     }
 }
 
+/// A start that is only replaced by the real base when the player has chosen: what the race preloads counts from the
+/// first frame, for the seats' races alone.
+#[test]
+fn what_a_seats_race_preloads_counts_from_the_first_frame() {
+    for profile in FAMILY {
+        let db = ContentBuilder::default().profile(profile)
+            .weapon(weapon("gun", "bolt", Some(0.5))).weapon(weapon("zother", "bolt", Some(9.0)))
+            .unit(unit("choice", &[], &[])).unit(unit("rig", &[], &["ship"])).unit(unit("ship", &["gun".into()], &[]))
+            .unit(unit("otherrig", &["zother".into()], &[]))
+            .build().unwrap()
+            .with_race_preload_units(vec![("mine".into(), vec!["rig".into(), "nosuchunit".into()]), ("absent".into(), vec!["otherrig".into()])]);
+        for (races, want) in [(vec![], 1.0), (vec!["Mine"], 0.5), (vec!["Mine", "absent"], 9.0)] {
+            let mut app = app(None);
+            app.insert_resource(link(&db, &[("choice", 0)]).with_seat_races(races.iter().map(|r| (*r).into()).collect()));
+            app.insert_resource(ContentRes(Arc::new(db.clone())));
+            app.update();
+            assert_eq!(shown(&app), want, "{profile:?}: {races:?}");
+        }
+    }
+}
+
 /// The front end's own scene has ships and content too, and keeps the tables as written.
 #[test]
 fn the_front_end_keeps_the_tables_as_written() {

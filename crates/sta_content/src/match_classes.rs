@@ -8,7 +8,8 @@ use crate::ContentDb;
 
 /// Units and the weapons they carry, closed over their build lists. A race that is not in the match has no unit to
 /// start from, so its weapons stay out. What a replacement weapon turns a unit into is not followed: one such weapon
-/// can name a unit of every race, and the one it makes is added when it is in the match.
+/// can name a unit of every race, and the one it makes is added when it is in the match. Where a race starts with a
+/// unit that is only replaced later, its `preloadUnits#` ([`ContentDb::race_preload_units`]) name what comes then.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MatchClasses {
     units: BTreeSet<ContentKey>,
@@ -18,6 +19,9 @@ pub struct MatchClasses {
 impl MatchClasses {
     /// Adds a unit of the match and all it can have built. Whether a weapon came in with it.
     pub fn add(&mut self, db: &ContentDb, unit: ContentKey) -> bool {
+        if self.units.contains(&unit) || db.unit(unit).is_none() {
+            return false;
+        }
         let before = self.weapons.len();
         let mut open = vec![unit];
         while let Some(key) = open.pop() {
