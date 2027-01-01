@@ -54,7 +54,7 @@ impl Objectives {
             (Profile::Sta1Classic, _) => {
                 new.seats.armada_one = setup.options.armada_one_diplomacy.map(ArmadaOneVictory::new);
             }
-            (Profile::Sta2Classic, MapObjective::CollectLatinum { goal }) => new.set_latinum_goal(*goal),
+            (Profile::Sta2Classic, MapObjective::CollectLatinum { goal }) => new.collect_latinum = CollectLatinum::new(*goal),
             (Profile::Sta2Classic, MapObjective::Assault { duration, .. }) => {
                 new.assault = Some(Assault { duration: *duration, winners: None });
             }
@@ -63,6 +63,7 @@ impl Objectives {
         new
     }
 
+    #[cfg(test)]
     pub(crate) fn set_latinum_goal(&mut self, goal: Fixed) {
         self.collect_latinum = CollectLatinum::new(goal);
     }
@@ -105,11 +106,11 @@ impl Objectives {
     }
 
     /// The winning seats, by the first of the modes that has a result (module docs of `victory`).
-    pub(crate) fn winners(&self, seats: Diplomacy<'_>) -> Option<Vec<PlayerId>> {
+    pub(crate) fn winners(&self, diplomacy: Diplomacy<'_>) -> Option<Vec<PlayerId>> {
         let latched = self.collect_latinum.as_ref().and_then(|mode| mode.winners.as_ref())
             .or_else(|| self.planet_majority.as_ref().and_then(|mode| mode.winners.as_ref()))
             .or_else(|| self.assault.as_ref().and_then(|mode| mode.winners.as_ref()));
-        latched.cloned().or_else(|| self.seats.winners(seats))
+        latched.cloned().or_else(|| self.seats.winners(diplomacy))
     }
 
     /// Armada I Alliances mode: `player` opts in to (or out of) a shared allied win.
@@ -130,14 +131,14 @@ impl Objectives {
 
     /// Armada II Assault: once the deadline has passed with no winner by elimination,
     /// team 0's remaining active seats win. `clock` is the tick that ends now.
-    pub(super) fn check_assault(&mut self, clock: Tick, seats: Diplomacy<'_>, idle: &[PlayerId]) {
+    pub(super) fn check_assault(&mut self, clock: Tick, diplomacy: Diplomacy<'_>, idle: &[PlayerId]) {
         let Some(mode) = self.assault.as_mut().filter(|mode| mode.winners.is_none() && mode.duration > Fixed::ZERO) else { return };
         let elapsed = i128::from(clock.saturating_add(1)) * i128::from(Fixed::ONE.to_bits());
         let deadline = i128::from(mode.duration.to_bits()) * i128::from(TICK_HZ);
-        if elapsed <= deadline || self.seats.winners(seats).is_some() {
+        if elapsed <= deadline || self.seats.winners(diplomacy).is_some() {
             return;
         }
-        let winners: Vec<_> = seats.players.iter().filter_map(|&(p, team)| {
+        let winners: Vec<_> = diplomacy.players.iter().filter_map(|&(p, team)| {
             (team == TeamId(0) && !self.seats.is_eliminated(p) && idle.binary_search(&p).is_err()).then_some(p)
         }).collect();
         if !winners.is_empty() {
@@ -199,6 +200,8 @@ impl Objectives {
 
     /// Into the roster's section digest, which has an order of its own.
     pub(crate) fn hash_into_roster(&self, h: &mut Fnv) {
+        // Every field is named, as in `hash_into`.
+        let Self { seats: _, collect_latinum: _, match_flags: _, a1_hero_flags: _, planet_majority: _, defended_planets: _, assault: _ } = self;
         self.hash_seats_and_latinum(h);
         self.hash_match_flags(h);
         self.hash_a1_hero_flags(h);
