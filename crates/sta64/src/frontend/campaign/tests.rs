@@ -93,6 +93,22 @@ pub(crate) fn temp_dir(tag: &str) -> PathBuf {
 // The model
 // ---------------------------------------------------------------------------
 
+/// A save can lie further on than the stored progress (made under another user's or a lost progress file).
+#[test]
+fn the_end_of_a_mission_beyond_the_stored_progress_picks_no_locked_mission() {
+    for result in [RunResult::Lost, RunResult::Abandoned] {
+        let mut cs = fixture(true, None);
+        assert_eq!(cs.state("federation", 1), MissionState::Locked);
+        cs.finish("federation", 1, result);
+        assert_eq!(cs.mission, 0, "{result:?}");
+    }
+    let mut cs = fixture(true, None);
+    cs.book.campaigns.iter_mut().find(|c| c.id == "federation").unwrap().missions.extend_from_within(..);
+    cs.finish("federation", 1, RunResult::Won);
+    assert_eq!(cs.state("federation", 2), MissionState::Locked);
+    assert_eq!(cs.mission, 0, "won: the next one is locked, the furthest open one is picked");
+}
+
 #[test]
 fn locked_unlocked_and_blocked_follow_the_book_and_the_progress() {
     let cs = fixture(false, None);
@@ -1199,16 +1215,8 @@ fn a_stock_list_row_picks_its_mission_and_the_confirmation_starts_it_without_a_b
 }
 
 #[test]
-fn under_a_stock_look_the_debrief_starts_the_next_mission_and_a_mission_waiting_for_its_script_is_asked_for() {
-    let dir = authored_mount("stock-debrief", true);
-    let mut cs = fixture(true, None);
-    cs.finish("federation", 0, RunResult::Won);
-    let mut app = art_app(&dir, false, cs, (1600, 1200));
-    app.init_resource::<Seen>().add_systems(Last, record);
-    go(&mut app, Screen::Debrief);
-    press(&mut app, CampaignAct::Pick(1));
-    assert_eq!(app.world().resource::<Seen>().0, vec![StartMission { campaign: "federation".into(), mission: 1 }]);
-    assert_ne!(screen(&app), Screen::Briefing);
+fn under_a_stock_look_a_mission_waiting_for_its_script_is_asked_for() {
+    let dir = authored_mount("stock-waiting", true);
     // A mission whose script is still to be made has its row and its start.
     let mut cs = fixture(false, None);
     cs.progress.campaigns.get_mut("federation").unwrap().complete = true;

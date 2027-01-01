@@ -190,7 +190,8 @@ pub fn spin_mesh_nodes(
 ) {
     for (e, node, tf) in &fresh {
         if let Ok(spin) = roots.get(node.root) {
-            commands.entity(e).insert(Turn { base: tf.rotation, axis: Vec3::Y, rate: spin.rate });
+            // The storm may be taken off the screen in the same frame.
+            commands.entity(e).try_insert(Turn { base: tf.rotation, axis: Vec3::Y, rate: spin.rate });
         }
     }
 }
