@@ -216,7 +216,7 @@ impl Plugin for ScreensPlugin {
             .add_systems(OnEnter(Screen::MapEditorPicker), (open_list, load_editor_maps).chain())
             .add_systems(
                 Update,
-                (fit_scale, crate::ui::shell_layout::track_box, follow_data, on_keys, on_wheel, track_scroll, on_buttons, on_lists, crate::frontend::campaign::on_buttons, stock::on_dropdowns, stock::on_depth_slider, rebuild, crate::frontend::campaign::rebuild, stock::restore_focus, (crate::frontend::lobby::drive, crate::frontend::lobby::on_buttons, crate::frontend::lobby::on_dropdowns, crate::frontend::lobby::on_text, crate::frontend::lobby::sync_map, crate::frontend::lobby::rebuild, 
+                (fit_scale, crate::ui::shell_layout::track_box, follow_data, on_keys, on_wheel, track_scroll, on_buttons, on_lists, crate::frontend::campaign::on_buttons, stock::on_dropdowns, stock::on_depth_slider, rebuild, crate::frontend::campaign::rebuild.before(crate::ui::theme::KitSet), stock::restore_focus, (crate::frontend::lobby::drive, crate::frontend::lobby::on_buttons, crate::frontend::lobby::on_dropdowns, crate::frontend::lobby::on_text, crate::frontend::lobby::sync_map, crate::frontend::lobby::rebuild.before(crate::ui::theme::KitSet), 
                     // A field gets its focus back after the kit handled this frame's keys.
                     crate::frontend::lobby::restore_focus.after_weak(crate::ui::theme::KitSet)).chain())
                     .chain()

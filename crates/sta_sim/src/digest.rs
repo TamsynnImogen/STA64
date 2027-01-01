@@ -729,7 +729,7 @@ mod tests {
         let cases: [fn(&mut Sim, EntityId, EntityId); 3] = [
             |s, a, b| assert!(s.repairs.restore_unreached(vec![(a, b, v(3, 4), 7)], &s.units)),
             |s, a, b| s.watchdog.give_up_for_test(a, b, v(3, 4)),
-            |s, a, b| s.watchdog.picked(a, b),
+            |s, a, b| s.watchdog.picked(a, crate::watchdog::OwnPick { enemy: b, named: false }),
         ];
         for (i, case) in cases.into_iter().enumerate() {
             let (sections, _) = effect(|s| case(s, a, b));

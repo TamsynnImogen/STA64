@@ -441,12 +441,35 @@ impl WorldSource for PeerSource {
         self.0.lock().peer.sim().recycle_view()
     }
 
+    fn system_view(&self) -> Vec<sta_sim::combat::damage::SystemView> {
+        self.0.lock().peer.sim().system_view()
+    }
+
     fn weapon_waits(&self) -> Vec<sta_sim::combat::weapons::WeaponWait> {
         self.0.lock().peer.sim().weapon_waits()
     }
 
     fn impulse_caps(&self) -> Vec<(sta_sim::EntityId, sta_sim::Fixed)> {
         self.0.lock().peer.sim().impulse_caps()
+    }
+
+    /// The two movement diagnostics stay local-match tools: the plan borrows from the sim, which
+    /// is behind the match's lock here, and the path picture could be asked for any seat's routes.
+    fn movement_plan(&self, _id: sta_sim::EntityId) -> Option<(Option<sta_sim::Vec3>, &[sta_sim::Vec3])> {
+        None
+    }
+
+    fn path_debug(&self, _ids: &[sta_sim::EntityId], _map: bool) -> Option<sta_sim::path_debug::PathDebug> {
+        None
+    }
+
+    /// A placement made on one machine only would end the match as a desync.
+    fn supports_placement_edits(&self) -> bool {
+        false
+    }
+
+    fn edit_placement(&mut self, _edit: sta_sim::source::PlacementEdit) -> Option<sta_sim::EntityId> {
+        None
     }
 }
 

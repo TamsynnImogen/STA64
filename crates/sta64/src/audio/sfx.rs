@@ -721,6 +721,7 @@ mod tests {
     struct FoggedDeath(ScriptedSource, sta_sim::Tick);
 
     impl sta_sim::WorldSource for FoggedDeath {
+        sta_sim::stateless_source!();
         fn step(&mut self, commands: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
             let mut out = self.0.step(commands);
             out.view = self.view();
@@ -1088,6 +1089,7 @@ mod tests {
     struct GateInSight(ScriptedSource, Vec<std::ops::Range<sta_sim::Tick>>);
 
     impl sta_sim::WorldSource for GateInSight {
+        sta_sim::stateless_source!();
         fn step(&mut self, commands: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
             let mut out = self.0.step(commands);
             out.view = self.view();
@@ -1663,6 +1665,7 @@ mod tests {
     }
 
     impl sta_sim::WorldSource for WarpSource {
+        sta_sim::stateless_source!();
         fn step(&mut self, _: &[sta_sim::command::Command]) -> sta_sim::view::TickOutput {
             self.tick += 1;
             sta_sim::view::TickOutput { view: self.view(), events: Vec::new() }
