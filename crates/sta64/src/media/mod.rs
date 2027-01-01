@@ -65,8 +65,6 @@ use crate::sim_link::Bus;
 use crate::shared::mounted::Mounted;
 use decoder::{Decoder, Frame, Msg};
 pub use intro::IntroPlugin;
-#[cfg(test)]
-use crate::shared::movies::IntroSettings;
 pub use pcm::PcmStream;
 
 /// The bus movie sound plays on, which a script's `MuteSounds` does not scale (a script

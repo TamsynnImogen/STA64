@@ -9,6 +9,7 @@
 //! map, PgUp/PgDn x10, WASD pan, middle-drag orbit, wheel zoom, R reset view.
 
 mod sky;
+mod stars;
 
 use crate::clock::AnimClock;
 use crate::game::flow::ActiveMatch;
@@ -799,7 +800,7 @@ impl Plugin for MapPlugin {
                     input.after_weak(crate::input::camera_cinematic::consume).run_if(crate::shared::run::menu_closed)
                         .run_if(crate::shared::text_entry::game_input_free)
                         .run_if(not(crate::shared::run::cutscene_running)),
-                    rebuild.in_set(MapRebuild).after_weak(crate::input::camera_cinematic::consume),
+                    (rebuild.in_set(MapRebuild).after_weak(crate::input::camera_cinematic::consume), stars::follow_detail).chain(),
                     (crate::render::stock::nebula::follow_regions, crate::render::stock::nebula::switch).chain(),
                     radar_click.run_if(crate::shared::run::menu_closed).run_if(crate::shared::text_entry::game_input_free),
                     // Under the in-game menu (UI-34) the camera stands still.
@@ -1004,6 +1005,7 @@ fn setup(mut commands: Commands) {
 /// Camera distance a skirmish opens at, over the player's start.
 const START_DIST: f32 = 2500.0;
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn input(keys: Res<ButtonInput<KeyCode>>, fixed: crate::shared::keys::FunctionKeys, mut browser: ResMut<MapBrowser>, mut orbit: Query<&mut Orbit>, skirmish: Option<Res<crate::game::SkirmishCfg>>, instant: Option<Res<ActiveMatch>>, editor_map: Option<Res<crate::shared::run::AuthoringRun>>, seat: Option<Res<MapSeat>>) {
     let n = browser.maps.len() as isize;
     if n == 0 {
@@ -1879,7 +1881,7 @@ fn rebuild(
     if let Some(entries) = crate::render::space::star_entries(content.profile(), star_def, art_cfg.as_ref()) {
         use crate::render::space as space;
         let remaster = matches!(profile.as_deref(), Some(crate::render::profile::RenderProfile::Refit));
-        let stars = if remaster {
+        let root = if remaster {
             commands.spawn((Sky, Transform::IDENTITY, Visibility::default())).id()
         } else {
             // The engine's stars stand in a shell about the map centre and do not follow the camera.
@@ -1895,18 +1897,14 @@ fn rebuild(
         };
         let n = if remaster {
             let sizing = space::StarSizing::from_cfg(art_cfg.as_ref());
-            space::starfield(&mut commands, &mut meshes, &mut materials, &mut loader, &tables.0, &entries, &sizing, sky::STARFIELD_RADIUS, stars)
+            space::starfield(&mut commands, &mut meshes, &mut materials, &mut loader, &tables.0, &entries, &sizing, sky::STARFIELD_RADIUS, root)
         } else {
-            let detail_row = if content.profile().is_armada2() {
-                space::star_detail_level(settings.as_deref().and_then(|s| s.graphics_detail))
-            } else {
-                space::STAR_DETAIL_LEVEL
-            };
-            let entries = space::stock_counts(content.profile(), entries, art_cfg.as_ref(), detail_row);
-            let layers = space::layer_sizings(art_cfg.as_ref(), detail_row);
             // Render-only random numbers, seeded off the match seed the clock carries (no sim state).
             let seed = crate::clock::splitmix64(clock.seed() ^ 0x5741_3634);
-            space::starfield_shell(&mut commands, &mut meshes, &mut materials, &mut loader, &tables.0, &entries, &layers, seed, stars)
+            let shell = stars::StarShell::new(content.profile(), entries, seed, settings.as_deref());
+            let n = shell.draw(&mut commands, &mut meshes, &mut materials, &mut loader, &tables, root);
+            commands.entity(root).insert(shell);
+            n
         };
         star_note = format!("{} ({n} stars)", map.starfield_odf);
     }

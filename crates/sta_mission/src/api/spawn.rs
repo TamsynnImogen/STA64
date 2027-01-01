@@ -510,8 +510,8 @@ fn dispatch(c: &mut Ctx, actor: EntityRef, action: EntityAction) -> bool {
             }),
             OrderIntent::Patrol { points } => c.order(id, |units| Order::Patrol { units, points }),
             OrderIntent::AttackPoint { at } => c.order(id, |units| Order::AttackPoint { units, at }),
-            // The engine sets the special-weapon level only while the match allows automatic special
-            // weapons, on by default; STA64 has no such option yet and plays the default.
+            // The simulation drops the special-weapon level in a match without automatic special
+            // weapons (`sta_sim::match_switches`).
             OrderIntent::Engine(command) => command.orders(id).into_iter().all(|order| c.order(id, |_| order)),
             OrderIntent::Stop => c.order(id, |units| Order::Stop { units }),
             OrderIntent::Attack { target } => match target.id() {
