@@ -10,7 +10,7 @@
 
 - [ ] The stock mission lists preselect the furthest mission reached; the originals open with no row chosen and the confirmation does nothing until one is.
 - [ ] A converted script the player edited can no longer be replaced from the game (delete the file, or use the converter's command line). Decide whether the options or "Report a problem" should offer it.
-- [ ] Armada I has no stock loading picture in STA64 (its loading screen is STA64's own layout, with the mission's briefing text); what the original's loading screen shows was not established.
+- [ ] Armada I has no stock loading picture in STA64 (its loading screen is STA64's own layout, without the mission's briefing text); what the original's loading screen shows was not established.
 - [ ] Stock Armada II holds a finished loading screen for a fixed short time before the match starts (executable, static); STA64 applies the configured hold only where the install's configuration names one.
 - [ ] The in-match objectives window that some stock missions open at their start, with the match paused until it is confirmed, is the one wait the originals have; STA64 does not pause there yet.
 - [ ] Fleet Operations 3.x and 4 hide Single Player in the original unless their rules file switches it on (hook and install data); STA64 shows the screen whenever the install has campaigns. Their mission list, where a mod of theirs has missions, is drawn as the Roots window.

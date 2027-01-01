@@ -339,7 +339,8 @@ impl Plugin for ConvertFrontendPlugin {
                 cancel_on_escape.after_weak(crate::frontend::campaign::on_buttons),
                 show_progress,
                 // After the mission host: the start written here is read next frame, with the campaigns loaded again in place.
-                (finished, settle).chain().after(super::mission_host::on_start_mission),
+                // After `drain`: a run's end is read in the frame it is told, while `NextRun` still says whose it is.
+                (finished, settle).chain().after(super::mission_host::on_start_mission).after(super::mission_convert::drain),
             ));
     }
 }
@@ -791,6 +792,10 @@ mod tests {
         assert_eq!(*app.world().resource::<Preparation>(), Preparation::Idle);
         assert!(!app.world().resource::<LoadProgress>().is_active());
         start(&mut app, SECOND);
+        // Past the frames the loading screen is given: the next run begins as soon as the first is over.
+        for _ in 0..SCREEN_DRAWN_FRAMES + 3 {
+            app.update();
+        }
         let_go.store(true, Ordering::SeqCst);
         for _ in 0..2_000_000 {
             app.update();

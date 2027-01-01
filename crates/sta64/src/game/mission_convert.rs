@@ -695,7 +695,7 @@ fn cancel(mut requests: MessageReader<CancelConversion>, active: Res<ActiveRun>)
 
 /// Takes up to [`MAX_EVENTS_PER_FRAME`] worker messages into the state; a worker that is gone
 /// without having said it is done is an aborted run.
-fn drain(mut state: ResMut<ConversionState>, mut active: ResMut<ActiveRun>, mut fin: MessageWriter<ConversionFinished>) {
+pub(super) fn drain(mut state: ResMut<ConversionState>, mut active: ResMut<ActiveRun>, mut fin: MessageWriter<ConversionFinished>) {
     let Some(worker) = &mut active.0 else { return };
     let mut ended: Option<Outcome> = None;
     let mut summary: Option<Summary> = None;
