@@ -276,6 +276,7 @@ impl Weapons {
                 .ok().map(|i| self.attack_points[i].1);
             let opportunity = match alerts.opportunity(u.id, tick, returns_fire_only) {
                 _ if self.quiet.binary_search(&u.id).is_ok() => Opportunity::No,
+                _ if specials.fights_on_orders_only(db, u.id) => Opportunity::No,
                 Opportunity::Any if returns_fire_only && u.flags.contains(UnitFlags::CLOAKED) => Opportunity::Attackers,
                 other => other,
             };

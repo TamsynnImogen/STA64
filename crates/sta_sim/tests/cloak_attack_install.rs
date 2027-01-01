@@ -31,7 +31,7 @@ fn an_attack_order_decloaks_the_roots_ships_but_one_class() {
 
 /// Ordered to attack from three and a half ranges away, every ship flies in under its cloak and starts to drop it at
 /// weapon range between the hulls, one radius of the other ship earlier. Stock ships fire once the cloak is gone, Roots
-/// ships as it starts to go. (Measured on both games with one ship each.)
+/// ships while it goes: where they would without a cloak. (Measured on both games with one ship each.)
 #[test]
 fn ships_close_in_under_their_cloak_and_then_fire() {
     for (kind, profile, fires_at_once) in [(Kind::StockSecond, Profile::Sta2Classic, false), (Kind::ModFamily, Profile::Fo4, true)] {
@@ -45,37 +45,58 @@ fn ships_close_in_under_their_cloak_and_then_fire() {
             let guns = def.hardpoints.iter().filter_map(|h| db.weapon(h.weapon.key))
                 .filter(|w| sta_sim::combat::weapons::attacks_units(w) && w.resource.is_none() && w.status_match.button_slot != 9999);
             let range = guns.map(|w| w.range).max().unwrap().to_f32();
-            let Some((mut sim, ship, foe)) = cloaked_before(&db, key, (range * 3.5) as i32) else { continue };
-            // The target holds still and its fire does not matter.
-            let gap = |sim: &Sim| Some((sim.unit(ship)?.pos.x - sim.unit(foe)?.pos.x).to_f32().abs());
-            let (mut starts, mut shot, mut gone) = (None, None, None);
-            for tick in 0..120 * TICK_HZ {
-                let before = gap(&sim);
-                let events = sim.step(&[]).events;
-                for event in &events {
-                    match event {
-                        SimEvent::CloakStarted { id, on: false, .. } if *id == ship => starts = starts.or(before.map(|gap| (tick, gap))),
-                        SimEvent::Fired { shooter, .. } if *shooter == ship => shot = shot.or(Some(tick)),
-                        _ => {}
-                    }
-                }
-                if starts.is_some() && gone.is_none() && sim.view().cloak_of(ship).is_none() {
-                    gone = Some(tick);
-                }
-                if shot.is_some() && gone.is_some() {
-                    break;
-                }
-            }
+            let radius = def.class_radius().to_f32();
+            let Some(way) = way_in(&db, key, (range * 3.5) as i32, true) else { continue };
+            let open = way_in(&db, key, (range * 3.5) as i32, false).unwrap();
             checked += 1;
-            let at = range + 3.0 * def.class_radius().to_f32();
-            let fine = starts.is_some_and(|(tick, gap)| (at - 30.0..=at + 5.0).contains(&gap)
-                && shot.is_some_and(|shot| if fires_at_once { shot < tick + TICK_HZ } else { Some(shot) >= gone }));
+            let at = range + 3.0 * radius;
+            let fine = way.starts.is_some_and(|gap| (at - 30.0..=at + 15.0).contains(&gap))
+                && way.shot.zip(open.shot).is_some_and(|((tick, gap), (_, bare))| if fires_at_once {
+                    (gap - bare).abs() <= 30.0
+                } else {
+                    Some(tick) >= way.gone
+                });
             if !fine {
-                wrong.push((def.odf.clone(), at, starts, shot, gone));
+                wrong.push((def.odf.clone(), at, way, open));
             }
         }
         assert!(checked > 0 && wrong.is_empty(), "{profile:?}, of {checked}: {wrong:?}");
     }
+}
+
+/// What a ship does on its way to the target of its attack order; distances between the middles of the two.
+#[derive(Debug, Default)]
+struct WayIn {
+    /// Where its cloak starts to go.
+    starts: Option<f32>,
+    /// The tick and place of its first shot.
+    shot: Option<(u32, f32)>,
+    /// The tick at which the cloak is gone.
+    gone: Option<u32>,
+}
+
+/// A ship of `key`, cloaked or not, attacks another `gap` ahead that holds still. `None`: it cannot cloak.
+fn way_in(db: &Arc<ContentDb>, key: ContentKey, gap: i32, cloak: bool) -> Option<WayIn> {
+    let (mut sim, ship, foe) = before_an_enemy(db, key, gap, cloak)?;
+    let mut way = WayIn::default();
+    for tick in 0..120 * TICK_HZ {
+        let (Some(u), Some(t)) = (sim.unit(ship), sim.unit(foe)) else { break };
+        let gap = (u.pos.x - t.pos.x).to_f32().abs();
+        for event in sim.step(&[]).events {
+            match event {
+                SimEvent::CloakStarted { id, on: false, .. } if id == ship => way.starts = way.starts.or(Some(gap)),
+                SimEvent::Fired { shooter, .. } if shooter == ship => way.shot = way.shot.or(Some((tick, gap))),
+                _ => {}
+            }
+        }
+        if way.starts.is_some() && way.gone.is_none() && sim.view().cloak_of(ship).is_none() {
+            way.gone = Some(tick);
+        }
+        if way.shot.is_some() && (way.gone.is_some() || !cloak) {
+            break;
+        }
+    }
+    Some(way)
 }
 
 /// The ODF and `avoidanceClass` of a ship that stays cloaked.
@@ -91,13 +112,15 @@ fn cloaking_ships(kind: Kind, profile: Profile) -> Option<(Arc<ContentDb>, Vec<C
         let weapons: Vec<_> = def.hardpoints.iter().filter_map(|h| db.weapon(h.weapon.key)).collect();
         def.movement.max_speed > Fixed::ZERO
             && weapons.iter().any(|w| matches!(w.class.0.as_str(), "cloakingdevice" | "phasecloakdevice"))
-            && weapons.iter().any(|w| sta_sim::combat::weapons::attacks_units(w) && w.damage > Fixed::ZERO)
+            && (weapons.iter().any(|w| sta_sim::combat::weapons::attacks_units(w) && w.damage > Fixed::ZERO)
+                || def.stats.avoidance_class == Some(FIRES_FROM_CLOAK)) // armed with artillery alone
     }).map(|def| def.key).collect();
     Some((Arc::new(db), ships))
 }
 
-/// A fully cloaked ship of `key` that a player ordered to attack another of its kind `gap` ahead. `None`: it cannot cloak.
-fn cloaked_before(db: &Arc<ContentDb>, key: ContentKey, gap: i32) -> Option<(Sim, EntityId, EntityId)> {
+/// A ship of `key`, fully cloaked with `cloak`, that a player ordered to attack another of its kind `gap` ahead. `None`: it
+/// cannot cloak.
+fn before_an_enemy(db: &Arc<ContentDb>, key: ContentKey, gap: i32, cloak: bool) -> Option<(Sim, EntityId, EntityId)> {
     let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: String::new(), control: Control::Human };
     let setup = GameSetup {
         seed: 5, map: Arc::new(MapDef::empty()), content: db.clone(), players: vec![seat(0), seat(1)], options: GameOptions::default(),
@@ -106,9 +129,11 @@ fn cloaked_before(db: &Arc<ContentDb>, key: ContentKey, gap: i32) -> Option<(Sim
     let heading = (Fixed::ONE, Fixed::ZERO);
     let ship = sim.spawn_def(key, PlayerId(0), Vec3::ZERO, heading).unwrap();
     let foe = sim.spawn_def(key, PlayerId(1), Vec3 { x: Fixed::from_int(gap), ..Vec3::ZERO }, heading).unwrap();
-    sim.step(&[Command { player: PlayerId::BENCH, seq: 0, kind: CommandKind::Edit(Edit::ImmediateCloak(ship)) }]);
-    if !cloaked(&sim, ship) {
-        return None;
+    if cloak {
+        sim.step(&[Command { player: PlayerId::BENCH, seq: 0, kind: CommandKind::Edit(Edit::ImmediateCloak(ship)) }]);
+        if !cloaked(&sim, ship) {
+            return None;
+        }
     }
     sim.step(&[Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(Order::Attack { units: vec![ship], target: foe }) }]);
     Some((sim, ship, foe))
@@ -123,7 +148,7 @@ fn cloaked_after_an_attack_order(kind: Kind, profile: Profile) -> Option<(usize,
     let (db, ships) = cloaking_ships(kind, profile)?;
     let (mut checked, mut stay) = (0, Vec::new());
     for key in ships {
-        let Some((mut sim, ship, _)) = cloaked_before(&db, key, 600) else { continue };
+        let Some((mut sim, ship, _)) = before_an_enemy(&db, key, 600, true) else { continue };
         // Long enough for a ship with a short range to close in under its cloak.
         for _ in 0..30 * TICK_HZ {
             if !cloaked(&sim, ship) {

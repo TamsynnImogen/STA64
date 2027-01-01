@@ -108,6 +108,11 @@ impl Engagement {
         }
     }
 
+    /// Forget the last hit `id` took.
+    pub(crate) fn clear_hit(&mut self, id: EntityId) {
+        self.hit.remove(id);
+    }
+
     /// The last hit `id` took within the window: `(tick, attacker)`.
     pub(crate) fn hit_of(&self, id: EntityId) -> Option<(u64, EntityId)> {
         self.hit.get(id).copied()
@@ -492,6 +497,7 @@ impl Sim {
             if !crate::movement::approach::engages_alone(&db, def) {
                 continue;
             }
+            let cloaked = u.flags.contains(UnitFlags::CLOAKED);
             // #2400: the assist belongs to the craft controller's idle routine (`controller`).
             let idle = crate::controller::idle_routine(&db, def).assists()
                 && self.scripted.job(u.id).is_none()
@@ -506,10 +512,11 @@ impl Sim {
                 && !self.production.is_welding(u.id)
                 && !self.production.is_turning(&db, &self.units, u.id)
                 && !self.economy.is_mining(u.id)
-                && !u.flags.contains(UnitFlags::WEAPONS_OFF)
-                // Under a full cloak it does so only when it was hit itself (Armada II family; read from the executable,
-                // static).
-                && (!u.flags.contains(UnitFlags::CLOAKED) || db.profile().is_armada2() && self.engagement.hit_of(u.id).is_some())
+                // Weapons that only the cloak holds count as on.
+                && (!u.flags.contains(UnitFlags::WEAPONS_OFF) || cloaked && self.specials.cloak_only_weapon_hold(&db, u.id, def, &self.subsystems))
+                && !self.specials.fights_on_orders_only(&db, u.id)
+                // Under a full cloak it does so only when it was hit itself.
+                && (!cloaked || rules::a_cloaked_craft_answers_its_attacker(db.profile()) && self.engagement.hit_of(u.id).is_some())
                 && !u.flags.contains(UnitFlags::DYING);
             if !idle || (f.assist_high_autonomy_only && self.autonomy.levels(u.id)[0] < 2) {
                 continue;
@@ -528,7 +535,8 @@ impl Sim {
             let seen = visibility.iter().find(|(p, _)| *p == u.owner).map(|(_, ids)| ids.as_slice());
             let mut pick = None;
             for a in self.units.iter() {
-                if !(a.id == u.id || (dip.is_seat(a.owner) && dip.view(u.owner, a.owner) == crate::view::Relation::Ally && a.hull[1] > Fixed::ZERO && near(a))) {
+                // A cloaked craft answers its own attacker, no ally's.
+                if !(a.id == u.id || (!cloaked && dip.is_seat(a.owner) && dip.view(u.owner, a.owner) == crate::view::Relation::Ally && a.hull[1] > Fixed::ZERO && near(a))) {
                     continue;
                 }
                 if let Some((_, by)) = self.engagement.hit.get(a.id)

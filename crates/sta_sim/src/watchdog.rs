@@ -734,7 +734,7 @@ impl Sim {
     }
 
     /// The enemy `id` picked itself, while it attacks that one.
-    fn own_pick(&self, id: EntityId) -> Option<OwnPick> {
+    pub(crate) fn own_pick(&self, id: EntityId) -> Option<OwnPick> {
         self.watchdog.own_picks.get(id).copied().filter(|pick| self.weapons.attack_of(id) == Some(pick.enemy))
     }
 

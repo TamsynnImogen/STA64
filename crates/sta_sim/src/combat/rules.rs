@@ -115,6 +115,16 @@ pub(crate) fn an_attack_outlives_its_target(profile: Profile) -> bool {
     }
 }
 
+/// An idle craft under a full cloak turns on the enemy that hit it, though it takes up no other fight.
+pub(crate) fn a_cloaked_craft_answers_its_attacker(profile: Profile) -> bool {
+    match profile {
+        // Read from the stock and the Roots executable, static; no Fleet Operations hook changes it.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        Profile::Sta1Classic => false, // idle craft help nobody there
+        Profile::Native => false, // ours
+    }
+}
+
 /// Whether every own pick of a target (assist, guard, attack without a target, search and destroy) leaves out a
 /// unit inside a hiding nebula the picker is outside of, not only the idle one.
 pub(crate) fn every_pick_asks_the_nebula(profile: Profile) -> bool {

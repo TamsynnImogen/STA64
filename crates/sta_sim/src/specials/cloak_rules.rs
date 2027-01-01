@@ -180,7 +180,8 @@ pub(crate) fn computer_cloak(profile: Profile) -> Option<ComputerCloak> {
 /// An attack order without a target decloaks a fully cloaked craft as one on a target does.
 pub(crate) fn a_free_attack_decloaks(profile: Profile) -> bool {
     match profile {
-        // S: its attack routine does not ask for a commanded target.
+        // M: an attack at a point, and one whose target the press of the cloak's button cleared. S: its attack routine
+        // does not ask for a commanded target.
         Profile::Fo4 => true,
         // S: the routine asks for one; no hook changes it.
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => false,
@@ -189,11 +190,24 @@ pub(crate) fn a_free_attack_decloaks(profile: Profile) -> bool {
     }
 }
 
-/// The cloak of the original engine's device holds the weapons only while it is full: they fire while it engages and
-/// disengages.
+/// The press of the cloak's button ends an attack the craft took up itself. An ordered one goes on without its target
+/// everywhere in the Armada II family (`orders::special_press`).
+pub(crate) fn a_cloak_press_ends_an_own_attack(profile: Profile) -> bool {
+    match profile {
+        Profile::Fo4 => true, // M
+        // It makes no difference to the cloak: an attack without a target leaves it on (M for stock, both attacks).
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => false,
+        Profile::Sta1Classic => false, // the press is no command there
+        Profile::Native => false, // ours
+    }
+}
+
+/// A cloak of the engine's own devices (not the Fleet Operations one) holds the weapons only while it is full: while it
+/// engages and disengages they fire for an attack order ([`super::Specials::fights_on_orders_only`]).
 pub(crate) fn only_a_full_cloak_holds_the_weapons(profile: Profile) -> bool {
     match profile {
-        // M for the disengage (the first shot falls as it starts), S for both.
+        // M for the ordinary device: an ordered attack goes on firing through the engage, and its first shot falls as
+        // the disengage starts. S for the other devices: the fire gates read one cloak state that all of them share.
         Profile::Fo4 => true,
         // M for stock's disengage (the first shot falls as it ends), S.
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => false,

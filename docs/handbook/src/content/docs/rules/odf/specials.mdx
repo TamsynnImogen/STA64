@@ -710,9 +710,15 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   and destroy, leaves the cloak on, except in `fo4`. An idle cloaked ship that is
   hit turns on its attacker and so shows itself, unless it is at green alert. A
   ship inside an allied cloak aura stays cloaked; a `cloakEnable` weapon aboard
-  makes no difference. In `fo4` a ship with a `cloakingdevice` fires while the
-  cloak engages and disengages, in the others only once it is gone. `sta1classic` and `native` leave the cloak alone (Armada
-  I decloaks only near its target; not implemented yet).
+  makes no difference. In `fo4` a ship with a `cloakingdevice` that has an attack
+  order fires while the cloak engages and disengages, in the others only once it
+  is gone. `sta1classic` and `native` leave the cloak alone (Armada I decloaks
+  only near its target; not implemented yet).
+- Pressing the cloak's button during an attack clears the ordered target. The
+  ship then stays cloaked, except in `fo4`, where an ordered attack goes on and
+  the cloak drops as soon as it is full; an attack the ship took up itself ends
+  there. A mission script's cloak order leaves the attack as it is, so a ship
+  with an ordered target drops its cloak again in range.
 - The state change says itself once, when the engage is accepted and when a
   disengage starts: the ship's `eventCloakEngage` / `eventCloakDisengage` voice
   (the local player's ships) and the device's `fireSound` (engage) or `offSound`

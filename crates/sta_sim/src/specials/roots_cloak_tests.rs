@@ -124,25 +124,31 @@ fn roots_fire_from_cloak_class_fires_its_regular_weapons_and_stays_cloaked() {
     }
 }
 
-/// The stock device in Roots holds the weapons only under the full cloak, for every craft; elsewhere also while it
-/// engages and disengages.
+/// The stock device in Roots holds the weapons of a craft with an attack order only under the full cloak; elsewhere also
+/// while it engages and disengages. Without an order the craft fires in none of these states, in no game.
 #[test]
-fn a_changing_cloak_holds_the_weapons_except_in_roots() {
+fn a_changing_cloak_holds_the_weapons_except_for_an_order_in_roots() {
     for (profile, roots) in DECLOAKING {
-        let (mut sim, _, e, _) = scene_with(world_with(content(profile, None)), "fx_cloaker", 3000);
-        let db = sim.content().unwrap().clone();
-        let id = sim.spawn_def(db.key("fx_cloaker_plain").unwrap(), PlayerId(1), v(0, 100), AHEAD).unwrap();
-        sim.units.get_mut(e).unwrap().pos = v(300, 100);
-        // In Roots it spawns engaging (this content's device reads stepSize 0).
-        let ev = run(&mut sim, &if roots { vec![] } else { vec![cloak(1, id, true)] }, 20);
-        assert!(matches!(sim.specials.cloak_state(id), Some(CloakState::Engaging(_))), "{profile:?}");
-        assert_eq!(!fired_by(&ev, id).is_empty(), roots, "{profile:?}: engaging");
-        assert!(cloaks_fully(&mut sim, id), "{profile:?}");
-        let ev = run(&mut sim, &[], 60);
-        assert!(fired_by(&ev, id).is_empty(), "{profile:?}: fully cloaked");
-        let ev = run(&mut sim, &[cloak(1, id, false)], 20);
-        assert!(matches!(sim.specials.cloak_state(id), Some(CloakState::Disengaging(_))), "{profile:?}");
-        assert_eq!(!fired_by(&ev, id).is_empty(), roots, "{profile:?}: disengaging");
+        for ordered in [true, false] {
+            let fires = roots && ordered;
+            // In this content an attack order decloaks nothing.
+            let (mut sim, _, e, _) = scene_with(world_with(content(profile, None)), "fx_cloaker", 3000);
+            let db = sim.content().unwrap().clone();
+            let id = sim.spawn_def(db.key("fx_cloaker_plain").unwrap(), PlayerId(1), v(0, 100), AHEAD).unwrap();
+            sim.units.get_mut(e).unwrap().pos = v(300, 100);
+            let mut orders = if ordered { vec![order(Order::Attack { units: vec![id], target: e })] } else { vec![] };
+            // In Roots it spawns engaging (this content's device reads stepSize 0).
+            orders.extend((!roots).then(|| cloak(1, id, true)));
+            let ev = run(&mut sim, &orders, 20);
+            assert!(matches!(sim.specials.cloak_state(id), Some(CloakState::Engaging(_))), "{profile:?}");
+            assert_eq!(!fired_by(&ev, id).is_empty(), fires, "{profile:?}, ordered {ordered}: engaging");
+            assert!(cloaks_fully(&mut sim, id), "{profile:?}");
+            let ev = run(&mut sim, &[], 60);
+            assert!(fired_by(&ev, id).is_empty(), "{profile:?}, ordered {ordered}: fully cloaked");
+            let ev = run(&mut sim, &[cloak(1, id, false)], 20);
+            assert!(matches!(sim.specials.cloak_state(id), Some(CloakState::Disengaging(_))), "{profile:?}");
+            assert_eq!(!fired_by(&ev, id).is_empty(), fires, "{profile:?}, ordered {ordered}: disengaging");
+        }
     }
 }
 
@@ -160,16 +166,17 @@ fn an_attack_order_decloaks_a_cloaked_craft_except_the_roots_fire_from_cloak_cla
         (Profile::Fo4, Some(FIRES_FROM_CLOAK), false),
     ] {
         for switch in [true, false] {
-            let (mut sim, _, e, _) = scene_with(world_with(content_decloaking(profile, class, switch)), "fx_cloaker", 500);
+            let (mut sim, _, e, _) = scene_with(world_with(content_decloaking(profile, class, switch)), "fx_cloaker", 3000);
             let db = sim.content().unwrap().clone();
             let attack = |id| Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![id], target: e }) };
             let expect = decloaks && switch;
-            // Fully cloaked, then ordered.
+            // Fully cloaked, then ordered. The enemy comes near only then: a Roots craft would fight it while it cloaks.
             let id = sim.spawn_def(db.key("fx_cloaker_plain").unwrap(), PlayerId(1), v(0, 100), AHEAD).unwrap();
             if profile != Profile::Fo4 {
                 run(&mut sim, &[cloak(1, id, true)], 1);
             }
             assert!(cloaks_fully(&mut sim, id), "{profile:?} {class:?}");
+            sim.units.get_mut(e).unwrap().pos = v(500, 0);
             run(&mut sim, &[attack(id)], 1);
             assert_eq!(matches!(sim.specials.cloak_state(id), Some(CloakState::Disengaging(_))), expect, "{profile:?} {class:?} {switch}: ordered while cloaked");
             // Ordered while engaging: cloaks, then decloaks on the next tick.
@@ -198,13 +205,15 @@ const DECLOAKING: [(Profile, bool); 4] = [(Profile::Sta2Classic, false), (Profil
 
 /// A fully cloaked craft of seat 1 at the origin and an enemy `gap` ahead of it.
 fn cloaked_before_an_enemy(profile: Profile, gap: i32) -> (Sim, EntityId, EntityId) {
-    let (mut sim, _, enemy, _) = scene_with(world_with(content_decloaking(profile, None, true)), "fx_cloaker", gap);
+    // Out of reach while the craft cloaks: a Roots craft would fight it until the cloak is full.
+    let (mut sim, _, enemy, _) = scene_with(world_with(content_decloaking(profile, None, true)), "fx_cloaker", 3000);
     let key = sim.content().unwrap().key("fx_cloaker_plain").unwrap();
     let craft = sim.spawn_def(key, PlayerId(1), v(0, 100), AHEAD).unwrap();
     if profile != Profile::Fo4 {
         run(&mut sim, &[cloak(1, craft, true)], 1);
     }
     assert!(cloaks_fully(&mut sim, craft), "{profile:?}");
+    sim.units.get_mut(enemy).unwrap().pos = v(gap, 0);
     (sim, craft, enemy)
 }
 
@@ -287,22 +296,57 @@ fn a_roots_attack_without_an_enemy_decloaks() {
     }
 }
 
-/// An idle craft under a full cloak turns on the enemy that hit it, not on one that hit an ally.
+/// Without an attack order a craft can cloak in front of an enemy, also one that fires at it: what it
+/// fights on the way there is no attack that would decloak it. It stays cloaked.
 #[test]
-fn a_cloaked_craft_hit_while_idle_turns_on_the_attacker() {
+fn a_craft_without_an_order_cloaks_before_an_enemy_and_stays_cloaked() {
     for (profile, _) in DECLOAKING {
-        for own in [true, false] {
+        for fires in [false, true] {
+            let (mut sim, _, enemy, _) = scene_with(world_with(content_decloaking(profile, None, true)), "fx_cloaker", 500);
+            let key = sim.content().unwrap().key("fx_cloaker_plain").unwrap();
+            let craft = sim.spawn_def(key, PlayerId(1), v(0, 100), AHEAD).unwrap();
+            if !fires {
+                assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Weapons(enemy, false)));
+            }
+            let attack = Command { player: PlayerId(2), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![enemy], target: craft }) };
+            // In Roots it engages as it is built, elsewhere by the order.
+            let mut orders = vec![attack];
+            orders.extend((profile != Profile::Fo4).then(|| cloak(1, craft, true)));
+            let mut hit = false;
+            for tick in 0..31 {
+                run(&mut sim, if tick == 0 { &orders } else { &[] }, 1);
+                hit |= sim.engagement.hit_of(craft).is_some();
+                assert_eq!(sim.weapons.attack_of(craft), None, "{profile:?}, fires {fires}, tick {tick}");
+            }
+            assert_eq!(hit, fires, "{profile:?}: the enemy hits it while it cloaks");
+            assert_eq!(sim.specials.cloak_state(craft), Some(CloakState::Cloaked), "{profile:?}, fires {fires}");
+            for tick in 0..300 {
+                run(&mut sim, &[], 1);
+                assert!(!shows_itself(&sim, craft), "{profile:?}, fires {fires}, {tick} ticks later");
+            }
+        }
+    }
+}
+
+/// An idle craft under a full cloak turns on the enemy that hit it, not on one that hit an ally, also when both were hit.
+#[test]
+fn a_cloaked_craft_hit_while_idle_turns_on_its_own_attacker() {
+    for (profile, _) in DECLOAKING {
+        for (own, allys) in [(true, false), (false, true), (true, true)] {
             let (mut sim, craft, enemy) = cloaked_before_an_enemy(profile, 500);
+            // The ally has the lower id, so it is looked at first.
             let ally = sim.units.iter().find(|u| u.owner == PlayerId(3)).unwrap().id;
-            let hit = SimEvent::Hit {
-                target: if own { craft } else { ally }, by: enemy, weapon: sta_content::ContentKey::NONE, facing: 0,
-                shield: Fixed::ONE, hull: Fixed::ZERO, at: Vec3::ZERO,
-            };
-            let clock = sim.clock;
+            assert!(ally < craft);
             let db = sim.content().unwrap().clone();
-            sim.engagement.record(Some(&db), clock, &[hit]);
+            let other = sim.spawn_def(db.key("fx_frigate").unwrap(), PlayerId(2), v(400, 300), AHEAD).unwrap();
+            let hit = |target, by| SimEvent::Hit {
+                target, by, weapon: sta_content::ContentKey::NONE, facing: 0, shield: Fixed::ONE, hull: Fixed::ZERO, at: Vec3::ZERO,
+            };
+            let hits: Vec<SimEvent> = [own.then(|| hit(craft, enemy)), allys.then(|| hit(ally, other))].into_iter().flatten().collect();
+            let clock = sim.clock;
+            sim.engagement.record(Some(&db), clock, &hits);
             sim.assist_idle();
-            assert_eq!(sim.weapons.attack_of(craft), own.then_some(enemy), "{profile:?}, itself {own}");
+            assert_eq!(sim.weapons.attack_of(craft), own.then_some(enemy), "{profile:?}, itself {own}, the ally {allys}");
         }
     }
 }
@@ -323,13 +367,14 @@ fn an_attack_order_decloaks_with_the_cloak_fire_switch_on() {
         for u in base.units().cloned() {
             b = b.unit(u);
         }
-        let (mut sim, _, enemy, _) = scene_with(world_with(Arc::new(b.build().unwrap())), "fx_cloaker", 500);
+        let (mut sim, _, enemy, _) = scene_with(world_with(Arc::new(b.build().unwrap())), "fx_cloaker", 3000);
         let key = sim.content().unwrap().key("fx_cloaker_plain").unwrap();
         let craft = sim.spawn_def(key, PlayerId(1), v(0, 100), AHEAD).unwrap();
         if profile != Profile::Fo4 {
             run(&mut sim, &[cloak(1, craft, true)], 1);
         }
         assert!(cloaks_fully(&mut sim, craft), "{profile:?}");
+        sim.units.get_mut(enemy).unwrap().pos = v(500, 0);
         run(&mut sim, &[order(Order::Attack { units: vec![craft], target: enemy })], 1);
         assert!(shows_itself(&sim, craft), "{profile:?}");
     }

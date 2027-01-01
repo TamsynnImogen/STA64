@@ -328,8 +328,8 @@ pub struct Specials {
     /// The crew reload factor of each slowed unit, ascending id (`Sim::crew_weapon_delays`). Set by
     /// the sim at the start of each tick; not state of its own (neither hashed nor saved).
     crew_delay: Vec<(EntityId, Fixed)>,
-    /// The craft a cloak enhancer covers, ascending ([`Specials::cloak_enhanced`]), for the orders of
-    /// this tick. Set by the sim before them; not state of its own (neither hashed nor saved).
+    /// The craft a cloak enhancer covers, ascending ([`Specials::cloak_enhanced`]), for the orders and
+    /// the fights of this tick. Set by the sim before them; not state of its own (neither hashed nor saved).
     enhanced_for_orders: Vec<EntityId>,
     /// The units ordnance passes through, ascending id: the replacement results still warping in
     /// ([`crate::warp_in`]). Set by the sim before each tick's combat; not state of its own
@@ -387,6 +387,17 @@ impl Specials {
     /// off besides.
     pub(crate) fn cloak_only_weapon_hold(&self, db: &ContentDb, id: EntityId, def: &sta_content::UnitDef, subsystems: &crate::combat::damage::Subsystems) -> bool {
         self.muted.get(id).is_some() && !Self::weapons_out(db, id, def, subsystems)
+    }
+
+    /// The cloak of `id` engages or disengages and leaves the weapons on all the same
+    /// ([`cloak_rules::only_a_full_cloak_holds_the_weapons`]), with no cloak enhancer near. Such a craft carries out its
+    /// attack order, but of its own accord it neither fires (measured in Roots while the cloak engages) nor takes up an
+    /// attack (the engine's idle routine asks for any cloak state there; read from the executable, static).
+    pub(crate) fn fights_on_orders_only(&self, db: &ContentDb, id: EntityId) -> bool {
+        cloak_rules::only_a_full_cloak_holds_the_weapons(db.profile())
+            && self.muted.get(id).is_some()
+            && matches!(self.cloak.get(id), Some(CloakState::Engaging(_) | CloakState::Disengaging(_)))
+            && self.enhanced_for_orders.binary_search(&id).is_err()
     }
 
     /// A mine's target search skips the unit for its cloak ([`cloak_rules::mines_skip_a_changing_cloak`]).

@@ -1,7 +1,8 @@
 # An attack order decloaks ships (fix/attack-order-decloaks)
 
 - [ ] Roots: a fully cloaked ship ordered to attack a point stays cloaked. The original decloaks there and fires at an enemy near the point (measured once). `Job::AttackPoint` in `sta_sim` `orders/mod.rs` sets no attack that `attack_decloaks` in `specials/mod.rs` could see; next: read what the original does with the range to a point, then add it there with a test.
-- [?] Roots: a ship with an ordinary cloaking device attacks while its cloak engages. The executable holds its weapons only under the full cloak (static), and STA64 does the same; only the disengage was measured. Give a cloak order to a ship that is firing and watch whether it fires until the cloak is full.
+- [?] Stock Armada II: a member of a fleet that is not its leader seems not to close in by itself at medium movement autonomy, and then decloaks on an attack order at any distance (read from the executable, static). STA64 lets every ship close in under its cloak. Order a cloaked fleet to attack from afar and watch where each ship decloaks.
+- [ ] Armada II family: in the last stretch of the weapon range (between the distance where a ship stops closing in and the range itself) the original decloaks even with a planet in the line; STA64 waits there until the line is clear. `closed_in_under_cloak` in `sta_sim` `specials/mod.rs` would need the stop distance of `movement/approach.rs`. Next: share that distance, or accept the difference.
 
 ## Follow-ups from the computer matches
 
