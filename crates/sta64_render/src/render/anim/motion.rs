@@ -191,7 +191,7 @@ pub(super) fn follow_units(
     let new_game = motions.game.replace(link.game()) != Some(link.game());
     if new_game {
         motions.units.clear();
-        motions.match_start = now - f64::from(view.tick) / f64::from(TICK_HZ);
+        motions.match_start = now - view.tick as f64 / TICK_HZ as f64;
     }
     // What the client finds in a match that is already on (a loaded save, a late join) is taken to have been so since
     // the match began: nothing opens or shuts again at its first frame.
