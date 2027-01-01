@@ -93,7 +93,7 @@ pub struct SimLink {
     /// A save keeps them with the client's state, so a load applies them on the next tick as the
     /// uninterrupted game would (UI-55).
     in_flight: Vec<Command>,
-    /// The race of each seat the match was set up with.
+    /// [`SimLink::seat_races`].
     seat_races: Vec<String>,
 }
 
@@ -130,7 +130,8 @@ impl SimLink {
         self
     }
 
-    /// The race of each seat the match was set up with; empty for a link without a setup (the menu scene, a bench).
+    /// The race of each seat the match was set up with; empty in a campaign mission, whose
+    /// seats get no default start, and for a link without a setup (the menu scene, a bench).
     pub fn seat_races(&self) -> &[String] {
         &self.seat_races
     }
