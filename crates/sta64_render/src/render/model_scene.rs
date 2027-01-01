@@ -553,7 +553,7 @@ fn spawn_sprite_node(ctx: &mut SpawnCtx, id: &str, parent: Entity, quad: &Sprite
         stats.unknown_sprite_nodes.push(format!("{id} (sprite {})", sta_assets::a2fmt::spr::written_name(&def.sprite)));
         return None;
     };
-    let blend = spr_anim::sprite_blend(&sprite.material);
+    let blend = ctx.textures.node_blend(&sprite.material, &sprite.texture);
     let texture = ctx.textures.sprite(&sprite.texture, blend);
     if texture.is_none() {
         stats.missing_textures.push(sprite.texture.clone());
@@ -2044,6 +2044,54 @@ mod tests {
             for n in ["engines", "life"] {
                 assert_eq!(seen.get(n), state, "{damage:?}: {n}");
             }
+        }
+    }
+
+    /// A sprite node under `default` is solid in the Armada II family and cut at half alpha elsewhere; a DDS under
+    /// `@skip` keeps its keyed texels clear where the game takes the colour.
+    #[test]
+    fn a_default_sprite_node_is_solid_in_the_armada_two_family() {
+        use bevy::ecs::world::CommandQueue;
+        use bevy::image::CompressedImageFormats;
+        let table = SpriteTable::parse(
+            b"sprite_table\n@tmaterial=default\nplate tex 0 0 4 4\nholed holed 0 0 4 4\n@sprite_node Bare plate const (1,1) (1,1,1)\n@sprite_node Keyed holed const (1,1) (1,1,1)\n",
+        );
+        let cut = AlphaMode::Mask(0.5);
+        for (profile, bare, keyed) in [
+            ("sta2-classic", AlphaMode::Opaque, AlphaMode::Opaque), ("fo3", AlphaMode::Opaque, AlphaMode::Opaque),
+            ("fleetops4", AlphaMode::Opaque, cut), ("fo4", AlphaMode::Opaque, cut), ("sta1-classic", cut, cut), ("native", cut, cut),
+        ] {
+            let root_dir = std::env::temp_dir().join(format!("sta64-node-default-{profile}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root_dir);
+            let data = root_dir.join("Data");
+            std::fs::create_dir_all(data.join("sprites")).unwrap();
+            std::fs::create_dir_all(data.join("textures")).unwrap();
+            std::fs::write(data.join("manifest.toml"), format!("[mod]\nid = \"node\"\nname = \"Node\"\nversion = \"1.0.0\"\nprofile = \"{profile}\"\n")).unwrap();
+            std::fs::write(data.join("sprites/sprites.spr"), "sprite_table\n@skip=(0,0,0)\nholed holed 0 0 4 4\n").unwrap();
+            std::fs::write(data.join("textures/holed.dds"), b"DDS ").unwrap();
+            let vfs = sta_vfs::Vfs::mount_install(&root_dir, None).unwrap();
+            let (mut meshes, mut materials, mut images) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default(), Assets::<Image>::default());
+            let mut cache = crate::render::textures::TextureCache::default();
+            let mut world = World::new();
+            let root = world.spawn((Transform::IDENTITY, Visibility::default())).id();
+            let mut queue = CommandQueue::default();
+            {
+                let mut commands = Commands::new(&mut queue, &world);
+                let mut ctx = SpawnCtx {
+                    commands: &mut commands, meshes: &mut meshes, materials: &mut materials,
+                    textures: Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::NONE },
+                    team: Color::WHITE, borg: false, sprites: &table, damage: crate::render::model_scene::DamageNodes::LeftOut,
+                    normal_maps: false, parts: None, model_key: "node".into(), unlit: false,
+                    scale: 1.0, diffuse_tint: false,
+                };
+                assert!(spawn_planet_nimbus(&mut ctx, "bare", root) && spawn_planet_nimbus(&mut ctx, "keyed", root));
+            }
+            queue.apply(&mut world);
+            let mut q = world.query::<(&SpriteFx, &MeshMaterial3d<StandardMaterial>)>();
+            let drawn: std::collections::BTreeMap<String, AlphaMode> =
+                q.iter(&world).map(|(fx, m)| (fx.sprite.clone(), materials.get(&m.0).unwrap().alpha_mode)).collect();
+            assert_eq!((drawn["plate"], drawn["holed"]), (bare, keyed), "{profile}");
+            std::fs::remove_dir_all(root_dir).unwrap();
         }
     }
 }

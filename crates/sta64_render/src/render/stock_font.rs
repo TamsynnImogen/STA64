@@ -14,7 +14,9 @@
 //!   own scale per axis against the 1600x1200 space and `i` the font's index in the loaded
 //!   list (not the index among all four tiers: a missing size shifts the later ones down).
 //!   Measured on two frames of different aspect; the index rule measured on one frame.
-//! - The pen advances by the scaled glyph width rounded up to a whole pixel. Measured.
+//! - The pen advances by the scaled glyph width as it is ([`Pen::Float`]): the sum over a line is not rounded.
+//!   Measured on Armada II at two widths between the tiers; at a tier's own width, and in Roots, every advance is
+//!   whole by itself. Armada I: STA64 rounds each advance up ([`Pen::RoundedUp`]); not measured.
 //! - Glyph texels are sampled nearest only when the chosen size equals the target, linear
 //!   otherwise (clamp to edge). Measured in one frame, matching the executable (static).
 //! - No drop shadow on HUD readouts. Measured on two frames.
@@ -61,6 +63,17 @@ pub const ARMADA1_TITLE_FONT: &str = "title";
 /// The width of Armada I's base screen, which its glyph scale is counted from. Same grade.
 pub const ARMADA1_BASE_WIDTH: f32 = 640.0;
 
+/// How a line of sprite text advances from glyph to glyph, and where its lines start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pen {
+    /// Text without a stock rule: by the exact scaled width, lines wherever their alignment puts them.
+    Plain,
+    /// Stock HUD text: by the exact scaled width, each line starting on a whole pixel.
+    Float,
+    /// As [`Float`](Self::Float), with each glyph's advance rounded up to a whole pixel.
+    RoundedUp,
+}
+
 /// Which engine's font setup a mounted install runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FontRule {
@@ -99,6 +112,14 @@ impl FontRule {
         match self {
             FontRule::Armada1 => Some(ARMADA1_TITLE_FONT),
             FontRule::Stock | FontRule::Roots => None,
+        }
+    }
+
+    /// How this rule's texts advance (see the module doc).
+    pub const fn pen(self) -> Pen {
+        match self {
+            FontRule::Stock | FontRule::Roots => Pen::Float,
+            FontRule::Armada1 => Pen::RoundedUp,
         }
     }
 

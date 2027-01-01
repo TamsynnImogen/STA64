@@ -617,6 +617,13 @@ before the next one. Build items try `b_` plus their model's base name, then the
 share one generic id. The ids STA64 has verified are listed in
 [GUI_BUTTON_SPRITES.md](https://github.com/TamsynnImogen/STA64/blob/main/docs/GUI_BUTTON_SPRITES.md).
 
+A button or panel picture whose sprite names an `@animation` that moves its
+rectangle (`offset`, `u_offset`, `v_offset`) plays it, looping. Each step lasts
+the animation's length divided by its keys, and all such pictures and the rank
+icons keep the same phase. In the original games' content the time is game time:
+it follows the game speed and stands while the game is paused; in a mod on
+STA64's own (native) profile it is real time. Colour and `draw` animations are not played on these pictures.
+
 A button or panel picture under the `default` sprite material ignores the alpha
 of its picture in all the original games: it covers its whole rectangle. The same
 goes for an entry without `@tmaterial`, and, except in Armada I, for `opaque`.

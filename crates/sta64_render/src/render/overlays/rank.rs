@@ -7,7 +7,8 @@
 //! - **Place.** 16 by 16, its corner [`OFFSET`] from the top left corner of the unit's box, in camera pixels.
 //! - **Art.** The install's global GUI sprite table has one entry per rank ([`SPRITE`]), read at run time; a rank without
 //!   one has no icon. An entry that names an animation plays it (read from the executables, static), at the table's
-//!   own length on the sprites' clock; the pace in the running original is not settled.
+//!   own length on the sprites' clock, as every interface picture does ([`gui_sprites`], whose pace and phase are
+//!   measured on buttons).
 //!
 //! Stock Armada II and Armada I have no ranks (static). The icons lie under the HUD's panels, and there are none
 //! while a cineractive runs (our choices, as for the system icons).

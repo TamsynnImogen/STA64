@@ -237,8 +237,12 @@ sprite table, the same way in every game and look:
   The same holds for an additive part of a model, on a sky model as well.
 - `alpha`, `wormhole`, `atmosphere`: laid over what is behind by the picture's alpha.
 - `translucent`: laid over at a fixed half, whatever the picture's alpha.
-- `alphathreshold` and `default`: cut out at half alpha. A picture without an
-  alpha channel covers what is behind.
+- `alphathreshold`: cut out at half alpha. A picture without an alpha channel
+  covers what is behind.
+- `default` on a sprite node of a model: in the Armada II, Fleet Operations and
+  Roots profiles solid, the picture's alpha changes nothing (in
+  Fleet Operations 4 and Roots a DDS under `@skip` still loses its keyed
+  pixels). In Armada I, a mod on STA64's own (native) profile, and on particles and shots it is cut out like `alphathreshold`.
 - `opaque` and any other name: solid. It covers what is behind, and the
   picture's alpha changes nothing.
 

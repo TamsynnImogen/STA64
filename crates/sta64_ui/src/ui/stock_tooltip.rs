@@ -77,7 +77,7 @@ use bevy::window::PrimaryWindow;
 use super::notices::{TipBox, TipText, tip_style};
 use crate::shared::ui_profile::UiProfile;
 use crate::render::sprite_font::{Align, SpriteFonts, SpriteText, SpriteTextStyle, stock_tip};
-use crate::render::stock_font::{FontRule, STOCK_SPACE, StockRole, StockTextCanvas};
+use crate::render::stock_font::{FontRule, Pen, STOCK_SPACE, StockRole, StockTextCanvas};
 use super::theme::Theme;
 use crate::shared::mounted::Mounted;
 
@@ -182,7 +182,7 @@ pub fn measure_wrapped(fonts: &SpriteFonts, canvas: &StockTextCanvas, px: f32, t
         return None;
     }
     let hud = canvas.0?.hud;
-    let lay = font.font.layout_block_xy(text, scale, true, Some(wrap_units * hud.x / STOCK_SPACE.x * px), Align::Left);
+    let lay = font.font.layout_block_xy(text, scale, fonts.rule.map_or(Pen::Float, FontRule::pen), Some(wrap_units * hud.x / STOCK_SPACE.x * px), Align::Left);
     Some(Vec2::new(lay.width, lay.height))
 }
 
