@@ -145,8 +145,8 @@ impl Sim {
         let goal_rule = self.follower_obstacles();
         let gates = if goal_rule.is_some() { self.paired_gates() } else { Vec::new() };
         let leaders_idle: Vec<bool> = self.groups.groups.iter().map(|g| self.leader_idle(g.leader)).collect();
-        // A group routed cloaked keeps its slots out of the nebulae that switch cloaks off too.
-        let cloaked: Vec<bool> = self.groups.groups.iter().map(|g| keep_out.is_some() && self.any_cloaked(g.members.iter().map(|m| m.entity))).collect();
+        // A group keeps its slots out of the nebulae that would end a member's cloak or tow too.
+        let keeps: Vec<crate::nav::Keeps> = self.groups.groups.iter().map(|g| if keep_out.is_some() { self.keeps_among(g.members.iter().map(|m| m.entity)) } else { Default::default() }).collect();
         let mut steered = Vec::new();
         // The followers short of a slot that no longer moves, for the stuck-order watch.
         let mut waiting = Vec::new();
@@ -157,7 +157,7 @@ impl Sim {
         let near_limit = rules.stuck_near_seconds.saturating_mul(TICK_HZ).max(1);
         let arrive_floor = crate::kinematics::arrive_distance();
 
-        for ((g, &leader_idle), &cloaked) in self.groups.groups.iter_mut().zip(&leaders_idle).zip(&cloaked) {
+        for ((g, &leader_idle), &keeps) in self.groups.groups.iter_mut().zip(&leaders_idle).zip(&keeps) {
             if g.mode != MoveMode::Formation {
                 continue;
             }
@@ -205,7 +205,7 @@ impl Sim {
                 };
                 let slot_point = if let Some(k) = &keep_out && in_transit {
                     let hull = content.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius);
-                    let point = if k.keeps_out(slot_point, leader_anchor, cloaked) { leader_anchor } else { slot_point };
+                    let point = if k.keeps_out(slot_point, leader_anchor, keeps) { leader_anchor } else { slot_point };
                     k.clear_black_holes(point, leader_anchor, hull)
                 } else {
                     slot_point
