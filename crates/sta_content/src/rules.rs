@@ -525,9 +525,20 @@ pub struct OverviewCfg {
     /// (read from the Armada II executable, static; the values are read from data).
     pub deep_combat_floor: Option<Fixed>,
     pub deep_combat_ceiling: Option<Fixed>,
-    /// `GRID_FX_MAX_SIZE`: the order-point square is a quarter of it on each side of the point (read from the
-    /// executable, static; the value is read from data).
+    /// `GRID_FX_MAX_SIZE`: the order-point square is a quarter of it on each side of the point, and the order
+    /// ring starts at this size (read from the executables, static; the value is read from data).
     pub grid_fx_max_size: Option<Fixed>,
+    /// `GRID_FX_MIN_SIZE`: the order ring goes once it is smaller than this (read from the executables, static).
+    pub grid_fx_min_size: Option<Fixed>,
+    /// `GRID_FX_GROWTH_RATE`: the factor of one step of the order ring's size (read from the executables, static).
+    /// Kept only between 0 and 1: STA64's own guard, since a ring that does not shrink would never go.
+    pub grid_fx_growth_rate: Option<Fixed>,
+    /// `GRID_FX_GROWTH_INTERVAL`: the seconds of real time that pass before the order ring's next step (read from
+    /// the executables, static).
+    pub grid_fx_growth_interval: Option<Fixed>,
+    /// `GRID_FX_ROTATION_SPEED`: the order ring's turn, in radians at its start size (read from the executables,
+    /// static).
+    pub grid_fx_rotation_speed: Option<Fixed>,
 }
 
 impl OverviewCfg {
@@ -635,6 +646,10 @@ impl OverviewCfg {
             deep_combat_floor: quiet("DEEP_SPACE_SHIP_COMBAT_FLOOR"),
             deep_combat_ceiling: quiet("DEEP_SPACE_SHIP_COMBAT_CEILING"),
             grid_fx_max_size: number("GRID_FX_MAX_SIZE", warnings).filter(|v| *v > Fixed::ZERO),
+            grid_fx_min_size: number("GRID_FX_MIN_SIZE", warnings).filter(|v| *v > Fixed::ZERO),
+            grid_fx_growth_rate: number("GRID_FX_GROWTH_RATE", warnings).filter(|v| *v > Fixed::ZERO && *v < Fixed::ONE),
+            grid_fx_growth_interval: number("GRID_FX_GROWTH_INTERVAL", warnings).filter(|v| *v >= Fixed::ZERO),
+            grid_fx_rotation_speed: number("GRID_FX_ROTATION_SPEED", warnings),
         }
     }
 }
@@ -3815,6 +3830,12 @@ mod overview_cfg_tests {
         let (c, w) = parse("int cfgTACTICAL_WHERE_MODE = 1;\nfloat SHIP_COMBAT_FLOOR = -20.0;\nfloat SHIP_COMBAT_CEILING = 30.0;\nfloat GRID_FX_MAX_SIZE = 12.0;\n");
         assert_eq!((c.where_mode(), c.height_bounds(), w), (1, (-20.0, 30.0), 0));
         assert_eq!(c.grid_fx_max_size, Some(Fixed::from_int(12)));
+        // The order ring's entries; a growth rate that would not shrink the ring is not taken.
+        let (c, w) = parse("float GRID_FX_MIN_SIZE = 3.0;\nfloat GRID_FX_GROWTH_RATE = 0.5;\nfloat GRID_FX_GROWTH_INTERVAL = 2.0;\nfloat GRID_FX_ROTATION_SPEED = -4.0;\n");
+        assert_eq!((c.grid_fx_min_size, c.grid_fx_growth_interval, w), (Some(Fixed::from_int(3)), Some(Fixed::from_int(2)), 0));
+        assert_eq!((c.grid_fx_growth_rate, c.grid_fx_rotation_speed), (Some(Fixed::from_f64(0.5)), Some(Fixed::from_int(-4))));
+        assert_eq!(parse("float GRID_FX_GROWTH_RATE = 1.5;\n").0.grid_fx_growth_rate, None);
+        assert_eq!(parse("float GRID_FX_GROWTH_RATE = later;\n").1, 1);
         assert_eq!(parse("int cfgTACTICAL_WHERE_MODE = soon;\n").1, 1);
     }
 

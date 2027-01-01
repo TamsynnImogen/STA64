@@ -1,0 +1,5 @@
+file = "RTS_CFG.h"
+entry = "GRID_FX_ROTATION_SPEED"
+status = "yes"
+note = "The order ring's turn in radians at its start size; the turn shrinks with the ring. An absent entry takes the executables' own default."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
