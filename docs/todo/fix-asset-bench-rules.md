@@ -1,4 +1,4 @@
-# Measured picture rules: interface animation, letter advance, level files, world sprites (PR #NNNN)
+# Measured picture rules: interface animation, letter advance, level files, world sprites (PR #3042)
 
 - [ ] [A2 FO3 FO4 Roots] While an object fades near the camera the original blends all its materials by their alpha, `default` and `alphathreshold` sprites too, and draws no bump maps (measured in Armada II; Roots showed no fade at the same distance). STA64 does not follow (`render/model_scene.rs`).
 - [ ] [A1] `default` on a sprite node of a model is solid by a static reading; STA64 cuts it at half alpha. No installed sprite node under it has an alpha channel (`textures::rules::node_default_is_solid`).

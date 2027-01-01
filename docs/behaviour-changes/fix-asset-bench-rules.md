@@ -1,4 +1,4 @@
-# PR #NNNN: Measured picture rules: interface animation, letter advance, level files, world sprites
+# PR #3042: Measured picture rules: interface animation, letter advance, level files, world sprites
 
 Evidence grade: measured (Armada II and Roots) and read from the executables, static; per row below.
 
