@@ -575,7 +575,11 @@ The race ODF's `interfaceSprites` selects a sprite table (and its includes,
 through the layered files). A name that both the race's table and the mount's
 global GUI sprite table define comes from the race's table, as in the original
 games (Armada I as well as the Armada II family, Fleet Operations and Roots);
-the global table supplies the names the race's table lacks. (One exception,
+the global table supplies the names the race's table lacks. Names are compared
+as they are written, number included: where the HUD asks for picture 0 of a
+name, an entry `my_art.0` in either table comes before a plain `my_art` in
+either, so the global table's `my_art.0` beats the race's plain `my_art`.
+Define `my_art.0` in the race's table too. (One exception,
 as in the original: the icons of Armada I's three resource readouts take the
 global table's definition first. And three places still read the global table
 only in STA64: the objectives panel, the bridge scene and the marks drawn in
