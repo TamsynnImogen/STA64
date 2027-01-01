@@ -541,16 +541,21 @@ fn engine_model_sphere_counts_cloud_emitter_boxes_and_ignores_spray_and_beam() {
 
     let table = SpriteTable::parse(
         b"sprite_table\n\
+          dot tex 0 0 1 1\n\
+          @sprite_node puff dot const (1,1) (1,1,1)\n\
           @emitter cld\n\
           type=cloud\n\
+          sprite=puff\n\
           cloud_radius=15\n\
           @end_emitter\n\
           @emitter spr\n\
           type=spray\n\
+          sprite=puff\n\
           cloud_radius=999\n\
           @end_emitter\n\
           @emitter bm\n\
           type=beam\n\
+          sprite=puff\n\
           cloud_radius=999\n\
           @end_emitter\n",
     );
