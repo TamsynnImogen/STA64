@@ -29,6 +29,34 @@ fn an_attack_order_decloaks_the_roots_ships_but_one_class() {
     assert!(stay.len() < checked && classes == BTreeSet::from([Some(FIRES_FROM_CLOAK)]), "of {checked}: {stay:?}");
 }
 
+/// With Fleet Operations' own device (`cloakingdeviceimp`) a ship drops its cloak for an attack order when the device
+/// holds its weapons, and keeps it when it leaves them on (`disableWeapons = 0`) (read from the hooks, static).
+#[test]
+fn an_attack_order_decloaks_ships_whose_fleet_operations_device_holds_the_weapons() {
+    let Some(vfs) = sta_testkit::install_with_mod(Kind::Any).and_then(|found| found.mount()) else { return };
+    let (index, _) = OdfIndex::build(&vfs);
+    let db = Arc::new(ContentDb::load(&vfs, &index).unwrap().0);
+    let (mut checked, mut wrong) = (0, Vec::new());
+    for def in db.units().filter(|def| def.movement.max_speed > Fixed::ZERO && def.stats.avoidance_class != Some(FIRES_FROM_CLOAK)) {
+        let weapons: Vec<_> = def.hardpoints.iter().filter_map(|h| db.weapon(h.weapon.key)).collect();
+        // A second device beside it may change what the first does.
+        let devices: Vec<_> = weapons.iter().filter(|w| w.class.0.starts_with("cloakingdevice") || w.class.0 == "phasecloakdevice").collect();
+        let [device] = devices[..] else { continue };
+        if device.class.0 != "cloakingdeviceimp" || !weapons.iter().any(|w| sta_sim::combat::weapons::attacks_units(w) && w.damage > Fixed::ZERO) {
+            continue;
+        }
+        let Some(stays) = stays_cloaked(&db, def.key) else { continue };
+        checked += 1;
+        if stays == device.disable_weapons {
+            wrong.push((def.odf.clone(), stays));
+        }
+    }
+    if checked == 0 {
+        return sta_testkit::skip("the install has no armed ship with a Fleet Operations cloak");
+    }
+    assert!(wrong.is_empty(), "of {checked}: {wrong:?}");
+}
+
 /// Ordered to attack from three and a half ranges away, every ship flies in under its cloak and starts to drop it at
 /// weapon range between the hulls, one radius of the other ship earlier. Stock ships fire once the cloak is gone, Roots
 /// ships while it goes: where they would without a cloak. (Measured on both games with one ship each.)
@@ -149,19 +177,25 @@ fn cloaked_after_an_attack_order(kind: Kind, profile: Profile) -> Option<(usize,
     let (db, ships) = cloaking_ships(kind, profile)?;
     let (mut checked, mut stay) = (0, Vec::new());
     for key in ships {
-        let Some((mut sim, ship, _)) = before_an_enemy(&db, key, 600, true) else { continue };
-        // Long enough for a ship with a short range to close in under its cloak.
-        for _ in 0..30 * TICK_HZ {
-            if !cloaked(&sim, ship) {
-                break;
-            }
-            sim.step(&[]);
-        }
+        let Some(stays) = stays_cloaked(&db, key) else { continue };
         checked += 1;
-        if cloaked(&sim, ship) {
+        if stays {
             let def = db.unit(key).unwrap();
             stay.push((def.odf.clone(), def.stats.avoidance_class));
         }
     }
     Some((checked, stay))
+}
+
+/// Whether a ship of `key` is still cloaked after a player's attack order on a near target. `None`: it cannot cloak.
+fn stays_cloaked(db: &Arc<ContentDb>, key: ContentKey) -> Option<bool> {
+    let (mut sim, ship, _) = before_an_enemy(db, key, 600, true)?;
+    // Long enough for a ship with a short range to close in under its cloak.
+    for _ in 0..30 * TICK_HZ {
+        if !cloaked(&sim, ship) {
+            break;
+        }
+        sim.step(&[]);
+    }
+    Some(cloaked(&sim, ship))
 }
