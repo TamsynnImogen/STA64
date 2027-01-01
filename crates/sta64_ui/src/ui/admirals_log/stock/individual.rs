@@ -17,7 +17,7 @@ use sta_content::admirals_log::individual::{
 };
 
 use super::*;
-use crate::ui::admirals_log::report::{BattleRow, ShipEnd, ShipEntry, change_label, clock};
+use crate::ui::admirals_log::report::{BattleRow, SALVAGED_LABEL, ShipEnd, ShipEntry, change_label, clock, taken_label};
 use crate::ui::admirals_log::Step;
 
 /// What a screen reports back: the list's scroll range and its window height.
@@ -196,6 +196,14 @@ fn ship_text(e: &ShipEntry, f: &Frame) -> String {
         Some((tick, ShipEnd::Became(how))) => if let Some((key, fallback)) = change_label(*how) {
             lines.push(format!("{} {}", f.game_text(key, fallback).trim_end(), clock(*tick)));
         },
+        Some((tick, ShipEnd::Taken(by, how))) => {
+            let (key, fallback) = taken_label(*how);
+            lines.push(format!("{} {by} {}", f.game_text(key, fallback).trim_end(), clock(*tick)));
+        }
+        Some((tick, ShipEnd::Salvaged)) => {
+            let (key, fallback) = SALVAGED_LABEL;
+            lines.push(format!("{} {}", f.game_text(key, fallback).trim_end(), clock(*tick)));
+        }
         Some((_, ShipEnd::Gone)) | None => {}
     }
     lines.join("\n")

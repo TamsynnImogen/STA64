@@ -53,6 +53,7 @@ impl Sim {
         sim.idle_seats.dedup();
         sim.directors_cut = s.options.directors_cut && s.content.profile() == sta_content::Profile::Sta1Classic;
         sim.match_warp_off = !s.options.allow_warp && crate::setup::GameOptions::warp_option_counts(&s.content);
+        sim.match_switches = crate::match_switches::MatchSwitches::of(&s.options, &s.content);
         sim.map_depth = s.options.map_depth_counted(&s.content);
         let (ai_build_time, ai_cost) = crate::ai_handicap::rows(s);
         sim.production.set_ai_build_time(ai_build_time);
@@ -83,6 +84,7 @@ impl Sim {
             && (s.map.mission.is_none() || s.content.profile() == sta_content::Profile::Sta2Classic);
         sim.ferengi.enable_spawning(&s.content, ambient_ferengi);
         sim.scripted_mission = s.map.mission.is_some();
+        sim.ai_levels = crate::ai_handicap::levels(s);
 
         let (confinement, mut warnings) = crate::boundary::state::Confinement::prepare(Some(&s.content), sim.bounds);
         sim.confinement = confinement;
@@ -274,8 +276,8 @@ impl Sim {
         let Some(db) = self.content.as_deref() else { return };
         let a = db.rules().autonomy();
         // The Armada II family (the Fleet Operations engines keep the stock creation step) sets a computer
-        // player's craft to high movement autonomy, and to high special autonomy with the default
-        // auto-special setup, after every class default (read from the executable and hooks, static).
+        // player's craft to high movement autonomy, and to high special autonomy unless the match
+        // has automatic special weapons off (`match_switches`), after every class default (read from the executable and hooks, static).
         // The special level is stored for craft with a special. A computer player is a seat an AI runs; an idle
         // seat (nobody) keeps the class defaults.
         // #2400: a hidden pod that names a controller is a craft here too (`controller`).
@@ -303,7 +305,7 @@ impl Sim {
         if computer_craft {
             levels[0] = 2;
         }
-        if computer_special {
+        if computer_special && self.autonomy_may_change(crate::command::AutonomyKind::SpecialWeapon) {
             levels[1] = 2;
         }
         self.autonomy.spawned(&self.units, id, levels, pod);
@@ -324,6 +326,11 @@ impl Sim {
     /// ([`Removal::Removed`]): a script's removal call, or what goes with its holder.
     pub fn despawn_removed(&mut self, id: EntityId) -> bool {
         self.despawn_as(id, None, Removal::Removed)
+    }
+
+    /// A mine array that went off at `at` with its explosion of radius `radius`, its blast already queued.
+    pub(crate) fn despawn_detonated(&mut self, id: EntityId, at: Vec3, radius: Fixed) -> bool {
+        self.despawn_as(id, None, Removal::Detonated { at, radius })
     }
 
     /// A craft a black hole swallows. The hooks' destroy routine runs for it as for any other
@@ -396,6 +403,14 @@ impl Sim {
         self.despawn_charged(id, None, cause, false)
     }
 
+    /// A computer player blows up its craft `id` ([`crate::command::CommandKind::Scuttle`]): the explosion a script's
+    /// explode call makes, the same routine in the engine (read from the executable, static).
+    pub(crate) fn scuttle_craft(&mut self, seat: PlayerId, id: EntityId) -> bool {
+        self.ai_seats.contains(&seat)
+            && self.units.get(id).is_some_and(|u| u.owner == seat && u.kind == EntityKind::Craft && !u.flags.contains(UnitFlags::DYING))
+            && self.despawn_by_script(id)
+    }
+
     /// A unit a team elimination removes (objective-mode elimination): it explodes, but its
     /// owner pays no `destroyed*Cost`; elimination never reaches the hooks' destroy routine
     /// (read from the hooks and the executable, static).
@@ -428,6 +443,9 @@ impl Sim {
             let (latinum, blast) = self.queue_latinum_explosion(id);
             let self_destructed = self_destructed || !blast && self.release_self_destruct(id);
             self.build_explosion_object(id, latinum || self_destructed);
+            if !latinum && !self_destructed {
+                self.queue_death_ring(id);
+            }
             // A unit that went through its dying phase paid when the phase started.
             if charge && !self.units.get(id).is_some_and(|u| u.flags.contains(UnitFlags::DYING)) {
                 self.charge_destroyed_cost(id);
@@ -436,6 +454,9 @@ impl Sim {
             if let Some(killer) = by {
                 self.credit_rank_kill(id, killer);
             }
+        }
+        if cause == Removal::Decommissioned {
+            self.queue_death_ring(id);
         }
         let researched = self.units.get(id).and_then(|u| self.content.as_deref()?.unit(u.def))
             .is_some_and(|def| def.system_upgrade.is_some())
@@ -523,7 +544,12 @@ impl Sim {
         self.ranks.remove(id);
         self.retreat_spots.remove(id);
         self.over_stations.remove(id);
-        self.fleet_ops4.remove(id, self.clock);
+        // Its self-destruct ring may still kill in its last attacker's name.
+        if !self.specials.a2.has_ring_of(id) {
+            self.death_rings.forget(id);
+        }
+        self.fleet_ops4.remove(id);
+        self.forget_carrier(id);
         self.labels.remove(id);
         self.craft_names.forget(id, removed_def);
         self.confinement.remove(id);
@@ -550,7 +576,13 @@ impl Sim {
         self.script_draw.forget(id);
         self.economy.remove_trade_entity(&mut self.units, id);
         self.production.remove_rally_entity(id);
-        self.production.remove_weld_site(id);
+        // A construction site goes with its builder, whatever took that: the originals delete the placeholder
+        // when the rig is cleaned up, without an explosion or a refund (read from the executables, static).
+        for (site, _) in self.production.cancel_welds(&[id]) {
+            if site != id {
+                self.despawn_removed(site);
+            }
+        }
         self.production.clear_officer_upgrades(id);
         // A pod that loses its station explodes (read from the executable, static), whatever
         // took the station.
@@ -592,7 +624,8 @@ impl Sim {
         self.remove_wormhole_actor(id, gate);
         if let Some((by, cause)) = destroyed {
             self.events.push(SimEvent::Destroyed { id, by, cause });
-            if matches!(removed.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station) {
+            // A building site is no craft yet and counts for no seat: the computer players log no loss for it.
+            if matches!(removed.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station) && !removed.is_unfinished() {
                 self.events.push(SimEvent::Lost { id, owner: removed.owner, at: removed.pos, max_shields: removed.shields.max });
             }
         }

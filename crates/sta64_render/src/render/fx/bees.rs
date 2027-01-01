@@ -37,6 +37,8 @@ pub struct BeeSpec {
     pub count: u8,
     /// SOD of one bee; `None`: the ODF has none (`empty`).
     pub model: Option<String>,
+    /// Whether the model's own animation plays (`animateBees`).
+    pub animated: bool,
     /// Constructor model nodes where bees wait and return, in ODF order.
     pub hardpoints: Vec<String>,
     /// `weldingBeamSprite`; stock class default is `phaser`.
@@ -106,6 +108,13 @@ pub fn bee_spec(odf: &Odf, profile: Profile, class: &str) -> Option<BeeSpec> {
     Some(BeeSpec {
         count,
         model,
+        animated: match profile {
+            // The bee's animation is only started with the key (read from the executables, static).
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => odf.i64("animatebees").is_some_and(|v| v != 0),
+            // Armada I has no such key; whether its bees move is not read.
+            Profile::Sta1Classic => true,
+            Profile::Native => true, // ours
+        },
         hardpoints: odf.raw("workerbeehardpoints").into_iter().flat_map(str::split_whitespace)
             .map(|name| name.trim_matches('"')).filter(|name| !name.is_empty())
             .map(str::to_owned).collect(),
@@ -338,6 +347,16 @@ mod tests {
                 assert!(bee_spec(&plain, profile, "shipyard").is_none(), "{profile:?}: only the rig class reads the keys");
                 assert!(bee_spec(&plain, profile, "evolver").is_none(), "{profile:?}");
             }
+        }
+    }
+
+    /// The Armada II family's bees keep still unless the rig's `animateBees`, inherited, is set; Armada I has no key.
+    #[test]
+    fn bees_animate_only_with_the_key_in_the_armada_two_family() {
+        for profile in Profile::ALL {
+            let animated = |text: &str| bee_spec(&odf(&format!("numberOfWorkerBees = 2\nworkerBeeName = \"bee\"\n{text}")), profile, "constructionrig").unwrap().animated;
+            let always = matches!(profile, Profile::Sta1Classic | Profile::Native);
+            assert_eq!((animated(""), animated("animateBees = 0\n"), animated("animateBees = 1\n")), (always, always, true), "{profile:?}");
         }
     }
 

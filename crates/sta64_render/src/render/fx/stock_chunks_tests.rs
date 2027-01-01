@@ -229,6 +229,57 @@ fn exploded(at: u32) -> String {
     destroyed(at, "Exploded")
 }
 
+/// A model under construction that is taken away leaves only the faces revealed so far, and its private mesh goes.
+#[test]
+fn a_construction_effect_breaks_up_into_its_revealed_faces() {
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+    let mut app = Scene::new(String::new()).build();
+    app.update();
+    let world = app.world_mut();
+    let partial = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 1.0, 0.0], [0.0, 1.0, 0.0]])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; 4])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0]; 4])
+        .with_inserted_indices(Indices::U32(vec![0, 1, 2]));
+    let partial = world.resource_mut::<Assets<Mesh>>().add(partial);
+    let material = world.resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
+    let root = world.spawn(Transform::default()).id();
+    let source = Arc::new(crate::render::construction::ConstructionSource { stage_indices: vec![], stage_edges: vec![], stage_segments: vec![], faces: None });
+    world.spawn((
+        HullPart::default(),
+        HullTriangles(grid(8, 10.0).into()),
+        ConstructionPart { owner: root, original: Handle::default(), partial: partial.clone(), source, completed: 1, build_seconds: None },
+        GlobalTransform::default(),
+        MeshMaterial3d(material),
+        ChildOf(root),
+    ));
+    world.run_system_once(move |mut cmds: Commands, mut shatter: Shatter| shatter.shatter(&mut cmds, root)).unwrap();
+    world.flush();
+    assert_eq!((pieces(&mut app).len(), faces(&mut app)), (1, 1));
+    assert!(app.world().resource::<Assets<Mesh>>().get(&partial).is_none());
+}
+
+/// A hull that is hidden (a unit being recycled) and one still under construction throw no pieces of the whole model.
+#[test]
+fn a_hidden_or_unfinished_hull_throws_none() {
+    for case in ["plain", "hidden", "unfinished"] {
+        let mut app = Scene::new(exploded(5)).build();
+        let part = app.world_mut().query_filtered::<Entity, With<HullPart>>().single(app.world()).unwrap();
+        match case {
+            "hidden" => {
+                app.world_mut().entity_mut(part).insert(InheritedVisibility::HIDDEN);
+            }
+            "unfinished" => {
+                let source = Arc::new(crate::render::construction::ConstructionSource { stage_indices: vec![], stage_edges: vec![], stage_segments: vec![], faces: None });
+                app.world_mut().entity_mut(part).insert(ConstructionPart { owner: part, original: Handle::default(), partial: Handle::default(), source, completed: 1, build_seconds: None });
+            }
+            _ => {}
+        }
+        assert_eq!(most_pieces(&mut app, 20) > 0, case == "plain", "{case}");
+    }
+}
+
 /// Every mesh made for the renderer alone, as the engine's extraction leaves it.
 fn take_meshes(app: &mut App) {
     let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();

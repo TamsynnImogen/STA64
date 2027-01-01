@@ -126,6 +126,12 @@ pub(crate) fn regular_artillery(weapon: &sta_content::WeaponDef) -> bool {
     weapon.ground_ordnance.is_some() && !weapon.fleet_policy.terrain_only && attacks_units(weapon)
 }
 
+/// May an attack order name `target` at all: an object with a hull that is not dying and not a station under
+/// construction, which is no target in the originals until it is finished (read from the executables, static).
+pub(crate) fn attackable(target: &Entity) -> bool {
+    target.hull[1] > Fixed::ZERO && !target.flags.contains(UnitFlags::DYING) && !target.is_unfinished()
+}
+
 /// Does `id` take an `Attack` order on `target` from `player` (any unit, for
 /// scripts and the bench): an armed unit that is not the target and that the
 /// player may order. The target's own validity is checked by the caller.
@@ -645,7 +651,7 @@ impl Weapons {
     /// Apply an `Attack` order: every listed unit of `player` (any, for
     /// scripts and the bench) that [`can_attack`] is set on `target`; the
     /// others keep what they were doing. False when
-    /// the target is not a valid one or no unit took the order.
+    /// the target is not a valid one ([`attackable`]) or no unit took the order.
     pub(crate) fn order_attack(
         &mut self,
         db: &ContentDb,
@@ -654,7 +660,7 @@ impl Weapons {
         ids: &[EntityId],
         target: EntityId,
     ) -> bool {
-        if !units.get(target).is_some_and(|t| t.hull[1] > Fixed::ZERO && !t.flags.contains(UnitFlags::DYING)) {
+        if !units.get(target).is_some_and(attackable) {
             return false;
         }
         let mut any = false;

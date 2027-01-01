@@ -24,7 +24,9 @@ pub const MAGIC: [u8; 4] = *b"STAG";
 /// Version 8: `GameOptions` carries the Armada I starting fleet and resource choices.
 /// Version 9: `GameOptions` gained the map depth.
 /// Version 10: `GameOptions` gained the AI build-time, AI resource-cost and unit cost sliders.
-pub const CONTAINER_VERSION: u16 = 10;
+/// Version 11: `GameOptions` gained the Ferengi and automatic special weapons options, and
+/// `StartingResources` its third level.
+pub const CONTAINER_VERSION: u16 = 11;
 
 /// Largest header a file may declare. The encoded header is checked against it
 /// at save and at load, before any allocation sized by the file.

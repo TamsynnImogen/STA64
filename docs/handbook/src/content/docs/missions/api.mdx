@@ -142,9 +142,10 @@ player's input would. This keeps scripts deterministic in lockstep.
 `giveOrder` with `Order.MoveLow`, `MoveMedium` or `MoveHigh` sets the unit's
 movement autonomy, and with `Order.SpecialWeaponNone`, `SpecialWeaponMedium` or
 `SpecialWeaponHigh` its special-weapon autonomy; the unit then stops. Neither
-is a move or a special attack. The special-weapon level is set as with the
-original's automatic special weapons option at its default (on); STA64 has no
-such match option yet. `giveOrder(order)` and `giveOrder(order, number)` act
+is a move or a special attack. In a match of the Armada II family that was set
+up with automatic special weapons off, the special-weapon orders leave the level
+as the class sets it, as in the original; the option is on by default and in
+every campaign mission. `giveOrder(order)` and `giveOrder(order, number)` act
 only on a live craft (ships, stations, yards and the rest of the engine's craft
 classes); on any other object, such as a wormhole or a nebula, or on a dying
 unit they do nothing and are not counted, as in the original. A `nil` second
@@ -289,7 +290,8 @@ host) answer as the original engine does, read from its executable:
   clock `GetTime` reads, which stands still while a script has the world paused.
 - `MinimapMessage(object, radius, step)` and `MinimapMessage(path, radius,
   step, point)` draw a thin white ring on the minimap round the object or path
-  point, in Armada I and Armada II alike. The ring starts `radius + 1` minimap
+  point, in Armada I and Armada II alike. The object can be anything on the map,
+  a nebula or an asteroid field included. The ring starts `radius + 1` minimap
   units out, shrinks by one unit every `step` seconds and is gone after
   `radius` steps; call it again to restart it. It draws nothing in the 3D view,
   shows no text and plays no sound.
@@ -571,10 +573,11 @@ from its executable, static; not measured):
   place: a follower that has passed its slot when the leader drops out keeps
   warping and overshoots. This applies to script fleets only; groups the
   player moves keep together behind their leader.
+- In Roots a ship that is ordered into a wormhole leaves its fleet. A fleet the
+  script sends to a gate's place stays together.
 
-Not yet modelled: the stay-in-formation choice on warp moves, a fleet forming
-up in place (STA64 makes one formation move to where the fleet is), and a ship
-leaving a Roots fleet on entering a wormhole.
+Not yet modelled: a fleet forming up in place (STA64 makes one formation move
+to where the fleet is).
 
 ### Player numbering
 

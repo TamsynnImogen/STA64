@@ -69,18 +69,6 @@ pub struct BridgeScreen {
     pub image: Handle<Image>,
 }
 
-/// Whether the intro plays. `--nointro` clears it; a settings screen can too.
-#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct IntroSettings {
-    pub enabled: bool,
-}
-
-impl Default for IntroSettings {
-    fn default() -> Self {
-        Self { enabled: true }
-    }
-}
-
 /// What `media` plays or has waiting. Written by `media` after it took this frame's requests.
 #[derive(Resource, Default, Debug, Clone, PartialEq, Eq)]
 pub struct MoviesPlaying {

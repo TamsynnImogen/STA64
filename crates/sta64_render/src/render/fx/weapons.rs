@@ -145,6 +145,8 @@ impl Plugin for WeaponFxPlugin {
         app.add_plugins((super::override_visual::OverrideVisualPlugin, super::commando_fall::CommandoFallPlugin));
         // The black hole creator's and flux wave's growing models (#1989), drawn through the same ordnance models.
         app.add_plugins(super::scaled_ordnance::ScaledOrdnancePlugin);
+        // The colonizer pods on their way to a planet, drawn through the same ordnance models.
+        app.add_plugins(super::colony_pods::ColonyPodPlugin);
         // The Stock look's shield hit (#1041): registers `Effect::ShieldHits`, hooked into the stock beams and shots.
         app.add_plugins(super::stock_shield_hits::StockShieldHitsPlugin);
         // The Stock look's shields-down effect (#1041), under the same gate.

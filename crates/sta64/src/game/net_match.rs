@@ -437,6 +437,10 @@ impl WorldSource for PeerSource {
         self.0.lock().peer.sim().node_view()
     }
 
+    fn recycle_view(&self) -> Vec<sta_sim::economy::recycle::RecycleView> {
+        self.0.lock().peer.sim().recycle_view()
+    }
+
     fn weapon_waits(&self) -> Vec<sta_sim::combat::weapons::WeaponWait> {
         self.0.lock().peer.sim().weapon_waits()
     }

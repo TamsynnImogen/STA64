@@ -151,9 +151,14 @@ fn map_edge_keeps_the_buffered_footprint_inside_the_margin() {
     // The buffered box reaches x = 60 when the station stands at 130.
     let at = v(130, 1_000);
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-        let db = stations(profile, &[("padded", &padded)]);
-        let what = db.key("padded").unwrap();
-        assert_eq!(check_candidate(Some(&map), candidate(&db, what, at, site::FORWARD, MapDepth::Normal), []), Ok(()), "{profile:?}: no header margin");
+        let plain = stations(profile, &[("padded", &padded)]);
+        let what = plain.key("padded").unwrap();
+        let near_edge = |db: &ContentDb| check_candidate(Some(&map), candidate(db, what, at, site::FORWARD, MapDepth::Normal), []);
+        let db = with_edge_buffer(plain.clone(), 0);
+        assert_eq!(near_edge(&db), Ok(()), "{profile:?}: the header switches the margin off");
+        // A header without the entry leaves the engine's own margin.
+        assert_eq!(near_edge(&plain), Err(SiteError::OffMap), "{profile:?}");
+        assert_eq!(candidate(&plain, what, at, site::FORWARD, MapDepth::Normal).edge_margin, Some(sta_content::CfgRules::DEFAULT_MAP_EDGE_BUFFER));
         let db = with_edge_buffer(db, 100);
         assert_eq!(check_candidate(Some(&map), candidate(&db, what, at, site::FORWARD, MapDepth::Normal), []), Err(SiteError::OffMap), "{profile:?}");
         // Strictly inside: the buffered box may not end on the margin either.
@@ -416,9 +421,9 @@ fn beside_nebula(profile: Profile, planned: bool, build_inside: bool, d: i32) ->
 #[test]
 fn a_nebula_blocks_the_station_grid_only_when_it_lets_no_one_build_inside() {
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-        // Half side 1.5 × 100 padded by 100: the box (half side 50) must stay 250 off the centre.
-        assert_eq!(beside_nebula(profile, true, false, 299), Err(SiteError::Blocked), "{profile:?}");
-        assert_eq!(beside_nebula(profile, true, false, 300), Ok(()), "{profile:?}");
+        // Half side 100, its `effectRadius`: the box (half side 50) must stay 150 off the centre.
+        assert_eq!(beside_nebula(profile, true, false, 149), Err(SiteError::Blocked), "{profile:?}");
+        assert_eq!(beside_nebula(profile, true, false, 150), Ok(()), "{profile:?}");
         assert_eq!(beside_nebula(profile, true, true, 0), Ok(()), "{profile:?}: built inside");
         assert_eq!(beside_nebula(profile, false, false, 0), Ok(()), "{profile:?}: not registered");
     }
@@ -426,6 +431,28 @@ fn a_nebula_blocks_the_station_grid_only_when_it_lets_no_one_build_inside() {
     assert_eq!(beside_nebula(Profile::Sta1Classic, true, true, 0), Err(SiteError::Blocked));
     assert_eq!(beside_nebula(Profile::Sta1Classic, false, false, 0), Err(SiteError::Blocked));
     assert_eq!(beside_nebula(Profile::Sta1Classic, true, false, 300), Ok(()));
+}
+
+/// A nebula that does nothing.
+fn plain_effects() -> sta_content::NebulaEffects {
+    sta_content::NebulaEffects {
+        disable_weapons: false,
+        disable_shields: false,
+        disable_crew: false,
+        disable_sensors: false,
+        disable_cloak: false,
+        hide_contents: false,
+        damage: Fixed::ZERO,
+        damage_variance: Fixed::ZERO,
+        crew_loss: sta_content::OrdnanceCrewLoss::default(),
+        regen: Fixed::ZERO,
+        repair: Fixed::ZERO,
+        speed_coefficient: Fixed::ONE,
+        speed_limit: None,
+        max_speed_fraction: None,
+        kind: 0,
+        expiry: None,
+    }
 }
 
 /// Whether a bare yard (box half side 50, no buffer) may stand `d` east of the centre of a
@@ -442,24 +469,7 @@ fn beside_typed_nebula(profile: Profile, kind: i32, effect_radius: i32, model_ra
     neb.build_radius = Fixed::from_int(model_radius);
     neb.avoid_me = true;
     neb.nebula_pathing = Some(sta_content::NebulaPathing { cost: None, planned: true, build_inside: true, cost_authoritative: false });
-    neb.nebula_effects = Some(sta_content::NebulaEffects {
-        disable_weapons: false,
-        disable_shields: false,
-        disable_crew: false,
-        disable_sensors: false,
-        disable_cloak: false,
-        hide_contents: false,
-        damage: Fixed::ZERO,
-        damage_variance: Fixed::ZERO,
-        crew_loss: sta_content::OrdnanceCrewLoss::default(),
-        regen: Fixed::ZERO,
-        repair: Fixed::ZERO,
-        speed_coefficient: Fixed::ONE,
-        speed_limit: None,
-        max_speed_fraction: None,
-        kind,
-        expiry: None,
-    });
+    neb.nebula_effects = Some(sta_content::NebulaEffects { kind, ..plain_effects() });
     builder = builder.unit(neb);
     let db = builder.build().unwrap();
     let region = sta_content::Region {
@@ -495,6 +505,76 @@ fn nebula_type_6_blocks_up_to_its_class_radius() {
         // Other types never block in the object layer, however close.
         assert_eq!(beside_typed_nebula(profile, 0, 500, 0, 0), Ok(()), "{profile:?}");
     }
+}
+
+/// On the deep map depth a `nebulaType = 6` nebula blocks as any object does, only where its sphere reaches the site's
+/// vertical band; the ground a nebula takes from the station grid has no height (read from the executables, static).
+#[test]
+fn a_nebula_far_above_the_site_blocks_through_the_grid_only_on_the_deep_depth() {
+    let text = yard(0) + "downBuffer = 10\nupBuffer = 10\nshieldScale = 10\n";
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let base = stations(profile, &[("yard", &text)]);
+        for (build_inside, high_blocks) in [(true, false), (false, true)] {
+            let mut neb = sta_content::UnitDef::new("neb", "nebula_obj");
+            neb.build_radius = Fixed::from_int(40);
+            neb.avoid_me = true;
+            neb.nebula_pathing = Some(sta_content::NebulaPathing { cost: None, planned: true, build_inside, cost_authoritative: false });
+            neb.nebula_effects = Some(sta_content::NebulaEffects { kind: 6, ..plain_effects() });
+            let db = ContentDb::builder().profile(profile).unit(neb).unit(base.unit(base.key("yard").unwrap()).unwrap().clone()).build().unwrap();
+            let by = |y: i32, depth| {
+                let centre = Vec3 { y: Fixed::from_int(y), ..v(0, 0) };
+                let region = sta_content::Region {
+                    kind: sta_content::RegionKind::Nebula,
+                    odf: "neb".into(),
+                    shape: sta_content::RegionShape::Sphere { centre, radius: Fixed::from_int(100) },
+                };
+                blocked(&db, depth, site::region_obstacle(&db, &region).unwrap())
+            };
+            // The band is -10..10, the nebula's class radius 40.
+            assert!(by(49, MapDepth::Deep), "{profile:?}");
+            assert_eq!(by(50, MapDepth::Deep), high_blocks, "{profile:?}, build inside {build_inside}");
+            assert!(by(1_000, MapDepth::Normal), "{profile:?}: every height blocks");
+        }
+    }
+}
+
+/// The site rule of the `beneficialBuild` keys (read from the Fleet Operations hooks, static).
+#[test]
+fn a_forced_class_is_built_only_near_what_it_names() {
+    let class = |keys: &str| yard(0) + "beneficialBuild = \"depot nothing\"\nbeneficialBuildRadius = 200\n" + keys;
+    let (free, forced, turned) = (class(""), class("beneficialBuildForce = 1\n"), class("beneficialBuildForce = 1\nbeneficialBuildInvert = 1\n"));
+    let lost = yard(0) + "beneficialBuild = \"nothing\"\nbeneficialBuildForce = 1\n";
+    let bare = yard(0);
+    for profile in Profile::ALL {
+        let db = stations(profile, &[("depot", &bare), ("free", &free), ("forced", &forced), ("turned", &turned), ("lost", &lost)]);
+        let depot = db.key("depot").unwrap();
+        let fo = profile.has_fo_hook();
+        let suits = |what: &str, objects: &[(Vec3, bool, bool)]| {
+            site::suits(&db, db.key(what).unwrap(), v(0, 0), objects.iter().map(|&(at, own, allied)| (depot, at, own, allied)))
+        };
+        let (near, far) = ((v(200, 0), true, true), (v(201, 0), true, true));
+        assert!(suits("forced", &[near]), "{profile:?}: exactly the radius counts");
+        assert_eq!(suits("forced", &[far]), !fo, "{profile:?}");
+        let above = Vec3 { y: Fixed::from_int(201), ..v(0, 0) };
+        assert_eq!(suits("forced", &[(above, true, true)]), !fo, "{profile:?}: the height counts");
+        assert!(suits("free", &[far]), "{profile:?}: not forced");
+        assert!(suits("lost", &[]), "{profile:?}: no listed name is a class");
+        // Whose object counts: the player's own, in Roots an ally's too.
+        assert_eq!(suits("forced", &[(v(0, 0), false, true)]), !fo || profile == Profile::Fo4, "{profile:?}");
+        assert_eq!(suits("forced", &[(v(0, 0), false, false)]), !fo, "{profile:?}");
+        // Turned round: must not be near. The 3.x hook does not read that key.
+        let inverts = profile.is_fleet_ops4_family();
+        assert_eq!(suits("turned", &[near]), !inverts, "{profile:?}");
+        assert_eq!(suits("turned", &[far]), !fo || inverts, "{profile:?}");
+    }
+}
+
+/// The cells a box covers, as one rectangle from the map's corner.
+#[test]
+fn the_covered_cells_reach_from_the_first_to_the_end_of_the_last() {
+    let grid = site::StationGrid::new(v(-100, -100), v(900, 900), Fixed::from_int(50)).unwrap();
+    let rect = |x0: i32, z0: i32, x1: i32, z1: i32| Bounds { min: (Fixed::from_int(x0), Fixed::from_int(z0)), max: (Fixed::from_int(x1), Fixed::from_int(z1)) };
+    assert_eq!(grid.covered(rect(10, 60, 90, 100)), rect(0, 50, 100, 150));
 }
 
 /// A latinum field never blocks a station site, in any Armada II family game (its class reads

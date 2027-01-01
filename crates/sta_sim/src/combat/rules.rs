@@ -567,11 +567,32 @@ impl OrdersWithoutController {
     }
 }
 
+/// Who the kills of explosions are credited to.
+pub(crate) struct ExplosionCredit {
+    /// The kill goes to whom the explosion blames, else to nobody at first, and a kill whose damage names no source is
+    /// the victim's last attacker's. One answer, because the engine's routines do both together. The ring of a
+    /// `selfDestruct` explosion blames the exploding craft or that craft's last attacker
+    /// ([`crate::Sim::blast_credit`]). Without it a ring's kill is the exploding craft's, and a kill without a source
+    /// nobody's.
+    pub goes_by_blame: bool,
+}
+
+pub(crate) fn explosion_credit(profile: Profile) -> ExplosionCredit {
+    match profile {
+        // S; the Fleet Operations hooks and Roots keep the routines.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => ExplosionCredit { goes_by_blame: true },
+        Profile::Sta1Classic => ExplosionCredit { goes_by_blame: false }, // ?
+        Profile::Native => ExplosionCredit { goes_by_blame: false }, // ours
+    }
+}
+
 /// How a dying craft moves on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DyingDrift {
     /// It keeps its speed at first and coasts as a craft without power does.
     KeepsSpeed,
+    /// It keeps the speed it has, its warp speed too, which then decays.
+    Decays,
     /// Its speed is cut to its impulse speed at once and then decays.
     CutAndDecays,
 }
@@ -580,8 +601,8 @@ impl DyingDrift {
     pub(crate) fn of(profile: Profile) -> Self {
         match profile {
             Profile::Sta1Classic => Self::KeepsSpeed, // S
-            // The decay is measured at impulse speeds only; the cut stands in for the rest: interim.
-            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::CutAndDecays,
+            // The decay is measured at impulse speeds; that nothing cuts a warp speed is S.
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::Decays,
             Profile::Native => Self::CutAndDecays, // ours, not chosen
         }
     }

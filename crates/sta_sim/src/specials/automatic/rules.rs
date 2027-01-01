@@ -32,9 +32,10 @@ pub(super) enum Choice {
     ///   that is on stops it ([`HOOK_NOT_IN_USE_CLASSES`]);
     /// - a human's craft do not wait;
     /// - picks and scores take the shields and the engine's threat score; the weapon's target keys say whether an
-    ///   ally is picked; of equal scores the first candidate wins; `AItargetLocation` asks for a place;
+    ///   ally is picked; of equal scores the first candidate wins; `AItargetLocation` asks for a place, and the shot
+    ///   follows the unit it was chosen for;
     /// - a craft in danger or attacking scores higher;
-    /// - the cast fires with no distance test.
+    /// - the cast fires with no distance test; the score asks for the reach ([`enemy_special_asks_centre_reach`]).
     Armada2,
 }
 
@@ -140,6 +141,19 @@ pub(super) fn scores_damage_specials(profile: Profile) -> bool {
         Profile::Sta1Classic => false,
         // The score every ordnance class without one of its own has: read from the executables, static; no hook
         // changes it.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+    }
+}
+
+/// A special at an enemy scores only with the enemy within its `range`, centre to centre, though the shot itself reaches
+/// from surface to surface. A launcher with a score of its own does not ask.
+pub(super) fn enemy_special_asks_centre_reach(profile: Profile) -> bool {
+    match profile {
+        // The computer's choice does not run here.
+        Profile::Native => false,
+        // Not compared.
+        Profile::Sta1Classic => false,
+        // Read from the executables, static; no hook changes it.
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
     }
 }

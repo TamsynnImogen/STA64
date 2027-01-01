@@ -254,7 +254,9 @@ fn capture_with_data(
             .iter(app.world()).map(|toggle| toggle.0).collect();
         let expected = [SettingKey::Vsync, SettingKey::ShowFps, SettingKey::Shadows, SettingKey::Bloom,
             SettingKey::LcarsUi, SettingKey::CinematicWindow, SettingKey::StrategicIcons];
-        for key in expected {
+        // The in-game panel builds all its pages, so the Game page's box is there too.
+        let expected: Vec<SettingKey> = expected.into_iter().chain(ingame.then_some(SettingKey::Intro)).collect();
+        for &key in &expected {
             assert!(controls.contains(&key), "{name}: missing graphics switch {key:?}");
         }
         assert_eq!(controls.len(), expected.len(), "{name}: unexpected or duplicated switch");

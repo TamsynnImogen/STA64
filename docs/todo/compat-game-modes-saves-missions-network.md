@@ -1,6 +1,5 @@
 # Backward compatibility gaps (Armada I, Armada II, Fleet Operations): Game modes, saves, missions, network
 
-- [ ] `[A2]` Admiral's Log: after loading a save the log starts empty at the loaded tick; read whether the original keeps it, then store it in the save. (Everything else: #1750.)
 - [?] Admiral's Log bench questions (#1746): whether a missing scoring key shows a dialog or only a log line; which of two duplicate keys wins (STA64 takes the last); precision of the weighted sums above 2^24; how the biomatter race's total grows over several logs in one session; whether quitting to the main menu opens the log (inferred, interim); which seats the engine counts as winners (STA64 derives them from the local result, interim).
 - [ ] `[A1]` Saved-game state per object is not imported (`docs/A1_BZN_SUPPORT.md`; CON-40). Most state: craft orders and alert status, per-object flags, AI team state, timed effects (disable, drain, hyper, invincible, change team, give vision, scramble interface).
 - [ ] `[A1]` Armada I mission scripts: implement `Load_Rules`, `Load_Action_Scripts` and `hot_float_value` (`api/a1/seams.rs`), which are only counted today.

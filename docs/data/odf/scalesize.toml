@@ -7,5 +7,5 @@ purpose = "Size scale of the transwarp sprite effect"
 
 [support]
 status = "no"
-ignored = ["A2", "FO3", "FO4", "Roots"]
+note = "Two classes read it, both in the Armada II family (executables, static; the Fleet Operations builds leave them unchanged, derived). A black hole of the map (`blackhole_obj`): its model is scaled by it once, as the object enters the world (default 1); the reach of its pull and its horizon have keys of their own. STA64 draws the model unscaled (docs/todo/fix-double-key-corrections.md). A transwarp drive's ordnance: stored and never used. Armada I: which class uses it was not traced."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

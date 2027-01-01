@@ -125,9 +125,33 @@ fn priorities(plan: &ResourcePlan, stock: impl Fn(usize) -> Fixed) -> [u32; RESO
 /// `None` when it carries no dilithium and ranks nothing above zero (read from the executables,
 /// static).
 pub(super) fn best_resource(miner: &sta_content::UnitDef, priority: &[u32; RESOURCES]) -> Option<u8> {
+    best_handled(|res| miner.can_mine_resource(res), priority)
+}
+
+/// What a computer player looks for where it founds a base for a station.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WantedResource {
+    /// Any resource object will do.
+    Any,
+    /// An object with this resource.
+    One(usize),
+}
+
+/// What a computer player of `race` with `plan` and `stock` (by resource id) founds a base at for a station that
+/// handles `handles`: the resource it is shortest of, as its freighters rank them, or anything for one race the engine
+/// names. `None`: the station handles nothing (Armada II family; read from the executable, static).
+pub fn base_resource(race: &str, handles: [bool; RESOURCES], plan: &ResourcePlan, stock: &[Fixed]) -> Option<WantedResource> {
+    if race == super::node_choice::ALWAYS_PREFERRED_RACE {
+        return Some(WantedResource::Any);
+    }
+    let priority = priorities(plan, |slot| stock.get(RANKED[slot]).copied().unwrap_or(Fixed::ZERO));
+    best_handled(|res| handles[res], &priority).map(|res| WantedResource::One(usize::from(res)))
+}
+
+fn best_handled(handles: impl Fn(usize) -> bool, priority: &[u32; RESOURCES]) -> Option<u8> {
     let mut best: Option<(u8, u32)> = None;
     for (res, &p) in priority.iter().enumerate() {
-        if !miner.can_mine_resource(res) {
+        if !handles(res) {
             continue;
         }
         if res == DILITHIUM || p > best.map_or(0, |b| b.1) {
@@ -164,6 +188,18 @@ mod tests {
         assert_eq!(p[DILITHIUM], 51);
         assert_eq!(p[METAL], 153);
         assert_eq!(p[sta_content::resources::BIOMATTER], 0);
+    }
+
+    #[test]
+    fn a_base_is_wanted_at_the_resource_the_station_handles_and_the_team_is_shortest_of() {
+        let plan = plan([0, 0, 0], [0.0; 3]);
+        // Metal is short, dilithium and latinum are not.
+        let stock = [9000, 9000, 10, 0].map(Fixed::from_int);
+        let wants = |race, handles| base_resource(race, handles, &plan, &stock);
+        assert_eq!(wants("fx", [true, true, true, false]), Some(WantedResource::One(METAL)));
+        assert_eq!(wants("fx", [true, true, false, false]), Some(WantedResource::One(DILITHIUM)));
+        assert_eq!(wants("fx", [false; 4]), None);
+        assert_eq!(wants(crate::economy::node_choice::ALWAYS_PREFERRED_RACE, [false; 4]), Some(WantedResource::Any));
     }
 
     #[test]

@@ -658,9 +658,7 @@ impl UserData for Entity {
                     }
                     return Ok(());
                 };
-                let replacement = spawn::queue_replacement(&mut c, key, id).map_err(mlua::Error::runtime)?;
-                spawn::note_removed(&mut c, id);
-                replacement
+                spawn::queue_replacement(&mut c, key, id).map_err(mlua::Error::runtime)?
             };
             this.borrow_mut::<Entity>()?.key = replacement;
             Ok(())

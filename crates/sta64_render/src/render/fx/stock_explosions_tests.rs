@@ -702,6 +702,45 @@ fn a_unit_that_removed_itself_while_counting_down_self_destructed_with_its_launc
     assert_eq!(self_destruct_radius(&db, &view, &def, me, None), None);
 }
 
+/// An explosion that is a shockwave itself is its ring at once, at the unit's place and radius, with no fireball; a
+/// fireball that names one waits for its delay. The match's end takes both.
+#[test]
+fn an_explosion_that_is_a_shockwave_itself_is_its_ring_from_the_start() {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins).insert_resource(AnimClock::default()).init_resource::<ExplosionQueue>();
+    app.add_systems(Update, spawn_explosions);
+    let own = ExplosionDef { class: "shockwavexplode".into(), ..explosion("ring", None, None, Some(9.0), Some(900.0)) };
+    app.world_mut().resource_mut::<ExplosionQueue>().0.extend([
+        request_for(1, 0.0, Vec3::X, own, Some(wave("ring"))),
+        request_for(2, 0.0, Vec3::X, explosion("boom", None, Some("ring"), Some(9.0), None), Some(wave("ring"))),
+    ]);
+    app.update();
+    let world = app.world_mut();
+    let rings: Vec<_> = world.query_filtered::<(&StockRing, &Transform), With<MatchEntity>>().iter(world).map(|(r, t)| (r.unit, r.radius, t.translation)).collect();
+    assert_eq!(rings, [(EntityId(1), 30.0, Vec3::new(5.0, 6.0, 7.0))]);
+    let fireballs: Vec<_> = world.query_filtered::<&StockExplosion, With<MatchEntity>>().iter(world).map(|x| x.unit).collect();
+    assert_eq!(fireballs, [EntityId(2)]);
+}
+
+/// A mine array and a freighter with latinum aboard go with their `selfDestruct` explosion, sized by the mine's radius
+/// and by the load; any other death without a countdown is no such explosion.
+#[test]
+fn a_mine_and_a_latinum_load_go_with_the_self_destruct_explosion() {
+    let (db, mut def) = destruct_content(Some("boom_self"));
+    let me = EntityId(7);
+    let mut view = sta_sim::WorldView::default();
+    let hold = |resource| sta_sim::economy::view::CargoView { entity: me, amount: fx(50.0), capacity: fx(100.0), resource: Some(resource), carried: Some(resource), crew: false };
+    let radius = |view: &sta_sim::WorldView, def: &UnitDef, cause| self_explosion_radius(&db, view, def, me, None, cause);
+    let detonated = Removal::Detonated { at: sta_sim::Vec3::ZERO, radius: fx(35.0) };
+    assert_eq!(radius(&view, &def, detonated), Some(35.0));
+    view.mission_cargo.holds = vec![hold(1)];
+    assert_eq!(radius(&view, &def, Removal::Exploded), None, "a class without the latinum rule");
+    def.latinum_freighter = Some(sta_content::LatinumFreighter { explosion_units: fx(0.5), speed_fraction: fx(1.0), stop_resumes_mining: false });
+    assert_eq!(radius(&view, &def, Removal::Exploded), Some(25.0));
+    view.mission_cargo.holds = vec![hold(0)];
+    assert_eq!(radius(&view, &def, Removal::Exploded), None, "another load");
+}
+
 /// A death explosion takes the class radius in the Armada II family, the drawn size elsewhere and for a class without one.
 #[test]
 fn a_death_explosion_is_sized_by_the_class_radius() {

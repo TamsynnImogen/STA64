@@ -61,8 +61,8 @@ pub enum CommandKind {
     /// A computer player's scouting plan outside missions (`orders::a2_scout`): only a seat a
     /// computer player runs may send it, and only the host sends it. Appended tag 7.
     ScoutPlan(ScoutPlan),
-    /// Whether a computer player's current AI plan lets the Fleet Operations 4.0 replacement
-    /// admission skip its tech test (`replacement`): sent by the seat's computer player whenever
+    /// Whether a computer player's current AI plan skips the tech test for its builds (`tech`) and, in Fleet
+    /// Operations 4.0, for replacements (`replacement`): sent by the seat's computer player whenever
     /// that changes (a plan the seat loads, a skirmish stance, a mission switching the computer
     /// player off), so every peer holds the same value. Only a seat a computer player runs may
     /// send it; in a network game only the host (`sta_net` authorizes). Appended tag 8.
@@ -83,6 +83,10 @@ pub enum CommandKind {
     /// changes. Its planner sends it in the Armada II family (read from the executable, static). Only a computer player's own
     /// craft; in a network game only the host may send it (`sta_net` authorizes). Appended tag 11.
     Reserve(EntityId),
+    /// A computer player blows up one of its craft that cannot join its all-out attack, as the engines do (stock
+    /// Armada II and Fleet Operations; read from the executable, static). Only a computer player's own craft; in a
+    /// network game only the host may send it (`sta_net` authorizes). Appended tag 12.
+    Scuttle(EntityId),
 }
 
 /// How a computer player's craft on the scout order pick their points outside missions, in the
@@ -176,8 +180,8 @@ pub enum Order {
     /// point firing nothing on the way, then stop. Tag 14.
     AttackPoint { units: Vec<EntityId>, at: Vec3 },
     /// Mission `Goto(.., warp = true)` (SIM-56): a move that asks for warp when
-    /// the goal is far. `queue` as [`Order::Move`]. Tag 15.
-    MoveWarp { units: Vec<EntityId>, to: Vec3, queue: bool },
+    /// the goal is far. `queue` and `mode` as [`Order::Move`] (a queued one has no group, so no mode). Tag 15.
+    MoveWarp { units: Vec<EntityId>, to: Vec3, queue: bool, mode: Option<MoveMode> },
     /// Request yard repair (SIM-40). `Some(yard)` names a facility selected
     /// by the caller; `None` asks the repair runtime to choose a facility.
     /// The runtime owns eligibility, selection and repeat-order policy.
@@ -219,6 +223,7 @@ pub enum Order {
     StopTransport { units: Vec<EntityId> },
     /// Enter a yard repair queue and defer further orders until service ends.
     PriorityRepair { units: Vec<EntityId>, yard: Option<EntityId> },
+    /// Fly this pattern when attacking; a ship that has it already drops it.
     AttackMode { units: Vec<EntityId>, mode: AttackMode },
     /// Exchange a batch of metal for dilithium, or vice versa, at a recycler.
     RecycleResources { units: Vec<EntityId>, from: TradeResource },
@@ -245,6 +250,10 @@ pub enum Order {
     /// The press of a special's button reached these craft too but leaves their weapon in `slot`
     /// as it is (Armada II family): see [`crate::orders`]' `special_press`. Appended tag 39.
     SpecialPressed { units: Vec<EntityId>, slot: u8 },
+    /// [`Self::Stop`] for producers that keep their builds: weapons, tasks and course end as with a stop, the build in
+    /// work and the queue stay. The palette's stop command of the Armada II family gives it with a
+    /// [`Self::CancelBuild`] of the item in work, where a stop would drop the whole queue. Appended tag 40.
+    StopKeepingQueue { units: Vec<EntityId> },
 }
 
 /// A manually selected Armada II combat flight pattern.
@@ -1263,6 +1272,12 @@ mod tests {
     }
 
     #[test]
+    fn scuttle_appends_command_tag_12() {
+        assert_eq!(postcard::to_allocvec(&CommandKind::Scuttle(EntityId(3))).unwrap(), [12, 3]);
+        assert_eq!(CommandKind::Scuttle(EntityId(3)).order(), None);
+    }
+
+    #[test]
     fn roots_world_edits_append_tags_71_to_79() {
         let edits = [
             (Edit::FreighterHold(EntityId(3), FreighterHold::Amount(Fixed::ONE)), 71),
@@ -1373,7 +1388,7 @@ mod tests {
             (12, Order::Scout { units: u.clone() }),
             (13, Order::AttackAny { units: u.clone() }),
             (14, Order::AttackPoint { units: u.clone(), at }),
-            (15, Order::MoveWarp { units: u.clone(), to: at, queue: true }),
+            (15, Order::MoveWarp { units: u.clone(), to: at, queue: true, mode: None }),
             (17, Order::Colonize { units: u.clone(), planet: id }),
             (18, Order::Transport { units: u.clone(), target: id, attack: false }),
             (19, Order::Recrew { units: u.clone(), on: None }),
@@ -1402,6 +1417,7 @@ mod tests {
             (32, Order::TacticalAttackPoint { units: units.clone(), at: Vec3::ZERO }),
             (33, Order::TacticalAttack { units, target: EntityId(8) }),
             (39, Order::SpecialPressed { units: vec![EntityId(7)], slot: 1 }),
+            (40, Order::StopKeepingQueue { units: vec![EntityId(7)] }),
             (34, Order::SetDiplomacy { to: PlayerId(2), relation: crate::view::Relation::Neutral }),
         ] {
             let bytes = postcard::to_allocvec(&order).unwrap();

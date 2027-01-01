@@ -24,8 +24,8 @@ pub(crate) struct NativeCommands {
     /// The install's command hotkey table (`commandHotkeys` of the command list), in file order; `None` when no
     /// command list was loaded or the profile reads no such table (Armada I), so the HUD's own key list applies.
     pub hotkeys: Option<Vec<CommandHotkey>>,
-    /// The install's input map, whose controls the hotkey table's labels name; `None` when the profile reads no
-    /// table or the install has no map.
+    /// The install's input map, whose controls the hotkey table's labels (Armada I: the items' `keymapLabel`) name; `None` when
+    /// the install has no map.
     pub input_map: Option<InputMap>,
 }
 
@@ -189,7 +189,7 @@ pub(super) fn resolve_odf(vfs: &Vfs, index: &OdfIndex, profile: Profile, name: &
 }
 
 /// Whether the game's palette takes keys and toggles from the command files: the command list's hotkey table, the
-/// commands' `isToggle` and the input map. Armada I has no command list; the Armada II family's palette reads them
+/// commands' `isToggle`. Armada I has no command list; the Armada II family's palette reads them
 /// (read from the executable, static). Native reads them by our own choice.
 fn reads_command_keys(profile: Profile) -> bool {
     match profile {
@@ -310,8 +310,9 @@ impl NativeCommands {
         }
         // A pair whose command did not load gives no hotkey.
         let hotkeys = hotkey_pairs.map(|pairs: Vec<CommandHotkey>| pairs.into_iter().filter(|pair| commands.contains_key(&pair.command)).collect());
-        // The Armada II family reads the input map once at start, whether or not a table names its controls.
-        let input_map = command_keys.then(|| read_input_map(vfs)).flatten();
+        // Every game reads its input map once at start: the Armada II family for its command, weapon and build keys,
+        // Armada I for its build keys (read from the executables, static).
+        let input_map = read_input_map(vfs);
         Self {
             commands,
             groups: groups.into_iter().collect(),
@@ -524,7 +525,7 @@ mod tests {
             let loaded = NativeCommands::load(&vfs);
             let beam = loaded.get("zz_beam").unwrap();
             assert_eq!((beam.button.as_str(), beam.is_toggle), expected, "{profile:?}");
-            assert_eq!((loaded.hotkeys.is_some(), loaded.input_map.is_some()), (expected.1, expected.1), "{profile:?}");
+            assert_eq!((loaded.hotkeys.is_some(), loaded.input_map.is_some()), (expected.1, true), "{profile:?}");
         }
     }
 
@@ -585,7 +586,7 @@ mod tests {
         let loaded = NativeCommands::load(&a1.mount(None));
         assert!(!loaded.get("zz_beam").unwrap().is_toggle, "Armada I reads no isToggle");
         assert_eq!(loaded.hotkeys, None, "nor a hotkey table");
-        assert_eq!(loaded.input_map, None, "nor the input map for it");
+        assert!(loaded.input_map.is_some(), "the input map gives its build keys");
 
         let bare = Install::new("toggle_no_list");
         bare.file("Data/odf/commands/stop.odf", "commandName = \"STOP\"\n");
@@ -618,20 +619,26 @@ mod tests {
     }
 
     #[test]
-    fn the_front_ends_controls_page_reads_the_mounted_maps_stop_key() {
-        use crate::ui::hud::stock::toggles::installed_stop_controls;
+    fn the_front_ends_controls_page_reads_the_mounted_maps_order_keys() {
+        use crate::shared::keys::Action;
+        use crate::ui::hud::stock::toggles::installed_map_controls;
         use crate::shared::ui_profile::UiProfile;
         let install = Install::new("front_stop");
-        install.file("Data/odf/commands/allcommands.odf", "commandNames = \"zz_halt.odf\"\ncommandHotkeys = \"stop\" \"zz_halt.odf\"\n")
+        install.file("Data/odf/commands/allcommands.odf", "commandNames = \"zz_halt.odf\" \"zz_hit.odf\"\ncommandHotkeys = \"stop\" \"zz_halt.odf\" \"attack\" \"zz_hit.odf\"\n")
             .file("Data/odf/commands/zz_halt.odf", "commandName = \"STOP\"\n")
-            .file("Data/Input.map", "stop {\n+ keyboard Q\n}\n")
+            .file("Data/odf/commands/zz_hit.odf", "commandName = \"ATTACK\"\nneedsTarget = 1\n")
+            .file("Data/Input.map", "stop {\n+ keyboard Q\n}\nattack {\n+ keyboard J\n}\nwc_zz_beam {\n+ keyboard L\n}\n")
             .file("Data/Mods/Child/info.ini", "[Mod]\nName=Child\n")
             .file("Data/Mods/Child/Input.map", "stop {\n+ keyboard W\n}\n");
-        let shown = |child: Option<&str>, profile| installed_stop_controls(&install.mount(child), Some(profile)).text();
+        let shown = |child: Option<&str>, profile| installed_map_controls(&install.mount(child), Some(profile)).text(Action::Stop);
         assert_eq!(shown(None, UiProfile::Armada2).as_deref(), Some("KeyQ"));
         assert_eq!(shown(Some("Child"), UiProfile::Armada2).as_deref(), Some("KeyW"), "a mod moves stop");
         assert_eq!(shown(None, UiProfile::Armada1), None);
         assert_eq!(shown(None, UiProfile::Lcars), None, "STA64's own look has no stock palette, so its own keys");
+        let map = installed_map_controls(&install.mount(None), Some(UiProfile::Armada2));
+        assert_eq!(map.text(Action::Attack).as_deref(), Some("KeyJ"));
+        assert_eq!(map.text(Action::Guard), None, "no pair in the table");
+        assert_eq!(map.specials.0.iter().map(|control| control.label.as_str()).collect::<Vec<_>>(), ["wc_zz_beam"]);
     }
 
     #[test]

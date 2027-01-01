@@ -219,9 +219,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             let Some(key) = c.content.as_ref().and_then(|db| db.key(stem(text(&a[1])))) else {
                 return Ok(Value::Integer(0));
             };
-            let queued = spawn::queue_replacement(&mut c, key, id).map_err(mlua::Error::runtime)?;
-            spawn::note_removed(&mut c, id);
-            queued
+            spawn::queue_replacement(&mut c, key, id).map_err(mlua::Error::runtime)?
         };
         let crate::api::entity_ref::EntityRef::Spawn(handle) = queued else {
             return Err(mlua::Error::runtime("A2.ReplaceObject: spawn was not queued"));

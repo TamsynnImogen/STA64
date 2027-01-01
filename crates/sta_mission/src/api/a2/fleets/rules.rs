@@ -109,7 +109,7 @@ pub(super) struct FleetRules {
     /// A member on an attack order checks it against its leader's only below this movement
     /// autonomy (0 low, 1 medium, 2 high): two failed checks in a row and it leaves the fleet.
     pub sync_below_autonomy: u8,
-    /// Roots: build, mine and colonize orders take any member out of its fleet, and repair,
+    /// Roots: build, mine and colonize orders and one into a wormhole take any member out of its fleet, and repair,
     /// search-and-destroy and scout orders a member whose team is not run by the computer.
     pub leave_on_work_orders: bool,
     /// The Fleet Operations hook: a line ship on its way to a yard for repair is not sent to

@@ -11,15 +11,29 @@
 //!   explosion; with the key set on that explosion, the kills of the ring it spawns are the exploding
 //!   craft's (read from the executables, static; Fleet Operations and Roots unchanged). Armada I has
 //!   no reader; Native keeps crediting the exploding craft.
+//! - **`blameTheShooter`** (class `fireballexplode` and what derives from it, the Armada II family; default
+//!   off), and a `selfDestruct` that names a shockwave directly: without `blameTheExploder` the ring's kills
+//!   are the last attacker's of the exploding craft (read from the executables, static).
+//! - **The shockwave of a unit's `fireball`** ([`DeathRing`]; the Armada II family).
 //!
-//! Both enter the content digest.
+//! All enter the content digest.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sta_core::ContentKey;
+use sta_core::{ContentKey, Fixed};
 
 use crate::odf::{resolve_for_profile, stem, Loader};
-use crate::{ContentDb, Warning};
+use crate::{ContentDb, SelfDestructBlast, Warning};
+
+/// The shockwave a death explosion (a unit's `fireball`) starts, and when (read from the executables, static).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeathRing {
+    pub blast: SelfDestructBlast,
+    /// `shockwaveDelay`, seconds: it starts once the fireball is older; zero for a `fireball` that is a shockwave itself.
+    pub delay: Fixed,
+    /// `shockwaveMinimum`: only a unit with a larger radius starts it.
+    pub minimum: Fixed,
+}
 
 /// What the sim takes from the explosion ODFs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -28,6 +42,10 @@ pub(crate) struct SimExplosions {
     pub(crate) objects: BTreeMap<String, ContentKey>,
     /// The explosions with `blameTheExploder` set (Armada II family only).
     pub(crate) exploder_blamed: BTreeSet<String>,
+    /// The explosions whose ring carries the exploding craft's last attacker (Armada II family only).
+    pub(crate) attacker_blamed: BTreeSet<String>,
+    /// The shockwave of each `fireball` that starts one that hurts (Armada II family only).
+    pub(crate) death_rings: BTreeMap<String, DeathRing>,
 }
 
 /// Read the sim's explosion keys of every explosion among `names` (units' `fireball` and
@@ -54,6 +72,9 @@ pub(crate) fn read<'a>(
         if odf.i64("blameTheExploder").is_some_and(|v| v != 0) {
             out.exploder_blamed.insert(key.clone());
         }
+        if odf.i64("blameTheShooter").is_some_and(|v| v != 0) || odf.class_label().is_some_and(|c| c.trim().eq_ignore_ascii_case(SHOCKWAVE_CLASS)) {
+            out.attacker_blamed.insert(key.clone());
+        }
         if !profile.has_fo_hook() || !odf.class_label().is_some_and(|c| c.trim().eq_ignore_ascii_case(RUMBLE_CLASS)) {
             continue;
         }
@@ -70,8 +91,19 @@ pub(crate) fn read<'a>(
             )),
         }
     }
+    let fireballs: BTreeSet<String> = db.units().filter_map(|unit| unit.fx.explosion.as_deref()).map(stem).collect();
+    for name in fireballs {
+        let Ok(odf) = resolve_for_profile(&name, profile, loader) else { continue };
+        let Some(blast) = crate::odf::explosion_blast(&name, profile, true, loader, warnings) else { continue };
+        let itself = odf.class_label().is_some_and(|c| c.trim().eq_ignore_ascii_case(SHOCKWAVE_CLASS));
+        let key = |key: &str| if itself { Fixed::ZERO } else { odf.f32(key).filter(|v| v.is_finite()).map_or(Fixed::ZERO, |v| Fixed::from_f64(f64::from(v))) };
+        out.death_rings.insert(name, DeathRing { blast, delay: key("shockwaveDelay").max(Fixed::ZERO), minimum: key("shockwaveMinimum") });
+    }
     out
 }
+
+/// The class label of an explosion that is a shockwave itself.
+pub(crate) const SHOCKWAVE_CLASS: &str = "shockwavexplode";
 
 /// The hooks' rumble explosion class label (read from the hooks, static).
 const RUMBLE_CLASS: &str = "rumbleexplode";
@@ -145,7 +177,49 @@ mod tests {
         }
     }
 
-    /// Both keys enter the content digest.
+    /// A ring carries the exploding craft's last attacker with `blameTheShooter`, or when the explosion is a
+    /// shockwave itself; the Armada II family only.
+    #[test]
+    fn blame_the_shooter_and_a_direct_shockwave_blame_the_last_attacker() {
+        let mut files = FILES.to_vec();
+        for (text, blamed) in [
+            ("classLabel = \"fireballexplode\"\nblameTheShooter = 1\n", true),
+            ("classLabel = \"shockwavexplode\"\n", true),
+            ("classLabel = \"fireballexplode\"\n", false),
+        ] {
+            files[3] = ("sboom", text);
+            for profile in Profile::ALL {
+                let (db, _) = load(profile, &files);
+                assert_eq!(db.explosion_blames_attacker("sboom"), blamed && profile.is_armada2(), "{profile:?}: {text}");
+            }
+        }
+    }
+
+    /// A `fireball`'s shockwave with its delay and minimum, or the `fireball` itself when it is one; none
+    /// without damage, and none in Armada I and Native.
+    #[test]
+    fn a_fireballs_shockwave_is_the_death_ring() {
+        let ring = "classLabel = \"shockwavexplode\"\ndamageBase = 40\nradiusFactor = 2\nrate = 100\nshockwaveDelay = 9\n";
+        let boom = "classLabel = \"fireballexplode\"\nshockwave = \"ring\"\nshockwaveDelay = 0.5\nshockwaveMinimum = 30\n";
+        let mut files = FILES.to_vec();
+        files.push(("ring", ring));
+        for (text, delay, minimum) in [(boom, 0.5, 30.0), (ring, 0.0, 0.0)] {
+            files[2] = ("boom", text);
+            for profile in Profile::ALL {
+                let (db, _) = load(profile, &files);
+                let found = db.death_ring(db.unit(db.key("ship").unwrap()).unwrap()).map(|r| {
+                    (r.blast.damage.to_f32(), r.blast.radius_factor.to_f32(), r.delay.to_f32(), r.minimum.to_f32())
+                });
+                assert_eq!(found, profile.is_armada2().then_some((40.0, 2.0, delay, minimum)), "{profile:?}: {text}");
+            }
+        }
+        files[2] = ("boom", boom);
+        files[4] = ("ring", "classLabel = \"shockwavexplode\"\ndamageBase = 0\n");
+        let (db, _) = load(Profile::Fo4, &files);
+        assert!(db.death_ring(db.unit(db.key("ship").unwrap()).unwrap()).is_none(), "a ring that hurts nobody is only drawn");
+    }
+
+    /// The keys enter the content digest.
     #[test]
     fn the_sim_explosion_keys_enter_the_digest() {
         let (a, _) = load(Profile::Fo4, FILES);
@@ -157,5 +231,17 @@ mod tests {
         files[3] = ("sboom", "classLabel = \"fireballexplode\"\n");
         let (c, _) = load(Profile::Fo4, &files);
         assert_ne!(a.digest(), c.digest());
+        files = FILES.to_vec();
+        files[3] = ("sboom", "classLabel = \"fireballexplode\"\nblameTheExploder = 1\nblameTheShooter = 1\n");
+        let (d, _) = load(Profile::Fo4, &files);
+        assert_ne!(a.digest(), d.digest());
+        files = FILES.to_vec();
+        files.push(("ring", "classLabel = \"shockwavexplode\"\ndamageBase = 40\n"));
+        files[2] = ("boom", "classLabel = \"rumbleexplode\"\nlength = 1.0\ncreateObject = \"pod\"\nshockwave = \"ring\"\n");
+        let (e, _) = load(Profile::Fo4, &files);
+        assert_ne!(a.digest(), e.digest());
+        files[2] = ("boom", "classLabel = \"rumbleexplode\"\nlength = 1.0\ncreateObject = \"pod\"\nshockwave = \"ring\"\nshockwaveDelay = 1.0\n");
+        let (f, _) = load(Profile::Fo4, &files);
+        assert_ne!(e.digest(), f.digest());
     }
 }

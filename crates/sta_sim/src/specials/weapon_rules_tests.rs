@@ -62,6 +62,6 @@ fn each_game_gets_its_running_specials() {
 }
 
 #[test]
-fn a_ring_credits_its_kill_by_the_explosion_in_the_armada_2_family() {
-    assert_eq!(games(|p| crate::specials::rules::ring_hits(p).kill_credit_by_the_explosion), ARMADA_2_FAMILY);
+fn an_explosions_kill_goes_by_blame_in_the_armada_2_family() {
+    assert_eq!(games(|p| crate::combat::rules::explosion_credit(p).goes_by_blame), ARMADA_2_FAMILY);
 }

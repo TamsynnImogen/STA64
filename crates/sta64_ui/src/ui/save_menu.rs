@@ -16,7 +16,7 @@
 //!   and Load is off for it. From a running match, Load asks "leave this match?" first, as the exit
 //!   does; the match is left only once UI-55 has checked the whole file. Load is off while a load is
 //!   pending (UI-55 R1).
-//! - Esc steps back (a question, then the screen).
+//! - Esc steps back (a question, then the screen). Enter in the name field presses Save.
 //!
 //! # Where the facts come from
 //!
@@ -31,7 +31,8 @@
 //! `save_game`, `no_save_game`, `load_game`, `previous_menu`, `save_game_disallowed`,
 //! `save_game_failure` and `game_type_unloadable`; where a key is missing, STA64's own English through
 //! [`tr`]. The key for a save's success is not used: a save closes the screen and says nothing more.
-//! Each caption leads UI-55's own reason, which follows it.
+//! Each caption leads UI-55's own reason, which follows it. The Delete button and the questions take the
+//! install's words from the sections named at [`ask_words`] and [`delete_caption`].
 //!
 //! # Look
 //!
@@ -259,6 +260,50 @@ pub struct SaveNameField;
 /// The mounted `label.map`'s text for `key`, else the translated `fallback`.
 fn caption(strings: Option<&Strings>, key: &str, fallback: &str) -> String {
     strings.and_then(|s| s.native_label(key)).filter(|t| !t.trim().is_empty()).map_or_else(|| tr(fallback), str::to_owned)
+}
+
+/// The mounted `label.map`'s text for `key` in `section`, unless it is absent or blank.
+fn section_caption(strings: Option<&Strings>, section: &str, key: &str) -> Option<String> {
+    strings.and_then(|s| s.section_label(section, key)).filter(|t| !t.trim().is_empty()).map(str::to_owned)
+}
+
+/// The Delete button of a screen: `delete_game` in the section of that screen.
+fn delete_caption(strings: Option<&Strings>, mode: SaveMode) -> String {
+    let section = match mode {
+        SaveMode::Save => "save_game",
+        SaveMode::Load => "load_game",
+    };
+    section_caption(strings, section, "delete_game").unwrap_or_else(|| tr("Delete game"))
+}
+
+/// The words of a question.
+#[derive(Debug, PartialEq, Eq)]
+struct AskWords {
+    head: String,
+    /// Under the save's name.
+    body: String,
+    yes: String,
+    no: String,
+}
+
+/// The install's own words for a question, by the sections of its `label.map` for the same questions (`save_over`,
+/// `delete_game`, and `abort_mission_popup` for its two buttons: the original has no question about leaving a match to
+/// load; read from data). An install that has a message shows it under its heading; STA64's own text stands in for
+/// whatever is missing.
+fn ask_words(strings: Option<&Strings>, ask: &Ask) -> AskWords {
+    let (section, head, body) = match ask {
+        Ask::Overwrite { .. } => ("save_over", tr("Save over this game?"), tr("It is replaced.")),
+        Ask::Delete { .. } => ("delete_game", tr("Delete this game?"), format!("{} {}", tr("The save is removed from the disk."), tr("This cannot be undone."))),
+        // The same question and words as the game menu's Exit.
+        Ask::Leave { .. } => ("abort_mission_popup", caption(strings, "load_game", "Load game"), format!("{} {}", tr("Leave this match?"), tr("The match in progress is lost."))),
+    };
+    let of = |key| section_caption(strings, section, key);
+    let message = of("message").filter(|_| !matches!(ask, Ask::Leave { .. }));
+    let (head, body) = match message {
+        Some(message) => (of("warning").unwrap_or_else(|| tr("Warning")), message),
+        None => (head, body),
+    };
+    AskWords { head, body, yes: of("ok_button").unwrap_or_else(|| tr("Yes")), no: of("cancel_button").unwrap_or_else(|| tr("No")) }
 }
 
 /// `why` after the caption that leads it. A caption that is a sentence of its own keeps its full stop and `why`
@@ -585,7 +630,7 @@ fn spawn_screen(commands: &mut Commands, s: &SaveScreen, parts: &Parts, b: Vec2)
                     let can = chosen.is_some_and(Entry::loadable) && act_on && origin != AppState::Boot;
                     button(p, t, SaveSlot::Primary, b, style, save, &caption(parts.strings, "load_game", "Load game"), SaveAct::Primary, can);
                 }
-                button(p, t, SaveSlot::Delete, b, style, save, &tr("Delete game"), SaveAct::Delete, chosen.is_some_and(Entry::deletable) && !s.loading && !asking);
+                button(p, t, SaveSlot::Delete, b, style, save, &delete_caption(parts.strings, s.mode), SaveAct::Delete, chosen.is_some_and(Entry::deletable) && !s.loading && !asking);
                 button(p, t, SaveSlot::Back, b, style, save, &caption(parts.strings, "previous_menu", "Previous menu"), SaveAct::Back, true);
                 if let Some(ask) = &s.ask {
                     // Nothing behind the question takes a click.
@@ -597,12 +642,7 @@ fn spawn_screen(commands: &mut Commands, s: &SaveScreen, parts: &Parts, b: Vec2)
                             None => e.title(),
                         },
                     );
-                    let (head, two) = match ask {
-                        Ask::Overwrite { .. } => (tr("Save over this game?"), tr("It is replaced.")),
-                        Ask::Delete { .. } => (tr("Delete this game?"), format!("{} {}", tr("The save is removed from the disk."), tr("This cannot be undone."))),
-                        // The same question and words as the game menu's Exit.
-                        Ask::Leave { .. } => (caption(parts.strings, "load_game", "Load game"), format!("{} {}", tr("Leave this match?"), tr("The match in progress is lost."))),
-                    };
+                    let AskWords { head, body, yes, no } = ask_words(parts.strings, ask);
                     panel(p, t, SaveSlot::AskPanel, b, style, save, parts.warning_bg.clone());
                     if !(style == OverlayStyle::FleetOps && parts.warning_bg.is_some()) {
                         let ask_head = if style == OverlayStyle::FleetOps { tr("Warning") } else { head };
@@ -615,9 +655,9 @@ fn spawn_screen(commands: &mut Commands, s: &SaveScreen, parts: &Parts, b: Vec2)
                         put(p, SaveSlot::AskTitle, b, style, save, kit_text(t, t.caps(&ask_head, t.caps_titles), ask_size, ask_colour));
                     }
                     wrapped(p, t, SaveSlot::AskLine1, b, style, save, &named, t.text);
-                    wrapped(p, t, SaveSlot::AskLine2, b, style, save, &two, t.text);
-                    button(p, t, SaveSlot::Yes, b, style, save, &tr("Yes"), SaveAct::Yes, true);
-                    button(p, t, SaveSlot::No, b, style, save, &tr("No"), SaveAct::No, true);
+                    wrapped(p, t, SaveSlot::AskLine2, b, style, save, &body, t.text);
+                    button(p, t, SaveSlot::Yes, b, style, save, &yes, SaveAct::Yes, true);
+                    button(p, t, SaveSlot::No, b, style, save, &no, SaveAct::No, true);
                 }
             });
         });
@@ -667,6 +707,7 @@ fn take_list(mut listed: MessageReader<SavesListed>, mut screen: ResMut<SaveScre
 #[allow(clippy::too_many_arguments)]
 fn clicks(
     mut buttons: MessageReader<ButtonClicked>,
+    mut submits: MessageReader<crate::ui::theme::TextSubmitted>,
     mut rows: MessageReader<ListSelected>,
     mut screen: ResMut<SaveScreen>,
     acts: Query<&SaveAct>,
@@ -696,12 +737,17 @@ fn clicks(
             }
         }
     }
+    let mut pressed = Vec::new();
     for ButtonClicked(e) in buttons.read() {
         if let Ok(OpenSaveButton(mode)) = opens.get(*e) {
             open.write(OpenSaveScreen(*mode));
-            continue;
+        } else if let Ok(act) = acts.get(*e) {
+            pressed.push(*act);
         }
-        let Ok(act) = acts.get(*e) else { continue };
+    }
+    // Enter in the name field presses Save.
+    pressed.extend(submits.read().filter(|s| fields.contains(s.entity)).map(|_| SaveAct::Primary));
+    for act in pressed {
         if !screen.open {
             continue;
         }

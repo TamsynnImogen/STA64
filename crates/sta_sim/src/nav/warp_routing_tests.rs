@@ -102,7 +102,7 @@ fn craft_of(sim: &mut Sim, odf: &str, at: Vec3) -> EntityId {
 }
 
 fn warp_move(ids: &[EntityId], to: Vec3) -> Command {
-    Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::MoveWarp { units: ids.to_vec(), to, queue: false }) }
+    Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::MoveWarp { units: ids.to_vec(), to, queue: false, mode: None }) }
 }
 
 /// What a craft did on its way.

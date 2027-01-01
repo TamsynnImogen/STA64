@@ -28,6 +28,9 @@
 //!   cloaks, or shared allied sight.
 //! - An object with `clearsFog = 0` (Fleet Operations hooks) sees nothing, but uncovers explored ground
 //!   ([`SightMap::explored`]).
+//! - A station under construction sees and explores nothing: until it is finished the originals keep a
+//!   placeholder object in its place, which has no scanner (read from the executables, static). Its owner
+//!   sees it.
 //! - An effect object sees nothing in Roots, and explores nothing ([`effect_object_is_blind`]).
 //! - Neutral entities (owner not seated) see nothing and are seen like any
 //!   other non-allied entity.
@@ -69,9 +72,9 @@ pub fn edge_radius(db: &ContentDb, def: &sta_content::UnitDef, bounds: (Vec3, Ve
     Some(def.class_radius()).filter(|&r| large_objects_are_seen_by_their_edge(db.profile()) && r > edge_limit(bounds))
 }
 
-/// Sensor range of `e`.
+/// Sensor range of `e`: none for a projectile or a station under construction.
 pub fn range(e: &Entity, content: Option<&ContentDb>) -> Fixed {
-    if e.kind == EntityKind::Projectile {
+    if e.kind == EntityKind::Projectile || e.is_unfinished() {
         return Fixed::ZERO;
     }
     match content.and_then(|c| c.unit(e.def)) {
@@ -87,7 +90,7 @@ fn effect_object_is_blind(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
 }
 
 /// Stock craft fall back to `damagedScan` when their sensors fail. Armada II
-/// also uses it during timed disables such as the Positronic Jammer.
+/// also uses it during timed disables such as the Positronic Jammer. A station under construction has none.
 pub(crate) fn range_override(
     e: &Entity,
     content: Option<&ContentDb>,
@@ -95,6 +98,9 @@ pub(crate) fn range_override(
     specials: &Specials,
     tick: Tick,
 ) -> Option<Fixed> {
+    if e.is_unfinished() {
+        return Some(Fixed::ZERO);
+    }
     let held = specials.a2_held(e.id, Subsystem::Sensors, tick);
     let Some(def) = content.filter(|db| db.profile().is_original_game()).and_then(|db| db.unit(e.def)) else {
         return held.then_some(Fixed::ZERO);

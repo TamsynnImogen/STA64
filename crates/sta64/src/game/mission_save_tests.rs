@@ -50,7 +50,6 @@ fn build_map(
         .with_mission_journal(true);
     commands.insert_resource(ContentRes(side.setup.content));
     commands.insert_resource(link);
-    commands.insert_resource(handle.removals());
     commands.insert_resource(handle);
 }
 

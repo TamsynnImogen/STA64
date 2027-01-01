@@ -12,8 +12,8 @@
 //!   built-in default; a reel the install does not have is left out, and an
 //!   installed file of the same name (a mod's, or an `.mp4` of the same stem) replaces it through the VFS.
 //! * **Skippable**: every one, like the original, by Esc (and Space, Enter, a click).
-//! * **`--nointro`**: the executables' own `nointro` argument. [`IntroSettings::enabled`] is
-//!   the same switch as a setting.
+//! * **`--nointro`**: the executables' own `nointro` argument. `Settings::intro` is the same
+//!   switch as a check box of the options (STA64's own).
 //!
 //! The movies are queued all at once as fullscreen [`PlayMovie`] requests, which the
 //! player runs in order; the front end loads behind them.
@@ -22,8 +22,8 @@ use bevy::prelude::*;
 use sta_vfs::Vfs;
 
 use super::{MovieIds, MovieTarget, PlayMovie, locate};
-use crate::shared::movies::IntroSettings;
 use crate::shared::mounted::Mounted;
+use crate::shared::settings::Settings;
 
 /// The logo reels `Armada2.exe` plays before the title movie, in its order.
 pub const LOGO_REELS: [&str; 3] = ["Activision.bik", "Paramount.bik", "MadDocSoftware.bik"];
@@ -58,17 +58,17 @@ pub fn sequence(vfs: &Vfs) -> Vec<String> {
     out
 }
 
-/// Queues the intro at startup unless [`IntroSettings::enabled`] is off.
+/// Queues the intro at startup unless the setting is off.
 pub struct IntroPlugin;
 
 impl Plugin for IntroPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<IntroSettings>().add_systems(Startup, queue_intro);
+        app.init_resource::<Settings>().add_systems(Startup, queue_intro);
     }
 }
 
-fn queue_intro(settings: Res<IntroSettings>, vfs: Option<Res<Mounted>>, mut ids: ResMut<MovieIds>, mut play: MessageWriter<PlayMovie>) {
-    if !settings.enabled {
+fn queue_intro(settings: Res<Settings>, vfs: Option<Res<Mounted>>, mut ids: ResMut<MovieIds>, mut play: MessageWriter<PlayMovie>) {
+    if !settings.intro {
         info!("intro: skipped (--nointro or the setting)");
         return;
     }

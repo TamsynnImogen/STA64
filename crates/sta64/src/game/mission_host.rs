@@ -83,7 +83,7 @@ use crate::frontend::loading::{LoadInfo, LoadProgress};
 use crate::frontend::screens::{Screen, ScreenData};
 use crate::map::MapSeat;
 use crate::media::campaign::{MissionBegan, MissionEnded, MissionMovieLog, MissionMovies};
-use crate::sim_link::{ScriptRemovals, SimLink, SimMsg};
+use crate::sim_link::{SimLink, SimMsg};
 use crate::shared::notices::{Notice, Severity};
 use crate::ui::presentation::{ObjectivesView, ScriptReply};
 
@@ -208,7 +208,6 @@ impl MissionLaunch {
         let ai = setup.players.iter().filter(|p| !matches!(p.control, Control::Human)).map(|p| hub.controller(setup, p.id)).collect();
         Ok(MissionHandle {
             runtime: Arc::new(Mutex::new(runtime)), seats: Arc::new(Mutex::new(Seats { hub, ai })),
-            removals: ScriptRemovals::default(),
             trace: Arc::new(Mutex::new(Trace::default().with_legacy_bridge_movies(legacy_bridge_movies))),
         })
     }
@@ -275,8 +274,6 @@ impl MissionLaunch {
 pub struct MissionHandle {
     runtime: Arc<Mutex<MissionRuntime>>,
     seats: Arc<Mutex<Seats>>,
-    /// Units the script removed with a removal call, for the client's death effects to skip.
-    removals: ScriptRemovals,
     trace: Arc<Mutex<sta_mission::catch_up::Trace>>,
 }
 
@@ -293,12 +290,7 @@ impl MissionHandle {
     }
 
     fn shared_controller(&self) -> Shared {
-        Shared { rt: self.runtime.clone(), seats: self.seats.clone(), removals: self.removals.clone(), trace: self.trace.clone() }
-    }
-
-    /// The removal list, for the world to read (see [`ScriptRemovals`]).
-    pub fn removals(&self) -> ScriptRemovals {
-        self.removals.clone()
+        Shared { rt: self.runtime.clone(), seats: self.seats.clone(), trace: self.trace.clone() }
     }
 
     /// Run `f` on the runtime.
@@ -315,7 +307,6 @@ impl MissionHandle {
 struct Shared {
     rt: Arc<Mutex<MissionRuntime>>,
     seats: Arc<Mutex<Seats>>,
-    removals: ScriptRemovals,
     trace: Arc<Mutex<sta_mission::catch_up::Trace>>,
 }
 
@@ -336,9 +327,6 @@ impl Shared {
         rt.think(view, events, out);
         // The script ran first, so a plan it loads this tick reaches its seat this tick.
         let loads = rt.take_ai_requests();
-        // A removal the script just called is reported by the next tick's `Destroyed`; the client
-        // shows no death effect for it (the removal is queued now, so it is listed in time).
-        self.removals.add(rt.take_removed());
         drop(rt);
         let mut seats = self.seats.lock().unwrap_or_else(PoisonError::into_inner);
         seats.hub.submit_requests(loads.iter().cloned());
@@ -408,13 +396,6 @@ fn on_start_mission(
     commands.insert_resource(MatchMap(launch.map.clone()));
     commands.insert_resource(ActiveMatch { setup: launch.placeholder(data.content.clone()), local: Some(launch.player()), speed: crate::clock::MatchSpeed::Normal, fog: Default::default(), mcp_seat: None, requested: false, frames: 0 });
     next.set(AppState::Loading);
-}
-
-/// The mission's removal list is a resource of the world, where `step_sim` reads it.
-fn share_removals(handle: Option<Res<MissionHandle>>, mut commands: Commands) {
-    if let Some(handle) = handle.filter(|h| h.is_changed()) {
-        commands.insert_resource(handle.removals());
-    }
 }
 
 /// A new or loaded mission's runtime gives the nebulae's spin weights it keeps (map nebulae by region,
@@ -799,11 +780,8 @@ impl Plugin for MissionHostPlugin {
             .add_message::<Notice>()
             .add_systems(OnEnter(AppState::InGame), (start_clock, begin_mission, release_sim).chain())
             .add_systems(OnEnter(AppState::FrontEnd), release_sim)
-            .add_systems(Update, (
-                share_removals,
-                // A new script's weights are shared before the presentation takes a restart's or this frame's changes.
-                share_nebula_spins.before_weak(GameSet::Ui),
-            ))
+            // A new script's weights are shared before the presentation takes a restart's or this frame's changes.
+            .add_systems(Update, share_nebula_spins.before_weak(GameSet::Ui))
             .add_systems(OnEnter(AppState::FrontEnd), finish_mission.after(crate::frontend::screens::enter_front_end))
             .add_systems(
                 Update,
@@ -843,7 +821,6 @@ mod spin_tests {
         MissionHandle {
             runtime: Arc::new(Mutex::new(rt)),
             seats: Arc::new(Mutex::new(Seats { hub: sta_ai::MissionAiHub::new(sta_ai::AipLibrary::default()), ai: Vec::new() })),
-            removals: ScriptRemovals::default(),
             trace: Arc::new(Mutex::new(Trace::default())),
         }
     }

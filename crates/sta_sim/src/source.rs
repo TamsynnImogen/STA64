@@ -116,6 +116,10 @@ pub trait WorldSource: Send {
     fn node_view(&self) -> Vec<crate::economy::view::NodeView> {
         Vec::new()
     }
+    /// Optional progress of the units being recycled, for presentation, by id. Stateless sources return no rows.
+    fn recycle_view(&self) -> Vec<crate::economy::recycle::RecycleView> {
+        Vec::new()
+    }
     /// Optional system states for presentation (UI-48). Stateless sources return no rows.
     fn system_view(&self) -> Vec<crate::combat::damage::SystemView> {
         Vec::new()
