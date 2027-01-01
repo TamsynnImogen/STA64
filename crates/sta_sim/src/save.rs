@@ -404,12 +404,13 @@ fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions, map: &MapDef
         return bad("the build-time modifier differs");
     }
     // the campaign difficulty as it counts for this content and the human seats
-    let humans = seats.iter().filter(|s| matches!(s.control, ControlRec::Human)).map(|s| s.id);
+    let humans: Vec<PlayerId> = seats.iter().filter(|s| matches!(s.control, ControlRec::Human)).map(|s| s.id).collect();
     let networked = seats.iter().any(|s| matches!(s.control, ControlRec::Remote | ControlRec::RemoteAi(_)));
     let difficulty: Vec<(PlayerId, i64)> = sim.content.as_deref()
-        .map(|db| crate::economy::mining_difficulty_of(db, options, networked, humans).into_iter().map(|(p, f)| (p, f.to_bits())).collect())
+        .map(|db| crate::economy::mining_difficulty_of(db, options, networked, humans.iter().copied()).into_iter().map(|(p, f)| (p, f.to_bits())).collect())
         .unwrap_or_default();
-    if difficulty != sim.economy.mining_difficulty_rows() {
+    let damage = sim.content.as_deref().map(|db| crate::combat::difficulty::rows_of(db, options, networked, humans.iter().copied())).unwrap_or_default();
+    if difficulty != sim.economy.mining_difficulty_rows() || damage != *sim.subsystems.difficulty_rows() {
         return bad("the campaign difficulty differs");
     }
     // the computer seats' handicaps, from the AI each seat names and the map's mission script

@@ -411,6 +411,21 @@ fn destroy_critical_explode_and_switches_queue_typed_edits() {
 }
 
 #[test]
+fn a_scripts_system_damage_takes_the_campaign_levels_factor_of_its_owner() {
+    let mut s = scene();
+    s.view.script_reads.damage_taken = vec![(PlayerId(0), Fixed::from_int(3))];
+    let mut rt = runtime(&s);
+    rt.eval::<()>("A2.DamageEngines(a, 10); A2.DamageWeapons(b, 10); A2.DamageShieldGenerator(a, -10)").unwrap();
+    let kinds: Vec<_> = rt.take_commands().into_iter().map(|c| c.kind).collect();
+    let damage = |id, system, points| CommandKind::Edit(Edit::SubsystemDamage(id, system, Fixed::from_int(points)));
+    assert_eq!(kinds, vec![
+        damage(s.ids[0], Subsystem::Engines, 30),
+        damage(s.ids[1], Subsystem::Weapons, 10),
+        damage(s.ids[0], Subsystem::Shields, -10),
+    ]);
+}
+
+#[test]
 fn explode_now_ends_a_dying_craft_and_does_nothing_on_a_gone_handle() {
     // Measured on the original: a dying craft is gone within a frame; a removed handle does nothing.
     let mut s = scene();

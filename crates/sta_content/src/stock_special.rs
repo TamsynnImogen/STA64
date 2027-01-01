@@ -213,9 +213,8 @@ pub enum StockSpecial {
         /// beam, which breaks on its launcher's `range` by class instead (sta_sim `step_stock_beam`).
         reach: Fixed,
     },
-    Drones {
-        damage: Fixed,
-    },
+    /// The drones of a `drones_weapon`; what they do is [`WeaponDef::drones`](crate::WeaponDef::drones).
+    Drones,
     Aura {
         effect: Aura,
         interval: Tick,
@@ -354,10 +353,7 @@ impl StockSpecial {
                     }
                 }
             }
-            Self::Drones { damage } => {
-                c.fixed("damage", damage);
-                "drones"
-            }
+            Self::Drones => "drones",
             Self::Aura { effect, interval } => {
                 c.int("interval", interval);
                 match effect {
@@ -445,6 +441,12 @@ const BIO_PULSE_MAIN_DELAY_SECONDS: f64 = 1.0;
 /// The bio pulse's constructor default for `specialEnergyLossRate` and `damageRate`, per second
 /// (read from the executable, static).
 const BIO_PULSE_RATE_DEFAULT: f64 = 100.0;
+
+/// `assimilationTime` of a tech assimilation beam whose ODF has none, in seconds (read from the executable, static).
+pub(crate) const ASSIMILATION_SECONDS: f64 = 5.0;
+
+/// `duration` of a drones weapon whose ODF has none, in seconds (read from the executable, static).
+pub(crate) const DRONES_SECONDS: f64 = 15.0;
 
 /// The explosion the repulsion wave builds by this fixed name when it fires (Armada I and the
 /// Armada II family alike; read from the executables, static).
@@ -609,15 +611,9 @@ pub(crate) fn parse(
                 ));
             }
             "drones_weapon" => {
-                return Some((
-                    StockSpecial::Drones {
-                        damage: launcher.fixed("damageBase")
-                            * Fixed::from_f64(
-                                launcher.num("numDrones").unwrap_or(1.0).clamp(1.0, 100.0),
-                            ),
-                    },
-                    launcher.ticks("duration"),
-                ));
+                // A whole-number key: a fraction is cut off (read from the executable, static).
+                let seconds = launcher.num("duration").map_or(DRONES_SECONDS, |v| v.max(0.0).trunc());
+                return Some((StockSpecial::Drones, sta_core::seconds_to_ticks(seconds)));
             }
             "rangedobjectaffector" => {
                 let factor = |r: &mut Reader<'_>, key| {
@@ -811,7 +807,7 @@ pub(crate) fn parse(
                     interval: 1,
                 },
                 ("toggleweapon", Some("tech_assim_beam")) => Beam::TechAssimilation {
-                    time: ord.ticks("assimilationTime"),
+                    time: phase_ticks(&mut ord, "assimilationTime", ASSIMILATION_SECONDS),
                 },
                 _ => return None,
             };

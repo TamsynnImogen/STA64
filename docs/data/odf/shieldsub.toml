@@ -6,6 +6,7 @@ kind = "string"
 purpose = "Shield effect model for shield-inversion ordnance hits"
 
 [support]
-status = "no"
+status = "yes"
+note = "Under the Fleet Operations hooks (FO 3.x, FO 4, Roots) a craft's own model for the shield effect `ShieldSub`, which an ordnance names with `shieldGeometryName` and shield inversion shows on its target; without the key the default model of that effect (read from the hooks, static). Not read in Armada I or stock Armada II."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe" }

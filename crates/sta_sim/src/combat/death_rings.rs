@@ -152,6 +152,13 @@ impl Sim {
         }
     }
 
+    /// Note `by` as the last attacker of `target` for a hit that raises no event: a beam held on it.
+    pub(crate) fn note_last_attacker(&mut self, db: &ContentDb, target: EntityId, by: EntityId) {
+        if explosion_credit(db.profile()).goes_by_blame {
+            self.death_rings.attackers.insert(target, by);
+        }
+    }
+
     /// The units `killed` with their killers: one whose damage names no source falls to its last attacker.
     pub(crate) fn credit_last_attackers(&self, killed: &mut [(EntityId, Option<EntityId>)]) {
         for (id, by) in killed {

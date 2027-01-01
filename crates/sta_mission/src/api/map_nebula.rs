@@ -5,7 +5,9 @@
 //! `position` is the object's place and whose `isType(Entity.Type.Nebula)` is true (read from the
 //! loader source, static). STA64 keeps a map's nebulae as regions, not units, so a handle names one by
 //! the Armada I region handle numbers (`sta_sim::present::map_region_of`): it lives while the sim keeps
-//! the region (a mission may remove it, #1485), and needs no state of its own beyond the sim's.
+//! the region (a mission may remove it, #1485). Its only state of its own is a written building switch.
+
+use std::collections::BTreeMap;
 
 use sta_content::{RegionKind, UnitDef};
 use sta_core::{EntityId, Vec3};
@@ -14,6 +16,24 @@ use super::Ctx;
 
 /// The class label of a nebula, which a map nebula's handle answers to.
 pub(crate) const NEBULA_CLASS: &str = "nebula_obj";
+
+/// The building switch (`allowConstruction`) scripts wrote on map nebulae, by region: read back and nothing
+/// else, as the engine asks it only when it makes the nebula (read from the executable, static). Rebuilt
+/// with the rest of the context when a load runs the script again.
+#[derive(Debug, Default)]
+pub struct Store {
+    build: BTreeMap<u32, bool>,
+}
+
+impl Store {
+    pub(crate) fn built_inside(&self, region: u32) -> Option<bool> {
+        self.build.get(&region).copied()
+    }
+
+    pub(crate) fn write_build(&mut self, region: u32, on: bool) {
+        self.build.insert(region, on);
+    }
+}
 
 /// The map region `id` names, while it is a nebula the map still has.
 pub(crate) fn index(c: &Ctx, id: EntityId) -> Option<u32> {

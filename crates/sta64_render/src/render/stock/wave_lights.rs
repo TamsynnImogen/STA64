@@ -1,14 +1,18 @@
-//! The wave lights an aura puts on a craft's hull in the Stock look (#1954).
+//! The wave lights an aura or a special effect puts on a craft's hull in the Stock look (#1954).
 //!
 //! Rule (read from the executables, static; Armada II, with the same routines in Fleet Operations 3.x and 4.x and in
 //! Roots; Armada I has neither aura nor the keys):
 //!
 //! - A craft a weapon enhancer reaches carries the enhancer's wave light while the engine draws it; a craft a sensor
-//!   scrambler reaches carries the scrambler's. Both may be lit at once; their terms add.
+//!   scrambler reaches carries the scrambler's. A craft whose cloak-enhancer timer runs, cloaked or not, carries the
+//!   cloak enhancer's ([`CLOAK_ENHANCER`]), an object whose own speed boost runs, a station too, the speed enhancer's
+//!   ([`SPEED`]), and a craft a psionic insanity holds the insanity's ([`INSANITY`]), each in its fixed colour. All may
+//!   be lit at once; their terms add.
 //! - A wave light adds `0.5 x sin(2 pi (p . d) / wavelength + 2 pi x speed x t) x colour` to the lit colour of every
 //!   vertex the engine lights, whatever the normal: `p` is the vertex in its mesh's own space, `d` the wave's
-//!   direction there, `t` the game's local clock in seconds. Half of each cycle darkens. The sum is clamped with the
-//!   other lights; a lighting material of model 0 takes none.
+//!   direction there, `t` the real time in seconds: the wave runs on while the game is paused and at one pace whatever
+//!   the game speed. Half of each cycle darkens. The sum is clamped with the other lights; a lighting material of
+//!   model 0 takes none.
 //! - The enhancer's wave runs along the model's z axis ([`ENHANCER`]); its colour is the enhancing weapon's
 //!   `cycleColorRed`, `cycleColorGreen`, `cycleColorBlue` (absent: [`DEFAULT_CYCLE_COLOUR`]). The engine makes that
 //!   light once per run of the game, from the first enhanced craft it draws, and never again: every later enhancer
@@ -22,7 +26,8 @@
 //! STA64's own choices: the Native profile reads Roots' config names, with the combined light off unless
 //! `USE_ROACOMBI_LIGHT` sets it (a mod opts in); the wave lights only what the hull shader lights per pixel, where the
 //! engine lit vertices; the light lasts while the aura reaches the craft (the original keeps it half a second after
-//! the last refresh, which the aura's own refresh rate hides); the first colour is the first one STA64 draws in this
+//! the last refresh, which the aura's own refresh rate hides; INTERIM for the cloak enhancer, whose timer STA64 ends on
+//! the tick the craft leaves, `Specials::cloak_enhanced`); the first colour is the first one STA64 draws in this
 //! run of the program. The Refit look draws no wave light.
 //!
 //! Data keys read: `cycleColorRed`, `cycleColorGreen`, `cycleColorBlue`. Config names read (Roots, Native):
@@ -38,8 +43,8 @@ use sta_sim::view::{AuraKind, AuraRow};
 use crate::sim_link::{ContentRes, SimEntities, SimLink};
 use crate::shared::mounted::Mounted;
 
-/// Waves one unit carries at once (the enhancer's and the scrambler's).
-pub const MAX_WAVES: usize = 2;
+/// Waves one unit carries at once: one of each kind (`hulls.wesl` holds the same number).
+pub const MAX_WAVES: usize = 5;
 
 /// A wave light's shape: its direction in the mesh's own space (engine axes), wavelength and speed (cycles a second).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -53,6 +58,12 @@ pub struct WaveShape {
 pub const ENHANCER: WaveShape = WaveShape { dir: Vec3::Z, wavelength: 20.0, speed: 1.0 };
 /// The sensor scrambler's wave (read from the executable, static).
 pub const SCRAMBLER: WaveShape = WaveShape { dir: Vec3::Y, wavelength: 40.0, speed: 1.0 };
+/// The speed enhancer's wave (read from the executables, static).
+pub const SPEED: WaveShape = WaveShape { dir: Vec3::Y, wavelength: 40.0, speed: 1.0 };
+/// The psionic insanity's wave (read from the executables, static).
+pub const INSANITY: WaveShape = WaveShape { dir: Vec3::Y, wavelength: 40.0, speed: 1.0 };
+/// The cloak enhancer's wave (read from the executables, static).
+pub const CLOAK_ENHANCER: WaveShape = WaveShape { dir: Vec3::Y, wavelength: 10.0, speed: 1.0 };
 /// Roots' combined wave (read from the executable, static).
 pub const COMBINED: WaveShape = WaveShape { dir: Vec3::Z, wavelength: 20.0, speed: 1.0 };
 
@@ -60,6 +71,12 @@ pub const COMBINED: WaveShape = WaveShape { dir: Vec3::Z, wavelength: 20.0, spee
 pub const DEFAULT_CYCLE_COLOUR: Vec3 = Vec3::new(1.0, 0.2, 0.2);
 /// The scrambler's colour, and Roots' `cfgTy2Lit_*` when absent (read from the executables, static).
 pub const SCRAMBLER_COLOUR: Vec3 = Vec3::new(0.0, 0.5, 1.0);
+/// The speed enhancer's colour (read from the executables, static).
+pub const SPEED_COLOUR: Vec3 = Vec3::new(0.2, 0.5, 0.8);
+/// The psionic insanity's colour (read from the executables, static).
+pub const INSANITY_COLOUR: Vec3 = Vec3::new(0.0, 0.5, 1.0);
+/// The cloak enhancer's colour (read from the executables, static).
+pub const CLOAK_ENHANCER_COLOUR: Vec3 = Vec3::ONE;
 /// Roots' `cfgCombiLit_*` when absent (read from the executable, static).
 pub const DEFAULT_COMBINED_COLOUR: Vec3 = Vec3::new(1.0, 0.25, 0.0);
 
@@ -91,6 +108,21 @@ impl WaveLight {
 /// The wave lights a unit's hull carries this frame (none: no component).
 #[derive(Component, Clone, Debug, Default, PartialEq)]
 pub struct UnitWaves(pub Vec<WaveLight>);
+
+/// What lights a unit's hull in waves this frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Lit {
+    /// A cloak enhancer's timer runs on it.
+    pub cloak: bool,
+    /// A weapon enhancer reaches it, with its light's colour.
+    pub weapons: Option<Vec3>,
+    /// A sensor scrambler reaches it.
+    pub sensors: bool,
+    /// Its own speed boost runs.
+    pub speed: bool,
+    /// A psionic insanity holds it.
+    pub insanity: bool,
+}
 
 /// How a game draws the aura lights (see the module).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -124,20 +156,30 @@ impl WaveRules {
         }
     }
 
-    /// The waves of a unit that `weapons` (with its colour) and `sensors` reach.
-    pub fn waves(&self, weapons: Option<Vec3>, sensors: bool) -> Vec<WaveLight> {
-        if !self.enabled {
-            return Vec::new();
-        }
-        if let (Some(_), true, Some(colour)) = (weapons, sensors, self.combined) {
-            return vec![WaveLight { colour, shape: COMBINED }];
-        }
+    /// The waves of a unit that `lit` lights, at most [`MAX_WAVES`].
+    pub fn waves(&self, lit: Lit) -> Vec<WaveLight> {
         let mut out = Vec::new();
-        if let Some(colour) = weapons {
-            out.push(WaveLight { colour, shape: ENHANCER });
+        if !self.enabled {
+            return out;
         }
-        if sensors {
-            out.push(WaveLight { colour: self.scrambler, shape: SCRAMBLER });
+        if lit.cloak {
+            out.push(WaveLight { colour: CLOAK_ENHANCER_COLOUR, shape: CLOAK_ENHANCER });
+        }
+        if let (Some(_), true, Some(colour)) = (lit.weapons, lit.sensors, self.combined) {
+            out.push(WaveLight { colour, shape: COMBINED });
+        } else {
+            if let Some(colour) = lit.weapons {
+                out.push(WaveLight { colour, shape: ENHANCER });
+            }
+            if lit.sensors {
+                out.push(WaveLight { colour: self.scrambler, shape: SCRAMBLER });
+            }
+        }
+        if lit.speed {
+            out.push(WaveLight { colour: SPEED_COLOUR, shape: SPEED });
+        }
+        if lit.insanity {
+            out.push(WaveLight { colour: INSANITY_COLOUR, shape: INSANITY });
         }
         out
     }
@@ -158,7 +200,7 @@ pub struct FirstEnhancerColour(pub Option<Vec3>);
 /// The rules read for the content in use.
 type RulesCache = Option<(Arc<ContentDb>, WaveRules)>;
 
-/// Each frame: the wave lights of the craft the auras reach and the player sees, as [`UnitWaves`] on their roots.
+/// Each frame: the wave lights of the units the auras and effects light and the player sees, as [`UnitWaves`] on their roots.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn collect(
     mut commands: Commands,
@@ -179,15 +221,15 @@ pub(crate) fn collect(
         }
         let rules = cache.as_ref().map(|(_, r)| *r).expect("set above");
         if rules.enabled {
-            for (unit, rows) in by_unit(&link.curr().aura_rows) {
+            for (unit, (rows, cloak)) in lit_units(&link.curr().aura_rows, &link.curr().a1_specials.cloak_enhanced) {
                 let Some(&e) = entities.0.get(&unit) else { continue };
                 if shown.get(e).ok().flatten().is_some_and(|v| !v.get()) {
                     continue;
                 }
                 let weapons = rows.iter().find(|r| r.kind == AuraKind::Weapons)
                     .map(|r| *first.0.get_or_insert_with(|| cycle_colour(&content.0, r.weapon)));
-                let sensors = rows.iter().any(|r| r.kind == AuraKind::Sensors);
-                let waves = rules.waves(weapons, sensors);
+                let has = |kind| rows.iter().any(|r| r.kind == kind);
+                let waves = rules.waves(Lit { cloak, weapons, sensors: has(AuraKind::Sensors), speed: has(AuraKind::Speed), insanity: has(AuraKind::Insanity) });
                 if !waves.is_empty() {
                     want.insert(e, waves);
                 }
@@ -210,9 +252,13 @@ pub(crate) fn collect(
     }
 }
 
-/// The aura rows grouped by craft (they come sorted by craft).
-fn by_unit(rows: &[AuraRow]) -> impl Iterator<Item = (sta_core::EntityId, &[AuraRow])> {
-    rows.chunk_by(|a, b| a.unit == b.unit).map(|c| (c[0].unit, c))
+/// Each lit unit's aura rows (they come sorted by unit) and whether a cloak enhancer's timer runs on it.
+fn lit_units<'a>(rows: &'a [AuraRow], cloak_enhanced: &[sta_core::EntityId]) -> BTreeMap<sta_core::EntityId, (&'a [AuraRow], bool)> {
+    let mut out: BTreeMap<_, (&[AuraRow], bool)> = rows.chunk_by(|a, b| a.unit == b.unit).map(|c| (c[0].unit, (c, false))).collect();
+    for unit in cloak_enhanced {
+        out.entry(*unit).or_default().1 = true;
+    }
+    out
 }
 
 #[cfg(test)]
@@ -244,7 +290,7 @@ mod tests {
 
     #[test]
     fn each_game_draws_its_own_lights() {
-        let both = |r: WaveRules| r.waves(Some(Vec3::X), true);
+        let both = |r: WaveRules| r.waves(Lit { weapons: Some(Vec3::X), sensors: true, ..Lit::default() });
         assert!(both(WaveRules::of(Profile::Sta1Classic, None)).is_empty(), "Armada I: none");
         for p in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
             // Invented config: the stock engines read none of it.
@@ -272,9 +318,9 @@ mod tests {
     #[test]
     fn one_light_alone_is_never_combined() {
         let r = WaveRules::of(Profile::Fo4, None);
-        assert_eq!(r.waves(Some(Vec3::Y), false), vec![WaveLight { colour: Vec3::Y, shape: ENHANCER }]);
-        assert_eq!(r.waves(None, true), vec![WaveLight { colour: SCRAMBLER_COLOUR, shape: SCRAMBLER }]);
-        assert!(r.waves(None, false).is_empty());
+        assert_eq!(r.waves(Lit { weapons: Some(Vec3::Y), ..Lit::default() }), vec![WaveLight { colour: Vec3::Y, shape: ENHANCER }]);
+        assert_eq!(r.waves(Lit { sensors: true, ..Lit::default() }), vec![WaveLight { colour: SCRAMBLER_COLOUR, shape: SCRAMBLER }]);
+        assert!(r.waves(Lit::default()).is_empty());
     }
 
     fn enhancer_db(odf: &str) -> (ContentDb, ContentKey) {
@@ -303,11 +349,34 @@ mod tests {
         assert!((d[1] - std::f32::consts::TAU / SCRAMBLER.wavelength).abs() < 1e-6 && d[0] == 0.0 && d[2] == 0.0);
     }
 
+    /// The cloak enhancer, the speed boost and the insanity each add their own wave in every game of the Armada II
+    /// family, next to the other two or to Roots' combined one; Armada I draws none.
     #[test]
-    fn rows_group_by_craft() {
-        let row = |u: u32, kind| AuraRow { unit: sta_core::EntityId(u), kind, weapon: ContentKey::NONE };
-        let rows = [row(1, AuraKind::Weapons), row(1, AuraKind::Sensors), row(4, AuraKind::Sensors)];
-        let groups: Vec<_> = by_unit(&rows).map(|(u, r)| (u.0, r.len())).collect();
-        assert_eq!(groups, vec![(1, 2), (4, 1)]);
+    fn the_cloak_speed_and_insanity_lights_add_to_the_aura_lights() {
+        let all = Lit { cloak: true, weapons: Some(Vec3::X), sensors: true, speed: true, insanity: true };
+        assert!(WaveRules::of(Profile::Sta1Classic, None).waves(all).is_empty());
+        let own = [
+            WaveLight { colour: Vec3::ONE, shape: CLOAK_ENHANCER },
+            WaveLight { colour: SPEED_COLOUR, shape: SPEED },
+            WaveLight { colour: INSANITY_COLOUR, shape: INSANITY },
+        ];
+        for p in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+            let r = WaveRules::of(p, None);
+            assert_eq!(r.waves(Lit { cloak: true, ..Lit::default() }), own[..1], "{p:?}");
+            assert_eq!(r.waves(Lit { speed: true, ..Lit::default() }), own[1..2], "{p:?}");
+            assert_eq!(r.waves(Lit { insanity: true, ..Lit::default() }), own[2..], "{p:?}");
+            let w = r.waves(all);
+            assert_eq!(w.len(), if p == Profile::Fo4 { 4 } else { MAX_WAVES }, "{p:?}: the hull slot holds them all");
+            assert!(own.iter().all(|o| w.contains(o)), "{p:?}: {w:?}");
+        }
+    }
+
+    #[test]
+    fn rows_group_by_craft_and_join_the_cloak_enhanced_ones() {
+        let id = sta_core::EntityId;
+        let row = |u: u32, kind| AuraRow { unit: id(u), kind, weapon: ContentKey::NONE };
+        let rows = [row(1, AuraKind::Weapons), row(1, AuraKind::Sensors), row(4, AuraKind::Speed)];
+        let groups: Vec<_> = lit_units(&rows, &[id(1), id(2)]).into_iter().map(|(u, (r, cloak))| (u.0, r.len(), cloak)).collect();
+        assert_eq!(groups, vec![(1, 2, true), (2, 0, true), (4, 1, false)]);
     }
 }

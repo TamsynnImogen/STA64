@@ -22,7 +22,7 @@ pub(super) struct Ticket {
 
 pub(crate) type DockRec = Vec<(EntityId, EntityId, Option<u64>)>;
 
-pub(super) struct Berth {
+pub(crate) struct Berth {
     pub pos: Vec3,
     pub heading: (Fixed, Fixed),
     pub extent: Fixed,
@@ -31,7 +31,7 @@ pub(super) struct Berth {
 }
 
 impl Berth {
-    pub(super) fn of(db: &ContentDb, station: &Entity) -> Self {
+    pub(crate) fn of(db: &ContentDb, station: &Entity) -> Self {
         let def = db.unit(station.def);
         let extent = def.map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
         let approach = BerthApproach::of(db.profile());
@@ -100,7 +100,7 @@ impl Berth {
 
 /// The approach must reach beyond the smooth model's minimum turn distance.
 pub(super) fn arrival(db: &ContentDb, def: ContentKey, authored: bool) -> Fixed {
-    if authored || mining_range(db, def, None).is_some() {
+    if authored || mining_range(db, def, sta_content::resources::DILITHIUM as u8).is_some() {
         let turn_gap = db
             .unit(def)
             .map_or(Fixed::ZERO, |d| d.movement.too_close_to_turn);

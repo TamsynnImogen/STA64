@@ -64,7 +64,8 @@ impl Weapons {
         // A craft fires its regular weapons at the target of its attack order whoever owns it or seems to,
         // without the `targetAllied...` keys (read from the executable, static; an own ship measured in stock
         // Armada II). A freighter has no such fire: its Mine attack keeps the keys.
-        let commanded = |t: &Entity| self.attack.get(u.id) == Some(&t.id) && db.unit(u.def).is_some_and(|d| !d.miner);
+        let freighter = db.unit(u.def).is_some_and(|d| d.miner);
+        let commanded = |t: &Entity| self.attack.get(u.id) == Some(&t.id) && !freighter;
         // SIM-73 `weapon_target_masks` (off by default): what this weapon may be fired at.
         let allowed = |t: &Entity| {
             masked.is_none_or(|w| {
@@ -110,8 +111,9 @@ impl Weapons {
                 return None;
             }
             // SIM-36: on Roots a weapon that cannot reach the ordered target
-            // fires at another enemy in range (measured; stock does not).
-            if hittable(t) || primary_only || !db.features().attack_opportunity_fire {
+            // fires at another enemy in range (measured; stock does not). A freighter on its Mine attack
+            // never does: its controller fires no regular weapon by itself (read from the executable, static).
+            if hittable(t) || primary_only || freighter || !db.features().attack_opportunity_fire {
                 return hittable(t).then_some(t);
             }
         }

@@ -35,15 +35,25 @@ type OrderPointer<'w> = (
     Option<Res<'w, super::right_drag::OverviewDrag>>,
 );
 
-/// The order point, the waypoint path, the input map's special-weapon controls, double clicks and the keys that press
-/// an item.
+/// The order point, the waypoint path, the input map's special-weapon controls, double clicks, the keys that press
+/// an item, and the order rings.
 type OrderPath<'w> = (
     Res<'w, WherePoint>,
     ResMut<'w, WaypointPath>,
     Option<Res<'w, super::input_map::SpecialControls>>,
     Option<Res<'w, super::input_map::DoubleClicks>>,
     Option<Res<'w, crate::shared::keys::BuildKeys>>,
+    Option<ResMut<'w, super::where_point::OrderRings>>,
 );
+
+/// Whether the path's "laid" flag falls: the waypoint key went down again, or it is up and was not let go in this
+/// frame. The flag has to outlive the frame of the release, in which the strategic icons ask it (they share the
+/// key's default, Tab), and no longer: with the waypoint key on another key, a later Tab would else find the flag
+/// of an old path and not switch the icons.
+fn laid_flag_falls(bindings: &KeyBindings, keys: &ButtonInput<KeyCode>) -> bool {
+    let key = Action::EnterWaypoint;
+    bindings.just_pressed(key, keys) || (!bindings.pressed(key, keys) && !bindings.keys(key).iter().any(|&k| keys.just_released(k)))
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn order(
@@ -60,9 +70,9 @@ pub(crate) fn order(
     mut queue: ResMut<CommandQueue>,
     mut targets: ResMut<OrderTargets>,
     mut issued: MessageWriter<OrderIssued>,
-    (where_point, mut path, special, doubles, build_keys): OrderPath,
+    (where_point, mut path, special, doubles, build_keys, mut rings): OrderPath,
 ) {
-    if bindings.just_pressed(Action::EnterWaypoint, &keys) {
+    if path.laid && laid_flag_falls(&bindings, &keys) {
         path.laid = false;
     }
     // Only own units take orders; an inspected enemy is left alone.
@@ -158,6 +168,12 @@ pub(crate) fn order(
     }
     let mut acks = Vec::new();
     ground_order(&ground, to, &mut OrderOut { queue: &mut queue, targets: &mut targets, issued: &mut acks });
+    // A point order without a target that was taken leaves its ring at the point.
+    if let Some(rings) = rings.as_deref_mut()
+        && acks.iter().any(|ack| ack.kind == OrderKind::Move)
+    {
+        rings.add(to);
+    }
     issued.write_batch(acks);
 }
 
@@ -1256,6 +1272,69 @@ mod tests {
         ]);
         assert_eq!(msgs.len(), 1);
         assert!(app.world().resource::<WaypointPath>().points.is_empty());
+    }
+
+    /// The "laid" flag of a path lives through the frame the waypoint key is let go in, for the icon key that asks
+    /// it then, and falls in the next one: also when the waypoint key is not Tab.
+    #[test]
+    fn the_laid_flag_falls_the_frame_after_the_waypoint_key_is_let_go() {
+        let mut bindings = KeyBindings::default();
+        bindings.rebind(Action::EnterWaypoint, KeyCode::KeyX);
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::KeyX);
+        assert!(laid_flag_falls(&bindings, &keys), "the key goes down: an older path's flag falls");
+        keys.clear();
+        assert!(!laid_flag_falls(&bindings, &keys), "held");
+        keys.release(KeyCode::KeyX);
+        assert!(!laid_flag_falls(&bindings, &keys), "the frame of the release");
+        keys.clear();
+        assert!(laid_flag_falls(&bindings, &keys), "the frame after");
+        // Tab is no longer the waypoint key: holding it keeps no flag.
+        keys.press(KeyCode::Tab);
+        assert!(laid_flag_falls(&bindings, &keys));
+
+        // In the order system: laid with the other key, the flag is gone before Tab is touched.
+        let (mut app, _) = app();
+        app.insert_resource(bindings);
+        run(&mut app);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyX);
+        aim_at(&mut app, 100.0, -200.0);
+        click(&mut app, false);
+        assert!(app.world().resource::<WaypointPath>().laid);
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().reset_all();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::KeyX);
+        run(&mut app);
+        assert!(app.world().resource::<WaypointPath>().laid, "the frame of the release keeps it");
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        run(&mut app);
+        assert!(!app.world().resource::<WaypointPath>().laid, "a later Tab finds no flag");
+    }
+
+    /// A move to open ground leaves an order ring at its point; an order on a target leaves none, and neither does a
+    /// point laid for a path.
+    #[test]
+    fn a_move_to_open_ground_leaves_an_order_ring_and_an_order_on_a_target_none() {
+        use super::super::where_point::OrderRings;
+        let (mut app, _) = app();
+        app.init_resource::<OrderRings>();
+        aim_at(&mut app, -500.0, 0.0);
+        let (cmds, _) = click(&mut app, false);
+        assert!(matches!(cmds.as_slice(), [CommandKind::Order(Order::Attack { .. })]), "{cmds:?}");
+        assert!(app.world().resource::<OrderRings>().0.is_empty(), "an attack has a target");
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().reset_all();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Tab);
+        aim_at(&mut app, 100.0, -200.0);
+        click(&mut app, false);
+        assert!(app.world().resource::<OrderRings>().0.is_empty(), "a laid point is no order yet");
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().reset_all();
+        app.world_mut().resource_mut::<WaypointPath>().points.clear();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        aim_at(&mut app, 200.0, -300.0);
+        let (cmds, _) = click(&mut app, false);
+        assert!(matches!(cmds.as_slice(), [CommandKind::Order(Order::Move { .. })]), "{cmds:?}");
+        let at: Vec<Vec3> = app.world().resource::<OrderRings>().0.iter().map(|ring| ring.at).collect();
+        assert_eq!(at, [Vec3::new(200.0, 0.0, 300.0)]);
     }
 
     /// The click's map point comes from the pointer in the square's own coordinates, so it does

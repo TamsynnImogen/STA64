@@ -22,7 +22,7 @@
 //! - `stock_folder`, a stock Armada II folder whose engine files a mod's mission conversion reads when the
 //!   install's own root has none (set by hand; no picker; empty or absent: none);
 //! - `campaign_difficulty = easy | normal | hard | hardcore`, the level single-player campaign missions start
-//!   on (set by hand; no control on the options screens yet; absent: normal);
+//!   on (the front end's Game options page; absent: normal);
 //! - `tooltip_mode = pointer | framed | off`, what the stock HUD's help button last chose ([`TooltipMode`]);
 //! - `intro = true | false`, the movies a game plays when it starts;
 //! - `version = 2` (version 1 had a three-step `graphics_detail`; see [`Stored::parse`]).

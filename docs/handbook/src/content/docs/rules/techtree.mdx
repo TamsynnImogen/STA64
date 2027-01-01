@@ -168,7 +168,8 @@ How requirements combine:
 - Requirements sharing a `logicGroups` value form one group whose members must
   all hold. When an object has groups, at least one group must hold.
 - Inside one requirement all conditions must hold together. `race` on a
-  requirement is one of them.
+  requirement is one of them. It is the race of the player who owns the
+  producer, so a captured yard follows its new owner.
 - `obj` needs the ODF to exist (`mustNotHave="true"` needs it not to).
 - In the Fleet Operations 4.0 and Roots profiles a requirement `obj` that names
   no class is left out of its requirement, as their reader does; elsewhere it is

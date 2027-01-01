@@ -12,8 +12,14 @@ whole interval from the current tick; `stop()` clears the deadline. Changing
 `interval` reschedules an active timer. Overflow returns a Lua error before
 state changes. No wall clock or background thread is involved.
 
-`Timer.find(name)` returns the first running timer of that name, else the
-latest one, or nil; `getAll()` returns every timer made, in order. Every
+`getAll()` returns the loader's timer list and `Timer.find(name)` the first
+timer of that name on it, or nil. A new timer goes to the end of the list, a
+started one too when it is not on it; `stopAll()` empties it. A timer that
+stops, or a one-shot that fired, leaves its place to the later ones, but the
+list never gets shorter: its last place keeps the timer it held. So the last
+timer stays on the list after it stops, and after an earlier one stops the
+last timer stands there twice (read from the loader source and executable,
+static). Timers fire in the order of the list. Every
 `Timer(name, ...)` makes a new, independent timer, even while another of that
 name runs, and both fire; an old handle keeps driving its own timer (MMM's
 loader appends with no lookup: read from its source and executable, static; no

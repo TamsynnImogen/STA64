@@ -683,3 +683,16 @@ fn a_long_station_is_repaired_from_the_edge_of_its_outline() {
     assert_eq!(w.hull(yard), Fixed::from_int(1000));
     assert_eq!(w.sim.repairs().beam_of(w.rship), None, "done");
 }
+
+/// What a repair ship is at work on is its target within the beam's range, not one it is still flying to.
+#[test]
+fn a_beam_is_at_work_only_within_its_range() {
+    for (gap, works) in [(150, true), (1500, false)] {
+        let mut w = world(gap);
+        let (rship, ship) = (w.rship, w.ship);
+        assert!(!rejected(&w.order(vec![rship], ship)));
+        assert_eq!(w.sim.repairs().beam_of(rship), Some(ship));
+        let db = w.sim.content.clone().unwrap();
+        assert_eq!(w.sim.beamed(&db).collect::<Vec<_>>(), if works { vec![ship] } else { vec![] }, "{gap}");
+    }
+}

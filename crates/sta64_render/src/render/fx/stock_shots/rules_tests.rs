@@ -24,7 +24,7 @@ fn only_the_armada_two_family_has_looks_for_its_special_weapons() {
     let sprite_classes = [
         REPULSION_FIELD_CLASS, ULTRITIUM_BEAM_CLASS, POINT_DEFENCE_BEAM_CLASS, COLONY_BEAM_CLASS, PSIONIC_DISRUPTION_CLASS,
         CLAIRVOYANT_LINK_CLASS, REMODULATION_CLASS, PSYCHONIC_BLAST_CLASS, ACCELERATOR_CANNON_CLASS, ENERGY_SHIELD_CONVERTER_CLASS,
-        SHIELD_INVERSION_CLASS, ION_STORM_CLASS, NEBULA_FLUX_CLASS, OVERRIDE_CLASS,
+        SHIELD_INVERSION_CLASS, ION_STORM_CLASS, NEBULA_FLUX_CLASS, OVERRIDE_CLASS, SHIP_COPIER_CLASS,
     ];
     let family = [Fo4, FleetOps4, Fo3, Sta2Classic];
     for class in sprite_classes {
@@ -111,4 +111,14 @@ fn the_converter_raises_its_effect_on_empty_and_full_shields_and_inversion_not_o
     let def = WeaponDef::new("fixture", "beam", WeaponKind::Beam);
     let target = sta_content::UnitDef::new("t_target", "cruiser");
     assert_eq!(ShieldBeam::Converter.effects(Sta2Classic, &def, &shielded(0, 0), &target), vec![], "a craft without shields");
+}
+
+/// The Armada II family ends a flying shot on the raised shield and flies a shot that missed past its target; Armada
+/// I is not read and keeps today's drawing; STA64's own content takes the miss rule only.
+#[test]
+fn the_armada_two_family_stops_shots_at_the_shield_and_flies_misses_past() {
+    assert_eq!(games(rules::shots_stop_at_the_shield), [Fo4, FleetOps4, Fo3, Sta2Classic]);
+    assert_eq!(games(rules::missed_shots_fly_past), [Native, Fo4, FleetOps4, Fo3, Sta2Classic]);
+    // In the Armada II family only a class with a miss of its own draws one.
+    assert_eq!(games(rules::a_miss_of_any_class_is_drawn), [Native, Sta1Classic]);
 }

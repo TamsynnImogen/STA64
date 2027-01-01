@@ -5,7 +5,7 @@
 use sta_content::{ContentDb, Profile, def::PromotionDef};
 use sta_core::{EntityId, Fixed, PlayerId};
 
-use crate::{Sim, SimEvent, relations::Diplomacy, view::UnitFlags};
+use crate::{Sim, SimEvent, economy::seat::scaled_amount, relations::Diplomacy, view::UnitFlags};
 use crate::world::{Entities, EntityKind, Fnv, Table};
 
 pub(crate) type RankProgressRec = Vec<(EntityId, Fixed)>;
@@ -120,10 +120,14 @@ impl Sim {
     fn apply_promotion_stock(&mut self, owner: PlayerId, rule: &PromotionDef) {
         if rule.stock.iter().any(|&amount| amount != Fixed::ZERO) {
             let mut stock: [Fixed; crate::economy::RESOURCES] = self.economy.stock_of(owner).try_into().expect("fixed stock slots");
-            // The hooks pay the amounts as authored: no race exemption or cost factor applies to a
-            // promotion's payout (read from the hooks, static).
+            // The hooks scale the amounts by the owner's cost factor, not truncated; no race exemption applies to a
+            // promotion's payout, and the crew is paid as authored (read from the hooks, static).
+            let factor = self.economy.amount_factor(owner);
             for (balance, &delta) in stock.iter_mut().zip(&rule.stock) {
-                *balance = add(*balance, delta).max(Fixed::ZERO);
+                *balance = add(*balance, scaled_amount(delta, factor)).max(Fixed::ZERO);
+            }
+            if let Some(db) = self.content.as_deref() {
+                stock = self.economy.within_store(db, owner, stock);
             }
             self.economy.set_stock(owner, stock);
         }
@@ -264,6 +268,41 @@ mod tests {
             sim.step(&[]);
             assert!(sim.unit(ship).is_none(), "{profile:?}: promoted");
             assert_eq!(sim.economy.stock_of(PlayerId(0)), [n(25), n(24), n(17), n(20)], "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn a_promotion_payout_stops_at_the_teams_maximum() {
+        let rules = sta_content::Rules::from_header("int MAX_DILITHIUM = 22;\n").0;
+        let mut sim = game(Arc::new(Arc::try_unwrap(content(Profile::Fo4, true)).unwrap().with_rules(rules)));
+        sim.economy.set_stock(PlayerId(0), [n(20); 4]);
+        let ship = spawn(&mut sim, "patrol", 0, 1000, 1000);
+        for _ in 0..2 {
+            let enemy = spawn(&mut sim, "victim", 1, 1800, 1000);
+            sim.despawn(enemy, Some(ship));
+        }
+        sim.step(&[]);
+        assert_eq!(sim.economy.stock_of(PlayerId(0)), [n(22), n(24), n(17), n(20)]);
+    }
+
+    #[test]
+    fn promotion_payouts_take_the_owners_cost_factor_and_the_crew_does_not() {
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let mut sim = game(content(profile, true));
+            sim.economy.set_ai_cost(vec![(PlayerId(0), 0.5f32.to_bits())]);
+            sim.economy.set_stock(PlayerId(0), [n(20); 4]);
+            sim.economy.edit_team_crew(PlayerId(0), n(30));
+            let ship = spawn(&mut sim, "patrol", 0, 1000, 1000);
+            for _ in 0..2 {
+                let enemy = spawn(&mut sim, "victim", 1, 1800, 1000);
+                sim.despawn(enemy, Some(ship));
+            }
+            let crew = sim.economy.crew_of(PlayerId(0)).unwrap();
+            sim.step(&[]);
+            assert!(sim.unit(ship).is_none(), "{profile:?}: promoted");
+            // 5, 4, -3 and 0, halved and not truncated.
+            assert_eq!(sim.economy.stock_of(PlayerId(0)), [22.5, 22.0, 18.5, 20.0].map(Fixed::from_f64), "{profile:?}");
+            assert_eq!(sim.economy.crew_of(PlayerId(0)), Some(crew + n(2)), "{profile:?}");
         }
     }
 

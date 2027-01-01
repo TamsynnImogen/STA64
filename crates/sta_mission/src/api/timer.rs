@@ -28,8 +28,6 @@ pub(crate) struct TimerState {
     interval: u64,
     repeats: bool,
     started: bool,
-    /// Taken off MMM's active list: stopped, or a one-shot that fired. `start` puts it back.
-    retired: bool,
     due: Option<u64>,
     version: u64,
     hooks: Vec<TimerHook>,
@@ -38,7 +36,33 @@ pub(crate) struct TimerState {
 #[derive(Default)]
 pub(crate) struct TimerStore {
     timers: Vec<TimerState>,
+    /// The loader's timer list, as places in `timers`: what `Timer.getAll` and `Timer.find` see and
+    /// the order timers fire in.
+    list: Vec<usize>,
     next_hook_serial: u64,
+}
+
+impl TimerStore {
+    /// `start` puts a timer that is not on the list at its end.
+    fn enlist(&mut self, timer: usize) {
+        if !self.list.contains(&timer) {
+            self.list.push(timer);
+        }
+    }
+
+    /// `stop`, and a one-shot timer that fired. The loader moves the later timers up and never
+    /// shortens the list, so its last places keep what they held: the timer stopped last on the list
+    /// stays on it, and stopping an earlier one leaves the last timer there twice (read from the
+    /// loader source and its executable, static). Kept as it is: scripts count and search this list.
+    fn delist(&mut self, timer: usize) {
+        let Some(mut to) = self.list.iter().position(|&t| t == timer) else { return };
+        for from in to + 1..self.list.len() {
+            if self.list[from] != timer {
+                self.list[to] = self.list[from];
+                to += 1;
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -142,9 +166,9 @@ impl UserData for Timer {
             let state = timer_state_mut(&mut c.timers, t.0)?;
             let next = due(now, state.interval)?;
             state.started = true;
-            state.retired = false;
             state.due = Some(next);
             state.version = state.version.wrapping_add(1);
+            c.timers.enlist(t.0);
             Ok(())
         });
         methods.add_method("stop", |_, t, args: MultiValue| {
@@ -154,9 +178,9 @@ impl UserData for Timer {
             let mut c = t.1.borrow_mut();
             let state = timer_state_mut(&mut c.timers, t.0)?;
             state.started = false;
-            state.retired = true;
             state.due = None;
             state.version = state.version.wrapping_add(1);
+            c.timers.delist(t.0);
             Ok(())
         });
         methods.add_method("hook", |_, t, args: MultiValue| {
@@ -219,7 +243,7 @@ impl UserData for Timer {
             Ok(state.hooks.len() != before)
         });
         // Unknown fields are stored on the handle (see `handle_fields`).
-        methods.add_meta_function(MetaMethod::Index, |lua, (handle, key): (mlua::AnyUserData, Value)| {
+        methods.add_meta_function(MetaMethod::Index, |_lua, (handle, key): (mlua::AnyUserData, Value)| {
             if let Some(value) = super::handle_fields::stored(&handle, &key)? {
                 return Ok(value);
             }
@@ -227,7 +251,7 @@ impl UserData for Timer {
                 handle.borrow::<Timer>()?.1.borrow_mut()
                     .unsupported(&format!("Timer.{}", s.to_string_lossy()));
             }
-            stub(lua)
+            Ok(Value::Nil)
         });
         methods.add_meta_function(MetaMethod::NewIndex, |lua, (handle, key, value): (mlua::AnyUserData, Value, Value)| {
             super::handle_fields::store(lua, &handle, key, value)
@@ -267,11 +291,11 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
             interval: ticks,
             repeats: false,
             started,
-            retired: false,
             due: next,
             version: 0,
             hooks: Vec::new(),
         });
+        b.timers.list.push(index);
         drop(b);
         lua.create_userdata(Timer(index, c.clone()))
     })?;
@@ -284,12 +308,10 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
         "find",
         lua.create_function(move |lua, id: Value| {
             let id = name(&id, "find id must be string")?;
-            // The first timer with the id still on MMM's list; else the latest one with it (the
-            // original's list can keep stale entries, so a stopped timer may stay findable there).
+            // The first timer with the id on the loader's list.
             let found = {
                 let b = c.borrow();
-                let timers = &b.timers.timers;
-                timers.iter().position(|t| t.id == id && !t.retired).or_else(|| timers.iter().rposition(|t| t.id == id))
+                b.timers.list.iter().copied().find(|&t| b.timers.timers[t].id == id)
             };
             found
                 .map(|i| lua.create_userdata(Timer(i, c.clone())))
@@ -304,9 +326,9 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
                 return Err(bad("getAll takes no arguments"));
             }
             let all = lua.create_table()?;
-            let count = c.borrow().timers.timers.len();
-            for i in 0..count {
-                all.set(i + 1, lua.create_userdata(Timer(i, c.clone()))?)?;
+            let list = c.borrow().timers.list.clone();
+            for (i, timer) in list.into_iter().enumerate() {
+                all.set(i + 1, lua.create_userdata(Timer(timer, c.clone()))?)?;
             }
             Ok(all)
         })?,
@@ -318,12 +340,13 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
             if !args.is_empty() {
                 return Err(bad("stopAll takes no arguments"));
             }
-            for t in &mut c.borrow_mut().timers.timers {
+            let mut b = c.borrow_mut();
+            for t in &mut b.timers.timers {
                 t.started = false;
-                t.retired = true;
                 t.due = None;
                 t.version = t.version.wrapping_add(1);
             }
+            b.timers.list.clear();
             Ok(())
         })?,
     )?;
@@ -347,11 +370,15 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
 /// Update due state before callbacks and keep no Ctx borrow across Lua calls.
 pub(crate) fn fire_timers(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
     let mut firings = Vec::new();
+    let mut finished = Vec::new();
     {
         let mut c = ctx.borrow_mut();
         let tick = c.view.tick;
-        for (index, timer) in c.timers.timers.iter_mut().enumerate() {
-            if !timer.started || !timer.due.is_some_and(|d| d <= tick) {
+        // In the list's order; a timer that stands on it twice fires once.
+        let list = c.timers.list.clone();
+        for (place, &index) in list.iter().enumerate() {
+            let timer = &mut c.timers.timers[index];
+            if !timer.started || !timer.due.is_some_and(|d| d <= tick) || list[..place].contains(&index) {
                 continue;
             }
             if timer.repeats {
@@ -361,8 +388,8 @@ pub(crate) fn fire_timers(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
                 }
             } else {
                 timer.started = false;
-                timer.retired = true;
                 timer.due = None;
+                finished.push(index);
             }
             for (hook, h) in timer.hooks.iter().enumerate().filter(|(_, h)| h.active) {
                 firings.push((
@@ -376,6 +403,9 @@ pub(crate) fn fire_timers(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
                     h.id.clone(),
                 ));
             }
+        }
+        for index in finished {
+            c.timers.delist(index);
         }
     }
     for (index, hook, serial, version, func, receiver, value, hook_id) in firings {

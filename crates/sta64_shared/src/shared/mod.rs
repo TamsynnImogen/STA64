@@ -2,7 +2,7 @@
 //! the client (ADR 0016 K3).
 //!
 //! Components, resources, messages, states, run conditions and pure functions only: no drawing, no
-//! windows or panels, no asset file formats (one exception, with its reason: `team_colours`).
+//! windows or panels, no asset file formats.
 //! The owner keeps the systems that write the state.
 
 pub mod adapter;
