@@ -869,11 +869,20 @@ impl Session {
         None
     }
 
+    /// A joiner the host has let in whose first table has not arrived yet: it knows neither the
+    /// map nor the seats, so it has nothing to say about them.
+    pub fn waits_for_table(&self) -> bool {
+        !self.host && matches!(self.phase, Phase::Open) && self.lobby.is_none()
+    }
+
     /// The reason a joiner cannot press Ready, if there is one.
     pub fn ready_block(&self) -> Option<String> {
         let v = self.guest_view();
         if self.host || !matches!(self.phase, Phase::Open) {
             return Some("Not in a room.".into());
+        }
+        if self.waits_for_table() {
+            return Some("Waiting for the host.".into());
         }
         if self
             .lobby
