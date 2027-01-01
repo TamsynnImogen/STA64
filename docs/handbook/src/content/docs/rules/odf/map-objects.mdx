@@ -225,7 +225,8 @@ A nebula blocks the station grid only, and only when its ODF leaves
 `addToPathPlanner` at 1 and `canWeBuildInHere` at 0. It then blocks a square
 that reaches its `effectRadius` to each side of its centre; a station's widened
 box may not share a grid cell with it. With `canWeBuildInHere = 1` or `addToPathPlanner = 0`
-stations may be built inside it. Armada I does not read `canWeBuildInHere`; there
+stations may be built inside it. A nebula that a special weapon or a
+mission script makes follows the same rule. Armada I does not read `canWeBuildInHere`; there
 the nebula's bounding square blocks building, which is STA64's own rule. Armada I
 has no `addToPathPlanner` or `craft_max_speed_fraction` either: its profile plans
 every nebula and takes no speed fraction from the ODF.
@@ -334,7 +335,8 @@ keeps the engine's own small built-in limit for that layer, never another
 layer's); `<key>.scale` scales
 an entry's stars. Any other key in that file draws nothing. Armada I reads no
 starfield ODF: its three layers take their counts from `ART_CFG.h`, each drawn
-with its one `.0` sprite at full size.
+with its one `.0` sprite at full size. A mission script can name another
+starfield ODF during the match (`Map:loadStarfield(model, odf)`).
 
 A star blends as its sprite's `@tmaterial` says, like any other sprite (see
 [Sprites and particles on a model](../../../graphics/models/#sprites-and-particles-on-a-model)):

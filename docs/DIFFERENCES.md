@@ -220,6 +220,7 @@ What this page is not:
 | When two players' games drift apart, the match goes on at their own risk. | Armada II | The match pauses, the host's state is sent to the player who drifted, every player is told, and play goes on. | Nobody plays on in a different game. | ADR 0005 N2, N3 |
 | A loaded mission starts from what the game and its script wrote into the save. | All | A mission save is replayed from the start without drawing until the saved moment, and refused if anything differs. | The script comes back exactly as it was and needs no save code. | Cedric, 2026-11-27 (ADR 0010 V4; the ADR itself is still proposed) |
 | Forgets in a save that a mission has switched collision avoidance off, and probably that a probe sees cloaked ships. | Armada II family (the probe: Roots) | Both are as they were before saving. | Loading a save should not change the match. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
+| When a player stops answering, the others wait, then each votes whether that player is eliminated or a computer player takes over (read from data); the first game had a single drop button. | All | There is no vote. The host decides when to stop waiting, and a computer player always plays on for a player who left. Nobody is eliminated for leaving. | A lost connection should not cost a team its player's forces, and one decision is quicker than a vote. | Cedric, 2026-12-24 (#2563) |
 
 ## Mission scripts
 
@@ -229,8 +230,11 @@ What this page is not:
 | `MonitorInputControls` and `GetInputControlPointer` pass the local player's controls to a script. | Armada II family | The callback is never called and every control reads 0. | As above. | Cedric, 2026-12-15 |
 | `station:buildFreighter()` hands over the new freighter at once. | Roots | The freighter can be used from the script's next update. | New objects enter the game between updates, as with every other script call that creates one. | Cedric, 2026-12-24 |
 | Missions are program libraries that may do anything on the player's machine. | Armada I, Armada II | A mission script gets a fixed set of Lua libraries, without file or system access, and limits on memory and work. | A downloaded mission must not be able to harm the player's machine. | ADR 0004 D13 |
+| After a script pops or clears a build queue while a build runs, the running item is gone from the queue's list at once. | Roots | It stays in the list until it is finished. | The build itself goes on in both; the list tells what the yard is doing. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
+| A yard class without a repair berth hands a script a repair queue that crashes the game when used. | Roots | The queue is nil. | A script must not be able to crash the game. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 | A script may set a ship's shields above their maximum. | Roots | They stop at the maximum. | No other rule of the game expects more. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 | A script that lists all objects gets them in the order they were made, the map's nebulae among them (inferred). | Roots | The nebulae come after the units. | Only a script that relies on the order can notice. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
+| A script's camera zoom (`SetCameraZoom`, `Camera:zoom`) sets the camera's height on the game's zoom curve, so the view also tilts as it does with the mouse wheel. | Armada II family | The height is the same, but the view keeps the angle the player has chosen. | A script's zoom works like the player's own in STA64, which never changes the angle. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 
 ## Mod data and loading
 

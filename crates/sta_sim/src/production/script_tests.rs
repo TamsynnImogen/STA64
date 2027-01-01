@@ -85,7 +85,7 @@ fn row(sim: &Sim, id: EntityId) -> Option<crate::view::ProducerRow> {
 }
 
 #[test]
-fn push_queues_through_the_yard_and_the_row_shows_queue_and_timer() {
+fn a_pushed_item_pays_as_it_starts_and_the_row_shows_queue_and_timer() {
     let (mut sim, yard, boat) = game();
     assert_eq!(row(&sim, yard), None, "an idle yard has no row");
     step(&mut sim, vec![Edit::BuildQueue(yard, BuildQueueEdit::Push(boat)); 2]);
@@ -131,7 +131,7 @@ fn pop_takes_a_head_that_has_not_started() {
 
 #[test]
 fn an_idle_rig_and_an_evolver_take_queue_edits_quietly() {
-    let (mut sim, ..) = game();
+    let (mut sim, _, boat) = game();
     let (rig, egg) = (spawn(&mut sim, "q_rig"), spawn(&mut sim, "q_egg"));
     // `step` asserts that nothing was rejected.
     step(&mut sim, vec![
@@ -139,7 +139,10 @@ fn an_idle_rig_and_an_evolver_take_queue_edits_quietly() {
         Edit::BuildQueue(rig, BuildQueueEdit::Complete),
         Edit::BuildQueue(egg, BuildQueueEdit::Clear),
         Edit::BuildQueue(egg, BuildQueueEdit::Remove(0)),
+        Edit::BuildQueue(rig, BuildQueueEdit::Push(boat)),
+        Edit::BuildQueue(egg, BuildQueueEdit::Push(boat)),
     ]);
+    assert_eq!((row(&sim, rig), row(&sim, egg)), (None, None), "neither takes a pushed class yet");
 }
 
 #[test]
@@ -169,7 +172,7 @@ fn remove_cancels_like_the_player_and_refunds_a_paid_head() {
     step(&mut sim, vec![Edit::BuildQueue(yard, BuildQueueEdit::Push(boat))]);
     assert_eq!(stock(&sim), Fixed::from_int(90));
     step(&mut sim, vec![Edit::BuildQueue(yard, BuildQueueEdit::Remove(0))]);
-    assert_eq!(row(&sim, yard), None);
+    assert!(row(&sim, yard).unwrap().queue.is_empty());
     assert_eq!(stock(&sim), Fixed::from_int(100));
 }
 
@@ -214,5 +217,119 @@ fn remove_takes_an_item_whose_class_refuses_the_players_cancel() {
     for left in [1, 0] {
         step(&mut sim, vec![Edit::BuildQueue(yard, BuildQueueEdit::Remove(left))]);
         assert_eq!(row(&sim, yard).map_or(0, |r| r.queue.len()), left as usize);
+    }
+}
+
+/// The same item by a script's push and by the player's order, where queueing charges.
+#[test]
+fn a_script_push_asks_only_the_cap_and_charges_nothing() {
+    let (mut sim, yard, _) = game();
+    let base = content();
+    let mut features = Profile::Sta2Classic.features();
+    features.pay_on_queue = true;
+    let db = base.units().fold(ContentDb::builder().profile(Profile::Sta2Classic).features(features), |b, u| {
+        let mut u = u.clone();
+        if u.odf == "q_yard" {
+            u.build.queue_limit = Some(3);
+        }
+        b.unit(u)
+    }).build().unwrap();
+    sim.content = Some(Arc::new(db));
+    let (liner, hauler, boat) = (key(&sim, "q_liner"), key(&sim, "q_hauler"), key(&sim, "q_boat"));
+    let order = |sim: &mut Sim, what| {
+        let kind = CommandKind::Order(Order::Build { builder: yard, what, at: None });
+        !sim.step(&[Command { player: OWNER, seq: 1, kind }]).events.iter().any(|e| matches!(e, SimEvent::Rejected { .. }))
+    };
+    assert!(!order(&mut sim, liner), "the player cannot pay for it");
+    assert!(!order(&mut sim, hauler), "nor order what the yard does not list");
+    let push = |k| Edit::BuildQueue(yard, BuildQueueEdit::Push(k));
+    step(&mut sim, vec![push(liner), push(hauler), push(boat), push(boat)]);
+    assert_eq!(row(&sim, yard).unwrap().queue, [liner, hauler, boat], "the fourth meets the cap");
+    assert_eq!(row(&sim, yard).unwrap().building, None, "the head waits until it can be paid for");
+    assert_eq!(stock(&sim), Fixed::from_int(100), "nothing charged");
+    step(&mut sim, vec![Edit::BuildQueue(yard, BuildQueueEdit::Clear)]);
+    assert!(order(&mut sim, boat) && order(&mut sim, boat));
+    assert_eq!(stock(&sim), Fixed::from_int(80), "the player's two orders pay as they are queued");
+}
+
+/// A producer's last unit and the time a stopped build had left: kept by the simulation, so also
+/// from before a script asks, and the same after a load.
+#[test]
+fn a_producer_remembers_its_last_unit_and_a_stopped_builds_time() {
+    let (mut sim, yard, boat) = game();
+    let reload = |sim: &Sim| {
+        let loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        assert_eq!((row(&loaded, yard), loaded.digest()), (row(sim, yard), sim.digest()));
+        loaded
+    };
+    step(&mut sim, vec![Edit::BuildQueue(yard, BuildQueueEdit::Push(boat))]);
+    assert_eq!(row(&sim, yard).unwrap().last_built, None, "none finished yet");
+    let made = (0..60).find_map(|_| step(&mut sim, vec![]).iter().find_map(|e| match e {
+        SimEvent::Built { builder, id } if *builder == yard => Some(*id),
+        _ => None,
+    })).unwrap();
+    let r = row(&sim, yard).unwrap();
+    assert_eq!((r.last_built, r.time_left, r.building), (Some(made), 0, None), "a finished build leaves no time");
+    sim = reload(&sim);
+
+    step(&mut sim, vec![Edit::BuildQueue(yard, BuildQueueEdit::Push(boat))]);
+    for _ in 0..10 {
+        step(&mut sim, vec![]);
+    }
+    let [done, total] = row(&sim, yard).unwrap().building.unwrap();
+    assert_eq!(row(&sim, yard).unwrap().time_left, 0, "a running build has its own time");
+    step(&mut sim, vec![Edit::BuildQueue(yard, BuildQueueEdit::Remove(0))]);
+    let r = row(&sim, yard).unwrap();
+    assert_eq!((r.time_left, r.building), (total - done, None), "a stopped one leaves what it had");
+    sim = reload(&sim);
+    let liner = key(&sim, "q_liner");
+    step(&mut sim, vec![Edit::BuildQueue(yard, BuildQueueEdit::Push(liner))]);
+    assert_eq!(row(&sim, yard).unwrap().time_left, total - done, "also while the next only waits");
+    step(&mut sim, vec![Edit::BuildQueue(yard, BuildQueueEdit::Pop), Edit::BuildQueue(yard, BuildQueueEdit::Push(boat))]);
+    assert_eq!(row(&sim, yard).unwrap().time_left, 0, "until the next one starts");
+
+    assert!(sim.despawn(made, None));
+    assert_eq!(row(&sim, yard).unwrap().last_built, None, "the unit is gone");
+}
+
+/// Yards and trading stations tell where their craft go while no rally point is set, by the rule
+/// that sends them there.
+#[test]
+fn a_yard_without_a_rally_point_tells_its_default() {
+    for profile in Profile::ALL {
+        for always in [false, true] {
+            let (mut sim, yard, boat) = game();
+            let base = content();
+            let db = base.units().fold(ContentDb::builder().profile(profile).features(Profile::Sta2Classic.features()), |b, u| {
+                let mut u = u.clone();
+                u.build.officers = Fixed::ZERO;
+                if u.odf == "q_boat" {
+                    u.movement = sta_content::MoveStats::from_f32(80.0, 1.0, 1.0, 1.0, 1.0);
+                }
+                if u.odf == "q_yard" {
+                    u.radius = Fixed::from_int(100);
+                    u.always_recompute_rally = always;
+                }
+                b.unit(u)
+            }).build().unwrap();
+            assert_eq!(db.key("q_boat"), Some(boat));
+            sim.content = Some(Arc::new(db));
+            let ahead = profile.is_armada2().then(|| Vec3::from_f32([0.0, 0.0, 300.0]));
+            assert_eq!(row(&sim, yard).and_then(|r| r.default_rally), ahead, "{profile:?}");
+            let set = Vec3::from_f32([200.0, 0.0, 0.0]);
+            let rally = Order::Rally { builders: vec![yard], at: Target::Point(set) };
+            sim.step(&[Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Order(rally) }]);
+            assert_eq!(row(&sim, yard).unwrap().rally, Some(set), "{profile:?}: a set one holds until a ship leaves");
+            step(&mut sim, vec![Edit::BuildQueue(yard, BuildQueueEdit::Push(boat))]);
+            let made = (0..60).find_map(|_| step(&mut sim, vec![]).iter().find_map(|e| match e {
+                SimEvent::Built { id, .. } => Some(*id),
+                _ => None,
+            })).unwrap();
+            // The field is set by hand here; only the Armada II family reads the key.
+            assert_eq!(row(&sim, yard).unwrap().rally, (!always).then_some(set), "{profile:?} {always}");
+            if profile.is_armada2() {
+                assert_eq!(sim.units.get(made).unwrap().target, if always { ahead } else { Some(set) }, "{profile:?} {always}");
+            }
+        }
     }
 }

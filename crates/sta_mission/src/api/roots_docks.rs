@@ -8,17 +8,19 @@
 //!   interface but the loader does not bind it there): `dockedShip` is the freighter or trader
 //!   holding the transfer berth, nil with none; `isShipDocked` whether one does; `miningQueue`
 //!   the berth's line ([`OrientedQueue`]); `transferRates` the class's unload rates per second by
-//!   resource name, as the station's ODF gives them (crew and officers read 0: STA64 reads no
-//!   rate for them). The engine keeps these rates with the class, so a write changes every
-//!   station of that class: counted, no effect yet (class data, batch R8).
+//!   resource name, as the station's ODF gives them, crew and officers included. The engine keeps
+//!   these rates with the class, so a write changes every station of that class: counted, no effect yet (class data, batch R8).
 //!   `station:buildFreighter()` makes the class's free freighter at once (no cost, no build time,
 //!   no cap, its crew from the station) and answers it, nil when the class has none;
 //! - trading stations: `dockingState` the phase of the trader at the berth
-//!   (`TradingStation.DockingState`: JustDocked 0, LoadCargo 1, UnloadCargo 2, Exit 3; 0 with
-//!   none, as the engine resets it when a trader leaves); `dockedFerengi` the Ferengi trader the
+//!   (`TradingStation.DockingState`: JustDocked 0, LoadCargo 1, UnloadCargo 2, Exit 3 for
+//!   the one update a visit ends in; 0 with none, and from then the berth reads empty while the
+//!   trader still drives clear); `dockedFerengi` the Ferengi trader the
 //!   station awaits, from its dispatch until it has unloaded, nil otherwise;
 //! - shipyards and starbases: `repairingShip` the ship docked at the repair berth, nil with none;
-//!   `repairQueue` the repair line ([`OrientedQueue`]);
+//!   `repairQueue` the repair line ([`OrientedQueue`]), nil on a class without a repair berth
+//!   (neither `repairFacility` nor `decommissionFacility`; the original hands out an object whose
+//!   members crash the game);
 //! - repair ships: `repairTarget` the ship it is ordered to repair, nil with none. A write of a
 //!   craft is the engine's one-shot repair pointer: one update's beam work on that craft, without
 //!   the order's range, alliance or need checks, and the order and `repairTarget` stay as they
@@ -27,7 +29,8 @@
 //!
 //! An `OrientedQueue` has `size`, `entries` (the craft in line, the one at the berth first) and
 //! the queue's vectors in the station's own frame: `direction` the way craft move along the line
-//! into the berth, `offset` where the line starts (the berth moved back along `direction` in
+//! into the berth (the dock node's own forward axis, up or down included), `offset` where the
+//! line starts (the berth moved back along `direction` in
 //! 25-unit steps until it clears the station's radius, as the engine's queue does) and
 //! `endOffset` where it ends (`offset` moved back by the diameters of the craft in line). STA64
 //! takes the berth from its own dock and repair geometry; the original's values are not measured.
@@ -68,7 +71,12 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
     });
     getter(f, "dockedFerengi", |_, _, l| l == "trading_station", |lua, e, c, _, row| entity_or_nil(lua, e, c, row.and_then(|r| r.ferengi)));
     getter(f, "repairingShip", |_, _, l| yard(l), |lua, e, c, _, row| entity_or_nil(lua, e, c, row.and_then(|r| r.repairing)));
-    getter(f, "repairQueue", |_, _, l| yard(l), |lua, e, _, id, _| {
+    getter(f, "repairQueue", |_, _, l| yard(l), |lua, e, c, id, _| {
+        let berth = c.alive(id).and_then(|u| c.def(u)).zip(c.content.as_deref())
+            .is_some_and(|(d, db)| d.is_repair_facility(db.profile()) || d.repair.decommission_facility == Some(true));
+        if !berth {
+            return Ok(Value::Nil);
+        }
         Ok(Value::UserData(lua.create_userdata(OrientedQueue { station: id, repair: true, ctx: e.ctx.clone() })?))
     });
     getter(f, "repairTarget", |_, _, l| l == "repairship", |lua, e, c, _, row| entity_or_nil(lua, e, c, row.and_then(|r| r.repair_target)));
@@ -97,13 +105,16 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
 
 /// `transferRates`: read by resource name; a write is counted (class data, batch R8).
 fn transfer_rates(lua: &Lua, ctx: &Shared, c: &Ctx, id: EntityId) -> mlua::Result<Value> {
-    let rates = c.alive(id).and_then(|u| c.def(u)).and_then(|d| d.freight_transfer).unwrap_or([Fixed::ZERO; sta_content::resources::SLOTS]);
+    let def = c.alive(id).and_then(|u| c.def(u));
+    let rates = def.and_then(|d| d.freight_transfer).unwrap_or([Fixed::ZERO; sta_content::resources::SLOTS]);
+    let [crew, officers] = def.map_or([Fixed::ZERO; 2], |d| d.personnel_transfer);
     let t = lua.create_table()?;
     let mt = lua.create_table()?;
     mt.set("__index", lua.create_function(move |lua, (_, k): (Value, String)| {
         match super::player::RESOURCES.iter().find(|(n, _)| *n == k) {
             Some((_, slot)) => Ok(Value::Number(f64::from(rates[usize::from(*slot)].to_f32()))),
-            None if k == "crew" || k == "officers" => Ok(Value::Number(0.0)),
+            None if k == "crew" => Ok(Value::Number(f64::from(crew.to_f32()))),
+            None if k == "officers" => Ok(Value::Number(f64::from(officers.to_f32()))),
             None => super::stub_member(lua, "Container", Value::String(lua.create_string(&k)?)),
         }
     })?)?;
@@ -161,7 +172,12 @@ impl OrientedQueue {
             };
         }
         match d.dock.as_ref().filter(|p| p.node.is_some()) {
-            Some(p) => ([f(p.offset.0), f(p.height), f(p.offset.1)], [f(p.dir.0), 0.0, f(p.dir.1)]),
+            Some(p) => {
+                // `p.dir` is the level part made a unit vector; the axis has its height as well.
+                let rise = f(d.dock_rise).clamp(-1.0, 1.0);
+                let level = (1.0 - rise * rise).sqrt();
+                ([f(p.offset.0), f(p.height), f(p.offset.1)], [level * f(p.dir.0), rise, level * f(p.dir.1)])
+            }
             None => ([0.0; 3], [0.0, 0.0, 1.0]),
         }
     }

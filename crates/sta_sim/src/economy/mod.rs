@@ -478,6 +478,9 @@ pub struct Economy {
     /// ascending seat. Saved, and hashed once any exists.
     plans: BTreeMap<PlayerId, crate::command::ResourcePlan>,
     traders: Table<trade::Merchant>,
+    /// The trade visits that ended in the last step, `(station, trader)`: what a mission script
+    /// reads as the station's Exit state ([`trade`]). Saved, and hashed while there are any.
+    trade_exits: Vec<(EntityId, EntityId)>,
     /// Latinum each team's cargo ships unloaded at each team's stations, `((from, to), amount)`
     /// ascending (#1445, `GetLatinumTraded`); saved, and hashed once any row exists.
     latinum_traded: Vec<((PlayerId, PlayerId), Fixed)>,
@@ -1729,6 +1732,7 @@ impl Economy {
             ship_attacks: _,
             plans: _,
             traders: _,
+            trade_exits: _,
             latinum_traded: _,
             other_traded: _,
             crew_traded: _,

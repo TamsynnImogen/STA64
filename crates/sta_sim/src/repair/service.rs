@@ -860,6 +860,9 @@ impl Sim {
             if a_repair_ends_special_forces(db.profile()) {
                 self.switches.edit(ship, |s| s.special_forces = false);
             }
+            if frame.is_some() {
+                self.production.recompute_rally(db, &self.units, yard);
+            }
             let rally = frame.and_then(|_| self.production.repair_rally(db, &self.units, yard, self.bounds));
             self.set_target(ship, rally);
         }
@@ -975,7 +978,7 @@ impl Sim {
         let budget = mul(per_tick(Fixed::from_int(100)), scale);
         let row = self.subsystems.get(id).unwrap_or_default();
         for n in 0..5 {
-            if def.system_hit_points[n] <= Fixed::ZERO || row.damage[n] <= 0 || self.repair_waits(db, id, n) {
+            if def.system_hit_points[n] <= Fixed::ZERO || !self.unmended(id, n, &row) || self.repair_waits(db, id, n) {
                 continue;
             }
             let per_point = super::passive::modified_seconds_per_point(def, n, db.profile(), factors, crew_fraction, true, hyper);

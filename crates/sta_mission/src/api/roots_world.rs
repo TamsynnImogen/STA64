@@ -16,17 +16,20 @@
 //!   working it) and `orbitalStation` (the finished orbital station on its orbit). In the loader
 //!   every game object has them and anything but a node dereferences a null interface (the
 //!   original crashes): STA64 answers nil and counts the call, as for `resources`;
-//! - planets: `oldRace` and `hasShields` (read only);
+//! - planets: `oldRace`, the race the planet last lived under: its holder's, or the holder's before while
+//!   that one's people leave, nil when nobody ever held it, and `hasShields` (both read only);
 //! - orbital stations: `orbitalOmega` (the bearing round the planet in radians, -pi to pi; a
 //!   write moves the station there on its orbit) and `numberOfHoldingBeams` (the holding beams on
-//!   it; a write sets the count raw, and later beams add to and leave it);
+//!   it; a write sets the count raw, and later beams add to and leave it; the station stands still while
+//!   the count is one or more);
 //! - ion storms: `state` (`IonStorm.State`: Closed 0, Closing 1, Open 2, Opening 3) and
 //!   `timeLeft` (the seconds left of its hold; a write sets them while it grows or holds); utritium
 //!   balls: `timeLeft` (its life left; a write at or below zero ends it at the next update);
 //! - utritium balls: `owner` (read only) is the ship whose weapon made the ball, traced back
 //!   through balls, nil for a ball no weapon made or when that ship is gone; a ship, not a shot
 //!   (shots have no handles in v1, #2124);
-//! - nebulae: `allowConstruction`, the class's `canWeBuildInHere` until a script writes it;
+//! - nebulae: `allowConstruction`, the class's `canWeBuildInHere` until a script writes it (the write is
+//!   read back only: the engine asks the switch as it makes the nebula, never later);
 //! - wormholes: `name`, the gate's display name, "" until a script writes it (the engine keeps
 //!   127 characters).
 //!
@@ -212,9 +215,8 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
 
     let planets = |_: &Ctx, _: EntityId, l: &str| l == "planet";
     getter(f, "oldRace", planets, |lua, e, c, id, _| {
-        let owner = c.alive(id).map(|u| u.owner).filter(|&p| p != sta_sim::world::NEUTRAL);
-        match owner.map(|p| super::player::seat_race(c, p)).filter(|r| !r.is_empty()) {
-            Some(race) => super::race::race_value(lua, &e.ctx, race),
+        match c.view.mission_objects.last_race(id) {
+            Some(race) => super::race::race_value(lua, &e.ctx, race.to_owned()),
             None => Ok(Value::Nil),
         }
     });
@@ -258,7 +260,7 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
     getter(f, "timeLeft", fields, |_, _, c, id, _| {
         let view = match c.view.mission_objects.field(id) {
             Some(r) => num(r.time_left),
-            // One no special weapon made stays: its data's life, as it would start.
+            // A storm no special weapon made stays: its data's life, as it would start.
             None => c.alive(id).and_then(|u| c.def(u)).and_then(|d| d.special_hazard).map_or(0.0, |h| h.lifetime as f64 / f64::from(sta_core::TICK_HZ)),
         };
         Ok(Value::Number(held(c, id, "IonStorm.timeLeft").unwrap_or(view)))
@@ -266,7 +268,7 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
     setter(f, "timeLeft", |c, id| matches!(label_of(c, id).as_deref(), Some("ionstorm_obj" | "u_ball_obj")), |c, id, v| {
         let t = number("IonStorm.timeLeft", v)?;
         match c.view.mission_objects.field(id) {
-            None => c.unsupported("timeLeft = x on a storm or ball no special weapon made (STA64 keeps no life for it)"),
+            None => c.unsupported("IonStorm.timeLeft = x on a storm no special weapon made (STA64 keeps no life for it)"),
             Some(r) if r.state == 1 => c.unsupported("IonStorm.timeLeft = x on a shrinking storm (the engine no longer reads it)"),
             Some(_) => {
                 // Read back as the sim keeps it: none left below zero.
@@ -284,13 +286,17 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
             None => c.alive(id).and_then(|u| c.def(u)),
         };
         let data = def.and_then(|d| d.nebula_pathing).is_some_and(|p| p.build_inside);
-        let written = held(c, id, "Nebula.allowConstruction").map(|v| v != 0.0).or_else(|| c.view.mission_objects.nebula_build(id));
+        let written = match super::map_nebula::index(c, id) {
+            Some(i) => c.map_nebulae.built_inside(i),
+            None => held(c, id, "Nebula.allowConstruction").map(|v| v != 0.0).or_else(|| c.view.mission_objects.nebula_build(id)),
+        };
         Ok(Value::Boolean(written.unwrap_or(data)))
     });
     setter(f, "allowConstruction", |c, id| label_of(c, id).as_deref() == Some("nebula_obj"), |c, id, v| {
         let on = !matches!(v, Value::Nil | Value::Boolean(false));
-        if super::map_nebula::index(c, id).is_some() {
-            c.unsupported("Nebula.allowConstruction = b on a map nebula (the sim keeps the switch for script-made nebulae only)");
+        // The engine asks the switch as it makes the nebula, never later, so the write is only read back.
+        if let Some(i) = super::map_nebula::index(c, id) {
+            c.map_nebulae.write_build(i, on);
             return Ok(());
         }
         hold(c, id, "Nebula.allowConstruction", f64::from(u8::from(on)));

@@ -83,6 +83,7 @@ mod roots_objects;
 mod roots_production;
 mod roots_world;
 mod script_draw;
+mod script_sight;
 mod script_text;
 mod search;
 mod shots;
@@ -107,7 +108,7 @@ pub use monitor::MonitorKind;
 pub(crate) use monitor::MonitorState;
 pub(crate) use spawn::note_class_labels;
 pub(crate) use a2::note_replacements;
-pub(crate) use roots_production::note_built;
+pub(crate) use script_sight::note_view;
 
 /// `due`: the loader's update pass runs this tick (`Game.updateTime`, [`roots_fields`]). The
 /// loader runs everything in one pass (`mmm_loader.dll`, read from its source): text input,
@@ -309,6 +310,8 @@ pub struct MissionConfig {
     pub regions: Vec<sta_content::Region>,
     /// The map's named paths in file order, `(label, points)`, for `A2.paths` (CON-47).
     pub paths: Vec<(String, Vec<[f32; 3]>)>,
+    /// The labels of the paths the map marks as loops: `Goto` along one is a patrol of it.
+    pub looped_paths: Vec<String>,
     /// The map's bounds, `(min, max)`, for `IsShipAliveAndOffMap`; `None` when the
     /// host does not pass them (the call then raises).
     pub map_bounds: Option<(sta_core::Vec3, sta_core::Vec3)>,
@@ -433,6 +436,7 @@ pub(crate) struct Ctx {
     pub region_labels: Vec<sta_content::RegionLabel>,
     pub regions: Vec<sta_content::Region>,
     pub paths: Vec<(String, Vec<[f32; 3]>)>,
+    pub looped_paths: Vec<String>,
     pub map_bounds: Option<(sta_core::Vec3, sta_core::Vec3)>,
     pub view: WorldView,
     pub events: Vec<SimEvent>,
@@ -519,8 +523,6 @@ pub(crate) struct Ctx {
     pub(crate) roots: roots_fields::Store,
     /// What Roots scripts wrote to `accel` and `alpha` ([`roots_objects`]).
     pub(crate) motion: roots_objects::Store,
-    /// The unit each producer last finished ([`roots_production`]).
-    pub(crate) production: roots_production::Store,
     /// Which unit replaced which, for `GetReplacementChild` (Fleet Operations hook profiles).
     pub(crate) replacements: a2::Replacements,
     /// The shared references of the script's unit handles ([`entity_ref::UnitRefs`]).
@@ -529,6 +531,13 @@ pub(crate) struct Ctx {
     /// The events of the ticks since the loader's last update pass: entity hooks, event monitors
     /// and text input read them at the next pass (`Game.updateTime`).
     pub(crate) pass_events: Vec<SimEvent>,
+    /// The ground each seat sees and has seen, for `Map:getVisibility` ([`script_sight`]).
+    pub(crate) sight: script_sight::Store,
+    /// What scripts wrote on handles of the map's nebulae ([`map_nebula`]).
+    pub(crate) map_nebulae: map_nebula::Store,
+    /// The background calls that still count: the last that named a starfield ODF, then a later one that
+    /// named the model alone ([`Ctx::note_starfield`]).
+    pub(crate) starfield: Vec<sta_sim::present::Presentation>,
 }
 
 /// A requested mission end: `SucceedMission(seconds, text)` /
@@ -590,6 +599,7 @@ impl Ctx {
             region_labels: cfg.region_labels,
             regions: cfg.regions,
             paths: cfg.paths,
+            looped_paths: cfg.looped_paths,
             map_bounds: cfg.map_bounds,
             label_gaps: label_gap::LabelGaps::default(),
             view,
@@ -640,15 +650,22 @@ impl Ctx {
             game_speed_written: None,
             roots: roots_fields::Store::default(),
             motion: roots_objects::Store::default(),
-            production: roots_production::Store::default(),
             replacements: a2::Replacements::default(),
             unit_refs: RefCell::default(),
             pass_events: Vec::new(),
+            sight: script_sight::Store::default(),
+            map_nebulae: map_nebula::Store::default(),
+            starfield: Vec::new(),
         }
     }
 
     pub fn unit(&self, id: EntityId) -> Option<&UnitView> {
         self.view.unit(id)
+    }
+
+    /// Whether the game runs the Fleet Operations hook, whose loader has calls and rules of its own.
+    pub(crate) fn has_loader_hook(&self) -> bool {
+        self.content.as_ref().is_some_and(|db| db.profile().has_fo_hook())
     }
 
     /// Whether the map's nebula `index` is still there for a script: not removed in the view and no
@@ -710,6 +727,7 @@ impl Ctx {
         };
         if let CommandKind::Edit(Edit::Present(p)) = &kind {
             self.cine.observe(p, self.view.tick, &self.paths);
+            self.note_starfield(p);
         }
         self.commands.push(Command { player, seq, kind });
         Ok(seq)
@@ -719,6 +737,20 @@ impl Ctx {
     pub fn present_later(&mut self, seconds: f64, p: sta_sim::present::Presentation) {
         let due = self.view.tick + (seconds.max(0.0) * f64::from(sta_core::TICK_HZ)).round() as u64;
         self.delayed.push((due, p));
+    }
+
+    /// Keep a script's choice of background and stars, which the original saves (read from the executable,
+    /// static): the client asks for it when a loaded match begins, as no presentation repeats it.
+    fn note_starfield(&mut self, p: &sta_sim::present::Presentation) {
+        let sta_sim::present::Presentation::Call { name, args } = p else { return };
+        match name.as_str() {
+            "A2.Starfield_Load_New_Background_Geometry" => self.starfield.clear(),
+            "A2.Starfield_Load_Background_Geometry" => self.starfield.retain(|kept| {
+                matches!(kept, sta_sim::present::Presentation::Call { args: a, .. } if a.len() > args.len())
+            }),
+            _ => return,
+        }
+        self.starfield.push(p.clone());
     }
 
     /// Queue the delayed presentations that are due at the current view tick, in request order.

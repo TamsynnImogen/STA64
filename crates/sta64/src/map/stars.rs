@@ -1,19 +1,23 @@
 //! The Stock look's star shell on the map: the stars of the match, and their other detail row when the player moves
-//! the `graphics_detail` setting while the map is up.
+//! the `graphics_detail` setting while the map is up or a mission script names another starfield ODF.
 
 use bevy::prelude::*;
 use sta_content::Profile;
+use sta_sim::{SimEvent, present::{Arg, Presentation}};
 
+use super::Catalogue;
 use crate::render::space;
 use crate::render::sprites::SpriteTables;
 use crate::render::textures::{Loader, LoaderParams};
 use crate::shared::settings::Settings;
+use crate::sim_link::SimMsg;
 
-/// The root of the star shell, with what its stars are made from: only the detail row changes during a match.
+/// The root of the star shell, with what its stars are made from: the detail row and a script's own ODF change it
+/// during a match.
 #[derive(Component)]
 pub(super) struct StarShell {
     profile: Profile,
-    /// The map's stars as authored, before the detail row cuts their numbers.
+    /// The stars of the map's starfield ODF, or of the one a script named, before the detail row cuts their numbers.
     entries: Vec<(String, u32, f32)>,
     seed: u64,
     row: u8,
@@ -63,6 +67,46 @@ pub(super) fn follow_detail(
     }
 }
 
+/// Armada II `Starfield_Load_New_Background_Geometry(model, odf)` and the Roots loader's `Map:loadStarfield(model,
+/// odf)`: the star layers are built again from the named ODF's counts and scales, as from the map's own
+/// (`space::star_entries`; read from the executable, static). An ODF the mount lacks leaves the stars as they are
+/// (STA64's own rule).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_script_stars(
+    mut events: MessageReader<SimMsg>,
+    mut commands: Commands,
+    mut catalogue: ResMut<Catalogue>,
+    mut shells: Query<(Entity, &mut StarShell)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut loader: LoaderParams,
+    tables: Res<SpriteTables>,
+) {
+    let name = events.read().filter_map(|SimMsg(event)| match event {
+        SimEvent::Present(Presentation::Call { name, args }) if name == "A2.Starfield_Load_New_Background_Geometry" => match args.as_slice() {
+            [Arg::Text(_), Arg::Text(odf)] => Some(odf.to_ascii_lowercase()),
+            _ => None,
+        },
+        _ => None,
+    }).last();
+    let Some(name) = name.filter(|name| !name.is_empty()) else { return };
+    let mut loader = loader.loader();
+    let Some(odf) = catalogue.legacy.odf(loader.vfs, name.trim_end_matches(".odf")) else {
+        warn!("map: the script's starfield {name} is not in this install; the stars stay");
+        return;
+    };
+    let cfg = sta_content::layered::cfg_h(loader.vfs, "ART_CFG.h");
+    for (root, mut shell) in &mut shells {
+        if !super::rules::scripts_replace_the_stars(shell.profile) {
+            continue;
+        }
+        let Some(entries) = space::star_entries(shell.profile, Some(&odf), cfg.as_ref()) else { continue };
+        shell.entries = entries;
+        commands.entity(root).despawn_children();
+        shell.draw(&mut commands, &mut meshes, &mut materials, &mut loader, &tables, root);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,6 +136,9 @@ mod tests {
             cfg += &format!("float DETAIL_{row}_STARFIELD_MAX_STAR_COUNT = {max}.0;\n");
         }
         std::fs::write(dir.join("ART_CFG.h"), cfg).unwrap();
+        std::fs::create_dir_all(dir.join("odf")).unwrap();
+        std::fs::write(dir.join("odf/fx_few.odf"), "classLabel = \"starfield\"\nbstar.0 = 3\n").unwrap();
+        std::fs::write(dir.join("odf/fx_none.odf"), "classLabel = \"starfield\"\n").unwrap();
         let mut vfs = sta_vfs::Vfs::default();
         vfs.push_dir("made".into(), dir.clone()).unwrap();
         let table = sta_assets::a2fmt::spr::SpriteTable::load("sprites.spr", |_| Some(b"sprite_table\n@tmaterial=additive\n@reference=128\nbstar.0 fxstar 0 0 16 16\n".to_vec()));
@@ -104,7 +151,9 @@ mod tests {
             .init_resource::<Assets<StandardMaterial>>()
             .insert_resource(SpriteTables(Arc::new(table)))
             .insert_resource(Settings { graphics_detail: Some(0), ..default() })
-            .add_systems(Update, follow_detail);
+            .init_resource::<Catalogue>()
+            .add_message::<SimMsg>()
+            .add_systems(Update, (follow_detail, apply_script_stars).chain());
         let shell = StarShell::new(profile, vec![("bstar.0".into(), 1000, 1.0)], 7, app.world().get_resource::<Settings>());
         app.world_mut().spawn(shell);
         app.world_mut().run_system_once(first_draw).unwrap();
@@ -116,6 +165,25 @@ mod tests {
     fn first_draw(mut commands: Commands, shells: Query<(Entity, &StarShell)>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut loader: LoaderParams, tables: Res<SpriteTables>) {
         let (root, shell) = shells.single().unwrap();
         shell.draw(&mut commands, &mut meshes, &mut materials, &mut loader.loader(), &tables, root);
+    }
+
+    #[test]
+    fn a_scripts_starfield_odf_replaces_the_stars_in_the_armada_ii_family_only() {
+        for (profile, follows) in [(Profile::Sta2Classic, true), (Profile::Fo4, true), (Profile::Native, false)] {
+            let (mut app, dir) = app(profile);
+            app.update();
+            let first = stars(&mut app);
+            assert!(first > 3, "{profile:?}: {first}");
+            for (odf, count) in [("fx_missing", first), ("FX_Few.odf", 3), ("fx_missing", 3), ("fx_none", 0)] {
+                app.world_mut().write_message(SimMsg(SimEvent::Present(Presentation::Call {
+                    name: "A2.Starfield_Load_New_Background_Geometry".into(),
+                    args: vec![Arg::Text("sky.sod".into()), Arg::Text(odf.into())],
+                })));
+                app.update();
+                assert_eq!(stars(&mut app), if follows { count } else { first }, "{profile:?}: {odf}");
+            }
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     #[test]

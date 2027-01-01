@@ -39,6 +39,17 @@ pub(crate) fn ultritium_ball_fires(profile: Profile) -> bool {
     }
 }
 
+/// Whether the level of a single-player campaign mission scales the damage the human player's units take
+/// ([`super::difficulty`]).
+pub(crate) fn campaign_level_scales_damage(profile: Profile) -> bool {
+    match profile {
+        // S; the Fleet Operations hooks and Roots keep the routine.
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // ours, not chosen
+        Profile::Native => false,
+    }
+}
+
 /// Whether a regular shot needs and takes special energy from its owner's pool
 /// ([`sta_content::WeaponDef::shot_energy`]).
 pub(crate) fn shots_cost_energy(profile: Profile) -> bool {

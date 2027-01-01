@@ -344,6 +344,7 @@ pub fn run(mut cfg: LaunchConfig) {
             .insert_resource(map::MapSeat(None))
             .insert_resource(map::CameraLimits::from_cfg(rts.as_ref()))
             .insert_resource(input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()))
+            .insert_resource(input::camera_cinematic::ZoomHeights::from_cfg(rts.as_ref()))
             .insert_resource(crate::shared::mounted::Mounted(vfs))
             .insert_resource(maps);
     } else if cfg.windowed_scene() {
@@ -359,6 +360,7 @@ pub fn run(mut cfg: LaunchConfig) {
                 app.insert_resource(catalogue)
                     .insert_resource(map::CameraLimits::from_cfg(rts.as_ref()))
                     .insert_resource(input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()))
+                    .insert_resource(input::camera_cinematic::ZoomHeights::from_cfg(rts.as_ref()))
                     .insert_resource(crate::shared::mounted::Mounted(vfs))
                     .insert_resource(maps);
             }
@@ -381,6 +383,7 @@ pub fn run(mut cfg: LaunchConfig) {
             .insert_resource(catalogue)
             .insert_resource(map::CameraLimits::from_cfg(rts.as_ref()))
             .insert_resource(input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()))
+            .insert_resource(input::camera_cinematic::ZoomHeights::from_cfg(rts.as_ref()))
             .insert_resource(crate::shared::mounted::Mounted(vfs))
             .insert_resource(maps);
     } else {

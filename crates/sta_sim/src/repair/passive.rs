@@ -5,8 +5,8 @@
 //!
 //! - **[`PassiveRepair::HeedsEffects`]** (the Armada II family; read from the executables, static,
 //!   the Fleet Operations hooks do not patch it): every tick, while the craft is alive, not
-//!   exploding, not derelict and allowed to repair, each system below its maximum gains the tick
-//!   length over its modified time per hit point, unless a timed switch-off is still running or a
+//!   exploding, not derelict and allowed to repair, each system below its maximum
+//!   (the class's, or the one a script wrote for the craft) gains the tick length over its modified time per hit point, unless a timed switch-off is still running or a
 //!   script switched it off. Destroyed systems (`SubsystemRow::destroyed`) mend too and come
 //!   back on once whole (`Sim::yard_repair_system`).
 //! - **[`PassiveRepair::IgnoresEffects`]** (Armada I; measured on the original, bench batch 5): `<system>RepairTime` is the time for
@@ -70,12 +70,19 @@ impl Sim {
     pub(crate) fn step_passive_repair(&mut self, db: &ContentDb) {
         let profile = db.profile();
         let passive = SystemRules::of(profile).passive;
-        if passive == PassiveRepair::Never || self.subsystems.is_empty() {
+        // A craft whose maximum a script wrote may have points to gain with nothing damaged.
+        let raised = self.craft_systems.rows().into_iter().filter(|(_, row)| row.max.iter().any(Option::is_some));
+        let mut ids: Vec<EntityId> = raised.map(|(id, _)| id).collect();
+        ids.extend(self.subsystems.to_rows().into_iter().map(|(id, _)| id));
+        if passive == PassiveRepair::Never || ids.is_empty() {
             return;
         }
+        ids.sort_unstable();
+        ids.dedup();
         let tick = Fixed::ONE / Fixed::from_int(TICK_HZ as i32);
-        for (id, row) in self.subsystems.to_rows() {
-            if row.derelict || row.damage.iter().all(|d| *d <= 0) || self.switches.no_repair(id)
+        for id in ids {
+            let row = self.subsystems.get(id).unwrap_or_default();
+            if row.derelict || (0..5).all(|n| !self.unmended(id, n, &row)) || self.switches.no_repair(id)
                 || self.specials.update_skipped(profile, id, self.clock)
             {
                 continue;
@@ -101,7 +108,7 @@ impl Sim {
                     1 => !flags.contains(UnitFlags::WEAPONS_OFF),
                     _ => row.off & (1 << n) == 0,
                 };
-                if hp <= Fixed::ZERO || row.damage[n] <= 0 {
+                if hp <= Fixed::ZERO || !self.unmended(id, n, &row) {
                     continue;
                 }
                 let held = match passive {
