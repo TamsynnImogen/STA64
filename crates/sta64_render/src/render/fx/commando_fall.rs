@@ -109,7 +109,8 @@ fn update(
                     None => {
                         // Leaves the target where it is now, in world space.
                         let world = parent.and_then(|p| parents.get(p.parent()).ok()).map_or(*tf, |g| g.mul_transform(*tf).compute_transform());
-                        commands.entity(e).remove::<ChildOf>();
+                        // The target may be gone in the same frame, and this with it.
+                        commands.entity(e).try_remove::<ChildOf>();
                         fx.left = Some(world);
                         world
                     }

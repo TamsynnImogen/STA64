@@ -108,7 +108,10 @@ fn stock_flags_can_be_towed_to_a_starbase_and_eliminate_the_opponent() {
             if live.events.iter().any(|event| matches!(event, SimEvent::FlagTowChanged { owner: lost, towing: false, .. } if *lost == enemy)) {
                 let at = sim.view().unit(tug).unwrap().pos;
                 let inside = setup.map.regions.iter().filter(|region| switches_weapons_off(&db, region)).any(|region| match region.shape {
-                    RegionShape::Sphere { centre, radius } => (at.x - centre.x).to_f32().hypot((at.z - centre.z).to_f32()) < radius.to_f32(),
+                    RegionShape::Sphere { centre, radius } => {
+                        let (dx, dz) = (at.x - centre.x, at.z - centre.z);
+                        (dx * dx + dz * dz).sqrt() < radius
+                    }
                     _ => false,
                 });
                 assert!(inside, "{stem}: dropped in open space at {at:?}");

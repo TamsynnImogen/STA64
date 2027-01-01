@@ -20,6 +20,9 @@ sources:
   - crates/sta64_render/src/render/hulls.rs
   - crates/sta64_render/src/render/units.rs
   - crates/sta64_render/src/render/units/state_nodes.rs
+  - crates/a2fmt/src/sod.rs
+  - crates/sta64_render/src/render/model_scene/rules.rs
+  - crates/sta64_render/src/render/units/assimilated.rs
   - crates/sta64_ui/src/input/select.rs
   - crates/sta_content/src/rules.rs
   - docs/ARCHITECTURE.md
@@ -266,7 +269,7 @@ below them are drawn. Names are not case sensitive.
 | `engines`, `target` (weapons), `shields`, `life` (life support), `sensors` | only while that system is off: destroyed, disabled or held off |
 | `crew` | one part after the other as crew is lost, see below |
 | `lights`, or `light` in a file without `lights` | always, but not on a derelict |
-| `borg` | not drawn: STA64 has no assimilated look in a match yet |
+| `borg` | only on an assimilated ship or station, see below |
 | `hardpoints`, at any depth | never: these nodes only give positions |
 
 ```text
@@ -339,6 +342,49 @@ side and in a chain, were measured in Fleet Operations 4, a chain also in Armada
 the mixed order, a `crewYellowStatus` of 0 and the two exceptions are read from the
 Armada II executable. The rest, and Fleet Operations 3, is read from the executables or
 inferred from the shared engine.
+
+### The assimilated look
+
+A ship or station is drawn assimilated while its own race is the one named
+`borg`, written just so. Its own race is the `race` of its class at first, the
+race of the ship that boarded it after a capture, or the race a mission script
+gives it. The player who owns it does not matter. The ships and stations of the
+`borg` race itself are drawn this way all the time. Two things change:
+
+- The parts under the model's `borg` node are drawn.
+- In Armada II, Fleet Operations and Roots each mesh takes its second picture:
+  the one the SOD file names for it (version 1.92 and later), and only when the
+  file names none, the picture called like the first with `_b` at the end. A
+  mesh whose second picture does not exist keeps the first. Armada I has no
+  second pictures.
+
+The look follows the race: a ship taken back by another race loses it, and what
+a yard, a construction ship or a station builds takes the race of its builder. Not
+yet in STA64: the free freighter of a mining station that a construction ship
+built keeps the race of its class.
+Planets never have the look, in the originals as well. Measured in Armada II and Roots, read from the executables for the other games.
+
+### Reading a SOD file
+
+Some rules of the original readers matter when you build a model by hand:
+
+- Of several nodes with one name, a child hangs under the last one read before
+  it, and an animation track or a texture animation goes to the last one in the
+  file. Give every node its own name.
+- A node cannot carry a size: when one of its three axes is more than a
+  hundredth off length 1, all three are drawn at length 1. Scale the vertices,
+  or use a size track.
+- A track on a node under `hardpoints` is dropped, so an attachment point never
+  moves.
+- Armada I cuts every texture coordinate to the range 0 to 1 when it reads a
+  model, so a texture cannot repeat across a face there.
+- Bytes after the last record are not looked at, and the type number of a
+  texture-animation reference is not either.
+
+STA64 is more forgiving than the originals in a few places, listed in
+[Differences](https://github.com/TamsynnImogen/STA64/blob/main/docs/DIFFERENCES.md): it
+reads a parent that comes later in the file, draws every tree of a file that has
+several, skips an empty mesh, and reads the newer SOD versions in Armada I too.
 
 glTF models have none of these rules: every node is drawn.
 

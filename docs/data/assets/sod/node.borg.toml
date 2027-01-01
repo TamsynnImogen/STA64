@@ -1,8 +1,8 @@
 feature = "sod.node.borg"
-what = "Parts shown only on an assimilated craft"
-code = ["crates/sta64_render/src/render/model_scene.rs", "crates/sta64_render/src/render/units.rs"]
+what = "Parts shown only on an assimilated craft: one whose own race is the Borg one, by its class, a capture or a script"
+code = ["crates/sta64_render/src/render/model_scene.rs", "crates/sta64_render/src/render/units/assimilated.rs", "crates/sta64_render/src/render/units.rs"]
 
 [support]
-status = "no"
-note = "Never drawn in a match, which has no assimilated look yet; only the model viewer can show them. Once drawn, an exploding unit leaves pieces of them too (Roots: only units a Borg player owns; executable, static)."
-verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
+status = "partial"
+note = "Follows the race of the unit. What a yard, a construction ship or a station builds takes its builder's race. Still open: the free freighter of a mining station a construction ship finished keeps its class's race instead of taking the station's. Planets never have the look, as in the originals. A unit that shows another model (a disguise, a build visual) is drawn without them; a model that stands for no unit takes the race of its class. An exploding unit's pieces do not show them (Roots keeps the look on the pieces; executable, static)."
+verified = { A1 = "exe", A2 = "bench", FO3 = "exe", FO4 = "exe", Roots = "bench" }

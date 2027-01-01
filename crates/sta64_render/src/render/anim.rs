@@ -10,7 +10,9 @@
 //! Fleet Operations and every mod: a channel whose last key is far from its first
 //! (against its own key-to-key step) is an *event* track; the rest are *ambient*.
 //!
-//! Ambient tracks keep looping in [`model_scene::animate`]. An event track rests on
+//! Ambient tracks keep looping in [`model_scene::animate`] on a model without a sim unit and in STA64's own profile.
+//! On a unit of an original game they rest on their first key unless the unit's `animation` key or one of the
+//! events below plays them (`rules::idle_tracks_rest`). An event track rests on
 //! its first key (shut) and plays once forward and back (open, then close) on the sim
 //! clock when its model's unit does what the unit's own data says it can do (RND-21):
 //!
@@ -91,10 +93,10 @@ pub enum Trigger {
     None,
 }
 
-/// The ODF `animation` key (`GameObjectClass`, read from the executable, static): 0 or
+/// The ODF `animation` key (`GameObjectClass`, read from the executables, static, Armada I and II): 0 or
 /// absent and 3 are off (the model rests on its first key; only events animate it), 1
 /// plays every track forward once when the object is made and holds the last key, 2 loops
-/// every track. Other values do nothing.
+/// every track. Any other value leaves the model as it was made, which is looping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AnimMode {
     #[default]
@@ -105,10 +107,14 @@ pub enum AnimMode {
 
 impl AnimMode {
     pub fn of(def: &sta_content::UnitDef) -> AnimMode {
-        match def.raw.i64("animation") {
+        AnimMode::of_odf(&def.raw)
+    }
+
+    pub fn of_odf(odf: &sta_odf::Odf) -> AnimMode {
+        match odf.i64("animation") {
+            None | Some(0) | Some(3) => AnimMode::Off,
             Some(1) => AnimMode::Once,
-            Some(2) => AnimMode::Loop,
-            _ => AnimMode::Off,
+            Some(_) => AnimMode::Loop,
         }
     }
 }
@@ -472,9 +478,11 @@ pub enum AmbientGate {
     /// Plays forward once from the moment the unit is complete, then holds the last key.
     Once(Option<f64>),
     /// Shipyard repair flags apply to the whole authored animation.
-    Repair { playback: RepairPlayback, mode: AnimMode, started: Option<f64> },
+    Repair { playback: RepairPlayback, mode: AnimMode, started: Option<f64>, rests: bool },
     /// A shipyard's `buildAnimation`: the whole model follows its building.
     Yard(YardPlayback),
+    /// Rests on its first key: nothing in the unit's content plays it (`rules::idle_tracks_rest`).
+    Rest,
 }
 
 /// A shipyard's `buildAnimation` playback (see the module notes): which end the model goes to, from what the view says
@@ -582,13 +590,30 @@ pub struct GateChecked;
 /// What the unit's `animation` key and class make of its ambient tracks (the engine animates every
 /// track of the model alike; this is the part that differs from looping all the time):
 /// a drop-off whose key is off rests until docked, any unit with key 1 plays once. Key 2
-/// keeps looping; the same for units with key off that are not drop-offs (the engine rests
-/// them too, not applied here).
-pub fn ambient_gate(mode: AnimMode, transfer: bool) -> Option<AmbientGate> {
+/// keeps looping. Any other unit with the key off rests where `rests` says so (`rules::idle_tracks_rest`) and
+/// loops otherwise.
+pub fn ambient_gate(mode: AnimMode, transfer: bool, rests: bool) -> Option<AmbientGate> {
     match (mode, transfer) {
         (AnimMode::Once, _) => Some(AmbientGate::Once(None)),
         (AnimMode::Off, true) => Some(AmbientGate::Docked(None)),
+        (AnimMode::Off, false) if rests => Some(AmbientGate::Rest),
         _ => None,
+    }
+}
+
+/// On the root of a model that is not itself the entity of a sim unit: a map object the sim does not hold (a nebula), the
+/// pivot a planet, a moon, a black hole or a nebula turns on, or a picture of a class (a placement ghost, a hull in its
+/// yard, a disguise). What the object's own `animation` key and class make of
+/// its repeating tracks; no event plays them. Without it such a model loops (the model viewer, effects).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SceneryTracks {
+    mode: AnimMode,
+    rests: bool,
+}
+
+impl SceneryTracks {
+    pub fn of(profile: sta_content::Profile, def: &sta_content::UnitDef) -> Self {
+        SceneryTracks { mode: AnimMode::of(def), rests: rules::idle_tracks_rest(profile, &def.class.0) }
     }
 }
 
@@ -601,26 +626,44 @@ pub fn assign_gates(
     link: Res<crate::sim_link::SimLink>,
     content: Option<Res<crate::sim_link::ContentRes>>,
     roots: Query<&crate::sim_link::SimEntity>,
+    scenery: Query<&SceneryTracks>,
     fresh: Query<(Entity, &crate::render::appearance::ModelNode), UngatedAmbient>,
 ) {
+    // `try_insert`: an effect whose time is up (`fx::weapons`) or a unit gone or drawn anew (`units::sync_units`) takes
+    // its parts with it in the same frame.
     for (e, node) in &fresh {
         let Ok(id) = roots.get(node.root).map(|id| id.0) else {
-            // No sim unit (model viewer, map objects): loops, as before.
-            commands.entity(e).insert(GateChecked);
+            // No sim unit: scenery by its own class, anything else (the model viewer, effects) loops.
+            let mut ec = commands.entity(e);
+            ec.try_insert(GateChecked);
+            if let Some(gate) = scenery.get(node.root).ok().and_then(|s| ambient_gate(s.mode, false, s.rests)) {
+                ec.try_insert(gate);
+            }
             continue;
         };
         let Some(c) = content.as_deref() else { continue };
         let Some(def) = link.curr().unit(id).and_then(|u| c.0.unit(u.def)) else { continue };
         let caps = Caps::of(def, &c.0);
+        let rests = rules::idle_tracks_rest(c.0.profile(), &def.class.0);
         let mut ec = commands.entity(e);
-        ec.insert(GateChecked);
+        ec.try_insert(GateChecked);
         if def.animates_builds(c.0.profile()) {
-            ec.insert(AmbientGate::Yard(YardPlayback::new(c.0.profile())));
+            ec.try_insert(AmbientGate::Yard(YardPlayback::new(c.0.profile())));
         } else if def.animates_repair(c.0.profile()) {
-            ec.insert(AmbientGate::Repair { playback: RepairPlayback::default(), mode: caps.mode, started: None });
-        } else if let Some(g) = ambient_gate(caps.mode, caps.transfer) {
-            ec.insert(g);
+            ec.try_insert(AmbientGate::Repair { playback: RepairPlayback::default(), mode: caps.mode, started: None, rests });
+        } else if let Some(g) = ambient_gate(caps.mode, caps.transfer || rules::docks_freighters(c.0.profile(), &def.class.0), rests) {
+            ec.try_insert(g);
         }
+    }
+}
+
+/// The pose of a repair yard's repeating track while no craft plays it: by the yard's `animation` key, and with the
+/// key off at rest on the first key where the game rests idle tracks (`rests`).
+fn repair_idle_pose(track: &NodeAnim, mode: AnimMode, rests: bool, now: f64, started: Option<f64>) -> Transform {
+    match mode {
+        AnimMode::Once => once_pose(track, started.map(|s| (now - s) as f32)),
+        AnimMode::Off if rests => track.pose_at(0.0),
+        AnimMode::Off | AnimMode::Loop => track.loop_at(now as f32),
     }
 }
 
@@ -629,14 +672,20 @@ pub fn play_gated(
     link: Res<crate::sim_link::SimLink>,
     clock: Res<AnimClock>,
     roots: Query<&crate::sim_link::SimEntity>,
+    scenery: Query<(), With<SceneryTracks>>,
     mut q: Query<(&NodeAnim, &crate::render::appearance::ModelNode, &mut AmbientGate, &mut Transform)>,
 ) {
     let now = clock.now();
     for (track, node, mut gate, mut tf) in &mut q {
-        let Ok(id) = roots.get(node.root).map(|id| id.0) else { continue };
+        // None: scenery the sim does not hold under this entity ([`SceneryTracks`]), which no event plays.
+        let id = roots.get(node.root).ok().map(|id| id.0);
+        if id.is_none() && !scenery.contains(node.root) {
+            // A unit's drawing that is no unit any more, a station's last-seen copy: it keeps the pose it had.
+            continue;
+        }
         let (next, pose) = match *gate {
             AmbientGate::Docked(start) => {
-                let docked = link.curr().unit(id).is_some_and(|u| u.flags.contains(sta_sim::view::UnitFlags::DOCKED));
+                let docked = id.and_then(|id| link.curr().unit(id)).is_some_and(|u| u.flags.contains(sta_sim::view::UnitFlags::DOCKED));
                 let start = match (docked, start) {
                     (true, None) => Some(now),
                     (false, Some(_)) => None,
@@ -645,24 +694,19 @@ pub fn play_gated(
                 (AmbientGate::Docked(start), loop_pose(track, start.map(|s| (now - s) as f32)))
             }
             AmbientGate::Once(start) => {
-                let start = start.or_else(|| complete(&link, id).then_some(now));
+                let start = start.or_else(|| id.is_none_or(|id| complete(&link, id)).then_some(now));
                 (AmbientGate::Once(start), once_pose(track, start.map(|s| (now - s) as f32)))
             }
-            AmbientGate::Repair { mut playback, mode, started } => {
-                let started = started.or_else(|| (mode == AnimMode::Once && complete(&link, id)).then_some(now));
-                let pose = playback.pose(track, now, unit_docked(&link, id)).unwrap_or_else(|| {
-                    if mode == AnimMode::Once {
-                        once_pose(track, started.map(|s| (now - s) as f32))
-                    } else {
-                        track.loop_at(now as f32)
-                    }
-                });
-                (AmbientGate::Repair { playback, mode, started }, pose)
+            AmbientGate::Repair { mut playback, mode, started, rests } => {
+                let started = started.or_else(|| (mode == AnimMode::Once && id.is_some_and(|id| complete(&link, id))).then_some(now));
+                let pose = playback.pose(track, now, id.is_some_and(|id| unit_docked(&link, id))).unwrap_or_else(|| repair_idle_pose(track, mode, rests, now, started));
+                (AmbientGate::Repair { playback, mode, started, rests }, pose)
             }
             AmbientGate::Yard(mut yard) => {
-                let pose = yard.pose(track, now, unit_building(&link, id), unit_launching(&link, id));
+                let pose = yard.pose(track, now, id.is_some_and(|id| unit_building(&link, id)), id.is_some_and(|id| unit_launching(&link, id)));
                 (AmbientGate::Yard(yard), pose)
             }
+            AmbientGate::Rest => (AmbientGate::Rest, track.pose_at(0.0)),
         };
         if *gate != next {
             *gate = next;
@@ -1184,6 +1228,8 @@ mod tests {
         assert_eq!(mode("animation = 3"), AnimMode::Off);
         assert_eq!(mode("animation = 1"), AnimMode::Once);
         assert_eq!(mode("animation = 2"), AnimMode::Loop);
+        assert_eq!(mode("animation = 4"), AnimMode::Loop, "a value the engine does not know leaves the model looping");
+        assert_eq!(mode("animation = -1"), AnimMode::Loop);
     }
 
     /// Sweep M3: `buildAnimation` is a shipyard's, read as a number; off by default.
@@ -1197,12 +1243,83 @@ mod tests {
         assert!(!unit("sensor", false, "buildAnimation = 1").animates_builds(p));
     }
 
+    /// A repair yard with its `animation` key off keeps its repeating tracks on the first key while no craft plays
+    /// them, where the game rests idle tracks; with the key on they loop.
+    #[test]
+    fn an_idle_repair_yard_rests_its_repeating_tracks() {
+        let track = NodeAnim { period: 1.0, base: Transform::IDENTITY, keys: AnimKeys::Scale(vec![1.0, 2.0, 3.0, 4.0]) };
+        let first = track.pose_at(0.0);
+        for now in [0.0, 0.4, 7.7] {
+            assert_eq!(repair_idle_pose(&track, AnimMode::Off, true, now, None), first, "at {now}");
+        }
+        assert_ne!(repair_idle_pose(&track, AnimMode::Off, false, 0.4, None), first, "STA64's own content loops");
+        assert_ne!(repair_idle_pose(&track, AnimMode::Loop, true, 0.4, None), first, "`animation = 2` loops");
+        assert_eq!(repair_idle_pose(&track, AnimMode::Once, true, 0.4, None), once_pose(&track, None));
+    }
+
     #[test]
     fn ambient_tracks_are_gated_only_where_the_engine_rests_them() {
-        assert_eq!(ambient_gate(AnimMode::Off, true), Some(AmbientGate::Docked(None)));
-        assert_eq!(ambient_gate(AnimMode::Once, false), Some(AmbientGate::Once(None)));
-        assert_eq!(ambient_gate(AnimMode::Loop, true), None);
-        assert_eq!(ambient_gate(AnimMode::Off, false), None);
+        for rests in [false, true] {
+            assert_eq!(ambient_gate(AnimMode::Off, true, rests), Some(AmbientGate::Docked(None)));
+            assert_eq!(ambient_gate(AnimMode::Once, false, rests), Some(AmbientGate::Once(None)));
+            assert_eq!(ambient_gate(AnimMode::Loop, true, rests), None);
+            assert_eq!(ambient_gate(AnimMode::Loop, false, rests), None);
+        }
+        assert_eq!(ambient_gate(AnimMode::Off, false, false), None);
+        assert_eq!(ambient_gate(AnimMode::Off, false, true), Some(AmbientGate::Rest));
+    }
+
+    /// A model that is no unit of the sim plays its repeating tracks as its class says: at rest without the `animation`
+    /// key, in a loop with 2, and once from the start with 1. A model of no class at all loops.
+    #[test]
+    fn scenery_plays_its_tracks_by_its_own_class() {
+        use sta_content::Profile;
+        let class = |text: &str| {
+            let mut def = sta_content::UnitDef::new("fx_cloud", "nebula_obj");
+            def.raw = odf(text);
+            def
+        };
+        let gate = |profile, text: &str| {
+            let s = SceneryTracks::of(profile, &class(text));
+            ambient_gate(s.mode, false, s.rests)
+        };
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(gate(profile, "classLabel = \"nebula_obj\"\n"), Some(AmbientGate::Rest), "{profile:?}");
+            assert_eq!(gate(profile, "classLabel = \"nebula_obj\"\nanimation = 2\n"), None, "{profile:?}");
+            assert_eq!(gate(profile, "classLabel = \"nebula_obj\"\nanimation = 1\n"), Some(AmbientGate::Once(None)), "{profile:?}");
+        }
+
+        let track = NodeAnim { period: 1.0, base: Transform::IDENTITY, keys: AnimKeys::Scale(vec![1.0, 2.0, 3.0, 4.0]) };
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(AnimClock::new(crate::clock::ClockMode::Bench { step: 0.3 }, 0))
+            .insert_resource(crate::sim_link::SimLink::new(Box::new(sta_sim::Sim::new(0)), Box::new(sta_sim::command::LocalRouter::new()), sta_sim::PlayerId(0)))
+            .add_systems(Update, (assign_gates, play_gated).chain());
+        let copy = {
+            let root = app.world_mut().spawn(Transform::IDENTITY).id();
+            app.world_mut().spawn((track.clone(), crate::render::appearance::ModelNode { root, index: 0 }, GateChecked, AmbientGate::Docked(Some(0.0)), Transform::from_scale(Vec3::splat(9.0)))).id()
+        };
+        let mut drawn = |scenery: Option<&str>| {
+            let root = app.world_mut().spawn(Transform::IDENTITY).id();
+            if let Some(text) = scenery {
+                app.world_mut().entity_mut(root).insert(SceneryTracks::of(Profile::Fo4, &class(text)));
+            }
+            app.world_mut().spawn((track.clone(), crate::render::appearance::ModelNode { root, index: 0 }, Transform::from_scale(Vec3::splat(9.0)))).id()
+        };
+        let (still, once, looping) = (drawn(Some("classLabel = \"nebula_obj\"\n")), drawn(Some("classLabel = \"nebula_obj\"\nanimation = 1\n")), drawn(None));
+        for _ in 0..12 {
+            let mut clock = app.world_mut().resource_mut::<AnimClock>();
+            for _ in 0..clock.begin_frame(0.0) {
+                clock.ticked();
+            }
+            clock.end_frame();
+            app.update();
+        }
+        let pose = |e| *app.world().get::<Transform>(e).unwrap();
+        assert_eq!(pose(still), track.pose_at(0.0));
+        assert_eq!(pose(once), track.pose_at(1.0), "played to its last key");
+        assert!(app.world().get::<AmbientGate>(looping).is_none(), "left to the looping player");
+        assert_eq!(pose(copy).scale, Vec3::splat(9.0), "a station's last-seen copy keeps the pose it had");
     }
 
     /// A weapon's shots animate its owner only if its ODF says `animateOwner`; a weapon with no
@@ -1323,6 +1440,38 @@ mod tests {
                 app.world().get::<Transform>(node).unwrap().translation.x
             })
             .collect()
+    }
+
+    #[test]
+    fn gating_a_track_tolerates_its_model_going_in_the_same_frame() {
+        #[derive(Component)]
+        struct Going;
+
+        fn take_away(mut commands: Commands, going: Query<Entity, With<Going>>) {
+            for e in &going {
+                commands.entity(e).despawn();
+            }
+        }
+
+        let (mut app, unit) = dock_app(300, false);
+        let world = app.world_mut();
+        let track = |world: &mut World, root: Entity, going: bool| {
+            let e = world.spawn((door(), crate::render::appearance::ModelNode { root, index: 0 }, Transform::IDENTITY)).id();
+            if going {
+                world.entity_mut(e).insert(Going);
+            }
+            e
+        };
+        // A part of a unit, and one of a model no sim unit stands behind (an effect, a projection, a map object).
+        let model = world.spawn_empty().id();
+        let gone = [track(world, unit, true), track(world, model, true)];
+        let kept = [track(world, unit, false), track(world, model, false)];
+        let mut schedule = Schedule::default();
+        schedule.add_systems((take_away, assign_gates).chain_ignore_deferred());
+        schedule.run(world);
+        assert!(gone.iter().all(|&e| world.get_entity(e).is_err()));
+        assert!(kept.iter().all(|&e| world.get::<GateChecked>(e).is_some()));
+        assert!(world.get::<AmbientGate>(kept[0]).is_some(), "the drop-off's track is gated");
     }
 
     /// An ambient (cycle) track of a drop-off whose ODF has no `animation` key rests until a
@@ -1569,7 +1718,7 @@ mod tests {
                 continue;
             }
             let caps = Caps::of(u, &db);
-            let g = ambient_gate(caps.mode, caps.transfer);
+            let g = ambient_gate(caps.mode, caps.transfer, rules::idle_tracks_rest(db.profile(), &u.class.0));
             by_gate.entry(format!("{g:?}")).or_default().push(format!("{}({ambient})", u.odf));
         }
         for (g, units) in &by_gate {

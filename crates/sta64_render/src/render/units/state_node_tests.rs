@@ -373,3 +373,115 @@ fn a_picture_of_a_craft_shows_its_lights() {
     bench.app.update();
     assert_eq!(bench.lamps(), ["lamp_l"]);
 }
+
+/// The parts under `borg` show on a craft whose own race is the Borg one, whoever owns it, and follow that race when
+/// a capture or a script changes it.
+#[test]
+fn borg_parts_follow_the_crafts_own_race() {
+    let nodes = [("root", None), ("mesh_hull", Some(0)), ("damage", Some(0)), ("Borg", Some(2)), ("mesh_implant", Some(3)), ("lamp_b", Some(3))];
+    let lamps = |bench: &mut Bench| bench.lamps().into_iter().filter(|n| n.starts_with("lamp")).collect::<Vec<_>>();
+    for profile in FAMILY.into_iter().chain([Profile::Sta1Classic, Profile::Native]) {
+        let mut own = Bench::new(profile, "borg", &[], model(&nodes));
+        own.show(Some([100.0, 100.0]));
+        let implant = own.node("mesh_implant");
+        assert!(own.visible(implant), "{profile:?}: a class of that race");
+        assert_eq!(lamps(&mut own), ["lamp_b"], "{profile:?}");
+
+        let mut other = Bench::new(profile, "Borg", &[], model(&nodes));
+        other.show(Some([100.0, 100.0]));
+        assert!(lamps(&mut other).is_empty(), "{profile:?}: the name is compared as written");
+        let hull = other.node("mesh_hull");
+        assert!(other.visible(hull));
+        // Boarded from a craft of that race: drawn anew with the parts, and without them once it is taken back.
+        other.show_as(Some([100.0, 100.0]), |view| view.attrs.races = vec![(ID, "borg".into())]);
+        other.show_as(Some([100.0, 100.0]), |view| view.attrs.races = vec![(ID, "borg".into())]);
+        assert_eq!(lamps(&mut other), ["lamp_b"], "{profile:?}: captured");
+        other.show(Some([100.0, 100.0]));
+        other.show(Some([100.0, 100.0]));
+        assert!(lamps(&mut other).is_empty(), "{profile:?}: taken back");
+        let hull = other.node("mesh_hull");
+        assert!(other.visible(hull), "{profile:?}: the hull is drawn after the change");
+    }
+}
+
+/// A planet or a background object a script placed never has the assimilated look, whatever race its class or a script
+/// gives it, and keeps its drawing.
+#[test]
+fn scenery_never_has_the_assimilated_look() {
+    let nodes = [("root", None), ("mesh_body", Some(0)), ("damage", Some(0)), ("borg", Some(2)), ("lamp_b", Some(3))];
+    for profile in FAMILY.into_iter().chain([Profile::Sta1Classic, Profile::Native]) {
+        for class in ["planet_obj", "background_obj"] {
+            let mut bench = Bench::of_class(profile, class, 0, "borg", &[], model(&nodes));
+            bench.show(None);
+            let body = bench.node("mesh_body");
+            assert!(!bench.lamps().contains(&"lamp_b".to_owned()), "{profile:?} {class}: by its class");
+            for race in ["other", "borg"] {
+                for _ in 0..2 {
+                    bench.show_as(None, |view| view.attrs.races = vec![(ID, race.into())]);
+                }
+                assert_eq!(bench.node("mesh_body"), body, "{profile:?} {class}: not drawn anew");
+            }
+            assert!(!bench.lamps().contains(&"lamp_b".to_owned()), "{profile:?} {class}: by a script");
+        }
+    }
+}
+
+/// The repeating tracks of a unit whose class sets no `animation` rest, also where its model hangs on a pivot of its
+/// own (a planet, a black hole, a moon, a nebula). STA64's own content keeps looping them.
+#[test]
+fn keyless_scenery_on_a_pivot_rests_its_repeating_tracks() {
+    use crate::render::anim::{AmbientGate, assign_gates};
+    for profile in FAMILY.into_iter().chain([Profile::Sta1Classic, Profile::Native]) {
+        for class in ["planet_obj", "blackhole_obj", "scrap", "nebula_obj", "background_obj", "craft"] {
+            let mut model = model(&[("root", None), ("mesh_body", Some(0))]);
+            let key = |x| Matrix34 { m: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, x, 0.0, 0.0] };
+            model.channels = vec![sta_assets::model::Channel { node: "mesh_body".into(), period: 1.0, keys: sta_assets::model::Keys::Matrix(vec![key(0.0), key(5.0), key(0.0)]) }];
+            let mut bench = Bench::of_class(profile, class, 0, "", &[], model);
+            bench.app.add_systems(Update, assign_gates.after(attach_models));
+            bench.show(None);
+            let body = bench.node("mesh_body");
+            let world = bench.app.world();
+            assert!(world.get::<model_scene::NodeAnim>(body).is_some(), "{profile:?} {class}: the body has its track");
+            let gate = world.get::<AmbientGate>(body).copied();
+            assert_eq!(gate, (profile != Profile::Native).then_some(AmbientGate::Rest), "{profile:?} {class}");
+            // A picture of the class that is no unit: a placement ghost, a hull in its yard, a disguise.
+            let key = bench.key;
+            let picture = bench.app.world_mut().spawn((NeedsModel(key), TeamColour(Color::WHITE), Transform::IDENTITY, Visibility::default())).id();
+            bench.app.update();
+            bench.app.update();
+            let world = bench.app.world_mut();
+            let mut nodes = world.query_filtered::<(Entity, Option<&AmbientGate>), With<model_scene::NodeAnim>>();
+            let of_picture: Vec<Option<AmbientGate>> = nodes.iter(world).filter(|(e, _)| {
+                let mut at = *e;
+                while let Some(up) = world.get::<ChildOf>(at) {
+                    at = up.parent();
+                }
+                at == picture
+            }).map(|(_, gate)| gate.copied()).collect();
+            assert_eq!(of_picture, [(profile != Profile::Native).then_some(AmbientGate::Rest)], "{profile:?} {class}: a picture");
+        }
+    }
+}
+
+/// A ship the map view placed is drawn anew when its race changes sides, with the parts under `borg` and again without.
+#[test]
+fn a_ship_the_map_view_placed_is_drawn_anew_when_it_is_taken() {
+    let nodes = [("root", None), ("mesh_hull", Some(0)), ("damage", Some(0)), ("borg", Some(2)), ("lamp_b", Some(3))];
+    for profile in FAMILY.into_iter().chain([Profile::Sta1Classic, Profile::Native]) {
+        let mut bench = Bench::new(profile, "other", &[], model(&nodes));
+        let placed = bench.app.world_mut().spawn((SimEntity(ID), assimilated::Assimilated(false), Transform::IDENTITY, Visibility::default())).id();
+        bench.show(Some([100.0, 100.0]));
+        assert_eq!(bench.app.world().resource::<SimEntities>().0[&ID], placed, "{profile:?}: as the map placed it");
+        for _ in 0..2 {
+            bench.show_as(Some([100.0, 100.0]), |view| view.attrs.races = vec![(ID, "borg".into())]);
+        }
+        assert!(bench.app.world().get_entity(placed).is_err(), "{profile:?}");
+        let world = bench.app.world_mut();
+        assert_eq!(world.query::<&SimEntity>().iter(world).count(), 1, "{profile:?}: one drawing of it");
+        assert!(bench.lamps().contains(&"lamp_b".to_owned()), "{profile:?}: taken");
+        for _ in 0..2 {
+            bench.show(Some([100.0, 100.0]));
+        }
+        assert!(!bench.lamps().contains(&"lamp_b".to_owned()), "{profile:?}: taken back");
+    }
+}
