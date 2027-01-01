@@ -1256,10 +1256,11 @@ impl Sim {
         }
 
         // No group onto a gate: each craft flies to the gate itself (G1). A gate closed to their
-        // owner is an ordinary point.
+        // owner, or beyond the map's edge and out of reach of them all, is an ordinary point.
         let gates = self.paired_gates();
         let onto_gate = |sim: &Sim, dest: Vec3| {
             ids.iter().all(|&id| sim.units.get(id).is_some_and(|u| crate::wormholes::enters_gate_at(&gates, dest, u.owner)))
+                && ids.iter().any(|&id| sim.units.get(id).is_some_and(|u| sim.gate_takes_from_the_map(&gates, u, dest)))
         };
         if onto_gate(self, to) {
             return ids.iter().map(|&id| (id, vec![to])).collect();
@@ -1607,11 +1608,18 @@ impl Sim {
     }
 
     /// Raise [`SimEvent::Ordered`](crate::SimEvent) for an accepted order a mission's script
-    /// fleets react to (B1b): a move or warp move of one unit, and the build, mine, colonize,
+    /// fleets react to (B1b): a move or warp move of one unit or onto a wormhole gate, and the build, mine, colonize,
     /// repair, search-and-destroy and scout orders. The mission host applies each game's rule.
     /// `by_script`: a mission script gave it in the seat's name.
     pub(crate) fn report_fleet_order(&mut self, c: &crate::command::Command, order: &Order, by_script: bool) {
         use crate::event::OrderedKind as K;
+        // The engines' own order for it; a script sends its craft to a point, which takes none out.
+        if let Order::Move { units, to, .. } | Order::MoveWarp { units, to, .. } = order
+            && !by_script
+            && self.is_gate_destination(*to)
+        {
+            self.events.push(crate::SimEvent::Ordered { units: units.to_vec(), player: c.player, seq: c.seq, kind: K::Wormhole, by_script });
+        }
         let (units, kind): (&[EntityId], K) = match order {
             Order::Move { units, .. } if units.len() == 1 => (units, K::Move),
             Order::MoveWarp { units, .. } if units.len() == 1 => (units, K::MoveWarp),

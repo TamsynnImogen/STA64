@@ -34,13 +34,13 @@
 //!     array's chase and return home are this controller's (`mine_array`), so a mine array that
 //!     names another controller never chases. It is no craft process: it never takes up a
 //!     command, so the mission queries see it in no mode and its current command stays none.
-//!   - fighter (the Fleet Operations 4.0 and Roots hooks'): the craft's routine plus its guard
+//!   - fighter (the Fleet Operations hooks'): the craft's routine plus its guard
 //!     of the carrier, which reads the carrier table and threat range from the fighter class's
 //!     own record (read from the hooks, static). On another class those places hold that class's
 //!     other data or lie past its record, so the original has no defined guard there; STA64 runs
 //!     the guard (`fleet_ops4`) only for the fighter class and the craft's routine for the rest.
-//!     Under Roots an idle fighter with a carrier fires on its own only while the carrier allows
-//!     it (`Sim::fighters_holding_idle_fire`).
+//!     An idle fighter with a carrier circles it and joins no fight but its carrier's; it fires on
+//!     its own under Roots only, while the carrier allows it (`Sim::fighters_holding_idle_fire`).
 //! - A hidden helper object of class `pod` that names a controller (the original's research pod is
 //!   a craft) runs it: its specials are cast on its own as that routine allows (the starbase
 //!   controller's only for a computer player, `specials::automatic`).

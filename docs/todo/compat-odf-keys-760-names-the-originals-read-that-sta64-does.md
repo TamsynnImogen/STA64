@@ -47,7 +47,6 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [x] [A1 A2] edit menu (1): `forceToNeutral` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] edit menu (3): `menuTitle`, `item%d`, `menuName%d` (every key verified per game in its key file: supported or no effect there)
 - [x] [A1 A2] artillery (2): `objectName`, `blastRadius` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A1 A2] Armada I: absent `ClosedScale` and `OpenScale` should take the same two built-in scales as the Armada II family (dormant: shipped wormholes set the keys).
 - [x] [A2] wormhole (1): `expireOnClose` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1] hover craft (15): `maxVerticalSpeed`, `shp_pitchAngleCoeff`, `shp_pitchVelocCoeff`, `shp_verticalPosCoeff`, `shp_verticalVelocCoeff`, `sp_pitchVelocCoeff`, `spl_lvelocAngleCoeff`, `spl_pitchAngleCoeff`, `spl_pitchVelocCoeff`, `spl_pvelocAngleCoeff`, `spl_verticalVelocCoeff`, `sy_rollAngleCoeff`, `sy_rollVelocCoeff`, `sy_velocAngleCoeff`, `maxForwardSpeed` (every key verified per game in its key file: supported or no effect there)
 - [x] [A1 A2] ion storm torpedo (1): `objectName` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)

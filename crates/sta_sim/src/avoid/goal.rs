@@ -155,7 +155,7 @@ impl Sim {
 
     /// Whether `id` is on a job that aims it itself (attack, scripted order, mining, a
     /// freighter's approach to mine a ship, trade, docking, colonizing, repair, construction,
-    /// wormhole transit) rather than on a plain move or idle.
+    /// wormhole transit, a fighter's circles round its carrier) rather than on a plain move or idle.
     pub(crate) fn has_own_job(&self, id: EntityId) -> bool {
         self.scripted.job(id).is_some()
             || self.weapons.attack_of(id).is_some()
@@ -170,6 +170,7 @@ impl Sim {
             || self.repairs.yard_of(id).is_some() && self.content.as_deref().is_some_and(|db| crate::repair::rules::YardRules::of(db.profile()).goal_stays_put)
             || self.repairs.guided(id)
             || self.wormhole_transit.in_transit(id)
+            || self.circled_carrier(id).is_some()
     }
 
     /// Whether a formation leader is on the original's stop command for the follow branch:
@@ -261,7 +262,7 @@ impl Sim {
                     && self.movement.course(u.id).is_none_or(|c| c.waypoints.is_empty())
                     // The group sends a follower on again (module notes).
                     && self.groups.of_entity(u.id).is_none_or(|g| g.leader == u.id || g.mode != crate::command::MoveMode::Formation)
-                    && !crate::wormholes::enters_gate_at(&gates, goal, u.owner)
+                    && !self.bound_for_gate(&gates, u, goal)
             })
             .map(|u| u.id)
             .collect();
@@ -291,7 +292,7 @@ impl Sim {
             }
             let Some(goal) = u.target else { continue };
             // Pushed off its gate a craft would stop beside it.
-            if crate::wormholes::enters_gate_at(&gates, goal, u.owner) {
+            if self.bound_for_gate(&gates, u, goal) {
                 continue;
             }
             let group = self.groups.of_entity(u.id);

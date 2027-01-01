@@ -74,7 +74,13 @@ impl Sim {
         let Some(def) = db.unit(unit.def) else { return };
         let Some((_, kind, w)) = crate::specials::with_assimilated(db, def, self.specials.assimilated(id)).nth(usize::from(slot)) else { return };
         let w = w.clone();
-        let fires = matches!(kind, SpecialKind::Cloak | SpecialKind::A2(_));
+        // An aimed special shared with Armada I is a commanded special like the family's own: the engine's follow-up asks
+        // no weapon class (read from the executable, static).
+        let fires = match kind {
+            SpecialKind::Cloak | SpecialKind::A2(_) => true,
+            SpecialKind::A1(kind) => crate::specials::a1::aim(kind).is_some(),
+            _ => false,
+        };
         self.follow_commanded_weapon(db, (player, seq), id, &w, fires, target, warp_left, mark);
     }
 
