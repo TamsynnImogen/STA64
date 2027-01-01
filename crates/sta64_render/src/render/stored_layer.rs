@@ -91,6 +91,10 @@ pub struct StoredLayerSwitch(pub bool);
 #[derive(Component)]
 struct InStoredLayer;
 
+/// A layer camera [`switch`] made, and takes away again.
+#[derive(Component)]
+struct Switched;
+
 /// The layer camera's order: above the map's scene camera (1).
 pub const LAYER_ORDER: isize = 2;
 
@@ -110,7 +114,7 @@ fn switch(
     profile: Option<Res<crate::render::profile::RenderProfile>>,
     effects: Option<Res<crate::render::profile::ProfileEffects>>,
     scenes: Query<(Entity, &SceneScaled, &bevy::camera::RenderTarget, &Projection, &Msaa), MainCamera>,
-    layers: Query<(Entity, &StoredLayerCamera)>,
+    layers: Query<(Entity, &StoredLayerCamera), With<Switched>>,
     drawings: Query<(Entity, Option<&RenderLayers>, Has<InStoredLayer>), With<MeshMaterial3d<StockShotMaterial>>>,
     action: Query<(Entity, Option<&RenderLayers>), With<ActionCamera>>,
 ) {
@@ -123,7 +127,7 @@ fn switch(
     if want {
         for (scene, scaled, target, projection, msaa) in &scenes {
             if !layers.iter().any(|(_, l)| l.scene == scene) {
-                commands.spawn((camera(scene, LAYER_ORDER), scaled.clone(), target.clone(), projection.clone(), *msaa, ChildOf(scene)));
+                commands.spawn((camera(scene, LAYER_ORDER), Switched, scaled.clone(), target.clone(), projection.clone(), *msaa, ChildOf(scene)));
             }
         }
     }
@@ -260,6 +264,65 @@ fn composite(
     pass.set_bind_group(0, &group, &[]);
     pass.draw(0..3, 0..1);
     span.end(&mut pass);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::profile::{Effect, ProfileEffects, RenderProfile};
+
+    fn stock_effects() -> ProfileEffects {
+        let mut e = ProfileEffects::default();
+        e.register_stock(Effect::Post);
+        e
+    }
+
+    #[test]
+    fn the_layer_draws_only_when_asked_for_in_the_plain_stock_picture() {
+        let (on, off) = (StoredLayerSwitch(true), StoredLayerSwitch(false));
+        let plain = PostFx::default();
+        assert!(!wanted(off, true, Some(&plain)), "not asked for: the game's picture as it was");
+        assert!(wanted(on, true, Some(&plain)));
+        assert!(wanted(on, true, Some(&PostFx { bloom: true, ..default() })), "the halo is in the scene's picture before the layer");
+        assert!(!wanted(on, false, Some(&plain)), "not the Stock picture");
+        for fx in [
+            PostFx { tonemapping: Some(Tonemapping::AcesFitted), ..default() },
+            PostFx { aa: Aa::Fxaa, ..default() },
+            PostFx { vignette: true, ..default() },
+            PostFx { auto_exposure: true, ..default() },
+            PostFx { chromatic: true, ..default() },
+        ] {
+            assert!(!wanted(on, true, Some(&fx)), "{fx:?} works on the scene camera's picture alone");
+        }
+    }
+
+    #[test]
+    fn the_switch_makes_the_layer_camera_and_moves_the_shots_and_undoes_both() {
+        let mut app = App::new();
+        app.insert_resource(StoredLayerSwitch(true)).insert_resource(RenderProfile::Stock).insert_resource(stock_effects()).add_systems(Update, switch);
+        let w = app.world_mut();
+        let scene = w.spawn((Camera3d::default(), SceneScaled::default(), bevy::camera::RenderTarget::Window(bevy::window::WindowRef::Primary), Msaa::Sample2)).id();
+        let shot = w.spawn(MeshMaterial3d::<StockShotMaterial>(Handle::default())).id();
+        // A drawing that has layers of its own stays where it is.
+        let elsewhere = w.spawn((MeshMaterial3d::<StockShotMaterial>(Handle::default()), RenderLayers::layer(1))).id();
+        // A layer camera the switch did not make (a test's) is not its to remove.
+        let foreign = w.spawn(camera(scene, 7)).id();
+        app.update();
+        app.update();
+        let w = app.world_mut();
+        let made: Vec<(Entity, Entity, Msaa, isize)> = w.query_filtered::<(Entity, &ChildOf, &Msaa, &Camera), With<Switched>>().iter(w).map(|(e, p, m, c)| (e, p.parent(), *m, c.order)).collect();
+        assert_eq!(made.len(), 1, "one layer camera per scene camera, also after a second frame");
+        assert_eq!((made[0].1, made[0].2, made[0].3), (scene, Msaa::Sample2, LAYER_ORDER), "the scene camera's child, with its MSAA");
+        assert_eq!(w.get::<RenderLayers>(shot), Some(&RenderLayers::layer(STORED_LAYER)));
+        assert_eq!(w.get::<RenderLayers>(elsewhere), Some(&RenderLayers::layer(1)));
+        w.insert_resource(StoredLayerSwitch(false));
+        app.update();
+        let w = app.world_mut();
+        assert_eq!(w.query_filtered::<(), With<Switched>>().iter(w).count(), 0, "switched off: no layer camera of the switch's");
+        assert!(w.get::<RenderLayers>(shot).is_none(), "and the shot draws with the scene camera again");
+        assert_eq!(w.get::<RenderLayers>(elsewhere), Some(&RenderLayers::layer(1)));
+        assert!(w.get_entity(foreign).is_ok(), "another layer camera stays");
+    }
 }
 
 #[cfg(test)]

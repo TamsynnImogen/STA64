@@ -223,6 +223,7 @@ fn overlapping_glows_add_their_stored_numbers_in_the_layer() {
         eprintln!("SKIP: set STA64_GPU_TESTS=1 to run the GPU test");
         return;
     }
+    let _serial = sta_testkit::gpu_serial();
     check(Msaa::Off);
 }
 
@@ -232,5 +233,6 @@ fn the_layer_holds_under_multisampling() {
         eprintln!("SKIP: set STA64_GPU_TESTS=1 to run the GPU test");
         return;
     }
+    let _serial = sta_testkit::gpu_serial();
     check(Msaa::Sample4);
 }
