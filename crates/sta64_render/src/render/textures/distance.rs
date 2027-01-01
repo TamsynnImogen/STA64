@@ -1,0 +1,203 @@
+//! Pictures far away and pictures too large: the smaller levels of a DDS, and what does not fit the graphics card.
+//! The level chains are built in `sta_assets::dds`, the cutting in `sta_assets::fit`.
+use super::*;
+use bevy::render::renderer::RenderDevice;
+use sta_assets::dds::{self, DdsKind, PackedLevels};
+use sta_assets::fit::{Picture, Texels, fit};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// The longest side of a texture the graphics card takes. One card draws the whole process; until it is known
+/// nothing is cut.
+static CARD_LIMIT: AtomicU32 = AtomicU32::new(u32::MAX);
+
+/// Before the first texture loads.
+pub(crate) fn note_card_limit(device: Option<Res<RenderDevice>>) {
+    if let Some(device) = device {
+        CARD_LIMIT.store(device.limits().max_texture_dimension_2d, Ordering::Relaxed);
+    }
+}
+
+impl Loader<'_> {
+    /// Hand a picture to the card: in a size it takes, or not at all, with a warning.
+    pub(crate) fn keep(&mut self, image: Image) -> Option<Handle<Image>> {
+        fit_to_card(image, CARD_LIMIT.load(Ordering::Relaxed)).map_err(|e| warn!("{e}")).ok().map(|image| self.images.add(image))
+    }
+
+    /// The picture of a DDS. Which smaller levels it has is the game's rule ([`sta_assets::dds_levels_completed`]).
+    pub(crate) fn dds_image(&self, data: &[u8], srgb: bool) -> Result<Image, String> {
+        let packed = dds::kind(data).map_err(|e| e.to_string())? != DdsKind::Uncompressed && self.formats.contains(CompressedImageFormats::BC);
+        let completed = sta_assets::dds_levels_completed(self.vfs);
+        if packed && completed && let Some(levels) = dds::pack_levels(data).map_err(|e| e.to_string())? {
+            return Ok(packed_image(levels, srgb));
+        }
+        if packed {
+            return Image::from_buffer(data, ImageType::Extension("dds"), self.formats, srgb, repeat_sampler(), RenderAssetUsages::RENDER_WORLD)
+                .map_err(|e| e.to_string());
+        }
+        let levels = if completed { dds::complete_levels(data) } else { dds::decode(data).map(|base| sta_assets::pixels::generate_mips(&base)) };
+        levels.map(|levels| upload(&levels, srgb)).map_err(|e| e.to_string())
+    }
+
+    /// A DDS that holds a normal map in Direct3D's convention, its levels by the same rule as [`Self::dds_image`].
+    pub(super) fn dds_normal_map(&self, path: &str) -> Option<Image> {
+        let data = sta_assets::read(self.vfs, path).map_err(|e| warn!("{e}")).ok()?;
+        let levels = if sta_assets::dds_levels_completed(self.vfs) { dds::decode_levels(&data) } else { dds::decode(&data).map(|base| vec![base]) };
+        let mut levels = levels.map_err(|e| warn!("{path}: {e}")).ok()?;
+        levels.iter_mut().for_each(sta_assets::pixels::convert_direct3d_normal_map);
+        Some(upload(&sta_assets::pixels::complete_normal_mips(levels), false))
+    }
+}
+
+fn packed_image(levels: PackedLevels, srgb: bool) -> Image {
+    let format = match (levels.kind, srgb) {
+        (DdsKind::Bc1, true) => TextureFormat::Bc1RgbaUnormSrgb,
+        (DdsKind::Bc1, false) => TextureFormat::Bc1RgbaUnorm,
+        (DdsKind::Bc2, true) => TextureFormat::Bc2RgbaUnormSrgb,
+        (DdsKind::Bc2, false) => TextureFormat::Bc2RgbaUnorm,
+        (DdsKind::Bc3, true) => TextureFormat::Bc3RgbaUnormSrgb,
+        (DdsKind::Bc3, false) => TextureFormat::Bc3RgbaUnorm,
+        (DdsKind::Uncompressed, _) => unreachable!("packed levels are blocks"),
+    };
+    let mut image = Image { data: Some(levels.data), sampler: repeat_sampler(), asset_usage: RenderAssetUsages::RENDER_WORLD, ..default() };
+    image.texture_descriptor.size = Extent3d { width: levels.width, height: levels.height, depth_or_array_layers: 1 };
+    image.texture_descriptor.dimension = TextureDimension::D2;
+    image.texture_descriptor.format = format;
+    image.texture_descriptor.mip_level_count = levels.levels;
+    image
+}
+
+/// `image` with no side over `limit`: its largest levels dropped, or halved where it has one only.
+fn fit_to_card(mut image: Image, limit: u32) -> Result<Image, String> {
+    let size = image.texture_descriptor.size;
+    if size.width.max(size.height) <= limit || image.texture_descriptor.dimension != TextureDimension::D2 {
+        return Ok(image);
+    }
+    let refused = || format!("a picture of {} x {} is larger than the graphics card takes ({limit}) and cannot be made smaller", size.width, size.height);
+    let picture = Picture {
+        texels: texels(image.texture_descriptor.format).ok_or_else(refused)?,
+        width: size.width,
+        height: size.height,
+        layers: size.depth_or_array_layers,
+        levels: image.texture_descriptor.mip_level_count,
+        data: image.data.take().ok_or_else(refused)?,
+    };
+    let picture = fit(&picture, limit).map_err(|_| refused())?.unwrap_or(picture);
+    image.texture_descriptor.size = Extent3d { width: picture.width, height: picture.height, ..size };
+    image.texture_descriptor.mip_level_count = picture.levels;
+    image.data = Some(picture.data);
+    Ok(image)
+}
+
+fn texels(format: TextureFormat) -> Option<Texels> {
+    Some(match format {
+        TextureFormat::Rgba8UnormSrgb | TextureFormat::Rgba8Unorm | TextureFormat::Bgra8UnormSrgb | TextureFormat::Bgra8Unorm => Texels::Rgba8,
+        TextureFormat::Bc1RgbaUnormSrgb | TextureFormat::Bc1RgbaUnorm => Texels::Packed(DdsKind::Bc1),
+        TextureFormat::Bc2RgbaUnormSrgb | TextureFormat::Bc2RgbaUnorm => Texels::Packed(DdsKind::Bc2),
+        TextureFormat::Bc3RgbaUnormSrgb | TextureFormat::Bc3RgbaUnorm => Texels::Packed(DdsKind::Bc3),
+        other => {
+            let (width, height) = other.block_dimensions();
+            Texels::Other { width, height, bytes: other.block_copy_size(None)? }
+        }
+    })
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+    use sta_vfs::{PictureSearch, Vfs};
+
+    /// A DDS: `code` names a compressed format, without one the texels are 32 bits, blue first.
+    pub(in crate::render::textures) fn dds_file(code: Option<&[u8; 4]>, side: u32, levels: u32, data: &[u8]) -> Vec<u8> {
+        let mut words = vec![124, 0x2_1007, side, side, 0, 0, levels];
+        words.extend([0; 11]);
+        words.extend(match code {
+            Some(code) => [32, 4, u32::from_le_bytes(*code), 0, 0, 0, 0, 0],
+            None => [32, 0x41, 0, 32, 0xff_0000, 0xff00, 0xff, 0xff00_0000],
+        });
+        words.extend([0x40_1008, 0, 0, 0, 0]);
+        let mut out = b"DDS ".to_vec();
+        out.extend(words.iter().flat_map(|w: &u32| w.to_le_bytes()));
+        out.extend(data);
+        out
+    }
+
+    /// An install of these pictures, asked as `search` does; removed when dropped.
+    pub(in crate::render::textures) struct Pictures(std::path::PathBuf);
+
+    impl Pictures {
+        pub(in crate::render::textures) fn new(name: &str, files: &[(&str, Vec<u8>)]) -> Self {
+            let root = std::env::temp_dir().join(format!("sta64-distance-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let dir = root.join("Data/textures");
+            std::fs::create_dir_all(&dir).unwrap();
+            for (file, data) in files {
+                std::fs::write(dir.join(file), data).unwrap();
+            }
+            Self(root)
+        }
+
+        pub(in crate::render::textures) fn mount(&self, search: PictureSearch) -> Vfs {
+            let mut vfs = Vfs::mount_install(&self.0, None).unwrap();
+            vfs.set_picture_search(search);
+            vfs
+        }
+    }
+
+    impl Drop for Pictures {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// `get` with a loader over `vfs`, and the picture it gave.
+    fn load(vfs: &Vfs, get: impl FnOnce(&mut Loader) -> Option<Handle<Image>>) -> Image {
+        let (mut cache, mut images) = (TextureCache::default(), Assets::<Image>::default());
+        let handle = get(&mut Loader { vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::BC }).expect("a picture");
+        images.remove(&handle).unwrap()
+    }
+
+    const OTHERS: [PictureSearch; 3] = [PictureSearch::Own, PictureSearch::ArmadaOne, PictureSearch::ArmadaTwo];
+
+    #[test]
+    fn only_the_fleet_operations_family_adds_levels_to_a_compressed_file() {
+        let block = [0x1f, 0xf8, 0, 0, 0, 0, 0, 0];
+        let pictures = Pictures::new("one-level", &[("hull.dds", dds_file(Some(b"DXT1"), 16, 1, &block.repeat(16)))]);
+        let image = load(&pictures.mount(PictureSearch::FleetOperations), |l| l.colour("hull", false));
+        assert_eq!((image.texture_descriptor.mip_level_count, image.texture_descriptor.format), (5, TextureFormat::Bc1RgbaUnormSrgb));
+        assert_eq!(image.data.unwrap(), block.repeat(16 + 4 + 1 + 1 + 1), "one colour in every level");
+        for search in OTHERS {
+            let image = load(&pictures.mount(search), |l| l.colour("hull", false));
+            assert_eq!((image.texture_descriptor.mip_level_count, image.data.unwrap()), (1, block.repeat(16)), "{search:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_fleet_operations_family_reads_the_levels_of_an_uncompressed_file() {
+        // Blue first. As a normal map the second level leans the other way.
+        let data = [[255u8, 128, 200, 255].repeat(4), [255, 200, 128, 255].to_vec()].concat();
+        let pictures = Pictures::new("levels", &[("hull.dds", dds_file(None, 2, 2, &data))]);
+        let last = |image: Image| image.data.unwrap()[16..].to_vec();
+        let vfs = pictures.mount(PictureSearch::FleetOperations);
+        assert_eq!(last(load(&vfs, |l| l.colour("hull", false))), [128, 200, 255, 255]);
+        assert_eq!(last(load(&vfs, |l| l.normal_from_height("hull")))[..3], [128, 55, 255], "green turned in every level");
+        for search in OTHERS {
+            assert_eq!(last(load(&pictures.mount(search), |l| l.colour("hull", false))), [200, 128, 255, 255], "{search:?}");
+        }
+    }
+
+    #[test]
+    fn a_picture_the_card_does_not_take_gets_smaller() {
+        let level = |side: u32, v: u8| Rgba { width: side, height: side, has_alpha: true, pixels: vec![v; (side * side * 4) as usize] };
+        let chain = upload(&[level(8, 1), level(4, 2), level(2, 3), level(1, 4)], true);
+        let cut = fit_to_card(chain.clone(), 4).unwrap();
+        assert_eq!((cut.width(), cut.height(), cut.texture_descriptor.mip_level_count), (4, 4, 3));
+        assert_eq!(cut.data.unwrap(), [vec![2; 64], vec![3; 16], vec![4; 4]].concat());
+        assert_eq!(fit_to_card(chain.clone(), 8).unwrap().data, chain.data);
+        let one = fit_to_card(upload(&[level(8, 9)], true), 2).unwrap();
+        assert_eq!((one.width(), one.data.unwrap()), (2, vec![9; 16]));
+        let mut sealed = Image { data: Some(vec![0; 64]), ..default() };
+        sealed.texture_descriptor.size = Extent3d { width: 8, height: 8, depth_or_array_layers: 1 };
+        sealed.texture_descriptor.format = TextureFormat::Bc7RgbaUnormSrgb;
+        assert!(fit_to_card(sealed, 4).is_err());
+    }
+}

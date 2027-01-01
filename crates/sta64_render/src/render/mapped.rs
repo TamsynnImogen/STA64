@@ -55,14 +55,11 @@
 //! per-pixel rule ported here is the one of its Refit renderer path, which a mod author on the
 //! defaults may never have seen. See the PR body and TODO.md for every difference.
 
-use bevy::asset::RenderAssetUsages;
-use bevy::image::ImageType;
 use bevy::prelude::*;
-use sta_assets::dds::DdsKind;
 use sta_assets::{pixels, Rgba, TextureFormat as Fmt};
 
 use crate::render::stock::hulls::StockLight;
-use crate::render::textures::{repeat_sampler, upload, upload_emissive, Loader};
+use crate::render::textures::{upload, upload_emissive, Loader};
 
 /// The default highlight colour on each channel (the extension's `SpecularMapStrength`).
 pub const DEFAULT_STRENGTH: f32 = 0.5;
@@ -323,15 +320,7 @@ impl Loader<'_> {
             return None;
         }
         match ext {
-            "dds" => {
-                let kind = sta_assets::dds::kind(&data).ok()?;
-                if matches!(kind, DdsKind::Bc1 | DdsKind::Bc2 | DdsKind::Bc3) && self.formats.contains(bevy::image::CompressedImageFormats::BC) {
-                    Image::from_buffer(&data, ImageType::Extension("dds"), self.formats, srgb, repeat_sampler(), RenderAssetUsages::RENDER_WORLD).map_err(|e| warn!("{path}: {e}")).ok()
-                } else {
-                    let base = sta_assets::dds::decode(&data).map_err(|e| warn!("{path}: {e}")).ok()?;
-                    Some(upload(&pixels::generate_mips(&base), srgb))
-                }
-            }
+            "dds" => self.dds_image(&data, srgb).map_err(|e| warn!("{path}: {e}")).ok(),
             "tga" => {
                 let base = sta_assets::decode_tga(path, &data).map_err(|e| warn!("{path}: {e}")).ok()?;
                 Some(upload(&sta_assets::tga_mip_chain(self.vfs, path, base), srgb))
@@ -345,7 +334,7 @@ impl Loader<'_> {
         if let Some(h) = self.cache.map.get(&key) {
             return h.clone();
         }
-        let handle = self.first_file(&names(base, suffix, "", faction)).and_then(|(p, e)| self.image_of(&p, e, false, Some(cap))).map(|i| self.images.add(i));
+        let handle = self.first_file(&names(base, suffix, "", faction)).and_then(|(p, e)| self.image_of(&p, e, false, Some(cap))).and_then(|i| self.keep(i));
         self.cache.map.insert(key, handle.clone());
         handle
     }
@@ -385,7 +374,7 @@ impl Loader<'_> {
         }
         let channels = files.map(|file| file.and_then(|(path, ext)| self.pixels_of(&path, ext)));
         let image = upload_emissive(&channels);
-        let handle = image.map(|i| self.images.add(i));
+        let handle = image.and_then(|i| self.keep(i));
         self.cache.map.insert(key, handle.clone());
         handle
     }

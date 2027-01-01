@@ -44,7 +44,11 @@ pub fn half(src: &Rgba) -> Rgba {
 /// length. A plain box filter shortens the vectors where slopes differ, which darkens the relief with
 /// distance; the mean length keeps unit vectors unit and leaves a texel that holds no direction alone.
 pub fn generate_normal_mips(base: &Rgba) -> Vec<Rgba> {
-    let mut levels = vec![base.clone()];
+    complete_normal_mips(vec![base.clone()])
+}
+
+/// Complete a partial chain of normal maps as [`generate_normal_mips`] does, from its last level down to 1x1.
+pub fn complete_normal_mips(mut levels: Vec<Rgba>) -> Vec<Rgba> {
     while let Some(last) = levels.last() {
         if last.width == 1 && last.height == 1 {
             break;

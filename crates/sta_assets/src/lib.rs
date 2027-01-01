@@ -27,6 +27,7 @@ pub mod audio;
 pub mod bmp;
 pub mod cfg_h;
 pub mod dds;
+pub mod fit;
 pub mod gltf;
 pub mod m3d;
 pub mod model;
@@ -274,7 +275,7 @@ pub fn load_model(vfs: &Vfs, path: &str, format: ModelFormat) -> Result<model::M
 }
 
 /// An image decoded to RGBA8, rows top-down.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rgba {
     pub width: u32,
     pub height: u32,
@@ -355,6 +356,17 @@ fn level_spelling(search: PictureSearch) -> (char, bool) {
         PictureSearch::ArmadaOne => ('.', false),
         PictureSearch::ArmadaTwo | PictureSearch::FleetOperations => ('_', true),
         PictureSearch::Own => ('_', false),
+    }
+}
+
+/// Whether the smaller levels of a DDS are the file's own, as far as it holds them, and made below those: the loader
+/// of the Fleet Operations hooks and of Roots does both, for block-compressed and uncompressed files alike (read from
+/// the hooks, static). The Armada games read no DDS. There and in STA64's own mods a block-compressed file is shown
+/// with just the levels it holds, and an uncompressed one with levels made from its largest.
+pub fn dds_levels_completed(vfs: &Vfs) -> bool {
+    match vfs.picture_search() {
+        PictureSearch::FleetOperations => true,
+        PictureSearch::ArmadaOne | PictureSearch::ArmadaTwo | PictureSearch::Own => false,
     }
 }
 

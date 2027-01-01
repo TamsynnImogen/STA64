@@ -7,9 +7,12 @@ sidebar:
 sources:
   - crates/sta_assets/src/lib.rs
   - crates/sta_assets/src/dds.rs
+  - crates/sta_assets/src/dds/levels.rs
+  - crates/sta_assets/src/fit.rs
   - crates/sta_assets/src/bmp.rs
   - crates/sta_content/src/profile.rs
   - crates/sta64_render/src/render/textures.rs
+  - crates/sta64_render/src/render/textures/distance.rs
   - crates/sta64_render/src/render/mapped.rs
   - crates/sta64_render/src/render/planet.rs
   - docs/ARCHITECTURE.md
@@ -61,6 +64,28 @@ mymod_hull.tga     mymod_hull_1.tga     mymod_hull_2.tga
 - A DDS carries its levels inside the file; level files beside it are not
   read.
 
+### Levels inside a DDS
+
+Save a DDS with all its levels ("mipmaps"). What happens when some are missing
+depends on the profile:
+
+| | Fleet Operations 3, Fleet Operations 4, Roots | Your own STA64 mod, Armada I, Armada II |
+|---|---|---|
+| DXT1, DXT3, DXT5 | the file's levels; missing ones are made when the game loads | the file's levels only: with one level, fine detail flickers far away |
+| uncompressed | the file's levels; missing ones are made | all made from the largest |
+
+A DXT1 texture with clear texels keeps them in the levels made for it: a texel
+there is clear where more than half of what it covers is. Sides that are a
+multiple of four are safest. With others a level inside the file can come to
+another number of blocks than the graphics card expects, and is then made anew.
+
+### Very large textures
+
+A texture wider or taller than the player's graphics card takes loses its
+largest levels until it fits; one with a single level is halved. Desktop
+cards of today take 16384 texels, phones and tablets often less. This does not
+apply to interface pictures, fonts and hull markings: keep those below the limit.
+
 ### Add a specular and an emissive map
 
 Declare the suffixes once in the mod's `ART_CFG.h`, then name the files after
@@ -84,7 +109,7 @@ lava) when the planet ODF sets `STA64_groundAlphaGlow = 1`. See
 | Format | Extension | How it is read |
 |---|---|---|
 | KTX2 | `.ktx2` | Bevy's decoder; STA64's native format |
-| DDS | `.dds` | DXT1, DXT3, DXT5 and uncompressed. Block-compressed files go to the GPU as they are, with their own mips, where the GPU supports it; otherwise they are decoded on the CPU |
+| DDS | `.dds` | DXT1, DXT3, DXT5 and uncompressed. Block-compressed files go to the GPU as they are, with [their own levels](#levels-inside-a-dds), where the GPU supports it; otherwise they are decoded on the CPU |
 | TGA | `.tga` | including colour-mapped; decoded on the CPU |
 | PNG | `.png` | Bevy's decoder |
 | BMP | `.bmp` | menu and shell images and map-type textures; 1 to 32 bit, RLE, OS/2 and Windows headers |

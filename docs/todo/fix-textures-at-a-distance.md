@@ -1,0 +1,12 @@
+# Textures at a distance: levels of a DDS, pictures too large for the card (PR #0)
+
+## Needs your check
+
+- [?] Roots: fly the camera away from ships and stations whose texture file holds one level. Fine detail fades evenly and no longer flickers; close up nothing has changed.
+
+## Follow-ups
+
+- [ ] Pictures of a hull near and far before and after, and the loading time and texture memory of a Roots match before and after. If loading grows visibly, make the levels on worker threads.
+- [ ] Second reader for `texture.mip.dds-chain` and `texture.size.limits`; the grades stay `partial` until then.
+- [ ] Waiting for the bench (#2946), left as they are: a TGA without level files and one whose level files stop early (`texture.mip.none-generated`, `texture.mip.files-a2`), the level files of bump maps (`texture.mip.files-a2`), and the edge of the sky (`texture.address.clamp-sky`).
+- [ ] Interface pictures, fonts, hull markings and the pictures that say where a planet is colonised are loaded elsewhere and are not made smaller where the graphics card does not take them (`texture.size.limits`).

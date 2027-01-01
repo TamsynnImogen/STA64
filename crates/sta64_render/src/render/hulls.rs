@@ -563,6 +563,7 @@ impl Plugin for HullPlugin {
             .init_resource::<fade::HullFades>()
             .init_resource::<crate::render::stock::wave_lights::FirstEnhancerColour>()
             .insert_resource(crate::render::mapped::MapSwitches::startup())
+            .add_systems(PreStartup, crate::render::textures::note_card_limit)
             .add_plugins(crate::render::stock::hulls::StockHullsPlugin)
             .add_systems(Update, (
                 // After `Interpolate`, where this frame's shot and object lights are written.
