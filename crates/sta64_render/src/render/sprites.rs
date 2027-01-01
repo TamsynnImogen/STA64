@@ -22,6 +22,10 @@ use sta_assets::a2fmt::spr::SpriteTable;
 use sta_assets::spr_anim::{self, SpriteBlend, Value};
 use std::sync::Arc;
 
+pub(super) use pace::WrittenSprites;
+use pace::SpriteTime;
+
+/// The sprite tables in use: as written, in a match with the lengths its weapons give the animations ([`pace`]).
 #[derive(Resource, Clone)]
 pub struct SpriteTables(pub Arc<SpriteTable>);
 
@@ -31,37 +35,27 @@ pub fn table_messages(table: &SpriteTable) -> Vec<String> {
     table.warnings.iter().map(|w| format!("{}:{}: {}", if w.file.is_empty() { "sprite table" } else { &w.file }, w.line, w.message)).collect()
 }
 
-/// Writes [`table_messages`] to the log whenever the tables are loaded anew.
-pub fn report_tables(tables: Res<SpriteTables>) {
+/// Writes [`table_messages`] to the log when the tables are loaded; not again for the copy a match makes of them
+/// ([`pace`]).
+pub fn report_tables(tables: Res<SpriteTables>, mut written: Local<Vec<String>>) {
     /// Lines written per load; the rest is counted.
     const SHOWN: usize = 60;
     let messages = table_messages(&tables.0);
+    if *written == messages {
+        return;
+    }
     for m in messages.iter().take(SHOWN) {
         warn!("sprite tables: {m}");
     }
     if messages.len() > SHOWN {
         warn!("sprite tables: {} more lines could not be read as written", messages.len() - SHOWN);
     }
+    *written = messages;
 }
 
-/// Which clock the sprites' animations read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SpriteTime {
-    /// The game's clock, which stands in a pause and follows the game speed; real time while a movie plays in the
-    /// cinematic window.
-    Game,
-    /// Real time, through a pause.
-    Real,
-}
-
-fn sprite_time(profile: sta_content::Profile) -> SpriteTime {
-    use sta_content::Profile;
-    match profile {
-        // Read from the executables, static.
-        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => SpriteTime::Game,
-        Profile::Sta1Classic => SpriteTime::Real, // INTERIM: not read there.
-        Profile::Native => SpriteTime::Real, // Ours.
-    }
+/// Keeps the match's tables at its weapons' lengths, for every system of the frame.
+pub(super) fn build_pace(app: &mut App) {
+    app.add_systems(PreUpdate, pace::follow_weapons);
 }
 
 /// The one clock every sprite animation plays on.
@@ -69,6 +63,7 @@ fn sprite_time(profile: sta_content::Profile) -> SpriteTime {
 pub struct SpriteClock<'w> {
     clock: Option<Res<'w, crate::clock::AnimClock>>,
     content: Option<Res<'w, crate::sim_link::ContentRes>>,
+    link: Option<Res<'w, crate::sim_link::SimLink>>,
     movies: Option<Res<'w, crate::shared::movies::MoviesPlaying>>,
     screen: Option<Res<'w, crate::shared::movies::PanelScreen>>,
 }
@@ -77,12 +72,23 @@ impl SpriteClock<'_> {
     /// The time of this frame in seconds.
     pub fn seconds(&self) -> f32 {
         let Some(clock) = self.clock.as_deref() else { return 0.0 };
-        let time = self.content.as_deref().map_or(SpriteTime::Real, |c| sprite_time(c.0.profile()));
-        let seconds = match time {
-            SpriteTime::Game if !self.movie_in_window() => clock.game_time(),
-            SpriteTime::Game | SpriteTime::Real => clock.wall(),
-        };
-        seconds as f32
+        let script = self.link.as_deref().map_or_else(pace::ScriptPause::default, |l| pace::ScriptPause {
+            now: l.script_paused(),
+            held: l.curr().tick.saturating_sub(l.curr().clock),
+        });
+        self.time().seconds(clock, script, self.movie_in_window()) as f32
+    }
+
+    /// The time of this frame for the sprites of shots: in our own mods they keep to the game's clock.
+    pub fn shot_seconds(&self) -> f32 {
+        match self.time() {
+            SpriteTime::Game => self.seconds(),
+            SpriteTime::Real => self.clock.as_deref().map_or(0.0, |c| c.now()) as f32,
+        }
+    }
+
+    fn time(&self) -> SpriteTime {
+        self.content.as_deref().map_or(SpriteTime::Real, |c| pace::sprite_time(c.0.profile()))
     }
 
     fn movie_in_window(&self) -> bool {
@@ -598,6 +604,7 @@ pub struct Facing {
 }
 
 pub mod material;
+pub(super) mod pace;
 
 #[cfg(test)]
 mod tests;

@@ -6,6 +6,8 @@ sidebar:
   order: 8
 sources:
   - crates/a2fmt/src/spr.rs
+  - crates/sta64_render/src/render/sprites/pace.rs
+  - crates/sta_content/src/match_classes.rs
   - docs/data/assets/
   - tools/asset_data.py
 ---
@@ -70,5 +72,31 @@ How a table (`Sprites/*.spr`) is read, in every game:
 - What the reader cannot take as written goes to the log with file and line.
 - An `@animation` needs at least two keys. Key times count for `draw` and
   `colour` only; the other fields play their keys evenly.
+
+How fast an animation plays:
+
+- In the original games' content and mods for them, sprite animations follow the
+  game: they stop in a pause and go faster or slower with the game speed. In
+  STA64's own mods the animated lights on models run in real time, through a
+  pause as well.
+- A weapon changes the length of an animation. The `spriteDuration` of its
+  ordnance file, in seconds, becomes the length of the **last** `@anim` on
+  the line of its `Sprite`; the ones before it keep theirs. Every other sprite
+  that names the same animation plays at that pace too: a light on a ship, a
+  particle, another shot. Give a weapon's sprite an `@animation` of its own if
+  nothing else should change. Explosions always play at the length in the table.
+- Only weapons of the match count: those of the units on the map and of
+  everything these can have built, step by step. In the Fleet Operations games
+  and Roots, the units a player's race lists in `preloadUnits#` count as well, except in
+  campaign missions. A weapon of a race nobody plays changes nothing.
+- Leaving the key out does not keep the length the table gives. The engine's own
+  length is used then, unless a file the ordnance includes sets the key. Write
+  the key into every ordnance file whose sprite is animated.
+- Zero or less leaves the animation alone. Armada I takes that as well, and the
+  sprite stands on its first picture in STA64.
+- When several weapons of the match set the same animation, the last one by file
+  name counts.
+- In STA64's own mods `spriteDuration` changes only the shots of that sprite, and
+  a missing key changes nothing.
 
 <AssetTable family="sprite" />

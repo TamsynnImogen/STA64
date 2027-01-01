@@ -79,6 +79,8 @@ pub struct ContentDb {
     /// The officer text keys the race ODFs author, by race key (presentation only: never in the digest).
     race_officer_text: Arc<[(String, crate::RaceOfficerText)]>,
     race_log_labels: Arc<[(String, crate::RaceLogLabels)]>,
+    /// `preloadUnits#` by ODF stem and race key (the client's only: never in the digest).
+    race_preload_units: Arc<[(String, Vec<String>)]>,
     /// What mission scripts read of each race ODF (Roots `Race` fields; never in the digest).
     race_script: Arc<[crate::RaceScriptValues]>,
     /// `insufficientOfficersEvent` by race key and ODF stem (presentation only: never in the digest).
@@ -249,6 +251,18 @@ impl ContentDb {
         plans.insert(race.to_owned(), aip);
         self.instant_action = Arc::new(plans);
         self.digest = digest_of(&self);
+        self
+    }
+
+    /// The ODF stems a race lists in `preloadUnits#`, by race key or ODF stem in any case; empty in the games whose
+    /// engine has no such key.
+    pub fn race_preload_units(&self, race: &str) -> &[String] {
+        self.race_preload_units.iter().find(|(key, _)| key.eq_ignore_ascii_case(race.trim())).map_or(&[], |(_, units)| units)
+    }
+
+    /// This database with these race preload lists, as the race ODFs would give them.
+    pub fn with_race_preload_units(mut self, units: Vec<(String, Vec<String>)>) -> Self {
+        self.race_preload_units = Arc::from(units);
         self
     }
 
@@ -484,6 +498,7 @@ impl ContentDb {
         }
         db.race_officer_text = Arc::from(races.officer_texts());
         db.race_log_labels = Arc::from(races.log_label_table());
+        db.race_preload_units = Arc::from(races.preload_table());
         db.race_script = Arc::from(races.script_values());
         db.race_officer_events = Arc::from(races.officer_event_table());
         db.race_alternative_biomatter = Arc::from(races.alternative_biomatter());
@@ -1626,6 +1641,7 @@ impl ContentBuilder {
             owner_variants: Arc::default(),
             race_officer_text: Arc::default(),
             race_log_labels: Arc::default(),
+            race_preload_units: Arc::default(),
             race_script: Arc::default(),
             race_officer_events: Arc::default(),
             race_alternative_biomatter: Arc::default(),

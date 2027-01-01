@@ -2,7 +2,7 @@
 //! `stock_shots_tests.rs`.
 
 use sta_content::Profile::{self, *};
-use sta_content::{ShotLook, WeaponKind};
+use sta_content::{ShotLook, WeaponDef, WeaponKind};
 
 use super::*;
 

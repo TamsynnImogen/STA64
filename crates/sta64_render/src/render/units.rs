@@ -226,6 +226,7 @@ impl Plugin for UnitsRenderPlugin {
         app.add_systems(PostUpdate, swarm::advance.before(TransformSystems::Propagate)
             .run_if(resource_exists::<AnimClock>));
         crate::render::seat_colours::build(app);
+        crate::render::sprites::build_pace(app);
         app.add_systems(Update, crate::render::sprites::report_tables.run_if(resource_exists_and_changed::<crate::render::sprites::SpriteTables>));
         app.init_resource::<crate::render::construction::ConstructionEdges>()
             .init_resource::<crate::render::construction::ConstructionWork>()

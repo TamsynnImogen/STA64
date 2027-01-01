@@ -533,7 +533,8 @@ fn shot_look(o: &mut Reader, class: &str, profile: crate::Profile) -> ShotLook {
         },
         sprite: o.text("sprite"),
         geometry: o.text("shotGeometry"),
-        sprite_duration: look_num(o, "spriteDuration"),
+        // Kept below zero as well: that is not a missing key.
+        sprite_duration: o.num("spriteDuration").filter(|v| v.is_finite()).map(|v| v as f32),
         radius: look_num(o, "Radius"),
         length: look_num(o, "Length"),
         life_span: look_num(o, "lifeSpan"),
@@ -2279,6 +2280,9 @@ mod look_tests {
     fn negative_and_malformed_values_read_as_absent() {
         let l = look("phaser", "Radius = -3\nlifeSpan = soon\nLength = inf\nspriteDuration = -inf\n");
         assert_eq!((l.radius, l.life_span, l.length, l.sprite_duration), (None, None, None, None));
+        // The games tell a duration below zero from a missing one, which takes the engine's own.
+        assert_eq!(look("phaser", "spriteDuration = -2\n").sprite_duration, Some(-2.0));
+        assert_eq!(look("phaser", "spriteDuration = 0\n").sprite_duration, Some(0.0));
     }
 
     #[test]

@@ -42,6 +42,7 @@ pub mod gui_cfg;
 pub mod launch;
 pub mod native_muzzle;
 pub mod lifecycle;
+pub mod match_classes;
 pub mod modules;
 pub mod coverage;
 pub mod layered;

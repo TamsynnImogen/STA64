@@ -93,6 +93,8 @@ pub struct SimLink {
     /// A save keeps them with the client's state, so a load applies them on the next tick as the
     /// uninterrupted game would (UI-55).
     in_flight: Vec<Command>,
+    /// [`SimLink::seat_races`].
+    seat_races: Vec<String>,
 }
 
 /// What a load gives a link in place of the game it was built with (UI-55, ADR 0010). Used by the
@@ -120,7 +122,18 @@ impl SimLink {
         let systems = source.system_view();
         let impulse_caps = source.impulse_caps();
         let weapon_waits = source.weapon_waits();
-        SimLink { game: next_game(), source: SyncCell::new(source), router: SyncCell::new(router), prev: view.clone(), curr: view, production, cargo, nodes, recycling, systems, impulse_caps, weapon_waits, player, seq: 0, controllers: SyncCell::new(Vec::new()), mission_journal: false, controller_commands: 0, log: None, lifted: None, fog_lifted: false, match_fog_lifted: false, observer: false, mcp: None, in_flight: Vec::new() }
+        SimLink { game: next_game(), source: SyncCell::new(source), router: SyncCell::new(router), prev: view.clone(), curr: view, production, cargo, nodes, recycling, systems, impulse_caps, weapon_waits, player, seq: 0, controllers: SyncCell::new(Vec::new()), mission_journal: false, controller_commands: 0, log: None, lifted: None, fog_lifted: false, match_fog_lifted: false, observer: false, mcp: None, in_flight: Vec::new(), seat_races: Vec::new() }
+    }
+
+    pub fn with_seat_races(mut self, races: Vec<String>) -> SimLink {
+        self.seat_races = races;
+        self
+    }
+
+    /// The race of each seat the match was set up with; empty in a campaign mission, whose
+    /// seats get no default start, and for a link without a setup (the menu scene, a bench).
+    pub fn seat_races(&self) -> &[String] {
+        &self.seat_races
     }
 
     /// A number for the game this link runs, unique in the process: client state kept per game (the station

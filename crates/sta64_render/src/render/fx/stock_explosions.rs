@@ -682,21 +682,23 @@ fn attach_visuals(
     }
 }
 
-/// Show each sprite node's flipbook cell at the fireball's age; hide it once its flipbook has played.
+/// Show each sprite node's flipbook cell at the fireball's age; hide it once its flipbook has played. A weapon's
+/// `spriteDuration` does not change its pace (`render/sprites/pace.rs`).
 fn animate_sprites(
     clock: Res<AnimClock>,
-    tables: Res<SpriteTables>,
+    written: crate::render::sprites::WrittenSprites,
     fireballs: Query<&StockExplosion>,
     caps: Query<&super::stock_shield_hits::SpriteStart>,
     mut sprites: Query<(&ExplosionSprite, &ChildOf, &MeshMaterial3d<StockShotMaterial>, &mut Visibility)>,
     mut mats: ResMut<Assets<StockShotMaterial>>,
 ) {
+    let table = written.table();
     for (s, parent, m, mut vis) in &mut sprites {
         let born = fireballs.get(parent.parent()).map(|x| x.born).or_else(|_| caps.get(parent.parent()).map(|x| x.0));
         let Ok(born) = born else { continue };
         let age = secs_since(&clock, born);
-        let uv = tables.0.sprite(&s.sprite).and_then(|sp| once_uv(&tables.0, sp, age));
-        let look = node_look(&tables.0, s.animation.as_deref(), s.colour, age);
+        let uv = table.sprite(&s.sprite).and_then(|sp| once_uv(table, sp, age));
+        let look = node_look(table, s.animation.as_deref(), s.colour, age);
         let drawn = uv.zip(look);
         let want = if drawn.is_some() { Visibility::Inherited } else { Visibility::Hidden };
         if *vis != want {
