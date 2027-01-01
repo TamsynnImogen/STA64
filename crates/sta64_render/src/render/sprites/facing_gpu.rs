@@ -228,3 +228,65 @@ fn every_view_sees_what_faces_the_camera_face_on_on_gpu() {
     let square = extent(&map_after, 1);
     assert!(near(square, green_size), "the turned map view: the batch square covers {square:?} pixels");
 }
+
+/// A cut-out quad writes the depth prepass with Bevy's own vertex stage, so under a prepass its main pass keeps the
+/// CPU's layout even where the view would turn it (the map camera is a frame ahead of the CPU): the picture is the
+/// default stage's, with no part lost to its own prepass. Without a prepass the view turns it face on.
+#[test]
+fn a_cut_out_board_under_a_depth_prepass_stays_as_the_prepass_drew_it_on_gpu() {
+    if !sta_testkit::gpu_tests() {
+        return;
+    }
+    let _serial = sta_testkit::gpu_serial();
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins
+            .set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() })
+            .set(RenderPlugin { synchronous_pipeline_compilation: true, ..default() })
+            .disable::<bevy::winit::WinitPlugin>()
+            .disable::<bevy::log::LogPlugin>(),
+    );
+    app.insert_resource(ClearColor(Color::BLACK));
+    facing::register(&mut app);
+    let mut target = || {
+        let mut image = Image::new_target_texture(W, H, TextureFormat::Rgba8UnormSrgb, None);
+        image.asset_usage = RenderAssetUsages::RENDER_WORLD;
+        app.world_mut().resource_mut::<Assets<Image>>().add(image)
+    };
+    let (with, without) = (target(), target());
+    let look = Transform::from_xyz(0.0, 0.0, DISTANCE).looking_at(Vec3::ZERO, Vec3::Y);
+    app.world_mut().spawn((Camera3d::default(), bevy::core_pipeline::prepass::DepthPrepass, RenderTarget::from(with.clone()), Msaa::Off, Tonemapping::None, look));
+    app.world_mut().spawn((Camera3d::default(), RenderTarget::from(without.clone()), Msaa::Off, Tonemapping::None, look));
+    // A red board 20 by 20, turned 50 degrees away from both views.
+    let (flat, board) = {
+        let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
+        (meshes.add(unit_quad()), meshes.add(facing::board_quad()))
+    };
+    let red = app.world_mut().resource_mut::<Assets<facing::FacingMaterial>>().add(facing::FacingMaterial {
+        base: StandardMaterial { base_color: Color::srgb(1.0, 0.0, 0.0), unlit: true, cull_mode: None, alpha_mode: AlphaMode::Mask(0.5), ..default() },
+        extension: facing::ViewFacing {},
+    });
+    let turned = Transform::from_rotation(Quat::from_rotation_y(50f32.to_radians())).with_scale(Vec3::new(20.0, 20.0, 1.0));
+    let node = app.world_mut().spawn((Mesh3d(board), MeshMaterial3d(red), turned, bevy::camera::visibility::NoFrustumCulling)).id();
+    app.finish();
+    app.cleanup();
+    for _ in 0..12 {
+        app.update();
+    }
+    let adapter = app.get_sub_app(bevy::render::RenderApp).and_then(|r| r.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>().cloned()).or_else(|| app.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>().cloned());
+    if adapter.is_none_or(|a| crate::shared::adapter::is_software_adapter(a.device_type, &a.name)) {
+        sta_testkit::skip("no hardware adapter");
+        return;
+    }
+    let held = shoot(&mut app, &with, "prepass");
+    let free = shoot(&mut app, &without, "no-prepass");
+    app.world_mut().entity_mut(node).insert(Mesh3d(flat));
+    for _ in 0..3 {
+        app.update();
+    }
+    let cpu = shoot(&mut app, &with, "prepass-flat-quad");
+    let differing = held.pixels().zip(cpu.pixels()).filter(|(a, b)| a != b).count();
+    assert_eq!(differing, 0, "under a prepass the board differs from the quad as the CPU laid it in {differing} pixels");
+    assert!(near(extent(&free, 0), (20.0, 20.0)), "without a prepass the view turns the board face on: {:?}", extent(&free, 0));
+    assert!(extent(&held, 0).0 < extent(&free, 0).0 * 3 / 4, "{:?} {:?}", extent(&held, 0), extent(&free, 0));
+}

@@ -93,7 +93,9 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
 
 @if(VERTEX_POSITIONS)
     out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
-@if(VERTEX_POSITIONS && VERTEX_TANGENTS && VERTEX_NORMALS && VERTEX_UVS_B)
+// FACING_CPU: a quad that writes depth in a view with a depth prepass stays where the prepass, which has
+// Bevy's own vertex stage, drew it (`facing.rs`, `keep_cpu_under_a_prepass`).
+@if(VERTEX_POSITIONS && VERTEX_TANGENTS && VERTEX_NORMALS && VERTEX_UVS_B && !FACING_CPU)
     out.world_position = facing_position(vertex.position, vertex.normal, vertex.tangent, vertex.uv_b, world_from_local, out.world_position);
 @if(VERTEX_POSITIONS)
     out.position = position_world_to_clip(out.world_position.xyz);

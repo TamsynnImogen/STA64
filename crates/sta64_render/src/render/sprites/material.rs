@@ -46,10 +46,10 @@ use bevy::asset::{embedded_asset, AssetPath, RenderAssetUsages};
 use bevy::core_pipeline::core_3d::Transparent3d;
 use bevy::ecs::system::SystemParam;
 use bevy::math::Affine2;
-use bevy::mesh::MeshTag;
-use bevy::pbr::{ExtendedMaterial, MaterialExtension};
+use bevy::mesh::{MeshTag, MeshVertexBufferLayoutRef};
+use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline};
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, BufferUsages};
+use bevy::render::render_resource::{AsBindGroup, BufferUsages, RenderPipelineDescriptor, SpecializedMeshPipelineError};
 use bevy::render::storage::ShaderBuffer;
 use bevy::render::sync_world::{MainEntity, MainEntityHashSet};
 use bevy::shader::ShaderRef;
@@ -90,6 +90,11 @@ impl MaterialExtension for SpriteTint {
     /// Bevy's own statements there.
     fn vertex_shader() -> ShaderRef {
         super::facing::vertex_shader()
+    }
+
+    fn specialize(_pipeline: &MaterialExtensionPipeline, descriptor: &mut RenderPipelineDescriptor, _layout: &MeshVertexBufferLayoutRef, _key: MaterialExtensionKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+        super::facing::keep_cpu_under_a_prepass(descriptor);
+        Ok(())
     }
 }
 

@@ -1344,6 +1344,14 @@ impl Geo {
         }
     }
 
+    /// The batch's centroid, and its corners and the points they are laid out from relative to it.
+    fn about_centre(&self) -> (Vec3, Vec<[f32; 3]>, Vec<[f32; 4]>) {
+        let centre = self.pos.iter().fold(Vec3::ZERO, |a, p| a + Vec3::from(*p)) / self.pos.len() as f32;
+        let pos = self.pos.iter().map(|p| (Vec3::from(*p) - centre).to_array()).collect();
+        let lay = self.lay.iter().map(|l| if l[3] == 0.0 { *l } else { [l[0] - centre.x, l[1] - centre.y, l[2] - centre.z, l[3]] }).collect();
+        (centre, pos, lay)
+    }
+
     /// A quad whose texture coordinates span `[u, v, width, height]`, drawn where its corners are in every view.
     fn quad_in(&mut self, corners: [Vec3; 4], [u, v, w, h]: [f32; 4], colour: Vec3) {
         let base = self.pos.len() as u32;
@@ -1467,9 +1475,7 @@ fn draw_shots(
             continue;
         }
         // The batch sorts among the blended things at its centroid; its vertices are relative to it.
-        let centre = g.pos.iter().fold(Vec3::ZERO, |a, p| a + Vec3::from(*p)) / g.pos.len() as f32;
-        let pos: Vec<[f32; 3]> = g.pos.iter().map(|p| (Vec3::from(*p) - centre).to_array()).collect();
-        let lay: Vec<[f32; 4]> = g.lay.iter().map(|l| if l[3] == 0.0 { *l } else { [l[0] - centre.x, l[1] - centre.y, l[2] - centre.z, l[3]] }).collect();
+        let (centre, pos, lay) = g.about_centre();
         cmds.entity(b.entity).try_insert((Visibility::Inherited, Transform::from_translation(centre)));
         if let Some(mut m) = meshes.get_mut(&b.mesh) {
             fill_batch_mesh(&mut m, pos, g.uv, g.col, g.idx, Facing { lay, along: g.along, off: g.off });

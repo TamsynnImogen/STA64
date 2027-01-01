@@ -128,7 +128,7 @@ pub struct SpriteStill(pub f32);
 /// where its mesh says so ([`facing`]). Its box is kept by [`face_camera`], not taken from the mesh: it
 /// holds the board however a view turns it ([`facing::board_bounds`]).
 #[derive(Component)]
-#[require(bevy::camera::primitives::Aabb, bevy::camera::visibility::NoAutoAabb)]
+#[require(bevy::camera::primitives::Aabb = facing::board_bounds(Vec3::ONE), bevy::camera::visibility::NoAutoAabb)]
 pub struct Billboard;
 
 /// A SOD mesh part whose texture scrolls with a sprite-table `@animation`

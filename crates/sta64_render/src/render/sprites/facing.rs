@@ -21,9 +21,10 @@
 use bevy::asset::{AssetPath, embedded_asset};
 use bevy::camera::primitives::Aabb;
 use bevy::math::Vec3A;
-use bevy::pbr::{ExtendedMaterial, MaterialExtension};
+use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline};
 use bevy::prelude::*;
-use bevy::render::render_resource::AsBindGroup;
+use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError};
 use bevy::shader::ShaderRef;
 
 /// Where the materials ask for the vertex stage (registered by [`FacingPlugin`]).
@@ -55,6 +56,21 @@ pub struct ViewFacing {}
 impl MaterialExtension for ViewFacing {
     fn vertex_shader() -> ShaderRef {
         vertex_shader()
+    }
+
+    fn specialize(_pipeline: &MaterialExtensionPipeline, descriptor: &mut RenderPipelineDescriptor, _layout: &MeshVertexBufferLayoutRef, _key: MaterialExtensionKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+        keep_cpu_under_a_prepass(descriptor);
+        Ok(())
+    }
+}
+
+/// A cut-out or solid quad (one that writes depth) in a view with a depth prepass stays where the CPU laid it
+/// out: the prepass keeps Bevy's own vertex stage, and a main pass that moved the quad would fail the depth test
+/// against its own prepass wherever the two differ (the map camera turns a frame ahead of the CPU's layout).
+pub fn keep_cpu_under_a_prepass(descriptor: &mut RenderPipelineDescriptor) {
+    let writes_depth = descriptor.depth_stencil.as_ref().is_some_and(|d| d.depth_write_enabled == Some(true));
+    if writes_depth && descriptor.vertex.shader_defs.contains(&"DEPTH_PREPASS".into()) {
+        descriptor.vertex.shader_defs.push("FACING_CPU".into());
     }
 }
 
@@ -114,22 +130,21 @@ mod tests {
         assert!(flat.attribute(Mesh::ATTRIBUTE_TANGENT).is_none(), "a flat sprite node is not turned");
     }
 
-    /// Whatever way a view turns the board, its corners stay in the box.
+    /// Whatever way a view turns the board, its corners stay in the box (which the entity's scale stretches):
+    /// turns at large, and the turns that point a corner straight along each axis.
     #[test]
     fn the_bounds_hold_the_board_in_every_direction() {
         for scale in [Vec3::new(12.0, 12.0, 1.0), Vec3::new(40.0, 3.0, 1.0), Vec3::new(-6.0, 9.0, 2.0), Vec3::new(0.0, 5.0, 1.0)] {
             let b = board_bounds(scale);
-            // The box in the parent's frame, the board's own rotation left out (it turns box and quad alike).
-            let world = Vec3::from(b.half_extents) * scale.abs();
-            for k in 0..64 {
-                let turn = Quat::from_euler(EulerRot::YXZ, k as f32 * 0.7, k as f32 * 0.31, k as f32 * 1.3);
-                for corner in [Vec3::new(0.5, 0.5, 0.0), Vec3::new(-0.5, 0.5, 0.0)] {
-                    let p = turn * (corner * scale);
-                    let r = 0.5 * scale.x.hypot(scale.y);
-                    assert!(p.length() <= r * 1.0001);
-                    if scale.x != 0.0 {
-                        assert!(world.cmpge(Vec3::splat(r * 0.9999)).all(), "{scale}: {world}");
-                    }
+            let room = Vec3::from(b.half_extents) * scale.abs();
+            for corner in [Vec3::new(0.5, 0.5, 0.0), Vec3::new(-0.5, 0.5, 0.0)] {
+                let at = corner * scale;
+                let turns = (0..64).map(|k| Quat::from_euler(EulerRot::YXZ, k as f32 * 0.7, k as f32 * 0.31, k as f32 * 1.3));
+                for turn in turns.chain([Vec3::X, Vec3::Y, Vec3::Z].map(|axis| Quat::from_rotation_arc(at.normalize(), axis))) {
+                    let p = (turn * at).abs();
+                    // An axis the board has no size along stretches the box to nothing there.
+                    let held = (0..3).all(|k| scale[k] == 0.0 || p[k] <= room[k] * 1.0001);
+                    assert!(held, "{scale}: a corner at {p} is outside {room}");
                 }
             }
         }

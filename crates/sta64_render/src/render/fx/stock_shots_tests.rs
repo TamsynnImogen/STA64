@@ -3725,3 +3725,42 @@ fn commando_team_flies_as_its_model_facing_its_flight() {
     let (first, last) = (samples.first().unwrap().2, samples.last().unwrap().2);
     assert!(last.x > first.x + 0.05, "turned after the target: {first} -> {last}");
 }
+
+/// What a batch says about its corners is what `sprites/facing.wesl` lays them out from: from the point and kind of a
+/// corner and its offset, an eye where the map camera stands finds the corner the CPU wrote, also after the batch is
+/// moved to its centroid; a plain quad says nothing.
+#[test]
+fn a_shot_batch_says_how_its_corners_face_the_camera() {
+    let eye = Vec3::new(30.0, 40.0, 90.0);
+    let right = Vec3::new(0.0, 0.0, -1.0);
+    let up = Vec3::Y;
+    let (a, b) = (Vec3::new(5.0, -3.0, 2.0), Vec3::new(25.0, 4.0, -6.0));
+    let centre_of_board = Vec3::new(-8.0, 12.0, 3.0);
+    let mut g = Geo::default();
+    g.board(centre_of_board, right, up, 3.0, [0.0, 0.0, 1.0, 1.0], Vec3::ONE);
+    g.ribbon(eye, a, b, 4.0, 1.0, Vec3::ONE);
+    g.quad([Vec3::ZERO, Vec3::X, Vec3::ONE, Vec3::Y], 1.0, Vec3::ONE);
+    let (centre, pos, lay) = g.about_centre();
+    assert_eq!((g.lay.len(), g.along.len(), g.off.len()), (12, 12, 12));
+    for i in 0..12 {
+        let at = Vec3::from(pos[i]) + centre;
+        assert!(at.distance(Vec3::from(g.pos[i])) < 1e-4);
+        if i >= 8 {
+            assert_eq!(lay[i], [0.0; 4], "a plain quad");
+            continue;
+        }
+        let anchor = Vec3::new(lay[i][0], lay[i][1], lay[i][2]) + centre;
+        let [x, y] = g.off[i];
+        let want = if i < 4 {
+            assert_eq!(lay[i][3], facing::BATCH_BOARD);
+            assert!(anchor.distance(centre_of_board) < 1e-4);
+            anchor + right * x + up * y
+        } else {
+            assert_eq!(lay[i][3], facing::RIBBON);
+            assert!(anchor.distance(a) < 1e-4 || anchor.distance(b) < 1e-4);
+            assert!(Vec3::from(g.along[i]).distance(b - a) < 1e-4);
+            anchor + (anchor - eye).cross(Vec3::from(g.along[i])).normalize() * x
+        };
+        assert!(at.distance(want) < 1e-3, "corner {i}: {at} and {want}");
+    }
+}
