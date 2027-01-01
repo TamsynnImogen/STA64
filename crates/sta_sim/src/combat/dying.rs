@@ -238,6 +238,7 @@ fn actors(order: &mut Order) -> Actors<'_> {
         | Transport { units, .. }
         | Recrew { units, .. }
         | Guard { units, .. }
+        | Follow { units, .. }
         | Decommission { units, .. }
         | Alert { units, .. }
         | StopTransport { units }

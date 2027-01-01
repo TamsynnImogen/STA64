@@ -242,7 +242,7 @@ impl Sim {
             None | Some(Job::TacticalAttack) => self.weapons.attack_of(id).is_some(),
             Some(Job::AttackAny | Job::AttackPoint { .. } | Job::TacticalAttackPoint { .. }) => true,
             Some(Job::SearchAndDestroy | Job::Guard { .. } | Job::Patrol { .. } | Job::Scout { .. } | Job::A1Scout(_)
-                | Job::Warp | Job::StandDown) => false,
+                | Job::Warp | Job::StandDown | Job::Follow { .. }) => false,
         }
     }
 

@@ -342,6 +342,17 @@ impl Sim {
     }
 }
 
+/// Whether an obstacle that is none of `except` stands so near `at` that a craft of `radius` has no room there.
+pub(crate) fn stands_on(obstacles: &[GoalObstacle], at: Vec3, radius: Fixed, except: impl Fn(EntityId) -> bool) -> bool {
+    obstacles.iter().any(|o| {
+        let reach = radius + o.radius;
+        !except(o.id)
+            && (at.x - o.at.x).abs() < reach
+            && (at.z - o.at.z).abs() < reach
+            && length(at.x - o.at.x, Fixed::ZERO, at.z - o.at.z) < reach
+    })
+}
+
 /// The follow branch for a formation follower `u` of `group` whose slot point is `slot`
 /// (module notes): the point to steer at, or `None` to hold it (it keeps its current target
 /// and gets no new steering this tick). `leader_idle`: the leader has no order left.

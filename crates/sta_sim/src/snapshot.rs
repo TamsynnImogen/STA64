@@ -695,6 +695,8 @@ pub(crate) struct NextTickRec {
     unreached_yards: Vec<crate::repair::Unreached>,
     /// The ships that carry the mark of a repair trip (`repair::service`).
     trip_marks: Vec<EntityId>,
+    /// The moves made to an object that stands still (`orders::follow`).
+    toward: Vec<(EntityId, crate::orders::Toward)>,
 }
 
 impl EntityRec {
@@ -1134,6 +1136,7 @@ impl Sim {
             own_picks: self.watchdog.own_picks_rec(),
             unreached_yards: self.repairs.unreached_rows().to_vec(),
             trip_marks: self.repairs.trip_mark_rows().to_vec(),
+            toward: self.scripted.toward_rows(),
         }
     }
 
@@ -2317,6 +2320,12 @@ impl Sim {
         {
             return Err(SnapshotError::Corrupt("guard order has an invalid ward".into()));
         }
+        if scripted.to_rows().iter().any(|(id, j)| matches!(j, crate::orders::Job::Follow { target, .. } if target == id || !units.contains(*target)))
+            || next_tick.toward.iter().any(|(id, t)| !units.contains(t.object) || t.object == *id || units.get(*id).is_none_or(|u| u.kind != EntityKind::Craft))
+        {
+            return Err(corrupt("go command toward an unknown object"));
+        }
+        scripted.restore_toward(next_tick.toward).ok_or_else(|| corrupt("moves toward objects"))?;
         let relations = crate::relations::Relations::from_rows(&relation_rows, &b.players).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         let switches = crate::switches::SwitchTable::from_rows(switch_rows).ok_or_else(|| corrupt("switch rows"))?;
         if switches.to_rows().iter().any(|(id, _)| units.get(*id).is_none()) {

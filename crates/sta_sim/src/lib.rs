@@ -589,6 +589,24 @@ impl Sim {
             }
             _ => (c, false),
         };
+        // A go command toward an object is a script's. Toward one that stands still it is a move from here on.
+        let to_still_object;
+        let (c, object) = match &c.kind {
+            command::CommandKind::Order(command::Order::Follow { units, target, warp }) => {
+                if !by_script && c.player.is_player() {
+                    return false;
+                }
+                match self.go_to_object(units, *target, *warp) {
+                    orders::Go::Nowhere => return false,
+                    orders::Go::Follow => (c, None),
+                    orders::Go::Move(order) => {
+                        to_still_object = command::Command { player: c.player, seq: c.seq, kind: command::CommandKind::Order(order) };
+                        (&to_still_object, Some((units, *target)))
+                    }
+                }
+            }
+            _ => (c, None),
+        };
         // A dying unit takes no orders (#1100): they apply to the others it was given to.
         let living;
         let c = match &c.kind {
@@ -626,6 +644,9 @@ impl Sim {
             self.computer_cloaks_after_order(o);
             self.wormholes_after_order(c.player, o);
             self.report_fleet_order(c, o, by_script);
+            if let Some((units, object)) = object {
+                self.remember_object_of_move(units, object);
+            }
         }
         ok
     }
@@ -1090,7 +1111,8 @@ impl Sim {
             | Order::AttackPoint { .. }
             | Order::TacticalAttackPoint { .. }
             | Order::MoveWarp { .. }
-            | Order::Guard { .. } => self.apply_scripted(c.player, order),
+            | Order::Guard { .. }
+            | Order::Follow { .. } => self.apply_scripted(c.player, order),
             Order::Colonize { units, planet } => self.apply_colonize(c.player, units, *planet),
             Order::Transport { units, target, attack } => {
                 // A transport attack is refused from a craft without the COMBAT type bit too.

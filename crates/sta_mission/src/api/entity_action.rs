@@ -23,6 +23,8 @@ pub(crate) enum OrderIntent {
     MoveWarp { to: Vec3, queue: bool },
     /// GO (GO_WARP: `warp`) along a path: one leg per point, the first asking for warp.
     Path { points: Vec<Vec3>, warp: bool },
+    /// GO (GO_WARP: `warp`) toward an object, wherever it goes.
+    Follow { target: EntityRef, warp: bool },
     Patrol { points: Vec<Vec3> },
     Stop,
     Attack { target: EntityRef },
@@ -170,6 +172,7 @@ impl EntityAction {
     pub(crate) fn dependencies(&self) -> Vec<&EntityRef> {
         match self {
             Self::Order(OrderIntent::Attack { target }) | Self::WormholeLink(target) => vec![target],
+            Self::Order(OrderIntent::Follow { target, .. }) => vec![target],
             Self::Order(OrderIntent::Mine { node: Some(node) }) => vec![node],
             Self::Order(OrderIntent::Special {
                 target: TargetRef::Entity(target),
@@ -229,6 +232,10 @@ pub(crate) fn parse_order(ctx: &Shared, args: &MultiValue) -> Result<OrderIntent
                     return Err("giveOrder Go: path without points".into());
                 }
                 return Ok(OrderIntent::Path { points, warp });
+            }
+            // A queued leg stays a point: where the object is now.
+            if let Some(target) = target_entity(&target) && !queue {
+                return Ok(OrderIntent::Follow { target, warp });
             }
             match point_of(ctx, &target) {
                 Some((x, y, z)) if warp => Ok(OrderIntent::MoveWarp { to: to_vec3(x, y, z), queue }),

@@ -1949,5 +1949,7 @@ fn craft_out_of_a_full_exit_do_not_stay_on_one_point() {
 
 #[path = "wormholes/escort_tests.rs"]
 mod escorts;
+#[path = "wormholes/follow_tests.rs"]
+mod follow;
 #[path = "wormholes/edge_tests.rs"]
 mod edge;

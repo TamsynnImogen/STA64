@@ -425,8 +425,8 @@ impl Sim {
             if self.movement.course(e.id).is_some_and(|c| !c.waypoints.is_empty()) || self.wormhole_transit.in_transit(e.id) {
                 continue;
             }
-            // Its circles may lead past a gate.
-            if self.circled_carrier(e.id).is_some() {
+            // Its circles, or its place beside the ship it follows, may lead past a gate.
+            if self.circled_carrier(e.id).is_some() || matches!(self.scripted.job(e.id), Some(crate::orders::Job::Follow { .. })) {
                 continue;
             }
             let Some(goal) = e.target else { continue };
@@ -1164,6 +1164,7 @@ impl Sim {
             | Order::AttackAny { units }
             | Order::AttackPoint { units, .. }
             | Order::TacticalAttackPoint { units, .. }
+            | Order::Follow { units, .. }
             | Order::Guard { units, .. }
             | Order::Colonize { units, .. }
             | Order::Transport { units, .. }

@@ -119,11 +119,11 @@ impl Sim {
         }
     }
 
-    /// Whether `id` flies a move order: under way, with no enemy to attack and no job but a warp or a patrol.
+    /// Whether `id` flies a move order: under way, with no enemy to attack and no job but a warp, a patrol or the way after a ship.
     fn on_a_move(&self, id: EntityId) -> bool {
         self.units.get(id).is_some_and(|u| u.target.is_some())
             && self.weapons.attack_of(id).is_none()
-            && matches!(self.scripted.job(id), None | Some(Job::Warp | Job::Patrol { .. }))
+            && matches!(self.scripted.job(id), None | Some(Job::Warp | Job::Patrol { .. } | Job::Follow { .. }))
     }
 
     /// Whether an enemy hit `id`, or a craft of its side in the square of its scanner range, within the last second.
