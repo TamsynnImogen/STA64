@@ -706,6 +706,7 @@ impl Sim {
             Edit::SeatColour(seat, rgb) => self.edit_seat_colour(seat, rgb),
             Edit::Invincible(id, on) => self.specials.set_invincible(&self.units, id, on),
             Edit::AiTeam { seat, ai, lobby } => self.edit_ai_team(seat, ai, lobby),
+            Edit::AddWeapon(id, weapon) => self.edit_add_weapon(id, weapon),
             Edit::A1MapLight { ref label, enabled } => {
                 if !self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
                     || !crate::valid_map_light_label(label)

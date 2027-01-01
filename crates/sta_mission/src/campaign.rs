@@ -918,8 +918,8 @@ pub trait MissionHost {
     }
 
     /// The map's named paths `(label, points)`, in file order, for `A2.paths`.
-    fn map_paths(&self, _campaign: &Campaign, _mission: &CampaignMission) -> Vec<(String, Vec<[f32; 3]>)> {
-        Vec::new()
+    fn map_paths(&self, _campaign: &Campaign, _mission: &CampaignMission) -> MapPaths {
+        MapPaths::default()
     }
 
     /// The seat the mission runs as and its player numbering.
@@ -1041,7 +1041,7 @@ pub fn launch_runtime(
     seat: (PlayerId, PlayerNumbering),
     setup: &GameSetup,
     sim: &Sim,
-    paths: Vec<(String, Vec<[f32; 3]>)>,
+    paths: MapPaths,
 ) -> Result<MissionRuntime, StartError> {
     launch_runtime_with_gaps(path, reader, seed, seat, setup, sim, paths, Vec::new())
 }
@@ -1056,7 +1056,7 @@ pub fn launch_runtime_with_gaps(
     seat: (PlayerId, PlayerNumbering),
     setup: &GameSetup,
     sim: &Sim,
-    paths: Vec<(String, Vec<[f32; 3]>)>,
+    paths: MapPaths,
     label_gaps: Vec<crate::map_labels::LabelGap>,
 ) -> Result<MissionRuntime, StartError> {
     launch_runtime_with_start(path, reader, seed, seat, setup, sim, paths, label_gaps, Default::default())
@@ -1072,7 +1072,7 @@ pub fn launch_runtime_with_start(
     seat: (PlayerId, PlayerNumbering),
     setup: &GameSetup,
     sim: &Sim,
-    paths: Vec<(String, Vec<[f32; 3]>)>,
+    paths: MapPaths,
     label_gaps: Vec<crate::map_labels::LabelGap>,
     start_stock: crate::start_stock::StartStock,
 ) -> Result<MissionRuntime, StartError> {
@@ -1088,7 +1088,7 @@ pub fn launch_runtime_with_bridge_mode(
     seat: (PlayerId, PlayerNumbering),
     setup: &GameSetup,
     sim: &Sim,
-    paths: Vec<(String, Vec<[f32; 3]>)>,
+    paths: MapPaths,
     label_gaps: Vec<crate::map_labels::LabelGap>,
     start_stock: crate::start_stock::StartStock,
     legacy_bridge_movies: bool,
@@ -1102,7 +1102,8 @@ pub fn launch_runtime_with_bridge_mode(
         labels: sim.labels.iter().map(|(id, l)| (id, l.clone())).collect(),
         region_labels: setup.map.region_labels.clone(),
         regions: setup.map.regions.clone(),
-        paths,
+        paths: paths.points,
+        looped_paths: paths.looped,
         map_bounds: Some(setup.map.bounds),
         view: Some((*sim.view()).clone()),
         legacy_bridge_movies,
@@ -1116,18 +1117,37 @@ pub fn launch_runtime_with_bridge_mode(
     Ok(runtime)
 }
 
+/// The named paths of a map, as the mission runtime takes them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MapPaths {
+    /// `(label, points)` in file order.
+    pub points: Vec<(String, Vec<[f32; 3]>)>,
+    /// The labels whose path the map marks as a loop: a craft sent along it goes back to the first
+    /// point after the last. Of several paths with one label the first counts, as in every lookup.
+    pub looped: Vec<String>,
+}
+
+impl MapPaths {
+    fn of(m: sta_bzn::Map) -> MapPaths {
+        let typed: Vec<(String, Vec<[f32; 3]>, bool)> = match m.a1 {
+            Some(a1) if m.paths.is_empty() => {
+                a1.paths.into_iter().map(|p| (p.label, p.points, u32::try_from(p.path_type) == Ok(sta_bzn::paths::LOOP))).collect()
+            }
+            _ => m.paths.into_iter().map(|p| (p.label, p.points, p.path_type == sta_bzn::paths::LOOP)).collect(),
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        let looped = typed.iter().filter(|(label, _, looped)| seen.insert(label.clone()) && *looped).map(|(label, ..)| label.clone()).collect();
+        MapPaths { points: typed.into_iter().map(|(label, points, _)| (label, points)).collect(), looped }
+    }
+}
+
 /// The named paths of the map `bzn` (`a2_fed03.bzn`) in `vfs`, in file order,
 /// for `A2.paths` / `A1.paths`; empty when the map cannot be read or holds
 /// none. An Armada I map keeps its paths in its own section (`Map::a1`).
-pub fn read_map_paths(vfs: &Vfs, bzn: &str) -> Vec<(String, Vec<[f32; 3]>)> {
-    let Some(Ok(bytes)) = vfs.read(&format!("bzn/{bzn}")) else { return Vec::new() };
-    let Ok(m) = sta_bzn::parse(&bytes) else { return Vec::new() };
-    if m.paths.is_empty()
-        && let Some(a1) = m.a1
-    {
-        return a1.paths.into_iter().map(|p| (p.label, p.points)).collect();
-    }
-    m.paths.into_iter().map(|p| (p.label, p.points)).collect()
+pub fn read_map_paths(vfs: &Vfs, bzn: &str) -> MapPaths {
+    let Some(Ok(bytes)) = vfs.read(&format!("bzn/{bzn}")) else { return MapPaths::default() };
+    let Ok(m) = sta_bzn::parse(&bytes) else { return MapPaths::default() };
+    MapPaths::of(m)
 }
 
 /// The inputs and result of one completed mission tick, in application order.
@@ -1412,7 +1432,7 @@ impl MissionHost for VfsHost {
         resolved_script(mission, self.reader())
     }
 
-    fn map_paths(&self, _campaign: &Campaign, mission: &CampaignMission) -> Vec<(String, Vec<[f32; 3]>)> {
+    fn map_paths(&self, _campaign: &Campaign, mission: &CampaignMission) -> MapPaths {
         read_map_paths(&self.vfs, &mission.bzn)
     }
 

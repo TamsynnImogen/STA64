@@ -2,7 +2,7 @@
 //! No Lua values are stored here: pending actions contain only typed data and
 //! references whose state is resolved from the simulation's actual receipts.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -164,7 +164,7 @@ pub(super) fn queue_replacement(c: &mut Ctx, odf: ContentKey, old: EntityId) -> 
 
 /// Whether `ReplaceObject` is the Fleet Operations hook's ([`queue_replacement`]).
 pub(super) fn hook_replaces(c: &Ctx) -> bool {
-    c.content.as_ref().is_some_and(|db| db.profile().has_fo_hook())
+    c.has_loader_hook()
 }
 
 fn queue_spawn_at(c: &mut Ctx, odf: ContentKey, owner: PlayerId, pos: Vec3, heading: (Fixed, Fixed), replace: Option<EntityId>) -> Result<EntityRef, &'static str> {
@@ -214,6 +214,7 @@ fn queue_spawn_at(c: &mut Ctx, odf: ContentKey, owner: PlayerId, pos: Vec3, head
         hint,
         state: Cell::new(SpawnStatus::Queued),
         inherit_label,
+        unit: OnceCell::new(),
     });
     c.spawns.next = request;
     c.spawns.outstanding.insert(request, handle.clone());
@@ -249,7 +250,7 @@ pub(super) fn queue_freighter(c: &mut Ctx, station: EntityId, odf: ContentKey) -
     let inherit_label = def.stats.label.clone().map(|label| (EntityId::NONE, label));
     let request = c.spawns.next.checked_add(1).ok_or("spawn request ids exhausted")?;
     let seq = c.try_push(PlayerId::SCRIPT, CommandKind::Edit(Edit::BuildFreighter { request, station }))?;
-    let handle = Rc::new(SpawnHandle { request, seq, hint, state: Cell::new(SpawnStatus::Queued), inherit_label });
+    let handle = Rc::new(SpawnHandle { request, seq, hint, state: Cell::new(SpawnStatus::Queued), inherit_label, unit: OnceCell::new() });
     c.spawns.next = request;
     c.spawns.outstanding.insert(request, handle.clone());
     Ok(EntityRef::Spawn(handle))
@@ -352,7 +353,7 @@ pub(super) fn process(c: &mut Ctx) {
             Some(id) => {
                 // Keep the actual ID even if a later command killed it in
                 // this tick. Liveness comes from the view; actions below drop.
-                handle.state.set(SpawnStatus::Resolved(id));
+                handle.resolve(id, c.unit_refs.get_mut());
                 if let Some((old, label)) = &handle.inherit_label {
                     c.labels.remove(old);
                     c.labels.insert(id, label.clone());
@@ -439,6 +440,7 @@ fn dispatch(c: &mut Ctx, actor: EntityRef, action: EntityAction) -> bool {
                 .is_some_and(|(db, d)| sta_sim::specials::cloak_def(db, d).is_some());
             has && edit(c, Edit::ImmediateCloak(id))
         }
+        EntityAction::AddWeapon(weapon) => c.alive(id).is_some() && edit(c, Edit::AddWeapon(id, weapon)),
         EntityAction::Explode => c.alive(id).is_some() && edit(c, Edit::Kill(id)),
         EntityAction::Attr(attr) => {
             if c.alive(id).is_none() {
