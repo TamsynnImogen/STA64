@@ -22,6 +22,7 @@ use sta_assets::a2fmt::spr::SpriteTable;
 use sta_assets::spr_anim::{self, SpriteBlend, Value};
 use std::sync::Arc;
 
+pub(super) use pace::WrittenSprites;
 use pace::SpriteTime;
 
 /// The sprite tables in use: as written, in a match with the lengths its weapons give the animations ([`pace`]).

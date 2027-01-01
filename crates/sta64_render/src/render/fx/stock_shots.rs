@@ -20,10 +20,8 @@
 //!   table, keeps today's drawing in both looks. The switch is [`Effect::Shots`], registered as
 //!   stock here and checked per class in `weapons::spawn_fx`; `Effect::Weapons` is not.
 //! - **Sprite.** `Sprite` names a sprite of the whole sprite table (the includes followed); its
-//!   rectangle and flipbook are the table's. `spriteDuration` above 0 replaces the length of the
-//!   sprite's first animation channel (read from the executable, static). Of several
-//!   that name one sprite the last in content order wins; the original takes the class it loaded last, which changes from
-//!   match to match (docs/DIFFERENCES.md). All shots of one sprite show one flipbook frame, on the game
+//!   rectangle and flipbook are the table's. The length `spriteDuration` sets is in that table already, or the
+//!   sprite's own in STA64's content (`render/sprites/pace.rs`). All shots of one sprite show one flipbook frame, on the game
 //!   clock, which stands while the game is paused (measured).
 //! - **Material.** Unlit, texture times vertex colour, added to the frame exactly (the texture's
 //!   alpha darkens nothing; measured), depth test on, depth write off (the test measured; the

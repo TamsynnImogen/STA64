@@ -2487,8 +2487,8 @@ pub struct ShotLook {
     /// `shotGeometry`: the SOD model an ordnance is drawn with (mines, the shield disruptor's shot, the stasis
     /// field). Kept apart from `Sprite`, which [`WeaponDef::fx`] folds it together with.
     pub geometry: Option<String>,
-    /// `spriteDuration` as the files have it, zero and below included: the length of the first animation of the
-    /// sprite. What a missing one sets and whom it reaches differs by game: the client's `render::sprites::pace`. The
+    /// `spriteDuration` as the files have it, zero and below included: the length the sprite's
+    /// animation gets. What a missing one sets and whom it reaches differs by game: the client's `render::sprites::pace`. The
     /// Roots mining rule tells zero from missing, so no default is filled in here.
     pub sprite_duration: Option<f32>,
     /// `Radius`: a ribbon's full width, or a billboard's half size (class dependent).

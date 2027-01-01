@@ -1,21 +1,23 @@
 //! How fast the sprite tables' animations play in each game: the clock they read ([`sprite_time`]) and what a weapon's
 //! `spriteDuration` does to their length ([`weapon_length`]).
 //!
-//! Where the length is the animation's own, the tables the match draws from are a copy with those lengths
-//! ([`paced`]), put in place by [`follow_weapons`]: lights, shots, particles and explosions all look their animation up
-//! there, so none of them needs the rule. Menus and the model viewer keep the tables as written.
+//! Where the length is the animation's own, the tables the match draws from are a copy with the lengths its weapons set
+//! ([`paced`]), put in place by [`follow_weapons`]: lights, shots and particles all look their animation up there, so
+//! none of them needs the rule. Menus and the model viewer keep the tables as written, and explosions read those too
+//! ([`WrittenSprites`]).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bevy::prelude::*;
 use sta_assets::a2fmt::spr::SpriteTable;
+use sta_content::match_classes::MatchClasses;
 use sta_content::{ContentDb, Profile, WeaponDef};
 use sta_sim::TICK_HZ;
 
 use super::SpriteTables;
 use crate::clock::AnimClock;
-use crate::sim_link::ContentRes;
+use crate::sim_link::{ContentRes, SimLink};
 
 /// Which clock the sprites' animations read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,7 +64,8 @@ impl SpriteTime {
 /// What the `spriteDuration` of a weapon's ordnance sets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum WeaponLength {
-    /// The length of the first animation of its sprite, for everything that names that animation. A missing key sets
+    /// The length of the last `@anim` on its sprite's line, for everything that names that animation: the engines add
+    /// each animation at the head of the sprite's list and set the one at the head. A missing key sets
     /// [`ENGINE_LENGTH`].
     Animation {
         /// A length of zero or below is set too; else it leaves the animation alone.
@@ -87,22 +90,23 @@ pub(super) fn weapon_length(profile: Profile) -> WeaponLength {
 /// executables, static).
 const ENGINE_LENGTH: f32 = 4.0;
 
-/// `written` with the lengths the weapons of `content` give its animations; `None` where they change nothing.
+/// `written` with the lengths the weapons of the match give its animations; `None` where they change nothing. The
+/// originals set a length when they load the weapon's class, so one the match cannot bring into play sets none.
 ///
 /// Of several weapons that set one animation the last in the order of the content counts (the originals: the one
 /// loaded last; docs/DIFFERENCES.md).
-pub(super) fn paced(written: &SpriteTable, content: &ContentDb) -> Option<SpriteTable> {
+pub(super) fn paced(written: &SpriteTable, content: &ContentDb, classes: &MatchClasses) -> Option<SpriteTable> {
     let WeaponLength::Animation { zero_too } = weapon_length(content.profile()) else { return None };
     let mut lengths = BTreeMap::new();
-    for look in content.weapons().map(|w| &w.look) {
+    for look in classes.weapons().filter_map(|key| content.weapon(key)).map(|w| &w.look) {
         let length = look.sprite_duration.unwrap_or(ENGINE_LENGTH);
         if length <= 0.0 && !zero_too {
             continue;
         }
         let Some(sprite) = look.sprite.as_deref().and_then(|name| written.sprite(name)) else { continue };
         // The animation a name stands for is the last one defined under it, as `SpriteTable::animation` has it.
-        let first = sprite.anims.iter().find_map(|id| written.animations.iter().rposition(|a| a.id.eq_ignore_ascii_case(id)));
-        if let Some(i) = first {
+        let set = sprite.anims.iter().rev().find_map(|id| written.animations.iter().rposition(|a| a.id.eq_ignore_ascii_case(id)));
+        if let Some(i) = set {
             lengths.insert(i, length);
         }
     }
@@ -133,42 +137,78 @@ fn last_length<'a>(weapons: impl Iterator<Item = &'a WeaponDef>, sprite: &str) -
         .last()
 }
 
+/// The sprite tables as written, while a match draws from a copy with other lengths.
+#[derive(Resource)]
+pub(super) struct WrittenTables(Arc<SpriteTable>);
+
+/// The sprite tables as written, in a match too: what an explosion plays at. Its flipbook ends it, and in the originals
+/// its pace depends on which of the match's weapons was loaded last (docs/DIFFERENCES.md).
+#[derive(bevy::ecs::system::SystemParam)]
+pub(in crate::render) struct WrittenSprites<'w> {
+    shown: Res<'w, SpriteTables>,
+    written: Option<Res<'w, WrittenTables>>,
+}
+
+impl WrittenSprites<'_> {
+    pub(in crate::render) fn table(&self) -> &SpriteTable {
+        self.written.as_ref().map_or(&self.shown.0, |w| &w.0)
+    }
+}
+
 /// The tables in use in a match, and what they were made from.
 pub(super) struct Paced {
     written: Arc<SpriteTable>,
     content: Arc<ContentDb>,
+    /// [`SimLink::game`].
+    game: u64,
+    classes: MatchClasses,
     shown: Arc<SpriteTable>,
 }
 
 /// Gives the match tables with its weapons' lengths, and the written ones back when it ends. Tables loaded from a new
 /// mount are taken as the written ones.
+///
+/// The match's weapons are those its units lead to ([`MatchClasses`]), seen by the player or not. A unit of a class
+/// that none of the others led to (a mission's reinforcement) adds its own when it comes in.
 pub(super) fn follow_weapons(
+    mut commands: Commands,
     tables: Option<ResMut<SpriteTables>>,
-    content: Option<Res<ContentRes>>,
+    (content, link): (Option<Res<ContentRes>>, Option<Res<SimLink>>),
     state: Option<Res<State<crate::app::AppState>>>,
     flow: Option<Res<crate::shared::run::Flow>>,
     mut paced_now: Local<Option<Paced>>,
 ) {
     let Some(mut tables) = tables else { return };
-    let content = content.filter(|_| crate::shared::run::match_running(state, flow)).map(|c| c.0.clone());
-    if let Some(p) = paced_now.take()
-        && Arc::ptr_eq(&p.shown, &tables.0)
-    {
-        if content.as_ref().is_some_and(|c| Arc::ptr_eq(c, &p.content)) {
-            *paced_now = Some(p);
-            return;
-        }
+    let running = crate::shared::run::match_running(state, flow);
+    let of_match = content.zip(link).filter(|_| running);
+    // Another match, or tables that are not this system's: start again from the written ones.
+    let keep = |p: &Paced| {
+        Arc::ptr_eq(&p.shown, &tables.0) && of_match.as_ref().is_some_and(|(c, l)| Arc::ptr_eq(&c.0, &p.content) && l.game() == p.game)
+    };
+    if let Some(p) = paced_now.take_if(|p| !keep(p)) {
+        commands.remove_resource::<WrittenTables>();
         // Written only where it differs: a write makes every sprite node look its animation up again.
-        if !Arc::ptr_eq(&p.written, &tables.0) {
+        if Arc::ptr_eq(&p.shown, &tables.0) && !Arc::ptr_eq(&p.written, &tables.0) {
             tables.0 = p.written;
         }
     }
-    let Some(content) = content else { return };
-    let written = tables.0.clone();
-    if let Some(table) = paced(&written, &content) {
-        tables.0 = Arc::new(table);
+    let Some((content, link)) = of_match else { return };
+    let p = paced_now.get_or_insert_with(|| {
+        commands.insert_resource(WrittenTables(tables.0.clone()));
+        Paced { written: tables.0.clone(), content: content.0.clone(), game: link.game(), classes: default(), shown: tables.0.clone() }
+    });
+    let mut more = false;
+    for unit in &link.curr().units {
+        more |= p.classes.add(&p.content, unit.def);
     }
-    *paced_now = Some(Paced { written, content, shown: tables.0.clone() });
+    if !more {
+        return;
+    }
+    let table = paced(&p.written, &p.content, &p.classes);
+    if table.as_ref().unwrap_or(&p.written).animations != p.shown.animations {
+        p.shown = table.map_or_else(|| p.written.clone(), Arc::new);
+        tables.0 = p.shown.clone();
+    }
 }
 
 #[cfg(test)]
