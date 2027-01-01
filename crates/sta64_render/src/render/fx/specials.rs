@@ -293,18 +293,17 @@ fn bee_home(
     ents: Option<&SimEntities>,
     children: &Query<&Children>,
     named: &Query<(&Name, &GlobalTransform)>,
+    model_nodes: &Query<&crate::render::appearance::ModelNode>,
+    profile: Option<sta_content::Profile>,
 ) -> Option<(Vec3, bool)> {
     let origin = point(link, builder, alpha)?;
     let Some(want) = spec.hardpoints.get(bee as usize) else {
         return Some((origin, false));
     };
     let found = ents.and_then(|m| m.0.get(&builder)).and_then(|root| {
-        children.iter_descendants(*root).find_map(|entity| {
-            let (name, transform) = named.get(entity).ok()?;
-            name.as_str()
-                .eq_ignore_ascii_case(want)
-                .then(|| transform.translation())
-        })
+        let found = children.iter_descendants(*root).filter(|e| named.get(*e).is_ok_and(|(name, _)| name.as_str().eq_ignore_ascii_case(want)));
+        let node = crate::render::named_node::pick(profile, found.map(|e| (e, model_nodes.get(e).ok().copied())))?;
+        Some(named.get(node).ok()?.1.translation())
     });
     Some(found.map_or((origin, false), |at| (at, true)))
 }
@@ -518,6 +517,7 @@ fn sync_construction(
     ents: Option<Res<SimEntities>>,
     children: Query<&Children>,
     named: Query<(&Name, &GlobalTransform)>,
+    model_nodes: Query<&crate::render::appearance::ModelNode>,
     mut fades: Query<(&SimEntity, &mut UnitFade)>,
     mut fxs: Query<&mut SpecialFx>,
 ) {
@@ -697,6 +697,8 @@ fn sync_construction(
                                 ents.as_deref(),
                                 &children,
                                 &named,
+                                &model_nodes,
+                                content.as_ref().map(|c| c.0.profile()),
                             )
                         })
                         .map_or(at, |(home, _)| home);
@@ -749,6 +751,8 @@ fn sync_construction(
                     ents.as_deref(),
                     &children,
                     &named,
+                    &model_nodes,
+                    content.as_ref().map(|c| c.0.profile()),
                 )
                 .unwrap();
                 if !found && !spec.hardpoints.is_empty() && site.missing_hardpoints.insert(i as u8)

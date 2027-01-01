@@ -909,6 +909,7 @@ fn a_loaded_match_has_the_groups_cameras_colours_and_pause_it_was_saved_with() {
         hull: 0.5,
         systems: 2,
         crew: Default::default(),
+        assimilated: Some(true),
     };
     let set = |a: &mut App| {
         let world = a.world_mut();

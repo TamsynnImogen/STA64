@@ -7,7 +7,7 @@
 
 ## Follow-ups
 
-- [ ] An additive mesh group of a model drawn unlit (skies, the field model of a stasis weapon, `render/model_scene.rs`) is still dimmed by its picture's alpha; hull parts and sprites add the whole colour. Check whether an installed model has such a picture before changing the skies.
+- [x] An additive mesh group of a model drawn unlit (skies, the field model of a stasis weapon, `render/model_scene.rs`) is still dimmed by its picture's alpha; hull parts and sprites add the whole colour. Check whether an installed model has such a picture before changing the skies. (done in `fix/asset-round-2b`)
 - [ ] [FO3 FO4 Roots] Whether the extension changes how the crew share reaches the `crew` parts was not followed; the rule is read from the engine's own routine.
 - [ ] A KTX2 page keeps its alpha under an interface material that ignores it (`page_tinted`, `render/gui_sprites.rs`); TGA, DDS and PNG pages are solid there.
 - [ ] Inside one indirect batch Bevy seems to leave the order of the instances to the GPU, so two alpha-blended sprites of one look at the same place may be drawn in either order. Seen only as a rounding difference between additive sprites. Check whether it shows on overlapping nebula sprites, and whether drawing the transparent phase directly costs anything.

@@ -92,7 +92,7 @@ const MODEL_DIRS: [&str; 1] = ["sod"];
 /// Strip a file extension a reference carries; SODs and ODFs name textures by stem.
 /// Only a known file extension is stripped: the sky domes' textures are named
 /// `MbgDom1.3` (the dot is part of the name; `MbgDom1.3.tga` is the file).
-fn stem(name: &str) -> &str {
+pub fn stem(name: &str) -> &str {
     const EXTS: [&str; 16] = ["ktx2", "tga", "bmp", "dds", "png", "jpg", "jpeg", "sod", "m3d", "glb", "gltf", "odf", "spr", "wav", "ogg", "mp3"];
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
     match base.rfind('.') {
@@ -375,6 +375,13 @@ pub fn dds_levels_completed(vfs: &Vfs) -> bool {
 /// layers on its own, so a mod's picture can take the levels of the game below it, as in the originals. A level
 /// of another size, where the game takes it, is stretched to its place.
 pub fn tga_mip_chain(vfs: &Vfs, path: &str, base: Rgba) -> Vec<Rgba> {
+    pixels::complete_mips(tga_authored_levels(vfs, path, base))
+}
+
+/// The base of a TGA and the hand-authored levels beside it, as [`tga_mip_chain`] finds them, and nothing made
+/// below them. A bump map's levels are read this way too: the Armada II family converts each level file of a height
+/// map on its own (read from the executable, static).
+pub fn tga_authored_levels(vfs: &Vfs, path: &str, base: Rgba) -> Vec<Rgba> {
     let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
     let stem = file.strip_suffix(".tga").unwrap_or(file);
     let (mark, any_size) = level_spelling(vfs.picture_search());
@@ -394,7 +401,7 @@ pub fn tga_mip_chain(vfs: &Vfs, path: &str, base: Rgba) -> Vec<Rgba> {
             None => break,
         }
     }
-    pixels::complete_mips(levels)
+    levels
 }
 
 #[cfg(test)]

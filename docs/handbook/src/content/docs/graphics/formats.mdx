@@ -6,6 +6,7 @@ sidebar:
   order: 8
 sources:
   - crates/a2fmt/src/spr.rs
+  - crates/sta64_render/src/render/textures/rules.rs
   - crates/sta64_render/src/render/sprites/pace.rs
   - crates/sta_content/src/match_classes.rs
   - docs/data/assets/
@@ -66,6 +67,14 @@ How a table (`Sprites/*.spr`) is read, in every game:
   second.
 - The numbers of a sprite line and of `@reference` are whole numbers; a
   fraction is dropped.
+- `@skip=(r,g,b)` makes that colour clear on the interface pictures and cursors
+  below it. On a sprite drawn in the world (on a model, a particle, a star, a
+  shot) it depends on the game, as in the originals: Armada I clears the colour
+  in every picture under it, Fleet Operations 4 and Roots only in a DDS, and
+  there only a texel that is opaque; Armada II, Fleet Operations 3 and STA64's
+  own mods leave world sprites as they are. The colour belongs to the picture:
+  of several lines that name one picture the last decides. Prefer an alpha
+  channel.
 - Inside an `@animation` or `@emitter` block every line counts except a line
   that starts with `#`: put no blank lines between keys. An `@animation`
   needs its `@keyframes` line, or it takes the keys of the next animation.
