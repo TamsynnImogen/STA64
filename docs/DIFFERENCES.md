@@ -265,6 +265,8 @@ What this page is not:
 | A script may set a ship's shields above their maximum. | Roots | They stop at the maximum. | No other rule of the game expects more. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 | A script that lists all objects gets them in the order they were made, the map's nebulae among them (inferred). | Roots | The nebulae come after the units. | Only a script that relies on the order can notice. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 | A script's camera zoom (`SetCameraZoom`, `Camera:zoom`) sets the camera's height on the game's zoom curve, so the view also tilts as it does with the mouse wheel. | Armada II family | The height is the same, but the view keeps the angle the player has chosen. | A script's zoom works like the player's own in STA64, which never changes the angle. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
+| A script fleet acts in the update it reads: the form-up groups the ships where they stand, and a fleet that loses its leader halts at once. | Armada II, Fleet Operations, Roots | Both come one update later. | Script fleets give their orders between updates, like every other script call. | Coordinator, 2027-01-01, on Cedric's standing go of 24 December |
+| A fleet that loses its leader outside a move takes the member with the lowest formation slot rank. | Armada II, Fleet Operations, Roots | Takes its first live member. | Slot ranks are not kept after a move ends. | Coordinator, 2027-01-01, on Cedric's standing go of 24 December |
 
 ## Mod data and loading
 
