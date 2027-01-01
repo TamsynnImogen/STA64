@@ -270,11 +270,11 @@ fn seat_with_only_a_construction_site_left_is_eliminated() {
 fn rec_round_trips() {
     let (mut sim, a, t) = fixture(&[(1, 1), (2, 2)]);
     run(&mut sim, a, t, 1500);
-    let r = sim.victory.to_rec();
+    let r = sim.objectives.seats.to_rec();
     assert_eq!(r.eliminated, vec![2]);
     assert_eq!(
         super::Victory::from_rec(&r).eliminated(),
-        sim.victory.eliminated()
+        sim.objectives.seats.eliminated()
     );
 }
 
@@ -414,7 +414,7 @@ fn derelicts_end_no_mission_and_no_match_without_a_crewed_seat() {
         }).collect();
         sim.step(&both);
         assert_eq!(sim.winners(), None, "{profile:?}: nobody has won");
-        assert!(sim.victory.eliminated().is_empty());
+        assert!(sim.objectives.seats.eliminated().is_empty());
     }
 }
 
@@ -503,7 +503,7 @@ fn a_seat_that_loses_its_last_derelict_among_derelicts_makes_no_winner() {
             sim.step(&[]);
         }
         assert!(!sim.units.contains(ships[1]), "{profile:?}");
-        assert_eq!((sim.winners(), sim.victory.eliminated()), (None, &[][..]), "{profile:?}: nobody has won");
+        assert_eq!((sim.winners(), sim.objectives.seats.eliminated()), (None, &[][..]), "{profile:?}: nobody has won");
         let mut back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
         assert_eq!(back.digest(), sim.digest(), "{profile:?}");
         for sim in [&mut sim, &mut back] {
@@ -525,13 +525,13 @@ fn a_last_ship_lost_as_the_other_seat_becomes_a_derelict_makes_no_winner() {
         assert!(sim.units.contains(ships[0]) && sim.winners().is_none(), "{profile:?}");
         sim.step(&[empty(ships[1])]);
         assert!(!sim.units.contains(ships[0]), "{profile:?}");
-        assert_eq!((sim.winners(), sim.victory.undecided()), (None, &[PlayerId(1)][..]), "{profile:?}");
+        assert_eq!((sim.winners(), sim.objectives.seats.undecided()), (None, &[PlayerId(1)][..]), "{profile:?}");
         // The derelict goes too: nothing is left to decide the match, so both seats are out.
         for _ in 0..destroy(&mut sim, ships[1]) {
             sim.step(&[]);
         }
         assert_eq!(sim.winners(), Some(vec![]), "{profile:?}: a draw");
-        assert!(sim.victory.undecided().is_empty());
+        assert!(sim.objectives.seats.undecided().is_empty());
     }
 }
 
@@ -551,7 +551,7 @@ fn allied_derelicts_do_not_win_until_one_is_crewed_again() {
             sim.step(&[]);
         }
         sim.step(&[empty(ships[1]), empty(ships[2])]);
-        assert_eq!((sim.winners(), sim.victory.undecided()), (None, &[PlayerId(1)][..]), "{profile:?}");
+        assert_eq!((sim.winners(), sim.objectives.seats.undecided()), (None, &[PlayerId(1)][..]), "{profile:?}");
         assert_eq!(crew(&mut sim, ships[1], 10), [PlayerId(1), PlayerId(3)], "{profile:?}");
         assert_eq!(sim.winners(), Some(vec![PlayerId(2)]), "{profile:?}");
 
@@ -571,12 +571,12 @@ fn a_lost_planet_leaves_the_winners_stranded_ally_out_on_the_same_tick() {
     for profile in FAMILY {
         let (mut sim, ships) = crewed(profile, &[(1, 1), (2, 2), (3, 2)]);
         assert!(crew(&mut sim, ships[2], 0).is_empty(), "{profile:?}: two seats fight on");
-        sim.defended_planets = vec![(PlayerId(1), None)];
+        sim.objectives.defended_planets = vec![(PlayerId(1), None)];
         sim.step(&[]);
         assert_eq!(sim.winners(), Some(vec![PlayerId(2)]), "{profile:?}");
 
         let (mut sim, ships) = crewed(profile, &[(1, 1), (2, 2)]);
-        sim.defended_planets = vec![(PlayerId(1), None)];
+        sim.objectives.defended_planets = vec![(PlayerId(1), None)];
         let lost = |out: &crate::TickOutput| out.events.iter().filter(|e| matches!(e, SimEvent::DefendedPlanetLost { .. })).count();
         assert_eq!(lost(&sim.step(&[empty(ships[1])])), 1, "{profile:?}");
         assert_eq!(sim.winners(), None, "{profile:?}");
@@ -586,12 +586,12 @@ fn a_lost_planet_leaves_the_winners_stranded_ally_out_on_the_same_tick() {
 
 #[test]
 fn bad_undecided_seats_are_refused() {
-    let (sim, _) = crewed(Profile::Fo4, &[(1, 1), (2, 2)]);
+    let players = [(PlayerId(1), TeamId(1)), (PlayerId(2), TeamId(2))];
     for (seats, good) in [(vec![1, 2], true), (vec![2, 1], false), (vec![2, 2], false), (vec![7], false)] {
         let seats: Vec<_> = seats.into_iter().map(PlayerId).collect();
-        assert_eq!(sim.victory.clone().restore_undecided(seats.clone(), &sim.players), good, "{seats:?}");
+        let victory = super::Victory { undecided: seats.clone(), ..Default::default() };
+        assert_eq!(victory.undecided_valid(&players), good, "{seats:?}");
     }
-    let mut victory = sim.victory.clone();
-    victory.eliminate(PlayerId(2), &mut Vec::new());
-    assert!(!victory.restore_undecided(vec![PlayerId(2)], &sim.players), "already eliminated");
+    let victory = super::Victory { eliminated: vec![PlayerId(2)], undecided: vec![PlayerId(2)], armada_one: None };
+    assert!(!victory.undecided_valid(&players), "already eliminated");
 }

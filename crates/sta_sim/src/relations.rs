@@ -351,8 +351,8 @@ impl<'a> Diplomacy<'a> {
 impl Sim {
     pub(crate) fn set_diplomacy(&mut self, from: PlayerId, to: PlayerId, relation: Relation) -> bool {
         self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
-            && self.victory.armada_one.is_none_or(|mode| mode.mode == crate::setup::ArmadaOneDiplomacy::Alliances)
-            && self.communications_peers(from, to) && !self.victory.is_eliminated(from)
+            && self.objectives.stances_may_change()
+            && self.communications_peers(from, to) && !self.is_eliminated(from)
             && self.set_relation(from, to, relation)
     }
 

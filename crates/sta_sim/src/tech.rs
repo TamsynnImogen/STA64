@@ -327,12 +327,10 @@ pub(crate) fn build_allowed(
         && !races_allow(product, sim.seat_race(b.owner), |race| {
             use sta_content::build_availability::{AllyTeam, required_ally_present};
             let diplomacy = Diplomacy::new(&sim.players, &sim.relations);
-            let to_the_death = sim.collect_latinum.is_none() && sim.match_flags.is_empty()
-                && sim.planet_majority.is_none() && sim.defended_planets.is_empty() && sim.assault.is_none();
-            required_ally_present(race, to_the_death, sim.players.iter().map(|&(id, _)| AllyTeam {
+            required_ally_present(race, !sim.objectives.special_mode_on(), sim.players.iter().map(|&(id, _)| AllyTeam {
                 race: sim.seat_race(id),
                 confirmed_ally: id == b.owner || diplomacy.confirmed(b.owner, id) == Relation::Ally,
-                eliminated: sim.victory.is_eliminated(id),
+                eliminated: sim.is_eliminated(id),
             }))
         })
     {
@@ -750,9 +748,9 @@ mod tests {
         sim.set_relation(P1, P0, Relation::Enemy);
         check(&sim, false);
         sim.set_relation(P1, P0, Relation::Ally);
-        sim.victory.eliminate(P0, &mut Vec::new());
+        sim.objectives.eliminate(P0, &mut Vec::new());
         check(&sim, false);
-        sim.collect_latinum = crate::victory::CollectLatinum::new(Fixed::ONE);
+        sim.objectives.set_latinum_goal(Fixed::ONE);
         check(&sim, true);
     }
 

@@ -429,34 +429,8 @@ fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions, map: &MapDef
     if sim.content.as_deref().and_then(|db| crate::ai_handicap::unit_cost(db, options)) != sim.economy.unit_cost() {
         return bad("the unit cost modifier differs");
     }
-    let a1_diplomacy = options.armada_one_diplomacy.filter(|_| sim.armada1());
-    if a1_diplomacy != sim.victory.armada_one.map(|mode| mode.mode) {
-        return bad("the Armada I multiplayer diplomacy mode differs");
-    }
-    let goal = match map.objective {
-        sta_content::MapObjective::CollectLatinum { goal }
-            if goal > sta_core::Fixed::ZERO && sim.content.as_ref().is_some_and(|db| db.profile() == Profile::Sta2Classic) => Some(goal),
-        _ => None,
-    };
-    if goal != sim.collect_latinum.as_ref().map(|mode| mode.goal) {
-        return bad("the map's Latinum goal differs");
-    }
-    if map.objective != sta_content::MapObjective::CaptureTheFlag && !sim.match_flags.is_empty() {
-        return bad("the map has no Capture the Flag rule");
-    }
-    if map.objective != sta_content::MapObjective::ColonizePlanets && sim.planet_majority.is_some() {
-        return bad("the map has no Colonize Planets rule");
-    }
-    if map.objective != sta_content::MapObjective::DefendPlanet && !sim.defended_planets.is_empty() {
-        return bad("the map has no Defend Planet rule");
-    }
-    let duration = match map.objective {
-        sta_content::MapObjective::Assault { duration, .. }
-            if sim.content.as_ref().is_some_and(|db| db.profile() == Profile::Sta2Classic) => Some(duration),
-        _ => None,
-    };
-    if duration != sim.assault.as_ref().map(|mode| mode.duration) {
-        return bad("the map's Assault deadline differs");
+    if let Some(why) = sim.recorded_mode_mismatch(options, map) {
+        return bad(why);
     }
     Ok(())
 }

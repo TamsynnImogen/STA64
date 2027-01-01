@@ -1645,7 +1645,7 @@ impl Sim {
                 .get(effect.target)
                 .is_some_and(|u| u.owner == controller) =>
             {
-                let owner = if self.victory.is_eliminated(previous) {
+                let owner = if self.is_eliminated(previous) {
                     NEUTRAL
                 } else {
                     previous
