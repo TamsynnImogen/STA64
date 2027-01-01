@@ -572,6 +572,10 @@ fn keep_station_copies(
         if let Some(progress) = c.spot.progress {
             e.insert(ConstructionPreview(progress.to_f32().clamp(0.0, 1.0)));
         }
+        if let Some(look) = c.assimilated {
+            // The race it had when last seen: a captured station's class does not say it.
+            e.insert(assimilated::Assimilated(look));
+        }
         copies.entities.insert(c.id, e.id());
         copies.memory.keep(c.id, c.spot);
     }
@@ -783,6 +787,7 @@ pub fn attach_models(
     pending: Query<(Entity, &NeedsModel, &TeamColour, Option<&UnitOwner>, Option<&SimEntity>, Option<&crate::render::construction::ConstructionPreview>, Option<&crate::render::build_visuals::BuildVisual>, Option<&MarkColour>,
         Has<crate::render::station_copies::StationCopy>,
         Has<crate::render::unbuild::Unbuild>, Option<&crate::render::replaced::FractionModel>,
+        Option<&assimilated::Assimilated>,
     )>,
     mut moons: ResMut<crate::render::moons::MoonVariants>,
     mut silhouettes: Option<ResMut<crate::render::strategic::Silhouettes>>,
@@ -799,7 +804,7 @@ pub fn attach_models(
     device: Option<Res<RenderDevice>>,
 ) {
     let formats = device.map(|d| CompressedImageFormats::from_features(d.features())).unwrap_or(CompressedImageFormats::BC);
-    for (e, need, team, owner, sim, preview, build_visual, mark, station_copy, unbuild, fraction) in &pending {
+    for (e, need, team, owner, sim, preview, build_visual, mark, station_copy, unbuild, fraction, kept_look) in &pending {
         commands.entity(e).remove::<(NeedsModel, ShieldHull)>();
         let Some(def) = content.0.unit(need.0) else { continue;
         };
@@ -893,12 +898,13 @@ pub fn attach_models(
             model_scene::DamageNodes::LeftOut
         };
         // The assimilated look, on the class's own model only (`assimilated`): a unit of the sim by the race it has
-        // now, a picture of one by its class's. A unit drawn with another model (a disguise, a build visual) is
+        // now, a picture of one by its class's, a last-seen copy a load draws by the look it was saved with. A unit drawn with another model (a disguise, a build visual) is
         // drawn without the look, whatever its race. A planet or a background object never has it (read from the
         // executables, static), so it is never drawn anew for it either.
         let craft = !is_scenery_class(&def.class.0);
         let of_race = craft && sim
             .and_then(|unit| link.curr().unit(unit.0).map(|_| assimilated::unit_is_assimilated(link.curr(), &content.0, unit.0)))
+            .or_else(|| kept_look.filter(|_| station_copy).map(|look| look.0))
             .unwrap_or_else(|| assimilated::race_is_assimilated(&def.race));
         let borg = override_model.is_none() && of_race;
         if sim.is_some() && craft {
@@ -994,7 +1000,7 @@ pub fn attach_models(
             continue;
         }
         if let Some(unit) = sim && def.latinum_freighter.is_some() {
-            super::particles::attach_latinum_spray(ctx.commands, ctx.sprites, unit.0, &def.raw, &model.nodes, &stats.nodes);
+            super::particles::attach_latinum_spray(ctx.commands, ctx.sprites, unit.0, &def.raw, content.0.profile(), &model.nodes, &stats.nodes);
         }
         if (!partial || sim.is_some()) && let Some(overlay) = def.overlay_model.as_deref()
             && let Some(CachedUnitModel { model, path, .. }) = models.get(&vfs.0, overlay)
@@ -1024,7 +1030,7 @@ pub fn attach_models(
         if let Some(unit) = sim
             && content.0.profile() != sta_content::Profile::Sta1Classic
         {
-            swarm::attach(&mut ctx, &mut models, &vfs.0, &def.raw, &model, &stats, e, unit.0, partial);
+            swarm::attach(&mut ctx, &mut models, &vfs.0, &def.raw, content.0.profile(), &model, &stats, e, unit.0, partial);
         }
         let policy = models.appearance.entry(need.0).or_insert_with(|| {
             crate::render::appearance::ModelInstance::new(need.0, model.clone(), model_scale, def).policy
@@ -2383,8 +2389,10 @@ mod view_tests {
             hull: 0.25,
             systems: 0b101,
             crew: CrewState { share: 0.5, threshold: 0.4, derelict: true },
+            assimilated: None,
         };
-        let whole = record(7, "t_base", None);
+        // A captured station: the look it had is the save's, not its class's.
+        let whole = CopyRecord { assimilated: Some(true), ..record(7, "t_base", None) };
         let half = record(8, "t_base", Some(Fixed::from_f64(0.5)));
         let ship = record(9, "t_ship", None);
         app.insert_resource(ContentRes(Arc::new(db.clone())));
@@ -2398,6 +2406,10 @@ mod view_tests {
         let mut drawn: Vec<_> = q.iter(app.world()).map(|(c, o, h, p)| (c.0.0, o.0, h.0, p.map(|p| p.0))).collect();
         drawn.sort_by_key(|d| d.0);
         assert_eq!(drawn, [(7, PlayerId(2), 0.25, None), (8, PlayerId(2), 0.25, Some(0.5))], "stations only");
+        let mut looks = app.world_mut().query::<(&StationCopy, Option<&assimilated::Assimilated>)>();
+        let mut looks: Vec<_> = looks.iter(app.world()).map(|(c, look)| (c.0.0, look.copied())).collect();
+        looks.sort_by_key(|l| l.0);
+        assert_eq!(looks, [(7, Some(assimilated::Assimilated(true))), (8, None)], "the look a save had");
         assert_eq!(saved(&mut app), [whole, half]);
     }
 

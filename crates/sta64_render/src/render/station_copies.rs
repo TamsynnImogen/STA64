@@ -21,7 +21,7 @@
 //! from, so it is client state, rebuilt each update from the sim's view and the client's fog grid, never fed back into
 //! the sim or the mission scripts. A replay drawn through the same seat's eyes makes the same copies. A saved game
 //! carries the copies in the client's record, as the originals save them (read from the executables, static):
-//! [`SavedCopies`] reads them, [`StationCopies::import`] puts them back. The stations in sight at the save are not in
+//! [`SavedCopies`] reads them, [`StationCopies::import`] puts them back, with the assimilated look each had. The stations in sight at the save are not in
 //! it: the first update after the load sees them again.
 
 use std::collections::BTreeMap;
@@ -126,6 +126,9 @@ pub struct CopyRecord {
     pub hull: f32,
     pub systems: u8,
     pub crew: CrewState,
+    /// Whether it was drawn with the assimilated look (`units::assimilated`): the race a captured station had when it
+    /// was last seen, which its class does not say. `None`: as its class's race has it.
+    pub assimilated: Option<bool>,
 }
 
 /// The copies a save writes.
@@ -133,7 +136,7 @@ pub struct CopyRecord {
 #[allow(clippy::type_complexity)]
 pub struct SavedCopies<'w, 's> {
     copies: Option<Res<'w, StationCopies>>,
-    drawn: Query<'w, 's, (&'static Transform, Option<&'static HullShare>, Option<&'static SystemsOff>, Option<&'static CrewState>)>,
+    drawn: Query<'w, 's, (&'static Transform, Option<&'static HullShare>, Option<&'static SystemsOff>, Option<&'static CrewState>, Option<&'static crate::render::units::assimilated::Assimilated>)>,
 }
 
 impl SavedCopies<'_, '_> {
@@ -147,7 +150,7 @@ impl SavedCopies<'_, '_> {
             .memory
             .copies()
             .filter_map(|(id, spot)| {
-                let (at, hull, systems, crew) = self.drawn.get(*copies.entities.get(&id)?).ok()?;
+                let (at, hull, systems, crew, look) = self.drawn.get(*copies.entities.get(&id)?).ok()?;
                 Some(CopyRecord {
                     id,
                     spot,
@@ -156,6 +159,7 @@ impl SavedCopies<'_, '_> {
                     hull: hull.map_or(1.0, |h| h.0),
                     systems: systems.map_or(0, |s| s.0),
                     crew: crew.copied().unwrap_or_default(),
+                    assimilated: look.map(|look| look.0),
                 })
             })
             .collect()

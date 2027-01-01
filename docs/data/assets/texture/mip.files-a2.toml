@@ -4,6 +4,6 @@ code = ["crates/sta_assets/src/lib.rs"]
 
 [support]
 status = "partial"
-note = "Read in the Armada II family, each level through the mod layers on its own, as in the originals; STA64's own mods use the same names, at exactly half the size. Below the last authored level STA64 generates smaller ones, where the original has none (todo). The levels of a bump map are generated, not read (todo)."
+note = "Read in the Armada II family, each level through the mod layers on its own, as in the originals; STA64's own mods use the same names, at exactly half the size. The level files of a bump map are read the same way and each is turned into a normal map on its own. Below the last authored level STA64 generates smaller ones, where the original has none (todo)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -139,6 +139,23 @@ pub fn fires_from_listed_nodes(profile: Profile) -> bool {
     }
 }
 
+/// The node an attachment point named `name` is in a model with several nodes of that name: a
+/// weapon, build, dock, repair or aim point.
+pub fn attachment_node(sod: &a2fmt::sod::Sod, name: &str, profile: Profile) -> Option<usize> {
+    if last_of_a_name(profile) { sod.find_last(name) } else { sod.find(name) }
+}
+
+/// Whether, of several nodes of one name in a model, the last in the file is the attachment
+/// point (else the first). The rules and what is drawn at a point both follow it.
+pub fn last_of_a_name(profile: Profile) -> bool {
+    match profile {
+        // The games search a model's nodes newest first (read from the executables, static).
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Ours: the first.
+        Profile::Native => false,
+    }
+}
+
 /// Whether `hullTargetHardpoints` and `criticalTargetHardpoints` aim anything in `profile`.
 pub fn hull_keys_aim(profile: Profile) -> bool {
     matches!(profile, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 | Profile::Native)

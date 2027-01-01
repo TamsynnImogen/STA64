@@ -603,7 +603,9 @@ specialEnergyCost = 15
 ## Firing nodes
 
 In Armada II and Fleet Operations each shot leaves from one node of its weapon's
-`weaponHardpoints#` list. Names the model does not have are dropped. Of the
+`weaponHardpoints#` list. Names the model does not have are dropped; where a
+model has two nodes of one name, the last in the file is the point (in a mod of
+STA64's own the first). Of the
 rest, a node is usable when no planet lies across the line from the node to the
 target's centre; the shot leaves from the usable node nearest the target's
 centre, the first listed winning a tie. That node is where the shot starts,

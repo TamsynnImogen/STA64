@@ -265,9 +265,9 @@ mod tests {
         let model = sod(vec![node("hull", Some(2), [0.0; 3], mesh(&[[0.0, -10.0, 0.0], [4.0, 30.0, 0.0]])), up, node("base", None, [0.0; 3], mesh(&[]))]);
         assert_eq!(centre_height(&model, 2.0, &mut |_: &str| None), 20.0);
         let yard = UnitDef::new("test_yard", "shipyard");
-        assert_eq!(crate::launch::build_rise(&yard, &model), Fixed::ONE);
+        assert_eq!(crate::launch::build_rise(&yard, &model, crate::Profile::Sta2Classic), Fixed::ONE);
         let level = sod(vec![node("hp01", Some(1), [0.0; 3], mesh(&[])), node("base", None, [0.0; 3], mesh(&[]))]);
-        assert_eq!(crate::launch::build_rise(&yard, &level), Fixed::ZERO);
+        assert_eq!(crate::launch::build_rise(&yard, &level, crate::Profile::Sta2Classic), Fixed::ZERO);
         assert_eq!(centre_height(&level, 1.0, &mut |_: &str| None), 0.0, "no points");
     }
 

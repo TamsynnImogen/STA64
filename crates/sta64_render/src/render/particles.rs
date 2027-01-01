@@ -129,12 +129,13 @@ pub(super) fn attach_latinum_spray(
     sprites: &SpriteTable,
     unit: sta_sim::EntityId,
     odf: &sta_odf::Odf,
+    profile: sta_content::Profile,
     nodes: &[sta_assets::model::Node],
     entities: &[Option<Entity>],
 ) {
     let key = |name| odf.str(name).map(str::trim).filter(|s| !s.is_empty());
     let Some(point) = key("latinum_spray_hardpoint") else { return };
-    let Some(index) = nodes.iter().position(|n| n.name.eq_ignore_ascii_case(point)) else { return };
+    let Some(index) = super::named_node::index(profile, nodes, point) else { return };
     let Some(&Some(parent)) = entities.get(index) else { return };
     let Some(tpl) = key("latinum_spray_emitter").and_then(|name| Template::new(sprites, name)) else { return };
     // Keep this emitter's particle list separate from the ship's damage emitters.
@@ -530,7 +531,7 @@ mod tests {
         ] {
             let file = format!("latinum_spray_hardpoint = \"{point}\"\nlatinum_spray_emitter = \"{emitter}\"\n");
             let odf = sta_odf::resolve("test", &mut |_| Some(file.clone())).unwrap();
-            attach_latinum_spray(&mut world.commands(), &sprites, sta_sim::EntityId(8), &odf, &nodes, &[Some(root), Some(vent), None]);
+            attach_latinum_spray(&mut world.commands(), &sprites, sta_sim::EntityId(8), &odf, sta_content::Profile::Fo4, &nodes, &[Some(root), Some(vent), None]);
             world.flush();
             assert_eq!(world.query::<&LatinumSpray>().iter(&world).count(), count);
         }
