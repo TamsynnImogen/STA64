@@ -14,6 +14,8 @@
 //! Orders read Stop and Formation from here too. In the Armada II family the install's input map gives the stop key
 //! (`input::input_map::StopControls`) until the player rebinds it.
 
+mod rules;
+
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
@@ -180,11 +182,32 @@ impl KeyBindings {
             (Guard, Sta1Classic, [KeyG]) => &[KeyU],
             (Search, Sta1Classic, [KeyK]) => &[KeyD],
             (Decommission, Sta1Classic, [Delete]) => &[KeyD],
-            (SelectNextShip, Sta1Classic, [BracketLeft]) => &[KeyN],
-            (SelectNextShip, Fo4 | FleetOps4, [BracketLeft]) => &[KeyW],
+            (SelectNextShip, _, [BracketLeft]) => rules::next_ship(profile),
+            (Stop, ..) => self.stop_keys(profile),
             (ToggleTactical, Sta1Classic, [CapsLock]) => &[KeyZ],
             _ => keys,
         }
+    }
+
+    /// The stop keys: one of the two default keys the player gives another action leaves Stop, while Stop has the other
+    /// (the settings are shared across installs, and most take Stop's key from their input map).
+    pub fn stop_keys(&self, profile: Profile) -> &[KeyCode] {
+        let keys = self.keys(Action::Stop);
+        let [first, second] = keys else { return keys };
+        if self.rebound(Action::Stop) {
+            return keys;
+        }
+        let taken = |key: &KeyCode| Action::ALL.into_iter().any(|a| a != Action::Stop && chord_kind(a, profile) <= 1 && self.game_keys(a, profile).contains(key));
+        match (taken(first), taken(second)) {
+            (true, false) => &keys[1..],
+            (false, true) => &keys[..1],
+            _ => keys,
+        }
+    }
+
+    /// The stop keys where no game is asked, as on the Controls page: those of STA64's own content.
+    pub fn own_stop_keys(&self) -> &[KeyCode] {
+        self.stop_keys(rules::NO_GAME)
     }
 
     pub fn game_just_pressed(&self, action: Action, profile: Profile, keys: &ButtonInput<KeyCode>) -> bool {
@@ -344,8 +367,9 @@ fn parse_key(s: &str) -> Option<KeyCode> {
     CANDIDATES.iter().copied().find(|k| format!("{k:?}") == s)
 }
 
-/// The keys that press an item of the selected producers this frame (Armada II family; `ui::hud::build_hotkeys`, which
-/// sets it before every `Update`). STA64's own fixed keys (formations, selection, the build page, F7 to F11) yield to
+/// The keys that press an item of the selected producers this frame (`ui::hud::build_hotkeys`, which
+/// sets it before every `Update`). STA64's own fixed keys (formations, selection, groups, the camera, the strategic
+/// icons, the build page, F7 to F11) yield to
 /// it; a key the player bound under Controls is never in it.
 #[derive(Resource, Default, Debug, Clone, PartialEq)]
 pub struct BuildKeys(pub Vec<KeyCode>);
@@ -357,7 +381,7 @@ impl BuildKeys {
     }
 }
 
-/// STA64's own function keys (F7 to F11), which yield to a selected producer's items ([`BuildKeys`]).
+/// STA64's own fixed keys (F7 to F11, the camera's reset, the strategic icons'), which yield to a selected producer's items ([`BuildKeys`]).
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct FunctionKeys<'w> {
     keys: Option<Res<'w, ButtonInput<KeyCode>>>,
@@ -378,10 +402,41 @@ mod tests {
     fn match_defaults_leave_each_shortcut_a_single_owner() {
         assert_eq!(KeyBindings::default().conflict(), None);
         let mut bindings = KeyBindings::default();
+        bindings.rebind(Action::Stop, KeyCode::KeyS);
         bindings.rebind(Action::Repair, KeyCode::KeyS);
         assert!(matches!(bindings.conflict(), Some((Action::Repair, Some(Action::Stop), _))));
         bindings.rebind(Action::Repair, KeyCode::F7);
         assert!(matches!(bindings.conflict(), Some((Action::Repair, None, _))));
+    }
+
+    /// Space or S given to another action leaves Stop with the other one; both given away is a conflict.
+    #[test]
+    fn stop_gives_up_one_default_key_but_not_both() {
+        for (given, left) in [(KeyCode::Space, KeyCode::KeyS), (KeyCode::KeyS, KeyCode::Space)] {
+            let mut bindings = KeyBindings::default();
+            bindings.rebind(Action::SelectType, given);
+            assert_eq!(bindings.conflict(), None, "{given:?}");
+            assert!(!bindings.rebound(Action::Stop));
+            for profile in PROFILES {
+                assert_eq!(bindings.game_keys(Action::Stop, profile), [left], "{profile:?}");
+            }
+            bindings.rebind(Action::BuildMenu, left);
+            assert!(bindings.conflict().is_some_and(|(a, b, _)| a == Action::Stop || b == Some(Action::Stop)), "{given:?}");
+        }
+        assert_eq!(KeyBindings::default().game_keys(Action::Stop, Profile::Sta1Classic), [KeyCode::KeyS, KeyCode::Space]);
+    }
+
+    /// The next ship is on W in Roots alone (read from data).
+    #[test]
+    fn the_next_ship_key_per_game() {
+        for profile in PROFILES {
+            let key = match profile {
+                Profile::Fo4 => KeyCode::KeyW,
+                Profile::Sta1Classic => KeyCode::KeyN,
+                Profile::Native | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => KeyCode::BracketLeft,
+            };
+            assert_eq!(KeyBindings::default().game_keys(Action::SelectNextShip, profile), [key], "{profile:?}");
+        }
     }
 
     #[test]

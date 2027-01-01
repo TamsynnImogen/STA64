@@ -418,6 +418,13 @@ fn a_column_takes_one_event_per_seat_and_only_when_the_snapshot_is_late_enough()
 }
 
 #[test]
+fn a_column_without_strength_takes_its_events_and_loses_their_icons() {
+    // Fifty columns without strength, fifty with; 51 colonisations and one battle are due from the first.
+    let icons = timeline::icons(area(), &[10, 20], &[vec![0], vec![1]], &[vec![1; 51]], &[vec![1]]);
+    assert_eq!(icons.iter().map(|i| (i.battle, i.rect.x + 40 + 26 - 40)).collect::<Vec<_>>(), [(false, 50)]);
+}
+
+#[test]
 fn battle_icons_of_a_seat_are_kept_only_when_more_than_ten_pixels_apart() {
     // One snapshot; battles are all due at once, one per column from column 0.
     let battles: Vec<u64> = vec![1; 30];

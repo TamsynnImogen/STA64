@@ -67,7 +67,7 @@ fn a_match_shows_chat_and_the_games_lines_and_nothing_else() {
     chat(&mut app, 2, "Ada", "hello");
     chat(&mut app, 1, "Bob", "hello yourself");
     app.world_mut().write_message(Notice::new(Severity::Warn, "Ada lost the connection").in_match(LineOf::Player(PlayerId(2))));
-    app.world_mut().write_message(EventShown { at: sta_sim::Vec3::ZERO, show: EventShow { text: Some("An event".into()), marker: None } });
+    app.world_mut().write_message(EventShown { at: None, show: EventShow { text: Some("An event".into()), marker: None } });
     // STA64's own: a ship is finished, and any other notice.
     let id = sta_sim::EntityId(1);
     app.world_mut().write_message(SimMsg(SimEvent::Built { builder: id, id }));

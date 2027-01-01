@@ -488,6 +488,21 @@ fn stop_on_a_yard_refunds_the_queue() {
     assert!(sim.production.queue(yard).is_empty());
 }
 
+/// The palette's stop on a producer: the build in work ends by its cancel, the rest of the queue goes on.
+#[test]
+fn a_stop_that_keeps_the_queue_touches_no_build() {
+    let mut sim = game(true);
+    let yard = spawn(&mut sim, "fx_yard", v(0, 0));
+    fund(&mut sim, 1000);
+    build(&mut sim, yard, "fx_cruiser", None);
+    build(&mut sim, yard, "fx_frigate", None);
+    run(&mut sim, 50, &mut Vec::new());
+    let (queue, left) = (sim.production.queue(yard), dilithium(&sim));
+    let out = sim.step(&[cmd(P0, 9, CommandKind::Order(Order::StopKeepingQueue { units: vec![yard] }))]);
+    assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. } | SimEvent::BuildCancelled { .. })), "{:?}", out.events);
+    assert_eq!((sim.production.queue(yard).len(), dilithium(&sim)), (queue.len(), left));
+}
+
 #[test]
 fn another_players_yard_cannot_be_ordered() {
     let mut sim = game(true);

@@ -1004,7 +1004,7 @@ fn setup(mut commands: Commands) {
 /// Camera distance a skirmish opens at, over the player's start.
 const START_DIST: f32 = 2500.0;
 
-pub(crate) fn input(keys: Res<ButtonInput<KeyCode>>, mut browser: ResMut<MapBrowser>, mut orbit: Query<&mut Orbit>, skirmish: Option<Res<crate::game::SkirmishCfg>>, instant: Option<Res<ActiveMatch>>, editor_map: Option<Res<crate::shared::run::AuthoringRun>>, seat: Option<Res<MapSeat>>) {
+pub(crate) fn input(keys: Res<ButtonInput<KeyCode>>, fixed: crate::shared::keys::FunctionKeys, mut browser: ResMut<MapBrowser>, mut orbit: Query<&mut Orbit>, skirmish: Option<Res<crate::game::SkirmishCfg>>, instant: Option<Res<ActiveMatch>>, editor_map: Option<Res<crate::shared::run::AuthoringRun>>, seat: Option<Res<MapSeat>>) {
     let n = browser.maps.len() as isize;
     if n == 0 {
         return;
@@ -1026,7 +1026,7 @@ pub(crate) fn input(keys: Res<ButtonInput<KeyCode>>, mut browser: ResMut<MapBrow
         browser.dirty = true;
     }
     let reset = if browsing { KeyCode::KeyR } else { KeyCode::Home };
-    if crate::shared::keys::plain_modifiers(&keys) && keys.just_pressed(reset) {
+    if crate::shared::keys::plain_modifiers(&keys) && fixed.just_pressed(reset) {
         for mut o in &mut orbit {
             (o.focus, o.dist) = o.home;
         }
@@ -1050,13 +1050,22 @@ fn radar_click(
 }
 
 /// The camera's view on the map plane for the radar: where its four screen corners
-/// look at ground level (sim x, z). A corner above the horizon goes far along its ray.
+/// look at ground level (sim x, z). A corner above the horizon goes far along its ray. The tactical camera is told by
+/// its point and its place instead.
 fn radar_camera(
     camera: Query<(&Camera, &GlobalTransform), MainCamera>,
     limits: Res<CameraLimits>,
+    tactical: Option<Res<crate::shared::camera::TacticalView>>,
+    script: Option<Res<crate::shared::camera::CinematicCamera>>,
     feed: Option<ResMut<crate::ui::radar::RadarFeed>>,
 ) {
     let (Some(mut feed), Ok((cam, gt))) = (feed, camera.single()) else { return };
+    let flat = |p: Vec3| Vec2::new(p.x, -p.z);
+    let scripted = script.is_some_and(|c| c.locked);
+    if let Some(shot) = tactical.as_ref().filter(|_| !scripted).and_then(|t| t.shot.as_ref()) {
+        feed.camera = Some(crate::ui::radar::CameraOutline::Tactical { pivot: flat(shot.focus), eye: flat(gt.translation()) });
+        return;
+    }
     let Some(size) = cam.logical_viewport_size() else { return };
     let far = limits.max_dist.min(1e6) * 3.0;
     let corners = [Vec2::ZERO, Vec2::new(size.x, 0.0), size, Vec2::new(0.0, size.y)];
@@ -1065,10 +1074,9 @@ fn radar_camera(
         let Ok(ray) = cam.viewport_to_world(gt, c) else { return };
         let (p, d) = (ray.origin, *ray.direction);
         let t = if d.y < -1e-3 { (-p.y / d.y).min(far) } else { far };
-        let hit = p + d * t;
-        *o = Vec2::new(hit.x, -hit.z);
+        *o = flat(p + d * t);
     }
-    feed.camera = Some(out);
+    feed.camera = Some(crate::ui::radar::CameraOutline::Footprint(out));
 }
 
 /// The window edges and camera keys move the focus over the map plane.

@@ -22,6 +22,8 @@ sources:
   - crates/sta64_ui/src/ui/cursor.rs
   - crates/sta64_ui/src/ui/hud/stock/commands.rs
   - crates/sta64_ui/src/ui/hud/button_border.rs
+  - crates/sta64_ui/src/ui/radar.rs
+  - crates/sta64_ui/src/ui/radar_repair.rs
   - crates/sta64_ui/src/ui/hud/button_face.rs
   - crates/sta64_ui/src/ui/hud/recharge_fill.rs
   - crates/sta64_ui/src/ui/hud/stock/buttons.rs
@@ -518,6 +520,17 @@ colorActive    = 1 1 1
 colorDisabled  = 0.6 0.2 0.2
 ```
 
+The two filter buttons of the minimap have a border picture like the button
+panel's: the interface config names it with `minimapShipFilterBorder` and
+`minimapStationFilterBorder`, and without them it is the standard border
+(Armada II family).
+
+Fleet Operations 4 and Roots mark repairs on the minimap: a green line joins
+each selected craft that is on its way to a yard to that yard, and meanwhile the
+sprite `map_repairyard` stands on every yard that would take it. A mod can
+define that sprite in its sprite table; its rectangle is its size on the
+minimap's grid of 128 units.
+
 A shared file that leaves one of the five out keeps the engine's own colour
 for that state: a grey that is darkest when disabled and rises through normal,
 mouse over and active to the picture as drawn when pressed. A file with no
@@ -625,10 +638,10 @@ producer works on, refunded, or the first in its queue when it works on none.
 The rest of the queue goes on, and a construction ship drops its build and
 stops. Its key cancels at every selected producer, whatever menu is open; its
 button cancels at the producer whose build menu is shown, and is greyed while
-no selected producer has a build. A cancel closes the build menu, unless the
+no selected producer has a build. A cancel closes the open menu, unless the
 first selected producer had more than one build queued. When the input map puts cancel on the same
-key as stop, a producer with a build takes the cancel and everything
-else selected stops. In Armada I the Cancel button empties the whole queue.
+key as stop, a producer with a build loses that one build and stops with
+everything else selected. In Armada I the Cancel button empties the whole queue.
 
 #### The input map
 
@@ -684,11 +697,18 @@ An install without an input map keeps STA64's own order keys for those labels.
 
 The stop command's pair works the same way: the map's key stops, and STA64's
 own stop keys (S and Space) do nothing. If the map gives the pair no key STA64
-can press, or there is no map, S and Space stop as in Armada I. The stop
-command, by key or button, needs one selected unit with the command's `source`
-flags; every own selected unit then stops, and a producer loses only its
-current build. The Controls page shows the map's key for Stop until the player
-types another one; "Reset keys" goes back to the map's key.
+can press, or there is no map, S and Space give the same command. The stop
+command, by its button or whichever key gives it, needs one selected unit with
+the command's `source` flags; every own selected unit then stops, and a producer
+loses only its current build.
+
+The Controls page shows the map's key for every order your table and map give
+one, until the player types another; "Reset keys" goes back to the map's keys.
+It refuses a key for another action that the map gives an order, and tells the
+player when a key also fires a special weapon.
+
+A command closes the palette's open menu, whether by key or by button. The alert
+and autonomy commands and the buy, sell and recycle commands leave it open.
 
 #### Build keys
 
@@ -727,11 +747,29 @@ bc_my_ship {
   keys.
 
 A key the player chose under Controls wins over an item's. STA64's own fixed
-keys (formations, selection, the build page, F7 to F11) do nothing on a key
+keys (formations, selection, groups, the camera's reset and view switch, the
+strategic icons, the build page, F7 to F11) do nothing on a key
 that presses an item of the selected producer. STA64 reads these controls only
 while the stock HUD shows the install's palette. Where no input map is loaded,
 a `hotkeyLabel` such as `HOTKEY_F1` or `HOTKEY_U` gives the key while the build
-page is open. Armada I has none of these controls.
+page is open.
+
+Armada I has no `bc_` labels. There a class names its control itself: set
+`keymapLabel` in the item's ODF to a label of `Input.map`, with the same capital
+and small letters. Pressing the control builds the first item of the selected
+producer's build list with that label, if its button is not greyed, and starts
+the placement for a station. The original knows a fixed list of such labels;
+STA64 takes any label of the map.
+
+```text
+my_ship_key {
+	+ keyboard	<key>
+}
+```
+
+```ini
+keymapLabel = "my_ship_key"
+```
 
 #### Special-weapon keys
 
