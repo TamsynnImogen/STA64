@@ -1,4 +1,4 @@
-# PR #0: A mission's orders do what the original's do: every engine command, three-axis spins, special shots at unseen targets
+# PR #3038: A mission's orders do what the original's do: every engine command, three-axis spins, special shots at unseen targets
 
 Evidence grade: read from the executable, static. Profiles: Sta2Classic, Fo3, FleetOps4, Fo4.
 
