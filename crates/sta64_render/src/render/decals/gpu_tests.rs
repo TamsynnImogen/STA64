@@ -46,7 +46,6 @@ fn registry() -> sta_assets::Rgba {
             material: None,
             reference: None,
         }],
-
         blank: Default::default(),
     };
     text::rasterize(

@@ -274,16 +274,16 @@ fn entries_the_original_menu_has_take_the_installs_words() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("label.map"),
-        "other_screen {\n+ abort {Elsewhere}\n+ stats {Elsewhere}\n}\nescape_menu {\n+ abort {Mission verlassen}\n+ exit_to_windows {Spiel schlie\u{df}en}\n+ stats {Logbuch \u{f6}ffnen}\n}\n",
+        "other_screen {\n+ abort {Elsewhere}\n+ stats {Elsewhere}\n}\nescape_menu {\n+ abort {Blaue T\u{fc}r zu}\n+ exit_to_windows {Gr\u{fc}\u{df}e ans \u{d6}l}\n+ stats {F\u{fc}nf \u{c4}pfel}\n}\n",
     )
     .unwrap();
     let mut vfs = sta_vfs::Vfs::default();
     vfs.push_dir("authored".into(), dir.clone()).unwrap();
     let strings = crate::shared::i18n::Strings::load(&vfs, "english");
-    assert_eq!(exit_caption(Some(&strings), true), "Mission verlassen");
+    assert_eq!(exit_caption(Some(&strings), true), "Blaue T\u{fc}r zu");
     assert_eq!(exit_caption(Some(&strings), false), "Exit to main menu", "the original menu has no such entry outside a mission");
-    assert_eq!(quit_caption(Some(&strings)), "Spiel schlie\u{df}en");
-    assert_eq!(log_caption(Some(&strings)), "Logbuch \u{f6}ffnen");
+    assert_eq!(quit_caption(Some(&strings)), "Gr\u{fc}\u{df}e ans \u{d6}l");
+    assert_eq!(log_caption(Some(&strings)), "F\u{fc}nf \u{c4}pfel");
     assert_eq!((exit_caption(None, true), quit_caption(None), log_caption(None)), ("Exit to main menu".into(), "Quit to desktop".into(), "View Admiral’s Log".into()));
     let _ = std::fs::remove_dir_all(&dir);
 }

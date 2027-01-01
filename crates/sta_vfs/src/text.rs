@@ -22,3 +22,17 @@ pub fn decode_text(bytes: &[u8]) -> String {
             .collect(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::decode_text;
+
+    /// A byte order mark is dropped before the choice between UTF-8 and Windows-1252, so the first line of a
+    /// file saved with one still reads as written in either encoding.
+    #[test]
+    fn a_byte_order_mark_is_dropped_in_either_encoding() {
+        assert_eq!(decode_text("\u{feff}[mod]\nName=Gr\u{fc}n".as_bytes()), "[mod]\nName=Gr\u{fc}n");
+        assert_eq!(decode_text(b"\xef\xbb\xbf[mod]\nName=Gr\xfcn \x80"), "[mod]\nName=Gr\u{fc}n \u{20ac}");
+        assert_eq!(decode_text(b"Gr\xfcn"), "Gr\u{fc}n");
+    }
+}

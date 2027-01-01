@@ -233,8 +233,9 @@ impl SpriteFont {
         self.pages.get(page).and_then(|p| p.reference)
     }
 
-    /// Give every page the reference size `reference` (a font built in code).
-    pub fn set_reference(&mut self, reference: Option<[f32; 2]>) {
+    /// Give every page the reference size `reference` (a font built in a test).
+    #[cfg(test)]
+    pub(crate) fn set_reference(&mut self, reference: Option<[f32; 2]>) {
         for p in &mut self.pages {
             p.reference = reference;
         }
