@@ -592,6 +592,12 @@ the entry is there and its texture is not, STA64 uses the other table's entry
 of that name, and where that gives no picture either its plain button face (the
 original a white square). A mount or skin change invalidates cached art.
 
+Fleet Operations 3.x, 4 and Roots smooth sprites under `@tmaterial=interface`
+when they are scaled; Armada I and II draw them with hard pixels. Sprites under
+`font` or `nofilter` keep hard pixels in every game. A smoothed sprite takes in
+a little of the picture beside it on its sheet, so leave a pixel of the same
+colour (or of nothing) round each one.
+
 Button art is looked up by a sprite id with a `b_` prefix, one per command.
 A special weapon's button is `b_` plus the weapon ODF's file name, point defence and cloaks
 included; without that picture it shows the weapon's name as text. (Native content may leave the
@@ -943,8 +949,8 @@ role from the screen width, and each family has its own rule. Stock Armada II
 names a role set of font files per size and draws each at a scale that depends
 on its size; STA64 follows that rule. Fleet Operations 3.x, 4 and Roots replace
 it: their default text is set smaller, there is an extra smaller role with a font set of its own, each
-glyph texel covers exactly one screen pixel, and the choice between smooth and
-pixel-exact sampling is the opposite of Armada II's. In Roots the smaller role
+glyph texel covers exactly one screen pixel, and every size is sampled smooth
+(Armada II samples a font at its exact size pixel by pixel). In Roots the smaller role
 writes the ship's name on each icon of a group of up to 16 ships. Armada I has
 one font for all text and scales it with the screen; it loads `font` and
 `font_jag` and no other font file. STA64 follows that for the labels of the HUD;

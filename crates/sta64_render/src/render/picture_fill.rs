@@ -72,9 +72,10 @@ pub(super) fn art(
         return Some((held.handle.clone(), held.rect));
     }
     let candidates = ordered_sprites(names, cache.selected.as_ref(), cache.global.as_ref());
-    let Face { mut pixels, w, h } = candidates.iter().find_map(|sprite| Face::of(sprite, vfs, cache))?;
+    let (sprite, Face { mut pixels, w, h }) = candidates.iter().find_map(|sprite| Some((sprite, Face::of(sprite, vfs, cache)?)))?;
     composite(&mut pixels, w, h, fill);
-    let handle = images.add(face_image(pixels, w, h, sampling));
+    let filter = sampling_of(sprite, sampling, vfs, cache);
+    let handle = images.add(face_image(pixels, w, h, filter));
     let rect = Rect::new(0.0, 0.0, w as f32, h as f32);
     commands.entity(entity).insert(PictureFillArt { handle: handle.clone(), rect, key: (names.to_vec(), sampling, fill, cache.generation) });
     Some((handle, rect))

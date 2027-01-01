@@ -48,6 +48,8 @@ pub struct GuiSprites {
     selected: Option<SpriteTable>,
     global: Option<SpriteTable>,
     opaque_default_buttons: bool,
+    /// [`interface_is_smoothed`] of the mount, asked once per load.
+    interface_smoothed: Option<bool>,
     pages: HashMap<PageKey, Option<AtlasPage>>,
     /// Decoded, colour-keyed page pixels on the CPU, by texture and key colour: only the recharge fill reads them.
     cpu_pages: CpuPages,
@@ -270,9 +272,10 @@ fn recharge_art(
         return Some((held.handle.clone(), held.rect));
     }
     let candidates = ordered_sprites(names, cache.selected.as_ref(), cache.global.as_ref());
-    let Face { mut pixels, w, h } = candidates.iter().find_map(|sprite| Face::of(sprite, vfs, cache))?;
+    let (sprite, Face { mut pixels, w, h }) = candidates.iter().find_map(|sprite| Some((sprite, Face::of(sprite, vfs, cache)?)))?;
     sweep_composite(&mut pixels, w, h, k, f);
-    let handle = images.add(face_image(pixels, w, h, GuiImageSampling::Nearest));
+    let sampling = sampling_of(sprite, GuiImageSampling::Nearest, vfs, cache);
+    let handle = images.add(face_image(pixels, w, h, sampling));
     let rect = Rect::new(0.0, 0.0, w as f32, h as f32);
     commands.entity(entity).insert(RechargeArt { handle: handle.clone(), rect, key });
     Some((handle, rect))
@@ -308,7 +311,8 @@ pub enum GuiImageSource {
 }
 
 /// Texture filtering for one GUI picture. Buttons and ordinary pictures keep
-/// the existing crisp sampling unless a consumer explicitly opts in.
+/// the crisp sampling unless a consumer explicitly opts in or the game smooths
+/// the sprite's material ([`interface_is_smoothed`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum GuiImageSampling {
     #[default]
@@ -323,6 +327,30 @@ impl GuiImageSampling {
             Self::Linear => ImageSampler::linear(),
         }
     }
+}
+
+/// Whether the engine filters art under its built-in `interface` material linearly. `font` and `nofilter` stay
+/// unfiltered in every game.
+fn interface_is_smoothed(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        // The hooks change the material's filter (read from the hooks, static; seen in a frame of Roots).
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        Profile::Sta1Classic => false, // Read from the executable, static.
+        Profile::Sta2Classic => false, // Measured.
+        Profile::Native => false,      // Ours.
+    }
+}
+
+/// Whether `sprite` is drawn smoothed because of its material, whatever its user asked for.
+fn smoothed(sprite: &Sprite, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> bool {
+    sprite.material.eq_ignore_ascii_case("interface")
+        && *cache.interface_smoothed.get_or_insert_with(|| interface_is_smoothed(sta_content::Profile::detect(vfs)))
+}
+
+/// How `sprite` is filtered where its user asks for `asked`.
+pub(crate) fn sampling_of(sprite: &Sprite, asked: GuiImageSampling, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> GuiImageSampling {
+    if smoothed(sprite, vfs, cache) { GuiImageSampling::Linear } else { asked }
 }
 
 /// A static SPR picture. `names` are ordered prefix candidates; `frame` selects
@@ -450,10 +478,16 @@ fn page_tinted(
         Skip::Colour(c) => Some(c),
         Skip::Unset | Skip::Off => None,
     };
+    // Smoothed interface art is cut at the plain edges of its rectangle, as in the originals: an edge takes in some of
+    // the cell beside it, and at the edge of the page some of the opposite one (the former measured in Roots, the
+    // latter from the textures' repeat, read from the executable, static).
+    let smooth = smoothed(sprite, vfs, cache);
+    let sampling = if smooth { GuiImageSampling::Linear } else { sampling };
+    let wraps = |size| if smooth { [true; 2] } else { wrapped_axes(sprite, size) };
     let key = (sprite.texture.to_ascii_lowercase(), key_colour, opaque, sampling, tint.and_then(tint_key));
     if let Some(found) = cache.pages.get(&key) {
         let page = found.as_ref()?;
-        if let Some(handle) = page.handles.get(&wrapped_axes(sprite, page.size)) {
+        if let Some(handle) = page.handles.get(&wraps(page.size)) {
             return Some((handle.clone(), page.size));
         }
     }
@@ -513,7 +547,7 @@ fn page_tinted(
         if size.x == 0 || size.y == 0 {
             return None;
         }
-        let wrap = wrapped_axes(sprite, size);
+        let wrap = wraps(size);
         let sampler = image.sampler.get_or_init_descriptor();
         if wrap[0] {
             sampler.address_mode_u = ImageAddressMode::Repeat;
@@ -722,6 +756,7 @@ pub fn paint(
         sprites.resolved.clear();
         sprites.selected_path = selected_path.clone();
         sprites.opaque_default_buttons = opaque_default_buttons;
+        sprites.interface_smoothed = None;
         sprites.selected = mounted
             .as_ref()
             .and_then(|m| selected_path.as_deref().map(|p| read_table(&m.0, p)));
@@ -738,6 +773,7 @@ pub fn paint(
         sprites.cpu_pages.clear();
         sprites.generation = sprites.generation.wrapping_add(1);
         sprites.resolved.clear();
+        sprites.interface_smoothed = None;
         sprites.selected = None;
         sprites.global = None;
         sprites.loaded = false;
@@ -1220,6 +1256,47 @@ keyed atlas 0 0 2 1
         assert!(crop(&good, UVec2::ZERO).is_none());
         let page = sta_assets::Rgba { width: 1, height: 1, has_alpha: false, pixels: vec![0; 4] };
         assert!(Face::cut(&page, Rect::new(0., 0., 100_000., 100_000.)).is_none());
+    }
+
+    /// The Fleet Operations family filters art under `interface`; no other game and no other material is touched.
+    #[test]
+    fn interface_art_is_smoothed_in_the_fleet_operations_family_only() {
+        let root = std::env::temp_dir().join(format!("sta64-smoothed-art-{}", std::process::id()));
+        for (profile, smoothed) in [("fo3", true), ("fleetops4", true), ("fo4", true), ("sta1-classic", false), ("sta2-classic", false), ("native", false)] {
+            let _ = fs::remove_dir_all(&root);
+            let data = root.join("Data");
+            fs::create_dir_all(data.join("sprites")).unwrap();
+            fs::create_dir_all(data.join("textures/rgb")).unwrap();
+            fs::write(data.join("manifest.toml"), format!("profile = \"{profile}\"\n")).unwrap();
+            fs::write(data.join("sprites/gui_global.spr"), b"sprite_table\n@referenceWidth=4\n@referenceHeight=4\n@tmaterial=interface\nsoft page 0 0 2 2\n\
+                @tmaterial=font\nletters page 0 0 2 2\n@tmaterial=nofilter\nhard page 0 0 2 2\n").unwrap();
+            let mut tga = vec![0u8; 18];
+            (tga[2], tga[12], tga[14], tga[16]) = (2, 4, 4, 24);
+            tga.extend([90u8; 48]);
+            fs::write(data.join("textures/rgb/page.tga"), tga).unwrap();
+            let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
+            assert_eq!(sta_content::Profile::detect(&vfs), sta_content::Profile::from_name(profile).unwrap());
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins).init_resource::<Assets<Image>>().init_resource::<GuiSprites>().init_resource::<GuiSkin>()
+                .insert_resource(Mounted(vfs)).add_systems(Update, paint);
+            let button = app.world_mut().spawn((UiButton, WidgetState::Normal, GuiButton { names: vec!["soft".into()], keep_label: false }, Node::default())).id();
+            let filling = app.world_mut().spawn((UiButton, WidgetState::Normal, GuiButton { names: vec!["soft".into()], keep_label: false }, Node::default(),
+                DisplayTint { normal: [1.0; 3], hovered: [1.0; 3], pressed: [1.0; 3], active: [1.0; 3], disabled: [1.0; 3] }, RechargeFill(Some(0.5)))).id();
+            let [soft, letters, hard] = ["soft", "letters", "hard"].map(|name| app.world_mut().spawn((GuiImage::new(name), Node::default())).id());
+            let weapon = app.world_mut().spawn((GuiImage::new("soft"), Node::default(),
+                PictureFill(Some(picture_fill::Fill { part: picture_fill::FillPart::Left, share: 0.5, inside: [1.0; 3], outside: [0.5; 3] })))).id();
+            app.update();
+            let linear = |entity| {
+                let image = app.world().get::<ImageNode>(entity).unwrap().image.clone();
+                let mut sampler = app.world().resource::<Assets<Image>>().get(&image).unwrap().sampler.clone();
+                sampler.get_or_init_descriptor().mag_filter == bevy::image::ImageFilterMode::Linear
+            };
+            for (what, entity) in [("button", button), ("recharging button", filling), ("picture", soft), ("filled picture", weapon)] {
+                assert_eq!(linear(entity), smoothed, "{profile}: {what}");
+            }
+            assert!(!linear(letters) && !linear(hard), "{profile}: `font` and `nofilter`");
+        }
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
