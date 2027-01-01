@@ -64,11 +64,12 @@ fn _every_entity_field_has_a_section(e: &Entity) {
 
 /// Fails to compile when `Sim` gains a field: decide its section (or that it is
 /// not in the digest) here and in `Sim::digest`.
+/// `objectives` names its own fields in `victory::Objectives::hash_into`.
 fn _every_sim_field_is_decided(s: &Sim) {
     let Sim {
-        tick: _, clock: _, rng: _, units: _, labels: _, craft_names: _, players: _, ai_seats: _, plan_skips_tech: _, ai_levels: _, base_sites: _, script_order: _, mine_cast: _, idle_seats: _, scripted_mission: _, ai_team: _, content: _, directors_cut: _, match_warp_off: _, match_switches: _, map_depth: _, starts: _, map_objects: _, regions: _, a1_hero_flags: _,
+        tick: _, clock: _, rng: _, units: _, labels: _, craft_names: _, players: _, ai_seats: _, plan_skips_tech: _, ai_levels: _, base_sites: _, script_order: _, mine_cast: _, idle_seats: _, scripted_mission: _, ai_team: _, content: _, directors_cut: _, match_warp_off: _, match_switches: _, map_depth: _, starts: _, map_objects: _, regions: _,
         bounds: _, confinement: _, perception: _, events: _, weapons: _, movement: _, black_hole_drift: _, a1_maneuvers: _, a1_exploration: _, scout_plans: _, ship_upgrades: _, economy: _,
-        production: _, victory: _, collect_latinum: _, match_flags: _, planet_majority: _, defended_planets: _, assault: _, disabled_map_lights: _, specials: _, automatic_specials: _, threat_peaks: _, retreat_spots: _, autonomy: _, attack_modes: _, flyby_runs: _, ferengi: _, start_effects: _, replacements: _, warp_ins: _, ranks: _, fleet_ops4: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, owner_changes: _, appearance_factions: _, approach_warp: _, engagement: _, invalid_targets: _, enemy_of_all: _, last_special_beneficial: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, script_paused: _, held_orders: _, groups: _, dying: _, gone_objects: _, over_stations: _, death_rings: _, wormhole_links: _, region_states: _, wormhole_transit: _, belts: _, mine_arrays: _, script_objects: _, craft_systems: _, script_draw: _, last_races: _, game_speed_setting: _,
+        production: _, objectives: _, disabled_map_lights: _, specials: _, automatic_specials: _, threat_peaks: _, retreat_spots: _, autonomy: _, attack_modes: _, flyby_runs: _, ferengi: _, start_effects: _, replacements: _, warp_ins: _, ranks: _, fleet_ops4: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, owner_changes: _, appearance_factions: _, approach_warp: _, engagement: _, invalid_targets: _, enemy_of_all: _, last_special_beneficial: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, script_paused: _, held_orders: _, groups: _, dying: _, gone_objects: _, over_stations: _, death_rings: _, wormhole_links: _, region_states: _, wormhole_transit: _, belts: _, mine_arrays: _, script_objects: _, craft_systems: _, script_draw: _, last_races: _, game_speed_setting: _,
     } = s;
 }
 
@@ -137,21 +138,7 @@ impl Sim {
             h.u64(id.0 as u64);
             h.u64(owner.0 as u64);
         }
-        if !self.victory.is_empty() {
-            self.victory.hash_into(&mut h);
-        }
-        if let Some(mode) = &self.collect_latinum {
-            mode.hash_into(&mut h);
-        }
-        self.hash_match_flags(&mut h);
-        self.hash_a1_hero_flags(&mut h);
-        self.hash_defended_planets(&mut h);
-        if let Some(mode) = &self.assault {
-            mode.hash_into(&mut h);
-        }
-        if let Some(mode) = &self.planet_majority {
-            mode.hash_into(&mut h);
-        }
+        self.objectives.hash_into_roster(&mut h);
         // SIM-28: pending expiry and replacement of start helpers decide who
         // will exist, so they belong with the roster.
         if !self.start_effects.is_empty() {
@@ -438,8 +425,8 @@ impl Sim {
                 for (id, owner) in self.perception.iter() {
                     row(Some(id), "perceived owner", owner.0.to_string());
                 }
-                if !self.victory.is_empty() {
-                    row(None, "victory (hash)", block("victory", &|h| self.victory.hash_into(h)));
+                if !self.objectives.seats().is_empty() {
+                    row(None, "victory (hash)", block("victory", &|h| self.objectives.seats().hash_into(h)));
                 }
                 if !self.start_effects.is_empty() {
                     row(None, "start effects (hash)", block("start_effects", &|h| self.start_effects.hash_into(h)));
