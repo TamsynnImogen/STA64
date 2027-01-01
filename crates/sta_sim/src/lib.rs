@@ -1490,6 +1490,13 @@ impl Sim {
                 self.register_fleet_cloak(id);
                 self.register_fleet_perception(id);
                 self.take_class_label(id);
+                // A station is made when its weld ends (`Entity::is_unfinished`), its weapons with it.
+                if self.units.get(id).is_some_and(|unit| !unit.is_unfinished()) {
+                    self.register_lifecycle(id);
+                }
+            }
+            for &id in &completed.welds_done {
+                self.register_lifecycle(id);
             }
             // Apply producer settings after the class defaults.
             self.inherit_builder_ai(from, completed.free_units);

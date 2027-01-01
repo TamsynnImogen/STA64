@@ -2104,6 +2104,39 @@ mod tests {
         }
     }
 
+    /// What the tree withholds or does not list has no button in any tree form; one that waits for a requirement is
+    /// greyed until it stands.
+    #[test]
+    fn an_item_the_tree_does_not_offer_has_no_button() {
+        let xml = |frigate: &str| format!(r#"<techtree><object ODF="fx_yard"/><object ODF="fx_station"/><object ODF="fx_cruiser"/>{frigate}
+            <object ODF="fx_miner"><requirement><obj>fx_station</obj></requirement></object></techtree>"#);
+        let text = |frigate: &str| format!("fx_yard 0\nfx_station 0\nfx_cruiser 0\n{frigate}fx_miner 1 fx_station\n");
+        // The miner's cell: an XML tree packs the page.
+        let trees = [
+            ("t.xml", xml(""), 1),
+            ("t.xml", xml(r#"<object ODF="fx_frigate" buildPossible="0"/>"#), 1),
+            ("t.tt", text(""), 2),
+            ("t.tt", text("fx_frigate -1\n"), 2),
+        ];
+        for profile in sta_content::Profile::ALL {
+            for (name, tree, cell) in &trees {
+                let tree = TechTree::parse(name, tree).0;
+                let fake = availability_db(0, 2, AVAILABILITY_TREE, |u| u.build.availability.clear());
+                let mut b = ContentDb::builder().profile(profile).features(fake.features().clone());
+                for w in fake.weapons() { b = b.weapon(w.clone()); }
+                for u in fake.units() { b = b.unit(u.clone()); }
+                let db = b.tech_tree(tree).build().unwrap();
+                let mut f = feed_of(db.clone());
+                let look = |f: &HudFeed| build_items(f, builder(f).unwrap()).into_iter()
+                    .map(|i| (i.odf, i.slot, i.look == Look::Locked)).collect::<Vec<_>>();
+                let item = |odf: &str, slot, locked| (odf.to_owned(), slot, locked);
+                assert_eq!(look(&f), [item("fx_cruiser", 0, false), item("fx_miner", *cell, true)], "{profile:?} {name}");
+                Arc::make_mut(&mut f.view).units.push(unit(&db, 3, "fx_station", 1, 100.0, None));
+                assert_eq!(look(&f), [item("fx_cruiser", 0, false), item("fx_miner", *cell, false)], "{profile:?} {name}: the station stands");
+            }
+        }
+    }
+
     #[test]
     fn a_captured_yards_product_locks_and_unlocks_its_button_and_hotkey() {
         let db = availability_db(0, 2, AVAILABILITY_TREE, |u| {

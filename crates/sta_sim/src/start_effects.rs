@@ -225,7 +225,8 @@ impl Sim {
         }
     }
 
-    /// Schedule the lifecycle of a freshly spawned entity.
+    /// Schedule the lifecycle of a new object, whatever made it: the engine makes an object's weapons with the
+    /// object (read from the hooks, static). A welded station's starts when its weld ends.
     pub(crate) fn register_lifecycle(&mut self, id: EntityId) {
         let Some(db) = self.content.clone() else { return };
         let Some(u) = self.units.get(id) else { return };

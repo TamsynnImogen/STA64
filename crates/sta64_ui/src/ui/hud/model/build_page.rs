@@ -21,12 +21,10 @@ pub struct BuildItem {
     pub why: Option<String>,
     pub(super) requirements: Vec<Unmet>,
     /// The build cell it sits in, counted over the cells the page offers (the cancel and back
-    /// cells are not counted). Items follow each other, except that in a text tech tree an item
-    /// that cannot be built (withheld or not listed) leaves its own cell empty and the others
-    /// keep their positions (read from the executable, static, Armada I and II; the cell position
-    /// is the item's place in the builder's list, not compared with the original: interim).
-    /// Without a tree, with an XML tree, and for an item a requirement hides, items are packed
-    /// (as before; not compared with the original).
+    /// cells are not counted). An item that cannot be built (withheld or not listed) and one a
+    /// requirement hides have no button; the others move up (read from the executable and the
+    /// Fleet Operations hooks, static). INTERIM: in a text tech tree an item that cannot be built
+    /// leaves its cell empty and the others keep theirs.
     pub slot: usize,
 }
 
@@ -61,11 +59,11 @@ fn build_layout(feed: &HudFeed, builder: &UnitView) -> (Vec<BuildItem>, usize) {
         let poor = sta_sim::production::afford::resource_short(db, &feed.view, feed.player, u).is_some();
         let (mut look, mut why) = match avail {
             None | Some(Availability::Available) => (if poor { Look::Poor } else { Look::Ready }, None),
-            Some(Availability::Locked { hidden: true, .. }) => return None,
+            // No button, not a greyed one: what the tree withholds or does not list, and what an unmet requirement hides
+            // (read from the executables and the Fleet Operations hooks, static).
+            Some(Availability::Locked { hidden: true, .. } | Availability::Withheld | Availability::NotListed) => return None,
             Some(Availability::Locked { unmet, .. }) => (Look::Locked, Some(unmet.iter()
                 .map(|u| super::super::stock::tooltip_text::requirement(u, &str::to_owned)).collect::<Vec<_>>().join(", "))),
-            Some(Availability::Withheld) => (Look::Locked, Some("cannot be built".into())),
-            Some(Availability::NotListed) => (Look::Locked, Some("not in the tech tree".into())),
         };
         let requirements = match avail {
             Some(Availability::Locked { unmet, .. }) => unmet.iter().cloned().map(|u| name_requirement(db, &feed.texts, u)).collect(),
@@ -102,11 +100,6 @@ fn build_layout(feed: &HudFeed, builder: &UnitView) -> (Vec<BuildItem>, usize) {
             let availability = tree.zip(state.as_ref()).map(|(tree, state)| {
                 tree.availability_for_builder(db, &product.odf, &def.odf, state, false)
             });
-            if tree.is_some_and(|tree| tree.is_text())
-                && matches!(availability.as_ref(), Some(Availability::Withheld | Availability::NotListed))
-            {
-                continue;
-            }
             if let Some(button) = item(&product.odf, key, availability.as_ref(), slot) {
                 out.push(button);
             }
