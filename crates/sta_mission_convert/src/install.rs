@@ -393,9 +393,9 @@ fn mount_missions(vfs: &Vfs, only: &[String]) -> Vec<Mission> {
 /// What a run converts.
 #[derive(Debug, Clone, Default)]
 pub struct Options {
-    /// Only these missions (Armada II: a mission such as `a2_fed01`; Armada I: a map), compared in
-    /// lower case. Empty: every mission, and the run is a full one (it clears what an earlier run
-    /// wrote first).
+    /// Only these missions (Armada II: a mission such as `a2_fed01`, or a map that runs it;
+    /// Armada I: a map), compared in lower case. Empty: every mission, and the run is a full one
+    /// (it clears what an earlier run wrote first).
     pub only: Vec<String>,
     /// Armada I: also the DLL pairs no map names.
     pub include_unmapped: bool,

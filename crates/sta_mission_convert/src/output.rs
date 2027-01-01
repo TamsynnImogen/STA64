@@ -434,6 +434,19 @@ impl OutDir {
         r
     }
 
+    /// Removes the temporary files killed runs left behind, over an hour old (a run that is still
+    /// writing has younger ones); nothing else. [`wipe`](Self::wipe) does it too; this is for a
+    /// caller that only ever converts single missions.
+    pub fn tidy(&self) -> Result<(), String> {
+        self.check()?;
+        remove_old_temps(&self.root, Some(MANIFEST));
+        let mdir = self.missions();
+        if mdir.is_dir() {
+            remove_old_temps(&mdir, None);
+        }
+        Ok(())
+    }
+
     /// A full run: removes the files the manifest lists (regular files with the content written),
     /// and the leftover temporary files of a killed run; then the manifest lists what remains.
     pub fn wipe(&mut self) -> Result<(), String> {

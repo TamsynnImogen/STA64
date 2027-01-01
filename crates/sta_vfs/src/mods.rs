@@ -223,7 +223,7 @@ pub fn list_mods(data: &Path) -> Result<(Vec<ModInfo>, Vec<String>), VfsError> {
         archives.sort();
         if let Some(ini_path) = child_ci(&path, "info.ini") {
             match std::fs::read(&ini_path) {
-                Ok(b) => out.push(ModInfo::from_ini(folder, path, Ini::parse(&String::from_utf8_lossy(&b)), archives, None)),
+                Ok(b) => out.push(ModInfo::from_ini(folder, path, Ini::parse(&crate::text::decode_text(&b)), archives, None)),
                 Err(err) => notes.push(format!("{folder}: info.ini unreadable: {err}")),
             }
             continue;
@@ -236,7 +236,7 @@ pub fn list_mods(data: &Path) -> Result<(Vec<ModInfo>, Vec<String>), VfsError> {
                     if let Some(i) = sta.find("info.ini") {
                         match sta.read(i) {
                             Ok(b) => {
-                                found = Some((a.clone(), Ini::parse(&String::from_utf8_lossy(&b))));
+                                found = Some((a.clone(), Ini::parse(&crate::text::decode_text(&b))));
                                 break;
                             }
                             Err(err) => notes.push(format!("{folder}: {a}: info.ini: {err}")),
@@ -417,6 +417,20 @@ mod tests {
         assert_eq!((p.name.as_str(), p.info_from_archive.as_deref()), ("Upper", Some("B.sta")));
         let mounted = crate::Vfs::mount_install(&t.0, Some("Packed")).unwrap();
         assert_eq!(mounted.read("info.ini").unwrap().unwrap(), b"[mod]\nName=Upper\n", "the mount takes the same copy");
+    }
+
+    /// A mod's `info.ini` is a game text file: Windows-1252 unless it is valid UTF-8. Its name and description
+    /// keep their accented letters either way.
+    #[test]
+    fn mod_info_keeps_accented_letters_in_either_encoding() {
+        let t = tmp("accents");
+        let m = t.0.join("Data/Mods");
+        write(m.join("Old/info.ini"), b"[mod]\nName=Gr\xf6\xdfe \xe0 l'\xe9t\xe9\nDescription=Ma\xf1ana \x96 \xe5r\n");
+        write(m.join("New/info.ini"), "[mod]\nName=Größe à l'été\n".as_bytes());
+        let (mods, _) = list_mods(&t.0.join("Data")).unwrap();
+        let old = find_mod(&mods, "old").unwrap();
+        assert_eq!((old.name.as_str(), old.description.as_str()), ("Größe à l'été", "Mañana \u{2013} år"));
+        assert_eq!(find_mod(&mods, "new").unwrap().name, "Größe à l'été");
     }
 
     #[test]

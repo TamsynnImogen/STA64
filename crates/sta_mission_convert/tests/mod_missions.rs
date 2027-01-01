@@ -154,6 +154,9 @@ fn a_mods_missions_are_the_ones_its_mount_shows_named_by_the_maps_it_shows() {
     assert_eq!(child.active_mod(), Some("Child"));
     assert_eq!(found(&child, &[]), names(&[("one", &["alpha", "beta"]), ("two", &["gamma"])]));
     assert_eq!(found(&child, &["TWO"]), names(&[("two", &["gamma"])]), "--only selects by mission name, any case");
+    // and by a map that runs the mission, which is how the game names the mission a player starts
+    assert_eq!(found(&child, &["Beta"]), names(&[("one", &["alpha", "beta"])]), "--only selects by a map's name too");
+    assert!(found(&child, &["delta"]).is_empty());
     // a file one mod of the chain overrides is the overriding one
     write(s.root.join("Data/Mods/Child/missions/oneS.dsl"), b"the child's own one");
     let d = open(&s, "Child").discover(&Options::default()).unwrap();
