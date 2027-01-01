@@ -1,8 +1,8 @@
 feature = "sod.anim.trigger"
-what = "When the animation of a model runs: all its tracks loop, play once or rest together. A unit or map object rests unless its `animation` key or an event of its own plays them; an effect loops"
-code = ["crates/sta64_render/src/render/anim.rs", "crates/sta64_render/src/render/anim/rules.rs"]
+what = "When the animation of a model runs: all its tracks loop, play once forwards or backwards and hold, or rest together. A unit or map object rests unless its `animation` key or an event of its own plays them, and each event starts the play anew; an effect loops"
+code = ["crates/sta64_render/src/render/anim.rs", "crates/sta64_render/src/render/anim/motion.rs", "crates/sta64_render/src/render/anim/rules.rs"]
 
 [support]
 status = "partial"
-note = "The repeating tracks of a unit and of map scenery rest and follow the `animation` key, a dock and a yard's building. STA64 still sorts the tracks of a model into repeating and open-ended ones by a rule of its own: a shot or a build plays only the open-ended ones, where the original plays all."
+note = "All tracks of a unit, a map object or a picture of a class move together, in each game's way: by the `animation` key, a shot that animates its owner, a construction ship's workers, a yard's building, a dock, and while the model is under construction. Missing: a wormhole generator opening and closing its wormholes, in every game. Effects still play their open-ended tracks forward and back with a rest between, where the original loops them."
 verified = { A1 = "bench", A2 = "bench", FO3 = "exe", FO4 = "exe", Roots = "bench" }

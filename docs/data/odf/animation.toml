@@ -7,5 +7,5 @@ purpose = "Plays the model animation: none, once, looping, or once then freeze"
 
 [support]
 status = "yes"
-note = "Model animation switch: zero and three off, one plays once and holds, two loops, any other value leaves the model looping. Armada I is identical. Read in all five games. Off, a repeating track of a unit rests; only the rocks of an asteroid field loop whatever the key says."
+note = "Model animation switch: zero and three off, one plays once and holds, two loops, any other value leaves the model looping. Armada I reads the same values. Read in all five games. Every track of the model follows it. In Armada I the play starts when the object is made; in the other games it runs on the match's clock, so an object made later with one stands on its last key at once. An Armada I sensor station never loops: any value that is not off plays it once. Off, the model rests; only the rocks of an asteroid field loop whatever the key says. A placement ghost rests, and a model under construction holds its last key, whatever the key says."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

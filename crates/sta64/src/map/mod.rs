@@ -898,7 +898,7 @@ pub(crate) fn clear_match(
 /// (`units::sync_units` draws it anew once that changes). Returns whether to build it with that look: by its class's
 /// race, which a unit has at the start. A planet never has the look, whoever holds it (read from the executables,
 /// static), so it keeps the drawing the map made.
-fn dress_object(commands: &mut Commands, entity: Entity, under: Entity, is_unit: bool, profile: sta_content::Profile, def: &sta_content::UnitDef) -> bool {
+fn dress_object(commands: &mut Commands, entity: Entity, under: Entity, is_unit: bool, def: &sta_content::UnitDef) -> bool {
     use crate::render::units::assimilated::{Assimilated, race_is_assimilated};
     let craft = !crate::render::units::is_scenery_class(&def.class.0);
     let assimilated = craft && race_is_assimilated(&def.race);
@@ -906,7 +906,7 @@ fn dress_object(commands: &mut Commands, entity: Entity, under: Entity, is_unit:
         commands.entity(entity).insert(Assimilated(assimilated));
     }
     if under != entity || !is_unit {
-        commands.entity(under).insert(crate::render::anim::SceneryTracks::of(profile, def));
+        commands.entity(under).insert(crate::render::anim::SceneryTracks::of(def));
     }
     assimilated
 }
@@ -1887,7 +1887,7 @@ fn rebuild(
         // A resource rock's model turns on a pivot below the object, which `render::units::place` leaves alone. The
         // map's own orientation of the object (under the untilted map root) sets a background planet's spin axis.
         let under = crate::render::spin::scenery_pivot(ctx.commands, entity, &class, odf, crate::render::spin::object_key(o.entity_id, [o.transform[9], o.transform[10], o.transform[11]]), content.profile().is_armada2(), tf.rotation);
-        ctx.borg = dress_object(ctx.commands, entity, under, is_sim_object, content.profile(), def);
+        ctx.borg = dress_object(ctx.commands, entity, under, is_sim_object, def);
         let stats = model_scene::spawn(&mut ctx, &model, under);
         if damage == model_scene::DamageNodes::Live {
             crate::render::units::state_nodes::mark(ctx.commands, content.profile(), &model, &stats);
@@ -2251,7 +2251,6 @@ mod tests {
         use crate::render::anim::SceneryTracks;
         use crate::render::units::assimilated::Assimilated;
         let mut world = World::new();
-        let profile = sta_content::Profile::Sta2Classic;
         let class = |class: &str, race: &str| {
             let mut def = sta_content::UnitDef::new("t_object", class);
             def.race = race.into();
@@ -2260,7 +2259,7 @@ mod tests {
         let mut dress = |of: &str, race: &str, pivot: bool, is_unit: bool| {
             let entity = world.spawn_empty().id();
             let under = if pivot { world.spawn_empty().id() } else { entity };
-            let look = dress_object(&mut world.commands(), entity, under, is_unit, profile, &class(of, race));
+            let look = dress_object(&mut world.commands(), entity, under, is_unit, &class(of, race));
             world.flush();
             (look, world.get::<Assimilated>(entity).copied(), world.get::<SceneryTracks>(under).is_some())
         };

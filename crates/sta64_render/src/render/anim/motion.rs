@@ -1,0 +1,323 @@
+//! The movement of a whole model, as the original games have it: every cue sets one way of playing for all tracks of
+//! the model and starts its clock anew (`rules`). STA64's own profile, models that belong to no class and effects play
+//! their tracks one by one instead (the parent module).
+//!
+//! A unit's motion is kept by its id, not on its drawing, so it goes on while the unit is out of sight.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use bevy::prelude::*;
+use sta_content::{Profile, UnitDef};
+use sta_sim::{ContentKey, EntityId, Fixed, SimEvent, Tick};
+
+use super::rules::{self, Cue, Dock, Play, Since, YardAsks};
+use super::{EventAnim, PlayOnArrival, SceneryTracks, owner_animates, unit_docked, unit_launching};
+use crate::clock::AnimClock;
+use crate::render::appearance::ModelNode;
+use crate::render::construction::ConstructionPreview;
+use crate::render::fx::specials::ConstructionBays;
+use crate::render::ghost::Ghost;
+use crate::render::model_scene::NodeAnim;
+use crate::render::spin::Turn;
+use crate::sim_link::{ContentRes, SimEntity, SimLink, SimMsg};
+
+/// How all tracks of a model play, and since when on the game's clock. On the root of a map object or a picture of a
+/// class; a unit's is in [`ModelMotions`].
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct Motion {
+    play: Play,
+    since: f64,
+}
+
+impl Motion {
+    pub(super) fn of(profile: Profile, class: &str, key: Option<i64>, now: f64) -> Option<Motion> {
+        rules::at_creation(profile, class, key).map(|(play, since)| Motion {
+            play,
+            since: match since {
+                Since::MatchStart => 0.0,
+                Since::Creation => now,
+            },
+        })
+    }
+
+    /// A model still being built, which runs on the match's clock: past one period it stands on its last key.
+    fn under_construction(profile: Profile) -> Option<Motion> {
+        rules::play(profile, Cue::UnderConstruction).map(|play| Motion { play, since: 0.0 })
+    }
+
+    pub(super) fn pose(self, track: &NodeAnim, now: f64) -> Transform {
+        let elapsed = (now - self.since).max(0.0) as f32;
+        match self.play {
+            Play::Rest => track.pose_at(0.0),
+            Play::Loop => track.loop_at(elapsed),
+            Play::Forward => track.forward_at(elapsed),
+            Play::Back => track.back_at(elapsed),
+        }
+    }
+}
+
+/// One unit's motion and what it was last seen doing.
+#[derive(Debug, Clone)]
+pub(super) struct UnitMotion {
+    profile: Profile,
+    def: ContentKey,
+    /// While it is under construction: the class and `animation` key the finished object starts by.
+    unfinished: Option<(String, Option<i64>)>,
+    rig: bool,
+    yard: Option<YardAsks>,
+    dock: Option<Dock>,
+    motion: Motion,
+    at_work: bool,
+    docked: bool,
+    building: bool,
+}
+
+/// What a unit does at this moment.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Doing {
+    /// A construction ship whose workers are out.
+    pub at_work: bool,
+    pub docked: bool,
+    pub building: bool,
+    /// A craft it built is leaving through its build output.
+    pub launching: bool,
+}
+
+impl UnitMotion {
+    /// `None` in STA64's own profile.
+    pub(super) fn new(profile: Profile, of: ContentKey, def: &UnitDef, unfinished: bool, now: f64) -> Option<UnitMotion> {
+        let key = def.raw.i64("animation");
+        let made = Motion::of(profile, &def.class.0, key, now)?;
+        Some(UnitMotion {
+            profile,
+            def: of,
+            unfinished: unfinished.then(|| (def.class.0.clone(), key)),
+            rig: def.class.0.eq_ignore_ascii_case("constructionrig"),
+            yard: rules::yard_asks(profile).filter(|_| def.animates_builds(profile)),
+            dock: rules::dock(profile, def),
+            motion: if unfinished { Motion::under_construction(profile)? } else { made },
+            at_work: false,
+            docked: false,
+            building: false,
+        })
+    }
+
+    pub(super) fn motion(&self) -> Motion {
+        self.motion
+    }
+
+    /// Plays the model as `cue` does, from its start, whatever it was playing.
+    pub(super) fn cue(&mut self, cue: Cue, now: f64) {
+        if self.unfinished.is_none() && let Some(play) = rules::play(self.profile, cue) {
+            self.motion = Motion { play, since: now };
+        }
+    }
+
+    /// A build starts at a yard that is told so.
+    pub(super) fn build_started(&mut self, now: f64) {
+        if self.yard == Some(YardAsks::AtEachBuild) {
+            self.building = true;
+            self.cue(Cue::YardBuilds, now);
+        }
+    }
+
+    /// The finished object takes the place of the model under construction.
+    pub(super) fn finished(&mut self, now: f64) {
+        if let Some(made) = self.unfinished.take().and_then(|(class, key)| Motion::of(self.profile, &class, key, now)) {
+            self.motion = made;
+        }
+    }
+
+    pub(super) fn follow(&mut self, doing: Doing, now: f64) {
+        if self.unfinished.is_some() {
+            return;
+        }
+        if self.rig && doing.at_work != self.at_work {
+            self.cue(if doing.at_work { Cue::RigStarts } else { Cue::RigDone }, now);
+        }
+        self.at_work = doing.at_work;
+        if doing.docked != self.docked && let Some(dock) = self.dock {
+            self.cue(
+                match (dock, doing.docked) {
+                    (Dock::Craft, true) => Cue::CraftDocks,
+                    (Dock::Craft, false) => Cue::CraftLeaves,
+                    (Dock::Freighter, true) => Cue::FreighterDocks,
+                    (Dock::Freighter, false) => Cue::FreighterLeaves,
+                },
+                now,
+            );
+        }
+        self.docked = doing.docked;
+        let cue = if doing.building { Cue::YardBuilds } else { Cue::YardDone };
+        match self.yard {
+            Some(YardAsks::AtEachBuild) if doing.building != self.building => self.cue(cue, now),
+            Some(YardAsks::Always)
+                if (doing.building || !doing.launching) && rules::play(self.profile, cue) != Some(self.motion.play) =>
+            {
+                self.cue(cue, now);
+            }
+            _ => {}
+        }
+        self.building = doing.building;
+    }
+}
+
+/// The motion of every unit in the match, seen or not.
+#[derive(Resource, Debug, Default)]
+pub struct ModelMotions {
+    units: BTreeMap<EntityId, UnitMotion>,
+    tick: Tick,
+}
+
+/// A client that first sees the match this many seconds into it (a loaded save, a late join) takes what stands there to
+/// have been so for long: nothing opens or shuts again at its first frame.
+const JOINED_LATE: f64 = 1.0;
+
+/// Keeps every unit's motion by what the match reports.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn follow_units(
+    link: Res<SimLink>,
+    content: Option<Res<ContentRes>>,
+    clock: Res<AnimClock>,
+    bays: Option<Res<ConstructionBays>>,
+    arrivals: Option<ResMut<PlayOnArrival>>,
+    mut msgs: MessageReader<SimMsg>,
+    mut motions: ResMut<ModelMotions>,
+) {
+    let Some(db) = content.as_deref().map(|c| &*c.0).filter(|db| rules::moves_whole_models(db.profile())) else { return };
+    let view = link.curr();
+    if link.is_added() || view.tick < motions.tick {
+        motions.units.clear();
+    }
+    let now = clock.game_time();
+    let now = if motions.units.is_empty() && now > JOINED_LATE { 0.0 } else { now };
+    motions.tick = view.tick;
+
+    motions.units.retain(|id, _| view.unit(*id).is_some());
+    for u in &view.units {
+        let unfinished = u.progress.is_some_and(|p| p < Fixed::ONE);
+        match motions.units.get_mut(&u.id) {
+            Some(unit) if unit.def == u.def => {
+                if !unfinished {
+                    unit.finished(now);
+                }
+            }
+            _ => {
+                if let Some(unit) = db.unit(u.def).and_then(|def| UnitMotion::new(db.profile(), u.def, def, unfinished, now)) {
+                    motions.units.insert(u.id, unit);
+                }
+            }
+        }
+    }
+
+    for SimMsg(event) in msgs.read() {
+        match event {
+            SimEvent::Fired { shooter, weapon, .. } if db.weapon(*weapon).is_some_and(|w| owner_animates(w, db.profile())) => {
+                if let Some(unit) = motions.units.get_mut(shooter) {
+                    unit.cue(Cue::OwnWeaponFires, now);
+                }
+            }
+            SimEvent::BuildStarted { builder, .. } => {
+                if let Some(unit) = motions.units.get_mut(builder) {
+                    unit.build_started(now);
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(mut arrivals) = arrivals && !arrivals.0.is_empty() {
+        for id in std::mem::take(&mut arrivals.0) {
+            if let Some(unit) = motions.units.get_mut(&id) {
+                unit.cue(Cue::Replaces, now);
+            }
+        }
+    }
+
+    let building: BTreeSet<EntityId> = link.production().iter().filter(|row| row.jobs.first().is_some_and(|job| job.started)).map(|row| row.builder).collect();
+    for (&id, unit) in &mut motions.units {
+        unit.follow(
+            Doing {
+                at_work: unit.rig && bays.as_ref().is_some_and(|b| b.open.contains(&id)),
+                docked: unit.dock.is_some() && unit_docked(&link, id),
+                building: building.contains(&id),
+                launching: unit_launching(&link, id),
+            },
+            now,
+        );
+    }
+}
+
+/// A track that plays with its whole model: as `root`, a unit or the root of a picture, moves.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct WithModel {
+    root: Entity,
+}
+
+/// Tracks the whole model does not move yet.
+type Fresh = (With<NodeAnim>, Without<EventAnim>, Without<WithModel>, Without<super::GateChecked>);
+
+/// Hands each new track of a unit, a map object or a picture of a class to the motion of its whole model.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+pub(super) fn adopt_tracks(
+    mut commands: Commands,
+    content: Option<Res<ContentRes>>,
+    clock: Res<AnimClock>,
+    units: Query<(), With<SimEntity>>,
+    pictures: Query<&SceneryTracks>,
+    parents: Query<&ChildOf>,
+    repeating: Query<(Entity, &ModelNode), Fresh>,
+    open_ended: Query<(Entity, &EventAnim)>,
+) {
+    let Some(profile) = content.map(|c| c.0.profile()).filter(|&p| rules::moves_whole_models(p)) else { return };
+    let mut adopt = |track: Entity, root: Entity, play: Option<NodeAnim>| {
+        // The model of some units hangs on a pivot below the unit.
+        let unit = std::iter::once(root).chain(parents.get(root).ok().map(ChildOf::parent)).find(|e| units.contains(*e));
+        if unit.is_none() {
+            let Ok(picture) = pictures.get(root) else { return };
+            if let Some(motion) = picture.motion(profile, clock.game_time()) {
+                commands.entity(root).try_insert_if_new(motion);
+            }
+        }
+        // The model may go in the same frame.
+        let mut track = commands.entity(track);
+        track.try_insert(WithModel { root: unit.unwrap_or(root) });
+        if let Some(anim) = play {
+            track.try_remove::<EventAnim>().try_insert(anim);
+        }
+    };
+    for (e, node) in &repeating {
+        adopt(e, node.root, None);
+    }
+    for (e, event) in &open_ended {
+        adopt(e, event.root, Some(event.track.clone()));
+    }
+}
+
+/// Poses the tracks that play with their whole model. A node the engine turns in code rests its track (`spin`).
+#[allow(clippy::type_complexity)]
+pub(super) fn pose_models(
+    content: Option<Res<ContentRes>>,
+    clock: Res<AnimClock>,
+    motions: Res<ModelMotions>,
+    roots: Query<(Option<&SimEntity>, Option<&Motion>, Has<Ghost>, Has<ConstructionPreview>)>,
+    mut tracks: Query<(&NodeAnim, &WithModel, &mut Transform), Without<Turn>>,
+) {
+    let Some(profile) = content.map(|c| c.0.profile()) else { return };
+    let now = clock.game_time();
+    for (track, with, mut at) in &mut tracks {
+        let Ok((unit, picture, ghost, preview)) = roots.get(with.root) else { continue };
+        let motion = if ghost {
+            rules::play(profile, Cue::Ghost).map(|play| Motion { play, since: 0.0 })
+        } else if preview {
+            Motion::under_construction(profile)
+        } else if let Some(unit) = unit {
+            motions.units.get(&unit.0).map(UnitMotion::motion)
+        } else {
+            picture.copied()
+        };
+        // None: a unit's drawing that is no unit any more, a station's last-seen copy. It keeps the pose it had.
+        if let Some(motion) = motion {
+            at.set_if_neq(motion.pose(track, now));
+        }
+    }
+}
