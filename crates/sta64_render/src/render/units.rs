@@ -252,7 +252,7 @@ pub(crate) fn add_view_systems(app: &mut App) {
         .init_resource::<crate::render::shared_team_colour::SharedTeamColour>()
         .add_systems(
             Update,
-            (sync_units, crate::render::race_colours::apply, sync_projections.run_if(resource_exists::<ContentRes>), attach_models.run_if(resource_exists::<Mounted>).run_if(resource_exists::<ContentRes>), pick_bodies.run_if(resource_exists::<ContentRes>), show_damage, super::particles::update_latinum_sprays)
+            (sync_units, crate::render::race_colours::apply, sync_projections.run_if(resource_exists::<ContentRes>), attach_models.run_if(resource_exists::<Mounted>).run_if(resource_exists::<ContentRes>), crate::render::moons::follow_shares.run_if(resource_exists::<ContentRes>), pick_bodies.run_if(resource_exists::<ContentRes>), show_damage, super::particles::update_latinum_sprays)
                 .chain()
                 .before(place)
                 .in_set(GameSet::Interpolate)
@@ -260,6 +260,7 @@ pub(crate) fn add_view_systems(app: &mut App) {
         )
         .add_systems(Update, place.in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>))
         .add_systems(Update, crate::render::shared_team_colour::update.after(place).in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>))
+        .add_systems(Update, crate::render::moons::darken_shells.after(crate::render::moons::follow_shares))
         .add_systems(Update, crate::render::station_copies::freeze_copies.after(sync_units))
         .add_systems(Update, hide_projected_sources.after(crate::render::appearance::AppearanceSet).run_if(resource_exists::<SimLink>));
     crate::render::anim::add_systems(app);
@@ -324,7 +325,7 @@ pub fn sync_units(
     content: Option<Res<ContentRes>>,
     fog: Option<Res<crate::render::fog::FogState>>,
     pending: crate::render::fog_objects::GridPending,
-    (copies, clock): (Option<ResMut<crate::render::station_copies::StationCopies>>, Option<Res<AnimClock>>),
+    (copies, clock): (Option<ResMut<crate::render::station_copies::StationCopies>>, crate::render::sprites::SpriteClock),
 ) {
     // Entities the map view spawned for its own ships belong to the link too.
     for (e, u) in &existing {
@@ -366,7 +367,7 @@ pub fn sync_units(
     {
         for u in &curr.units {
             let Some(def) = content.0.unit(u.def).filter(|d| u.owner == sta_sim::world::NEUTRAL && is_scenery_class(&d.class.0)) else { continue };
-            // #1146: a planet never seen is not drawn (a backdrop object stays as it was; not decided). Rule and
+            // #1146: a planet never seen is not drawn (a backdrop object stays drawn: `render::fog_objects`). Rule and
             // grade: `render::fog_objects`. Out of sight it stays drawn as before.
             // An Armada I planet stands with the backdrop: no sight rule, the layers cover it instead.
             let background = def.class.0.eq_ignore_ascii_case("background_obj")
@@ -416,7 +417,7 @@ pub fn sync_units(
     };
 
     if let Some(mut copies) = copies {
-        keep_station_copies(&mut commands, &link, local.0, reveal, content.as_deref(), fog.as_deref(), &want, &mut map, &mut copies, clock.as_deref(), (&colour, &mark));
+        keep_station_copies(&mut commands, &link, local.0, reveal, content.as_deref(), fog.as_deref(), &want, &mut map, &mut copies, clock.seconds(), (&colour, &mark));
     }
 
     // Gone: not in the view, or neither visible to the local player nor neutral scenery.
@@ -504,7 +505,7 @@ pub fn sync_units(
 
 /// #2244: step the local side's memory of the stations it has seen (`render::station_copies`, rule and grade there) and
 /// turn the drawing of each station that became a copy into a still copy, taken out of the live view before the
-/// view's gone units are despawned. `want`: what is drawn this update. A spot is in sight by the sim's own rule on the
+/// view's gone units are despawned. `want`: what is drawn this update; `since`: the sprites' time now. A spot is in sight by the sim's own rule on the
 /// same view (`fog::circle_in_sight`, #2484); with the fog lifted also on ground the lifted grid counts as in sight. In
 /// a cutscene the memory waits and its copies are not drawn; with no local player or in the Native profile there is
 /// none.
@@ -519,7 +520,7 @@ fn keep_station_copies(
     want: &BTreeMap<EntityId, &sta_sim::UnitView>,
     map: &mut SimEntities,
     copies: &mut crate::render::station_copies::StationCopies,
-    clock: Option<&AnimClock>,
+    since: f32,
     (colour, mark): (&dyn Fn(PlayerId) -> Color, &dyn Fn(PlayerId) -> Color),
 ) {
     use crate::render::construction::ConstructionPreview;
@@ -536,7 +537,6 @@ fn keep_station_copies(
     }
     let (Some(content), Some(player)) = (content.filter(|_| keeps), local) else { return };
     let shown = if reveal { Visibility::Hidden } else { Visibility::Inherited };
-    let since = clock.map_or(0.0, |c| c.wall() as f32);
     // The copies of a loaded save are drawn afresh: the drawings they were went with the match that made them.
     for c in copies.import.take().unwrap_or_default() {
         if copies.entities.contains_key(&c.id) || !content.0.unit(c.spot.def).is_some_and(|d| d.class.is_station()) {
@@ -677,7 +677,7 @@ fn hide_projected_sources(
     }
 }
 
-/// Classes of neutral things that are the map's scenery: always drawn, never an icon (`ODF classLabel`, read from data).
+/// Classes of neutral things that are the map's scenery: drawn outside the sensors too, never an icon (`ODF classLabel`, read from data).
 pub fn is_scenery_class(class: &str) -> bool {
     ["planet_obj", "planet", "background_obj"].iter().any(|c| class.eq_ignore_ascii_case(c))
 }
@@ -1112,6 +1112,7 @@ impl EditedPoses {
 
 /// Place each unit between its last two ticks.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::type_complexity)]
 pub fn place(
     link: Res<SimLink>,
     clock: Res<AnimClock>,
@@ -1120,7 +1121,7 @@ pub fn place(
     cine: Option<Res<crate::shared::run::CineractiveState>>,
     mut scaled: Local<HashSet<Entity>>,
     mut cmds: Commands,
-    mut q: Query<(Entity, &SimEntity, &mut Transform, Option<&mut DrawnScale>)>,
+    mut q: Query<(Entity, &SimEntity, &mut Transform, Option<&mut DrawnScale>, Option<&crate::render::moons::ResourceShare>)>,
 ) {
     let alpha = clock.alpha().clamp(0.0, 1.0);
     let overview = overview_camera(tactical.as_deref(), cine.as_deref());
@@ -1129,7 +1130,7 @@ pub fn place(
         .flat_map(|research| research.pods.iter())
         .map(|pod| (pod.entity, pod.axes))
         .collect();
-    for (e, u, mut tf, drawn) in &mut q {
+    for (e, u, mut tf, drawn, share) in &mut q {
         let Some((pos, h)) = link.interpolate(u.0, alpha) else { continue };
         let pose = wormhole_pose(link.prev(), link.curr(), u.0, alpha);
         let landing = landing_scale(link.prev(), link.curr(), u.0, alpha);
@@ -1168,9 +1169,10 @@ pub fn place(
             },
             research_rotation,
         );
-        let model_scale = link.curr().appearance.model_scale(u.0).map(|scale| Vec3::splat(scale.to_f32()));
+        // The class's own scale: a special's field, or a moon by what is left of it.
+        let model_scale = link.curr().appearance.model_scale(u.0).map(|scale| scale.to_f32()).or(share.map(|s| s.scale())).map(Vec3::splat);
         // A script's `entity.scale` (#2028 H1): drawing only, and not on a unit whose class animates its own
-        // scale (a gate opening, a special's field), which overwrites it each update (read from the executable,
+        // scale (a gate opening, a special's field, a mined moon), which overwrites it each update (read from the executable,
         // static). Children (the selection marker, the shield-hit shell) scale with the unit.
         let script_scale = (pose.is_none() && model_scale.is_none())
             .then(|| link.curr().appearance.script_scale(u.0))
@@ -2434,7 +2436,7 @@ mod view_tests {
         let backdrop_entity = app.world().resource::<SimEntities>().0[&EntityId(3)];
         assert_eq!(app.world().get::<GhostLight>(planet_entity), Some(&GhostLight(crate::render::fog_objects::ghost::planet_linear())), "out of sight: a still, dimmed copy");
         assert!(app.world().get::<OutOfSight>(planet_entity).is_some());
-        assert!(app.world().get::<OutOfSight>(backdrop_entity).is_none(), "a backdrop is not decided: unchanged");
+        assert!(app.world().get::<OutOfSight>(backdrop_entity).is_none(), "a backdrop is always drawn");
         // In sight again: the markers go.
         grid.set_cell_for_test(c % grid.w, c / grid.w, true, true);
         app.insert_resource(FogState { grid: grid.clone(), updates: 3 });

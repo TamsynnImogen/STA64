@@ -28,6 +28,9 @@ pub use stock::affector_pulse_period;
 pub(super) use stock::AURA_AUTO_OFF_WINDOW_SECONDS;
 #[path = "field_time.rs"]
 mod field_time;
+#[path = "storms.rs"]
+mod storms;
+pub(crate) use storms::placed_storm_life;
 #[path = "fleet_ops4.rs"]
 mod fleet_ops4;
 
@@ -502,9 +505,10 @@ impl State {
                     return units.contains(e.target) && e.until >= tick && fleet_ops4::valid(db, e.weapon, status)
                         && match status { fleet_ops4::Status::Ramming(target) => units.contains(target) && target != e.target, _ => true };
                 }
-                if e.source == EntityId::NONE && e.status == Status::Disable(Subsystem::Sensors)
-                    && db.is_some_and(|db| db.nebula_sensor_holds() && db.unit(e.weapon).is_some_and(|unit| {
-                        unit.nebula_effects.is_some_and(|effects| effects.disable_sensors)
+                if let Status::Disable(sub) = e.status
+                    && e.source == EntityId::NONE
+                    && db.is_some_and(|db| db.unit(e.weapon).and_then(|unit| unit.nebula_effects).is_some_and(|effects| {
+                        crate::nebula::rules::starts_disable_timer(db, &effects, sub)
                     }))
                 {
                     return units.contains(e.target) && (tick..=tick.saturating_add(u64::from(TICK_HZ))).contains(&e.until);
@@ -685,9 +689,25 @@ impl State {
         view.statuses.extend(self.effects.iter()
             .filter(|e| e.status == Status::Chant && e.until > tick)
             .map(|e| a1::StatusView { unit: e.target, kind: a1::StatusKind::Chant { weapon: e.weapon, ends: e.until }, until: Some(e.until) }));
+        self.held_rows(db, tick, &mut view.statuses);
         view.statuses.sort_by_key(|s| (s.unit, s.kind));
         view.statuses.dedup();
         view.active.sort_unstable();
+    }
+}
+
+impl State {
+    /// One row for each target a micro-organism drain or a psionic disruption beam works on, while it does.
+    fn held_rows(&self, db: Option<&ContentDb>, tick: Tick, statuses: &mut Vec<a1::StatusView>) {
+        let row = |unit, weapon, source, until| a1::StatusView { unit, kind: a1::StatusKind::Held { weapon, source }, until };
+        statuses.extend(self.effects.iter()
+            .filter(|e| e.status == Status::Drain && e.until > tick)
+            .map(|e| row(e.target, e.weapon, e.source, Some(e.until))));
+        let disrupts = |weapon| db.and_then(|db| db.weapon(weapon)).and_then(|w| w.a2_special).is_some_and(|s| matches!(s.effect,
+            A2Effect::Stock(StockSpecial::Beam { effect: sta_content::stock_special::Beam::PsionicDisruption, .. })));
+        statuses.extend(self.channels.iter()
+            .filter(|c| c.until > tick && disrupts(c.weapon))
+            .map(|c| row(c.target, c.weapon, c.source, None)));
     }
 }
 

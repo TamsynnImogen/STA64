@@ -614,6 +614,11 @@ impl Scene {
         ([self.sim.subsystem_state(self.craft, Subsystem::Shields).unwrap().0, shown], held, weighs)
     }
 
+    /// Whether the view shows `sub` of the craft under repair.
+    fn shown_mending(&self, sub: Subsystem) -> bool {
+        self.sim.view().attrs.mending_systems.iter().any(|&(id, bits)| id == self.craft && bits & (1 << crate::combat::damage::system(sub)) != 0)
+    }
+
     fn damage(&self) -> Fixed {
         self.sim.subsystem_state(self.craft, Subsystem::Shields).unwrap().1
     }
@@ -675,7 +680,12 @@ fn the_generator_mends_only_while_its_timer_does_not_run() {
             let mut s = scene(profile, 2, cause, 40);
             assert!(s.sim.edit_subsystem_damage(s.craft, Subsystem::Shields, Fixed::from_int(50)));
             assert!(s.sim.edit_subsystem_damage(s.craft, Subsystem::Sensors, Fixed::from_int(50)));
-            run(&mut s.sim, ticks);
+            let mut shown = 0;
+            for _ in 0..ticks {
+                s.sim.step(&[]);
+                shown += u32::from(s.shown_mending(Subsystem::Shields));
+                assert!(s.shown_mending(Subsystem::Sensors), "{profile:?} {cause:?}: the view shows the others mending");
+            }
             let sensors = s.sim.subsystem_state(s.craft, Subsystem::Sensors).unwrap().1;
             let step = (Fixed::from_int(50) - sensors) / Fixed::from_int(ticks as i32);
             assert!(step > Fixed::ZERO, "{profile:?} {cause:?}: the other systems mend");
@@ -686,10 +696,32 @@ fn the_generator_mends_only_while_its_timer_does_not_run() {
                 _ => ticks,
             };
             assert_eq!(mended, expected, "{profile:?} {cause:?}");
+            assert_eq!(shown, expected, "{profile:?} {cause:?}: the view shows it on the same steps");
             assert_eq!(s.repaired_from_outside(), Fixed::ZERO, "{profile:?} {cause:?}: no help from outside");
             s.end(cause);
             run(&mut s.sim, if cause == FleetCloak { 2 } else { TICK_HZ + 1 });
             assert!(s.repaired_from_outside() > Fixed::ZERO, "{profile:?} {cause:?}: over");
+        }
+    }
+}
+
+/// A weapon effect that has the generator off for a time holds its repair, whether a hit only damaged or destroyed it:
+/// the view shows no crew at work on it (the client drew sparks on a destroyed one).
+#[test]
+fn the_view_shows_no_repair_of_a_generator_a_weapon_effect_holds_destroyed_or_not() {
+    for profile in FAMILY {
+        for cause in timed(profile) {
+            for destroyed in [false, true] {
+                let mut s = scene(profile, 5, cause, 40);
+                assert!(s.sim.edit_subsystem_damage(s.craft, Subsystem::Shields, Fixed::from_int(50)));
+                assert!(s.sim.edit_subsystem_damage(s.craft, Subsystem::Sensors, Fixed::from_int(50)));
+                if destroyed {
+                    s.sim.subsystems.set_destroyed_for_test(s.craft, crate::combat::damage::system(Subsystem::Shields));
+                }
+                s.sim.step(&[]);
+                assert!(s.sim.specials.shields_held(s.craft, s.sim.clock), "{profile:?} {cause:?}");
+                assert_eq!([Subsystem::Shields, Subsystem::Sensors].map(|sub| s.shown_mending(sub)), [false, true], "{profile:?} {cause:?} {destroyed}");
+            }
         }
     }
 }

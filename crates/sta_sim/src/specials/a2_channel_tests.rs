@@ -227,6 +227,25 @@ fn a_clairvoyant_links_target_has_a_view_row_while_the_link_runs() {
     assert!(sim.step(&[]).view.a1_specials.statuses.iter().all(|s| s.kind != StatusKind::ClairvoyantLink));
 }
 
+/// A psionic disruption's target carries a view row while the beam works on it, for its model; none once it ends.
+#[test]
+fn a_psionic_disruptions_target_has_a_view_row_while_it_runs() {
+    use crate::specials::StatusKind;
+    use sta_content::stock_special::Beam;
+    for profile in A2_PROFILES {
+        let (mut sim, caster, target) = stock_beam(profile, Beam::PsionicDisruption);
+        let weapon = sim.content().unwrap().key("ray").unwrap();
+        let rows = |out: &crate::TickOutput| -> Vec<(EntityId, StatusKind)> {
+            out.view.a1_specials.statuses.iter().filter(|s| matches!(s.kind, StatusKind::Held { .. })).map(|s| (s.unit, s.kind)).collect()
+        };
+        assert_eq!(rows(&sim.step(&[])), [(target, StatusKind::Held { weapon, source: caster })], "{profile:?}");
+        sim.specials.a2.channels.clear();
+        assert!(rows(&sim.step(&[])).is_empty(), "{profile:?}: the beam ended");
+    }
+    let (mut sim, _, _) = stock_beam(Profile::Fo4, Beam::ClairvoyantLink);
+    assert!(!sim.step(&[]).view.a1_specials.statuses.iter().any(|s| matches!(s.kind, StatusKind::Held { .. })), "another beam has none");
+}
+
 /// A tractor of weapon range 300 and tow distance 50, cast at a target 200 away whose engines are off.
 fn tractor(profile: Profile) -> (Sim, EntityId, EntityId) {
     tractor_with_life(profile, 10_000)

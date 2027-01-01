@@ -621,7 +621,7 @@ mod tests {
 
     #[test]
     fn a_particle_blends_as_its_sprite_does_on_a_model() {
-        for name in ["additive", "alpha", "wormhole", "atmosphere", "translucent", "alphathreshold", ""] {
+        for name in ["additive", "alpha", "wormhole", "atmosphere", "translucent", "alphathreshold", "default", ""] {
             let table = SpriteTable::parse(format!("sprite_table\n@referenceWidth=64\n@referenceHeight=64\n@tmaterial={name}\n\
                 mist tex 0 0 32 32\n@sprite_node vapor mist const (2,2) (1,1,1) billboard\n\
                 @emitter plume\ntype=spray\nsprite=vapor\nlifespan=1\n@end_emitter\n").as_bytes());

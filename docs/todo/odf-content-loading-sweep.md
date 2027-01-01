@@ -8,4 +8,4 @@
 - [ ] `list_mods` lists a link to a sibling mod as a second row with the same name (the load order already counts it once). Cosmetic. Continues later-stock-sparks-warp-look-mod-names-and-comment-sweep.md.
 - [ ] Roots mods' settings-folder copies are still not read by the headless menu scene, the mission readiness probe, the mission converter's install read, `sta_bench` capture/golden/pair, `sta_tools` and examples; switch them to `sta_content::profile::mount_install`.
 - [ ] The Roots `.tt` reader is the same as Fleet Operations 4's: a repeated row adds its group to the earlier ones (read from the hook, static). Turn the rule on for Roots (`ReaderRules::of` in `crates/sta_content/src/techtree.rs`) and compare the tech tree of the installed files before and after.
-- [ ] `pathing_cost` absent in Armada I (paused): `CANNOT_PATH_INTO_COST` minus one. Continues odf-verdicts-d2-map-objects.md.
+- [ ] `pathing_cost` absent in Armada I (paused): `CANNOT_PATH_INTO_COST` minus one. Continues odf-verdicts-d2-map-objects.md. It needs `CANNOT_PATH_INTO_COST` as a new entry of the pathing rules and their digest, and counts only where the declared cost does (ADR 0011 G15).

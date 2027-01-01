@@ -10,6 +10,7 @@ use sta_sim::command::Target;
 use sta_sim::{ContentKey, EntityId, TICK_HZ};
 
 use super::geometry::Body;
+use super::rules;
 use super::spec::*;
 use super::{Geom, ModelFlight, StockShot, beam_offset, model_rotation};
 use crate::clock::AnimClock;
@@ -18,6 +19,7 @@ use crate::render::fx::stock_flares::{self, FlareSpec};
 use crate::render::fx::stock_shield_hits;
 use crate::render::fx::weapons::{ShotRoll, point, shifted, shot_seed};
 use crate::render::fx;
+use crate::render::cull::{CullParams, ScriptView};
 use crate::render::profile::{Effect, ProfileEffects, RenderProfile};
 use crate::render::sprites::SpriteTables;
 use crate::render::units::{SelectRadius, to_bevy};
@@ -39,6 +41,9 @@ pub struct StockShots<'w, 's> {
     transforms: Query<'w, 's, &'static GlobalTransform>,
     geometry: Query<'w, 's, (Option<&'static SelectRadius>, Option<&'static ShieldHull>)>,
     drawn: Query<'w, 's, &'static crate::render::units::DrawnScale>,
+    limits: Option<Res<'w, CullParams>>,
+    script: Option<Res<'w, ScriptView>>,
+    camera: Query<'w, 's, &'static GlobalTransform, crate::shared::camera::MainCamera>,
 }
 
 /// Take the closest model node eligible for this firing event, skipping the
@@ -94,6 +99,36 @@ impl StockShots<'_, '_> {
     /// Whether the ground under the render-space point is in sight now (without a grid: yes).
     pub(in crate::render::fx) fn ground_in_sight(&self, at: Vec3) -> bool {
         self.fog.as_deref().is_none_or(|f| f.grid.visible_at(at.x, -at.z))
+    }
+
+    /// Whether the player may see a shot of `shooter` at `target` that is at `at` (render space) now.
+    /// `hidden_at_fire`: the client did not draw the shooter when it fired. Which question is asked is the game's
+    /// ([`rules::shot_sight`]).
+    pub(in crate::render::fx) fn shot_in_sight(&self, link: &SimLink, shooter: EntityId, target: &Target, hidden_at_fire: bool, at: Vec3) -> bool {
+        // Without a grid nothing is out of sight.
+        if self.fog.is_none() {
+            return true;
+        }
+        match self.content.as_deref().map(|c| rules::shot_sight(c.0.profile())) {
+            Some(rules::ShotSight::Parties) => {
+                let view = link.curr();
+                let seen = |id: EntityId| view.unit(id).is_some() && self.client_draws(id);
+                // A target a hiding nebula covers tells nothing of a shooter outside one.
+                let covered = |id: EntityId| view.target_tests.in_hiding_nebula(id) && !view.target_tests.in_hiding_nebula(shooter);
+                seen(shooter)
+                    || matches!(target, Target::Entity(id) if seen(*id) && !covered(*id))
+                    || self.within_culling_distance(at) && self.ground_in_sight(at)
+            }
+            Some(rules::ShotSight::ShooterAtFire) | None => !hidden_at_fire || self.ground_in_sight(at),
+        }
+    }
+
+    /// Whether the render-space point is within the object culling distance of the camera. Without a camera or limits
+    /// (a headless view), and where the game culls nothing by distance: yes.
+    fn within_culling_distance(&self, at: Vec3) -> bool {
+        let Some(file) = self.limits.as_deref() else { return true };
+        let limits = self.script.as_deref().map_or(*file, |s| file.with_script(s));
+        !limits.object_culling || self.camera.single().ok().is_none_or(|eye| eye.translation().distance(at) <= limits.cull)
     }
 
     /// Whether `object`'s model is visible (no model known: yes, unless the client does not draw the unit).
@@ -384,7 +419,7 @@ impl StockShots<'_, '_> {
         );
         let seed = shot_seed(shooter, weapon, clock.tick());
         let per_tick = def.shot_speed.to_f32() / TICK_HZ as f32;
-        let miss = content.0.rules().shots.beam_miss_lifetime.map(|m| m.to_f32() * TICK_HZ as f32);
+        let miss = content.0.rules().shots.miss_lifetime(content.0.profile()).map(|seconds| seconds * TICK_HZ as f32);
         // A shot that missed its hit roll has no target: it is drawn at the place it is aimed at instead, and nothing
         // hits ([`Self::missed_end`]).
         let flies_past = roll.missed && super::rules::missed_shots_fly_past(content.0.profile());

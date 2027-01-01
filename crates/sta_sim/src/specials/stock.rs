@@ -244,16 +244,30 @@ impl Specials {
         })
     }
 
-    /// The craft each weapon enhancer and sensor scrambler aura reaches now, ascending by craft then kind, each with the
-    /// first casting weapon of its kind (in effect order): the renderer's wave lights. The reach is [`Self::auras`]'s.
+    /// The craft each weapon enhancer and sensor scrambler aura reaches now, the objects whose speed boost runs and the
+    /// craft a psionic insanity holds, ascending by craft then kind, each with the first casting weapon of its kind (in
+    /// effect order): the renderer's wave lights. An aura's reach is [`Self::auras`]'s; the other two light the object
+    /// they are on for as long as they run, a computer override lights nothing (read from the executable, static).
     pub(crate) fn aura_rows(&self, db: &ContentDb, units: &crate::world::Entities, tick: Tick, dip: Diplomacy<'_>) -> Vec<crate::view::AuraRow> {
         use crate::view::{AuraKind, AuraRow};
         let mut rows: Vec<AuraRow> = Vec::new();
         for row in &self.a2.effects {
-            if row.until <= tick || !matches!(row.status, super::Status::Stock(Status::Aura(_))) {
+            if row.until <= tick {
                 continue;
             }
             let Some(weapon) = db.weapon(row.weapon) else { continue };
+            let own = match (row.status, weapon.a2_special.map(|s| s.effect)) {
+                (super::Status::Stock(Status::Boost(_)), _) => Some(AuraKind::Speed),
+                (super::Status::Stock(Status::Override { .. }), Some(A2Effect::Stock(StockSpecial::Insanity))) => Some(AuraKind::Insanity),
+                (super::Status::Stock(Status::Aura(_)), _) => None,
+                _ => continue,
+            };
+            if let Some(kind) = own {
+                if units.contains(row.target) && !rows.iter().any(|r| r.unit == row.target && r.kind == kind) {
+                    rows.push(AuraRow { unit: row.target, kind, weapon: row.weapon });
+                }
+                continue;
+            }
             let kind = match weapon.a2_special.map(|s| s.effect) {
                 Some(A2Effect::Stock(StockSpecial::Aura { effect: Aura::Weapons { .. }, .. })) => AuraKind::Weapons,
                 Some(A2Effect::Stock(StockSpecial::Aura { effect: Aura::Sensors { .. }, .. })) => AuraKind::Sensors,
@@ -308,6 +322,11 @@ impl Specials {
             && self.energy_of(e.id).unwrap_or_else(|| self.max_energy(e.id, def)) >= device.energy_cost
             && self.auras(db, units, tick, e, dip).any(|aura| aura == Aura::Cloak)
             && crate::specials::a1::researched_in_world(db, units, dip, e, device)
+    }
+
+    /// Whether a field weapon made the object `id` and times its life.
+    pub(crate) fn made_by_field_weapon(&self, id: EntityId) -> bool {
+        self.a2.effects.iter().any(|e| e.target == id && matches!(e.status, super::Status::Stock(Status::Field { .. })))
     }
 
     pub(crate) fn generated_nebulae<'a>(
@@ -387,6 +406,25 @@ impl Specials {
                     opened: shot.expires.saturating_sub(rule.duration.max(1)),
                     ends: shot.expires,
                 }
+            })
+        }).collect()
+    }
+
+    /// The nebula creators at work, for their light: each from the start of its cloud to the cloud's end, at the cloud's
+    /// centre ([`crate::appearance::AppearanceView::nebula_creators`]).
+    pub(crate) fn nebula_creators(&self, db: &ContentDb, units: &crate::world::Entities, tick: Tick) -> Vec<crate::appearance::ScaledShotRow> {
+        self.a2.effects.iter().filter_map(|e| {
+            let super::Status::Stock(Status::Field { started }) = e.status else { return None };
+            let rule = db.weapon(e.weapon)?.a2_special?;
+            if e.until <= tick || !matches!(rule.effect, A2Effect::Stock(StockSpecial::Field { kind: FieldKind::Nebula, .. })) {
+                return None;
+            }
+            Some(crate::appearance::ScaledShotRow {
+                weapon: e.weapon,
+                owner: units.get(e.source).map_or(NEUTRAL, |u| u.owner),
+                at: units.get(e.target)?.pos,
+                opened: started,
+                ends: e.until,
             })
         }).collect()
     }
@@ -1220,7 +1258,7 @@ impl Sim {
         true
     }
 
-    fn stock_area_damage(
+    pub(super) fn stock_area_damage(
         &mut self,
         shot: Shot,
         radius: Fixed,

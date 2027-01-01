@@ -670,20 +670,13 @@ impl Sim {
     /// within the dock reach.
     pub(crate) fn fill_repair_rows(&self, db: &ContentDb, rows: &mut std::collections::BTreeMap<EntityId, crate::view::ProducerRow>) {
         use crate::view::ProducerRow;
-        let (dock_reach, _) = reaches(db);
         for (yard, line) in &self.repairs.queues {
             let Some(y) = self.units.get(*yard) else { continue };
             let line: Vec<_> = line.iter().copied().filter(|&s| self.units.contains(s)).collect();
             if line.is_empty() {
                 continue;
             }
-            let repairing = line.first().copied().filter(|&head| match self.repairs.motion(head) {
-                Some(motion) => motion == DockMotion::Docked,
-                None => self.units.get(head).is_some_and(|u| {
-                    let framed = db.unit(u.def).zip(db.unit(y.def)).is_some_and(|(craft, bay)| DockFrame::new(db.profile(), y, bay, craft, Fixed::ZERO).is_some());
-                    !framed && has_reached_station(db, u, y, dock_reach)
-                }),
-            });
+            let repairing = line.first().copied().filter(|&head| self.at_berth(db, y, head));
             let row = ProducerRow::entry(rows, *yard);
             row.repairing = repairing;
             row.repair_line = line;
@@ -693,6 +686,28 @@ impl Sim {
                 ProducerRow::entry(rows, ship).repair_target = Some(target);
             }
         }
+    }
+
+    /// Whether `head`, first in the repair line of `yard`, is where the yard repairs it.
+    fn at_berth(&self, db: &ContentDb, yard: &Entity, head: EntityId) -> bool {
+        match self.repairs.motion(head) {
+            Some(motion) => motion == DockMotion::Docked,
+            None => self.units.get(head).is_some_and(|u| {
+                let framed = db.unit(u.def).zip(db.unit(yard.def)).is_some_and(|(craft, bay)| DockFrame::new(db.profile(), yard, bay, craft, Fixed::ZERO).is_some());
+                !framed && has_reached_station(db, u, yard, reaches(db).0)
+            }),
+        }
+    }
+
+    /// The craft and stations a yard or a repair ship's beam repairs now, ascending.
+    pub(super) fn craft_served(&self, db: &ContentDb) -> Vec<EntityId> {
+        let in_yard = self.repairs.queues.iter().filter_map(|(yard, line)| {
+            let yard = self.units.get(*yard)?;
+            line.iter().copied().find(|&ship| self.units.contains(ship)).filter(|&head| self.at_berth(db, yard, head))
+        });
+        let mut served: Vec<EntityId> = in_yard.chain(self.beamed(db)).collect();
+        served.sort_unstable();
+        served
     }
 
     /// One tick of every yard queue (after combat, so a hit this tick counts).
@@ -969,6 +984,15 @@ impl Sim {
         self.repair_hull(db, id, scale);
     }
 
+    /// The systems of `id` a yard or a repair ship mends (bit `n`).
+    pub(super) fn service_mends(&self, db: &ContentDb, id: EntityId) -> u8 {
+        let Some(def) = self.units.get(id).and_then(|u| db.unit(u.def)) else { return 0 };
+        let row = self.subsystems.get(id).unwrap_or_default();
+        (0..5usize)
+            .filter(|&n| def.system_hit_points[n] > Fixed::ZERO && self.unmended(id, n, &row) && !self.permanently_disabled(id, n) && !self.repair_waits(db, id, n))
+            .fold(0u8, |bits, n| bits | 1 << n)
+    }
+
     /// Systems, by their modified repair time.
     fn repair_systems(&mut self, db: &ContentDb, id: EntityId, scale: Fixed) {
         let Some(def) = self.units.get(id).and_then(|u| db.unit(u.def)) else { return };
@@ -976,11 +1000,8 @@ impl Sim {
         let hyper = self.hyper_repair_factor(db, id);
         let (factors, crew_fraction) = self.repair_factors(db, id);
         let budget = mul(per_tick(Fixed::from_int(100)), scale);
-        let row = self.subsystems.get(id).unwrap_or_default();
-        for n in 0..5 {
-            if def.system_hit_points[n] <= Fixed::ZERO || !self.unmended(id, n, &row) || self.repair_waits(db, id, n) {
-                continue;
-            }
+        let mends = self.service_mends(db, id);
+        for n in (0..5usize).filter(|&n| mends & (1 << n) != 0) {
             let per_point = super::passive::modified_seconds_per_point(def, n, db.profile(), factors, crew_fraction, true, hyper);
             let healed = super::passive::points_mended(budget, per_point);
             self.yard_repair_system(id, n, healed);
