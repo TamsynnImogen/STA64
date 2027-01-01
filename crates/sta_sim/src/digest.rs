@@ -13,7 +13,8 @@
 //! | `rng` | the sim generator |
 //!
 //! Every part of the state [`Sim::digest`] covers is in exactly one section,
-//! so the full digest differs only if some section does. `Sim::digest` hashes
+//! so the full digest differs only if some section does, and it covers all that the sections do: it is the one
+//! peers compare each turn, the sections only say where. `Sim::digest` hashes
 //! the AI seats (once any exist) beside the players, as the roster does. A
 //! system added to the digest picks its section here (the exhaustive `Entity` destructuring below breaks
 //! the build when an entity field is added without one).
@@ -672,12 +673,16 @@ mod tests {
         sim
     }
 
-    /// The sections that differ after `change`, and whether the full digest did.
+    /// The sections that differ after `change`, and whether the full digest did. The full digest is the one peers
+    /// compare each turn, so it has to move whenever a section does: every test that goes through here checks it.
     fn effect(change: impl FnOnce(&mut Sim)) -> (Vec<&'static str>, bool) {
         let before = sim();
         let mut after = before.clone();
         change(&mut after);
-        (before.section_digests().differing(&after.section_digests()), before.digest() != after.digest())
+        let sections = before.section_digests().differing(&after.section_digests());
+        let full = before.digest() != after.digest();
+        assert_eq!(full, !sections.is_empty(), "the full digest and the sections {sections:?} must move together");
+        (sections, full)
     }
 
     #[test]
@@ -736,14 +741,16 @@ mod tests {
     fn given_up_yards_and_enemies_and_own_picks_are_in_the_combat_section() {
         let ids: Vec<EntityId> = sim().units.iter().map(|u| u.id).collect();
         let (a, b) = (ids[0], ids[1]);
-        let cases: [fn(&mut Sim, EntityId, EntityId); 3] = [
+        let cases: [fn(&mut Sim, EntityId, EntityId); 4] = [
             |s, a, b| assert!(s.repairs.restore_unreached(vec![(a, b, v(3, 4), 7)], &s.units)),
             |s, a, b| s.watchdog.give_up_for_test(a, b, v(3, 4)),
             |s, a, b| s.watchdog.picked(a, crate::watchdog::OwnPick { enemy: b, named: false }),
+            |s, a, _| s.repairs.mark_trip(a),
         ];
         for (i, case) in cases.into_iter().enumerate() {
-            let (sections, _) = effect(|s| case(s, a, b));
+            let (sections, full) = effect(|s| case(s, a, b));
             assert_eq!(sections, ["combat"], "case {i}");
+            assert!(full, "case {i}: peers compare the full digest");
         }
     }
 

@@ -1914,6 +1914,22 @@ impl Sim {
             h.str("script-game-speed-v1");
             h.u64(u64::from(setting));
         }
+        // What the section digests held and this one did not: peers compare this digest each turn, so two games that
+        // differed in a yard's line, a recycling, a recrewing, a gate's link or a moved nebula alone ran on unnoticed
+        // until a hull or a position followed. Each hashes nothing while it is empty.
+        if !self.recrew.is_empty() {
+            self.recrew.hash_into(&mut h);
+        }
+        if !self.repairs.is_empty() {
+            self.repairs.hash_into(&mut h);
+        }
+        self.repairs.hash_unreached(&mut h);
+        self.watchdog.hash_picks(&mut h);
+        self.repairs.hash_trip_marks(&mut h);
+        self.recycles.hash_into(&mut h);
+        self.wormhole_links.hash_into(&mut h);
+        self.region_states.hash_into(&mut h);
+        self.wormhole_transit.hash_into(&mut h);
         h.0
     }
 }

@@ -1037,6 +1037,8 @@ pub(crate) struct NetState {
     /// When this peer first found itself stopped by a desync it is not part
     /// of (waiting for the host to repair the others).
     waiting_since: Option<Instant>,
+    /// [`ResyncEvent::RepairOverdue`] was given for the wait that `waiting_since` counts: once
+    /// per wait, so cleared with it and given again when a later desync is not repaired in time.
     overdue_noted: bool,
     /// After a transient refusal (`Busy`, `Timeout`): ask again after this.
     retry_after: Option<Instant>,
@@ -1281,6 +1283,7 @@ impl Peer {
                         self.router.clear_desync_at(r.turn);
                     }
                     self.net.waiting_since = None;
+                    self.net.overdue_noted = false;
                 }
             }
             Message::Arrived(a) => {
@@ -1360,6 +1363,7 @@ impl Peer {
         if self.net.client.is_some() || self.net.failed || !self.router.halted() {
             if !self.router.halted() {
                 self.net.waiting_since = None;
+                self.net.overdue_noted = false;
             }
             return;
         }
@@ -1459,6 +1463,7 @@ impl Peer {
         self.replay.end_tick = d.offer.tick;
         self.net.client = None;
         self.net.waiting_since = None;
+        self.net.overdue_noted = false;
         self.net.notes.push(ResyncNote {
             first_differing: first,
             had,

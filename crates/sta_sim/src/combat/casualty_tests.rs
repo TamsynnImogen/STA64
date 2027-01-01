@@ -1087,6 +1087,23 @@ fn damage_mode_sends_a_hit_to_the_hull_or_to_the_shields_alone() {
     }
 }
 
+/// A lethal hit that names a shooter is that shooter's kill, also when the shooter is gone; one by nobody (a storm no
+/// weapon made) names no killer, so that the kill falls to the victim's last attacker. Before: the killer was "nobody".
+#[test]
+fn a_kill_by_a_hit_of_nobody_names_no_killer() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        let d = db(&Cfg { profile, on: false, ..Cfg::default() });
+        for (by, killer) in [(EntityId::NONE, None), (EntityId(999), Some(EntityId(999)))] {
+            let (mut s, id) = sim(&d, 1);
+            s.units.get_mut(id).unwrap().shields.now = [Fixed::ZERO; 4];
+            let mut events = vec![SimEvent::Hit { target: id, by, weapon: ContentKey::NONE, facing: 0, shield: Fixed::ZERO, hull: fx(500_000.0), at: Vec3::ZERO }];
+            let mut ctx = Ctx { upgrades: &Default::default(), subsystems: &mut s.subsystems, rng: &mut s.rng, switches: &s.switches, colonies: &mut s.colonies, holds: None };
+            let killed = super::damage::apply(&mut s.units, &d, &mut events, 0, &mut ctx, &mut s.zero_shield_holds, s.tick, &s.specials, &[]);
+            assert_eq!(killed, [(id, killer)], "{profile:?}");
+        }
+    }
+}
+
 /// A craft with shield sectors of its own: a hit from no known side takes from the whole charge in the Armada II family,
 /// every sector its share, and the shields are down only when all of them are empty. A shot whose shooter is there, and
 /// Native, take from the sector it lands on. Before: always that one sector, which reported the shields down.

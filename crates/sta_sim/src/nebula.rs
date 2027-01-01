@@ -516,8 +516,11 @@ impl Sim {
         let timed: Vec<(EntityId, Subsystem)> = self.specials.nebula_disables(&db, self.clock).collect();
         for (id, sub) in timed {
             let n = crate::combat::damage::system(sub);
-            // Whole is the maximum a script may have written, not the class's points.
-            if self.subsystems.get(id).is_some_and(|r| self.unmended(id, n, &r)) && !self.system_switched_off(id, n) {
+            // Whole is the maximum a script may have written, not the class's points: a craft with nothing damaged may be
+            // short of one written past them. A system its class gives no points could never be mended and stays on.
+            let row = self.subsystems.get(id).unwrap_or_default();
+            let has_points = self.system_points(id, n).is_some_and(|[_, _, full]| full > Fixed::ZERO);
+            if has_points && self.unmended(id, n, &row) && !self.system_switched_off(id, n) {
                 self.set_system_switch(id, n, true);
                 self.mark_returning(id, n);
             }
