@@ -42,16 +42,16 @@ impl Places {
     /// free point on the line through `dest` and the ordered point `to`, further out or on the other
     /// side of `to` (`right`: which way that is for a cluster on `to` itself), no farther from `to` than
     /// [`REACHES`]; with nothing free there `dest` stands.
-    /// `cloaked`: the order is routed cloaked.
-    pub(super) fn settle(&mut self, sim: &mut Sim, dest: Vec3, to: Vec3, right: (Fixed, Fixed), places: &[(Vec3, Fixed)], cloaked: bool) -> Vec3 {
+    /// `keeps`: what the order's craft keep ([`Sim::route_keeps`]).
+    pub(super) fn settle(&mut self, sim: &mut Sim, dest: Vec3, to: Vec3, right: (Fixed, Fixed), places: &[(Vec3, Fixed)], keeps: crate::nav::Keeps) -> Vec3 {
         let reach = places.iter().map(|&(p, r)| flat_dist_xz(p, Vec3::ZERO) + r).fold(Fixed::ZERO, Fixed::max);
         self.reach = self.reach.max(reach);
-        let dest = self.free(sim, dest, to, right, places, cloaked).unwrap_or(dest);
+        let dest = self.free(sim, dest, to, right, places, keeps).unwrap_or(dest);
         self.taken.extend(places.iter().map(|&(p, r)| (add(dest, p), r)));
         dest
     }
 
-    fn free(&mut self, sim: &mut Sim, dest: Vec3, to: Vec3, right: (Fixed, Fixed), places: &[(Vec3, Fixed)], cloaked: bool) -> Option<Vec3> {
+    fn free(&mut self, sim: &mut Sim, dest: Vec3, to: Vec3, right: (Fixed, Fixed), places: &[(Vec3, Fixed)], keeps: crate::nav::Keeps) -> Option<Vec3> {
         let overlaps = |taken: &[(Vec3, Fixed)], dest: Vec3| {
             places.iter().any(|&(p, r)| taken.iter().any(|&(other, reach)| flat_dist_xz(add(dest, p), other) < r + reach))
         };
@@ -68,6 +68,6 @@ impl Places {
             .flat_map(|shift| [out + shift, -shift])
             .filter(|off| off.abs() <= limit)
             .map(|off| Vec3 { x: to.x + ox * off, y: dest.y, z: to.z + oz * off })
-            .find(|&d| !overlaps(&self.taken, d) && places.iter().all(|&(p, r)| sim.goal_is_clear(ground, add(d, p), to, r, cloaked)))
+            .find(|&d| !overlaps(&self.taken, d) && places.iter().all(|&(p, r)| sim.goal_is_clear(ground, add(d, p), to, r, keeps)))
     }
 }

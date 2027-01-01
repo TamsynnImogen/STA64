@@ -34,66 +34,94 @@ pub(crate) struct NebulaPlan {
     pub(super) extent: Option<Extent>,
     /// `None`: every test scans all nebulae.
     buckets: Option<Buckets>,
-    /// The nebulae whose effects switch cloaks off and that are costed by time
-    /// ([`NebulaRule::Time`](super::NebulaRule::Time)), as a craft routed cloaked pays them: at the
-    /// danger cost over their radius times the safety coefficient (ADR 0011, "Cloaked craft keep
-    /// out of nebulae that decloak them"). Every other craft does not see them here.
-    cloak_off: Vec<Nebula>,
-    /// The extent of `hazards` and `cloak_off` together (none without any).
-    cloaked_extent: Option<Extent>,
+    /// The nebulae that end a cloak or a tow and are costed by time
+    /// ([`NebulaRule::Time`](super::NebulaRule::Time)), with what they end, as a craft that has it
+    /// ([`Keeps`]) pays them: at the danger cost over their radius times the safety coefficient.
+    /// Every other craft does not see them here.
+    enders: Vec<(Keeps, Nebula)>,
     /// Whether some nebula's time cost depends on a craft's own speeds
     /// ([`NebulaRule::speed_dependent`](super::NebulaRule::speed_dependent)).
     speed_dependent: bool,
-    /// `hazards` as costed for craft of given speeds, cloaked or not ([`NebulaPlan::hazards_for`]),
+    /// `hazards` as costed for craft of given speeds and [`Keeps`] ([`NebulaPlan::hazards_for`]),
     /// most recent first; equal lists share one allocation, so craft of different speeds whose
     /// costs agree share their grids. A memo: every answer is the one a fresh build gives.
     for_speeds: Mutex<Vec<(Costed, Arc<[Hazard]>)>>,
 }
 
-/// What [`NebulaPlan::hazards_for`] costs the hazards for: a craft's speeds and whether it is
-/// routed cloaked.
-type Costed = (Speeds, bool);
+/// What a craft, or its group, has running that some nebulae end for good, so that leaving the
+/// nebula does not undo it: its route keeps out of those as danger ([`Sim::route_keeps`](crate::Sim::route_keeps)).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Keeps {
+    /// A cloak, full or engaging (`disableCloak`; ADR 0011, "Cloaked craft keep out of nebulae that decloak them").
+    pub(crate) cloak: bool,
+    /// A tow: a tractor beam on another unit (`disableWeapons`).
+    pub(crate) tow: bool,
+}
+
+impl Keeps {
+    /// Whether a craft that keeps `self` loses some of it to a nebula that ends `ended`.
+    fn loses(self, ended: Keeps) -> bool {
+        self.cloak && ended.cloak || self.tow && ended.tow
+    }
+
+    pub(super) fn any(self) -> bool {
+        self.cloak || self.tow
+    }
+
+    pub(super) fn or(self, other: Keeps) -> Keeps {
+        Keeps { cloak: self.cloak || other.cloak, tow: self.tow || other.tow }
+    }
+}
+
+/// What [`NebulaPlan::hazards_for`] costs the hazards for: a craft's speeds and what it keeps.
+type Costed = (Speeds, Keeps);
 
 /// How many speed sets [`NebulaPlan::hazards_for`] keeps.
 const SPEED_SETS: usize = 16;
 
+fn union(a: Extent, b: Extent) -> Extent {
+    (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))
+}
+
 impl NebulaPlan {
-    pub(super) fn new<'a>(content: Option<Arc<ContentDb>>, regions: impl Iterator<Item = &'a Region>, states: &RegionStates, nebulae: Vec<Nebula>, cloak_off: Vec<Nebula>, asteroids: Vec<Hazard>) -> NebulaPlan {
+    pub(super) fn new<'a>(content: Option<Arc<ContentDb>>, regions: impl Iterator<Item = &'a Region>, states: &RegionStates, nebulae: Vec<Nebula>, enders: Vec<(Keeps, Nebula)>, asteroids: Vec<Hazard>) -> NebulaPlan {
         let hazards: Arc<[Hazard]> = nebulae.iter().map(|n| n.hazard).chain(asteroids).collect();
-        let union = |a: Extent, b: Extent| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3));
         let extent = hazards.iter().map(hazard_extent).reduce(union);
-        let cloaked_extent = extent.into_iter().chain(cloak_off.iter().map(|n| hazard_extent(&n.hazard))).reduce(union);
         let buckets = Buckets::new(&nebulae);
         let speed_dependent = nebulae.iter().any(|n| n.rule.speed_dependent());
-        NebulaPlan { content, regions: regions.cloned().collect(), removed: removed(states).collect(), nebulae, hazards, extent, buckets, cloak_off, cloaked_extent, speed_dependent, for_speeds: Mutex::new(Vec::new()) }
+        NebulaPlan { content, regions: regions.cloned().collect(), removed: removed(states).collect(), nebulae, hazards, extent, buckets, enders, speed_dependent, for_speeds: Mutex::new(Vec::new()) }
     }
 
     /// Whether nothing is planned round, for any craft.
     pub(super) fn is_empty(&self) -> bool {
-        self.hazards.is_empty() && self.cloak_off.is_empty()
+        self.hazards.is_empty() && self.enders.is_empty()
     }
 
-    /// The extent a craft's grid is grown by: that of the hazards it sees (`cloaked`: routed
-    /// cloaked, [`Sim::routes_cloaked`](crate::Sim::routes_cloaked)).
-    pub(super) fn extent_for(&self, cloaked: bool) -> Option<Extent> {
-        if cloaked { self.cloaked_extent } else { self.extent }
+    /// The extent a craft's grid is grown by: that of the hazards it sees.
+    pub(super) fn extent_for(&self, keeps: Keeps) -> Option<Extent> {
+        self.extent.into_iter().chain(self.ending(keeps).map(|n| hazard_extent(&n.hazard))).reduce(union)
     }
 
-    /// The nebulae a craft routed cloaked keeps out of besides the others, as danger.
-    pub(super) fn cloak_off(&self) -> &[Nebula] {
-        &self.cloak_off
+    /// The nebulae a craft that `keeps` something stays out of besides the others, as danger.
+    pub(super) fn ending(&self, keeps: Keeps) -> impl Iterator<Item = &Nebula> {
+        self.enders.iter().filter(move |(ended, _)| keeps.loses(*ended)).map(|(_, n)| n)
+    }
+
+    /// Whether some nebula matters only to craft that keep something.
+    pub(super) fn has_enders(&self) -> bool {
+        !self.enders.is_empty()
     }
 
     /// The hazards as a craft flying at `speeds` pays them: [`NebulaPlan::hazards`] but for the
     /// nebulae whose time cost depends on its speeds, costed for it (open space `default`), and,
-    /// for a craft routed `cloaked`, with the nebulae that switch cloaks off as danger (the
+    /// for a craft that `keeps` something, with the nebulae that end it as danger (the
     /// dearest hazard over a cell sets its cost, so the danger outweighs their time cost).
-    pub(super) fn hazards_for(&self, speeds: Speeds, default: u32, cloaked: bool) -> Arc<[Hazard]> {
-        let cloaked = cloaked && !self.cloak_off.is_empty();
-        if !self.speed_dependent && !cloaked {
+    pub(super) fn hazards_for(&self, speeds: Speeds, default: u32, keeps: Keeps) -> Arc<[Hazard]> {
+        let keeps = if self.ending(keeps).next().is_some() { keeps } else { Keeps::default() };
+        if !self.speed_dependent && !keeps.any() {
             return Arc::clone(&self.hazards);
         }
-        let key = (speeds, cloaked);
+        let key = (speeds, keeps);
         let mut memo = self.for_speeds.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(i) = memo.iter().position(|(s, _)| *s == key) {
             let e = memo.remove(i);
@@ -109,7 +137,7 @@ impl NebulaPlan {
                 _ => n.hazard,
             })
             .chain(self.asteroids().iter().copied())
-            .chain(self.cloak_off.iter().filter(|_| cloaked).map(|n| n.hazard))
+            .chain(self.ending(keeps).map(|n| n.hazard))
             .collect();
         let shared = if *built == *self.hazards {
             Arc::clone(&self.hazards)
@@ -137,9 +165,9 @@ impl NebulaPlan {
     /// Whether the leg `p`-`goal` of a craft of `body` passes, within its contact distance, a
     /// hazard (a nebula dearer than open space, `floor`, or one that blocks) that does not hold
     /// `goal`. The nebulae the goal lies in are flown into; every other hazard is planned round,
-    /// whatever its cost against theirs (#1502). A craft routed `cloaked` also plans round the
-    /// nebulae that switch cloaks off ([`NebulaPlan::cloak_off`]) on the same terms.
-    pub(super) fn blocks(&self, p: Vec3, goal: Vec3, body: sta_core::Fixed, floor: u32, cloaked: bool) -> bool {
+    /// whatever its cost against theirs (#1502). A craft that `keeps` something also plans round the
+    /// nebulae that end it ([`NebulaPlan::ending`]) on the same terms, and clear of every cell they act on.
+    pub(super) fn blocks(&self, p: Vec3, goal: Vec3, body: sta_core::Fixed, floor: u32, keeps: Keeps) -> bool {
         if self.asteroids().iter().any(|h| {
             (h.cost == BLOCKED || h.cost > floor && !inside(goal, &h.shape)) && {
                 let (centre, radius) = circle(&h.shape);
@@ -148,13 +176,17 @@ impl NebulaPlan {
         }) {
             return true;
         }
-        let test = |n: &Nebula| {
+        let near = |n: &Nebula, room: sta_core::Fixed| {
             hazard(n, floor) && !inside(goal, &n.core) && {
                 let (c, r) = circle(&n.core);
-                segment_near(p, goal, c, r + body)
+                segment_near(p, goal, c, r + room)
             }
         };
-        if cloaked && self.cloak_off.iter().any(test) {
+        let test = |n: &Nebula| near(n, body);
+        // A nebula acts on the cells whose centre it covers, so on a craft up to half a cell's diagonal outside its
+        // radius too. One touch ends what the craft keeps, so this leg stays clear of that as well.
+        let touch = body.max(sta_core::Fixed::from_int(crate::nebula::CELL * 3 / 4));
+        if self.ending(keeps).any(|n| near(n, touch)) {
             return true;
         }
         let grow = ceil_units(body) as i128 + 2;
@@ -169,11 +201,10 @@ impl NebulaPlan {
 
     /// Whether `p` lies in the area planned round a hazard (as [`NebulaPlan::blocks`] has it;
     /// its extent times the safety coefficient, which a planned route keeps out of) whose own
-    /// extent does not hold `anchor`; for a group routed `cloaked`, the nebulae that switch cloaks
-    /// off count too.
-    pub(super) fn keeps_out(&self, p: Vec3, anchor: Vec3, floor: u32, cloaked: bool) -> bool {
-        let cloak_off = if cloaked { &self.cloak_off[..] } else { &[] };
-        self.nebulae.iter().chain(cloak_off).any(|n| hazard(n, floor) && inside(p, &n.hazard.shape) && !inside(anchor, &n.core))
+    /// extent does not hold `anchor`; for a group that `keeps` something, the nebulae that end it
+    /// count too.
+    pub(super) fn keeps_out(&self, p: Vec3, anchor: Vec3, floor: u32, keeps: Keeps) -> bool {
+        self.nebulae.iter().chain(self.ending(keeps)).any(|n| hazard(n, floor) && inside(p, &n.hazard.shape) && !inside(anchor, &n.core))
             || self.asteroids().iter().any(|h| (h.cost == BLOCKED || h.cost > floor) && inside(p, &h.shape) && !inside(anchor, &h.shape))
     }
 }
@@ -357,7 +388,7 @@ mod tests {
                         segment_near(p, goal, c, r + body)
                     }
                 });
-                assert_eq!(plan.blocks(p, goal, body, floor, false), blocked, "{p:?} -> {goal:?}, body {body:?}");
+                assert_eq!(plan.blocks(p, goal, body, floor, Keeps::default()), blocked, "{p:?} -> {goal:?}, body {body:?}");
             }
         }
     }
