@@ -1,4 +1,4 @@
-# PR #0: A mission's go command toward an object follows it
+# PR #3041: A mission's go command toward an object follows it
 
 Evidence grade: read from the executable, static. Profiles: Sta2Classic, Fo3, FleetOps4, Fo4.
 
