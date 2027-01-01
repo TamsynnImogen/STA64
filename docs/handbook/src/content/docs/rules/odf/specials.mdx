@@ -702,10 +702,16 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   the cloak starts to lift, and recharge under the cloak. A hit on the ship's
   empty shields sets the countdown to the ship's `shieldDelay` instead.
 - Firing never decloaks a ship. An attack order does, in `sta2classic`, `fo3`,
-  `fleetops4` and `fo4`: given to a fully cloaked ship it starts the disengage at
-  once, and a ship that took one while engaging disengages as soon as the
-  engage completes. A ship inside an allied cloak aura stays cloaked; a
-  `cloakEnable` weapon aboard makes no difference. `sta1classic` and `native` leave the cloak alone (Armada
+  `fleetops4` and `fo4`: the fully cloaked ship flies in under its cloak and
+  starts the disengage once the target is in weapon range with no planet between
+  them, and a ship that was still engaging finishes that first. With an attack
+  pattern ordered it does not wait for the range, except in `fo4`. Only an order
+  that names its target does this; an enemy the ship finds itself, as on a search
+  and destroy, leaves the cloak on, except in `fo4`. An idle cloaked ship that is
+  hit turns on its attacker and so shows itself, unless it is at green alert. A
+  ship inside an allied cloak aura stays cloaked; a `cloakEnable` weapon aboard
+  makes no difference. In `fo4` a ship with a `cloakingdevice` fires while the
+  cloak engages and disengages, in the others only once it is gone. `sta1classic` and `native` leave the cloak alone (Armada
   I decloaks only near its target; not implemented yet).
 - The state change says itself once, when the engage is accepted and when a
   disengage starts: the ship's `eventCloakEngage` / `eventCloakDisengage` voice

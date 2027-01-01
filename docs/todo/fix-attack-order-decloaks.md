@@ -1,6 +1,7 @@
 # An attack order decloaks ships (fix/attack-order-decloaks)
 
-- [?] Stock Armada II: a computer player's fleet that arrives cloaked gets an attack without a target, which leaves it cloaked and silent beside the enemy until it gets a target or a ship of it is hit while idle; ships that arrive cloaked after a warp move wait there too. Both are read from the executable, static, and STA64 does the same. Watch one such fleet in the original.
+- [ ] Roots: a fully cloaked ship ordered to attack a point stays cloaked. The original decloaks there and fires at an enemy near the point (measured once). `Job::AttackPoint` in `sta_sim` `orders/mod.rs` sets no attack that `attack_decloaks` in `specials/mod.rs` could see; next: read what the original does with the range to a point, then add it there with a test.
+- [?] Roots: a ship with an ordinary cloaking device attacks while its cloak engages. The executable holds its weapons only under the full cloak (static), and STA64 does the same; only the disengage was measured. Give a cloak order to a ship that is firing and watch whether it fires until the cloak is full.
 
 ## Follow-ups from the computer matches
 

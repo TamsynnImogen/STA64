@@ -259,6 +259,15 @@ pub(crate) struct Closing {
     jumps: u32,
 }
 
+/// An enemy an idle craft attacks of its own accord.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct OwnPick {
+    pub enemy: EntityId,
+    /// The order the engine gives the craft names the enemy (the one that hit it or an ally). Else that order is an
+    /// attack without a target, and the craft chose the enemy under it.
+    pub named: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Watchdog {
     rows: Table<Row>,
@@ -270,7 +279,7 @@ pub(crate) struct Watchdog {
     given_up: Table<Vec<GivenUp>>,
     /// The enemy an idle craft picked itself and attacks. Saved and in the digest with the lists above: it decides
     /// whether the attack is watched and so ended ([`Sim::attack_is_watched`]), and whether its end is news.
-    own_picks: Table<EntityId>,
+    own_picks: Table<OwnPick>,
     /// Some row holds a keep-out (kept in step with `rows`; not saved, rebuilt on load).
     keep_outs: bool,
 }
@@ -305,9 +314,9 @@ impl Watchdog {
         self.ordered(id);
     }
 
-    /// The idle craft `id` attacks `enemy` of its own accord (Armada II family).
-    pub(crate) fn picked(&mut self, id: EntityId, enemy: EntityId) {
-        self.own_picks.insert(id, enemy);
+    /// The idle craft `id` attacks `pick` of its own accord (Armada II family).
+    pub(crate) fn picked(&mut self, id: EntityId, pick: OwnPick) {
+        self.own_picks.insert(id, pick);
     }
 
     /// Drop the given-up enemies `over` says so of.
@@ -353,9 +362,10 @@ impl Watchdog {
             }
         }
         h.u64(self.own_picks.iter().count() as u64);
-        for (id, enemy) in self.own_picks.iter() {
+        for (id, pick) in self.own_picks.iter() {
             h.u64(u64::from(id.0));
-            h.u64(u64::from(enemy.0));
+            h.u64(u64::from(pick.enemy.0));
+            h.u64(u64::from(pick.named));
         }
     }
 
@@ -389,11 +399,11 @@ impl Watchdog {
         self.given_up.iter().map(|(id, list)| (id, list.clone())).collect()
     }
 
-    pub(crate) fn own_picks_rec(&self) -> Vec<(EntityId, EntityId)> {
-        self.own_picks.iter().map(|(id, enemy)| (id, *enemy)).collect()
+    pub(crate) fn own_picks_rec(&self) -> Vec<(EntityId, OwnPick)> {
+        self.own_picks.iter().map(|(id, pick)| (id, *pick)).collect()
     }
 
-    pub(crate) fn from_rec(rows: Vec<(EntityId, Row)>, closing: Vec<(EntityId, Closing)>, given_up: GivenUpRec, own_picks: Vec<(EntityId, EntityId)>) -> Option<Watchdog> {
+    pub(crate) fn from_rec(rows: Vec<(EntityId, Row)>, closing: Vec<(EntityId, Closing)>, given_up: GivenUpRec, own_picks: Vec<(EntityId, OwnPick)>) -> Option<Watchdog> {
         let keep_outs = rows.iter().any(|(_, r)| r.keep_out_radius > Fixed::ZERO);
         Some(Watchdog { rows: Table::from_rows(rows)?, closing: Table::from_rows(closing)?, given_up: Table::from_rows(given_up)?, own_picks: Table::from_rows(own_picks)?, keep_outs })
     }
@@ -705,7 +715,7 @@ impl Sim {
             if self.repairs.beam_of(id) == Some(c.enemy) {
                 return !self.repairs.beams_by_itself(id);
             }
-            return self.watchdog.own_picks.get(id) != Some(&c.enemy);
+            return self.watchdog.own_picks.get(id).map(|pick| pick.enemy) != Some(c.enemy);
         }
         // A trip to a yard that did not get there: a player's ship goes there by order only, a computer seat's of its
         // own accord too, and nobody is told of those.
@@ -720,8 +730,21 @@ impl Sim {
 
     /// Whether `id`'s attack ends when it cannot get at its enemy: one without a target, or on its own pick.
     pub(crate) fn attack_is_watched(&self, id: EntityId) -> bool {
-        self.attacks_without_a_target(id)
-            || self.watchdog.own_picks.get(id).is_some_and(|enemy| self.weapons.attack_of(id) == Some(*enemy))
+        self.attacks_without_a_target(id) || self.own_pick(id).is_some()
+    }
+
+    /// The enemy `id` picked itself, while it attacks that one.
+    fn own_pick(&self, id: EntityId) -> Option<OwnPick> {
+        self.watchdog.own_picks.get(id).copied().filter(|pick| self.weapons.attack_of(id) == Some(pick.enemy))
+    }
+
+    /// Whether the order `id` attacks on names its enemy, as an attack order at a target does. Else the craft chose
+    /// the enemy itself: under an attack without a target, a search and destroy, or most of what it takes up while idle.
+    pub(crate) fn attacks_a_named_enemy(&self, id: EntityId) -> bool {
+        self.weapons.attack_of(id).is_some()
+            && !self.attacks_without_a_target(id)
+            && !matches!(self.scripted.job(id), Some(crate::orders::Job::SearchAndDestroy))
+            && self.own_pick(id).is_none_or(|pick| pick.named)
     }
 
     /// Whether `id` follows a formation leader that has arrived or lost its order.
@@ -771,7 +794,7 @@ impl Sim {
     /// no more, are in reach of the craft's guns, have moved farther than those reach or just hit it.
     fn review_picks(&mut self) {
         let dropped: Vec<EntityId> = self.watchdog.own_picks.iter()
-            .filter(|&(id, enemy)| self.weapons.attack_of(id) != Some(*enemy)).map(|(id, _)| id).collect();
+            .filter(|&(id, pick)| self.weapons.attack_of(id) != Some(pick.enemy)).map(|(id, _)| id).collect();
         for id in dropped {
             self.watchdog.own_picks.remove(id);
         }
@@ -901,8 +924,8 @@ impl Sim {
         if !before.is_empty() {
             self.watchdog.given_up.insert(id, before);
         }
-        if let Some(enemy) = own_pick {
-            self.watchdog.own_picks.insert(id, enemy);
+        if let Some(pick) = own_pick {
+            self.watchdog.own_picks.insert(id, pick);
         }
         // A follower on its own way back to its slot (G6) would be given the same point
         // again next tick.

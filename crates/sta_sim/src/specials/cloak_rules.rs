@@ -189,6 +189,32 @@ pub(crate) fn a_free_attack_decloaks(profile: Profile) -> bool {
     }
 }
 
+/// The cloak of the original engine's device holds the weapons only while it is full: they fire while it engages and
+/// disengages.
+pub(crate) fn only_a_full_cloak_holds_the_weapons(profile: Profile) -> bool {
+    match profile {
+        // M for the disengage (the first shot falls as it starts), S for both.
+        Profile::Fo4 => true,
+        // M for stock's disengage (the first shot falls as it ends), S.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => false,
+        Profile::Sta1Classic => false, // ?
+        Profile::Native => false, // ours
+    }
+}
+
+/// An ordered attack pattern skips the part of the attack that closes in under the cloak: the craft decloaks at any
+/// distance.
+pub(crate) fn an_ordered_pattern_decloaks_from_afar(profile: Profile) -> bool {
+    match profile {
+        // S
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => true,
+        // ?: its craft close in as without a pattern (measured).
+        Profile::Fo4 => false,
+        Profile::Sta1Classic => false, // it has no attack patterns
+        Profile::Native => false, // ours
+    }
+}
+
 /// The Fleet Operations cloak of a computer's craft has no recloak wait when it takes both the weapons and the shields.
 pub(crate) fn a_computers_full_cloak_skips_the_recloak_wait(profile: Profile) -> bool {
     match profile {

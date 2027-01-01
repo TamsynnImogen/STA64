@@ -55,6 +55,7 @@ use super::rules::{self, ScoreAgainst, TargetChoice};
 use crate::event::SimEvent;
 use crate::relations::Side;
 use crate::view::UnitFlags;
+use crate::watchdog::OwnPick;
 use crate::world::{Entity, EntityKind, Fnv, Table};
 use crate::Sim;
 
@@ -483,7 +484,7 @@ impl Sim {
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
         let derelicts = Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
         let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.clock, self.bounds).shared;
-        let mut orders: Vec<(EntityId, EntityId)> = Vec::new();
+        let mut orders: Vec<(EntityId, OwnPick)> = Vec::new();
         let stock_gates = self.a2_gate_transit();
         for u in self.units.iter() {
             let Some(def) = db.unit(u.def) else { continue };
@@ -506,7 +507,9 @@ impl Sim {
                 && !self.production.is_turning(&db, &self.units, u.id)
                 && !self.economy.is_mining(u.id)
                 && !u.flags.contains(UnitFlags::WEAPONS_OFF)
-                && !u.flags.contains(UnitFlags::CLOAKED)
+                // Under a full cloak it does so only when it was hit itself (Armada II family; read from the executable,
+                // static).
+                && (!u.flags.contains(UnitFlags::CLOAKED) || db.profile().is_armada2() && self.engagement.hit_of(u.id).is_some())
                 && !u.flags.contains(UnitFlags::DYING);
             if !idle || (f.assist_high_autonomy_only && self.autonomy.levels(u.id)[0] < 2) {
                 continue;
@@ -531,35 +534,35 @@ impl Sim {
                 if let Some((_, by)) = self.engagement.hit.get(a.id)
                     && let Some(t) = self.units.get(*by).filter(|t| candidate(&db, u, t, dip, &self.perception, seen, None, derelicts) && !self.nebula_hides(&db, u, t) && !self.watchdog.given_up(u.id, t.id))
                 {
-                    pick = Some(t.id);
+                    pick = Some(OwnPick { enemy: t.id, named: true });
                     break;
                 }
                 if f.assist_on_ally_fire && self.engagement.fired.get(a.id).is_some() {
                     let reach = def.sensor.max(range);
                     // The idle craft's own pick passes over a target marked invalid for its team
                     // (`invalid_target`; the engine's valid-target test).
-                    pick = best(&db, u, reach, false, self.units.iter().filter(|t| candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts) && !self.marked_for(u, t) && !self.nebula_hides(&db, u, t) && !self.watchdog.given_up(u.id, t.id))).map(|t| t.id);
+                    pick = best(&db, u, reach, false, self.units.iter().filter(|t| candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts) && !self.marked_for(u, t) && !self.nebula_hides(&db, u, t) && !self.watchdog.given_up(u.id, t.id))).map(|t| OwnPick { enemy: t.id, named: false });
                     if pick.is_some() {
                         break;
                     }
                 }
             }
-            if let Some(t) = pick {
-                orders.push((u.id, t));
+            if let Some(pick) = pick {
+                orders.push((u.id, pick));
             }
         }
-        for (u, t) in orders {
-            self.attack_own_pick(u, t);
+        for (u, pick) in orders {
+            self.attack_own_pick(u, pick);
         }
     }
 
-    /// The idle unit `id` attacks `enemy`, which it picked itself. A craft's such attack is watched where an
+    /// The idle unit `id` attacks the enemy of `pick`, which it picked itself. A craft's such attack is watched where an
     /// attack without a target is (`watchdog`): the engine gives an idle craft the same order.
-    pub(crate) fn attack_own_pick(&mut self, id: EntityId, enemy: EntityId) {
-        self.weapons.set_attack(id, enemy);
+    pub(crate) fn attack_own_pick(&mut self, id: EntityId, pick: OwnPick) {
+        self.weapons.set_attack(id, pick.enemy);
         let watched = self.content.as_deref().is_some_and(|db| rules::an_attack_outlives_its_target(db.profile()));
         if watched && self.units.get(id).is_some_and(|u| u.kind == EntityKind::Craft) {
-            self.watchdog.picked(id, enemy);
+            self.watchdog.picked(id, pick);
         }
     }
 

@@ -1216,14 +1216,18 @@ impl Specials {
             }
         }
         // Weapons stay off for as long as a unit that must not fire has a cloak state, except
-        // while an allied cloak enhancer's timer runs on it (every cloak state), or while it is
-        // fully cloaked and of the Roots fire-from-cloak class.
+        // while an allied cloak enhancer's timer runs on it (every cloak state), while it is
+        // fully cloaked and of the Roots fire-from-cloak class, or where only a full cloak holds them.
         let muted: Vec<EntityId> = self.muted.iter().map(|r| r.0).collect();
         for id in muted {
             let on = self.cloak.get(id).is_some();
             let enhanced = enhanced.binary_search(&id).is_ok()
-                || self.cloak.get(id) == Some(&CloakState::Cloaked)
-                    && units.get(id).and_then(|unit| db.unit(unit.def)).is_some_and(|def| fires_from_full_cloak(db, def));
+                || match self.cloak.get(id) {
+                    Some(CloakState::Cloaked) => units.get(id).and_then(|unit| db.unit(unit.def)).is_some_and(|def| fires_from_full_cloak(db, def)),
+                    Some(_) => cloak_rules::only_a_full_cloak_holds_the_weapons(db.profile())
+                        && units.get(id).and_then(|unit| self.effective_cloak(db, unit)).is_some_and(|cloak| !cloak.fleet),
+                    None => false,
+                };
             // The hold lifts without clearing a weapons system that is destroyed or derelict: in
             // every game such a craft does not fire, whatever its cloak.
             let damaged = !cloak_rules::the_hold_lifts_over_dead_weapons(db)
@@ -1496,18 +1500,20 @@ impl crate::Sim {
 }
 
 impl crate::Sim {
-    /// `attack_decloaks` (#1739; measured on stock Armada II, read from the executables and hooks,
-    /// static): each tick, a fully cloaked craft holding an attack order starts to disengage. An
-    /// order given to a cloaked craft decloaks it at once, and a craft that took one while
-    /// engaging disengages on the tick after its engage completes. Exempt, as the engine's attack
-    /// state is: a craft inside an allied cloak aura (`enhanced`, ascending), the Fleet Operations
-    /// cloak whose weapons stay on (`disableWeapons` 0), and Roots' fire-from-cloak class. The engine
-    /// asks `cloakEnable` of the special the order fires only, never of the other weapons aboard: the
-    /// cloaking device itself sets it (read from the executables, static). An attack without a target
-    /// decloaks only in Roots ([`cloak_rules::a_free_attack_decloaks`]); a computer player's attack
-    /// fleets get that order when they arrive, so elsewhere they stay cloaked beside the enemy (read
-    /// from the executable, static). While a craft holds a special order, that order decides
-    /// ([`Sim::held_special_decloaks`]).
+    /// `attack_decloaks` (#1739): each tick, a fully cloaked craft whose attack shows it starts to disengage. An attack
+    /// on an enemy it was ordered to does so once the craft is in weapon range: it flies there under its cloak. One that
+    /// was engaging when the order came does so at the earliest on the tick after the engage completes. Exempt, as the
+    /// engine's attack state is: a craft inside an allied cloak aura (`enhanced`, ascending), the Fleet Operations
+    /// cloak whose weapons stay on (`disableWeapons` 0), and Roots' fire-from-cloak class. The engine asks `cloakEnable`
+    /// of the special the order fires only, never of the other weapons aboard: the cloaking device itself sets it. An
+    /// enemy the craft chose itself ([`Sim::attacks_a_named_enemy`]) decloaks it only in Roots
+    /// ([`cloak_rules::a_free_attack_decloaks`]); a computer player's attack fleets get an attack without a target when
+    /// they arrive, so elsewhere they stay cloaked beside the enemy. While a craft holds a special order, that order
+    /// decides ([`Sim::held_special_decloaks`]).
+    ///
+    /// Evidence grade: measured on stock Armada II and Roots (bench): an attack order on a far enemy decloaks the ship at
+    /// weapon range, and in stock one that names no enemy leaves it cloaked and silent beside one. The rest is read from
+    /// the executables and hooks, static.
     pub(crate) fn decloak_attackers(&mut self, db: &ContentDb, enhanced: &[EntityId]) {
         if !db.features().attack_decloaks || self.specials.cloak.is_empty() {
             return;
@@ -1515,14 +1521,36 @@ impl crate::Sim {
         let ids: Vec<EntityId> = self.specials.cloak.iter()
             .filter(|(id, state)| **state == CloakState::Cloaked && enhanced.binary_search(id).is_err())
             .map(|(id, _)| id)
-            .filter(|&id| self.held_special_decloaks(db, id)
-                .unwrap_or_else(|| self.weapons.attack_of(id).is_some()
-                    && (!self.attacks_without_a_target(id) || cloak_rules::a_free_attack_decloaks(db.profile()))))
+            .filter(|&id| self.held_special_decloaks(db, id).unwrap_or_else(|| self.attack_decloaks(db, id)))
             .filter(|&id| !self.fights_from_cloak(db, id))
             .collect();
         if !ids.is_empty() {
             self.specials.order_cloak(db, &self.units, PlayerId::SCRIPT, &ids, false);
         }
+    }
+
+    /// Whether the attack of the fully cloaked `id` shows it now: see [`Sim::decloak_attackers`].
+    fn attack_decloaks(&self, db: &ContentDb, id: EntityId) -> bool {
+        let any_attack = cloak_rules::a_free_attack_decloaks(db.profile());
+        let Some(enemy) = self.weapons.attack_of(id) else {
+            // It has no enemy to fly to first.
+            return any_attack && self.attacks_without_a_target(id);
+        };
+        (any_attack || self.attacks_a_named_enemy(id)) && self.closed_in_under_cloak(db, id, enemy)
+    }
+
+    /// Whether the cloaked `id` has come as near to `enemy` as it flies before it decloaks: into weapon range, with no
+    /// planet between them. The engine's distance: between the hulls, and one more radius of a target that is a ship
+    /// (measured on a station, the ship's part read from the executable, static).
+    fn closed_in_under_cloak(&self, db: &ContentDb, id: EntityId, enemy: EntityId) -> bool {
+        let (Some(u), Some(t)) = (self.units.get(id), self.units.get(enemy)) else { return false };
+        if self.attack_mode(id).is_some() && cloak_rules::an_ordered_pattern_decloaks_from_afar(db.profile()) {
+            return true;
+        }
+        let range = db.unit(u.def).and_then(|def| crate::orders::missile_detonator::attack_order_range(db, def)).unwrap_or(Fixed::ZERO);
+        let ship = if t.kind == crate::world::EntityKind::Craft { db.unit(t.def).map_or(Fixed::ZERO, sta_content::UnitDef::class_radius) } else { Fixed::ZERO };
+        !crate::movement::approach::out_of_reach(db, u, t, range + ship)
+            && !crate::combat::fire_node::Planets::of(db, &self.units).block(u.pos, t.pos, t.id)
     }
 
     /// Whether the fully cloaked `id` need not show itself to fight: see [`Sim::decloak_attackers`].
