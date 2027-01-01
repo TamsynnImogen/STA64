@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Seconds per sprite animation cycle, repeated while the ordnance lives"
 
 [support]
-status = "yes"
-note = "In Roots a mining beam with an explicit zero credits the mined resource directly. Missing or positive values retain normal cargo handling. Read from the executable, static. On an ordnance sprite a positive value overwrites the first animation channel length; a shared sprite takes the last class loaded; STA64 takes the last in name order, an accepted difference (docs/DIFFERENCES.md). Read in all five games."
-verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }
+status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Sets the length of the first animation of the ordnance's sprite, so every sprite that names this animation, a light on a ship as well, plays at that pace. A missing key takes the value of the file it includes, else the engine's own length, and sets that. Zero and below set nothing, except in Armada I; there STA64 holds the first picture, and what the original shows was not determined. Of several ordnances that set one animation the last in name order counts, an accepted difference (docs/DIFFERENCES.md; the originals: the one loaded last). In Roots a mining beam with an explicit zero credits the mined resource directly; missing and positive values keep normal cargo handling. Read from the executables and the hooks, static."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -421,7 +421,8 @@ The Remaster look keeps its own, brighter light from the same colour keys.
 
 In Armada II and the Fleet Operations games, the Stock look draws most special-weapon
 ordnance from its `Sprite`, by its ordnance class (`classLabel`). It uses the sprite
-table's entry and flipbook (with the `spriteDuration` override), adds it to the
+table's entry and flipbook (at the length `spriteDuration` sets, see
+[Sprite tables](../formats/#sprite-tables)), adds it to the
 frame, and uses `Radius` as a beam's full width, as for a phaser:
 
 - **Beams with a phaser's timeline** (shield remodulation, the psychonic blast): the beam grows
