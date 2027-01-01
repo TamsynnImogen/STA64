@@ -250,6 +250,77 @@ fn winning_the_last_mission_completes_the_campaign_and_opens_the_next() {
     assert!(campaigns(&app).is_open("klingon"));
 }
 
+/// Under a stock look there is no debrief screen: the list with the next mission, the same one after a loss or a
+/// mission left, the campaigns after the last.
+#[test]
+fn under_a_stock_look_a_missions_end_leads_back_to_the_list_with_the_next_mission() {
+    use crate::shared::ui_profile::UiProfile;
+    let play = |app: &mut App, mission: usize, leave: bool| {
+        app.world_mut().write_message(crate::frontend::campaign::StartMission { campaign: "federation".into(), mission });
+        until(app, 300, |a| state(a) == AppState::InGame);
+        if leave {
+            app.world_mut().write_message(LeaveMatch);
+        }
+        until(app, 200, |a| state(a) == AppState::FrontEnd);
+        settle(app, 4);
+    };
+    for look in [UiProfile::Armada1, UiProfile::Armada2, UiProfile::FleetOps] {
+        let mut lost = app(fixture(false, None));
+        lost.insert_resource(look);
+        settle(&mut lost, 4);
+        play(&mut lost, 0, false);
+        play(&mut lost, 1, false);
+        assert_eq!(campaigns(&lost).debrief.as_ref().unwrap().result, RunResult::Lost);
+        assert_eq!((screen(&lost), campaigns(&lost).mission), (Screen::Missions, 1), "{look:?}: lost, the same mission again");
+        let mut app = app(fixture(true, None));
+        app.insert_resource(look);
+        settle(&mut app, 4);
+        play(&mut app, 0, true);
+        assert_eq!((screen(&app), campaigns(&app).campaign.as_deref(), campaigns(&app).mission), (Screen::Missions, Some("federation"), 0), "{look:?}: left");
+        play(&mut app, 0, false);
+        assert_eq!(campaigns(&app).debrief.as_ref().unwrap().result, RunResult::Won);
+        assert_eq!((screen(&app), campaigns(&app).mission), (Screen::Missions, 1), "{look:?}: won, the next mission is picked");
+        assert!(has(&mut app, CampaignAct::Row(1)) && has(&mut app, CampaignAct::Start), "{look:?}: and can be started");
+        play(&mut app, 1, false);
+        assert_eq!(screen(&app), Screen::SinglePlayer, "{look:?}: the campaign is complete");
+        assert!(campaigns(&app).is_open("klingon"));
+    }
+}
+
+/// The Armada II family's Admiral's Log stands over that list; the key that closes it does not leave the list too.
+#[test]
+fn closing_the_admirals_log_after_a_mission_leaves_the_stock_mission_list_up() {
+    use crate::shared::ui_profile::UiProfile;
+    use crate::ui::admirals_log::{AdmiralsLog, AdmiralsLogPlugin};
+    let mut app = app(fixture(false, None));
+    app.add_plugins(AdmiralsLogPlugin).insert_resource(UiProfile::Armada2).init_resource::<ButtonInput<KeyCode>>();
+    settle(&mut app, 4);
+    // The log is the Armada II family's: content of that game, without classes.
+    let content = std::sync::Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Sta2Classic).build().unwrap());
+    app.world_mut().resource_mut::<ScreenData>().content = content.clone();
+    app.world_mut().write_message(crate::frontend::campaign::StartMission { campaign: "federation".into(), mission: 0 });
+    until(&mut app, 60, |a| state(a) == AppState::Loading);
+    app.insert_resource(crate::sim_link::ContentRes(content));
+    until(&mut app, 300, |a| state(a) == AppState::InGame);
+    until(&mut app, 200, |a| state(a) == AppState::FrontEnd);
+    settle(&mut app, 4);
+    assert!(app.world().resource::<AdmiralsLog>().is_open(), "the log comes up by itself");
+    assert_eq!(screen(&app), Screen::Missions);
+    let escape = |app: &mut App| {
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+        app.update();
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.release(KeyCode::Escape);
+        keys.clear();
+        settle(app, 3);
+    };
+    escape(&mut app);
+    assert!(!app.world().resource::<AdmiralsLog>().is_open());
+    assert_eq!((screen(&app), campaigns(&app).mission), (Screen::Missions, 1), "the list with the next mission");
+    escape(&mut app);
+    assert_eq!(screen(&app), Screen::SinglePlayer, "the next press is the list's own Cancel");
+}
+
 #[test]
 fn leaving_a_mission_abandons_it_and_changes_nothing() {
     let mut app = app(fixture(false, None));

@@ -24,7 +24,8 @@
 //! - **Briefing.** The text of the book (the objectives file the mission's script names: title,
 //!   summary, goals). Start waits while a bridge scene is playing
 //!   ([`MissionMovieLog::busy`](crate::media::campaign::MissionMovieLog::busy)).
-//! - **Debrief.** After the mission ends (`game::mission_host`): won (next mission, or the
+//! - **Debrief.** STA64's own look only: under a stock look a mission's end leads back to the list with the
+//!   Admiral's Log over it, where the game has one. After the mission ends (`game::mission_host`): won (next mission, or the
 //!   campaign is complete and what it opened), lost or abandoned (retry, mission list). The
 //!   result is recorded before the screen shows ([`Campaigns::finish`]) and saved.
 //! - **Progress** is [`CampaignProgress::save`]'s text in the platform config directory
@@ -445,16 +446,26 @@ pub fn covers(screen: Screen) -> bool {
 
 /// What the click handler reads to know the look and whether a start is being prepared.
 #[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct Surroundings<'w> {
+pub(crate) struct Surroundings<'w, 's> {
     prep: Option<Res<'w, Preparation>>,
     profile: Option<Res<'w, crate::shared::ui_profile::UiProfile>>,
     config: Option<Res<'w, crate::frontend::screens::ScreensConfig>>,
     keys: Option<Res<'w, ButtonInput<KeyCode>>>,
     screen: Option<Res<'w, State<Screen>>>,
     log: Option<Res<'w, MissionMovieLog>>,
+    admirals_log: Option<Res<'w, crate::ui::admirals_log::AdmiralsLog>>,
+    /// The Admiral's Log was open in the last frame: the key that closed it is not the list's too,
+    /// whichever of the two reads it first.
+    log_was_open: Local<'s, bool>,
 }
 
-impl Surroundings<'_> {
+impl Surroundings<'_, '_> {
+    /// The Admiral's Log stands over the screens and owns the keys.
+    fn under_the_log(&mut self) -> bool {
+        let open = self.admirals_log.as_ref().is_some_and(|l| l.is_open());
+        std::mem::replace(&mut *self.log_was_open, open) || open
+    }
+
     fn modal(&self) -> bool {
         self.config.as_ref().is_some_and(|c| stock_modal(self.profile.as_deref(), c.layout))
     }
@@ -469,8 +480,9 @@ pub(crate) fn on_buttons(
     lists: Query<(), With<MissionList>>,
     campaigns: Option<ResMut<Campaigns>>,
     (mut next, mut start): (ResMut<NextState<Screen>>, MessageWriter<StartMission>),
-    around: Surroundings,
+    mut around: Surroundings,
 ) {
+    let under_the_log = around.under_the_log();
     let Some(mut campaigns) = campaigns else {
         clicks.clear();
         picks.clear();
@@ -491,6 +503,7 @@ pub(crate) fn on_buttons(
     let wait = around.log.as_ref().is_some_and(|l| l.busy());
     let mut todo: Vec<CampaignAct> = clicks.read().filter_map(|ButtonClicked(e)| acts.get(*e).ok().copied()).collect();
     if modal
+        && !under_the_log
         && around.screen.as_ref().is_some_and(|s| *s.get() == Screen::Missions)
         && let Some(keys) = &around.keys
     {
@@ -532,15 +545,7 @@ pub(crate) fn on_buttons(
             }
             CampaignAct::Pick(m) => {
                 campaigns.mission = m;
-                // A stock look has no briefing screen: the next mission is loaded at once.
-                match campaigns.campaign.clone() {
-                    Some(id) if modal => {
-                        if !wait && campaigns.state(&id, m) != MissionState::Locked {
-                            start.write(StartMission { campaign: id, mission: m });
-                        }
-                    }
-                    _ => next.set(Screen::Briefing),
-                }
+                next.set(Screen::Briefing);
             }
             CampaignAct::Start => {
                 let Some(id) = campaigns.campaign.clone() else { continue };
