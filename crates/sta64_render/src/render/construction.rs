@@ -874,6 +874,7 @@ mod tests {
     fn face_reveal_publishes_new_welds_once() {
         struct Frozen(std::sync::Arc<sta_sim::WorldView>);
         impl sta_sim::WorldSource for Frozen {
+            sta_sim::stateless_source!();
             fn view(&self) -> std::sync::Arc<sta_sim::WorldView> { self.0.clone() }
             fn step(&mut self, _: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
                 sta_sim::TickOutput { view: self.0.clone(), events: Vec::new() }
@@ -972,6 +973,7 @@ mod tests {
         use sta_sim::{EntityId, Fixed};
         struct Frozen(std::sync::Arc<sta_sim::WorldView>);
         impl sta_sim::WorldSource for Frozen {
+            sta_sim::stateless_source!();
             fn view(&self) -> std::sync::Arc<sta_sim::WorldView> { self.0.clone() }
             fn step(&mut self, _: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
                 sta_sim::TickOutput { view: self.0.clone(), events: Vec::new() }
@@ -1175,6 +1177,7 @@ mod tests {
     fn preview_reveal_publishes_frontier_without_station_bee_targets() {
         struct Frozen(std::sync::Arc<sta_sim::WorldView>);
         impl sta_sim::WorldSource for Frozen {
+            sta_sim::stateless_source!();
             fn view(&self) -> std::sync::Arc<sta_sim::WorldView> { self.0.clone() }
             fn step(&mut self, _: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
                 sta_sim::TickOutput { view: self.0.clone(), events: Vec::new() }

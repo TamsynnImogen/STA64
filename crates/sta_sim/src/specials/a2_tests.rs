@@ -3285,11 +3285,13 @@ fn a_special_may_be_ordered_while_the_cloak_engages_and_only_a_cloak_enabled_one
             let cloak = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Cloak { units: vec![scout], on: true }) };
             sim.step(&[cloak]);
             let view = sim.view();
-            assert!(view.unit(scout).unwrap().flags.contains(crate::view::UnitFlags::WEAPONS_OFF), "{profile:?}: the hold");
+            // Roots' cloak holds the weapons only once it is full.
+            assert_eq!(view.unit(scout).unwrap().flags.contains(crate::view::UnitFlags::WEAPONS_OFF), profile != Profile::Fo4, "{profile:?}: the hold");
             assert!(super::a2_special_ready(&view, &db, scout, 1), "{profile:?} {cloak_enable:?}: while engaging");
             for _ in 0..31 { sim.step(&[]); }
             let view = sim.view();
-            assert!(view.unit(scout).unwrap().flags.contains(crate::view::UnitFlags::CLOAKED));
+            let flags = view.unit(scout).unwrap().flags;
+            assert!(flags.contains(crate::view::UnitFlags::CLOAKED) && flags.contains(crate::view::UnitFlags::WEAPONS_OFF), "{profile:?}: the full cloak's hold");
             assert_eq!(super::a2_special_ready(&view, &db, scout, 1), cloak_enable == Some(true), "{profile:?} {cloak_enable:?}: fully cloaked");
         }
     }
@@ -3300,15 +3302,15 @@ fn a_special_may_be_ordered_while_the_cloak_engages_and_only_a_cloak_enabled_one
 /// hook patch lists, static).
 #[test]
 fn the_computer_choice_takes_only_cloak_enabled_specials_in_every_cloak_state() {
-    for cloak_enable in [None, Some(true)] {
-        let (mut sim, db, scout, _) = cloak_and_spy(Profile::Sta2Classic, cloak_enable);
+    for (profile, cloak_enable) in [(Profile::Sta2Classic, None), (Profile::Sta2Classic, Some(true)), (Profile::Fo4, None), (Profile::Fo4, Some(true))] {
+        let (mut sim, db, scout, _) = cloak_and_spy(profile, cloak_enable);
         let def = db.unit(db.key("scout").unwrap()).unwrap();
         let spy = db.weapon(db.key("spy").unwrap()).unwrap();
         sim.step(&[]);
-        assert!(sim.ready_automatic_a2(&db, sim.unit(scout).unwrap(), def, spy, 1), "uncloaked");
+        assert!(sim.ready_automatic_a2(&db, sim.unit(scout).unwrap(), def, spy, 1), "{profile:?}: uncloaked");
         let cloak = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Cloak { units: vec![scout], on: true }) };
         sim.step(&[cloak]);
-        assert_eq!(sim.ready_automatic_a2(&db, sim.unit(scout).unwrap(), def, spy, 1), cloak_enable == Some(true), "engaging, {cloak_enable:?}");
+        assert_eq!(sim.ready_automatic_a2(&db, sim.unit(scout).unwrap(), def, spy, 1), cloak_enable == Some(true), "{profile:?}: engaging, {cloak_enable:?}");
     }
 }
 

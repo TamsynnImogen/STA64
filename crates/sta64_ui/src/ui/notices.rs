@@ -1284,6 +1284,7 @@ mod tests {
         /// Units 1 (the player's) and 3 change hands at tick 3, and unit 5 (the player's) goes to nobody.
         struct Swapped(ScriptedSource);
         impl sta_sim::WorldSource for Swapped {
+            sta_sim::stateless_source!();
             fn step(&mut self, commands: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
                 let mut out = self.0.step(commands);
                 out.view = self.view();
@@ -1471,6 +1472,7 @@ mod tests {
     struct Shared(std::sync::Arc<std::sync::Mutex<sta_sim::WorldView>>);
 
     impl sta_sim::WorldSource for Shared {
+        sta_sim::stateless_source!();
         fn step(&mut self, _: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
             let mut world = self.0.lock().unwrap();
             world.tick += 1;

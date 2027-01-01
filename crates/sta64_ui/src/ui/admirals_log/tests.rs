@@ -116,6 +116,7 @@ fn app_with(profile: Profile, prepare: impl FnOnce(&mut App)) -> App {
 struct Deliveries(Arc<WorldView>);
 
 impl WorldSource for Deliveries {
+    sta_sim::stateless_source!();
     fn step(&mut self, _: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
         let mut view = WorldView::clone(&self.0);
         view.tick += 1;

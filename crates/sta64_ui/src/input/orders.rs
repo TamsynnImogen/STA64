@@ -568,6 +568,7 @@ mod tests {
         use sta_sim::{TickOutput, WorldSource, WorldView};
         struct Frozen(std::sync::Arc<WorldView>);
         impl WorldSource for Frozen {
+            sta_sim::stateless_source!();
             fn step(&mut self, _: &[Command]) -> TickOutput {
                 TickOutput { view: self.0.clone(), events: vec![] }
             }
@@ -597,6 +598,7 @@ mod tests {
         use sta_sim::{TickOutput, WorldSource, WorldView};
         struct Frozen(std::sync::Arc<WorldView>);
         impl WorldSource for Frozen {
+            sta_sim::stateless_source!();
             fn step(&mut self, _: &[Command]) -> TickOutput { TickOutput { view: self.0.clone(), events: vec![] } }
             fn view(&self) -> std::sync::Arc<WorldView> { self.0.clone() }
         }
@@ -627,6 +629,7 @@ mod tests {
         use sta_sim::{TickOutput, WorldSource, WorldView};
         struct Frozen(std::sync::Arc<WorldView>);
         impl WorldSource for Frozen {
+            sta_sim::stateless_source!();
             fn step(&mut self, _: &[Command]) -> TickOutput {
                 TickOutput { view: self.0.clone(), events: vec![] }
             }
@@ -845,6 +848,7 @@ mod tests {
         use sta_sim::{Fixed, TickOutput, WorldSource, WorldView};
         struct Frozen(std::sync::Arc<WorldView>);
         impl WorldSource for Frozen {
+            sta_sim::stateless_source!();
             fn step(&mut self, _: &[Command]) -> TickOutput {
                 TickOutput { view: self.0.clone(), events: vec![] }
             }
@@ -891,6 +895,7 @@ mod tests {
         use sta_sim::{TickOutput, WorldSource, WorldView};
         struct Frozen(std::sync::Arc<WorldView>);
         impl WorldSource for Frozen {
+            sta_sim::stateless_source!();
             fn step(&mut self, _: &[Command]) -> TickOutput {
                 TickOutput { view: self.0.clone(), events: vec![] }
             }
@@ -936,6 +941,7 @@ mod tests {
         use sta_sim::{TickOutput, WorldSource, WorldView};
         struct Frozen(std::sync::Arc<WorldView>);
         impl WorldSource for Frozen {
+            sta_sim::stateless_source!();
             fn step(&mut self, _: &[Command]) -> TickOutput {
                 TickOutput { view: self.0.clone(), events: vec![] }
             }

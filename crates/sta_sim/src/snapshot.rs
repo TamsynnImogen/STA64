@@ -688,7 +688,7 @@ pub(crate) struct NextTickRec {
     /// The enemies such attacks were ended on (`watchdog`).
     given_up: crate::watchdog::GivenUpRec,
     /// The enemies idle craft picked themselves and attack (`watchdog`).
-    own_picks: Vec<(EntityId, EntityId)>,
+    own_picks: Vec<(EntityId, crate::watchdog::OwnPick)>,
     /// The yards computers' ships did not get to (`repair::service`).
     unreached_yards: Vec<crate::repair::Unreached>,
 }
