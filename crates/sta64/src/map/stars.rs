@@ -23,10 +23,16 @@ pub(super) struct StarShell {
     row: u8,
 }
 
-/// The `ART_CFG.h` detail row of a game's stars: the Armada II family follows the setting, the others keep the
-/// middle row.
+/// The `ART_CFG.h` detail row of a game's stars.
 fn detail_row(profile: Profile, settings: Option<&Settings>) -> u8 {
-    if profile.is_armada2() { space::star_detail_level(settings.and_then(|s| s.graphics_detail)) } else { space::STAR_DETAIL_LEVEL }
+    match profile {
+        // The row of the current detail level (read from the executable, static).
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
+            space::star_detail_level(settings.and_then(|s| s.graphics_detail))
+        }
+        // STA64's own choice.
+        Profile::Native => space::STAR_DETAIL_LEVEL,
+    }
 }
 
 impl StarShell {
@@ -38,7 +44,7 @@ impl StarShell {
     pub(super) fn draw(&self, commands: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, loader: &mut Loader, tables: &SpriteTables, root: Entity) -> usize {
         let cfg = sta_content::layered::cfg_h(loader.vfs, "ART_CFG.h");
         let entries = space::stock_counts(self.profile, self.entries.clone(), cfg.as_ref(), self.row);
-        let layers = space::layer_sizings(cfg.as_ref(), self.row);
+        let layers = space::layer_sizings(self.profile, cfg.as_ref(), self.row);
         space::starfield_shell(commands, meshes, materials, loader, &tables.0, &entries, &layers, self.seed, root)
     }
 }
@@ -122,7 +128,8 @@ mod tests {
         meshes.iter().map(|m| store.get(m).expect("a mesh").count_vertices() / 4).sum()
     }
 
-    /// An invented mount: one star sprite with its texture, and a count limit that rises with the detail row.
+    /// An invented mount: one star sprite with its texture, and star counts that rise with the detail row (a limit for
+    /// the ODF's counts, and Armada I's own layer count).
     fn app(profile: Profile) -> (App, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("sta64-star-shell-{profile:?}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -133,7 +140,12 @@ mod tests {
         std::fs::write(dir.join("textures/RGB/fxstar.tga"), tga).unwrap();
         let mut cfg = String::new();
         for (row, max) in [(0, 10), (1, 20), (2, 30), (3, 40), (4, 50)] {
-            cfg += &format!("float DETAIL_{row}_STARFIELD_MAX_STAR_COUNT = {max}.0;\n");
+            cfg += &format!(
+                "float DETAIL_{row}_STARFIELD_MIN_STAR_COUNT = 1.0;\nfloat DETAIL_{row}_STARFIELD_MAX_STAR_COUNT = {max}.0;\n\
+                 float DETAIL_{row}_STARFIELD_STAR_COUNT_SCALE = 1.0;\nint DETAIL_{row}_STARFIELD_BACKGROUND_STAR_COUNT = {max};\n\
+                 float DETAIL_{row}_STARFIELD_BACKGROUND_STAR_MAX_SIZE = 20.0;\nfloat DETAIL_{row}_STARFIELD_BACKGROUND_STAR_SIZE_VARIATION = 5.0;\n\
+                 float DETAIL_{row}_STARFIELD_BACKGROUND_STAR_MAX_DISTANCE = 9000.0;\nfloat DETAIL_{row}_STARFIELD_BACKGROUND_STAR_DISTANCE_VARIATION = 900.0;\n"
+            );
         }
         std::fs::write(dir.join("ART_CFG.h"), cfg).unwrap();
         std::fs::create_dir_all(dir.join("odf")).unwrap();
@@ -187,8 +199,8 @@ mod tests {
     }
 
     #[test]
-    fn the_stars_follow_the_detail_setting_during_a_match_in_the_armada_ii_family_only() {
-        for (profile, follows) in [(Profile::Sta2Classic, true), (Profile::Fo4, true), (Profile::Native, false)] {
+    fn the_stars_follow_the_detail_setting_during_a_match_in_the_original_games_only() {
+        for (profile, follows) in [(Profile::Sta1Classic, true), (Profile::Sta2Classic, true), (Profile::Fo4, true), (Profile::Native, false)] {
             let (mut app, dir) = app(profile);
             app.update();
             let first = stars(&mut app);

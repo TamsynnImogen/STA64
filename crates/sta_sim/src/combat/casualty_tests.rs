@@ -1113,7 +1113,7 @@ fn a_hit_from_no_known_side_drains_every_shield_sector() {
             let shooter = s.spawn_def(ship, PlayerId(0), Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::from_int(200) }, (Fixed::ZERO, Fixed::ONE)).unwrap();
             let by = if by_shooter { shooter } else { EntityId(999) };
             let mut events = vec![SimEvent::Hit { target: id, by, weapon, facing: 0, shield: Fixed::ZERO, hull: fx(damage), at: Vec3::ZERO }];
-            let rules: Vec<_> = blast.then_some((0, ImpactRule::Blast(PHASER, None))).into_iter().collect();
+            let rules: Vec<_> = blast.then_some((0, ImpactRule::Blast(PHASER, None, None))).into_iter().collect();
             let mut ctx = Ctx { upgrades: &Default::default(), subsystems: &mut s.subsystems, rng: &mut s.rng, switches: &s.switches, colonies: &mut s.colonies, holds: None };
             super::damage::apply(&mut s.units, &d, &mut events, 0, &mut ctx, &mut s.zero_shield_holds, s.tick, &s.specials, &rules);
             let down = events.iter().any(|e| matches!(e, SimEvent::ShieldsDown { .. }));

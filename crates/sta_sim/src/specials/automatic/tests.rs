@@ -1354,6 +1354,21 @@ fn an_idle_computer_station_chooses_a_special_whatever_its_autonomy() {
     }
 }
 
+/// Armada II family: the idle routine of a computer player's station does not ask whether the station is special
+/// forces either. One with an attack under way keeps the autonomy test.
+#[test]
+fn an_idle_computer_station_chooses_a_special_though_it_is_special_forces() {
+    for profile in ARMADA_TWO {
+        let (mut sim, _, casters, foe) = computer_stations(profile, "sensor");
+        for id in casters {
+            sim.switches.edit(id, |s| s.special_forces = true);
+        }
+        sim.autonomy.set_for_test(casters[0], [0, 0]);
+        sim.weapons.set_attack(casters[0], foe);
+        assert_eq!(casts(&sim.step(&[])), [casters[1]], "{profile:?}");
+    }
+}
+
 /// Armada II family: a special at an enemy has no score with the enemy's centre beyond its `range`, though its shot
 /// would reach the hull.
 #[test]
@@ -1499,7 +1514,7 @@ fn the_quantum_effect_and_the_drones_have_scores_of_their_own() {
         let score = score_of(&sim, &db, caster);
         assert!(score >= Fixed::from_f64(0.7499) && score <= Fixed::ONE, "{profile:?}: {score:?}");
 
-        let drones = stock(StockSpecial::Drones { damage: Fixed::ONE });
+        let drones = stock(StockSpecial::Drones);
         let (mut sim, db, [caster, _], foe) = scene_with_effect(profile, Control::Ai("skirmish".into()), true, drones, A2Target::Entity);
         sim.units.get_mut(foe).unwrap().shields.now[0] = Fixed::from_int(500);
         assert!(close(score_of(&sim, &db, caster), 0.5), "{profile:?}: half its shields");

@@ -72,6 +72,7 @@ fn each_game_gets_its_retreat() {
     assert_eq!(retreat(|r| r.measured_by == RetreatMeasure::LargerPool), FLEET_OPS_HOOKS);
     assert_eq!(retreat(|r| r.measured_by == RetreatMeasure::OnePool), [Sta1Classic]);
     assert_eq!(retreat(|r| r.warps_to_base_without_yard), FLEET_OPS_HOOKS);
+    assert_eq!(retreat(|r| r.marks_the_trip), ARMADA_2_FAMILY);
 }
 
 #[test]

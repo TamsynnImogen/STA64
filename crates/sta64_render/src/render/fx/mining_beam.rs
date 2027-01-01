@@ -31,6 +31,7 @@ use bevy::image::CompressedImageFormats;
 use bevy::prelude::*;
 use bevy::render::renderer::RenderDevice;
 use sta_assets::model::Model;
+use sta_content::Profile;
 use sta_content::weapon::MINING_BEAM_CLASS;
 
 use super::quad::FxQuadMaterial;
@@ -58,17 +59,18 @@ pub struct ModelBeam {
 ///
 /// No clamp, as in the engine's beam draw (read from the executable, static; the Armada II family): a negative `length`
 /// gives a negative z scale, the model mirrored and drawn from `from` away from `to`; a negative `radius` turns the
-/// model half a turn about the beam. A `length` or `radius` of zero, or a non-finite scale, scales the model to
-/// nothing, so nothing is drawn (INTERIM: the engine divides by zero there and what the graphics draw is inferred to
+/// model half a turn about the beam. `None` for a `length` or `radius` of zero, or a non-finite scale: nothing is drawn
+/// then, and the caller hides the entity rather than pose it at a scale of zero (INTERIM: the engine divides by zero there and what the graphics draw is inferred to
 /// be nothing; bench question in docs/todo/odf-rotation-beam-scale.md).
-pub fn beam_transform(from: Vec3, to: Vec3, radius: f32, length: f32) -> Transform {
+pub fn beam_transform(from: Vec3, to: Vec3, radius: f32, length: f32) -> Option<Transform> {
     let d = to - from;
     let dist = d.length().max(1e-3);
-    let up = if (d / dist).dot(Vec3::Y).abs() > 0.999 { Vec3::X } else { Vec3::Y };
-    let mut tf = Transform::from_translation(from).looking_to(d / dist, up);
     let z = dist / length;
-    tf.scale = if radius == 0.0 || length == 0.0 || !radius.is_finite() || !z.is_finite() { Vec3::ZERO } else { Vec3::new(radius, radius, z) };
-    tf
+    if radius == 0.0 || length == 0.0 || !radius.is_finite() || !z.is_finite() {
+        return None;
+    }
+    let up = if (d / dist).dot(Vec3::Y).abs() > 0.999 { Vec3::X } else { Vec3::Y };
+    Some(Transform::from_translation(from).looking_to(d / dist, up).with_scale(Vec3::new(radius, radius, z)))
 }
 
 /// Whether `def`'s beam is drawn as its ordnance's model under `look`: a model beam class of the content's profile
@@ -82,9 +84,20 @@ pub fn draws_model(look: RenderProfile, def: &sta_content::WeaponDef) -> bool {
         && (def.class.0 == MINING_BEAM_CLASS || look == RenderProfile::Stock)
 }
 
-/// INTERIM (not established): a model that names no blend mode (the loader gives it `opaque`) is drawn
-/// additive, as a beam is. A model that names a blend on any group keeps every group as loaded, its
-/// unnamed groups too (opaque, unlit). Listed in TODO.md.
+/// Whether a model beam whose model names no blend mode is added to the scene ([`additive_if_plain`]) instead of drawn
+/// with the material its groups name, where a group that names none is opaque.
+fn plain_beam_is_added(profile: Profile) -> bool {
+    match profile {
+        // Nothing in these engines makes a beam additive (read from the executables, static; not seen on screen).
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,
+        Profile::Sta1Classic => true, // INTERIM: not read there.
+        Profile::Native => true, // Ours.
+    }
+}
+
+/// A model that names no blend mode (the loader gives it `opaque`) becomes additive: the plain model beams of
+/// [`plain_beam_is_added`] and the special weapons' fields (`a1`, INTERIM: not established). A model that names a blend on any group keeps every group as loaded, its
+/// unnamed groups too (opaque, unlit).
 pub(super) fn additive_if_plain(nodes: &mut [sta_assets::model::Node]) {
     use sta_assets::model::NodeKind;
     let named = nodes.iter().any(|n| matches!(&n.kind, NodeKind::Mesh(m) if m.groups.iter().any(|g| g.blend != "opaque")));
@@ -160,6 +173,9 @@ pub(super) fn attach_models(
 ) {
     let formats = device.map(|d| CompressedImageFormats::from_features(d.features())).unwrap_or(CompressedImageFormats::BC);
     let look = shot_look(profile.as_deref(), effects.as_deref());
+    let added = plain_beam_is_added(content.0.profile());
+    // One cache entry per way of drawing a plain model: the next match may run another game's content.
+    let way = if added { "added" } else { "own" };
     for (e, fx) in new.iter().filter(|(_, f)| f.kind == FxKind::Beam) {
         let Some(def) = content.0.weapon(fx.weapon) else { continue };
         if !draws_model(look, def) {
@@ -169,10 +185,12 @@ pub(super) fn attach_models(
         let key = name.to_ascii_lowercase().trim_end_matches(".sod").to_owned();
         let found = models
             .0
-            .entry(key.clone())
+            .entry(format!("{key}#{way}"))
             .or_insert_with(|| {
                 load_named_model(&vfs.0, &key, "beam model").map(|(path, mut m)| {
-                    additive_if_plain(&mut m.nodes);
+                    if added {
+                        additive_if_plain(&mut m.nodes);
+                    }
                     (path, Arc::new(m))
                 })
             })
@@ -190,7 +208,7 @@ pub(super) fn attach_models(
             normal_maps: false,
             parts: Some(&mut parts),
             // Its own cache entry: the tinted parts must not be shared with a plain spawn of the model.
-            model_key: format!("{path}#beam"),
+            model_key: format!("{path}#beam-{way}"),
             unlit: BEAM_UNLIT,
             scale: 1.0,
             diffuse_tint: true,
@@ -218,15 +236,15 @@ mod tests {
     #[test]
     fn a_beam_scale_of_zero_draws_nothing_and_a_negative_one_is_not_clamped() {
         let (from, to) = (Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, -100.0));
-        assert_eq!(beam_transform(from, to, 2.5, 0.0).scale, Vec3::ZERO);
-        assert_eq!(beam_transform(from, to, 0.0, 5.0).scale, Vec3::ZERO);
-        assert_eq!(beam_transform(from, to, f32::NAN, 5.0).scale, Vec3::ZERO);
-        let tf = beam_transform(from, to, 2.5, -5.0);
+        assert_eq!(beam_transform(from, to, 2.5, 0.0), None);
+        assert_eq!(beam_transform(from, to, 0.0, 5.0), None);
+        assert_eq!(beam_transform(from, to, f32::NAN, 5.0), None);
+        let tf = beam_transform(from, to, 2.5, -5.0).unwrap();
         assert!((tf.scale - Vec3::new(2.5, 2.5, -20.0)).length() < 1e-4, "{}", tf.scale);
         // Model (0, 0, 5) is (0, 0, -5) in render space; mirrored, it lands behind the firing point.
         let behind = tf.transform_point(Vec3::new(0.0, 0.0, -5.0));
         assert!(behind.z > 0.0, "{behind}");
-        let tf = beam_transform(from, to, -2.5, 5.0);
+        let tf = beam_transform(from, to, -2.5, 5.0).unwrap();
         assert!((tf.scale - Vec3::new(-2.5, -2.5, 20.0)).length() < 1e-4, "{}", tf.scale);
     }
 
@@ -234,7 +252,7 @@ mod tests {
     #[test]
     fn the_model_runs_from_the_firing_point_to_the_target_scaled() {
         let (from, to) = (Vec3::new(10.0, 4.0, -20.0), Vec3::new(10.0, 4.0, -220.0));
-        let tf = beam_transform(from, to, 2.5, 5.0);
+        let tf = beam_transform(from, to, 2.5, 5.0).unwrap();
         // Render space mirrors the model's z: model (0, 0, 5) is (0, 0, -5).
         let far = tf.transform_point(Vec3::new(0.0, 0.0, -5.0));
         assert!((far - to).length() < 1e-3, "{far}");
@@ -242,6 +260,14 @@ mod tests {
         let side = tf.transform_point(Vec3::new(1.0, 0.0, -5.0)) - far;
         assert!((side.length() - 2.5).abs() < 1e-3, "{side}");
         assert!(tf.transform_point(Vec3::ZERO).distance(from) < 1e-4);
+    }
+
+    /// The Armada II family draws a beam model with the materials its groups name, a plain one opaque.
+    #[test]
+    fn no_armada_two_engine_adds_a_plain_beam_model() {
+        let added: Vec<Profile> = Profile::ALL.into_iter().filter(|&p| plain_beam_is_added(p)).collect();
+        assert_eq!(added.len(), 2, "{added:?}");
+        assert!(added.contains(&Profile::Native) && added.contains(&Profile::Sta1Classic), "{added:?}");
     }
 
     #[test]
@@ -403,7 +429,7 @@ mod tests {
     fn any_direction_and_a_vertical_one_keep_the_end_on_the_target() {
         for to in [Vec3::new(30.0, -40.0, 70.0), Vec3::new(0.0, 90.0, 0.0), Vec3::new(0.0, -90.0, 0.0)] {
             let from = Vec3::new(1.0, 2.0, 3.0);
-            let tf = beam_transform(from, to, 7.0, 5.0);
+            let tf = beam_transform(from, to, 7.0, 5.0).unwrap();
             assert!((tf.transform_point(Vec3::new(0.0, 0.0, -5.0)) - to).length() < 1e-3, "{to}");
         }
     }

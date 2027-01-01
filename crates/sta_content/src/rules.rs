@@ -423,9 +423,8 @@ pub struct CrewRules {
 
 /// The two `RTS_CFG.h` keys that only change how weapon shots are drawn. Render only: not
 /// digested and not in [`TYPED_CFG_KEYS`] (D9, D10: peers that differ only in how a shot
-/// looks play together). `None`: the header does not set the key; the engine's own default
-/// for an absent key was not read (INTERIM: a render reads an absent colour flag as off, no
-/// team colour, and invents no miss lifetime).
+/// looks play together). `None`: the header does not set the key; [`ShotCfg::miss_lifetime`] and
+/// [`ShotCfg::team_colour`] give what then holds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ShotCfg {
     /// `BEAM_MISS_LIFETIME` (float, seconds): how long, counted from the shot, a beam whose
@@ -449,7 +448,20 @@ impl ShotCfg {
         "BEAM_MISS_LIFETIME", "NORMAL_WEAPON_TEAM_COLOR", "SHIELD_EFFECT_DAMAGE_COLORED", "SHIELD_EFFECT_RESCALE",
     ];
 
-    /// Whether normal weapons take the owner's team colour (absent: no, INTERIM).
+    /// [`beam_miss_lifetime`](Self::beam_miss_lifetime) in seconds, with the engine's own value for a header without
+    /// the key. `None`: a beam ends the moment its target is lost.
+    pub fn miss_lifetime(&self, profile: crate::Profile) -> Option<f32> {
+        let own = match profile {
+            // Read from the executables, static.
+            crate::Profile::Sta2Classic | crate::Profile::Fo3 | crate::Profile::FleetOps4 | crate::Profile::Fo4 => Some(0.1),
+            crate::Profile::Sta1Classic => None, // INTERIM: its own value was not read.
+            crate::Profile::Native => None,      // Ours.
+        };
+        self.beam_miss_lifetime.map(|m| m.to_f32()).or(own)
+    }
+
+    /// Whether normal weapons take the owner's team colour (absent: no; read from the Armada II family's executables,
+    /// static).
     pub fn team_colour(&self) -> bool {
         self.normal_weapon_team_color.unwrap_or(false)
     }
@@ -1060,11 +1072,16 @@ pub struct TeamCaps {
 }
 
 impl TeamCaps {
+    /// The maximum of the stock slot `slot`; `None` when the header has no entry for it.
+    pub fn of_slot(self, slot: usize) -> Option<i64> {
+        [self.dilithium, self.latinum, self.metal, self.biomatter].get(slot).copied().flatten()
+    }
+
     const KEYS: [&'static str; 4] = ["MAX_DILITHIUM", "MAX_METAL", "MAX_LATINUM", "MAX_BIOMATTER"];
 
     /// Read for the mission queries `GetMaxDilithium`, `GetMaxMetal` and `GetMaxLatinum`, which
     /// answer the header's value for every team, and for the script resource writes
-    /// (`SetMetal`, `AddMetal`, ...), which clamp to it (read from the executable, static). The
+    /// (`SetMetal`, `AddMetal`, ...) and every income, which clamp to it (read from the executable, static). The
     /// setup's third level of starting resources gives a team these amounts
     /// (`StartingResources::Unlimited`), so they are digested when set.
     fn from_cfg(cfg: &CfgH, warnings: &mut Vec<Warning>) -> TeamCaps {
@@ -2902,13 +2919,15 @@ impl Rules {
                 .seat_races
                 .iter()
                 .map(|(k, r)| {
-                    let row = format!("{}:{}:{}", quoted(k), crate::digest::fixed_text(r.officer_multiplier), crate::digest::fixed_text(r.latinum_scale));
-                    // Appended only when set, so rules without `uses<resource>` flags keep their text.
+                    let mut row = format!("{}:{}:{}", quoted(k), crate::digest::fixed_text(r.officer_multiplier), crate::digest::fixed_text(r.latinum_scale));
+                    // Appended only when set, so rules without the `uses…` flags keep their text.
                     if r.unused.contains(&true) {
-                        format!("{row}:unused={}", r.unused.map(|u| if u { '1' } else { '0' }).iter().collect::<String>())
-                    } else {
-                        row
+                        row.push_str(&format!(":unused={}", r.unused.map(|u| if u { '1' } else { '0' }).iter().collect::<String>()));
                     }
+                    if r.crew_free {
+                        row.push_str(":crew-free");
+                    }
+                    row
                 })
                 .collect::<Vec<_>>();
             out.push(DigestEntry::new("race:seat-rules", format!("[{}]", rows.join(","))));
@@ -3000,6 +3019,7 @@ impl Rules {
 #[cfg(test)]
 mod shot_cfg_tests {
     use super::*;
+    use crate::Profile;
 
     fn parse(text: &str) -> (ShotCfg, usize) {
         let mut w = Vec::new();
@@ -3020,6 +3040,22 @@ mod shot_cfg_tests {
         for bad in ["-1", "x", "1e5"] {
             let (c, w) = parse(&format!("float BEAM_MISS_LIFETIME = {bad};\n"));
             assert_eq!((c.beam_miss_lifetime, w), (None, 1), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_header_without_the_miss_lifetime_leaves_the_armada_two_engines_their_own() {
+        let absent = ShotCfg::default();
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert!(absent.miss_lifetime(profile).is_some_and(|s| s > 0.0), "{profile:?}");
+        }
+        for profile in [Profile::Sta1Classic, Profile::Native] {
+            assert_eq!(absent.miss_lifetime(profile), None, "{profile:?}");
+        }
+        // The header's value counts everywhere, zero included.
+        let (zero, _) = parse("float BEAM_MISS_LIFETIME = 0.0f;\n");
+        for profile in Profile::ALL {
+            assert_eq!(zero.miss_lifetime(profile), Some(0.0), "{profile:?}");
         }
     }
 

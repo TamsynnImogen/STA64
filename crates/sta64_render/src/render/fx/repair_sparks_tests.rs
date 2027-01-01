@@ -11,9 +11,11 @@ use std::sync::Arc;
 
 const HZ: u32 = TICK_HZ;
 
-fn system(enabled: bool, now: i32) -> Option<SystemAppearance> {
-    Some(SystemAppearance { enabled, health: [Fixed::from_int(now), Fixed::from_int(100)] })
-}
+/// The bits of the view's `mending_systems`: engines, weapons, shield generator, life support.
+const ENGINES: u8 = 1;
+const WEAPONS: u8 = 1 << 1;
+const SHIELDS: u8 = 1 << 2;
+const LIFE_SUPPORT: u8 = 1 << 3;
 
 /// An invented sprite table: the repair spark's name, or only another sprite.
 fn table(spark: bool) -> SpriteTable {
@@ -44,8 +46,8 @@ struct Scene {
     nodes: BTreeMap<&'static str, Entity>,
 }
 
-/// Unit 1, a craft with a model of the nodes `eng_a`, `eng_b`, `shd_a`; its systems as `systems` says.
-fn scene(spark_sprite: bool, systems: [Option<SystemAppearance>; 5], crew: Option<[Fixed; 2]>) -> Scene {
+/// Unit 1, a craft with a model of the nodes `eng_a`, `eng_b`, `shd_a`; the view shows its systems `mending` under repair.
+fn scene(spark_sprite: bool, mending: u8) -> Scene {
     let db = content();
     let src = ScriptedSource::from_json5(
         "{ units: [ { id: 1, def: \"t_ship\", owner: 0, hull: 800, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] } ], events: [] }",
@@ -55,10 +57,7 @@ fn scene(spark_sprite: bool, systems: [Option<SystemAppearance>; 5], crew: Optio
     let sprites = ShotSprites::build(&table(spark_sprite), &db);
     let link = SimLink::new(Box::new(src), Box::new(LocalRouter::new()), PlayerId(0));
     let mut view = (**link.curr()).clone();
-    view.appearance.systems = vec![(EntityId(1), systems)];
-    if let Some(u) = view.units.iter_mut().find(|u| u.id == EntityId(1)) {
-        u.crew = crew;
-    }
+    view.attrs.mending_systems = vec![(EntityId(1), mending)];
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
         .insert_resource(ContentRes(Arc::new(db)))
@@ -96,8 +95,8 @@ impl Scene {
         out
     }
 
-    fn systems(&mut self, systems: [Option<SystemAppearance>; 5]) {
-        self.view.appearance.systems = vec![(EntityId(1), systems)];
+    fn mending(&mut self, mending: u8) {
+        self.view.attrs.mending_systems = if mending == 0 { Vec::new() } else { vec![(EntityId(1), mending)] };
         let view = Arc::new(self.view.clone());
         self.app.world_mut().resource_mut::<SimLink>().feed(view);
     }
@@ -128,17 +127,8 @@ fn the_timer_keeps_its_remainder_and_a_long_frame_raises_one_spark() {
 }
 
 #[test]
-fn a_damaged_system_sparks_unless_switched_or_held_off_and_a_destroyed_one_does() {
-    assert!(repairing(&system(true, 40).unwrap(), false), "damaged");
-    assert!(!repairing(&system(true, 100).unwrap(), false), "whole");
-    assert!(!repairing(&system(false, 40).unwrap(), true), "damaged and switched off or disabled for a time");
-    assert!(repairing(&system(false, 0).unwrap(), false), "destroyed: its crew repairs it");
-    assert!(repairing(&system(false, 40).unwrap(), false), "off only until it is whole");
-}
-
-#[test]
 fn damaged_engines_spark_every_half_second_at_their_own_nodes() {
-    let mut s = scene(true, [system(true, 40), None, None, None, None], None);
+    let mut s = scene(true, ENGINES);
     let sparks = s.run(3 * HZ);
     // Three seconds of half-second periods: the sixth crosses on the last tick or one after, so five or six.
     assert!((5..=6).contains(&sparks.len()), "{} sparks", sparks.len());
@@ -157,47 +147,41 @@ fn damaged_engines_spark_every_half_second_at_their_own_nodes() {
 }
 
 #[test]
-fn the_key_sets_the_rate_and_whole_off_derelict_or_nodeless_systems_draw_none() {
+fn the_key_sets_the_rate_and_systems_nobody_mends_or_without_a_node_draw_none() {
     // Shields at one second: three in three seconds, give or take the last.
-    let mut s = scene(true, [None, None, system(true, 10), None, None], None);
+    let mut s = scene(true, SHIELDS);
     let n = s.run(3 * HZ).len();
     assert!((2..=3).contains(&n), "{n}");
-    // Before: every system whole, or switched off, draws none; weapons list no node the model has; life support's
-    // period is zero.
-    for systems in [
-        [system(true, 100), system(true, 100), None, None, None],
-        [system(false, 40), None, None, None, None],
-        [None, system(true, 40), None, None, None],
-        [None, None, None, system(true, 40), None],
-    ] {
-        let mut s = scene(true, systems, None);
-        // The engines' switch, where they are off.
-        s.view.attrs.held_systems = vec![(EntityId(1), 1)];
-        if systems[0].is_some_and(|s| !s.enabled) {
-            s.systems(systems);
-        }
-        assert!(s.run(2 * HZ).is_empty(), "{systems:?}");
+    // Weapons list no node the model has; life support's period is zero.
+    for mending in [WEAPONS, LIFE_SUPPORT] {
+        assert!(scene(true, mending).run(2 * HZ).is_empty(), "{mending}");
     }
-    // A derelict crew repairs nothing.
-    let mut s = scene(true, [system(true, 40), None, None, None, None], Some([Fixed::ZERO, Fixed::from_int(50)]));
-    assert!(s.run(2 * HZ).is_empty());
-    // Crewed: it does.
-    let mut s = scene(true, [system(true, 40), None, None, None, None], Some([Fixed::from_int(20), Fixed::from_int(50)]));
-    assert!(!s.run(2 * HZ).is_empty());
     // Without the sprite in the mounted table: none.
-    let mut s = scene(false, [system(true, 40), None, None, None, None], None);
+    assert!(scene(false, ENGINES).run(2 * HZ).is_empty());
+}
+
+/// A damaged system the view does not list as under repair draws none, though it is damaged and nothing holds it off:
+/// the crew's repair is off (a script's `CraftCanRepair(false)`), or the craft has none (Native away from a yard).
+#[test]
+fn a_damaged_system_nobody_mends_draws_none() {
+    let mut s = scene(true, ENGINES);
+    let health = [Fixed::from_int(40), Fixed::from_int(100)];
+    s.view.appearance.systems = vec![(EntityId(1), [Some(sta_sim::appearance::SystemAppearance { enabled: true, health }), None, None, None, None])];
+    s.mending(0);
     assert!(s.run(2 * HZ).is_empty());
+    s.mending(ENGINES);
+    assert!(!s.run(2 * HZ).is_empty());
 }
 
 #[test]
-fn the_timer_stops_while_the_system_is_whole_and_resumes_where_it_stopped() {
-    let mut s = scene(true, [system(true, 40), None, None, None, None], None);
-    // Run most of the first period (eleven ticks of game time), then the system is whole for two seconds: no spark.
+fn the_timer_stops_while_nobody_mends_the_system_and_resumes_where_it_stopped() {
+    let mut s = scene(true, ENGINES);
+    // Run most of the first period, then the system is whole for two seconds: no spark.
     assert!(s.run(HZ * 2 / 5).is_empty());
-    s.systems([system(true, 100), None, None, None, None]);
+    s.mending(0);
     assert!(s.run(2 * HZ).is_empty());
     // Damaged again: the next spark comes within the rest of that period, not after a whole one.
-    s.systems([system(true, 40), None, None, None, None]);
+    s.mending(ENGINES);
     let first = s.run(HZ / 5);
     assert_eq!(first.len(), 1, "the remainder of the period carried over");
 }

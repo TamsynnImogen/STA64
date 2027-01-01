@@ -58,7 +58,8 @@ impl Production {
     /// every owner, value 2 only for a computer-controlled one (`ai_seats`). The hooks create the
     /// item's pod; here it is a finished pod in the station's first slot that takes it (read
     /// from the hooks, static; the slot choice is STA64's, as for a built pod). An item that is no
-    /// research pod of the station, or finds no free slot, is not granted.
+    /// research pod or attached yard of the station, or finds no free slot, is not granted: the
+    /// original reads past its slot list there (read from the executable, static).
     pub(super) fn grant_provided_research(
         &mut self,
         db: &ContentDb,
@@ -263,9 +264,12 @@ impl Production {
         children
     }
 
-    /// The pods of `station` go to `to` with it; returns them.
+    /// The pods of `station` go to `to` with it; returns them. One whose class outlives its station
+    /// (`destroyMeWithResearchStation = 0`, read under the Fleet Operations hooks only) stays with its old owner, no
+    /// longer the station's (read from the hooks, static).
     pub(crate) fn transfer_research_pods(
         &mut self,
+        db: Option<&ContentDb>,
         units: &mut Entities,
         station: EntityId,
         to: PlayerId,
@@ -277,12 +281,18 @@ impl Production {
         {
             self.research.remove(station);
         }
-        let pods: Vec<EntityId> = self
+        let stays = |id: EntityId| units.get(id).is_some_and(|pod| {
+            pod.owner != to && db.and_then(|db| db.unit(pod.def)).is_some_and(|def| def.fleet_policy.keep_research)
+        });
+        let (staying, pods): (Vec<EntityId>, Vec<EntityId>) = self
             .research
             .iter()
             .filter(|(_, link)| link.station == station)
             .map(|(id, _)| id)
-            .collect();
+            .partition(|&id| stays(id));
+        for id in staying {
+            self.research.remove(id);
+        }
         for &id in &pods {
             if let Some(pod) = units.get_mut(id) {
                 pod.owner = to;

@@ -323,6 +323,7 @@ impl Sim {
         // the stuck-order watch ended attacks on and the idle craft's own picks (nothing is hashed without any).
         self.repairs.hash_unreached(&mut h);
         self.watchdog.hash_picks(&mut h);
+        self.repairs.hash_trip_marks(&mut h);
         self.recycles.hash_into(&mut h);
         self.nebula_shields.hash_into(&mut h);
         if !self.relations.is_empty() {

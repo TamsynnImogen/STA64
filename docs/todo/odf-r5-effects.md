@@ -4,7 +4,6 @@ Static verdicts of the R5 sweep slice written into the key files; the FO beam im
 
 ## Follow-ups
 
-- [ ] Ion storms placed on a map (not raised by a weapon) do not grow yet; the original's storm object grows whoever made it (inferred from its constructor and step).
 - [ ] Ion storm growth steps at STA64's simulation rate; the original's step rate is a bench question (#2946). The first step's size and whether the storm harms while growing are INTERIM.
 - [x] `explosionSprite`: the hooks' default sprite name is not resolved; STA64 keeps the engine's fixed impact sprite when the key is absent. (matches: When `explosionSprite` is absent, every Fleet Operations hook (3.x, 4.0, Roots) falls back to the engine's own fixed beam impact sprite (it reads the engine's built-in name at load time), so STA64 keeping the engine's fixed impact sprite is the original rule, not a stand-in; read from the executable, static)
 - [x] `weldingAnimSpeed` (all profiles): the stock build sparks (`weldingSpriteName`, `weldingSpeed`, `weldingRadius`, `weldingAnimSpeed`) are not drawn; STA64's own sparks stand in. Deferred from this PR (#1953).

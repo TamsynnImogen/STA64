@@ -221,7 +221,12 @@ impl Sim {
                 true
             },
             Edit::SpecialForces(id, on) => {
-                self.craft_switch(*id, |r| r.special_forces, |s| s.special_forces = *on)
+                let done = self.craft_switch(*id, |r| r.special_forces, |s| s.special_forces = *on);
+                // The engine's mark of a repair trip is this flag: clearing it ends the mark (`repair::Repairs::trip_marked`).
+                if done && !*on {
+                    self.repairs.unmark_trip(*id);
+                }
+                done
             }
             // The engine's stations are crafts and carry the same flag (read from the executable, static).
             Edit::Decommissionable(id, on) => {

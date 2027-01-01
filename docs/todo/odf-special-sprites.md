@@ -6,5 +6,5 @@
 
 ## Follow-ups
 
-- [ ] Psionic disruption light (#2334): the ordnance's `lightColor` light stays at the firing hardpoint while the special runs, after its ribbon is gone; STA64 drops it with the ribbon.
-- [ ] Clairvoyant link (#2334): the engine keeps a shield-style effect of its own on the target for the whole link; not drawn.
+- [x] Psionic disruption light (#2334): the ordnance's `lightColor` light stays at the firing hardpoint while the special runs, after its ribbon is gone; STA64 drops it with the ribbon. (done in special-lights)
+- [x] Clairvoyant link (#2334): the engine keeps a shield-style effect of its own on the target for the whole link; not drawn. (drawn since the special-weapon bubbles: `render/fx/stock_bubbles.rs`)
