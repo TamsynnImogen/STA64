@@ -230,6 +230,9 @@ fn finish(
 #[derive(Component, Clone, Copy)]
 enum Action { Tab(Tab), Seat(PlayerId), Page(isize), Filter(usize), Sort(SortKey), Scroll(Step), Export, Done }
 
+/// Where the log's window stands: over the menus and pages of a match and of the front end.
+pub const LOG_Z: i32 = 980;
+
 #[derive(Component)]
 struct LogRoot;
 
@@ -389,7 +392,7 @@ fn draw(mut commands: Commands, log: Res<AdmiralsLog>, theme: Res<Theme>, roots:
     let pages = rows.len().div_ceil(PAGE_ROWS).max(1);
     let page = dialog.page.min(pages - 1);
     commands.spawn((
-        LogRoot, GlobalZIndex(980), bevy::picking::Pickable { should_block_lower: true, is_hoverable: false },
+        LogRoot, GlobalZIndex(LOG_Z), bevy::picking::Pickable { should_block_lower: true, is_hoverable: false },
         Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100),
             align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
         BackgroundColor(Color::srgba(0., 0., 0., 0.75)),

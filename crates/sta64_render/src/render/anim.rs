@@ -629,7 +629,8 @@ pub fn assign_gates(
     scenery: Query<&SceneryTracks>,
     fresh: Query<(Entity, &crate::render::appearance::ModelNode), UngatedAmbient>,
 ) {
-    // `try_insert`: a unit drawn anew (`units::sync_units`) or gone takes its parts with it in the same frame.
+    // `try_insert`: an effect whose time is up (`fx::weapons`) or a unit gone or drawn anew (`units::sync_units`) takes
+    // its parts with it in the same frame.
     for (e, node) in &fresh {
         let Ok(id) = roots.get(node.root).map(|id| id.0) else {
             // No sim unit: scenery by its own class, anything else (the model viewer, effects) loops.
@@ -1439,6 +1440,38 @@ mod tests {
                 app.world().get::<Transform>(node).unwrap().translation.x
             })
             .collect()
+    }
+
+    #[test]
+    fn gating_a_track_tolerates_its_model_going_in_the_same_frame() {
+        #[derive(Component)]
+        struct Going;
+
+        fn take_away(mut commands: Commands, going: Query<Entity, With<Going>>) {
+            for e in &going {
+                commands.entity(e).despawn();
+            }
+        }
+
+        let (mut app, unit) = dock_app(300, false);
+        let world = app.world_mut();
+        let track = |world: &mut World, root: Entity, going: bool| {
+            let e = world.spawn((door(), crate::render::appearance::ModelNode { root, index: 0 }, Transform::IDENTITY)).id();
+            if going {
+                world.entity_mut(e).insert(Going);
+            }
+            e
+        };
+        // A part of a unit, and one of a model no sim unit stands behind (an effect, a projection, a map object).
+        let model = world.spawn_empty().id();
+        let gone = [track(world, unit, true), track(world, model, true)];
+        let kept = [track(world, unit, false), track(world, model, false)];
+        let mut schedule = Schedule::default();
+        schedule.add_systems((take_away, assign_gates).chain_ignore_deferred());
+        schedule.run(world);
+        assert!(gone.iter().all(|&e| world.get_entity(e).is_err()));
+        assert!(kept.iter().all(|&e| world.get::<GateChecked>(e).is_some()));
+        assert!(world.get::<AmbientGate>(kept[0]).is_some(), "the drop-off's track is gated");
     }
 
     /// An ambient (cycle) track of a drop-off whose ODF has no `animation` key rests until a

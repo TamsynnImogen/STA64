@@ -950,9 +950,9 @@ pub(crate) fn apply(
         s.shown = lighting.on;
         let mut ec = commands.entity(e);
         if lighting.on {
-            ec.insert(MeshMaterial3d(s.hull.clone())).remove::<MeshMaterial3d<StandardMaterial>>();
+            ec.try_insert(MeshMaterial3d(s.hull.clone())).try_remove::<MeshMaterial3d<StandardMaterial>>();
         } else {
-            ec.insert(MeshMaterial3d(s.source.clone())).remove::<MeshMaterial3d<HullMaterial>>();
+            ec.try_insert(MeshMaterial3d(s.source.clone())).try_remove::<MeshMaterial3d<HullMaterial>>();
         }
     }
 }

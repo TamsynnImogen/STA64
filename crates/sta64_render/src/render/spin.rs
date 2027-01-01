@@ -203,6 +203,7 @@ pub fn spin_mesh_nodes(
             Some(track) if spin.tracks_rest => track.pose_at(0.0),
             Some(_) => continue,
         };
+        // The storm may be taken off the screen in the same frame.
         commands.entity(e).try_remove::<crate::render::model_scene::NodeAnim>().try_insert((pose, Turn { base: pose.rotation, axis: Vec3::Y, rate: spin.rate }));
     }
 }

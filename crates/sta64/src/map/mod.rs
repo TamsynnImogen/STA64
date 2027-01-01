@@ -1215,14 +1215,14 @@ fn pause_spin(
     for gate in &added {
         for d in children.iter_descendants(gate) {
             if spinning.contains(d) {
-                commands.entity(d).insert(crate::render::spin::SpinPaused);
+                commands.entity(d).try_insert(crate::render::spin::SpinPaused);
             }
         }
     }
     for gate in removed.read() {
         for d in children.iter_descendants(gate) {
             if spinning.contains(d) {
-                commands.entity(d).remove::<crate::render::spin::SpinPaused>();
+                commands.entity(d).try_remove::<crate::render::spin::SpinPaused>();
             }
         }
     }
