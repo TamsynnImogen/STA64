@@ -335,7 +335,8 @@ keeps the engine's own small built-in limit for that layer, never another
 layer's); `<key>.scale` scales
 an entry's stars. Any other key in that file draws nothing. Armada I reads no
 starfield ODF: its three layers take their counts from `ART_CFG.h`, each drawn
-with its one `.0` sprite at full size.
+with its one `.0` sprite at full size. A mission script can name another
+starfield ODF during the match (`Map:loadStarfield(model, odf)`).
 
 A star blends as its sprite's `@tmaterial` says, like any other sprite (see
 [Sprites and particles on a model](../../../graphics/models/#sprites-and-particles-on-a-model)):

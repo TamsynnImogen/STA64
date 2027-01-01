@@ -1,6 +1,6 @@
 //! Mission-side references to existing entities and queued spawn requests.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 
 use sta_core::{EntityId, Tick};
@@ -25,14 +25,18 @@ pub(crate) struct UnitRefs {
 impl UnitRefs {
     /// The reference every handle of `id` shares, made on first use.
     pub fn get(&mut self, id: EntityId) -> EntityRef {
+        EntityRef::Unit(self.shared(id))
+    }
+
+    fn shared(&mut self, id: EntityId) -> Rc<Cell<EntityId>> {
         let list = self.refs.entry(id).or_default();
         list.retain(|w| w.strong_count() > 0);
         if let Some(cell) = list.iter().find_map(std::rc::Weak::upgrade) {
-            return EntityRef::Unit(cell);
+            return cell;
         }
         let cell = Rc::new(Cell::new(id));
         list.push(Rc::downgrade(&cell));
-        EntityRef::Unit(cell)
+        cell
     }
 
     /// Every handle of `old` names `new` from now on.
@@ -79,6 +83,17 @@ pub(crate) struct SpawnHandle {
     /// The removed entity this spawn replaces (the remove-then-add idiom) and its map label, carried
     /// over to the new entity when its receipt arrives; the old id gives it up then.
     pub inherit_label: Option<(EntityId, String)>,
+    /// The spawned unit's shared reference once the receipt came, so this handle follows the unit
+    /// through a replacement as every other handle of it does ([`UnitRefs::follow`]).
+    pub unit: OnceCell<Rc<Cell<EntityId>>>,
+}
+
+impl SpawnHandle {
+    /// The receipt named the unit `id`.
+    pub fn resolve(&self, id: EntityId, refs: &mut UnitRefs) {
+        self.state.set(SpawnStatus::Resolved(id));
+        self.unit.get_or_init(|| refs.shared(id));
+    }
 }
 
 impl EntityRef {
@@ -88,7 +103,7 @@ impl EntityRef {
             Self::Existing(id) => Some(*id),
             Self::Unit(cell) => Some(cell.get()),
             Self::Spawn(handle) => match handle.state.get() {
-                SpawnStatus::Resolved(id) => Some(id),
+                SpawnStatus::Resolved(id) => Some(handle.unit.get().map_or(id, |unit| unit.get())),
                 SpawnStatus::Queued | SpawnStatus::Submitted(_) | SpawnStatus::Failed => None,
             },
         }

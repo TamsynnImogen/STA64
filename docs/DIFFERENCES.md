@@ -234,6 +234,7 @@ What this page is not:
 | A yard class without a repair berth hands a script a repair queue that crashes the game when used. | Roots | The queue is nil. | A script must not be able to crash the game. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 | A script may set a ship's shields above their maximum. | Roots | They stop at the maximum. | No other rule of the game expects more. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 | A script that lists all objects gets them in the order they were made, the map's nebulae among them (inferred). | Roots | The nebulae come after the units. | Only a script that relies on the order can notice. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
+| A script's camera zoom (`SetCameraZoom`, `Camera:zoom`) sets the camera's height on the game's zoom curve, so the view also tilts as it does with the mouse wheel. | Armada II family | The height is the same, but the view keeps the angle the player has chosen. | A script's zoom works like the player's own in STA64, which never changes the angle. | Coordinator, 2026-12-31, on Cedric's standing go of 2026-12-24 for reversible choices |
 
 ## Mod data and loading
 

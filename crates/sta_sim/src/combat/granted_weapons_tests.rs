@@ -38,6 +38,13 @@ struct Scene {
 
 /// A ship with `own` as its built-in gun that is given `fx_gift` past the hold on fire at the start of a match.
 fn scene(profile: Profile, own: WeaponDef, gift: WeaponDef, energy: i32) -> Scene {
+    let mut s = scene_without_gift(profile, own, gift, energy);
+    s.sim.specials.add_fleet_extra_weapon_by(s.ship, s.db.key("fx_giver").unwrap(), s.db.key("fx_gift").unwrap(), 100_000);
+    s
+}
+
+/// [`scene`] before the ship is given anything; its class has room for one extra weapon.
+fn scene_without_gift(profile: Profile, own: WeaponDef, gift: WeaponDef, energy: i32) -> Scene {
     let mut giver = gun("fx_giver");
     let none = || (Lookup::default(), Lookup::default());
     giver.uni_ordnance = Some(Box::new(UniOrdnanceDef {
@@ -50,6 +57,7 @@ fn scene(profile: Profile, own: WeaponDef, gift: WeaponDef, energy: i32) -> Scen
     other.system_hit_points = [n(100); 5];
     let mut ship = UnitDef { odf: "fx_ship".into(), special_energy_max: n(energy), ..other.clone() };
     ship.hardpoints = vec![Hardpoint { weapon: DefRef::new(&own.odf), node: "hp01".into(), arc: None }];
+    ship.stats.max_extra_weapons = Some(1);
     let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features())
         .weapon(own).weapon(gift).weapon(giver).unit(ship).unit(other).build().unwrap());
     let seat = |p: u8| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "fx".into(), control: Control::Idle };
@@ -63,7 +71,6 @@ fn scene(profile: Profile, own: WeaponDef, gift: WeaponDef, energy: i32) -> Scen
     for _ in 0..super::weapons::START_HOLD_TICKS + 5 {
         sim.step(&[]);
     }
-    sim.specials.add_fleet_extra_weapon_by(ship, db.key("fx_giver").unwrap(), db.key("fx_gift").unwrap(), 100_000);
     Scene { sim, db, ship, others }
 }
 
@@ -243,4 +250,21 @@ fn a_weapon_enhancer_covers_a_granted_area_launcher() {
             assert!(plain > Fixed::ZERO && more == plain * n(2), "{profile:?} {class}: {plain:?} {more:?}");
         }
     }
+}
+
+/// A weapon a mission script adds (`Edit::AddWeapon`) fires beside the ship's own, through saves and loads, and
+/// other profiles than the hooks' refuse the edit.
+#[test]
+fn a_weapon_a_script_adds_fires_like_a_granted_one() {
+    for profile in HOOKS {
+        let mut s = scene_without_gift(profile, gun("fx_own"), gun("fx_gift"), 0);
+        let gift = s.db.key("fx_gift").unwrap();
+        let add = Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::AddWeapon(s.ship, gift)) };
+        s.sim.step(&[add]);
+        s.attack(s.others[0]);
+        assert!(!s.shots("fx_gift", 60).is_empty(), "{profile:?}: the added weapon fires");
+    }
+    let mut s = scene_without_gift(Profile::Sta2Classic, gun("fx_own"), gun("fx_gift"), 0);
+    let gift = s.db.key("fx_gift").unwrap();
+    assert!(!s.sim.apply_edit(PlayerId::SCRIPT, &Edit::AddWeapon(s.ship, gift)), "no such call without the hook");
 }

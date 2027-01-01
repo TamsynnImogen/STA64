@@ -177,6 +177,22 @@ fn a_header_without_the_keys_and_a_table_or_refused_map_are_unchanged() {
     assert_eq!(refused.clone().or_header(db.rules(), [PlayerId(0)]), refused, "a refused table grants nothing");
 }
 
+/// Armada II family: the header's `STARTING_*` stocks for every seat, an absent one as zero, their sum as
+/// biomatter; the officer limit is the single-player one.
+#[test]
+fn a_mission_map_without_a_table_takes_the_headers_starting_stocks() {
+    let header = "int STARTING_DILITHIUM = 300;\nint STARTING_METAL = 20;\nint STARTING_CREW = 7;\nint SINGLE_PLAYER_OFFICER_LIMIT = 60;\n";
+    let rules = sta_content::Rules::from_header(header).0;
+    let start = StartStock::default().or_header(&rules, [PlayerId(0), PlayerId(1)]);
+    assert_eq!(start.seats.iter().map(|s| s.seat).collect::<Vec<_>>(), [PlayerId(0), PlayerId(1)]);
+    for s in &start.seats {
+        assert_eq!((s.dilithium, s.latinum, s.metal, s.biomatter), (Some(300), Some(0), Some(20), Some(327)));
+        assert_eq!((s.crew, s.officers, s.crew_capacity, s.colour), (Some(7), Some(60), None, None));
+    }
+    let table = StartStock { seats: from_table(&table([1.0, 2.0, 3.0], [4.0, 5.0, 6.0])), refused: None };
+    assert_eq!(table.clone().or_header(&rules, [PlayerId(0)]), table, "a map's own table wins");
+}
+
 // An Armada I style profile (own-authored header and table values): a limit is derived for every seat.
 fn a1_db() -> Arc<ContentDb> {
     let profile = sta_content::Profile::Sta1Classic;
