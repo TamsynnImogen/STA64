@@ -42,6 +42,10 @@
 //! a modal over a match wants, so this menu is centred. Captions: the mounted `label.map` where
 //! it has the key (`return`, `options`), translated English otherwise.
 //!
+//! **Around the box.** In a stock look whose menu picture is mounted the window is black wherever the box is not, on
+//! every page: the original's menu fills its screen, so the match is not seen beside it
+//! ([`page_surround`]). STA64's own look, and a stock look without the picture, is a panel over the dimmed match.
+//!
 //! The menu belongs to the front end flow (`AppState`): with `--skirmish` (no `FlowPlugin`, no state
 //! changes) it stays inert.
 //!
@@ -63,7 +67,7 @@ use crate::clock::AnimClock;
 use crate::shared::diagnostics::Diagnostics;
 use crate::shared::settings::Settings;
 use crate::ui::options::{self, OptionsTab, SettingsControlsPlugin};
-use crate::ui::shell_layout::{Grade, Region, ScreensCamera, StockBox, track_box};
+use crate::ui::shell_layout::{Grade, Region, ScreensCamera, StockBox, page_surround, track_box};
 use crate::ui::shell_art::{A1_CONFIRM_PICTURE, A1_LOAD_PICTURE, FO_WARNING_PICTURE, OPTIONS_PICTURE, OverlayShellButton, ShellArt, ShellButton};
 use crate::shared::run::LeaveMatch;
 use crate::shared::keys::{Action, KeyBindings};
@@ -360,13 +364,18 @@ const fn a2_region(slot: MenuSlot) -> Region {
     }
 }
 
-fn rect(slot: MenuSlot, b: Vec2, style: OverlayStyle) -> Rect {
+/// The region of `slot` on the design screen in the look `style`.
+fn region_in(slot: MenuSlot, style: OverlayStyle) -> Region {
     match style {
-        OverlayStyle::FleetOps => fo_region(slot).px(b),
-        OverlayStyle::Armada2 => a2_region(slot).px(b),
-        OverlayStyle::Armada1 => a1_region(slot).px(b),
-        OverlayStyle::Kit => region(slot).px(b),
+        OverlayStyle::FleetOps => fo_region(slot),
+        OverlayStyle::Armada2 => a2_region(slot),
+        OverlayStyle::Armada1 => a1_region(slot),
+        OverlayStyle::Kit => region(slot),
     }
+}
+
+fn rect(slot: MenuSlot, b: Vec2, style: OverlayStyle) -> Rect {
+    region_in(slot, style).px(b)
 }
 
 /// `content` in `slot`, centred vertically in it.
@@ -525,6 +534,16 @@ struct Parts<'a> {
     camera: Option<Entity>,
 }
 
+impl Parts<'_> {
+    /// Where the menu's mounted picture is drawn, for [`page_surround`]. It counts for every page of the menu, not
+    /// only for the pages that draw it: in the originals the menu's sub pages are screens with a picture of that
+    /// size each (read from data), so with the menu up the match is not seen on any of them. Without the picture
+    /// the menu is a panel over the match.
+    fn menu_picture(&self) -> Option<Region> {
+        self.options_bg.as_ref().map(|_| region_in(MenuSlot::Panel, self.style))
+    }
+}
+
 fn spawn_menu(commands: &mut Commands, page: MenuPage, parts: &Parts, b: Vec2) {
     let t = parts.theme;
     let style = parts.style;
@@ -534,9 +553,9 @@ fn spawn_menu(commands: &mut Commands, page: MenuPage, parts: &Parts, b: Vec2) {
         DespawnOnExit(AppState::InGame),
         // Above the mission's message panel (920), titles (900) and fades (950); below notices (1000).
         GlobalZIndex(MENU_Z),
-        // The whole window: dims the match and takes the pointer, so nothing under it is hit.
+        // The whole window: it takes the pointer, so nothing under it is hit, and hides or dims the match.
         Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, if style.is_stock() { 0.85 } else { 0.55 })),
+        BackgroundColor(page_surround(parts.menu_picture(), style.is_stock())),
     ));
     if let Some(cam) = parts.camera {
         root.insert(UiTargetCamera(cam));
