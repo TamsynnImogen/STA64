@@ -10,6 +10,7 @@ sources:
   - crates/sta_content/src/map.rs
   - crates/sta64_render/src/render/space.rs
   - crates/sta64_render/src/render/spin.rs
+  - crates/sta64_render/src/render/units.rs
   - crates/sta64_render/src/render/moons.rs
   - crates/sta_content/src/lifecycle.rs
   - crates/sta_content/src/unit.rs
@@ -491,6 +492,10 @@ game applies it to them. This holds in stock Armada II, Fleet Operations 3.x,
 4.0 and Roots. In Armada I a background planet turns by the same rule and a
 `background_obj` never turns (both measured); a black hole keeps STA64's
 earlier rule there for now (positive turns clockwise).
+
+A black hole's model is drawn at `ScaleSOD` times `scaleSize` (default 1) in
+stock Armada II, Fleet Operations 3.x, 4.0 and Roots. Only the picture grows: the
+pull and the horizon have keys of their own, `GravityRadius` and `EventRadius`.
 
 A resource moon (`classLabel = "scrap"`) shrinks as it is mined, down to half its
 size when nothing is left, and its glow shell darkens with it (Armada II and

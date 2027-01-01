@@ -1782,7 +1782,7 @@ fn rebuild(
             if has_gas && gas_volumes { drawn += 1; } else { no_model += 1; }
             continue;
         };
-        let scale = odf.f32("ScaleSOD").filter(|s| *s > 0.0).unwrap_or(1.0);
+        let scale = odf.f32("ScaleSOD").filter(|s| *s > 0.0).unwrap_or(1.0) * crate::render::units::own_model_scale(content.profile(), odf);
         // ScaleSOD goes to the model's positions, not to the object's transform.
         let tf = to_bevy(&Matrix34 { m: o.transform });
         // Background objects (suns, background planets, wrecks, gates) stay where the
@@ -2904,9 +2904,12 @@ mod tests {
             failed.push(format!("{}: armed ships in range do not hit each other", a.odf));
         }
         assert!(failed.is_empty(), "{} failed:\n{}", failed.len(), failed.join("\n"));
-        // A mod with multiplayer maps alone may place no seat's ship.
         println!("{maps} maps, a ship moved on {moved}");
         assert!(maps > 0 && linked > 0, "no map with units to test on");
+        if moved == 0 {
+            // A mod with multiplayer maps alone may place no seat's ship.
+            println!("SKIP: no sampled map has a seat's ship to move (the links and the fight were checked)");
+        }
     }
 
     /// With an install variable (docs/GATED_TESTS.md): every mobile builder in the

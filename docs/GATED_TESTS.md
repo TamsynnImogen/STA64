@@ -35,7 +35,8 @@ install (the HUD profile, a model of a class, a map with two starts) and skips w
 The client's tests (`sta64`) take these variables only, and fail when an old general one is set, so that a skip
 is not taken for a pass. The tests of other crates that have not moved to `sta_testkit`
 still read the old general variables `STA64_TEST_INSTALL` and `STA64_TEST_MOD` themselves, and many of them return
-without a word when they are unset. So the runner sets both to the group's install too when it runs the light crates. A test
+without a word when they are unset. So the runner sets both to the group's install too when it runs the light crates, and with them
+`STA64_TEST_BMP_DIRS` (the install) and `STA64_TEST_BZN_DIRS` (its map folders, with the mod's) for the tests that read every picture or map. A test
 that only fits one game must not read them: it names its kind through `sta_testkit`.
 
 ## Running the whole set before a release

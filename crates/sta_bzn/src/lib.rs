@@ -1110,7 +1110,10 @@ MPDStLoc [1] =\r\n2\r\n{}{}{}",
     /// With STA64_TEST_BZN_DIRS (colon-separated dirs): parse every map.
     #[test]
     fn real_maps_if_available() {
-        let Ok(dirs) = std::env::var("STA64_TEST_BZN_DIRS") else { return };
+        let Ok(dirs) = std::env::var("STA64_TEST_BZN_DIRS") else {
+            eprintln!("SKIP: set STA64_TEST_BZN_DIRS to colon-separated map directories");
+            return;
+        };
         let (mut ok, mut bin, mut objects, mut no_bg) = (0, 0, 0, 0);
         let mut failed = Vec::new();
         for dir in dirs.split(':') {
@@ -1148,7 +1151,10 @@ mod count_check {
     /// the background block must equal the objects found.
     #[test]
     fn binary_object_counts_match() {
-        let Ok(dirs) = std::env::var("STA64_TEST_BZN_DIRS") else { return };
+        let Ok(dirs) = std::env::var("STA64_TEST_BZN_DIRS") else {
+            eprintln!("SKIP: set STA64_TEST_BZN_DIRS to colon-separated map directories");
+            return;
+        };
         let (mut checked, mut bad) = (0, Vec::new());
         for dir in dirs.split(':') {
             let Ok(rd) = std::fs::read_dir(dir) else { continue };
