@@ -823,6 +823,8 @@ fn draw_notices(
         }
         for (i, a) in notices.active.iter().enumerate() {
             commands.entity(root).with_child((
+                // What lies under a notice still takes the clicks (children do not inherit the root's mark).
+                Pickable::IGNORE,
                 Node { padding: UiRect::axes(Val::Px(theme.pad), Val::Px(2.0)), max_width: Val::Percent(NOTICE_WIDTH_PCT), ..default() },
                 BackgroundColor(theme.panel.with_alpha(0.6)),
                 // Notices are the title role of the stock font rule (read from the executable, static); their
@@ -1544,6 +1546,23 @@ mod tests {
         assert!(notice_for(&SimEvent::ShieldsDown { id, facing: 0 }, me, theirs).is_none());
         assert_eq!(notice_for(&SimEvent::ShieldsDown { id, facing: 0 }, me, mine).unwrap().severity, Severity::Warn);
         assert!(notice_for(&SimEvent::Spawned { id }, me, mine).is_none());
+    }
+
+    #[test]
+    fn no_part_of_a_notice_takes_a_click_from_what_lies_under_it() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).init_resource::<Theme>().init_resource::<Notices>()
+            .add_systems(Startup, spawn_roots).add_systems(Update, draw_notices);
+        app.world_mut().resource_mut::<Notices>().push(&Notice::new(Severity::Bad, "Progress could not be saved"));
+        app.update();
+        let root = app.world_mut().query_filtered::<Entity, With<NoticeRoot>>().single(app.world()).unwrap();
+        let (mut open, mut seen) = (vec![root], 0);
+        while let Some(e) = open.pop() {
+            seen += 1;
+            assert_eq!(app.world().get::<Pickable>(e), Some(&Pickable::IGNORE), "part {seen}");
+            open.extend(app.world().get::<Children>(e).into_iter().flatten().copied());
+        }
+        assert!(seen >= 3, "the root, the line's box and its text");
     }
 
     #[test]
