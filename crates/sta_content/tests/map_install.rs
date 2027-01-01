@@ -56,7 +56,7 @@ fn check(label: &str, vfs: &Vfs) {
             continue;
         }
         t.parsed += 1;
-        let Conversion { map, warnings, counts } = MapDef::convert_bzn_in(&bzn, &db, vfs, &index);
+        let Conversion { map, warnings, counts, placed } = MapDef::convert_bzn_in(&bzn, &db, vfs, &index);
         t.objects += bzn.objects.len();
         t.placed += counts.objects;
         t.regions += counts.regions;
@@ -82,6 +82,11 @@ fn check(label: &str, vfs: &Vfs) {
             != (counts.objects + counts.companions, counts.regions, counts.planets, counts.lights)
         {
             problems.push(format!("{path}: the map does not hold what the counts say"));
+        }
+        // Each placed object of the file is linked to its own map object, in the file's order; what a marker makes
+        // comes after them and belongs to no object of the file.
+        if placed.len() != bzn.objects.len() || !placed.iter().flatten().copied().eq(0..counts.objects) {
+            problems.push(format!("{path}: the links to the map's objects are not one per placed object, in order"));
         }
         if bzn.mission_type.to_ascii_lowercase().starts_with("mp") {
             t.mp += 1;
