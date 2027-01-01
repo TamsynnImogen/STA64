@@ -70,20 +70,8 @@ impl Sim {
         sim.economy.set_mining_difficulty(crate::economy::mining_difficulty(s));
         sim.subsystems.set_difficulty(crate::combat::difficulty::rows(s));
         sim.content = Some(Arc::clone(&s.content));
-        if s.content.profile() == sta_content::Profile::Sta1Classic {
-            sim.victory.armada_one = s.options.armada_one_diplomacy.map(crate::victory::ArmadaOneVictory::new);
-        }
+        sim.objectives = crate::victory::Objectives::of(s);
         sim.automatic_specials = crate::specials::automatic::Teams::from_setup(s);
-        if s.content.profile() == sta_content::Profile::Sta2Classic
-            && let sta_content::MapObjective::CollectLatinum { goal } = s.map.objective
-        {
-            sim.collect_latinum = crate::victory::CollectLatinum::new(goal);
-        }
-        if s.content.profile() == sta_content::Profile::Sta2Classic
-            && let sta_content::MapObjective::Assault { duration, .. } = s.map.objective
-        {
-            sim.assault = Some(crate::victory::Assault { duration, winners: None });
-        }
         sim.starts = s.map.starts.clone();
         sim.regions = s.map.regions.clone();
         sim.belts = crate::belts::Belts::of_map(&s.map.belt_paths, &s.map.belts, &sim.regions);
@@ -622,7 +610,7 @@ impl Sim {
         self.black_hole_drift.remove(id);
         self.zero_shield_holds.remove(id);
         self.attrs.remove(id);
-        self.detach_a1_hero_flags(id);
+        self.objectives.detach_a1_hero_flags(id);
         self.colonies.remove_entity(id);
         self.transports.remove_entity(id);
         self.recrew.remove(id);

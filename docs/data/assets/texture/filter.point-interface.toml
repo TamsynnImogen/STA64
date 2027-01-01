@@ -1,8 +1,8 @@
 feature = "texture.filter.point-interface"
-what = "Interface and font art is drawn without filtering"
+what = "Interface and font art is drawn without filtering, interface art filtered in the Fleet Operations family"
 code = ["crates/sta64_render/src/render/gui_sprites.rs", "crates/sta64_ui/src/ui/cursor.rs", "crates/sta64_render/src/render/sprite_font.rs"]
 
 [support]
 status = "yes"
-note = "Buttons, panels and fonts are drawn without filtering. Cursors are filtered, as a frame of Armada II shows them."
-verified = { A1 = "exe", A2 = "bench", FO3 = "exe", FO4 = "exe", Roots = "exe" }
+note = "Armada I and II draw art under `interface`, `font` and `nofilter` without filtering. In Fleet Operations 3 and 4 and in Roots the hooks filter `interface` (read from the hooks, static; seen in a frame of Roots), and STA64 does so there; `font` and `nofilter` stay unfiltered. As in the originals a cell is cut at its plain edges, so some of the cell beside it shows in the outermost pixels. Cursors are filtered, as a frame of Armada II shows them."
+verified = { A1 = "exe", A2 = "bench", FO3 = "exe", FO4 = "exe", Roots = "bench" }

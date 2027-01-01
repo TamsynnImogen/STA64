@@ -160,7 +160,7 @@ pub(crate) fn split(bytes: &[u8]) -> Vec<Vec<u8>> {
     cut::<crate::colony::Flights>(&mut rest, &mut out);
     cut::<crate::ferengi::Policy>(&mut rest, &mut out);
     cut::<Option<crate::victory::CollectLatinum>>(&mut rest, &mut out);
-    cut::<Vec<crate::capture_flag::Flag>>(&mut rest, &mut out);
+    cut::<Vec<crate::victory::capture_flag::Flag>>(&mut rest, &mut out);
     cut::<Option<crate::victory::PlanetMajority>>(&mut rest, &mut out);
     cut::<Vec<(PlayerId, Option<EntityId>)>>(&mut rest, &mut out);
     cut::<Option<crate::victory::Assault>>(&mut rest, &mut out);

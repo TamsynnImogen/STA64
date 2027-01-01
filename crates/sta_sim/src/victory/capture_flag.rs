@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use sta_content::MapObjective;
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
+use super::Objectives;
 use crate::relations::Diplomacy;
 use crate::setup::GameSetup;
 use crate::view::UnitFlags;
@@ -38,6 +39,24 @@ impl Flag {
     }
 }
 
+impl Objectives {
+    /// The flags still in play, by seat.
+    pub(crate) fn match_flag_view(&self) -> Vec<(PlayerId, EntityId)> {
+        self.match_flags.iter().filter(|flag| !self.seats.is_out(flag.owner))
+            .map(|flag| (flag.owner, flag.id)).collect()
+    }
+
+    pub(super) fn hash_match_flags(&self, h: &mut Fnv) {
+        if !self.match_flags.is_empty() {
+            h.str("capture the flag");
+            h.u64(self.match_flags.len() as u64);
+            for flag in &self.match_flags {
+                flag.hash_into(h);
+            }
+        }
+    }
+}
+
 impl Sim {
     pub(crate) fn spawn_match_flags(&mut self, setup: &GameSetup) {
         if setup.content.profile() != sta_content::Profile::Sta2Classic
@@ -52,24 +71,19 @@ impl Sim {
             if let Some(id) = self.spawn_unqueued_def(key, owner, start.pos, start.heading) {
                 let unit = self.units.get_mut(id).expect("flag just spawned");
                 unit.flags = unit.flags.with(UnitFlags::ENGINES_OFF, true);
-                self.match_flags.push(Flag { id, owner, home: start.pos, recalled_at: None, tug: None });
+                self.objectives.match_flags.push(Flag { id, owner, home: start.pos, recalled_at: None, tug: None });
             }
         }
     }
 
     pub(crate) fn is_match_flag(&self, id: EntityId) -> bool {
-        self.match_flags.iter().any(|flag| flag.id == id)
-    }
-
-    pub(crate) fn match_flag_view(&self) -> Vec<(PlayerId, EntityId)> {
-        self.match_flags.iter().filter(|flag| !self.victory.is_out(flag.owner))
-            .map(|flag| (flag.owner, flag.id)).collect()
+        self.objectives.match_flags.iter().any(|flag| flag.id == id)
     }
 
     pub(crate) fn match_flags_valid(&self) -> bool {
-        self.match_flags.is_empty() || (self.content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic)
-            && self.match_flags.windows(2).all(|pair| pair[0].owner < pair[1].owner && pair[0].id < pair[1].id)
-            && self.match_flags.iter().all(|flag| {
+        self.objectives.match_flags.is_empty() || (self.content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic)
+            && self.objectives.match_flags.windows(2).all(|pair| pair[0].owner < pair[1].owner && pair[0].id < pair[1].id)
+            && self.objectives.match_flags.iter().all(|flag| {
                 self.players.iter().any(|&(id, _)| flag.owner == id)
                     && flag.recalled_at.is_none_or(|tick| tick <= self.clock)
                     && flag.tug.is_none_or(|tug| self.players.iter().any(|&(p, _)| p == tug))
@@ -80,22 +94,12 @@ impl Sim {
             }))
     }
 
-    pub(crate) fn hash_match_flags(&self, h: &mut Fnv) {
-        if !self.match_flags.is_empty() {
-            h.str("capture the flag");
-            h.u64(self.match_flags.len() as u64);
-            for flag in &self.match_flags {
-                flag.hash_into(h);
-            }
-        }
-    }
-
     pub(crate) fn step_match_flags(&mut self) {
-        if self.match_flags.is_empty() { return; }
+        if self.objectives.match_flags.is_empty() { return; }
         let Some(db) = self.content.clone() else { return };
-        for index in 0..self.match_flags.len() {
-            let flag = self.match_flags[index];
-            if self.victory.is_out(flag.owner) { continue; }
+        for index in 0..self.objectives.match_flags.len() {
+            let flag = self.objectives.match_flags[index];
+            if self.objectives.seats.is_out(flag.owner) { continue; }
             let Some(unit) = self.units.get(flag.id).filter(|u| !u.flags.contains(UnitFlags::DYING)) else {
                 self.eliminate_objective_fleet(flag.owner);
                 continue;
@@ -118,18 +122,18 @@ impl Sim {
                 if let Some(tug) = enemy_tug {
                     self.events.push(SimEvent::FlagTowChanged { owner: flag.owner, tug, towing: true });
                 }
-                self.match_flags[index].tug = enemy_tug;
+                self.objectives.match_flags[index].tug = enemy_tug;
             }
             if enemy_tug.is_none() && position != flag.home {
                 if flag.recalled_at.is_some_and(|tick| self.clock < tick.saturating_add(REHOME_WINDOW))
                     && distance_squared(position, flag.home) < REHOME_RADIUS_SQUARED
                 {
-                    self.match_flags[index].home = position;
+                    self.objectives.match_flags[index].home = position;
                 } else if self.units.iter().filter(|u| u.kind == EntityKind::Craft && !self.is_match_flag(u.id)
                     && !u.flags.contains(UnitFlags::DYING) && distance_squared(position, u.pos) < RECOVER_RADIUS_SQUARED)
                     .min_by_key(|u| (distance_squared(position, u.pos), u.id)).is_some_and(|u| u.owner == flag.owner)
                 {
-                    self.match_flags[index].recalled_at = Some(self.clock);
+                    self.objectives.match_flags[index].recalled_at = Some(self.clock);
                     let unit = self.units.get_mut(flag.id).expect("live flag");
                     unit.pos = flag.home;
                     unit.speed = Fixed::ZERO;
@@ -151,7 +155,6 @@ impl Sim {
             }
         }
     }
-
 }
 
 #[cfg(test)]
@@ -161,13 +164,13 @@ mod tests {
     /// A seat that lost everything while nobody can win yet has no flag any more, so none is listed for it.
     #[test]
     fn the_flag_of_a_seat_that_lost_everything_is_not_listed() {
-        let mut sim = crate::movement::approach_tests::sim(crate::movement::approach_tests::db(sta_content::Profile::Sta2Classic, None));
+        let mut objectives = Objectives::default();
         for seat in [1, 2] {
-            sim.match_flags.push(Flag { id: EntityId(u32::from(seat)), owner: PlayerId(seat), home: Vec3::ZERO, recalled_at: None, tug: None });
+            objectives.match_flags.push(Flag { id: EntityId(u32::from(seat)), owner: PlayerId(seat), home: Vec3::ZERO, recalled_at: None, tug: None });
         }
-        assert_eq!(sim.match_flag_view().len(), 2);
-        let players = sim.players.clone();
-        assert!(sim.victory.restore_undecided(vec![PlayerId(1)], &players));
-        assert_eq!(sim.match_flag_view(), [(PlayerId(2), EntityId(2))]);
+        assert!(objectives.special_mode_on());
+        assert_eq!(objectives.match_flag_view().len(), 2);
+        objectives.seats.undecided = vec![PlayerId(1)];
+        assert_eq!(objectives.match_flag_view(), [(PlayerId(2), EntityId(2))]);
     }
 }

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, Profile};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId};
 
+use super::Objectives;
 use crate::relations::Diplomacy;
 use crate::view::{Relation, UnitFlags, UnitView, WorldView};
 use crate::world::{Entities, Entity, EntityKind, Fnv};
@@ -162,56 +163,7 @@ pub(crate) fn valid(flags: &[Flag], units: &Entities, db: Option<&ContentDb>) ->
     })
 }
 
-impl Sim {
-    pub(crate) fn edit_a1_hero_flag(&mut self, edit: &Edit) -> bool {
-        match *edit {
-            Edit::Create { id, carrier, ref name } => {
-                if id == 0 || self.a1_hero_flags.last().is_some_and(|flag| flag.id >= id)
-                    || name.len() > MAX_NAME_BYTES || !self.units.get(carrier).is_some_and(live_carrier)
-                {
-                    return false;
-                }
-                self.clear_a1_hero_attachment(carrier);
-                self.a1_hero_flags.push(Flag { id, name: name.clone(), carrier: Some(carrier), attached: true,
-                    mask: 0, odfs: BTreeSet::new(), handles: BTreeSet::new() });
-                true
-            }
-            Edit::Restrict { id, mask, recipient } => {
-                if let Some(Recipient::Odf(key)) = recipient && self.content.as_deref().and_then(|db| db.unit(key)).is_none() {
-                    return false;
-                }
-                let Some(index) = index(&self.a1_hero_flags, id) else { return false };
-                let flag = &mut self.a1_hero_flags[index];
-                flag.mask |= mask;
-                match recipient {
-                    Some(Recipient::Odf(key)) => { flag.odfs.insert(key); }
-                    Some(Recipient::Handle(key)) => { flag.handles.insert(key); }
-                    None => {}
-                }
-                true
-            }
-            Edit::Clear { id } => {
-                let Some(index) = index(&self.a1_hero_flags, id) else { return false };
-                let flag = &mut self.a1_hero_flags[index];
-                flag.mask = 0;
-                flag.odfs.clear();
-                flag.handles.clear();
-                true
-            }
-            Edit::Transfer { id, destination } => {
-                let Some(index) = index(&self.a1_hero_flags, id) else { return false };
-                let flag = &self.a1_hero_flags[index];
-                if !flag.carrier.and_then(|id| self.units.get(id)).is_some_and(live_carrier)
-                    || !self.units.get(destination).is_some_and(live_carrier)
-                {
-                    return false;
-                }
-                self.reassign_a1_hero_flag(index, destination);
-                true
-            }
-        }
-    }
-
+impl Objectives {
     fn clear_a1_hero_attachment(&mut self, unit: EntityId) {
         if let Some(flag) = self.a1_hero_flags.iter_mut().find(|flag| flag.carrier == Some(unit) && flag.attached) {
             flag.attached = false;
@@ -235,33 +187,7 @@ impl Sim {
         }
     }
 
-    pub(crate) fn transport_a1_hero_flag(&mut self, owner: PlayerId, carrier: EntityId, destination: EntityId) -> bool {
-        if !owner.is_player() || !self.content.as_deref().is_some_and(|db| players_move_hero_flags(db.profile())) {
-            return false;
-        }
-        let Some(flag) = attached(&self.a1_hero_flags, carrier) else { return false };
-        let Some(source) = self.units.get(carrier).filter(|unit| unit.owner == owner && live_carrier(unit)) else { return false };
-        let Some(target) = self.units.get(destination).filter(|unit| live_carrier(unit)) else { return false };
-        let dip = Diplomacy::new(&self.players, &self.relations);
-        let relation = dip.view(owner, self.perceived_owner(destination).unwrap_or(target.owner));
-        let holo = self.specials.holographic_team(carrier, self.clock);
-        if !can_transfer(flag, &source.view(), &target.view(), relation, holo, attached(&self.a1_hero_flags, destination).is_some()) {
-            return false;
-        }
-        let index = index(&self.a1_hero_flags, flag.id).expect("selected hero flag is in the roster");
-        self.reassign_a1_hero_flag(index, destination);
-        true
-    }
-
-    pub(crate) fn a1_hero_flags_view(&self) -> View {
-        let holograms = self.a1_hero_flags.iter().filter_map(|flag| {
-            let carrier = flag.carrier.filter(|_| flag.attached)?;
-            Some((carrier, self.specials.holographic_team(carrier, self.clock)?))
-        }).collect();
-        View { flags: self.a1_hero_flags.clone(), holograms }
-    }
-
-    pub(crate) fn hash_a1_hero_flags(&self, hash: &mut Fnv) {
+    pub(super) fn hash_a1_hero_flags(&self, hash: &mut Fnv) {
         if !self.a1_hero_flags.is_empty() {
             hash.str("armada-one-hero-flags");
             let bytes = postcard::to_allocvec(&self.a1_hero_flags).expect("hero flags serialize");
@@ -272,6 +198,83 @@ impl Sim {
                 hash.u64(u64::from_le_bytes(value));
             }
         }
+    }
+}
+
+impl Sim {
+    pub(crate) fn edit_a1_hero_flag(&mut self, edit: &Edit) -> bool {
+        match *edit {
+            Edit::Create { id, carrier, ref name } => {
+                if id == 0 || self.objectives.a1_hero_flags.last().is_some_and(|flag| flag.id >= id)
+                    || name.len() > MAX_NAME_BYTES || !self.units.get(carrier).is_some_and(live_carrier)
+                {
+                    return false;
+                }
+                self.objectives.clear_a1_hero_attachment(carrier);
+                self.objectives.a1_hero_flags.push(Flag { id, name: name.clone(), carrier: Some(carrier), attached: true,
+                    mask: 0, odfs: BTreeSet::new(), handles: BTreeSet::new() });
+                true
+            }
+            Edit::Restrict { id, mask, recipient } => {
+                if let Some(Recipient::Odf(key)) = recipient && self.content.as_deref().and_then(|db| db.unit(key)).is_none() {
+                    return false;
+                }
+                let Some(index) = index(&self.objectives.a1_hero_flags, id) else { return false };
+                let flag = &mut self.objectives.a1_hero_flags[index];
+                flag.mask |= mask;
+                match recipient {
+                    Some(Recipient::Odf(key)) => { flag.odfs.insert(key); }
+                    Some(Recipient::Handle(key)) => { flag.handles.insert(key); }
+                    None => {}
+                }
+                true
+            }
+            Edit::Clear { id } => {
+                let Some(index) = index(&self.objectives.a1_hero_flags, id) else { return false };
+                let flag = &mut self.objectives.a1_hero_flags[index];
+                flag.mask = 0;
+                flag.odfs.clear();
+                flag.handles.clear();
+                true
+            }
+            Edit::Transfer { id, destination } => {
+                let Some(index) = index(&self.objectives.a1_hero_flags, id) else { return false };
+                let flag = &self.objectives.a1_hero_flags[index];
+                if !flag.carrier.and_then(|id| self.units.get(id)).is_some_and(live_carrier)
+                    || !self.units.get(destination).is_some_and(live_carrier)
+                {
+                    return false;
+                }
+                self.objectives.reassign_a1_hero_flag(index, destination);
+                true
+            }
+        }
+    }
+
+    pub(crate) fn transport_a1_hero_flag(&mut self, owner: PlayerId, carrier: EntityId, destination: EntityId) -> bool {
+        if !owner.is_player() || !self.content.as_deref().is_some_and(|db| players_move_hero_flags(db.profile())) {
+            return false;
+        }
+        let Some(flag) = attached(&self.objectives.a1_hero_flags, carrier) else { return false };
+        let Some(source) = self.units.get(carrier).filter(|unit| unit.owner == owner && live_carrier(unit)) else { return false };
+        let Some(target) = self.units.get(destination).filter(|unit| live_carrier(unit)) else { return false };
+        let dip = Diplomacy::new(&self.players, &self.relations);
+        let relation = dip.view(owner, self.perceived_owner(destination).unwrap_or(target.owner));
+        let holo = self.specials.holographic_team(carrier, self.clock);
+        if !can_transfer(flag, &source.view(), &target.view(), relation, holo, attached(&self.objectives.a1_hero_flags, destination).is_some()) {
+            return false;
+        }
+        let index = index(&self.objectives.a1_hero_flags, flag.id).expect("selected hero flag is in the roster");
+        self.objectives.reassign_a1_hero_flag(index, destination);
+        true
+    }
+
+    pub(crate) fn a1_hero_flags_view(&self) -> View {
+        let holograms = self.objectives.a1_hero_flags.iter().filter_map(|flag| {
+            let carrier = flag.carrier.filter(|_| flag.attached)?;
+            Some((carrier, self.specials.holographic_team(carrier, self.clock)?))
+        }).collect();
+        View { flags: self.objectives.a1_hero_flags.clone(), holograms }
     }
 }
 
