@@ -1,4 +1,4 @@
 file = "RTS_CFG.h"
 entry = "SHIELD_EFFECT_RESCALE"
 status = "partial"
-note = "Doubles shield-hit size in the Fleet Operations 4 hooks when 1 (FO 3.x always doubles). Absent-value default is interim."
+note = "Doubles the size of every shield drawing (hits, shields-down bands, special bubbles) in the Fleet Operations 4 hooks when 1 (FO 3.x always doubles all three). Absent-value default is interim."
