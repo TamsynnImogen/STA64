@@ -14,7 +14,7 @@
 //! The layer camera's own output is skipped; the composite writes the output in its place. Without a layer camera
 //! nothing here runs, and a material in the scene camera's picture draws as before.
 //!
-//! Trial state: only `fx/stock_shots.wesl` knows `STORED_OUT`. The game makes a layer camera only when
+//! Trial state: `fx/stock_shots.wesl` knows `STORED_OUT`, and `sprites/sprite.wesl` when [`preview_sprites`] asks for it. The game makes a layer camera only when
 //! [`ENV`] asks for one ([`requested`]); nothing a player can set turns it on.
 
 use bevy::asset::{load_embedded_asset, AssetServer};
@@ -51,6 +51,13 @@ pub const STORED_LAYER: usize = 6;
 /// The trial's switch: `STA64_STORED_LAYER=1` makes the map's cameras draw through the layer. For headless frames
 /// and the frame-time comparison only.
 pub const ENV: &str = "STA64_STORED_LAYER";
+
+/// Trial: `STA64_STORED_LAYER_SPRITES=1` also draws sprite nodes (nebula puffs, running lights) through the layer. A
+/// switch of its own, so that frames show the shots alone and both; it goes with [`ENV`].
+pub fn preview_sprites() -> bool {
+    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("STA64_STORED_LAYER_SPRITES").as_deref() == Ok("1"));
+    *ON
+}
 
 /// Whether the environment asks for the layer.
 pub fn requested() -> bool {
@@ -115,7 +122,10 @@ fn switch(
     effects: Option<Res<crate::render::profile::ProfileEffects>>,
     scenes: Query<(Entity, &SceneScaled, &bevy::camera::RenderTarget, &Projection, &Msaa), MainCamera>,
     layers: Query<(Entity, &StoredLayerCamera), With<Switched>>,
-    drawings: Query<(Entity, Option<&RenderLayers>, Has<InStoredLayer>), With<MeshMaterial3d<StockShotMaterial>>>,
+    drawings: Query<
+        (Entity, Option<&RenderLayers>, Has<InStoredLayer>, Has<MeshMaterial3d<StockShotMaterial>>),
+        Or<(With<MeshMaterial3d<StockShotMaterial>>, With<MeshMaterial3d<crate::render::sprites::material::SpriteMaterial>>)>,
+    >,
     action: Query<(Entity, Option<&RenderLayers>), With<ActionCamera>>,
 ) {
     let want = wanted(*on, crate::render::post::stock_post(profile.as_deref(), effects.as_deref()), fx.as_deref());
@@ -131,7 +141,11 @@ fn switch(
             }
         }
     }
-    for (e, layers, moved) in &drawings {
+    for (e, layers, moved, shot) in &drawings {
+        // Sprite nodes only when their own switch asks for them.
+        if !shot && !preview_sprites() {
+            continue;
+        }
         let plain = layers.is_none_or(|l| *l == RenderLayers::layer(0));
         if want && !moved && plain {
             commands.entity(e).try_insert((RenderLayers::layer(STORED_LAYER), InStoredLayer));

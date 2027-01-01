@@ -84,6 +84,21 @@ impl MaterialExtension for SpriteTint {
     fn fragment_shader() -> ShaderRef {
         ShaderRef::Path(AssetPath::parse(SHADER).into_owned())
     }
+    // Trial of the stored layer (`render/stored_layer.rs`): a view of the layer's format gets stored numbers.
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialExtensionPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        key: bevy::pbr::MaterialExtensionKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        if crate::render::stored_layer::stored_out(key.mesh_key.target_format())
+            && crate::render::stored_layer::preview_sprites()
+            && let Some(f) = descriptor.fragment.as_mut()
+        {
+            f.shader_defs.push("STORED_OUT".into());
+        }
+        Ok(())
+    }
 }
 
 /// Whether the sprite material runs in its bindless form on this device (`false`: the non-bindless

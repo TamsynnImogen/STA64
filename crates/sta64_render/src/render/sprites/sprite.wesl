@@ -89,6 +89,11 @@ fn sprite_colour(instance_index: u32) -> vec4<f32> {
     return sprite_colours[get_tag(instance_index)];
 }
 
+// The stored (display) number of a linear value, for the stored layer.
+fn stored_number(c: vec3<f32>) -> vec3<f32> {
+    return select(1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055, 12.92 * c, c <= vec3<f32>(0.0031308));
+}
+
 @fragment
 fn fragment(
 @if(MESHLET_MESH_MATERIAL_PASS)
@@ -170,5 +175,16 @@ fn fragment(
 @if(FORWARD_DECAL)
         out.color.a = min(forward_decal_info.alpha, out.color.a);
 
+@if(STORED_OUT) {
+    // Stored numbers for the stored layer. Blend: straight colour; add and premultiplied: colour times alpha.
+    let mode = pbr_input.material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
+    var c = out.color.rgb;
+    if mode == pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_PREMULTIPLIED && out.color.a > 0.0 {
+        c = stored_number(c / out.color.a) * out.color.a;
+    } else {
+        c = stored_number(c);
+    }
+    out.color = vec4<f32>(c, out.color.a);
+}
         return out;
 }
