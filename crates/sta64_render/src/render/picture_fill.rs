@@ -72,7 +72,7 @@ pub(super) fn art(
         return Some((held.handle.clone(), held.rect));
     }
     let candidates = ordered_sprites(names, cache.selected.as_ref(), cache.global.as_ref(), cache.race_first);
-    let Face { mut pixels, w, h } = candidates.iter().find_map(|sprite| Face::of(sprite, vfs, cache))?;
+    let Face { mut pixels, w, h } = candidates.iter().find_map(|sprite| Face::of_interface(sprite, vfs, cache))?;
     composite(&mut pixels, w, h, fill);
     let handle = images.add(face_image(pixels, w, h, sampling));
     let rect = Rect::new(0.0, 0.0, w as f32, h as f32);

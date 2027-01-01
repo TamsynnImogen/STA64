@@ -595,8 +595,11 @@ included; without that picture it shows the weapon's name as text. (Native conte
 share one generic id. The ids STA64 has verified are listed in
 [GUI_BUTTON_SPRITES.md](https://github.com/TamsynnImogen/STA64/blob/main/docs/GUI_BUTTON_SPRITES.md).
 
-Armada I draws button art using the `default` sprite material at full opacity.
-It uses this material when the SPR table leaves the material unspecified.
+A button or panel picture under the `default` sprite material ignores the alpha
+of its picture in all the original games: it covers its whole rectangle. The same
+goes for an entry without `@tmaterial`, and, except in Armada I, for `opaque`.
+To let the alpha count, put the entry under `interface` or `alpha`. In content
+made for STA64 itself the alpha always counts.
 An authored `@skip` colour still makes matching pixels transparent.
 Native files have one image per command, and STA64 tints it for hover, pressed
 and disabled states instead of looking for other files.
