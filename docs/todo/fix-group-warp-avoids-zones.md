@@ -1,4 +1,4 @@
-# Groups on a warp move go round a planet's no-warp zone together (PR #0000)
+# Groups on a warp move go round a planet's no-warp zone together (PR #3018)
 
 ## Needs your check
 

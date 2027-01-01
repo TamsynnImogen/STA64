@@ -1,4 +1,4 @@
-# PR #0000: groups on a warp move go round a planet's no-warp zone together
+# PR #3018: groups on a warp move go round a planet's no-warp zone together
 
 Evidence grade: not measured. The originals' followers hold a place beside their leader and only the leader plans (read
 from the executable, static), from which the old behaviour is inferred; how the originals' followers leave warp on the
