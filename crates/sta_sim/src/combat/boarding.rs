@@ -90,7 +90,7 @@ use crate::avoid::object_centre;
 use crate::relations::Diplomacy;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv};
-use crate::Sim;
+use crate::{Sim, SimEvent};
 
 /// 0.01: an enemy with at most this much shield is "shields down" (S, M).
 const SHIELDS_DOWN: Fixed = Fixed::from_bits(42_949_673);
@@ -553,7 +553,7 @@ impl Sim {
             return false;
         }
         let Some(t) = self.units.get(target).filter(|t| alive(t)) else { return false };
-        let target_ok = matches!(t.kind, EntityKind::Craft | EntityKind::Station)
+        let target_ok = matches!(t.kind, EntityKind::Craft | EntityKind::Station) && !t.is_unfinished()
             && t.crew.is_some_and(|c| c[1] >= Fixed::ONE)
             && db.unit(t.def).is_some_and(|d| d.planet_role.is_none());
         if !target_ok || !(races_only || can_be_commandeered(&db, self.unit_race(target).unwrap_or(""))) {
@@ -625,6 +625,7 @@ impl Sim {
         let units: &[EntityId] = match order {
             Order::Stop { units }
             | Order::StandDown { units }
+            | Order::StopKeepingQueue { units }
             | Order::Move { units, queue: false, .. }
             | Order::MoveWarp { units, .. }
             | Order::Attack { units, .. }
@@ -873,6 +874,7 @@ impl Sim {
         if !p.race.is_empty() {
             self.attrs.set_race(id, &p.race);
         }
+        self.events.push(SimEvent::Boarded { id, by: p.team, race: p.race.clone() });
         true
     }
 }

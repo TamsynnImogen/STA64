@@ -1117,6 +1117,7 @@ impl Plugin for MenuScenePlugin {
         }
         app.init_resource::<TextureCache>()
             .init_resource::<PartCache>()
+            .init_resource::<crate::render::hulls::NeutralLight>()
             .add_systems(Update, (despawn_visuals, spawn_visuals).chain().in_set(GameSet::Input).after(open)
                 .run_if(resource_exists_and_changed::<MenuSceneConfig>))
             .add_systems(Update, despawn_visuals.in_set(GameSet::Input).after(close).run_if(resource_removed::<MenuScene>))
@@ -1722,7 +1723,8 @@ mod tests {
             let expected_sliders = match screen {
                 Screen::SettingsPage(OptionsPage::Sound) => 5,
                 Screen::SettingsPage(OptionsPage::Game) => 2,
-                Screen::SettingsPage(OptionsPage::Graphics) => 1,
+                // The Advanced dialog's is the map depth.
+                Screen::Advanced | Screen::SettingsPage(OptionsPage::Graphics) => 1,
                 _ => 0,
             };
             assert_eq!(sliders, expected_sliders, "{name}: mounted slider tracks");

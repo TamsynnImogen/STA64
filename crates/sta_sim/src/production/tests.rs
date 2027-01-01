@@ -326,7 +326,8 @@ fn facing_changes_placement_and_survives_pending_and_completed_saves() {
     let builder = spawn(&mut sim, "rotation_rig", v(300, 300));
     let what = key(&sim, "rotation_yard");
     let at = v(1_300, 1_000);
-    sim.bounds = Some((v(0, 0), v(2_000, 1_050)));
+    // Less the engine's own edge margin of 100 (no header entry; read from the executable, static).
+    sim.bounds = Some((v(0, 0), v(2_000, 1_150)));
     assert!(!build(&mut sim, builder, "rotation_yard", Some(at)), "the long north side crosses the edge");
     let rotated = Order::BuildFacing { builder, what, at, turns: 1 };
     let output = sim.step(&[cmd(P0, 8, CommandKind::Order(rotated))]);
@@ -485,6 +486,21 @@ fn stop_on_a_yard_refunds_the_queue() {
     )]);
     assert_eq!(dilithium(&sim), Fixed::from_int(1000));
     assert!(sim.production.queue(yard).is_empty());
+}
+
+/// The palette's stop on a producer: the build in work ends by its cancel, the rest of the queue goes on.
+#[test]
+fn a_stop_that_keeps_the_queue_touches_no_build() {
+    let mut sim = game(true);
+    let yard = spawn(&mut sim, "fx_yard", v(0, 0));
+    fund(&mut sim, 1000);
+    build(&mut sim, yard, "fx_cruiser", None);
+    build(&mut sim, yard, "fx_frigate", None);
+    run(&mut sim, 50, &mut Vec::new());
+    let (queue, left) = (sim.production.queue(yard), dilithium(&sim));
+    let out = sim.step(&[cmd(P0, 9, CommandKind::Order(Order::StopKeepingQueue { units: vec![yard] }))]);
+    assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. } | SimEvent::BuildCancelled { .. })), "{:?}", out.events);
+    assert_eq!((sim.production.queue(yard).len(), dilithium(&sim)), (queue.len(), left));
 }
 
 #[test]
@@ -708,6 +724,107 @@ fn stop_on_the_unfinished_station_cancels_only_its_weld() {
     assert!(!sim.production.is_welding(rig));
     assert!(sim.unit(rig).is_some());
     assert_eq!(dilithium(&sim), stock);
+}
+
+const EVERY_GAME: [sta_content::Profile; 6] = {
+    use sta_content::Profile::*;
+    [Native, Sta1Classic, Sta2Classic, Fo3, FleetOps4, Fo4]
+};
+
+/// The weld of `station` runs to its last tick and completes.
+fn finish_weld(sim: &mut Sim, station: EntityId) {
+    let weld = sim.production.welds.get_mut(station).unwrap();
+    weld.done = weld.ticks - 1;
+    sim.step(&[]);
+    assert_eq!(sim.unit(station).unwrap().progress, None);
+}
+
+/// The construction site is lost with its rig: without an explosion, and nothing is refunded.
+#[test]
+fn a_site_goes_with_its_rig() {
+    for profile in EVERY_GAME {
+        let (mut sim, rig, station) = welding_fixture_profile(profile);
+        let stock = dilithium(&sim);
+        assert!(sim.despawn(rig, None));
+        assert!(sim.unit(station).is_none(), "{profile:?}");
+        assert!(sim.production.is_empty(), "{profile:?}");
+        let events = sim.step(&[]).events;
+        assert!(events.iter().any(|e| matches!(e, SimEvent::Destroyed { id, cause: crate::event::Removal::Removed, .. } if *id == station)),
+            "{profile:?}: {events:?}");
+        // The rig is a loss for the computer players' maps, the site is not one more. Before: both were.
+        let lost: Vec<EntityId> = events.iter().filter_map(|e| match e {
+            SimEvent::Lost { id, .. } => Some(*id),
+            _ => None,
+        }).collect();
+        assert_eq!(lost, [rig], "{profile:?}");
+        assert_eq!(dilithium(&sim), stock, "{profile:?}");
+    }
+}
+
+#[test]
+fn a_site_sees_nothing_until_it_is_finished() {
+    for profile in EVERY_GAME {
+        let (mut sim, _, station) = welding_fixture_profile(profile);
+        let at = sim.unit(station).unwrap().pos;
+        let sees = |sim: &mut Sim| sim.step(&[]).view.sight.as_ref().unwrap().discs(P0).any(|d| d.x == at.x && d.z == at.z);
+        assert!(!sees(&mut sim), "{profile:?}");
+        finish_weld(&mut sim, station);
+        assert!(sees(&mut sim), "{profile:?}: finished");
+    }
+}
+
+#[test]
+fn a_site_recharges_no_shields_and_has_no_special_energy() {
+    for profile in EVERY_GAME {
+        let (mut sim, _, station) = welding_fixture_profile(profile);
+        let source = sim.content().unwrap().clone();
+        let mut content = ContentDb::builder().profile(profile).features(source.features().clone());
+        for unit in source.units() {
+            let mut unit = unit.clone();
+            if unit.odf == "fx_station" { unit.special_energy_max = Fixed::from_int(100); }
+            content = content.unit(unit);
+        }
+        for weapon in source.weapons() { content = content.weapon(weapon.clone()); }
+        sim.content = Some(Arc::new(content.build().unwrap()));
+        sim.units.get_mut(station).unwrap().shields.now[0] = Fixed::ONE;
+        for _ in 0..30 { sim.step(&[]); }
+        assert_eq!(sim.unit(station).unwrap().shields.now[0], Fixed::ONE, "{profile:?}");
+        assert_eq!(sim.specials.energy_of(station), None, "{profile:?}");
+        finish_weld(&mut sim, station);
+        for _ in 0..30 { sim.step(&[]); }
+        assert!(sim.unit(station).unwrap().shields.now[0] > Fixed::ONE, "{profile:?}: finished");
+        assert_eq!(sim.specials.energy_of(station), Some(Fixed::from_int(100)), "{profile:?}: finished");
+    }
+}
+
+/// No attack order takes a site, and a shot that reaches one all the same does nothing.
+#[test]
+fn a_site_is_no_target_and_takes_no_hit() {
+    for profile in EVERY_GAME {
+        let (mut sim, rig, station) = welding_fixture_profile(profile);
+        sim.units.get_mut(rig).unwrap().hull = [Fixed::from_int(1_000_000); 2];
+        let ahead = (Fixed::ZERO, Fixed::ONE);
+        let foe = sim.spawn_def(key(&sim, "fx_cruiser"), PlayerId(1), v(10, -300), ahead).unwrap();
+        let attack = |seq| cmd(PlayerId(1), seq, CommandKind::Order(Order::Attack { units: vec![foe], target: station }));
+        let out = sim.step(&[attack(0)]);
+        assert!(out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{profile:?}");
+        assert_eq!(sim.weapons.attack_of(foe), None, "{profile:?}");
+
+        let whole = |sim: &Sim| { let u = sim.unit(station).unwrap(); (u.hull[0], u.shields.now[0]) };
+        let before = whole(&sim);
+        sim.weapons.set_attack(foe, station);
+        let mut arrived = 0;
+        for _ in 0..600 {
+            let out = sim.step(&[]);
+            arrived += out.events.iter().filter(|e| matches!(e, SimEvent::Hit { target, .. } if *target == station)).count();
+        }
+        assert!(arrived > 0, "{profile:?}: shots reach the site");
+        assert_eq!(whole(&sim), before, "{profile:?}");
+
+        finish_weld(&mut sim, station);
+        let out = sim.step(&[attack(1)]);
+        assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{profile:?}: finished");
+    }
 }
 
 #[test]
@@ -1247,6 +1364,61 @@ fn a_rotated_yard_guides_a_new_hull_out_before_rally_steering() {
     assert!(sim.units.get(ship).unwrap().pos.x > Fixed::from_int(115));
     for _ in 0..1800 { sim.step(&[]); }
     assert!(sim.units.get(ship).unwrap().pos.x < Fixed::ZERO, "the new order must survive launch");
+}
+
+/// A map barrier across the way out pushes the hull back every tick: it is let go there and steers for itself, or it
+/// would stand at the barrier for good with every later hull of that yard.
+#[test]
+fn a_new_hull_whose_way_out_is_shut_by_a_field_is_let_go() {
+    let base = sta_content::fake::db();
+    let mut b = ContentDb::builder().profile(sta_content::Profile::Sta2Classic).features(base.features().clone());
+    for weapon in base.weapons() { b = b.weapon(weapon.clone()); }
+    for unit in base.units() {
+        let mut unit = unit.clone();
+        if unit.odf == "fx_yard" {
+            unit.radius = Fixed::from_int(90);
+            unit.build_radius = Fixed::from_int(300);
+            unit.launch = Some(sta_content::LaunchPoint {
+                offset: (Fixed::ZERO, Fixed::ZERO), height: Fixed::ZERO,
+                dir: (Fixed::ZERO, Fixed::ONE), clear: Fixed::from_int(135), node: Some("bay".into()),
+            });
+        } else if unit.odf == "fx_frigate" {
+            unit.radius = Fixed::from_int(25);
+            unit.build.ticks = 4;
+        }
+        b = b.unit(unit);
+    }
+    let db = Arc::new(b.build().unwrap());
+    let edge = Fixed::from_int(500);
+    // A round field, and a straight barrier along the edge of the map.
+    for shape in [
+        sta_content::RegionShape::Sphere { centre: v(400, 0), radius: Fixed::from_int(200) },
+        sta_content::RegionShape::Box { min: v(200, -2000), max: v(500, 2000) },
+    ] {
+        let what = format!("{shape:?}");
+        let map = sta_content::MapDef {
+            bounds: (Vec3 { y: Fixed::from_int(-500), ..v(-2000, -2000) }, Vec3 { x: edge, y: Fixed::from_int(500), z: Fixed::from_int(2000) }),
+            regions: vec![sta_content::Region { kind: sta_content::RegionKind::AsteroidField, odf: String::new(), shape }],
+            ..sta_content::MapDef::empty()
+        };
+        let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Human };
+        let mut sim = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(map), content: Arc::clone(&db), players: vec![seat(0), seat(1)], options: GameOptions::default() });
+        let yard = spawn(&mut sim, "fx_yard", Vec3::ZERO);
+        sim.units.get_mut(yard).unwrap().heading = (Fixed::ONE, Fixed::ZERO);
+        fund(&mut sim, 5000);
+        let ship = sim.units.next_id();
+        assert!(build(&mut sim, yard, "fx_frigate", None));
+        for _ in 0..10 {
+            if sim.units.contains(ship) { break; }
+            sim.step(&[]);
+        }
+        assert!(sim.repairs.guided(ship), "{what}");
+        sim.step(&[cmd(P0, 99, CommandKind::Order(Order::Move { units: vec![ship], to: v(-900, 600), queue: false, mode: None }))]);
+        for _ in 0..1800 { sim.step(&[]); }
+        assert!(!sim.repairs.guided(ship), "{what}");
+        let at = sim.units.get(ship).unwrap().pos;
+        assert!(at.x < Fixed::from_int(-600), "{what}: still at {:?}", at.to_f32());
+    }
 }
 
 /// A stock Armada II yard (invented: collision radius 90, shield outline 120 by 300 along its

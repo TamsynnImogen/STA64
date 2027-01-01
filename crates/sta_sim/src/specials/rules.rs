@@ -11,26 +11,19 @@ pub(crate) struct RingHits {
     pub others_name_exploder: bool,
     /// It passes a phase-cloaked craft over: neither hurt nor told of the hit.
     pub skips_phased: bool,
-    /// Who a kill by the ring of a self-destruct, a latinum load or a mine array is credited to is in the explosion's
-    /// data ([`crate::Sim::blast_credit`]); else it is the blast's source.
-    pub kill_credit_by_the_explosion: bool,
 }
 
 pub(crate) fn ring_hits(profile: Profile) -> RingHits {
     match profile {
         // Read from the executables, static; the hooks leave the ring alone.
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
-            RingHits { artillery_names_shooter: true, others_name_exploder: false, skips_phased: true, kill_credit_by_the_explosion: true }
+            RingHits { artillery_names_shooter: true, others_name_exploder: false, skips_phased: true }
         }
         // Read from the executable, static: a ring registers only when something gave it a team. That the artillery
-        // round is what does is inferred from the likeness to Armada II's code. The kill credit was not compared.
-        Profile::Sta1Classic => {
-            RingHits { artillery_names_shooter: true, others_name_exploder: false, skips_phased: true, kill_credit_by_the_explosion: false }
-        }
-        // Ours: as the originals, but for the kill credit.
-        Profile::Native => {
-            RingHits { artillery_names_shooter: true, others_name_exploder: false, skips_phased: true, kill_credit_by_the_explosion: false }
-        }
+        // round is what does is inferred from the likeness to Armada II's code.
+        Profile::Sta1Classic => RingHits { artillery_names_shooter: true, others_name_exploder: false, skips_phased: true },
+        // Ours: as the originals.
+        Profile::Native => RingHits { artillery_names_shooter: true, others_name_exploder: false, skips_phased: true },
     }
 }
 

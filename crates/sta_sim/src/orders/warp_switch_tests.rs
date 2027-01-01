@@ -112,12 +112,12 @@ fn the_default_is_on_and_the_switch_is_part_of_the_content_digest() {
 
 #[test]
 fn a_warp_move_flies_at_impulse_when_the_content_has_no_warp() {
-    warps_only_with_the_switch(Profile::Sta2Classic, "st_seer", "a player's warp move", |_, s| vec![by(PlayerId(1), Order::MoveWarp { units: vec![s], to: v(0, 6000), queue: false })]);
+    warps_only_with_the_switch(Profile::Sta2Classic, "st_seer", "a player's warp move", |_, s| vec![by(PlayerId(1), Order::MoveWarp { units: vec![s], to: v(0, 6000), queue: false, mode: None })]);
 }
 
 #[test]
 fn a_scripted_warp_move_flies_as_a_plain_move() {
-    warps_only_with_the_switch(Profile::Sta2Classic, "st_seer", "a script's warp move", |_, s| vec![by(PlayerId::SCRIPT, Order::MoveWarp { units: vec![s], to: v(0, 6000), queue: false })]);
+    warps_only_with_the_switch(Profile::Sta2Classic, "st_seer", "a script's warp move", |_, s| vec![by(PlayerId::SCRIPT, Order::MoveWarp { units: vec![s], to: v(0, 6000), queue: false, mode: None })]);
 }
 
 #[test]
@@ -146,7 +146,7 @@ fn a_script_cannot_turn_warp_back_on() {
         let mut sim = game(db);
         let s = spawn(&mut sim, db, "st_seer", 1, v(0, 0));
         sim.step(&[allow(switch)]);
-        fly(&mut sim, vec![by(PlayerId(1), Order::MoveWarp { units: vec![s], to: v(0, 6000), queue: false })], s, 8 * HZ).warped
+        fly(&mut sim, vec![by(PlayerId(1), Order::MoveWarp { units: vec![s], to: v(0, 6000), queue: false, mode: None })], s, 8 * HZ).warped
     };
     let (with, without) = (db(Profile::Sta2Classic, None), db(Profile::Sta2Classic, Some(false)));
     assert!(run(&with, true), "content with warp, mission switch on");

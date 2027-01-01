@@ -116,8 +116,8 @@ pub(crate) struct Transit {
     pub post: Option<Post>,
 }
 
-/// A gate definition's transit keys. The stock Armada II defaults come from the executable.
-/// For Armada I definitions without authored scales, both ends of the animation use unit scale.
+/// A gate definition's transit keys, with the engines' defaults for absent ones (the scales' are the same in every
+/// game; read from the executables, static).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct GateParams {
     pub animation_ticks: Fixed,
@@ -136,14 +136,14 @@ pub(crate) struct GateParams {
 }
 
 impl GateParams {
-    pub(crate) fn of(def: Option<&UnitDef>, a2: bool) -> GateParams {
+    pub(crate) fn of(def: Option<&UnitDef>) -> GateParams {
         let w = def.map(|d| d.wormhole_transit).unwrap_or_default();
         let or = |v: Option<Fixed>, default: f64| v.unwrap_or(Fixed::from_f64(default));
         let seconds = or(w.animation_time, 2.0);
         GateParams {
             animation_ticks: (seconds * Fixed::from_int(sta_core::TICK_HZ as i32)).max(Fixed::ONE),
-            closed: or(w.closed_scale, if a2 { 10.0 } else { 1.0 }),
-            open: or(w.open_scale, if a2 { 50.0 } else { 1.0 }),
+            closed: or(w.closed_scale, 10.0),
+            open: or(w.open_scale, 50.0),
             speed_range: or(w.speed_effect_range, 50.0),
             max_speed: or(w.max_speed_factor, 4.0),
             scale_range: or(w.scale_effect_range, 50.0),
@@ -287,6 +287,9 @@ pub(crate) struct Transits {
     /// deleted on transport), read when the pair closes to pick the end that sounds it; both
     /// ends' rows go as the pair closes.
     pub emptied: BTreeMap<EntityId, u64>,
+    /// Armada II family: the guards and fighters that are through a gate their ward or carrier is
+    /// still bound for, with that gate. They wait on the far side and do not take it again.
+    pub ahead: BTreeMap<EntityId, EntityId>,
 }
 
 /// A craft moved off-map while waiting to emerge from a script-selected gate.
@@ -308,7 +311,7 @@ pub(crate) struct TransitsRec {
 
 impl Transits {
     pub(crate) fn is_empty(&self) -> bool {
-        self.gates.is_empty() && self.pending.is_empty() && self.transits.is_empty() && self.stuffed.is_empty() && self.emptied.is_empty()
+        self.gates.is_empty() && self.pending.is_empty() && self.transits.is_empty() && self.stuffed.is_empty() && self.emptied.is_empty() && self.ahead.is_empty()
     }
 
     pub(crate) fn in_transit(&self, id: EntityId) -> bool {
@@ -324,9 +327,32 @@ impl Transits {
         self.stuffed.iter().any(|row| row.craft == id)
     }
 
+    /// Whether `id` is on its way through a gate, or through one its ward or carrier has yet to pass.
+    pub(crate) fn escorts_through_a_gate(&self, id: EntityId) -> bool {
+        self.pending.contains_key(&id) || self.in_transit(id) || self.ahead.contains_key(&id)
+    }
+
     /// The gate `id` is going into: sent to it, or in its entry queue.
     pub(crate) fn going_into(&self, id: EntityId) -> Option<EntityId> {
         self.pending.get(&id).map(|p| p.gate).or_else(|| self.transits.get(&id).filter(|t| t.phase == Phase::Entering).map(|t| t.gate))
+    }
+
+    /// Craft `old` goes on as `new` with its order (a promotion, a class for its new owner): its way to a gate, its
+    /// place in a queue and the gate it is through ahead of its leader are `new`'s. Without them a craft in a queue
+    /// would be left on its spline and an escort ahead would fly back through the gate.
+    pub(crate) fn replace_craft(&mut self, old: EntityId, new: EntityId) {
+        if let Some(row) = self.pending.remove(&old) {
+            self.pending.insert(new, row);
+        }
+        if let Some(row) = self.transits.remove(&old) {
+            self.transits.insert(new, row);
+        }
+        if let Some(gate) = self.ahead.remove(&old) {
+            self.ahead.insert(new, gate);
+        }
+        for row in self.stuffed.iter_mut().filter(|row| row.craft == old) {
+            row.craft = new;
+        }
     }
 
     /// A fresh order for `id` drops the order it carried.
@@ -343,6 +369,7 @@ impl Transits {
         self.pending.remove(&id);
         self.transits.remove(&id);
         self.emptied.remove(&id);
+        self.ahead.retain(|&escort, &mut gate| escort != id && gate != id);
     }
 
     /// Nothing is hashed while empty, so a sim without gates keeps its digests.
@@ -405,6 +432,13 @@ impl Transits {
                 h.u64(tick);
             }
         }
+        if !self.ahead.is_empty() {
+            h.str("wormhole-escorts-ahead");
+            for (id, gate) in &self.ahead {
+                h.u64(u64::from(id.0));
+                h.u64(u64::from(gate.0));
+            }
+        }
         if !self.stuffed.is_empty() {
             h.str("wormhole-stuffed-craft");
             for row in &self.stuffed {
@@ -416,7 +450,7 @@ impl Transits {
     }
 
     pub(crate) fn to_rec(&self) -> TransitsRec {
-        let Transits { gates, pending, transits, stuffed: _, emptied: _ /* records of their own */ } = self;
+        let Transits { gates, pending, transits, stuffed: _, emptied: _, ahead: _ /* records of their own */ } = self;
         TransitsRec {
             version: 1,
             gates: gates.iter().map(|(&k, &v)| (k, v)).collect(),
@@ -444,7 +478,7 @@ impl Transits {
         if !known {
             return Err("wormhole transit names an unknown entity");
         }
-        Ok(Transits { gates: rec.gates.into_iter().collect(), pending: rec.pending.into_iter().collect(), transits: rec.transits.into_iter().collect(), stuffed: Vec::new(), emptied: BTreeMap::new() })
+        Ok(Transits { gates: rec.gates.into_iter().collect(), pending: rec.pending.into_iter().collect(), transits: rec.transits.into_iter().collect(), stuffed: Vec::new(), emptied: BTreeMap::new(), ahead: BTreeMap::new() })
     }
 }
 
@@ -483,6 +517,12 @@ mod tests {
         assert_eq!(entry.at(half).y, Fixed::from_int(10), "over the gate's centre");
         let exit = Spline::a2_exit(v(0, -30, 0), v(200, 5, 0), ahead, Fixed::from_int(100), radii);
         assert_eq!(exit.at(half).y, Fixed::from_int(45), "over the end point");
+    }
+
+    #[test]
+    fn a_gate_without_authored_scales_opens_by_the_built_in_ones() {
+        let p = GateParams::of(None);
+        assert_eq!((p.closed, p.open), (Fixed::from_int(10), Fixed::from_int(50)));
     }
 
     #[test]

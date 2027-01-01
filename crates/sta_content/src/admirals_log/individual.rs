@@ -55,7 +55,7 @@ pub const DIVIDER_X: i32 = 8;
 
 /// The class word of a craft ODF's `shipClass` key, in the engine's list order (lookup words; read
 /// from the executable, static).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ShipClass {
     Assault,
     Battleship,

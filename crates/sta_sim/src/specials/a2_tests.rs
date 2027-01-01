@@ -2590,6 +2590,35 @@ fn held_special_unready_on_arrival_is_spent() {
     }
 }
 
+/// A special ordered out of reach replaces the caster's work like any other order, with or without `warpEnable`: a
+/// caster that was being recycled is not recycled on the way. Before: the order's own stop ran none of the hooks
+/// that end such work, and both went on.
+#[test]
+fn a_held_special_ends_the_casters_recycling() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for warp in [false, true] {
+            let mut caster = ship("caster", &["jammer"]);
+            caster.repair.recycles_in_place = Some(true);
+            caster.build.ticks = 3000;
+            let mut jammer = special("jammer", A2Effect::SensorJammer, A2Target::Entity, false);
+            jammer.base.warp_enable = Some(warp);
+            let db = ContentDb::builder().profile(profile).features(profile.features())
+                .unit(caster).unit(ship("target", &[]))
+                .weapon(jammer)
+                .build().unwrap();
+            let mut sim = setup(db);
+            let caster = spawn(&mut sim, "caster", 0, 0);
+            let target = spawn(&mut sim, "target", 1, 700);
+            let recycle = Order::Decommission { units: vec![caster], yard: None };
+            sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(recycle) }]);
+            assert!(sim.recycles.job_of(caster).is_some(), "{profile:?}: being recycled");
+            sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+            assert!(sim.scripted.a1_special_pending(caster), "{profile:?}, warp {warp}: held");
+            assert!(sim.recycles.job_of(caster).is_none(), "{profile:?}, warp {warp}: no longer recycled");
+        }
+    }
+}
+
 /// A held special whose trigger itself refuses (weapons switched off) is not spent on arrival:
 /// the engine's trigger returns false and the order is retried (read from the executable,
 /// static). Unreadiness alone (a running cooldown) spends it.
@@ -2803,6 +2832,287 @@ fn a_special_ordered_under_a_cloak_decloaks_the_craft_to_fire() {
         assert_eq!(sim.specials.cloak_state(caster), None, "{profile:?}: decloaked");
         assert!(!sim.scripted.a1_special_pending(caster), "{profile:?}: done");
         assert!(sim.specials.energy_of(caster) < Some(fixed(200)), "{profile:?}: fired");
+    }
+}
+
+/// The aimed specials Armada II shares with Armada I.
+const SHARED_AIMED: [sta_content::A1SpecialKind; 3] =
+    [sta_content::A1SpecialKind::EngineeringTeam, sta_content::A1SpecialKind::Gemini, sta_content::A1SpecialKind::Stasis];
+
+/// [`unready_scene`] with an aimed special of `kind` in slot 0 and an own craft with a cloak at `x`, ready to order: the
+/// first waits have run out. Also what the special is aimed at.
+fn shared_scene(profile: Profile, kind: sta_content::A1SpecialKind, x: i32) -> (Sim, EntityId, EntityId, Target) {
+    shared_scene_with(profile, kind, x, 0, "")
+}
+
+/// [`shared_scene`] with ships of class `radius` and, unless it is empty, a tech `tree`; it may name the class `laboratory`.
+fn shared_scene_with(profile: Profile, kind: sta_content::A1SpecialKind, x: i32, radius: i32, tree: &str) -> (Sim, EntityId, EntityId, Target) {
+    let mut aimed = WeaponDef::new("helper", "launcher", WeaponKind::Projectile);
+    aimed.initial_shot_delay_modifier = Some(Fixed::ZERO);
+    aimed.base.special = Some(true);
+    aimed.base.switch_to_attack = Some(false);
+    aimed.base.need_target = Some(true);
+    aimed.base.regular_weapon_delay = Some(fixed(100));
+    aimed.range = fixed(200);
+    aimed.energy_cost = fixed(30);
+    aimed.a1_special = Some(sta_content::A1SpecialDef {
+        duration_ticks: 8, flight_ticks: 1, radius: fixed(100), limit: 5, ..sta_content::A1SpecialDef::new(kind)
+    });
+    let breach = special("breach", A2Effect::ContainmentBreach, A2Target::Immediate, false);
+    let gun = WeaponDef::new("gun", "gun", WeaponKind::Beam);
+    let mut cloak = WeaponDef::new("veil", "cloakingdevice", WeaponKind::Beam);
+    cloak.base.special = Some(true);
+    let sized = |name: &str, mounts: &[&str]| {
+        let mut u = ship(name, mounts);
+        u.radius = fixed(radius);
+        u
+    };
+    let mut db = ContentDb::builder().profile(profile).features(profile.features())
+        .unit(sized("caster", &["helper", "breach", "gun"])).unit(sized("target", &["veil"])).unit(ship("laboratory", &[]))
+        .weapon(aimed).weapon(breach).weapon(gun).weapon(cloak)
+        .build().unwrap();
+    if !tree.is_empty() {
+        let (tree, warnings) = sta_content::TechTree::parse("fixture.tt", tree);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        db = db.with_tech_tree(tree);
+    }
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let target = spawn(&mut sim, "target", 0, x);
+    for _ in 0..3 {
+        sim.step(&[]);
+    }
+    let at = if kind == sta_content::A1SpecialKind::Stasis { Target::Point(pos(x)) } else { Target::Entity(target) };
+    (sim, caster, target, at)
+}
+
+/// Whether `caster` fired its special in slot 0 of [`shared_scene`].
+fn helped(sim: &Sim, out: &crate::TickOutput, caster: EntityId) -> bool {
+    let helper = sim.content().unwrap().key("helper").unwrap();
+    out.events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, weapon, .. } if *shooter == caster && *weapon == helper))
+}
+
+fn helps_within(sim: &mut Sim, caster: EntityId, ticks: u32) -> bool {
+    (0..ticks).any(|_| {
+        let out = sim.step(&[]);
+        helped(sim, &out, caster)
+    })
+}
+
+/// An aimed special shared with Armada I ordered in reach while it recharges or lacks energy is taken as the family's own
+/// are: it replaces the craft's move, is spent without a shot, and does not fire later (read from the executables,
+/// static). A computer player's is refused and its craft flies on; so is any in Native and Armada I.
+#[test]
+fn a_shared_special_ordered_unready_in_reach_is_spent() {
+    for profile in Profile::ALL {
+        for kind in SHARED_AIMED {
+            for (short, computer) in [(false, false), (true, false), (false, true)] {
+                let (mut sim, caster, _, at) = shared_scene(profile, kind, 100);
+                let label = format!("{profile:?} {kind:?} short {short} computer {computer}");
+                if computer {
+                    sim.ai_seats.push(PlayerId(0));
+                }
+                let taken = profile.is_armada2() && !computer;
+                let away = Order::Move { units: vec![caster], to: pos(3000), queue: false, mode: None };
+                sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(away) }]);
+                let db = sim.content.clone().unwrap();
+                if short {
+                    sim.specials.set_energy(&sim.units, &db, caster, fixed(1));
+                } else {
+                    let until = sim.clock + 20;
+                    sim.specials.a1.seed_wait(caster, 0, until);
+                }
+                let out = sim.step(&[cast(0, caster, 0, at)]);
+                assert_eq!(rejected(&out), !taken, "{label}");
+                assert!(!helped(&sim, &out, caster), "{label}: no shot");
+                assert!(!sim.scripted.a1_special_pending(caster), "{label}: nothing waits");
+                assert_eq!(sim.unit(caster).unwrap().target.is_none(), taken, "{label}: the move was replaced");
+                assert_eq!(regular_weapon_held(&sim, caster), taken, "{label}: regularWeaponDelay");
+                sim.specials.set_energy(&sim.units, &db, caster, fixed(200));
+                assert!(!helps_within(&mut sim, caster, 40), "{label}: it does not fire later");
+            }
+        }
+    }
+}
+
+/// Ordered out of reach the craft closes in, ready or not, and fires on arrival if the weapon can by then; one still
+/// recharging or short of energy in reach spends the order without a shot.
+#[test]
+fn a_shared_special_ordered_out_of_reach_closes_in() {
+    for profile in A2_FAMILY {
+        for kind in SHARED_AIMED {
+            for (state, fires) in [("ready", true), ("cooling", true), ("cooling long", false), ("short", false), ("refilled", true)] {
+                let (mut sim, caster, _, at) = shared_scene(profile, kind, 700);
+                let label = format!("{profile:?} {kind:?} {state}");
+                let db = sim.content.clone().unwrap();
+                match state {
+                    "cooling" => { let until = sim.clock + 5; sim.specials.a1.seed_wait(caster, 0, until); }
+                    "cooling long" => { let until = sim.clock + 2000; sim.specials.a1.seed_wait(caster, 0, until); }
+                    "short" | "refilled" => { sim.specials.set_energy(&sim.units, &db, caster, fixed(1)); }
+                    _ => {}
+                }
+                assert!(!rejected(&sim.step(&[cast(0, caster, 0, at)])), "{label}");
+                assert!(sim.scripted.a1_special_pending(caster), "{label}: held");
+                if state == "refilled" {
+                    sim.specials.set_energy(&sim.units, &db, caster, fixed(200));
+                }
+                assert_eq!(helps_within(&mut sim, caster, 600), fires, "{label}");
+                assert!(!sim.scripted.a1_special_pending(caster), "{label}: over");
+                assert!(sim.unit(caster).unwrap().pos.x > fixed(400), "{label}: it closed in");
+            }
+        }
+    }
+}
+
+/// A shared special at a unit reaches as far as the family's own: both class radii count, and so does the height. The shot
+/// and the held order ask the same reach, so a ready one never hangs in it.
+#[test]
+fn a_shared_specials_shot_and_order_ask_the_same_reach() {
+    for profile in A2_FAMILY {
+        for kind in [sta_content::A1SpecialKind::EngineeringTeam, sta_content::A1SpecialKind::Gemini] {
+            let label = format!("{profile:?} {kind:?}");
+            // Beyond the range alone, within it and the radii: fired at once.
+            let (mut sim, caster, _, at) = shared_scene_with(profile, kind, 250, 40, "");
+            let out = sim.step(&[cast(0, caster, 0, at)]);
+            assert!(helped(&sim, &out, caster), "{label}: the radii count");
+            assert!(!sim.scripted.a1_special_pending(caster), "{label}: nothing waits");
+            // Within the range on the map plane, beyond it in height: closes in first.
+            let (mut sim, caster, target, at) = shared_scene(profile, kind, 150);
+            sim.units.get_mut(target).unwrap().pos.y = fixed(180);
+            let out = sim.step(&[cast(0, caster, 0, at)]);
+            assert!(!helped(&sim, &out, caster) && sim.scripted.a1_special_pending(caster), "{label}: the height counts");
+            assert!(helps_within(&mut sim, caster, 600), "{label}: closed in");
+            assert!(!sim.scripted.a1_special_pending(caster), "{label}: over");
+        }
+    }
+}
+
+/// The research is asked when the order is given: lost on the way, the shot still leaves, and the next order is refused.
+#[test]
+fn a_held_shared_special_fires_when_its_technology_is_lost_on_the_way() {
+    for profile in A2_FAMILY {
+        for kind in SHARED_AIMED {
+            let label = format!("{profile:?} {kind:?}");
+            let tree = "target.odf 0\nlaboratory.odf 0\nhelper.odf 1 laboratory.odf\n";
+            let (mut sim, caster, _, at) = shared_scene_with(profile, kind, 700, 0, tree);
+            let laboratory = spawn(&mut sim, "laboratory", 0, -300);
+            sim.step(&[cast(0, caster, 0, at)]);
+            assert!(sim.scripted.a1_special_pending(caster), "{label}: held");
+            assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Remove(laboratory)));
+            assert!(helps_within(&mut sim, caster, 600), "{label}: fired on arrival");
+            assert!(rejected(&sim.step(&[cast(0, caster, 0, at)])), "{label}: the next order");
+        }
+    }
+}
+
+/// With its weapons off the craft keeps the order, through a save, and fires when they are back; a stop, a move and the
+/// target's loss end it. A second order takes the place of the first: one shot, at the second target.
+#[test]
+fn a_waiting_shared_special_is_saved_and_ends_with_the_next_order() {
+    for profile in A2_FAMILY {
+        for kind in SHARED_AIMED {
+            for end in ["none", "stop", "move", "loss", "again"] {
+                if end == "loss" && kind == sta_content::A1SpecialKind::Stasis {
+                    continue; // aimed at a place
+                }
+                let (mut sim, caster, target, at) = shared_scene(profile, kind, 100);
+                let label = format!("{profile:?} {kind:?} {end}");
+                let other = spawn(&mut sim, "target", 0, -100);
+                sim.set_system_switch(caster, 1, true);
+                sim.step(&[]);
+                assert!(!rejected(&sim.step(&[cast(0, caster, 0, at)])), "{label}");
+                for _ in 0..20 {
+                    sim.step(&[]);
+                }
+                assert!(sim.scripted.a1_special_pending(caster), "{label}: waits");
+                let mut back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+                assert!(back.scripted.a1_special_pending(caster), "{label}: saved");
+                let second = if matches!(at, Target::Point(_)) { Target::Point(pos(-100)) } else { Target::Entity(other) };
+                let order = |o| Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(o) };
+                let commands = match end {
+                    "stop" => vec![order(Order::Stop { units: vec![caster] })],
+                    "move" => vec![order(Order::Move { units: vec![caster], to: pos(50), queue: false, mode: None })],
+                    "again" => vec![cast(0, caster, 0, second)],
+                    _ => vec![],
+                };
+                let stays = matches!(end, "none" | "again");
+                for sim in [&mut sim, &mut back] {
+                    if end == "loss" {
+                        sim.units.get_mut(target).unwrap().hull[0] = Fixed::ZERO;
+                    }
+                    sim.step(&commands);
+                    sim.step(&[]);
+                    assert_eq!(sim.scripted.a1_special_pending(caster), stays, "{label}");
+                    sim.set_system_switch(caster, 1, false);
+                    let mut aims = Vec::new();
+                    for _ in 0..40 {
+                        let out = sim.step(&[]);
+                        aims.extend(out.events.iter().filter_map(|e| match e {
+                            SimEvent::Fired { shooter, target, .. } if *shooter == caster => Some(*target),
+                            _ => None,
+                        }));
+                    }
+                    let expected = match end { "none" => vec![at], "again" => vec![second], _ => vec![] };
+                    assert_eq!(aims, expected, "{label}");
+                }
+                assert_eq!(sim.digest(), back.digest(), "{label}");
+            }
+        }
+    }
+}
+
+/// A craft closing in goes on when its target, an own craft, cloaks, and gives up when the target is no longer one it may
+/// help.
+#[test]
+fn a_shared_special_closing_in_follows_a_cloaking_friend_and_drops_a_lost_one() {
+    for profile in A2_FAMILY {
+        for kind in [sta_content::A1SpecialKind::EngineeringTeam, sta_content::A1SpecialKind::Gemini] {
+            let label = format!("{profile:?} {kind:?}");
+            let (mut sim, caster, target, at) = shared_scene(profile, kind, 700);
+            let veil = Order::Cloak { units: vec![target], on: true };
+            sim.step(&[cast(0, caster, 0, at), Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(veil) }]);
+            assert!(helps_within(&mut sim, caster, 600), "{label}: a cloaked friend");
+            assert!(sim.specials.cloak_state(target).is_some(), "{label}: it had cloaked");
+
+            let (mut sim, caster, target, at) = shared_scene(profile, kind, 700);
+            sim.step(&[cast(0, caster, 0, at)]);
+            assert!(sim.scripted.a1_special_pending(caster), "{label}: held");
+            sim.units.get_mut(target).unwrap().owner = PlayerId(1);
+            sim.step(&[]);
+            assert!(!sim.scripted.a1_special_pending(caster), "{label}: an enemy now");
+            assert!(!helps_within(&mut sim, caster, 300), "{label}");
+        }
+    }
+}
+
+/// A ready one fired in reach replaces the craft's orders as the family's own do (`needTarget` without `switchToAttack`: a
+/// stop). Native and Armada I leave the move alone. `regularWeaponDelay` holds the regular weapons in every game.
+#[test]
+fn a_fired_shared_special_takes_the_follow_up_of_its_keys() {
+    for profile in Profile::ALL {
+        for kind in SHARED_AIMED {
+            let (mut sim, caster, _, at) = shared_scene(profile, kind, 100);
+            let away = Order::Move { units: vec![caster], to: pos(3000), queue: false, mode: None };
+            sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(away) }]);
+            let out = sim.step(&[cast(0, caster, 0, at)]);
+            assert!(helped(&sim, &out, caster), "{profile:?} {kind:?}: fired");
+            assert_eq!(sim.unit(caster).unwrap().target.is_none(), profile.is_armada2(), "{profile:?} {kind:?}");
+            assert!(regular_weapon_held(&sim, caster), "{profile:?} {kind:?}: regularWeaponDelay");
+        }
+    }
+}
+
+/// The pick takes a target out of reach where the craft closes in on it.
+#[test]
+fn a_shared_special_may_be_aimed_out_of_reach_in_the_armada_two_family() {
+    for profile in Profile::ALL {
+        for kind in SHARED_AIMED {
+            for (x, near) in [(100, true), (700, false)] {
+                let (sim, caster, _, at) = shared_scene(profile, kind, x);
+                let taken = crate::specials::a1_special_target_ok(&sim.view(), sim.content().unwrap(), caster, 0, at);
+                assert_eq!(taken, near || profile.is_armada2(), "{profile:?} {kind:?} at {x}");
+            }
+        }
     }
 }
 
@@ -4209,4 +4519,73 @@ fn a_special_cast_at_a_point_never_misses() {
         }
         assert!(sim.units.get(caster).unwrap().pos.x > fixed(100), "{profile:?}");
     }
+}
+
+/// A technology assimilation beam takes the first `assimilatable` special in mount order, one that is available to the
+/// target and the caster lacks, as a computer player's score for it reckons (Armada II family).
+#[test]
+fn the_tech_beam_takes_the_first_weapon_available_to_its_target() {
+    use sta_content::stock_special::{Beam, StockSpecial};
+    let pods = ["pod_a", "pod_b", "pod_c", "pod_d"];
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for first in 0..pods.len() {
+            for listed in [true, false] {
+                let mounts: Vec<&str> = (0..pods.len()).map(|i| pods[(first + i) % pods.len()]).collect();
+                let beam = special("copy_beam", A2Effect::Stock(StockSpecial::Beam {
+                    effect: Beam::TechAssimilation { time: 2 }, drain: Fixed::ZERO, reach: fixed(200),
+                }), A2Target::Entity, false);
+                let mut cube = ship("carrier", &["copy_beam"]);
+                cube.stats.max_extra_weapons = Some(1);
+                let mut builder = ContentDb::builder().profile(profile).unit(cube).unit(ship("target", &mounts)).weapon(beam);
+                for name in pods {
+                    let mut pod = special(name, A2Effect::Damage, A2Target::Entity, false);
+                    pod.assimilatable = Some("pod".into());
+                    builder = builder.weapon(pod);
+                }
+                // The first mount waits for a laboratory nobody has, unless `listed`.
+                let tree: String = std::iter::once("copy_beam.odf 0\n".to_owned())
+                    .chain(mounts.iter().enumerate().map(|(i, name)| {
+                        if i == 0 && !listed { format!("{name}.odf 1 laboratory.odf\n") } else { format!("{name}.odf 0\n") }
+                    })).collect();
+                let db = builder.unit(ship("laboratory", &[])).build().unwrap().with_tech_tree(sta_content::TechTree::parse("fixture.tt", &tree).0);
+                let mut sim = setup(db);
+                let carrier = spawn(&mut sim, "carrier", 0, 0);
+                let target = spawn(&mut sim, "target", 1, 50);
+                sim.step(&[cast(0, carrier, 0, Target::Entity(target))]);
+                for _ in 0..4 { sim.step(&[]); }
+                let taken = sim.content.as_ref().unwrap().key(mounts[usize::from(!listed)]).unwrap();
+                assert_eq!(sim.view().a1_specials.assimilated, [(carrier, taken)], "{profile:?} {mounts:?} listed {listed}");
+            }
+        }
+    }
+}
+
+/// A shield-sharing technology weapon has something to hand on only while an own craft with room lacks a weapon the
+/// donor took.
+#[test]
+fn technology_is_shared_only_with_a_craft_that_lacks_it() {
+    use sta_content::stock_special::{Beam, StockSpecial};
+    let beam = special("copy_beam", A2Effect::Stock(StockSpecial::Beam {
+        effect: Beam::TechAssimilation { time: 2 }, drain: Fixed::ZERO, reach: fixed(200),
+    }), A2Target::Entity, false);
+    let mut pod = special("pod", A2Effect::Damage, A2Target::Entity, false);
+    pod.assimilatable = Some("pod".into());
+    let mut cube = ship("carrier", &["copy_beam"]);
+    cube.stats.max_extra_weapons = Some(1);
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(cube).unit(ship("target", &["pod"])).weapon(beam).weapon(pod).build().unwrap();
+    let mut sim = setup(db);
+    let donor = spawn(&mut sim, "carrier", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 50);
+    let shares = |sim: &Sim| sim.shares_technology(sim.content.as_deref().unwrap(), PlayerId(0), donor);
+    spawn(&mut sim, "target", 0, -100);
+    assert!(!shares(&sim), "nothing taken yet");
+    sim.step(&[cast(0, donor, 0, Target::Entity(target))]);
+    for _ in 0..4 { sim.step(&[]); }
+    assert!(!shares(&sim), "no other craft has room");
+    let other = spawn(&mut sim, "carrier", 0, -50);
+    assert!(shares(&sim));
+    sim.step(&[cast(0, other, 0, Target::Entity(target))]);
+    for _ in 0..4 { sim.step(&[]); }
+    assert!(!shares(&sim), "the other one has it by now");
 }

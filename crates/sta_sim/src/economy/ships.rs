@@ -108,7 +108,7 @@ enum ShipsWeapon {
 }
 
 /// Whether the converted attack keeps `target` (the engine's target test for a commanded weapon):
-/// a craft or station, unless the weapon takes planets only (`targetEnemyPlanetsOnly`), or a
+/// a craft or finished station, unless the weapon takes planets only (`targetEnemyPlanetsOnly`), or a
 /// planet when the weapon takes planets (`targetEnemyPlanets` or `targetEnemyPlanetsOnly`);
 /// anything else is dropped at once (read from the executables, static).
 fn keeps_target(db: &ContentDb, freighter: &sta_content::UnitDef, target: &crate::world::Entity) -> bool {
@@ -118,7 +118,7 @@ fn keeps_target(db: &ContentDb, freighter: &sta_content::UnitDef, target: &crate
     if db.unit(target.def).is_some_and(|d| d.planet_role.is_some()) {
         planets_only || masks.enemy_planets == Some(true)
     } else {
-        matches!(target.kind, EntityKind::Craft | EntityKind::Station) && !planets_only
+        matches!(target.kind, EntityKind::Craft | EntityKind::Station) && !target.is_unfinished() && !planets_only
     }
 }
 

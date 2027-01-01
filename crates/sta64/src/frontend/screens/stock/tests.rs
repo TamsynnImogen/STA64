@@ -545,7 +545,7 @@ fn the_officer_visibility_switch_hides_only_the_hook_selector_and_keeps_the_limi
                 let independent = app.world_mut().query::<&Act>().iter(app.world())
                     .any(|a| *a == Act::ArmadaOneStart(crate::frontend::a1_start::Field::Officers));
                 assert_eq!(independent, profile == Sta1Classic, "{profile:?} flag {value}");
-                app.world_mut().resource_mut::<SetupDraft>().cycle_officer_limit(&data);
+                crate::frontend::match_options::change(Act::CycleOfficerLimit, &data, &mut app.world_mut().resource_mut::<SetupDraft>().options);
                 assert_eq!(app.world().resource::<SetupDraft>().options.officer_limit, u32::from(uses_table));
             }
         }
@@ -692,6 +692,16 @@ fn the_hook_switch_controls_visibility_and_the_selected_value_reaches_the_match(
     }
 }
 
+/// Steps the map depth as the drawn control does: the button, or the slider one step to the right and
+/// from its right end to its left.
+fn next_depth(app: &mut App) {
+    let slider = app.world_mut().query_filtered::<Entity, With<super::MapDepthSlider>>().iter(app.world()).next();
+    let Some(slider) = slider else { return press(app, Act::CycleMapDepth) };
+    let mut slider = app.world_mut().get_mut::<crate::ui::theme::Slider>(slider).unwrap();
+    slider.value = if slider.value >= slider.max { slider.min } else { slider.value + 1.0 };
+    settle(app);
+}
+
 /// The map depth control follows the hook's `GAME_OPTIONS_MAP_DEPTH` entry in the Fleet Operations profiles (only 1,
 /// or the entry absent, shows it), is always there in stock Armada II, never in Armada I or the native profile,
 /// and the chosen depth reaches the match; a hidden control cycles nothing.
@@ -713,24 +723,26 @@ fn the_hook_switch_controls_the_map_depth_choice_and_the_selected_depth_reaches_
                 app.world_mut().resource_mut::<ScreensConfig>().layout = layout;
                 go(&mut app, Screen::Setup);
                 press(&mut app, Act::Goto(Screen::Advanced));
-                let count = app.world_mut().query::<&Act>().iter(app.world()).filter(|a| **a == Act::CycleMapDepth).count();
+                let slider = app.world_mut().query_filtered::<Entity, With<super::MapDepthSlider>>().iter(app.world()).count();
+                assert_eq!(slider, usize::from(profile == Sta2Classic && layout == ScreenLayout::Stock), "{profile:?} {layout:?}");
+                let count = slider + app.world_mut().query::<&Act>().iter(app.world()).filter(|a| **a == Act::CycleMapDepth).count();
                 assert_eq!(count, usize::from(visible), "{profile:?} {value:?} {layout:?}");
                 let depth = |app: &App| app.world().resource::<SetupDraft>().options.map_depth;
                 if visible {
-                    press(&mut app, Act::CycleMapDepth);
+                    next_depth(&mut app);
                     assert_eq!(depth(&app), MapDepth::Deep);
                     press(&mut app, Act::CloseAdvanced(false));
                     assert_eq!(depth(&app), MapDepth::Normal, "cancel restores the depth");
                     press(&mut app, Act::Goto(Screen::Advanced));
-                    press(&mut app, Act::CycleMapDepth);
-                    press(&mut app, Act::CycleMapDepth);
+                    next_depth(&mut app);
+                    next_depth(&mut app);
                     assert_eq!(depth(&app), MapDepth::Skinny, "deep wraps to skinny");
                     press(&mut app, Act::DefaultOptions);
                     assert_eq!(depth(&app), MapDepth::Normal, "default restores normal");
-                    press(&mut app, Act::CycleMapDepth);
-                    press(&mut app, Act::CycleMapDepth);
+                    next_depth(&mut app);
+                    next_depth(&mut app);
                 } else {
-                    app.world_mut().resource_scope(|world, mut draft: Mut<SetupDraft>| draft.cycle_map_depth(world.resource::<ScreenData>()));
+                    crate::frontend::match_options::change(Act::CycleMapDepth, &data, &mut app.world_mut().resource_mut::<SetupDraft>().options);
                     assert_eq!(depth(&app), MapDepth::Normal, "a hidden control cycles nothing");
                 }
                 press(&mut app, Act::CloseAdvanced(true));
@@ -741,6 +753,77 @@ fn the_hook_switch_controls_the_map_depth_choice_and_the_selected_depth_reaches_
                 }
                 assert_eq!(sta_sim::Sim::from_setup_with_warnings(&start).0.map_depth(), want, "{profile:?} {value:?}");
             }
+        }
+    }
+}
+
+/// Dragging stock Armada II's depth slider changes nothing until it is let go, and then lands on the
+/// nearest of the three steps.
+#[test]
+fn the_depth_slider_takes_the_nearest_step_when_it_is_let_go() {
+    let mut data = four_races();
+    data.content = warp_content(sta_content::Profile::Sta2Classic, None);
+    let mut app = app_with(data, None, 1.0);
+    go(&mut app, Screen::Setup);
+    press(&mut app, Act::Goto(Screen::Advanced));
+    let depth = |app: &App| app.world().resource::<SetupDraft>().options.map_depth;
+    let find = |app: &mut App| app.world_mut().query_filtered::<Entity, With<super::MapDepthSlider>>().single(app.world()).unwrap();
+    let slider = find(&mut app);
+    app.world_mut().entity_mut(slider).insert(WidgetState::Pressed);
+    app.world_mut().get_mut::<crate::ui::theme::Slider>(slider).unwrap().value = 0.4;
+    settle(&mut app);
+    assert_eq!(depth(&app), sta_content::MapDepth::Normal, "still held");
+    assert_eq!(find(&mut app), slider, "the drag is not interrupted by a redraw");
+    app.world_mut().entity_mut(slider).insert(WidgetState::Normal);
+    settle(&mut app);
+    assert_eq!(depth(&app), sta_content::MapDepth::Skinny);
+    let slider = find(&mut app);
+    assert_eq!(app.world().get::<crate::ui::theme::Slider>(slider).unwrap().value, 0.0, "drawn at the step");
+    // Let go beside the step it is on: the thumb goes back to it.
+    app.world_mut().get_mut::<crate::ui::theme::Slider>(slider).unwrap().value = 0.2;
+    settle(&mut app);
+    let slider = find(&mut app);
+    assert_eq!((depth(&app), app.world().get::<crate::ui::theme::Slider>(slider).unwrap().value), (sta_content::MapDepth::Skinny, 0.0));
+}
+
+/// Ferengi and automatic special weapons are two buttons of the Armada II family's dialog, on by
+/// default; Cancel and Default follow the draft, and a choice reaches the match.
+#[test]
+fn the_match_switches_show_in_the_armada_ii_family_and_reach_the_match() {
+    for layout in [ScreenLayout::Stock, ScreenLayout::Plain] {
+        for profile in sta_content::Profile::ALL {
+            let mut data = four_races();
+            data.content = warp_content(profile, None);
+            let mut app = app_with(data.clone(), None, 1.0);
+            app.world_mut().resource_mut::<ScreensConfig>().layout = layout;
+            go(&mut app, Screen::Setup);
+            press(&mut app, Act::Goto(Screen::Advanced));
+            let offered = profile.is_armada2();
+            for act in [Act::ToggleFerengi, Act::ToggleAutoSpecials] {
+                let shown = app.world_mut().query::<&Act>().iter(app.world()).any(|a| *a == act);
+                assert_eq!(shown, offered, "{profile:?} {layout:?} {act:?}");
+            }
+            if !offered {
+                continue;
+            }
+            let switches = |app: &App| {
+                let options = &app.world().resource::<SetupDraft>().options;
+                (options.ferengi, options.auto_special_weapons)
+            };
+            press(&mut app, Act::ToggleFerengi);
+            assert_eq!(switches(&app), (false, true));
+            press(&mut app, Act::CloseAdvanced(false));
+            assert_eq!(switches(&app), (true, true), "Cancel");
+            press(&mut app, Act::Goto(Screen::Advanced));
+            press(&mut app, Act::ToggleAutoSpecials);
+            press(&mut app, Act::DefaultOptions);
+            assert_eq!(switches(&app), (true, true), "Default");
+            press(&mut app, Act::ToggleFerengi);
+            press(&mut app, Act::ToggleAutoSpecials);
+            press(&mut app, Act::CloseAdvanced(true));
+            let start = app.world().resource::<SetupDraft>().to_setup(&data).expect("skirmish");
+            let off = sta_sim::Sim::from_setup(&start).match_switches();
+            assert!(off.ferengi_off && off.auto_specials_off, "{profile:?} {layout:?}");
         }
     }
 }
@@ -920,8 +1003,8 @@ fn the_faction_dropdown_lists_the_playable_factions_in_skirmish_order() {
     assert!(!ids.iter().any(|i| i == "observer"), "a race without a skirmish slot is not offered: {ids:?}");
     assert_eq!(ids.len(), 4);
     // The dropdown shows the same factions in the same order (these have no display key).
-    assert_eq!(options[0], "Random");
-    assert_eq!(options[1..], ids);
+    assert_eq!(options[..4], ids);
+    assert_eq!(options[4..], ["Random"], "the original lists Random last");
     // Each seat has one, and each shows its own seat's side.
     let two = app.world().resource::<SetupDraft>().seats.clone();
     for (i, seat) in two.iter().enumerate() {
@@ -949,8 +1032,8 @@ fn a_side_the_game_type_bars_stays_listed_and_blocks_the_launch() {
         // It can still be chosen; then there is no launch, and the screen says why.
         if layout == ScreenLayout::Stock {
             let field = dropdown_of(&mut app, 0, Col::Race);
-            assert_eq!(app.world().get::<Dropdown>(field).unwrap().options, ["Random", "free", "barred"]);
-            pick(&mut app, field, 2);
+            assert_eq!(app.world().get::<Dropdown>(field).unwrap().options, ["free", "barred", "Random"]);
+            pick(&mut app, field, 1);
         } else {
             press(&mut app, Act::Cycle(0, Col::Race));
             press(&mut app, Act::Cycle(0, Col::Race));
@@ -1022,9 +1105,9 @@ fn setup_dropdowns_edit_the_draft_and_launch_round_trips() {
     go(&mut app, Screen::Setup);
     // Seat 1: side Romulan (index 2), team 1, control Idle; seat 0: Klingon.
     let f = dropdown_of(&mut app, 1, Col::Race);
-    pick(&mut app, f, 3);
-    let f = dropdown_of(&mut app, 0, Col::Race);
     pick(&mut app, f, 2);
+    let f = dropdown_of(&mut app, 0, Col::Race);
+    pick(&mut app, f, 1);
     let f = dropdown_of(&mut app, 1, Col::Team);
     pick(&mut app, f, 0);
     let f = dropdown_of(&mut app, 1, Col::Control);
@@ -1440,9 +1523,9 @@ fn a_dropdown_keeps_keyboard_focus_through_the_rebuild_its_choice_causes() {
     go(&mut app, Screen::Setup);
     let field = dropdown_of(&mut app, 0, Col::Race);
     app.world_mut().resource_mut::<KitFocus>().0 = Some(field);
-    kit_key(app.world_mut(), KitKey::code(KeyCode::ArrowDown));
+    kit_key(app.world_mut(), KitKey::code(KeyCode::ArrowUp));
     settle(&mut app);
-    assert_eq!(app.world().resource::<SetupDraft>().seats[0].race, "fed");
+    assert_eq!(app.world().resource::<SetupDraft>().seats[0].race, "bor");
     let now = dropdown_of(&mut app, 0, Col::Race);
     assert_ne!(now, field, "the screen was rebuilt");
     assert_eq!(app.world().resource::<KitFocus>().0, Some(now));
@@ -1513,7 +1596,7 @@ fn matching_captions_keep_the_selected_race_keys_and_seats_distinct() {
         for (row, id) in [human, computer].into_iter().enumerate() {
             let field = dropdown_of(&mut app, row, Col::Race);
             let index = ids.iter().position(|key| key == id).unwrap();
-            pick(&mut app, field, index + 1);
+            pick(&mut app, field, index);
         }
         press(&mut app, Act::Launch);
         let setup = app.world_mut().resource_mut::<Seen>().start.pop().unwrap();
@@ -1536,8 +1619,8 @@ fn a_shared_slot_is_one_choice_for_both_seats_and_random() {
     go(&mut app, Screen::Setup);
     for row in 0..2 {
         let field = dropdown_of(&mut app, row, Col::Race);
-        assert_eq!(app.world().get::<Dropdown>(field).unwrap().options[1..], ["Same", "Same"]);
-        pick(&mut app, field, 2 - row);
+        assert_eq!(app.world().get::<Dropdown>(field).unwrap().options[..2], ["Same", "Same"]);
+        pick(&mut app, field, 1 - row);
     }
     press(&mut app, Act::Launch);
     let setup = app.world_mut().resource_mut::<Seen>().start.pop().unwrap();
@@ -1590,7 +1673,6 @@ fn mounted_player_and_computer_dropdowns_launch_the_selected_sides() {
     assert!(ids.len() >= 2);
     let strings = crate::shared::i18n::Strings::load(&vfs, "english");
     let labels: Vec<_> = ids.iter().map(|id| data.race_label(id, Some(&strings))).collect();
-    let offset = usize::from(data.races.original_random_caption().is_none());
     eprintln!("{}: {} sides, {} distinct captions", data.maps[0].def.name, ids.len(), labels.iter().collect::<std::collections::BTreeSet<_>>().len());
     let mut app = app_with(data.clone(), None, 1.0);
     app.insert_resource(strings);
@@ -1600,11 +1682,12 @@ fn mounted_player_and_computer_dropdowns_launch_the_selected_sides() {
         for (row, &index) in choices.iter().enumerate() {
             let field = dropdown_of(&mut app, row, Col::Race);
             let menu = app.world().get::<Dropdown>(field).unwrap();
-            assert_eq!(menu.options[offset..offset + ids.len()], labels);
+            assert_eq!(menu.options[..ids.len()], labels);
+            assert_eq!(menu.options.len(), ids.len() + 1);
             if let Some(random) = data.races.original_random_caption() {
                 assert_eq!(menu.options.last().map(String::as_str), Some(random));
             }
-            pick(&mut app, field, index + offset);
+            pick(&mut app, field, index);
         }
         for (row, &index) in choices.iter().enumerate() {
             let field = dropdown_of(&mut app, row, Col::Race);
@@ -1629,12 +1712,58 @@ fn mounted_player_and_computer_dropdowns_launch_the_selected_sides() {
     }
     for row in 0..2 {
         let field = dropdown_of(&mut app, row, Col::Race);
-        let random_index = if offset == 0 { ids.len() } else { 0 };
-        pick(&mut app, field, random_index);
+        pick(&mut app, field, ids.len());
     }
     let draft = app.world().resource::<SetupDraft>();
     assert!(draft.seats[..2].iter().all(|seat| seat.race == super::super::data::RANDOM_SIDE));
     let random = draft.to_setup(&data).unwrap();
     assert!(random.players.iter().all(|player| ids.contains(&player.race)));
     assert_eq!(random.players, draft.to_setup(&data).unwrap().players);
+}
+
+fn armada_one() -> ScreenData {
+    let mut data = ScreenData::fake();
+    data.content = Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Sta1Classic).build().unwrap());
+    data
+}
+
+#[test]
+fn instant_action_is_entered_where_each_game_has_it() {
+    use sta_content::Profile::*;
+    for profile in [Sta2Classic, Fo3, FleetOps4, Fo4, Native] {
+        assert_eq!(super::InstantActionEntry::of(profile), super::InstantActionEntry::MainMenu, "{profile:?}");
+    }
+    assert_eq!(super::InstantActionEntry::of(Sta1Classic), super::InstantActionEntry::MultiplayerScreen);
+    // Previous Menu of the set-up leads back to where it was entered.
+    assert_eq!(super::screens::setup_back(Sta1Classic), Screen::Multiplayer);
+    assert_eq!(super::screens::setup_back(Sta2Classic), Screen::Main);
+}
+
+#[test]
+fn armada_one_main_menu_has_no_instant_action_and_loops_its_four_idle_movies() {
+    let mut a1 = app_with(armada_one(), None, 1.0);
+    let slots: Vec<Slot> = placed(&mut a1).into_iter().map(|(slot, _)| slot).collect();
+    assert!(slots.contains(&Slot::MainSinglePlayer) && slots.contains(&Slot::MainMultiplayer), "{slots:?}");
+    assert!(!slots.contains(&Slot::MainInstantAction), "the original's main menu has no such button: {slots:?}");
+    let to_setup = a1.world_mut().query::<&Act>().iter(a1.world()).filter(|a| **a == Act::Goto(Screen::Setup)).count();
+    assert_eq!(to_setup, 0, "nothing on the main menu opens the game set-up");
+    let idle = a1.world_mut().query::<&crate::frontend::shell_art::ShellIdleBik>().iter(a1.world()).count();
+    assert_eq!(idle, 4, "one looping idle movie per quadrant");
+    // The stock main menus that have the button keep it.
+    let mut other = app();
+    assert!(placed(&mut other).iter().any(|(slot, _)| *slot == Slot::MainInstantAction));
+}
+
+#[test]
+fn armada_one_single_player_plays_the_first_four_campaign_movies_and_none_for_the_closed_fifth() {
+    use super::campaign_art::CampaignCardArt;
+    use crate::frontend::shell_art::ShellIdleBik;
+    let mut app = app_with(armada_one(), None, 1.0);
+    go(&mut app, Screen::SinglePlayer);
+    let mut cards: Vec<usize> = app.world_mut().query::<&CampaignCardArt>().iter(app.world()).map(|c| c.0).collect();
+    cards.sort_unstable();
+    assert_eq!(cards, [0, 1, 2, 3], "no campaign is installed here, so none is open: four still play, the fifth is not drawn");
+    let looping: Vec<Entity> = app.world_mut().query_filtered::<&ChildOf, With<ShellIdleBik>>().iter(app.world()).map(ChildOf::parent).collect();
+    assert_eq!(looping.len(), 4);
+    assert!(looping.iter().all(|e| app.world().get::<CampaignCardArt>(*e).is_some()), "each movie plays in its card's picture");
 }

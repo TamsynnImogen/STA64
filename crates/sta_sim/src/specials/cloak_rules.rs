@@ -154,6 +154,52 @@ pub(crate) fn the_hold_lifts_over_dead_weapons(db: &ContentDb) -> bool {
     }
 }
 
+/// How a computer player's craft cloak on their own ([`super::computer_cloak`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ComputerCloak {
+    /// No roll while an enemy's hit is younger than this, in ticks.
+    pub quiet: u64,
+    /// A cloaked craft on a move decloaks while it or an ally in scanner range is under attack.
+    pub shows_itself_for_allies: bool,
+}
+
+pub(crate) fn computer_cloak(profile: Profile) -> Option<ComputerCloak> {
+    let second = u64::from(sta_core::TICK_HZ);
+    match profile {
+        // S; the hooks leave the routine alone.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => Some(ComputerCloak { quiet: second, shows_itself_for_allies: false }),
+        // S
+        Profile::Fo4 => Some(ComputerCloak { quiet: 3 * second, shows_itself_for_allies: true }),
+        // INTERIM, ?: it reads the same `RTS_CFG.h` entries, its routine is not compared.
+        Profile::Sta1Classic => None,
+        // ours: a computer's craft cloak only on an order.
+        Profile::Native => None,
+    }
+}
+
+/// An attack order without a target decloaks a fully cloaked craft as one on a target does.
+pub(crate) fn a_free_attack_decloaks(profile: Profile) -> bool {
+    match profile {
+        // S: its attack routine does not ask for a commanded target.
+        Profile::Fo4 => true,
+        // S: the routine asks for one; no hook changes it.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => false,
+        Profile::Sta1Classic => false, // ?
+        Profile::Native => false, // ours
+    }
+}
+
+/// The Fleet Operations cloak of a computer's craft has no recloak wait when it takes both the weapons and the shields.
+pub(crate) fn a_computers_full_cloak_skips_the_recloak_wait(profile: Profile) -> bool {
+    match profile {
+        // S
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // They do not have the device.
+        Profile::Sta1Classic | Profile::Sta2Classic => false,
+        Profile::Native => false, // ours
+    }
+}
+
 #[cfg(test)]
 #[path = "cloak_rules_tests.rs"]
 mod tests;

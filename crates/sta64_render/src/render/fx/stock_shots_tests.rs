@@ -1950,7 +1950,8 @@ fn authored_shot(path: ShotPath, geom: Geom, radius: f32, sprite: &str) -> Stock
         sim_lost: false,
         colour_from: ShotColour::Sprite,
         fixed_end: false,
-        end_on_shield: false,
+        shield_beam: None,
+        standing_raised: false,
         sustained_slot: None,
         model_flight: ModelFlight::TargetLerp,
         geom,
@@ -2412,7 +2413,7 @@ fn a_posed_sprite_on_its_own_clock_carries_its_own_frame() {
     let db = ContentBuilder::default().weapon(weapon("w_atlas", "phaser", WeaponKind::Beam, ShotLook { life_span: Some(1.0), ..look("atlas") })).build().unwrap();
     let sprites = ShotSprites::build(&table, &db);
     let sprite = sprites.get("atlas").unwrap().clone();
-    let pose = |anim| PoseSprite { sprite: "atlas".into(), at: Vec3::ZERO, half: 2.0, anim };
+    let pose = |anim| PoseSprite { sprite: "atlas".into(), at: Vec3::ZERO, half: 2.0, colour: Vec3::ONE, anim };
     let poses = [pose(Some(0.0)), pose(Some(0.5)), pose(None)];
     let geo = lay_out(std::iter::empty(), std::iter::empty(), poses.iter(), &sprites, Vec3::Z * 100.0, Vec3::X, Vec3::Y);
     assert_eq!(geo["atlas"].uv[..4], [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
@@ -2670,7 +2671,7 @@ fn special_weapon_ordnance_takes_its_own_drawing_in_the_armada_two_family() {
         ("psidisrupt", ShotPath::Ribbon, Some(Constant), ShotColour::Sprite, false, true, false),
         ("cvoyantlink", ShotPath::Ribbon, Some(Constant), ShotColour::Sprite, false, true, false),
         ("accelcannon", ShotPath::Ribbon, Some(Toggled), ShotColour::Sprite, false, false, false),
-        ("esconverter", ShotPath::Ribbon, Some(Toggled), ShotColour::TargetShields, false, false, false),
+        ("esconverter", ShotPath::Ribbon, Some(Toggled), ShotColour::TargetShields, false, false, true),
         ("shieldinv", ShotPath::Ribbon, Some(Toggled), ShotColour::OwnerShields, false, false, true),
         ("rfield", ShotPath::Streak, None, ShotColour::Sprite, false, false, false),
         ("ionstorm_tp", ShotPath::Streak, None, ShotColour::Sprite, false, false, false),
@@ -2693,7 +2694,7 @@ fn special_weapon_ordnance_takes_its_own_drawing_in_the_armada_two_family() {
             if let Some(t) = timeline {
                 assert_eq!(look.timeline, t, "{class}");
             }
-            assert_eq!((look.colour, look.fixed_end, look.skips_shield, look.end_on_shield), (colour, fixed, skips, own), "{class}");
+            assert_eq!((look.colour, look.fixed_end, look.skips_shield, look.shield_beam.is_some()), (colour, fixed, skips, own), "{class}");
         }
         for profile in [Profile::Sta1Classic, Profile::Native] {
             assert_eq!(special_look(profile, class), None, "{class} {profile:?}");
@@ -2757,10 +2758,10 @@ fn a_toggled_ribbon_is_capped_by_its_weapons_duration() {
     assert_eq!(ribbon_life(BeamTimeline::Phaser, false, 0, 1.0), hz);
 }
 
-/// Content with an invented energy-shield converter (a toggled, sustained special) on the shooter's first hardpoint,
-/// in a Fleet Operations game.
-fn converter_db() -> ContentDb {
-    let mut conv = weapon("w_conv", "esconverter", WeaponKind::Beam, ShotLook { life_span: Some(1.0), ..look("beamspr") });
+/// Content of game `profile` with an invented shield beam of ordnance class `class` (a toggled, sustained special) on
+/// the shooter's first hardpoint.
+fn shield_beam_db(profile: sta_content::Profile, class: &str, edit: impl Fn(&mut WeaponDef)) -> ContentDb {
+    let mut conv = weapon("w_conv", class, WeaponKind::Beam, ShotLook { life_span: Some(1.0), ..look("beamspr") });
     conv.a2_special = Some(sta_content::A2SpecialDef {
         target: sta_content::A2Target::Entity,
         effect: sta_content::A2Effect::ShieldProjector(Fixed::ZERO),
@@ -2770,15 +2771,20 @@ fn converter_db() -> ContentDb {
         hit_condition: 0,
         projectile: false,
     });
+    edit(&mut conv);
     let mut ship = UnitDef::new("t_ship", "cruiser");
     ship.hardpoints = vec![Hardpoint { weapon: DefRef::new("w_conv"), node: "hp_conv".into(), arc: None }];
     ContentBuilder::default()
-        .profile(sta_content::Profile::Fo4)
+        .profile(profile)
         .weapon(conv)
         .unit(ship)
         .unit(UnitDef::new("t_target", "cruiser"))
         .build()
         .unwrap()
+}
+
+fn converter_db() -> ContentDb {
+    shield_beam_db(sta_content::Profile::Fo4, "esconverter", |_| ())
 }
 
 /// The converter ribbon's colour and presence per frame: (tick, colour) while it is drawn.
@@ -2805,6 +2811,108 @@ fn a_toggled_ribbon_follows_its_special_and_its_targets_shields() {
     assert!(seen.iter().any(|(t, _)| *t >= 36), "stands past its lifeSpan while the special runs: {seen:?}");
     let gone = converter_run(Setup { shooter_until: Some(25), special: Some((4, 70)), ..base() });
     assert!(!gone.is_empty() && gone.iter().all(|(t, _)| *t <= 26), "ends with its shooter: {gone:?}");
+}
+
+/// The shield effects of a shield beam fired at tick 4 whose special runs until tick 60: `(craft, model)` of each, and
+/// the ticks it was there.
+fn standing_effects(db: ContentDb) -> BTreeMap<(u32, Option<String>), Vec<u64>> {
+    let setup = Setup { db, events: vec![(4, "w_conv", 0, 2)], special: Some((4, 60)), shields: true, ..Setup::new(ShotCfg::default()) };
+    let mut app = setup.app(Some(RenderProfile::Stock));
+    let mut seen: BTreeMap<(u32, Option<String>), Vec<u64>> = BTreeMap::new();
+    for _ in 0..80 {
+        app.update();
+        let tick = app.world().resource::<AnimClock>().tick();
+        for cap in app.world_mut().query::<&stock_shield_hits::ShieldCap>().iter(app.world()) {
+            seen.entry((cap.target.0, cap.model.clone())).or_default().push(tick);
+        }
+    }
+    seen
+}
+
+/// Read from the executables, static: the converter keeps the add effect on its target; shield inversion the sub effect
+/// on its target and the add effect on its owner. Each stands as long as the beam, far past a hit's time.
+#[test]
+fn a_shield_beam_keeps_a_shield_effect_at_its_ends_for_as_long_as_it_stands() {
+    use sta_content::Profile::*;
+    for (profile, add, sub) in [(Sta2Classic, "wshldadd", "wshldsub"), (Fo3, "shield_add", "shield_sub"), (FleetOps4, "shield_add", "shield_sub"), (Fo4, "shield_add", "shield_sub")] {
+        for (class, expected) in [("esconverter", vec![(2, Some(add.to_owned()))]), ("shieldinv", vec![(1, Some(add.to_owned())), (2, Some(sub.to_owned()))])] {
+            let seen = standing_effects(shield_beam_db(profile, class, |_| ()));
+            assert_eq!(seen.keys().cloned().collect::<Vec<_>>(), expected, "{profile:?} {class}");
+            for (key, ticks) in seen {
+                assert!(ticks[0] <= 6 && (58..=62).contains(ticks.last().unwrap()), "{profile:?} {class} {key:?}: {ticks:?}");
+                assert!(ticks.windows(2).all(|t| t[1] - t[0] <= 2), "{profile:?} {class} {key:?}: without a gap");
+                assert!(ticks.len() as u64 <= ticks.last().unwrap() - ticks[0] + 3, "{profile:?} {class} {key:?}: only one");
+            }
+        }
+    }
+    for profile in [Native, Sta1Classic] {
+        assert!(standing_effects(shield_beam_db(profile, "shieldinv", |_| ())).is_empty(), "{profile:?}");
+    }
+}
+
+/// In Roots damage on shield inversion's ordnance makes the effect at its target the plain hit, and `ignoreShield`
+/// leaves the converter without one; its beam ends on the shield shape all the same.
+#[test]
+fn roots_ordnance_keys_change_the_standing_effects() {
+    let roots = sta_content::Profile::Fo4;
+    let hurting = standing_effects(shield_beam_db(roots, "shieldinv", |w| w.damage = Fixed::from_int(1)));
+    assert_eq!(hurting.into_keys().collect::<Vec<_>>(), [(1, Some("shield_add".to_owned())), (2, None)]);
+    let ignoring = || shield_beam_db(roots, "esconverter", |w| w.base.ignore_shield = Some(true));
+    assert!(standing_effects(ignoring()).is_empty());
+    let end = |db: ContentDb, shields: bool| {
+        let mut app = Setup { db, events: vec![(4, "w_conv", 0, 2)], special: Some((4, 60)), shields, ..Setup::new(ShotCfg::default()) }.app(Some(RenderProfile::Stock));
+        (0..20).for_each(|_| app.update());
+        shots(&mut app)[0].last_end
+    };
+    let on_shape = end(converter_db(), true);
+    assert!(on_shape.distance(Vec3::new(0.0, 0.0, -600.0)) > 1.0, "{on_shape}");
+    assert!(end(ignoring(), true).distance(on_shape) < 1e-3, "ignoreShield does not move the beam's end");
+    assert!(end(converter_db(), false).distance(on_shape) < 1e-3, "nor do shields that are down");
+}
+
+/// Read from the executable, static: fired from inside the target's shield shape, both shield beams run on to the
+/// target's centre.
+#[test]
+fn a_shield_beam_from_inside_the_shield_shape_ends_at_the_targets_centre() {
+    for class in ["esconverter", "shieldinv"] {
+        let db = shield_beam_db(sta_content::Profile::Fo4, class, |_| ());
+        let setup = Setup { db, events: vec![(4, "w_conv", 0, 2)], special: Some((4, 60)), shields: true, target_z: 5, ..Setup::new(ShotCfg::default()) };
+        let mut app = setup.app(Some(RenderProfile::Stock));
+        (0..12).for_each(|_| app.update());
+        let end = shots(&mut app)[0].last_end;
+        assert!(end.distance(Vec3::new(0.0, 0.0, -5.0)) < 1e-2, "{class}: {end}");
+    }
+}
+
+/// The target's effect faces the firing hardpoint; the owner's the target's centre, where the line back enters
+/// the owner's shield shape.
+#[test]
+fn the_standing_effects_face_each_other_along_the_beam() {
+    let at = |centre: Vec3| Body { heading: Vec3::X, radius: 10.0, ..Body::point(centre) };
+    let (owner, target) = (at(Vec3::ZERO), at(Vec3::new(0.0, 0.0, -100.0)));
+    let mut beam = authored_shot(ShotPath::Ribbon, Geom::None, 1.0, "beamspr");
+    beam.origin = Vec3::ZERO;
+    beam.last_body = Some(target.clone());
+    let world = |beam: &StockShot, end, body: &Body| {
+        let (_, rot, axes) = body.shield_frame();
+        (rot * (beam.standing_dir(end, body).unwrap() * axes)).normalize()
+    };
+    assert!((world(&beam, BeamEnd::Target, &target) - Vec3::Z).length() < 1e-4);
+    assert!((world(&beam, BeamEnd::Owner, &owner) - Vec3::NEG_Z).length() < 1e-4);
+    // Two shapes that overlap: the beam's end lies inside the owner's shape, the target's centre does not, and the
+    // owner still has its effect.
+    let (owner_reach, target_reach) = (
+        shield_entry(Vec3::new(0.0, 0.0, -100.0), Vec3::ZERO, &owner).unwrap().length(),
+        shield_entry(Vec3::ZERO, target.centre, &target).unwrap().distance(target.centre),
+    );
+    let near = at(Vec3::new(0.0, 0.0, -(owner_reach + 0.5 * target_reach)));
+    beam.last_body = Some(near.clone());
+    beam.last_end = shield_beam_end(Vec3::new(0.0, 0.0, -0.1 * owner_reach), &near);
+    assert!(beam.last_end.length() < owner_reach, "the end is inside the owner's shape");
+    assert!(beam.standing_dir(BeamEnd::Owner, &owner).is_some());
+    // From inside the shape, or past it, there is no crossing.
+    assert_eq!(shield_entry(target.centre, Vec3::ZERO, &target), None);
+    assert_eq!(shield_entry(Vec3::new(500.0, 0.0, 0.0), Vec3::new(500.0, 0.0, -200.0), &target), None);
 }
 
 /// #2333: a tractor model beam (`tractor_bm`) ends on the target hardpoint its weapon picked (falling back to the

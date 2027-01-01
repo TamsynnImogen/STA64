@@ -520,7 +520,7 @@ fn assembled_hybrid_testbed_can_move_a_constructor_and_complete_research() {
     let tree = db.tech_tree().unwrap();
     let has_base = sta_content::Owned::new("terran").with("tb_t_starbase", 1);
     assert!(tree.availability_for_builder(&db, "tb_t_research", "tb_t_constructor", &has_base, false).is_available());
-    assert!(tree.allows_ai_build(&db, "tb_relay", "tb_t_research", &has_base.with("tb_t_research", 1), Some("terran")));
+    assert!(tree.allows_ai_build(&db, "tb_relay", "tb_t_research", &has_base.with("tb_t_research", 1), true));
     let mut map = MapDef::empty();
     map.bounds = (at(-4000, -500, -4000), at(4000, 500, 4000));
     let owner = PlayerId(0);

@@ -1050,6 +1050,7 @@ fn draw_tip(
                         let bindings = bindings.as_deref()?;
                         match map_stop.as_deref().filter(|stop| a == crate::shared::keys::Action::Stop && stop.give_stop(bindings)) {
                             Some(stop) => stop.plain_key(),
+                            None if a == crate::shared::keys::Action::Stop => bindings.own_stop_keys().first().copied(),
                             None => bindings.keys(a).first().copied(),
                         }
                     }).and_then(key_char);
@@ -1326,7 +1327,7 @@ mod tests {
         let mut app = rig();
         for text in [Some("A made up warning"), None] {
             let show = EventShow { text: text.map(str::to_owned), marker: None };
-            app.world_mut().write_message(EventShown { at: sta_sim::Vec3::ZERO, show });
+            app.world_mut().write_message(EventShown { at: None, show });
         }
         app.update();
         let lines: Vec<_> = app.world().resource::<ChatLog>().lines.iter().map(|line| line.text.clone()).collect();

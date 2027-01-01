@@ -103,3 +103,27 @@ fn a_computer_player_reserves_its_own_craft() {
     sim.step(&[reserve(1, own)]);
     assert_eq!(sim.view().attrs.special_forces, [own]);
 }
+
+/// A computer player blows up its own craft only, no station; the craft explodes at once.
+#[test]
+fn a_computer_player_scuttles_its_own_craft() {
+    use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+    let db = std::sync::Arc::new(sta_content::fake::db());
+    let seat = |id, control| PlayerSetup { id: PlayerId(id), team: sta_core::TeamId(id), race: "fx".into(), control };
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 1,
+        map: std::sync::Arc::new(sta_content::MapDef::empty()),
+        content: std::sync::Arc::clone(&db),
+        players: vec![seat(0, Control::Human), seat(1, Control::Ai(String::new()))],
+        options: GameOptions::default(),
+    });
+    let mut spawn = |odf, owner, x| sim.spawn_def(db.key(odf).unwrap(), PlayerId(owner), v(x, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let [humans, own, station] = [spawn("fx_cruiser", 0, -3000), spawn("fx_cruiser", 1, 3000), spawn("fx_station", 1, 5000)];
+    let scuttle = |seat, id| Command { player: PlayerId(seat), seq: 1, kind: CommandKind::Scuttle(id) };
+    sim.step(&[scuttle(0, humans), scuttle(0, own), scuttle(1, humans), scuttle(1, station)]);
+    assert!([humans, own, station].iter().all(|id| sim.unit(*id).is_some()));
+    let out = sim.step(&[scuttle(1, own)]);
+    assert!(sim.unit(own).is_none());
+    let exploded = |event: &crate::SimEvent| matches!(event, crate::SimEvent::Destroyed { id, cause: crate::Removal::Exploded, .. } if *id == own);
+    assert!(out.events.iter().any(exploded), "{:?}", out.events);
+}

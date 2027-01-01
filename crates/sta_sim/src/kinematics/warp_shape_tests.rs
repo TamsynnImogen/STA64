@@ -73,7 +73,7 @@ fn spawn(sim: &mut Sim, db: &ContentDb, odf: &str, player: u8, at: Vec3) -> Enti
     sim.spawn_def(db.key(odf).unwrap(), PlayerId(player), at, AHEAD).unwrap()
 }
 fn warp_move(id: EntityId, to: Vec3) -> Command {
-    Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::MoveWarp { units: vec![id], to, queue: false }) }
+    Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::MoveWarp { units: vec![id], to, queue: false, mode: None }) }
 }
 fn script(e: Edit) -> Command {
     Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(e) }

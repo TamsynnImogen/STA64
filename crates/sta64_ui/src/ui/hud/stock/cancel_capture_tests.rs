@@ -12,7 +12,7 @@ use sta_sim::{EntityId, Fixed, PlayerId, Vec3 as SimVec3, WorldView};
 use super::commands::NativeCommands;
 use super::toggle_tests::{app, click, key, record};
 use super::*;
-use crate::input::input_map::{CancelControls, InputMap};
+use crate::input::input_map::InputMap;
 use crate::shared::keys::{Action, KeyBindings};
 use crate::ui::hud::{HudState, model};
 
@@ -122,7 +122,6 @@ fn armada_one_ignores_the_cancel_and_capture_pairs() {
         }
         assert!(key(&mut one, now).is_empty());
         assert_eq!(one.world().resource::<HudState>().targeting, None);
-        assert!(toggles::cancel_controls(Some(one.world().resource::<StockState>())).is_empty());
     }
 }
 
@@ -163,16 +162,6 @@ fn a_rebound_order_key_wins_for_a_cancel_pair_under_its_label() {
     };
     assert!(press(KeyCode::KeyJ).is_empty());
     assert_eq!(press(KeyCode::KeyK), [cancel(1, 11)]);
-}
-
-#[test]
-fn the_hud_hands_the_cancel_pairs_control_to_the_stop_key() {
-    use bevy::ecs::system::RunSystemOnce;
-    let mut app = app(feed(Profile::Fo4, &[1], &[]), native());
-    app.init_resource::<crate::input::input_map::SpecialControls>().init_resource::<CancelControls>();
-    app.world_mut().run_system_once(crate::ui::hud::special_hotkeys::sync_controls).unwrap();
-    let labels: Vec<_> = app.world().resource::<CancelControls>().0.iter().map(|c| c.label.clone()).collect();
-    assert_eq!(labels, ["zz_drop"], "the capture pair is not one");
 }
 
 #[test]
@@ -223,7 +212,7 @@ fn a_second_quick_cancel_takes_the_next_build() {
 }
 
 #[test]
-fn a_cancel_closes_the_build_menu_unless_the_first_producer_had_more_queued() {
+fn a_cancel_closes_the_open_menu_unless_the_first_producer_had_more_queued() {
     for profile in FAMILY {
         for (jobs, page) in [
             (&[(1, &[11][..]), (2, &[21, 22][..])][..], Page::Top),
@@ -237,32 +226,12 @@ fn a_cancel_closes_the_build_menu_unless_the_first_producer_had_more_queued() {
                 assert_eq!(app.world().resource::<HudState>().page, page, "{profile:?} {jobs:?} key {by_key}");
             }
         }
-        // Another menu stays open.
-        let mut app = app(feed(profile, &[1], &[(1, &[11])]), native());
-        app.world_mut().resource_mut::<HudState>().page = Page::Orders;
-        key(&mut app, KeyCode::KeyJ);
-        assert_eq!(app.world().resource::<HudState>().page, Page::Orders, "{profile:?}");
-    }
-}
-
-/// A stop the orders system left to the cancel key is honoured also on a frame whose key press the HUD does not
-/// read itself: the cancel for a producer with a build, the stop for one that has none any more.
-#[test]
-fn a_producer_left_to_the_cancel_gets_it_or_the_stop() {
-    use crate::input::input_map::WithheldStop;
-    use crate::sim_link::CommandQueue;
-    use bevy::ecs::system::RunSystemOnce;
-    let stop = CommandKind::Order(Order::Stop { units: vec![EntityId(7)] });
-    for profile in FAMILY {
-        let withheld = || {
-            let mut app = app(feed(profile, &[1, 7], &[(1, &[11, 12])]), native());
-            app.insert_resource(WithheldStop(vec![EntityId(1), EntityId(7)]));
-            app
-        };
-        let mut unread = withheld();
-        unread.world_mut().run_system_once(crate::ui::hud::press).unwrap();
-        assert_eq!(unread.world().resource::<CommandQueue>().0, [cancel(1, 11), stop.clone()], "{profile:?}");
-        assert!(unread.world().resource::<WithheldStop>().0.is_empty(), "{profile:?}");
-        assert_eq!(key(&mut withheld(), KeyCode::KeyJ), [cancel(1, 11), stop.clone()], "{profile:?}: once each");
+        // So does another menu; STA64's own pages stay.
+        for (page, after) in [(Page::Native(0), Page::Top), (Page::VesselLog, Page::VesselLog)] {
+            let mut app = app(feed(profile, &[1], &[(1, &[11])]), native());
+            app.world_mut().resource_mut::<HudState>().page = page;
+            key(&mut app, KeyCode::KeyJ);
+            assert_eq!(app.world().resource::<HudState>().page, after, "{profile:?}");
+        }
     }
 }

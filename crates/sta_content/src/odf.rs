@@ -446,7 +446,7 @@ pub fn load_with(profile: Profile, mod_overrides: &Overrides, stems: &[String], 
     load_with_mount(profile, mod_overrides, stems, loader, None)
 }
 
-fn explosion_blast(name: &str, profile: Profile, direct_shockwave: bool, loader: &mut Loader<'_>, warnings: &mut Vec<Warning>) -> Option<crate::SelfDestructBlast> {
+pub(crate) fn explosion_blast(name: &str, profile: Profile, direct_shockwave: bool, loader: &mut Loader<'_>, warnings: &mut Vec<Warning>) -> Option<crate::SelfDestructBlast> {
     let explosion = match resolve_for_profile(name, profile, loader) {
         Ok(odf) => odf,
         Err(error) => {
@@ -455,7 +455,7 @@ fn explosion_blast(name: &str, profile: Profile, direct_shockwave: bool, loader:
         }
     };
     let (shockwave_name, shockwave) = if direct_shockwave
-        && explosion.class_label().is_some_and(|class| class.eq_ignore_ascii_case("shockwavexplode"))
+        && explosion.class_label().is_some_and(|class| class.trim().eq_ignore_ascii_case(crate::explosion_object::SHOCKWAVE_CLASS))
     {
         (name.to_owned(), explosion)
     } else {
@@ -929,9 +929,13 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
         }
         if profile.is_original_game() || a1_module {
             // Resolve once for both the blast and the client's explosion table.
-            // Explicit null (including an inherited one) suppresses the default.
-            if odf.raw("selfDestruct").is_none()
-                && def.hardpoints.iter().any(|h| self_destruct_weapons.contains(&stem(&h.weapon.odf)))
+            // Explicit null (including an inherited one) suppresses the default. The engine gives it to every
+            // craft class; here only to one whose explosion can go off: with a self-destruct weapon, a latinum
+            // load that explodes, or as a mine array.
+            let explodes = def.mine_array.is_some()
+                || def.latinum_freighter.is_some_and(|freighter| freighter.explosion_units > Fixed::ZERO)
+                || def.hardpoints.iter().any(|h| self_destruct_weapons.contains(&stem(&h.weapon.odf)));
+            if odf.raw("selfDestruct").is_none() && explodes
             {
                 def.stats.self_destruct = Some("xselfbal".to_owned());
             }
@@ -1271,6 +1275,27 @@ mod tests {
             let (db, _) = load_with(profile, &Overrides::default(), &stems, &mut |name, _| map.get(&name.to_ascii_lowercase()).cloned()).unwrap();
             let blast = db.unit(db.key("ship").unwrap()).unwrap().self_destruct_blast.clone();
             assert_eq!(blast.map(|b| b.damage), profile.is_armada2().then(|| Fixed::from_int(50)), "{profile:?}");
+        }
+    }
+
+    /// A latinum freighter whose load explodes and a mine array have the default `selfDestruct` too.
+    #[test]
+    fn a_mine_array_and_an_exploding_latinum_freighter_have_the_default_self_destruct() {
+        let files = [
+            ("mine", "classLabel = \"minearray\"\n"),
+            ("nullmine", "classLabel = \"minearray\"\nselfDestruct = \"null\"\n"),
+            ("hauler", "classLabel = \"freighter\"\nexplosionUnitsPerLatinum = 0.5\n"),
+            ("quiet", "classLabel = \"freighter\"\nexplosionUnitsPerLatinum = 0\n"),
+            ("xselfbal", "classLabel = \"fireballexplode\"\nshockwave = \"xselfd\"\n"),
+            ("xselfd", "classLabel = \"shockwavexplode\"\ndamageBase = 380\n"),
+        ];
+        let stems: Vec<_> = files.iter().map(|(name, _)| (*name).to_owned()).collect();
+        let map: HashMap<_, _> = files.iter().map(|(name, body)| (format!("{name}.odf"), (*body).to_owned())).collect();
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let (db, _) = load_with(profile, &Overrides::default(), &stems, &mut |name, _| map.get(&name.to_ascii_lowercase()).cloned()).unwrap();
+            for (name, explodes) in [("mine", true), ("nullmine", false), ("hauler", true), ("quiet", false)] {
+                assert_eq!(db.unit(db.key(name).unwrap()).unwrap().self_destruct_blast.is_some(), explodes, "{profile:?} {name}");
+            }
         }
     }
 

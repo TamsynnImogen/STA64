@@ -437,6 +437,7 @@ impl Controller for ScriptedAi {
             // before any plan loads.
             self.ai.observe_planner(view, events, out);
             self.ai.end_ai_step(view.clock);
+            self.ai.idle_colony_ships(view, out);
         }
         self.ai.answer_distress(view, events, out);
     }

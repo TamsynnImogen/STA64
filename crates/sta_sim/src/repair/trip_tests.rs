@@ -107,6 +107,8 @@ fn a_players_ship_that_cannot_get_to_its_yard_leaves_the_line_and_is_reported() 
         assert_eq!(sim.repairs().yard_of(ship), None, "{profile:?}: still in line at {:?}", sim.unit(ship).unwrap().pos.to_f32());
         assert_eq!(ended(&events, ship), 1, "{profile:?}");
         assert!(events.iter().any(|e| matches!(e, SimEvent::OrderBlocked { id } if *id == ship)), "{profile:?}");
+        // Before: the player was not told, the ship just stood there.
+        assert_eq!(events.iter().filter(|e| matches!(e, SimEvent::OrderFellShort { id } if *id == ship)).count(), 1, "{profile:?}: the player is told");
         for _ in 0..60 * TICK_HZ {
             sim.step(&[]);
             assert!(sim.repairs().yard_of(ship).is_none() && sim.unit(ship).unwrap().target.is_none(), "{profile:?}: it is free");
@@ -132,8 +134,9 @@ fn a_computers_ship_does_not_come_back_to_a_yard_it_did_not_get_to() {
         sim.step(&[]);
         sim.step(&[]);
         assert_eq!(sim.repairs().yard_of(ship), Some(yard), "{profile:?}: it retreats");
-        until_out_of_line(&mut sim, ship, LIMIT);
+        let events = until_out_of_line(&mut sim, ship, LIMIT);
         assert_eq!(sim.repairs().yard_of(ship), None, "{profile:?}: still in line");
+        assert!(!events.iter().any(|e| matches!(e, SimEvent::OrderFellShort { .. })), "{profile:?}: nobody ordered it");
 
         // Neither of its own accord nor after another order, and a saved match knows.
         let mut loaded = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&content))).unwrap();

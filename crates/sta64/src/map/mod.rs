@@ -9,6 +9,7 @@
 //! map, PgUp/PgDn x10, WASD pan, middle-drag orbit, wheel zoom, R reset view.
 
 mod sky;
+mod stars;
 
 use crate::clock::AnimClock;
 use crate::game::flow::ActiveMatch;
@@ -819,7 +820,7 @@ impl Plugin for MapPlugin {
                     input.after_weak(crate::input::camera_cinematic::consume).run_if(crate::shared::run::menu_closed)
                         .run_if(crate::shared::text_entry::game_input_free)
                         .run_if(not(crate::shared::run::cutscene_running)),
-                    rebuild.in_set(MapRebuild).after_weak(crate::input::camera_cinematic::consume),
+                    (rebuild.in_set(MapRebuild).after_weak(crate::input::camera_cinematic::consume), stars::follow_detail).chain(),
                     (crate::render::stock::nebula::follow_regions, crate::render::stock::nebula::switch).chain(),
                     radar_click.run_if(crate::shared::run::menu_closed).run_if(crate::shared::text_entry::game_input_free),
                     // Under the in-game menu (UI-34) the camera stands still.
@@ -1024,7 +1025,8 @@ fn setup(mut commands: Commands) {
 /// Camera distance a skirmish opens at, over the player's start.
 const START_DIST: f32 = 2500.0;
 
-pub(crate) fn input(keys: Res<ButtonInput<KeyCode>>, mut browser: ResMut<MapBrowser>, mut orbit: Query<&mut Orbit>, skirmish: Option<Res<crate::game::SkirmishCfg>>, instant: Option<Res<ActiveMatch>>, editor_map: Option<Res<crate::shared::run::AuthoringRun>>, seat: Option<Res<MapSeat>>) {
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn input(keys: Res<ButtonInput<KeyCode>>, fixed: crate::shared::keys::FunctionKeys, mut browser: ResMut<MapBrowser>, mut orbit: Query<&mut Orbit>, skirmish: Option<Res<crate::game::SkirmishCfg>>, instant: Option<Res<ActiveMatch>>, editor_map: Option<Res<crate::shared::run::AuthoringRun>>, seat: Option<Res<MapSeat>>) {
     let n = browser.maps.len() as isize;
     if n == 0 {
         return;
@@ -1046,7 +1048,7 @@ pub(crate) fn input(keys: Res<ButtonInput<KeyCode>>, mut browser: ResMut<MapBrow
         browser.dirty = true;
     }
     let reset = if browsing { KeyCode::KeyR } else { KeyCode::Home };
-    if crate::shared::keys::plain_modifiers(&keys) && keys.just_pressed(reset) {
+    if crate::shared::keys::plain_modifiers(&keys) && fixed.just_pressed(reset) {
         for mut o in &mut orbit {
             (o.focus, o.dist) = o.home;
         }
@@ -1070,13 +1072,22 @@ fn radar_click(
 }
 
 /// The camera's view on the map plane for the radar: where its four screen corners
-/// look at ground level (sim x, z). A corner above the horizon goes far along its ray.
+/// look at ground level (sim x, z). A corner above the horizon goes far along its ray. The tactical camera is told by
+/// its point and its place instead.
 fn radar_camera(
     camera: Query<(&Camera, &GlobalTransform), MainCamera>,
     limits: Res<CameraLimits>,
+    tactical: Option<Res<crate::shared::camera::TacticalView>>,
+    script: Option<Res<crate::shared::camera::CinematicCamera>>,
     feed: Option<ResMut<crate::ui::radar::RadarFeed>>,
 ) {
     let (Some(mut feed), Ok((cam, gt))) = (feed, camera.single()) else { return };
+    let flat = |p: Vec3| Vec2::new(p.x, -p.z);
+    let scripted = script.is_some_and(|c| c.locked);
+    if let Some(shot) = tactical.as_ref().filter(|_| !scripted).and_then(|t| t.shot.as_ref()) {
+        feed.camera = Some(crate::ui::radar::CameraOutline::Tactical { pivot: flat(shot.focus), eye: flat(gt.translation()) });
+        return;
+    }
     let Some(size) = cam.logical_viewport_size() else { return };
     let far = limits.max_dist.min(1e6) * 3.0;
     let corners = [Vec2::ZERO, Vec2::new(size.x, 0.0), size, Vec2::new(0.0, size.y)];
@@ -1085,10 +1096,9 @@ fn radar_camera(
         let Ok(ray) = cam.viewport_to_world(gt, c) else { return };
         let (p, d) = (ray.origin, *ray.direction);
         let t = if d.y < -1e-3 { (-p.y / d.y).min(far) } else { far };
-        let hit = p + d * t;
-        *o = Vec2::new(hit.x, -hit.z);
+        *o = flat(p + d * t);
     }
-    feed.camera = Some(out);
+    feed.camera = Some(crate::ui::radar::CameraOutline::Footprint(out));
 }
 
 /// The window edges and camera keys move the focus over the map plane.
@@ -1894,7 +1904,7 @@ fn rebuild(
     if let Some(entries) = crate::render::space::star_entries(content.profile(), star_def, art_cfg.as_ref()) {
         use crate::render::space as space;
         let remaster = matches!(profile.as_deref(), Some(crate::render::profile::RenderProfile::Refit));
-        let stars = if remaster {
+        let root = if remaster {
             commands.spawn((Sky, Transform::IDENTITY, Visibility::default())).id()
         } else {
             // The engine's stars stand in a shell about the map centre and do not follow the camera.
@@ -1910,18 +1920,14 @@ fn rebuild(
         };
         let n = if remaster {
             let sizing = space::StarSizing::from_cfg(art_cfg.as_ref());
-            space::starfield(&mut commands, &mut meshes, &mut materials, &mut loader, &tables.0, &entries, &sizing, sky::STARFIELD_RADIUS, stars)
+            space::starfield(&mut commands, &mut meshes, &mut materials, &mut loader, &tables.0, &entries, &sizing, sky::STARFIELD_RADIUS, root)
         } else {
-            let detail_row = if content.profile().is_armada2() {
-                space::star_detail_level(settings.as_deref().and_then(|s| s.graphics_detail))
-            } else {
-                space::STAR_DETAIL_LEVEL
-            };
-            let entries = space::stock_counts(content.profile(), entries, art_cfg.as_ref(), detail_row);
-            let layers = space::layer_sizings(art_cfg.as_ref(), detail_row);
             // Render-only random numbers, seeded off the match seed the clock carries (no sim state).
             let seed = crate::clock::splitmix64(clock.seed() ^ 0x5741_3634);
-            space::starfield_shell(&mut commands, &mut meshes, &mut materials, &mut loader, &tables.0, &entries, &layers, seed, stars)
+            let shell = stars::StarShell::new(content.profile(), entries, seed, settings.as_deref());
+            let n = shell.draw(&mut commands, &mut meshes, &mut materials, &mut loader, &tables, root);
+            commands.entity(root).insert(shell);
+            n
         };
         star_note = format!("{} ({n} stars)", map.starfield_odf);
     }

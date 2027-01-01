@@ -7,10 +7,11 @@ use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::math::{Rect, Vec2};
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
-use sta_content::StartingResources;
 use sta_sim::PlayerId;
 
+use super::campaign_art::CardGame;
 use super::layout::{self, Slot, region};
+use super::options_dialog::OptionsDialog;
 use crate::app::AppState;
 use crate::frontend::screens::data::SeatControl;
 use crate::frontend::screens::preview::AuthoredPreview;
@@ -116,10 +117,10 @@ pub fn spawn(commands: &mut Commands, screen: Screen, ctx: &Ctx, camera: Option<
     });
 }
 
-type Box_<'a> = RelatedSpawnerCommands<'a, ChildOf>;
+pub(super) type Box_<'a> = RelatedSpawnerCommands<'a, ChildOf>;
 
 /// `content` in the rectangle `r` (logical px in the box), centred vertically in it.
-fn put(p: &mut Box_, slot: Slot, r: Rect, content: impl Bundle) {
+pub(super) fn put(p: &mut Box_, slot: Slot, r: Rect, content: impl Bundle) {
     let justify_content = match slot {
         Slot::SetupTitle | Slot::OptionsTitle | Slot::AdvancedTitle => JustifyContent::Center,
         _ => JustifyContent::default(),
@@ -156,7 +157,7 @@ fn art_sized(ctx: &Ctx) -> bool {
     ctx.armada_ii() || ctx.fleet_ops() || ctx.armada_i()
 }
 
-fn at_height(t: &crate::ui::theme::Theme, height: f32) -> crate::ui::theme::Theme {
+pub(super) fn at_height(t: &crate::ui::theme::Theme, height: f32) -> crate::ui::theme::Theme {
     let mut t = t.clone();
     t.button_h = height;
     t.text_size = t.text_size.min(height * 0.72);
@@ -202,7 +203,7 @@ fn off_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str) {
 
 /// Dark framed regions keep the setup's table and map readable over the menu scene.
 /// They are inert; interactive children are placed separately above them.
-fn frame<'a>(p: &'a mut Box_<'_>, r: Rect, colour: Color, border: Color) -> bevy::ecs::system::EntityCommands<'a> {
+pub(super) fn frame<'a>(p: &'a mut Box_<'_>, r: Rect, colour: Color, border: Color) -> bevy::ecs::system::EntityCommands<'a> {
     p.spawn((
         Pickable::IGNORE,
         Node {
@@ -216,7 +217,7 @@ fn frame<'a>(p: &'a mut Box_<'_>, r: Rect, colour: Color, border: Color) -> bevy
     ))
 }
 
-fn static_label(p: &mut Box_, r: Rect, theme: &crate::ui::theme::Theme, text: String) {
+pub(super) fn static_label(p: &mut Box_, r: Rect, theme: &crate::ui::theme::Theme, text: String) {
     p.spawn((
         Pickable::IGNORE,
         Node { position_type: PositionType::Absolute, left: Val::Px(r.min.x), top: Val::Px(r.min.y), width: Val::Px(r.width()), height: Val::Px(r.height()), align_items: AlignItems::Center, ..default() },
@@ -273,6 +274,14 @@ fn map_preview(p: &mut Box_, ctx: &Ctx, b: Vec2, placed: bool) {
     });
 }
 
+/// Where Previous Menu of the game set-up leads: the screen Instant Action was entered from.
+pub(crate) fn setup_back(profile: sta_content::Profile) -> Screen {
+    match super::InstantActionEntry::of(profile) {
+        super::InstantActionEntry::MainMenu => Screen::Main,
+        super::InstantActionEntry::MultiplayerScreen => Screen::Multiplayer,
+    }
+}
+
 fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     // The cards stand where the stock panels do, in the stock order of the label keys. With the
     // installed campaigns (UI-25) each is the shell's slot: it opens its mission list, or stays off
@@ -286,23 +295,7 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     let a1_picture = super::main_menu::on_a1_picture(ctx);
     let picture = roots_picture || a2_picture || a1_picture;
     let pic = super::main_menu::picture_rect(b);
-    if a1_picture {
-        // Title bitmap (128x16 at 256,12 in 640x480; executable, static).
-        let sx = pic.width() / 640.0;
-        let sy = pic.height() / 480.0;
-        p.spawn((
-            crate::frontend::shell_art::A2SingleOverlay(crate::frontend::shell_art::A1_SP_TITLE),
-            Pickable::IGNORE,
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(pic.min.x + 256.0 * sx),
-                top: Val::Px(pic.min.y + 12.0 * sy),
-                width: Val::Px(128.0 * sx),
-                height: Val::Px(16.0 * sy),
-                ..default()
-            },
-        ));
-    } else if a2_picture {
+    if a2_picture {
         // Centre emblem panel (150x110 at 323,241) and faction emblem Bink slot (84x84 at 358,244; SingleDlgProc, static).
         let sx = pic.width() / 800.0;
         let sy = pic.height() / 600.0;
@@ -332,130 +325,35 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
             },
         ));
     }
+    let card_game = CardGame::of(ctx.data.content.profile(), ctx.stock_look());
+    let opens = |i: usize| crate::frontend::campaign::card(ctx.campaigns, i).is_some_and(|(_, open)| open);
+    if let Some(game) = card_game {
+        super::campaign_art::spawn(p, game, pic, opens, None, true);
+    }
     for i in 0..n {
         if picture {
-            let local = if a1_picture {
-                // Five Armada I campaign regions in 640x480 (executable, static).
-                let (x, y, w, h) = match i {
-                    0 => (0.0, 30.0, 280.0, 190.0),
-                    1 => (360.0, 30.0, 280.0, 190.0),
-                    2 => (0.0, 250.0, 280.0, 190.0),
-                    3 => (360.0, 250.0, 280.0, 190.0),
-                    _ => (280.0, 130.0, 80.0, 220.0),
-                };
-                let sx = pic.width() / 640.0;
-                let sy = pic.height() / 480.0;
-                Rect::new(x * sx, y * sy, (x + w) * sx, (y + h) * sy)
-            } else if a2_picture {
-                layout::armada_ii_region(Slot::Card(i)).px(pic.size())
-            } else {
-                crate::frontend::campaign::layout::card_region(i, n).px(pic.size())
+            let r = match card_game {
+                Some(game) => game.place(pic, game.card(i)),
+                None => {
+                    let local = crate::frontend::campaign::layout::card_region(i, n).px(pic.size());
+                    Rect::from_corners(pic.min + local.min, pic.min + local.max)
+                }
             };
-            let r = Rect::from_corners(pic.min + local.min, pic.min + local.max);
             let named = crate::frontend::campaign::card(ctx.campaigns, i).map(|(t, open)| (t, open.then_some(crate::frontend::campaign::CampaignAct::Card(i))));
             let (text, act) = named.unwrap_or_else(|| {
                 let (key, fallback) = cards[i.min(cards.len() - 1)];
                 (cap(ctx, key, fallback), None)
             });
-            if a1_picture {
-                use crate::frontend::shell_art::{
-                    A1_SP_BORG_HOVER, A1_SP_BORG_IDLE, A1_SP_FED_HOVER, A1_SP_FED_IDLE,
-                    A1_SP_KLING_HOVER, A1_SP_KLING_IDLE, A1_SP_OMEGA_HOVER, A1_SP_OMEGA_IDLE,
-                    A1_SP_ROM_HOVER, A1_SP_ROM_IDLE, A2HoverBik, A2SingleOverlay,
+            // An open card swaps to its hover movie under the pointer; Armada II also plays the
+            // campaign's symbol in the centre (executable, static).
+            let hover_bik = card_game.filter(|_| act.is_some()).map(|game| {
+                use crate::frontend::shell_art::{A2_SP_EMBLEM0_BIK, A2_SP_EMBLEM1_BIK, A2_SP_EMBLEM2_BIK, A2_SP_EMBLEM3_BIK, A2HoverBik};
+                let emblem = match game {
+                    CardGame::Armada1 => None,
+                    CardGame::Armada2 => [A2_SP_EMBLEM0_BIK, A2_SP_EMBLEM1_BIK, A2_SP_EMBLEM2_BIK, A2_SP_EMBLEM3_BIK].get(i).copied(),
                 };
-                let (idle, hover) = match i {
-                    0 => (A1_SP_FED_IDLE, A1_SP_FED_HOVER),
-                    1 => (A1_SP_KLING_IDLE, A1_SP_KLING_HOVER),
-                    2 => (A1_SP_ROM_IDLE, A1_SP_ROM_HOVER),
-                    3 => (A1_SP_BORG_IDLE, A1_SP_BORG_HOVER),
-                    _ => (A1_SP_OMEGA_IDLE, A1_SP_OMEGA_HOVER),
-                };
-                if act.is_some() {
-                    p.spawn((
-                        A2SingleOverlay(idle),
-                        Pickable::IGNORE,
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: Val::Px(r.min.x),
-                            top: Val::Px(r.min.y),
-                            width: Val::Px(r.width()),
-                            height: Val::Px(r.height()),
-                            ..default()
-                        },
-                    ));
-                }
-                let bik = act.is_some().then_some(A2HoverBik { path: hover, emblem: None });
-                super::main_menu::picture_card_with_bik(p, Slot::Card(i), r, ctx.theme.caps(&text, ctx.theme.caps_buttons), act, bik);
-                continue;
-            }
-            // Stock Armada II leaves the lower two quadrants blank in singleplay.bmp and draws
-            // separate locked/unlocked campaign art into them (SingleDlgProc, static).
-            if a1_picture {
-        let sx = pic.width() / 640.0;
-        let sy = pic.height() / 480.0;
-        let label_r = Rect::new(pic.min.x + 160.0 * sx, pic.min.y + 444.0 * sy, pic.min.x + 480.0 * sx, pic.min.y + 472.0 * sy);
-        super::main_menu::picture_hover_label_in(p, label_r, 15.0 * sy, false);
-        // Stock Armada I graphical footer buttons (SPprev1/2/3 at 28,451 152x20; SPload1/2/3 at 507,452 104x20; static).
-        let prev_r = Rect::new(pic.min.x + 28.0 * sx, pic.min.y + 451.0 * sy, pic.min.x + 180.0 * sx, pic.min.y + 471.0 * sy);
-        p.spawn((
-            Placed(Slot::SpBack),
-            crate::frontend::screens::stock::PictureCard,
-            UiButton, WidgetState::Normal, BackgroundColor(Color::NONE),
-            crate::frontend::shell_art::A1SpriteButton(crate::frontend::shell_art::A1_BTN_SP_PREV),
-            Act::Goto(Screen::Main),
-            crate::ui::theme::Focusable,
-            Node { position_type: PositionType::Absolute, left: Val::Px(prev_r.min.x), top: Val::Px(prev_r.min.y), width: Val::Px(prev_r.width()), height: Val::Px(prev_r.height()), ..default() },
-        ));
-        let load_r = Rect::new(pic.min.x + 507.0 * sx, pic.min.y + 452.0 * sy, pic.min.x + 611.0 * sx, pic.min.y + 472.0 * sy);
-        p.spawn((
-            Placed(Slot::SpLoad),
-            crate::frontend::screens::stock::PictureCard,
-            UiButton, WidgetState::Normal, BackgroundColor(Color::NONE),
-            crate::frontend::shell_art::A1SpriteButton(crate::frontend::shell_art::A1_BTN_SP_LOAD),
-            crate::ui::save_menu::OpenSaveButton(crate::ui::save_menu::SaveMode::Load),
-            crate::ui::theme::Focusable,
-            Node { position_type: PositionType::Absolute, left: Val::Px(load_r.min.x), top: Val::Px(load_r.min.y), width: Val::Px(load_r.width()), height: Val::Px(load_r.height()), ..default() },
-        ));
-        return;
-    } else if a2_picture {
-                let art_stem = match (i, act.is_some()) {
-                    (2, true) => Some(crate::frontend::shell_art::A2_SP_CARD2_OPEN),
-                    (2, false) => Some(crate::frontend::shell_art::A2_SP_CARD2_LOCKED),
-                    (3, true) => Some(crate::frontend::shell_art::A2_SP_CARD3_OPEN),
-                    (3, false) => Some(crate::frontend::shell_art::A2_SP_CARD3_LOCKED),
-                    _ => None,
-                };
-                if let Some(stem) = art_stem {
-                    p.spawn((
-                        crate::frontend::shell_art::A2SingleOverlay(stem),
-                        Pickable::IGNORE,
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: Val::Px(r.min.x),
-                            top: Val::Px(r.min.y),
-                            width: Val::Px(r.width()),
-                            height: Val::Px(r.height()),
-                            ..default()
-                        },
-                    ));
-                }
-            }
-            let hover_bik = if a2_picture && act.is_some() {
-                use crate::frontend::shell_art::{
-                    A2_SP_CARD0_HOVER_BIK, A2_SP_CARD1_HOVER_BIK, A2_SP_CARD2_HOVER_BIK,
-                    A2_SP_CARD3_HOVER_BIK, A2_SP_EMBLEM0_BIK, A2_SP_EMBLEM1_BIK,
-                    A2_SP_EMBLEM2_BIK, A2_SP_EMBLEM3_BIK, A2HoverBik,
-                };
-                match i {
-                    0 => Some(A2HoverBik { path: A2_SP_CARD0_HOVER_BIK, emblem: Some(A2_SP_EMBLEM0_BIK) }),
-                    1 => Some(A2HoverBik { path: A2_SP_CARD1_HOVER_BIK, emblem: Some(A2_SP_EMBLEM1_BIK) }),
-                    2 => Some(A2HoverBik { path: A2_SP_CARD2_HOVER_BIK, emblem: Some(A2_SP_EMBLEM2_BIK) }),
-                    3 => Some(A2HoverBik { path: A2_SP_CARD3_HOVER_BIK, emblem: Some(A2_SP_EMBLEM3_BIK) }),
-                    _ => None,
-                }
-            } else {
-                None
-            };
+                A2HoverBik { path: game.hover(i), emblem }
+            });
             super::main_menu::picture_card_with_bik(p, Slot::Card(i), r, ctx.theme.caps(&text, ctx.theme.caps_buttons), act, hover_bik);
             continue;
         }
@@ -675,11 +573,8 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
         let tech = crate::frontend::tech_level::armada_one_choice(draft.options.tech_level, ctx.strings);
         compact_button(p, ctx, b, Slot::ArmadaOneTech, &tech, Act::CycleTechLevel);
     } else {
-        let (key, fallback) = match draft.options.starting_resources {
-            StartingResources::Normal => ("sr_normal", "Resources: Normal"),
-            StartingResources::Lots => ("sr_lots", "Resources: Lots"),
-        };
-        compact_button(p, ctx, b, Slot::Resources, &cap(ctx, key, fallback), Act::CycleResources);
+        let caption = crate::frontend::match_options::resources_caption(&draft.options, ctx.strings);
+        compact_button(p, ctx, b, Slot::Resources, &caption, Act::CycleResources);
     }
     compact_button(p, ctx, b, Slot::DefaultSettings, &tr("Default Settings"), Act::DefaultOptions);
     compact_button(p, ctx, b, Slot::SaveSettings, &tr("Save Settings"), Act::SaveSetup);
@@ -702,7 +597,7 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
             crate::ui::save_menu::OpenSaveButton(crate::ui::save_menu::SaveMode::Load),
         ));
     }
-    act_button(p, ctx, b, Slot::SetupBack, &cap(ctx, "previous_menu", "Previous menu"), Act::Goto(Screen::Main));
+    act_button(p, ctx, b, Slot::SetupBack, &cap(ctx, "previous_menu", "Previous menu"), Act::Goto(setup_back(ctx.data.content.profile())));
     if draft.to_setup(ctx.data).is_some() {
         act_button(p, ctx, b, Slot::Launch, &cap(ctx, "launch", "Launch"), Act::Launch);
     } else {
@@ -731,99 +626,11 @@ fn advanced(p: &mut Box_, ctx: &Ctx, b: Vec2) {
         },
         children![map_caption(ctx, info)],
     ));
-    let adv_panel = if ctx.fleet_ops() {
-        layout::FO_ADVANCED_PANEL
-    } else if ctx.armada_i() {
-        layout::A1_ADVANCED_PANEL
-    } else {
-        layout::ADVANCED_PANEL
+    let dialog = OptionsDialog {
+        theme: t, data: ctx.data, strings: ctx.strings, options: &ctx.draft.options,
+        speed: Some(ctx.draft.speed), editable: true, act: std::convert::identity,
     };
-    frame(p, adv_panel.px(b), t.panel, t.accent)
-        .insert(crate::frontend::shell_art::AdvancedBackdrop(t.panel));
-    if !art_sized(ctx) {
-        frame(p, scaled(168.0, 177.0, 225.0, 232.0), t.panel.with_alpha(0.55), t.accent2);
-        frame(p, scaled(407.0, 177.0, 225.0, 232.0), t.panel.with_alpha(0.55), t.accent2);
-        static_label(p, scaled(177.0, 162.0, 205.0, 31.0), t, tr("Match settings"));
-        static_label(p, scaled(415.0, 162.0, 205.0, 31.0), t, tr("Game speed"));
-    } else if ctx.fleet_ops() {
-        // Fallback inner blue-bordered panes when AdvoptBG.png is not mounted.
-        frame(p, scaled(118.0, 108.0, 250.0, 376.0), Color::srgba_u8(0, 0, 0, 210), t.accent2)
-            .insert(crate::frontend::shell_art::ShellFallbackFrame);
-        frame(p, scaled(408.0, 108.0, 260.0, 376.0), Color::srgba_u8(0, 0, 0, 210), t.accent2)
-            .insert(crate::frontend::shell_art::ShellFallbackFrame);
-    }
-    let title = position(ctx, b, Slot::AdvancedTitle);
-    if ctx.fleet_ops() {
-        put(p, Slot::AdvancedTitle, title, (kit_text(t, t.caps(&tr("Advanced"), t.caps_titles), t.title_size, t.title), crate::frontend::shell_art::ShellFallbackFrame));
-    } else {
-        put(p, Slot::AdvancedTitle, title, kit_text(t, t.caps(&tr("Advanced"), t.caps_titles), t.title_size, t.title));
-    }
-    if let Some(rows) = crate::frontend::a1_start::rows(&ctx.data.content, &ctx.draft.options, ctx.strings) {
-        for row in rows {
-            let slot = Slot::AdvancedArmadaOneStart(row.field);
-            if row.enabled {
-                act_button(p, ctx, b, slot, &row.caption, Act::ArmadaOneStart(row.field));
-            } else {
-                off_button(p, ctx, b, slot, &row.caption);
-            }
-        }
-    } else {
-        let (key, fallback) = match ctx.draft.options.starting_resources {
-            StartingResources::Normal => ("sr_normal", "Resources: Normal"),
-            StartingResources::Lots => ("sr_lots", "Resources: Lots"),
-        };
-        act_button(p, ctx, b, Slot::AdvancedResources, &cap(ctx, key, fallback), Act::CycleResources);
-    }
-    if !ctx.armada_i() && ctx.data.show_officer_limit {
-        match super::super::view::officer_caption(ctx) {
-            Some(caption) => act_button(p, ctx, b, Slot::AdvancedOfficers, &caption, Act::CycleOfficerLimit),
-            None => off_button(p, ctx, b, Slot::AdvancedOfficers, &tr("Officer limit unavailable")),
-        }
-    }
-    let profile = ctx.data.content.profile();
-    if crate::frontend::tech_level::count(profile) > 1 {
-        let caption = crate::frontend::tech_level::caption(
-            profile,
-            ctx.draft.options.tech_level,
-            ctx.strings,
-        );
-        act_button(
-            p,
-            ctx,
-            b,
-            Slot::AdvancedTechLevel,
-            &caption,
-            Act::CycleTechLevel,
-        );
-    }
-    act_button(p, ctx, b, Slot::AdvancedSpeed, &trf("Game speed: {0}", &[&ctx.draft.speed.label()]), Act::CycleMatchSpeed);
-    let r = position(ctx, b, Slot::AdvancedBuildTime);
-    if let Some(control) = crate::frontend::build_time::control(
-        t, r.size(), profile, ctx.draft.options.build_time_percent, true, Act::SetBuildTime,
-    ) {
-        put(p, Slot::AdvancedBuildTime, r, control);
-    }
-    for slider in sta_content::setup_sliders::Slider::ALL {
-        let r = position(ctx, b, Slot::AdvancedSlider(slider));
-        if let Some(control) = crate::frontend::build_time::slider_control(
-            t, r.size(), profile, slider, ctx.draft.options.slider_percent(slider), true, Act::SetSlider,
-        ) {
-            put(p, Slot::AdvancedSlider(slider), r, control);
-        }
-    }
-    if let Some(caption) = super::super::view::directors_caption(ctx) {
-        act_button(p, ctx, b, Slot::AdvancedDirectorsCut, &caption, Act::ToggleDirectorsCut);
-    }
-    // The same slot: Director's Cut and warp belong to different profiles and never show together.
-    if let Some(caption) = super::super::view::warp_caption(ctx) {
-        act_button(p, ctx, b, Slot::AdvancedDirectorsCut, &caption, Act::ToggleWarp);
-    }
-    if let Some(caption) = super::super::view::map_depth_caption(ctx) {
-        act_button(p, ctx, b, Slot::AdvancedMapDepth, &caption, Act::CycleMapDepth);
-    }
-    act_button(p, ctx, b, Slot::AdvancedDefault, &tr("Default"), Act::DefaultOptions);
-    act_button(p, ctx, b, Slot::AdvancedClose, &tr("OK"), Act::CloseAdvanced(true));
-    act_button(p, ctx, b, Slot::AdvancedCancel, &tr("Cancel"), Act::CloseAdvanced(false));
+    dialog.draw(p, b);
 }
 
 /// The picked map's start positions as fractions of the preview frame.

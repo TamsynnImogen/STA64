@@ -77,10 +77,18 @@ const AHEAD: (Fixed, Fixed) = (Fixed::ZERO, Fixed::ONE);
 /// Shooter at the origin facing the target `dist` ahead; attack ordered on
 /// tick 0. `(tick, speed, centre distance)` for `ticks` ticks.
 pub(crate) fn run(profile: Profile, warp: Option<i32>, dist: i32, ticks: u32) -> (Sim, Vec<(u32, Fixed, Fixed)>) {
+    run_in_pattern(profile, warp, dist, ticks, None)
+}
+
+/// [`run`] with an attack pattern ordered before the attack.
+fn run_in_pattern(profile: Profile, warp: Option<i32>, dist: i32, ticks: u32, mode: Option<crate::command::AttackMode>) -> (Sim, Vec<(u32, Fixed, Fixed)>) {
     let mut sim = sim(db(profile, warp));
     let db = Arc::clone(sim.content.as_ref().unwrap());
     let s = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
     let t = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v(0, dist), AHEAD).unwrap();
+    if let Some(mode) = mode {
+        sim.attack_modes.insert(s, mode);
+    }
     let order = Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![s], target: t }) };
     let mut out = Vec::new();
     for i in 0..ticks {
@@ -558,6 +566,171 @@ fn a_roots_computer_craft_flies_its_buffer_pattern_like_an_ordered_one() {
     assert_ne!(circling, aim("", None));
 }
 
+const PATTERNS: [crate::command::AttackMode; 3] =
+    [crate::command::AttackMode::FlyBy, crate::command::AttackMode::Circle, crate::command::AttackMode::Cloverleaf];
+
+/// Stock Armada II flies in at combat speed and without warp once a pattern is ordered; elsewhere the pattern
+/// changes nothing until the ship is in reach.
+#[test]
+fn only_stock_armada_two_closes_in_at_combat_speed_with_an_ordered_pattern() {
+    // Out of reach of the guns, where no pattern is flown yet.
+    let closing = |(_, trace): (Sim, Vec<(u32, Fixed, Fixed)>)| {
+        let way: Vec<_> = trace.iter().copied().take_while(|r| r.2 > n(430)).collect();
+        assert!(way.len() < trace.len(), "it gets there");
+        way
+    };
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        let plain = closing(run(profile, Some(1100), 3000, 30 * 50));
+        assert!(top(&plain) > n(130), "{profile:?}: impulse speed at least without a pattern");
+        for mode in PATTERNS {
+            let way = closing(run_in_pattern(profile, Some(1100), 3000, 30 * 50, Some(mode)));
+            if profile == Profile::Sta2Classic {
+                assert!(top(&way) > n(69) && top(&way) <= n(71), "{mode:?}: {:?}", top(&way));
+            } else {
+                assert_eq!(way, plain, "{profile:?} {mode:?}");
+            }
+        }
+    }
+}
+
+/// The route of such a ship is not planned as one that warps, and a pattern ordered at warp ends the warp.
+#[test]
+fn a_pattern_ordered_at_warp_ends_the_warp_in_stock_armada_two() {
+    for mode in PATTERNS {
+        let (mut sim, trace) = run(Profile::Sta2Classic, Some(1100), 5000, 30 * 6);
+        let ship = EntityId(1);
+        assert!(trace.last().unwrap().1 > n(390) && trace.last().unwrap().2 > n(2500), "at warp and far: {:?}", trace.last());
+        let wants_warp = |sim: &mut Sim| {
+            let wells = sim.gravity_wells();
+            sim.steer_attackers(&wells, &[]).into_iter().find(|p| p.0 == ship).unwrap().1.wants_warp
+        };
+        assert!(wants_warp(&mut sim));
+        sim.attack_modes.insert(ship, mode);
+        assert!(!wants_warp(&mut sim), "{mode:?}");
+        for _ in 0..30 * 4 {
+            sim.step(&[]);
+        }
+        let speed = sim.unit(ship).unwrap().speed;
+        assert!(speed > n(69) && speed <= n(71), "{mode:?}: {speed:?}");
+    }
+}
+
+/// The long way at combat speed is progress to the stuck-order watch, which ends an attack of the ship's own
+/// choice after a minute without any.
+#[test]
+fn the_long_way_in_at_combat_speed_does_not_count_as_stuck() {
+    for mode in PATTERNS {
+        let (mut sim, _) = run_in_pattern(Profile::Sta2Classic, Some(1100), 5500, 2, Some(mode));
+        let (ship, enemy) = (EntityId(1), EntityId(2));
+        sim.watchdog.picked(ship, enemy);
+        assert!(sim.attack_is_watched(ship));
+        let mut ticks = 0;
+        while sim.unit(enemy).unwrap().pos.z - sim.unit(ship).unwrap().pos.z > n(430) {
+            let step = sim.step(&[]);
+            assert!(!step.events.iter().any(|e| matches!(e, crate::SimEvent::OrderAbandoned { .. } | crate::SimEvent::OrderBlocked { .. })), "{mode:?} at {ticks}");
+            assert_eq!(sim.weapons.attack_of(ship), Some(enemy), "{mode:?} at {ticks}");
+            assert!(sim.watchdog.row(ship).is_none_or(|r| r.replans == 0), "{mode:?} at {ticks}");
+            ticks += 1;
+            assert!(ticks < 30 * 90, "{mode:?}: gets there");
+        }
+        assert!(ticks > 30 * 60, "{mode:?}: longer than the watch waits, {ticks}");
+    }
+}
+
+/// Each ship of the order for itself: the pattern it has already is dropped, another one replaces it.
+#[test]
+fn ordering_the_pattern_a_ship_has_drops_it() {
+    use crate::command::AttackMode;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        let (mut sim, ship, _) = buffered(profile, "combat = 1\n", Control::Human);
+        let wing = sim.spawn_def(sim.units.get(ship).unwrap().def, PlayerId(1), v(-200, 0), AHEAD).unwrap();
+        let mut seq = 0;
+        let mut order = |sim: &mut Sim, units: Vec<EntityId>, mode| {
+            seq += 1;
+            let step = sim.step(&[Command { player: PlayerId(1), seq, kind: CommandKind::Order(Order::AttackMode { units, mode }) }]);
+            assert!(!step.events.iter().any(|event| matches!(event, crate::SimEvent::Rejected { .. })), "{profile:?}");
+        };
+        order(&mut sim, vec![ship], AttackMode::Circle);
+        assert_eq!(sim.attack_mode(ship), Some(AttackMode::Circle), "{profile:?}");
+        order(&mut sim, vec![ship, wing], AttackMode::Circle);
+        assert_eq!((sim.attack_mode(ship), sim.attack_mode(wing)), (None, Some(AttackMode::Circle)), "{profile:?}");
+        order(&mut sim, vec![ship, wing], AttackMode::FlyBy);
+        assert_eq!((sim.attack_mode(ship), sim.attack_mode(wing)), (Some(AttackMode::FlyBy), Some(AttackMode::FlyBy)), "{profile:?}");
+    }
+}
+
+/// Dropping the pattern in the middle of an attack, by ordering it again or by a formation, hands the ship back to
+/// the ordinary attack: in reach it stands and shoots, out of reach it has a goal and gets nearer.
+#[test]
+fn a_ship_that_drops_its_pattern_attacks_on_without_one() {
+    use crate::command::AttackMode;
+    let gap = |sim: &Sim, a, b| crate::combat::weapons::flat(sim.units.get(a).unwrap().pos, sim.units.get(b).unwrap().pos).1;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        for mode in [AttackMode::FlyBy, AttackMode::Circle, AttackMode::Cloverleaf] {
+            for by_formation in [false, true] {
+                for in_reach in [true, false] {
+                    let case = format!("{profile:?} {mode:?} formation {by_formation} in reach {in_reach}");
+                    let (mut sim, ship, target) = buffered(profile, "combat = 1\n", Control::Human);
+                    if !in_reach {
+                        sim.units.get_mut(target).unwrap().pos = v(0, 900);
+                    }
+                    let cmd = |seq, order| Command { player: PlayerId(1), seq, kind: CommandKind::Order(order) };
+                    let pattern = || Order::AttackMode { units: vec![ship], mode };
+                    sim.step(&[cmd(1, pattern()), cmd(2, Order::Attack { units: vec![ship], target })]);
+                    assert!(sim.units.get(ship).unwrap().target.is_some(), "{case}: under way");
+                    let drop = if by_formation {
+                        Order::Formation { units: vec![ship], kind: crate::movement::FORM_WEDGE }
+                    } else {
+                        pattern()
+                    };
+                    sim.step(&[cmd(3, drop)]);
+                    assert_eq!(sim.attack_mode(ship), None, "{case}");
+                    assert_eq!(sim.weapons.attack_of(ship), Some(target), "{case}: the attack goes on");
+                    assert_eq!(sim.units.get(ship).unwrap().target.is_none(), in_reach, "{case}");
+                    if !in_reach {
+                        let before = gap(&sim, ship, target);
+                        for _ in 0..90 {
+                            sim.step(&[]);
+                        }
+                        assert!(gap(&sim, ship, target) < before - n(50), "{case}: gets nearer");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Taking up a formation drops the ordered pattern; a computer's Roots ship falls back to its class's slot.
+#[test]
+fn taking_up_a_formation_drops_the_ordered_pattern() {
+    use crate::command::AttackMode;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        let (mut sim, ship, _) = buffered(profile, "northBuffer = 1\n", Control::Ai("skirmish".into()));
+        sim.attack_modes.insert(ship, AttackMode::FlyBy);
+        let kind = crate::movement::FORM_WEDGE;
+        sim.step(&[Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(Order::Formation { units: vec![ship], kind }) }]);
+        assert_eq!(sim.attack_mode(ship), None, "{profile:?}");
+        let slot = (profile == Profile::Fo4).then_some(AttackMode::Circle);
+        assert_eq!(pattern(&sim, ship), slot, "{profile:?}");
+    }
+}
+
+/// The slots are read from the class a ship has now, so a computer's ship keeps its pattern across a save and
+/// a ship that changes hands to a player loses it.
+#[test]
+fn a_buffer_pattern_survives_a_load_and_ends_with_the_computers_ownership() {
+    use crate::command::AttackMode;
+    let (mut sim, ship, _) = buffered(Profile::Fo4, "NORTHBUFFER = 1\n", Control::Ai("skirmish".into()));
+    let loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    assert_eq!(pattern(&loaded, ship), Some(AttackMode::Circle));
+    sim.units.get_mut(ship).unwrap().owner = crate::world::NEUTRAL;
+    assert_eq!(pattern(&sim, ship), Some(AttackMode::Circle), "the neutral side");
+    let (mut human, ship, _) = buffered(Profile::Fo4, "northBuffer = 1\n", Control::Human);
+    assert_eq!(pattern(&human, ship), None);
+    human.units.get_mut(ship).unwrap().owner = PlayerId(2);
+    assert_eq!(pattern(&human, ship), Some(AttackMode::Circle), "captured by a seat no human drives");
+}
+
 fn close(a: Fixed, b: f64) -> bool {
     (a.to_f32() as f64 - b).abs() < 1e-3
 }
@@ -715,5 +888,39 @@ fn a_flyby_run_goes_with_its_target_when_it_is_removed() {
         assert!(sim.flyby_runs.get(ship).is_none(), "kill {kill}: the run goes with its target");
         let restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).expect("the snapshot of that tick loads");
         assert_eq!(restored.digest(), sim.digest(), "kill {kill}");
+    }
+}
+
+/// An all-out attack names enemy stations the team saw once and no longer sees: the attacker keeps such an order,
+/// flies there and opens fire.
+#[test]
+fn a_station_out_of_sight_is_flown_to_and_fired_at() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let base = db(profile, Some(1100));
+        let mut station = base.unit(base.key("st_target").unwrap()).unwrap().clone();
+        station.odf = "st_station".into();
+        station.class = sta_content::ClassLabel::new("starbase");
+        let mut builder = ContentDb::builder().profile(profile).features(profile.features()).unit(station);
+        for w in base.weapons() {
+            builder = builder.weapon(w.clone());
+        }
+        for u in base.units() {
+            builder = builder.unit(u.clone());
+        }
+        let mut sim = sim(builder.build().unwrap().with_rules(base.rules().clone()));
+        let db = Arc::clone(sim.content.as_ref().unwrap());
+        let ship = sim.spawn_def(db.key("st_destroy").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+        let target = sim.spawn_def(db.key("st_station").unwrap(), PlayerId(2), v(0, 3000), AHEAD).unwrap();
+        sim.step(&[]);
+        assert!(!sim.view().visible_to(PlayerId(1)).iter().any(|u| u.id == target), "{profile:?}: out of sight");
+        let order = Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![ship], target }) };
+        let out = sim.step(&[order]);
+        assert!(!out.events.iter().any(|e| matches!(e, crate::SimEvent::Rejected { .. })), "{profile:?}");
+        let fired = (0..30 * 90).any(|_| {
+            let out = sim.step(&[]);
+            assert_eq!(sim.weapons.attack_of(ship), Some(target), "{profile:?}: the order stands");
+            out.events.iter().any(|e| matches!(e, crate::SimEvent::Fired { shooter, .. } if *shooter == ship))
+        });
+        assert!(fired, "{profile:?}");
     }
 }

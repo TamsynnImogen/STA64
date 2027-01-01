@@ -389,6 +389,11 @@ fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions, map: &MapDef
     if warp_off != sim.match_warp_off {
         return bad("the warp option differs");
     }
+    // the Ferengi and automatic special weapons options, likewise
+    let switches = sim.content.as_deref().map(|db| crate::match_switches::MatchSwitches::of(options, db)).unwrap_or_default();
+    if switches != sim.match_switches {
+        return bad("the Ferengi or the automatic special weapons option differs");
+    }
     // the map depth as it counts for this content (ignored outside the Armada II family)
     if sim.content.as_deref().map_or(options.map_depth, |db| options.map_depth_counted(db)) != sim.map_depth {
         return bad("the map depth differs");
@@ -412,9 +417,12 @@ fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions, map: &MapDef
         ControlRec::Ai(name) | ControlRec::RemoteAi(name) => (s.id, Some(name.as_str())),
         _ => (s.id, None),
     });
-    let handicaps = sim.content.as_deref().map(|db| crate::ai_handicap::rows_of(db, options, map.mission.is_some(), &map.start_levels, computers)).unwrap_or_default();
+    let handicaps = sim.content.as_deref().map(|db| crate::ai_handicap::rows_of(db, options, map.mission.is_some(), &map.start_levels, computers.clone())).unwrap_or_default();
     if (&handicaps.0, &handicaps.1) != (sim.production.ai_build_time_rows(), sim.economy.ai_cost_rows()) {
         return bad("the computer players' handicaps differ");
+    }
+    if sim.content.as_deref().map(|db| crate::ai_handicap::levels_of(db, &map.start_levels, computers)).unwrap_or_default() != sim.ai_levels {
+        return bad("the computer players' levels differ");
     }
     // the unit cost modifier as it counts for this content (the Armada II family only)
     if sim.content.as_deref().and_then(|db| crate::ai_handicap::unit_cost(db, options)) != sim.economy.unit_cost() {

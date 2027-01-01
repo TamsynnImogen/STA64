@@ -238,8 +238,12 @@ fn a_move_fleet_sends_on_the_next_tick_in_its_formation_and_mode() {
     let o = w.tick();
     assert_eq!(o, [
         (PlayerId(0), Order::Formation { units: ids(&[1, 2]), kind: column() }),
-        (PlayerId(0), Order::MoveWarp { units: ids(&[1, 2]), to: p(3000.0, 0.0), queue: false }),
+        (PlayerId(0), Order::MoveWarp { units: ids(&[1, 2]), to: p(3000.0, 0.0), queue: false, mode: Some(MoveMode::Formation) }),
     ]);
+    // At warp too, each ship at its own pace when it need not stay in formation.
+    let mut w = World::new(Profile::Sta2Classic, &[("fx_cruiser", 0, p(0.0, 0.0)), ("fx_cruiser", 0, p(100.0, 0.0))]);
+    w.run("f = A2.CreateNewMoveFleet(); f:SetStayInFormationWhileMoving(false); f:AddShip(1); f:AddShip(2); f:SetFleetDestination(Vector(3000, 0, 0))");
+    assert!(matches!(w.tick().last(), Some((_, Order::MoveWarp { mode: Some(MoveMode::Group), .. }))));
     let mut w = World::new(Profile::Sta2Classic, &[("fx_cruiser", 0, p(0.0, 0.0))]);
     w.run("f = A2.CreateNewMoveFleet(); f:TryToWarp(false); f:SetStayInFormationWhileMoving(false); f:SetFormation(0); f:AddShip(1); \
            f:SetFleetDestination(Vector(3000, 0, 0))");
@@ -306,6 +310,21 @@ fn a_gathered_siege_fleet_forms_up_and_its_artillery_breaks_through_the_defence_
     let o = w.tick();
     assert_eq!(attacks(&o), [(ids(&[1]), EntityId(4))], "only the artillery assaults");
     assert!(attacks(&w.ticks(5)).is_empty(), "once per defence");
+}
+
+/// A station under construction is no defence; it becomes one when the list is made again after it is finished.
+#[test]
+fn a_siege_fleet_passes_over_a_station_under_construction() {
+    let mut w = siege(Profile::Sta2Classic, p(3100.0, 0.0));
+    let set = |w: &mut World, progress| w.view.units.iter_mut().find(|u| u.id == EntityId(4)).unwrap().progress = progress;
+    set(&mut w, Some(Fixed::ONE / Fixed::from_int(2)));
+    w.tick();
+    gathered(&mut w);
+    let o = w.ticks(3);
+    assert!(attacks(&o).is_empty());
+    assert!(moves(&o).contains(&(ids(&[1, 2, 3]), p(0.0, 0.0))), "on to the destination: {o:?}");
+    set(&mut w, None);
+    assert_eq!(attacks(&w.ticks(31 * HZ)), [(ids(&[1]), EntityId(4))]);
 }
 
 #[test]
@@ -708,6 +727,12 @@ fn roots_also_takes_a_ship_out_on_work_orders() {
         // Ship 3 is the mission player's own: a scout order takes it out too.
         let want = if left { ids(&[1]) } else { ids(&[1, 2, 3]) };
         assert_eq!(members_after(&mut w), want, "{profile:?}");
+        // The order into a wormhole, whoever gives it.
+        let mut w = three(profile);
+        w.tick();
+        w.ordered(2, 1, 5, OrderedKind::Wormhole, false);
+        let want = if left { ids(&[1, 3]) } else { ids(&[1, 2, 3]) };
+        assert_eq!(members_after(&mut w), want, "{profile:?}: into a wormhole");
     }
 }
 

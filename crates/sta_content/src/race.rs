@@ -40,6 +40,35 @@ pub enum StartingResources {
     #[default]
     Normal,
     Lots,
+    /// Every resource and the crew at the team's maximum, whatever the race
+    /// ([`StartingResources::levels`] names the games that have it).
+    Unlimited,
+}
+
+impl StartingResources {
+    /// The levels a match of `profile` offers, in setup order. The Armada II family's header lists
+    /// three (read from data); the third gives a team its maximum of everything (read from the
+    /// stock Armada II executable, static; Fleet Operations 3.x derived). Armada I has a start
+    /// menu of its own (`crate::a1_start`) and Native keeps the two amounts per race.
+    pub fn levels(profile: Profile) -> &'static [StartingResources] {
+        use StartingResources::{Lots, Normal, Unlimited};
+        match profile {
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => &[Normal, Lots, Unlimited],
+            Profile::Sta1Classic | Profile::Native => &[Normal, Lots],
+        }
+    }
+
+    /// The next level the setup button of `profile` steps to, back to the first after the last.
+    pub fn next(self, profile: Profile) -> StartingResources {
+        let levels = Self::levels(profile);
+        let at = levels.iter().position(|level| *level == self).map_or(0, |i| i + 1);
+        levels[at % levels.len()]
+    }
+
+    /// The level as it counts for a match of `profile`: the default where the profile lacks it.
+    pub fn counted(self, profile: Profile) -> StartingResources {
+        if Self::levels(profile).contains(&self) { self } else { StartingResources::Normal }
+    }
 }
 
 /// Armada I's start selector. An empty Map seat falls back to Standard.
@@ -1195,9 +1224,21 @@ impl Races {
             let units = r.start_units(units).1.iter().filter_map(|s| {
                 db.key(s).filter(|&k| db.unit(k).is_some())
             }).collect();
-            let (mut stock, mut crew) = match mode {
+            let (mut stock, mut crew) = match mode.counted(db.profile()) {
                 StartingResources::Normal => (r.stock, r.normal_crew),
                 StartingResources::Lots => (r.lots_stock, r.lots_crew),
+                // Ours: a maximum the header leaves out keeps the race's "lots" amount.
+                StartingResources::Unlimited => {
+                    let caps = db.rules().team_caps();
+                    let mut stock = r.lots_stock;
+                    for (slot, cap) in [
+                        (crate::resources::DILITHIUM, caps.dilithium), (crate::resources::LATINUM, caps.latinum),
+                        (crate::resources::METAL, caps.metal), (crate::resources::BIOMATTER, caps.biomatter),
+                    ] {
+                        stock[slot] = cap.unwrap_or(stock[slot]);
+                    }
+                    (stock, db.rules().crew().and_then(|c| c.max_crew).or(r.lots_crew))
+                }
             };
             // Armada II family: a race without the key starts at zero of that resource, crew
             // included; skirmish never falls back to the header (read from the executables,
@@ -2108,6 +2149,30 @@ mod tests {
             let own = races.loadout_with_mode(&db, "own", StartingResources::Lots);
             assert_eq!((own.stock, own.crew), ([Fixed::ZERO; 4], Some(Fixed::from_int(17))), "{profile:?}");
         }
+    }
+
+    #[test]
+    fn the_third_level_starts_at_the_team_maxima_in_the_armada_two_family() {
+        let (races, _) = Races::load_with(&mut loader(&[
+            ("races", "race0=own"),
+            ("own", "name=own\ninstantActionSlot=0\nnormalDilithium=11\nlotsDilithium=21\nlotsMetal=22\nlotsCrew=23"),
+        ]));
+        let header = "int MAX_DILITHIUM = 901;\nint MAX_LATINUM = 902;\nint MAX_BIOMATTER = 904;\nint MAX_CREW = 905;\n";
+        let (rules, _) = crate::Rules::from_header(header);
+        use crate::Profile;
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let db = ContentDb::builder().profile(profile).build().unwrap().with_rules(rules.clone());
+            let l = races.loadout_with_mode(&db, "own", StartingResources::Unlimited);
+            // The header names no metal maximum: the race's larger amount stays.
+            assert_eq!((l.stock, l.crew), ([901, 902, 22, 904].map(Fixed::from_int), Some(Fixed::from_int(905))), "{profile:?}");
+            let mut mode = StartingResources::Normal;
+            let steps: Vec<_> = (0..3).map(|_| { mode = mode.next(profile); mode }).collect();
+            assert_eq!(steps, [StartingResources::Lots, StartingResources::Unlimited, StartingResources::Normal]);
+        }
+        // Where the setup has two levels a third counts as the first.
+        assert_eq!(StartingResources::Lots.next(Profile::Native), StartingResources::Normal);
+        let db = ContentDb::builder().profile(Profile::Native).build().unwrap().with_rules(rules);
+        assert_eq!(races.loadout_with_mode(&db, "own", StartingResources::Unlimited).stock[0], Fixed::from_int(11));
     }
 
     #[test]

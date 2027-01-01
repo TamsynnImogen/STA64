@@ -126,6 +126,14 @@ pub struct GameOptions {
     /// for profiles and default.
     #[serde(default = "slider_default")]
     pub unit_cost_percent: u16,
+    /// The match option "Ferengi": whether salvage craft may be in the game. On by default; the
+    /// Armada II family only (`crate::match_switches`).
+    #[serde(default = "on")]
+    pub ferengi: bool,
+    /// The match option "automatic special weapons": whether anything may set a craft's
+    /// special-weapon autonomy. As [`GameOptions::ferengi`] for profiles and default.
+    #[serde(default = "on")]
+    pub auto_special_weapons: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,7 +159,7 @@ impl Default for GameOptions {
         GameOptions { starting_resources: Default::default(), officer_limit: 0, directors_cut: false, allow_warp: true, armada_one_diplomacy: None,
             tech_level: sta_content::tech_level::DEFAULT_TECH_LEVEL, build_time_percent: sta_content::build_time::DEFAULT_PERCENT, campaign_difficulty: None, armada_one_start: None,
             map_depth: sta_content::MapDepth::Normal, ai_build_time_percent: slider_default(), ai_resource_cost_percent: slider_default(),
-            unit_cost_percent: slider_default() }
+            unit_cost_percent: slider_default(), ferengi: true, auto_special_weapons: true }
     }
 }
 

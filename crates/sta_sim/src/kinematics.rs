@@ -65,8 +65,10 @@
 //!   is. A class whose turning circle is wider than `tooCloseToTurn` so
 //!   stands beside a goal between the two (measured on Roots with an invented
 //!   class; no shipped physics file is like that).
-//! - *Paths.* The chase point runs `pathLeadDistance` ahead of the unit on
-//!   its path and moves at cruise speed, at rest on the last leg. A unit
+//! - *Paths.* The chase point runs `pathLeadDistance` ahead of the unit, or its
+//!   bounding radius and ten units where that is more (STA64's own: never
+//!   nearer than its turning circle is wide), on its path and moves at
+//!   cruise speed, at rest on the last leg. A unit
 //!   moves on to the next waypoint once within `pathLeadDistance` of the
 //!   current one, or within its bounding radius and ten units where that is
 //!   more ([`Model::waypoint_radius`]), so it flies through waypoints without
@@ -174,7 +176,8 @@ pub struct Leg<'a> {
     /// The legs queued after the current target, in order (empty for
     /// models that stop at every waypoint).
     pub queued: &'a [Vec3],
-    /// [`Model::waypoint_radius`] of this unit (smooth model; the path lead at least).
+    /// [`Model::waypoint_radius`] of this unit (smooth model; the path lead at least): how near a
+    /// waypoint is passed, and how far ahead the craft steers.
     pub waypoint: Fixed,
     /// The Armada I parameters of this unit ([`Model::A1`] only).
     pub a1: Option<&'a a1::A1Params>,
@@ -252,7 +255,7 @@ pub(crate) fn rotate(h: (Fixed, Fixed), a: Fixed) -> (Fixed, Fixed) {
 }
 
 /// [`rotate`] for any angle, in steps of at most a quarter radian.
-pub(crate) fn rotate_by(mut h: (Fixed, Fixed), a: Fixed) -> (Fixed, Fixed) {
+pub fn rotate_by(mut h: (Fixed, Fixed), a: Fixed) -> (Fixed, Fixed) {
     let quarter = Fixed::ONE / Fixed::from_int(4);
     let mut left = a;
     while left.abs() > quarter {
@@ -649,25 +652,29 @@ fn drifts(db: Option<&sta_content::ContentDb>, u: &Unit) -> bool {
         && db.is_some_and(|db| db.unit(u.def).map_or(db.features(), |d| db.unit_features(d)).engines_off_drift)
 }
 
-/// One tick of drifting for a craft that is not under power, the one function for a craft
-/// coasting with its engines off and for a dying craft: straight on along the heading at the
-/// present speed, which then falls by [`DRIFT_DECAY`]. No turn and no power: the heading is
-/// left as it is (a spin a script gave an engines-off craft is `step_drifting_spin`'s,
-/// unchanged) and nothing steers towards a target; a coasting craft keeps its target for when
-/// its engines return.
+/// One tick of a craft coasting with its engines off ([`drift`]). A spin a script gave it is
+/// `step_drifting_spin`'s, unchanged, and it keeps its target for when its engines return.
 ///
 /// A craft that was at warp is first brought down to its impulse speed and drifts from there
 /// (measured for engines going off: the normal warp exit on the next tick, then the drift).
 /// Under `warp_shape` the caller adds the exit's forward shift ([`leave_step`]); without it the
 /// drop is all there is.
+pub(crate) fn coast(u: &mut Unit) {
+    u.speed = u.speed.min(u.stats.max_speed);
+    drift(u);
+}
+
+/// One tick of drifting for a craft that is not under power, the one function for a craft
+/// coasting with its engines off and for a dying craft: straight on along the heading at the
+/// present speed, which then falls by [`DRIFT_DECAY`]. No turn and no power: the heading is
+/// left as it is and nothing steers towards a target.
 ///
 /// The map's edge needs nothing here: the confinement that holds every unit on the map holds a
 /// drifting craft too (the caller applies it to this step's result).
-pub(crate) fn coast(u: &mut Unit) {
+pub(crate) fn drift(u: &mut Unit) {
     let hz = Fixed::from_int(TICK_HZ as i32);
     // A Borg craft drifts along its velocity.
     let dir = borg::travel_dir(u);
-    u.speed = u.speed.min(u.stats.max_speed);
     u.pos.x = u.pos.x + dir.0 * u.speed / hz;
     u.pos.z = u.pos.z + dir.1 * u.speed / hz;
     u.speed = u.speed - u.speed * DRIFT_DECAY / hz;
@@ -691,7 +698,12 @@ impl Sim {
         };
         let flows = model.flows_through_waypoints();
         let stock_gates = self.a2_gate_transit();
-        let pace_caps = self.group_pace_caps(caps);
+        let mut pace_caps = self.group_pace_caps(caps);
+        // Armada II family guards ahead of their station (`orders::guard`).
+        if !self.scripted.guard_tick.pace.is_empty() {
+            pace_caps.extend(self.scripted.guard_tick.pace.iter().map(|&(id, speed)| (id, crate::group::pace::PaceCap::MaxSpeeds { impulse: Some(speed), warp: None })));
+            pace_caps.sort_by_key(|c| c.0);
+        }
         self.step_drifting_spin();
         let db = self.content.as_deref();
         let armada_one = db.is_some_and(|db| db.profile() == Profile::Sta1Classic);
@@ -799,8 +811,8 @@ impl Sim {
                 !db.profile().is_armada2()
                     || db.unit(u.def).is_some_and(|d| d.movement.control == sta_content::FlightControl::Hover)
             });
-            // The chant changes no turn rate in any game (`TurnModifier` has no effect, read from the
-            // executable, static).
+            // The chant changes no turn rate in any game (`TurnModifier` is no factor; read from the executables,
+            // static).
             if let Some(sta_content::A2Effect::DeathChant { speed, .. }) =
                 db.filter(|_| chant_speed).and_then(|db| self.specials.a2_chant(db, u.id, self.clock))
             {
@@ -1329,7 +1341,17 @@ mod smooth {
             halt(u, &lim, dt);
             return;
         };
-        let lead = st.path_lead.max(arrive_distance());
+        // How far ahead the chase point runs: `pathLeadDistance`, or the bounding radius and ten
+        // units where that is more, as for passing a waypoint (read from the executable, static).
+        let pass = st.path_lead.max(arrive_distance()).max(leg.waypoint);
+        // STA64's own: never inside the turning circle. A craft at rest neither turns to such a point
+        // beside it nor moves, and would stand under its order, however far its goal. Before a goal
+        // that is itself nearer than the circle is wide it still stands, as in the original.
+        let lead = if lim.omega_full > Fixed::ZERO {
+            pass.max(st.max_speed / lim.omega_full * Fixed::from_int(2) + Fixed::ONE)
+        } else {
+            pass
+        };
         let near = st.too_close_to_turn.max(arrive_distance());
         let final_point = leg.queued.last().copied().unwrap_or(target);
 
@@ -1341,7 +1363,7 @@ mod smooth {
             (dx, dy, dz, (dx * dx + dy * dy + dz * dz).sqrt())
         };
         let (aim, last_leg) = match leg.queued.first() {
-            Some(&next) if to(target).3 < lead.max(leg.waypoint) => {
+            Some(&next) if to(target).3 < pass => {
                 u.target = None;
                 (next, leg.queued.len() == 1)
             }
@@ -1484,6 +1506,8 @@ mod smooth {
     }
 }
 
+#[cfg(test)]
+mod slow_turn_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

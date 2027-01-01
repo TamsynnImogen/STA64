@@ -1042,8 +1042,9 @@ impl TeamCaps {
 
     /// Read for the mission queries `GetMaxDilithium`, `GetMaxMetal` and `GetMaxLatinum`, which
     /// answer the header's value for every team, and for the script resource writes
-    /// (`SetMetal`, `AddMetal`, ...), which clamp to it (read from the executable, static). Not
-    /// digested: no simulation rule reads them yet.
+    /// (`SetMetal`, `AddMetal`, ...), which clamp to it (read from the executable, static). The
+    /// setup's third level of starting resources gives a team these amounts
+    /// (`StartingResources::Unlimited`), so they are digested when set.
     fn from_cfg(cfg: &CfgH, warnings: &mut Vec<Warning>) -> TeamCaps {
         let mut read = |key: &str| {
             cfg.raw(key)?;
@@ -1234,7 +1235,7 @@ pub struct CfgRules {
     pub biomatter_recycle_fraction: Option<Fixed>,
     /// `MAP_EDGE_BUFFER` (float): the Armada II family's build sites keep their
     /// footprint clearance strictly this far inside the map (read from the
-    /// executable, static). Unset leaves no margin.
+    /// executable, static). Read it through [`map_edge_margin`](CfgRules::map_edge_margin).
     pub map_edge_buffer: Option<Fixed>,
     /// `SYSTEM_HITPOINTS_BONUS` (int): added to every system with positive hit points when the
     /// install is loaded (`unit::add_system_hit_point_bonus`); not digested here, the unit hit
@@ -1256,6 +1257,19 @@ pub struct CfgRules {
     /// `STATION_PLACEMENT_GRID_SIZE` (float): the side of the engine's station placement cells, which a
     /// `footprintAligned` station's build site snaps to ([`station_grid_size`](CfgRules::station_grid_size)).
     pub station_placement_grid_size: Option<Fixed>,
+    /// `EASY_AI_CLOAK_PERCENT` (float): see [`ai_cloak_percent`](CfgRules::ai_cloak_percent).
+    pub easy_ai_cloak_percent: Option<Fixed>,
+    /// `MEDIUM_AI_CLOAK_PERCENT` (float).
+    pub medium_ai_cloak_percent: Option<Fixed>,
+    /// `HARD_AI_CLOAK_PERCENT` (float).
+    pub hard_ai_cloak_percent: Option<Fixed>,
+    /// `cfg_MIN_MOVE_DISTANCE_FOR_CLOAK` (float): see
+    /// [`min_move_distance_for_cloak`](CfgRules::min_move_distance_for_cloak).
+    pub min_move_for_cloak: Option<Fixed>,
+    /// `cfgPLANET_BASE_BUILD_BUFFER` (float): see [`planet_base_distance`](CfgRules::planet_base_distance).
+    pub planet_base_build_buffer: Option<Fixed>,
+    /// `cfgRESOURCE_LATINUM_SPACING` (float): see [`resource_base_spacing`](CfgRules::resource_base_spacing).
+    pub resource_latinum_spacing: Option<Fixed>,
 }
 
 impl CfgRules {
@@ -1268,6 +1282,16 @@ impl CfgRules {
     /// crew at a yard yet; this is the rate it will use.
     pub fn yard_crew_per_sec(&self) -> Fixed {
         self.base_crew_per_sec.unwrap_or(Fixed::from_int(Self::DEFAULT_CREW_PER_SEC)).max(Fixed::ZERO)
+    }
+
+    /// `MAP_EDGE_BUFFER` when the header does not set it: the engine's own value (read from the
+    /// executables, static; the same in every Armada II family engine).
+    pub const DEFAULT_MAP_EDGE_BUFFER: Fixed = Fixed::from_int(100);
+
+    /// How far inside the map the Armada II family keeps build sites, open spots and scout points:
+    /// `MAP_EDGE_BUFFER`, else the engine's own margin.
+    pub fn map_edge_margin(&self) -> Fixed {
+        self.map_edge_buffer.unwrap_or(Self::DEFAULT_MAP_EDGE_BUFFER)
     }
 
     /// The side of the station placement cells: `STATION_PLACEMENT_GRID_SIZE`, else the engine's own
@@ -1328,8 +1352,52 @@ impl CfgRules {
         set.map_or(Self::DEFAULT_AI_HANDICAPS[level as usize].1, Fixed::to_f32)
     }
 
+    /// The engine's chance that a computer player's craft cloaks, in percent per level, when `RTS_CFG.h` does not
+    /// set it (read from the stock Armada II executable, static; taken over for the rest of the family).
+    pub const DEFAULT_AI_CLOAK_PERCENTS: [Fixed; 3] = [Fixed::from_int(25), Fixed::from_int(50), Fixed::from_int(75)];
+    /// The engine's `cfg_MIN_MOVE_DISTANCE_FOR_CLOAK` when the header does not set it (as
+    /// [`DEFAULT_AI_CLOAK_PERCENTS`](CfgRules::DEFAULT_AI_CLOAK_PERCENTS)).
+    pub const DEFAULT_MIN_MOVE_FOR_CLOAK: Fixed = Fixed::from_int(1500);
+
+    /// The chance, in percent, that a craft of a computer player of `level` cloaks when it takes a long move or
+    /// starts to scout: the level's `EASY_`, `MEDIUM_` or `HARD_AI_CLOAK_PERCENT`, else the engine's own
+    /// ([`DEFAULT_AI_CLOAK_PERCENTS`](CfgRules::DEFAULT_AI_CLOAK_PERCENTS)).
+    pub fn ai_cloak_percent(&self, level: AiDifficulty) -> Fixed {
+        let set = match level {
+            AiDifficulty::Easy => self.easy_ai_cloak_percent,
+            AiDifficulty::Medium => self.medium_ai_cloak_percent,
+            AiDifficulty::Hard => self.hard_ai_cloak_percent,
+        };
+        set.unwrap_or(Self::DEFAULT_AI_CLOAK_PERCENTS[level as usize])
+    }
+
+    /// How far a computer player's craft must be sent before it may cloak for the way:
+    /// `cfg_MIN_MOVE_DISTANCE_FOR_CLOAK`, else the engine's own.
+    pub fn min_move_distance_for_cloak(&self) -> Fixed {
+        self.min_move_for_cloak.unwrap_or(Self::DEFAULT_MIN_MOVE_FOR_CLOAK)
+    }
+
+    /// The engine's `cfgPLANET_BASE_BUILD_BUFFER` when the header does not set it (read from the stock Armada II
+    /// executable, static; taken over for the rest of the family).
+    pub const DEFAULT_PLANET_BASE_BUILD_BUFFER: Fixed = Fixed::from_int(800);
+    /// The engine's `cfgRESOURCE_LATINUM_SPACING` when the header does not set it (as
+    /// [`DEFAULT_PLANET_BASE_BUILD_BUFFER`](CfgRules::DEFAULT_PLANET_BASE_BUILD_BUFFER)).
+    pub const DEFAULT_RESOURCE_LATINUM_SPACING: Fixed = Fixed::from_int(500);
+
+    /// How far from a planet's surface a computer player founds a base beside it: `cfgPLANET_BASE_BUILD_BUFFER`,
+    /// else the engine's own.
+    pub fn planet_base_distance(&self) -> Fixed {
+        self.planet_base_build_buffer.unwrap_or(Self::DEFAULT_PLANET_BASE_BUILD_BUFFER)
+    }
+
+    /// A computer player founds no base at a resource nearer than this to what another of its bases was founded at:
+    /// `cfgRESOURCE_LATINUM_SPACING`, else the engine's own.
+    pub fn resource_base_spacing(&self) -> Fixed {
+        self.resource_latinum_spacing.unwrap_or(Self::DEFAULT_RESOURCE_LATINUM_SPACING)
+    }
+
     /// The keys, in the order of [`texts`](CfgRules::texts).
-    pub const KEYS: [&'static str; 20] = [
+    pub const KEYS: [&'static str; 26] = [
         "BASE_CREW_PER_SEC",
         "HARD_AI_COST_HANDICAP",
         "HARD_AI_SPEED_HANDICAP",
@@ -1350,11 +1418,17 @@ impl CfgRules {
         "MEDIUM_AI_SPEED_HANDICAP",
         "EASY_AI_COST_HANDICAP",
         "EASY_AI_SPEED_HANDICAP",
+        "EASY_AI_CLOAK_PERCENT",
+        "MEDIUM_AI_CLOAK_PERCENT",
+        "HARD_AI_CLOAK_PERCENT",
+        "cfg_MIN_MOVE_DISTANCE_FOR_CLOAK",
+        "cfgPLANET_BASE_BUILD_BUFFER",
+        "cfgRESOURCE_LATINUM_SPACING",
     ];
 
     /// Each value as the digest renders it (`unset` when absent), in
     /// [`KEYS`](CfgRules::KEYS) order.
-    fn texts(&self) -> [String; 20] {
+    fn texts(&self) -> [String; 26] {
         let real = |v: Option<Fixed>| v.map_or_else(|| "unset".to_owned(), crate::digest::fixed_text);
         let int = |v: Option<i64>| v.map_or_else(|| "unset".to_owned(), |v| v.to_string());
         [
@@ -1378,6 +1452,12 @@ impl CfgRules {
             real(self.medium_ai_speed_handicap),
             real(self.easy_ai_cost_handicap),
             real(self.easy_ai_speed_handicap),
+            real(self.easy_ai_cloak_percent),
+            real(self.medium_ai_cloak_percent),
+            real(self.hard_ai_cloak_percent),
+            real(self.min_move_for_cloak),
+            real(self.planet_base_build_buffer),
+            real(self.resource_latinum_spacing),
         ]
     }
 
@@ -1409,6 +1489,12 @@ impl CfgRules {
         let easy_mining_modifier = real("EASY_MINING_MODIFIER");
         let hard_mining_modifier = real("HARD_MINING_MODIFIER");
         let station_placement_grid_size = real("STATION_PLACEMENT_GRID_SIZE");
+        let easy_ai_cloak_percent = real("EASY_AI_CLOAK_PERCENT");
+        let medium_ai_cloak_percent = real("MEDIUM_AI_CLOAK_PERCENT");
+        let hard_ai_cloak_percent = real("HARD_AI_CLOAK_PERCENT");
+        let min_move_for_cloak = real("cfg_MIN_MOVE_DISTANCE_FOR_CLOAK");
+        let planet_base_build_buffer = real("cfgPLANET_BASE_BUILD_BUFFER");
+        let resource_latinum_spacing = real("cfgRESOURCE_LATINUM_SPACING");
         let mut int = |key: &str| {
             cfg.raw(key)?;
             let v = cfg.i64(key).map(|v| v.clamp(-1_000_000_000, 1_000_000_000));
@@ -1440,6 +1526,12 @@ impl CfgRules {
             easy_mining_modifier,
             hard_mining_modifier,
             station_placement_grid_size,
+            easy_ai_cloak_percent,
+            medium_ai_cloak_percent,
+            hard_ai_cloak_percent,
+            min_move_for_cloak,
+            planet_base_build_buffer,
+            resource_latinum_spacing,
         }
     }
 }
@@ -2596,6 +2688,12 @@ impl Rules {
                 out.push(DigestEntry::new(format!("RTS_CFG.h:{key}"), crate::digest::fixed_text(value)));
             }
         }
+        let caps = self.team_caps;
+        for (key, value) in TeamCaps::KEYS.iter().zip([caps.dilithium, caps.metal, caps.latinum, caps.biomatter]) {
+            if let Some(value) = value {
+                out.push(DigestEntry::new(format!("RTS_CFG.h:{key}"), value.to_string()));
+            }
+        }
         let crew = self.crew.as_ref();
         out.push(DigestEntry::new(
             "RTS_CFG.h:STARTING_CREW_CAPACITY",
@@ -3355,6 +3453,28 @@ mod cfg_tests {
     }
 
     #[test]
+    fn computer_cloak_chances_read_each_level_and_fall_back_to_the_engine() {
+        let (r, w) = Rules::from_header("float EASY_AI_CLOAK_PERCENT = 12;\nfloat HARD_AI_CLOAK_PERCENT = 0;\nfloat cfg_MIN_MOVE_DISTANCE_FOR_CLOAK = 640.0;\n");
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(r.cfg.ai_cloak_percent(AiDifficulty::Easy), Fixed::from_int(12));
+        assert_eq!(r.cfg.ai_cloak_percent(AiDifficulty::Medium), CfgRules::DEFAULT_AI_CLOAK_PERCENTS[1]);
+        assert_eq!(r.cfg.ai_cloak_percent(AiDifficulty::Hard), Fixed::ZERO);
+        assert_eq!(r.cfg.min_move_distance_for_cloak(), Fixed::from_int(640));
+        let none = Rules::from_header("").0;
+        assert_eq!(none.cfg.min_move_distance_for_cloak(), CfgRules::DEFAULT_MIN_MOVE_FOR_CLOAK);
+    }
+
+    #[test]
+    fn the_base_distances_are_read_and_fall_back_to_the_engine() {
+        let (r, w) = Rules::from_header("float cfgPLANET_BASE_BUILD_BUFFER = 123.0;\nfloat cfgRESOURCE_LATINUM_SPACING = 45;\n");
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!((r.cfg.planet_base_distance(), r.cfg.resource_base_spacing()), (Fixed::from_int(123), Fixed::from_int(45)));
+        let none = Rules::from_header("").0.cfg;
+        assert_eq!(none.planet_base_distance(), CfgRules::DEFAULT_PLANET_BASE_BUILD_BUFFER);
+        assert_eq!(none.resource_base_spacing(), CfgRules::DEFAULT_RESOURCE_LATINUM_SPACING);
+    }
+
+    #[test]
     fn every_typed_key_is_listed_once() {
         let mut keys = TYPED_CFG_KEYS.to_vec();
         keys.sort();
@@ -3387,6 +3507,12 @@ mod cfg_tests {
         rules.cfg.medium_ai_speed_handicap = Some(Fixed::ONE);
         rules.cfg.easy_ai_cost_handicap = Some(Fixed::ONE);
         rules.cfg.easy_ai_speed_handicap = Some(Fixed::ONE);
+        rules.cfg.easy_ai_cloak_percent = Some(Fixed::ONE);
+        rules.cfg.medium_ai_cloak_percent = Some(Fixed::ONE);
+        rules.cfg.hard_ai_cloak_percent = Some(Fixed::ONE);
+        rules.cfg.min_move_for_cloak = Some(Fixed::ONE);
+        rules.cfg.planet_base_build_buffer = Some(Fixed::ONE);
+        rules.cfg.resource_latinum_spacing = Some(Fixed::ONE);
         rules.fields.planet_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.fields.black_hole_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.custom_fire_arcs = Some(false);
@@ -3436,13 +3562,15 @@ mod legacy_start_tests {
     }
 
     #[test]
-    fn team_resource_maxima_are_read_and_not_digested() {
+    fn team_resource_maxima_are_read_and_digested_when_set() {
         let text = "int MAX_DILITHIUM = 4321;\nint MAX_METAL =\t 765;\nint MAX_LATINUM = 12.9;\nint MAX_BIOMATTER = 55;\n";
         let (r, w) = Rules::from_header(text);
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(r.team_caps(), TeamCaps { dilithium: Some(4321), metal: Some(765), latinum: Some(12), biomatter: Some(55) });
         assert_eq!(Rules::from_header("").0.team_caps(), TeamCaps::default());
-        assert_eq!(r.digest_entries(), Rules::default().digest_entries());
+        let digest = ContentDigest::from_entries(r.digest_entries());
+        assert_eq!((digest.get("RTS_CFG.h:MAX_DILITHIUM"), digest.get("RTS_CFG.h:MAX_BIOMATTER")), (Some("4321"), Some("55")));
+        assert_eq!(ContentDigest::from_entries(Rules::default().digest_entries()).get("RTS_CFG.h:MAX_DILITHIUM"), None);
         let (bad, w) = Rules::from_header("int MAX_METAL = lots;\n");
         assert_eq!((bad.team_caps().metal, w.len()), (None, 1));
     }

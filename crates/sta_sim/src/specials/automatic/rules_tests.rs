@@ -29,6 +29,7 @@ fn each_game_gets_who_chooses() {
 #[test]
 fn each_game_gets_its_scores() {
     assert_eq!(games(scores_damage_specials), ARMADA_2_FAMILY);
+    assert_eq!(games(enemy_special_asks_centre_reach), ARMADA_2_FAMILY);
     assert_eq!(games(a_targetless_remodulation_scores_its_caster), [Fo4]);
     assert_eq!(games(|p| growing_field_power_weight(p) == Fixed::from_f64(0.2)), [Fo4]);
     assert_eq!(games(|p| growing_field_power_weight(p) == Fixed::from_f64(0.1)), [Native, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);

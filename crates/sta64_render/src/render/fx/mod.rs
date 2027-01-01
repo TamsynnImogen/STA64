@@ -7,6 +7,7 @@ pub mod stock_bubbles;
 pub mod bees;
 pub mod commando_fall;
 pub mod fire;
+pub mod colony_pods;
 pub mod impacts;
 pub mod mining_beam;
 pub mod override_visual;

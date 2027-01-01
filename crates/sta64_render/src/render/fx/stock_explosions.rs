@@ -33,6 +33,10 @@
 //!   unit's frame, so its nodes' offsets turn with the unit (read from the executable, static): here from the
 //!   last seen heading (INTERIM: the view has no pitch or roll). A sprite with neither a flipbook nor a node
 //!   animation stays for the fireball's whole life (INTERIM: STA64's choice, not in the evidence).
+//! - **An explosion that is a shockwave itself** (Armada II family: a `selfDestruct` or a `fireball` that names a
+//!   shockwave ODF) is that ring from the start, with no fireball, delay or minimum (read from the executables,
+//!   static). A freighter that explodes with latinum aboard and a mine array go with their `selfDestruct` definition
+//!   too, sized by the load and by `destructRadius` ([`self_explosion_radius`]; read from the executable, static).
 //! - **Shockwave.** Made once when the fireball's age passes `shockwaveDelay` and the unit's radius is above
 //!   `shockwaveMinimum`, if the definition names a shockwave (read from the executable, static; measured for
 //!   the delay). Absent delay or minimum: zero (read from the executable, static). Its ring lies in the
@@ -62,10 +66,11 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use sta_assets::a2fmt::spr::SpriteTable;
 use sta_content::{ContentDb, ContentKey, ExplosionDef, RingShape, ShockwaveDef};
-use sta_sim::{EntityId, TICK_HZ};
+use sta_sim::{EntityId, Removal, TICK_HZ};
 
 use super::stock_shots::{ShotParams, StockShotMaterial};
 use crate::app::GameSet;
+use crate::shared::match_markers::MatchEntity;
 use crate::clock::AnimClock;
 use crate::render::profile::{Effect, ProfileEffects, RenderProfile};
 use crate::render::sprites::{Billboard, SpriteTables};
@@ -91,6 +96,22 @@ pub fn self_destruct_radius(db: &ContentDb, view: &sta_sim::WorldView, def: &sta
             _ => None,
         }
     })
+}
+
+/// The radius of the `selfDestruct` explosion unit `id` (of definition `def`) went with, or none when it went with its
+/// `fireball` (Armada II family where not said; read from the executable, static): a mine array's own radius, that of a
+/// latinum load, `explosionUnitsPerLatinum` times what `view` (the one before the removal) has aboard, or a
+/// self-destruct's ([`self_destruct_radius`]).
+pub fn self_explosion_radius(db: &ContentDb, view: &sta_sim::WorldView, def: &sta_content::UnitDef, id: EntityId, by: Option<EntityId>, cause: Removal) -> Option<f32> {
+    match cause {
+        Removal::Detonated { radius, .. } => Some(radius.to_f32()),
+        Removal::Exploded => {
+            let load = view.mission_cargo.hold(id).filter(|hold| hold.resource.map(usize::from) == Some(sta_content::resources::LATINUM));
+            let latinum = def.latinum_freighter.zip(load).map(|(rule, load)| (load.amount * rule.explosion_units).to_f32());
+            latinum.filter(|radius| *radius > 0.0).or_else(|| self_destruct_radius(db, view, def, id, by))
+        }
+        _ => self_destruct_radius(db, view, def, id, by),
+    }
 }
 
 /// Whether the Stock explosion is the one drawn: under the Stock look with a stock implementation registered.
@@ -169,7 +190,7 @@ pub fn self_destruct_request(db: &ContentDb, def: ContentKey, unit: EntityId, at
 
 pub(super) fn with_definition(db: &ContentDb, explosion: &ExplosionDef, unit: EntityId, at: Vec3, heading: Vec3, radius: f32, born: f64) -> Option<ExplosionRequest> {
     let explosion = explosion.clone();
-    let wave = explosion.shockwave.as_deref().filter(|w| !w.trim().is_empty() && !w.trim().eq_ignore_ascii_case("null")).and_then(|w| db.explosions().shockwave(w)).cloned();
+    let wave = db.explosions().ring_of(&explosion).cloned();
     Some(ExplosionRequest { unit, at, heading, radius, born, explosion, wave, follow: None })
 }
 
@@ -453,8 +474,14 @@ fn spawn_explosions(mut cmds: Commands, mut queue: ResMut<ExplosionQueue>) {
         // A Fleet Operations rumble explosion also shakes the camera, for its own duration (`stock_rumble.rs`).
         let seed = u64::from(r.unit.0).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ r.born.to_bits().rotate_left(17);
         super::stock_rumble::spawn_rumble(&mut cmds, r.explosion.rumble.as_ref(), r.at, r.born, seed);
+        // An explosion that is a shockwave itself is its ring from the start and has no fireball.
+        if r.explosion.is_ring() && let Some(wave) = r.wave.clone().filter(|wave| wave.name == r.explosion.name) {
+            cmds.spawn((StockRing { unit: r.unit, born: r.born, radius: r.radius, wave, visuals: false }, MatchEntity, Transform::from_translation(r.at), Visibility::default()));
+            continue;
+        }
         cmds.spawn((
             StockExplosion { unit: r.unit, born: r.born, radius: r.radius, explosion: r.explosion, wave: r.wave, ring_made: false, axis, visuals: false, follow: r.follow },
+            MatchEntity,
             Transform::from_translation(r.at).with_rotation(frame),
             Visibility::default(),
         ));
@@ -481,7 +508,7 @@ fn update_explosions(
         if !x.ring_made && shockwave_due(&x.explosion, x.wave.is_some(), age, x.radius) {
             x.ring_made = true;
             if let Some(wave) = x.wave.clone() {
-                cmds.spawn((StockRing { unit: x.unit, born: clock.now() * TICK_HZ as f64, radius: x.radius, wave, visuals: false }, Transform::from_translation(tf.translation), Visibility::default()));
+                cmds.spawn((StockRing { unit: x.unit, born: clock.now() * TICK_HZ as f64, radius: x.radius, wave, visuals: false }, MatchEntity, Transform::from_translation(tf.translation), Visibility::default()));
             }
         }
         if age >= fireball_life(&x.explosion) {

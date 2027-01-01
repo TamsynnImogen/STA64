@@ -4,8 +4,10 @@ description: Special weapons, cloaking devices and their effect on orders.
 status: works
 sources:
   - crates/sta_content/src/special_wave.rs
+  - crates/sta64_render/src/render/replaced.rs
   - crates/sta_sim/src/kinematics/attitude.rs
   - crates/sta_sim/src/orders/flow.rs
+  - crates/sta_sim/src/colony/
   - crates/sta_sim/src/orders/special_press.rs
   - crates/sta_sim/src/orders/a1_special_attack.rs
   - crates/sta_sim/src/combat/weapons.rs
@@ -21,6 +23,7 @@ sources:
   - crates/sta_sim/src/specials/weapon_rules.rs
   - crates/sta_sim/src/specials/a2/
   - crates/sta_sim/src/specials/automatic/rules.rs
+  - crates/sta_sim/src/specials/computer_cloak.rs
   - crates/sta_sim/src/specials/automatic/utility.rs
   - crates/sta_sim/src/combat/boarding.rs
   - crates/sta_sim/src/specials/fleet_ops4.rs
@@ -226,6 +229,14 @@ craft held while it is dying goes that much later.
   Operations builds included). A colony ship of class `colony` reads
   `cleansingWeaponIndex` (the zero-based weapon slot that first cleanses a
   foreign planet) and beams its colonists down in every Armada II-family build.
+  It starts only with its special energy full and its crew above its race's
+  `crewRedStatus` share of the maximum. When it is done, the crew above that
+  share goes down to the planet and the ship stays. Several beam ships of one
+  player can work on one planet; a pod ship needs the planet to itself.
+- **Colonizer pod** (`ColonizerPod` ordnance, Armada II family). It flies
+  straight to the planet at `shotSpeed`, drawn as its `shotGeometry` model, and
+  slows down and shrinks within `orbitRange` of the surface. A
+  planet's raised shields do not keep it out, with or without `ignoreShield`.
 - **`grenade` class.** No game has a `grenade` class: its ODFs build nothing,
   in STA64 as in the originals.
 - **Micro-organism** (`micro` ordnance, Armada II family). `affectedSystem = 0`
@@ -335,8 +346,7 @@ free place. A second ship can therefore bring a mode from its hidden place
 A press orders every selected ship that carries the mode and has its technology,
 also one that cannot fire it now (out of energy, recharging, weapons down), and
 the button is enabled while there is any such ship. Each ship uses its own first
-weapon of that mode. (STA64 leaves out one group for now: the aimed specials shared with Armada I,
-such as a repair team, take an order only when ready.) For a ship that cannot fire now:
+weapon of that mode. For a ship that cannot fire now:
 
 - A special without a target is tried once. Nothing fires, and the ship does not
   try again when the weapon is ready.
@@ -440,7 +450,7 @@ weapon changes what the craft is doing, by keys of the weapon:
   key off, `needTarget = 1` leaves the craft stopped and `needTarget = 0`
   leaves its order alone. A special without a target has no follow-up: the craft
   goes on with what it was doing, an attack without its ordered target. Such an
-  attack does not bring a cloaked craft out of its cloak.
+  attack does not bring a cloaked craft out of its cloak, except in Roots.
 - `beneficial` (absent: off). While a special ordered at a unit waits to fire,
   the craft's regular weapons take that unit as their target only when the
   special is not beneficial, the unit is visible to the craft's owner and no
@@ -563,6 +573,12 @@ Only the Fleet Operations games read it, in those two classes; Armada I and
 stock Armada II ignore it. STA64 shows no button for a utility weapon, even one that sets
 `special`.
 
+Two more keys of a Fleet Operations replacement weapon are for the eye only.
+`replacementAnimate = 1` lets the model of each new unit play its animation once
+when it appears. `replacementFractionSOD` names a model that stands in the old
+unit's place, in its owner's colour, and breaks into pieces at once; a name
+without a model shows nothing.
+
 A unit with `showChoiceDialog = 1` (Fleet Operations builds only) opens the
 command info bar while it exists; the bar holds the first places of the
 unit's special-weapon list, in place order, and those buttons leave the command
@@ -572,6 +588,8 @@ palette.
 classLabel = "replaceweapon"
 replacement0class0 = "myship_b"
 isToggledOn = 1
+replacementAnimate = 1
+replacementFractionSOD = "myship_shell.sod"
 ```
 
 Two class keys cap or gate related orders: the `combat` type bit (absent: off)
@@ -634,6 +652,16 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   destroyed during a cloak stays off when the cloak's hold lifts. In
   every original game weapons a script switches off during a cloak stay off
   after it.
+- A computer player's ships (`sta2classic`, `fo3`, `fleetops4`, `fo4`) cloak on
+  their own when they are sent farther than `cfg_MIN_MOVE_DISTANCE_FOR_CLOAK`
+  or start to scout, by the chance of the player's level
+  (`EASY_AI_CLOAK_PERCENT`, `MEDIUM_AI_CLOAK_PERCENT`, `HARD_AI_CLOAK_PERCENT`
+  in `RTS_CFG.h`), unless an enemy hit them within the last second (`fo4`:
+  three seconds). Ships behind a formation leader cloak with it. An attack on
+  a target ends such a cloak; in `fo4` so does an attack without one, and an
+  enemy's hit on the ship or on an ally in its scanner range while it moves. A
+  Fleet Operations cloak that takes weapons and shields has no wait before a
+  computer's ship cloaks again.
 - Inside an allied cloak enhancer's range (`sta2classic`, `fo3`, `fleetops4`,
   `fo4`), every ship that is able to cloak (device researched, enough special
   energy for its cost, weapons system on), cloaked or not, has every cloak fire
@@ -862,6 +890,13 @@ This was measured in Roots; Fleet Operations 3.x and 4.0 are inferred from the
 same engine class. Not measured: a station, a unit whose weapon system is
 destroyed, and a cloaked unit whose cloak does not let the weapon fire (STA64
 treats the last two like weapons switched off).
+
+## Clairvoyance
+
+An `areacannon` that fires a `clairvoyance` ordnance shows its target's
+surroundings to the shooter's side. In `fo4` it does so for the ordnance's
+`specialValue` seconds. In `sta2classic`, `fo3` and `fleetops4` it always lasts
+one second, and `specialValue` has no effect on it.
 
 ## Nanites: the scrambled HUD
 

@@ -8,7 +8,7 @@
 //! |---|---|
 //! | `roster` | tick, content hash, seats and teams, AI-controlled seats (once any), who exists (id, kind, definition, owner), labels, craft names (once any), perceived owners, eliminations, pending start-effect rows |
 //! | `movement` | position, heading, speed, turn rate, target and movement stats of every entity; queued waypoints and formations; map confinement; Armada I wormhole links; nebulae a mission moved or removed; Armada I asteroid belts; Armada II family mine arrays |
-//! | `combat` | hull, shields, status flags, unit crew; weapon mounts, shots and attack orders; point defence; special energy and cloaks; craft autonomy levels; subsystem switches and damage |
+//! | `combat` | hull, shields, status flags, unit crew; weapon mounts, shots and attack orders; point defence; special energy and cloaks; craft autonomy levels; subsystem switches and damage; yard lines and the yards a computer's ship gave up; the enemies the stuck-order watch gave up and the idle craft's own picks |
 //! | `economy` | stock, nodes, freighters, personnel; yard queues, rig deploys and rallies; build progress |
 //! | `rng` | the sim generator |
 //!
@@ -65,9 +65,9 @@ fn _every_entity_field_has_a_section(e: &Entity) {
 /// not in the digest) here and in `Sim::digest`.
 fn _every_sim_field_is_decided(s: &Sim) {
     let Sim {
-        tick: _, clock: _, rng: _, units: _, labels: _, craft_names: _, players: _, ai_seats: _, plan_skips_tech: _, base_sites: _, script_order: _, mine_cast: _, idle_seats: _, scripted_mission: _, ai_team: _, content: _, directors_cut: _, match_warp_off: _, map_depth: _, starts: _, map_objects: _, regions: _, a1_hero_flags: _,
+        tick: _, clock: _, rng: _, units: _, labels: _, craft_names: _, players: _, ai_seats: _, plan_skips_tech: _, ai_levels: _, base_sites: _, script_order: _, mine_cast: _, idle_seats: _, scripted_mission: _, ai_team: _, content: _, directors_cut: _, match_warp_off: _, match_switches: _, map_depth: _, starts: _, map_objects: _, regions: _, a1_hero_flags: _,
         bounds: _, confinement: _, perception: _, events: _, weapons: _, movement: _, black_hole_drift: _, a1_maneuvers: _, a1_exploration: _, scout_plans: _, ship_upgrades: _, economy: _,
-        production: _, victory: _, collect_latinum: _, match_flags: _, planet_majority: _, defended_planets: _, assault: _, disabled_map_lights: _, specials: _, automatic_specials: _, threat_peaks: _, retreat_spots: _, autonomy: _, attack_modes: _, flyby_runs: _, ferengi: _, start_effects: _, replacements: _, warp_ins: _, ranks: _, fleet_ops4: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, owner_changes: _, appearance_factions: _, approach_warp: _, engagement: _, invalid_targets: _, enemy_of_all: _, last_special_beneficial: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, script_paused: _, held_orders: _, groups: _, dying: _, gone_objects: _, over_stations: _, wormhole_links: _, region_states: _, wormhole_transit: _, belts: _, mine_arrays: _, script_objects: _, craft_systems: _, script_draw: _, game_speed_setting: _,
+        production: _, victory: _, collect_latinum: _, match_flags: _, planet_majority: _, defended_planets: _, assault: _, disabled_map_lights: _, specials: _, automatic_specials: _, threat_peaks: _, retreat_spots: _, autonomy: _, attack_modes: _, flyby_runs: _, ferengi: _, start_effects: _, replacements: _, warp_ins: _, ranks: _, fleet_ops4: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, owner_changes: _, appearance_factions: _, approach_warp: _, engagement: _, invalid_targets: _, enemy_of_all: _, last_special_beneficial: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, script_paused: _, held_orders: _, groups: _, dying: _, gone_objects: _, over_stations: _, death_rings: _, wormhole_links: _, region_states: _, wormhole_transit: _, belts: _, mine_arrays: _, script_objects: _, craft_systems: _, script_draw: _, game_speed_setting: _,
     } = s;
 }
 
@@ -171,6 +171,7 @@ impl Sim {
         let mut h = start("movement");
         self.hash_directors_cut(&mut h);
         self.hash_match_warp(&mut h);
+        self.hash_match_switches(&mut h);
         self.hash_map_depth(&mut h);
         for e in self.units.iter() {
             h.u64(e.id.0 as u64);
@@ -269,6 +270,7 @@ impl Sim {
         self.threat_peaks.hash_into(&mut h);
         self.retreat_spots.hash_into(&mut h);
         self.over_stations.hash_into(&mut h);
+        self.death_rings.hash_into(&mut h);
         // SIM-36: recent hits and shots decide assists.
         if !self.engagement.is_empty() {
             self.engagement.hash_into(&mut h);
@@ -315,6 +317,10 @@ impl Sim {
         if !self.repairs.is_empty() {
             self.repairs.hash_into(&mut h);
         }
+        // What decides later orders and is not seen in positions: the yards a computer's ship gave up, the enemies
+        // the stuck-order watch ended attacks on and the idle craft's own picks (nothing is hashed without any).
+        self.repairs.hash_unreached(&mut h);
+        self.watchdog.hash_picks(&mut h);
         self.recycles.hash_into(&mut h);
         self.nebula_shields.hash_into(&mut h);
         if !self.relations.is_empty() {
@@ -569,6 +575,9 @@ impl Sim {
                 if !self.over_stations.is_empty() {
                     row(None, "craft over stations", format!("{:?}", self.over_stations.rows()));
                 }
+                if !self.death_rings.is_empty() {
+                    row(None, "death shockwaves and last attackers", format!("{:?}", self.death_rings.rec()));
+                }
                 if !self.automatic_specials.is_empty() {
                     row(None, "automatic special weapon schedule (hash)", block("automatic specials", &|h| self.automatic_specials.hash_into(h)));
                 }
@@ -709,6 +718,23 @@ mod tests {
         after.autonomy.set_for_test(id, [2, 0]);
         assert_eq!(before.section_digests().differing(&after.section_digests()), ["combat"]);
         assert_ne!(before.digest(), after.digest());
+    }
+
+    /// What a retreat and the stuck-order watch remember for later orders is in the combat section; without any of it
+    /// a world hashes as before.
+    #[test]
+    fn given_up_yards_and_enemies_and_own_picks_are_in_the_combat_section() {
+        let ids: Vec<EntityId> = sim().units.iter().map(|u| u.id).collect();
+        let (a, b) = (ids[0], ids[1]);
+        let cases: [fn(&mut Sim, EntityId, EntityId); 3] = [
+            |s, a, b| assert!(s.repairs.restore_unreached(vec![(a, b, v(3, 4), 7)], &s.units)),
+            |s, a, b| s.watchdog.give_up_for_test(a, b, v(3, 4)),
+            |s, a, b| s.watchdog.picked(a, b),
+        ];
+        for (i, case) in cases.into_iter().enumerate() {
+            let (sections, _) = effect(|s| case(s, a, b));
+            assert_eq!(sections, ["combat"], "case {i}");
+        }
     }
 
     #[test]
