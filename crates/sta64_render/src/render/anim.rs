@@ -624,13 +624,14 @@ pub fn assign_gates(
     scenery: Query<&SceneryTracks>,
     fresh: Query<(Entity, &crate::render::appearance::ModelNode), UngatedAmbient>,
 ) {
+    // `try_insert`: a unit drawn anew (`units::sync_units`) or gone takes its parts with it in the same frame.
     for (e, node) in &fresh {
         let Ok(id) = roots.get(node.root).map(|id| id.0) else {
             // No sim unit: scenery by its own class, anything else (the model viewer, effects) loops.
             let mut ec = commands.entity(e);
-            ec.insert(GateChecked);
+            ec.try_insert(GateChecked);
             if let Some(gate) = scenery.get(node.root).ok().and_then(|s| ambient_gate(s.mode, false, s.rests)) {
-                ec.insert(gate);
+                ec.try_insert(gate);
             }
             continue;
         };
@@ -639,13 +640,13 @@ pub fn assign_gates(
         let caps = Caps::of(def, &c.0);
         let rests = rules::idle_tracks_rest(c.0.profile(), &def.class.0);
         let mut ec = commands.entity(e);
-        ec.insert(GateChecked);
+        ec.try_insert(GateChecked);
         if def.animates_builds(c.0.profile()) {
-            ec.insert(AmbientGate::Yard(YardPlayback::new(c.0.profile())));
+            ec.try_insert(AmbientGate::Yard(YardPlayback::new(c.0.profile())));
         } else if def.animates_repair(c.0.profile()) {
-            ec.insert(AmbientGate::Repair { playback: RepairPlayback::default(), mode: caps.mode, started: None, rests });
+            ec.try_insert(AmbientGate::Repair { playback: RepairPlayback::default(), mode: caps.mode, started: None, rests });
         } else if let Some(g) = ambient_gate(caps.mode, caps.transfer || rules::docks_freighters(c.0.profile(), &def.class.0), rests) {
-            ec.insert(g);
+            ec.try_insert(g);
         }
     }
 }
