@@ -1,4 +1,4 @@
-# PR #0: A black hole's model is drawn at its scaleSize
+# PR #3003: A black hole's model is drawn at its scaleSize
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
