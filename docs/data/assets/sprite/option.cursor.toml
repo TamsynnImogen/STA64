@@ -4,5 +4,5 @@ code = ["crates/a2fmt/src/spr.rs", "crates/sta64_ui/src/ui/cursor.rs"]
 
 [support]
 status = "partial"
-note = "Cursors are found by name; the option and the size check of Armada I are not used."
+note = "Cursors are found by name and the option is not used. The original draws a picture with the option cut out at half alpha and untinted, and refuses the line when the sprite is far wider than its reference."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -4,5 +4,5 @@ code = ["crates/sta64_render/src/render/gui_sprites.rs"]
 
 [support]
 status = "partial"
-note = "Read in that order in every game, with a key for mods to turn it round. The table for a race without one of its own was not compared. Inferred for Armada I."
+note = "Read in that order in every game, with a key for mods to turn it round. Which of the two wins when both define a name is being checked again. A race that names no table gets none; the original then reads a default table. Inferred for Armada I."
 verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
