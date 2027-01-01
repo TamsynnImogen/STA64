@@ -42,7 +42,7 @@ use super::report::{Report, Tab};
 use super::{Action, Dialog, LogRoot};
 use crate::shared::i18n::{Strings, tr};
 use crate::render::sprite_font::{SpriteTextStyle, sprite_text_styled};
-use crate::ui::theme::{FitWidth, Theme, font_role};
+use crate::ui::theme::{Theme, font_role};
 use crate::shared::widgets::{UiButton, WidgetState};
 
 /// The shell canvas the log is laid out on, in pixels: the Armada II family's 800x600, and Roots'
@@ -77,8 +77,6 @@ impl Metrics {
 
 /// Characters of the seat name a player button shows (read from the executable, static).
 const NAME_CHARS: usize = 15;
-/// Canvas pixels kept clear between a player button's text and the race icon.
-const ICON_GAP: f32 = 2.0;
 /// Text lines of the table cells and entry lists, in canvas pixels (INTERIM: the engine's label
 /// fonts are not established).
 const LINE: f32 = 16.0;
@@ -106,14 +104,6 @@ pub(super) fn player_text(name: &str, team: &str, winner: Option<&str>) -> Strin
         Some(label) => format!("{name}\n{team} {label}"),
         None => format!("{name}\n{team}"),
     }
-}
-
-/// The room for a player button's text, in canvas pixels: from its inset to the race icon, or to the same inset at
-/// the right edge without one. The engine writes in a narrow face (read from the executable, static); the fonts STA64
-/// draws with are wider, so a line that would reach the icon is drawn smaller (STA64's own).
-pub(super) fn text_room(metrics: Metrics, button_width: f32, icon: bool) -> f32 {
-    let end = if icon { metrics.icon[0].min(button_width) } else { button_width };
-    (end - metrics.text_inset.x - if icon { ICON_GAP } else { metrics.text_inset.x }).max(0.0)
 }
 
 /// The files tried for a layout path, in order: a Fleet Operations hook tries the `.png` of the same
@@ -355,16 +345,8 @@ pub(super) fn draw(commands: &mut Commands, report: &Report, dialog: &Dialog, cl
                 let mut node = w.spawn((at(r, Vec2::ZERO, k), UiButton, WidgetState::Normal, Action::Seat(*id)));
                 if let Some((handle, _)) = button { node.insert(image(handle)); }
                 node.with_children(|b| {
-                    let room = text_room(metrics, r.w as f32, icon.is_some());
-                    b.spawn((Node { position_type: PositionType::Absolute, left: px(metrics.text_inset.x * k), top: px(metrics.text_inset.y * k),
-                        width: px(room * k), flex_direction: FlexDirection::Column, ..default() }, Pickable::IGNORE))
-                        .with_children(|b| {
-                            for line in label.lines() {
-                                b.spawn((FitWidth, Node::default(), Pickable::IGNORE)).with_children(|b| {
-                                    b.spawn(sprite_text_styled(line, font, button_colour, SpriteTextStyle::role(font_role(f.theme, font))));
-                                });
-                            }
-                        });
+                    b.spawn((Node { position_type: PositionType::Absolute, left: px(metrics.text_inset.x * k), top: px(metrics.text_inset.y * k), ..default() }, Pickable::IGNORE))
+                        .with_children(|b| { b.spawn(text(f, label.clone(), font, button_colour, false)); });
                     if let Some((handle, _)) = icon {
                         let [x, y, w, h] = metrics.icon;
                         b.spawn((image(handle), Pickable::IGNORE, Node { position_type: PositionType::Absolute, left: px(x * k), top: px(y * k), width: px(w * k), height: px(h * k), ..default() }));

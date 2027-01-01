@@ -113,8 +113,7 @@ pub(super) fn bounded_list(theme: &Theme, rows: &[&str], picked: Option<usize>, 
             width: if fill { Val::Percent(100.0) } else { Val::Auto },
             height: if fill { limit } else { Val::Auto },
             max_height: limit,
-            // A row's text that is still too wide at its smallest size ends at the list's edge.
-            overflow: Overflow { x: OverflowAxis::Clip, y: OverflowAxis::Scroll },
+            overflow: Overflow::scroll_y(),
             ..default()
         },
         ScrollPosition(Vec2::new(0.0, scroll)),

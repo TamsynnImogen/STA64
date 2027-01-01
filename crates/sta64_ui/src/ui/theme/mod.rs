@@ -46,8 +46,7 @@ impl Plugin for ThemePlugin {
             .add_observer(systems::on_press)
             .add_observer(systems::on_release)
             .add_observer(systems::on_click)
-            .add_systems(Update, (systems::drive_sliders, systems::paint_widgets.in_set(WidgetPaint), systems::fill_bars).chain().in_set(GameSet::Ui))
-            .add_systems(Update, systems::fit_width.in_set(GameSet::Ui));
+            .add_systems(Update, (systems::drive_sliders, systems::paint_widgets.in_set(WidgetPaint), systems::fill_bars).chain().in_set(GameSet::Ui));
     }
 }
 

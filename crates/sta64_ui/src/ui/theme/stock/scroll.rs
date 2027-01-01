@@ -52,13 +52,13 @@ pub fn scroll_list(theme: &Theme, items: &[&str], selected: Option<usize>, rows:
         .map(|(i, s)| {
             (
                 ListItem(i),
-                crate::ui::theme::FitWidth,
                 WidgetState::Normal,
                 Node {
                     height: Val::Px(h),
                     flex_shrink: 0.0,
                     padding: UiRect::axes(Val::Px(theme.pad), Val::Px(2.0)),
                     align_items: AlignItems::Center,
+                    overflow: Overflow::clip_x(),
                     ..default()
                 },
                 BackgroundColor(if selected == Some(i) { theme.row_sel } else { Color::NONE }),
@@ -90,7 +90,7 @@ pub fn scroll_list(theme: &Theme, items: &[&str], selected: Option<usize>, rows:
             flex_direction: FlexDirection::Column,
             flex_shrink: 0.0,
             height: Val::Px(h * shown as f32),
-            overflow: Overflow { x: OverflowAxis::Clip, y: OverflowAxis::Scroll },
+            overflow: Overflow::scroll_y(),
             ..default()
         },
         BackgroundColor(theme.track),

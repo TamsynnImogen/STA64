@@ -2,4 +2,4 @@
 "sta64": patch
 ---
 
-Long lines in the menus' lists (maps with a goal, missions) no longer run out of the list: they are drawn smaller, and cut at the edge when even that is too wide. In the Admiral's Log of the Armada II family the winner's word no longer runs under the race icon.
+Long lines in the menus' lists (maps with a goal, missions) no longer run over the picture beside the list: they end at the list's edge.
