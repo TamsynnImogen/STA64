@@ -132,7 +132,7 @@ impl Hook {
     /// One run (a normal one, or `forced`), up to its end; the state it ended in.
     pub(super) fn run(&mut self, forced: bool) -> ConversionState {
         let before = self.app.world().resource::<ConversionState>().runs;
-        self.app.world_mut().write_message(StartConversion { install_root: self.root.clone(), active_mod: None, forced, replace_edited: false });
+        self.app.world_mut().write_message(StartConversion { install_root: self.root.clone(), active_mod: None, forced, replace_edited: false, only: Vec::new() });
         for _ in 0..100_000_000u64 {
             self.app.update();
             let s = self.app.world().resource::<ConversionState>();
@@ -196,7 +196,7 @@ fn assert_every_waiting_mission_has_an_outcome(game: &str, waiting: &[(String, u
         if still.contains(&(campaign.clone(), *index)) {
             assert!(after.conversion_failure(m, &state.failures).is_some_and(|f| !f.trim().is_empty()), "{game}: waiting mission #{n} neither converted nor failed with a reason");
         } else {
-            assert!(after.is_experimental(m), "{game}: waiting mission #{n} is converted but not marked");
+            assert!(after.is_converted(m), "{game}: waiting mission #{n} is converted but not marked");
         }
     }
 }
@@ -241,7 +241,7 @@ fn scenario(game: &str, root: &Path) {
     // the campaigns after the run: every waiting mission is converted or failed with a reason
     let (vfs, cs1) = load(root, Some(&conv), &store);
     assert_every_waiting_mission_has_an_outcome(game, &waiting, &cs1, &s1);
-    assert!(cs1.convertible && !cs1.experimental.is_empty(), "{game}: converted missions are marked");
+    assert!(cs1.convertible && !cs1.converted.is_empty(), "{game}: converted missions are marked");
 
     // the old-key folder is untouched
     assert_eq!(std::fs::read(old.join("missions/left_by_an_earlier_version.lua")).unwrap(), b"-- not ours\n", "{game}: the old-key folder is left alone");

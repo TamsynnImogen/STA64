@@ -291,7 +291,7 @@ fn a1_sprite_button(
     let state = if act.is_some() { WidgetState::Normal } else { WidgetState::Disabled };
     let mut entity = p.spawn((
         Placed(slot), MainMenuButton, PictureCard, UiButton, state, BackgroundColor(Color::NONE),
-        crate::frontend::shell_art::A1SpriteButton(stems),
+        crate::frontend::shell_art::ShellSpriteButton(stems),
         Node {
             position_type: PositionType::Absolute,
             left: Val::Px(r.min.x),

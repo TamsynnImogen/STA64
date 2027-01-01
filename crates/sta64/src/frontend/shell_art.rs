@@ -84,8 +84,15 @@ pub(crate) const A1_BTN_CREDITS: [&str; 3] = ["bitmaps/ms/mscredit1", "bitmaps/m
 pub(crate) const A1_BTN_INTRO: [&str; 3] = ["bitmaps/ms/msintro1", "bitmaps/ms/msintro2", "bitmaps/ms/msintro3"];
 pub(crate) const A1_BTN_SP_PREV: [&str; 3] = ["bitmaps/sp/spprev1", "bitmaps/sp/spprev2", "bitmaps/sp/spprev3"];
 pub(crate) const A1_BTN_SP_LOAD: [&str; 3] = ["bitmaps/sp/spload1", "bitmaps/sp/spload2", "bitmaps/sp/spload3"];
-pub(crate) const A1_BTN_SP_OK: [&str; 3] = ["bitmaps/sp/spok1", "bitmaps/sp/spok2", "bitmaps/sp/spok3"];
-pub(crate) const A1_BTN_SP_GAME: [&str; 3] = ["bitmaps/sp/spgame1", "bitmaps/sp/spgame2", "bitmaps/sp/spgame3"];
+// The mission list's buttons and rows: normal, pointed at, pressed. Armada I numbers the pointed-at
+// picture 3 and the pressed one 2 here (executable, static).
+pub(crate) const A1_BTN_SP_OK: [&str; 3] = ["bitmaps/sp/spok1", "bitmaps/sp/spok3", "bitmaps/sp/spok2"];
+pub(crate) const A1_BTN_SP_GAME: [&str; 3] = ["bitmaps/sp/spgame1", "bitmaps/sp/spgame3", "bitmaps/sp/spgame2"];
+/// Armada I's mission list draws its heading from a picture (executable, static).
+pub(crate) const A1_SP_SELECT: &str = "bitmaps/sp/spselect";
+/// A row of the Armada II mission list: one picture when idle, one when pointed at or chosen
+/// (executable, static). The Fleet Operations family's installs carry the same files.
+pub(crate) const A2_MISSION_ROW: [&str; 3] = ["bitmaps/missionselect/missionfield", "bitmaps/missionselect/missionfieldh", "bitmaps/missionselect/missionfieldh"];
 pub(crate) const STOCK_A2_MISSION_LIST_PICTURE: &str = "bitmaps/missionselect/missionselectbg";
 pub(crate) const SETUP_PICTURE: &str = "bitmaps/multisetup/instactionbkg";
 // Armada II's Advanced dialog loads a separate panel over Game Setup (executable, static).
@@ -217,9 +224,19 @@ pub(crate) struct A2HoverBikOverlay;
 #[derive(Component)]
 pub(crate) struct A2SingleEmblemOverlay;
 
-/// Armada I graphical 3-state button (`[normal, hover, pressed]` bitmap stems; executable, static).
+/// A button drawn from three pictures of the install (`[normal, hover, pressed]` stems), as Armada I
+/// draws its shell buttons and both stock games the rows of their mission list (executable, static).
 #[derive(Component, Clone, Copy, Debug)]
-pub(crate) struct A1SpriteButton(pub [&'static str; 3]);
+pub(crate) struct ShellSpriteButton(pub [&'static str; 3]);
+
+/// A [`ShellSpriteButton`] kept in its pressed picture: the chosen row of a mission list.
+#[derive(Component, Clone, Copy, Debug)]
+pub(crate) struct SpriteHeld;
+
+/// What a [`ShellSpriteButton`] is filled with where the install has no picture for it, so a label
+/// in the pictures' dark ink stays readable.
+#[derive(Component, Clone, Copy, Debug)]
+pub(crate) struct SpriteFallbackFill(pub Color);
 
 /// The strip across the stock Armada II main picture's logo where the flare movie plays.
 #[derive(Component)]
@@ -580,6 +597,11 @@ pub(crate) fn load_art(
             art.extras.entry(stem).or_insert_with(|| load_extra(&mounted.0, stem, &mut images));
         }
     }
+    if screen == Screen::Missions && style != ShellStyle::Armada1 {
+        for stem in [A2_MISSION_ROW[0], A2_MISSION_ROW[1]] {
+            art.extras.entry(stem).or_insert_with(|| load_extra(&mounted.0, stem, &mut images));
+        }
+    }
     if style == ShellStyle::Armada1 {
         let stems: &[&str] = match screen {
             Screen::Main => &[
@@ -603,6 +625,7 @@ pub(crate) fn load_art(
                 A1_SP_FED_HOVER, A1_SP_KLING_HOVER, A1_SP_ROM_HOVER, A1_SP_BORG_HOVER, A1_SP_OMEGA_HOVER,
                 A1_BTN_SP_OK[0], A1_BTN_SP_OK[1], A1_BTN_SP_OK[2],
                 A1_BTN_SP_GAME[0], A1_BTN_SP_GAME[1], A1_BTN_SP_GAME[2],
+                A1_SP_SELECT,
             ],
             _ => &[],
         };
@@ -1196,22 +1219,30 @@ pub(crate) fn stop_a2_hover_biks(
     }
 }
 
-/// Paint Armada I graphical 3-state bitmap buttons (`*1`/`*2`/`*3.bmp`).
-pub(crate) fn paint_a1_sprite_buttons(
+/// Paint the buttons that are drawn from three pictures of the install ([`ShellSpriteButton`]).
+/// A style that did not load a button's pictures leaves it to the kit, or to its fallback fill.
+/// Runs after the kit has coloured its widgets, so the picture stands on a clear ground.
+#[allow(clippy::type_complexity)]
+pub(crate) fn paint_sprite_buttons(
     mut commands: Commands,
     art: Res<ShellArt>,
-    mut buttons: Query<(Entity, &WidgetState, &A1SpriteButton, Option<&mut ImageNode>, &mut BackgroundColor)>,
+    mut buttons: Query<(Entity, Option<&WidgetState>, &ShellSpriteButton, Option<&mut ImageNode>, &mut BackgroundColor, Has<SpriteHeld>, Option<&SpriteFallbackFill>)>,
 ) {
-    if !art.enabled || art.style != ShellStyle::Armada1 {
-        return;
-    }
-    for (entity, state, A1SpriteButton(stems), current, mut bg) in &mut buttons {
+    for (entity, state, ShellSpriteButton(stems), current, mut bg, held, fallback) in &mut buttons {
         let idx = match state {
-            WidgetState::Normal | WidgetState::Disabled => 0,
-            WidgetState::Hovered => 1,
-            WidgetState::Pressed => 2,
+            _ if held => 2,
+            None | Some(WidgetState::Normal | WidgetState::Disabled) => 0,
+            Some(WidgetState::Hovered) => 1,
+            Some(WidgetState::Pressed) => 2,
         };
-        let Some(handle) = art.extras.get(stems[idx]).and_then(Option::as_ref).or_else(|| art.extras.get(stems[0]).and_then(Option::as_ref)) else {
+        let picture = |i: usize| art.extras.get(stems[i]).and_then(Option::as_ref);
+        let Some(handle) = Some(()).filter(|()| art.enabled).and_then(|()| picture(idx).or_else(|| picture(0))) else {
+            if let Some(SpriteFallbackFill(fill)) = fallback {
+                let fill = if idx == 0 { *fill } else { fill.lighter(0.12) };
+                if bg.0 != fill {
+                    bg.0 = fill;
+                }
+            }
             continue;
         };
         // Armada I graphical buttons bake the nebula/frame background into the bitmap; keep
@@ -1272,7 +1303,7 @@ type ShellButtons = (
     Or<(With<UiButton>, With<ShellButton>)>,
     Without<GuiButton>,
     Without<crate::frontend::screens::stock::PictureCard>,
-    Without<A1SpriteButton>,
+    Without<ShellSpriteButton>,
 );
 
 /// Paint the existing native button entities, leaving labels and input states
