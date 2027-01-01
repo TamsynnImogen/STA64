@@ -25,7 +25,8 @@
 //!   **not measured** either, and so is how the original moves the camera.
 //! - **Armada II's window does not use these rules** (they were taken for Armada I's): with content of the Armada II
 //!   family (Armada II, Fleet Operations, Roots) its subject choice and framing are the shot director's ([`a2`],
-//!   `render::shot_director`, read from the executable, static, nothing measured). Everything else here (the camera pair, the picture, the layers, the gates) is shared.
+//!   `render::shot_director`, read from the executable, static, nothing measured). Everything else here (the camera pair, the picture, the layers, the gates) is shared,
+//!   but for the scene camera's clip planes ([`window_projection`]).
 //! - Selection rings, hull and shield bars (the [`Overlay`] pieces), the strategic view's height bars (gizmos)
 //!   and the map grid (`render::map_grid`) are on [`OVERLAY_LAYER`], which only the main camera draws: seen in
 //!   one frame that the original's window has none of them.
@@ -351,6 +352,15 @@ fn subject(candidates: Res<ActionCandidates>, entities: Option<Res<SimEntities>>
     }
 }
 
+/// The projection of the window's scene camera under the shot director: `base` with the far plane the engine sets on the
+/// window's camera and the near plane of `ART_CFG.h`, when it has one (read from the executable, static). The sky and the
+/// fog layers keep `base`: the window's own cameras draw them apart.
+fn window_projection(base: &Projection, far: f32, near: Option<f32>) -> Projection {
+    let Projection::Perspective(base) = base else { return base.clone() };
+    let near = near.unwrap_or(base.near);
+    Projection::Perspective(PerspectiveProjection { far, near, near_clip_plane: Vec4::new(0.0, 0.0, -1.0, -near), ..base.clone() })
+}
+
 /// Keep the camera pair while the match runs, switched on only while the HUD shows the picture, and aim it at the subject.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn sync_cameras(
@@ -367,7 +377,7 @@ fn sync_cameras(
     bench: Option<Res<ActionBench>>,
     menu: Option<Res<crate::shared::run::InGameMenu>>,
     movie: Option<Res<crate::shared::run::PanelMovie>>,
-    (content, a2_state): (Option<Res<ContentRes>>, Option<Res<a2::A2State>>),
+    (content, a2_state, limits): (Option<Res<ContentRes>>, Option<Res<a2::A2State>>, Option<Res<crate::render::cull::CullParams>>),
 ) {
     // Only while the picture can be seen: a hidden match UI (loading, a cineractive) costs no passes.
     // Not drawn while the in-game menu is over it or a mission clip plays in the panel: nobody sees it.
@@ -405,8 +415,8 @@ fn sync_cameras(
     let target = subject.0.and_then(|id| entities.as_ref()?.0.get(&id)).and_then(|&e| bodies.get(e).ok());
     // Armada II family: the shot director's pose (none until it has a shot: the camera keeps its last one);
     // otherwise the Armada I window's fixed oblique frame.
-    let a2_on = content.is_some_and(|c| rules::runs_the_shot_director(c.0.profile()));
-    let mut pose = if a2_on {
+    let director = content.and_then(|c| rules::shot_director(c.0.profile()));
+    let mut pose = if director.is_some() {
         a2_state.and_then(|s| s.pose)
     } else {
         target.map(|(gt, radius)| frame(gt.translation(), radius.map_or(20.0, |r| r.0)))
@@ -423,6 +433,8 @@ fn sync_cameras(
             Projection::Perspective(p) => Projection::Perspective(PerspectiveProjection { fov: FOV, ..p.clone() }),
             other => other.clone(),
         };
+        let near = limits.and_then(|l| l.cinematic_near);
+        let scene_projection = director.map_or_else(|| projection.clone(), |rules| window_projection(&projection, rules.far_plane, near));
         let eye = pose.unwrap_or_else(|| Transform::from_translation(main_tf.translation()));
         commands.spawn((
             MatchEntity,
@@ -435,7 +447,7 @@ fn sync_cameras(
             bevy::core_pipeline::tonemapping::DebandDither::Disabled,
             Camera { order: -8, clear_color: ClearColorConfig::None, ..default() },
             RenderTarget::from(view.image.clone()),
-            projection.clone(),
+            scene_projection,
             eye,
             GlobalTransform::from(eye),
         ));
@@ -628,6 +640,39 @@ mod tests {
         app.insert_resource(PanelMovie(false));
         app.update();
         assert_eq!(active(&mut app), [true, true, true], "the clip is over: the picture runs again");
+    }
+
+    /// Armada II's window sees no farther than the engine's far plane for it, whatever the map camera sees; its sky and
+    /// ground cameras, and the whole of Armada I's window, keep the map camera's planes.
+    #[test]
+    fn the_shot_directors_scene_camera_has_the_windows_own_clip_planes() {
+        use crate::render::cull::CullParams;
+        use sta_content::{ContentBuilder, Profile};
+        let far = crate::shared::camera::SCENE_FAR;
+        for (profile, want) in [(Profile::Sta2Classic, (10.0, 1000.0)), (Profile::Fo4, (10.0, 1000.0)), (Profile::Sta1Classic, (1.0, far))] {
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins)
+                .init_resource::<Assets<Image>>()
+                .init_resource::<ActionSubject>()
+                .insert_resource(CullParams { cinematic_near: Some(10.0), ..Default::default() })
+                .insert_resource(ContentRes(std::sync::Arc::new(ContentBuilder::default().profile(profile).build().unwrap())))
+                .insert_resource(ActionView { image: Handle::default() })
+                .add_systems(Update, sync_cameras);
+            let map = Projection::Perspective(PerspectiveProjection { near: 1.0, far, ..default() });
+            app.world_mut().spawn((Camera3d::default(), Transform::default(), GlobalTransform::default(), map));
+            app.world_mut().spawn((ActionPicture, ComputedNode { size: Vec2::new(200.0, 100.0), ..default() }, InheritedVisibility::VISIBLE));
+            app.update();
+            let mut cams = app.world_mut().query_filtered::<(&Camera, &Projection), Or<(With<ActionCamera>, With<ActionSky>)>>();
+            let mut planes: Vec<(isize, (f32, f32))> = cams
+                .iter(app.world())
+                .map(|(c, p)| match p {
+                    Projection::Perspective(p) => (c.order, (p.near, p.far)),
+                    _ => panic!("a perspective camera"),
+                })
+                .collect();
+            planes.sort_by_key(|p| p.0);
+            assert_eq!(planes, vec![(-10, (1.0, far)), (-9, (1.0, far)), (-8, want)], "{profile:?}");
+        }
     }
 
     #[test]

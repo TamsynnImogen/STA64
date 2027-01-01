@@ -118,9 +118,10 @@ craft held while it is dying goes that much later.
   warns and uses half of `waveArc`.
 - **Repulsion field** (`rfield` ordnance, every game). A craft it hits is
   pushed away from the shooter by the ordnance's `repulsionForce`; stations are
-  not pushed. The push belongs to the ordnance, so any launcher class that fires
-  it pushes: a `cannon` hits at once, a `launcher` flies the ordnance to its
-  target first.
+  not pushed, and in the Armada II family take no damage from it either. The
+  push belongs to the ordnance, so any launcher class that fires it pushes: a
+  `cannon` hits at once, a `launcher` (and in Fleet Operations 4 and Roots a
+  `cannonimp`) flies the ordnance to its target first.
 - **Tractor beam** (every game). `targetRange` is read only by the holding,
   tech assimilation and tractor beam classes, and only the tractor beam uses
   it: each tick it pulls the target towards the owner, in three dimensions, by
@@ -928,7 +929,12 @@ and a second hit does nothing while one is running. In the Armada II family
   back to their places.
 
 Panels bounce off the window edges and off each other, and their buttons keep
-working. Under `sta1classic` the command buttons trade places instead; the
+working. The panels that move are the cinematic view, the minimap, the ship
+display, the command palette, the button panel, the resource panel and the
+replay panel (`cinematicPanelArea`, `minimapPanelArea`, `infoPanelArea`,
+`buttonPanelArea`, `resourcePanelArea`, `replayPanelArea`). The communication,
+objectives, message and pause windows, and any other panel a GUI cfg adds,
+stay where they are. Under `sta1classic` the command buttons trade places instead; the
 four keys are read there but do nothing yet.
 
 ```ini

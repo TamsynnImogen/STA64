@@ -39,8 +39,8 @@
 //!
 //! Not modelled yet: the colonize tilt (a Borg colony ship turns its top or
 //! bottom toward the planet and shoots or beams only once it does), facing the repair point on a guided repair (guided repairs
-//! move the craft themselves), the leading side for weapon arcs and other
-//! facing queries, and the combat set's linear keys (STA64 has no Armada II
+//! move the craft themselves), the leading side ([`leading_side`], which the
+//! weapon arcs take) for the other facing queries, and the combat set's linear keys (STA64 has no Armada II
 //! dogfight maneuvers, so the craft always flies its first set).
 
 use serde::{Deserialize, Serialize};
@@ -211,6 +211,24 @@ fn facing_for(travel: (Fixed, Fixed), side: u8) -> (Fixed, Fixed) {
         h = (h.1, -h.0);
     }
     h
+}
+
+/// The facing the engine answers for `u` when a rule asks which way it faces (a restricted fire arc): the side it leads
+/// with, its heading turned by the quarter turns of [`State::side`]. Every other craft, and one that has not moved yet,
+/// answers its heading.
+pub(crate) fn leading_side(u: &Unit) -> (Fixed, Fixed) {
+    let mut h = u.heading;
+    for _ in 0..u.borg.map_or(0, |s| s.side) {
+        // The turn [`facing_for`] takes back.
+        h = (-h.1, h.0);
+    }
+    h
+}
+
+/// The state of `u` at rest with a destination along `travel`.
+#[cfg(test)]
+pub(crate) fn bound_for(u: &Unit, travel: (Fixed, Fixed)) -> State {
+    State { side: nearest_side(u.heading, travel), ..State::at_rest(u) }
 }
 
 /// The horizontal unit vector of `v`, `None` when it has no horizontal part.
