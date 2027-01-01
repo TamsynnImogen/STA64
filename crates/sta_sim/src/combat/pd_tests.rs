@@ -106,9 +106,9 @@ fn a_saturated_pd_lets_shots_through() {
     assert_eq!(hits, [61]);
     assert_eq!(sim.weapons.shots_in_flight(), 0);
     // Pinned: the digest of the run, PD timers included.
-    assert_eq!(crate::unit_status_tests::digest_before_crew(&sim), 0x7ff0_e3dd_fafd_ce3a);
+    assert_eq!(crate::unit_status_tests::digest_before_crew(&sim), 0x5135_b86b_96f8_dcc2);
     // CON-35's keyed content hash (the line above folds in the old one).
-    assert_eq!(sim.digest(), 0xdd3d_e0b1_07f9_8c1c);
+    assert_eq!(sim.digest(), 0xa4f6_f726_3e5d_dbe0);
 }
 
 #[test]

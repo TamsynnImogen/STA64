@@ -13,7 +13,8 @@
 //! | `rng` | the sim generator |
 //!
 //! Every part of the state [`Sim::digest`] covers is in exactly one section,
-//! so the full digest differs only if some section does. `Sim::digest` hashes
+//! so the full digest differs only if some section does, and it covers all that the sections do: it is the one
+//! peers compare each turn, the sections only say where. `Sim::digest` hashes
 //! the AI seats (once any exist) beside the players, as the roster does. A
 //! system added to the digest picks its section here (the exhaustive `Entity` destructuring below breaks
 //! the build when an entity field is added without one).
