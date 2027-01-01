@@ -1267,7 +1267,7 @@ keyed atlas 0 0 2 1
             let data = root.join("Data");
             fs::create_dir_all(data.join("sprites")).unwrap();
             fs::create_dir_all(data.join("textures/rgb")).unwrap();
-            fs::write(data.join("manifest.toml"), format!("profile = \"{profile}\"\n")).unwrap();
+            fs::write(data.join("manifest.toml"), format!("[mod]\nid = \"art\"\nname = \"Art\"\nversion = \"1.0.0\"\nprofile = \"{profile}\"\n")).unwrap();
             fs::write(data.join("sprites/gui_global.spr"), b"sprite_table\n@referenceWidth=4\n@referenceHeight=4\n@tmaterial=interface\nsoft page 0 0 2 2\n\
                 @tmaterial=font\nletters page 0 0 2 2\n@tmaterial=nofilter\nhard page 0 0 2 2\n").unwrap();
             let mut tga = vec![0u8; 18];
