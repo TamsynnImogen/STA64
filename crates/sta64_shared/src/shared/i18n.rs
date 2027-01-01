@@ -188,6 +188,11 @@ impl Strings {
         self.labels.get_in(section, key).first().map(String::as_str)
     }
 
+    /// Whether the mounted label.map leaves a caption of a section blank on purpose: nothing is to be drawn.
+    pub fn section_label_is_blank(&self, section: &str, key: &str) -> bool {
+        self.labels.is_blank_in(section, key)
+    }
+
     /// Makes this the table [`tr`] reads.
     pub fn activate(&self) {
         if let Ok(mut g) = active().write() {

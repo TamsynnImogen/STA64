@@ -39,6 +39,7 @@ pub mod order;
 pub mod sta;
 pub mod sta_sign;
 pub mod sta_write;
+pub mod text;
 pub mod zfs;
 
 #[derive(Debug, thiserror::Error)]
@@ -637,7 +638,7 @@ fn walk_chain(data: &Path, name: &str, stop_at_standalone: bool) -> Result<Vec<C
             directly_under(&mods, &dir).map_err(|target| VfsError::ModOutsideMods { name: n.clone(), asked_by: asked_by.clone(), target })?;
         }
         asked_by = format!("(the ParentMod of mod {n:?})");
-        let ini = mod_info_bytes(&dir)?.map(|b| mods::Ini::parse(&String::from_utf8_lossy(&b))).unwrap_or_default();
+        let ini = mod_info_bytes(&dir)?.map(|b| mods::Ini::parse(&text::decode_text(&b))).unwrap_or_default();
         let parent = ini.get("mod", "ParentMod").map(str::trim).filter(|p| !p.is_empty()).map(str::to_owned);
         // `standalone` in info.ini, or a manifest that says `kind = "standalone"` (D4).
         let manifest_standalone = manifest::manifest_text(&dir)

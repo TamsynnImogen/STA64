@@ -35,6 +35,8 @@ pub mod graphics;
 pub mod options;
 pub mod shell_art;
 pub mod shell_layout;
+#[cfg(test)]
+mod page_surround_tests;
 pub mod stock_tooltip;
 pub mod tooltip_frame;
 

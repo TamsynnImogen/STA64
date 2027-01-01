@@ -338,7 +338,8 @@ pub(crate) fn stock_tip_box(
     let stock = stock_tip(profile.as_deref(), fonts.as_deref(), canvas.as_deref());
     let canvas = canvas.as_deref().filter(|_| stock);
     let block = canvas.zip(fonts.as_deref()).and_then(|(c, f)| measure(f, c, px, &words.0.text));
-    let (Some(canvas), Some(block)) = (canvas.and_then(|c| c.0), block) else {
+    let canvas = canvas.and_then(|c| c.0);
+    let (Some(canvas), Some(block)) = (canvas, block) else {
         if active.0 {
             active.0 = false;
             let mut node = Node::clone(&boxed);
@@ -349,7 +350,12 @@ pub(crate) fn stock_tip_box(
             node.max_width = Val::Px(theme.text_size * 20.0);
             set(&mut *boxed, node);
         }
-        set(&mut words.1, tip_style(&theme));
+        // A text with a letter the stock font lacks is placed plainly, but is still the stock look's: it keeps its marks.
+        let plain = match canvas {
+            Some(_) => SpriteTextStyle { underline: marks.0.clone(), ..tip_style(&theme).stock_role(StockRole::Default) },
+            None => tip_style(&theme),
+        };
+        set(&mut words.1, plain);
         return;
     };
     if !active.0 {

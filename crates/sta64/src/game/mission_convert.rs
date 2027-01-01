@@ -11,7 +11,9 @@
 //!   missions, from the install and that mod only (ADR 0004 D6: the output and the cache follow the
 //!   install and the mod they were made for); an output and cache folder the converter accepts
 //!   (never inside an install, a game folder or the checkout).
-//! * A message [`StartConversion`] starts a run (`forced` ignores the cache and the stamp), a
+//! * A message [`StartConversion`] starts a run (`forced` ignores the cache and the stamp; `only`
+//!   names the missions of a run for part of the install, which is what the game asks for when the
+//!   player starts a mission: such a run neither reads nor touches the stamp), a
 //!   message [`CancelConversion`] asks the running one to stop between two missions. The run is one
 //!   `std::thread` that owns the output folder writer, the cache and the decoder and calls
 //!   `convert_install` with `prepare_first` (a cancel at the start, or a discovery fault, leaves the
@@ -33,8 +35,8 @@
 //!   (some network file systems) the run goes on unlocked, which is the command line's limit.
 //!
 //! DLLs are only read as bytes, never loaded or run (D2); converted Lua runs in the same restricted
-//! state as every script (D13). Nothing here is wired to a screen; whether a run also starts
-//! by itself is the front end's decision (LUA-15k).
+//! state as every script (D13). Nothing here is wired to a screen; when a run starts is the front
+//! end's decision (LUA-15k: when the player starts a mission, behind its loading screen).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -405,16 +407,24 @@ fn work(plan: Plan, mode: Mode, cancel: Arc<AtomicBool>, tx: Sender<Msg>, conver
 }
 
 /// What a request asks of the run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Mode {
     /// Ignore the cache and the stamp.
     forced: bool,
     /// Move the scripts the player edited aside and write the tool's in their place.
     replace_edited: bool,
+    /// Only these missions ([`StartConversion::only`]); empty: the whole install.
+    only: Vec<String>,
 }
 
+/// How long a cached conversion is kept unused, as after a whole run of the converter.
+const UNUSED_ENTRY_AGE: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 3600);
+
 fn run(plan: &Plan, mode: Mode, cancel: &AtomicBool, tx: &Sender<Msg>, converter: &ConverterFn) -> Done {
-    let Mode { forced, replace_edited } = mode;
+    let Mode { forced, replace_edited, only } = mode;
+    // A run for named missions leaves the rest of the folder as it is, so it neither reads nor
+    // writes the stamp, which speaks for a whole run: the cache answers for each mission.
+    let whole = only.is_empty();
     let _lock = match take_lock(&plan.lock_path) {
         Lock::Busy => return Done::Busy,
         other => other,
@@ -423,12 +433,16 @@ fn run(plan: &Plan, mode: Mode, cancel: &AtomicBool, tx: &Sender<Msg>, converter
     // stamp covers the base game's missions, which lie in one folder; a mod's missions come through the
     // install's mount, so a mod's run has no stamp and leans on the cache, which skips every unchanged
     // mission (its key covers the DLLs, the engine files and the converter build).
-    let inputs = plan.install.active_mod().is_none().then(|| stamp_text(plan));
+    let inputs = (whole && plan.install.active_mod().is_none()).then(|| stamp_text(plan));
     if !forced && inputs.as_deref().is_some_and(|i| stamp_matches(plan, i)) {
         return Done::Skipped;
     }
-    // From here the folder changes: no stamp stays that could skip after a stop.
-    let _ = std::fs::remove_file(&plan.stamp_path);
+    // From here the folder changes: no stamp stays that could skip after a stop. (A run for named
+    // missions rewrites a script only from the same inputs the stamp lists, or from changed ones,
+    // and then the stamp no longer matches by itself.)
+    if whole {
+        let _ = std::fs::remove_file(&plan.stamp_path);
+    }
     // A forced run goes without the cache; a cache folder that cannot be opened is converted around.
     let cache = if forced { None } else { install::open_cache(&plan.cache_dir, &plan.out_res, &plan.install, &plan.env).ok() };
     // A script the player edited is kept and reported by every run, forced or not; only an explicit
@@ -439,7 +453,7 @@ fn run(plan: &Plan, mode: Mode, cancel: &AtomicBool, tx: &Sender<Msg>, converter
         Ok(o) => o,
         Err(m) => return Done::Aborted(m),
     };
-    let opts = Options { prepare_first: true, ..Options::default() };
+    let opts = Options { prepare_first: true, only, ..Options::default() };
     let stop = || cancel.load(Ordering::Relaxed);
     // A game that no longer listens (it is closing) stops the run.
     let mut sink = |e: &ConvEvent| {
@@ -470,6 +484,17 @@ fn run(plan: &Plan, mode: Mode, cancel: &AtomicBool, tx: &Sender<Msg>, converter
             }
         }
     }
+    // The game converts one mission at a time, so the housekeeping of a whole run (cache entries of earlier
+    // converters and of missions not played for a month, files of killed runs) is done here. It goes by age
+    // alone: an entry or a file another process works with is younger.
+    if !whole && summary.completed() {
+        if let Some(c) = &cache {
+            c.prune(UNUSED_ENTRY_AGE);
+        }
+        if let Err(why) = out.tidy() {
+            warn!("mission conversion: the output folder was not tidied: {why}");
+        }
+    }
     if summary.completed()
         && let Some(inputs) = &inputs
     {
@@ -487,13 +512,17 @@ fn run(plan: &Plan, mode: Mode, cancel: &AtomicBool, tx: &Sender<Msg>, converter
 /// active mod (D6: the output and the cache follow the install and the mod). `forced`: ignore the
 /// cache and the stamp (convert again); the scripts the player edited are kept all the same.
 /// `replace_edited`: move them aside (as `<name>.old`) and write the tool's own in their place; only
-/// an explicit request says so. Answered with [`Outcome::AlreadyRunning`] while a run is going.
+/// an explicit request says so. `only`: just these missions (the names the converter gives them,
+/// compared in lower case; a name it does not know is passed over), leaving every other converted
+/// script as it is; empty: every mission of the install, replacing the earlier conversion.
+/// Answered with [`Outcome::AlreadyRunning`] while a run is going.
 #[derive(Message, Debug, Clone, PartialEq, Eq)]
 pub struct StartConversion {
     pub install_root: PathBuf,
     pub active_mod: Option<String>,
     pub forced: bool,
     pub replace_edited: bool,
+    pub only: Vec<String>,
 }
 
 /// Stop the running conversion between two missions (what was written stays).
@@ -646,7 +675,7 @@ pub(super) fn start(
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let (flag, converter) = (cancel.clone(), ctx.converter.clone());
-        let mode = Mode { forced: req.forced, replace_edited: req.replace_edited };
+        let mode = Mode { forced: req.forced, replace_edited: req.replace_edited, only: req.only.clone() };
         let spawned = std::thread::Builder::new().name("mission-convert".into()).spawn(move || work(plan, mode, flag, tx, converter));
         *state = ConversionState { runs: state.runs + 1, running: true, replacing: req.replace_edited, ..ConversionState::default() };
         match spawned {
@@ -666,7 +695,7 @@ fn cancel(mut requests: MessageReader<CancelConversion>, active: Res<ActiveRun>)
 
 /// Takes up to [`MAX_EVENTS_PER_FRAME`] worker messages into the state; a worker that is gone
 /// without having said it is done is an aborted run.
-fn drain(mut state: ResMut<ConversionState>, mut active: ResMut<ActiveRun>, mut fin: MessageWriter<ConversionFinished>) {
+pub(super) fn drain(mut state: ResMut<ConversionState>, mut active: ResMut<ActiveRun>, mut fin: MessageWriter<ConversionFinished>) {
     let Some(worker) = &mut active.0 else { return };
     let mut ended: Option<Outcome> = None;
     let mut summary: Option<Summary> = None;
@@ -743,7 +772,7 @@ impl Plugin for MissionConvertPlugin {
             .init_resource::<ConversionState>()
             .init_resource::<ActiveRun>()
             .init_resource::<ConvertContext>()
-            .add_systems(Update, (start, cancel.before_weak(crate::frontend::campaign::on_buttons), drain).chain());
+            .add_systems(Update, (start, cancel, drain).chain());
     }
 }
 
@@ -989,14 +1018,14 @@ mod tests {
         let mut app1 = app(&data, converter.clone());
         let settings = crate::shared::settings::Settings { stock_folder: stock.display().to_string(), ..Default::default() };
         app1.insert_resource(settings);
-        app1.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: Some("M".into()), forced: false, replace_edited: false });
+        app1.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: Some("M".into()), forced: false, replace_edited: false, only: Vec::new() });
         finish_run(&mut app1);
         assert_eq!(engines.lock().unwrap().clone(), vec![install::realpath(&root), stock_real.clone()], "the root first, then the stock folder");
         assert!(matches!(seen(&app1)[..], [Outcome::Completed { .. }]), "{:?}", seen(&app1));
         // without it: the abort text names the setting and where it is
         engines.lock().unwrap().clear();
         let mut app2 = app(&data, converter);
-        app2.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: Some("M".into()), forced: false, replace_edited: false });
+        app2.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: Some("M".into()), forced: false, replace_edited: false, only: Vec::new() });
         finish_run(&mut app2);
         assert!(matches!(&seen(&app2)[..], [Outcome::Aborted(m)] if m.contains("stock_folder") && m.contains(crate::ui::settings::FILE_NAME)), "{:?}", seen(&app2));
         assert_eq!(engines.lock().unwrap().len(), 1, "nothing to fall back to");
@@ -1008,7 +1037,7 @@ mod tests {
         });
         let mut app3 = app(&data, refusing);
         app3.insert_resource(crate::shared::settings::Settings { stock_folder: stock.display().to_string(), ..Default::default() });
-        app3.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: Some("M".into()), forced: false, replace_edited: false });
+        app3.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: Some("M".into()), forced: false, replace_edited: false, only: Vec::new() });
         finish_run(&mut app3);
         assert!(matches!(&seen(&app3)[..], [Outcome::Aborted(m)] if m.contains("the first reason") && m.contains("the second reason")), "{:?}", seen(&app3));
     }
@@ -1030,13 +1059,13 @@ mod tests {
             Summary::default()
         });
         let mut app = app(&data, converter.clone());
-        app.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: Some("M".into()), forced: false, replace_edited: false });
+        app.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: Some("M".into()), forced: false, replace_edited: false, only: Vec::new() });
         app.update();
         assert!(matches!(&seen(&app)[..], [Outcome::Refused(Refusal::NoEngine(_))]), "{:?}", seen(&app));
         assert!(engine.lock().unwrap().is_none(), "nothing ran");
         let settings = crate::shared::settings::Settings { stock_folder: stock.display().to_string(), ..Default::default() };
         app.insert_resource(settings);
-        app.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: Some("M".into()), forced: false, replace_edited: false });
+        app.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: Some("M".into()), forced: false, replace_edited: false, only: Vec::new() });
         finish_run(&mut app);
         assert_eq!(engine.lock().unwrap().clone(), Some(install::realpath(&stock)));
         assert!(!data.join("converted").join(format!("{}.stamp", sta_core::install_key::key(&root, Some("M")))).exists(), "a mod's run keeps no stamp");
@@ -1076,7 +1105,7 @@ mod tests {
             let settings = crate::shared::settings::Settings { stock_folder: stock.display().to_string(), ..Default::default() };
             app.insert_resource(settings);
         }
-        app.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: Some(name.clone()), forced: false, replace_edited: false });
+        app.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: Some(name.clone()), forced: false, replace_edited: false, only: Vec::new() });
         finish_run(&mut app);
         let outcome = seen(&app).pop().expect("the run ends with a message");
         match outcome {
@@ -1136,11 +1165,11 @@ mod tests {
     }
 
     fn request(app: &mut App, root: &Path, forced: bool) {
-        app.world_mut().write_message(StartConversion { install_root: root.to_path_buf(), active_mod: None, forced, replace_edited: false });
+        app.world_mut().write_message(StartConversion { install_root: root.to_path_buf(), active_mod: None, forced, replace_edited: false, only: Vec::new() });
     }
 
     fn request_replacing(app: &mut App, root: &Path) {
-        app.world_mut().write_message(StartConversion { install_root: root.to_path_buf(), active_mod: None, forced: true, replace_edited: true });
+        app.world_mut().write_message(StartConversion { install_root: root.to_path_buf(), active_mod: None, forced: true, replace_edited: true, only: Vec::new() });
     }
 
     /// Updates until the run is over (a bound on the loop, not on time).
@@ -1212,7 +1241,7 @@ mod tests {
         let (root, data) = (t.0.join("Armada"), t.0.join("data"));
         install(&root, b"junk");
         let mut app = app(&data, walks(1));
-        app.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: Some("Mod".into()), forced: false, replace_edited: false });
+        app.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: Some("Mod".into()), forced: false, replace_edited: false, only: Vec::new() });
         app.update();
         assert!(matches!(&seen(&app)[..], [Outcome::Refused(Refusal::Mod(_))]), "{:?}", seen(&app));
         assert!(!state(&app).running && !app.world().resource::<ActiveRun>().is_running());
@@ -1353,6 +1382,74 @@ mod tests {
             let _ = out.finish();
             Summary { total: 1, missions: vec![one], ..Summary::default() }
         })
+    }
+
+    /// The game's own request when the player starts a mission: the converter is asked for that
+    /// mission only, and the stamp, which speaks for a whole run, is neither used nor touched.
+    #[test]
+    fn a_run_for_named_missions_asks_for_them_only_and_neither_reads_nor_touches_the_stamp() {
+        let t = Tmp::new("only");
+        let (root, data) = (t.0.join("Armada"), t.0.join("data"));
+        install(&root, b"junk");
+        let asked: Arc<Mutex<Vec<Vec<String>>>> = Arc::default();
+        let log = asked.clone();
+        let mut app = app(
+            &data,
+            fake(move |_i, o, out, _c, _cancel, _sink| {
+                log.lock().unwrap().push(o.only.clone());
+                let _ = out.finish();
+                Summary::default()
+            }),
+        );
+        let plan = decide_with(&root, None, Some(&data), &env()).unwrap();
+        let one = |app: &mut App| {
+            app.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: None, forced: false, replace_edited: false, only: vec!["syn_one".into()] });
+            finish_run(app);
+        };
+        // no stamp yet: the run is made and leaves none
+        one(&mut app);
+        assert_eq!(*asked.lock().unwrap(), [vec!["syn_one".to_owned()]]);
+        assert!(!plan.stamp_path.exists(), "a run for one mission is not a complete run");
+        // a whole run writes its stamp; a run for one mission is made all the same and keeps it
+        request(&mut app, &root, false);
+        finish_run(&mut app);
+        assert!(plan.stamp_path.is_file());
+        let stamp = std::fs::read(&plan.stamp_path).unwrap();
+        one(&mut app);
+        assert_eq!(asked.lock().unwrap().len(), 3, "the stamp does not skip it: the cache answers for the mission");
+        assert_eq!(std::fs::read(&plan.stamp_path).unwrap(), stamp);
+        assert!(seen(&app).iter().all(|o| matches!(o, Outcome::Completed { .. })));
+    }
+
+    /// The game never makes a whole run, so a run for one mission does the housekeeping, by age alone.
+    #[test]
+    fn a_run_for_one_mission_drops_old_cache_entries_and_old_temporary_files_and_leaves_young_ones() {
+        let t = Tmp::new("tidy");
+        let (root, data) = (t.0.join("Armada"), t.0.join("data"));
+        install(&root, b"junk");
+        let plan = decide_with(&root, None, Some(&data), &env()).unwrap();
+        let missions = plan.out_dir.join("missions");
+        std::fs::create_dir_all(&missions).unwrap();
+        std::fs::create_dir_all(&plan.cache_dir).unwrap();
+        let hours = |h: u64| std::time::SystemTime::now() - std::time::Duration::from_secs(h * 3600);
+        let file = |p: PathBuf, age: u64| {
+            std::fs::write(&p, b"x").unwrap();
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(hours(age)).unwrap();
+            p
+        };
+        let old = [file(plan.cache_dir.join(format!("{}.entry", "a".repeat(64))), 31 * 24), file(missions.join(".one.lua.tmp-1-1"), 2)];
+        let young = [file(plan.cache_dir.join(format!("{}.entry", "b".repeat(64))), 24), file(missions.join(".two.lua.tmp-1-2"), 0)];
+        let mut app = app(
+            &data,
+            fake(|_i, _o, out, _c, _cancel, _sink| {
+                let _ = out.finish();
+                Summary::default()
+            }),
+        );
+        app.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: None, forced: false, replace_edited: false, only: vec!["one".into()] });
+        finish_run(&mut app);
+        assert!(old.iter().all(|p| !p.exists()), "{old:?}");
+        assert!(young.iter().all(|p| p.exists()), "another process may be using them: {young:?}");
     }
 
     #[test]
