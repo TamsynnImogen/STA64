@@ -4,6 +4,6 @@ code = ["crates/a2fmt/src/spr.rs"]
 
 [support]
 status = "parsed"
-note = "The option is read and not used."
+note = "The option is read and not used. The original puts such a sprite on a whole pixel when it draws it in the interface."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

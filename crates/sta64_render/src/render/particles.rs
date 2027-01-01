@@ -82,7 +82,8 @@ impl Template {
         // No sprite node, no emitter (the engine warns and creates none).
         let nd = table.sprite_node(e.sprite.as_deref()?)?;
         let s = table.sprite(&nd.sprite)?;
-        let rw = s.reference[0].filter(|r| *r > 0.0).unwrap_or(128.0);
+        // A table that sets no reference size has the engines' one, for particles as for everything else.
+        let rw = s.reference[0].filter(|r| *r > 0.0).unwrap_or(sta_assets::a2fmt::spr::DEFAULT_REFERENCE);
         let rh = s.reference[1].filter(|r| *r > 0.0).unwrap_or(rw);
         Some(Template {
             kind: e.emitter_type,
@@ -629,6 +630,13 @@ mod tests {
             assert_eq!(Template::new(&table, "plume").unwrap().blend, blend, "{name}");
         }
         assert_eq!(["additive", "alpha", "translucent", "alphathreshold"].map(spr_anim::sprite_blend), [SpriteBlend::Add, SpriteBlend::Alpha, SpriteBlend::Half, SpriteBlend::Cut]);
+    }
+
+    #[test]
+    fn a_particle_of_a_table_without_a_reference_size_is_cut_from_the_engines_default_one() {
+        let table = SpriteTable::parse(b"sprite_table\n@tmaterial=additive\nmist tex 0 0 64 32\n@sprite_node vapor mist const (2,2) (1,1,1) billboard\n\
+            @emitter plume\ntype=spray\nsprite=vapor\nlifespan=1\n@end_emitter\n");
+        assert_eq!(Template::new(&table, "plume").unwrap().uv, [0.0, 0.0, 0.25, 0.125]);
     }
 
     #[test]
