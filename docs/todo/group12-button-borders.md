@@ -1,6 +1,5 @@
 # Follow-ups from button borders and their ODF tints (wp/group12-button-borders, 2026-12-12)
 
-- [ ] `[A2 FO]` The minimap filter buttons draw their `<name>Border` sprite, or the shared standard border when it is absent (read from the executable, static).
 - [ ] `[A2 FO]` The comm, message and drop-player dialogs' `<name>BorderImage`: STA64 has none of these dialogs yet. (build-ready: Armada II, Fleet Operations 3.x, 4.0 and Roots: the comm, message and drop-player buttons follow the button rule with their dialog's default border (executable, static). no per-game rule needed: needs the dialogs)
 - [ ] `[A1]` The cinematic window's comm and menu buttons (`cinematicCommBorder`, `cinematicMenuBorder` and their default names): not drawn; measure which picture and tint they take.
 - [ ] `[A1]` `buttonBorder` set only in a file the weapon's ODF includes: STA64 still takes it (`weapon_border` in `crates/sta64_ui/src/ui/hud/stock/a1/control.rs`). Armada I does not inherit the parent's value (read from the executable, static), and Cedric decided on 2026-12-24 that such a weapon gets no border. Check whether an included file counts as the weapon's own ODF there, then drop the inheritance.

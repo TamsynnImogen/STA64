@@ -25,6 +25,8 @@ sta_core.workspace = true
 chrono.workspace = true
 getrandom.workspace = true
 image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 sta_testkit.workspace = true

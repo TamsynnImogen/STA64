@@ -2,6 +2,7 @@
 //! match's views and events, without adding gameplay state or commands.
 
 mod report;
+mod rules;
 mod scoring;
 mod stock;
 #[cfg(test)]
@@ -18,6 +19,7 @@ use crate::shared::ui_profile::UiProfile;
 use crate::ui::SEPARATOR;
 use crate::ui::theme::{ButtonClicked, Theme, disabled_button, kit_button, kit_text};
 use report::{Report, Tab};
+pub use report::SavedLog;
 use sta_content::admirals_log::individual::SortKey;
 
 const PAGE_ROWS: usize = 8;
@@ -39,6 +41,8 @@ pub struct AdmiralsLog {
     current: Option<Report>,
     last: Option<Report>,
     last_campaign: bool,
+    /// The log of the save being loaded, until the match's own log is up.
+    import: Option<SavedLog>,
     dialog: Option<Dialog>,
     /// Each seat slot's economy total from the last log built, kept for the life of the process.
     economy_totals: scoring::Totals,
@@ -74,6 +78,12 @@ impl AdmiralsLog {
     pub(crate) fn has_current(&self) -> bool { self.current.is_some() }
     pub fn has_last(&self) -> bool { self.last.is_some() }
     pub fn has_campaign(&self) -> bool { self.last_campaign && self.last.is_some() }
+
+    /// The running match's log, as a save keeps it. Right after a load, before the log took it in, the loaded one.
+    pub fn saved(&self) -> Option<SavedLog> { self.import.clone().or_else(|| self.current.as_ref().map(Report::save)) }
+
+    /// The match just loaded goes on with `log`.
+    pub fn load(&mut self, log: Option<SavedLog>) { self.import = log; }
 
     pub(crate) fn observe(&mut self, before: &WorldView, after: &WorldView, events: &[SimEvent], content: &ContentDb) {
         if let Some(report) = &mut self.current {
@@ -159,6 +169,7 @@ fn finish(
     state: Option<Res<State<AppState>>>,
 ) {
     log.dialog = None;
+    log.import = None;
     let (Some(mut report), Some(link), Some(content)) = (log.current.take(), link, content) else { return; };
     if skips_log(mission.as_deref(), loading.is_some()) { return; }
     report.refresh(link.real_curr(), &content.0, true);
@@ -391,6 +402,15 @@ fn forget_art(mounted: Option<Res<crate::shared::mounted::Mounted>>, mut art: Re
 
 /// The log follows every tick the link ran this frame.
 fn follow_ticks(mut ticks: ResMut<SteppedTicks>, mut log: ResMut<AdmiralsLog>, content: Option<Res<ContentRes>>) {
+    if log.import.is_some() && log.has_current() && let Some(content) = &content {
+        let log = &mut *log;
+        if let (Some(saved), Some(report)) = (log.import.take(), &mut log.current) {
+            report.restore(&saved, &content.0);
+            // Ticks of the world the save replaced.
+            let first = ticks.0.iter().position(|t| t.before.tick == report.tick).unwrap_or(ticks.0.len());
+            ticks.0.drain(..first);
+        }
+    }
     if ticks.0.is_empty() {
         return;
     }

@@ -111,6 +111,7 @@ pub struct TacticalInput<'w> {
     scroll: Option<Res<'w, AccumulatedMouseScroll>>,
     time: Res<'w, Time>,
     clock: Option<Res<'w, crate::clock::AnimClock>>,
+    build: Option<Res<'w, crate::shared::keys::BuildKeys>>,
 }
 
 impl TacticalInput<'_> {
@@ -121,7 +122,7 @@ impl TacticalInput<'_> {
     fn pressed(&self, code: KeyCode) -> bool {
         self.keys
             .as_ref()
-            .is_some_and(|keys| keys.just_pressed(code))
+            .is_some_and(|keys| keys.just_pressed(code)) && !self.build.as_ref().is_some_and(|build| build.0.contains(&code))
     }
 
     fn modifier(&self, pair: [KeyCode; 2]) -> bool {
@@ -145,7 +146,8 @@ impl TacticalInput<'_> {
                     let key = if profile == sta_content::Profile::Sta1Classic { KeyCode::KeyZ } else { KeyCode::CapsLock };
                     crate::shared::keys::plain_modifiers(keys) && keys.just_pressed(key)
                 },
-                |bindings| bindings.game_just_pressed(Action::ToggleTactical, profile, keys),
+                |bindings| bindings.game_just_pressed(Action::ToggleTactical, profile, keys)
+                    && !self.build.as_ref().is_some_and(|build| build.take(Action::ToggleTactical, bindings, profile)),
             )
         })
     }
@@ -218,7 +220,11 @@ pub fn update(
         .filter_map(crate::ui::radar::camera_point)
         .last()
         .map(|p| bounds.clamp(Vec3::new(p.x, 0.0, -p.y)));
-    let requested_focus = focus_events.read().last().map(|msg| msg.0).or(radar_focus);
+    let sent = focus_events.read().last().map(|msg| msg.0);
+    let requested_focus = sent.or(radar_focus);
+    // A click on the minimap with Alt held aims at the point itself, not at the craft nearest to it (read from the
+    // executable, static, Armada II).
+    let to_the_point = sent.is_none() && radar_focus.is_some() && input.modifier([KeyCode::AltLeft, KeyCode::AltRight]);
     let clicked = std::mem::take(&mut mode.toggle_requested);
     let (Some(link), Some(db), Ok((mut orbit, mut transform))) =
         (link, content, camera.single_mut())
@@ -254,7 +260,8 @@ pub fn update(
         aim(&mut shot, nearest, point);
         mode.shot = Some(shot);
     } else if let (Some(shot), Some(point)) = (mode.shot.as_mut(), requested_focus) {
-        aim(shot, nearest(view, &db.0, player, point, config.snap), point);
+        let near = nearest(view, &db.0, player, point, config.snap).filter(|_| !to_the_point);
+        aim(shot, near, point);
     }
     let Some(shot) = mode.shot.as_mut() else {
         return;

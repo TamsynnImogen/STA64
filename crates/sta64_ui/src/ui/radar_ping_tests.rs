@@ -96,6 +96,33 @@ fn a_ping_shrinks_a_unit_per_step_round_the_object_and_ends_after_radius_steps()
     assert_eq!(pieces(&mut app), []);
 }
 
+/// `MinimapMessage` takes every object of the map: a unit that has just gone, and a nebula or asteroid field, at the place
+/// a mission or its belt has moved it to.
+#[test]
+fn the_object_form_takes_a_dying_unit_and_the_maps_regions() {
+    use sta_content::{Region, RegionKind, RegionShape};
+    let mut app = app();
+    let centre = |x: f32, z: f32| SimVec3::from_f32([x, 0.0, z]);
+    let mut map = sta_content::fake::two_bases();
+    map.regions = [100.0, 200.0, 300.0, 400.0]
+        .map(|x| Region { kind: RegionKind::Nebula, odf: "n".into(), shape: RegionShape::Sphere { centre: centre(x, 640.0), radius: Fixed::from_int(50) } })
+        .to_vec();
+    app.insert_resource(FogRegions::of_map(&map));
+    // The unit is only in the view before; region 1 moved, region 2 is gone, region 3 moves along a belt.
+    let state = |x: f32, removed| sta_sim::RegionState { removed, drawn: centre(x, 960.0) };
+    let next = WorldView { region_rows: vec![(1, state(640.0, false)), (2, state(640.0, true))], field_centres: vec![(3, centre(960.0, 320.0))], ..default() };
+    app.world_mut().resource_mut::<SimLink>().feed(Arc::new(next));
+    let handle = |i: u32| sta_sim::present::map_region_handle(i).unwrap().0;
+    for (id, at) in [(7, Some([32.0, 64.0])), (handle(0), Some([10.0, 64.0])), (handle(1), Some([64.0, 32.0])), (handle(2), None), (handle(3), Some([96.0, 96.0])), (handle(9), None)] {
+        object(&mut app, id, 6, 0.5);
+        match at {
+            Some(at) => near(circle(&mut app), Vec2::from(at), 7.0),
+            None => assert_eq!(pieces(&mut app), [], "object {id}"),
+        }
+        run(&mut app, 3.0);
+    }
+}
+
 #[test]
 fn a_ping_holds_while_animation_time_stands() {
     let mut app = app();
@@ -193,7 +220,7 @@ fn an_events_mark_starts_again_until_its_time_is_over() {
     for (time, rings) in [(0.0, 1), (3.0, 1), (3.5, 2), (7.0, 3)] {
         let mut app = app();
         let marker = Some(EventMarker { radius: 6, shrink: 0.5, time, color: [1.0, 0.0, 1.0] });
-        app.world_mut().write_message(EventShown { at: SimVec3::from_f32([640.0, 0.0, 960.0]), show: EventShow { text: None, marker } });
+        app.world_mut().write_message(EventShown { at: Some(SimVec3::from_f32([640.0, 0.0, 960.0])), show: EventShow { text: None, marker } });
         app.update();
         for ring in 0..rings {
             near(circle(&mut app), Vec2::new(64.0, 32.0), 7.0);
@@ -204,10 +231,12 @@ fn an_events_mark_starts_again_until_its_time_is_over() {
         }
     }
     let mut app = app();
-    for (radius, shrink) in [(0, 0.5), (-3, 0.5), (6, 0.0)] {
+    let on_map = Some(SimVec3::ZERO);
+    // An empty ring, an event raised at nothing and one beside the map have no mark.
+    for (radius, shrink, at) in [(0, 0.5, on_map), (-3, 0.5, on_map), (6, 0.0, on_map), (6, 0.5, None), (6, 0.5, Some(SimVec3::from_f32([-1.0, 0.0, 640.0])))] {
         let marker = Some(EventMarker { radius, shrink, time: 0.0, color: [1.0; 3] });
-        app.world_mut().write_message(EventShown { at: SimVec3::ZERO, show: EventShow { text: None, marker } });
+        app.world_mut().write_message(EventShown { at, show: EventShow { text: None, marker } });
+        app.update();
+        assert_eq!(pieces(&mut app), [], "{radius} {shrink} {at:?}");
     }
-    app.update();
-    assert_eq!(pieces(&mut app), []);
 }

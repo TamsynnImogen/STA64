@@ -12,7 +12,7 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [ ] [A1] ordnance (1): `shotSound`
 - [ ] [A1 A2 FO] Ordnance lights: the remaining special ordnance classes carry no light.
 - [x] [FO] ordnance (6): `explosionHit`, `explosionShieldHit`, `registerTargetHit`, `explosionSprite`, `explosionDuration`, `explosionSizeFactor` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A1] Armada I: (a) `keymapLabel` build hotkeys (`odf-hud-batch-b4.md`); (b) recycling refunds `decommissionValue` dilithium (default the dilithium cost) and returns the crew, starbases in place, others at the nearest own repair yard; (c) `mapColor` has no key file: per-game verdict needed.
+- [ ] [A1] Armada I: (a) recycling refunds `decommissionValue` dilithium (default the dilithium cost) and returns the crew, starbases in place, others at the nearest own repair yard; (b) `mapColor` has no key file: per-game verdict needed.
 - [ ] [A1 A2] (a) Armada I moons, black hole and wormholes sink below the plane by `distanceBelowGrid`; (b) Armada I `avoidanceClass` (#2947); (c) `weldingSpriteName`: per-spark animation speed; (d) `aiName` leftovers (`odf-ainame.md`, `odf-ainame-controllers.md`).
 - [x] [A2] `directorRadiusScale`: a value set in a parent class is not inherited; inherit it like other class keys. (matches: a class's parent is always one of the engine's built-in classes, all with the neutral scale, never another ODF; a value from an included file already counts; read from the executable, static)
 - [x] [A1 A2] mine (3): `omegaTurn`, `shotAccel`, `detectRadius` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
@@ -111,7 +111,7 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [x] [A2] trading station (4): `cargoTransferRate`, `percentTradeProfit`, `cargoKey%d`, `cargoValue%d`
 - [x] [FO] detector weapon (4): `MarkColor`, `MarkRadius`, `MarkShrink`, `MarkTime` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [FO] cloaking device control (3): `disableShield`, `initialCloak`, `phaseCloak` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A1 A2] Tinted button borders are missing on the minimap filters, the replay panel and the comm, message and drop-player dialogs; the state with an absent key needs a bench look.
+- [ ] [A1 A2] Tinted button borders are missing on the replay panel and the comm, message and drop-player dialogs; the state with an absent key needs a bench look.
 - [ ] [A1 A2] Armada I engineering team: trace the routine beyond the key read (it restores the hull pool; STA64 caps the factor at one). See also `odf-roots-loss-shield.md`.
 - [x] [A1 A2] psychonic blast (1): `percentage` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] reflect weapon (2): `reflectBeam`, `reflectMissile` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)

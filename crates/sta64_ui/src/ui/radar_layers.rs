@@ -770,6 +770,18 @@ pub fn update_layers(
 pub enum RadarIcon {
     Unit(EntityId),
     Static(usize),
+    /// A repair yard on offer ([`super::radar_repair`]).
+    Yard(EntityId),
+}
+
+impl RadarIcon {
+    /// Map icons lie under the dots; the yards on offer over them and the lines to them.
+    fn layer(self) -> i32 {
+        match self {
+            RadarIcon::Unit(_) | RadarIcon::Static(_) => -2,
+            RadarIcon::Yard(_) => super::radar_repair::LAYER,
+        }
+    }
 }
 
 /// A sprite's atlas rectangle and its width and height on the radar's texel grid.
@@ -854,19 +866,21 @@ pub(super) fn update_icons(
         };
 
         if let Some(db) = feed.content.as_ref() {
-            for u in feed.view.visible_to(feed.player) {
-                if u.flags.contains(sta_sim::view::UnitFlags::DYING) {
-                    continue;
-                }
+            for u in feed.shown() {
                 let Some(def) = state.defs.get(db, u.def, state.armada1) else { continue };
-                let at = Vec2::new(u.pos.x.to_f32(), u.pos.z.to_f32());
                 if uses_map_picture(&def.keys, table, vfs, &mut textures)
                     || (def.keys.icon.is_some()
                         && passes_filters(&state, def.icon_filter, standing(&feed.view, feed.player, u.owner))
-                        && add_icon(RadarIcon::Unit(u.id), at, &def.keys, Some(u.owner), &mut textures))
+                        && add_icon(RadarIcon::Unit(u.id), u.at, &def.keys, Some(u.owner), &mut textures))
                 {
                     art.insert(u.id);
                 }
+            }
+        }
+        if !super::radar_repair::ways(&feed).is_empty() {
+            let keys = MapKeys { icon: Some(super::radar_repair::YARD_ICON.to_owned()), ..default() };
+            for (id, at) in super::radar_repair::yards(&feed) {
+                add_icon(RadarIcon::Yard(id), at, &keys, None, &mut textures);
             }
         }
         if let Some(statics) = statics {
@@ -899,7 +913,7 @@ pub(super) fn update_icons(
         }
         for (id, (node, image, tint)) in want {
             let material = materials.add(AdditiveImage { rect: Vec4::new(0.0, 0.0, 1.0, 1.0), image, tint });
-            commands.spawn((id, MaterialNode(material), node, ZIndex(-2), bevy::picking::Pickable::IGNORE, ChildOf(square)));
+            commands.spawn((id, MaterialNode(material), node, ZIndex(id.layer()), bevy::picking::Pickable::IGNORE, ChildOf(square)));
         }
     } else {
         for (entity, _, _, _, _) in &icons {

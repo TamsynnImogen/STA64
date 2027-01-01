@@ -5,6 +5,7 @@ status: partial
 sources:
   - crates/sta64_ui/src/ui/admirals_log/scoring.rs
   - crates/sta64_ui/src/ui/admirals_log/report.rs
+  - crates/sta64_ui/src/ui/admirals_log/rules.rs
   - crates/sta64_ui/src/ui/admirals_log/mod.rs
   - crates/sta64_ui/src/ui/admirals_log/stock.rs
   - crates/sta_content/src/admirals_log.rs
@@ -64,6 +65,9 @@ cut toward zero again. Military adds ships, stations and planets. Economy uses t
 latinum, metal and trade weights, except for the biomatter race, which uses only the
 biomatter weights. The crew column is shown and never scored. Science is the research pods
 created times a fixed factor. The total is the winners' bonus, military, economy and science.
+
+Every entry of the Ships list counts as built: also the ships and stations a side starts with, those a
+script brings, and those that came of a change of class.
 
 The biomatter race's economy total is never reset: it grows from the total of the previous
 log built for the same seat slot (a bug of the original, kept; see
@@ -152,6 +156,13 @@ bottomY    = 540
 barHeight  = 8
 ```
 
+### What counts as a battle
+
+The Battles screen lists the fighting at each planet. A hit on an enemy's ship or station opens a battle at
+the planet nearest the target, and it ends after five minutes in which nobody new joined and nobody
+was lost there. A map without planets has one place for all its battles. A row counts the fighters that
+were destroyed by somebody, in Armada II also those that boarders took.
+
 ### Ship names
 
 Each entry of the Ships screen starts with the ship's own name, then its class in brackets. The name is
@@ -159,6 +170,12 @@ the one the ship had last: drawn from `possibleCraftNames`, given by the map fil
 mission. A ship without a name shows only the class in brackets. A replacement weapon with
 `replacementKeepName = 1` passes the old name on, so the log shows it; without the key the entry the new ship
 goes by has the new ship's name. See [Names for craft](../odf/units/#names-for-craft).
+
+### Ships that change sides
+
+In Armada II a ship that boarders take ends on its old owner's list as taken (as assimilated for the
+one race whose name the engine looks for), and gets a new entry on the new owner's list. In the Fleet Operations profiles
+its entry goes on for now.
 
 ### Ships that change class
 
@@ -191,10 +208,10 @@ replacementRegisterAsNew = 0
 
 The graph fills `timeLineArea`, one vertical line per horizontal pixel. Column `c` of a graph `w`
 wide shows snapshot `c` times the snapshot count divided by `w`, rounded down. A seat's strength is
-the summed raw build cost, over all four resources, of its live craft (ships and stations). In each
+the summed raw build cost, over all four resources, of every ship and station it has, one still under construction included. In each
 column the seats are stacked from the top in seat order in their colours, each band as tall as its
 share of the total, rounded on its own; the last seat closes the column at the bottom. A snapshot
-with no strength draws nothing.
+with no strength draws nothing, and the icons due in its columns are lost.
 
 Colonisation points get the `timelinePlanetIcon` picture and battle points the `timelineBattlesIcon`
 picture, both square, of one fixed size. A column takes at most one point per seat, the next one that is not
@@ -218,6 +235,6 @@ doubles, so the whole match stays on the graph.
 ## Not done yet
 
 Exchange purchases and sales, trade profit and the crew counts are not recorded, so their
-columns read zero or a dash; "spent" counts the cost of the jobs started. On the Timeline screen, whether a craft under construction counts toward strength is STA64's own for now. On the four
-individual screens, the header and filter texts, the sort directions, what counts as one battle,
+columns read zero or a dash; "spent" counts the cost of the jobs started. On the four
+individual screens, the header and filter texts, the sort directions,
 and the wording and formula of the effectiveness text are STA64's own for now.

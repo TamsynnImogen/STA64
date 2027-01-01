@@ -18,7 +18,7 @@
 //!   is dropped, with a refusal, if the start fails or another match starts.
 //! - **Client record** ([`record`], version 1): camera pose, the tactical camera's shot, the local seat's
 //!   explored memory and the stations it saw last, control groups, the player's pause, a mission's view
-//!   distances, and the setup's choices: game speed, shroud and fog, team colours. Commands in flight are
+//!   distances, the Admiral's Log so far, and the setup's choices: game speed, shroud and fog, team colours. Commands in flight are
 //!   in the container. An unreadable record never refuses a load.
 
 pub mod container;
@@ -270,11 +270,14 @@ fn cache_facts(mut commands: Commands, env: Env<'_>, link: Option<ResMut<SimLink
     commands.insert_resource(MatchFacts { map: env.find_map(&active.setup.map.name, &active.setup.content), controller });
 }
 
-fn clear_match_state(mut commands: Commands, fog: Option<ResMut<FogMemory>>) {
+fn clear_match_state(mut commands: Commands, fog: Option<ResMut<FogMemory>>, log: Option<ResMut<crate::ui::admirals_log::AdmiralsLog>>) {
     commands.remove_resource::<MatchFacts>();
-    // A saved memory no update took in belongs to the match that is over.
+    // A saved memory or log no update took in belongs to the match that is over.
     if let Some(mut f) = fog {
         f.import = None;
+    }
+    if let Some(mut log) = log {
+        log.load(None);
     }
 }
 
@@ -357,6 +360,7 @@ struct Kept<'w, 's> {
     script_view: Option<Res<'w, ScriptView>>,
     palette: Option<Res<'w, MatchPalette>>,
     copies: SavedCopies<'w, 's>,
+    log: Option<Res<'w, crate::ui::admirals_log::AdmiralsLog>>,
 }
 
 impl Kept<'_, '_> {
@@ -380,6 +384,7 @@ impl Kept<'_, '_> {
             paused: self.pause.as_deref().is_some_and(|p| p.0),
             script_view: self.script_view.as_deref().copied().unwrap_or_default(),
             copies: self.copies.records(),
+            log: self.log.as_deref().and_then(crate::ui::admirals_log::AdmiralsLog::saved),
         }
     }
 }
@@ -861,6 +866,7 @@ struct Resume<'w, 's> {
     pause: Option<ResMut<'w, PlayerPause>>,
     script_view: Option<ResMut<'w, ScriptView>>,
     copies: Option<ResMut<'w, StationCopies>>,
+    log: Option<ResMut<'w, crate::ui::admirals_log::AdmiralsLog>>,
     active: Option<Res<'w, ActiveMatch>>,
     scene: Option<Res<'w, crate::frontend::scene::MenuScene>>,
     mining: MessageWriter<'w, crate::render::mining::MiningRestore>,
@@ -929,6 +935,9 @@ fn finish_pending_load(
     }
     if let Some(mut copies) = r.copies {
         copies.import = Some(p.record.copies);
+    }
+    if let Some(mut log) = r.log {
+        log.load(p.record.log);
     }
     if !p.left_out.is_empty() {
         notices.write(Notice::new(Severity::Warn, format!("Loaded with defaults for: {}", p.left_out.join(", "))));

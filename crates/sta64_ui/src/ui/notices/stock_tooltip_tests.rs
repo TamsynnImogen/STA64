@@ -511,6 +511,12 @@ fn a_bound_key_fills_the_slot_and_the_string_keeps_its_letter_where_there_is_no_
     app.world_mut().resource_mut::<KeyBindings>().rebind(Action::Stop, KeyCode::F5);
     app.update();
     assert_eq!(words(&mut app), "Halt <H>");
+    // S given to another action leaves stop with Space, which is no letter.
+    let mut given = KeyBindings::default();
+    given.rebind(Action::SelectType, KeyCode::KeyS);
+    app.insert_resource(given);
+    app.update();
+    assert_eq!(words(&mut app), "Halt <H>");
     // The install's input map gives stop its key until the player rebinds it; a chord leaves the string's letter.
     let map = |text: &str| crate::input::input_map::StopControls(crate::input::input_map::InputMap::parse(text).0.controls().to_vec());
     for (text, rebound, shown) in [

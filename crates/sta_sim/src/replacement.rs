@@ -774,6 +774,8 @@ impl Sim {
         self.retire(old);
         if linked {
             self.events.push(SimEvent::Replaced { old, new, select: false });
+        } else {
+            self.events.push(SimEvent::Departed { id: old, how: crate::event::Departure::Replaced });
         }
         self.events.push(SimEvent::ScriptSpawned { request, id: new });
         true
@@ -2978,6 +2980,12 @@ CrewCost = -30
             }).expect("a receipt");
             assert!(out.events.contains(&SimEvent::Replaced { old, new, select: false }), "{profile:?}");
             assert!(!sim.units.contains(old), "gone silently");
+            assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Departed { .. })), "it has a successor");
+            // Something that is no craft takes no link: the old unit departs.
+            let plain = sim.spawn_def(old_def, OWNER, Vec3::from_f32([-120.0, 0.0, 40.0]), HEADING).unwrap();
+            sim.units.get_mut(plain).unwrap().kind = EntityKind::Prop;
+            let unlinked = sim.step(&[script(Edit::ScriptReplace { request: 7, old: plain, odf: new_def })]);
+            assert!(unlinked.events.contains(&SimEvent::Departed { id: plain, how: crate::event::Departure::Replaced }), "{profile:?}");
             assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Destroyed { .. })));
             let unit = sim.units.get(new).unwrap();
             assert_eq!((unit.def, unit.owner, unit.pos), (new_def, OWNER, Vec3::from_f32([120.0, 0.0, -40.0])));

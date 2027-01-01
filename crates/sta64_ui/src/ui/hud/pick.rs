@@ -272,12 +272,44 @@ fn armed_move_warps(feed: &HudFeed, keys: Option<&ButtonInput<KeyCode>>) -> bool
         && crate::input::orders::movers_can_warp(db, &feed.view, &feed.own_selection())
 }
 
-/// Whether a click on the minimap aims an armed command: Armada II content only (read from that game's executable
-/// only; INTERIM: Armada I's minimap rule is not read, Fleet Operations and Roots draw their minimap through the
-/// hook, STA64's own content has no rule yet). Elsewhere the right press cancels the armed command as in the main
-/// view and the click gives the ordinary minimap move, as before.
+/// Whether a click on the minimap aims an armed command: in the Armada II family, whose Fleet Operations hooks leave the
+/// minimap's input alone, but not in Armada I (read from the executables, static). There, and in STA64's own content,
+/// the right press cancels the armed command as in the main view and the click gives the ordinary minimap move.
 fn minimap_aims(feed: &HudFeed) -> bool {
-    feed.content.as_deref().is_some_and(|d| d.profile() == sta_content::Profile::Sta2Classic)
+    use sta_content::Profile;
+    feed.content.as_deref().is_some_and(|db| match db.profile() {
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        Profile::Sta1Classic | Profile::Native => false,
+    })
+}
+
+/// Whether a move aimed at the minimap is a plain one ([`crate::input::orders::minimap_plain`]), warp being off included.
+fn minimap_move_is_plain(feed: &HudFeed, keys: Option<&ButtonInput<KeyCode>>) -> bool {
+    let db = feed.content.as_deref();
+    keys.is_some_and(|k| crate::input::orders::minimap_plain(k, db)) || !crate::sim_link::warp_allowed(&feed.view, db)
+}
+
+/// [`minimap_target_order`] at the height the minimap's point has.
+fn minimap_order(feed: &HudFeed, mode: TargetMode, at: Vec2, where_point: Option<&crate::input::where_point::WherePoint>, plain: bool) -> Option<(Vec<Order>, Vec<EntityId>)> {
+    let rule = crate::input::where_point::WhereRule::of(feed.content.as_deref(), feed.view.attrs.map_depth);
+    let y = rule.minimap_height(where_point.map_or(0.0, |w| w.y), mode == TargetMode::Move && !plain);
+    minimap_target_order(feed, mode, at, y, plain)
+}
+
+/// The minimap as [`armed_cursor`] reads it.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct Minimap<'w, 's> {
+    square: Query<'w, 's, &'static bevy::ui::RelativeCursorPosition, With<crate::ui::radar::RadarSquare>>,
+    state: Option<Res<'w, crate::ui::radar::RadarState>>,
+}
+
+impl Minimap<'_, '_> {
+    /// What a right-click would give the minimap under the pointer.
+    fn pointed(&self) -> Option<crate::ui::radar::RadarClick> {
+        let over = self.square.iter().find(|r| r.cursor_over)?.normalized?;
+        let state = self.state.as_deref()?;
+        Some(crate::ui::radar::click_at(state, state.map?, over, bevy::picking::pointer::PointerButton::Secondary))
+    }
 }
 
 /// A right-click on the minimap's map (the command button there) with an armed pick or placement: the armed
@@ -307,11 +339,10 @@ pub(super) fn armed_from_minimap(
         .filter(|c| c.button == bevy::picking::pointer::PointerButton::Secondary && c.inside_map)
         .map(|c| c.at)
         .collect();
-    let db = feed.content.as_deref();
     if points.is_empty() || !minimap_aims(&feed) {
         return;
     }
-    let plain = keys.as_deref().is_some_and(|k| crate::input::orders::minimap_plain(k, db)) || !crate::sim_link::warp_allowed(&feed.view, db);
+    let plain = minimap_move_is_plain(&feed, keys.as_deref());
     state.hold_aimed_weapon(&feed);
     for at in points {
         if let Some(mode) = state.targeting {
@@ -320,9 +351,7 @@ pub(super) fn armed_from_minimap(
                 state.targeting = None;
                 return;
             }
-            let rule = crate::input::where_point::WhereRule::of(feed.content.as_deref(), feed.view.attrs.map_depth);
-            let y = rule.minimap_height(where_point.as_deref().map_or(0.0, |w| w.y), mode == TargetMode::Move && !plain);
-            if let Some((orders, ids)) = minimap_target_order(&feed, mode, at, y, plain) {
+            if let Some((orders, ids)) = minimap_order(&feed, mode, at, where_point.as_deref(), plain) {
                 issue_armed(&mut state, &mut queue, &mut issued, &mut targets, orders, ids);
             }
         } else if let Some(armed) = state.placing.clone() {
@@ -330,9 +359,7 @@ pub(super) fn armed_from_minimap(
                 state.placing = None;
                 return;
             }
-            let rule = crate::input::where_point::WhereRule::of(feed.content.as_deref(), feed.view.attrs.map_depth);
-            let ground = SimVec3::from_f32([at.x, rule.minimap_height(0.0, false), at.y]);
-            place_build(&mut state, &feed, &armed, ground, &bounds, &placement, &mut queue, &mut issued, &mut targets, &mut notices, profile.as_deref(), strings.as_deref());
+            place_build(&mut state, &feed, &armed, minimap_site(&feed, at), &bounds, &placement, &mut queue, &mut issued, &mut targets, &mut notices, profile.as_deref(), strings.as_deref());
         }
     }
 }
@@ -421,7 +448,8 @@ pub(crate) fn armed_cursor_name(a2_table: bool, mode: TargetMode, valid: bool) -
     }
 }
 
-/// Armed picks take precedence over the context cursor, which ran in GameSet::Input.
+/// Armed picks take precedence over the context cursor, which ran in GameSet::Input. Over the minimap, where a click aims
+/// them ([`minimap_aims`]), the cursor is the one of the same command on open ground (read from the executable, static).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn armed_cursor(
     state: Res<HudState>,
@@ -436,8 +464,27 @@ pub(super) fn armed_cursor(
     mut wanted: ResMut<crate::ui::cursor::WantedCursor>,
     stock: Option<Res<stock::StockState>>,
     where_point: Option<Res<crate::input::where_point::WherePoint>>,
+    minimap: Minimap,
 ) {
     if state.targeting.is_none() && state.placing.is_none() { return; }
+    if let Some(click) = minimap.pointed().filter(|_| minimap_aims(&feed)) {
+        wanted.0 = if !click.inside_map {
+            crate::ui::cursor::DEFAULT
+        } else if let Some(mode) = state.targeting {
+            let feed = stock::action_feed(stock.as_deref(), &feed, &Act::Target(mode));
+            let db = feed.content.as_deref();
+            let plain = minimap_move_is_plain(&feed, keys.as_deref()) || !crate::input::orders::movers_can_warp(db, &feed.view, &feed.own_selection());
+            match minimap_order(&feed, mode, click.at, where_point.as_deref(), plain) {
+                Some((orders, _)) if matches!(orders[..], [Order::MoveWarp { .. }]) => "c_warp",
+                given => armed_cursor_name(crate::ui::cursor::has_a2_table(db), mode, given.is_some()),
+            }
+        } else if let Some(armed) = state.placing.as_ref() {
+            placement_cursor(&feed, armed, &bounds, &placement, Some(minimap_site(&feed, click.at)))
+        } else {
+            return;
+        };
+        return;
+    }
     if pointer.0 { wanted.0 = crate::ui::cursor::DEFAULT; return; }
     let Some(a) = aim.0 else { wanted.0 = crate::ui::cursor::DEFAULT; return };
     if let Some(mode) = state.targeting {
@@ -450,11 +497,20 @@ pub(super) fn armed_cursor(
             _ => armed_cursor_name(crate::ui::cursor::has_a2_table(feed.content.as_deref()), mode, given.is_some()),
         };
     } else if let Some(armed) = state.placing.as_ref() {
-        let valid = placement.point(&feed, armed, a)
-            .is_some_and(|at| ghost::affordable(&feed, armed)
-                && placement.order(&feed, bounds.0.as_ref(), armed, at).is_ok());
-        wanted.0 = if valid { "c_build" } else { "c_nobuild" };
+        wanted.0 = placement_cursor(&feed, armed, &bounds, &placement, placement.point(&feed, armed, a));
     }
+}
+
+/// The cursor of an armed build whose order point is `at`.
+fn placement_cursor(feed: &HudFeed, armed: &Armed, bounds: &ghost::PlacementBounds, placement: &ghost::PlacementInputs, at: Option<SimVec3>) -> &'static str {
+    let valid = at.is_some_and(|at| ghost::affordable(feed, armed) && placement.order(feed, bounds.0.as_ref(), armed, at).is_ok());
+    if valid { "c_build" } else { "c_nobuild" }
+}
+
+/// The order point of an armed build aimed at the minimap's point `at`.
+fn minimap_site(feed: &HudFeed, at: Vec2) -> SimVec3 {
+    let rule = crate::input::where_point::WhereRule::of(feed.content.as_deref(), feed.view.attrs.map_depth);
+    SimVec3::from_f32([at.x, rule.minimap_height(0.0, false), at.y])
 }
 
 pub(super) fn target_user(feed: &HudFeed, mode: TargetMode, unit: &sta_sim::UnitView) -> bool {
@@ -1630,11 +1686,15 @@ mod target_tests {
         assert!(app.world().resource::<CommandQueue>().0.is_empty());
     }
 
-    /// The feed of `feed()` under Armada II's profile (the minimap's armed rule is read for that game only).
+    /// The feed of `feed()` under Armada II's profile.
     fn a2_feed(selected: &[u32]) -> HudFeed {
+        feed_as(selected, sta_content::Profile::Sta2Classic)
+    }
+
+    fn feed_as(selected: &[u32], profile: sta_content::Profile) -> HudFeed {
         let mut f = feed(selected);
         let fake = f.content.as_ref().unwrap().clone();
-        let mut builder = sta_content::ContentDb::builder().profile(sta_content::Profile::Sta2Classic).features(sta_content::Profile::Sta2Classic.features());
+        let mut builder = sta_content::ContentDb::builder().profile(profile).features(profile.features());
         for weapon in fake.weapons() { builder = builder.weapon(weapon.clone()); }
         for unit in fake.units() { builder = builder.unit(unit.clone()); }
         f.content = Some(Arc::new(builder.build().unwrap()));
@@ -1721,16 +1781,45 @@ mod target_tests {
         let mut app = minimap_app(a2_feed(&[3]), HudState { targeting: Some(TargetMode::Rally), ..Default::default() });
         minimap_click(&mut app, Secondary, true);
         assert!(matches!(app.world().resource::<CommandQueue>().0.as_slice(), [CommandKind::Order(Order::Rally { builders, at: Target::Point(_) })] if builders == &[EntityId(3)]));
-        // Armada I and the other games' content keep refusing (INTERIM: their minimap rule is not read).
-        let mut app = minimap_app(feed(&[1]), HudState { targeting: Some(TargetMode::Move), ..Default::default() });
-        minimap_click(&mut app, Secondary, true);
-        assert!(app.world().resource::<CommandQueue>().0.is_empty());
-        assert_eq!(app.world().resource::<HudState>().targeting, Some(TargetMode::Move));
+        // The rest of the family alike; Armada I and STA64's own content aim nothing from the minimap.
+        use sta_content::Profile::*;
+        for (profile, aims) in [(Fo3, true), (FleetOps4, true), (Fo4, true), (Sta1Classic, false), (Native, false)] {
+            let mut app = minimap_app(feed_as(&[1], profile), HudState { targeting: Some(TargetMode::Move), ..Default::default() });
+            minimap_click(&mut app, Secondary, true);
+            assert_eq!(app.world().resource::<CommandQueue>().0.len(), usize::from(aims), "{profile:?}");
+            assert_eq!(app.world().resource::<HudState>().targeting.is_none(), aims, "{profile:?}");
+        }
+    }
+
+    /// Over the minimap the cursor is the armed command's own on open ground: refused for one that needs an object, the
+    /// arrow beside the map; content that aims nothing there keeps the panel's arrow.
+    #[test]
+    fn the_cursor_over_the_minimap_is_the_armed_commands() {
+        use crate::ui::cursor::{CursorAction as A, DEFAULT, WantedCursor, action_cursor};
+        use sta_content::Profile::{Sta1Classic, Sta2Classic};
+        let middle = Vec2::ZERO;
+        for (profile, unit, mode, at, want) in [
+            (Sta2Classic, 1, TargetMode::Attack, middle, action_cursor(A::Attack, false)),
+            (Sta2Classic, 3, TargetMode::Rally, middle, action_cursor(A::SetRallyPoint, false)),
+            (Sta2Classic, 2, TargetMode::Mine, middle, action_cursor(A::Mine, true)),
+            (Sta2Classic, 1, TargetMode::Attack, Vec2::new(0.0, 0.45), DEFAULT),
+            (Sta1Classic, 1, TargetMode::Attack, middle, DEFAULT),
+        ] {
+            let mut app = click_app(feed_as(&[unit], profile), HudState { targeting: Some(mode), ..Default::default() }, 0.0);
+            // A map half as deep as it is wide.
+            let bounds = (Vec2::ZERO, Vec2::new(1000.0, 500.0));
+            let map = crate::ui::radar::RadarMap::of_bounds(bounds.0, bounds.1);
+            app.insert_resource(crate::ui::radar::RadarState { map: Some(map), bounds: Some(bounds), ..Default::default() });
+            app.insert_resource(HudPointer(true));
+            app.world_mut().spawn((crate::ui::radar::RadarSquare, bevy::ui::RelativeCursorPosition { cursor_over: true, normalized: Some(at) }));
+            app.world_mut().run_system_once(armed_cursor).unwrap();
+            assert_eq!(app.world().resource::<WantedCursor>().0, want, "{profile:?} {mode:?} {at}");
+        }
     }
 
     /// A right press over the minimap's square does not cancel the armed command on Armada II content (it is the
-    /// command button there); anywhere else it still does, and on other content it cancels as on main (the click
-    /// then gives the ordinary minimap move).
+    /// command button there); anywhere else it still does, and on content that aims nothing from the minimap it
+    /// cancels (the click then gives the ordinary minimap move).
     #[test]
     fn a_right_press_over_the_minimap_keeps_the_armed_command() {
         for (a2, over, armed_after) in [(true, true, true), (true, false, false), (false, true, false), (false, false, false)] {

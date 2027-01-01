@@ -606,6 +606,7 @@ impl Sim {
             Order::Repair { .. } | Order::PriorityRepair { .. } => return,
             Order::Stop { units }
             | Order::StandDown { units }
+            | Order::StopKeepingQueue { units }
             | Order::Move { units, .. }
             | Order::MoveWarp { units, .. }
             | Order::Attack { units, .. }

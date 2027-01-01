@@ -168,7 +168,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// names the section wanted.
 /// 120 adds the move mode to `Order::MoveWarp` (tag 15), after its queue flag.
 /// 121 appends `CommandKind::Scuttle`, tag 12, a craft a computer player blows up in its all-out attack.
-pub const PROTOCOL_VERSION: u16 = 121;
+/// 122 appends `Order::StopKeepingQueue`, tag 40, a stop that leaves a producer its builds.
+pub const PROTOCOL_VERSION: u16 = 122;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -2516,7 +2517,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 121);
+        assert_eq!(PROTOCOL_VERSION, 122);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2526,7 +2527,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0x80bf_2965_5606_5d95;
+    const GOLDEN: u64 = 0xe1ee_1e08_7fad_e3d1;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.
@@ -2562,6 +2563,7 @@ mod tests {
             (36, Order::TransportHero { source: EntityId(4), destination: EntityId(9) }),
             (37, Order::A1SpecialAttack { caster: EntityId(4), slot: 1, target: sta_sim::command::Target::None }),
             (39, Order::SpecialPressed { units: vec![EntityId(4)], slot: 1 }),
+            (40, Order::StopKeepingQueue { units: vec![EntityId(4)] }),
         ] {
             let bytes = postcard::to_allocvec(&order).unwrap();
             assert_eq!(bytes[0], expected);

@@ -250,6 +250,10 @@ pub enum Order {
     /// The press of a special's button reached these craft too but leaves their weapon in `slot`
     /// as it is (Armada II family): see [`crate::orders`]' `special_press`. Appended tag 39.
     SpecialPressed { units: Vec<EntityId>, slot: u8 },
+    /// [`Self::Stop`] for producers that keep their builds: weapons, tasks and course end as with a stop, the build in
+    /// work and the queue stay. The palette's stop command of the Armada II family gives it with a
+    /// [`Self::CancelBuild`] of the item in work, where a stop would drop the whole queue. Appended tag 40.
+    StopKeepingQueue { units: Vec<EntityId> },
 }
 
 /// A manually selected Armada II combat flight pattern.
@@ -1413,6 +1417,7 @@ mod tests {
             (32, Order::TacticalAttackPoint { units: units.clone(), at: Vec3::ZERO }),
             (33, Order::TacticalAttack { units, target: EntityId(8) }),
             (39, Order::SpecialPressed { units: vec![EntityId(7)], slot: 1 }),
+            (40, Order::StopKeepingQueue { units: vec![EntityId(7)] }),
             (34, Order::SetDiplomacy { to: PlayerId(2), relation: crate::view::Relation::Neutral }),
         ] {
             let bytes = postcard::to_allocvec(&order).unwrap();
