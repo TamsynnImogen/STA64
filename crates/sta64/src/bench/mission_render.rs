@@ -413,7 +413,7 @@ fn drive_plan(
         && let Some(src) = plans.source.take()
     {
         let paths = match (&launch, &mounted) {
-            (Some(l), Some(m)) => sta_mission::campaign::read_map_paths(&m.0, &l.bzn),
+            (Some(l), Some(m)) => sta_mission::campaign::read_map_paths(&m.0, &l.bzn).points,
             _ => Vec::new(),
         };
         match Plan::new(&src, &paths) {

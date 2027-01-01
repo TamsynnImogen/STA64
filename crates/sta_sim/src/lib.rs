@@ -410,13 +410,14 @@ pub struct Sim {
     belts: belts::Belts,
     /// Armada II family mine arrays (`mine_array`); saved, and in the digest once any exists.
     mine_arrays: mine_array::MineArrays,
-    /// Engine fields missions wrote that no rule reads yet (`mission_objects`); saved, and in the
-    /// digest once any is written.
+    /// Engine fields missions wrote (`mission_objects`); saved, and in the digest once any is written.
     script_objects: mission_objects::ScriptObjects,
     /// The craft-system fields missions wrote (#2028 S1).
     craft_systems: craft_systems::CraftSystems,
     /// The draw scales and seat colours missions wrote (#2028 H1).
     script_draw: script_draw::ScriptDraw,
+    /// The race each planet last lived under (`colony::last_race`); saved, and in the digest once a planet has one.
+    last_races: colony::last_race::LastRaces,
 }
 
 impl Sim {
@@ -528,6 +529,7 @@ impl Sim {
             belts: Default::default(),
             mine_arrays: Default::default(),
             script_objects: Default::default(),
+            last_races: Default::default(),
             craft_systems: Default::default(),
             script_draw: Default::default(),
         }
@@ -1237,7 +1239,8 @@ impl Sim {
         self.belts.step(&mut self.regions);
         self.push_out_of_fields();
         if let Some(db) = self.content.clone() {
-            production::orbit::step(&db, &mut self.units);
+            let held = self.held_by_beams();
+            production::orbit::step(&db, &mut self.units, &held);
             let race_modifiers: Vec<_> = self.players.iter().map(|p| (p.0, db.rules().race_mining_rate_modifier(self.seat_race(p.0).unwrap_or("")))).collect();
             self.economy.orbital_income(&db, &self.units, self.clock, &race_modifiers);
             self.step_shield_returns(&db);
@@ -1404,6 +1407,7 @@ impl Sim {
                 |u| self.specials.temporarily_controlled_by(u, self.clock));
         }
         self.step_colonies();
+        self.step_last_races();
         let colony_crew = self.content.as_deref().map(|db| self.colony_crew_income(db)).unwrap_or_default();
         if let Some(db) = self.content.clone() {
             self.step_ship_attacks(&db);
@@ -1776,6 +1780,7 @@ impl Sim {
             self.production.hash_into(&mut h);
         }
         self.production.hash_build_time(&mut h);
+        self.production.hash_memory(&mut h);
         if !self.victory.is_empty() {
             self.victory.hash_into(&mut h);
         }
@@ -1895,6 +1900,7 @@ impl Sim {
         self.script_objects.hash_into(&mut h);
         self.craft_systems.hash_into(&mut h);
         self.script_draw.hash_into(&mut h);
+        self.last_races.hash_into(&mut h);
         // The script's game-speed setting (nothing is hashed before a script sets one).
         if let Some(setting) = self.game_speed_setting {
             h.str("script-game-speed-v1");

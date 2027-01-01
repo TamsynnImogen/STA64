@@ -50,6 +50,7 @@ pub(super) fn unit(db: &ContentDb, u: &UnitDef) -> String {
         ("weld_off", features.transport_attack_by_weld && u.transport.welding_anim_speed == Some(Fixed::ZERO)),
         // `mines` holds for the class alone; a few combat rules ask for the key.
         ("miner_key", u.miner && u.class.0 == "freighter"),
+        ("always_recompute_rally", u.always_recompute_rally),
     ] {
         if on {
             c.flag(key, true);
@@ -104,6 +105,13 @@ pub(super) fn unit(db: &ContentDb, u: &UnitDef) -> String {
     }
     if let Some(dock) = u.dock.as_ref().filter(|dock| dock.node.is_some()) {
         c.list("dock", [dock.offset.0, dock.height, dock.offset.1, dock.dir.0, dock.dir.1].map(fixed_text));
+    }
+    // Only mission scripts read these two, and a script's orders are part of the match.
+    if u.dock_rise != Fixed::ZERO {
+        c.fixed("dock_rise", u.dock_rise);
+    }
+    if u.personnel_transfer != [Fixed::ZERO; 2] {
+        c.list("personnel_transfer", u.personnel_transfer.map(fixed_text));
     }
     if let Some(hazard) = u.special_hazard {
         let mut rule = Canon::new();
@@ -234,7 +242,11 @@ mod tests {
             ("side margin", a2, |u, _| set_raw(u, "westBuffer = 7")),
             ("damaged scan", games, |u, _| u.stats.damaged_scan = Some(n(70))),
             ("launch height", games, |u, _| u.launch.as_mut().unwrap().height = n(9)),
+            ("rally point worked out at every use", a2, |u, _| u.always_recompute_rally = true),
             ("dock height", games, |u, _| u.dock.as_mut().unwrap().height = n(9)),
+            ("dock rise", games, |u, _| u.dock_rise = n(1)),
+            ("crew transfer rate", a2, |u, _| u.personnel_transfer[0] = n(3)),
+            ("officer transfer rate", a2, |u, _| u.personnel_transfer[1] = n(3)),
             ("hazard", games, |u, _| u.special_hazard = Some(Hazard { radius: n(5), damage: n(1), lifetime: 30, storm: None })),
             ("need target", games, |_, w| w.base.need_target = Some(true)),
             ("switch to attack", games, |_, w| w.base.switch_to_attack = Some(false)),

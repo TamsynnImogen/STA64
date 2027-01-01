@@ -370,7 +370,8 @@ pub(super) fn repair_busy(t: &Turn<'_>, id: EntityId) -> bool {
 }
 
 /// Drop the members that are gone, dying, not a craft or on another team; built tokens become
-/// their ids.
+/// their ids. A derelict member stays: the removal tests of the script fleet classes do not read
+/// the derelict state, only the player's own fleets do (read from the executable, static).
 fn weed(lua: &Lua, c: &Ctx, f: &mut Fleet) {
     let team = f.team;
     f.members = std::mem::take(&mut f.members)

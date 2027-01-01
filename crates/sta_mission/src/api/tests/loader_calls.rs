@@ -89,7 +89,10 @@ fn craft_systems_have_two_flags_and_a_maximum() {
     g.run(1);
     assert_eq!(read(&g), (true, false, false, true), "the whole one is back; the permanent one stays off");
     let sensors: (i64, f64, f64) = g.rt.eval("local s = EntityFinder():findOne('hero').systems.sensors; return s.maxHitpoints, s.hitpoints, s.health").unwrap();
-    assert_eq!(sensors, (80, 50.0, 50.0 / 80.0), "the craft's own maximum");
+    // The crew mends it up to the maximum the script wrote: two steps' worth by now.
+    let (max, points, health) = sensors;
+    assert!(max == 80 && (50.0..50.2).contains(&points) && points > 50.0, "the craft's own maximum: {sensors:?}");
+    assert!((health - points / 80.0).abs() < 1e-6, "{sensors:?}");
     // A planet is a craft too (the engine's planet class is built on its craft class): it has `systems`.
     assert!(g.rt.eval::<bool>("return EntityFinder():findOne(function(e) return e.class.label == 'planet' end).systems ~= nil").unwrap());
 }

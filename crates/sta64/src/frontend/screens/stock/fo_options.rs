@@ -378,6 +378,9 @@ fn game_page(p: &mut Box_<'_>, ctx: &Ctx, scale: Vec2) {
         slider(p, ctx, scale, [420.0, y + 32.0, 320.0, 28.0], setting);
     }
     at(p, scale, [420.0, 440.0, 320.0, 24.0], crate::ui::options::intro_switch(&compact, ctx.settings));
+    compact.button_h = 30.0 * scale.y;
+    let level = crate::ui::options::campaign_level(&compact, ctx.settings, ctx.data.content.profile(), 320.0 * scale.x);
+    at(p, scale, [420.0, 480.0, 320.0, 30.0], level);
 }
 
 fn controls_page(p: &mut Box_<'_>, ctx: &Ctx, scale: Vec2) {

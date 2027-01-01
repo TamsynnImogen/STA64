@@ -683,6 +683,9 @@ fn settings(p: &mut Box_, ctx: &Ctx, b: Vec2, page: Option<OptionsPage>) {
         } else {
             p.spawn((Placed(Slot::OptionsBody), options_node(t, body))).with_children(|p| {
                 options_page(p, t, ctx.settings, ctx.controls, ctx.graphics, body.width(), page);
+                if page == OptionsPage::Game {
+                    p.spawn(crate::ui::options::campaign_level(t, ctx.settings, ctx.data.content.profile(), body.width() * 0.5));
+                }
             });
         }
         Screen::Settings
@@ -733,6 +736,9 @@ fn a1_settings(p: &mut Box_, ctx: &Ctx, b: Vec2, page: Option<OptionsPage>) {
         page_theme.caps_buttons = false;
         p.spawn((Placed(Slot::OptionsBody), options_node(&page_theme, body))).with_children(|p| {
             options_page(p, &page_theme, ctx.settings, ctx.controls, ctx.graphics, body.width(), page);
+            if page == OptionsPage::Game {
+                p.spawn(crate::ui::options::campaign_level(&page_theme, ctx.settings, ctx.data.content.profile(), body.width() * 0.5));
+            }
         });
         Screen::Settings
     } else {
