@@ -423,7 +423,7 @@ impl Sim {
     /// Stamp the enemy hits among `events[from..]` (a hit by an enemy of the
     /// victim's owner; own, allied and neutral hits do not count).
     pub(crate) fn record_enemy_hits(&mut self, from: usize) {
-        let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
+        let dip = self.diplomacy();
         let tick = self.clock;
         let mut stamps = Vec::new();
         // A hit whose shooter is already gone is not stamped. For a shot that is the original's rule; the
@@ -518,7 +518,7 @@ impl Sim {
         let (team, tick) = (t.owner, self.clock);
         let mut counted: Vec<(u8, u8)> = Vec::new();
         {
-            let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
+            let dip = self.diplomacy();
             for &id in ids {
                 let Some(a) = self.units.get(id) else { continue };
                 if dip.is_seat(a.owner) && dip.is_seat(team) && dip.view(team, a.owner) != Relation::Enemy {

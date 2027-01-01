@@ -606,7 +606,7 @@ impl Sim {
                     return None;
                 }
                 let at = combat.caster.pos;
-                let dip = Diplomacy::new(&self.players, &self.relations);
+                let dip = self.diplomacy();
                 let mut cloaked = 0;
                 for craft in std::iter::once(combat.caster).chain(combat.allies.iter().copied()).filter(|craft| {
                     craft.flags.contains(UnitFlags::CLOAKED)

@@ -131,7 +131,7 @@ impl Sim {
         let Some(u) = self.units.get(id) else { return false };
         let reach = crate::sensors::range_override(u, Some(db), &self.subsystems, &self.specials, self.clock)
             .unwrap_or_else(|| crate::sensors::range(u, Some(db)));
-        let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
+        let dip = self.diplomacy();
         self.alerts.hits().into_iter().any(|(hit, _)| {
             self.alerts.since_hit(hit, self.clock).is_some_and(|age| age < u64::from(TICK_HZ))
                 && self.units.get(hit).is_some_and(|a| {

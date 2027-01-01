@@ -860,13 +860,13 @@ impl Sim {
 
     fn a1_kind_researched(&self, db: &ContentDb, caster: &Entity, weapon: &WeaponDef) -> bool {
         self.specials.assimilated(caster.id).any(|key| key == weapon.key)
-            || researched_in_world(db, &self.units, Diplomacy::new(&self.players, &self.relations), caster, weapon)
+            || researched_in_world(db, &self.units, self.diplomacy(), caster, weapon)
     }
 
     /// Whether `weapon` may fire now, its research aside.
     pub(super) fn a1_weapon_ready(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, data: A1SpecialDef, slot: u8) -> bool {
         let id = caster.id;
-        let dip = Diplomacy::new(&self.players, &self.relations);
+        let dip = self.diplomacy();
         let trigger = if super::rules::special_gate(db.profile()).one_trigger {
             self.trigger_allows(db, caster, def, weapon, dip)
         } else {
@@ -883,7 +883,7 @@ impl Sim {
 
     /// Whether the unit-aimed special `w` of `u` takes `t`, its reach and its `validTargets` aside.
     pub(super) fn a1_target_ok(&self, db: &ContentDb, w: &WeaponDef, data: A1SpecialDef, u: &Entity, t: &Entity) -> bool {
-        let dip = Diplomacy::new(&self.players, &self.relations);
+        let dip = self.diplomacy();
         eligible(t, db)
             && target_allowed(w, data.kind, t.kind == EntityKind::Craft, dip.view(u.owner, t.owner))
             && (data.kind != Kind::Gemini || !self.specials.is_gemini(t.id))
@@ -1150,7 +1150,7 @@ impl Sim {
         pick: Pick<'_>,
     ) -> Vec<EntityId> {
         use crate::combat::hit_condition::{Condition, hit_condition, passes_over};
-        let dip = Diplomacy::new(&self.players, &self.relations);
+        let dip = self.diplomacy();
         let cloaked = |t: &Entity| t.flags.contains(UnitFlags::CLOAKED);
         let mut targets: Vec<_> = self
             .units
@@ -1369,7 +1369,7 @@ impl Sim {
                 self.a1_hit(w.key, id, f.caster, f.at, Fixed::ZERO, None);
             }
             Kind::Gemini => {
-                let dip = Diplomacy::new(&self.players, &self.relations);
+                let dip = self.diplomacy();
                 if dip.view(f.owner, target.owner) == Relation::Ally
                     && !self.specials.is_gemini(id)
                     && let Some(copy) = self.a1_gemini(db, f.caster, id)

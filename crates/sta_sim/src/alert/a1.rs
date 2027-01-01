@@ -185,7 +185,7 @@ impl Sim {
     pub(crate) fn step_green_flee(&mut self) {
         let Some(db) = self.content.clone().filter(|db| idle_green_craft_flee(db.profile())) else { return };
         let radius = |e: &Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius);
-        let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
+        let dip = self.diplomacy();
         let threatened: Vec<&Entity> = self
             .units
             .iter()

@@ -167,7 +167,7 @@ impl Sim {
                 rest.push(id);
                 continue;
             };
-            let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
+            let dip = self.diplomacy();
             if !attacks_any_target && (id == node || !dip.is_enemy(unit_owner, owner)) {
                 rest.push(id);
                 continue;
@@ -288,7 +288,7 @@ impl Sim {
                 continue;
             };
             let weapon = ships_weapon(db, def);
-            let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
+            let dip = self.diplomacy();
             let live = self.units.get(target).filter(|t| keeps_target(db, def, t)
                 && t.hull[0] > sta_core::Fixed::ZERO && !t.flags.contains(UnitFlags::DYING)
                 && dip.view(owner, self.perceived_owner(target).unwrap_or(t.owner)) == relation);

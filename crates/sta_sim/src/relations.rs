@@ -349,6 +349,13 @@ impl<'a> Diplomacy<'a> {
 }
 
 impl Sim {
+    /// Who is allied with or hostile to whom: the seats with the relations a mission or a player set between them.
+    /// The unit-level tests add [`Diplomacy::with_unlike`]. It borrows the whole match: only a caller that changes
+    /// another part of the match while it holds the lookup builds it from the two fields itself.
+    pub(crate) fn diplomacy(&self) -> Diplomacy<'_> {
+        Diplomacy::new(&self.players, &self.relations)
+    }
+
     pub(crate) fn set_diplomacy(&mut self, from: PlayerId, to: PlayerId, relation: Relation) -> bool {
         self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
             && self.objectives.stances_may_change()
@@ -357,7 +364,7 @@ impl Sim {
     }
 
     pub(crate) fn set_relation(&mut self, from: PlayerId, to: PlayerId, relation: Relation) -> bool {
-        let diplomacy = Diplomacy::new(&self.players, &self.relations);
+        let diplomacy = self.diplomacy();
         if from == to || !diplomacy.is_seat(from) || !diplomacy.is_seat(to) {
             return false;
         }
@@ -380,7 +387,7 @@ impl Sim {
     /// How each craft that attacks `target`, by order or on its own, sees the owner it shows.
     pub(crate) fn views_of_target(&self, target: EntityId) -> Vec<(EntityId, Relation)> {
         let Some(shown) = self.perceived_owner(target) else { return Vec::new() };
-        let teams = Diplomacy::new(&self.players, &self.relations);
+        let teams = self.diplomacy();
         self.weapons.attackers_of(target).into_iter()
             .filter_map(|id| Some((id, teams.view(self.units.get(id)?.owner, shown))))
             .collect()

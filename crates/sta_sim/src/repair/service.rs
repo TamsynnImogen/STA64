@@ -491,7 +491,7 @@ impl Sim {
                 && YardRules::of(db.profile()).access.allows(YardOwner {
                     own: y.owner == owner,
                     team_mate: self.repair_team(y.owner, owner),
-                    confirmed_ally: crate::relations::Diplomacy::new(&self.players, &self.relations).confirmed_ally(owner, y.owner),
+                    confirmed_ally: self.diplomacy().confirmed_ally(owner, y.owner),
                     upgrade_opens: self.fleet_ops4.ally_yards.contains(&yard)
                         || (def.repair.allied_upgrade.is_some() && self.ai_seats.contains(&y.owner)),
                 })

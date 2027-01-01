@@ -670,7 +670,7 @@ impl Sim {
         }
         let held = |key: ContentKey| own.hardpoints.iter().any(|mount| mount.weapon.key == key)
             || self.specials.assimilated(caster.id).any(|taken| taken == key);
-        let dip = Diplomacy::new(&self.players, &self.relations);
+        let dip = self.diplomacy();
         let def = db.unit(target.def)?;
         def.hardpoints.iter().map(|mount| mount.weapon.key).chain(self.specials.assimilated(target.id)).find(|&key| {
             db.weapon(key).is_some_and(|w| {
@@ -1332,7 +1332,7 @@ impl Sim {
         if super::super::rules::mine_picks_enemies(db.profile()) {
             return self.mine_takes(db, w, (shot.source, shot.owner), shot.at, radius);
         }
-        let dip = Diplomacy::new(&self.players, &self.relations);
+        let dip = self.diplomacy();
         self.units
             .iter()
             .filter(|u| {
@@ -1759,7 +1759,7 @@ impl Sim {
         let attacked = |e: &Entity| self.alerts.since_hit(e.id, self.clock).is_some_and(|age| age < quiet);
         let reach = crate::sensors::range_override(owner, Some(db), &self.subsystems, &self.specials, self.clock)
             .unwrap_or_else(|| crate::sensors::range(owner, Some(db)));
-        let dip = Diplomacy::new(&self.players, &self.relations);
+        let dip = self.diplomacy();
         let busy = attacked(owner)
             || self.units.iter().any(|e| {
                 e.id != owner.id

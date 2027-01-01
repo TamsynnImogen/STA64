@@ -292,7 +292,7 @@ fn a_growing_field_score_adds_a_random_part_up_to_a_quarter() {
             allies: Vec::new(), scan: n(1000),
         };
         let mut rng = sim.rng.clone();
-        let choice = sim.select_automatic_special(&db, db.unit(unit.def).unwrap(), &situation, Diplomacy::new(&sim.players, &sim.relations), &mut rng);
+        let choice = sim.select_automatic_special(&db, db.unit(unit.def).unwrap(), &situation, sim.diplomacy(), &mut rng);
         (choice.is_some(), rng.next_u64())
     };
     let next = |sim: &Sim, skip: usize| {
@@ -355,7 +355,7 @@ fn a_growing_field_without_the_location_key_draws_once_per_unit_candidate() {
     let candidates = situation.enemy_candidates_where(&db, |_| true).into_iter().flatten().count();
     assert!(candidates > 1);
     let (mut rng, mut expected) = (sim.rng.clone(), sim.rng.clone());
-    assert!(sim.select_automatic_special(&db, db.unit(unit.def).unwrap(), &situation, Diplomacy::new(&sim.players, &sim.relations), &mut rng).is_some());
+    assert!(sim.select_automatic_special(&db, db.unit(unit.def).unwrap(), &situation, sim.diplomacy(), &mut rng).is_some());
     for _ in 0..candidates {
         expected.next_u64();
     }

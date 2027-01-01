@@ -1348,10 +1348,10 @@ impl Sim {
     /// Whether the unit `target` is an enemy of `source`, by the unit-level relation and the
     /// target's perceived owner.
     fn is_enemy_target(&self, source: &Entity, target: EntityId) -> bool {
-        use crate::relations::{Diplomacy, Side};
+        use crate::relations::Side;
         let Some(t) = self.units.get(target) else { return false };
         let perceived = self.perception.get(t.id).copied().unwrap_or(t.owner);
-        Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all)
+        self.diplomacy().with_unlike(&self.enemy_of_all)
             .units_enemy(Side::of(source, source.owner), Side::of(t, perceived))
     }
 

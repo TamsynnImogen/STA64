@@ -114,7 +114,7 @@ impl Sim {
             // loader reads the key only where a game does).
             && db.unit(t.def).is_none_or(|d| d.repair.can_repairship_repair != Some(false))
             && alive(t)
-            && crate::relations::Diplomacy::new(&self.players, &self.relations).confirmed_ally(s.owner, t.owner)
+            && self.diplomacy().confirmed_ally(s.owner, t.owner)
             && self.beam_needed(db, target, self.beam_shields(db, ship))
     }
 

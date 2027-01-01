@@ -326,7 +326,7 @@ pub(crate) fn build_allowed(
     if let Some(product) = db.unit(what)
         && !races_allow(product, sim.seat_race(b.owner), |race| {
             use sta_content::build_availability::{AllyTeam, required_ally_present};
-            let diplomacy = Diplomacy::new(&sim.players, &sim.relations);
+            let diplomacy = sim.diplomacy();
             required_ally_present(race, !sim.objectives.special_mode_on(), sim.players.iter().map(|&(id, _)| AllyTeam {
                 race: sim.seat_race(id),
                 confirmed_ally: id == b.owner || diplomacy.confirmed(b.owner, id) == Relation::Ally,

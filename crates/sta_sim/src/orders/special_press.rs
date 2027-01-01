@@ -21,7 +21,6 @@ use sta_content::{A2Effect, ContentDb};
 use sta_core::{EntityId, Fixed, PlayerId};
 
 use super::Job;
-use crate::relations::Diplomacy;
 use crate::specials::{cloak_rules, CloakState, SpecialKind};
 use crate::world::EntityKind;
 use crate::Sim;
@@ -86,7 +85,7 @@ impl Sim {
         let Some((_, kind, w)) = crate::specials::with_assimilated(db, def, self.specials.assimilated(id)).nth(usize::from(slot)) else { return false };
         kind == SpecialKind::Cloak && self.specials.cloak_state(id).is_some()
             || self.specials.assimilated(id).any(|key| key == w.key)
-            || crate::specials::a1::researched_in_world(db, &self.units, Diplomacy::new(&self.players, &self.relations), unit, w)
+            || crate::specials::a1::researched_in_world(db, &self.units, self.diplomacy(), unit, w)
     }
 
     /// A press without a target ends a special order that still waits for its target; what is left

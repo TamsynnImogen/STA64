@@ -7,7 +7,6 @@ use sta_content::{ContentDb, Profile};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId};
 
 use super::Objectives;
-use crate::relations::Diplomacy;
 use crate::view::{Relation, UnitFlags, UnitView, WorldView};
 use crate::world::{Entities, Entity, EntityKind, Fnv};
 use crate::Sim;
@@ -258,7 +257,7 @@ impl Sim {
         let Some(flag) = attached(&self.objectives.a1_hero_flags, carrier) else { return false };
         let Some(source) = self.units.get(carrier).filter(|unit| unit.owner == owner && live_carrier(unit)) else { return false };
         let Some(target) = self.units.get(destination).filter(|unit| live_carrier(unit)) else { return false };
-        let dip = Diplomacy::new(&self.players, &self.relations);
+        let dip = self.diplomacy();
         let relation = dip.view(owner, self.perceived_owner(destination).unwrap_or(target.owner));
         let holo = self.specials.holographic_team(carrier, self.clock);
         if !can_transfer(flag, &source.view(), &target.view(), relation, holo, attached(&self.objectives.a1_hero_flags, destination).is_some()) {

@@ -5,7 +5,7 @@
 use sta_content::{ContentDb, Profile, def::PromotionDef};
 use sta_core::{EntityId, Fixed, PlayerId};
 
-use crate::{Sim, SimEvent, economy::seat::scaled_amount, relations::Diplomacy, view::UnitFlags};
+use crate::{Sim, SimEvent, economy::seat::scaled_amount, view::UnitFlags};
 use crate::world::{Entities, EntityKind, Fnv, Table};
 
 pub(crate) type RankProgressRec = Vec<(EntityId, Fixed)>;
@@ -78,7 +78,7 @@ impl Sim {
         let Some(db) = self.content.as_deref().filter(|db| craft_earn_ranks(db.profile())) else { return };
         let (Some(dead), Some(killer)) = (self.units.get(victim), self.units.get(by)) else { return };
         if !vessel(killer.kind) || killer.hull[0] <= Fixed::ZERO || killer.flags.contains(UnitFlags::DYING)
-            || !Diplomacy::new(&self.players, &self.relations).is_enemy(killer.owner, dead.owner)
+            || !self.diplomacy().is_enemy(killer.owner, dead.owner)
             || !db.race_earns_xp(self.seat_race(killer.owner).unwrap_or_default())
         {
             return;

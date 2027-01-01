@@ -418,7 +418,7 @@ pub struct Sim {
 impl Sim {
     pub(crate) fn build_context(&self) -> tech::BuildContext<'_> {
         tech::BuildContext {
-            diplomacy: relations::Diplomacy::new(&self.players, &self.relations),
+            diplomacy: self.diplomacy(),
             attrs: &self.attrs,
             factions: &self.appearance_factions,
             victory: self.objectives.seats(),
@@ -1254,7 +1254,7 @@ impl Sim {
             self.fleet_cloak_shields(&db);
             self.activate_team_change_weapons(&db);
             let cloak_from = self.events.len();
-            let cloak_enhanced = self.specials.cloak_enhanced(&db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations));
+            let cloak_enhanced = self.specials.cloak_enhanced(&db, &self.units, self.clock, self.diplomacy());
             self.step_computer_cloaks(&db, &cloak_enhanced);
             self.decloak_attackers(&db, &cloak_enhanced);
             self.time_recloaks(&db);
@@ -1583,7 +1583,7 @@ impl Sim {
     }
 
     fn build_view(&self) -> WorldView {
-        let (sight, map) = sensors::compute_with_map(&self.units, self.content.as_deref(), relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.clock, self.bounds);
+        let (sight, map) = sensors::compute_with_map(&self.units, self.content.as_deref(), self.diplomacy(), &self.specials, &self.subsystems, self.clock, self.bounds);
         self.build_view_with(sight, map)
     }
 
@@ -1647,7 +1647,7 @@ impl Sim {
                     .players
                     .iter()
                     .filter(|o| o.0 != id)
-                    .map(|&(o, _)| (o, relations::Diplomacy::new(&self.players, &self.relations).view(id, o)))
+                    .map(|&(o, _)| (o, self.diplomacy().view(id, o)))
                     .collect(),
             })
             .collect();
@@ -1681,13 +1681,13 @@ impl Sim {
         }
         let construction_counts = construction_counts.into_iter().collect();
         let aura_rows = self.content.as_deref().map(|db| {
-            self.specials.aura_rows(db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations))
+            self.specials.aura_rows(db, &self.units, self.clock, self.diplomacy())
         }).unwrap_or_default();
         let effect_bar_rows = self.content.as_deref().map(|db| self.specials.effect_bar_rows(db, self.clock)).unwrap_or_default();
         let ai_retreating = self.flying_to_retreat_spots();
         let mut view = WorldView { armada_one_victory: self.objectives.seats().armada_one, mission_cargo: self.mission_cargo_view(), mission_objects: self.mission_objects_view(), construction_counts, ammunition, allied_repair_yards: self.fleet_ops4.ally_yards.iter().copied().collect(), ai_seats: self.ai_seats.clone(), cost_rules: self.economy.cost_rule_rows(players.iter().map(|p| p.id)), ai_retreating, trip_marked: self.repairs.trip_mark_rows().to_vec(), launching_yards: self.repairs.launching_yards(), recycled_at_yard: self.recycles.started_at_yard(), yard_takes: self.yard_takes_rows(), tick: self.tick, clock: self.clock, digest: self.digest(), units, players, collect_latinum: self.objectives.collect_latinum().cloned(), match_flags: self.objectives.match_flag_view(), a1_hero_flags: self.a1_hero_flags_view(), planet_majority: self.objectives.planet_majority().cloned(), defended_planets: self.objectives.defended_planets().to_vec(), assault: self.objectives.assault().cloned(), trade_display: self.economy.trade_display(), disabled_map_lights: self.disabled_map_lights.iter().cloned().collect(), visibility, scanned, sight: Some(map), sensor_range_overrides, perceived_owners, real_owners, dock_queued, retained_footprints: self.fleet_ops4.rules.retained_footprints.clone(), cease_fire_until: self.fleet_ops4.rules.cease_fire_until, refit_log: self.fleet_ops4.rules.refit_log.values().copied().collect(), gone_objects: self.gone_objects.rows(), appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, game_speed: self.game_speed_setting, match_warp_off: self.match_warp_off, map_depth: self.map_depth, build_time_factor: self.production.build_time_factor(), move_modes: self.groups.move_mode_rows(), attack_modes: self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect(), priority_repairs: self.repairs.priority_rows().to_vec(), a1_order_modes: self.a1_order_modes(), held_systems: self.held_system_rows(), mending_systems: self.mending_system_rows(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), order_rows: self.order_rows(), under_way: self.under_way(), ..self.attrs.view() }, active_point_defence, effect_bar_rows, recrewing: self.recrew.active_ids(), a1_specials: self.specials.effect_view(self.clock, &self.units, self.content.as_deref(), &self.subsystems), warp_rows: self.warp_rows(), craft_names: self.craft_names.rows(), cloak_rows: self.specials.cloak_rows(self.content.as_deref(), &self.units), beam_rows: self.weapons.beam_rows(), shot_rows: self.shot_rows(), region_rows: self.region_states.rows().collect(), transport_rows: self.transports.pairs().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions), aura_rows, producer_rows: self.producer_rows(), script_reads: self.script_reads_view(), target_tests: self.target_tests_view() };
         if let Some(db) = self.content.as_deref() {
-            view.a1_specials.cloak_enhanced = self.specials.cloak_enhanced(db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations));
+            view.a1_specials.cloak_enhanced = self.specials.cloak_enhanced(db, &self.units, self.clock, self.diplomacy());
         }
         self.to_view_time(&mut view);
         view
@@ -1982,7 +1982,7 @@ impl WorldSource for Sim {
         // Before the orders: a cloak order may start a recloak wait the crew factor scales.
         let crew_delay = self.content.clone().map(|db| self.crew_weapon_delays(&db)).unwrap_or_default();
         self.specials.set_crew_delay(crew_delay);
-        let enhanced = self.content.clone().map(|db| self.specials.cloak_enhanced(&db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations)));
+        let enhanced = self.content.clone().map(|db| self.specials.cloak_enhanced(&db, &self.units, self.clock, self.diplomacy()));
         self.specials.set_enhanced_for_orders(enhanced.unwrap_or_default());
         let mut batch: Vec<&command::Command> = commands.iter().collect();
         batch.sort_by_key(|c| c.sort_key());

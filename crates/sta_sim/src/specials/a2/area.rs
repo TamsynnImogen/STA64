@@ -16,7 +16,7 @@ impl Sim {
     /// Whom an area launcher on `caster` hits: up to `maxTargets` in its range, nearest first, by its `hitCondition`;
     /// `validTargets` counts for each of them (the area missile measured in Roots; the rest read from the hooks, static).
     pub(super) fn area_launcher_targets(&self, db: &ContentDb, w: &WeaponDef, rule: A2SpecialDef, caster: &Entity) -> Vec<EntityId> {
-        let dip = Diplomacy::new(&self.players, &self.relations);
+        let dip = self.diplomacy();
         let mut targets: Vec<_> = self.units.iter()
             .filter(|t| {
                 let relation = dip.view(caster.owner, t.owner);
