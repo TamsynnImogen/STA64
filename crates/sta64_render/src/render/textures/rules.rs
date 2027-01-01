@@ -107,7 +107,7 @@ mod tests {
         use Profile::*;
         let by = |rule| Profile::ALL.into_iter().filter(|&p| WorldSkip::of(p) == rule).collect::<Vec<_>>();
         assert_eq!(by(WorldSkip::Every), [Sta1Classic]);
-        assert_eq!(by(WorldSkip::Dds), [FleetOps4, Fo4]);
+        assert_eq!(by(WorldSkip::Dds), [Fo4, FleetOps4]);
         assert_eq!(by(WorldSkip::Never).len(), 3);
     }
 
