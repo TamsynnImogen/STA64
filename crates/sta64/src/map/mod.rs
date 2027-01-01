@@ -1734,7 +1734,7 @@ fn rebuild(
             if has_gas && gas_volumes { drawn += 1; } else { no_model += 1; }
             continue;
         };
-        let scale = odf.f32("ScaleSOD").filter(|s| *s > 0.0).unwrap_or(1.0);
+        let scale = odf.f32("ScaleSOD").filter(|s| *s > 0.0).unwrap_or(1.0) * crate::render::units::own_model_scale(content.profile(), odf);
         // ScaleSOD goes to the model's positions, not to the object's transform.
         let tf = to_bevy(&Matrix34 { m: o.transform });
         // Background objects (suns, background planets, wrecks, gates) stay where the
