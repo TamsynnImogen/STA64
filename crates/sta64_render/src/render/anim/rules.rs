@@ -1,11 +1,20 @@
-//! How a yard whose ODF sets `buildAnimation` moves with its building in each game, and whether a unit's tracks rest
-//! while nothing plays them.
+//! How yards move with their building in each game, and whether a unit's tracks rest while nothing plays them.
 //!
 //! **S** means read from the game's executable, static; **ours** STA64's own choice, not chosen from an original.
 
 use sta_content::Profile;
 
-/// When a yard's model stands open, and how it moves between its two ends.
+/// Whether a builder of `class` without `buildAnimation` keeps still while it builds. Every other builder plays its event
+/// tracks when a build starts and ends.
+pub(super) fn yard_rests_without_the_key(profile: Profile, class: &str) -> bool {
+    match profile {
+        Profile::Native => false, // ours
+        Profile::Sta1Classic => class == "shipyard", // S; its starbases: ?
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => matches!(class, "shipyard" | "starbase"), // S
+    }
+}
+
+/// How a yard whose ODF sets `buildAnimation` moves: when its model stands open, and how it moves between its two ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum YardMotion {
     /// Shut until its first build ends, then open while it does not build. A change moves on from the pose it has.

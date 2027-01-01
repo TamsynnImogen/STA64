@@ -101,12 +101,28 @@ pub fn slot_region(modal: bool, slot: CSlot) -> Region {
 /// native 230:445 (= 345:668) aspect ratio of the Select Mission modal artwork (`268.6x520` centred).
 pub const FO_MISSION_PANEL: Region = a(265.7, 40.0, 268.6, 520.0);
 
-/// Stock Armada I Select Mission modal frame (`192x405` on `640x480` = `240x506.25` centred on `800x600`;
-/// executable, static).
-pub const A1_MISSION_PANEL: Region = a(280.0, 46.875, 240.0, 506.25);
+/// Stock Armada II's list window: the picture's own size at the fixed place the executable moves
+/// the window to, left of the centre and not vertically centred (executable, static).
+pub const A2_MISSION_PANEL: Region = a(270.0, 60.0, 230.0, 445.0);
+
+/// Stock Armada I's list window: its picture's own size at the fixed place the executable moves
+/// the window to on the 640x480 canvas, here on the 800x600 design screen (executable, static).
+pub const A1_MISSION_PANEL: Region = a(224.0 * 1.25, 46.0 * 1.25, 192.0 * 1.25, 405.0 * 1.25);
+
+/// How far Armada I's window stands below the centred place its regions were arranged for.
+const A1_PANEL_DROP: f32 = 46.0 * 1.25 - 46.875;
+
+/// The mission list's parts inside Armada II's window: the Fleet Operations arrangement, which
+/// was made for the same picture drawn larger, brought to the window's own size and place.
+/// [`Grade::Arranged`]: STA64's list has parts the original's has not.
+pub fn a2_modal_region(slot: CSlot) -> Option<Region> {
+    let (from, to) = (FO_MISSION_PANEL, A2_MISSION_PANEL);
+    let (kx, ky) = (to.w / from.w, to.h / from.h);
+    fo_modal_region(slot).map(|r| a(to.x + (r.x - from.x) * kx, to.y + (r.y - from.y) * ky, r.w * kx, r.h * ky))
+}
 
 pub fn a1_modal_region(slot: CSlot) -> Option<Region> {
-    Some(match slot {
+    let r = match slot {
         CSlot::ListTitle => a(292.0, 54.0, 216.0, 26.0),
         CSlot::ListRows => a(292.0, 92.0, 216.0, 198.0),
         CSlot::ListDetails => a(292.0, 296.0, 216.0, 110.0),
@@ -116,7 +132,8 @@ pub fn a1_modal_region(slot: CSlot) -> Option<Region> {
         CSlot::ListPlay => a(288.0, 502.0, 104.0, 22.0),
         CSlot::ListBack => a(408.0, 502.0, 104.0, 22.0),
         _ => return None,
-    })
+    };
+    Some(Region { y: r.y + A1_PANEL_DROP, ..r })
 }
 
 pub fn fo_modal_region(slot: CSlot) -> Option<Region> {

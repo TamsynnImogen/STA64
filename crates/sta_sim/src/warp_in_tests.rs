@@ -87,7 +87,7 @@ fn game_with(profile: Profile, odf: &str, capped: bool, seed: u64, owner: Contro
     game_on(content(profile, odf, capped), seed, owner)
 }
 
-/// [`game`] with `MAP_EDGE_BUFFER` set to `buffer` (unset with `None`).
+/// [`game`] with `MAP_EDGE_BUFFER` set to `buffer` (unset with `None`: the engine's own margin).
 fn game_edged(profile: Profile, odf: &str, buffer: Option<f64>, seed: u64) -> Sim {
     let db = content(profile, odf, false);
     let mut rules = db.rules().clone();
@@ -486,7 +486,7 @@ fn the_open_spot_search_moves_an_off_map_start_onto_the_map() {
 #[test]
 fn a_destination_at_the_edge_is_moved_inside_it() {
     for profile in FLEET_OPS {
-        for (buffer, margin) in [(None, 20), (Some(100.0), 120)] {
+        for (buffer, margin) in [(None, 120), (Some(0.0), 20)] {
             let mut sim = game_edged(profile, "warpInSpeed = 900\n", buffer, 7);
             let source = spawn(&mut sim, "wi_caller", OWNER, v(0, 0));
             sim.step(&[call_in(source, Target::Point(v(EDGE - 5, 200)))]);

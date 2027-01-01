@@ -841,9 +841,9 @@ impl Sim {
         // is written below or listed as not saved, with the reason. The subsystems do the same where
         // they make their records.
         let Sim {
-            tick, clock, rng, units, labels, craft_names, players, ai_seats, plan_skips_tech, base_sites,
+            tick, clock, rng, units, labels, craft_names, players, ai_seats, plan_skips_tech, ai_levels, base_sites,
             idle_seats, scripted_mission, content, directors_cut, a1_maneuvers, match_warp_off,
-            map_depth, starts, regions, bounds, confinement, perception, events, weapons, movement, economy,
+            match_switches, map_depth, starts, regions, bounds, confinement, perception, events, weapons, movement, economy,
             production, victory, collect_latinum, match_flags, a1_hero_flags, planet_majority,
             defended_planets, assault, disabled_map_lights, specials, automatic_specials, threat_peaks,
             retreat_spots, black_hole_drift, autonomy, attack_modes, flyby_runs, ferengi, approach_warp,
@@ -851,7 +851,7 @@ impl Sim {
             replacements, warp_ins, ranks, fleet_ops4, watchdog, subsystems, zero_shield_holds, attrs,
             scripted, a1_exploration, scout_plans, switches, relations, appearance_factions, colonies,
             transports, recrew, repairs, recycles, nebula_shields, mission_switches, game_speed_setting,
-            script_paused, held_orders, groups, dying, gone_objects, over_stations, wormhole_links, region_states, wormhole_transit,
+            script_paused, held_orders, groups, dying, gone_objects, over_stations, death_rings, wormhole_links, region_states, wormhole_transit,
             belts, mine_arrays, script_objects, craft_systems, script_draw,
             // `ai_team_rows`, a method of `Sim`.
             ai_team: _,
@@ -1080,6 +1080,14 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.groups.filed().collect::<Vec<_>>()).expect("snapshot serialises"));
         // Appended in the development format: the craft flying over stations.
         out.extend(postcard::to_allocvec(&over_stations.rows()).expect("snapshot serialises"));
+        // Appended in the development format: the computer seats' levels.
+        out.extend(postcard::to_allocvec(ai_levels).expect("snapshot serialises"));
+        // Appended in the development format: the escorts through a gate before their ward or carrier.
+        out.extend(postcard::to_allocvec(&wormhole_transit.ahead).expect("snapshot serialises"));
+        // Appended in the development format: the match options that are off (`match_switches`).
+        out.extend(postcard::to_allocvec(match_switches).expect("snapshot serialises"));
+        // Appended in the development format: the death shockwaves and the units' last attackers.
+        out.extend(postcard::to_allocvec(&death_rings.rec()).expect("snapshot serialises"));
         let quad_overrides: Vec<_> = entities.iter().filter_map(|unit|
             Some((unit.id, unit.shields.instance_template()?))).collect();
         if !quad_overrides.is_empty() {
@@ -1967,6 +1975,37 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the computer seats' levels (`ai_handicap::levels_of`).
+        let (ai_levels, rest): (crate::ai_handicap::Levels, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        if ai_levels.windows(2).any(|w| w[0].0 >= w[1].0) || ai_levels.iter().any(|(p, _)| !b.players.iter().any(|(q, _)| p == q)) {
+            return Err(corrupt("computer players' levels"));
+        }
+        // Appended in the development format: the escorts through a gate before their ward or carrier
+        // (`wormholes::transit`).
+        let (escorts_ahead, rest): (std::collections::BTreeMap<EntityId, EntityId>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
+        // Appended in the development format: the match options that are off (`match_switches`).
+        let (match_switches, rest): (crate::match_switches::MatchSwitches, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
+        if !match_switches.valid(content.as_deref()) {
+            return Err(corrupt("match options for content they do not count for"));
+        }
+        // Appended in the development format: the death shockwaves and the units' last attackers (`combat::death_rings`).
+        let (death_rings, rest): (crate::combat::death_rings::Rec, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
         let quad_overrides: Vec<(EntityId, [Fixed; 4])> = if let Some(data) = rest.strip_prefix(b"QCAP").filter(|_| format > PRE_DEV_FORMAT) {
             let (rows, tail): (Vec<(EntityId, [Fixed; 4])>, _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
             if !tail.is_empty() || rows.is_empty() || rows.windows(2).any(|r| r[0].0 >= r[1].0) {
@@ -2382,6 +2421,7 @@ impl Sim {
             players: b.players,
             ai_seats: b.ai_seats,
             plan_skips_tech,
+            ai_levels,
             base_sites,
             threat_peaks,
             retreat_spots: Default::default(),
@@ -2394,6 +2434,7 @@ impl Sim {
             directors_cut,
             a1_maneuvers,
             match_warp_off: !allow_warp,
+            match_switches,
             map_depth,
             starts: b.starts,
             regions: b.regions,
@@ -2456,6 +2497,7 @@ impl Sim {
             dying,
             gone_objects: Default::default(),
             over_stations: Default::default(),
+            death_rings: Default::default(),
             ferengi,
             attack_modes: crate::world::Table::from_rows(attack_modes).ok_or_else(|| corrupt("attack modes"))?,
             flyby_runs,
@@ -2493,6 +2535,9 @@ impl Sim {
             .ok_or_else(|| corrupt("gone effect objects"))?;
         sim.over_stations = crate::avoid::over_stations::OverStations::from_rows(over_stations, &sim.units)
             .ok_or_else(|| corrupt("craft over stations"))?;
+        sim.death_rings = crate::combat::death_rings::DeathRings::from_rec(death_rings, sim.content.as_deref(), |id| {
+            sim.units.contains(id) || sim.specials.a2.has_ring_of(id)
+        }).ok_or_else(|| corrupt("death shockwaves"))?;
         sim.retreat_spots = crate::repair::retreat_spots::RetreatSpots::from_rows(retreat_spots, &sim.units)
             .filter(|rows| fo_hook || rows.is_empty())
             .ok_or_else(|| corrupt("retreat spots"))?;
@@ -2580,6 +2625,10 @@ impl Sim {
         if !sim.repairs.restore_unreached(next_tick.unreached_yards, &sim.units) {
             return Err(corrupt("yards out of reach"));
         }
+        if escorts_ahead.iter().any(|(&id, &gate)| !sim.units.contains(id) || !sim.is_a2_gate(gate)) {
+            return Err(corrupt("escorts ahead of their ward"));
+        }
+        sim.wormhole_transit.ahead = escorts_ahead;
         if !sim.repairs.restore_dock_motions(repair_motions, &sim.units) {
             return Err(SnapshotError::Corrupt("invalid repair docking state".into()));
         }

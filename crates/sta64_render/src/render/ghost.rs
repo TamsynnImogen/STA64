@@ -13,6 +13,10 @@ pub const CLEAR: Color = Color::srgba(0.35, 1.0, 0.4, 0.75);
 /// Tint of a ghost over a blocked site.
 pub const BLOCKED: Color = Color::srgba(1.0, 0.25, 0.2, 0.75);
 
+/// Footprint of a ghost over a clear site that is good for the class ([`Ghost::beneficial`]). Colour: STA64's own,
+/// the original has a tile picture.
+pub const BENEFICIAL: Color = Color::srgba(0.3, 0.55, 1.0, 0.75);
+
 /// Placed stations awaiting the start of construction appear as faint blueprints.
 pub const PINNED: Color = Color::srgba(0.35, 1.0, 0.4, 0.15);
 
@@ -25,6 +29,8 @@ pub struct PinnedBlueprint;
 pub struct Ghost {
     pub def: ContentKey,
     pub status: Option<Result<(), SiteError>>,
+    /// The site is good for the class (`beneficialBuild`, Fleet Operations): its footprint has a colour of its own.
+    pub beneficial: bool,
     painted: Option<Result<(), SiteError>>,
     own: Vec<(Entity, Handle<StandardMaterial>)>,
 }
@@ -32,7 +38,7 @@ pub struct Ghost {
 impl Ghost {
     /// A ghost of `def` that is not painted yet.
     pub fn new(def: ContentKey, status: Option<Result<(), SiteError>>) -> Self {
-        Self { def, status, painted: None, own: Vec::new() }
+        Self { def, status, beneficial: false, painted: None, own: Vec::new() }
     }
 
     pub fn pinned(def: ContentKey) -> Self {

@@ -4,8 +4,9 @@
 //! The content's loading-screen ODF (found like any ODF, so a mod's copy wins over the base
 //! one) gives the progress bar and the tips; the logo model gives the backdrop; `ART_CFG.h`
 //! gives how long the finished bar is held. Everything here is data and pure geometry; the
-//! screen itself ([`super::loading`]) spawns it. A mount that lacks the ODF (other profiles,
-//! mods that do not ship one) gets [`LoadScreenCfg::absent`] and keeps today's screen.
+//! screen itself ([`super::loading`]) spawns it. Stock Armada II reads no such ODF: it shows the
+//! logo model with a plain bar of its own ([`BarCfg::armada_two`]). A mount without the ODF, or
+//! without the model in Armada II, and the other profiles keep STA64's own screen.
 //!
 //! Evidence grades are given per name below: "exe" is read from the executable (static),
 //! "data" is read from the install's data.
@@ -103,6 +104,18 @@ pub struct BarCfg {
     pub rect: [f32; 4],
     pub vertical: bool,
     pub invert: bool,
+    /// Stock Armada II's place in pixels, in place of the four fields above.
+    pub margin: Option<BarMargin>,
+}
+
+/// A bar along the foot of the window, in pixels whatever the window's size.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BarMargin {
+    /// Left of the empty bar and right of the full one.
+    pub side: f32,
+    /// From the bar's top to the window's foot.
+    pub bottom: f32,
+    pub thickness: f32,
 }
 
 impl Default for BarCfg {
@@ -115,11 +128,24 @@ impl Default for BarCfg {
             rect: DEFAULT_BAR,
             vertical: false,
             invert: false,
+            margin: None,
         }
     }
 }
 
 impl BarCfg {
+    /// Stock Armada II's own bar: one opaque colour, no key changes it (read from the executable,
+    /// static).
+    fn armada_two() -> BarCfg {
+        const COLOR: [f32; 3] = [0.0, 0.8, 0.99];
+        BarCfg {
+            color_start: COLOR,
+            color_end: COLOR,
+            margin: Some(BarMargin { side: 20.0, bottom: 25.0, thickness: 10.0 }),
+            ..BarCfg::default()
+        }
+    }
+
     /// Colour of the fill at `fraction` (0..1): start to end, alpha too. The result is
     /// limited to what a display shows (the hook does not limit the keys' values).
     pub fn color_at(&self, fraction: f32) -> Color {
@@ -141,6 +167,11 @@ impl BarCfg {
     pub fn fill_rect(&self, fraction: f32, window: [f32; 2]) -> [f32; 4] {
         let f = fraction.clamp(0.0, 1.0);
         let [w_px, h_px] = window;
+        if let Some(m) = self.margin {
+            // The engine cuts the length to whole pixels (read from the executable, static).
+            let length = ((w_px - 2.0 * m.side).max(0.0).trunc() * f).trunc();
+            return [m.side / w_px, (h_px - m.bottom).trunc() / h_px, length / w_px, m.thickness / h_px];
+        }
         let [x, y, width, height] = self.rect;
         // Pixels: origin, extent along the bar's growing axis, extent across it.
         let (ox, oy, run_axis, length_unit, thick_unit) = if self.vertical { (x * h_px, y * w_px, h_px, h_px, w_px) } else { (x * w_px, y * h_px, w_px, w_px, h_px) };
@@ -233,6 +264,7 @@ impl LoadScreenCfg {
             ],
             vertical: odf.bool(KEY_BAR_VERTICAL).unwrap_or(false),
             invert: odf.bool(KEY_BAR_INVERT).unwrap_or(false),
+            margin: None,
         };
         let l = TipLayout::default();
         let tip_layout = TipLayout {
@@ -409,19 +441,31 @@ pub struct StockPlan {
 }
 
 impl StockPlan {
-    /// The stock screen for this mount, when the look is stock, the content profile is one
-    /// whose engine reads the ODF ([`profile_reads_loadscreen`]) and the mount has it.
+    /// The stock screen for this mount, when the look is stock and the mount has what the
+    /// profile's engine draws it from: the ODF ([`profile_reads_loadscreen`]), or in stock
+    /// Armada II the logo model.
     pub fn build(vfs: &Vfs, stock_look: bool, profile: sta_content::Profile, seed: u64) -> Option<StockPlan> {
-        if !stock_look || !profile_reads_loadscreen(profile) {
+        if !stock_look {
+            return None;
+        }
+        let quads = || {
+            sta_assets::find_model(vfs, LOGO_MODEL)
+                .and_then(|(path, _)| sta_assets::load_sod(vfs, &path).ok())
+                .map(|sod| logo_quads(&parts_of(&sod)))
+                .unwrap_or_default()
+        };
+        if profile == sta_content::Profile::Sta2Classic {
+            let quads = quads();
+            let cfg = LoadScreenCfg { bar: BarCfg::armada_two(), ..LoadScreenCfg::default() };
+            // The engine has no tips and does not know the delay key (read from the executable, static).
+            return (!quads.is_empty()).then_some(StockPlan { cfg, tip: None, quads, hold_secs: None });
+        }
+        if !profile_reads_loadscreen(profile) {
             return None;
         }
         let cfg = LoadScreenCfg::load(vfs)?;
         let tip = pick_tip(cfg.tips.len(), seed);
-        let quads = sta_assets::find_model(vfs, LOGO_MODEL)
-            .and_then(|(path, _)| sta_assets::load_sod(vfs, &path).ok())
-            .map(|sod| logo_quads(&parts_of(&sod)))
-            .unwrap_or_default();
-        Some(StockPlan { cfg, tip, quads, hold_secs: hold_secs(vfs) })
+        Some(StockPlan { cfg, tip, quads: quads(), hold_secs: hold_secs(vfs) })
     }
 
     pub fn current_tip(&self) -> Option<&TipCfg> {
@@ -535,6 +579,19 @@ pub(crate) mod tests {
         near(wide.fill_rect(1.0, sq), [0.3, 0.5, 1.2, 0.1]);
         // The window's shape does not change a horizontal bar.
         near(bar.fill_rect(0.5, [2100.0, 900.0]), [0.1, 0.8, 0.25, 0.05]);
+    }
+
+    #[test]
+    fn the_armada_two_bar_keeps_its_pixels_in_every_window() {
+        let bar = BarCfg::armada_two();
+        for win in [[640.0, 480.0], [1920.0, 1080.0], [3440.0, 1440.0]] {
+            let [w, h] = win;
+            near(bar.fill_rect(0.0, win), [20.0 / w, (h - 25.0) / h, 0.0, 10.0 / h]);
+            near(bar.fill_rect(0.5, win), [20.0 / w, (h - 25.0) / h, (w - 40.0) / 2.0 / w, 10.0 / h]);
+            near(bar.fill_rect(1.0, win), [20.0 / w, (h - 25.0) / h, (w - 40.0) / w, 10.0 / h]);
+        }
+        assert_eq!(bar.color_at(0.0), bar.color_at(1.0));
+        assert_eq!(bar.color_at(0.5).to_srgba().alpha, 1.0);
     }
 
     #[test]
@@ -809,6 +866,19 @@ pub(crate) mod tests {
         }
         assert_eq!(hold_secs(&vfs), None, "no ART_CFG.h: the screen's own hold");
         std::fs::remove_dir_all(root).ok();
+    }
+
+    /// Install-gated: stock Armada II has the model, and gets the bar without tips or a delay.
+    #[test]
+    fn the_armada_two_install_gives_the_picture_and_the_plain_bar() {
+        let Some(vfs) = sta_testkit::install_with_mod(sta_testkit::Kind::StockSecond).and_then(|f| f.mount()) else {
+            return;
+        };
+        let plan = StockPlan::build(&vfs, true, sta_content::Profile::Sta2Classic, 1).expect("the install has the logo model");
+        assert!(!plan.quads.is_empty());
+        assert_eq!(plan.cfg.bar, BarCfg::armada_two());
+        assert_eq!((plan.tip, plan.hold_secs), (None, None));
+        assert!(StockPlan::build(&vfs, false, sta_content::Profile::Sta2Classic, 1).is_none(), "the native look is untouched");
     }
 
     /// Install-gated: the Roots install's own files carry the keys (read at run time; nothing

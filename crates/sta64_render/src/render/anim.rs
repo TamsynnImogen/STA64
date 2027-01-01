@@ -54,7 +54,10 @@
 //! building outranks the repair dock. A starbase runs the shipyard's update, so one that sets the key does the same.
 //! Each change restarts the play: forward from the first key, or back from the last. Armada I sets the same two flags
 //! on events only, 4 when a build starts and 2 when one finishes or is cancelled, so its yard rests shut until its
-//! first build ends.
+//! first build ends. A yard without the key never moves with its building (same grade).
+//!
+//! A unit a replacement weapon with `replacementAnimate` made (Fleet Operations hooks; read from the hooks, static) plays
+//! its tracks once when it appears ([`PlayOnArrival`]).
 //!
 //! The choice is read from the unit's content, never from a model or track name.
 mod rules;
@@ -115,7 +118,7 @@ impl AnimMode {
 /// What a unit's content says it can do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Caps {
-    /// `build.list` is not empty.
+    /// `build.list` is not empty, and the unit is no yard that keeps still (`rules::yard_rests_without_the_key`).
     pub builds: bool,
     /// Has a weapon whose shots animate its owner (see [`owner_animates`]).
     pub armed: bool,
@@ -141,7 +144,8 @@ pub fn owner_animates(w: &sta_content::WeaponDef, profile: sta_content::Profile)
 impl Caps {
     pub fn of(def: &sta_content::UnitDef, db: &sta_content::ContentDb) -> Caps {
         Caps {
-            builds: !def.build.list.is_empty(),
+            builds: !def.build.list.is_empty()
+                && (def.animates_builds(db.profile()) || !rules::yard_rests_without_the_key(db.profile(), &def.class.0)),
             armed: def.hardpoints.iter().any(|h| db.weapon(h.weapon.key).is_some_and(|w| owner_animates(w, db.profile()))),
             drop_off: matches!(def.class.0.as_str(), "mining" | "p_mining" | "starbase") || def.raw.str("dockingHardpoint").is_some(),
             transfer: matches!(def.class.0.as_str(), "mining" | "p_mining") || def.raw.str("dockingHardpoint").is_some(),
@@ -314,6 +318,20 @@ pub fn triggers(event: &SimEvent) -> Option<(sta_sim::EntityId, Trigger)> {
     }
 }
 
+/// Units that play their event tracks once when their model is first drawn (`replacementAnimate`).
+#[derive(Resource, Debug, Default)]
+pub struct PlayOnArrival(pub std::collections::BTreeSet<sta_sim::EntityId>);
+
+/// Start the arrival play of a fresh track. One whose shots or builds play it plays as it does then; one that would rest
+/// plays forward once and holds, the engine's own play.
+fn play_arrival(a: &mut EventAnim, now: f64) {
+    match a.trigger {
+        Trigger::Build | Trigger::Fire => a.started = Some(now),
+        Trigger::None | Trigger::Dock => a.trigger = Trigger::Once,
+        Trigger::Loop | Trigger::Once | Trigger::Idle => {}
+    }
+}
+
 /// Gives each new event track its trigger from its unit's content. A track whose root has
 /// no sim entity is idle; one whose unit's definition is not known (no content loaded)
 /// keeps the build trigger it was made with.
@@ -322,7 +340,10 @@ pub fn assign_triggers(
     content: Option<Res<crate::sim_link::ContentRes>>,
     roots: Query<&crate::sim_link::SimEntity>,
     mut fresh: Query<&mut EventAnim>,
+    arrivals: Option<ResMut<PlayOnArrival>>,
+    clock: Res<AnimClock>,
 ) {
+    let mut arrived = std::collections::BTreeSet::new();
     for mut a in &mut fresh {
         if a.assigned {
             continue;
@@ -345,6 +366,15 @@ pub fn assign_triggers(
         };
         a.trigger = trigger_for(caps);
         a.assigned = true;
+        if let Some(id) = unit.filter(|id| arrivals.as_ref().is_some_and(|on| on.0.contains(id))) {
+            play_arrival(&mut a, clock.now());
+            arrived.insert(id);
+        }
+    }
+    if let Some(mut arrivals) = arrivals
+        && !arrivals.0.is_empty()
+    {
+        arrivals.0.retain(|id| !arrived.contains(id) && link.curr().unit(*id).is_some());
     }
 }
 
@@ -738,7 +768,7 @@ pub fn play_events(clock: Res<AnimClock>,
             }
             continue;
         }
-        let held = owner.is_some_and(|id| bays.as_ref().is_some_and(|b| b.open.contains(&id)));
+        let held = a.trigger == Trigger::Build && owner.is_some_and(|id| bays.as_ref().is_some_and(|b| b.open.contains(&id)));
         let at = if a.trigger == Trigger::Idle { clock.wall() } else { now };
         let (p, going) = construction_pose(&mut a, at, held);
         if !going && a.started.is_some() {
@@ -1095,6 +1125,40 @@ mod tests {
         assert_eq!(trigger_for(m(AnimMode::Once, false)), Trigger::Once);
         let yard = Some(Caps { builds: true, armed: false, drop_off: false, transfer: false, mode: AnimMode::Loop });
         assert_eq!(trigger_for(yard), Trigger::Build);
+    }
+
+    /// Only STA64's own content moves a yard without `buildAnimation`; a rig opens its bay in every game.
+    #[test]
+    fn a_yard_without_the_key_rests_while_it_builds() {
+        let list = |class: &str, text: &str, profile| {
+            let mut u = sta_content::UnitDef::new("fx_builder", class);
+            u.raw = odf(text);
+            u.build.list = vec![sta_content::DefRef { odf: "fx_ship".into(), key: sta_content::ContentKey::NONE }];
+            let ship = sta_content::UnitDef::new("fx_ship", "craft");
+            let db = sta_content::ContentDb::builder().profile(profile).unit(u).unit(ship).build().unwrap();
+            trigger_for(Some(Caps::of(db.unit(db.key("fx_builder").unwrap()).unwrap(), &db)))
+        };
+        use sta_content::Profile;
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_ne!(list("shipyard", "", profile), Trigger::Build, "{profile:?}");
+            assert_eq!(list("shipyard", "buildAnimation = 1", profile), Trigger::Build, "{profile:?}");
+            assert_eq!(list("constructionrig", "", profile), Trigger::Build, "{profile:?}");
+        }
+        assert_ne!(list("starbase", "", Profile::Sta2Classic), Trigger::Build);
+        assert_eq!(list("shipyard", "", Profile::Native), Trigger::Build);
+    }
+
+    /// `replacementAnimate`: a track nothing plays goes to its last key and holds it, a turret's plays as at a shot.
+    #[test]
+    fn an_arrival_plays_the_tracks_once() {
+        let mut rest = EventAnim::new(door(), Entity::PLACEHOLDER);
+        rest.trigger = Trigger::None;
+        play_arrival(&mut rest, 3.0);
+        assert_eq!(rest.trigger, Trigger::Once);
+        let mut turret = EventAnim::new(door(), Entity::PLACEHOLDER);
+        turret.trigger = Trigger::Fire;
+        play_arrival(&mut turret, 3.0);
+        assert_eq!((turret.trigger, turret.started), (Trigger::Fire, Some(3.0)));
     }
 
     fn odf(text: &str) -> std::sync::Arc<sta_odf::Odf> {

@@ -365,9 +365,9 @@ fn fraction(now: Fixed, max: Fixed) -> Fixed {
     if max < Fixed::from_f64(0.01) { Fixed::ZERO } else { now / max }
 }
 
-/// Craft and stations alive: the units a nebula acts on.
+/// Craft and finished stations alive: the units a nebula acts on.
 fn affected(u: &Entity) -> bool {
-    matches!(u.kind, EntityKind::Craft | EntityKind::Station) && u.hull[0] > Fixed::ZERO
+    matches!(u.kind, EntityKind::Craft | EntityKind::Station) && u.hull[0] > Fixed::ZERO && !u.is_unfinished()
 }
 
 /// What the tick's mid-step effects leave for later steps.
@@ -397,6 +397,14 @@ impl Sim {
         let (origin, end) = self.bounds.map_or((Vec3::ZERO, None), |(lo, hi)| (lo, Some(hi)));
         let covering = self.nebula_fields(db).filter(|f| covers(at, origin, end, f.centre, f.radius)).map(|f| (f.key, f.sign)).collect();
         !signed_kinds(covering).is_empty()
+    }
+
+    /// Whether a nebula over `at` does damage or switches shields off.
+    pub(crate) fn harmful_nebula_at(&self, at: Vec3) -> bool {
+        let Some(db) = self.content.as_deref() else { return false };
+        let (origin, end) = self.bounds.map_or((Vec3::ZERO, None), |(lo, hi)| (lo, Some(hi)));
+        let covering = self.nebula_fields(db).filter(|f| covers(at, origin, end, f.centre, f.radius)).map(|f| (f.key, f.sign)).collect();
+        signed_kinds(covering).into_iter().filter_map(|key| effects(db, key)).any(|e| e.damage != Fixed::ZERO || e.disable_shields)
     }
 
     /// Who is in which kind of nebula, from the current positions.

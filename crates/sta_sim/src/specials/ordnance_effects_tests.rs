@@ -364,6 +364,33 @@ fn the_oldest_of_several_chants_counts() {
     }
 }
 
+/// The renderer's glow follows the view's chant rows: one per chant, with its weapon and its own end, also where one
+/// weapon chants twice, and none after the last end.
+#[test]
+fn every_chant_on_a_craft_has_a_view_row_of_its_own() {
+    use crate::specials::StatusKind;
+    for profile in FAMILY.into_iter().chain([Profile::Sta1Classic]) {
+        let (mut sim, db) = sim(profile);
+        let (a, b) = (ship(&mut sim, &db, 1, 0), ship(&mut sim, &db, 1, 50));
+        let (sing, start, second) = (db.key("sing").unwrap(), sim.clock, seconds_to_ticks(1.0));
+        let rows = |sim: &Sim| -> Vec<(EntityId, sta_core::ContentKey, sta_core::Tick)> {
+            sim.view().a1_specials.statuses.iter().filter_map(|s| match s.kind {
+                StatusKind::Chant { weapon, ends } => Some((s.unit, weapon, ends)),
+                _ => None,
+            }).collect()
+        };
+        sim.specials.begin_chant(b, a, sing, start + second);
+        steps(&mut sim, second / 2);
+        sim.specials.begin_chant(b, a, sing, start + 2 * second);
+        steps(&mut sim, 1);
+        assert_eq!(rows(&sim), [(b, sing, start + second), (b, sing, start + 2 * second)], "{profile:?}: both, on the target only");
+        steps(&mut sim, second / 2);
+        assert_eq!(rows(&sim), [(b, sing, start + 2 * second)], "{profile:?}: the second runs on");
+        steps(&mut sim, second);
+        assert_eq!(rows(&sim), [], "{profile:?}: none");
+    }
+}
+
 /// A pause, a chant and a made object need the shooter's team, not the shooter.
 #[test]
 fn a_shot_lands_after_its_shooter_is_gone() {

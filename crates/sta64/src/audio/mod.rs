@@ -534,9 +534,7 @@ fn play_sounds(
         if m.bus == Bus::Voice {
             if let Some(info) = resolver.0.event(&m.name) {
                 if gate.0.trigger(now, &info) {
-                    if let Some(at) = m.at {
-                        shown.write(EventShown { at, show: resolver.0.event_show(&m.name) });
-                    }
+                    shown.write(EventShown { at: m.at, show: resolver.0.event_show(&m.name) });
                     events.push((Said { name: m.name.clone(), race: m.race.clone() }, info));
                 }
                 continue;
@@ -546,7 +544,9 @@ fn play_sounds(
                 continue;
             }
         }
-        start(&m.name, m.bus, m.at.map(|p| p.to_f32()), m.source, m.impact, &mut mixer, &mut resolver, &mut started);
+        // A voice line is heard without a position; its place is for the minimap.
+        let at = m.at.filter(|_| m.bus != Bus::Voice);
+        start(&m.name, m.bus, at.map(|p| p.to_f32()), m.source, m.impact, &mut mixer, &mut resolver, &mut started);
     }
     let busy = mixer.backend.bus_busy(Bus::Voice);
     for admit in gate.0.frame(now, busy, events) {

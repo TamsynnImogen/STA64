@@ -18,9 +18,10 @@ import StatusBadge from '../../../components/StatusBadge.astro';
 
 On the stock look, STA64 draws the loading screen from the files the mounted game
 and mod provide, not from its own theme. Only the Fleet Operations profiles (Fo3,
-FleetOps4, Fo4) read the loading-screen ODF, as the Fleet Operations hook does. Under the
-Armada I and Armada II profiles, and where the content has no such file, the screen is
-unchanged, even if a mod mounts a copy.
+FleetOps4, Fo4) read the loading-screen ODF, as the Fleet Operations hook does. The Armada II
+profile ignores a mounted copy: it shows the picture with a plain bar at the foot of the window, whose
+place and colour are fixed, no tips and no delay, as the original does. Under the Armada I
+profile, and where the content has no such file or no picture, STA64's own screen shows.
 
 ## What you can change
 

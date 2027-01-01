@@ -73,6 +73,7 @@ impl Sim {
                     && u.target.is_none()
                     && self.weapons.attack_of(u.id).is_none()
                     && self.scripted.job(u.id).is_none()
+                    && self.fighter_carrier(&db, u).is_none()
                     && !self.scripted.a1_special_pending(u.id)
                     && self.movement.course(u.id).is_none_or(|c| c.waypoints.is_empty())
                     && !self.production.is_deploying(u.id)

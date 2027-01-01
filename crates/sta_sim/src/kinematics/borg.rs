@@ -408,12 +408,12 @@ fn order(u: &mut Unit, leg: Leg) -> Servo {
         let dist = length(way);
         return if dist == Fixed::ZERO { Servo::Hold(target) } else { Servo::Far(scale(way, Fixed::ONE / dist)) };
     }
-    let lead = st.path_lead.max(super::arrive_distance());
+    let lead = st.path_lead.max(super::arrive_distance()).max(leg.waypoint);
     let near = st.too_close_to_turn.max(super::arrive_distance());
     let final_point = leg.queued.last().copied().unwrap_or(target);
     let to = |p: Vec3| difference(p, u.pos);
     let (aim, last_leg) = match leg.queued.first() {
-        Some(&next) if length(to(target)) < lead.max(leg.waypoint) => {
+        Some(&next) if length(to(target)) < lead => {
             u.target = None;
             (next, leg.queued.len() == 1)
         }

@@ -83,9 +83,10 @@ fn a_removal_builds_nothing() {
 }
 
 /// Who the event names as the killer of an enemy craft caught in a self-destruct ring, when the
-/// `selfDestruct` explosion sets `blameTheExploder` to `blame`.
-fn ring_killer(profile: Profile, blame: u8) -> Option<(Option<EntityId>, EntityId)> {
-    let sboom = format!("classLabel = \"fireballexplode\"\nshockwave = \"ring\"\nblameTheExploder = {blame}\n");
+/// `selfDestruct` explosion holds the lines `blame`: that, the exploding craft and the craft that hit it last.
+/// `victim_hit`: that craft hit the victim before too.
+fn ring_killer(profile: Profile, blame: &str, victim_hit: bool) -> Option<(Option<EntityId>, EntityId, EntityId)> {
+    let sboom = format!("classLabel = \"fireballexplode\"\nshockwave = \"ring\"\n{blame}");
     // Both craft run the general controller, so the self-destruct order is carried out.
     let ai = sta_content::Controller::Craft.ai_name();
     let files: Vec<(&str, String)> = vec![
@@ -115,6 +116,16 @@ fn ring_killer(profile: Profile, blame: u8) -> Option<(Option<EntityId>, EntityI
     let caster = sim.spawn_def(db.key("caster").unwrap(), PlayerId(0), Vec3::default(), heading).unwrap();
     let place = Vec3 { x: Fixed::from_int(100), ..Vec3::default() };
     let victim = sim.spawn_def(db.key("victim").unwrap(), PlayerId(1), place, heading).unwrap();
+    let far = Vec3 { x: Fixed::from_int(3000), ..Vec3::default() };
+    let shooter = sim.spawn_def(db.key("caster").unwrap(), PlayerId(1), far, heading).unwrap();
+    for target in [Some(caster), victim_hit.then_some(victim)].into_iter().flatten() {
+        let from = sim.events.len();
+        sim.events.push(crate::SimEvent::Hit {
+            target, by: shooter, weapon: sta_content::ContentKey::NONE, facing: 0, shield: Fixed::ZERO, hull: Fixed::ZERO, at: far,
+        });
+        sim.record_last_attackers(from);
+        sim.events.truncate(from);
+    }
     let order = crate::command::Command {
         player: PlayerId(0),
         seq: 0,
@@ -128,7 +139,7 @@ fn ring_killer(profile: Profile, blame: u8) -> Option<(Option<EntityId>, EntityI
             if let crate::SimEvent::Destroyed { id, by, .. } = *event
                 && id == victim
             {
-                return Some((by, caster));
+                return Some((by, caster, shooter));
             }
         }
     }
@@ -136,14 +147,21 @@ fn ring_killer(profile: Profile, blame: u8) -> Option<(Option<EntityId>, EntityI
 }
 
 /// In the Armada II family a self-destruct ring's kill is the exploding craft's only when its `selfDestruct`
-/// explosion sets `blameTheExploder`; without it (and without `blameTheShooter`) the ring carries no source
-/// and the kill names no killer. Before: every self-destruct kill was the exploding craft's.
+/// explosion sets `blameTheExploder`. With `blameTheShooter` alone it is that of the craft that hit the exploding
+/// craft last; without either the ring carries no source and the kill is the victim's own last attacker's, if any.
 #[test]
 fn a_self_destruct_rings_kill_is_the_exploders_only_with_blame_the_exploder() {
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-        let (blamed, caster) = ring_killer(profile, 1).expect("the ring kills the victim");
-        assert_eq!(blamed, Some(caster), "{profile:?}: the exploding craft is credited");
-        let (unblamed, _) = ring_killer(profile, 0).expect("the ring kills the victim");
-        assert_eq!(unblamed, None, "{profile:?}: no killer without the key");
+        let killer = |blame: &str, victim_hit| ring_killer(profile, blame, victim_hit).expect("the ring kills the victim");
+        for shooter_too in ["", "blameTheShooter = 1\n"] {
+            let (blamed, caster, _) = killer(&format!("blameTheExploder = 1\n{shooter_too}"), true);
+            assert_eq!(blamed, Some(caster), "{profile:?}: the exploding craft is credited");
+        }
+        let (blamed, _, shooter) = killer("blameTheShooter = 1\n", false);
+        assert_eq!(blamed, Some(shooter), "{profile:?}: the craft that hit the exploding one last");
+        let (unblamed, _, _) = killer("", false);
+        assert_eq!(unblamed, None, "{profile:?}: no killer without a key");
+        let (last, _, shooter) = killer("", true);
+        assert_eq!(last, Some(shooter), "{profile:?}: the craft that hit the victim last");
     }
 }

@@ -47,6 +47,7 @@ use crate::Sim;
 use crate::avoid::{has_reached_station, surface_gap};
 use crate::combat::casualty::A1_HEALTH_ZERO;
 use crate::combat::damage::a1_health;
+use crate::spatial::Solid;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv};
 
@@ -93,7 +94,9 @@ pub struct Repairs {
     motions: Vec<(EntityId, EntityId, DockMotion)>,
     priority: Vec<EntityId>,
     /// The yards a computer's ship did not get to, with where and when that was, ascending by ship and yard
-    /// ([`Sim::end_repair_trip`]).
+    /// ([`Sim::end_repair_trip`]). Saved, and in the digest beside the lines once any exists
+    /// ([`Repairs::hash_unreached`]): a row decides for two minutes which yard the ship goes to and whether it
+    /// retreats at all, long after the positions it was made from.
     unreached: Vec<Unreached>,
 }
 
@@ -295,6 +298,23 @@ impl Repairs {
         true
     }
 
+    /// The yards given up, for the digest; nothing while there are none, so other worlds hash as before.
+    pub(crate) fn hash_unreached(&self, h: &mut Fnv) {
+        if self.unreached.is_empty() {
+            return;
+        }
+        h.str("unreached-yards-v1");
+        h.u64(self.unreached.len() as u64);
+        for &(ship, yard, at, since) in &self.unreached {
+            h.u64(u64::from(ship.0));
+            h.u64(u64::from(yard.0));
+            for part in [at.x, at.y, at.z] {
+                h.fixed(part);
+            }
+            h.u64(since);
+        }
+    }
+
     fn push(&mut self, yard: EntityId, ship: EntityId) {
         self.end(ship);
         match self.queues.binary_search_by_key(&yard, |(y, _)| *y) {
@@ -450,12 +470,13 @@ impl Sim {
         })
     }
 
-    /// The yard a craft with no named one goes to, of those `open` to it.
+    /// The yard a craft with no named one goes to, of those `open` to it. A yard that is being recycled is not
+    /// chosen: it would be gone before the ship is done (STA64's own rule; not measured). A player may still name it.
     fn choose_yard(&self, db: &ContentDb, u: &Entity, open: impl Fn(EntityId) -> bool) -> Option<EntityId> {
         let candidates: Vec<YardCandidate> = self
             .units
             .iter()
-            .filter(|y| self.repair_yard_ok(db, y.id, u.owner) && open(y.id))
+            .filter(|y| self.repair_yard_ok(db, y.id, u.owner) && self.recycles.job_of(y.id).is_none() && open(y.id))
             .map(|y| YardCandidate {
                 id: y.id,
                 surface_distance: surface_gap(db, u, y),
@@ -587,6 +608,9 @@ impl Sim {
         // Also when no order sent it (a computer seat's retreat): a group must not follow its leader to the yard.
         self.leave_groups(&taken);
         for &id in &taken {
+            // Only for those the yard takes: a ship of the order that needs no repair goes on with its work.
+            self.recycles.end(id);
+            self.colonies.end_process(id, false);
             self.watchdog.remove(id);
             self.movement.clear_waypoints(id);
             let to = self.repairs.yard_of(id).and_then(|y| self.units.get(y)).map(|y| y.pos);
@@ -605,6 +629,7 @@ impl Sim {
             Order::Repair { .. } | Order::PriorityRepair { .. } => return,
             Order::Stop { units }
             | Order::StandDown { units }
+            | Order::StopKeepingQueue { units }
             | Order::Move { units, .. }
             | Order::MoveWarp { units, .. }
             | Order::Attack { units, .. }
@@ -624,14 +649,17 @@ impl Sim {
             _ => return,
         };
         for &id in units {
-            // Steer to the new target only after clearing the hull. Otherwise
-            // collision resolution can eject a ship from inside the builder.
-            if matches!(self.repairs.motion(id), Some(DockMotion::Launching { .. } | DockMotion::Leaving)) {
-                continue;
-            }
             if self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
-                self.repairs.end(id);
+                self.leave_yard_line(id);
             }
+        }
+    }
+
+    /// A new order takes `id` out of its yard's line, unless it is on its way out of the yard already: it steers to
+    /// the new target only after clearing the hull, or collision resolution could eject it from inside the builder.
+    pub(crate) fn leave_yard_line(&mut self, id: EntityId) {
+        if !matches!(self.repairs.motion(id), Some(DockMotion::Launching { .. } | DockMotion::Leaving)) {
+            self.repairs.end(id);
         }
     }
 
@@ -676,7 +704,8 @@ impl Sim {
         let (dock_reach, wait_reach) = reaches(&db);
         self.step_beams(&db);
         let queues = self.repairs.queues.clone();
-        self.step_repair_departures(&db);
+        let fields = self.still_fields();
+        self.step_repair_departures(&db, &fields);
         for (yard, ships) in queues {
             if self.specials.update_skipped(db.profile(), yard, self.clock) {
                 continue;
@@ -713,10 +742,10 @@ impl Sim {
                 {
                     waiting = waiting + (craft.class_radius() * Fixed::from_int(2)).max(Fixed::from_int(25));
                     if head {
-                        self.step_repair_approach(&db, ship, yard, frame, motion);
+                        self.step_repair_approach(&db, ship, yard, frame, motion, &fields);
                         head = false;
                     } else {
-                        self.set_target(ship, Some(self.repair_entry(frame.entry)));
+                        self.set_target(ship, Some(self.repair_entry(frame.entry, craft, &fields)));
                     }
                     continue;
                 }
@@ -739,7 +768,8 @@ impl Sim {
         }
     }
 
-    fn repair_entry(&self, mut point: crate::Vec3) -> crate::Vec3 {
+    fn repair_entry(&self, point: crate::Vec3, craft: &sta_content::UnitDef, fields: &[Solid]) -> crate::Vec3 {
+        let mut point = crate::regions::entry_beside(fields.iter(), point, craft);
         if let Some((low, high)) = self.bounds {
             point.x = point.x.clamp(low.x, high.x);
             point.z = point.z.clamp(low.z, high.z);
@@ -747,12 +777,13 @@ impl Sim {
         point
     }
 
-    fn step_repair_approach(&mut self, db: &ContentDb, ship: EntityId, yard: EntityId, frame: DockFrame, motion: Option<DockMotion>) {
+    fn step_repair_approach(&mut self, db: &ContentDb, ship: EntityId, yard: EntityId, frame: DockFrame, motion: Option<DockMotion>, fields: &[Solid]) {
         // A paused ship does not follow the approach; the yard goes on working on a docked one.
         if motion != Some(DockMotion::Docked) && self.specials.update_skipped(db.profile(), ship, self.clock) {
             return;
         }
-        let entry = self.repair_entry(frame.entry);
+        let Some(craft) = self.units.get(ship).and_then(|u| db.unit(u.def)) else { return };
+        let entry = self.repair_entry(frame.entry, craft, fields);
         let u = self.units.get_mut(ship).expect("valid repair ship");
         match motion {
             Some(DockMotion::Docked) => {
@@ -785,7 +816,7 @@ impl Sim {
         }
     }
 
-    fn step_repair_departures(&mut self, db: &ContentDb) {
+    fn step_repair_departures(&mut self, db: &ContentDb, fields: &[Solid]) {
         let leaving: Vec<_> = self.repairs.motions.iter().filter_map(|&(ship, yard, motion)| {
             match motion {
                 DockMotion::Leaving => Some((ship, yard, None)),
@@ -793,13 +824,18 @@ impl Sim {
                 _ => None,
             }
         }).collect();
+        let held_up = |sim: &Sim, ship: EntityId| sim.units.get(ship)
+            .is_some_and(|u| crate::regions::hold_up(fields.iter(), u.pos, sim.body_radius(u.def)));
         for (ship, yard, launch) in leaving {
             if self.specials.update_skipped(db.profile(), ship, self.clock) {
                 continue;
             }
             if let Some(exit) = launch {
                 if let Some(u) = self.units.get_mut(ship).filter(|u| alive(u)) {
-                    if !u.mobile() || !super::dock::launch_step(u, exit) { continue; }
+                    if !u.mobile() { continue; }
+                    let out = super::dock::launch_step(u, exit);
+                    if !out && !held_up(self, ship) { continue; }
+                    let u = self.units.get_mut(ship).expect("the ship leaving");
                     if u.target == Some(exit) { u.target = None; }
                 }
                 self.repairs.end(ship);
@@ -811,7 +847,9 @@ impl Sim {
             });
             if let Some(frame) = &frame {
                 let u = self.units.get_mut(ship).expect("valid repair ship");
-                if !frame.depart(u) { continue; }
+                let out = frame.depart(u);
+                if !out && !held_up(self, ship) { continue; }
+                let u = self.units.get_mut(ship).expect("valid repair ship");
                 // The berth drove the departure. Resume free flight along that
                 // axis with a fresh control frame, clearing the approach vector
                 // held by craft that can move independently of their facing.

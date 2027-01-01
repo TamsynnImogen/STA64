@@ -65,6 +65,9 @@ pub(crate) type Rows<Bits = u32> = Vec<(PlayerId, Bits)>;
 /// as `f64` bits (a product of two singles fits a double).
 pub(crate) type TimeRows = Rows<u64>;
 
+/// The level per computer seat, ascending seat.
+pub(crate) type Levels = Vec<(PlayerId, AiDifficulty)>;
+
 /// The build-time and build-cost handicap rows of a match on `db` set up with `options`, whose
 /// seats are `seats` (seat, the AI it names, if it is a computer seat); `levels` are the levels the
 /// map's start locations fix ([`sta_content::MapDef::start_levels`]), which win over the AI's name
@@ -103,6 +106,26 @@ pub(crate) fn rows_of<'a>(db: &ContentDb, options: &GameOptions, mission: bool, 
 pub(crate) fn rows(s: &GameSetup) -> (TimeRows, Rows) {
     let seats = s.players.iter().map(|p| (p.id, ai_name(&p.control)));
     rows_of(&s.content, &s.options, s.map.mission.is_some(), &s.map.start_levels, seats)
+}
+
+/// The level of every seat of `seats` that has one, ascending: the one the map's start location fixes, else the
+/// one of the AI it names (as [`rows_of`] takes them). None where a computer's craft do not cloak on their own.
+pub(crate) fn levels_of<'a>(db: &ContentDb, levels: &[(u8, AiDifficulty)], seats: impl Iterator<Item = (PlayerId, Option<&'a str>)>) -> Levels {
+    if crate::specials::cloak_rules::computer_cloak(db.profile()).is_none() {
+        return Vec::new();
+    }
+    let mut out: Levels = seats.filter_map(|(seat, name)| {
+        let level = levels.iter().find(|l| l.0 == seat.0).map(|l| l.1).or_else(|| name.map(difficulty))?;
+        Some((seat, level))
+    }).collect();
+    out.sort_by_key(|r| r.0);
+    out.dedup_by_key(|r| r.0);
+    out
+}
+
+/// [`levels_of`] for a match set up as `s`.
+pub(crate) fn levels(s: &GameSetup) -> Levels {
+    levels_of(&s.content, &s.map.start_levels, s.players.iter().map(|p| (p.id, ai_name(&p.control))))
 }
 
 /// The AI a seat's control names, if it is a computer seat.

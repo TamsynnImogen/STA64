@@ -104,10 +104,12 @@ use crate::sim_link::{ContentRes, SimLink, SimMsg};
 
 mod geometry;
 mod rules;
+mod shield_beams;
 mod spawn;
 mod spec;
 
 pub use geometry::*;
+pub use shield_beams::*;
 pub use spawn::*;
 pub use spec::*;
 
@@ -200,6 +202,8 @@ impl ShotSprites {
             .chain(std::iter::once(super::repair_sparks::REPAIR_SPARK_SPRITE))
             .chain([super::stock_transport::SPRITE, sta_content::race::DEFAULT_TRANSPORT_SPRITE])
             .chain(db.rules().transport_sprites())
+            // The chant glow's: whatever sprite its node names.
+            .chain(table.sprite_node(super::stock_transport::CHANT_NODE).map(|n| n.sprite.as_str()))
             // The build sparks' (the class default and each object's own `weldingSpriteName`).
             .chain(std::iter::once(super::stock_weld_sparks::DEFAULT_SPRITE))
             .chain(db.units().filter_map(|u| u.raw.str("weldingSpriteName")));
@@ -408,8 +412,10 @@ pub struct StockShot {
     colour_from: ShotColour,
     /// The beam ends where its target was at fire ([`SpecialLook::fixed_end`]).
     fixed_end: bool,
-    /// The beam ends on the target's shield shape ([`SpecialLook::end_on_shield`]).
-    end_on_shield: bool,
+    /// The beam ends on the target's shield shape ([`SpecialLook::shield_beam`]).
+    shield_beam: Option<ShieldBeam>,
+    /// Its standing shield effects were decided (once per beam, on its first frame).
+    standing_raised: bool,
     /// The special slot of a sustained special beam: the beam ends the moment that special stops.
     sustained_slot: Option<u8>,
     /// How a [`ShotPath::Model`] shot moves when it is not bound to a sim shot row.
@@ -703,10 +709,11 @@ pub(super) fn update_shots(
                     cmds.entity(e).try_despawn();
                     continue;
                 }
-                // Shield inversion ends on the target's shield shape every tick, whatever its shields' level and
-                // `ignoreShield` (read from the executable, static); its start stays on the firing hardpoint.
-                if s.end_on_shield {
-                    beam_end(start, &Body { shields_up: true, ..body }, false)
+                // The converter and shield inversion end on the target's shield shape every tick, whatever its shields'
+                // level and `ignoreShield` (read from the executable, static, Roots too); their start stays on the
+                // firing hardpoint.
+                if s.shield_beam.is_some() && !body.planet {
+                    shield_beam_end(start, &body)
                 } else {
                     beam_end(start, &body, s.ignore_shield)
                 }
@@ -715,6 +722,33 @@ pub(super) fn update_shots(
                 s.last_end = end;
                 if let Some(b) = s.last_body.as_ref() {
                     s.shield_end = beam_end(start, &Body { shields_up: true, ..b.clone() }, false);
+                }
+            }
+            s.origin = start;
+            if !lost && !s.pinned && !s.standing_raised
+                && let (Some(kind), Target::Entity(id), Some(content)) = (s.shield_beam, s.target, ctx.content.as_ref())
+            {
+                s.standing_raised = true;
+                let view = link.curr();
+                let target = view.unit(id).filter(|u| ctx.is_craft(u.def));
+                let effects = target.zip(content.0.weapon(s.weapon))
+                    .and_then(|(u, def)| Some(kind.effects(content.0.profile(), def, u, content.0.unit(u.def)?)))
+                    .unwrap_or_default();
+                for (end, ty) in effects {
+                    let at = match end {
+                        BeamEnd::Target => id,
+                        BeamEnd::Owner => s.shooter,
+                    };
+                    let Some(dir) = ctx.body(&link, at, alpha, &offsets, None).and_then(|body| s.standing_dir(end, &body)) else { continue };
+                    caps.0.push(CapRequest {
+                        target: at,
+                        shooter: s.shooter,
+                        weapon: s.weapon,
+                        dir,
+                        born: now_ticks,
+                        origin: CapOrigin::Standing { beam: e, end, ty },
+                        fraction: view.unit(at).map(|u| stock_shield_hits::view_fraction(u, false)),
+                    });
                 }
             }
             // The beam first reaches its target after the grow, once: a hull hit raises the impact flare, any
@@ -800,7 +834,6 @@ pub(super) fn update_shots(
                 s.colour = shield_colour(f);
             }
             let (a, b) = beam_segment(start, end, age, s.life, s.travel);
-            s.origin = start;
             s.geom = Geom::Segment { a, b };
         } else {
             // Straight at the aim point on the target's live body, as the other shots fly (the sim hits on arrival): the
@@ -1101,13 +1134,15 @@ struct Batch {
 }
 
 /// A stock sprite at a place another module moves every frame (the Armada I special ordnance of `a1.rs`): a
-/// screen-aligned square of half size `half`, white, batched with the shots of its sprite.
+/// screen-aligned square of half size `half`, batched with the shots of its sprite.
 #[derive(Component, Debug, Clone, PartialEq)]
 pub struct PoseSprite {
     /// The sprite's name, lower case.
     pub sprite: String,
     pub at: Vec3,
     pub half: f32,
+    /// Linear RGB the texture is multiplied with.
+    pub colour: Vec3,
     /// Its own flipbook time in seconds (a build spark's); `None` shows the frame every shot of the sprite shares.
     pub anim: Option<f32>,
 }
@@ -1216,8 +1251,8 @@ fn lay_out<'a>(shots: impl Iterator<Item = &'a StockShot>, flares: impl Iterator
         let Some(sprite) = sprites.get_lower(&p.sprite) else { continue };
         let corners = billboard_corners(p.at, right, up, p.half);
         match p.anim {
-            Some(t) => geo.entry(own_clock_key(&p.sprite)).or_default().quad_in(corners, sprite.rect_at(t), Vec3::ONE),
-            None => geo.entry(p.sprite.clone()).or_default().quad(corners, 1.0, Vec3::ONE),
+            Some(t) => geo.entry(own_clock_key(&p.sprite)).or_default().quad_in(corners, sprite.rect_at(t), p.colour),
+            None => geo.entry(p.sprite.clone()).or_default().quad(corners, 1.0, p.colour),
         }
     }
     geo

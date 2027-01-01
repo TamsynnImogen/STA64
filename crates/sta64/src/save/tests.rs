@@ -884,7 +884,8 @@ fn a_loaded_match_has_the_groups_cameras_colours_and_pause_it_was_saved_with() {
     let colours = TeamColours(vec![("rust".into(), Color::srgb(0.7, 0.25, 0.1)), ("sky".into(), Color::srgb(0.1, 0.5, 1.0))]);
     let mut a = app(&dir, true);
     let prepare = |a: &mut App| {
-        a.init_resource::<TacticalView>().init_resource::<PlayerPause>().init_resource::<ScriptView>().init_resource::<StationCopies>();
+        a.init_resource::<TacticalView>().init_resource::<PlayerPause>().init_resource::<ScriptView>().init_resource::<StationCopies>()
+            .init_resource::<crate::ui::admirals_log::AdmiralsLog>();
         // The tactical camera is off without a camera to move.
         a.world_mut().spawn((Camera3d::default(), Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.7, dist: 400.0, home: (Vec3::ZERO, 1.0) }));
         settle(a, 4);
@@ -918,6 +919,7 @@ fn a_loaded_match_has_the_groups_cameras_colours_and_pause_it_was_saved_with() {
         world.resource_mut::<PlayerPause>().0 = true;
         *world.resource_mut::<ScriptView>() = ScriptView { cull: Some(1800.0), far: Some(4000.0) };
         world.resource_mut::<StationCopies>().import = Some(vec![copy]);
+        world.resource_mut::<crate::ui::admirals_log::AdmiralsLog>().load(Some(record::tests::log()));
     };
     let save = |a: &mut App| {
         a.world_mut().write_message(SaveMatch { description: String::new(), overwrite: None });
@@ -937,6 +939,7 @@ fn a_loaded_match_has_the_groups_cameras_colours_and_pause_it_was_saved_with() {
     let (kept, notes) = record(&path);
     assert!(notes.is_empty(), "{notes:?}");
     assert_eq!(kept.copies, [copy]);
+    assert_eq!(kept.log, Some(record::tests::log()));
 
     let mut b = app(&dir, true);
     prepare(&mut b);
@@ -958,6 +961,7 @@ fn a_loaded_match_has_the_groups_cameras_colours_and_pause_it_was_saved_with() {
     assert!(world.resource::<PlayerPause>().0);
     assert_eq!(*world.resource::<ScriptView>(), ScriptView { cull: Some(1800.0), far: Some(4000.0) });
     assert_eq!(world.resource::<StationCopies>().import.as_deref(), Some(&[copy][..]));
+    assert_eq!(world.resource::<crate::ui::admirals_log::AdmiralsLog>().saved(), Some(record::tests::log()));
     assert_eq!(*world.resource::<TeamColours>(), colours);
     for _ in 0..50 {
         if state(&b) == AppState::InGame {
@@ -1105,19 +1109,23 @@ fn the_availability_check_does_no_file_io_per_frame() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A saved memory no update took in does not outlive the match it was loaded for.
+/// A saved memory or log no update took in does not outlive the match it was loaded for.
 #[test]
-fn a_saved_fog_memory_not_yet_taken_in_is_cleared_on_leaving_the_match() {
+fn a_saved_fog_memory_or_log_not_yet_taken_in_is_cleared_on_leaving_the_match() {
     let dir = temp_dir("fogclear");
     let data = armed();
     let mut a = app(&dir, true);
     start(&mut a, setup(&data, [Control::Human, Control::Idle]), MatchSpeed::Normal);
     let grid = FogGrid::new([-4096.0, -4096.0], [4096.0, 4096.0]);
     a.world_mut().resource_mut::<FogMemory>().import = Some(grid.export_explored());
+    let mut log = crate::ui::admirals_log::AdmiralsLog::default();
+    log.load(Some(record::tests::log()));
+    a.insert_resource(log);
     a.world_mut().write_message(LeaveMatch);
     settle(&mut a, 6);
     assert_eq!(state(&a), AppState::FrontEnd);
     assert!(a.world().resource::<FogMemory>().import.is_none());
+    assert_eq!(a.world().resource::<crate::ui::admirals_log::AdmiralsLog>().saved(), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

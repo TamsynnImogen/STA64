@@ -35,7 +35,8 @@
 //! - **End**: [`GIVE_UP`] (40 s) after the last replan with no progress the order
 //!   ends, with its target and queued legs cleared (as a Stop does) and
 //!   [`SimEvent::OrderAbandoned`] raised ([`SimEvent::OrderBlocked`] too
-//!   unless it already was). A craft the planner never measured ends after
+//!   unless it already was). A formation flies on its leader's order, so the
+//!   end of the leader's order is reported for every member. A craft the planner never measured ends after
 //!   both windows together.
 //!
 //! **Exemptions.** A craft that legitimately waits keeps its order: a tick it
@@ -100,7 +101,9 @@
 //!
 //! The rows are bookkeeping that follows from the orders and positions, so
 //! they are in snapshots (a restored sim must time out on the same tick) but
-//! not in the digest: a divergence shows in positions long before.
+//! not in the digest: a divergence shows in positions long before. The enemies
+//! given up and the own picks are in it: they outlast what they were made from
+//! and decide later orders.
 //!
 //! Cost per tick: one row update per watched craft (a table lookup and a few
 //! compares); the way left of a planned craft is read from the cost field the
@@ -262,8 +265,11 @@ pub(crate) struct Watchdog {
     /// The attacks without a target, or on an own pick, and the repair ships that are closing in.
     closing: Table<Closing>,
     /// The enemies each craft's attacks were ended on, and the targets of repair ships (no empty lists).
+    /// Saved, and in the digest once any exists ([`Watchdog::hash_picks`]), unlike the rows: a list decides which
+    /// enemy an idle craft takes next, long after the orders and positions it was made from.
     given_up: Table<Vec<GivenUp>>,
-    /// The enemy an idle craft picked itself and attacks.
+    /// The enemy an idle craft picked itself and attacks. Saved and in the digest with the lists above: it decides
+    /// whether the attack is watched and so ended ([`Sim::attack_is_watched`]), and whether its end is news.
     own_picks: Table<EntityId>,
     /// Some row holds a keep-out (kept in step with `rows`; not saved, rebuilt on load).
     keep_outs: bool,
@@ -326,6 +332,37 @@ impl Watchdog {
     /// Whether `id` leaves `enemy` out of its own picks: it could not get at it.
     pub(crate) fn given_up(&self, id: EntityId, enemy: EntityId) -> bool {
         self.given_up.get(id).is_some_and(|list| list.iter().any(|g| g.enemy == enemy))
+    }
+
+    /// The given-up enemies and the own picks, for the digest; nothing while there are none, so other worlds hash
+    /// as before.
+    pub(crate) fn hash_picks(&self, h: &mut crate::world::Fnv) {
+        if !self.minds_orders() {
+            return;
+        }
+        h.str("watch-picks-v1");
+        h.u64(self.given_up.iter().count() as u64);
+        for (id, list) in self.given_up.iter() {
+            h.u64(u64::from(id.0));
+            h.u64(list.len() as u64);
+            for g in list {
+                h.u64(u64::from(g.enemy.0));
+                for part in [g.at.x, g.at.y, g.at.z] {
+                    h.fixed(part);
+                }
+            }
+        }
+        h.u64(self.own_picks.iter().count() as u64);
+        for (id, enemy) in self.own_picks.iter() {
+            h.u64(u64::from(id.0));
+            h.u64(u64::from(enemy.0));
+        }
+    }
+
+    /// For tests: `id` has given `enemy` up where it stood `at`.
+    #[cfg(test)]
+    pub(crate) fn give_up_for_test(&mut self, id: EntityId, enemy: EntityId, at: Vec3) {
+        self.given_up.insert(id, vec![GivenUp { enemy, at }]);
     }
 
     /// Whether [`Self::ordered`] has anything to forget.
@@ -658,7 +695,8 @@ impl Sim {
 
     /// Whether the player is to hear that the watch ends the order of `id` now ([`SimEvent::OrderFellShort`]): a
     /// station that is not built, an attack without a target or an ordered repair that could not get at its target (not
-    /// one the craft began itself), or a move or patrol that ends well short of its goal.
+    /// one the craft began itself), a player's trip to a repair yard, or a move or patrol that ends well short of its
+    /// goal.
     fn end_is_news(&self, id: EntityId) -> bool {
         if self.production.is_deploying(id) {
             return true;
@@ -668,6 +706,11 @@ impl Sim {
                 return !self.repairs.beams_by_itself(id);
             }
             return self.watchdog.own_picks.get(id) != Some(&c.enemy);
+        }
+        // A trip to a yard that did not get there: a player's ship goes there by order only, a computer seat's of its
+        // own accord too, and nobody is told of those.
+        if self.repairs.yard_of(id).is_some() {
+            return self.units.get(id).is_some_and(|u| !self.a2_computer_seat(u.owner));
         }
         let patrols = matches!(self.scripted.job(id), Some(crate::orders::Job::Patrol { .. })) && self.weapons.attack_of(id).is_none();
         let Some(u) = self.units.get(id).filter(|_| patrols || self.flies_a_move(id)) else { return false };
@@ -834,6 +877,10 @@ impl Sim {
     /// End the order of `id`; `reported`: whether [`SimEvent::OrderBlocked`] was raised for it.
     fn end_order(&mut self, id: EntityId, reported: bool) {
         let news = self.end_is_news(id);
+        // The members of a formation this craft leads fly on its order.
+        let led: Vec<EntityId> = self.groups.of_entity(id)
+            .filter(|g| g.mode == crate::command::MoveMode::Formation && g.leader == id)
+            .map(|g| g.members.iter().map(|m| m.entity).filter(|&m| m != id).collect()).unwrap_or_default();
         // A watched attack that cannot get at its enemy is over.
         let given_up = self.watchdog.closing.get(id).map(|c| c.enemy);
         let mut before = self.watchdog.given_up.remove(id).unwrap_or_default();
@@ -878,6 +925,7 @@ impl Sim {
             u.target = None;
         }
         self.events.push(SimEvent::OrderAbandoned { id });
+        self.events.extend(led.into_iter().map(|id| SimEvent::OrderAbandoned { id }));
         if !reported {
             self.events.push(SimEvent::OrderBlocked { id });
         }

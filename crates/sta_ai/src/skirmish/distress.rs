@@ -13,7 +13,8 @@
 //! # Who answers
 //!
 //! A station's call makes its seat run its map and planning pass, matching included, on the next
-//! AI step. Then every own armed craft that is no station, within a square of twice the cell width
+//! AI step. Then every own craft that takes an attack order (armed, with the COMBAT type bit) and is
+//! neither a freighter nor a construction ship, within a square of twice the cell width
 //! around the caller (or the range a mission script set), answers with an attack on the attacker,
 //! unless it is special forces (to the script or the planner: idle scouts, strike-force ships,
 //! ships an all-out attack sent), already has a target (an attack order of the seat on a live
@@ -25,12 +26,15 @@
 //! mission's own seats).
 //!
 //! Unless the caller is scouting, every strike force of the seat that has no task then heads for
-//! the attacker's position (outside missions; missions have no strike forces).
+//! the caller's position (outside missions; missions have no strike forces).
+//!
+//! Outside missions a caller that is transporting stops its transport, also when a call near it a
+//! moment ago keeps its own from going out.
 //!
 //! In a skirmish a normal or hard seat's craft that has lost its crew calls its strike forces to
 //! itself the same way, under the skirmish cooldown, with no other answer.
 
-use super::{BTreeMap, Fixed, Order, OrderKey, Role, SimEvent, SkirmishController, Tick, Vec3, WorldView, role_of};
+use super::{BTreeMap, Fixed, Order, OrderKey, SimEvent, SkirmishController, Tick, Vec3, WorldView, takes_attacks};
 use super::plan::GoalKind;
 use super::posture::Difficulty;
 use super::rules::{Planner, flags_its_special_forces, has_the_hooks_planner_changes};
@@ -38,6 +42,7 @@ use super::strategic_map::AI_STEP_TICKS;
 use sta_core::{EntityId, TICK_HZ};
 use sta_sim::command::{Command, CommandKind};
 use sta_sim::view::{Relation, UnitFlags, UnitView};
+use sta_sim::world::EntityKind;
 
 /// Width of a distress cell, and half the default answer range (an engine constant; read from
 /// the executable, static).
@@ -101,6 +106,15 @@ fn combat_ready(unit: &UnitView) -> bool {
     unit.flags.0 & blocked.0 == 0
         && unit.hull[0] > Fixed::ZERO
         && !unit.crew.is_some_and(|[crew, capacity]| crew < Fixed::ONE && capacity > Fixed::ZERO)
+}
+
+/// Whether a craft of class `def` answers calls at all.
+fn helps(db: &sta_content::ContentDb, def: &sta_content::UnitDef) -> bool {
+    EntityKind::of_def(def) == EntityKind::Craft
+        && !def.is_starbase
+        && !def.mines()
+        && def.class.0 != "constructionrig"
+        && takes_attacks(db, def)
 }
 
 /// Whether a ship carried out for `tag` answers a call (`mission`: the game is a mission; `hard`:
@@ -194,6 +208,7 @@ impl SkirmishController {
         let visible = view.visible_to(seat);
         let hooks = has_the_hooks_planner_changes(self.cfg.content.profile());
         let hard = self.difficulty == Difficulty::Hard;
+        let mut stopped = Vec::new();
         for event in events {
             let Some((target, by)) = event.registered_hit(Some(&*self.cfg.content)) else { continue; };
             let (Some(struck), Some(attacker)) = (view.unit(target), view.unit(by)) else { continue; };
@@ -204,6 +219,10 @@ impl SkirmishController {
                 || !visible.iter().any(|unit| unit.id == by)
             {
                 continue;
+            }
+            if !mission && view.transport_rows.iter().any(|(source, _)| *source == target) && !stopped.contains(&target) {
+                stopped.push(target);
+                self.issue(view.tick, out, vec![target], Order::StopTransport { units: vec![target] }, None, None);
             }
             let Some(distress) = &mut self.distress else { return; };
             if !distress.receive(struck.pos, view.clock, cooldown) { continue; }
@@ -226,8 +245,7 @@ impl SkirmishController {
                 };
                 unit.owner == seat && near && combat_ready(unit)
                     && !unit.flags.contains(UnitFlags::ENGINES_OFF)
-                    && !db.unit(unit.def).is_some_and(|def| def.is_starbase)
-                    && role_of(db, unit.def) == Role::Warship
+                    && db.unit(unit.def).is_some_and(|def| helps(db, def))
                     && !view.is_special_forces(unit.id)
                     && !self.planner_special_forces(unit.id)
                     && !view.is_retreating(unit.id)
@@ -246,7 +264,7 @@ impl SkirmishController {
             }
             if !scouting && let Some(fleets) = self.fleets.as_mut()
             {
-                fleets.answer_call(attacker.pos);
+                fleets.answer_call(struck.pos);
             }
         }
     }
@@ -258,7 +276,7 @@ impl SkirmishController {
         for &id in &view.target_tests.derelicts {
             let Some(unit) = view.unit(id).filter(|u| {
                 u.owner == seat && !u.flags.contains(UnitFlags::DYING)
-                    && db.unit(u.def).is_some_and(|def| sta_sim::world::EntityKind::of_def(def) == sta_sim::world::EntityKind::Craft)
+                    && db.unit(u.def).is_some_and(|def| EntityKind::of_def(def) == EntityKind::Craft)
             }) else { continue };
             let Some(distress) = &mut self.distress else { return };
             if distress.receive(unit.pos, view.clock, SKIRMISH_COOLDOWN)

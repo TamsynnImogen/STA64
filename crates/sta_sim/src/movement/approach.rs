@@ -23,7 +23,10 @@
 //!   the approach is capped at `combatSpeed`: at once under
 //!   `attack_combat_speed` (stock), only once in weapon range otherwise (the
 //!   Roots engine, which closes at `impulseSpeed`). Read from the executable,
-//!   measured.
+//!   measured. Stock Armada II with an ordered attack pattern: at `combatSpeed` and without warp
+//!   from any distance (measured; `movement::rules`). Roots closes in as without a pattern (measured).
+//!   The original steers at the pattern's own point meanwhile, STA64 at the usual goal, so that
+//!   detours and the stuck-order watch work as in any attack.
 //! - **Warp.** From the warp distance out, a craft whose `warpSpeed` exceeds
 //!   its `impulseSpeed` goes to warp once it faces the goal (cosine above 0.99)
 //!   at more than 0.9 of impulse speed. The combat-speed cap ends it (stock:
@@ -56,6 +59,7 @@ use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, UnitDef};
 use sta_core::{EntityId, Fixed, TICK_HZ, Tick, Vec3};
 
+use super::rules;
 use crate::command::AttackMode;
 use crate::avoid::object_centre;
 use crate::kinematics::Plan;
@@ -107,6 +111,16 @@ fn pattern_aim(
     }
 }
 
+/// The radius of a cloverleaf's lobes and the target's own, which the lobes keep clear of. A lobe reaches out to twice
+/// its radius beyond the target's.
+fn cloverleaf_radii(target_radius: Fixed, weapon_range: Fixed, scan_range: Fixed, modifier: Fixed) -> (Fixed, Fixed) {
+    let diagonal_radius = target_radius * Fixed::from_f64(1.42);
+    let radius = (diagonal_radius * modifier).min(weapon_range)
+        .min((scan_range - diagonal_radius) / Fixed::from_int(2))
+        .max(Fixed::from_int(50));
+    (radius, diagonal_radius)
+}
+
 // Armada II uses the target's bounding sphere for lobe size, the attacker's scan
 // range to limit it, and an orbit around the target if the lobes would run off-map.
 // Read from the executable, static. Steering uses STA64's regular movement controller.
@@ -119,10 +133,7 @@ pub(super) fn cloverleaf_aim(
     modifier: Fixed,
     bounds: Option<(Vec3, Vec3)>,
 ) -> Vec3 {
-    let diagonal_radius = target_radius * Fixed::from_f64(1.42);
-    let radius = (diagonal_radius * modifier).min(weapon_range)
-        .min((scan_range - diagonal_radius) / Fixed::from_int(2))
-        .max(Fixed::from_int(50));
+    let (radius, diagonal_radius) = cloverleaf_radii(target_radius, weapon_range, scan_range, modifier);
     let offset = (radius + diagonal_radius) / Fixed::from_f64(1.42);
     let extent = radius * Fixed::from_int(2) + offset;
     let (dx, dz) = (ship.pos.x - target.x, ship.pos.z - target.z);
@@ -865,6 +876,9 @@ impl Sim {
         })
     }
 
+    /// Order the attack pattern `mode`. A ship that has it already drops it and fights without an ordered pattern
+    /// again, each ship of the order for itself (Armada II and every game on its engine: read from the executables,
+    /// static; Native follows). Either way a fly-by run starts afresh.
     pub(crate) fn order_attack_mode(&mut self, player: sta_core::PlayerId, ids: &[EntityId], mode: AttackMode) -> bool {
         let Some(db) = self.content.as_deref() else { return false };
         let mut accepted = false;
@@ -875,7 +889,12 @@ impl Sim {
                     && (!player.is_player() || unit.owner == player)
                     && db.unit(unit.def).is_some_and(|def| can_set_attack_mode(db, def))
             }) {
-                self.attack_modes.insert(id, mode);
+                if self.attack_modes.get(id) == Some(&mode) {
+                    self.attack_modes.remove(id);
+                } else {
+                    self.attack_modes.insert(id, mode);
+                }
+                self.flyby_runs.remove(id);
                 accepted = true;
             }
         }
@@ -1056,6 +1075,12 @@ impl Sim {
             let phase = self.approach_warp.phase(id);
             let shape = self.warp_shape_on(u);
             let mut warp = self.approach_warp.contains(id);
+            // The cap also keeps the craft out of warp. A craft with no combat speed would stand.
+            let slow_pattern = missile.is_none() && goal.is_some() && combat > Fixed::ZERO && self.attack_mode(id).is_some()
+                && rules::an_ordered_pattern_closes_in_at_combat_speed(db.profile());
+            if slow_pattern {
+                plan.cap = Some(combat);
+            }
             if let Some(g) = goal {
                 let (to_goal, aligned) = warp_leg(u, g);
                 if missile.is_none() && !far && t.speed < combat && (f.attack_combat_speed || d < w) {
@@ -1076,7 +1101,7 @@ impl Sim {
                 warp = false;
             }
             plan.warp = warp;
-            plan.wants_warp = goal.is_some() && (far || missile_warp) && vw > vi;
+            plan.wants_warp = goal.is_some() && (far || missile_warp) && vw > vi && !slow_pattern;
             let limit = plan.cap.unwrap_or(vi);
             if shape {
                 self.approach_warp.decide(id, warp);
@@ -1148,6 +1173,41 @@ impl Sim {
         for id in stale {
             let fast = self.units.get(id).is_some_and(|unit| unit.mobile() && unit.speed > unit.stats.max_speed);
             self.approach_warp.stop(id, fast);
+        }
+        plans
+    }
+
+    /// The Fleet Operations fighters that circle their carrier ([`Sim::circled_carrier`]) fly the cloverleaf round it
+    /// that an attack flies round its target (read from the hooks, static), at combat speed. From farther off
+    /// than the pattern reaches they fly to the carrier as on a move, round what lies between.
+    pub(crate) fn fighter_plans(&mut self) -> Vec<(EntityId, Plan)> {
+        let circling: Vec<(EntityId, EntityId)> = self.fleet_ops4.carriers().into_iter().filter(|&(id, carrier)| self.circled_carrier(id) == Some(carrier)).collect();
+        let Some(db) = self.content.clone().filter(|_| !circling.is_empty()) else { return Vec::new() };
+        let solids = self.obstacles();
+        let mut plans = Vec::new();
+        for (id, carrier) in circling {
+            let (Some(u), Some(c)) = (self.units.get(id), self.units.get(carrier)) else { continue };
+            let Some(def) = db.unit(u.def).filter(|_| u.mobile()) else { continue };
+            let reach = attack_range(&db, def).unwrap_or(def.sensor);
+            let (at, radius) = (object_centre(&db, c), self.class_radius(c.def));
+            let modifier = db.rules().cloverleaf_radius_modifier();
+            let (lobe, own) = cloverleaf_radii(radius, reach, def.sensor, modifier);
+            // Half as much again: a craft swings wide.
+            let extent = (lobe * Fixed::from_int(2) + own) * Fixed::from_int(3) / Fixed::from_int(2);
+            let aim = if crate::combat::weapons::flat(u.pos, at).1 <= extent {
+                let body = self.body_radius(u.def);
+                let limits = self.confinement.active_volume(u).map(|v| v.comparison_limits()).or(self.bounds);
+                let combat = u.stats.combat_speed;
+                plans.push((id, Plan { cap: (combat > Fixed::ZERO).then_some(combat), curve: true, ..Plan::default() }));
+                // It never arrives, so it is not stuck.
+                self.watchdog.excuse(id, self.clock);
+                open_point(u, |from| cloverleaf_aim(from, at, radius, reach, def.sensor, modifier, self.bounds),
+                    |p| keep_on_map(crate::avoid::out_of_solids(solids.iter().filter(|o| o.bars_goals_of(id, None)), p, body), limits))
+            } else {
+                // One and the same point while the carrier stands, so that the stuck-order watch sees it get nearer.
+                Vec3 { y: u.pos.y, ..at }
+            };
+            self.units.get_mut(id).expect("a fighter").target = Some(aim);
         }
         plans
     }

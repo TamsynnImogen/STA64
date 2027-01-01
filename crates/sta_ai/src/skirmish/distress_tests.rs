@@ -144,7 +144,7 @@ fn a_station_call_forces_a_pass_and_sends_the_idle_strike_forces() {
     assert_eq!(answered(&mut ai, &v, &[hit(STATION)]), [2, 3], "ships in the square answer; the strike-force ship and the far ship do not");
     assert!(ai.forced_pass, "a station's call forces the next pass");
     let fleet = &ai.fleets().unwrap().fleets()[strike];
-    assert_eq!(fleet.dest, Some(at(100, 100)), "the idle strike force heads for the attacker");
+    assert_eq!(fleet.dest, Some(at(0, 0)), "the idle strike force heads for the caller, not the attacker");
     assert_eq!(fleet.strike, Some(crate::skirmish::fleets::Strike { committed: true, priority: None }));
     // The forced pass: the map pass and the planning run off the team's slot, on the next AI step.
     assert!(!crate::skirmish::strategic_map::map_pass_due(33, ai.params().plan.values().recompute_strategy_period, ME));
@@ -341,5 +341,67 @@ fn an_attacker_in_our_colours_is_not_answered() {
         let mut v = view(&db, 30, &field());
         v.perceived_owners = vec![(EntityId(ATTACKER), shown)];
         assert_eq!(answered(&mut ai, &v, &[hit(STATION)]), answer);
+    }
+}
+
+/// A change to one unit class.
+type ClassEdit<'a> = &'a dyn Fn(&mut sta_content::UnitDef);
+
+/// The content with one more craft class for each change to the frigate.
+fn with_classes(profile: Profile, classes: &[(&str, ClassEdit<'_>)]) -> Arc<ContentDb> {
+    let db = content(profile);
+    let mut b = ContentDb::builder().profile(profile);
+    for w in db.weapons() { b = b.weapon(w.clone()); }
+    for u in db.units() { b = b.unit(u.clone()); }
+    for (name, change) in classes {
+        let mut def = db.unit(db.key("fx_frigate").unwrap()).unwrap().clone();
+        def.odf = (*name).into();
+        change(&mut def);
+        b = b.unit(def);
+    }
+    Arc::new(b.build().unwrap())
+}
+
+/// Any armed craft that takes an attack order answers, one the planner builds no fleets of too; freighters,
+/// construction ships and craft without the COMBAT type bit do not.
+#[test]
+fn every_armed_craft_but_freighters_and_rigs_answers() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = with_classes(profile, &[
+            ("fx_passive", &|d| d.stats.can_attack = Some(false)),
+            ("fx_hauler", &|d| d.class = sta_content::ClassLabel::new("freighter")),
+            ("fx_builder", &|d| d.class = sta_content::ClassLabel::new("constructionrig")),
+            ("fx_refuser", &|d| d.combat_orders_refused = true),
+        ]);
+        let mut units = field();
+        for (id, class) in [(5, "fx_passive"), (6, "fx_hauler"), (7, "fx_builder"), (8, "fx_refuser")] {
+            units.push((id, ME, class, at(200, 200)));
+        }
+        let mut ai = controller(&db, Difficulty::Normal, true);
+        assert_eq!(answered(&mut ai, &view(&db, 30, &units), &[hit(STATION)]), [2, 3, 5], "{profile:?}");
+        // The planner counts none of them as a warship.
+        for class in ["fx_passive", "fx_refuser"] {
+            assert_eq!(crate::skirmish::role_of(&db, db.key(class).unwrap()), crate::skirmish::Role::Other, "{profile:?} {class}");
+        }
+    }
+}
+
+/// Outside missions a caller that is transporting stops, also within the cooldown of an earlier call.
+#[test]
+fn a_transporting_caller_stops_its_transport_in_a_skirmish() {
+    let db = content(Profile::Sta2Classic);
+    for skirmish in [true, false] {
+        let mut ai = controller(&db, Difficulty::Normal, skirmish);
+        for clock in [30, 60] {
+            let mut v = view(&db, clock, &field());
+            v.transport_rows = vec![(EntityId(2), EntityId(3))];
+            let mut out = Vec::new();
+            ai.answer_distress(&v, &[hit(2), hit(2), hit(3)], &mut out);
+            let stops: Vec<_> = out.iter().filter_map(|c| match &c.kind {
+                CommandKind::Order(Order::StopTransport { units }) => Some(units.clone()),
+                _ => None,
+            }).collect();
+            assert_eq!(stops, if skirmish { vec![vec![EntityId(2)]] } else { vec![] }, "skirmish {skirmish} at {clock}");
+        }
     }
 }

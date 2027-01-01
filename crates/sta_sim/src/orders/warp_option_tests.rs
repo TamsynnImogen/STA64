@@ -54,7 +54,7 @@ fn by(player: PlayerId, o: Order) -> Command {
     Command { player, seq: 0, kind: CommandKind::Order(o) }
 }
 fn warp_move(s: EntityId) -> Command {
-    by(PlayerId(1), Order::MoveWarp { units: vec![s], to: v(0, 6000), queue: false })
+    by(PlayerId(1), Order::MoveWarp { units: vec![s], to: v(0, 6000), queue: false, mode: None })
 }
 
 /// Whether the craft was ever at warp (or entering it) in eight seconds after `first`, its top
@@ -121,7 +121,7 @@ fn the_view_shows_the_match_option_where_it_counts() {
 #[test]
 fn with_the_option_off_a_warp_move_flies_at_impulse() {
     warps_only_with_the_option("a player's warp move", |_, s| vec![warp_move(s)]);
-    warps_only_with_the_option("a script's warp move", |_, s| vec![by(PlayerId::SCRIPT, Order::MoveWarp { units: vec![s], to: v(0, 6000), queue: false })]);
+    warps_only_with_the_option("a script's warp move", |_, s| vec![by(PlayerId::SCRIPT, Order::MoveWarp { units: vec![s], to: v(0, 6000), queue: false, mode: None })]);
 }
 
 #[test]

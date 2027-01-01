@@ -47,6 +47,9 @@ pub struct AppearanceView {
     /// Landing colony ships' drawn scales, in entity order ([`crate::colony`]): drawing only.
     #[serde(default)]
     pub landing_scales: Vec<(EntityId, Fixed)>,
+    /// The colonizer pods in flight, by ship, then oldest first ([`crate::colony`]): drawing only.
+    #[serde(default)]
+    pub colony_pods: Vec<ColonyPodRow>,
     /// Draw scales missions wrote (`entity.scale`), in entity order ([`crate::script_draw`]).
     #[serde(default)]
     pub script_scales: Vec<(EntityId, [Fixed; 3])>,
@@ -66,6 +69,22 @@ pub struct ProbeScanRow {
     pub owner: PlayerId,
     pub at: sta_core::Vec3,
     pub range: Fixed,
+}
+
+/// A colonizer pod on its way to a planet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ColonyPodRow {
+    /// The colony ship it left.
+    pub ship: EntityId,
+    pub weapon: ContentKey,
+    pub owner: PlayerId,
+    pub at: sta_core::Vec3,
+    /// The planet's centre: it flies straight there.
+    pub toward: sta_core::Vec3,
+    /// Units per second in open space; over the planet it is `scale` times that.
+    pub speed: Fixed,
+    /// Its drawn scale, 1 until it is within `orbitRange` of the surface.
+    pub scale: Fixed,
 }
 
 /// A computer override that has hit: the firer, the target, the weapon and the tick of the hit.
@@ -191,6 +210,7 @@ impl Sim {
             probe_scans: self.specials.probe_eyes(self.content.as_deref()).into_iter()
                 .map(|eye| ProbeScanRow { owner: eye.owner, at: eye.pos, range: eye.range }).collect(),
             landing_scales: self.colonies.landing_scales(),
+            colony_pods: self.content.as_deref().map_or_else(Vec::new, |db| self.colonies.pod_rows(db, &self.units)),
             script_scales: self.script_draw.scale_rows(),
             seat_colours: self.script_draw.colour_rows(),
         }
@@ -305,7 +325,7 @@ mod tests {
         assert!(sim.unit(id).unwrap().speed > Fixed::ZERO, "plain move is at impulse");
         assert!(sim.view().warp_rows.is_empty(), "plain move has no warp phase");
         sim.step(&[Command { player: PlayerId(0), seq: 1,
-            kind: CommandKind::Order(Order::MoveWarp { units: vec![id], to: goal, queue: false }),
+            kind: CommandKind::Order(Order::MoveWarp { units: vec![id], to: goal, queue: false, mode: None }),
         }]);
         assert!(sim.view().warp_rows.is_empty(), "accelerating at impulse before warp entry");
         let mut seen = Vec::new();

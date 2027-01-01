@@ -96,7 +96,8 @@ pub(crate) fn decide(s: &Situation) -> &'static str {
     // Over the minimap: what its right-click gives (`orders::radar_order`): with an own selection
     // and a point inside the map, a warp move (cursor `c_warp`, measured)
     // or, with Alt, a plain move (`c_move`, read from the executable, static); otherwise the
-    // panel's arrow (no selection: measured; a strip or armed pick: the click does nothing).
+    // panel's arrow (no selection: measured; a strip: the click does nothing). An armed pick's cursor there is the
+    // HUD's to give (`hud::pick::armed_cursor`).
     if let Some(m) = s.minimap {
         return match (s.own_selected && m.inside_map && s.armed.is_none(), m.movers, m.plain) {
             (true, true, _) if s.move_refused => "c_nomove",
@@ -355,7 +356,7 @@ mod tests {
         assert_eq!(decide(&Situation { move_refused: true, ..on(pointer) }), "c_nomove");
         assert_eq!(decide(&Situation { own_selected: false, ..on(pointer) }), arrow, "no selection: the panel's arrow");
         assert_eq!(decide(&Situation { cutscene: true, ..on(pointer) }), arrow);
-        assert_eq!(decide(&Situation { armed: Some((TargetMode::Attack, true)), ..on(pointer) }), arrow, "armed picks are not aimed from the minimap");
+        assert_eq!(decide(&Situation { armed: Some((TargetMode::Attack, true)), ..on(pointer) }), arrow, "an armed pick has the HUD's cursor");
     }
 
     #[test]
