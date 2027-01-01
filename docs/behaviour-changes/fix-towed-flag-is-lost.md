@@ -1,4 +1,4 @@
-# PR #0: A ship that tows goes round nebulae that would end the tow
+# PR #3022: Send a towing ship round nebulae that would end its tow
 
 Evidence grade: that such a nebula ends the tow: read from the executable, static, and measured on stock Armada II.
 The route is STA64's own rule; the original goes round by the nebula's `pathing_cost`, towing or not (measured on stock Armada II).
