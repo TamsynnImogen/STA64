@@ -597,7 +597,7 @@ fn the_score_floor_is_the_armada_two_familys_only() {
         target.hull[0] = Fixed::ONE;
         target.shields.now[0] = Fixed::ONE;
         let u = sim.units.get(s).unwrap();
-        let best = super::targeting::best(&db, u, Fixed::from_int(400), sim.units.iter().filter(|e| e.id == t)).map(|e| e.id);
+        let best = super::targeting::best(&db, u, Fixed::from_int(400), false, sim.units.iter().filter(|e| e.id == t)).map(|e| e.id);
         let floor = profile.is_armada2();
         assert_eq!(best, (!floor).then_some(t), "{profile:?}");
     }
@@ -716,7 +716,7 @@ fn scan_reach_counts_height_in_the_armada_two_family_only() {
         let reach = Fixed::from_int(400);
         let only = || sim.units.iter().filter(|e| e.id == t);
         let expect = (!profile.is_armada2()).then_some(t);
-        assert_eq!(super::targeting::best(&db, u, reach, only()).map(|e| e.id), expect, "{profile:?}: best");
+        assert_eq!(super::targeting::best(&db, u, reach, false, only()).map(|e| e.id), expect, "{profile:?}: best");
         assert_eq!(super::targeting::nearest(&db, u, reach, only()).map(|e| e.id), expect, "{profile:?}: nearest");
     }
 }

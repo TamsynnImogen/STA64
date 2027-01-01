@@ -335,7 +335,7 @@ impl Sim {
             return None;
         }
         let candidates: Vec<&Entity> = self.units.iter().filter(|t| ok(t)).collect();
-        targeting::best(db, u, reach, candidates.iter().copied())
+        targeting::best(db, u, reach, false, candidates.iter().copied())
             .or_else(|| targeting::nearest(db, u, reach, candidates.iter().copied()))
             .map(|t| t.id)
     }

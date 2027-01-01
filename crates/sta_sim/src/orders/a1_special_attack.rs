@@ -357,7 +357,7 @@ impl Sim {
             let candidates = self.units.iter().filter(|t| crate::combat::weapons::within_3d(u.pos, t.pos, reach)
                 && crate::combat::targeting::candidate(db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts)
                 && !self.marked_for(u, t) && !self.nebula_hides(db, u, t));
-            match crate::combat::targeting::best(db, u, reach, candidates) {
+            match crate::combat::targeting::best(db, u, reach, false, candidates) {
                 Some(pick) if pick.id == ordered => {}
                 pick => rows.push((id, pick.map(|p| p.id))),
             }

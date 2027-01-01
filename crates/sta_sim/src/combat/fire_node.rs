@@ -33,8 +33,9 @@
 //! - **No usable node.** An ordinary weapon launches nothing, makes no sound and does not reload. An area cannon goes
 //!   off and reloads, and skips each target no node reaches. What specials do: `specials::nodes`.
 //! - **Target choice** does not ask the nodes: the unit takes its target by its own distance and may then stay silent.
-//!   STA64's own: a unit also answers one that fires at it from farther out when a node of its own reaches that one, and
-//!   an attacker closes in until a node reaches (`movement::approach`; `docs/DIFFERENCES.md`).
+//!   STA64's own: without an order each weapon takes the nearest enemy one of its nodes reaches, a unit on yellow alert
+//!   counts one that fires at it by a node as well, and an attacker closes in until a node reaches
+//!   (`movement::approach`; `docs/DIFFERENCES.md`).
 //!
 //! Native keeps its own rule: every shot leaves from the unit's centre here ([`ShotOrigin`]).
 

@@ -150,7 +150,7 @@ impl Sim {
                     && !self.marked_for(u, t)
                     && !self.watchdog.given_up(u.id, t.id)
             });
-            best(db, u, reach, enemies).map(|t| (id, t.id))
+            best(db, u, reach, false, enemies).map(|t| (id, t.id))
         };
         ids.into_iter().filter_map(pick).collect()
     }

@@ -186,17 +186,18 @@ pub(crate) fn score(db: &ContentDb, t: &Entity) -> Fixed {
     }
 }
 
-/// [`best_of`] the `candidates` within `reach`, a scan distance ([`scan_distance`]).
-pub(crate) fn best<'a>(db: &ContentDb, u: &Entity, reach: Fixed, candidates: impl Iterator<Item = &'a Entity>) -> Option<&'a Entity> {
-    best_of(db, u, candidates.filter(|t| in_scan_reach(db, u, t, reach)))
-}
-
-/// The best target of `u` among `candidates`: highest score (above [`score_floor`] in the Armada II family),
+/// The best target of `u` among `candidates` within `reach` (centre
+/// distance, [`scan_distance`]): highest score (above [`score_floor`] in the Armada II family),
 /// then nearer, then lower id.
-pub(crate) fn best_of<'a>(db: &ContentDb, u: &Entity, candidates: impl Iterator<Item = &'a Entity>) -> Option<&'a Entity> {
+/// `fire`: `reach` is a weapon reach, tested as the weapons do
+/// ([`super::weapons::in_fire_reach`]); otherwise a scan distance, centre to centre.
+pub(crate) fn best<'a>(db: &ContentDb, u: &Entity, reach: Fixed, fire: bool, candidates: impl Iterator<Item = &'a Entity>) -> Option<&'a Entity> {
     let floor = TargetChoice::of(db.profile()).has_a_score_floor;
     let mut out: Option<(Fixed, Fixed, &Entity)> = None;
     for t in candidates {
+        if !(if fire { super::weapons::in_fire_reach(db, u, t, reach) } else { in_scan_reach(db, u, t, reach) }) {
+            continue;
+        }
         let d = scan_distance(db, u, t);
         let s = score(db, t);
         if floor && s <= score_floor() {
@@ -456,7 +457,7 @@ impl Sim {
             let living: Vec<&Entity> = self.units.iter()
                 .filter(|t| candidate(&db, u, t, dip, &self.perception, Some(seen), Some(&self.switches), derelicts) && !self.marked_for(u, t) && !self.nebula_hides(&db, u, t))
                 .collect();
-            if let Some(t) = best(&db, u, reach, living.iter().copied()).or_else(|| nearest(&db, u, reach, living.iter().copied())) {
+            if let Some(t) = best(&db, u, reach, false, living.iter().copied()).or_else(|| nearest(&db, u, reach, living.iter().copied())) {
                 picks.push((id, t.id));
             }
         }
@@ -546,7 +547,7 @@ impl Sim {
                     let reach = def.sensor.max(range);
                     // The idle craft's own pick passes over a target marked invalid for its team
                     // (`invalid_target`; the engine's valid-target test).
-                    pick = best(&db, u, reach, self.units.iter().filter(|t| candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts) && !self.marked_for(u, t) && !self.nebula_hides(&db, u, t) && !self.watchdog.given_up(u.id, t.id))).map(|t| OwnPick { enemy: t.id, named: false });
+                    pick = best(&db, u, reach, false, self.units.iter().filter(|t| candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts) && !self.marked_for(u, t) && !self.nebula_hides(&db, u, t) && !self.watchdog.given_up(u.id, t.id))).map(|t| OwnPick { enemy: t.id, named: false });
                     if pick.is_some() {
                         break;
                     }

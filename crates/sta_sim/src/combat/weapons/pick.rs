@@ -161,13 +161,7 @@ impl Weapons {
                             && returns(t)
                             && !invalid(t)
                     });
-                    let best = if fire {
-                        // Armada I: one that fires at the unit from beyond that range is answered by a node that reaches it.
-                        let answers = |t: &Entity| self.fires_at(db, t, u, alerts) && super::fire_node::a_node_reaches(db, u, t, false) == Some(true);
-                        super::targeting::best_of(db, u, candidates.filter(|t| in_fire_reach(db, u, t, reach) || answers(t)))
-                    } else {
-                        super::targeting::best(db, u, reach, candidates)
-                    };
+                    let best = super::targeting::best(db, u, reach, fire, candidates);
                     *scored = Some((reach, best.map(|t| t.id)));
                     best
                 }

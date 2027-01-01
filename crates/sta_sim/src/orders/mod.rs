@@ -809,7 +809,7 @@ impl Sim {
                     // below the floor is no best.
                     let goes_on = TargetChoice::of(db.profile()).without_a_best == WithoutABest::TakesTheNearestOrWaits;
                     let pick = current.or_else(|| {
-                        targeting::best(&db, u, reach, self.units.iter().filter(|t| ok(t)))
+                        targeting::best(&db, u, reach, false, self.units.iter().filter(|t| ok(t)))
                             .or_else(|| (goes_on && level == crate::command::AlertState::Red).then(|| targeting::nearest(&db, u, reach, self.units.iter().filter(|t| ok(t)))).flatten())
                             .map(|t| t.id)
                     }).or_else(|| {
