@@ -312,7 +312,7 @@ impl Weapons {
             let mut scored = None;
             let extra: Vec<_> = specials.fleet_extra_weapons(u.id, tick).collect();
             let weapons = def.hardpoints.iter().map(|hp| (hp.weapon.key, hp.arc))
-                .chain(extra.into_iter().take(256usize.saturating_sub(def.hardpoints.len())).map(|weapon| (weapon, None)));
+                .chain(extra.into_iter().take(256usize.saturating_sub(def.hardpoints.len())).map(|weapon| (weapon, db.weapon(weapon).and_then(|w| w.arc))));
             for (i, (key, hardpoint_arc)) in weapons.enumerate() {
                 let temporary = i >= def.hardpoints.len();
                 let turret = def.turret_mounts.iter().find(|mount| usize::from(mount.slot) == i);
@@ -485,7 +485,7 @@ impl Weapons {
                         (teams.players.is_empty() || sight.covers(u.owner, at))
                             && flat(u.pos, at).1 <= w.range * range_factor
                             && if point_aim.is_some() { arc.allows_point(u, at) } else { arc.allows(u, at) }
-                    })
+                    }).and_then(|at| Some((at, super::fire_node::choose_for_point(db, def, i, u, at)?)))
                 } else {
                     None
                 };
@@ -508,13 +508,13 @@ impl Weapons {
                 let chant = specials.a2_chant(db, u.id, tick);
                 let launch = Launch { tick, db, units, teams, shields, subsystems, upgrades: &upgrades, u, def, w, i, turret, damage_factor, enhancer, chant };
                 self.start_reload(&launch, temporary, progress, specials, rng, events);
-                if let Some(at) = impact {
+                if let Some((at, muzzle)) = impact {
                     if self.ammunition.spend(u, def, w.ammunition_cost) {
                         let id = crate::specials::follows_artillery(db.profile()).then(|| {
                             self.next_shot += 1;
                             self.next_shot
                         });
-                        specials.launch_stock_artillery(tick, u, w, at, id);
+                        specials.launch_stock_artillery(tick, u, muzzle.at(u), w, at, id);
                         events.push(SimEvent::Fired { shooter: u.id, weapon: w.key, hardpoint: i as u8, target: Target::Point(at) });
                     }
                     continue;
@@ -692,6 +692,9 @@ impl Weapons {
         if w.ordnance_effect.as_ref().is_some_and(OrdnanceEffect::at_once) {
             if !super::hit_roll::special_rolls(db, w) || !misses(rng) {
                 self.landings.push(Landed::new(u, w, Landing::On(t.id)));
+            } else {
+                // The special's shot missed: nothing lands, and the drawing is told as for any other shot.
+                events.push(SimEvent::ShotMissed { shooter: u.id, weapon: w.key, hardpoint: i as u8, target: t.id });
             }
             return;
         }
@@ -708,8 +711,10 @@ impl Weapons {
         });
         // An area launcher's update asks no hit roll, whatever ordnance it fires (read from the executables, static).
         if !w.area_launcher && misses(rng) {
-            // A miss fires and does no damage: no shot is flown and no `Hit` is sent.
+            // A miss fires and does no damage: no shot is flown and no `Hit` is sent. The drawing is told, so the shot
+            // flies past its target and not into it.
             events.extend(shot_nodes(None));
+            events.push(SimEvent::ShotMissed { shooter: u.id, weapon: w.key, hardpoint: i as u8, target: t.id });
             return;
         }
         // `ShotDamage::UpgradedAtHit`: a craft's shot at a craft or station rolls its hit location

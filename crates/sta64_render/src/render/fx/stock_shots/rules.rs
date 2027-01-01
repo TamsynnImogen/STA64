@@ -29,3 +29,43 @@ pub(super) fn roots_shield_beams(profile: Profile) -> bool {
         Profile::Fo4 => true, // S
     }
 }
+
+/// Whether a flying shot (a pulse, a bolt, a torpedo) ends where its course to its aim node meets its target's raised
+/// shield, unless its ordnance sets `ignoreShield` ([`super::projectile_end`]). Else it is drawn on to the node.
+pub(super) fn shots_stop_at_the_shield(profile: Profile) -> bool {
+    match profile {
+        // Unchanged: no rule of STA64's own was chosen for its own content yet.
+        Profile::Native => false, // ours
+        // Not read there.
+        Profile::Sta1Classic => false, // ?
+        // The flying ordnance classes test the shield ellipsoid on their way; the hooks patch none of it.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true, // S
+    }
+}
+
+/// Whether a shot that missed its hit roll is drawn past its target ([`super::miss_aim`]): a flying shot straight on
+/// until its life ends, a beam to the weapon's range for the header's miss time. Else it is drawn to its target, with
+/// no hit.
+pub(super) fn missed_shots_fly_past(profile: Profile) -> bool {
+    match profile {
+        // STA64's own content: a shot that does nothing is not drawn into its target.
+        Profile::Native => true, // ours
+        // Not read there: today's drawing stays.
+        Profile::Sta1Classic => false, // ?
+        // A missed roll makes the ordnance without a target, aimed beside it; the hooks patch none of it.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true, // S
+    }
+}
+
+/// Whether a miss of any weapon class is drawn flying past. Else only a class whose miss leaves the ship is
+/// (`sta_sim::combat::hit_roll::miss_leaves_the_ship`), and the miss of any other class draws no shot at all.
+pub(super) fn a_miss_of_any_class_is_drawn(profile: Profile) -> bool {
+    match profile {
+        // STA64's own content names no such classes.
+        Profile::Native => true, // ours
+        // Not read there, and not asked: its misses keep today's drawing ([`missed_shots_fly_past`]).
+        Profile::Sta1Classic => true, // ?
+        // Only the cannon and launcher classes have a miss of their own; the others fire nothing.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false, // S
+    }
+}

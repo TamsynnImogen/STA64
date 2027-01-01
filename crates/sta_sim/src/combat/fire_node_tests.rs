@@ -235,6 +235,71 @@ fn a_hardpoint_shift_cannon_reuses_its_last_node_when_no_other_is_usable() {
     assert_eq!(pick(Some(1), &crate::combat::fire_node::Planets::of(&db, &duel.sim.units)), Some(1), "no other usable node: the last one fires again");
 }
 
+/// An artillery round starts at the listed node nearest the point it is aimed at, in the Armada II family, planet or
+/// not, so it lands sooner than from the craft's centre; without a node the weapon does not fire. Armada I and Native
+/// keep the centre.
+#[test]
+fn an_artillery_round_leaves_from_the_node_nearest_its_point() {
+    let near = v3(0, 150);
+    for profile in Profile::ALL {
+        // `None`: nothing fired; else the ticks from the shot to its landing.
+        let flight = |nodes: Vec<Vec3>, at_unit: bool, planet: bool| -> Option<u64> {
+            let duel = duel(profile, nodes, true);
+            let mut shell = WeaponDef::new("bolt", "artillery", WeaponKind::Projectile);
+            shell.base.targets.location = Some(true);
+            (shell.range, shell.shot_speed, shell.refire) = (Fixed::from_int(1000), Fixed::from_int(300), 90);
+            shell.initial_shot_delay_modifier = Some(Fixed::ZERO);
+            shell.ground_ordnance = Some(sta_content::def::GroundOrdnance { explosion: "blast".into(), radius: Fixed::from_int(10), life: 180, blast: None });
+            let mut db = rebuild(&duel.db, shell);
+            if planet {
+                // Only a craft that can move takes the order at the point; the others fire at the enemy they pick,
+                // and a planet across that line holds the shot.
+                let mut builder = ContentDb::builder().profile(db.profile()).features(db.features().clone());
+                for def in db.units() {
+                    let mut def = def.clone();
+                    if def.odf == "ship" {
+                        def.movement.max_speed = Fixed::ONE;
+                    }
+                    builder = builder.unit(def);
+                }
+                for def in db.weapons() {
+                    builder = builder.weapon(def.clone());
+                }
+                db = Arc::new(builder.build().unwrap());
+            }
+            let mut duel = Duel { sim: duel_sim(&db), db, ..duel };
+            if planet {
+                duel.planet(v3(0, 170));
+            }
+            use crate::command::{Command, CommandKind, Order};
+            let units = vec![duel.shooter];
+            let order = if at_unit { Order::Attack { units, target: duel.target } } else { Order::AttackPoint { units, at: v3(0, 200) } };
+            let order = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(order) };
+            let mut fired = None;
+            for tick in 0..300 {
+                let events = duel.sim.step(if tick == 0 { std::slice::from_ref(&order) } else { &[] }).events;
+                if fired.is_none() && events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == duel.shooter)) {
+                    fired = Some(tick);
+                }
+                if let Some(at) = fired.filter(|_| events.iter().any(|e| matches!(e, SimEvent::GroundImpact { .. }))) {
+                    return Some(tick - at);
+                }
+            }
+            assert!(fired.is_none(), "{profile:?}: the round never landed");
+            None
+        };
+        let node = A2.contains(&profile);
+        for at_unit in [false, true] {
+            let (from_node, from_centre) = (flight(vec![FAR, near], at_unit, false), flight(vec![Vec3::ZERO], at_unit, false));
+            let saved = from_centre.unwrap() - from_node.unwrap();
+            // 150 of the 200 units at ten a tick.
+            assert_eq!(saved, if node { 15 } else { 0 }, "{profile:?}, at a unit: {at_unit}");
+        }
+        assert_eq!(flight(Vec::new(), false, false).is_none(), node, "{profile:?}: no node, no shot");
+        assert!(flight(vec![near], false, true).is_some(), "{profile:?}: a planet stops no fire at a point");
+    }
+}
+
 /// `db` with `weapon` in place of its weapon of the same name.
 fn rebuild(db: &ContentDb, weapon: WeaponDef) -> Arc<ContentDb> {
     let mut builder = ContentDb::builder().profile(db.profile()).features(db.features().clone());

@@ -1,0 +1,6 @@
+file = "ART_CFG.h"
+entry = "CINEMATIC_FAR_CLIPPING_PLANE"
+status = "no"
+note = "Armada II family: no effect. The game sets a far plane of its own on the cinematic window's camera every frame, whatever the file says (read from the executable, static), and so does STA64. What Armada I does with it was not read."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

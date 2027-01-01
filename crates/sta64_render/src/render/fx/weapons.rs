@@ -632,18 +632,20 @@ fn apply_alpha(clock: Res<AnimClock>, mats: Option<ResMut<Assets<FxQuadMaterial>
 }
 
 /// What the simulation chose for one shot when it was made (Armada II family): the hit location
-/// it rolled, the node of its weapon it leaves from and the node of the location it flies to.
+/// it rolled, the node of its weapon it leaves from and the node of the location it flies to; and
+/// whether the shot missed its hit roll (`SimEvent::ShotMissed`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct ShotRoll {
     pub(super) location: Option<u8>,
     pub(super) firing: Option<u16>,
     pub(super) aim: Option<u16>,
+    pub(super) missed: bool,
 }
 
 /// What each `Fired` of `batch` chose, by the `Fired`'s place in the batch. The simulation sends
-/// a shot's `HitLocationRolled` and `ShotNodes` after its `Fired` and before the next `Fired` of
-/// that mount at that target, so two shots of one mount at one target in the same batch each
-/// keep their own (a shot that missed rolls no location).
+/// a shot's `HitLocationRolled`, `ShotNodes` and `ShotMissed` after its `Fired` and before the next
+/// `Fired` of that mount at that target, so two shots of one mount at one target in the same batch
+/// each keep their own (a shot that missed rolls no location).
 fn shot_rolls(batch: &[&SimEvent]) -> std::collections::BTreeMap<usize, ShotRoll> {
     let mut last_fired = std::collections::BTreeMap::new();
     let mut rolled: std::collections::BTreeMap<usize, ShotRoll> = std::collections::BTreeMap::new();
@@ -661,6 +663,11 @@ fn shot_rolls(batch: &[&SimEvent]) -> std::collections::BTreeMap<usize, ShotRoll
                 if let Some(&fired) = last_fired.get(&(*shooter, *weapon, *hardpoint, *target)) {
                     let roll = rolled.entry(fired).or_default();
                     (roll.firing, roll.aim) = (*firing, *aim);
+                }
+            }
+            SimEvent::ShotMissed { shooter, weapon, hardpoint, target } => {
+                if let Some(&fired) = last_fired.get(&(*shooter, *weapon, *hardpoint, *target)) {
+                    rolled.entry(fired).or_default().missed = true;
                 }
             }
             _ => {}
@@ -690,11 +697,15 @@ mod tests {
         let nodes = |firing, aim| SimEvent::ShotNodes { shooter, weapon, hardpoint: 0, target, firing: Some(firing), aim };
         let (first, second, missed) = (rolled(2), rolled(6), fired.clone());
         let (first_nodes, missed_nodes, second_nodes) = (nodes(1, Some(3)), nodes(0, None), nodes(2, Some(0)));
-        let batch = [&fired, &first, &first_nodes, &missed, &missed_nodes, &fired, &second, &second_nodes];
+        let told = SimEvent::ShotMissed { shooter, weapon, hardpoint: 0, target };
+        let batch = [&fired, &first, &first_nodes, &missed, &missed_nodes, &told, &fired, &second, &second_nodes];
         let rolls = shot_rolls(&batch);
-        assert_eq!(rolls.get(&0), Some(&ShotRoll { location: Some(2), firing: Some(1), aim: Some(3) }), "the first shot keeps its own");
-        assert_eq!(rolls.get(&3), Some(&ShotRoll { location: None, firing: Some(0), aim: None }), "a shot that missed rolled no location");
-        assert_eq!(rolls.get(&5), Some(&ShotRoll { location: Some(6), firing: Some(2), aim: Some(0) }));
+        assert_eq!(rolls.get(&0), Some(&ShotRoll { location: Some(2), firing: Some(1), aim: Some(3), missed: false }), "the first shot keeps its own");
+        assert_eq!(rolls.get(&3), Some(&ShotRoll { location: None, firing: Some(0), aim: None, missed: true }), "a shot that missed rolled no location and says so");
+        assert_eq!(rolls.get(&6), Some(&ShotRoll { location: Some(6), firing: Some(2), aim: Some(0), missed: false }), "the miss is the second shot's alone");
+        // A miss with no nodes sent (a model without them) is still its own shot's.
+        let bare = shot_rolls(&[&fired, &told, &fired, &second]);
+        assert_eq!((bare.get(&0).map(|r| r.missed), bare.get(&2).map(|r| r.missed)), (Some(true), Some(false)));
     }
 
     fn timeline(db: &sta_content::ContentDb) -> String {

@@ -1680,7 +1680,8 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     // whether the sim reads it (then it is digested below) or not.
     // `transport` (SIM-46 P0): the sim reads `transporter`, `boardingPartyStrength`,
     // `disableShieldsOnTransport` and `shieldDelay` (SIM-69), digested below when
-    // set; `has_crew`, `assault`, `weldingAnimSpeed`, `eventTransport` are not read yet.
+    // set, and `assault` in the Armada II family (`sim_fields`); `has_crew`,
+    // `weldingAnimSpeed`, `eventTransport` are not read yet.
     // `holds` is not digested on its own: it follows from the profile and the digested
     // `max_dilithium` and `max_<slot>` fields.
     let UnitDef {
@@ -2440,6 +2441,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     // Every field, as in `unit_text`.
     let WeaponDef {
         legacy_fire_arcs: _, // The owning unit's hardpoint digest records the effective gate.
+        arc: _, // Below, under the Fleet Operations hooks, which can give a craft the weapon in play.
         rear_arc: _, // Below, only when set, so other weapons keep their digest.
         rear_arc_event: _, // Digested through `rear_arc`.
         endless_mining_beam: _, // Below, only when set (the sim reads it), as `cloak_keeps_shields`.
@@ -2456,6 +2458,9 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     }
     if w.rear_arc {
         c.flag("rear_arc", true);
+    }
+    if era == ContentEra::Current && db.profile.has_fo_hook() && let Some(arc) = w.arc {
+        c.list("arc", [arc.dir.0, arc.dir.1, arc.min_dot].map(fixed_text));
     }
     if let Some(rate) = w.unordered_regeneration {
         c.fixed("unordered_regeneration", rate);
