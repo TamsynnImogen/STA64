@@ -26,6 +26,7 @@ use sta_content::Profile;
 use sta_core::{EntityId, Fixed};
 use sta_sim::command::{Command, CommandKind, Order, ScoutPlan, TradeResource};
 use sta_sim::colony;
+use sta_sim::context::ColonyShipLacks;
 use sta_sim::view::Relation;
 use sta_sim::view::{PlayerView, UnitFlags, WorldView};
 use sta_sim::world::EntityKind;
@@ -114,7 +115,8 @@ impl SkirmishController {
     /// Every period, each idle colony ship of the seat is sent to colonise a planet, in every kind of game and
     /// whether the seat's strategy runs or not: the nearest, one of another side counting 50000 further away. The
     /// engine goes through the planets in the order they came into the world and lets a dangerous one (the strategic
-    /// map holds a threat there) replace only another dangerous one, a safe one any that is further away.
+    /// map holds a threat there) replace only another dangerous one, a safe one any that is further away. A beam ship
+    /// that is not ready gets no order and takes no planet; one short of crew is sent to a yard.
     pub(crate) fn idle_colony_ships(&mut self, view: &WorldView, out: &mut Vec<Command>) {
         if !self.a2_family() || !view.tick.is_multiple_of(self.period) {
             return;
@@ -122,11 +124,25 @@ impl SkirmishController {
         let (db, seat) = (std::sync::Arc::clone(&self.cfg.content), self.cfg.player);
         let Some(me) = view.player(seat) else { return };
         let mut taken: BTreeSet<EntityId> = view.colonies.iter().filter(|row| row.colonizer.is_some()).map(|row| row.id).collect();
-        let mut going = Vec::new();
+        let (mut going, mut to_yard) = (Vec::new(), Vec::new());
         for ship in view.units.iter().filter(|unit| unit.owner == seat && finished(unit) && !unit.flags.contains(UnitFlags::DYING)) {
             let Some(def) = db.unit(ship.def).filter(|def| def.movement.max_speed > Fixed::ZERO && colony::is_colony_ship(&db, def)) else { continue };
             if view.is_special_forces(ship.id) || view.is_retreating(ship.id) || view.is_busy(ship.id) {
                 continue;
+            }
+            // The order of a beam ship that is not crewed and charged would be refused, and the planet kept from the
+            // seat's other ships. Colonising leaves the crew at the red mark, where no retreat takes the ship home
+            // (it asks for less): the seat sends it to a yard, or it would stand where it is for good (STA64's own
+            // rule; what the engine's computer player does with such a ship is not measured).
+            match sta_sim::context::colony_ship_lacks(&db, view, ship.id) {
+                Some(ColonyShipLacks::Crew) => {
+                    if view.yard_takes.binary_search(&ship.id).is_ok() {
+                        to_yard.push(ship.id);
+                    }
+                    continue;
+                }
+                Some(ColonyShipLacks::Energy) => continue,
+                None => {}
             }
             let mut best: Option<(bool, Fixed, EntityId)> = None;
             for planet in &view.units {
@@ -136,7 +152,10 @@ impl SkirmishController {
                     continue;
                 }
                 let mut away = dist(ship.pos, planet.pos);
-                if view.player(planet.owner).is_some() {
+                // Anybody's but nobody's, as the order asks it: a planet the map gave to a seat that is not in the
+                // match is no free one, and the order of a ship that cannot cleanse would be refused there every
+                // period, the ship standing before the nearest planet for good.
+                if planet.owner != sta_sim::world::NEUTRAL {
                     if !self.instant_action || !colony::can_cleanse(&db, def) || me.relations.contains(&(planet.owner, Relation::Ally)) {
                         continue;
                     }
@@ -157,6 +176,10 @@ impl SkirmishController {
         for (ship, planet) in going {
             self.orders.remove(&ship);
             self.issue(view.tick, out, vec![ship], Order::Colonize { units: vec![ship], planet }, None, None);
+        }
+        for ship in to_yard {
+            self.orders.remove(&ship);
+            self.issue(view.tick, out, vec![ship], Order::Repair { units: vec![ship], yard: None }, None, None);
         }
     }
 

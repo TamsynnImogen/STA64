@@ -266,7 +266,8 @@ impl Want {
 /// it plays its own `explSound` then, whatever look draws it (read from the executable, static). INTERIM: the radius
 /// is the definition's bounding radius, where the Stock look's ring uses the drawn unit's measured one.
 fn ring_sound(db: &sta_content::ContentDb, explosion: &sta_content::ExplosionDef, radius: f32) -> Option<(f32, String)> {
-    let wave = explosion.shockwave.as_deref().filter(|w| !w.trim().is_empty() && !w.trim().eq_ignore_ascii_case("null")).and_then(|w| db.explosions().shockwave(w))?;
+    // An explosion that is a shockwave itself starts no second one: its sound is the explosion's own.
+    let wave = db.explosions().ring_of(explosion).filter(|wave| wave.name != explosion.name)?;
     let name = wave.sound.as_deref().map(str::trim).filter(|n| !n.is_empty())?;
     (radius > explosion.minimum().to_f32()).then(|| (explosion.delay().to_f32(), name.to_owned()))
 }
@@ -518,7 +519,9 @@ fn run_sfx(
                     (pos, def)
                 };
                 let Some(unit) = db.unit(def) else { continue };
-                let blast = crate::render::fx::stock_explosions::self_destruct_radius(db, link.prev(), unit, *id, *by);
+                let blast = crate::render::fx::stock_explosions::self_explosion_radius(db, link.prev(), unit, *id, *by, *cause);
+                // A mine array's explosion is heard at its target's place.
+                let pos = if let sta_sim::Removal::Detonated { at, .. } = cause { *at } else { pos };
                 let explosion = db.self_destruct_explosion_of(unit).filter(|_| blast.is_some()).or_else(|| db.explosion_of(unit));
                 if let Some((delay, name)) = explosion.and_then(|x| ring_sound(db, x, blast.unwrap_or_else(|| unit.radius.to_f32()))) {
                     rings.push((delay, name, pos));

@@ -30,7 +30,7 @@ pub enum Removal {
     /// retires the unit without a `Destroyed`).
     Decommissioned,
     /// A script removed it (`Edit::Remove`), or it went with what held it (a construction
-    /// site, a production child): no explosion of its own.
+    /// site, a production child): no explosion of its own, and the client shows and says nothing.
     Removed,
     /// A single-use Fleet Operations construction yard shed its hull in pieces.
     YardFragmented,
@@ -38,6 +38,8 @@ pub enum Removal {
     YardDisassembled,
     /// A stock Armada II black hole drew in the craft and its hull pieces.
     BlackHole { centre: Vec3 },
+    /// A mine array went off with its `selfDestruct` explosion of radius `radius` at its target's place `at`.
+    Detonated { at: Vec3, radius: Fixed },
 }
 
 /// Something that happened in a tick.
@@ -186,7 +188,7 @@ pub enum SimEvent {
     /// the selection; with `group` the first result joins `old`'s numbered groups. Selection and
     /// groups are the client's. Not hashed. Appended to preserve event tags.
     ReplacementSelect { old: EntityId, results: Vec<EntityId>, always: bool, group: bool },
-    /// Right after the [`SimEvent::Destroyed`] of a craft or station: whose it was, where it was
+    /// Right after the [`SimEvent::Destroyed`] of a craft or finished station: whose it was, where it was
     /// and its maximum shields then. The Armada II family computer players log every such loss on
     /// their strategic maps, weighed by those shields (read from the executable, static); the
     /// unit is gone from the view that comes with this event. Not hashed. Appended to preserve

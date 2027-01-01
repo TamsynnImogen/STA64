@@ -447,6 +447,18 @@ fn a_siege_fleets_spotter_cloaks_when_it_can() {
         } else {
             assert!(matches!(&spotter[..], [Order::Move { .. }]), "{spotter:?}");
         }
+        // The target is gone and the role with it: a spotter that went to green alert for it goes back to red.
+        // Before: it stayed at green and never fired again.
+        let mut v = view(&db, 4 * AI_STEP_TICKS, &units[..2]);
+        v.visibility = vec![(ME, vec![EntityId(1), EntityId(3)])];
+        v.sight = Some(Default::default());
+        let mut out = Vec::new();
+        ai.run_fleets(&v, &mut out);
+        let red: Vec<Vec<EntityId>> = out.iter().filter_map(|c| match &c.kind {
+            CommandKind::Order(Order::Alert { units, level: AlertState::Red }) => Some(units.clone()),
+            _ => None,
+        }).collect();
+        assert_eq!(red, if cloaks { vec![vec![EntityId(3)]] } else { Vec::new() }, "cloaks {cloaks}");
     }
 }
 
@@ -938,7 +950,7 @@ fn a_disguise_covers_an_attacker_but_not_a_besieged_station() {
         let mut fleet = fleets.fleets.swap_remove(0);
         assert!(send_defenders(&mut fleet, fleets, &[EntityId(1)], EntityId(3), &mut s));
         assert_eq!(!s.acts.is_empty(), sent, "shown {shown:?}");
-        list_defences(&mut fleet, &s, true);
+        list_defences(&mut fleet, &mut s, true);
         assert_eq!(fleet.listed, [EntityId(8)], "shown {shown:?}");
     }
 }

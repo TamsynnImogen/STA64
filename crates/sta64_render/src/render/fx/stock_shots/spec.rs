@@ -8,6 +8,7 @@ use sta_content::WeaponDef;
 use sta_sim::{TICK_HZ, Tick};
 
 use super::rules::special_classes_have_looks;
+use super::ShieldBeam;
 use crate::render::profile::RenderProfile;
 
 // ---------------------------------------------------------------------------------------------
@@ -131,13 +132,14 @@ pub struct SpecialLook {
     pub fixed_end: bool,
     /// The beam ends on the target's hull node whatever the shields do (the class tests no shield).
     pub skips_shield: bool,
-    /// The beam ends on the target's shield shape whatever its shields' level and the ordnance's `ignoreShield`.
-    pub end_on_shield: bool,
+    /// The beam ends on the target's shield shape whatever its shields' level and the ordnance's `ignoreShield`, with
+    /// shield effects that stand at its ends.
+    pub shield_beam: Option<ShieldBeam>,
 }
 
 impl SpecialLook {
     pub(super) const fn new(path: ShotPath, timeline: BeamTimeline) -> SpecialLook {
-        SpecialLook { path, timeline, colour: ShotColour::Sprite, fixed_end: false, skips_shield: false, end_on_shield: false }
+        SpecialLook { path, timeline, colour: ShotColour::Sprite, fixed_end: false, skips_shield: false, shield_beam: None }
     }
 }
 
@@ -167,8 +169,8 @@ pub(super) const OVERRIDE_CLASS: &str = "override";
 ///     when they fired), the colony beam (white; to the planet's sphere), the psionic disruption and the clairvoyant
 ///     link (to the target's hull node, no shield in the way; the special runs on after the ribbon is gone);
 ///   - full length while the toggled special runs: the accelerator cannon, the energy-shield converter (coloured from
-///     its target's shield fraction) and shield inversion (coloured from the shooter's own, from the firing hardpoint
-///     to the target's shield shape whatever the shields do);
+///     its target's shield fraction) and shield inversion (coloured from the shooter's own), both from the firing
+///     hardpoint to the target's shield shape whatever the shields do ([`ShieldBeam`]);
 /// - a pulse streak, as the pulse phaser's: the ion storm's and the nebula flux's shots and the repulsion field's;
 /// - a screen-aligned square of half size `Radius` while it flies: the override shot.
 pub fn special_look(profile: sta_content::Profile, class: &str) -> Option<SpecialLook> {
@@ -183,8 +185,8 @@ pub fn special_look(profile: sta_content::Profile, class: &str) -> Option<Specia
         COLONY_BEAM_CLASS => ribbon(Constant),
         PSIONIC_DISRUPTION_CLASS | CLAIRVOYANT_LINK_CLASS => SpecialLook { skips_shield: true, ..ribbon(Constant) },
         ACCELERATOR_CANNON_CLASS => ribbon(Toggled),
-        ENERGY_SHIELD_CONVERTER_CLASS => SpecialLook { colour: ShotColour::TargetShields, ..ribbon(Toggled) },
-        SHIELD_INVERSION_CLASS => SpecialLook { colour: ShotColour::OwnerShields, end_on_shield: true, ..ribbon(Toggled) },
+        ENERGY_SHIELD_CONVERTER_CLASS => SpecialLook { colour: ShotColour::TargetShields, shield_beam: Some(ShieldBeam::Converter), ..ribbon(Toggled) },
+        SHIELD_INVERSION_CLASS => SpecialLook { colour: ShotColour::OwnerShields, shield_beam: Some(ShieldBeam::Inversion), ..ribbon(Toggled) },
         REPULSION_FIELD_CLASS | ION_STORM_CLASS | NEBULA_FLUX_CLASS => SpecialLook::new(ShotPath::Streak, Phaser),
         OVERRIDE_CLASS => SpecialLook::new(ShotPath::Sprite, Phaser),
         _ => return None,

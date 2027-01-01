@@ -132,8 +132,8 @@ pub struct ScrambleView {
     pub weapon: ContentKey,
 }
 
-/// What a special holds on a unit, for drawing: the Armada I specials' holds, and the Armada II family's shield
-/// bubbles.
+/// What a special holds on a unit, for drawing: the Armada I specials' holds, the Armada II family's shield bubbles
+/// and the chants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum StatusKind {
     /// A Shield Disruptor hit: the shields are off.
@@ -151,6 +151,9 @@ pub enum StatusKind {
     Remodulated,
     /// Armada II family: the target of a running clairvoyant link (the renderer's shield bubble; view only).
     ClairvoyantLink,
+    /// A chant on the unit, one row per chant however many overlap (the renderer's glow; view only). `ends` is on the
+    /// sim's clock, which stands while a script pauses the match, so it names the chant for as long as it runs.
+    Chant { weapon: ContentKey, ends: Tick },
 }
 
 /// One unit's [`StatusKind`] and the tick it ends (`None`: while it is switched on).

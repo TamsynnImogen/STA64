@@ -28,8 +28,11 @@
 //!   their way still land (measured, repeated).
 //! - It drifts on its heading without thrust or turning, its speed decaying by
 //!   [`crate::kinematics::DRIFT_DECAY`] (measured, repeated: a fit to a roughly exponential
-//!   decay), from no more than its impulse speed: the one drift, `kinematics::coast`, that a
-//!   craft coasting with its engines off follows too.
+//!   decay): the drift, `kinematics::drift`, that a craft coasting with its engines off follows
+//!   too. A craft killed at warp starts from its warp speed: nothing at the start of the phase
+//!   touches its velocity (Armada II family, read from the executable, static; the decay is
+//!   measured at impulse speeds only). It neither turns nor burns meanwhile: the death sparks are all the
+//!   phase shows (Armada II family, read from the executable, static).
 //! - Other craft do not collide with it (measured, repeated); see `avoid::separate_units`.
 //! - It is not selectable in the view (a selected craft is deselected at hull zero: measured,
 //!   once).
@@ -42,12 +45,9 @@
 //!   decommission still leave without a combat death phase;
 //! - a dying unit stays a solid for craft when it is a station, and is still pushed out of
 //!   solids itself;
-//! - the speed is STA64's speed along the heading, read at hull zero;
+//! - the speed is read at hull zero; it is the speed along the craft's whole path, height included;
 //! - every `Hit` on a dying unit counts as a hit, whatever its weapon;
-//! - a dying yard's build queue holds (as in stasis) until removal;
-//! - the late ticks are counted in STA64 ticks, as many as the bench counted at its finer tick;
-//! - a unit killed at warp drifts from its impulse speed (dying was measured at impulse-range
-//!   speeds only).
+//! - a dying yard's build queue holds (as in stasis) until removal.
 
 use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, Profile};
@@ -64,9 +64,8 @@ use crate::Sim;
 pub const DYING_STANDING_TICKS: Tick = 3 * TICK_HZ as Tick;
 /// Phase length of a unit faster than [`DYING_MOVING_SPEED`] at hull zero (measured, repeated).
 pub const DYING_MOVING_TICKS: Tick = 5 * TICK_HZ as Tick;
-/// Removal comes this many ticks after the phase length (measured, repeated). INTERIM: the bench
-/// counted them at a finer tick than STA64's and attributes them to counting and rounding; the
-/// same count of STA64 ticks is a longer time.
+/// Removal comes this many ticks after the phase length: the game time of the late stretch the bench
+/// counted at its finer tick (measured, repeated).
 pub const DYING_LATE_TICKS: Tick = 2;
 /// What each further hit takes off the phase (measured, repeated).
 pub const DYING_HIT_STEP_TICKS: Tick = TICK_HZ as Tick / 2;
@@ -350,7 +349,7 @@ impl Sim {
             u.target = None;
             u.omega = Fixed::ZERO;
             match DyingDrift::of(db.profile()) {
-                DyingDrift::KeepsSpeed => {}
+                DyingDrift::KeepsSpeed | DyingDrift::Decays => {}
                 DyingDrift::CutAndDecays => u.speed = u.speed.min(u.stats.max_speed),
             }
             // Its orders end: attack, scripted job, course, mining and the stuck-order watch.
@@ -449,7 +448,7 @@ impl Sim {
             u.omega = Fixed::ZERO;
             match drift {
                 DyingDrift::KeepsSpeed => self.black_hole_drift.coast_a1(u),
-                DyingDrift::CutAndDecays => crate::kinematics::coast(u),
+                DyingDrift::Decays | DyingDrift::CutAndDecays => crate::kinematics::drift(u),
             }
             if self.confinement.is_active() && u.pos != previous {
                 crate::avoid::constrain_position(&mut self.confinement, u, previous, radius, &obstacles, dock);

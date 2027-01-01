@@ -1568,10 +1568,18 @@ impl Sim {
             | Order::Guard { units, .. }
             | Order::Colonize { units, .. }
             | Order::Transport { units, .. }
-            | Order::Repair { units, .. }
-            | Order::PriorityRepair { units, .. }
             | Order::Decommission { units, .. }
             | Order::Trade { units, .. } => units,
+            // Only the craft the order took: those bound for a yard (which `apply_repair` took out already) and the
+            // repair ships sent to a target. A craft of the selection that needs no repair goes on with its group.
+            Order::Repair { units, .. } | Order::PriorityRepair { units, .. } => {
+                let taken: Vec<EntityId> = units.iter().copied()
+                    .filter(|&id| self.repairs.yard_of(id).is_some() || self.repairs.beam_of(id).is_some())
+                    .filter(|&id| self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player))
+                    .collect();
+                self.leave_groups(&taken);
+                return;
+            }
             Order::Build { builder, .. } | Order::BuildFacing { builder, .. } => std::slice::from_ref(builder),
         };
         let leaving: Vec<EntityId> = units.iter().copied()

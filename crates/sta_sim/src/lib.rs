@@ -397,6 +397,9 @@ pub struct Sim {
     gone_objects: combat::effect_objects::GoneObjects,
     /// The craft flying out over the stations that wall them in (`avoid::over_stations`). Saved; in the digest once any does.
     over_stations: avoid::over_stations::OverStations,
+    /// The shockwaves of death explosions and each unit's last attacker (`combat::death_rings`); saved, and in the
+    /// digest once either exists.
+    death_rings: combat::death_rings::DeathRings,
     /// Armada I wormhole links (#1480); saved, and in the digest once any gate exists.
     wormhole_links: wormholes::links::WormholeLinks,
     /// Nebulae a mission moved or removed (#1485); saved, and in the digest once any is.
@@ -518,6 +521,7 @@ impl Sim {
             dying: Default::default(),
             gone_objects: Default::default(),
             over_stations: Default::default(),
+            death_rings: Default::default(),
             wormhole_links: Default::default(),
             region_states: Default::default(),
             wormhole_transit: Default::default(),
@@ -535,6 +539,29 @@ impl Sim {
         let id = self.units.spawn(Entity::new(EntityKind::Craft, ContentKey::NONE, PlayerId(player), pos, heading, stats));
         self.events.push(SimEvent::Spawned { id });
         id
+    }
+
+    /// What an order that replaces a unit's work ends besides what its own code ends: colonising, a transport, a
+    /// yard trip, a recycling, its place in a group and what it carried to a gate. [`Sim::apply`] runs these for the
+    /// order of a command; an order a command gives inside itself needs them as much.
+    pub(crate) fn work_ends_after_order(&mut self, player: PlayerId, order: &command::Order) {
+        self.colonies_after_order(player, order);
+        self.transports_after_order(player, order);
+        self.repairs_after_order(player, order);
+        self.recycles_after_order(player, order);
+        self.groups_after_order(player, order);
+        self.wormholes_after_order(player, order);
+    }
+
+    /// An order a command gives inside itself (the stop before a held special, the attack that follows a special
+    /// that fired): applied, and when taken followed by [`Sim::work_ends_after_order`]. Before, such an order left a
+    /// craft in its yard's line or at its recycling, which then fought the new order for the craft.
+    pub(crate) fn apply_inner_order(&mut self, player: PlayerId, seq: u32, order: command::Order) -> bool {
+        let taken = self.apply_command(&command::Command { player, seq, kind: command::CommandKind::Order(order.clone()) });
+        if taken {
+            self.work_ends_after_order(player, &order);
+        }
+        taken
     }
 
     pub fn unit(&self, id: EntityId) -> Option<&Unit> {
@@ -598,6 +625,7 @@ impl Sim {
             } else {
                 o
             };
+            // The same list, without the reports, is in `work_ends_after_order`.
             self.colonies_after_order(c.player, o);
             self.transports_after_order(c.player, o);
             self.repairs_after_order(c.player, o);
@@ -1003,8 +1031,10 @@ impl Sim {
                             // A station has no warp to end, and keeps what it builds, as under an attack order.
                             if self.special_warp_enabled(&db, id, *slot) || self.units.get(id).is_some_and(|u| u.kind == world::EntityKind::Station) {
                                 self.clear_orders_keeping_warp(c.player, id);
+                                // It replaces the unit's work like an order that is no stop.
+                                self.work_ends_after_order(c.player, &Order::AttackAny { units: vec![id] });
                             } else {
-                                self.apply_command(&command::Command { player: c.player, seq: c.seq, kind: CommandKind::Order(Order::Stop { units: vec![id] }) });
+                                self.apply_inner_order(c.player, c.seq, Order::Stop { units: vec![id] });
                             }
                             self.hold_a2_special(&db, id, *slot, *target);
                             held.push(id);
@@ -1236,6 +1266,7 @@ impl Sim {
             self.begin_invalid_marks(&db, &hidden);
             self.specials.set_ordnance_pass(self.warp_ins.ids());
             let mut lost = self.step_a2_specials(&db, &hidden);
+            self.step_death_rings(&db);
             lost.extend(died);
             lost.extend(fallen_into_wells);
             self.step_a1_ordnance(&db);
@@ -1283,6 +1314,7 @@ impl Sim {
             self.reflect_special_hits(&db, from, &mut impact_rules);
             self.record_engagement(from);
             self.record_enemy_hits(from);
+            self.record_last_attackers(from);
             self.follow_regular_detonator_shots(&db, from);
             self.finish_invalid_marks(&db, from);
             // An attack whose target is gone leaves no course behind (SIM-36).
@@ -1331,6 +1363,7 @@ impl Sim {
             // #1100: hits on units already dying shorten their phase; this tick's kills start
             // theirs under `dying_phase` and are removed when it ends, the others now.
             self.shorten_dying(&hits_on_dying);
+            self.credit_last_attackers(&mut killed);
             let killed = self.start_dying(&db, killed);
             // Pulses and arrivals after the hits, before the latch upkeep (SIM-46).
             self.step_transports();
@@ -1768,6 +1801,7 @@ impl Sim {
         self.threat_peaks.hash_into(&mut h);
         self.retreat_spots.hash_into(&mut h);
         self.over_stations.hash_into(&mut h);
+        self.death_rings.hash_into(&mut h);
         self.confinement.hash_into(&mut h);
         if !self.autonomy.is_empty() {
             self.autonomy.hash_into(&mut h);
@@ -2020,6 +2054,10 @@ impl WorldSource for Sim {
 
     fn node_view(&self) -> Vec<economy::view::NodeView> {
         Sim::node_view(self)
+    }
+
+    fn recycle_view(&self) -> Vec<economy::recycle::RecycleView> {
+        Sim::recycle_view(self)
     }
 
     fn system_view(&self) -> Vec<combat::damage::SystemView> {
