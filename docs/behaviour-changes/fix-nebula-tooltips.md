@@ -1,4 +1,4 @@
-# PR #0: Nebulae have their tooltip again
+# PR #3045: Nebulae have their tooltip again
 
 Evidence grade: read from the executables and the Fleet Operations hooks, static; key presence read from data. Not measured in a running game.
 
