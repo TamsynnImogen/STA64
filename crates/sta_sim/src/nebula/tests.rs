@@ -204,6 +204,13 @@ fn a_nebula_leaves_a_craft_that_cannot_die_its_floor() {
         run(&mut s, 60);
         let left = hull(&s, id);
         assert!(left >= floor && left < floor + Fixed::ONE, "{profile:?}: {left:?} of {floor:?}");
+        if tenth {
+            // Below the tenth, the nebula's damage lifts it there.
+            s.units.get_mut(id).unwrap().hull[0] = floor / Fixed::from_int(2);
+            run(&mut s, 5);
+            let left = hull(&s, id);
+            assert!(left >= floor && left < floor + Fixed::ONE, "{profile:?}: lifted to {left:?} of {floor:?}");
+        }
     }
 }
 

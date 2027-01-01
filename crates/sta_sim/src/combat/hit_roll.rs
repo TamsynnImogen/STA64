@@ -223,6 +223,15 @@ pub(crate) fn special_rolls(db: &ContentDb, weapon: &WeaponDef) -> bool {
     !weapon.area_launcher && weapon.launcher_in(HitRollRules::of(db.profile()).special_launchers)
 }
 
+/// Whether a shot of `weapon` that missed its hit roll still leaves the ship, as ordnance without a target that flies
+/// past and does nothing. Armada II family: only the cannon and launcher classes (and the hooks' own cannon) have a
+/// miss of their own; every other weapon class pays, sounds and reloads and fires nothing (read from the executables
+/// and hooks, static). They are the classes whose special shot asks the roll ([`special_rolls`]). Armada I and
+/// STA64's own content: not established, no class is named.
+pub fn miss_leaves_the_ship(db: &ContentDb, weapon: &WeaponDef) -> bool {
+    weapon.launcher_in(HitRollRules::of(db.profile()).special_launchers)
+}
+
 /// The hit roll of a shot of `weapon` by `shooter` at `target`: true when it misses. `enhancer`: the range factor of
 /// the shooter's weapon enhancer.
 #[allow(clippy::too_many_arguments)]

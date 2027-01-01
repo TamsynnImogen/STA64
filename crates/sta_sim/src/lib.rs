@@ -703,6 +703,8 @@ impl Sim {
             CommandKind::Reserve(id) => return self.reserve_craft(c.player, *id),
             // Only a computer player blows its own craft up like this (`spawn`).
             CommandKind::Scuttle(id) => return self.scuttle_craft(c.player, *id),
+            // A player left for good: the seat is a computer's from here on (`ai_team`).
+            CommandKind::ComputerTakesOver => return self.computer_takes_over(c.player),
             CommandKind::Edit(e) => {
                 return match self.economy.apply_edit(c.player, e) {
                     Some(ok) => ok,
@@ -1313,7 +1315,7 @@ impl Sim {
                 impact_rules.extend(blast_hits.into_iter().map(|(index, law, credit)| (index, combat::damage::ImpactRule::Blast(law, credit))));
                 impact_rules.sort_by_key(|row| row.0);
             }
-            self.reflect_special_hits(&db, from, &mut impact_rules);
+            self.reflect_special_hits(&db, from, &impact_rules);
             self.record_engagement(from);
             self.record_enemy_hits(from);
             self.record_last_attackers(from);
@@ -1486,7 +1488,7 @@ impl Sim {
                     self.set_craft_name(product, &name);
                 }
                 if self.units.get(product).is_some_and(|unit| unit.kind == world::EntityKind::Craft) {
-                    self.weapons.retarget_replacement_shots(builder, product);
+                    self.weapons.retarget_replacement_shots(db, &self.units, builder, product);
                 }
                 if self.units.get(builder).and_then(|unit| db.unit(unit.def)).is_some_and(sta_content::UnitDef::is_evolver) {
                     self.events.push(SimEvent::Transformed { old: vec![builder], new: vec![product], how: sta_content::def::LogOrigin::Evolved });

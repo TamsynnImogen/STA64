@@ -43,7 +43,7 @@ use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, Profile};
 use sta_core::{EntityId, Fixed, PlayerId, Tick, TICK_HZ};
 
-use super::rules::{CannotDieRules, generator_off_empties_shields};
+use super::rules::{CannotDieRules, an_unplaced_hit_drains_every_sector, generator_off_empties_shields};
 use super::system_rules::{Regeneration, ScriptSystemDamage, the_first_mended_point_revives};
 use crate::command::Subsystem;
 use crate::event::SimEvent;
@@ -319,22 +319,26 @@ impl ImpactRule {
         }
     }
 
-    /// The rule for the same hit turned onto another target (a reflected shot or beam): the
-    /// location rolled on the first target goes, the variance stays, so the hit rolls its
-    /// location on the new target when it lands.
-    pub(crate) fn retargeted(self) -> Option<Self> {
-        match self {
-            Self::Aimed(multiplier, _) => (multiplier != Fixed::ONE).then_some(Self::Variance(multiplier)),
-            other => Some(other),
-        }
-    }
-
-    fn location(self) -> Option<sta_content::target_hardpoints::AimLocation> {
+    /// The hit location its shot rolled when it was made.
+    pub(crate) fn location(self) -> Option<sta_content::target_hardpoints::AimLocation> {
         match self {
             Self::Aimed(_, location) => Some(location),
             _ => None,
         }
     }
+}
+
+fn sum(pools: [Fixed; 4]) -> Fixed {
+    pools.into_iter().fold(Fixed::ZERO, |a, b| a + b)
+}
+
+/// The sectors' charges after their `left` is all that is left of them: every sector keeps the same share of its own.
+fn shares(sectors: [Fixed; 4], left: Fixed) -> [Fixed; 4] {
+    let (left, whole) = (i128::from(left.to_bits()), i128::from(sum(sectors).to_bits()));
+    if whole <= 0 || left >= whole {
+        return sectors;
+    }
+    sectors.map(|now| Fixed::from_bits((i128::from(now.to_bits()) * left / whole) as i64))
 }
 
 /// The native extension scales the resolved hit before shield absorption,
@@ -411,6 +415,9 @@ pub(crate) fn apply(
             continue;
         };
         let (mut shield, mut hull, mut down, mut people) = (Fixed::ZERO, Fixed::ZERO, false, Fixed::ZERO);
+        let rule = impact_rules.binary_search_by_key(&index, |row| row.0).ok().map(|i| impact_rules[i].1);
+        let blast = rule.and_then(ImpactRule::blast);
+        let placed = blast.is_none() && by != target && db.weapon(weapon).is_some() && units.get(by).is_some();
         if let Some(t) = units.get_mut(target).filter(|t| {
             t.hull[0] > Fixed::ZERO
                 && !t.is_unfinished()
@@ -421,7 +428,13 @@ pub(crate) fn apply(
                 && !specials.passes_ordnance(target)
                 && !specials.invincible(Some(db), t, tick)
         }) {
-            let pool = if t.shields.directional {
+            let sectors = (!placed && t.shields.directional && t.shields.facing_template.is_some()
+                && an_unplaced_hit_drains_every_sector(db.profile())).then_some(t.shields.now);
+            let pool = if let Some(sectors) = sectors {
+                // The whole charge stands in the first pool while the hit is worked out, then goes back in shares.
+                t.shields.now = [sum(sectors), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO];
+                0
+            } else if t.shields.directional {
                 usize::from(facing).min(3)
             } else {
                 0
@@ -429,10 +442,8 @@ pub(crate) fn apply(
             // SIM-39: the engine's casualty model for ordnance that has it.
             let def = db.unit(t.def);
             let weapon_def = db.weapon(weapon);
-            let rule = impact_rules.binary_search_by_key(&index, |row| row.0).ok().map(|i| impact_rules[i].1);
             // A blast hit takes the target's casualty model with the shockwave's crew law, not
             // the rule of the weapon that started the blast.
-            let blast = rule.and_then(ImpactRule::blast);
             let blast_model = def.zip(blast).filter(|(def, _)| db.unit_features(def).crew_loss_on_hit);
             let model = def.zip(weapon_def).filter(|(_, w)| blast.is_none() && db.weapon_features(w).crew_loss_on_hit);
             // A blast hit names no weapon, so no weapon's damage channels and no uni-ordnance shield
@@ -477,8 +488,12 @@ pub(crate) fn apply(
                     channels.map_or(remainder, |rule| rule.hull(remainder))
                 }
             };
+            if let Some(sectors) = sectors {
+                t.shields.now = shares(sectors, t.shields.now[0]);
+            }
+            let emptied = if sectors.is_some() { t.shields.now == [Fixed::ZERO; 4] } else { t.shields.now[pool] == Fixed::ZERO };
             #[allow(clippy::collapsible_if)] // the inner `if let` stays separate
-            if damage > Fixed::ZERO && matches!(t.kind, EntityKind::Craft | EntityKind::Station) && t.shields.max > Fixed::ZERO && t.shields.now[pool] == Fixed::ZERO {
+            if damage > Fixed::ZERO && matches!(t.kind, EntityKind::Craft | EntityKind::Station) && t.shields.max > Fixed::ZERO && emptied {
                 let shields_wait = match db.profile() {
                     // Measured in Armada II; the hooks and Roots read from the hooks and the executable, static.
                     Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
@@ -492,7 +507,10 @@ pub(crate) fn apply(
                     // The emptying hit and every later hit at zero restart the timer.
                     let delay = super::boarding::shield_delay(db, def, super::boarding::TransportRules::of(db).target_shield_hold);
                     let until = tick.saturating_add(delay);
-                    if until > tick { holds.hold(target, pool, until); }
+                    if until > tick {
+                        let held = if sectors.is_some() { 0..4 } else { pool..pool + 1 };
+                        for pool in held { holds.hold(target, pool, until); }
+                    }
                 }
             }
             if let Some(taken) = a1_damage {
@@ -515,8 +533,7 @@ pub(crate) fn apply(
                         }
                     }
                     None => {
-                        hull = wanted.min((t.hull[0] - floor).max(Fixed::ZERO));
-                        t.hull[0] = t.hull[0] - hull;
+                        hull = lose_hull(t, wanted, CannotDieRules::of(db.profile()));
                     }
                 }
             }
@@ -590,6 +607,20 @@ pub(crate) fn hull_floor(unit: &crate::world::Entity, rules: CannotDieRules) -> 
         return (unit.hull[1] / Fixed::from_int(10)).max(Fixed::from_bits(1));
     }
     Fixed::ONE
+}
+
+/// Takes `wanted` from the hull of `unit`, down to its [`hull_floor`], and returns what it lost. Where a craft that
+/// cannot die keeps a tenth of its hull, the loss goes through the write that keeps it there: a craft already below the
+/// tenth comes out of it with the tenth, and lost nothing (read from the executables, static).
+pub(crate) fn lose_hull(unit: &mut crate::world::Entity, wanted: Fixed, rules: CannotDieRules) -> Fixed {
+    let floor = hull_floor(unit, rules);
+    if rules.keeps_a_tenth_of_its_hull && wanted > Fixed::ZERO && unit.hull[0] < floor {
+        unit.hull[0] = floor;
+        return Fixed::ZERO;
+    }
+    let lost = wanted.min((unit.hull[0] - floor).max(Fixed::ZERO));
+    unit.hull[0] = unit.hull[0] - lost;
+    lost
 }
 
 pub(super) fn protects_engines(unit: &crate::world::Entity, switches: &crate::switches::SwitchTable) -> bool {

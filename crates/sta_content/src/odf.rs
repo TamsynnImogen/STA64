@@ -668,6 +668,7 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
         // `Feature_fire_arcs` key still decides.
         def.legacy_fire_arcs = fire_arcs.or((profile.is_original_game() && arc.is_some()).then_some(true));
         lookups.share(&mut def.base);
+        def.arc = arc;
         weapon_arcs.insert(stem(s), arc);
         weapon_names.insert(stem(s));
         builder = builder.weapon(def);
@@ -1520,6 +1521,9 @@ mod tests {
             let (db, _) = load_with(profile, &Overrides::default(), &stems, &mut |name, _| map.get(&name.to_ascii_lowercase()).cloned()).unwrap();
             let ship = db.unit(db.key("ship").unwrap()).unwrap();
             let arcs: Vec<_> = ship.hardpoints.iter().map(|h| h.arc).collect();
+            // The weapon has the arc itself, for a craft that gains it in play.
+            let own: Vec<_> = ship.hardpoints.iter().map(|h| db.weapon(h.weapon.key).unwrap().arc).collect();
+            assert_eq!(own, arcs, "{profile:?}");
             if profile == Profile::Native {
                 assert_eq!(arcs[..4], [None, None, None, None]);
                 continue;

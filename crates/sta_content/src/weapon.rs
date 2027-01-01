@@ -1045,6 +1045,20 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
                     rule.projectile = ordnance.is_some() && kind == WeaponKind::Projectile;
                     rule.flight = d.duration;
                 }
+                // A cannon of the hooks sends its repulsion field out as a launcher does.
+                let field_flies = match profile {
+                    // Read from the hook, static.
+                    crate::Profile::FleetOps4 | crate::Profile::Fo4 => true,
+                    // Not established.
+                    crate::Profile::Fo3 => false,
+                    // They have no such cannon.
+                    crate::Profile::Sta1Classic | crate::Profile::Sta2Classic | crate::Profile::Native => false,
+                };
+                if let Some(rule) = d.a2_special.as_mut().filter(|rule| field_flies && own == "cannonimp"
+                    && matches!(rule.effect, A2Effect::Stock(StockSpecial::Repulsion { cone_cos: None, .. })))
+                {
+                    rule.projectile = true;
+                }
                 if matches!(d.a2_special.map(|rule| rule.effect), Some(A2Effect::RestoreShields(_)))
                     && let Some(odf) = ordnance && let Some(amount) = odf.f32("shieldAmount")
                     && let Some(rule) = &mut d.a2_special
@@ -2887,20 +2901,24 @@ mod look_tests {
     }
 
     /// #2387: the repulsion field's push belongs to its ordnance, so a plain launcher firing it pushes as a
-    /// cannon does, flying to its target first.
+    /// cannon does, flying to its target first; so does the Fleet Operations 4 and Roots hooks' own cannon.
     #[test]
     fn any_launcher_class_firing_a_repulsion_field_pushes() {
         use crate::stock_special::StockSpecial;
         let ordnance = sta_odf::resolve("o", &mut |_| Some("classLabel = \"rfield\"\nrepulsionForce = 7\n".to_owned())).unwrap();
-        for class in ["cannon", "launcher"] {
+        let (roots, fo4, fo3) = (crate::Profile::Fo4, crate::Profile::FleetOps4, crate::Profile::Fo3);
+        let all = [crate::Profile::Sta1Classic, crate::Profile::Sta2Classic, fo3, fo4, roots];
+        for (class, profiles, flies) in [
+            ("cannon", &all[..], &[][..]), ("launcher", &all[..], &all[..]), ("cannonimp", &[fo3, fo4, roots][..], &[fo4, roots][..]),
+        ] {
             let launch = sta_odf::resolve("w", &mut |_| Some(
                 format!("classLabel = \"{class}\"\nspecial = 1\nneedTarget = 1\nordName = \"o\"\n")
             )).unwrap();
-            for profile in [crate::Profile::Sta1Classic, crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            for &profile in profiles {
                 let special = weapon_def_for_profile("w", &launch, Some(&ordnance), profile, false, &mut Vec::new())
                     .0.a2_special.unwrap_or_else(|| panic!("{class} {profile:?}"));
                 assert_eq!(special.effect, A2Effect::Stock(StockSpecial::Repulsion { force: Fixed::from_int(7), cone_cos: None }), "{class} {profile:?}");
-                assert_eq!(special.projectile, class == "launcher", "{class} {profile:?}");
+                assert_eq!(special.projectile, flies.contains(&profile), "{class} {profile:?}");
             }
         }
     }

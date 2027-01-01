@@ -173,6 +173,10 @@ profiles this holds whatever the arc switch says, as in the original games:
   that moves but has no pitch servo (a Borg flight control, or a physics file
   without `pitchOmega`) tilts its arc toward the target's height instead, so only
   the bearing counts (interim).
+- A ship with the Borg flight control (`physics = "borg"`) has its arc about the
+  side it leads with, which is not always its nose.
+- A weapon a ship gains in play keeps its own class's `restrictFireArc` and
+  `fireArc`.
 - A weapon that leaves `fireArc` out gets the original engine's own narrow
   default arc, not an open one. A `fireArc` of 0 or less never fires; one above
   pi fires all round.
@@ -225,6 +229,10 @@ starboardShieldStrength = 60
 Set `STA64_shieldsAsArmour = 1` on the same unit for non-regenerating plates
 and hull impact effects. Conventional directional shields use the unit's
 normal `shieldRate`.
+
+In the Armada II family, damage without a known direction (an explosion, or a
+shot whose shooter is gone when it lands) takes from the whole charge: every
+sector loses the same share of its own.
 
 In Armada II family profiles, an ordinary weapon hit on an authored
 directional shield follows the charge in the sector it hit. When that
@@ -431,8 +439,8 @@ does not have are dropped; an empty list aims at the model's centre.
   critical hits aim at the centre.
 - In the Armada II family the location is rolled when the shot is fired, the
   shot flies to that location's node and the hit lands there. The shooter's
-  firing node is the node the shot leaves from (see [Firing nodes](#firing-nodes)). A shot or beam that a reflector sends back rolls its location again
-  on the ship it now hits. With `cfgFACING_WEIGHT` above 0 in `RTS_CFG.h`, that
+  firing node is the node the shot leaves from (see [Firing nodes](#firing-nodes)). A shot or beam that a reflector sends back keeps its location and lands on that
+  location's node on the ship it now hits. A shot whose target is replaced on the way picks its node on the new unit. With `cfgFACING_WEIGHT` above 0 in `RTS_CFG.h`, that
   share of the roll favours locations whose nodes are near the shooter
   (`cfgFACING_CONSTANT` sets how fast the pull falls off with distance). The
   system lists and, in Fleet Operations, the hull-hit list take part; the
@@ -607,6 +615,8 @@ Range and arc are tested once for the weapon, from the ship's centre.
 - A slot without `weaponHardpoints#`, or one naming only nodes the model lacks,
   never fires: there is no fallback to the model's centre. Name `root` to fire
   from the centre.
+- Artillery fires at a point on the map: its round starts at the listed node
+  nearest that point, and no planet stops it.
 - A weapon gained in play fires from `extraWeaponHardpoints` (Fleet Operations),
   else from the first weapon slot's list. In Fleet Operations 3.x a ship
   without `extraWeaponHardpoints` gives such a weapon no list, so it never fires

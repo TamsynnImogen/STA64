@@ -27,18 +27,19 @@ impl Specials {
         }).collect()
     }
 
-    pub(crate) fn launch_stock_artillery(&mut self, tick: Tick, caster: &Entity, weapon: &WeaponDef, at: Vec3, id: Option<u32>) {
+    /// An artillery round of `caster` starts at `from` and flies to the point `at`.
+    pub(crate) fn launch_stock_artillery(&mut self, tick: Tick, caster: &Entity, from: Vec3, weapon: &WeaponDef, at: Vec3, id: Option<u32>) {
         let Some(round) = &weapon.ground_ordnance else { return };
         let step = weapon.shot_speed / Fixed::from_int(TICK_HZ as i32);
         if step <= Fixed::ZERO {
             return;
         }
-        let (x, y, z) = (at.x - caster.pos.x, at.y - caster.pos.y, at.z - caster.pos.z);
+        let (x, y, z) = (at.x - from.x, at.y - from.y, at.z - from.z);
         let distance = (x * x + y * y + z * z).sqrt().to_bits() as u64;
         let flight = distance / step.to_bits() as u64 + 1;
         if round.life == 0 || flight <= round.life {
             self.a2.shots.push(Shot { source: caster.id, owner: caster.owner, target: EntityId::NONE, weapon: weapon.key, at, expires: tick.saturating_add(flight), aim: EntityId::NONE });
-            self.a2.rounds.extend(id.map(|id| Round { id, from: caster.pos, launched: tick }));
+            self.a2.rounds.extend(id.map(|id| Round { id, from, launched: tick }));
         }
     }
 }
@@ -283,6 +284,12 @@ impl Sim {
 
     fn a2_impact(&mut self, db: &ContentDb, w: &WeaponDef, rule: A2SpecialDef, shot: Shot) {
         let id = shot.target;
+        if matches!(rule.effect, A2Effect::Stock(StockSpecial::Repulsion { cone_cos: None, .. }))
+            && !crate::specials::rules::repulsion_field_damages_stations(db.profile())
+            && self.units.get(id).is_some_and(|u| u.kind == EntityKind::Station)
+        {
+            return;
+        }
         let status = match rule.effect {
             A2Effect::FleetOps(ability) => {
                 self.impact_fleet_special(db, w, shot, ability.kind);
