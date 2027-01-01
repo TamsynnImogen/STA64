@@ -1,4 +1,4 @@
-# PR #0000: missions convert behind the loading screen, stock mission lists show names only, stock looks start a loaded game directly
+# PR #3014: Missions convert behind the loading screen; stock mission lists and direct start
 
 Evidence grade: read from the executable, static, for what the originals do (Armada I, Armada II,
 Fleet Operations 4 and Roots; Fleet Operations 3.x its hook only); the Armada I, Armada II and Roots
