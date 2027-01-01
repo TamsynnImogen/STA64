@@ -1,4 +1,4 @@
-# PR #0: Freighters go round a station to the waiting circle of a busy moon
+# PR #2999: Freighters go round a station to the waiting circle of a busy moon
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
