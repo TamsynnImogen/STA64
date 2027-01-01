@@ -4451,6 +4451,24 @@ fn rams_drives_and_artillery_ordered_unready_follow_the_common_rule() {
     }
 }
 
+/// An alert order drops a special that still waits for its target, in a computer player's craft too (read from the
+/// executable, static).
+#[test]
+fn an_alert_order_drops_a_waiting_special() {
+    for (profile, computer) in A2_FAMILY.into_iter().flat_map(|p| [(p, false), (p, true)]) {
+        let (mut sim, caster, _) = unready_scene(profile);
+        if computer {
+            sim.ai_seats = vec![PlayerId(0)];
+        }
+        let far = spawn(&mut sim, "target", 1, 900);
+        sim.step(&[cast(PlayerId::SCRIPT.0, caster, 0, Target::Entity(far))]);
+        assert!(sim.scripted.a1_special_pending(caster), "{profile:?}: held out of reach");
+        let order = Order::Alert { units: vec![caster], level: crate::command::AlertState::Red };
+        sim.step(&[Command { player: PlayerId(0), seq: 1, kind: CommandKind::ScriptOrder(order) }]);
+        assert!(!sim.scripted.a1_special_pending(caster), "{profile:?}, computer {computer}");
+    }
+}
+
 /// A commanded shot asks no sight (read from the executable, static): ordered out of reach at a unit its owner does
 /// not see, a terrain artillery craft closes in and fires as soon as it is in reach, as one ordered in reach does.
 /// The owner's own press still asks.

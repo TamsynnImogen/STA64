@@ -321,17 +321,16 @@ impl MissionAiHub {
     }
 
     /// The script's commands of this tick, given before any seat thinks: each seat leaves out its own orders to the
-    /// ships in them (module docs).
+    /// ships in them, whether the script gave them in the seat's name or in its own (module docs).
     pub fn submit_orders(&self, commands: &[Command]) {
-        let mut s = lock(&self.shared);
-        for seat in s.seats.values_mut() {
-            seat.ordered.clear();
-        }
-        for command in commands {
-            let (Some(seat), CommandKind::Order(order)) = (s.seats.get_mut(&command.player), &command.kind) else { continue };
-            if let Some(units) = order.clone().unit_list_mut() {
-                seat.ordered.extend(units.iter().copied());
+        let mut units = BTreeSet::new();
+        for order in commands.iter().filter_map(|command| command.kind.order()) {
+            if let Some(list) = order.clone().unit_list_mut() {
+                units.extend(list.iter().copied());
             }
+        }
+        for seat in lock(&self.shared).seats.values_mut() {
+            seat.ordered.clone_from(&units);
         }
     }
 

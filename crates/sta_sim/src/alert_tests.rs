@@ -388,6 +388,24 @@ fn player_alert_applies_only_to_owned_live_actors_and_uses_the_combat_gate() {
     assert_eq!(sim.alert_of(own), AlertState::Green);
 }
 
+/// The same reset takes an attack on a point, in a computer seat's craft too.
+#[test]
+fn an_alert_order_forgets_an_ordered_point() {
+    for computer in [false, true] {
+        let alert = |seq, s| Command { player: PlayerId(1), seq, kind: CommandKind::ScriptOrder(Order::Alert { units: vec![s], level: AlertState::Yellow }) };
+        let (mut sim, s, _) = duel();
+        if computer {
+            sim.ai_seats = vec![PlayerId(1)];
+        }
+        let at = v(0, 4000);
+        let point = Command { player: PlayerId(1), seq: 1, kind: CommandKind::Order(Order::AttackPoint { units: vec![s], at }) };
+        WorldSource::step(&mut sim, &[point]);
+        assert!(matches!(sim.scripted.job(s), Some(crate::orders::Job::AttackPoint { .. })), "computer {computer}");
+        WorldSource::step(&mut sim, &[alert(2, s)]);
+        assert!(!matches!(sim.scripted.job(s), Some(crate::orders::Job::AttackPoint { .. })), "computer {computer}");
+    }
+}
+
 /// Armada II family (read from the executable, static): every command resets the ordered target, the alert
 /// commands too, and leaves the craft in its attack, which goes on without one.
 #[test]

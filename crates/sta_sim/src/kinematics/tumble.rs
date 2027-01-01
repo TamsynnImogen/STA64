@@ -11,7 +11,7 @@
 //!
 //! STA64 keeps the yaw of an engines-off craft as its turn rate (`placement`, measured) and the
 //! rest here. The three angles are turned each at its own rate, which is the engine's turn about
-//! the craft's own axes as long as only one rate is set (`docs/todo/fix-mission-calls-2.md`). Which way a
+//! the craft's own axes as long as only one rate is set (`docs/DIFFERENCES.md`). Which way a
 //! positive pitch and roll rate turn follows the yaw's measured sense and is not measured itself.
 //! When the craft steers again the roll is gone at once, as the engine sets the bank every update,
 //! and a craft with a pitch servo takes the pitch over and levels out by it.

@@ -86,7 +86,7 @@ fn a_scripts_order_stands_against_the_seats_own_of_the_same_tick() {
         view.clock = 10;
         let hit = SimEvent::Hit { target: base, by: attacker, weapon: sta_core::ContentKey::NONE, facing: 0, shield: Fixed::ONE, hull: Fixed::ZERO, at: point(100, -100) };
         hub.submit_requests([load("build.aip"), AiRequest::Disable(P0)]);
-        let script = Command { player: P0, seq: 1, kind: CommandKind::Order(Order::AttackPoint { units: vec![ships[0]], at: point(900, 900) }) };
+        let script = Command { player: P0, seq: 1, kind: CommandKind::ScriptOrder(Order::AttackPoint { units: vec![ships[0]], at: point(900, 900) }) };
         let mut out = vec![script.clone()];
         hub.submit_orders(&out);
         ai.think(&view, &[hit], &mut out);

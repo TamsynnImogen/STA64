@@ -119,7 +119,7 @@ impl Sim {
     /// The attack `id` was ordered to make goes on without its target. An attack that cannot go on
     /// so ([`Sim::attack_goes_on`]) keeps the target (STA64's choice, not measured). A station
     /// picks what it shoots at by itself.
-    fn forget_ordered_target(&mut self, id: EntityId) -> bool {
+    pub(crate) fn forget_ordered_target(&mut self, id: EntityId) -> bool {
         let Some(kind) = self.units.get(id).map(|u| u.kind) else { return false };
         match self.scripted.job(id) {
             None if self.weapons.attack_of(id).is_some() && (kind == EntityKind::Station || self.attack_goes_on(id)) => {

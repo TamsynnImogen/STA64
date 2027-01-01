@@ -127,15 +127,17 @@ impl Sim {
             let Some(target) = self.units.get(id).filter(|t| t.hull[0] > Fixed::ZERO && !t.flags.contains(UnitFlags::DYING)) else {
                 return Some(false);
             };
+            if player.is_player() && !self.players.is_empty()
+                && (self.wormhole_transit.is_stuffed(id) || db.unit(target.def).is_some_and(EntityKind::hidden))
+            {
+                return Some(false);
+            }
             if asks.sight && player.is_player() && !self.players.is_empty() {
                 let shared = crate::sensors::compute_memo(
                     &mut self.nav.sight, &self.units, Some(db), Diplomacy::new(&self.players, &self.relations),
                     &self.specials, &self.subsystems, self.clock, self.bounds,
                 ).shared;
-                if self.wormhole_transit.is_stuffed(id)
-                    || db.unit(target.def).is_some_and(EntityKind::hidden)
-                    || !shared.iter().any(|(owner, ids)| *owner == player && ids.binary_search(&id).is_ok())
-                {
+                if !shared.iter().any(|(owner, ids)| *owner == player && ids.binary_search(&id).is_ok()) {
                     return Some(false);
                 }
             }

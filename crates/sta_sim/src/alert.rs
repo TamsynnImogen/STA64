@@ -399,9 +399,10 @@ impl Sim {
                     if level != AlertState::Red {
                         self.alerts.clear_aim(id);
                     }
-                    if self.weapons.attack_of(id).is_some() {
-                        self.lose_targets(&[id]);
-                    }
+                    // As any command: a special that waits for its target, the ordered target and the ordered point
+                    // go, whoever gave them (the owner is asked above).
+                    self.drop_waiting_special(crate::PlayerId::SCRIPT, id);
+                    self.forget_ordered_target(id);
                 }
                 accepted |= taken;
             }

@@ -138,8 +138,10 @@ pub(crate) fn a_commanded_special_asks_sight(profile: Profile) -> bool {
         Profile::Native => true,
         // Its executable is not read for this.
         Profile::Sta1Classic => true,
-        // Read from the stock executable, static; the hooks' own weapon classes are not read for it.
-        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,
+        // Read from the executable and the hooks, static: the hooks' cannon class uses the stock hit tests.
+        Profile::Sta2Classic | Profile::FleetOps4 | Profile::Fo4 => false,
+        // Its hook's cannon class is not read; taken as the others.
+        Profile::Fo3 => false,
     }
 }
 

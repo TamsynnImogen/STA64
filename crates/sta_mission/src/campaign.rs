@@ -1217,12 +1217,13 @@ impl ActiveMission {
         }
         let view = self.sim.view();
         let mut commands = std::mem::take(&mut self.pending);
+        let first = commands.len();
         self.runtime.think(&view, &self.events, &mut commands);
         // The script runs first, so a plan it loads or a switch it throws applies this tick; the
         // requests are applied here, once, before any seat thinks (sta_ai::mission docs).
         let ai_requests = self.runtime.take_ai_requests();
         self.ai_hub.submit_requests(ai_requests.iter().cloned());
-        self.ai_hub.submit_orders(&commands);
+        self.ai_hub.submit_orders(&commands[first..]);
         for ai in &mut self.ai_seats {
             ai.think(&view, &self.events, &mut commands);
         }
