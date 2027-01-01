@@ -18,9 +18,10 @@ import StatusBadge from '../../../components/StatusBadge.astro';
 
 On the stock look, STA64 draws the loading screen from the files the mounted game
 and mod provide, not from its own theme. Only the Fleet Operations profiles (Fo3,
-FleetOps4, Fo4) read the loading-screen ODF, as the Fleet Operations hook does. Under the
-Armada I and Armada II profiles, and where the content has no such file, the screen is
-unchanged, even if a mod mounts a copy.
+FleetOps4, Fo4) read the loading-screen ODF, as the Fleet Operations hook does. The Armada II
+profile ignores a mounted copy: it shows the picture with a plain bar at the foot of the window, whose
+place and colour are fixed, no tips and no delay, as the original does. Under the Armada I
+profile, and where the content has no such file or no picture, STA64's own screen shows.
 
 ## What you can change
 
@@ -40,8 +41,13 @@ table shows the key text as written, so a tip may also be plain words. The text
 and the sprite are looked up apart: a tip with only a sprite shows the sprite,
 and a tip with neither shows nothing.
 
-For an offline match with a deployment briefing, the picture, tip and bar stay up
-through the load and the configured delay. The deployment briefing follows the hold.
+The picture, tip and bar stay up through the load and the configured delay. Under a
+stock look the match then starts by itself, as in the originals; under STA64's own
+look the deployment briefing of an offline match follows the hold.
+
+A campaign mission whose script STA64 makes from the player's install when the
+mission is started shows that as the first stage of the same screen, ahead of the
+load: the bar starts with it.
 
 Values are not limited to the window: a bar wider than the window runs past its edge,
 as in the hook. A vertical bar swaps the axes the way the hook does: its x position

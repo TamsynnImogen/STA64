@@ -42,6 +42,10 @@
 //! a modal over a match wants, so this menu is centred. Captions: the mounted `label.map` where
 //! it has the key (`return`, `options`), translated English otherwise.
 //!
+//! **Around the box.** In a stock look whose menu picture is mounted the window is black wherever the box is not, on
+//! every page: the original's menu fills its screen, so the match is not seen beside it
+//! ([`page_surround`]). STA64's own look, and a stock look without the picture, is a panel over the dimmed match.
+//!
 //! The menu belongs to the front end flow (`AppState`): with `--skirmish` (no `FlowPlugin`, no state
 //! changes) it stays inert.
 //!
@@ -63,7 +67,7 @@ use crate::clock::AnimClock;
 use crate::shared::diagnostics::Diagnostics;
 use crate::shared::settings::Settings;
 use crate::ui::options::{self, OptionsTab, SettingsControlsPlugin};
-use crate::ui::shell_layout::{Grade, Region, ScreensCamera, StockBox, track_box};
+use crate::ui::shell_layout::{Grade, Region, ScreensCamera, StockBox, page_surround, track_box};
 use crate::ui::shell_art::{A1_CONFIRM_PICTURE, A1_LOAD_PICTURE, FO_WARNING_PICTURE, OPTIONS_PICTURE, OverlayShellButton, ShellArt, ShellButton};
 use crate::shared::run::LeaveMatch;
 use crate::shared::keys::{Action, KeyBindings};
@@ -253,6 +257,32 @@ fn caption(strings: Option<&Strings>, key: &str, fallback: &str) -> String {
     strings.and_then(|s| s.native_label(key)).filter(|t| !t.trim().is_empty()).map_or_else(|| tr(fallback), str::to_owned)
 }
 
+/// The section of the mounted `label.map` with the captions of the original games' own in-game menu (a lookup name
+/// the install's data defines; read from data).
+const MENU_SECTION: &str = "escape_menu";
+
+/// The caption the original's in-game menu has for `key`, else the translated `fallback`: an entry that does what an
+/// original entry does carries the install's words for it, in the install's language.
+fn menu_caption(strings: Option<&Strings>, key: &str, fallback: &str) -> String {
+    strings.and_then(|s| s.section_label(MENU_SECTION, key)).filter(|t| !t.trim().is_empty()).map_or_else(|| tr(fallback), str::to_owned)
+}
+
+/// The entry that leaves the match. In a mission it is the original's entry that gives the mission up; the originals'
+/// menu has no entry by that meaning for a match that is no mission, so there the words are STA64's own.
+fn exit_caption(strings: Option<&Strings>, mission: bool) -> String {
+    if mission { menu_caption(strings, "abort", "Exit to main menu") } else { tr("Exit to main menu") }
+}
+
+/// The entry that ends the program: the original's entry for leaving the game.
+fn quit_caption(strings: Option<&Strings>) -> String {
+    menu_caption(strings, "exit_to_windows", "Quit to desktop")
+}
+
+/// The entry that opens the log of the match so far: the original's entry for it.
+fn log_caption(strings: Option<&Strings>) -> String {
+    menu_caption(strings, "stats", "View Admiral’s Log")
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OverlayStyle {
     Kit,
@@ -264,6 +294,17 @@ enum OverlayStyle {
 impl OverlayStyle {
     fn is_stock(self) -> bool {
         self != Self::Kit
+    }
+
+    /// Whether a Save that is not allowed is a dead entry. The Armada II family builds it disabled, in one colour for
+    /// its normal, hover and pressed looks (read from the executable, static). Armada I's text file has no caption for
+    /// it (read from data) and how its menu refuses is not established: there, and in STA64's own look, the entry
+    /// opens the Save screen, which gives the reason.
+    fn dead_save(self) -> bool {
+        match self {
+            Self::Armada2 | Self::FleetOps => true,
+            Self::Armada1 | Self::Kit => false,
+        }
     }
 }
 
@@ -323,13 +364,18 @@ const fn a2_region(slot: MenuSlot) -> Region {
     }
 }
 
-fn rect(slot: MenuSlot, b: Vec2, style: OverlayStyle) -> Rect {
+/// The region of `slot` on the design screen in the look `style`.
+fn region_in(slot: MenuSlot, style: OverlayStyle) -> Region {
     match style {
-        OverlayStyle::FleetOps => fo_region(slot).px(b),
-        OverlayStyle::Armada2 => a2_region(slot).px(b),
-        OverlayStyle::Armada1 => a1_region(slot).px(b),
-        OverlayStyle::Kit => region(slot).px(b),
+        OverlayStyle::FleetOps => fo_region(slot),
+        OverlayStyle::Armada2 => a2_region(slot),
+        OverlayStyle::Armada1 => a1_region(slot),
+        OverlayStyle::Kit => region(slot),
     }
+}
+
+fn rect(slot: MenuSlot, b: Vec2, style: OverlayStyle) -> Rect {
+    region_in(slot, style).px(b)
 }
 
 /// `content` in `slot`, centred vertically in it.
@@ -390,6 +436,18 @@ fn button(p: &mut Box_, theme: &Theme, slot: MenuSlot, b: Vec2, style: OverlaySt
             put(p, slot, b, style, (kit_button(&bt, text, r.width()), OverlayShellButton(kind), act));
         }
         OverlayStyle::Kit => put(p, slot, b, style, (kit_button(theme, text, r.width()), act)),
+    }
+}
+
+/// An entry of the main page that can neither be highlighted nor pressed.
+fn dead_entry(p: &mut Box_, theme: &Theme, slot: MenuSlot, b: Vec2, style: OverlayStyle, text: &str) {
+    let r = rect(slot, b, style);
+    if style.is_stock() {
+        let bt = fo_button_theme(theme, r.height());
+        let skin = if style == OverlayStyle::Armada2 { ShellButton::Wide } else { ShellButton::Main };
+        put(p, slot, b, style, (crate::ui::theme::disabled_button(&bt, text, r.width()), OverlayShellButton(skin)));
+    } else {
+        put(p, slot, b, style, crate::ui::theme::disabled_button(theme, text, r.width()));
     }
 }
 
@@ -465,7 +523,7 @@ struct Parts<'a> {
     mission: bool,
     armada1: bool,
     diagnostics: Option<&'a Diagnostics>,
-    /// Save is not allowed now (V7): its entry carries the "not allowed" caption (the screen says why).
+    /// Save is not allowed now (V7): its entry carries the "not allowed" caption ([`OverlayStyle::dead_save`]).
     save_blocked: bool,
     /// A networked match: Load is off (it would leave the session).
     networked: bool,
@@ -474,6 +532,16 @@ struct Parts<'a> {
     options_bg: Option<Handle<Image>>,
     warning_bg: Option<Handle<Image>>,
     camera: Option<Entity>,
+}
+
+impl Parts<'_> {
+    /// Where the menu's mounted picture is drawn, for [`page_surround`]. It counts for every page of the menu, not
+    /// only for the pages that draw it: in the originals the menu's sub pages are screens with a picture of that
+    /// size each (read from data), so with the menu up the match is not seen on any of them. Without the picture
+    /// the menu is a panel over the match.
+    fn menu_picture(&self) -> Option<Region> {
+        self.options_bg.as_ref().map(|_| region_in(MenuSlot::Panel, self.style))
+    }
 }
 
 fn spawn_menu(commands: &mut Commands, page: MenuPage, parts: &Parts, b: Vec2) {
@@ -485,9 +553,9 @@ fn spawn_menu(commands: &mut Commands, page: MenuPage, parts: &Parts, b: Vec2) {
         DespawnOnExit(AppState::InGame),
         // Above the mission's message panel (920), titles (900) and fades (950); below notices (1000).
         GlobalZIndex(MENU_Z),
-        // The whole window: dims the match and takes the pointer, so nothing under it is hit.
+        // The whole window: it takes the pointer, so nothing under it is hit, and hides or dims the match.
         Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, if style.is_stock() { 0.85 } else { 0.55 })),
+        BackgroundColor(page_surround(parts.menu_picture(), style.is_stock())),
     ));
     if let Some(cam) = parts.camera {
         root.insert(UiTargetCamera(cam));
@@ -503,25 +571,27 @@ fn spawn_menu(commands: &mut Commands, page: MenuPage, parts: &Parts, b: Vec2) {
                     }
                     button(p, t, MenuSlot::Resume, b, style, &caption(parts.strings, "return", "Return to game"), MenuAct::Resume);
                     // UI-56: Save and Load follow Resume; where V7 forbids a save the entry carries the
-                    // caption of the key `no_save_game` and its screen gives the reason.
-                    let save = if parts.save_blocked { caption(parts.strings, "no_save_game", "Save not allowed") } else { caption(parts.strings, "save_game", "Save game") };
-                    button(p, t, MenuSlot::Save, b, style, &save, MenuAct::Save);
+                    // caption of the key `no_save_game`.
+                    if parts.save_blocked {
+                        let save = caption(parts.strings, "no_save_game", "Save not allowed");
+                        if style.dead_save() {
+                            dead_entry(p, t, MenuSlot::Save, b, style, &save);
+                        } else {
+                            button(p, t, MenuSlot::Save, b, style, &save, MenuAct::Save);
+                        }
+                    } else {
+                        button(p, t, MenuSlot::Save, b, style, &caption(parts.strings, "save_game", "Save game"), MenuAct::Save);
+                    }
                     let load = caption(parts.strings, "load_game", "Load game");
                     if parts.networked {
-                        let r = rect(MenuSlot::Load, b, style);
-                        let bt = if style.is_stock() { fo_button_theme(t, r.height()) } else { t.clone() };
-                        if style.is_stock() {
-                            put(p, MenuSlot::Load, b, style, (crate::ui::theme::disabled_button(&bt, &load, r.width()), OverlayShellButton(row_skin)));
-                        } else {
-                            put(p, MenuSlot::Load, b, style, crate::ui::theme::disabled_button(t, &load, r.width()));
-                        }
+                        dead_entry(p, t, MenuSlot::Load, b, style, &load);
                     } else {
                         button(p, t, MenuSlot::Load, b, style, &load, MenuAct::Load);
                     }
                     button(p, t, MenuSlot::Options, b, style, &caption(parts.strings, "options", "Options"), MenuAct::Options);
                     button(p, t, MenuSlot::Diagnostics, b, style, &tr("Diagnostics"), MenuAct::Diagnostics);
-                    button(p, t, MenuSlot::Exit, b, style, &tr("Exit to main menu"), MenuAct::AskExit);
-                    button(p, t, MenuSlot::Quit, b, style, &tr("Quit to desktop"), MenuAct::AskQuit);
+                    button(p, t, MenuSlot::Exit, b, style, &exit_caption(parts.strings, parts.mission), MenuAct::AskExit);
+                    button(p, t, MenuSlot::Quit, b, style, &quit_caption(parts.strings), MenuAct::AskQuit);
                     if parts.mission && parts.armada1 {
                         button(p, t, MenuSlot::Objectives, b, style, &tr("Objectives"), MenuAct::Objectives);
                     } else if parts.admirals_log {
@@ -529,13 +599,13 @@ fn spawn_menu(commands: &mut Commands, page: MenuPage, parts: &Parts, b: Vec2) {
                         let bt = if style.is_stock() { fo_button_theme(t, r.height()) } else { t.clone() };
                         if style.is_stock() {
                             put(p, MenuSlot::Objectives, b, style, (
-                                kit_button(&bt, &tr("View Admiral’s Log"), r.width()),
+                                kit_button(&bt, &log_caption(parts.strings), r.width()),
                                 OverlayShellButton(row_skin),
                                 crate::ui::admirals_log::OpenLog::Current,
                             ));
                         } else {
                             put(p, MenuSlot::Objectives, b, style, (
-                                kit_button(t, &tr("View Admiral’s Log"), r.width()),
+                                kit_button(t, &log_caption(parts.strings), r.width()),
                                 crate::ui::admirals_log::OpenLog::Current,
                             ));
                         }
@@ -885,7 +955,7 @@ impl Plugin for InGameMenuPlugin {
                 Update,
                 (
                     // The options panel's widgets, as the front end's screens run them (`on_settings` runs in a match too).
-                    (track_box, options::track_tab, rebuild.after(options::controls::update), crate::ui::shell_art::paint_overlay_buttons.after(crate::ui::theme::KitSet)).chain().run_if(ingame),
+                    (track_box, options::track_tab, rebuild.after(options::controls::update).before(crate::ui::theme::KitSet), crate::ui::shell_art::paint_overlay_buttons.after(crate::ui::theme::KitSet)).chain().run_if(ingame),
                 )
                     .in_set(GameSet::Ui),
             )

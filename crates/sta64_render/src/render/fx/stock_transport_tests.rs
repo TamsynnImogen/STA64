@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use bevy::time::TimeUpdateStrategy;
 use sta_assets::a2fmt::spr::SpriteTable;
-use sta_content::{ContentBuilder, ContentDb, UnitDef};
+use sta_content::{ContentBuilder, ContentDb, UnitDef, WeaponDef, WeaponKind};
 use sta_sim::command::LocalRouter;
 use sta_sim::fake::ScriptedSource;
 use sta_sim::{PlayerId, TICK_HZ, TickOutput, WorldSource, WorldView};
@@ -13,6 +13,7 @@ use super::*;
 use crate::app::configure_sets;
 use crate::render::fx::stock_shots::ShotSprites;
 use crate::render::profile::RenderProfile;
+use crate::render::sprites::SpriteTables;
 use crate::sim_link::SimLinkPlugin;
 
 /// Units 1 and 2 transport from tick 5 to tick 20 (1 the carrier); unit 3 takes no part.
@@ -31,6 +32,7 @@ fn patch(view: Arc<WorldView>, vanish: u64) -> Arc<WorldView> {
 }
 
 impl WorldSource for Script {
+    sta_sim::stateless_source!();
     fn step(&mut self, c: &[sta_sim::command::Command]) -> TickOutput {
         let mut o = self.0.step(c);
         o.view = patch(o.view, self.1);
@@ -47,6 +49,10 @@ fn content(profile: Profile) -> ContentDb {
     let race = |odf: &str, class: &str, race: &str| UnitDef { race: race.into(), ..UnitDef::new(odf, class) };
     let mut b = ContentBuilder::default().profile(profile).features(profile.features());
     b = b.unit(race("t_ship", "craft", "alpha")).unit(race("t_other", "craft", "beta")).unit(race("t_yard", "shipyard", "gamma"));
+    // Two chants, the second one with the switch that keeps its glow off.
+    let mut dark = WeaponDef::new("w_dark", "areamissile", WeaponKind::Projectile);
+    dark.look.chant_glow_off = true;
+    b = b.weapon(WeaponDef::new("w_song", "areamissile", WeaponKind::Projectile)).weapon(dark);
     let db = b.build().unwrap();
     let sprite = |s: &str| sta_content::RaceBoarding { transport_sprite: Some(s.into()), ..Default::default() };
     let rules = db.rules().clone().with_race_boarding(vec![("alpha".into(), sprite("Alpha_Beam")), ("beta".into(), sprite("beta_beam"))]);
@@ -313,6 +319,125 @@ fn a_cleared_slot_does_not_glow_a_unit_that_reuses_the_id() {
     app.world_mut().resource_mut::<TransporterSlots>().clear();
     app.update();
     assert_eq!(units(&mut app), Vec::<u32>::new(), "the unit with the same id starts without a glow");
+}
+
+/// The scripted units with chants on them: the unit, the weapon, the tick it starts and the tick it ends. From tick
+/// `vanish` on unit 3 is gone.
+struct Chants {
+    source: ScriptedSource,
+    chants: Vec<(u32, ContentKey, u64, u64)>,
+    vanish: u64,
+}
+
+impl Chants {
+    fn patch(&self, view: Arc<WorldView>) -> Arc<WorldView> {
+        let mut v = (*view).clone();
+        let t = v.tick;
+        if t >= self.vanish {
+            v.units.retain(|u| u.id != EntityId(3));
+        }
+        v.a1_specials.statuses = self.chants.iter()
+            .filter(|&&(unit, _, from, ends)| (from..ends).contains(&t) && v.units.iter().any(|u| u.id == EntityId(unit)))
+            .map(|&(unit, weapon, _, ends)| StatusView { unit: EntityId(unit), kind: StatusKind::Chant { weapon, ends }, until: Some(ends) })
+            .collect();
+        Arc::new(v)
+    }
+}
+
+impl WorldSource for Chants {
+    sta_sim::stateless_source!();
+    fn step(&mut self, c: &[sta_sim::command::Command]) -> TickOutput {
+        let mut o = self.source.step(c);
+        o.view = self.patch(o.view);
+        o
+    }
+    fn view(&self) -> Arc<WorldView> {
+        self.patch(self.source.view())
+    }
+}
+
+/// An authored table whose chant node names a sprite of another name, in the colour `colour`.
+fn chant_table(colour: &str) -> String {
+    format!("sprite_table\n@reference=64\n@tmaterial=additive\nhalo authored 0 0 32 32\n@sprite_node {CHANT_NODE} Halo const (3,3) {colour} billboard\n")
+}
+
+/// Unit 3 (`t_yard`, radius 40) under `chants` (`(weapon, from, ends)`), with the sprite table `table`.
+fn chant_app(profile: Profile, look: RenderProfile, table: &str, chants: &[(&str, u64, u64)], vanish: u64) -> App {
+    let mut app = app(profile, look);
+    let db = Arc::clone(&app.world().resource::<ContentRes>().0);
+    let text = "{ units: [{ id: 3, def: \"t_yard\", owner: 0, hull: 100, rails: [{ at: 0, pos: { x: 200, y: 0, z: 0 } }] }], events: [] }";
+    let chants = chants.iter().map(|&(w, from, ends)| (3, db.key(w).unwrap(), from, ends)).collect();
+    let source = Chants { source: ScriptedSource::from_json5(text, &db).unwrap(), chants, vanish };
+    app.insert_resource(SimLink::new(Box::new(source), Box::new(LocalRouter::new()), PlayerId(0)));
+    app.insert_resource(SpriteTables(Arc::new(SpriteTable::parse(table.as_bytes()))));
+    app
+}
+
+/// The ticks up to 40 at which unit 3 has a glow.
+fn lit(app: &mut App) -> Vec<u64> {
+    let mut on = Vec::new();
+    for _ in 0..40 {
+        app.update();
+        if !sprites(app).is_empty() {
+            on.push(app.world().resource::<crate::clock::AnimClock>().tick());
+        }
+    }
+    on.dedup();
+    on
+}
+
+const ORIGINALS: [Profile; 5] = [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
+/// Every original lights a chanted craft from the chant's start to its end, with the node's own sprite and colour, at
+/// the transporter glow's size and place; the Remaster look and the Native profile do not.
+#[test]
+fn a_chanted_craft_glows_for_the_whole_chant() {
+    for profile in ORIGINALS {
+        let mut app = chant_app(profile, RenderProfile::Stock, &chant_table("(1,0,0)"), &[("w_song", 5, 20)], u64::MAX);
+        assert_eq!(lit(&mut app), (5..20).collect::<Vec<_>>(), "{profile:?}");
+        let mut app = chant_app(profile, RenderProfile::Stock, &chant_table("(1,0,0)"), &[("w_song", 5, 20)], u64::MAX);
+        run_to(&mut app, 10);
+        let poses: Vec<_> = app.world_mut().query::<&PoseSprite>().iter(app.world()).cloned().collect();
+        assert_eq!(poses, [PoseSprite { sprite: "halo".into(), at: Vec3::new(200.0, 40.0, 0.0), half: 40.0, colour: Vec3::X, anim: None }], "{profile:?}");
+    }
+    for (profile, look) in [(Profile::Sta2Classic, RenderProfile::Refit), (Profile::Native, RenderProfile::Stock)] {
+        assert_eq!(lit(&mut chant_app(profile, look, &chant_table("(1,0,0)"), &[("w_song", 5, 20)], u64::MAX)), [0; 0], "{profile:?} {look:?}");
+    }
+}
+
+/// Every chant's end empties the craft's one slot: with two overlapping the glow goes with the first end, a chant that
+/// lights nothing empties it too, and a chant that starts afterwards lights it again.
+#[test]
+fn the_first_end_of_overlapping_chants_puts_out_the_glow() {
+    let lit = |chants: &[(&str, u64, u64)]| lit(&mut chant_app(Profile::Fo4, RenderProfile::Stock, &chant_table("(1,0,0)"), chants, u64::MAX));
+    let ticks = |spans: &[(u64, u64)]| spans.iter().flat_map(|&(a, b)| a..b).collect::<Vec<_>>();
+    assert_eq!(lit(&[("w_song", 5, 20), ("w_song", 12, 30)]), ticks(&[(5, 20)]));
+    assert_eq!(lit(&[("w_song", 5, 20), ("w_song", 12, 30), ("w_song", 24, 38)]), ticks(&[(5, 20), (24, 30)]));
+    assert_eq!(lit(&[("w_dark", 5, 20)]), ticks(&[]));
+    assert_eq!(lit(&[("w_dark", 5, 20), ("w_song", 12, 30)]), ticks(&[(12, 20)]));
+}
+
+/// A table without the node, or with a black one (as a mod turns the glow off), shows nothing.
+#[test]
+fn a_missing_or_black_chant_node_draws_nothing() {
+    let black = chant_table("(0,0,0)");
+    let sprite_only = black.split("@sprite_node").next().unwrap().to_owned();
+    for table in [black, sprite_only] {
+        assert_eq!(lit(&mut chant_app(Profile::FleetOps4, RenderProfile::Stock, &table, &[("w_song", 5, 20)], u64::MAX)), [0; 0], "{table}");
+    }
+}
+
+#[test]
+fn a_removed_craft_takes_its_chant_glow_with_it() {
+    let mut app = chant_app(Profile::Sta2Classic, RenderProfile::Stock, &chant_table("(1,0,0)"), &[("w_song", 5, 30)], 12);
+    assert_eq!(lit(&mut app), (5..12).collect::<Vec<_>>());
+    assert_eq!(app.world().resource::<TransporterSlots>().ids().count(), 0);
+}
+
+#[test]
+fn the_chant_sprite_is_resolved_with_the_shot_sprites_under_the_name_its_node_gives() {
+    let table = SpriteTable::parse(chant_table("(1,1,1)").as_bytes());
+    assert!(ShotSprites::build(&table, &content(Profile::Sta2Classic)).get("halo").is_some());
 }
 
 fn model_with_nodes(nodes: Vec<sta_assets::model::Node>) -> sta_assets::model::Model {

@@ -48,7 +48,8 @@
 //! stands on (its own group's too) has arrived when it touches that craft, or another parked one
 //! within [`TAKEN_REACH`] of its own radii of the goal, and has made no real headway for
 //! [`TAKEN_WAIT`]. Touching is measured as craft are held apart: by the full radii, in 3-D. The wait
-//! lets a group's craft reach places that overlap a little. Not for a formation follower: its group
+//! lets a group's craft reach places that overlap a little. Where the goal lies between solids without
+//! room for the craft, the place it is taken to instead counts as the goal ([`super::clear_goal`]). Not for a formation follower: its group
 //! would send it on again the next tick, and the watch would start over each time. Once its leader has
 //! arrived the watch takes a follower steering at its place out of the group, and then the rule holds
 //! for it too; one on a way of its own (G6) keeps its order until the watch ends it.
@@ -155,7 +156,7 @@ impl Sim {
 
     /// Whether `id` is on a job that aims it itself (attack, scripted order, mining, a
     /// freighter's approach to mine a ship, trade, docking, colonizing, repair, construction,
-    /// wormhole transit) rather than on a plain move or idle.
+    /// wormhole transit, a fighter's circles round its carrier) rather than on a plain move or idle.
     pub(crate) fn has_own_job(&self, id: EntityId) -> bool {
         self.scripted.job(id).is_some()
             || self.weapons.attack_of(id).is_some()
@@ -170,6 +171,7 @@ impl Sim {
             || self.repairs.yard_of(id).is_some() && self.content.as_deref().is_some_and(|db| crate::repair::rules::YardRules::of(db.profile()).goal_stays_put)
             || self.repairs.guided(id)
             || self.wormhole_transit.in_transit(id)
+            || self.circled_carrier(id).is_some()
     }
 
     /// Whether a formation leader is on the original's stop command for the follow branch:
@@ -251,6 +253,8 @@ impl Sim {
                 if self.watchdog.idle(u.id, goal, self.clock) < TAKEN_WAIT || radius <= Fixed::ZERO {
                     return false;
                 }
+                // Where the goal has no room for the craft, it and the craft before it go to a place that has.
+                let goal = super::clear_goal::clear_goal_of(&self.nav.clear_goals, u.id, goal).unwrap_or(goal);
                 // A tenth over the radii: craft held apart rest a little off each other.
                 let touches = |&(at, r): &(Vec3, Fixed)| within(u.pos, at, (radius + r) * Fixed::from_int(11) / Fixed::from_int(10));
                 let on_goal = |&(at, r): &(Vec3, Fixed)| within(goal, at, radius + r);
@@ -261,7 +265,7 @@ impl Sim {
                     && self.movement.course(u.id).is_none_or(|c| c.waypoints.is_empty())
                     // The group sends a follower on again (module notes).
                     && self.groups.of_entity(u.id).is_none_or(|g| g.leader == u.id || g.mode != crate::command::MoveMode::Formation)
-                    && !crate::wormholes::enters_gate_at(&gates, goal, u.owner)
+                    && !self.bound_for_gate(&gates, u, goal)
             })
             .map(|u| u.id)
             .collect();
@@ -291,7 +295,7 @@ impl Sim {
             }
             let Some(goal) = u.target else { continue };
             // Pushed off its gate a craft would stop beside it.
-            if crate::wormholes::enters_gate_at(&gates, goal, u.owner) {
+            if self.bound_for_gate(&gates, u, goal) {
                 continue;
             }
             let group = self.groups.of_entity(u.id);

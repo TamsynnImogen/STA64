@@ -282,12 +282,15 @@ fn graphics_page(p: &mut Box_<'_>, ctx: &Ctx, scale: Vec2) {
         [372.0, if team_colors { 324.0 } else { 396.0 }, 250.0, 24.0],
         (checkbox(&compact, &tr("Shadows"), graphics::shadows(s, info)), SettingToggle(Shadows)),
     );
-    at(
-        p,
-        scale,
-        [372.0, 432.0, 250.0, 24.0],
-        (checkbox(&compact, &tr("Cinematic Window"), s.cinematic_window), SettingToggle(CinematicWindow)),
-    );
+    // Not where the mounted game has no such window: its rules switch it off, or its layouts give it no panel.
+    if ctx.data.cinematic_window {
+        at(
+            p,
+            scale,
+            [372.0, 432.0, 250.0, 24.0],
+            (checkbox(&compact, &tr("Cinematic Window"), s.cinematic_window), SettingToggle(CinematicWindow)),
+        );
+    }
 
     at(
         p,
@@ -374,6 +377,10 @@ fn game_page(p: &mut Box_<'_>, ctx: &Ctx, scale: Vec2) {
         at(p, scale, [408.0, y, 360.0, 24.0], label(&compact, &caption));
         slider(p, ctx, scale, [420.0, y + 32.0, 320.0, 28.0], setting);
     }
+    at(p, scale, [420.0, 440.0, 320.0, 24.0], crate::ui::options::intro_switch(&compact, ctx.settings));
+    compact.button_h = 30.0 * scale.y;
+    let level = crate::ui::options::campaign_level(&compact, ctx.settings, ctx.data.content.profile(), 320.0 * scale.x);
+    at(p, scale, [420.0, 480.0, 320.0, 30.0], level);
 }
 
 fn controls_page(p: &mut Box_<'_>, ctx: &Ctx, scale: Vec2) {
@@ -407,6 +414,10 @@ mod tests {
     use crate::shared::ui_profile::UiProfile;
 
     fn test_app(profile: sta_content::Profile, screen: Screen, window: Vec2) -> App {
+        test_app_with(profile, screen, window, |_| {})
+    }
+
+    fn test_app_with(profile: sta_content::Profile, screen: Screen, window: Vec2, change: impl FnOnce(&mut ScreenData)) -> App {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
         let mut data = ScreenData::fake();
@@ -416,6 +427,7 @@ mod tests {
             .build()
             .unwrap();
         data.content = std::sync::Arc::new(db);
+        change(&mut data);
         let theme = crate::ui::theme::Theme::from(UiProfile::from_game(profile));
         let draft = SetupDraft::new(&data);
         let browse = Browse::default();
@@ -513,7 +525,7 @@ mod tests {
             let mut app = App::new();
             let mut data = ScreenData::fake();
             data.content = std::sync::Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap());
-            app.insert_resource(data).init_resource::<crate::ui::options::graphics::GraphicsInfo>().add_systems(Update, (super::super::offer_team_colors, crate::ui::options::read_graphics_info).chain());
+            app.insert_resource(data).init_resource::<crate::ui::options::graphics::GraphicsInfo>().add_systems(Update, (super::super::offer_graphics_switches, crate::ui::options::read_graphics_info).chain());
             app.update();
             let info = app.world().resource::<crate::ui::options::graphics::GraphicsInfo>().clone();
             let theme = crate::ui::theme::Theme::from(UiProfile::from_game(profile));
@@ -521,6 +533,30 @@ mod tests {
             app.world_mut().flush();
             let offered = app.world_mut().query::<&SettingToggle>().iter(app.world()).filter(|k| k.0 == crate::shared::settings::SettingKey::TeamColors).count();
             assert_eq!(offered, usize::from(profile != sta_content::Profile::Sta2Classic), "{profile:?}");
+        }
+    }
+
+    /// The cinematic window's switch shows only where the mounted game has the window, on every Graphics page; the
+    /// Game page has the intro's box in every game.
+    #[test]
+    fn the_cinematic_window_switch_shows_only_where_the_game_has_the_window() {
+        use crate::shared::settings::SettingKey as Key;
+        use crate::ui::options::graphics::{GraphicsInfo, body};
+        let count = |app: &mut App, key: Key| app.world_mut().query::<&SettingToggle>().iter(app.world()).filter(|k| k.0 == key).count();
+        for has in [false, true] {
+            for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+                let page = |page| test_app_with(profile, Screen::SettingsPage(page), Vec2::new(1200.0, 900.0), |d| d.cinematic_window = has);
+                let mut app = page(crate::ui::options::OptionsPage::Graphics);
+                assert_eq!(count(&mut app, Key::CinematicWindow), usize::from(has), "{profile:?}");
+                let mut app = page(crate::ui::options::OptionsPage::Game);
+                assert_eq!(count(&mut app, Key::Intro), 1, "{profile:?}");
+            }
+            let mut app = App::new();
+            let info = GraphicsInfo { cinematic_window: has, ..default() };
+            let theme = crate::ui::theme::Theme::from(UiProfile::Armada2);
+            app.world_mut().commands().spawn(Node::default()).with_children(|p| body(p, &theme, &Settings::default(), &info, 900.0));
+            app.world_mut().flush();
+            assert_eq!(count(&mut app, Key::CinematicWindow), usize::from(has));
         }
     }
 

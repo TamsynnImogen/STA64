@@ -6,5 +6,5 @@
 
 ## Follow-ups
 
-- [ ] `replacementDontRemoveFootprint` (Fleet Operations hooks): a station replacement without the key loses its grid block where the old box was in the original; STA64 keeps it. With the key, an old `destroyFootprint` footprint is not kept in the original; STA64 keeps it. Starbases are passed over by the placement test's object layer, so nothing else keeps a station off the cleared area.
+- [ ] `replacementDontRemoveFootprint` (Fleet Operations hooks): a station replacement without the key loses its grid block where the old box was in the original; STA64 keeps it. Starbases are passed over by the placement test's object layer, so nothing else keeps a station off the cleared area. Every shipped starbase replacement sets the key, so only a mod can show it.
 - [ ] `priorityBuild` for a race that pays on queueing (4.0 hook): the cost of the jobs the hook takes out and puts back is not traced; STA64 charges the priority job and refunds the lost one. The 3.x profile never pays on queueing (#2254).

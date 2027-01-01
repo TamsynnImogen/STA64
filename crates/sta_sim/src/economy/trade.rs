@@ -306,12 +306,9 @@ impl Sim {
             let bits = (i128::from(LOT.to_bits()) << 32) / i128::from(rate.to_bits());
             let Ok(bits) = i64::try_from(bits) else { continue };
             let cost = Fixed::from_bits(bits);
-            let (from, to) = (from.stock_slot().expect("stock resource") as usize, to.stock_slot().expect("stock resource") as usize);
-            let Ok(at) = self.economy.stock.binary_search_by_key(&unit.owner, |row| row.0) else { continue };
-            let stock = &mut self.economy.stock[at].1;
-            if stock[from] >= cost {
-                stock[from] = stock[from] - cost;
-                stock[to] = sum(stock[to], LOT);
+            let (from, to) = (from.stock_slot().expect("stock resource"), to.stock_slot().expect("stock resource"));
+            if self.economy.spend(unit.owner, from, cost) {
+                self.economy.credit_stock(Some(db), unit.owner, to, LOT);
                 accepted = true;
             }
         }
@@ -351,6 +348,7 @@ impl Sim {
             };
             // One click trades one lot, even when several stations were selected.
             return self.economy.exchange(
+                &db,
                 station.owner,
                 resource,
                 matches!(action, TradeAction::Buy(_)),
@@ -459,6 +457,9 @@ impl Sim {
         self.weapons.stop_attack(&self.units, player, &taken);
         self.economy.cancel(self.content.as_deref(), &self.units, player, &taken);
         for (id, mut trader) in redirected {
+            // The route replaces a yard trip and a recycling, like any order that sends the ship somewhere else.
+            self.leave_yard_line(id);
+            self.recycles.end(id);
             self.approach_warp.remove(id);
             self.watchdog.remove(id);
             self.movement.clear(id);
@@ -471,7 +472,7 @@ impl Sim {
 }
 
 impl Economy {
-    fn exchange(&mut self, player: PlayerId, resource: TradeResource, buy: bool) -> bool {
+    fn exchange(&mut self, db: &ContentDb, player: PlayerId, resource: TradeResource, buy: bool) -> bool {
         let slot = match resource {
             TradeResource::Dilithium => 0,
             TradeResource::Metal => 2,
@@ -485,14 +486,13 @@ impl Economy {
         if !self.spend(player, debit, price) {
             return false;
         }
-        self.credit(player, credit, amount);
+        self.credit(db, player, credit, amount);
         true
     }
 
-    fn credit(&mut self, player: PlayerId, stock: u8, amount: Fixed) {
+    fn credit(&mut self, db: &ContentDb, player: PlayerId, stock: u8, amount: Fixed) {
         if amount > Fixed::ZERO {
-            let slot = &mut self.slot(player)[usize::from(stock)];
-            *slot = sum(*slot, amount);
+            self.credit_stock(Some(db), player, stock, amount);
         }
     }
 
@@ -509,9 +509,9 @@ impl Economy {
         taken
     }
 
-    fn unload_resource(&mut self, player: PlayerId, resource: TradeResource, amount: Fixed) {
+    fn unload_resource(&mut self, db: &ContentDb, player: PlayerId, resource: TradeResource, amount: Fixed) {
         if let Some(stock) = resource.stock_slot() {
-            self.credit(player, stock, amount);
+            self.credit(db, player, stock, amount);
         } else {
             let crew = sum(self.crew_of(player).unwrap_or_default(), amount);
             self.set_personnel(player, Some(crew), self.officer_base(player));
@@ -520,6 +520,7 @@ impl Economy {
 
     fn pay_goods(
         &mut self,
+        db: &ContentDb,
         ship: &Entity,
         station: &Entity,
         units: &Entities,
@@ -556,9 +557,9 @@ impl Economy {
         let profit = product(profit, value);
         let commission = product(profit, share).min(profit);
         if ship.owner.is_player() {
-            self.credit(ship.owner, LATINUM, profit - commission);
+            self.credit(db, ship.owner, LATINUM, profit - commission);
         }
-        self.credit(station.owner, LATINUM, commission);
+        self.credit(db, station.owner, LATINUM, commission);
     }
 
     pub(super) fn suspend_trade(&mut self, id: EntityId) {
@@ -649,17 +650,36 @@ impl Economy {
     }
 
     /// Traders in a berth line for [`Economy::fill_berth_rows`]: `(station, waiting, joined, id)`.
+    /// A visit that ended in the last step still counts as docked; from the next one the berth
+    /// reads empty, although STA64 keeps it for the trader until that has flown clear.
     pub(super) fn trade_lines(&self) -> impl Iterator<Item = (EntityId, bool, u64, EntityId)> + '_ {
-        self.traders.iter().filter_map(|(id, trader)| {
-            let dock = trader.dock?;
+        let docked = self.traders.iter().filter_map(|(id, trader)| {
+            let dock = trader.dock.filter(|dock| !matches!(dock.phase, Some(Phase::Depart(_))))?;
             Some((dock.station, dock.phase.is_none(), dock.joined?, id))
-        })
+        });
+        docked.chain(self.trade_exits.iter().map(|&(station, trader)| (station, false, 0, trader)))
+    }
+
+    /// The visits that ended in the last step, `(station, trader)`, for a snapshot.
+    pub(crate) fn trade_exit_rows(&self) -> &[(EntityId, EntityId)] {
+        &self.trade_exits
+    }
+
+    /// `None` unless each row names two units in the match, the traders ascending.
+    pub(crate) fn restore_trade_exits(&mut self, rows: Vec<(EntityId, EntityId)>, units: &Entities) -> Option<()> {
+        if rows.windows(2).any(|w| w[0].1 >= w[1].1)
+            || !rows.iter().all(|&(station, trader)| units.contains(station) && units.contains(trader))
+        {
+            return None;
+        }
+        self.trade_exits = rows;
+        Some(())
     }
 
     /// The trade parts of the mission rows: the phase of the trader holding a trade berth (the
-    /// engine's docking state, read from the executable, static: 1 load, 2 unload, 3 leave; 0
-    /// otherwise, as the engine resets it when a trader leaves) and the Ferengi trader each
-    /// station awaits, from its dispatch until its unloading is done.
+    /// engine's docking state, read from the executable, static: 1 load, 2 unload, 3 for one
+    /// update as the visit ends; 0 otherwise) and the Ferengi trader each station awaits, from
+    /// its dispatch until its unloading is done.
     pub(super) fn fill_trade_rows(&self, units: &Entities, rows: &mut BTreeMap<EntityId, crate::view::ProducerRow>) {
         for (id, trader) in self.traders.iter() {
             if !units.contains(id) {
@@ -669,8 +689,7 @@ impl Economy {
                 let state = match dock.phase {
                     Some(Phase::Load) => 1,
                     Some(Phase::Unload) => 2,
-                    Some(Phase::Depart(_)) => 3,
-                    None => 0,
+                    Some(Phase::Depart(_)) | None => 0,
                 };
                 if state != 0 {
                     crate::view::ProducerRow::entry(rows, dock.station).docking_state = state;
@@ -678,6 +697,11 @@ impl Economy {
             }
             if let Some(station) = trader.destination.filter(|&s| trader.route == Some(Route::Visiting) && units.contains(s)) {
                 crate::view::ProducerRow::entry(rows, station).ferengi.get_or_insert(id);
+            }
+        }
+        for &(station, trader) in &self.trade_exits {
+            if units.contains(station) && units.contains(trader) {
+                crate::view::ProducerRow::entry(rows, station).docking_state = 3;
             }
         }
     }
@@ -706,6 +730,7 @@ impl Economy {
         step: TradeStep<'_>,
         rng: &mut Rng,
     ) {
+        self.trade_exits.clear();
         if self.traders.is_empty() {
             return;
         }
@@ -847,10 +872,10 @@ impl Economy {
                     hold.amount = hold.amount - amount;
                     match hold.cargo {
                         Cargo::Goods { .. } if hold.amount == Fixed::ZERO => {
-                            self.pay_goods(ship, station, units, hold.cargo, def.profit_share);
+                            self.pay_goods(db, ship, station, units, hold.cargo, def.profit_share);
                         }
                         Cargo::Resource(resource) => {
-                            self.unload_resource(owner, resource, amount);
+                            self.unload_resource(db, owner, resource, amount);
                             if resource == TradeResource::Latinum {
                                 self.register_latinum_trade(ship_owner, owner, amount);
                             } else {
@@ -923,6 +948,7 @@ impl Economy {
         // The original output queue sends resource cargo to the station's
         // rally point and lets commercial traders proceed directly (static).
         if dock.phase.is_none() {
+            self.trade_exits.push((station_id, id));
             let goal = match route {
                 Route::Loading(_) | Route::Shipping(_) => {
                     step.production.trade_rally(db, units, station, berth.heading, step.bounds)
@@ -958,6 +984,7 @@ impl Economy {
             }
         } else {
             self.traders.remove(entity);
+            self.trade_exits.retain(|&(station, trader)| station != entity && trader != entity);
         }
         for (id, trader) in self.traders.iter_mut() {
             let mut changed = false;
@@ -1197,6 +1224,14 @@ impl Economy {
                 hash.u64(u64::from(f.0));
                 hash.u64(u64::from(t.0));
                 hash.fixed(a);
+            }
+        }
+        if !self.trade_exits.is_empty() {
+            hash.str("trade-exits-v1");
+            hash.u64(self.trade_exits.len() as u64);
+            for &(station, trader) in &self.trade_exits {
+                hash.u64(u64::from(station.0));
+                hash.u64(u64::from(trader.0));
             }
         }
         if self.traders.is_empty() {

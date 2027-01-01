@@ -1,0 +1,7 @@
+key = "crewTransferRate"
+
+[support]
+status = "yes"
+note = "Transfer rate of crew at a mining or trading station or starbase, default none (Armada II family; read from the executable, static). No freighter carries crew, so it only shows as `transferRates.crew` in a Roots mission script. Armada I has no such string."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

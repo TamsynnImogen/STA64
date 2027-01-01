@@ -27,7 +27,7 @@ use super::view::{DropCol, LobbyDrop, LobbyField, MpAct, Placed};
 use super::*;
 use crate::app::{AppState, configure_sets};
 use crate::frontend::screens::stock::layout::fit_box;
-use crate::frontend::screens::{Screen, ScreensConfig, ScreensPlugin};
+use crate::frontend::screens::{Act, Screen, ScreensConfig, ScreensPlugin};
 use crate::ui::theme::{DropdownOption, KitFocus, KitKey, Theme, click, kit_click, kit_key};
 
 pub(crate) const DEADLINE: Duration = Duration::from_secs(20);
@@ -871,8 +871,8 @@ fn evolution_tech_level_can_be_set_by_the_host_and_reaches_the_guest() {
     pump_apps(&mut [&mut h], "host lobby", |a| in_screen(a[0], Screen::Lobby));
     join_through_screens(&mut g, &r, "Guest", &session_of(&h).code().to_string(), "");
     pump_apps(&mut [&mut h, &mut g], "guest lobby", |a| in_screen(a[1], Screen::Lobby));
-    assert!(act_entity(&mut g, MpAct::CycleTechLevel).is_none());
-    press(&mut h, MpAct::CycleTechLevel);
+    assert!(act_entity(&mut g, MpAct::Option(Act::CycleTechLevel)).is_none());
+    press(&mut h, MpAct::Option(Act::CycleTechLevel));
     pump_apps(&mut [&mut h, &mut g], "tech level reaches guest", |a| {
         session_of(a[1]).view().options.tech_level == 1
     });
@@ -900,8 +900,8 @@ fn two_apps_host_join_choose_launch_and_play_in_step() {
     assert!(act_entity(&mut g, MpAct::ToggleReady).is_some(), "the joiner's Launch is Ready");
     assert!(act_entity(&mut g, MpAct::Launch).is_none());
 
-    assert!(act_entity(&mut g, MpAct::CycleTechLevel).is_none());
-    press(&mut h, MpAct::CycleTechLevel);
+    assert!(act_entity(&mut g, MpAct::Option(Act::CycleTechLevel)).is_none());
+    press(&mut h, MpAct::Option(Act::CycleTechLevel));
     pump_apps(&mut [&mut h, &mut g], "host's tech level", |a| {
         session_of(a[1]).view().options.tech_level == 1
     });
@@ -923,12 +923,19 @@ fn two_apps_host_join_choose_launch_and_play_in_step() {
         s.changed = true;
         assert_eq!(s.phase, Phase::Open);
         assert!(s.view().seats.is_empty() && !seat_is(s, 1, |_| true));
-        assert!(s.ready_block().is_some());
+        // It is told that it waits, not that a map is missing.
+        assert!(s.waits_for_table());
+        assert_eq!(s.ready_block().as_deref(), Some("Waiting for the host."));
         s.set_ready(true);
         table
     };
     g.update();
     assert!(in_screen(&g, Screen::Lobby));
+    // The screen says the same for as long as no table is here (the host may send one at any time).
+    if g.world().resource::<Multiplayer>().session.as_ref().unwrap().waits_for_table() {
+        assert!(has_text(&mut g, "Waiting for the host."), "{:?}", texts(&mut g));
+        assert!(!has_text(&mut g, "You do not have the map") && !has_text(&mut g, "No maps found"), "{:?}", texts(&mut g));
+    }
     {
         let mut mp = g.world_mut().resource_mut::<Multiplayer>();
         let s = mp.session.as_mut().unwrap();
@@ -993,8 +1000,8 @@ fn armada_one_host_amounts_reach_both_launches_despite_different_local_labels() 
             && seat_is(session_of(a[1]), 1, |x| x.kind == Kind::Human)
     });
     for field in [Dilithium, Crew, Officers, Units] {
-        assert!(act_entity(&mut g, MpAct::ArmadaOneStart(field)).is_none());
-        press(&mut h, MpAct::ArmadaOneStart(field));
+        assert!(act_entity(&mut g, MpAct::Option(Act::ArmadaOneStart(field))).is_none());
+        press(&mut h, MpAct::Option(Act::ArmadaOneStart(field)));
     }
     let expected = Some(sta_content::a1_start::Start {
         units: sta_content::StartingUnits::Super,
@@ -1033,29 +1040,33 @@ fn host_warp_and_build_time(profile: sta_content::Profile) {
     pump_apps(&mut [&mut h, &mut g], "both lobbies show both players", |a| {
         in_screen(a[1], Screen::Lobby) && seat_is(session_of(a[1]), 1, |x| x.kind == Kind::Human)
     });
+    open_options(&mut h);
+    open_options(&mut g);
     assert!(has_text(&mut h, "Warp: On") && has_text(&mut g, "Warp: On"), "on by default");
-    assert!(act_entity(&mut h, MpAct::ToggleWarp).is_some(), "the host may set it");
-    assert!(act_entity(&mut g, MpAct::ToggleWarp).is_none(), "the joiner may not");
-    press(&mut h, MpAct::ToggleWarp);
+    assert!(act_entity(&mut h, MpAct::Option(Act::ToggleWarp)).is_some(), "the host may set it");
+    assert!(act_entity(&mut g, MpAct::Option(Act::ToggleWarp)).is_none(), "the joiner may not");
+    press(&mut h, MpAct::Option(Act::ToggleWarp));
     pump_apps(&mut [&mut h, &mut g], "the host's choice reaches the joiner", |a| !session_of(a[1]).view().options.allow_warp);
     assert!(has_text(&mut h, "Warp: Off") && has_text(&mut g, "Warp: Off"), "both screens show the choice");
-    assert!(act_entity(&mut g, MpAct::ToggleWarp).is_none(), "still read-only for the joiner");
-    assert!(act_entity(&mut g, MpAct::SetBuildTime(95)).is_none());
-    press(&mut h, MpAct::SetBuildTime(95));
+    assert!(act_entity(&mut g, MpAct::Option(Act::ToggleWarp)).is_none(), "still read-only for the joiner");
+    assert!(act_entity(&mut g, MpAct::Option(Act::SetBuildTime(95))).is_none());
+    press(&mut h, MpAct::Option(Act::SetBuildTime(95)));
     pump_apps(&mut [&mut h, &mut g], "the guest sees build time", |a| {
         session_of(a[1]).view().options.build_time_percent == 95 && has_text(a[1], "95%")
     });
-    assert!(act_entity(&mut g, MpAct::SetBuildTime(100)).is_none());
+    assert!(act_entity(&mut g, MpAct::Option(Act::SetBuildTime(100))).is_none());
     // The unit cost modifier: one step up, as the profile's control steps.
     use sta_content::setup_sliders::{self, Slider};
     let (_, _, step) = setup_sliders::range(profile, Slider::UnitCost).unwrap();
-    let up = MpAct::SetSlider(Slider::UnitCost, 100 + step);
+    let up = MpAct::Option(Act::SetSlider(Slider::UnitCost, 100 + step));
     assert!(act_entity(&mut g, up).is_none(), "the joiner may not set the unit cost");
     press(&mut h, up);
     let shown = crate::frontend::build_time::slider_caption(profile, Slider::UnitCost, 100 + step);
     pump_apps(&mut [&mut h, &mut g], "the guest sees the unit cost", |a| {
         session_of(a[1]).view().options.unit_cost_percent == 100 + step && has_text(a[1], &shown)
     });
+    close_options(&mut h, true);
+    close_options(&mut g, true);
     // A change of the host's settings takes the ready marks back; ready again, then launch: the option is in both starts.
     press(&mut g, MpAct::ToggleReady);
     pump_apps(&mut [&mut h, &mut g], "the host may launch", |a| act_entity(a[0], MpAct::Launch).is_some());
@@ -1067,18 +1078,60 @@ fn host_warp_and_build_time(profile: sta_content::Profile) {
     assert_eq!((mh.start.options.unit_cost_percent, mg.start.options.unit_cost_percent), (100 + step, 100 + step));
 }
 
-/// The chat log keeps its full height unless the cost and computer-player sliders sit above it,
-/// and then it ends where it always did.
+/// Opens the options' dialog over the room.
+fn open_options(app: &mut App) {
+    press(app, MpAct::OpenOptions);
+    assert!(app.world().resource::<Multiplayer>().options_open());
+}
+
+fn close_options(app: &mut App, accept: bool) {
+    press(app, MpAct::Option(Act::CloseAdvanced(accept)));
+    assert!(!app.world().resource::<Multiplayer>().options_open());
+}
+
+/// The room keeps its options in the Advanced dialog of Instant Action: nothing of the room takes a
+/// click behind it, OK keeps the choices, Cancel and Escape put them back, Default resets them, and
+/// a joiner looks at them without changing any.
 #[test]
-fn the_chat_log_shrinks_only_where_the_sliders_show() {
-    let full = layout::region(MSlot::Log);
-    assert_eq!(layout::log_region(false), full);
-    let short = layout::log_region(true);
-    assert_eq!((short.x, short.w, short.y + short.h), (full.x, full.w, full.y + full.h));
-    for slider in sta_content::setup_sliders::Slider::ALL {
-        let r = layout::region(MSlot::Slider(slider));
-        assert!(r.y >= full.y && r.y + r.h < short.y && r.x >= full.x && r.x + r.w <= full.x + full.w, "{slider:?}");
+fn the_options_dialog_opens_over_the_room_and_cancel_takes_its_changes_back() {
+    let r = relay();
+    let mut d = data();
+    d.content = Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Sta2Classic).build().unwrap());
+    let (mut h, mut g) = (app_with(d.clone(), None, 1.0), app_with(d, None, 1.0));
+    host_through_screens(&mut h, &r, "Picard", "");
+    pump_apps(&mut [&mut h], "the host is in the lobby", |a| in_screen(a[0], Screen::Lobby));
+    let code = session_of(&h).code().to_string();
+    join_through_screens(&mut g, &r, "Riker", &code.to_lowercase(), "");
+    pump_apps(&mut [&mut h, &mut g], "both lobbies show both players", |a| {
+        in_screen(a[1], Screen::Lobby) && seat_is(session_of(a[1]), 1, |x| x.kind == Kind::Human)
+    });
+    let options = |app: &App| session_of(app).view().options;
+    assert!(act_entity(&mut h, MpAct::Option(Act::ToggleFerengi)).is_none(), "only in the dialog");
+    open_options(&mut h);
+    open_options(&mut g);
+    for act in [MpAct::Leave, MpAct::Launch, MpAct::PickMap, MpAct::ToggleReady] {
+        assert!(act_entity(&mut h, act).is_none() && act_entity(&mut g, act).is_none(), "{act:?} behind the dialog");
     }
+    for act in [Act::ToggleFerengi, Act::ToggleAutoSpecials, Act::ToggleWarp, Act::CycleOfficerLimit, Act::DefaultOptions] {
+        assert!(act_entity(&mut g, MpAct::Option(act)).is_none(), "{act:?} is the host's");
+    }
+    press(&mut h, MpAct::Option(Act::ToggleFerengi));
+    press(&mut h, MpAct::Option(Act::ToggleAutoSpecials));
+    pump_apps(&mut [&mut h, &mut g], "the joiner sees them", |a| {
+        !options(a[1]).ferengi && !options(a[1]).auto_special_weapons && has_text(a[1], "Ferengi: Off")
+    });
+    close_options(&mut h, true);
+    assert!(!options(&h).ferengi && !options(&h).auto_special_weapons, "OK keeps them");
+    open_options(&mut h);
+    press(&mut h, MpAct::Option(Act::DefaultOptions));
+    assert!(options(&h).ferengi && options(&h).auto_special_weapons);
+    close_options(&mut h, false);
+    assert!(!options(&h).ferengi, "Cancel is back at the choices the dialog opened with");
+    open_options(&mut h);
+    press(&mut h, MpAct::Option(Act::ToggleFerengi));
+    h.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+    settle(&mut h);
+    assert!(!h.world().resource::<Multiplayer>().options_open() && !options(&h).ferengi, "Escape cancels");
 }
 
 #[test]
@@ -1090,8 +1143,14 @@ fn the_host_cannot_toggle_a_hidden_hook_warp_control() {
     let mut h = app_with(d, None, 1.0);
     host_through_screens(&mut h, &r, "Picard", "");
     pump_apps(&mut [&mut h], "the host is in the lobby", |a| in_screen(a[0], Screen::Lobby));
-    assert!(act_entity(&mut h, MpAct::ToggleWarp).is_none() && !has_text(&mut h, "Warp:"));
+    open_options(&mut h);
+    assert!(act_entity(&mut h, MpAct::Option(Act::ToggleWarp)).is_none() && !has_text(&mut h, "Warp:"));
     assert!(session_of(&h).view().options.allow_warp);
+}
+
+fn depth_slider(app: &mut App) -> Option<Entity> {
+    let world = app.world_mut();
+    world.query_filtered::<Entity, With<crate::frontend::screens::stock::MapDepthSlider>>().iter(world).next()
 }
 
 #[test]
@@ -1107,12 +1166,24 @@ fn the_host_sets_the_map_depth_and_the_joiner_sees_it_in_the_start() {
     pump_apps(&mut [&mut h, &mut g], "both lobbies show both players", |a| {
         in_screen(a[1], Screen::Lobby) && seat_is(session_of(a[1]), 1, |x| x.kind == Kind::Human)
     });
-    assert!(has_text(&mut h, "Map depth: Normal") && has_text(&mut g, "Map depth: Normal"), "normal by default");
-    assert!(act_entity(&mut h, MpAct::CycleMapDepth).is_some(), "the host may set it");
-    assert!(act_entity(&mut g, MpAct::CycleMapDepth).is_none(), "the joiner may not");
-    press(&mut h, MpAct::CycleMapDepth);
+    open_options(&mut h);
+    open_options(&mut g);
+    assert!(has_text(&mut g, "Map depth: Normal"), "normal by default");
+    assert!(depth_slider(&mut g).is_none(), "the joiner may not set it");
+    let slider = depth_slider(&mut h).expect("the host has the slider");
+    // News from the room waits while the slider is held, and is drawn when it is let go.
+    h.world_mut().entity_mut(slider).insert(crate::shared::widgets::WidgetState::Pressed);
+    h.world_mut().resource_mut::<Multiplayer>().set_changed();
+    settle(&mut h);
+    assert_eq!(depth_slider(&mut h), Some(slider), "the drag goes on");
+    h.world_mut().entity_mut(slider).insert(crate::shared::widgets::WidgetState::Normal);
+    settle(&mut h);
+    let slider = depth_slider(&mut h).expect("the dialog is still open");
+    h.world_mut().get_mut::<crate::ui::theme::Slider>(slider).unwrap().value = 1.8;
     pump_apps(&mut [&mut h, &mut g], "the host's choice reaches the joiner", |a| session_of(a[1]).view().options.map_depth == sta_content::MapDepth::Deep);
-    assert!(has_text(&mut h, "Map depth: Deep") && has_text(&mut g, "Map depth: Deep"), "both screens show the choice");
+    assert!(has_text(&mut g, "Map depth: Deep"), "the joiner sees the choice");
+    close_options(&mut h, true);
+    close_options(&mut g, true);
     press(&mut g, MpAct::ToggleReady);
     pump_apps(&mut [&mut h, &mut g], "the host may launch", |a| act_entity(a[0], MpAct::Launch).is_some());
     press(&mut h, MpAct::Launch);
@@ -1131,7 +1202,12 @@ fn the_map_depth_is_not_offered_in_the_lobby_where_the_profile_or_the_hook_hides
         let mut h = app_with(d, None, 1.0);
         host_through_screens(&mut h, &r, "Picard", "");
         pump_apps(&mut [&mut h], "the host is in the lobby", |a| in_screen(a[0], Screen::Lobby));
-        assert!(act_entity(&mut h, MpAct::CycleMapDepth).is_none() && !has_text(&mut h, "Map depth:"), "{profile:?}");
+        // Armada I's lobby shows all its options itself.
+        assert_eq!(act_entity(&mut h, MpAct::OpenOptions).is_some(), profile != sta_content::Profile::Sta1Classic);
+        if profile != sta_content::Profile::Sta1Classic {
+            open_options(&mut h);
+        }
+        assert!(act_entity(&mut h, MpAct::Option(Act::CycleMapDepth)).is_none() && !has_text(&mut h, "Map depth:"), "{profile:?}");
         assert_eq!(session_of(&h).view().options.map_depth, sta_content::MapDepth::Normal);
     }
 }
@@ -1142,7 +1218,8 @@ fn warp_allowed_is_not_offered_in_the_lobby_where_the_content_lacks_it() {
     let mut h = app();
     host_through_screens(&mut h, &r, "Picard", "");
     pump_apps(&mut [&mut h], "the host is in the lobby", |a| in_screen(a[0], Screen::Lobby));
-    assert!(act_entity(&mut h, MpAct::ToggleWarp).is_none() && !has_text(&mut h, "Warp:"));
+    open_options(&mut h);
+    assert!(act_entity(&mut h, MpAct::Option(Act::ToggleWarp)).is_none() && !has_text(&mut h, "Warp:"));
 }
 
 fn app_has_no_drop(app: &mut App, slot: usize, col: DropCol) -> bool {
@@ -1167,7 +1244,7 @@ fn a_host_plans_computers_and_the_room_follows() {
     assert!(act_entity(&mut h, MpAct::Launch).is_none());
     // Resources and officers are the host's.
     let before = session_of(&h).view().options.clone();
-    press(&mut h, MpAct::CycleResources);
+    press(&mut h, MpAct::Option(Act::CycleResources));
     assert_ne!(session_of(&h).view().options.starting_resources, before.starting_resources);
     // The room can be closed and opened.
     press(&mut h, MpAct::ToggleOpen);
@@ -1413,6 +1490,26 @@ fn check_layout(screen: Screen, want: &[MSlot], rows: usize) {
     }
 }
 
+/// The originals' pictures are 4:3: in a wide window the screens over them stay on the picture.
+#[test]
+fn the_multiplayer_screens_lie_on_the_fitted_picture_of_an_original() {
+    use sta_content::Profile::*;
+    for (profile, native_look, width) in [
+        (Sta1Classic, false, 1440.0), (Sta2Classic, false, 1440.0), (Fo3, false, 1440.0), (Fo4, false, 1440.0),
+        (Fo4, true, 1920.0), (Native, false, 1920.0),
+    ] {
+        let mut d = data();
+        d.content = Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap());
+        let mut app = app_with(d, Some((1920, 1080)), 1.0);
+        app.world_mut().resource_mut::<Theme>().caps_buttons = native_look;
+        for screen in [Screen::Multiplayer, Screen::HostGame, Screen::JoinGame] {
+            go(&mut app, screen);
+            let node = app.world_mut().query_filtered::<&Node, With<crate::frontend::screens::stock::StockBoxNode>>().single(app.world()).unwrap();
+            assert_eq!((node.width, node.height), (Val::Px(width), Val::Px(1080.0)), "{profile:?} {screen:?}");
+        }
+    }
+}
+
 fn layout_min() -> f32 {
     crate::frontend::screens::stock::layout::MIN_ASPECT
 }
@@ -1438,7 +1535,7 @@ fn join_form_layout_in_every_window_and_scale() {
 
 #[test]
 fn lobby_layout_in_every_window_and_scale() {
-    let mut want = vec![MSlot::Title, MSlot::HeadPlayer, MSlot::HeadSide, MSlot::HeadTeam, MSlot::Log, MSlot::ChatLine, MSlot::MapInfo, MSlot::Preview, MSlot::SelectMap, MSlot::Resources, MSlot::Officers, MSlot::RoomInfo, MSlot::OpenToggle, MSlot::Status, MSlot::Leave, MSlot::Launch];
+    let mut want = vec![MSlot::Title, MSlot::HeadPlayer, MSlot::HeadSide, MSlot::HeadTeam, MSlot::Log, MSlot::ChatLine, MSlot::MapInfo, MSlot::Preview, MSlot::SelectMap, MSlot::Resources, MSlot::Options, MSlot::RoomInfo, MSlot::OpenToggle, MSlot::Status, MSlot::Leave, MSlot::Launch];
     // The fake map has two seats; the second is held by a joiner the host can kick.
     for i in 0..2 {
         want.extend([MSlot::Light(i), MSlot::Player(i), MSlot::Side(i), MSlot::Team(i)]);
@@ -1456,17 +1553,6 @@ fn a_local_build_is_named_by_its_sim_fingerprint_in_the_handshake() {
     assert!(id(local.clone()).matches(&id(local)));
     let other = format!("dev-{:016x}", !sta_sim::SIM_FINGERPRINT);
     assert!(!id(super::build_id(None)).matches(&id(other)), "local builds with other sim sources do not play together");
-}
-
-/// The status box keeps its full height unless the map depth button sits under it.
-#[test]
-fn the_status_box_shrinks_only_where_the_map_depth_control_shows() {
-    let full = layout::region(MSlot::Status);
-    assert_eq!(layout::status_region(false), full);
-    let short = layout::status_region(true);
-    assert!(short.h < full.h && short.y + short.h < layout::region(MSlot::MapDepth).y, "{short:?}");
-    let depth = layout::region(MSlot::MapDepth);
-    assert!(depth.y + depth.h <= layout::region(MSlot::BuildTime).y);
 }
 
 #[test]

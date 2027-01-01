@@ -189,6 +189,12 @@ fn game(p: &mut Box<'_>, ctx: &Ctx, scale: f32) {
         );
         slider(p, ctx, scale, 208.0, y + 30.0, key);
     }
+    let mut compact = ctx.theme.clone();
+    compact.row_h = 24.0 * scale;
+    at(p, scale, [175.0, 296.0, 330.0, 24.0], crate::ui::options::intro_switch(&compact, ctx.settings));
+    compact.button_h = 30.0 * scale;
+    let level = crate::ui::options::campaign_level(&compact, ctx.settings, ctx.data.content.profile(), 310.0 * scale);
+    at(p, scale, [175.0, 332.0, 310.0, 30.0], (level, OptionsDropdown));
 }
 
 fn graphics(p: &mut Box<'_>, ctx: &Ctx, scale: f32) {
@@ -324,6 +330,10 @@ fn graphics(p: &mut Box<'_>, ctx: &Ctx, scale: f32) {
         ),
         (319.0, "LCARS interface", LcarsUi, s.lcars_ui),
     ] {
+        // The switch of a window this game's layouts do not have.
+        if key == CinematicWindow && !ctx.data.cinematic_window {
+            continue;
+        }
         let width = 225.0 * scale;
         let mut child = p.spawn((
             checkbox(&compact, &tr(name), checked),

@@ -79,7 +79,7 @@ impl CarriedOrder {
         let units = vec![unit];
         match self {
             Self::Move(to) => Order::move_to(units, to, false),
-            Self::Warp(to) => Order::MoveWarp { units, to, queue: false },
+            Self::Warp(to) => Order::MoveWarp { units, to, queue: false, mode: None },
             Self::Patrol(to) => Order::Patrol { units, points: vec![from, to] },
             Self::Attack(target) => Order::Attack { units, target },
             Self::AttackPoint(at) => Order::AttackPoint { units, at },
@@ -235,7 +235,7 @@ impl Sim {
             Current::Recorded(order) => order,
             Current::Unrecorded => self.replacements.orders.orders.get(source.id).copied(),
         };
-        let transport = self.transports.target_of(source.id).filter(|_| rules.restarts_transport);
+        let transport = self.transports.ordered_target_of(source.id).filter(|_| rules.restarts_transport);
         Some(Carried { order, transport })
     }
 
@@ -249,7 +249,7 @@ impl Sim {
             return Current::Unrecorded;
         }
         // The 3.x hook records these too; STA64 hands on the flight they started with there (#2300).
-        if !rules.whole_order && (self.colonies.is_colonizing(id) || self.transports.target_of(id).is_some()
+        if !rules.whole_order && (self.colonies.is_colonizing(id) || self.transports.ordered_target_of(id).is_some()
             || self.production.is_deploying(id) || self.production.is_welding(id)
             || self.repairs.beam_of(id).is_some() || self.economy.is_trading(id))
         {
@@ -315,7 +315,10 @@ impl Sim {
         let order = carried.order.map(|order| order.order(new, unit.pos));
         let transport = carried.transport.map(|target| Order::Transport { units: vec![new], target, attack: false });
         for order in order.into_iter().chain(transport) {
-            self.apply_command(&Command { player: owner, seq: 0, kind: CommandKind::Order(order) });
+            // An attack may be a transport attack on the new craft too.
+            if self.apply_command(&Command { player: owner, seq: 0, kind: CommandKind::Order(order.clone()) }) {
+                self.transports_after_order(owner, &order);
+            }
         }
     }
 }

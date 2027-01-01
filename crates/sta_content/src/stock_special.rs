@@ -213,9 +213,8 @@ pub enum StockSpecial {
         /// beam, which breaks on its launcher's `range` by class instead (sta_sim `step_stock_beam`).
         reach: Fixed,
     },
-    Drones {
-        damage: Fixed,
-    },
+    /// The drones of a `drones_weapon`; what they do is [`WeaponDef::drones`](crate::WeaponDef::drones).
+    Drones,
     Aura {
         effect: Aura,
         interval: Tick,
@@ -354,10 +353,7 @@ impl StockSpecial {
                     }
                 }
             }
-            Self::Drones { damage } => {
-                c.fixed("damage", damage);
-                "drones"
-            }
+            Self::Drones => "drones",
             Self::Aura { effect, interval } => {
                 c.int("interval", interval);
                 match effect {
@@ -446,6 +442,12 @@ const BIO_PULSE_MAIN_DELAY_SECONDS: f64 = 1.0;
 /// (read from the executable, static).
 const BIO_PULSE_RATE_DEFAULT: f64 = 100.0;
 
+/// `assimilationTime` of a tech assimilation beam whose ODF has none, in seconds (read from the executable, static).
+pub(crate) const ASSIMILATION_SECONDS: f64 = 5.0;
+
+/// `duration` of a drones weapon whose ODF has none, in seconds (read from the executable, static).
+pub(crate) const DRONES_SECONDS: f64 = 15.0;
+
 /// The explosion the repulsion wave builds by this fixed name when it fires (Armada I and the
 /// Armada II family alike; read from the executables, static).
 pub(crate) const REPULSION_WAVE_EXPLOSION: &str = "wrwave";
@@ -516,12 +518,27 @@ pub fn is_repulsion_wave(weapon: &crate::WeaponDef) -> bool {
     })
 }
 
+/// How long a clairvoyance reveals its target. `key`: the ordnance's `specialValue`.
+fn clairvoyance_time(key: sta_core::Tick, profile: crate::Profile) -> sta_core::Tick {
+    use crate::Profile;
+    match profile {
+        // Read from the executable, static.
+        Profile::Fo4 => key,
+        // One second; the class does not ask for the key (read from the executable, static; the Fleet Operations
+        // hooks leave it).
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => sta_core::seconds_to_ticks(1.0),
+        // Armada I is not read; its special is not built here. Native is STA64's own.
+        Profile::Sta1Classic | Profile::Native => key,
+    }
+}
+
 pub(crate) fn parse(
     launcher: &mut Reader<'_>,
     ordnance: Option<&sta_odf::Odf>,
     class: &str,
     ord_class: Option<&str>,
     a1: bool,
+    profile: crate::Profile,
 ) -> Option<(StockSpecial, sta_core::Tick)> {
     if class == "speed_boost" && !a1 {
         // `speedModifier`, with the engine's default when absent (read from the executable, static). A negative factor is kept: Roots
@@ -594,15 +611,9 @@ pub(crate) fn parse(
                 ));
             }
             "drones_weapon" => {
-                return Some((
-                    StockSpecial::Drones {
-                        damage: launcher.fixed("damageBase")
-                            * Fixed::from_f64(
-                                launcher.num("numDrones").unwrap_or(1.0).clamp(1.0, 100.0),
-                            ),
-                    },
-                    launcher.ticks("duration"),
-                ));
+                // A whole-number key: a fraction is cut off (read from the executable, static).
+                let seconds = launcher.num("duration").map_or(DRONES_SECONDS, |v| v.max(0.0).trunc());
+                return Some((StockSpecial::Drones, sta_core::seconds_to_ticks(seconds)));
             }
             "rangedobjectaffector" => {
                 let factor = |r: &mut Reader<'_>, key| {
@@ -647,7 +658,9 @@ pub(crate) fn parse(
         ("cannon", Some("romulanspy")) => {
             return Some((StockSpecial::RomulanSpy, ord.ticks("lifeSpan")));
         }
-        ("areacannon", Some("clairvoyance")) if !a1 => StockSpecial::Clairvoyance,
+        ("areacannon", Some("clairvoyance")) if !a1 => {
+            return Some((StockSpecial::Clairvoyance, clairvoyance_time(duration, profile)));
+        }
         ("cannon", Some("override")) => StockSpecial::ComputerOverride,
         // The push belongs to the repulsion field ordnance's hit, so any launcher class that fires it pushes:
         // Roots fires it from a plain launcher (read from the executables, static).
@@ -794,7 +807,7 @@ pub(crate) fn parse(
                     interval: 1,
                 },
                 ("toggleweapon", Some("tech_assim_beam")) => Beam::TechAssimilation {
-                    time: ord.ticks("assimilationTime"),
+                    time: phase_ticks(&mut ord, "assimilationTime", ASSIMILATION_SECONDS),
                 },
                 _ => return None,
             };
@@ -835,7 +848,7 @@ mod tests {
         let odf = sta_odf::resolve("x", &mut |_| Some(format!("affectorType = 1\nrangeFactor = {range}\n"))).unwrap();
         let mut warnings = Vec::new();
         let mut launcher = Reader { odf: &odf, file: "w.odf", warnings: &mut warnings };
-        match parse(&mut launcher, None, "rangedobjectaffector", None, false) {
+        match parse(&mut launcher, None, "rangedobjectaffector", None, false, crate::Profile::Sta2Classic) {
             Some((StockSpecial::Aura { effect, .. }, _)) => effect,
             other => panic!("{other:?}"),
         }
@@ -861,7 +874,7 @@ mod tests {
             let odf = sta_odf::resolve("x", &mut |_| Some(text.to_owned())).unwrap();
             let mut warnings = Vec::new();
             let mut launcher = Reader { odf: &odf, file: "w.odf", warnings: &mut warnings };
-            match parse(&mut launcher, None, "speed_boost", None, false) {
+            match parse(&mut launcher, None, "speed_boost", None, false, crate::Profile::Sta2Classic) {
                 Some((StockSpecial::SpeedBoost { multiplier }, _)) => multiplier,
                 other => panic!("{other:?}"),
             }

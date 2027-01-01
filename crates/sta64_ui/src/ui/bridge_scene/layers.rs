@@ -136,7 +136,7 @@ pub(super) fn animate(
     mut materials: Option<ResMut<Assets<AdditiveImage>>>,
     mut nodes: Query<(&Playback, Option<&mut ImageNode>, Option<&MaterialNode<AdditiveImage>>)>,
 ) {
-    let script_paused = link.as_ref().is_some_and(|l| l.curr().tick > l.prev().tick && l.curr().clock == l.prev().clock);
+    let script_paused = link.as_ref().is_some_and(|l| l.script_paused());
     let wall = clock.as_ref().map_or(0.0, |c| c.wall());
     let game = link.as_ref().map_or_else(
         || clock.as_ref().map_or(0.0, |c| c.now()),

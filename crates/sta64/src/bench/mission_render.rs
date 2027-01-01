@@ -214,6 +214,8 @@ impl Plugin for MissionRenderPlugin {
                 None
             }
         });
+        // A mission whose script is made when it starts: the campaigns are loaded again the way this run loads them.
+        app.insert_resource(crate::game::convert_frontend::CampaignLoader(std::sync::Arc::new(campaigns)));
         app.insert_resource(Run {
             opts: self.opts.clone(),
             dir: self.dir.clone(),
@@ -325,8 +327,8 @@ fn launch(
         return;
     }
     run.started = true;
-    // The player's own option: the match is entered as soon as it is loaded, without the click on
-    // the deployment screen (the screen's briefing and arrival still play).
+    // The player's own option under STA64's own look: the match is entered as soon as it is loaded,
+    // without the click on the deployment screen (a stock look has no such screen).
     if let Some(mut settings) = settings {
         settings.deployment.auto_entry = true;
     }
@@ -411,7 +413,7 @@ fn drive_plan(
         && let Some(src) = plans.source.take()
     {
         let paths = match (&launch, &mounted) {
-            (Some(l), Some(m)) => sta_mission::campaign::read_map_paths(&m.0, &l.bzn),
+            (Some(l), Some(m)) => sta_mission::campaign::read_map_paths(&m.0, &l.bzn).points,
             _ => Vec::new(),
         };
         match Plan::new(&src, &paths) {

@@ -310,6 +310,57 @@ fn a_beam_ends_on_the_ellipsoid_scaled_by_the_shield_scale() {
     assert_eq!(beam_end(start, &scaled, true), Vec3::ZERO);
 }
 
+/// A flying shot ends where its course to its hull node meets the raised shield, not on the line to the shield's
+/// centre and not at the node; with the shields down, from inside the shape, at a planet or without the rule, at the
+/// node.
+#[test]
+fn a_flying_shot_ends_where_its_course_to_the_node_meets_the_raised_shield() {
+    let (_, axes) = super::super::impacts::shield_axes(Vec3::NEG_Z, 10.0);
+    let node = Vec3::new(3.0, 0.0, 4.0);
+    let up = Body { shields_up: true, hardpoint: Some(node), ..body(Vec3::ZERO) };
+    let start = Vec3::new(40.0, 20.0, 200.0);
+    let end = projectile_end(start, &up, true);
+    assert!(((end / axes).length() - 1.0).abs() < 1e-3, "on the shield shape: {end}");
+    // On the straight course from the start to the node, before the node.
+    let (course, to_end) = ((node - start).normalize(), end - start);
+    assert!(to_end.cross(course).length() < 1e-2, "off the course: {end}");
+    assert!(to_end.dot(course) > 0.0 && to_end.length() < start.distance(node), "{end}");
+    // A beam from the same place ends elsewhere: on the line to the centre.
+    assert!(end.distance(beam_end(start, &up, false)) > 0.1);
+    assert_eq!(shield_crossing(start, node, &up), Some(end));
+    // The radii times Roots' `shieldScale`: the shot ends sooner.
+    let scaled = Body { shield_scale: 1.5, ..up.clone() };
+    let sooner = projectile_end(start, &scaled, true);
+    assert!(((sooner / (axes * 1.5)).length() - 1.0).abs() < 1e-3 && sooner.distance(start) < end.distance(start), "{sooner}");
+    // No shield in the way: the node.
+    assert_eq!(projectile_end(start, &Body { shields_up: false, ..up.clone() }, true), node);
+    assert_eq!(projectile_end(start, &up, false), node, "ordnance that ignores shields, or a game without the rule");
+    assert_eq!(projectile_end(Vec3::new(0.0, 0.0, 1.0), &up, true), node, "fired from inside the shape");
+    assert_eq!(shield_crossing(Vec3::new(0.0, 0.0, 1.0), node, &up), None);
+    // A course that stops short of the shape, or passes it by, does not meet it.
+    assert_eq!(shield_crossing(start, start + (node - start) * 0.5, &up), None);
+    assert_eq!(shield_crossing(start, start + Vec3::X * 500.0, &up), None);
+    // A planet: its sphere towards the start, shields or not.
+    let planet = Body { planet: true, shields_up: true, radius: 50.0, ..body(Vec3::ZERO) };
+    assert_eq!(projectile_end(start, &planet, true), beam_end(start, &planet, true));
+}
+
+/// A shot that missed is aimed one radius beside its target's centre, across the line of fire, in any direction
+/// about that line.
+#[test]
+fn a_missed_shot_is_aimed_one_radius_beside_the_centre_across_the_line_of_fire() {
+    let (start, centre) = (Vec3::new(10.0, 5.0, 0.0), Vec3::new(10.0, 5.0, -600.0));
+    let mut seen = Vec::new();
+    for step in 0..8 {
+        let aim = miss_aim(start, centre, 30.0, step as f32 / 8.0).unwrap();
+        assert!((aim.distance(centre) - 30.0).abs() < 1e-3, "{aim}");
+        assert!((aim - centre).dot((centre - start).normalize()).abs() < 1e-3, "across the line of fire: {aim}");
+        assert!(seen.iter().all(|other: &Vec3| other.distance(aim) > 1.0), "each turn its own side");
+        seen.push(aim);
+    }
+    assert_eq!(miss_aim(centre, centre, 30.0, 0.25), None, "no line of fire");
+}
+
 #[test]
 fn a_flipbook_frame_follows_the_game_time_and_the_duration_override() {
     let t = table();
@@ -396,6 +447,22 @@ fn the_material_adds_exactly_and_writes_no_depth() {
     assert_eq!(StockShotMaterial { params: default(), texture: default() }.alpha_mode(), AlphaMode::Premultiplied, "a blended pass, after the opaque ones");
 }
 
+/// The sparks of a hull hit, a dying hull and a repair are quads of the shots' own batches, so the depth test of
+/// [`the_material_adds_exactly_and_writes_no_depth`] hides them behind a hull as it does a shot.
+#[test]
+fn sparks_are_drawn_in_the_shots_batches() {
+    let sprites = ShotSprites::build(&table(), &ContentBuilder::default().weapon(phaser()).build().unwrap());
+    for kind in [FlareKind::HullHit, FlareKind::DeathSpark, FlareKind::RepairSpark] {
+        let spark = Flare {
+            kind, object: EntityId(1), sprite: "flarespr".into(), half: 2.0, colour: Vec3::ONE, born: 0.0, life: 10.0,
+            anchor: Anchor::Frame(Vec3::ZERO), at: Vec3::ZERO, shown: true,
+        };
+        let shot = PoseSprite { sprite: "flarespr".into(), at: Vec3::X, half: 2.0, colour: Vec3::ONE, anim: None };
+        let geo = lay_out(std::iter::empty(), std::iter::once(&spark), std::iter::once(&shot), &sprites, Vec3::Z * 100.0, Vec3::X, Vec3::Y);
+        assert_eq!(geo.iter().map(|(k, g)| (k.as_str(), g.idx.len() / 6)).collect::<Vec<_>>(), [("flarespr", 2)], "{kind:?}");
+    }
+}
+
 #[test]
 fn the_shader_preserves_stock_colour_and_alpha_in_ldr() {
     let src = include_str!("stock_shots.wesl");
@@ -430,8 +497,9 @@ fn a_hook_torpedo_sprite_is_drawn_with_its_own_blend_and_nothing_else_is() {
     assert_eq!(split_blend_key(&blended), ("alphaspr", SpriteBlend::Alpha));
     assert_eq!(split_blend_key(&blend_key("x", SpriteBlend::Cut)), ("x", SpriteBlend::Cut));
     assert_eq!(split_blend_key(&blend_key("x", SpriteBlend::Half)), ("x", SpriteBlend::Half));
+    assert_eq!(split_blend_key(&blend_key("x", SpriteBlend::Solid)), ("x", SpriteBlend::Solid));
     assert_eq!(split_blend_key("x"), ("x", SpriteBlend::Add));
-    assert_eq!([SpriteBlend::Add, SpriteBlend::Alpha, SpriteBlend::Cut, SpriteBlend::Half].map(blend_code), [0.0, 1.0, 2.0, 1.0]);
+    assert_eq!([SpriteBlend::Add, SpriteBlend::Alpha, SpriteBlend::Cut, SpriteBlend::Half, SpriteBlend::Solid].map(blend_code), [0.0, 1.0, 2.0, 1.0, 1.0]);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -610,6 +678,7 @@ impl Shielded {
 }
 
 impl WorldSource for Shielded {
+    sta_sim::stateless_source!();
     fn step(&mut self, c: &[sta_sim::command::Command]) -> TickOutput {
         let mut o = self.inner.step(c);
         o.view = self.patch(o.view);
@@ -689,6 +758,18 @@ impl Setup {
     /// A shot fired at tick `at`: weapon name, hardpoint, target unit.
     fn fire(mut self, at: u64, weapon: &'static str, hardpoint: u8) -> Self {
         self.events.push((at, weapon, hardpoint, 2));
+        self
+    }
+    /// The same definitions under the rules of game `profile`.
+    fn of_game(mut self, profile: sta_content::Profile) -> Setup {
+        let mut builder = ContentBuilder::default().profile(profile).features(sta_content::Features::default());
+        for unit in self.db.units() {
+            builder = builder.unit(unit.clone());
+        }
+        for weapon in self.db.weapons() {
+            builder = builder.weapon(weapon.clone());
+        }
+        self.db = builder.build().unwrap().with_rules(sta_content::Rules::default());
         self
     }
     fn app(&self, profile: Option<RenderProfile>) -> App {
@@ -1278,6 +1359,264 @@ fn a_pulse_streak_and_a_torpedo_sprite_fly_to_their_target_and_end_on_the_hit() 
     assert_eq!(after.last().unwrap(), &vec![ShotPath::Streak], "the torpedo's sprite ended at the hit, the pulse flies on");
 }
 
+/// [`content`] as the game `profile` (no feature switched on), every weapon a cannon.
+fn content_as(profile: sta_content::Profile, shots: ShotCfg) -> ContentDb {
+    content_launched_by(profile, shots, "cannon")
+}
+
+/// [`content_as`] with every weapon's own class `launcher` (its ordnance classes stay).
+fn content_launched_by(profile: sta_content::Profile, shots: ShotCfg, launcher: &str) -> ContentDb {
+    let base = content(ShotCfg::default());
+    let mut builder = ContentBuilder::default().profile(profile).features(sta_content::Features::default());
+    for unit in base.units() {
+        builder = builder.unit(unit.clone());
+    }
+    for mut w in base.weapons().cloned() {
+        w.launcher = sta_content::ClassLabel::new(launcher);
+        builder = builder.weapon(w);
+    }
+    let mut rules = sta_content::Rules::default();
+    rules.shots = shots;
+    builder.build().unwrap().with_rules(rules)
+}
+
+/// `setup`'s app with the scripted `events` (JSON5 rows) in place of its own: the ship at the origin, the target (unit
+/// 2) 600 ahead until `target_until`, and a second craft of the target's class (unit 3) 200 beside it.
+fn app_with_events(setup: &Setup, events: &str, target_until: Option<u64>) -> App {
+    let until = target_until.map_or(String::new(), |t| format!(", until: {t}"));
+    let src = format!(
+        "{{ units: [
+            {{ id: 1, def: \"t_ship\", owner: 0, hull: 800, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 0 }} }}] }},
+            {{ id: 2, def: \"t_target\", owner: 1, hull: 400, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 600 }} }}]{until} }},
+            {{ id: 3, def: \"t_target\", owner: 1, hull: 400, rails: [{{ at: 0, pos: {{ x: 200, y: 0, z: 600 }} }}] }},
+        ], events: [{events}] }}"
+    );
+    let inner = ScriptedSource::from_json5(&src, &setup.db).unwrap();
+    let mut app = setup.app(Some(RenderProfile::Stock));
+    *app.world_mut().resource_mut::<SimLink>() = SimLink::new(Box::new(Shielded { inner, shields: setup.shields, shields_until: None, held: None, attachment: None, dying_from: None, flown: Vec::new(), at_place: false, special: None }), Box::new(LocalRouter::new()), PlayerId(0));
+    app
+}
+
+/// The target's centre in the scenes of [`Setup`] and [`app_with_events`], render space.
+const TARGET_AT: Vec3 = Vec3::new(0.0, 0.0, -600.0);
+
+/// Armada II family: a pulse and a torpedo drawn along the straight line end on the raised shield, and the shot that
+/// hit hands its end and its course to the impact effects. Armada I and STA64's own content keep the flight to the
+/// node, as every game does with the shields down.
+#[test]
+fn in_the_armada_two_family_a_straight_shot_ends_on_the_raised_shield() {
+    use sta_content::Profile;
+    // The scene's craft have no model: the shield shape is the fallback ellipsoid about the default radius.
+    let (_, axes) = super::super::impacts::shield_axes(Vec3::NEG_Z, super::super::impacts::DEFAULT_RADIUS);
+    let ends = |profile: Profile, shields: bool| {
+        let mut setup = Setup::new(ShotCfg::default()).fire(4, "w_pulse", 1).fire(4, "w_torp", 2).hit(30, "w_pulse");
+        setup.db = content_as(profile, ShotCfg::default());
+        setup.shields = shields;
+        let mut app = setup.app(Some(RenderProfile::Stock));
+        let (mut to, mut handed) = (Vec::new(), Vec::new());
+        for _ in 0..40 {
+            app.update();
+            // A shot the update has not placed yet still holds the end it was spawned with.
+            to.extend(shots(&mut app).iter().filter(|s| s.geom != Geom::None).map(|s| (s.path, s.to, s.muzzle)));
+            handed.extend(app.world().resource::<ShotEnds>().0.iter().copied());
+        }
+        (to, handed)
+    };
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (to, handed) = ends(profile, true);
+        assert!(to.iter().any(|r| r.0 == ShotPath::Streak) && to.iter().any(|r| r.0 == ShotPath::Sprite), "{profile:?}");
+        for (path, end, _) in &to {
+            let from_centre = end.distance(TARGET_AT);
+            assert!(from_centre > axes.min_element() - 0.1 && from_centre < axes.max_element() + 0.1, "{profile:?} {path:?}: ends {from_centre} from the centre");
+        }
+        // The pulse that hit: its end on the shield and its course from the muzzle to it.
+        assert_eq!(handed.len(), 1, "{profile:?}");
+        let (pulse_to, muzzle) = to.iter().find(|r| r.0 == ShotPath::Streak).map(|r| (r.1, r.2)).unwrap();
+        assert_eq!((handed[0].by, handed[0].target), (EntityId(1), EntityId(2)));
+        assert!(handed[0].at.unwrap().distance(pulse_to) < 1e-3, "{profile:?}: {:?}", handed[0].at);
+        assert!(handed[0].course.distance((pulse_to - muzzle).normalize()) < 1e-3, "{profile:?}: {}", handed[0].course);
+        // Shields down: on to the node (the centre of a craft without a model).
+        let (to, _) = ends(profile, false);
+        assert!(!to.is_empty() && to.iter().all(|r| r.1.distance(TARGET_AT) < 1e-3), "{profile:?}: shields down");
+    }
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        let (to, _) = ends(profile, true);
+        assert!(!to.is_empty() && to.iter().all(|r| r.1.distance(TARGET_AT) < 1e-3), "{profile:?}: the flight to the node stays");
+    }
+}
+
+/// A flying shot that missed its hit roll is drawn past its target, one radius beside its centre, as far as its
+/// weapon reaches, and no hit takes it; Armada I keeps today's drawing into the target.
+#[test]
+fn a_flying_shot_that_missed_flies_past_its_target() {
+    use sta_content::Profile;
+    let run = |profile: Profile, missed: bool| {
+        let mut setup = Setup::new(ShotCfg::default());
+        setup.db = content_as(profile, ShotCfg::default());
+        let pulse = setup.db.key("w_pulse").unwrap().0;
+        let mut events = format!("{{ at: 4, event: {{ Fired: {{ shooter: 1, weapon: {pulse}, hardpoint: 1, target: {{ Entity: 2 }} }} }} }},");
+        if missed {
+            events += &format!("{{ at: 4, event: {{ ShotMissed: {{ shooter: 1, weapon: {pulse}, hardpoint: 1, target: 2 }} }} }},");
+        }
+        // A hit of the same weapon on the target must not take a shot that missed.
+        events += &format!("{{ at: 20, event: {{ Hit: {{ target: 2, by: 1, weapon: {pulse}, facing: 0, shield: 0, hull: 10, at: {{ x: 0, y: 0, z: 600 }} }} }} }},");
+        let mut app = app_with_events(&setup, &events, None);
+        let mut rows = Vec::new();
+        for _ in 0..40 {
+            app.update();
+            rows.extend(shots(&mut app).iter().map(|s| (age(&app, s), s.clone())));
+        }
+        rows
+    };
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        let rows = run(profile, true);
+        let last_age = rows.iter().map(|r| r.0).fold(0.0, f32::max);
+        assert!(last_age > 30.0, "{profile:?}: the hit took the shot that missed (last drawn at {last_age})");
+        let s = &rows[0].1;
+        assert!(matches!(s.target, Target::Point(_)) && s.missed && !s.flown, "{profile:?}: {:?}", s.target);
+        // As far as the weapon reaches (no `lifeSpan`), on a line that passes the centre at about one radius.
+        assert!((s.to.distance(s.muzzle) - 1000.0).abs() < 1.0, "{profile:?}: {}", s.to);
+        let line = (s.to - s.muzzle).normalize();
+        let beside = (TARGET_AT - s.muzzle).cross(line).length();
+        let radius = super::super::impacts::DEFAULT_RADIUS;
+        assert!(beside > radius - 1.0 && beside < radius + 0.1, "{profile:?}: passes {beside} from the centre");
+        // A shot that hit is taken by its hit, at its target.
+        let hit = run(profile, false);
+        assert!(hit.iter().all(|r| r.1.target == Target::Entity(EntityId(2)) && !r.1.missed), "{profile:?}");
+        assert!(hit.iter().map(|r| r.0).fold(0.0, f32::max) < 20.0, "{profile:?}: the hit ends the shot");
+    }
+    let rows = run(Profile::Sta1Classic, true);
+    assert!(!rows.is_empty() && rows.iter().all(|r| r.1.target == Target::Entity(EntityId(2)) && !r.1.missed), "Armada I is not read");
+}
+
+/// Armada II family: only the cannon and launcher classes (the hooks' own cannon too) fire anything on a miss; a miss
+/// of any other weapon class draws no shot. STA64's own content draws every miss flying past; Armada I keeps today's
+/// drawing into the target.
+#[test]
+fn a_miss_of_a_class_without_one_draws_no_shot() {
+    use sta_content::Profile;
+    let drawn = |profile: Profile, launcher: &str| {
+        let mut setup = Setup::new(ShotCfg::default());
+        setup.db = content_launched_by(profile, ShotCfg::default(), launcher);
+        let pulse = setup.db.key("w_pulse").unwrap().0;
+        let events = format!(
+            "{{ at: 4, event: {{ Fired: {{ shooter: 1, weapon: {pulse}, hardpoint: 1, target: {{ Entity: 2 }} }} }} }},
+             {{ at: 4, event: {{ ShotMissed: {{ shooter: 1, weapon: {pulse}, hardpoint: 1, target: 2 }} }} }},"
+        );
+        let mut app = app_with_events(&setup, &events, None);
+        let mut rows = Vec::new();
+        for _ in 0..20 {
+            app.update();
+            rows.extend(shots(&mut app).iter().map(|s| s.missed));
+        }
+        rows
+    };
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let hooks = profile != Profile::Sta2Classic;
+        for (launcher, fires) in [("cannon", true), ("launcher", true), ("cannonimp", hooks), ("tractorbeam", false)] {
+            let rows = drawn(profile, launcher);
+            assert_eq!(!rows.is_empty(), fires, "{profile:?} {launcher}");
+            assert!(rows.iter().all(|missed| *missed), "{profile:?} {launcher}: drawn past its target");
+        }
+    }
+    let rows = drawn(Profile::Native, "tractorbeam");
+    assert!(!rows.is_empty() && rows.iter().all(|missed| *missed), "ours: every miss flies past");
+    let rows = drawn(Profile::Sta1Classic, "tractorbeam");
+    assert!(!rows.is_empty() && rows.iter().all(|missed| !*missed), "Armada I: into the target, as before");
+}
+
+/// A beam that missed keeps the direction it was fired in from wherever its hardpoint has moved to.
+#[test]
+fn a_missed_beam_ends_at_its_range_from_its_start() {
+    let course = Vec3::new(0.0, 0.6, -0.8);
+    assert_eq!(missed_beam_end(Vec3::ZERO, course, 1000.0), Vec3::new(0.0, 600.0, -800.0));
+    let moved = Vec3::new(50.0, 0.0, 20.0);
+    assert_eq!(missed_beam_end(moved, course, 1000.0) - moved, course * 1000.0, "the end moves with the start");
+}
+
+/// The hit that empties the shields: the view of its tick shows them down, but the shot ended on them. Its shield
+/// explosion stands where the shot was last drawn to end, not at the hull node.
+#[test]
+fn the_shot_that_empties_the_shields_still_ended_on_them() {
+    let (_, axes) = super::super::impacts::shield_axes(Vec3::NEG_Z, super::super::impacts::DEFAULT_RADIUS);
+    let mut setup = Setup::new(ShotCfg::default()).fire(4, "w_pulse", 1).hit(30, "w_pulse");
+    setup.db = content_as(sta_content::Profile::Sta2Classic, ShotCfg::default());
+    setup.shields = true;
+    setup.shields_until = Some(30);
+    let mut app = setup.app(Some(RenderProfile::Stock));
+    let mut handed = Vec::new();
+    for _ in 0..40 {
+        app.update();
+        handed.extend(app.world().resource::<ShotEnds>().0.iter().copied());
+    }
+    assert_eq!(handed.len(), 1);
+    let from_centre = handed[0].at.unwrap().distance(TARGET_AT);
+    assert!(from_centre > axes.min_element() - 0.1 && from_centre < axes.max_element() + 0.1, "ended {from_centre} from the centre");
+}
+
+/// A beam that missed is drawn beside its target to the weapon's range for the header's miss time, with no target,
+/// and is not drawn at all without that time.
+#[test]
+fn a_beam_that_missed_is_drawn_to_its_range_for_the_miss_time() {
+    let run = |cfg: ShotCfg| {
+        let mut setup = Setup::new(cfg);
+        setup.db = content_as(sta_content::Profile::Sta2Classic, cfg);
+        setup.shields = true;
+        let phaser = setup.db.key("w_phaser").unwrap().0;
+        let events = format!(
+            "{{ at: 4, event: {{ Fired: {{ shooter: 1, weapon: {phaser}, hardpoint: 0, target: {{ Entity: 2 }} }} }} }},
+             {{ at: 4, event: {{ ShotMissed: {{ shooter: 1, weapon: {phaser}, hardpoint: 0, target: 2 }} }} }},"
+        );
+        let mut app = app_with_events(&setup, &events, None);
+        let mut rows = Vec::new();
+        for _ in 0..60 {
+            app.update();
+            rows.extend(shots(&mut app).iter().map(|s| (age(&app, s), s.geom, s.missed, s.target)));
+        }
+        rows
+    };
+    let rows = run(ShotCfg { beam_miss_lifetime: Some(Fixed::from_f64(0.5)), ..ShotCfg::default() });
+    let last_age = rows.iter().map(|r| r.0).fold(0.0, f32::max);
+    assert!((14.0..16.0).contains(&last_age), "last drawn at age {last_age}");
+    // It has no target: nothing of the target's (flare, shield hit) is raised where it ends.
+    assert!(rows.iter().all(|r| r.2 && matches!(r.3, Target::Point(_))));
+    // Past the grow (a fifth of thirty ticks) the end stands at the weapon's range, beside the target.
+    let Geom::Segment { b, .. } = rows.iter().rev().find(|r| r.0 > 8.0).unwrap().1 else { panic!() };
+    assert!((b.length() - 1000.0).abs() < 25.0, "the end {b} is at the weapon's range from the muzzle");
+    // No miss time in the header: the engine's own short time (`ShotCfg::miss_lifetime`), a tenth of a second.
+    let rows = run(ShotCfg::default());
+    let last_age = rows.iter().filter(|r| r.1 != Geom::None).map(|r| r.0).fold(0.0, f32::max);
+    assert!((2.0..4.5).contains(&last_age), "last drawn at age {last_age}");
+}
+
+/// A beam whose target is replaced follows the unit that took its place, as the sim's beam does.
+#[test]
+fn a_beam_follows_the_unit_that_replaced_its_target() {
+    let setup = Setup::new(ShotCfg::default());
+    let phaser = setup.db.key("w_phaser").unwrap().0;
+    let fired = format!("{{ at: 4, event: {{ Fired: {{ shooter: 1, weapon: {phaser}, hardpoint: 0, target: {{ Entity: 2 }} }} }} }},");
+    let replaced = "{ at: 12, event: { Replaced: { old: 2, new: 3, select: false } } },";
+    let run = |events: &str| {
+        let mut app = app_with_events(&setup, events, Some(14));
+        let mut rows = Vec::new();
+        for _ in 0..40 {
+            app.update();
+            rows.extend(shots(&mut app).iter().map(|s| (age(&app, s), s.target, s.geom)));
+        }
+        rows
+    };
+    let rows = run(&format!("{fired}{replaced}"));
+    let (last_age, target, geom) = *rows.last().unwrap();
+    assert!(last_age > 25.0, "the beam ended with its first target (last drawn at age {last_age})");
+    assert_eq!(target, Target::Entity(EntityId(3)));
+    // At age 20 of 30 the beam stands at full length: its end is at the new unit, 200 beside the old one.
+    let Geom::Segment { b, .. } = rows.iter().find(|r| r.0 >= 20.0).map_or(geom, |r| r.2) else { panic!() };
+    assert!(b.distance(TARGET_AT + Vec3::X * 200.0) < 1.0, "{b}");
+    // Without the replacement the target is simply gone: no miss time in the header, the beam ends at once.
+    let gone = run(&fired);
+    assert!(gone.iter().map(|r| r.0).fold(0.0, f32::max) < 14.0);
+}
+
 #[test]
 fn white_unless_the_team_colour_flag_is_set_and_then_the_owners_for_the_listed_classes() {
     let palette = || crate::shared::team_colours::TeamColours(vec![("empty".into(), Color::srgb(0.5, 0.5, 0.5)), ("red".into(), Color::srgb(1.0, 0.0, 0.0))]);
@@ -1649,6 +1988,64 @@ fn a_stock_beam_of_a_hidden_shooter_is_not_laid_out_and_its_flare_follows_the_ta
     assert!(run(true, true, false).0, "a drawn shooter's beam is laid out whatever the ground");
 }
 
+/// The frames a phaser fired at tick 4 is laid out in, in game `profile` over ground out of sight. `seen` lists the
+/// units the client draws, each from the frame given on; `origin_seen`: the ground where the beam starts is in sight;
+/// `camera`: how far the camera is from there, with an object culling distance of 1000.
+fn beam_frames(profile: sta_content::Profile, seen: &[(u32, usize)], origin_seen: bool, camera: Option<f32>) -> Vec<usize> {
+    let mut app = Setup::new(ShotCfg::default()).of_game(profile).fire(4, "w_phaser", 0).app(Some(RenderProfile::Stock));
+    let mut grid = crate::render::fog::FogGrid::new([-1000.0, -1000.0], [1000.0, 1000.0]);
+    if origin_seen {
+        let c = grid.cell_of(0.0, 0.0).unwrap();
+        grid.set_cell_for_test(c % grid.w, c / grid.w, true, true);
+    }
+    app.insert_resource(crate::render::fog::FogState { grid, updates: 1 });
+    if let Some(height) = camera {
+        app.insert_resource(crate::render::cull::CullParams { cull: 1000.0, object_culling: true, ..default() });
+        app.world_mut().spawn((Camera3d::default(), GlobalTransform::from_translation(Vec3::Y * height)));
+    }
+    let mut frames = Vec::new();
+    for frame in 0..45 {
+        for &(id, from) in seen {
+            if from == frame {
+                let e = app.world_mut().spawn(GlobalTransform::default()).id();
+                app.world_mut().resource_mut::<SimEntities>().0.insert(EntityId(id), e);
+            }
+        }
+        app.update();
+        if shots(&mut app).iter().any(|s| !matches!(s.geom, Geom::None)) {
+            frames.push(frame);
+        }
+    }
+    frames
+}
+
+/// In the Armada II family a shot shows while its shooter or its target is in sight, asked every frame; failing both,
+/// while its own place is in sight within the object culling distance.
+#[test]
+fn an_armada_two_shot_shows_while_its_shooter_or_its_target_is_in_sight() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let whole = beam_frames(profile, &[(1, 0), (2, 0)], false, None);
+        assert!(whole.len() > 20, "{profile:?}: {whole:?}");
+        assert_eq!(beam_frames(profile, &[(1, 0)], false, None), whole, "{profile:?}: the shooter alone");
+        assert_eq!(beam_frames(profile, &[(2, 0)], false, None), whole, "{profile:?}: the target alone");
+        assert!(beam_frames(profile, &[], false, None).is_empty(), "{profile:?}: nothing in sight");
+        // The target comes into sight half way.
+        let late: Vec<usize> = whole.iter().copied().filter(|&f| f >= 20).collect();
+        assert_eq!(beam_frames(profile, &[(2, 20)], false, None), late, "{profile:?}: asked every frame");
+        // Neither, but its own place.
+        assert_eq!(beam_frames(profile, &[], true, Some(900.0)), whole, "{profile:?}: within the culling distance");
+        assert!(beam_frames(profile, &[], true, Some(1100.0)).is_empty(), "{profile:?}: past the culling distance");
+        assert_eq!(beam_frames(profile, &[(1, 0)], false, Some(1100.0)), whole, "{profile:?}: the distance is for a shot of nobody in sight");
+    }
+    // Armada I (not read) and Native ask for the shooter at the fire.
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        assert!(beam_frames(profile, &[(2, 0)], false, None).is_empty(), "{profile:?}: the target alone");
+        assert!(beam_frames(profile, &[(1, 20)], false, None).is_empty(), "{profile:?}: the shooter too late");
+        assert!(!beam_frames(profile, &[(1, 0)], false, None).is_empty(), "{profile:?}: the shooter");
+    }
+}
+
 #[test]
 fn flares_are_drawn_only_while_their_object_is_visible() {
     let mut app = Setup::new(ShotCfg::default()).fire(4, "w_phaser", 0).app(Some(RenderProfile::Stock));
@@ -1921,6 +2318,9 @@ fn authored_shot(path: ShotPath, geom: Geom, radius: f32, sprite: &str) -> Stock
         travel: 0.0,
         range: 1000.0,
         ignore_shield: false,
+        stops_at_shield: false,
+        missed: false,
+        course: Vec3::Z,
         beneficial: false,
         miss: None,
         node: None,
@@ -1950,7 +2350,8 @@ fn authored_shot(path: ShotPath, geom: Geom, radius: f32, sprite: &str) -> Stock
         sim_lost: false,
         colour_from: ShotColour::Sprite,
         fixed_end: false,
-        end_on_shield: false,
+        shield_beam: None,
+        standing_raised: false,
         sustained_slot: None,
         model_flight: ModelFlight::TargetLerp,
         geom,
@@ -2412,7 +2813,7 @@ fn a_posed_sprite_on_its_own_clock_carries_its_own_frame() {
     let db = ContentBuilder::default().weapon(weapon("w_atlas", "phaser", WeaponKind::Beam, ShotLook { life_span: Some(1.0), ..look("atlas") })).build().unwrap();
     let sprites = ShotSprites::build(&table, &db);
     let sprite = sprites.get("atlas").unwrap().clone();
-    let pose = |anim| PoseSprite { sprite: "atlas".into(), at: Vec3::ZERO, half: 2.0, anim };
+    let pose = |anim| PoseSprite { sprite: "atlas".into(), at: Vec3::ZERO, half: 2.0, colour: Vec3::ONE, anim };
     let poses = [pose(Some(0.0)), pose(Some(0.5)), pose(None)];
     let geo = lay_out(std::iter::empty(), std::iter::empty(), poses.iter(), &sprites, Vec3::Z * 100.0, Vec3::X, Vec3::Y);
     assert_eq!(geo["atlas"].uv[..4], [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
@@ -2670,7 +3071,7 @@ fn special_weapon_ordnance_takes_its_own_drawing_in_the_armada_two_family() {
         ("psidisrupt", ShotPath::Ribbon, Some(Constant), ShotColour::Sprite, false, true, false),
         ("cvoyantlink", ShotPath::Ribbon, Some(Constant), ShotColour::Sprite, false, true, false),
         ("accelcannon", ShotPath::Ribbon, Some(Toggled), ShotColour::Sprite, false, false, false),
-        ("esconverter", ShotPath::Ribbon, Some(Toggled), ShotColour::TargetShields, false, false, false),
+        ("esconverter", ShotPath::Ribbon, Some(Toggled), ShotColour::TargetShields, false, false, true),
         ("shieldinv", ShotPath::Ribbon, Some(Toggled), ShotColour::OwnerShields, false, false, true),
         ("rfield", ShotPath::Streak, None, ShotColour::Sprite, false, false, false),
         ("ionstorm_tp", ShotPath::Streak, None, ShotColour::Sprite, false, false, false),
@@ -2693,7 +3094,7 @@ fn special_weapon_ordnance_takes_its_own_drawing_in_the_armada_two_family() {
             if let Some(t) = timeline {
                 assert_eq!(look.timeline, t, "{class}");
             }
-            assert_eq!((look.colour, look.fixed_end, look.skips_shield, look.end_on_shield), (colour, fixed, skips, own), "{class}");
+            assert_eq!((look.colour, look.fixed_end, look.skips_shield, look.shield_beam.is_some()), (colour, fixed, skips, own), "{class}");
         }
         for profile in [Profile::Sta1Classic, Profile::Native] {
             assert_eq!(special_look(profile, class), None, "{class} {profile:?}");
@@ -2757,10 +3158,10 @@ fn a_toggled_ribbon_is_capped_by_its_weapons_duration() {
     assert_eq!(ribbon_life(BeamTimeline::Phaser, false, 0, 1.0), hz);
 }
 
-/// Content with an invented energy-shield converter (a toggled, sustained special) on the shooter's first hardpoint,
-/// in a Fleet Operations game.
-fn converter_db() -> ContentDb {
-    let mut conv = weapon("w_conv", "esconverter", WeaponKind::Beam, ShotLook { life_span: Some(1.0), ..look("beamspr") });
+/// Content of game `profile` with an invented shield beam of ordnance class `class` (a toggled, sustained special) on
+/// the shooter's first hardpoint.
+fn shield_beam_db(profile: sta_content::Profile, class: &str, edit: impl Fn(&mut WeaponDef)) -> ContentDb {
+    let mut conv = weapon("w_conv", class, WeaponKind::Beam, ShotLook { life_span: Some(1.0), ..look("beamspr") });
     conv.a2_special = Some(sta_content::A2SpecialDef {
         target: sta_content::A2Target::Entity,
         effect: sta_content::A2Effect::ShieldProjector(Fixed::ZERO),
@@ -2770,15 +3171,20 @@ fn converter_db() -> ContentDb {
         hit_condition: 0,
         projectile: false,
     });
+    edit(&mut conv);
     let mut ship = UnitDef::new("t_ship", "cruiser");
     ship.hardpoints = vec![Hardpoint { weapon: DefRef::new("w_conv"), node: "hp_conv".into(), arc: None }];
     ContentBuilder::default()
-        .profile(sta_content::Profile::Fo4)
+        .profile(profile)
         .weapon(conv)
         .unit(ship)
         .unit(UnitDef::new("t_target", "cruiser"))
         .build()
         .unwrap()
+}
+
+fn converter_db() -> ContentDb {
+    shield_beam_db(sta_content::Profile::Fo4, "esconverter", |_| ())
 }
 
 /// The converter ribbon's colour and presence per frame: (tick, colour) while it is drawn.
@@ -2805,6 +3211,108 @@ fn a_toggled_ribbon_follows_its_special_and_its_targets_shields() {
     assert!(seen.iter().any(|(t, _)| *t >= 36), "stands past its lifeSpan while the special runs: {seen:?}");
     let gone = converter_run(Setup { shooter_until: Some(25), special: Some((4, 70)), ..base() });
     assert!(!gone.is_empty() && gone.iter().all(|(t, _)| *t <= 26), "ends with its shooter: {gone:?}");
+}
+
+/// The shield effects of a shield beam fired at tick 4 whose special runs until tick 60: `(craft, model)` of each, and
+/// the ticks it was there.
+fn standing_effects(db: ContentDb) -> BTreeMap<(u32, Option<String>), Vec<u64>> {
+    let setup = Setup { db, events: vec![(4, "w_conv", 0, 2)], special: Some((4, 60)), shields: true, ..Setup::new(ShotCfg::default()) };
+    let mut app = setup.app(Some(RenderProfile::Stock));
+    let mut seen: BTreeMap<(u32, Option<String>), Vec<u64>> = BTreeMap::new();
+    for _ in 0..80 {
+        app.update();
+        let tick = app.world().resource::<AnimClock>().tick();
+        for cap in app.world_mut().query::<&stock_shield_hits::ShieldCap>().iter(app.world()) {
+            seen.entry((cap.target.0, cap.model.clone())).or_default().push(tick);
+        }
+    }
+    seen
+}
+
+/// Read from the executables, static: the converter keeps the add effect on its target; shield inversion the sub effect
+/// on its target and the add effect on its owner. Each stands as long as the beam, far past a hit's time.
+#[test]
+fn a_shield_beam_keeps_a_shield_effect_at_its_ends_for_as_long_as_it_stands() {
+    use sta_content::Profile::*;
+    for (profile, add, sub) in [(Sta2Classic, "wshldadd", "wshldsub"), (Fo3, "shield_add", "shield_sub"), (FleetOps4, "shield_add", "shield_sub"), (Fo4, "shield_add", "shield_sub")] {
+        for (class, expected) in [("esconverter", vec![(2, Some(add.to_owned()))]), ("shieldinv", vec![(1, Some(add.to_owned())), (2, Some(sub.to_owned()))])] {
+            let seen = standing_effects(shield_beam_db(profile, class, |_| ()));
+            assert_eq!(seen.keys().cloned().collect::<Vec<_>>(), expected, "{profile:?} {class}");
+            for (key, ticks) in seen {
+                assert!(ticks[0] <= 6 && (58..=62).contains(ticks.last().unwrap()), "{profile:?} {class} {key:?}: {ticks:?}");
+                assert!(ticks.windows(2).all(|t| t[1] - t[0] <= 2), "{profile:?} {class} {key:?}: without a gap");
+                assert!(ticks.len() as u64 <= ticks.last().unwrap() - ticks[0] + 3, "{profile:?} {class} {key:?}: only one");
+            }
+        }
+    }
+    for profile in [Native, Sta1Classic] {
+        assert!(standing_effects(shield_beam_db(profile, "shieldinv", |_| ())).is_empty(), "{profile:?}");
+    }
+}
+
+/// In Roots damage on shield inversion's ordnance makes the effect at its target the plain hit, and `ignoreShield`
+/// leaves the converter without one; its beam ends on the shield shape all the same.
+#[test]
+fn roots_ordnance_keys_change_the_standing_effects() {
+    let roots = sta_content::Profile::Fo4;
+    let hurting = standing_effects(shield_beam_db(roots, "shieldinv", |w| w.damage = Fixed::from_int(1)));
+    assert_eq!(hurting.into_keys().collect::<Vec<_>>(), [(1, Some("shield_add".to_owned())), (2, None)]);
+    let ignoring = || shield_beam_db(roots, "esconverter", |w| w.base.ignore_shield = Some(true));
+    assert!(standing_effects(ignoring()).is_empty());
+    let end = |db: ContentDb, shields: bool| {
+        let mut app = Setup { db, events: vec![(4, "w_conv", 0, 2)], special: Some((4, 60)), shields, ..Setup::new(ShotCfg::default()) }.app(Some(RenderProfile::Stock));
+        (0..20).for_each(|_| app.update());
+        shots(&mut app)[0].last_end
+    };
+    let on_shape = end(converter_db(), true);
+    assert!(on_shape.distance(Vec3::new(0.0, 0.0, -600.0)) > 1.0, "{on_shape}");
+    assert!(end(ignoring(), true).distance(on_shape) < 1e-3, "ignoreShield does not move the beam's end");
+    assert!(end(converter_db(), false).distance(on_shape) < 1e-3, "nor do shields that are down");
+}
+
+/// Read from the executable, static: fired from inside the target's shield shape, both shield beams run on to the
+/// target's centre.
+#[test]
+fn a_shield_beam_from_inside_the_shield_shape_ends_at_the_targets_centre() {
+    for class in ["esconverter", "shieldinv"] {
+        let db = shield_beam_db(sta_content::Profile::Fo4, class, |_| ());
+        let setup = Setup { db, events: vec![(4, "w_conv", 0, 2)], special: Some((4, 60)), shields: true, target_z: 5, ..Setup::new(ShotCfg::default()) };
+        let mut app = setup.app(Some(RenderProfile::Stock));
+        (0..12).for_each(|_| app.update());
+        let end = shots(&mut app)[0].last_end;
+        assert!(end.distance(Vec3::new(0.0, 0.0, -5.0)) < 1e-2, "{class}: {end}");
+    }
+}
+
+/// The target's effect faces the firing hardpoint; the owner's the target's centre, where the line back enters
+/// the owner's shield shape.
+#[test]
+fn the_standing_effects_face_each_other_along_the_beam() {
+    let at = |centre: Vec3| Body { heading: Vec3::X, radius: 10.0, ..Body::point(centre) };
+    let (owner, target) = (at(Vec3::ZERO), at(Vec3::new(0.0, 0.0, -100.0)));
+    let mut beam = authored_shot(ShotPath::Ribbon, Geom::None, 1.0, "beamspr");
+    beam.origin = Vec3::ZERO;
+    beam.last_body = Some(target.clone());
+    let world = |beam: &StockShot, end, body: &Body| {
+        let (_, rot, axes) = body.shield_frame();
+        (rot * (beam.standing_dir(end, body).unwrap() * axes)).normalize()
+    };
+    assert!((world(&beam, BeamEnd::Target, &target) - Vec3::Z).length() < 1e-4);
+    assert!((world(&beam, BeamEnd::Owner, &owner) - Vec3::NEG_Z).length() < 1e-4);
+    // Two shapes that overlap: the beam's end lies inside the owner's shape, the target's centre does not, and the
+    // owner still has its effect.
+    let (owner_reach, target_reach) = (
+        shield_entry(Vec3::new(0.0, 0.0, -100.0), Vec3::ZERO, &owner).unwrap().length(),
+        shield_entry(Vec3::ZERO, target.centre, &target).unwrap().distance(target.centre),
+    );
+    let near = at(Vec3::new(0.0, 0.0, -(owner_reach + 0.5 * target_reach)));
+    beam.last_body = Some(near.clone());
+    beam.last_end = shield_beam_end(Vec3::new(0.0, 0.0, -0.1 * owner_reach), &near);
+    assert!(beam.last_end.length() < owner_reach, "the end is inside the owner's shape");
+    assert!(beam.standing_dir(BeamEnd::Owner, &owner).is_some());
+    // From inside the shape, or past it, there is no crossing.
+    assert_eq!(shield_entry(target.centre, Vec3::ZERO, &target), None);
+    assert_eq!(shield_entry(Vec3::new(500.0, 0.0, 0.0), Vec3::new(500.0, 0.0, -200.0), &target), None);
 }
 
 /// #2333: a tractor model beam (`tractor_bm`) ends on the target hardpoint its weapon picked (falling back to the

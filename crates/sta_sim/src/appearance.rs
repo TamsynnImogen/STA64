@@ -40,6 +40,9 @@ pub struct AppearanceView {
     /// Black hole creators and flux waves at work, for their model: in launch order.
     #[serde(default)]
     pub scaled_shots: Vec<ScaledShotRow>,
+    /// Nebula creators whose cloud stands, for their light: in launch order; drawing only.
+    #[serde(default)]
+    pub nebula_creators: Vec<ScaledShotRow>,
     /// Pitch (nose up) and bank (right wing up) in radians, in entity order: Director’s Cut
     /// craft and Armada II smooth-control craft that are not level.
     #[serde(default)]
@@ -47,6 +50,9 @@ pub struct AppearanceView {
     /// Landing colony ships' drawn scales, in entity order ([`crate::colony`]): drawing only.
     #[serde(default)]
     pub landing_scales: Vec<(EntityId, Fixed)>,
+    /// The colonizer pods in flight, by ship, then oldest first ([`crate::colony`]): drawing only.
+    #[serde(default)]
+    pub colony_pods: Vec<ColonyPodRow>,
     /// Draw scales missions wrote (`entity.scale`), in entity order ([`crate::script_draw`]).
     #[serde(default)]
     pub script_scales: Vec<(EntityId, [Fixed; 3])>,
@@ -68,6 +74,22 @@ pub struct ProbeScanRow {
     pub range: Fixed,
 }
 
+/// A colonizer pod on its way to a planet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ColonyPodRow {
+    /// The colony ship it left.
+    pub ship: EntityId,
+    pub weapon: ContentKey,
+    pub owner: PlayerId,
+    pub at: sta_core::Vec3,
+    /// The planet's centre: it flies straight there.
+    pub toward: sta_core::Vec3,
+    /// Units per second in open space; over the planet it is `scale` times that.
+    pub speed: Fixed,
+    /// Its drawn scale, 1 until it is within `orbitRange` of the surface.
+    pub scale: Fixed,
+}
+
 /// A computer override that has hit: the firer, the target, the weapon and the tick of the hit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OverrideRow {
@@ -77,8 +99,8 @@ pub struct OverrideRow {
     pub hit: Tick,
 }
 
-/// A black hole creator or flux wave at work: its weapon, where it is, and the ticks it opened and ends (its scale over
-/// that span is the weapon's, [`sta_content::stock_special::ModelScale`]).
+/// A black hole creator, flux wave or nebula creator at work: its weapon, where it is, and the ticks it opened and ends
+/// (a black hole's or flux wave's scale over that span is the weapon's, [`sta_content::stock_special::ModelScale`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScaledShotRow {
     pub weapon: ContentKey,
@@ -181,9 +203,10 @@ impl Sim {
             systems,
             absent_off,
             projections: self.specials.a2.federation.projections(),
-            model_scales: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.field_model_scales(db, &self.units, self.clock)),
+            model_scales: self.content.as_deref().map_or_else(Vec::new, |db| self.field_scales(db)),
             overrides: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.override_visuals(db)),
             scaled_shots: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.scaled_shots(db)),
+            nebula_creators: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.nebula_creators(db, &self.units, self.clock)),
             attitudes: self.units.iter().filter_map(|unit| unit.a1_flight
                 .map(|flight| (unit.id, [flight.pitch, flight.bank]))
                 .or_else(|| unit.attitude.map(|a| (unit.id, [a.pitch, a.roll])))
@@ -191,6 +214,7 @@ impl Sim {
             probe_scans: self.specials.probe_eyes(self.content.as_deref()).into_iter()
                 .map(|eye| ProbeScanRow { owner: eye.owner, at: eye.pos, range: eye.range }).collect(),
             landing_scales: self.colonies.landing_scales(),
+            colony_pods: self.content.as_deref().map_or_else(Vec::new, |db| self.colonies.pod_rows(db, &self.units)),
             script_scales: self.script_draw.scale_rows(),
             seat_colours: self.script_draw.colour_rows(),
         }
@@ -305,7 +329,7 @@ mod tests {
         assert!(sim.unit(id).unwrap().speed > Fixed::ZERO, "plain move is at impulse");
         assert!(sim.view().warp_rows.is_empty(), "plain move has no warp phase");
         sim.step(&[Command { player: PlayerId(0), seq: 1,
-            kind: CommandKind::Order(Order::MoveWarp { units: vec![id], to: goal, queue: false }),
+            kind: CommandKind::Order(Order::MoveWarp { units: vec![id], to: goal, queue: false, mode: None }),
         }]);
         assert!(sim.view().warp_rows.is_empty(), "accelerating at impulse before warp entry");
         let mut seen = Vec::new();

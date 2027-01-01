@@ -545,13 +545,14 @@ fn jobs(
     for (dsl, drl) in pairs {
         let dsl_base = dsl.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let mission = mission_name(&dsl_base);
-        if !only.is_empty() && !only.contains(&py_lower(&mission)) {
-            continue;
-        }
         let targets = match stems.get(&py_lower(&mission)).filter(|s| !s.is_empty()) {
             Some(s) => s.clone(),
             None => vec![py_lower(&mission)],
         };
+        // A mission is asked for by its own name or by a map that runs it (the game knows the map).
+        if !only.is_empty() && !only.contains(&py_lower(&mission)) && !targets.iter().any(|t| only.contains(t)) {
+            continue;
+        }
         jobs.push(Job { mission, dsl, drl, targets });
     }
     jobs

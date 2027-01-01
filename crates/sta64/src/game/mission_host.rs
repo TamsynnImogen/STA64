@@ -65,7 +65,7 @@ use sta_content::{ContentDb, MapDef, Races};
 use sta_core::{PlayerId, TICK_HZ};
 use sta_mission::api::PlayerNumbering;
 use sta_mission::map_labels::{LabelGap, LabelKind, read_map_label_gaps};
-use sta_mission::campaign::{Campaign, CampaignBook, CampaignMission, MissionHost, ScriptReader, launch_runtime_with_bridge_mode, map_setup, read_map_paths, resolved_script, scan_outcome};
+use sta_mission::campaign::{Campaign, CampaignBook, CampaignMission, MapPaths, MissionHost, ScriptReader, launch_runtime_with_bridge_mode, map_setup, read_map_paths, resolved_script, scan_outcome};
 use sta_mission::catch_up::Trace;
 use sta_mission::runtime::MissionRuntime;
 use sta_sim::command::Command;
@@ -78,12 +78,12 @@ use crate::shared::run::LeaveMatch;
 use crate::shared::mission_run::MissionRun;
 use crate::shared::run::{MatchFogLifted, MatchMap, MissionRunning};
 use crate::app::{AppState, GameSet};
-use crate::frontend::campaign::{Campaigns, MissionState, ProgressStore, RunResult, StartMission, mission_name};
+use crate::frontend::campaign::{Campaigns, MissionState, Preparation, ProgressStore, RunResult, StartMission, mission_name};
 use crate::frontend::loading::{LoadInfo, LoadProgress};
 use crate::frontend::screens::{Screen, ScreenData};
 use crate::map::MapSeat;
 use crate::media::campaign::{MissionBegan, MissionEnded, MissionMovieLog, MissionMovies};
-use crate::sim_link::{ScriptRemovals, SimLink, SimMsg};
+use crate::sim_link::{SimLink, SimMsg};
 use crate::shared::notices::{Notice, Severity};
 use crate::ui::presentation::{ObjectivesView, ScriptReply};
 
@@ -107,7 +107,7 @@ pub struct MissionLaunch {
     reader: ScriptReader,
     seat: (PlayerId, PlayerNumbering),
     /// The map's named paths for `A2.paths`.
-    paths: Vec<(String, Vec<[f32; 3]>)>,
+    paths: MapPaths,
     /// Labels of the map's scenery props, which no sim object carries.
     scenery: Vec<LabelGap>,
     /// The AIPs the script may load (AI-06).
@@ -143,6 +143,9 @@ impl MissionLaunch {
         }
         let (campaign, index) = identity.mission.rsplit_once('/').ok_or("the saved mission name is invalid")?;
         let mission = index.parse().map_err(|_| "the saved mission number is invalid")?;
+        if campaigns.convertible && campaigns.waits_for_conversion(campaign, mission) {
+            return Err("the mission's script, which is made from your game files, is not there any more; start the mission once to have it made again, then load the save".into());
+        }
         let launch = Self::from_book(campaigns, campaign, mission, seed)?;
         if launch.script != identity.script_path {
             return Err("the saved mission's script path changed".into());
@@ -208,7 +211,6 @@ impl MissionLaunch {
         let ai = setup.players.iter().filter(|p| !matches!(p.control, Control::Human)).map(|p| hub.controller(setup, p.id)).collect();
         Ok(MissionHandle {
             runtime: Arc::new(Mutex::new(runtime)), seats: Arc::new(Mutex::new(Seats { hub, ai })),
-            removals: ScriptRemovals::default(),
             trace: Arc::new(Mutex::new(Trace::default().with_legacy_bridge_movies(legacy_bridge_movies))),
         })
     }
@@ -226,7 +228,8 @@ impl MissionLaunch {
         let mut controller = handle.shared_controller();
         let sim = sta_mission::catch_up::replay(initial, &loaded.replay, &trace, &loaded.in_flight.commands, |view, events, commands| {
             controller.advance(view, events, commands)
-        }, keep_going)?;
+        }, |tick| handle.after_load(tick), keep_going)?;
+        handle.after_load(sim.tick);
         Ok((sim, handle))
     }
 
@@ -249,7 +252,7 @@ impl MissionLaunch {
             campaign: self.campaign.clone(), mission: self.mission, began: false, outcome: None,
             close_at: None, leaving: false, errors_seen: 0, blocked: None,
         });
-        commands.insert_resource(crate::input::camera_cinematic::ScenePaths(self.paths.clone()));
+        commands.insert_resource(crate::input::camera_cinematic::ScenePaths(self.paths.points.clone()));
         commands.insert_resource(self.clone());
         commands.insert_resource(crate::sim_link::SimHeld);
     }
@@ -275,8 +278,6 @@ impl MissionLaunch {
 pub struct MissionHandle {
     runtime: Arc<Mutex<MissionRuntime>>,
     seats: Arc<Mutex<Seats>>,
-    /// Units the script removed with a removal call, for the client's death effects to skip.
-    removals: ScriptRemovals,
     trace: Arc<Mutex<sta_mission::catch_up::Trace>>,
 }
 
@@ -293,17 +294,19 @@ impl MissionHandle {
     }
 
     fn shared_controller(&self) -> Shared {
-        Shared { rt: self.runtime.clone(), seats: self.seats.clone(), removals: self.removals.clone(), trace: self.trace.clone() }
-    }
-
-    /// The removal list, for the world to read (see [`ScriptRemovals`]).
-    pub fn removals(&self) -> ScriptRemovals {
-        self.removals.clone()
+        Shared { rt: self.runtime.clone(), seats: self.seats.clone(), trace: self.trace.clone() }
     }
 
     /// Run `f` on the runtime.
     pub fn with<R>(&self, f: impl FnOnce(&MissionRuntime) -> R) -> R {
         f(&self.runtime.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// The match goes on from a save made after `tick`: the script hears of it and the trace keeps it, so the
+    /// next load of this match runs the same way.
+    fn after_load(&self, tick: sta_core::Tick) {
+        self.with(MissionRuntime::after_load);
+        self.trace.lock().unwrap_or_else(PoisonError::into_inner).record_load(tick);
     }
 
     /// Plan loads that changed nothing: a seat with no AI or a file the install does not have.
@@ -315,7 +318,6 @@ impl MissionHandle {
 struct Shared {
     rt: Arc<Mutex<MissionRuntime>>,
     seats: Arc<Mutex<Seats>>,
-    removals: ScriptRemovals,
     trace: Arc<Mutex<sta_mission::catch_up::Trace>>,
 }
 
@@ -336,9 +338,6 @@ impl Shared {
         rt.think(view, events, out);
         // The script ran first, so a plan it loads this tick reaches its seat this tick.
         let loads = rt.take_ai_requests();
-        // A removal the script just called is reported by the next tick's `Destroyed`; the client
-        // shows no death effect for it (the removal is queued now, so it is listed in time).
-        self.removals.add(rt.take_removed());
         drop(rt);
         let mut seats = self.seats.lock().unwrap_or_else(PoisonError::into_inner);
         seats.hub.submit_requests(loads.iter().cloned());
@@ -363,8 +362,12 @@ pub fn is_fault(error: &str) -> bool {
 
 /// A campaign screen asked for a mission: check it, tell the loading screen what it is and let
 /// the map view build it.
+///
+/// A mission whose script is made from the install first ([`Campaigns::converts_on_start`]) is left
+/// to `convert_frontend`, which sends the start again once the script is there
+/// ([`Preparation::Ready`]); the loading screen it put up goes on into this load.
 #[allow(clippy::too_many_arguments)]
-fn on_start_mission(
+pub(super) fn on_start_mission(
     mut starts: MessageReader<StartMission>,
     campaigns: Option<Res<Campaigns>>,
     data: Res<ScreenData>,
@@ -375,21 +378,42 @@ fn on_start_mission(
     progress: Option<ResMut<LoadProgress>>,
     browser: Option<ResMut<crate::map::MapBrowser>>,
     settings: Option<Res<crate::shared::settings::Settings>>,
+    mut prep: Option<ResMut<Preparation>>,
+    look: Option<Res<crate::shared::ui_profile::UiProfile>>,
 ) {
     let Some(StartMission { campaign, mission }) = starts.read().last().cloned() else { return };
     let Some(campaigns) = campaigns else { return };
+    let mut prepared = false;
+    if let Some(prep) = prep.as_deref_mut() {
+        if matches!(&*prep, Preparation::Ready { campaign: c, mission: m } if *c == campaign && *m == mission) {
+            *prep = Preparation::Idle;
+            prepared = true;
+        } else if prep.is_running() || campaigns.converts_on_start(&campaign, mission) {
+            return;
+        }
+    }
     let launch = match MissionLaunch::new(&campaigns, &campaign, mission) {
         Ok(l) => MissionLaunch { difficulty: settings.as_deref().map(|s| s.campaign_difficulty).unwrap_or_default(), ..l },
         Err(e) => {
             warn!("mission: {e}");
-            notices.write(Notice::new(Severity::Bad, format!("Cannot start: {e}")));
+            // The reason of a mission without a script is the log's: it names files and packages.
+            let text = match campaigns.mission(&campaign, mission) {
+                Some((_, m)) if campaigns.waits_for_conversion(&campaign, mission) => format!("{} cannot be started: it has no script STA64 can run", mission_name(m)),
+                _ => format!("Cannot start: {e}"),
+            };
+            notices.write(Notice::new(Severity::Bad, text));
+            if let (true, Some(mut p)) = (prepared, progress) {
+                p.dismiss();
+            }
             return;
         }
     };
     info!("mission: {} ({}, {}) from {}", launch.title, campaign, launch.map, launch.script);
     if let Some(mut info) = info {
         let m = campaigns.mission(&campaign, mission).map(|(_, m)| m);
-        let b = m.and_then(|m| m.briefing.as_ref());
+        // STA64's own text, for its own look: Armada II's loading screen is a picture and a bar; what Armada I's shows is
+        // not established, and its list window shows no briefing either.
+        let b = m.and_then(|m| m.briefing.as_ref()).filter(|_| look.is_none_or(|l| !l.is_stock()));
         *info = LoadInfo {
             kicker: format!("{} {}", campaigns.book.campaign(&campaign).map_or_else(String::new, crate::frontend::campaign::campaign_name), mission + 1),
             title: launch.title.clone(),
@@ -400,7 +424,8 @@ fn on_start_mission(
     }
     let mut browser = browser;
     launch.activate(&mut commands, browser.as_deref_mut());
-    if let Some(mut p) = progress {
+    // A load that began with the script's stage goes on from there.
+    if let Some(mut p) = progress.filter(|p| !(prepared && p.is_active() && p.has_script_stage())) {
         p.begin();
     }
     commands.insert_resource(MapSeat(Some(launch.player().0)));
@@ -408,13 +433,6 @@ fn on_start_mission(
     commands.insert_resource(MatchMap(launch.map.clone()));
     commands.insert_resource(ActiveMatch { setup: launch.placeholder(data.content.clone()), local: Some(launch.player()), speed: crate::clock::MatchSpeed::Normal, fog: Default::default(), mcp_seat: None, requested: false, frames: 0 });
     next.set(AppState::Loading);
-}
-
-/// The mission's removal list is a resource of the world, where `step_sim` reads it.
-fn share_removals(handle: Option<Res<MissionHandle>>, mut commands: Commands) {
-    if let Some(handle) = handle.filter(|h| h.is_changed()) {
-        commands.insert_resource(handle.removals());
-    }
 }
 
 /// A new or loaded mission's runtime gives the nebulae's spin weights it keeps (map nebulae by region,
@@ -425,6 +443,15 @@ pub(crate) fn share_nebula_spins(handle: Option<Res<MissionHandle>>, spins: Opti
     spins.clear();
     for (id, axes) in handle.with(|rt| rt.nebula_spins()) {
         spins.set(id, Vec3::from(axes.map(|a| a.to_f32())));
+    }
+}
+
+/// The background and stars a mission's script chose are asked for as the match begins: a load runs the script
+/// again before the client listens, and no presentation event carries the choice then.
+fn share_starfield(handle: Option<Res<MissionHandle>>, mut messages: MessageWriter<SimMsg>) {
+    let Some(handle) = handle else { return };
+    for call in handle.with(|rt| rt.starfield()) {
+        messages.write(SimMsg(SimEvent::Present(call)));
     }
 }
 
@@ -447,7 +474,7 @@ fn begin_mission(run: Option<ResMut<MissionRun>>, launch: Option<Res<MissionLaun
     run.began = true;
     // The cineractive camera plays the same map paths the script's shots name (UI-36).
     if let Some(mut p) = paths {
-        p.0 = launch.paths.clone();
+        p.0 = launch.paths.points.clone();
     }
     began.write(MissionBegan { map: launch.bzn.clone() });
     if let Some(mut v) = view {
@@ -681,7 +708,7 @@ impl MissionHost for ClientHost {
         resolved_script(mission, Arc::new(move |p| vfs.read(p).and_then(Result::ok)))
     }
 
-    fn map_paths(&self, _: &Campaign, mission: &CampaignMission) -> Vec<(String, Vec<[f32; 3]>)> {
+    fn map_paths(&self, _: &Campaign, mission: &CampaignMission) -> MapPaths {
         read_map_paths(&self.vfs, &mission.bzn)
     }
 
@@ -730,10 +757,10 @@ pub fn load_campaigns_in(vfs: &sta_vfs::Vfs, install_root: Option<&std::path::Pa
 }
 
 /// [`load_campaigns_in`] with the converted-missions folder `converted` (when it holds
-/// scripts) mounted below the install: maps with no Lua of their own run the converted one,
-/// marked experimental (D6: the layer follows the install and mod it was made for; the
-/// install's own scripts win). Without it, missions that wait for a conversion carry the
-/// command to run.
+/// scripts) mounted below the install: maps with no Lua of their own run the converted one
+/// (D6: the layer follows the install and mod it was made for; the install's own scripts win).
+/// A mission that waits for its conversion is converted when the player starts it
+/// (`convert_frontend`).
 pub fn load_campaigns_with(
     vfs: &sta_vfs::Vfs,
     install_root: Option<&std::path::Path>,
@@ -771,14 +798,14 @@ pub fn load_campaigns_with(
     let mut campaigns = Campaigns::new(book, Arc::new(ClientHost::new(Arc::new(host_vfs))), store);
     if let Some(dir) = mounted {
         campaigns.mark_converted(dir, &own);
-        info!("campaigns: {} missions run converted scripts from {} (experimental)", campaigns.experimental.len(), dir.display());
+        info!("campaigns: {} missions run converted scripts from {}", campaigns.converted.len(), dir.display());
     }
-    // The in-game conversion is offered where missions wait for it or a conversion is already mounted
+    // The game converts where missions wait for it or a conversion is already mounted
     // (`game::mission_convert`): for a plain stock install its own missions, with a mod active that mod's, and
     // not for the mod family's own base game (#1407: the engine pair at the root does not make an offer).
     campaigns.convertible = install_root.is_some() && !family_base && (campaigns.awaits_conversion() || mounted.is_some());
     if campaigns.convertible && mounted.is_none() {
-        info!("campaigns: missions wait for a Lua conversion (Prepare missions on the mission list)");
+        info!("campaigns: missions wait for a Lua conversion (each is converted when it is started)");
     }
     if let Some(w) = &campaigns.load_warning {
         warn!("campaigns: saved progress not used: {w}");
@@ -797,13 +824,10 @@ impl Plugin for MissionHostPlugin {
             .add_message::<ScriptReply>()
             .add_message::<SimMsg>()
             .add_message::<Notice>()
-            .add_systems(OnEnter(AppState::InGame), (start_clock, begin_mission, release_sim).chain())
+            .add_systems(OnEnter(AppState::InGame), (start_clock, begin_mission, share_starfield, release_sim).chain())
             .add_systems(OnEnter(AppState::FrontEnd), release_sim)
-            .add_systems(Update, (
-                share_removals,
-                // A new script's weights are shared before the presentation takes a restart's or this frame's changes.
-                share_nebula_spins.before_weak(GameSet::Ui),
-            ))
+            // A new script's weights are shared before the presentation takes a restart's or this frame's changes.
+            .add_systems(Update, share_nebula_spins.before_weak(GameSet::Ui))
             .add_systems(OnEnter(AppState::FrontEnd), finish_mission.after(crate::frontend::screens::enter_front_end))
             .add_systems(
                 Update,
@@ -839,11 +863,36 @@ mod spin_tests {
     use super::*;
     use crate::render::stock::nebula_light::ScriptNebulaSpins;
 
+    /// The last choice of stars and a later background of its own are asked for again, in order.
+    #[test]
+    fn a_beginning_match_asks_for_the_background_its_script_chose() {
+        let source = "A2.Starfield_Load_New_Background_Geometry('one', 'stars_one'); \
+                      A2.Starfield_Load_Background_Geometry('two'); \
+                      A2.Starfield_Load_New_Background_Geometry('three', 'stars_three'); \
+                      A2.Starfield_Load_Background_Geometry('four'); \
+                      A2.Starfield_Load_Background_Geometry('five')";
+        let rt = MissionRuntime::from_source_with("invented.lua", "", 1, sta_mission::api::MissionConfig::default());
+        rt.eval::<()>(source).unwrap();
+        let mut app = App::new();
+        app.add_message::<SimMsg>().insert_resource(handle(rt)).add_systems(Update, share_starfield);
+        app.update();
+        let sent: Vec<Vec<sta_sim::present::Arg>> = app
+            .world_mut()
+            .resource_mut::<Messages<SimMsg>>()
+            .drain()
+            .filter_map(|SimMsg(event)| match event {
+                SimEvent::Present(sta_sim::present::Presentation::Call { args, .. }) => Some(args),
+                _ => None,
+            })
+            .collect();
+        let text = |s: &str| sta_sim::present::Arg::Text(s.into());
+        assert_eq!(sent, [vec![text("three"), text("stars_three")], vec![text("five")]]);
+    }
+
     fn handle(rt: MissionRuntime) -> MissionHandle {
         MissionHandle {
             runtime: Arc::new(Mutex::new(rt)),
             seats: Arc::new(Mutex::new(Seats { hub: sta_ai::MissionAiHub::new(sta_ai::AipLibrary::default()), ai: Vec::new() })),
-            removals: ScriptRemovals::default(),
             trace: Arc::new(Mutex::new(Trace::default())),
         }
     }
@@ -870,5 +919,101 @@ mod spin_tests {
         app.update();
         assert_eq!(app.world().resource::<ScriptNebulaSpins>().0.iter().map(|(&r, &a)| (r, a)).collect::<Vec<_>>(), [(2, Vec3::new(0.5, 0.0, 2.0))]);
         assert!(app.world().resource::<ScriptNebulaSpins>().1.is_empty(), "nothing stale");
+    }
+
+    /// A spun map nebula through a whole save file: the script turns it during play, the match is saved, loaded and
+    /// caught up, and the client has the spin again. The team text is empty from the load on, and a save of the
+    /// loaded match loads too.
+    #[test]
+    fn a_saved_and_loaded_mission_spins_its_map_nebula_again() {
+        use sta_sim::WorldSource;
+        use sta_sim::replay::Replay;
+        use sta_sim::save::{ClientState, GameKind, InFlight, MapId, MapSource, SaveInfo};
+
+        const SCRIPT: &str = "local n = 0
+            UI.teamText = 'Alpha'
+            MMM.register(function()
+                n = n + 1
+                if n == 3 then EntityFinder():find({ odf = 'm_haze' })[1].deltaYaw = 2 end
+            end)";
+        let content = Arc::new(ContentDb::builder().profile(sta_content::Profile::Fo4)
+            .unit(sta_content::UnitDef::new("m_haze", "nebula_obj")).build().unwrap());
+        let mut map = MapDef::empty();
+        map.regions = vec![sta_content::Region {
+            kind: sta_content::RegionKind::Nebula,
+            odf: "m_haze".into(),
+            shape: sta_content::RegionShape::Sphere { centre: sta_core::Vec3::ZERO, radius: sta_core::Fixed::from_int(100) },
+        }];
+        let launch = MissionLaunch {
+            campaign: "test".into(),
+            mission: 0,
+            seed: 5,
+            bzn: "m.bzn".into(),
+            map: "m".into(),
+            title: String::new(),
+            script: "missions/m.lua".into(),
+            book_digest: 1,
+            reader: Arc::new(|path: &str| (path == "missions/m.lua").then(|| SCRIPT.as_bytes().to_vec())),
+            seat: (PlayerId(0), PlayerNumbering::ArmadaTeams),
+            paths: Default::default(),
+            scenery: Vec::new(),
+            aips: sta_ai::AipLibrary::default(),
+            start_stock: Default::default(),
+            difficulty: Default::default(),
+        };
+        let setup = launch.setup(map, content.clone());
+        // Play `ticks` more ticks as the link does: the script's commands of one tick are stepped in the next.
+        let play = |sim: &mut Sim, handle: &MissionHandle, journal: &mut Replay, pending: &mut Vec<Command>, ticks: u64| {
+            let mut controller = handle.controller();
+            for _ in 0..ticks {
+                let before = sim.tick;
+                let result = sim.step(pending);
+                journal.log_step(before, pending, sim.tick, result.view.digest, 1);
+                pending.clear();
+                controller.think(&result.view, &result.events, pending);
+            }
+        };
+        let save = |sim: &Sim, handle: &MissionHandle, journal: &Replay, pending: &[Command]| {
+            let info = SaveInfo {
+                map: Some(MapId { path: "m".into(), hash: 9 }),
+                kind: GameKind::Mission,
+                mission: launch.identity(handle),
+                local_seat: Some(PlayerId(0)),
+                ..SaveInfo::default()
+            };
+            let in_flight = InFlight { next_seq: 0, commands: pending.to_vec() };
+            let controller = handle.controller();
+            sta_sim::save::save(sim, journal, &info, &[(PlayerId::SCRIPT, controller.as_ref())], &in_flight, &ClientState::default()).unwrap()
+        };
+        let load = |bytes: &[u8]| {
+            let loaded = sta_sim::save::load(bytes, content.clone(), Some(MapSource { hash: 9, map: setup.map.clone() })).unwrap();
+            let (sim, handle) = launch.restore(&setup, Sim::from_setup(&setup), &loaded, || true).unwrap();
+            assert_eq!(sim.snapshot(), loaded.sim.snapshot());
+            (sim, handle, loaded)
+        };
+        let text = |handle: &MissionHandle| handle.with(|rt| rt.eval::<String>("return UI.teamText").unwrap());
+
+        let mut sim = Sim::from_setup(&setup);
+        let handle = launch.attach(&setup, &sim).unwrap();
+        let mut journal = Replay::new(&setup);
+        journal.digests.push((0, sim.digest()));
+        let mut pending = Vec::new();
+        play(&mut sim, &handle, &mut journal, &mut pending, 6);
+        let spins = handle.with(|rt| rt.nebula_spins());
+        assert_eq!(spins.len(), 1, "the script turned the nebula");
+        assert_eq!(text(&handle), "Alpha");
+
+        let (mut sim, handle, loaded) = load(&save(&sim, &handle, &journal, &pending));
+        assert_eq!(handle.with(|rt| rt.nebula_spins()), spins);
+        assert_eq!(text(&handle), "", "the load clears the team text");
+        let mut app = App::new();
+        app.insert_resource(ScriptNebulaSpins::default()).add_systems(Update, share_nebula_spins).insert_resource(handle.clone());
+        app.update();
+        assert_eq!(app.world().resource::<ScriptNebulaSpins>().0.get(&0), Some(&Vec3::new(0.0, 0.0, 2.0)));
+
+        let (mut journal, mut pending) = (loaded.replay, loaded.in_flight.commands);
+        play(&mut sim, &handle, &mut journal, &mut pending, 4);
+        let (_, handle, _) = load(&save(&sim, &handle, &journal, &pending));
+        assert_eq!(handle.with(|rt| rt.nebula_spins()), spins, "and again from a save of the loaded match");
     }
 }

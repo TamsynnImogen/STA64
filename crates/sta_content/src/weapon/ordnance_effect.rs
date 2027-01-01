@@ -57,8 +57,9 @@ impl OrdnanceEffect {
     }
 }
 
-/// `FireModifier`, `RepairModifier`, `DamageModifier` and `SpeedModifier`. `TurnModifier` and `HitModifier` have no
-/// effect in any game: the class stores them and nothing reads them (read from the executables, static).
+/// `FireModifier`, `RepairModifier`, `DamageModifier` and `SpeedModifier`. `TurnModifier` and `HitModifier` are no
+/// factors in any game: the class stores them and no rule applies them (read from the executables, static). Roots
+/// takes `TurnModifier` as the switch of the glow (`ShotLook::chant_glow_off`).
 pub(super) fn chant_factors(o: &mut Reader<'_>) -> [Fixed; 4] {
     ["FireModifier", "RepairModifier", "DamageModifier", "SpeedModifier"]
         .map(|key| Fixed::from_f64(o.num(key).unwrap_or(1.0).clamp(0.0, 100.0)))

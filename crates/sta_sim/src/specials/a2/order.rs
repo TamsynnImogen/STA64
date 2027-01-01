@@ -23,7 +23,7 @@ impl Sim {
     ///   `regularWeaponDelay` still holds the regular weapons. With the weapons off, or under a
     ///   cloak that does not let the weapon fire, the try does nothing more.
     /// - A special with a target replaces the craft's orders and is held
-    ///   ([`Sim::hold_a2_special`]): the craft closes in; in reach a recharging or short weapon
+    ///   ([`Sim::hold_a2_special`]), an aimed one shared with Armada I too: the craft closes in; in reach a recharging or short weapon
     ///   spends the order without a shot, while weapons that are off keep it, tried again every
     ///   tick, until another order, a stop or the target's loss ends it.
     ///
@@ -38,7 +38,7 @@ impl Sim {
         }
         let Some(caster) = self.units.get(id).filter(|u| (!player.is_player() || u.owner == player) && u.hull[0] > Fixed::ZERO && !u.is_unfinished()).cloned() else { return false };
         let Some(def) = db.unit(caster.def) else { return false };
-        let Some((_, w, rule)) = weapon_at_with(db, def, slot, self.specials.assimilated(id)) else { return false };
+        let Some((_, w, rule)) = ordered_at(db, def, slot, self.specials.assimilated(id)) else { return false };
         let dip = Diplomacy::new(&self.players, &self.relations);
         let may_use = !w.multi_ship
             && !self.specials.stasis(id, self.clock)
@@ -53,7 +53,7 @@ impl Sim {
         if target != Target::None {
             return self.a2_special_hold_valid(db, player, id, slot, target);
         }
-        if rule.target != A2Target::Immediate {
+        if rule.target() != A2Target::Immediate {
             return false;
         }
         self.press_special(db, player, id, slot, true);
@@ -69,7 +69,7 @@ impl Sim {
     pub(crate) fn delay_for_unfired_special(&mut self, db: &ContentDb, id: EntityId, slot: u8) {
         let Some(caster) = self.units.get(id).cloned() else { return };
         let Some(def) = db.unit(caster.def) else { return };
-        let Some((_, w, _)) = weapon_at_with(db, def, slot, self.specials.assimilated(id)) else { return };
+        let Some((_, w, _)) = ordered_at(db, def, slot, self.specials.assimilated(id)) else { return };
         self.hold_regular_weapons(db, &caster, def, w);
     }
 
@@ -305,7 +305,7 @@ impl Sim {
             {
                 return Some(false);
             }
-            if let Err(shortage) = self.pay_fleet_special(caster.owner, ability) {
+            if let Err(shortage) = self.pay_fleet_special(db, caster.owner, ability) {
                 if asks.says_lack {
                     self.events.push(SimEvent::StartRefused { by: id, shortage });
                 }
@@ -617,7 +617,7 @@ impl Sim {
     /// itself `special` grows by the special's value, whether a player or the computer fired it (Armada
     /// II family, read from the executable, static; Armada I the same, measured on the original).
     /// Point defence is among them where it has a reload to grow ([`weapon_rules::a_special_delays_point_defence`]).
-    fn hold_regular_weapons(&mut self, db: &ContentDb, caster: &Entity, def: &UnitDef, w: &WeaponDef) {
+    pub(in crate::specials) fn hold_regular_weapons(&mut self, db: &ContentDb, caster: &Entity, def: &UnitDef, w: &WeaponDef) {
         let hold = w.base.regular_weapon_delay.map_or(0, crate::combat::boarding::ticks);
         if hold == 0 {
             return;

@@ -17,6 +17,7 @@ use sta_content::{ContentDb, Region, StartPos, Warning};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3};
 
 use crate::command::{Edit, Subsystem};
+use crate::production::rules::LostJobs;
 use crate::setup::GameSetup;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, NEUTRAL};
@@ -26,6 +27,12 @@ impl Sim {
     /// [`Sim::from_setup`], with the map objects it skipped.
     pub fn from_setup_with_warnings(s: &GameSetup) -> (Sim, Vec<Warning>) {
         Self::spawn_setup(s, &[])
+    }
+
+    /// The entity [`Sim::from_setup`] made of each entry of the map's `objects`, `None` where it made
+    /// none. Empty in a sim restored from a snapshot; an entity may be gone by the time it is read.
+    pub fn map_objects(&self) -> &[Option<EntityId>] {
+        &self.map_objects
     }
 
     pub(crate) fn spawn_setup(s: &GameSetup, replaced_seats: &[PlayerId]) -> (Sim, Vec<Warning>) {
@@ -53,6 +60,7 @@ impl Sim {
         sim.idle_seats.dedup();
         sim.directors_cut = s.options.directors_cut && s.content.profile() == sta_content::Profile::Sta1Classic;
         sim.match_warp_off = !s.options.allow_warp && crate::setup::GameOptions::warp_option_counts(&s.content);
+        sim.match_switches = crate::match_switches::MatchSwitches::of(&s.options, &s.content);
         sim.map_depth = s.options.map_depth_counted(&s.content);
         let (ai_build_time, ai_cost) = crate::ai_handicap::rows(s);
         sim.production.set_ai_build_time(ai_build_time);
@@ -60,6 +68,7 @@ impl Sim {
         sim.economy.set_unit_cost(crate::ai_handicap::unit_cost(&s.content, &s.options));
         sim.production.set_build_time(Some(&s.content), s.options.build_time_counted(&s.content));
         sim.economy.set_mining_difficulty(crate::economy::mining_difficulty(s));
+        sim.subsystems.set_difficulty(crate::combat::difficulty::rows(s));
         sim.content = Some(Arc::clone(&s.content));
         if s.content.profile() == sta_content::Profile::Sta1Classic {
             sim.victory.armada_one = s.options.armada_one_diplomacy.map(crate::victory::ArmadaOneVictory::new);
@@ -83,6 +92,7 @@ impl Sim {
             && (s.map.mission.is_none() || s.content.profile() == sta_content::Profile::Sta2Classic);
         sim.ferengi.enable_spawning(&s.content, ambient_ferengi);
         sim.scripted_mission = s.map.mission.is_some();
+        sim.ai_levels = crate::ai_handicap::levels(s);
 
         let (confinement, mut warnings) = crate::boundary::state::Confinement::prepare(Some(&s.content), sim.bounds);
         sim.confinement = confinement;
@@ -141,6 +151,7 @@ impl Sim {
         }
         sim.link_map_wormholes(&s.map.wormhole_links, &placed);
         sim.name_map_wormholes(&s.map.wormhole_names, &placed);
+        sim.map_objects = placed;
         sim.spawn_match_flags(s);
         sim.init_planet_majority(s);
         sim.init_defended_planets(s);
@@ -274,8 +285,8 @@ impl Sim {
         let Some(db) = self.content.as_deref() else { return };
         let a = db.rules().autonomy();
         // The Armada II family (the Fleet Operations engines keep the stock creation step) sets a computer
-        // player's craft to high movement autonomy, and to high special autonomy with the default
-        // auto-special setup, after every class default (read from the executable and hooks, static).
+        // player's craft to high movement autonomy, and to high special autonomy unless the match
+        // has automatic special weapons off (`match_switches`), after every class default (read from the executable and hooks, static).
         // The special level is stored for craft with a special. A computer player is a seat an AI runs; an idle
         // seat (nobody) keeps the class defaults.
         // #2400: a hidden pod that names a controller is a craft here too (`controller`).
@@ -303,7 +314,7 @@ impl Sim {
         if computer_craft {
             levels[0] = 2;
         }
-        if computer_special {
+        if computer_special && self.autonomy_may_change(crate::command::AutonomyKind::SpecialWeapon) {
             levels[1] = 2;
         }
         self.autonomy.spawned(&self.units, id, levels, pod);
@@ -324,6 +335,11 @@ impl Sim {
     /// ([`Removal::Removed`]): a script's removal call, or what goes with its holder.
     pub fn despawn_removed(&mut self, id: EntityId) -> bool {
         self.despawn_as(id, None, Removal::Removed)
+    }
+
+    /// A mine array that went off at `at` with its explosion of radius `radius`, its blast already queued.
+    pub(crate) fn despawn_detonated(&mut self, id: EntityId, at: Vec3, radius: Fixed) -> bool {
+        self.despawn_as(id, None, Removal::Detonated { at, radius })
     }
 
     /// A craft a black hole swallows. The hooks' destroy routine runs for it as for any other
@@ -396,6 +412,14 @@ impl Sim {
         self.despawn_charged(id, None, cause, false)
     }
 
+    /// A computer player blows up its craft `id` ([`crate::command::CommandKind::Scuttle`]): the explosion a script's
+    /// explode call makes, the same routine in the engine (read from the executable, static).
+    pub(crate) fn scuttle_craft(&mut self, seat: PlayerId, id: EntityId) -> bool {
+        self.ai_seats.contains(&seat)
+            && self.units.get(id).is_some_and(|u| u.owner == seat && u.kind == EntityKind::Craft && !u.flags.contains(UnitFlags::DYING))
+            && self.despawn_by_script(id)
+    }
+
     /// A unit a team elimination removes (objective-mode elimination): it explodes, but its
     /// owner pays no `destroyed*Cost`; elimination never reaches the hooks' destroy routine
     /// (read from the hooks and the executable, static).
@@ -428,6 +452,9 @@ impl Sim {
             let (latinum, blast) = self.queue_latinum_explosion(id);
             let self_destructed = self_destructed || !blast && self.release_self_destruct(id);
             self.build_explosion_object(id, latinum || self_destructed);
+            if !latinum && !self_destructed {
+                self.queue_death_ring(id);
+            }
             // A unit that went through its dying phase paid when the phase started.
             if charge && !self.units.get(id).is_some_and(|u| u.flags.contains(UnitFlags::DYING)) {
                 self.charge_destroyed_cost(id);
@@ -436,6 +463,9 @@ impl Sim {
             if let Some(killer) = by {
                 self.credit_rank_kill(id, killer);
             }
+        }
+        if cause == Removal::Decommissioned {
+            self.queue_death_ring(id);
         }
         let researched = self.units.get(id).and_then(|u| self.content.as_deref()?.unit(u.def))
             .is_some_and(|def| def.system_upgrade.is_some())
@@ -492,7 +522,7 @@ impl Sim {
         }) else { return };
         if let Some(cost) = db.unit(u.def).and_then(|d| d.destroyed_cost) {
             let owner = u.owner;
-            self.economy.charge_destroyed(owner, &cost);
+            self.economy.charge_destroyed(Some(&db), owner, &cost);
         }
     }
 
@@ -512,9 +542,14 @@ impl Sim {
         {
             self.fleet_ops4.rules.retained_footprints.push(bounds);
         }
+        let gives_jobs_back = self.gives_jobs_back(id, LostJobs::of_destroyed);
         let Some(removed) = self.units.remove(id) else {
             return false;
         };
+        // Jobs left in the queue are refunded by the next production step.
+        if !gives_jobs_back {
+            self.production.take_queue(id);
+        }
         let removed_def = removed.def;
         self.remember_effect_object(&removed);
         self.weapons.forget_unit(id);
@@ -523,7 +558,12 @@ impl Sim {
         self.ranks.remove(id);
         self.retreat_spots.remove(id);
         self.over_stations.remove(id);
-        self.fleet_ops4.remove(id, self.clock);
+        // Its self-destruct ring may still kill in its last attacker's name.
+        if !self.specials.a2.has_ring_of(id) {
+            self.death_rings.forget(id);
+        }
+        self.fleet_ops4.remove(id);
+        self.forget_carrier(id);
         self.labels.remove(id);
         self.craft_names.forget(id, removed_def);
         self.confinement.remove(id);
@@ -548,10 +588,19 @@ impl Sim {
         self.script_objects.forget(id);
         self.craft_systems.forget(id);
         self.script_draw.forget(id);
+        self.last_races.forget(id);
         self.economy.remove_trade_entity(&mut self.units, id);
         self.production.remove_rally_entity(id);
-        self.production.remove_weld_site(id);
+        // A construction site goes with its builder, whatever took that: the originals delete the placeholder
+        // when the rig is cleaned up, without an explosion or a refund (read from the executables, static).
+        for (site, _) in self.production.cancel_welds(&[id]) {
+            if site != id {
+                self.despawn_removed(site);
+            }
+        }
         self.production.clear_officer_upgrades(id);
+        // After its welds: a stopped one is remembered by its rig.
+        self.production.forget_memory(id);
         // A pod that loses its station explodes (read from the executable, static), whatever
         // took the station.
         for pod in self.production.remove_research_entity(id) {
@@ -592,7 +641,8 @@ impl Sim {
         self.remove_wormhole_actor(id, gate);
         if let Some((by, cause)) = destroyed {
             self.events.push(SimEvent::Destroyed { id, by, cause });
-            if matches!(removed.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station) {
+            // A building site is no craft yet and counts for no seat: the computer players log no loss for it.
+            if matches!(removed.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station) && !removed.is_unfinished() {
                 self.events.push(SimEvent::Lost { id, owner: removed.owner, at: removed.pos, max_shields: removed.shields.max });
             }
         }
@@ -669,6 +719,7 @@ impl Sim {
             Edit::SeatColour(seat, rgb) => self.edit_seat_colour(seat, rgb),
             Edit::Invincible(id, on) => self.specials.set_invincible(&self.units, id, on),
             Edit::AiTeam { seat, ai, lobby } => self.edit_ai_team(seat, ai, lobby),
+            Edit::AddWeapon(id, weapon) => self.edit_add_weapon(id, weapon),
             Edit::A1MapLight { ref label, enabled } => {
                 if !self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
                     || !crate::valid_map_light_label(label)

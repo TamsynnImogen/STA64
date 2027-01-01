@@ -20,7 +20,7 @@ fn warping(want: u8) -> (Sim, EntityId) {
     let mut sim = approach_tests::sim(approach_tests::db(sta_content::Profile::Sta2Classic, Some(1100)));
     let db = Arc::clone(sim.content.as_ref().unwrap());
     let s = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), v(0), (Fixed::ZERO, Fixed::ONE)).unwrap();
-    sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::MoveWarp { units: vec![s], to: v(7000), queue: false }) }]);
+    sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::MoveWarp { units: vec![s], to: v(7000), queue: false, mode: None }) }]);
     for _ in 0..60 * sta_core::TICK_HZ {
         if sim.approach_warp.phase(s) == Some(want) {
             return (sim, s);

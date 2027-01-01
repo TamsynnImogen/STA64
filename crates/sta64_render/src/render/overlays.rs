@@ -832,6 +832,7 @@ mod tests {
         let craft = |odf: &str, scale: &str| {
             let mut u = sta_content::UnitDef::new(odf, "craft");
             u.raw = std::sync::Arc::new(sta_odf::resolve(odf, &mut |_| Some(scale.to_owned())).unwrap());
+            u.stats.shield_scale = u.raw.f32("shieldScale").map(|s| sta_sim::Fixed::from_f64(f64::from(s)));
             u
         };
         let db = sta_content::ContentDb::builder().profile(profile)

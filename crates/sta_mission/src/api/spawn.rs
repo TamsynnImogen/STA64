@@ -2,7 +2,7 @@
 //! No Lua values are stored here: pending actions contain only typed data and
 //! references whose state is resolved from the simulation's actual receipts.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -25,8 +25,6 @@ pub(crate) struct SpawnStore {
     removed: Vec<(EntityId, ContentKey, PlayerId, Vec3, String)>,
     /// Entities the script removed since the last tick's receipts: gone to `EntityFinder` at once.
     killed: BTreeSet<EntityId>,
-    /// Ids removed through `Entity.remove` that a host has not taken yet ([`take_removed`]).
-    removed_log: Vec<EntityId>,
     /// What the script has just assigned, read back at once: the sim applies an edit on the next
     /// tick, the original's setters are synchronous (read from the executable, static). Keyed by
     /// the unit (or the pending request) and the attribute; a row of a resolved unit is valid in the
@@ -113,27 +111,6 @@ fn removed_pending(c: &Ctx, request: u64) -> bool {
     })
 }
 
-/// Lists `id` as a scripted removal (a call the original performs silently), next to `Entity.remove`'s.
-///
-/// Only a unit alive at the call is listed: one that died on this very tick keeps its real death
-/// effect. The list is bounded for a host that never takes it.
-pub(crate) fn note_removed(c: &mut Ctx, id: EntityId) {
-    const BOUND: usize = 4096;
-    if c.alive(id).is_none() {
-        return;
-    }
-    if c.spawns.removed_log.len() >= BOUND {
-        c.spawns.removed_log.remove(0);
-    }
-    c.spawns.removed_log.push(id);
-}
-
-/// The ids the script removed with `Entity.remove` since the last call (a plain removal, as opposed
-/// to a destruction the script causes on purpose: `A2.ExplodeNow`, damage or hull edits).
-pub(crate) fn take_removed(c: &mut Ctx) -> Vec<EntityId> {
-    std::mem::take(&mut c.spawns.removed_log)
-}
-
 /// Whether the script removed `id` since the last tick's receipts.
 pub(super) fn is_killed(c: &Ctx, id: EntityId) -> bool {
     c.spawns.killed.contains(&id)
@@ -187,7 +164,7 @@ pub(super) fn queue_replacement(c: &mut Ctx, odf: ContentKey, old: EntityId) -> 
 
 /// Whether `ReplaceObject` is the Fleet Operations hook's ([`queue_replacement`]).
 pub(super) fn hook_replaces(c: &Ctx) -> bool {
-    c.content.as_ref().is_some_and(|db| db.profile().has_fo_hook())
+    c.has_loader_hook()
 }
 
 fn queue_spawn_at(c: &mut Ctx, odf: ContentKey, owner: PlayerId, pos: Vec3, heading: (Fixed, Fixed), replace: Option<EntityId>) -> Result<EntityRef, &'static str> {
@@ -237,6 +214,7 @@ fn queue_spawn_at(c: &mut Ctx, odf: ContentKey, owner: PlayerId, pos: Vec3, head
         hint,
         state: Cell::new(SpawnStatus::Queued),
         inherit_label,
+        unit: OnceCell::new(),
     });
     c.spawns.next = request;
     c.spawns.outstanding.insert(request, handle.clone());
@@ -272,7 +250,7 @@ pub(super) fn queue_freighter(c: &mut Ctx, station: EntityId, odf: ContentKey) -
     let inherit_label = def.stats.label.clone().map(|label| (EntityId::NONE, label));
     let request = c.spawns.next.checked_add(1).ok_or("spawn request ids exhausted")?;
     let seq = c.try_push(PlayerId::SCRIPT, CommandKind::Edit(Edit::BuildFreighter { request, station }))?;
-    let handle = Rc::new(SpawnHandle { request, seq, hint, state: Cell::new(SpawnStatus::Queued), inherit_label });
+    let handle = Rc::new(SpawnHandle { request, seq, hint, state: Cell::new(SpawnStatus::Queued), inherit_label, unit: OnceCell::new() });
     c.spawns.next = request;
     c.spawns.outstanding.insert(request, handle.clone());
     Ok(EntityRef::Spawn(handle))
@@ -375,7 +353,7 @@ pub(super) fn process(c: &mut Ctx) {
             Some(id) => {
                 // Keep the actual ID even if a later command killed it in
                 // this tick. Liveness comes from the view; actions below drop.
-                handle.state.set(SpawnStatus::Resolved(id));
+                handle.resolve(id, c.unit_refs.get_mut());
                 if let Some((old, label)) = &handle.inherit_label {
                     c.labels.remove(old);
                     c.labels.insert(id, label.clone());
@@ -428,7 +406,6 @@ fn dispatch(c: &mut Ctx, actor: EntityRef, action: EntityAction) -> bool {
             let queued = edit(c, Edit::Remove(id));
             if queued {
                 c.spawns.killed.insert(id);
-                note_removed(c, id);
                 c.spawns.removed.extend(row);
             }
             queued
@@ -463,6 +440,7 @@ fn dispatch(c: &mut Ctx, actor: EntityRef, action: EntityAction) -> bool {
                 .is_some_and(|(db, d)| sta_sim::specials::cloak_def(db, d).is_some());
             has && edit(c, Edit::ImmediateCloak(id))
         }
+        EntityAction::AddWeapon(weapon) => c.alive(id).is_some() && edit(c, Edit::AddWeapon(id, weapon)),
         EntityAction::Explode => c.alive(id).is_some() && edit(c, Edit::Kill(id)),
         EntityAction::Attr(attr) => {
             if c.alive(id).is_none() {
@@ -499,19 +477,19 @@ fn dispatch(c: &mut Ctx, actor: EntityRef, action: EntityAction) -> bool {
         }
         EntityAction::Order(intent) => match intent {
             OrderIntent::Move { to, queue } => c.order(id, |units| Order::Move { units, to, queue, mode: None }),
-            OrderIntent::MoveWarp { to, queue } => c.order(id, |units| Order::MoveWarp { units, to, queue }),
+            OrderIntent::MoveWarp { to, queue } => c.order(id, |units| Order::MoveWarp { units, to, queue, mode: None }),
             // As `Goto` along a path: the first leg asks for warp under GO_WARP, the rest queue.
             OrderIntent::Path { points, warp } => points.into_iter().enumerate().all(|(n, to)| {
                 if warp && n == 0 {
-                    c.order(id, |units| Order::MoveWarp { units, to, queue: false })
+                    c.order(id, |units| Order::MoveWarp { units, to, queue: false, mode: None })
                 } else {
                     c.order(id, |units| Order::Move { units, to, queue: n > 0, mode: None })
                 }
             }),
             OrderIntent::Patrol { points } => c.order(id, |units| Order::Patrol { units, points }),
             OrderIntent::AttackPoint { at } => c.order(id, |units| Order::AttackPoint { units, at }),
-            // The engine sets the special-weapon level only while the match allows automatic special
-            // weapons, on by default; STA64 has no such option yet and plays the default.
+            // The simulation drops the special-weapon level in a match without automatic special
+            // weapons (`sta_sim::match_switches`).
             OrderIntent::Engine(command) => command.orders(id).into_iter().all(|order| c.order(id, |_| order)),
             OrderIntent::Stop => c.order(id, |units| Order::Stop { units }),
             OrderIntent::Attack { target } => match target.id() {

@@ -4,19 +4,21 @@
 //!
 //! Rules, in our own words (read from the executable, static, unless marked):
 //! - The window is drawn on the game's shell canvas; every screen is a child at the layout's dialog
-//!   rectangle.
+//!   rectangle. A layout that reaches beyond that canvas enlarges it (`window_canvas`, STA64's own).
 //! - One player button per seat, the first at the layout's first button, each next one lower by the
 //!   button height plus the gap. Its highlighted art shows only for the selected player and only on
 //!   the four individual screens (Battles, Ships, Build, Tally); the table screens ignore the
-//!   selection. Text: the seat name (at most 15 characters), a line with its team, and the winner
-//!   label for a winner. The race icon is the layout's `<race name>RaceIcon` (or `RaceIconH` when
-//!   selected) drawn bit-masked with the player colour.
+//!   selection. Text: the seat name (at most 15 characters), a line with its team or with how the
+//!   player stands to it (`Report::second_line`), and the winner label for a winner. The race icon
+//!   is the layout's `<race name>RaceIcon` (or `RaceIconH` when selected) drawn bit-masked with the
+//!   player colour.
 //! - Tabs: the current tab's art differs from the others; the label is centred with a fixed top
 //!   offset.
 //! - Table screens: header labels from the label file's log section in the general text colour,
 //!   cells in each player's colour (read from the executable, static).
-//! - Fleet Operations hooks load a `.png` before the named file at every location (Fleet Operations
-//!   3.x read from its hook, static; 4.0 and Roots inferred: the same patch set).
+//! - Fleet Operations hooks load a `.png` before the named file at every location, so a mod's own
+//!   file of either kind comes before both of a mod below it or of the game (Fleet Operations 3.x
+//!   read from its hook, static; 4.0 and Roots inferred: the same patch set).
 //!
 //! The four individual screens are in `individual`, the Timeline in `timeline`.
 
@@ -26,7 +28,7 @@ mod timeline;
 #[cfg(test)]
 pub(super) use timeline::{graph_pixels as timeline_graph_pixels, icon_list as timeline_icon_list};
 #[cfg(test)]
-pub(super) use individual::{OverlayCut, TallyEffectiveness};
+pub(super) use individual::{OverlayCut, TallyEffectiveness, killer_lines};
 
 use std::collections::HashMap;
 
@@ -37,8 +39,9 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use sta_assets::Rgba;
 use sta_content::Profile;
 use sta_content::admirals_log::{LABEL_SECTION, LogLayout, Rect, TABLE_LABELS};
+use sta_sim::view::Relation;
 
-use super::report::{Report, Tab};
+use super::report::{Report, SecondLine, Tab};
 use super::{Action, Dialog, LogRoot};
 use crate::shared::i18n::{Strings, tr};
 use crate::render::sprite_font::{SpriteTextStyle, sprite_text_styled};
@@ -50,6 +53,27 @@ use crate::shared::widgets::{UiButton, WidgetState};
 /// display defaults).
 pub(super) fn canvas(profile: Profile) -> Vec2 {
     if profile == Profile::Fo4 { Vec2::new(1200.0, 900.0) } else { Vec2::new(800.0, 600.0) }
+}
+
+/// The largest canvas a layout can ask for, in pixels; STA64's own rule, with room beyond the largest shell canvas.
+const LARGEST_CANVAS: Vec2 = Vec2::new(1600.0, 1200.0);
+
+/// The canvas the log window takes. It is the game's shell canvas as long as every tab, button and
+/// the screen rectangle of the layout lie on it, so a layout made for its game keeps its place and
+/// size. A layout that puts one of them beyond it (one made for a larger canvas than the game it is
+/// loaded under has) enlarges it just enough to hold them, so the log is scaled into the window with
+/// its buttons. A rectangle that reaches beyond [`LARGEST_CANVAS`] (a button parked off the screen, a
+/// mistyped spacing) is left out: it stays cut off and does not shrink the rest. The background
+/// picture does not count; what of it lies beyond the canvas is cut off. STA64's own rule; what the
+/// engines draw of such a layout is not measured.
+pub(super) fn window_canvas(shell: Vec2, l: &LogLayout, seats: usize) -> Vec2 {
+    (0..Tab::ALL.len()).map(|i| l.tab(i))
+        .chain((0..seats).map(|i| l.player_button(i)))
+        .chain([l.save_rect, l.done_rect, l.dialog_rect])
+        .filter(|r| r.w > 0 && r.h > 0)
+        .map(|r| Vec2::new(r.x.saturating_add(r.w) as f32, r.y.saturating_add(r.h) as f32))
+        .filter(|corner| corner.cmple(LARGEST_CANVAS).all())
+        .fold(shell, Vec2::max)
 }
 
 /// Drawing constants the engine keeps in code, not in the layout (read from the executable, static;
@@ -91,13 +115,19 @@ const WINNER_LABEL: &str = "ADLOG_WINNER_LABEL";
 const SAVE_LABEL: &str = "ADLOG_SAVE";
 const DONE_LABEL: &str = "ADLOG_DONE";
 const TEAM_LABEL: &str = "ADLOG_TEAM_LABEL";
+/// How the player stands to a seat, on its button in a match without teams (lookup names of the install's string
+/// table; read from the executable, static).
+const ALLY_LABEL: &str = "ADLOG_ALLY_LABEL";
+const NEUTRAL_LABEL: &str = "ADLOG_NEUTRAL_LABEL";
+const ENEMY_LABEL: &str = "ADLOG_ENEMY_LABEL";
+const NO_RELATION_LABEL: &str = "ADLOG_NORELATION_LABEL";
 
 /// Whether the selected player's button shows its highlighted art on this screen.
 pub(super) fn highlights_player(tab: Tab) -> bool {
     matches!(tab, Tab::Battles | Tab::Ships | Tab::Build | Tab::Tally)
 }
 
-/// A player button's text: the name cut to its length, the team line, the winner label.
+/// A player button's text: the name cut to its length, the second line, the winner label.
 pub(super) fn player_text(name: &str, team: &str, winner: Option<&str>) -> String {
     let name: String = name.chars().take(NAME_CHARS).collect();
     match winner {
@@ -106,11 +136,35 @@ pub(super) fn player_text(name: &str, team: &str, winner: Option<&str>) -> Strin
     }
 }
 
+/// The string-table key of a player button's second line, STA64's own word where the install has no such text, and
+/// the team number that follows it.
+pub(super) fn second_line_label(line: SecondLine) -> (&'static str, &'static str, Option<u32>) {
+    match line {
+        SecondLine::Team(number) => (TEAM_LABEL, "Group ", Some(number)),
+        SecondLine::Standing(Some(Relation::Ally)) => (ALLY_LABEL, "Ally", None),
+        SecondLine::Standing(Some(Relation::Neutral)) => (NEUTRAL_LABEL, "Neutral", None),
+        SecondLine::Standing(None) => (NO_RELATION_LABEL, "", None),
+        // `Relation` may grow; what is not peace is an enemy.
+        SecondLine::Standing(Some(_)) => (ENEMY_LABEL, "Enemy", None),
+    }
+}
+
 /// The files tried for a layout path, in order: a Fleet Operations hook tries the `.png` of the same
 /// name first.
 pub(super) fn candidates(path: &str, fo_hook: bool) -> Vec<String> {
     let png = std::path::Path::new(path).with_extension("png").to_string_lossy().replace('\\', "/");
     if fo_hook && !png.eq_ignore_ascii_case(path) { vec![png, path.to_owned()] } else { vec![path.to_owned()] }
+}
+
+/// The candidates in the order they are read: those of the topmost mount that has any first, there in the order
+/// given, then the next mount's. `mount_of` gives the mount a file comes from, the topmost being 0, or `None` when no
+/// mount has it. The hook asks for both files at one place before it goes on to the next (read from the hook,
+/// static), so a mod's `.bmp` is drawn, not the `.png` of the game below it.
+pub(super) fn by_mount(candidates: Vec<String>, mount_of: impl Fn(&str) -> Option<usize>) -> Vec<String> {
+    let mut found: Vec<(usize, String)> = candidates.into_iter().filter_map(|file| Some((mount_of(&file)?, file))).collect();
+    // A stable sort: within a mount the order given stays.
+    found.sort_by_key(|(mount, _)| *mount);
+    found.into_iter().map(|(_, file)| file).collect()
 }
 
 /// The race icon drawn through the player colour as a bit mask: every channel of the art ANDed with
@@ -162,7 +216,8 @@ impl LogArt {
     fn get(&mut self, vfs: Option<&sta_vfs::Vfs>, images: Option<&mut Assets<Image>>, path: &str, fo_hook: bool, mask_by: Option<[u8; 3]>) -> Option<Art> {
         self.images.entry((path.to_ascii_lowercase(), mask_by)).or_insert_with(|| {
             let (vfs, images) = (vfs?, images?);
-            let mut rgba = candidates(path, fo_hook).iter().find_map(|file| read(vfs, file))?;
+            let files = by_mount(candidates(path, fo_hook), |file| vfs.resolve(file).map(|(mount, _)| mount));
+            let mut rgba = files.iter().find_map(|file| read(vfs, file))?;
             if let Some(colour) = mask_by { mask(&mut rgba, colour); }
             let size = Vec2::new(rgba.width as f32, rgba.height as f32);
             let mut image = Image::new(
@@ -239,6 +294,11 @@ impl Frame<'_> {
     fn label(&self, key: &str) -> String {
         self.strings.and_then(|s| s.section_label(LABEL_SECTION, key)).map_or_else(|| key.to_owned(), str::to_owned)
     }
+
+    /// A column header from the label file's log section, or STA64's own word where the install has none.
+    fn label_or(&self, key: &str, own: &str) -> String {
+        self.strings.and_then(|s| s.section_label(LABEL_SECTION, key)).map_or_else(|| tr(own), str::to_owned)
+    }
 }
 
 /// Canvas pixels to window pixels: the canvas fitted inside the window, never stretched.
@@ -270,15 +330,15 @@ fn text(f: &Frame, s: impl Into<String>, size: f32, colour: Color, centred: bool
 pub(super) fn draw(commands: &mut Commands, report: &Report, dialog: &Dialog, classic: &Classic, f: &mut Frame) -> (i32, i32) {
     let mut range = (0, 0);
     let l = &*classic.layout;
-    let canvas = canvas(classic.profile);
     let metrics = Metrics::of(classic.profile);
     let fo = classic.profile.has_fo_hook();
-    let k = scale(f.avail, canvas);
     let screen = Tab::ALL.iter().position(|&t| t == dialog.tab).unwrap_or(0);
     let art = |f: &mut Frame, path: Option<&str>, mask_by: Option<[u8; 3]>| {
         path.and_then(|p| f.art.get(f.vfs, f.images.as_deref_mut(), p, fo, mask_by))
     };
     let background = art(f, Some(&l.background), None);
+    let canvas = window_canvas(canvas(classic.profile), l, report.seats().count());
+    let k = scale(f.avail, canvas);
     let frame = art(f, l.screen_backgrounds[screen].as_deref(), None);
     let tabs: Vec<_> = (0..Tab::ALL.len()).map(|i| {
         let path = if i == screen { &l.tab_art_current[i] } else { &l.tab_art[i] };
@@ -292,7 +352,8 @@ pub(super) fn draw(commands: &mut Commands, report: &Report, dialog: &Dialog, cl
         let selected = id == dialog.seat && highlights_player(dialog.tab);
         let button = art(f, if selected { &l.player_button_art_selected } else { &l.player_button_art }.as_deref(), None);
         let icon = art(f, report.race(id).and_then(|race| l.race_icon(race, selected)), Some(colour));
-        let team = format!("{}{}", f.game_text(TEAM_LABEL, "Group "), report.team(id).map_or(0, |t| u32::from(t.0) + 1));
+        let (key, own, number) = second_line_label(report.second_line(id));
+        let team = format!("{}{}", f.game_text(key, own), number.map_or_else(String::new, |n| n.to_string()));
         let winner = report.is_winner(id).then(|| f.game_text(WINNER_LABEL, "Victor"));
         (i, id, button, icon, player_text(name, &team, winner.as_deref()))
     }).collect();

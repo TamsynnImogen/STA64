@@ -17,13 +17,22 @@
 //! is the engine's permanent-disable routine), a special weapon's timed disable and a hit that
 //! destroys a system do not (read from the executable, static). `active = true` is raw too: it
 //! switches on even a system a hit destroyed, which then stays on at zero hit points until a hit
-//! takes it out again. Saved, and hashed once any row exists.
+//! takes it out again.
+//!
+//! The maximum is the one the engine's repairs mend to: a system goes up to the written maximum, above its
+//! class's points or short of them, and counts as whole there (read from the executable, static). STA64 counts
+//! a system's damage from the class's points, so one mended past them has damage below zero
+//! ([`Sim::whole_at`]). A system whose class gives it no points stays without any, whatever maximum is
+//! written (interim: the engine's repair would give it points).
+//!
+//! Saved, and hashed once any row exists.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use sta_core::{EntityId, Fixed};
 
+use crate::combat::damage::SubsystemRow;
 use crate::combat::system_rules::SystemSwitch;
 use crate::command::{Subsystem, SystemField};
 use crate::system_holds::SYSTEMS;
@@ -196,9 +205,6 @@ impl Sim {
     /// The step rule: each system a script took offline comes back on unless it is permanently
     /// disabled, a timed disable runs, it is below its maximum or the maximum is zero. Run before
     /// the step's commands, so a system switched off by a command stays off for that step.
-    /// INTERIM: STA64's repair stops at the class's full points, so a maximum written above them
-    /// counts as reached there (the original's repair runs up to the written maximum, read from
-    /// the executable, static); a maximum below them is reached as written.
     pub(crate) fn step_craft_systems(&mut self) {
         if self.craft_systems.is_empty() {
             return;
@@ -207,9 +213,8 @@ impl Sim {
             for n in (0..5).filter(|&n| row.returning & (1 << n) != 0 && row.permanent & (1 << n) == 0) {
                 let timed = self.system_holds().timed(id, SYSTEMS[n], self.clock);
                 let destroyed = self.subsystems.get(id).is_some_and(|r| r.destroyed(n));
-                let Some([now, max, full]) = self.system_points(id, n) else { continue };
-                let reached = max.min(full);
-                if timed || destroyed || max <= Fixed::ZERO || now < reached {
+                let Some([now, max, _]) = self.system_points(id, n) else { continue };
+                if timed || destroyed || max <= Fixed::ZERO || now < max {
                     continue;
                 }
                 self.set_system_switch(id, n, false);
@@ -241,11 +246,25 @@ impl Sim {
         }
     }
 
-    /// Whether a yard or a repair ship has system `n` of `id` to mend: `damage` is above zero and the system does not
-    /// carry the permanent-disable flag. A running disable timer only makes them wait (read from the executable,
-    /// static).
+    /// Whether a yard or a repair ship has system `n` of `id` to mend: its `damage` leaves it below its maximum and the
+    /// system does not carry the permanent-disable flag. A running disable timer only makes them wait (read from the
+    /// executable, static).
     pub(crate) fn system_needs_repair(&self, id: EntityId, n: usize, damage: i64) -> bool {
-        damage > 0 && !self.permanently_disabled(id, n)
+        self.whole_at(id, n).is_some_and(|whole| damage > whole) && !self.permanently_disabled(id, n)
+    }
+
+    /// The damage, in the bits of a subsystem row, at which system `n` of `id` stands at its maximum and every repair
+    /// ends: zero, but above it where a script wrote a maximum short of the class's points and below it where it
+    /// wrote one past them. `None`: the maximum is zero or less, so there is nothing to mend.
+    pub(crate) fn whole_at(&self, id: EntityId, n: usize) -> Option<i64> {
+        let [_, max, full] = self.system_points(id, n)?;
+        (max > Fixed::ZERO).then(|| full.to_bits().saturating_sub(max.to_bits()))
+    }
+
+    /// Whether a repair has anything to do on system `n` of `id`, whose subsystem row is `row`: it is below its
+    /// maximum, or a hit destroyed it and a script then wrote the maximum down to what it has.
+    pub(crate) fn unmended(&self, id: EntityId, n: usize, row: &SubsystemRow) -> bool {
+        self.whole_at(id, n).is_some_and(|whole| row.damage[n] > whole || row.destroyed(n))
     }
 
     /// Whether system `n` of `id` carries the permanent-disable flag. Every repair of the Armada

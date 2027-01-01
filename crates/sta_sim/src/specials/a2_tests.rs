@@ -536,6 +536,84 @@ fn a_shrinking_ion_storm_does_no_harm() {
     assert!(hull[0] > hull[20], "damage while growing and holding");
 }
 
+/// A storm weapon and its storm: four counts, radius 75, holding for `hold` steps. Invented values.
+fn storm_db(profile: Profile, hold: u64) -> ContentDb {
+    use sta_content::stock_special::{FieldKind, Hazard, StockSpecial, StormGrowth};
+    let mut project = special("launch_storm", A2Effect::Stock(StockSpecial::Field {
+        kind: FieldKind::IonStorm, growth: 0, shrink: 0, scale: Fixed::ONE,
+    }), A2Target::Point, false);
+    project.stock_object = Some("storm_fixture".into());
+    let mut field = UnitDef::new("storm_fixture", "ionstorm_obj");
+    field.special_hazard = Some(Hazard { radius: fixed(75), damage: fixed(60), lifetime: hold, storm: Some(StormGrowth::new(Some(4.0), None)) });
+    ContentDb::builder().profile(profile)
+        .unit(ship("caster", &["launch_storm"])).unit(ship("target", &[])).unit(field)
+        .weapon(project).build().unwrap()
+}
+
+/// A new ion storm makes the storms whose centre it covers shrink at once, whoever made them; one further away holds
+/// on. Not in Armada I, whose rule is not read.
+#[test]
+fn a_new_ion_storm_closes_the_storms_it_covers() {
+    for (profile, closes) in [(Profile::Sta2Classic, true), (Profile::Fo3, true), (Profile::FleetOps4, true), (Profile::Fo4, true), (Profile::Native, true), (Profile::Sta1Classic, false)] {
+        for placed in [false, true] {
+            let mut sim = setup(storm_db(profile, 600));
+            let casters = [0; 3].map(|x| spawn(&mut sim, "caster", 0, x));
+            let storm = sim.content().unwrap().key("storm_fixture").unwrap();
+            let far = Vec3 { z: fixed(80), ..pos(50) };
+            let near = pos(100);
+            if placed {
+                for at in [far, near] {
+                    sim.spawn_def(storm, crate::world::NEUTRAL, at, (Fixed::ONE, Fixed::ZERO)).unwrap();
+                }
+            } else {
+                sim.step(&[cast(0, casters[0], 0, Target::Point(far))]);
+                sim.step(&[cast(0, casters[1], 0, Target::Point(near))]);
+            }
+            for _ in 0..20 { sim.step(&[]); }
+            let standing = |sim: &Sim| -> Vec<Vec3> { sim.view().units.iter().filter(|u| u.def == storm).map(|u| u.pos).collect() };
+            assert_eq!(standing(&sim).len(), 2, "{profile:?}: the two do not cover each other");
+            sim.step(&[cast(0, casters[2], 0, Target::Point(pos(50)))]);
+            for _ in 0..20 { sim.step(&[]); }
+            let left = standing(&sim);
+            assert!(left.contains(&far) && left.contains(&pos(50)), "{profile:?}, placed {placed}: {left:?}");
+            assert_eq!(left.contains(&near), !closes, "{profile:?}, placed {placed}: {left:?}");
+        }
+    }
+}
+
+/// An ion storm that no weapon made grows, harms, shrinks and goes like a weapon's, also over a save. In Armada I,
+/// whose rule is not read, it stands and does nothing.
+#[test]
+fn a_placed_ion_storm_runs_the_life_of_a_storm() {
+    for (profile, lives) in [(Profile::Sta2Classic, true), (Profile::Fo3, true), (Profile::FleetOps4, true), (Profile::Fo4, true), (Profile::Native, true), (Profile::Sta1Classic, false)] {
+        let mut sim = setup(storm_db(profile, 5));
+        let target = spawn(&mut sim, "target", 1, 100);
+        let storm = spawn(&mut sim, "storm_fixture", 0, 100);
+        let full = sim.view().unit(target).unwrap().hull[0];
+        let (mut scales, mut hulls) = (Vec::new(), Vec::new());
+        for step in 0..30 {
+            if step == 4 {
+                let content = sim.content.clone();
+                sim = Sim::from_snapshot(&sim.snapshot(), content).unwrap();
+            }
+            let view = sim.step(&[]).view;
+            if view.unit(storm).is_none() {
+                break;
+            }
+            scales.push(view.appearance.model_scale(storm).map(|s| s.to_f32() as i32));
+            hulls.push(view.unit(target).unwrap().hull[0]);
+        }
+        if !lives {
+            assert_eq!((scales, sim.view().unit(target).unwrap().hull[0]), (vec![None; 30], full), "{profile:?}");
+            continue;
+        }
+        let want: Vec<_> = [2, 3, 4, 4, 4, 4, 4, 4, 3, 2, 1, 1].map(Some).to_vec();
+        assert_eq!(scales, want, "{profile:?}");
+        assert!(hulls[8] < hulls[0] && hulls[0] < full, "{profile:?}: harm while it grows and holds: {hulls:?}");
+        assert!(hulls[9..].iter().all(|h| *h == hulls[9]), "{profile:?}: none while it shrinks: {hulls:?}");
+    }
+}
+
 #[test]
 fn a_raised_nebula_holds_the_craft_inside_it() {
     use sta_content::stock_special::{FieldKind, Hazard, StockSpecial};
@@ -558,6 +636,12 @@ fn a_raised_nebula_holds_the_craft_inside_it() {
     let inside = sim.nebula_contents();
     assert!(inside.contains(caster) && inside.contains(near));
     assert!(!inside.contains(far));
+    // The view lists the creator at its cloud, for its light, until the cloud ends.
+    let rows = sim.view().appearance.nebula_creators.clone();
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].weapon, rows[0].owner, rows[0].at), (sim.content().unwrap().key("raise_gas").unwrap(), PlayerId(0), sim.unit(caster).unwrap().pos));
+    while sim.clock < rows[0].ends { sim.step(&[]); }
+    assert!(sim.view().appearance.nebula_creators.is_empty(), "gone with its cloud");
 }
 
 #[test]
@@ -1757,6 +1841,50 @@ fn the_view_names_the_craft_each_aura_reaches() {
     assert!(rows.windows(2).all(|w| (w[0].unit, w[0].kind) < (w[1].unit, w[1].kind)), "sorted, one row per craft and kind");
 }
 
+/// The view names the object whose own speed boost runs, a station too, and the craft a psionic insanity holds, for as
+/// long as each runs; a computer override gets no row (the renderer's wave lights).
+#[test]
+fn the_view_names_boosted_objects_and_craft_held_by_an_insanity() {
+    use crate::view::{AuraKind, AuraRow};
+    use sta_content::stock_special::StockSpecial;
+    let mut boost = special("boost", A2Effect::Stock(StockSpecial::SpeedBoost { multiplier: fixed(2) }), A2Target::Immediate, false);
+    (boost.energy_cost, boost.toggle) = (Fixed::ZERO, true);
+    let held = |name: &str, effect| {
+        let mut w = special(name, A2Effect::Stock(effect), A2Target::Entity, false);
+        w.energy_cost = Fixed::ZERO;
+        w.a2_special.as_mut().unwrap().duration = 5;
+        w
+    };
+    let mut yard = UnitDef::new("yard", "shipyard");
+    let racer = ship("racer", &["boost", "mad", "take"]);
+    (yard.hardpoints, yard.hull, yard.crew, yard.special_energy_max) = (racer.hardpoints[..1].to_vec(), fixed(200), fixed(40), fixed(200));
+    let db = ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features())
+        .unit(racer).unit(yard).unit(ship("target", &[]))
+        .weapon(boost).weapon(held("mad", StockSpecial::Insanity)).weapon(held("take", StockSpecial::ComputerOverride))
+        .build().unwrap();
+    let (kb, km) = (db.key("boost").unwrap(), db.key("mad").unwrap());
+    let mut sim = setup(db);
+    let racer = spawn(&mut sim, "racer", 0, 0);
+    let yard = spawn(&mut sim, "yard", 0, 900);
+    let (mad, taken) = (spawn(&mut sim, "target", 1, 50), spawn(&mut sim, "target", 1, -50));
+    assert!(sim.view().aura_rows.is_empty(), "nothing cast: no rows");
+    sim.step(&[cast(0, racer, 0, Target::None), cast(0, yard, 0, Target::None)]);
+    let rows = sim.view().aura_rows.clone();
+    assert!(rows.contains(&AuraRow { unit: racer, kind: AuraKind::Speed, weapon: kb }), "{rows:?}");
+    assert!(rows.contains(&AuraRow { unit: yard, kind: AuraKind::Speed, weapon: kb }), "a station too: {rows:?}");
+    sim.step(&[cast(0, racer, 1, Target::Entity(mad))]);
+    sim.step(&[cast(0, racer, 2, Target::Entity(taken))]);
+    let rows = sim.view().aura_rows.clone();
+    assert_eq!(sim.view().unit(taken).unwrap().owner, PlayerId(0), "the override took its target");
+    assert!(rows.contains(&AuraRow { unit: mad, kind: AuraKind::Insanity, weapon: km }), "{rows:?}");
+    assert!(rows.iter().all(|r| r.unit != taken), "a computer override lights nothing: {rows:?}");
+    assert!(rows.windows(2).all(|w| (w[0].unit, w[0].kind) < (w[1].unit, w[1].kind)), "sorted");
+    // The boost switched off, the takeover run out.
+    sim.step(&[cast(0, racer, 0, Target::None), cast(0, yard, 0, Target::None)]);
+    for _ in 0..8 { sim.step(&[]); }
+    assert!(sim.view().aura_rows.is_empty(), "{:?}", sim.view().aura_rows);
+}
+
 /// Of two scramblers over a craft the one switched on first counts, whichever is stronger.
 #[test]
 fn the_first_of_two_scramblers_counts() {
@@ -2035,7 +2163,8 @@ fn a_hiding_nebula_ends_the_drones_damage_over_time_on_a_craft_inside() {
     use crate::nebula::tests::{neb, nebula};
     use sta_content::stock_special::StockSpecial;
     let drones = |profile, odf: &str| {
-        let mut drones = special("swarm", A2Effect::Stock(StockSpecial::Drones { damage: fixed(30) }), A2Target::Entity, false);
+        let mut drones = special("swarm", A2Effect::Stock(StockSpecial::Drones), A2Target::Entity, false);
+        drones.drones = Some(Box::new(sta_content::def::ClassDamage { damage: fixed(3), ..Default::default() }));
         drones.a2_special.as_mut().unwrap().duration = 100;
         let db = ContentDb::builder().profile(profile)
             .unit(ship("caster", &["swarm"])).unit(ship("target", &[]))
@@ -2061,6 +2190,83 @@ fn a_hiding_nebula_ends_the_drones_damage_over_time_on_a_craft_inside() {
     assert_eq!(drones(Profile::Sta2Classic, "cloud_hide").1, 0, "ended inside a type 3 nebula");
     assert!(drones(Profile::Sta2Classic, "cloud_plain").1 > 0, "type 0 leaves them running");
     assert!(drones(Profile::Sta1Classic, "cloud_hide").1 > 0, "Armada I has no nebulaType");
+}
+
+/// Drones hurt their target every tick by its class's `damageBase` and a share of its `damageVariance`, without a
+/// draw. The hull takes it, never a system; the hit names nobody, and drones sent later hurt beside the first.
+#[test]
+fn drones_hurt_by_the_targets_class_every_tick_and_each_flight_on_its_own() {
+    use super::a2::stock::{DRONE_HITS_PER_SECOND, DRONE_VARIANCE_DIVISOR};
+    use crate::specials::StatusKind;
+    use sta_content::def::{BlastRows, ClassDamage};
+    use sta_content::stock_special::StockSpecial;
+    use sta_core::{ContentKey, TICK_HZ};
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (class, base) in [("soft", 3), ("hard", 12)] {
+            let mut drones = special("swarm", A2Effect::Stock(StockSpecial::Drones), A2Target::Entity, false);
+            drones.a2_special.as_mut().unwrap().duration = 40;
+            drones.drones = Some(Box::new(ClassDamage {
+                damage: fixed(3), variance: fixed(2), crew_loss: Default::default(),
+                rows: Some(Arc::new(BlastRows {
+                    damage: sta_content::Lookup { base: fixed(3), rows: vec![("hard".into(), fixed(12))].into() },
+                    ..BlastRows::default()
+                })),
+            }));
+            let mut target = ship(class, &[]);
+            target.casualty.system_hit_percent = [fixed(20); 5];
+            let db = ContentDb::builder().profile(profile).features(profile.features())
+                .unit(ship("caster", &["swarm"])).unit(target).weapon(drones).build().unwrap();
+            let mut sim = setup(db);
+            let caster = spawn(&mut sim, "caster", 0, 0);
+            let target = spawn(&mut sim, class, 1, 40);
+            let per_tick = (fixed(base) + fixed(2) / fixed(DRONE_VARIANCE_DIVISOR)) / fixed(TICK_HZ as i32) * fixed(DRONE_HITS_PER_SECOND);
+            let hits = |events: &[SimEvent]| events.iter().filter_map(|e| match *e {
+                SimEvent::Hit { target: t, by, weapon, hull, .. } if t == target => Some((by, weapon, hull)),
+                _ => None,
+            }).collect::<Vec<_>>();
+            let one = (EntityId::NONE, ContentKey::NONE, per_tick);
+            sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+            let before = sim.unit(target).unwrap().hull[0];
+            let mut out = sim.step(&[]);
+            for _ in 0..9 {
+                assert_eq!(hits(&out.events), [one], "{profile:?} {class}");
+                out = sim.step(&[]);
+            }
+            assert_eq!(sim.unit(target).unwrap().hull[0], before - per_tick * fixed(10), "{profile:?}: all of it on the hull");
+            sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+            let out = sim.step(&[]);
+            assert_eq!(hits(&out.events), [one, one], "{profile:?} {class}: two flights");
+            let rows: Vec<_> = out.view.a1_specials.statuses.iter().filter_map(|s| match s.kind {
+                StatusKind::Drones { source, .. } => Some((s.unit, source, s.until)),
+                _ => None,
+            }).collect();
+            assert_eq!(rows.iter().map(|r| (r.0, r.1)).collect::<Vec<_>>(), [(target, caster); 2], "{profile:?}");
+            assert!(rows[0].2 < rows[1].2, "the first sent first: {rows:?}");
+        }
+    }
+}
+
+/// Drones hurt on as many ticks as their `duration` has: none is lost to the tick they arrive on.
+#[test]
+fn drones_hurt_for_the_whole_of_their_time() {
+    use sta_content::stock_special::StockSpecial;
+    use sta_core::ContentKey;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut drones = special("swarm", A2Effect::Stock(StockSpecial::Drones), A2Target::Entity, false);
+        drones.a2_special.as_mut().unwrap().duration = 40;
+        drones.drones = Some(Box::new(sta_content::def::ClassDamage { damage: fixed(3), ..Default::default() }));
+        let db = ContentDb::builder().profile(profile).features(profile.features())
+            .unit(ship("caster", &["swarm"])).unit(ship("target", &[])).weapon(drones).build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 40);
+        let mut events = sim.step(&[cast(0, caster, 0, Target::Entity(target))]).events;
+        for _ in 0..60 {
+            events.extend(sim.step(&[]).events);
+        }
+        let hurt = events.iter().filter(|e| matches!(e, SimEvent::Hit { target: t, by: EntityId::NONE, weapon: ContentKey::NONE, .. } if *t == target)).count();
+        assert_eq!(hurt, 40, "{profile:?}");
+    }
 }
 
 #[test]
@@ -2590,6 +2796,35 @@ fn held_special_unready_on_arrival_is_spent() {
     }
 }
 
+/// A special ordered out of reach replaces the caster's work like any other order, with or without `warpEnable`: a
+/// caster that was being recycled is not recycled on the way. Before: the order's own stop ran none of the hooks
+/// that end such work, and both went on.
+#[test]
+fn a_held_special_ends_the_casters_recycling() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for warp in [false, true] {
+            let mut caster = ship("caster", &["jammer"]);
+            caster.repair.recycles_in_place = Some(true);
+            caster.build.ticks = 3000;
+            let mut jammer = special("jammer", A2Effect::SensorJammer, A2Target::Entity, false);
+            jammer.base.warp_enable = Some(warp);
+            let db = ContentDb::builder().profile(profile).features(profile.features())
+                .unit(caster).unit(ship("target", &[]))
+                .weapon(jammer)
+                .build().unwrap();
+            let mut sim = setup(db);
+            let caster = spawn(&mut sim, "caster", 0, 0);
+            let target = spawn(&mut sim, "target", 1, 700);
+            let recycle = Order::Decommission { units: vec![caster], yard: None };
+            sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(recycle) }]);
+            assert!(sim.recycles.job_of(caster).is_some(), "{profile:?}: being recycled");
+            sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+            assert!(sim.scripted.a1_special_pending(caster), "{profile:?}, warp {warp}: held");
+            assert!(sim.recycles.job_of(caster).is_none(), "{profile:?}, warp {warp}: no longer recycled");
+        }
+    }
+}
+
 /// A held special whose trigger itself refuses (weapons switched off) is not spent on arrival:
 /// the engine's trigger returns false and the order is retried (read from the executable,
 /// static). Unreadiness alone (a running cooldown) spends it.
@@ -2806,6 +3041,287 @@ fn a_special_ordered_under_a_cloak_decloaks_the_craft_to_fire() {
     }
 }
 
+/// The aimed specials Armada II shares with Armada I.
+const SHARED_AIMED: [sta_content::A1SpecialKind; 3] =
+    [sta_content::A1SpecialKind::EngineeringTeam, sta_content::A1SpecialKind::Gemini, sta_content::A1SpecialKind::Stasis];
+
+/// [`unready_scene`] with an aimed special of `kind` in slot 0 and an own craft with a cloak at `x`, ready to order: the
+/// first waits have run out. Also what the special is aimed at.
+fn shared_scene(profile: Profile, kind: sta_content::A1SpecialKind, x: i32) -> (Sim, EntityId, EntityId, Target) {
+    shared_scene_with(profile, kind, x, 0, "")
+}
+
+/// [`shared_scene`] with ships of class `radius` and, unless it is empty, a tech `tree`; it may name the class `laboratory`.
+fn shared_scene_with(profile: Profile, kind: sta_content::A1SpecialKind, x: i32, radius: i32, tree: &str) -> (Sim, EntityId, EntityId, Target) {
+    let mut aimed = WeaponDef::new("helper", "launcher", WeaponKind::Projectile);
+    aimed.initial_shot_delay_modifier = Some(Fixed::ZERO);
+    aimed.base.special = Some(true);
+    aimed.base.switch_to_attack = Some(false);
+    aimed.base.need_target = Some(true);
+    aimed.base.regular_weapon_delay = Some(fixed(100));
+    aimed.range = fixed(200);
+    aimed.energy_cost = fixed(30);
+    aimed.a1_special = Some(sta_content::A1SpecialDef {
+        duration_ticks: 8, flight_ticks: 1, radius: fixed(100), limit: 5, ..sta_content::A1SpecialDef::new(kind)
+    });
+    let breach = special("breach", A2Effect::ContainmentBreach, A2Target::Immediate, false);
+    let gun = WeaponDef::new("gun", "gun", WeaponKind::Beam);
+    let mut cloak = WeaponDef::new("veil", "cloakingdevice", WeaponKind::Beam);
+    cloak.base.special = Some(true);
+    let sized = |name: &str, mounts: &[&str]| {
+        let mut u = ship(name, mounts);
+        u.radius = fixed(radius);
+        u
+    };
+    let mut db = ContentDb::builder().profile(profile).features(profile.features())
+        .unit(sized("caster", &["helper", "breach", "gun"])).unit(sized("target", &["veil"])).unit(ship("laboratory", &[]))
+        .weapon(aimed).weapon(breach).weapon(gun).weapon(cloak)
+        .build().unwrap();
+    if !tree.is_empty() {
+        let (tree, warnings) = sta_content::TechTree::parse("fixture.tt", tree);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        db = db.with_tech_tree(tree);
+    }
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let target = spawn(&mut sim, "target", 0, x);
+    for _ in 0..3 {
+        sim.step(&[]);
+    }
+    let at = if kind == sta_content::A1SpecialKind::Stasis { Target::Point(pos(x)) } else { Target::Entity(target) };
+    (sim, caster, target, at)
+}
+
+/// Whether `caster` fired its special in slot 0 of [`shared_scene`].
+fn helped(sim: &Sim, out: &crate::TickOutput, caster: EntityId) -> bool {
+    let helper = sim.content().unwrap().key("helper").unwrap();
+    out.events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, weapon, .. } if *shooter == caster && *weapon == helper))
+}
+
+fn helps_within(sim: &mut Sim, caster: EntityId, ticks: u32) -> bool {
+    (0..ticks).any(|_| {
+        let out = sim.step(&[]);
+        helped(sim, &out, caster)
+    })
+}
+
+/// An aimed special shared with Armada I ordered in reach while it recharges or lacks energy is taken as the family's own
+/// are: it replaces the craft's move, is spent without a shot, and does not fire later (read from the executables,
+/// static). A computer player's is refused and its craft flies on; so is any in Native and Armada I.
+#[test]
+fn a_shared_special_ordered_unready_in_reach_is_spent() {
+    for profile in Profile::ALL {
+        for kind in SHARED_AIMED {
+            for (short, computer) in [(false, false), (true, false), (false, true)] {
+                let (mut sim, caster, _, at) = shared_scene(profile, kind, 100);
+                let label = format!("{profile:?} {kind:?} short {short} computer {computer}");
+                if computer {
+                    sim.ai_seats.push(PlayerId(0));
+                }
+                let taken = profile.is_armada2() && !computer;
+                let away = Order::Move { units: vec![caster], to: pos(3000), queue: false, mode: None };
+                sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(away) }]);
+                let db = sim.content.clone().unwrap();
+                if short {
+                    sim.specials.set_energy(&sim.units, &db, caster, fixed(1));
+                } else {
+                    let until = sim.clock + 20;
+                    sim.specials.a1.seed_wait(caster, 0, until);
+                }
+                let out = sim.step(&[cast(0, caster, 0, at)]);
+                assert_eq!(rejected(&out), !taken, "{label}");
+                assert!(!helped(&sim, &out, caster), "{label}: no shot");
+                assert!(!sim.scripted.a1_special_pending(caster), "{label}: nothing waits");
+                assert_eq!(sim.unit(caster).unwrap().target.is_none(), taken, "{label}: the move was replaced");
+                assert_eq!(regular_weapon_held(&sim, caster), taken, "{label}: regularWeaponDelay");
+                sim.specials.set_energy(&sim.units, &db, caster, fixed(200));
+                assert!(!helps_within(&mut sim, caster, 40), "{label}: it does not fire later");
+            }
+        }
+    }
+}
+
+/// Ordered out of reach the craft closes in, ready or not, and fires on arrival if the weapon can by then; one still
+/// recharging or short of energy in reach spends the order without a shot.
+#[test]
+fn a_shared_special_ordered_out_of_reach_closes_in() {
+    for profile in A2_FAMILY {
+        for kind in SHARED_AIMED {
+            for (state, fires) in [("ready", true), ("cooling", true), ("cooling long", false), ("short", false), ("refilled", true)] {
+                let (mut sim, caster, _, at) = shared_scene(profile, kind, 700);
+                let label = format!("{profile:?} {kind:?} {state}");
+                let db = sim.content.clone().unwrap();
+                match state {
+                    "cooling" => { let until = sim.clock + 5; sim.specials.a1.seed_wait(caster, 0, until); }
+                    "cooling long" => { let until = sim.clock + 2000; sim.specials.a1.seed_wait(caster, 0, until); }
+                    "short" | "refilled" => { sim.specials.set_energy(&sim.units, &db, caster, fixed(1)); }
+                    _ => {}
+                }
+                assert!(!rejected(&sim.step(&[cast(0, caster, 0, at)])), "{label}");
+                assert!(sim.scripted.a1_special_pending(caster), "{label}: held");
+                if state == "refilled" {
+                    sim.specials.set_energy(&sim.units, &db, caster, fixed(200));
+                }
+                assert_eq!(helps_within(&mut sim, caster, 600), fires, "{label}");
+                assert!(!sim.scripted.a1_special_pending(caster), "{label}: over");
+                assert!(sim.unit(caster).unwrap().pos.x > fixed(400), "{label}: it closed in");
+            }
+        }
+    }
+}
+
+/// A shared special at a unit reaches as far as the family's own: both class radii count, and so does the height. The shot
+/// and the held order ask the same reach, so a ready one never hangs in it.
+#[test]
+fn a_shared_specials_shot_and_order_ask_the_same_reach() {
+    for profile in A2_FAMILY {
+        for kind in [sta_content::A1SpecialKind::EngineeringTeam, sta_content::A1SpecialKind::Gemini] {
+            let label = format!("{profile:?} {kind:?}");
+            // Beyond the range alone, within it and the radii: fired at once.
+            let (mut sim, caster, _, at) = shared_scene_with(profile, kind, 250, 40, "");
+            let out = sim.step(&[cast(0, caster, 0, at)]);
+            assert!(helped(&sim, &out, caster), "{label}: the radii count");
+            assert!(!sim.scripted.a1_special_pending(caster), "{label}: nothing waits");
+            // Within the range on the map plane, beyond it in height: closes in first.
+            let (mut sim, caster, target, at) = shared_scene(profile, kind, 150);
+            sim.units.get_mut(target).unwrap().pos.y = fixed(180);
+            let out = sim.step(&[cast(0, caster, 0, at)]);
+            assert!(!helped(&sim, &out, caster) && sim.scripted.a1_special_pending(caster), "{label}: the height counts");
+            assert!(helps_within(&mut sim, caster, 600), "{label}: closed in");
+            assert!(!sim.scripted.a1_special_pending(caster), "{label}: over");
+        }
+    }
+}
+
+/// The research is asked when the order is given: lost on the way, the shot still leaves, and the next order is refused.
+#[test]
+fn a_held_shared_special_fires_when_its_technology_is_lost_on_the_way() {
+    for profile in A2_FAMILY {
+        for kind in SHARED_AIMED {
+            let label = format!("{profile:?} {kind:?}");
+            let tree = "target.odf 0\nlaboratory.odf 0\nhelper.odf 1 laboratory.odf\n";
+            let (mut sim, caster, _, at) = shared_scene_with(profile, kind, 700, 0, tree);
+            let laboratory = spawn(&mut sim, "laboratory", 0, -300);
+            sim.step(&[cast(0, caster, 0, at)]);
+            assert!(sim.scripted.a1_special_pending(caster), "{label}: held");
+            assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Remove(laboratory)));
+            assert!(helps_within(&mut sim, caster, 600), "{label}: fired on arrival");
+            assert!(rejected(&sim.step(&[cast(0, caster, 0, at)])), "{label}: the next order");
+        }
+    }
+}
+
+/// With its weapons off the craft keeps the order, through a save, and fires when they are back; a stop, a move and the
+/// target's loss end it. A second order takes the place of the first: one shot, at the second target.
+#[test]
+fn a_waiting_shared_special_is_saved_and_ends_with_the_next_order() {
+    for profile in A2_FAMILY {
+        for kind in SHARED_AIMED {
+            for end in ["none", "stop", "move", "loss", "again"] {
+                if end == "loss" && kind == sta_content::A1SpecialKind::Stasis {
+                    continue; // aimed at a place
+                }
+                let (mut sim, caster, target, at) = shared_scene(profile, kind, 100);
+                let label = format!("{profile:?} {kind:?} {end}");
+                let other = spawn(&mut sim, "target", 0, -100);
+                sim.set_system_switch(caster, 1, true);
+                sim.step(&[]);
+                assert!(!rejected(&sim.step(&[cast(0, caster, 0, at)])), "{label}");
+                for _ in 0..20 {
+                    sim.step(&[]);
+                }
+                assert!(sim.scripted.a1_special_pending(caster), "{label}: waits");
+                let mut back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+                assert!(back.scripted.a1_special_pending(caster), "{label}: saved");
+                let second = if matches!(at, Target::Point(_)) { Target::Point(pos(-100)) } else { Target::Entity(other) };
+                let order = |o| Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(o) };
+                let commands = match end {
+                    "stop" => vec![order(Order::Stop { units: vec![caster] })],
+                    "move" => vec![order(Order::Move { units: vec![caster], to: pos(50), queue: false, mode: None })],
+                    "again" => vec![cast(0, caster, 0, second)],
+                    _ => vec![],
+                };
+                let stays = matches!(end, "none" | "again");
+                for sim in [&mut sim, &mut back] {
+                    if end == "loss" {
+                        sim.units.get_mut(target).unwrap().hull[0] = Fixed::ZERO;
+                    }
+                    sim.step(&commands);
+                    sim.step(&[]);
+                    assert_eq!(sim.scripted.a1_special_pending(caster), stays, "{label}");
+                    sim.set_system_switch(caster, 1, false);
+                    let mut aims = Vec::new();
+                    for _ in 0..40 {
+                        let out = sim.step(&[]);
+                        aims.extend(out.events.iter().filter_map(|e| match e {
+                            SimEvent::Fired { shooter, target, .. } if *shooter == caster => Some(*target),
+                            _ => None,
+                        }));
+                    }
+                    let expected = match end { "none" => vec![at], "again" => vec![second], _ => vec![] };
+                    assert_eq!(aims, expected, "{label}");
+                }
+                assert_eq!(sim.digest(), back.digest(), "{label}");
+            }
+        }
+    }
+}
+
+/// A craft closing in goes on when its target, an own craft, cloaks, and gives up when the target is no longer one it may
+/// help.
+#[test]
+fn a_shared_special_closing_in_follows_a_cloaking_friend_and_drops_a_lost_one() {
+    for profile in A2_FAMILY {
+        for kind in [sta_content::A1SpecialKind::EngineeringTeam, sta_content::A1SpecialKind::Gemini] {
+            let label = format!("{profile:?} {kind:?}");
+            let (mut sim, caster, target, at) = shared_scene(profile, kind, 700);
+            let veil = Order::Cloak { units: vec![target], on: true };
+            sim.step(&[cast(0, caster, 0, at), Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(veil) }]);
+            assert!(helps_within(&mut sim, caster, 600), "{label}: a cloaked friend");
+            assert!(sim.specials.cloak_state(target).is_some(), "{label}: it had cloaked");
+
+            let (mut sim, caster, target, at) = shared_scene(profile, kind, 700);
+            sim.step(&[cast(0, caster, 0, at)]);
+            assert!(sim.scripted.a1_special_pending(caster), "{label}: held");
+            sim.units.get_mut(target).unwrap().owner = PlayerId(1);
+            sim.step(&[]);
+            assert!(!sim.scripted.a1_special_pending(caster), "{label}: an enemy now");
+            assert!(!helps_within(&mut sim, caster, 300), "{label}");
+        }
+    }
+}
+
+/// A ready one fired in reach replaces the craft's orders as the family's own do (`needTarget` without `switchToAttack`: a
+/// stop). Native and Armada I leave the move alone. `regularWeaponDelay` holds the regular weapons in every game.
+#[test]
+fn a_fired_shared_special_takes_the_follow_up_of_its_keys() {
+    for profile in Profile::ALL {
+        for kind in SHARED_AIMED {
+            let (mut sim, caster, _, at) = shared_scene(profile, kind, 100);
+            let away = Order::Move { units: vec![caster], to: pos(3000), queue: false, mode: None };
+            sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(away) }]);
+            let out = sim.step(&[cast(0, caster, 0, at)]);
+            assert!(helped(&sim, &out, caster), "{profile:?} {kind:?}: fired");
+            assert_eq!(sim.unit(caster).unwrap().target.is_none(), profile.is_armada2(), "{profile:?} {kind:?}");
+            assert!(regular_weapon_held(&sim, caster), "{profile:?} {kind:?}: regularWeaponDelay");
+        }
+    }
+}
+
+/// The pick takes a target out of reach where the craft closes in on it.
+#[test]
+fn a_shared_special_may_be_aimed_out_of_reach_in_the_armada_two_family() {
+    for profile in Profile::ALL {
+        for kind in SHARED_AIMED {
+            for (x, near) in [(100, true), (700, false)] {
+                let (sim, caster, _, at) = shared_scene(profile, kind, x);
+                let taken = crate::specials::a1_special_target_ok(&sim.view(), sim.content().unwrap(), caster, 0, at);
+                assert_eq!(taken, near || profile.is_armada2(), "{profile:?} {kind:?} at {x}");
+            }
+        }
+    }
+}
+
 /// #1769: a held special closes in until the target is in reach in 3D (here above the caster's
 /// plane) and then fires; a snapshot taken while it closes in plays on to the same digest.
 #[test]
@@ -2975,11 +3491,13 @@ fn a_special_may_be_ordered_while_the_cloak_engages_and_only_a_cloak_enabled_one
             let cloak = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Cloak { units: vec![scout], on: true }) };
             sim.step(&[cloak]);
             let view = sim.view();
-            assert!(view.unit(scout).unwrap().flags.contains(crate::view::UnitFlags::WEAPONS_OFF), "{profile:?}: the hold");
+            // Roots' cloak holds the weapons only once it is full.
+            assert_eq!(view.unit(scout).unwrap().flags.contains(crate::view::UnitFlags::WEAPONS_OFF), profile != Profile::Fo4, "{profile:?}: the hold");
             assert!(super::a2_special_ready(&view, &db, scout, 1), "{profile:?} {cloak_enable:?}: while engaging");
             for _ in 0..31 { sim.step(&[]); }
             let view = sim.view();
-            assert!(view.unit(scout).unwrap().flags.contains(crate::view::UnitFlags::CLOAKED));
+            let flags = view.unit(scout).unwrap().flags;
+            assert!(flags.contains(crate::view::UnitFlags::CLOAKED) && flags.contains(crate::view::UnitFlags::WEAPONS_OFF), "{profile:?}: the full cloak's hold");
             assert_eq!(super::a2_special_ready(&view, &db, scout, 1), cloak_enable == Some(true), "{profile:?} {cloak_enable:?}: fully cloaked");
         }
     }
@@ -2990,15 +3508,15 @@ fn a_special_may_be_ordered_while_the_cloak_engages_and_only_a_cloak_enabled_one
 /// hook patch lists, static).
 #[test]
 fn the_computer_choice_takes_only_cloak_enabled_specials_in_every_cloak_state() {
-    for cloak_enable in [None, Some(true)] {
-        let (mut sim, db, scout, _) = cloak_and_spy(Profile::Sta2Classic, cloak_enable);
+    for (profile, cloak_enable) in [(Profile::Sta2Classic, None), (Profile::Sta2Classic, Some(true)), (Profile::Fo4, None), (Profile::Fo4, Some(true))] {
+        let (mut sim, db, scout, _) = cloak_and_spy(profile, cloak_enable);
         let def = db.unit(db.key("scout").unwrap()).unwrap();
         let spy = db.weapon(db.key("spy").unwrap()).unwrap();
         sim.step(&[]);
-        assert!(sim.ready_automatic_a2(&db, sim.unit(scout).unwrap(), def, spy, 1), "uncloaked");
+        assert!(sim.ready_automatic_a2(&db, sim.unit(scout).unwrap(), def, spy, 1), "{profile:?}: uncloaked");
         let cloak = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Cloak { units: vec![scout], on: true }) };
         sim.step(&[cloak]);
-        assert_eq!(sim.ready_automatic_a2(&db, sim.unit(scout).unwrap(), def, spy, 1), cloak_enable == Some(true), "engaging, {cloak_enable:?}");
+        assert_eq!(sim.ready_automatic_a2(&db, sim.unit(scout).unwrap(), def, spy, 1), cloak_enable == Some(true), "{profile:?}: engaging, {cloak_enable:?}");
     }
 }
 
@@ -3333,6 +3851,39 @@ fn an_invincible_craft_loses_crew_to_a_crew_drain_but_no_hull_to_a_hull_drain() 
         let u = sim.units.get(target).unwrap();
         assert_eq!(u.crew.unwrap()[0] < crew, crew_falls, "type {system}: crew");
         assert_eq!(u.hull[0], hull, "type {system}: hull");
+    }
+}
+
+/// A micro drain's target carries a view row while the drain runs, for its model; none once it is over.
+#[test]
+fn a_micro_drains_target_has_a_view_row_while_it_runs() {
+    use crate::specials::StatusKind;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut drain = special("drain", A2Effect::MicroDrain { system: 7, per_second: fixed(1) }, A2Target::Entity, false);
+        drain.a2_special.as_mut().unwrap().duration = 20;
+        let db = ContentDb::builder().profile(profile)
+            .unit(ship("caster", &["drain"])).unit(ship("target", &[])).weapon(drain)
+            .build().unwrap();
+        let weapon = db.key("drain").unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 50);
+        let rows = |sim: &Sim| -> Vec<(EntityId, StatusKind)> {
+            sim.view().a1_specials.statuses.iter().filter(|s| matches!(s.kind, StatusKind::Held { .. })).map(|s| (s.unit, s.kind)).collect()
+        };
+        assert!(rows(&sim).is_empty(), "{profile:?}");
+        sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+        let mut listed = 0;
+        for _ in 0..60 {
+            sim.step(&[]);
+            let now = rows(&sim);
+            if !now.is_empty() {
+                assert_eq!(now, [(target, StatusKind::Held { weapon, source: caster })], "{profile:?}");
+                listed += 1;
+            }
+        }
+        assert!((10..=20).contains(&listed), "{profile:?}: {listed} ticks");
+        assert!(rows(&sim).is_empty(), "{profile:?}: the drain is over");
     }
 }
 
@@ -3929,6 +4480,36 @@ fn a_hook_weapon_the_team_cannot_pay_names_its_lack() {
     }
 }
 
+/// A hook weapon costs its team the authored resources times the team's cost factor, not truncated, and asks for no more
+/// than that.
+#[test]
+fn a_hook_weapon_costs_its_team_the_cost_factor() {
+    use sta_content::def::{FleetSpecial, FleetSpecialKind};
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let ability = FleetSpecial { kind: FleetSpecialKind::Repair, cost: [fixed(5), Fixed::ZERO, fixed(8), Fixed::ZERO], crew_cost: fixed(3) };
+        let db = ContentDb::builder().profile(profile).features(profile.features()).unit(ship("caster", &["mend"]))
+            .weapon(special("mend", A2Effect::FleetOps(ability), A2Target::Immediate, false)).build().unwrap();
+        // The price is 2.5 dilithium and 4 metal. Half a unit of dilithium may miss in the 4.x hooks
+        // ([`crate::production::rules::PriceTest::of_weapon`]); paying then leaves none.
+        let cases: &[(i32, Option<f64>)] = match profile {
+            Profile::Fo3 => &[(2, None), (3, Some(0.5))],
+            _ => &[(1, None), (2, Some(0.0)), (3, Some(0.5))],
+        };
+        for &(dilithium, left) in cases {
+            let paid = left.is_some();
+            let mut sim = setup(db.clone());
+            sim.economy.set_ai_cost(vec![(PlayerId(0), 0.5f32.to_bits())]);
+            let caster = spawn(&mut sim, "caster", 0, 0);
+            sim.economy.set_stock(PlayerId(0), [dilithium, 0, 4, 0].map(fixed));
+            sim.economy.edit_team_crew(PlayerId(0), fixed(10));
+            sim.step(&[cast(0, caster, 0, Target::None)]);
+            let left = left.map_or([f64::from(dilithium), 0.0, 4.0, 0.0], |d| [d, 0.0, 0.0, 0.0]);
+            assert_eq!(sim.economy.stock_of(PlayerId(0)), left.map(Fixed::from_f64), "{profile:?} {dilithium}");
+            assert_eq!(sim.economy.crew_of(PlayerId(0)), Some(fixed(if paid { 7 } else { 10 })), "{profile:?}: the crew is not scaled");
+        }
+    }
+}
+
 /// A ram strikes as soon as its target is in the weapon's reach, the `range` and both class radii, as any other
 /// special does (read from the hooks, static): not when the hulls touch.
 #[test]
@@ -4002,11 +4583,11 @@ fn a_ready_drive_out_of_reach_closes_in_and_jumps() {
     }
 }
 
-/// A timed hull drain on a craft that cannot die stops at a tenth of its maximum, in the whole Armada II
-/// family.
+/// A timed hull drain on a craft that cannot die stops at a tenth of its maximum, and lifts a lower hull there, in the
+/// whole Armada II family.
 #[test]
 fn a_hull_drain_leaves_a_craft_that_cannot_die_a_tenth_of_its_hull() {
-    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+    for (profile, below) in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4].into_iter().flat_map(|p| [(p, false), (p, true)]) {
         let drain = special("drain", A2Effect::MicroDrain { system: 10, per_second: fixed(40) }, A2Target::Entity, false);
         let db = ContentDb::builder().profile(profile)
             .unit(ship("caster", &["drain"])).unit(ship("target", &[])).weapon(drain)
@@ -4017,13 +4598,13 @@ fn a_hull_drain_leaves_a_craft_that_cannot_die_a_tenth_of_its_hull() {
         sim.step(&[script_edit(Edit::Immortal(target, true))]);
         let hull = &mut sim.units.get_mut(target).unwrap().hull;
         let floor = hull[1] / fixed(10);
-        hull[0] = floor + Fixed::ONE;
+        hull[0] = if below { floor / fixed(2) } else { floor + Fixed::ONE };
         sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
         for _ in 0..6 {
             sim.step(&[]);
         }
         let left = sim.units.get(target).unwrap().hull[0];
-        assert!(left >= floor && left < floor + Fixed::ONE, "{profile:?}: {left:?} of {floor:?}");
+        assert!(left >= floor && left < floor + Fixed::ONE, "{profile:?}, below {below}: {left:?} of {floor:?}");
     }
 }
 
@@ -4208,5 +4789,102 @@ fn a_special_cast_at_a_point_never_misses() {
             sim.step(&[]);
         }
         assert!(sim.units.get(caster).unwrap().pos.x > fixed(100), "{profile:?}");
+    }
+}
+
+/// A technology assimilation beam takes the first `assimilatable` special in mount order, one that is available to the
+/// target and the caster lacks, as a computer player's score for it reckons (Armada II family).
+#[test]
+fn the_tech_beam_takes_the_first_weapon_available_to_its_target() {
+    use sta_content::stock_special::{Beam, StockSpecial};
+    let pods = ["pod_a", "pod_b", "pod_c", "pod_d"];
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for first in 0..pods.len() {
+            for listed in [true, false] {
+                let mounts: Vec<&str> = (0..pods.len()).map(|i| pods[(first + i) % pods.len()]).collect();
+                let beam = special("copy_beam", A2Effect::Stock(StockSpecial::Beam {
+                    effect: Beam::TechAssimilation { time: 2 }, drain: Fixed::ZERO, reach: fixed(200),
+                }), A2Target::Entity, false);
+                let mut cube = ship("carrier", &["copy_beam"]);
+                cube.stats.max_extra_weapons = Some(1);
+                let mut builder = ContentDb::builder().profile(profile).unit(cube).unit(ship("target", &mounts)).weapon(beam);
+                for name in pods {
+                    let mut pod = special(name, A2Effect::Damage, A2Target::Entity, false);
+                    pod.assimilatable = Some("pod".into());
+                    builder = builder.weapon(pod);
+                }
+                // The first mount waits for a laboratory nobody has, unless `listed`.
+                let tree: String = std::iter::once("copy_beam.odf 0\n".to_owned())
+                    .chain(mounts.iter().enumerate().map(|(i, name)| {
+                        if i == 0 && !listed { format!("{name}.odf 1 laboratory.odf\n") } else { format!("{name}.odf 0\n") }
+                    })).collect();
+                let db = builder.unit(ship("laboratory", &[])).build().unwrap().with_tech_tree(sta_content::TechTree::parse("fixture.tt", &tree).0);
+                let mut sim = setup(db);
+                let carrier = spawn(&mut sim, "carrier", 0, 0);
+                let target = spawn(&mut sim, "target", 1, 50);
+                sim.step(&[cast(0, carrier, 0, Target::Entity(target))]);
+                for _ in 0..4 { sim.step(&[]); }
+                let taken = sim.content.as_ref().unwrap().key(mounts[usize::from(!listed)]).unwrap();
+                assert_eq!(sim.view().a1_specials.assimilated, [(carrier, taken)], "{profile:?} {mounts:?} listed {listed}");
+            }
+        }
+    }
+}
+
+/// A shield-sharing technology weapon has something to hand on only while an own craft with room lacks a weapon the
+/// donor took.
+#[test]
+fn technology_is_shared_only_with_a_craft_that_lacks_it() {
+    use sta_content::stock_special::{Beam, StockSpecial};
+    let beam = special("copy_beam", A2Effect::Stock(StockSpecial::Beam {
+        effect: Beam::TechAssimilation { time: 2 }, drain: Fixed::ZERO, reach: fixed(200),
+    }), A2Target::Entity, false);
+    let mut pod = special("pod", A2Effect::Damage, A2Target::Entity, false);
+    pod.assimilatable = Some("pod".into());
+    let mut cube = ship("carrier", &["copy_beam"]);
+    cube.stats.max_extra_weapons = Some(1);
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(cube).unit(ship("target", &["pod"])).weapon(beam).weapon(pod).build().unwrap();
+    let mut sim = setup(db);
+    let donor = spawn(&mut sim, "carrier", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 50);
+    let shares = |sim: &Sim| sim.shares_technology(sim.content.as_deref().unwrap(), PlayerId(0), donor);
+    spawn(&mut sim, "target", 0, -100);
+    assert!(!shares(&sim), "nothing taken yet");
+    sim.step(&[cast(0, donor, 0, Target::Entity(target))]);
+    for _ in 0..4 { sim.step(&[]); }
+    assert!(!shares(&sim), "no other craft has room");
+    let other = spawn(&mut sim, "carrier", 0, -50);
+    assert!(shares(&sim));
+    sim.step(&[cast(0, other, 0, Target::Entity(target))]);
+    for _ in 0..4 { sim.step(&[]); }
+    assert!(!shares(&sim), "the other one has it by now");
+}
+
+/// A repulsion field pushes a craft and hurts it; in the Armada II family it does nothing at all to a station. Before:
+/// it did its damage there. Armada I and Native keep that.
+#[test]
+fn a_repulsion_field_leaves_a_station_alone() {
+    use sta_content::stock_special::StockSpecial;
+    for profile in Profile::ALL {
+        let mut field = special("field", A2Effect::Stock(StockSpecial::Repulsion { force: fixed(60), cone_cos: None }), A2Target::Entity, true);
+        field.damage = fixed(20);
+        let mut station = ship("station", &[]);
+        station.class = sta_content::ClassLabel("starbase".into());
+        let db = ContentDb::builder().profile(profile)
+            .unit(ship("caster", &["field"])).unit(ship("target", &[])).unit(station).weapon(field).build().unwrap();
+        for (name, reached) in [("target", true), ("station", !A2_FAMILY.contains(&profile))] {
+            let mut sim = setup(db.clone());
+            let caster = spawn(&mut sim, "caster", 0, 0);
+            let target = spawn(&mut sim, name, 1, 100);
+            let mut hits = 0;
+            for tick in 0..30 {
+                let order = cast(0, caster, 0, Target::Entity(target));
+                let out = sim.step(if tick == 0 { std::slice::from_ref(&order) } else { &[] });
+                hits += out.events.iter().filter(|e| matches!(e, SimEvent::Hit { target: hit, .. } if *hit == target)).count();
+            }
+            assert_eq!(hits, usize::from(reached), "{profile:?} {name}");
+            assert_eq!(sim.unit(target).unwrap().pos.x > fixed(100), name == "target", "{profile:?} {name}: pushed");
+        }
     }
 }

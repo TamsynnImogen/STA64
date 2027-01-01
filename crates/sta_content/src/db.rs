@@ -51,7 +51,7 @@ pub struct ContentDb {
     /// What may be built given what is owned (CON-06); `None` allows
     /// everything, as the fakes do.
     tech: Option<Arc<TechTree>>,
-    instant_action: Arc<BTreeMap<String, crate::aip::InstantActionPlan>>,
+    instant_action: Arc<BTreeMap<String, crate::Aip>>,
     /// The Armada II family's base plan, laid under every plan file by the computer player
     /// (host-side only: not digested).
     base_plan: Option<Arc<crate::Aip>>,
@@ -96,7 +96,7 @@ pub struct ContentDb {
     /// Explosion definitions the units name and the `ART_CFG.h` chunk settings (#1153).
     /// Presentation only: never in the digest.
     explosions: Arc<crate::ExplosionTable>,
-    /// The explosion keys the sim reads (`createObject`, `blameTheExploder`), digested
+    /// The explosion keys the sim reads (`createObject`, the blame keys, a `fireball`'s shockwave), digested
     /// (`explosion_object`).
     sim_explosions: Arc<crate::explosion_object::SimExplosions>,
     /// The mounted layers' names, top first: informational (D10), recorded
@@ -114,7 +114,10 @@ impl ContentDb {
 
     /// The initial Instant Action build plan mounted for this race, if any.
     pub fn instant_action_aip(&self, race: &str) -> Option<&crate::Aip> {
-        self.instant_action_plan(race).map(|plan| &plan.aip)
+        self.instant_action.get(race).or_else(|| {
+            race.bytes().any(|b| b.is_ascii_uppercase()).then(|| race.to_ascii_lowercase())
+                .and_then(|name| self.instant_action.get(&name))
+        })
     }
 
     /// The Armada II family's base plan: the engines lay it under every plan file and load it into
@@ -158,17 +161,6 @@ impl ContentDb {
     pub fn reads_threat_peak(&self) -> bool {
         self.profile.is_armada2() && self.weapons().any(|w| w.base.targets.ai_location == Some(true)
             && w.a1_special.is_some_and(|s| s.kind == crate::A1SpecialKind::Stasis))
-    }
-
-    pub(crate) fn instant_action_skips_tech(&self, race: &str, odf: &str) -> bool {
-        self.instant_action_plan(race).is_some_and(|plan| plan.unchecked.contains(odf))
-    }
-
-    fn instant_action_plan(&self, race: &str) -> Option<&crate::aip::InstantActionPlan> {
-        self.instant_action.get(race).or_else(|| {
-            race.bytes().any(|b| b.is_ascii_uppercase()).then(|| race.to_ascii_lowercase())
-                .and_then(|name| self.instant_action.get(&name))
-        })
     }
 
     /// The group-movement rules of this content's profile (CON-59, ADR 0011 G12).
@@ -250,11 +242,11 @@ impl ContentDb {
         self
     }
 
-    /// This database with `aip` as `race`'s Instant Action plan, as the mounted plan file would give it
-    /// (its build list is not marked as unchecked), with the digest recomputed.
+    /// This database with `aip` as `race`'s Instant Action plan, as the mounted plan file would give it,
+    /// with the digest recomputed.
     pub fn with_instant_action_aip(mut self, race: &str, aip: crate::Aip) -> Self {
         let mut plans = (*self.instant_action).clone();
-        plans.insert(race.to_owned(), crate::aip::InstantActionPlan { aip, unchecked: Default::default() });
+        plans.insert(race.to_owned(), aip);
         self.instant_action = Arc::new(plans);
         self.digest = digest_of(&self);
         self
@@ -1409,6 +1401,24 @@ impl ContentDb {
         self.sim_explosions.exploder_blamed.contains(&crate::odf::stem(explosion))
     }
 
+    /// Whether the kills of the ring of explosion `explosion`, a `selfDestruct`, are the exploding craft's last
+    /// attacker's unless it sets `blameTheExploder` (the Armada II family; read from the executables, static).
+    pub fn explosion_blames_attacker(&self, explosion: &str) -> bool {
+        self.sim_explosions.attacker_blamed.contains(&crate::odf::stem(explosion))
+    }
+
+    /// The shockwave the death explosion of `unit` starts, if it has one that hurts (the Armada II family).
+    pub fn death_ring(&self, unit: &UnitDef) -> Option<&crate::DeathRing> {
+        self.sim_explosions.death_rings.get(&crate::odf::stem(unit.fx.explosion.as_deref()?))
+    }
+
+    /// This database with these death shockwaves by `fireball` name, for content built in code; digested.
+    pub fn with_death_rings<'a>(self, rings: impl IntoIterator<Item = (&'a str, crate::DeathRing)>) -> ContentDb {
+        let mut keys = (*self.sim_explosions).clone();
+        keys.death_rings = rings.into_iter().map(|(name, ring)| (crate::odf::stem(name), ring)).collect();
+        self.with_sim_explosions(keys)
+    }
+
     /// This database with these sim explosion keys, digested (D10).
     pub(crate) fn with_sim_explosions(mut self, keys: crate::explosion_object::SimExplosions) -> ContentDb {
         if keys != crate::explosion_object::SimExplosions::default() {
@@ -1670,7 +1680,8 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     // whether the sim reads it (then it is digested below) or not.
     // `transport` (SIM-46 P0): the sim reads `transporter`, `boardingPartyStrength`,
     // `disableShieldsOnTransport` and `shieldDelay` (SIM-69), digested below when
-    // set; `has_crew`, `assault`, `weldingAnimSpeed`, `eventTransport` are not read yet.
+    // set, and `assault` in the Armada II family (`sim_fields`); `has_crew`,
+    // `weldingAnimSpeed`, `eventTransport` are not read yet.
     // `holds` is not digested on its own: it follows from the profile and the digested
     // `max_dilithium` and `max_<slot>` fields.
     let UnitDef {
@@ -1678,9 +1689,9 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         a1_base_officers: _, a1_officer_upgrade_gain: _, trade_station: _, trade_cargo_capacity: _, ferengi_role: _, attack_modes_off: _, combat_orders_refused: _, controller: _, orders_refused: _,
         planet_colonizable: _, planet_civilian_population_modifier: _, planet_max_population: _, cleansing_weapon: _, weapon_for_ships: _, can_have_orbital_station: _, fleet_cap: _, required_allied_race: _, buildable_by_owner_race_only: _, orbit_time: _, a1_borg: _, a1_combat_dynamics: _, a1_attack_paths: _, station_mining: _, node_income: _, race: _,
         model: _, scale: _, movement: _, movement_control: _, hull: _, self_destruct_blast: _, wreckage: _, shields: _, shield_facings: _, shields_as_armour: _, initial_hull: _, initial_shields: _,
-        crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, turret_mounts: _, native_muzzles: _, mine_aim: _, hit_hardpoints: _, torpedo_origins: _, a1_beam_hardpoints: _, shield_geometry: _, build: _, launch: _, launch_rise: _, sphere_centre_height: _, build_radius: _, radius: _, sphere_radius: _,
+        crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, turret_mounts: _, native_muzzles: _, mine_aim: _, hit_hardpoints: _, torpedo_origins: _, a1_beam_hardpoints: _, shield_geometry: _, build: _, launch: _, launch_rise: _, dock_rise: _, always_recompute_rally: _, sphere_centre_height: _, build_radius: _, radius: _, sphere_radius: _,
         free_unit: _, dock: _, transwarp_gate: _, is_transwarp_gate: _, wormhole_transit: _, sounds: _, fx: _, special_energy_max: _, special_energy_rate: _, miner: _, miner_off: _, mining_resources: _,
-        max_dilithium: _, max_latinum: _, max_metal: _, max_biomatter: _, holds: _, mining_rate: _, transfer_rate: _, freight_transfer: _, freight_conversion: _, latinum_freighter: _, mine_array: _, destroyed_cost: _, resource: _, features: _,
+        max_dilithium: _, max_latinum: _, max_metal: _, max_biomatter: _, holds: _, mining_rate: _, transfer_rate: _, freight_transfer: _, personnel_transfer: _, freight_conversion: _, latinum_freighter: _, mine_array: _, destroyed_cost: _, resource: _, features: _,
         confinement: _, nebula_pathing: _, nebula_effects: _, black_hole: _, special_hazard: _, skip_craft_separation: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, freighter_size: _, life: _, auto_expire: _, a1_infinite_moon: _, scout: _,
         crew_gain: _, transport: _, sane_crew_loss: _, system_hit_points: _, shield_generator_absent: _, systems_absent: _, casualty: _, repair: _, repair_attachment: _, repair_bounds: _, research_slots: _, research_build: _, research_station_upgrade: _, system_upgrade: _, stats: _, raw: _,
     } = u;
@@ -2412,6 +2423,9 @@ fn replace_text(r: &crate::lifecycle::ReplaceDef, profile: Profile, era: Content
         if !options.transfer_extra_weapons {
             c.flag("drop_extra_weapons", true);
         }
+        if options.clears_footprint {
+            c.flag("clears_footprint", true);
+        }
     }
     group(&mut c)
 }
@@ -2427,13 +2441,15 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     // Every field, as in `unit_text`.
     let WeaponDef {
         legacy_fire_arcs: _, // The owning unit's hardpoint digest records the effective gate.
+        arc: _, // Below, under the Fleet Operations hooks, which can give a craft the weapon in play.
         rear_arc: _, // Below, only when set, so other weapons keep their digest.
         rear_arc_event: _, // Digested through `rear_arc`.
         endless_mining_beam: _, // Below, only when set (the sim reads it), as `cloak_keeps_shields`.
+        mining_lump: _, // The same.
         key: _, odf: _, class: _, launcher: _, kind: _, range: _, damage: _, refire: _, shot_speed: _, ammunition_cost: _, resupply_filter: _, custom_arc: _, damage_controls: _,
         duration: _, fire_sound: _, fx: _, shot_scale: _, look: _, effect_ticks: _, energy_drain: _, energy_cost: _, shot_energy: _, recharge_need: _, a1_special: _, a2_special: _, ordnance_effect: _, federation: _, stock_object: _, stock_secondary: _, assimilatable: _,
         disable_weapons: _, decloak_on_hit: _, cloak_when_built: _, cloak_keeps_shields: _, initial_shot_delay_modifier: _, a1_utritium_scale: _, special_wave: _, // Presentation only (#1989).
-        ignore_shot_delay_effects: _, ordnance_defence: _, ordnance_name: _, valid_targets: _, cannon_cycle: _, cannon_targets: _, a1_area_cannon: _, area_launcher: _, area_volley: _, probe: _, fleet_policy: _, ground_ordnance: _, replacement_keeps_log: _, replacement_log_creation: _, hull_impact: _, shield_impact: _, uni_ordnance: _, unordered_regeneration: _, fleet_cloak: _, fleet_cloak_reveal: _, effect_icon: _, preserve_status: _, status_match: _, activate_on_team_change: _, toggle: _, starts_toggled_on: _, always_deduct_values: _, multi_ship: _, crew_loss: _, damage_variance: _, resource: _, replace: _, colonize: _, colonize_beam: _, base: _, sounds: _, features: _, raw: _,
+        ignore_shot_delay_effects: _, ordnance_defence: _, ordnance_name: _, valid_targets: _, cannon_cycle: _, cannon_targets: _, a1_area_cannon: _, area_launcher: _, area_volley: _, probe: _, fleet_policy: _, ground_ordnance: _, replacement_keeps_log: _, replacement_log_creation: _, hull_impact: _, shield_impact: _, uni_ordnance: _, drones: _, unordered_regeneration: _, fleet_cloak: _, fleet_cloak_reveal: _, effect_icon: _, preserve_status: _, status_match: _, activate_on_team_change: _, toggle: _, starts_toggled_on: _, always_deduct_values: _, multi_ship: _, crew_loss: _, damage_variance: _, resource: _, replace: _, colonize: _, colonize_beam: _, base: _, sounds: _, features: _, raw: _,
     } = w;
     // `base` (CON-54): only the keys a sim rule reads are digested, and only for a
     // weapon whose switch for that rule is on (SIM-73, below); the rest is typed only.
@@ -2443,6 +2459,9 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     }
     if w.rear_arc {
         c.flag("rear_arc", true);
+    }
+    if era == ContentEra::Current && db.profile.has_fo_hook() && let Some(arc) = w.arc {
+        c.list("arc", [arc.dir.0, arc.dir.1, arc.min_dot].map(fixed_text));
     }
     if let Some(rate) = w.unordered_regeneration {
         c.fixed("unordered_regeneration", rate);
@@ -2524,6 +2543,9 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     // Only when set, so content whose mining beams have a `lifeSpan` keeps its digest.
     if w.endless_mining_beam {
         c.flag("endless_mining_beam", true);
+    }
+    if let Some(lump) = w.mining_lump {
+        c.fixed("mining_lump", lump);
     }
     // SIM-29, SIM-39: only when set, so content without the keys keeps its digest.
     if w.activate_on_team_change {
@@ -3105,13 +3127,6 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
         }
     }
     out.push(DigestEntry::new("content:tech-tree", if db.tech.is_some() { "gated" } else { "none" }));
-    if era >= ContentEra::PreStockArtillery && db.tech.is_some() {
-        for (race, plan) in db.instant_action.iter().filter(|(_, plan)| !plan.unchecked.is_empty()) {
-            let mut entry = Canon::new();
-            entry.list("units", plan.unchecked.iter().map(|unit| quoted(unit)));
-            out.push(DigestEntry::new(digest::key("ai:unchecked-tech:", race), entry.finish()));
-        }
-    }
     // Only for explosions that set these keys, so every other content keeps its digest.
     for (explosion, unit) in db.sim_explosions.objects.iter().filter(|_| era == ContentEra::Current) {
         let unit = db.name(*unit).unwrap_or("-");
@@ -3119,6 +3134,15 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
     }
     for explosion in db.sim_explosions.exploder_blamed.iter().filter(|_| era == ContentEra::Current) {
         out.push(DigestEntry::new(digest::key("explosion-blames-exploder:", explosion), "on"));
+    }
+    for explosion in db.sim_explosions.attacker_blamed.iter().filter(|_| era == ContentEra::Current) {
+        out.push(DigestEntry::new(digest::key("explosion-blames-attacker:", explosion), "on"));
+    }
+    for (explosion, ring) in db.sim_explosions.death_rings.iter().filter(|_| era == ContentEra::Current) {
+        let mut rule = Canon::new();
+        blast_canon(&mut rule, &ring.blast);
+        rule.fixed("delay", ring.delay).fixed("minimum", ring.minimum);
+        out.push(DigestEntry::new(digest::key("explosion-death-ring:", explosion), rule.finish()));
     }
     out.push(DigestEntry::new("resources:slots", format!("[{}]", crate::resources::KEYS.join(","))));
     out.push(DigestEntry::new("resources:aliases", db.resources.aliases_text()));
@@ -3177,6 +3201,11 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                 // The grid snap of the build site (the freighterSize it reads is digested on its own).
                 if era == ContentEra::Current && u.footprint_aligned(db.profile) {
                     out.push(DigestEntry::new(digest::key("station-footprint-aligned:", name), "1".to_owned()));
+                }
+                // Only the refusal of a site is a rule of the match; the colour of the ghost is not.
+                if era == ContentEra::Current && let Some(rule) = u.beneficial_build(db.profile).filter(|rule| rule.force) {
+                    out.push(DigestEntry::new(digest::key("station-beneficial-build:", name),
+                        Canon::new().list("classes", rule.classes).fixed("radius", rule.radius).flag("invert", rule.invert).finish()));
                 }
                 let vector = |v: sta_core::Vec3| format!("[{},{},{}]", fixed_text(v.x), fixed_text(v.y), fixed_text(v.z));
                 if era >= ContentEra::PreA1BeamHardpoints && db.profile == Profile::Sta1Classic && !u.a1_attack_paths.is_empty() {
@@ -3392,11 +3421,14 @@ fn blast_canon(rule: &mut Canon, blast: &crate::SelfDestructBlast) {
     if blast.variance > Fixed::ZERO {
         rule.fixed("variance", blast.variance);
     }
-    if blast.crew_loss != crate::OrdnanceCrewLoss::default() {
-        let law = blast.crew_loss;
+    crew_and_rows(rule, blast.crew_loss, blast.rows.as_deref());
+}
+
+fn crew_and_rows(rule: &mut Canon, law: crate::OrdnanceCrewLoss, rows: Option<&crate::def::BlastRows>) {
+    if law != crate::OrdnanceCrewLoss::default() {
         rule.fixed("crew_threshold", law.threshold).fixed("shield_crew", law.shield).fixed("hull_crew", law.hull);
     }
-    if let Some(rows) = blast.rows.as_deref() {
+    if let Some(rows) = rows {
         for (key, table) in [
             ("damage_rows", &rows.damage),
             ("variance_rows", &rows.variance),
@@ -3440,11 +3472,11 @@ mod tests {
         }
     }
 
-    /// The replacement's computer-player tech skip follows the plan the seat holds during the
-    /// match, which its computer player reports to the sim (`sta_sim` replacement), so a race's
-    /// Instant Action plan does not move the digest for it.
+    /// A computer player's tech skip, for builds and replacements, follows the plan the seat holds
+    /// during the match, which its computer player reports to the sim, so a race's Instant Action
+    /// plan does not move the digest for it.
     #[test]
-    fn the_race_plans_tech_switch_is_not_digested_for_the_replacement() {
+    fn the_race_plans_tech_switch_is_not_digested() {
         let tree = || crate::TechTree::parse("tree.xml", "<techtree></techtree>").0;
         let plan = |check: i32| crate::Aip::parse("plan.aip", &format!("int checkTechnologyAvailable = {check};\n")).0;
         for profile in [Profile::Fo4, Profile::FleetOps4] {

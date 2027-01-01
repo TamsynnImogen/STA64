@@ -58,7 +58,7 @@ pub(in crate::api) const LOOP: i64 = 2;
 /// The `AiCommand` STOP of Armada II.
 const CMD_STOP: i64 = 3;
 
-/// Path types set by script (`SetPathType`, `Patrol`), by exact path name. One table for the
+/// Path types by exact path name: the loops the map marks, then what the script sets (`SetPathType`, `Patrol`). One table for the
 /// mission, shared by the `A1` and `A2` bindings, as the engine keeps the type on the path.
 #[derive(Clone, Default)]
 pub(in crate::api) struct PathTypes(Rc<RefCell<BTreeMap<String, i64>>>);
@@ -131,7 +131,10 @@ fn flag_id(p: &P) -> Option<u32> {
 
 pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
     let env = Env { ctx: ctx.clone() };
-    PathTypes::of(lua);
+    let types = PathTypes::of(lua);
+    for path in &ctx.borrow().looped_paths {
+        types.set(path, LOOP);
+    }
 
     // Accepted and ignored on purpose (module docs).
     table.set("ClearFog", def(lua, &env, "ClearFog", &[""], |_, _, _, _| nothing())?)?;
@@ -219,9 +222,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             let Some(key) = c.content.as_ref().and_then(|db| db.key(stem(text(&a[1])))) else {
                 return Ok(Value::Integer(0));
             };
-            let queued = spawn::queue_replacement(&mut c, key, id).map_err(mlua::Error::runtime)?;
-            spawn::note_removed(&mut c, id);
-            queued
+            spawn::queue_replacement(&mut c, key, id).map_err(mlua::Error::runtime)?
         };
         let crate::api::entity_ref::EntityRef::Spawn(handle) = queued else {
             return Err(mlua::Error::runtime("A2.ReplaceObject: spawn was not queued"));

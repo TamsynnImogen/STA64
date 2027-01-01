@@ -20,6 +20,12 @@ fn each_engine_runs_its_own_planner() {
 fn the_hooks_and_roots_change_the_strategic_planner() {
     assert_eq!(games(has_the_hooks_planner_changes), [Fo4, FleetOps4, Fo3]);
     assert_eq!(games(|p| Tuning::of(p) == Tuning::Roots), [Fo4]);
+    assert_eq!(games(scuttles_the_unfit), [FleetOps4, Fo3, Sta2Classic]);
+}
+
+#[test]
+fn the_armada_two_family_takes_its_freighters_from_the_build_list() {
+    assert_eq!(games(lists_its_freighters), [Fo4, FleetOps4, Fo3, Sta2Classic]);
 }
 
 #[test]

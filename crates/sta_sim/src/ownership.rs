@@ -7,6 +7,7 @@
 use sta_core::{EntityId, Fixed, PlayerId};
 
 use crate::Sim;
+use crate::production::rules::LostJobs;
 use crate::view::UnitFlags;
 use crate::world::{EntityKind, NEUTRAL};
 
@@ -101,6 +102,10 @@ impl Sim {
             let mut take: [Fixed; crate::economy::RESOURCES] = self.economy.stock_of(to).try_into().expect("fixed stock slots");
             give[slot] = source - amount;
             take[slot] = received;
+            // What does not fit into the other team's store is lost.
+            if let Some(db) = self.content.as_deref() {
+                take = self.economy.within_store(db, to, take);
+            }
             self.economy.set_stock(from, give);
             self.economy.set_stock(to, take);
         }
@@ -222,17 +227,25 @@ impl Sim {
         true
     }
 
-    /// The unit left its side for `to`: its pods go with it, and both leave the old side's business.
+    /// Whether the paid jobs of `producer` are refunded in the case `rule` is about.
+    pub(crate) fn gives_jobs_back(&self, producer: EntityId, rule: fn(sta_content::Profile) -> LostJobs) -> bool {
+        let Some(db) = self.content.as_deref() else { return true };
+        let class = self.units.get(producer).and_then(|unit| db.unit(unit.def));
+        class.is_none_or(|class| rule(db.profile()).gives_back(db.unit_features(class).pay_on_queue))
+    }
+
+    /// The unit left its side for `to`: its pods go with it (but those that outlive a station), and both leave the old
+    /// side's business.
     pub(crate) fn part_with_old_side(&mut self, id: EntityId, to: PlayerId) {
         self.leave_old_side(id);
-        for pod in self.production.transfer_research_pods(&mut self.units, id, to) {
+        for pod in self.production.transfer_research_pods(self.content.as_deref(), &mut self.units, id, to) {
             self.leave_old_side(pod);
             self.settle_perceived_owner(pod);
         }
     }
 
     /// Ends what ties a unit to others of the side it leaves: docks, trade routes, resupply, repairs,
-    /// recycling, crew transports, recrewing and colonizing. A saved match is refused where one of them joins
+    /// recycling, crew transports, recrewing, colonizing and what it carries through a gate. A saved match is refused where one of them joins
     /// two sides.
     fn leave_old_side(&mut self, id: EntityId) {
         self.weapons.ammunition.forget_markers(id);
@@ -244,6 +257,9 @@ impl Sim {
         self.repairs.remove_entity(id);
         self.recycles.remove_entity(id);
         self.colonies_craft_transferred(id);
+        // The order it carried to a gate was its old side's, and so is the ward it waits for beyond one.
+        self.wormhole_transit.drop_post(id);
+        self.wormhole_transit.ahead.remove(&id);
     }
 
     /// A2FOODFVariants only exchanges live vessel classes of the same

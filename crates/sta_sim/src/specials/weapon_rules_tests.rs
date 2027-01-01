@@ -62,6 +62,14 @@ fn each_game_gets_its_running_specials() {
 }
 
 #[test]
-fn a_ring_credits_its_kill_by_the_explosion_in_the_armada_2_family() {
-    assert_eq!(games(|p| crate::specials::rules::ring_hits(p).kill_credit_by_the_explosion), ARMADA_2_FAMILY);
+fn an_explosions_kill_goes_by_blame_in_the_armada_2_family() {
+    assert_eq!(games(|p| crate::combat::rules::explosion_credit(p).goes_by_blame), ARMADA_2_FAMILY);
+}
+
+#[test]
+fn fields_and_storms_follow_each_game() {
+    use crate::specials::rules::{a_new_storm_closes_others, every_storm_runs_its_life, repulsion_field_damages_stations};
+    assert_eq!(games(|p| !repulsion_field_damages_stations(p)), ARMADA_2_FAMILY);
+    assert_eq!(games(|p| !every_storm_runs_its_life(p)), [Sta1Classic]);
+    assert_eq!(games(|p| !a_new_storm_closes_others(p)), [Sta1Classic]);
 }

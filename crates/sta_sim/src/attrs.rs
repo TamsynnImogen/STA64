@@ -107,6 +107,10 @@ pub struct AttrsView {
     /// each tick (`Sim::held_system_rows`); not saved.
     #[serde(default)]
     pub held_systems: Vec<(EntityId, u8)>,
+    /// The damaged systems their crew, a yard or a repair ship is mending (bits as in `held_systems`), ascending id;
+    /// units with none are not listed. Derived each tick (`Sim::mending_system_rows`); not saved.
+    #[serde(default)]
+    pub mending_systems: Vec<(EntityId, u8)>,
     /// Units committed to finish a priority repair, sorted by unit ID.
     #[serde(default)]
     pub priority_repairs: Vec<EntityId>,
@@ -115,6 +119,10 @@ pub struct AttrsView {
     /// (`Sim::order_rows`); not saved.
     #[serde(default)]
     pub order_rows: Vec<OrderRow>,
+    /// Craft under way to a point, ascending id: under an order or to their yard's rally point, however fast they are
+    /// just now. Derived each tick (`Sim::under_way`); not saved.
+    #[serde(default)]
+    pub under_way: Vec<EntityId>,
 }
 
 /// One craft's row in [`AttrsView::order_rows`].
@@ -216,11 +224,13 @@ impl Attrs {
             build_time_factor: None,
             move_modes: Vec::new(),
             order_rows: Vec::new(),
+            under_way: Vec::new(),
             group_targets: Vec::new(),
             latinum_traded: Vec::new(),
             attack_modes: Vec::new(),
             a1_order_modes: Vec::new(),
             held_systems: Vec::new(),
+            mending_systems: Vec::new(),
             priority_repairs: Vec::new(),
         }
     }

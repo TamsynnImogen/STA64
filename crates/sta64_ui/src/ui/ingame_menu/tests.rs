@@ -7,6 +7,7 @@ use bevy::window::{PrimaryWindow, WindowResolution};
 use super::*;
 use crate::app::configure_sets;
 use crate::shared::settings::SettingKey;
+use crate::shared::ui_profile::UiProfile;
 use crate::ui::theme::click;
 
 fn settle(app: &mut App, frames: usize) {
@@ -207,6 +208,27 @@ fn armada_one_mission_pause_menu_opens_objectives_and_skirmish_or_other_profiles
     assert!(app.world().resource::<ObjectivesView>().visible);
 }
 
+/// Where saving is not allowed the Armada II family's entry is dead; Armada I's and STA64's own open the screen that
+/// says why.
+#[test]
+fn a_save_that_is_not_allowed_is_a_dead_entry_in_the_armada_ii_family() {
+    for (profile, dead) in [(UiProfile::Armada2, true), (UiProfile::FleetOps, true), (UiProfile::Armada1, false)] {
+        for blocked in [false, true] {
+            let mut app = layout_app(1280, 720, 1.0);
+            app.insert_resource(profile)
+                .insert_resource(crate::shared::saves::SaveAvailability(blocked.then_some(crate::shared::saves::SaveBlock::NoJournal)));
+            app.world_mut().write_message(OpenInGameMenu);
+            settle(&mut app, 3);
+            assert!(menu(&app).open);
+            let live = app.world_mut().query::<&MenuAct>().iter(app.world()).any(|a| *a == MenuAct::Save);
+            assert_eq!(live, !(blocked && dead), "{profile:?}, blocked {blocked}");
+            let text = if blocked { "save not allowed" } else { "save game" };
+            let mut shown = app.world_mut().query::<&crate::render::sprite_font::SpriteText>();
+            assert!(shown.iter(app.world()).any(|t| t.text.eq_ignore_ascii_case(text)), "{profile:?}: the entry stays");
+        }
+    }
+}
+
 #[test]
 fn fleet_ops_in_game_menu_and_warning_confirm_stay_inside_4x3_frame() {
     use crate::shared::ui_profile::UiProfile;
@@ -241,4 +263,27 @@ fn fleet_ops_in_game_menu_and_warning_confirm_stay_inside_4x3_frame() {
     }
     let wrapped_scalable = app.world_mut().query::<&SpriteTextStyle>().iter(app.world()).filter(|t| t.wrap.is_some() && t.scalable).count();
     assert!(wrapped_scalable >= 2, "confirm prompt lines wrap with scalable TTF text");
+}
+
+/// The entries that do what an entry of the original's own menu does carry the install's words for it, from the
+/// menu's own section; STA64's own entries, a match that is no mission and an install without the section keep
+/// STA64's words.
+#[test]
+fn entries_the_original_menu_has_take_the_installs_words() {
+    let dir = std::env::temp_dir().join(format!("sta64-ingame-menu-captions-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("label.map"),
+        "other_screen {\n+ abort {Elsewhere}\n+ stats {Elsewhere}\n}\nescape_menu {\n+ abort {Blaue T\u{fc}r zu}\n+ exit_to_windows {Gr\u{fc}\u{df}e ans \u{d6}l}\n+ stats {F\u{fc}nf \u{c4}pfel}\n}\n",
+    )
+    .unwrap();
+    let mut vfs = sta_vfs::Vfs::default();
+    vfs.push_dir("authored".into(), dir.clone()).unwrap();
+    let strings = crate::shared::i18n::Strings::load(&vfs, "english");
+    assert_eq!(exit_caption(Some(&strings), true), "Blaue T\u{fc}r zu");
+    assert_eq!(exit_caption(Some(&strings), false), "Exit to main menu", "the original menu has no such entry outside a mission");
+    assert_eq!(quit_caption(Some(&strings)), "Gr\u{fc}\u{df}e ans \u{d6}l");
+    assert_eq!(log_caption(Some(&strings)), "F\u{fc}nf \u{c4}pfel");
+    assert_eq!((exit_caption(None, true), quit_caption(None), log_caption(None)), ("Exit to main menu".into(), "Quit to desktop".into(), "View Admiral’s Log".into()));
+    let _ = std::fs::remove_dir_all(&dir);
 }

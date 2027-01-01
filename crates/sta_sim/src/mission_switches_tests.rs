@@ -85,7 +85,7 @@ fn with_allow_warp_off_the_warp_move_never_warps() {
         if off {
             assert!(script(&mut sim, MissionSwitch::AllowWarp, false));
         }
-        order(&mut sim, Order::MoveWarp { units: vec![s], to: at(0, 6000), queue: false });
+        order(&mut sim, Order::MoveWarp { units: vec![s], to: at(0, 6000), queue: false, mode: None });
         top_speed(&mut sim, s, 20)
     };
     assert!(go(false) > n(300), "control: the warp move warps");
@@ -110,7 +110,7 @@ fn a_craft_in_warp_warps_out_the_next_tick_when_the_switch_goes_off() {
     assert!(sim.unit(s).unwrap().speed <= n(141), "back to impulse: {after:?}");
     // The warp move.
     let (mut sim, s, _) = stage(100);
-    order(&mut sim, Order::MoveWarp { units: vec![s], to: at(0, 9000), queue: false });
+    order(&mut sim, Order::MoveWarp { units: vec![s], to: at(0, 9000), queue: false, mode: None });
     for _ in 0..30 * HZ {
         sim.step(&[]);
         if phase(&sim, s) == Some(approach::IN_WARP) {
@@ -129,7 +129,7 @@ fn turning_it_back_on_lets_the_next_leg_warp() {
     let (mut sim, s, _) = stage(100);
     assert!(script(&mut sim, MissionSwitch::AllowWarp, false));
     assert!(script(&mut sim, MissionSwitch::AllowWarp, true));
-    order(&mut sim, Order::MoveWarp { units: vec![s], to: at(0, 6000), queue: false });
+    order(&mut sim, Order::MoveWarp { units: vec![s], to: at(0, 6000), queue: false, mode: None });
     assert!(top_speed(&mut sim, s, 20) > n(300));
 }
 

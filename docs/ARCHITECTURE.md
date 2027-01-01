@@ -200,8 +200,11 @@ Every model format loads straight into one engine-side model type
 M3D keeps the specular, glow and normal maps that SOD cannot express.
 
 Lookup by bare name (as ODFs and SODs reference assets): a file in a
-higher-priority mod layer always wins. Within one layer the newest format
-wins: KTX2 > DDS > TGA > PNG, and GLB > glTF > SOD > M3D. This matches
+higher-priority mod layer wins. Within one layer the newest format
+wins: KTX2 > DDS > TGA > PNG, and GLB > glTF > SOD > M3D. Textures of the
+Fleet Operations and Roots profiles are asked for as their hooks ask first
+(a loose DDS in `textures` of any layer, then a TGA there), so a mod shows
+the file the original shows; see the handbook, Graphics > Textures. This matches
 A2FOExtensions: an M3D in a child mod overrides a parent's SOD, but a SOD
 beside an M3D in the same mod wins.
 

@@ -94,8 +94,13 @@ pub struct Repairs {
     motions: Vec<(EntityId, EntityId, DockMotion)>,
     priority: Vec<EntityId>,
     /// The yards a computer's ship did not get to, with where and when that was, ascending by ship and yard
-    /// ([`Sim::end_repair_trip`]).
+    /// ([`Sim::end_repair_trip`]). Saved, and in the digest beside the lines once any exists
+    /// ([`Repairs::hash_unreached`]): a row decides for two minutes which yard the ship goes to and whether it
+    /// retreats at all, long after the positions it was made from.
     unreached: Vec<Unreached>,
+    /// The ships that carry the mark of a repair trip a computer player's retreat rule sent them on, ascending
+    /// ([`Repairs::trip_marked`]).
+    trip_marks: Vec<EntityId>,
 }
 
 /// A row of [`Repairs::unreached`]: the ship, the yard, the ship's place and the tick.
@@ -257,6 +262,55 @@ impl Repairs {
         true
     }
 
+    /// Whether `ship` carries the mark of a repair trip: a computer player's ship that left for a yard by itself where
+    /// the game marks it (`RetreatRules::marks_the_trip`). The mark outlasts the trip when an order
+    /// called the ship off its way; these end it:
+    /// - the ship leaves a yard after a repair, changes sides, or a script clears its special-forces flag, which the
+    ///   engine's mark is (read from the executables, static);
+    /// - the trip ends without an order: the yard is lost or no longer takes the ship, the ship needs no repair any
+    ///   more, or the stuck-order watch ended the trip (STA64's own: the originals were not read for these);
+    /// - the ship is ordered to a yard (STA64's own: a computer player gives that order to a marked ship whose fleet
+    ///   has ended, where the originals leave it standing; an accepted difference).
+    pub fn trip_marked(&self, ship: EntityId) -> bool {
+        self.trip_marks.binary_search(&ship).is_ok()
+    }
+
+    pub(crate) fn mark_trip(&mut self, ship: EntityId) {
+        if let Err(at) = self.trip_marks.binary_search(&ship) {
+            self.trip_marks.insert(at, ship);
+        }
+    }
+
+    pub(crate) fn unmark_trip(&mut self, ship: EntityId) {
+        if let Ok(at) = self.trip_marks.binary_search(&ship) {
+            self.trip_marks.remove(at);
+        }
+    }
+
+    pub(crate) fn trip_mark_rows(&self) -> &[EntityId] {
+        &self.trip_marks
+    }
+
+    pub(crate) fn restore_trip_marks(&mut self, rows: Vec<EntityId>, units: &crate::world::Entities) -> bool {
+        if !rows.windows(2).all(|w| w[0] < w[1]) || rows.iter().any(|&ship| units.get(ship).is_none_or(|u| u.kind != EntityKind::Craft)) {
+            return false;
+        }
+        self.trip_marks = rows;
+        true
+    }
+
+    /// The marks into the digest; nothing without one, so worlds without them hash as before.
+    pub(crate) fn hash_trip_marks(&self, h: &mut Fnv) {
+        if self.trip_marks.is_empty() {
+            return;
+        }
+        h.str("repair-trip-marks-v1");
+        h.u64(self.trip_marks.len() as u64);
+        for ship in &self.trip_marks {
+            h.u64(u64::from(ship.0));
+        }
+    }
+
     /// Take `ship` out of any queue.
     pub(crate) fn end(&mut self, ship: EntityId) {
         for (_, q) in &mut self.queues {
@@ -274,7 +328,10 @@ impl Repairs {
     pub(crate) fn remove_entity(&mut self, id: EntityId) {
         if let Some((_, queue)) = self.queues.iter().find(|(y, _)| *y == id) {
             self.priority.retain(|ship| !queue.contains(ship));
+            // The trips to a yard that is gone are over, and their marks with them.
+            self.trip_marks.retain(|ship| !queue.contains(ship));
         }
+        self.trip_marks.retain(|&ship| ship != id);
         self.queues.retain(|(y, _)| *y != id);
         self.motions.retain(|(_, y, _)| *y != id);
         self.unreached.retain(|&(ship, yard, ..)| ship != id && yard != id);
@@ -294,6 +351,23 @@ impl Repairs {
         }
         self.unreached = rows;
         true
+    }
+
+    /// The yards given up, for the digest; nothing while there are none, so other worlds hash as before.
+    pub(crate) fn hash_unreached(&self, h: &mut Fnv) {
+        if self.unreached.is_empty() {
+            return;
+        }
+        h.str("unreached-yards-v1");
+        h.u64(self.unreached.len() as u64);
+        for &(ship, yard, at, since) in &self.unreached {
+            h.u64(u64::from(ship.0));
+            h.u64(u64::from(yard.0));
+            for part in [at.x, at.y, at.z] {
+                h.fixed(part);
+            }
+            h.u64(since);
+        }
     }
 
     fn push(&mut self, yard: EntityId, ship: EntityId) {
@@ -354,7 +428,7 @@ impl Repairs {
     }
 
     pub(crate) fn to_rec(&self) -> RepairsRec {
-        let Repairs { queues, beams, motions: _ /* `dock_motions` */, priority: _ /* `priority_rows` */, unreached: _ /* `unreached_rows` */ } = self;
+        let Repairs { queues, beams, motions: _ /* `dock_motions` */, priority: _ /* `priority_rows` */, unreached: _ /* `unreached_rows` */, trip_marks: _ /* `trip_mark_rows` */ } = self;
         RepairsRec { version: 2, queues: queues.clone(), beams: beams.clone() }
     }
 
@@ -377,7 +451,7 @@ impl Repairs {
         let n = seen.len();
         seen.sort();
         seen.dedup();
-        (seen.len() == n).then_some(Repairs { queues: rec.queues, beams: rec.beams, motions: Vec::new(), priority: Vec::new(), unreached: Vec::new() })
+        (seen.len() == n).then_some(Repairs { queues: rec.queues, beams: rec.beams, motions: Vec::new(), priority: Vec::new(), unreached: Vec::new(), trip_marks: Vec::new() })
     }
 }
 
@@ -451,12 +525,13 @@ impl Sim {
         })
     }
 
-    /// The yard a craft with no named one goes to, of those `open` to it.
+    /// The yard a craft with no named one goes to, of those `open` to it. A yard that is being recycled is not
+    /// chosen: it would be gone before the ship is done (STA64's own rule; not measured). A player may still name it.
     fn choose_yard(&self, db: &ContentDb, u: &Entity, open: impl Fn(EntityId) -> bool) -> Option<EntityId> {
         let candidates: Vec<YardCandidate> = self
             .units
             .iter()
-            .filter(|y| self.repair_yard_ok(db, y.id, u.owner) && open(y.id))
+            .filter(|y| self.repair_yard_ok(db, y.id, u.owner) && self.recycles.job_of(y.id).is_none() && open(y.id))
             .map(|y| YardCandidate {
                 id: y.id,
                 surface_distance: surface_gap(db, u, y),
@@ -507,6 +582,7 @@ impl Sim {
     pub(crate) fn end_repair_trip(&mut self, ship: EntityId) {
         let Some(yard) = self.repairs.yard_of(ship) else { return };
         self.repairs.end(ship);
+        self.repairs.unmark_trip(ship);
         let Some(u) = self.units.get(ship).filter(|u| self.a2_computer_seat(u.owner)) else { return };
         let row = (ship, yard, u.pos, self.clock);
         match self.repairs.unreached.binary_search_by_key(&(ship, yard), |r| (r.0, r.1)) {
@@ -546,6 +622,12 @@ impl Sim {
         let mut ids = units.to_vec();
         ids.sort();
         ids.dedup();
+        // An order to a yard ends the mark of an earlier trip ([`Repairs::trip_marked`]).
+        for &id in &ids {
+            if self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
+                self.repairs.unmark_trip(id);
+            }
+        }
         // SIM-41: a repair ship told to repair a ship that is not a yard for it beams it.
         let beamed = yard.filter(|_| !priority).map_or_else(Vec::new, |t| self.assign_beams(&db, player, &ids, t));
         // Armada II family: a repair ship under another controller takes the order and does nothing.
@@ -588,6 +670,9 @@ impl Sim {
         // Also when no order sent it (a computer seat's retreat): a group must not follow its leader to the yard.
         self.leave_groups(&taken);
         for &id in &taken {
+            // Only for those the yard takes: a ship of the order that needs no repair goes on with its work.
+            self.recycles.end(id);
+            self.colonies.end_process(id, false);
             self.watchdog.remove(id);
             self.movement.clear_waypoints(id);
             let to = self.repairs.yard_of(id).and_then(|y| self.units.get(y)).map(|y| y.pos);
@@ -606,6 +691,7 @@ impl Sim {
             Order::Repair { .. } | Order::PriorityRepair { .. } => return,
             Order::Stop { units }
             | Order::StandDown { units }
+            | Order::StopKeepingQueue { units }
             | Order::Move { units, .. }
             | Order::MoveWarp { units, .. }
             | Order::Attack { units, .. }
@@ -625,14 +711,17 @@ impl Sim {
             _ => return,
         };
         for &id in units {
-            // Steer to the new target only after clearing the hull. Otherwise
-            // collision resolution can eject a ship from inside the builder.
-            if matches!(self.repairs.motion(id), Some(DockMotion::Launching { .. } | DockMotion::Leaving)) {
-                continue;
-            }
             if self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
-                self.repairs.end(id);
+                self.leave_yard_line(id);
             }
+        }
+    }
+
+    /// A new order takes `id` out of its yard's line, unless it is on its way out of the yard already: it steers to
+    /// the new target only after clearing the hull, or collision resolution could eject it from inside the builder.
+    pub(crate) fn leave_yard_line(&mut self, id: EntityId) {
+        if !matches!(self.repairs.motion(id), Some(DockMotion::Launching { .. } | DockMotion::Leaving)) {
+            self.repairs.end(id);
         }
     }
 
@@ -643,20 +732,13 @@ impl Sim {
     /// within the dock reach.
     pub(crate) fn fill_repair_rows(&self, db: &ContentDb, rows: &mut std::collections::BTreeMap<EntityId, crate::view::ProducerRow>) {
         use crate::view::ProducerRow;
-        let (dock_reach, _) = reaches(db);
         for (yard, line) in &self.repairs.queues {
             let Some(y) = self.units.get(*yard) else { continue };
             let line: Vec<_> = line.iter().copied().filter(|&s| self.units.contains(s)).collect();
             if line.is_empty() {
                 continue;
             }
-            let repairing = line.first().copied().filter(|&head| match self.repairs.motion(head) {
-                Some(motion) => motion == DockMotion::Docked,
-                None => self.units.get(head).is_some_and(|u| {
-                    let framed = db.unit(u.def).zip(db.unit(y.def)).is_some_and(|(craft, bay)| DockFrame::new(db.profile(), y, bay, craft, Fixed::ZERO).is_some());
-                    !framed && has_reached_station(db, u, y, dock_reach)
-                }),
-            });
+            let repairing = line.first().copied().filter(|&head| self.at_berth(db, y, head));
             let row = ProducerRow::entry(rows, *yard);
             row.repairing = repairing;
             row.repair_line = line;
@@ -666,6 +748,28 @@ impl Sim {
                 ProducerRow::entry(rows, ship).repair_target = Some(target);
             }
         }
+    }
+
+    /// Whether `head`, first in the repair line of `yard`, is where the yard repairs it.
+    fn at_berth(&self, db: &ContentDb, yard: &Entity, head: EntityId) -> bool {
+        match self.repairs.motion(head) {
+            Some(motion) => motion == DockMotion::Docked,
+            None => self.units.get(head).is_some_and(|u| {
+                let framed = db.unit(u.def).zip(db.unit(yard.def)).is_some_and(|(craft, bay)| DockFrame::new(db.profile(), yard, bay, craft, Fixed::ZERO).is_some());
+                !framed && has_reached_station(db, u, yard, reaches(db).0)
+            }),
+        }
+    }
+
+    /// The craft and stations a yard or a repair ship's beam repairs now, ascending.
+    pub(super) fn craft_served(&self, db: &ContentDb) -> Vec<EntityId> {
+        let in_yard = self.repairs.queues.iter().filter_map(|(yard, line)| {
+            let yard = self.units.get(*yard)?;
+            line.iter().copied().find(|&ship| self.units.contains(ship)).filter(|&head| self.at_berth(db, yard, head))
+        });
+        let mut served: Vec<EntityId> = in_yard.chain(self.beamed(db)).collect();
+        served.sort_unstable();
+        served
     }
 
     /// One tick of every yard queue (after combat, so a hit this tick counts).
@@ -701,6 +805,9 @@ impl Sim {
                         self.specials.set_energy(&self.units, &db, ship, Fixed::from_int(i32::MAX));
                     }
                     self.repairs.end(ship);
+                    // The trip is over without an order: the ship is free to leave for a yard again. One that is
+                    // docked leaves the yard after its repair, which ends the mark in every case.
+                    self.repairs.unmark_trip(ship);
                     self.set_target(ship, None);
                     if valid && motion == Some(DockMotion::Docked) {
                         self.repairs.set_motion(ship, yard, DockMotion::Leaving);
@@ -833,6 +940,9 @@ impl Sim {
             if a_repair_ends_special_forces(db.profile()) {
                 self.switches.edit(ship, |s| s.special_forces = false);
             }
+            if frame.is_some() {
+                self.production.recompute_rally(db, &self.units, yard);
+            }
             let rally = frame.and_then(|_| self.production.repair_rally(db, &self.units, yard, self.bounds));
             self.set_target(ship, rally);
         }
@@ -939,6 +1049,15 @@ impl Sim {
         self.repair_hull(db, id, scale);
     }
 
+    /// The systems of `id` a yard or a repair ship mends (bit `n`).
+    pub(super) fn service_mends(&self, db: &ContentDb, id: EntityId) -> u8 {
+        let Some(def) = self.units.get(id).and_then(|u| db.unit(u.def)) else { return 0 };
+        let row = self.subsystems.get(id).unwrap_or_default();
+        (0..5usize)
+            .filter(|&n| def.system_hit_points[n] > Fixed::ZERO && self.unmended(id, n, &row) && !self.permanently_disabled(id, n) && !self.repair_waits(db, id, n))
+            .fold(0u8, |bits, n| bits | 1 << n)
+    }
+
     /// Systems, by their modified repair time.
     fn repair_systems(&mut self, db: &ContentDb, id: EntityId, scale: Fixed) {
         let Some(def) = self.units.get(id).and_then(|u| db.unit(u.def)) else { return };
@@ -946,11 +1065,8 @@ impl Sim {
         let hyper = self.hyper_repair_factor(db, id);
         let (factors, crew_fraction) = self.repair_factors(db, id);
         let budget = mul(per_tick(Fixed::from_int(100)), scale);
-        let row = self.subsystems.get(id).unwrap_or_default();
-        for n in 0..5 {
-            if def.system_hit_points[n] <= Fixed::ZERO || row.damage[n] <= 0 || self.repair_waits(db, id, n) {
-                continue;
-            }
+        let mends = self.service_mends(db, id);
+        for n in (0..5usize).filter(|&n| mends & (1 << n) != 0) {
             let per_point = super::passive::modified_seconds_per_point(def, n, db.profile(), factors, crew_fraction, true, hyper);
             let healed = super::passive::points_mended(budget, per_point);
             self.yard_repair_system(id, n, healed);

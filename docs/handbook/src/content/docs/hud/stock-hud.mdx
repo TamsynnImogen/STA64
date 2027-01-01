@@ -8,6 +8,7 @@ sources:
   - crates/sta64_ui/src/ui/hud/stock/range_rings.rs
   - crates/sta64_ui/src/ui/hud/stock/window.rs
   - crates/sta64_render/src/render/action_camera/a2.rs
+  - crates/sta64_render/src/render/shot_director.rs
   - crates/sta64_ui/src/ui/hud/stock/shield_ring.rs
   - crates/sta64_render/src/render/overlays/readout.rs
   - crates/sta64_render/src/render/overlays/marker.rs
@@ -22,6 +23,8 @@ sources:
   - crates/sta64_ui/src/ui/cursor.rs
   - crates/sta64_ui/src/ui/hud/stock/commands.rs
   - crates/sta64_ui/src/ui/hud/button_border.rs
+  - crates/sta64_ui/src/ui/radar.rs
+  - crates/sta64_ui/src/ui/radar_repair.rs
   - crates/sta64_ui/src/ui/hud/button_face.rs
   - crates/sta64_ui/src/ui/hud/recharge_fill.rs
   - crates/sta64_ui/src/ui/hud/stock/buttons.rs
@@ -160,8 +163,13 @@ it is a candidate like any other. This follows ADR 0008, whose status is
 In the Armada II family the layout file places the window: `cinematicPanelArea` is its
 rectangle (none, or zero size, means no window), `cinematicDisplayArea` the live picture
 within it. The picture follows the strongest event among what the player's team sees: shots,
-losses, construction. A class with `hidden` is never shown, and `directorRadiusScale`
+losses, wormholes, construction and docking. Every cut to another place opens with a wide shot.
+A weapon with `special = 1` outranks all other events, and a beam stays in the picture for its
+ordnance's `lifeSpan`. A class with `hidden` is never shown, and `directorRadiusScale`
 (default 1) in its ODF makes the camera frame it from further away (above 1) or closer.
+
+The window's camera takes its near plane from `CINEMATIC_NEAR_CLIPPING_PLANE` in `ART_CFG.h`.
+`CINEMATIC_FAR_CLIPPING_PLANE` has no effect: the game uses a far plane of its own.
 
 In the Fleet Operations games and Roots, `RTS_CFG.h` can switch the whole window off:
 
@@ -375,6 +383,17 @@ first of them, and no game the other two. In Roots a player whose race sets
 biomatter. A craft with a captain's name keeps the name there, and the cargo
 text stands in the cargo bar if the bar is tall enough for it.
 
+### Planets
+
+In the Armada II family the same area, `infoSingleCaptainTextArea`, holds the
+population of a selected planet that can carry a colony, in
+`infoSingleCaptainTextColor` (else `infoTextColor`). A layout without the area
+gets the population on a line under the owner row. A planet's metal bar stands
+in `infoSinglePlanetMetalBarArea` with the colours `infoSinglePlanetMetalBarColor`
+and `infoSinglePlanetMetalBarDisableColor`; its picture is the one
+`infoSingleDilithiumBar` names, the same as a dilithium moon's bar. No game
+reads `infoSinglePlanetMetalBar`.
+
 ### Ammunition captions
 
 A stock ammunition row can use a game string key as its label. For
@@ -518,6 +537,17 @@ colorActive    = 1 1 1
 colorDisabled  = 0.6 0.2 0.2
 ```
 
+The two filter buttons of the minimap have a border picture like the button
+panel's: the interface config names it with `minimapShipFilterBorder` and
+`minimapStationFilterBorder`, and without them it is the standard border
+(Armada II family).
+
+Fleet Operations 4 and Roots mark repairs on the minimap: a green line joins
+each selected craft that is on its way to a yard to that yard, and meanwhile the
+sprite `map_repairyard` stands on every yard that would take it. A mod can
+define that sprite in its sprite table; its rectangle is its size on the
+minimap's grid of 128 units.
+
 A shared file that leaves one of the five out keeps the engine's own colour
 for that state: a grey that is darkest when disabled and rises through normal,
 mouse over and active to the picture as drawn when pressed. A file with no
@@ -534,9 +564,7 @@ otherwise it is how far the weapon's `shotDelay` wait has run, the first wait of
 new ship's special included (see `initialShotDelayModifier`). The face is
 drawn at half its state colour, and a sweep at the full state colour covers
 the filled share, starting at the top centre and turning towards the left. A
-special stays enabled once researched, in every Armada II game, whatever its recharge or energy. Only the aimed
-specials shared with Armada I (such as a repair team) cannot be picked in STA64 until they are ready;
-where the button shows no recharge fill it is greyed until then. A replacement
+special stays enabled once researched, in every Armada II game, whatever its recharge or energy. A replacement
 weapon fills by its `shotDelay` like the others, a `cannonimp` weapon by the delay its last shot set. Point defence, ordnance defence and ram
 weapons fill by energy only. No option turns the fill off, and the other games draw none.
 
@@ -627,10 +655,10 @@ producer works on, refunded, or the first in its queue when it works on none.
 The rest of the queue goes on, and a construction ship drops its build and
 stops. Its key cancels at every selected producer, whatever menu is open; its
 button cancels at the producer whose build menu is shown, and is greyed while
-no selected producer has a build. A cancel closes the build menu, unless the
+no selected producer has a build. A cancel closes the open menu, unless the
 first selected producer had more than one build queued. When the input map puts cancel on the same
-key as stop, a producer with a build takes the cancel and everything
-else selected stops. In Armada I the Cancel button empties the whole queue.
+key as stop, a producer with a build loses that one build and stops with
+everything else selected. In Armada I the Cancel button empties the whole queue.
 
 #### The input map
 
@@ -686,11 +714,18 @@ An install without an input map keeps STA64's own order keys for those labels.
 
 The stop command's pair works the same way: the map's key stops, and STA64's
 own stop keys (S and Space) do nothing. If the map gives the pair no key STA64
-can press, or there is no map, S and Space stop as in Armada I. The stop
-command, by key or button, needs one selected unit with the command's `source`
-flags; every own selected unit then stops, and a producer loses only its
-current build. The Controls page shows the map's key for Stop until the player
-types another one; "Reset keys" goes back to the map's key.
+can press, or there is no map, S and Space give the same command. The stop
+command, by its button or whichever key gives it, needs one selected unit with
+the command's `source` flags; every own selected unit then stops, and a producer
+loses only its current build.
+
+The Controls page shows the map's key for every order your table and map give
+one, until the player types another; "Reset keys" goes back to the map's keys.
+It refuses a key for another action that the map gives an order, and tells the
+player when a key also fires a special weapon.
+
+A command closes the palette's open menu, whether by key or by button. The alert
+and autonomy commands and the buy, sell and recycle commands leave it open.
 
 #### Build keys
 
@@ -729,11 +764,29 @@ bc_my_ship {
   keys.
 
 A key the player chose under Controls wins over an item's. STA64's own fixed
-keys (formations, selection, the build page, F7 to F11) do nothing on a key
+keys (formations, selection, groups, the camera's reset and view switch, the
+strategic icons, the build page, F7 to F11) do nothing on a key
 that presses an item of the selected producer. STA64 reads these controls only
 while the stock HUD shows the install's palette. Where no input map is loaded,
 a `hotkeyLabel` such as `HOTKEY_F1` or `HOTKEY_U` gives the key while the build
-page is open. Armada I has none of these controls.
+page is open.
+
+Armada I has no `bc_` labels. There a class names its control itself: set
+`keymapLabel` in the item's ODF to a label of `Input.map`, with the same capital
+and small letters. Pressing the control builds the first item of the selected
+producer's build list with that label, if its button is not greyed, and starts
+the placement for a station. The original knows a fixed list of such labels;
+STA64 takes any label of the map.
+
+```text
+my_ship_key {
+	+ keyboard	<key>
+}
+```
+
+```ini
+keymapLabel = "my_ship_key"
+```
 
 #### Special-weapon keys
 
@@ -776,7 +829,8 @@ Some buttons draw a second picture, a border, over their face and under their
 label, at the button's size. The shared button ODF (the one every Armada II
 family command ODF includes; Armada I reads the same file) tints it: `colorBorderDisabled` while the button is disabled, else
 `colorBorderMouseOver` while the cursor is over it (pressed too), else
-`colorBorderNormal`. A border name the sprite tables do not define draws
+`colorBorderNormal`. The colour multiplies the picture's stored colour values,
+as the face colours do, so half grey halves each value. A border name the sprite tables do not define draws
 nothing, so a mod adds borders by defining the picture.
 
 - **Armada II family**: each button of the button panel takes the picture its
@@ -858,6 +912,26 @@ the strip width, plus one texel for the older single-reference form. Both forms
 are detected by content. A font file may consist of one `@include <file>` line:
 it then has the glyphs of that file, so one drawing can serve several sizes.
 Where the mod has no font, STA64's own baked font is the fallback.
+
+A reference size applies to the `page` lines below it, up to the next one, so a
+page whose texture has another size than the first declares its own above its
+line.
+
+A character the font cannot draw is borrowed from a plain sans-serif font of the
+player's system, inside the same line and somewhat larger than its neighbours: a
+character outside Windows-1252, a code past the end of the strips, a glyph of
+width 0, and a letter whose cell in the texture is empty although it has a width
+(one faint stray pixel does not count as a drawing). If the system has none of
+the fonts STA64 looks for, a borrowed character above ASCII shows as an empty
+box.
+
+An empty cell stays a gap of its own width when its code is no letter, such as a
+`$` used as a spacer, or when the `[Glyphs]` table names it. So to leave a letter
+out of a font, leave its cell empty; to use a letter's code for an empty glyph on
+purpose, give the code an entry in `[Glyphs]`. That table stands in the mod's
+`ui.ini` or `info.ini` and names the codes the fonts draw as pictures, one
+`<code in hex> = <word>` per line; the word is shown where no font of the mod is
+used.
 
 **Size, scale and sampling.** The original engines choose a font file per text
 role from the screen width, and each family has its own rule. Stock Armada II

@@ -83,6 +83,12 @@ pub(super) fn tracked_kind(profile: sta_content::Profile, weapon: &sta_content::
     }
 }
 
+/// Whether a fire of a tracked `kind` at `target` is a shot that missed. A miss starts no copy, so the view has no row
+/// to draw it from: it is drawn from the fire, past its target. A copy under way is always fired at its unit.
+pub(super) fn flies_past(kind: A1SpecialKind, target: &sta_sim::command::Target) -> bool {
+    kind == A1SpecialKind::Gemini && matches!(target, sta_sim::command::Target::Point(_))
+}
+
 /// The stock sprite a chain pulsar or gemini shot is drawn with under the Stock look: its `Sprite` (lower
 /// case) and half size `Radius`, when the sprite is an additive one of the table and `Radius` is above 0.
 pub fn stock_sprite(weapon: &sta_content::WeaponDef, kind: A1SpecialKind, table: &SpriteTable) -> Option<(String, f32)> {
@@ -397,7 +403,7 @@ fn sync(
         }
         if let (Some(mut pose), Some((name, half))) = (pose, sprite) {
             let at = flight_point(&link, effect, alpha);
-            *pose = PoseSprite { sprite: name, at, half, anim: None };
+            *pose = PoseSprite { sprite: name, at, half, colour: Vec3::ONE, anim: None };
             // The trail's emitter rides the shot.
             if let Ok(mut tf) = positions.get_mut(entity) {
                 tf.translation = at;
@@ -438,7 +444,7 @@ fn sync(
         }
         if let Some((sprite, half)) = stock.sprite(weapon, kind) {
             let at = flight_point(&link, effect, alpha);
-            let id = commands.spawn((fx(true), PoseSprite { sprite, at, half, anim: None }, Transform::from_translation(at), GlobalTransform::from_translation(at), Visibility::Inherited)).id();
+            let id = commands.spawn((fx(true), PoseSprite { sprite, at, half, colour: Vec3::ONE, anim: None }, Transform::from_translation(at), GlobalTransform::from_translation(at), Visibility::Inherited)).id();
             if let Some(tpl) = stock.tables.as_deref().and_then(|t| trail(kind, &t.0)) {
                 commands.entity(id).insert(Emitter { tpl: std::sync::Arc::new(tpl), owner: id, timer: 0.0, rng: Default::default() });
             }

@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use sta_content::{ContentDb, Profile, UnitDef, fake};
+use sta_content::{ContentDb, DefRef, Hardpoint, Profile, UnitDef, WeaponDef, WeaponKind, fake};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 use sta_sim::command::{Command, CommandKind, MoveMode, Order};
 use sta_sim::group::{FORM_BUILTIN_X, content_formation_kind};
@@ -18,7 +18,8 @@ use crate::runtime::MissionRuntime;
 const HZ: u64 = sta_core::TICK_HZ as u64;
 
 /// The fake content plus typed copies: `t_art` (A), `t_line` (B), `t_frig` (F), `t_scout` (S),
-/// all cruisers or frigates underneath, and the fake formations (ids 0 and 1).
+/// all cruisers or frigates underneath, `t_veil`, a `t_scout` with a cloaking device, and the
+/// fake formations (ids 0 and 1).
 fn db(profile: Profile) -> Arc<ContentDb> {
     let fake = fake::db();
     let mut b = ContentDb::builder().profile(profile).features(fake.features().clone());
@@ -28,9 +29,13 @@ fn db(profile: Profile) -> Arc<ContentDb> {
     for u in fake.units() {
         b = b.unit(u.clone());
     }
-    for (odf, from, letter) in [("t_art", "fx_cruiser", "A"), ("t_line", "fx_cruiser", "B"), ("t_frig", "fx_frigate", "F"), ("t_scout", "fx_frigate", "S")] {
+    b = b.weapon(WeaponDef::new("t_cloak", "cloakingdevice", WeaponKind::Beam));
+    for (odf, from, letter) in [("t_art", "fx_cruiser", "A"), ("t_line", "fx_cruiser", "B"), ("t_frig", "fx_frigate", "F"), ("t_scout", "fx_frigate", "S"), ("t_veil", "fx_frigate", "S")] {
         let mut u: UnitDef = fake.unit(fake.key(from).unwrap()).unwrap().clone();
         u.odf = odf.into();
+        if odf == "t_veil" {
+            u.hardpoints.push(Hardpoint { weapon: DefRef::new("t_cloak"), node: "hp01".into(), arc: None });
+        }
         u.stats.ship_type = Some(letter.into());
         b = b.unit(u);
     }
@@ -185,6 +190,16 @@ fn a_member_that_dies_or_changes_team_leaves_the_fleet() {
     assert_eq!(moves(&w.tick()), [(ids(&[3]), p(3000.0, 0.0))]);
 }
 
+/// No removal test of the script fleets reads the derelict state.
+#[test]
+fn a_member_without_crew_stays_in_the_fleet() {
+    let mut w = World::new(Profile::Sta2Classic, &[("fx_cruiser", 0, p(0.0, 0.0)), ("fx_cruiser", 0, p(100.0, 0.0))]);
+    w.view.units[1].crew = Some([Fixed::ZERO, Fixed::from_int(100)]);
+    assert!(crate::api::a2::conditions::derelict::latched(&w.view.units[1]));
+    w.run("f = A2.CreateNewMoveFleet(); f:AddShip(1); f:AddShip(2); f:SetFleetDestination(Vector(3000, 0, 0))");
+    assert_eq!(moves(&w.tick()), [(ids(&[1, 2]), p(3000.0, 0.0))]);
+}
+
 #[test]
 fn the_fleet_methods_follow_the_engine_slots() {
     let w = World::new(Profile::Sta2Classic, &[]);
@@ -238,8 +253,12 @@ fn a_move_fleet_sends_on_the_next_tick_in_its_formation_and_mode() {
     let o = w.tick();
     assert_eq!(o, [
         (PlayerId(0), Order::Formation { units: ids(&[1, 2]), kind: column() }),
-        (PlayerId(0), Order::MoveWarp { units: ids(&[1, 2]), to: p(3000.0, 0.0), queue: false }),
+        (PlayerId(0), Order::MoveWarp { units: ids(&[1, 2]), to: p(3000.0, 0.0), queue: false, mode: Some(MoveMode::Formation) }),
     ]);
+    // At warp too, each ship at its own pace when it need not stay in formation.
+    let mut w = World::new(Profile::Sta2Classic, &[("fx_cruiser", 0, p(0.0, 0.0)), ("fx_cruiser", 0, p(100.0, 0.0))]);
+    w.run("f = A2.CreateNewMoveFleet(); f:SetStayInFormationWhileMoving(false); f:AddShip(1); f:AddShip(2); f:SetFleetDestination(Vector(3000, 0, 0))");
+    assert!(matches!(w.tick().last(), Some((_, Order::MoveWarp { mode: Some(MoveMode::Group), .. }))));
     let mut w = World::new(Profile::Sta2Classic, &[("fx_cruiser", 0, p(0.0, 0.0))]);
     w.run("f = A2.CreateNewMoveFleet(); f:TryToWarp(false); f:SetStayInFormationWhileMoving(false); f:SetFormation(0); f:AddShip(1); \
            f:SetFleetDestination(Vector(3000, 0, 0))");
@@ -308,6 +327,21 @@ fn a_gathered_siege_fleet_forms_up_and_its_artillery_breaks_through_the_defence_
     assert!(attacks(&w.ticks(5)).is_empty(), "once per defence");
 }
 
+/// A station under construction is no defence; it becomes one when the list is made again after it is finished.
+#[test]
+fn a_siege_fleet_passes_over_a_station_under_construction() {
+    let mut w = siege(Profile::Sta2Classic, p(3100.0, 0.0));
+    let set = |w: &mut World, progress| w.view.units.iter_mut().find(|u| u.id == EntityId(4)).unwrap().progress = progress;
+    set(&mut w, Some(Fixed::ONE / Fixed::from_int(2)));
+    w.tick();
+    gathered(&mut w);
+    let o = w.ticks(3);
+    assert!(attacks(&o).is_empty());
+    assert!(moves(&o).contains(&(ids(&[1, 2, 3]), p(0.0, 0.0))), "on to the destination: {o:?}");
+    set(&mut w, None);
+    assert_eq!(attacks(&w.ticks(31 * HZ)), [(ids(&[1]), EntityId(4))]);
+}
+
 #[test]
 fn without_artillery_the_line_ships_assault_and_without_either_the_fleet_gathers_again() {
     let mut w = World::new(Profile::Sta2Classic, &[("t_line", 0, p(3000.0, 0.0)), ("t_frig", 0, p(3100.0, 0.0)), ("fx_station", 1, p(3100.0, 0.0))]);
@@ -359,6 +393,27 @@ fn a_defence_the_fleet_cannot_see_gets_a_spotter() {
     // The scout stops inside its sensor range (1200, less the buffer) of the station.
     assert_eq!(moves(&o), [(ids(&[2]), p(1950.0, 0.0))]);
     assert_eq!(attacks(&o), [(ids(&[1]), EntityId(3))], "the spotter does not attack");
+}
+
+/// A spotter with a cloaking device goes to green alert after the cloak call, before it flies;
+/// one without keeps its alert.
+#[test]
+fn a_cloaking_spotter_goes_to_green_alert() {
+    use sta_sim::command::{AlertState, Edit};
+    for (scout, green) in [("t_veil", true), ("t_scout", false)] {
+        let mut w = World::new(Profile::Sta2Classic, &[("t_art", 0, p(3000.0, 0.0)), (scout, 0, p(3100.0, 0.0)), ("fx_station", 1, p(3100.0, 0.0))]);
+        w.view.visibility = vec![(PlayerId(0), ids(&[1, 2])), (PlayerId(1), ids(&[3]))];
+        w.view.sight = Some(Default::default());
+        w.run("f = A2.CreateNewSiegeFleet(); f:AddShip(1); f:AddShip(2); f:SetFleetDestination(Vector(0, 0, 0))");
+        w.tick();
+        w.place(1, p(1400.0, 0.0));
+        w.place(2, p(1400.0, 0.0));
+        w.tick();
+        let out = w.raw_tick();
+        let cloak = out.iter().position(|c| matches!(c.kind.order(), Some(Order::Cloak { on: true, .. }))).expect("the cloak call");
+        let alerts: Vec<usize> = (0..out.len()).filter(|&i| out[i].kind == CommandKind::Edit(Edit::Alert(EntityId(2), AlertState::Green))).collect();
+        assert_eq!(alerts, if green { vec![cloak + 1] } else { vec![] }, "{scout}: {out:?}");
+    }
 }
 
 /// A large defence seen by its edge alone still gets one: artillery fires at the ground under its middle.
@@ -538,6 +593,25 @@ fn a_defend_fleet_gathers_guards_and_moves_about_when_quiet_never_by_warp() {
     assert!(d < 750.0, "{to:?}");
 }
 
+/// The random point stays inside the map less its edge buffer on x and z; its height is free.
+#[test]
+fn a_defend_fleet_keeps_off_the_map_edge_when_it_moves_about() {
+    let mut w = World::new(Profile::Sta2Classic, &[("fx_cruiser", 0, p(0.0, 0.0))]);
+    let edge = w.db.rules().cfg.map_edge_margin();
+    assert!(edge > Fixed::ZERO);
+    // A map of two buffers and one unit more on x and z: every draw ends within that unit.
+    let half = edge + Fixed::from_f64(0.5);
+    let bounds = (Vec3 { x: -half, y: Fixed::ZERO, z: -half }, Vec3 { x: half, y: Fixed::ZERO, z: half });
+    let cfg = MissionConfig { content: Some(w.db.clone()), view: Some(w.view.clone()), map_bounds: Some(bounds), ..MissionConfig::default() };
+    w.rt = MissionRuntime::from_source_with("fleets.lua", "", 3, cfg);
+    w.run("f = A2.CreateNewDefendFleet(); f:AddShip(1); f:SetFleetDestination(Vector(0, 0, 0))");
+    w.ticks(2);
+    let to: Vec<Vec3> = moves(&w.ticks(90 * HZ)).into_iter().map(|(_, to)| to).collect();
+    assert!(to.len() > 1, "{to:?}");
+    assert!(to.iter().all(|p| p.x.to_f32().abs() < 0.6 && p.z.to_f32().abs() < 0.6), "{to:?}");
+    assert!(to.iter().any(|p| p.y.to_f32().abs() > 1.0), "the height is not clamped: {to:?}");
+}
+
 // ---- scenarios ----
 
 /// A siege fleet through every stage on hand-moved ships: gathering, breaking through one
@@ -708,6 +782,12 @@ fn roots_also_takes_a_ship_out_on_work_orders() {
         // Ship 3 is the mission player's own: a scout order takes it out too.
         let want = if left { ids(&[1]) } else { ids(&[1, 2, 3]) };
         assert_eq!(members_after(&mut w), want, "{profile:?}");
+        // The order into a wormhole, whoever gives it.
+        let mut w = three(profile);
+        w.tick();
+        w.ordered(2, 1, 5, OrderedKind::Wormhole, false);
+        let want = if left { ids(&[1, 3]) } else { ids(&[1, 2, 3]) };
+        assert_eq!(members_after(&mut w), want, "{profile:?}: into a wormhole");
     }
 }
 

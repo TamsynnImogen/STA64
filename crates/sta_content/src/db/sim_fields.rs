@@ -4,7 +4,7 @@
 //! Only values off their default are written, so content without them keeps its digest. The texts of older files
 //! ([`older`]) are the entries without all this. `digest_guard` finds a field the simulation reads and no text names.
 
-use super::{ContentDb, DigestEntry, group, quoted};
+use super::{ContentDb, DigestEntry, crew_and_rows, group, quoted};
 use crate::digest::{self, Canon, fixed_text};
 use crate::{Profile, UnitDef, WeaponDef, WeaponKind};
 use sta_core::Fixed;
@@ -48,8 +48,11 @@ pub(super) fn unit(db: &ContentDb, u: &UnitDef) -> String {
         // The stock games have it in the older text.
         ("always_use_special_weapons", !db.profile.is_stock_armada() && s.always_use_special_weapons == Some(true)),
         ("weld_off", features.transport_attack_by_weld && u.transport.welding_anim_speed == Some(Fixed::ZERO)),
+        // It makes a craft's attacks board (`TransportAttack` in the simulation); Armada I has no such key.
+        ("assault", db.profile.is_armada2() && u.transport.assault),
         // `mines` holds for the class alone; a few combat rules ask for the key.
         ("miner_key", u.miner && u.class.0 == "freighter"),
+        ("always_recompute_rally", u.always_recompute_rally),
     ] {
         if on {
             c.flag(key, true);
@@ -104,6 +107,13 @@ pub(super) fn unit(db: &ContentDb, u: &UnitDef) -> String {
     }
     if let Some(dock) = u.dock.as_ref().filter(|dock| dock.node.is_some()) {
         c.list("dock", [dock.offset.0, dock.height, dock.offset.1, dock.dir.0, dock.dir.1].map(fixed_text));
+    }
+    // Only mission scripts read these two, and a script's orders are part of the match.
+    if u.dock_rise != Fixed::ZERO {
+        c.fixed("dock_rise", u.dock_rise);
+    }
+    if u.personnel_transfer != [Fixed::ZERO; 2] {
+        c.list("personnel_transfer", u.personnel_transfer.map(fixed_text));
     }
     if let Some(hazard) = u.special_hazard {
         let mut rule = Canon::new();
@@ -161,6 +171,12 @@ pub(super) fn weapon(db: &ContentDb, w: &WeaponDef) -> String {
                 c.flag(key, mask);
             }
         }
+    }
+    if let Some(drones) = &w.drones {
+        let mut rule = Canon::new();
+        rule.fixed("damage", drones.damage).fixed("variance", drones.variance);
+        crew_and_rows(&mut rule, drones.crew_loss, drones.rows.as_deref());
+        c.raw("drones", &group(&mut rule));
     }
     // Stock Armada II has it in the older text.
     if let Some(beam) = w.colonize_beam.filter(|_| db.profile != Profile::Sta2Classic) {
@@ -227,6 +243,7 @@ mod tests {
             ("avoidance class", a2, |u, _| u.stats.avoidance_class = Some(0)),
             ("extra weapons", a2, |u, _| u.stats.max_extra_weapons = Some(2)),
             ("hull repair", a2, |u, _| u.stats.health_rate = Some(n(4))),
+            ("assault", a2, |u, _| u.transport.assault = true),
             ("yard vanish", fleet_ops, |u, _| u.yard_vanish = 1),
             ("controller", a2, |u, _| u.controller = Some(Controller::RepairShip)),
             ("scale", games, |u, _| u.scale = n(2)),
@@ -234,7 +251,11 @@ mod tests {
             ("side margin", a2, |u, _| set_raw(u, "westBuffer = 7")),
             ("damaged scan", games, |u, _| u.stats.damaged_scan = Some(n(70))),
             ("launch height", games, |u, _| u.launch.as_mut().unwrap().height = n(9)),
+            ("rally point worked out at every use", a2, |u, _| u.always_recompute_rally = true),
             ("dock height", games, |u, _| u.dock.as_mut().unwrap().height = n(9)),
+            ("dock rise", games, |u, _| u.dock_rise = n(1)),
+            ("crew transfer rate", a2, |u, _| u.personnel_transfer[0] = n(3)),
+            ("officer transfer rate", a2, |u, _| u.personnel_transfer[1] = n(3)),
             ("hazard", games, |u, _| u.special_hazard = Some(Hazard { radius: n(5), damage: n(1), lifetime: 30, storm: None })),
             ("need target", games, |_, w| w.base.need_target = Some(true)),
             ("switch to attack", games, |_, w| w.base.switch_to_attack = Some(false)),
@@ -254,6 +275,7 @@ mod tests {
             ("toggle", games, |_, w| w.toggle = !w.toggle),
             ("node shift", fleet_ops, |_, w| w.fleet_policy.shift_hardpoint = true),
             ("pays for nothing", fleet_ops, |_, w| w.always_deduct_values = true),
+            ("drone damage", a2, |_, w| w.drones = Some(Box::new(crate::def::ClassDamage { damage: n(3), ..Default::default() }))),
             ("colony beam", a2, |_, w| w.colonize_beam = Some(ColonizeBeamDef { amount: 1, transfer_ticks: 2, duration: 3, energy_cost: n(4) })),
         ];
         let mut missed = Vec::new();

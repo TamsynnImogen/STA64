@@ -11,7 +11,7 @@
 //!    the original has one;
 //! 2. `sta64_<language>.strings` in the mounted install or mod, tab-separated
 //!    `key<TAB>text` lines, for everything the game never had and for
-//!    translations.
+//!    translations. UTF-8, or Windows-1252 as the games' own text files.
 //!
 //! Tooltips resolve at display time through [`Strings::tooltip_text`]. Their
 //! native header entry takes priority over STA64 translations and source text.
@@ -28,7 +28,7 @@ use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
 
 use bevy::prelude::*;
-use sta_content::strings::{StringTable, LabelMap};
+use sta_content::strings::{LabelMap, StringTable, decode_text};
 use sta_vfs::Vfs;
 
 /// STA64 call-site key -> the game's own string key, for the strings the
@@ -103,11 +103,7 @@ impl Strings {
 
     /// Reads the layers above from `vfs`; a missing file contributes nothing.
     pub fn load(vfs: &Vfs, language: &str) -> Strings {
-        let read = |p: &str| {
-            vfs.read(p)
-                .and_then(Result::ok)
-                .map(|b| String::from_utf8_lossy(&b).into_owned())
-        };
+        let read = |p: &str| vfs.read(p).and_then(Result::ok).map(|b| decode_text(&b));
         let game = std::sync::Arc::new(StringTable::load(vfs));
         let mut map = HashMap::new();
         for (key, game_key) in GAME_KEYS {
@@ -190,6 +186,11 @@ impl Strings {
     /// A caption of one section of the mounted label.map, highest layer first.
     pub fn section_label(&self, section: &str, key: &str) -> Option<&str> {
         self.labels.get_in(section, key).first().map(String::as_str)
+    }
+
+    /// Whether the mounted label.map leaves a caption of a section blank on purpose: nothing is to be drawn.
+    pub fn section_label_is_blank(&self, section: &str, key: &str) -> bool {
+        self.labels.is_blank_in(section, key)
     }
 
     /// Makes this the table [`tr`] reads.
@@ -308,6 +309,20 @@ mod tests {
         assert!(!strings.map.contains_key("RACE_A"));
         assert_eq!(strings.game_text("GUI_CV_MIN_TOOLTIP"), "Native tooltip");
         assert_eq!(strings.map.get("Double click to return to strategic mode.").map(String::as_str), Some("STA64 tooltip"));
+    }
+
+    /// A language file saved in the older Windows encoding, and the same file saved as UTF-8.
+    #[test]
+    fn a_language_file_keeps_its_umlauts_in_either_encoding() {
+        for bytes in [&b"Close\tSchlie\xdfen\nBack\tZur\xfcck\n"[..], "Close\tSchließen\nBack\tZurück\n".as_bytes()] {
+            let root = TempRoot::new();
+            std::fs::write(root.0.join("sta64_german.strings"), bytes).unwrap();
+            let mut vfs = Vfs::default();
+            vfs.push_dir("fixture".into(), root.0.clone()).unwrap();
+            let strings = Strings::load(&vfs, "german");
+            assert_eq!(strings.map.get("Close").map(String::as_str), Some("Schließen"));
+            assert_eq!(strings.map.get("Back").map(String::as_str), Some("Zurück"));
+        }
     }
 
     #[test]

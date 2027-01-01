@@ -25,9 +25,7 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
                     .as_ref()
                     .and_then(|db| db.key(super::objects::stem(odf)))
                     .ok_or_else(|| mlua::Error::runtime(format!("A1.ReplaceObject: unknown ODF '{odf}'")))?;
-                let handle = crate::api::spawn::queue_replacement(&mut c, key, id).map_err(mlua::Error::runtime)?;
-                crate::api::spawn::note_removed(&mut c, id);
-                handle
+                crate::api::spawn::queue_replacement(&mut c, key, id).map_err(mlua::Error::runtime)?
             };
             let EntityRef::Spawn(spawn) = handle else {
                 return Err(mlua::Error::runtime("A1.ReplaceObject: spawn was not queued"));

@@ -17,12 +17,50 @@ use crate::shared::notices::{Notice, Severity};
 use crate::shared::selection::{OrderTargets, PatrolPick};
 use crate::sim_link::{CommandQueue, OrderIssued, OrderKind, OrderRefused, SelectionChanged};
 
-/// Whether the armed pick takes patrol waypoints: Armada I's Patrol. While the waypoint key
-/// (Tab) is held the command button lays points; letting it go orders a loop through exactly
-/// those points, not the craft's position; a click of the other button is the ordinary pick
-/// (measured on the original). Not modelled: points laid before Patrol is armed.
+/// Whether the armed pick takes patrol waypoints: an armed Patrol where the game sends a laid path with the armed
+/// command ([`armed_patrol_takes_a_path`]). While the waypoint key (the `enter_waypoint` action, Tab unless the
+/// player chose another) is held the command button lays points; letting it go orders a loop through exactly
+/// those points, not the craft's position; a click of the other button is the ordinary pick. Not modelled: points
+/// laid before Patrol is armed, and a path under any other armed command (the sim queues moves only).
 pub(crate) fn patrol_waypoints(feed: &HudFeed, mode: Option<TargetMode>) -> bool {
-    mode == Some(TargetMode::Patrol) && feed.content.as_deref().is_some_and(|d| d.profile() == sta_content::Profile::Sta1Classic)
+    mode == Some(TargetMode::Patrol) && feed.content.as_deref().is_some_and(|d| armed_patrol_takes_a_path(d.profile()))
+}
+
+/// Whether a path laid with the waypoint key while Patrol is armed becomes the patrol's loop.
+fn armed_patrol_takes_a_path(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        // Measured on the original: the loop runs through exactly the points laid.
+        Profile::Sta1Classic => true,
+        // The path goes out with the armed command when the key is let go, and a patrol's path loops from its first
+        // point (read from the executable, static; the hooks leave the routine alone).
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Ours, not chosen.
+        Profile::Native => false,
+    }
+}
+
+/// Whether the waypoint key is held: the player's `enter_waypoint` keys, and Tab where no bindings are loaded (a
+/// headless render).
+fn waypoint_key_held(bindings: Option<&crate::shared::keys::KeyBindings>, keys: &ButtonInput<KeyCode>) -> bool {
+    bindings.map_or_else(|| keys.pressed(KeyCode::Tab), |b| b.pressed(crate::shared::keys::Action::EnterWaypoint, keys))
+}
+
+/// An armed command given at a point with nothing under the pointer leaves an order ring there, like the plain
+/// move of the command button (`input::where_point`; read from the Armada I and Armada II executables, static).
+fn leave_order_ring(
+    rings: Option<&mut crate::input::where_point::OrderRings>,
+    feed: &HudFeed,
+    aim: crate::input::select::AimState,
+    target: Option<EntityId>,
+    where_point: Option<&crate::input::where_point::WherePoint>,
+) {
+    if target.is_none()
+        && let Some(rings) = rings
+        && let Some(at) = order_point(feed, aim, where_point)
+    {
+        rings.add(Vec3::from(at.to_f32()));
+    }
 }
 
 pub(super) fn hand_patrol_pick(hud: Res<HudState>, feed: Res<HudFeed>, mut pick: ResMut<PatrolPick>) {
@@ -60,8 +98,7 @@ fn new_selection_disarms(profile: sta_content::Profile) -> bool {
     }
 }
 
-/// The click that places an armed build: the point on the ground under the
-/// pointer, at the builder's height.
+/// The click that places an armed build at the order point.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn place_on_click(
     mut state: ResMut<HudState>,
@@ -78,13 +115,15 @@ pub(super) fn place_on_click(
     bounds: Res<ghost::PlacementBounds>,
     placement: ghost::PlacementInputs,
     mut notices: MessageWriter<Notice>,
-    (profile, strings, minimap, stock, where_point, refused): (
+    (profile, strings, minimap, stock, where_point, refused, bindings, mut rings): (
         Option<Res<crate::shared::ui_profile::UiProfile>>,
         Option<Res<crate::shared::i18n::Strings>>,
         Query<&bevy::ui::RelativeCursorPosition, With<crate::ui::radar::RadarSquare>>,
         Option<Res<stock::StockState>>,
         Option<Res<crate::input::where_point::WherePoint>>,
         Option<ResMut<Messages<OrderRefused>>>,
+        Option<Res<crate::shared::keys::KeyBindings>>,
+        Option<ResMut<crate::input::where_point::OrderRings>>,
     ),
 ) {
     let where_point = where_point.as_deref();
@@ -95,7 +134,7 @@ pub(super) fn place_on_click(
     if state.targeting != Some(TargetMode::Patrol) {
         state.waypoints.clear();
     }
-    let laying = patrol_waypoints(&feed, state.targeting) && keys.as_ref().is_some_and(|k| k.pressed(KeyCode::Tab));
+    let laying = patrol_waypoints(&feed, state.targeting) && keys.as_ref().is_some_and(|k| waypoint_key_held(bindings.as_deref(), k));
     // The command button disarms. Esc does not: it opens the in-game menu, and the command stays armed.
     if buttons
         .as_ref()
@@ -123,6 +162,7 @@ pub(super) fn place_on_click(
                 && stock::key_executes_at_once(stock.as_deref(), &feed, &Act::Target(mode), target)
                 && let Some((orders, ids)) = order_at_aim(&feed, mode, a, target, where_point, warp)
             {
+                leave_order_ring(rings.as_deref_mut(), &feed, a, target, where_point);
                 issue_armed(&mut state, &mut queue, &mut issued, &mut targets, orders, ids);
                 return;
             }
@@ -150,6 +190,7 @@ pub(super) fn place_on_click(
         }
         let Some(a) = aim.0 else { return };
         if let Some((orders, ids)) = order_at_aim(&feed, mode, a, target, where_point, warp) {
+            leave_order_ring(rings.as_deref_mut(), &feed, a, target, where_point);
             issue_armed(&mut state, &mut queue, &mut issued, &mut targets, orders, ids);
         } else if drops_pick(&feed, mode, target) {
             state.targeting = None;
@@ -173,10 +214,7 @@ pub(super) fn place_on_click(
     if !buttons.just_pressed(MouseButton::Left) || pointer.0 {
         return;
     }
-    let (Some(a), Some(b)) = (aim.0, feed.view.unit(armed.builder)) else {
-        return;
-    };
-    let Some(at) = ground_point(a.ray, b.pos.y.to_f32()) else { return };
+    let Some(at) = aim.0.and_then(|a| placement.point(&feed, &armed, a)) else { return };
     place_build(&mut state, &feed, &armed, at, &bounds, &placement, &mut queue, &mut issued, &mut targets, &mut notices, profile.as_deref(), strings.as_deref());
 }
 
@@ -195,7 +233,7 @@ fn issue_armed(state: &mut HudState, queue: &mut CommandQueue, issued: &mut Mess
     state.targeting = None;
 }
 
-/// The armed build placed at `at` (the point on the ground at the builder's height): refused with a notice when it
+/// The armed build placed at `at` (the order point): refused with a notice when it
 /// is not affordable or the site is refused (the placement stays armed), else sent. The one path of the main view's
 /// click and the minimap's.
 #[allow(clippy::too_many_arguments)]
@@ -260,7 +298,7 @@ fn warped(orders: Vec<Order>) -> Vec<Order> {
     orders
         .into_iter()
         .map(|o| match o {
-            Order::Move { units, to, queue, .. } => Order::MoveWarp { units, to, queue },
+            Order::Move { units, to, queue, .. } => Order::MoveWarp { units, to, queue, mode: None },
             other => other,
         })
         .collect()
@@ -276,17 +314,49 @@ fn armed_move_warps(feed: &HudFeed, keys: Option<&ButtonInput<KeyCode>>) -> bool
         && crate::input::orders::movers_can_warp(db, &feed.view, &feed.own_selection())
 }
 
-/// Whether a click on the minimap aims an armed command: Armada II content only (read from that game's executable
-/// only; INTERIM: Armada I's minimap rule is not read, Fleet Operations and Roots draw their minimap through the
-/// hook, STA64's own content has no rule yet). Elsewhere the right press cancels the armed command as in the main
-/// view and the click gives the ordinary minimap move, as before.
+/// Whether a click on the minimap aims an armed command: in the Armada II family, whose Fleet Operations hooks leave the
+/// minimap's input alone, but not in Armada I (read from the executables, static). There, and in STA64's own content,
+/// the right press cancels the armed command as in the main view and the click gives the ordinary minimap move.
 fn minimap_aims(feed: &HudFeed) -> bool {
-    feed.content.as_deref().is_some_and(|d| d.profile() == sta_content::Profile::Sta2Classic)
+    use sta_content::Profile;
+    feed.content.as_deref().is_some_and(|db| match db.profile() {
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        Profile::Sta1Classic | Profile::Native => false,
+    })
+}
+
+/// Whether a move aimed at the minimap is a plain one ([`crate::input::orders::minimap_plain`]), warp being off included.
+fn minimap_move_is_plain(feed: &HudFeed, keys: Option<&ButtonInput<KeyCode>>) -> bool {
+    let db = feed.content.as_deref();
+    keys.is_some_and(|k| crate::input::orders::minimap_plain(k, db)) || !crate::sim_link::warp_allowed(&feed.view, db)
+}
+
+/// [`minimap_target_order`] at the height the minimap's point has.
+fn minimap_order(feed: &HudFeed, mode: TargetMode, at: Vec2, where_point: Option<&crate::input::where_point::WherePoint>, plain: bool) -> Option<(Vec<Order>, Vec<EntityId>)> {
+    let rule = crate::input::where_point::WhereRule::of(feed.content.as_deref(), feed.view.attrs.map_depth);
+    let y = rule.minimap_height(where_point.map_or(0.0, |w| w.y), mode == TargetMode::Move && !plain);
+    minimap_target_order(feed, mode, at, y, plain)
+}
+
+/// The minimap as [`armed_cursor`] reads it.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct Minimap<'w, 's> {
+    square: Query<'w, 's, &'static bevy::ui::RelativeCursorPosition, With<crate::ui::radar::RadarSquare>>,
+    state: Option<Res<'w, crate::ui::radar::RadarState>>,
+}
+
+impl Minimap<'_, '_> {
+    /// What a right-click would give the minimap under the pointer.
+    fn pointed(&self) -> Option<crate::ui::radar::RadarClick> {
+        let over = self.square.iter().find(|r| r.cursor_over)?.normalized?;
+        let state = self.state.as_deref()?;
+        Some(crate::ui::radar::click_at(state, state.map?, over, bevy::picking::pointer::PointerButton::Secondary))
+    }
 }
 
 /// A right-click on the minimap's map (the command button there) with an armed pick or placement: the armed
 /// command is aimed at the map point through [`minimap_target_order`] (or, for a build, the placement rule at the
-/// point on the ground at the builder's height: ground only, read from the executable, static). A refused click
+/// point at the minimap's height: ground only, read from the executable, static). A refused click
 /// keeps the command armed and does nothing: STA64's own rule, taken from the main view (what the original does
 /// with an invalid action from the minimap is not in the evidence). Only where [`minimap_aims`] says so.
 #[allow(clippy::too_many_arguments)]
@@ -311,11 +381,10 @@ pub(super) fn armed_from_minimap(
         .filter(|c| c.button == bevy::picking::pointer::PointerButton::Secondary && c.inside_map)
         .map(|c| c.at)
         .collect();
-    let db = feed.content.as_deref();
     if points.is_empty() || !minimap_aims(&feed) {
         return;
     }
-    let plain = keys.as_deref().is_some_and(|k| crate::input::orders::minimap_plain(k, db)) || !crate::sim_link::warp_allowed(&feed.view, db);
+    let plain = minimap_move_is_plain(&feed, keys.as_deref());
     state.hold_aimed_weapon(&feed);
     for at in points {
         if let Some(mode) = state.targeting {
@@ -324,9 +393,7 @@ pub(super) fn armed_from_minimap(
                 state.targeting = None;
                 return;
             }
-            let rule = crate::input::where_point::WhereRule::of(feed.content.as_deref(), feed.view.attrs.map_depth);
-            let y = rule.minimap_height(where_point.as_deref().map_or(0.0, |w| w.y), mode == TargetMode::Move && !plain);
-            if let Some((orders, ids)) = minimap_target_order(&feed, mode, at, y, plain) {
+            if let Some((orders, ids)) = minimap_order(&feed, mode, at, where_point.as_deref(), plain) {
                 issue_armed(&mut state, &mut queue, &mut issued, &mut targets, orders, ids);
             }
         } else if let Some(armed) = state.placing.clone() {
@@ -334,9 +401,7 @@ pub(super) fn armed_from_minimap(
                 state.placing = None;
                 return;
             }
-            let Some(b) = feed.view.unit(armed.builder) else { return };
-            let ground = SimVec3::from_f32([at.x, b.pos.y.to_f32(), at.y]);
-            place_build(&mut state, &feed, &armed, ground, &bounds, &placement, &mut queue, &mut issued, &mut targets, &mut notices, profile.as_deref(), strings.as_deref());
+            place_build(&mut state, &feed, &armed, minimap_site(&feed, at), &bounds, &placement, &mut queue, &mut issued, &mut targets, &mut notices, profile.as_deref(), strings.as_deref());
         }
     }
 }
@@ -425,7 +490,8 @@ pub(crate) fn armed_cursor_name(a2_table: bool, mode: TargetMode, valid: bool) -
     }
 }
 
-/// Armed picks take precedence over the context cursor, which ran in GameSet::Input.
+/// Armed picks take precedence over the context cursor, which ran in GameSet::Input. Over the minimap, where a click aims
+/// them ([`minimap_aims`]), the cursor is the one of the same command on open ground (read from the executable, static).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn armed_cursor(
     state: Res<HudState>,
@@ -440,8 +506,27 @@ pub(super) fn armed_cursor(
     mut wanted: ResMut<crate::ui::cursor::WantedCursor>,
     stock: Option<Res<stock::StockState>>,
     where_point: Option<Res<crate::input::where_point::WherePoint>>,
+    minimap: Minimap,
 ) {
     if state.targeting.is_none() && state.placing.is_none() { return; }
+    if let Some(click) = minimap.pointed().filter(|_| minimap_aims(&feed)) {
+        wanted.0 = if !click.inside_map {
+            crate::ui::cursor::DEFAULT
+        } else if let Some(mode) = state.targeting {
+            let feed = stock::action_feed(stock.as_deref(), &feed, &Act::Target(mode));
+            let db = feed.content.as_deref();
+            let plain = minimap_move_is_plain(&feed, keys.as_deref()) || !crate::input::orders::movers_can_warp(db, &feed.view, &feed.own_selection());
+            match minimap_order(&feed, mode, click.at, where_point.as_deref(), plain) {
+                Some((orders, _)) if matches!(orders[..], [Order::MoveWarp { .. }]) => "c_warp",
+                given => armed_cursor_name(crate::ui::cursor::has_a2_table(db), mode, given.is_some()),
+            }
+        } else if let Some(armed) = state.placing.as_ref() {
+            placement_cursor(&feed, armed, &bounds, &placement, Some(minimap_site(&feed, click.at)))
+        } else {
+            return;
+        };
+        return;
+    }
     if pointer.0 { wanted.0 = crate::ui::cursor::DEFAULT; return; }
     let Some(a) = aim.0 else { wanted.0 = crate::ui::cursor::DEFAULT; return };
     if let Some(mode) = state.targeting {
@@ -454,12 +539,20 @@ pub(super) fn armed_cursor(
             _ => armed_cursor_name(crate::ui::cursor::has_a2_table(feed.content.as_deref()), mode, given.is_some()),
         };
     } else if let Some(armed) = state.placing.as_ref() {
-        let valid = feed.view.unit(armed.builder)
-            .and_then(|b| ground_point(a.ray, b.pos.y.to_f32()))
-            .is_some_and(|at| ghost::affordable(&feed, armed)
-                && placement.order(&feed, bounds.0.as_ref(), armed, at).is_ok());
-        wanted.0 = if valid { "c_build" } else { "c_nobuild" };
+        wanted.0 = placement_cursor(&feed, armed, &bounds, &placement, placement.point(&feed, armed, a));
     }
+}
+
+/// The cursor of an armed build whose order point is `at`.
+fn placement_cursor(feed: &HudFeed, armed: &Armed, bounds: &ghost::PlacementBounds, placement: &ghost::PlacementInputs, at: Option<SimVec3>) -> &'static str {
+    let valid = at.is_some_and(|at| ghost::affordable(feed, armed) && placement.order(feed, bounds.0.as_ref(), armed, at).is_ok());
+    if valid { "c_build" } else { "c_nobuild" }
+}
+
+/// The order point of an armed build aimed at the minimap's point `at`.
+fn minimap_site(feed: &HudFeed, at: Vec2) -> SimVec3 {
+    let rule = crate::input::where_point::WhereRule::of(feed.content.as_deref(), feed.view.attrs.map_depth);
+    SimVec3::from_f32([at.x, rule.minimap_height(0.0, false), at.y])
 }
 
 pub(super) fn target_user(feed: &HudFeed, mode: TargetMode, unit: &sta_sim::UnitView) -> bool {
@@ -554,7 +647,7 @@ pub(super) fn target_order(
             && !feed.content.as_deref().is_some_and(|db| sta_sim::context::armed_attack_takes_the_place(db, &feed.view, &ids, id))) {
             Some(id) => {
                 let u = feed.view.unit(id)?;
-                if u.flags.contains(UnitFlags::DYING) || u.hull[1] <= sta_sim::Fixed::ZERO { return None; }
+                if u.flags.contains(UnitFlags::DYING) || u.hull[1] <= sta_sim::Fixed::ZERO || sta_sim::context::under_construction(u) { return None; }
                 let any_owner = feed.content.as_deref().filter(|db| sta_sim::context::armed_attack_takes_any_owner(db.profile()));
                 let refused = match any_owner {
                     Some(db) => sta_sim::context::attack_refuses_planet(db, &feed.view, &ids, id),
@@ -593,13 +686,9 @@ pub(super) fn target_order(
         TargetMode::Colonize => {
             let planet = target?;
             if !colonizable_by(feed, planet) { return None; }
+            let db = feed.content.as_deref()?;
             let mut ships = commands::colony_ships(feed, &ids);
-            let target = feed.view.unit(planet)?;
-            if target.owner != sta_sim::world::NEUTRAL && target.owner != feed.player {
-                let db = feed.content.as_deref()?;
-                ships.retain(|&ship| feed.view.unit(ship).and_then(|u| db.unit(u.def))
-                    .is_some_and(|def| sta_sim::colony::can_cleanse(db, def)));
-            }
+            ships.retain(|&ship| sta_sim::context::may_colonize(db, &feed.view, ship, planet));
             if ships.is_empty() { return None; }
             // Only the colony ships take part, as with Mine.
             ids = ships.clone();
@@ -609,12 +698,14 @@ pub(super) fn target_order(
             let id = target?;
             if !transport_target(feed, id) { return None; }
             let attack = mode == TargetMode::TransportAttack;
+            // A transport attack takes an enemy only, as the sim does (read from the executable, static).
+            if attack && !feed.view.unit(id).is_some_and(|t| enemy_target(feed, t.owner)) { return None; }
             // The target is never its own carrier (the sim drops it too); nothing left, nothing to send.
             let carriers: Vec<EntityId> = commands::transporters(feed, &ids, attack)
                 .into_iter().filter(|c| *c != id).collect();
             let carriers = commands::in_transport_range(feed, carriers, id);
             if carriers.is_empty() { return None; }
-            // The sim checks range, shields and the target's side for both commands.
+            // The sim checks range and shields for both commands.
             ids = carriers.clone();
             vec![Order::Transport { units: carriers, target: id, attack }]
         }
@@ -814,15 +905,14 @@ fn transport_target(feed: &HudFeed, target: EntityId) -> bool {
 }
 
 /// The sim's `Order::Colonize` gate on the planet, read from the view: a live
-/// colonizable Producer planet with no colonizer yet. Ship eligibility for
-/// colonizing a foreign planet is checked separately.
+/// colonizable Producer planet. Which ship may take it, by the planet's owner and
+/// colonizer and the ship's own state, is `sta_sim::context::may_colonize`.
 /// Evidence: the sim's gate (SIM-30), unchanged and shared with the HUD; read from the sim's stated rule.
 fn colonizable_by(feed: &HudFeed, planet: EntityId) -> bool {
     let (Some(db), Some(p)) = (feed.content.as_deref(), feed.view.unit(planet)) else { return false };
     !p.flags.contains(UnitFlags::DYING)
         && p.hull[0] > sta_sim::Fixed::ZERO
         && db.unit(p.def).is_some_and(|d| sta_sim::colony::is_colonizable_planet(db, d))
-        && !feed.view.colonies.iter().any(|c| c.id == planet && c.colonizer.is_some())
 }
 
 pub(super) fn enemy_target(feed: &HudFeed, owner: sta_sim::PlayerId) -> bool {
@@ -1005,7 +1095,7 @@ mod target_tests {
     fn mine_available(f: &HudFeed) -> bool { target_mode_available(f, TargetMode::Mine) }
 
     #[test]
-    fn roots_transport_attack_uses_only_ready_zero_weld_carriers() {
+    fn roots_transport_attack_uses_only_ready_carriers_with_assault_or_zero_weld() {
         let fake = sta_content::fake::db();
         let mut builder = sta_content::ContentDb::builder()
             .profile(sta_content::Profile::Fo4)
@@ -1013,6 +1103,7 @@ mod target_tests {
         for weapon in fake.weapons() { builder = builder.weapon(weapon.clone()); }
         for unit in fake.units() {
             let mut unit = unit.clone();
+            // The capture command stays with the Roots craft that had it (interim, `boarding::attack_offered`).
             if unit.odf == "fx_cruiser" { unit.transport.welding_anim_speed = Some(Fixed::ZERO); }
             builder = builder.unit(unit);
         }
@@ -1036,6 +1127,10 @@ mod target_tests {
         assert!(target_order(&f, TargetMode::TransportAttack, Some(EntityId(4)), None).is_none());
         f.selected = vec![EntityId(1)];
         assert!(target_order(&f, TargetMode::TransportAttack, Some(EntityId(1)), None).is_none());
+        // An own ship short of crew takes a transport and no transport attack.
+        Arc::make_mut(&mut f.view).units[1].crew = Some([Fixed::from_int(10), Fixed::from_int(50)]);
+        assert!(target_order(&f, TargetMode::Transport, Some(EntityId(2)), None).is_some());
+        assert!(target_order(&f, TargetMode::TransportAttack, Some(EntityId(2)), None).is_none());
     }
 
     #[test]
@@ -1582,6 +1677,20 @@ mod target_tests {
             app.world_mut().resource_mut::<ButtonInput<MouseButton>>().reset_all();
         };
         let armed = || HudState { targeting: Some(TargetMode::Patrol), ..Default::default() };
+        // The Armada II family sends a laid path with the armed command too.
+        for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+            let mut app = click_app(feed_as(&[1], profile), armed(), 300.0);
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Tab);
+            right(&mut app);
+            aim(&mut app, 500.0);
+            right(&mut app);
+            assert!(app.world().resource::<CommandQueue>().0.is_empty(), "{profile:?}: nothing is ordered while the key is held");
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::Tab);
+            app.world_mut().run_system_once(place_on_click).unwrap();
+            assert!(matches!(app.world().resource::<CommandQueue>().0.as_slice(),
+                [CommandKind::Order(Order::Patrol { units, points })] if units == &[EntityId(1)] && points.len() == 2),
+                "{profile:?}: {:?}", app.world().resource::<CommandQueue>().0);
+        }
         let mut app = click_app(a1_feed(&[1]), armed(), 300.0);
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Tab);
         right(&mut app);
@@ -1597,7 +1706,7 @@ mod target_tests {
             "{:?}", app.world().resource::<CommandQueue>().0);
         assert!(app.world().resource::<HudState>().targeting.is_none());
 
-        // Without the key, and on other content with it, the command button cancels as before.
+        // Without the key, and on STA64's own content with it, the command button cancels as before.
         for (feed, tab) in [(a1_feed(&[1]), false), (feed(&[1]), true)] {
             let mut app = click_app(feed, armed(), 300.0);
             if tab {
@@ -1606,6 +1715,43 @@ mod target_tests {
             right(&mut app);
             assert!(app.world().resource::<HudState>().targeting.is_none() && app.world().resource::<CommandQueue>().0.is_empty());
         }
+    }
+
+    /// The waypoint key is the player's: with the action on another key, that key lays the patrol's points and Tab
+    /// lays none (the command button cancels, as without the key).
+    #[test]
+    fn the_patrol_waypoint_key_follows_the_players_binding() {
+        use crate::shared::keys::{Action, KeyBindings};
+        for (key, lays) in [(KeyCode::KeyX, true), (KeyCode::Tab, false)] {
+            let state = HudState { targeting: Some(TargetMode::Patrol), ..Default::default() };
+            let mut app = click_app(a1_feed(&[1]), state, 300.0);
+            let mut bindings = KeyBindings::default();
+            bindings.rebind(Action::EnterWaypoint, KeyCode::KeyX);
+            app.insert_resource(bindings);
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
+            app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Right);
+            app.world_mut().run_system_once(place_on_click).unwrap();
+            let state = app.world().resource::<HudState>();
+            assert_eq!((state.waypoints.len(), state.targeting.is_some()), (usize::from(lays), lays), "{key:?}");
+        }
+    }
+
+    /// An armed command given at open ground leaves an order ring at its point; a click that gives no order
+    /// leaves none.
+    #[test]
+    fn an_armed_command_at_open_ground_leaves_an_order_ring() {
+        use crate::input::where_point::OrderRings;
+        let rings = |app: &App| app.world().resource::<OrderRings>().0.iter().map(|ring| ring.at).collect::<Vec<Vec3>>();
+        let mut app = click_app(feed(&[1]), HudState { targeting: Some(TargetMode::Move), ..Default::default() }, 1000.0);
+        app.init_resource::<OrderRings>();
+        // No click: no order, no ring.
+        app.world_mut().run_system_once(place_on_click).unwrap();
+        assert!(rings(&app).is_empty() && app.world().resource::<CommandQueue>().0.is_empty());
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+        app.world_mut().run_system_once(place_on_click).unwrap();
+        assert!(matches!(app.world().resource::<CommandQueue>().0.as_slice(), [CommandKind::Order(Order::Move { .. } | Order::MoveWarp { .. })]),
+            "{:?}", app.world().resource::<CommandQueue>().0);
+        assert_eq!(rings(&app), [Vec3::new(1000.0, 0.0, 0.0)]);
     }
 
     /// The rally point is set only through the armed Rally command: the rally cursor shows, one left
@@ -1640,11 +1786,15 @@ mod target_tests {
         assert!(app.world().resource::<CommandQueue>().0.is_empty());
     }
 
-    /// The feed of `feed()` under Armada II's profile (the minimap's armed rule is read for that game only).
+    /// The feed of `feed()` under Armada II's profile.
     fn a2_feed(selected: &[u32]) -> HudFeed {
+        feed_as(selected, sta_content::Profile::Sta2Classic)
+    }
+
+    fn feed_as(selected: &[u32], profile: sta_content::Profile) -> HudFeed {
         let mut f = feed(selected);
         let fake = f.content.as_ref().unwrap().clone();
-        let mut builder = sta_content::ContentDb::builder().profile(sta_content::Profile::Sta2Classic).features(sta_content::Profile::Sta2Classic.features());
+        let mut builder = sta_content::ContentDb::builder().profile(profile).features(profile.features());
         for weapon in fake.weapons() { builder = builder.weapon(weapon.clone()); }
         for unit in fake.units() { builder = builder.unit(unit.clone()); }
         f.content = Some(Arc::new(builder.build().unwrap()));
@@ -1672,7 +1822,7 @@ mod target_tests {
         let at = Vec2::new(300.0, 400.0);
         let f = a2_feed(&[1]);
         let (orders, _) = minimap_target_order(&f, TargetMode::Move, at, 0.0, false).unwrap();
-        assert!(matches!(orders.as_slice(), [Order::MoveWarp { units, to, queue: false }] if units == &[EntityId(1)] && *to == SimVec3::from_f32([300.0, 0.0, 400.0])), "{orders:?}");
+        assert!(matches!(orders.as_slice(), [Order::MoveWarp { units, to, queue: false, mode: None }] if units == &[EntityId(1)] && *to == SimVec3::from_f32([300.0, 0.0, 400.0])), "{orders:?}");
         let (orders, _) = minimap_target_order(&f, TargetMode::Move, at, 0.0, true).unwrap();
         assert!(matches!(orders.as_slice(), [Order::Move { .. }]), "a plain move when Alt is held: {orders:?}");
         let y = a2_feed(&[3]);
@@ -1731,16 +1881,45 @@ mod target_tests {
         let mut app = minimap_app(a2_feed(&[3]), HudState { targeting: Some(TargetMode::Rally), ..Default::default() });
         minimap_click(&mut app, Secondary, true);
         assert!(matches!(app.world().resource::<CommandQueue>().0.as_slice(), [CommandKind::Order(Order::Rally { builders, at: Target::Point(_) })] if builders == &[EntityId(3)]));
-        // Armada I and the other games' content keep refusing (INTERIM: their minimap rule is not read).
-        let mut app = minimap_app(feed(&[1]), HudState { targeting: Some(TargetMode::Move), ..Default::default() });
-        minimap_click(&mut app, Secondary, true);
-        assert!(app.world().resource::<CommandQueue>().0.is_empty());
-        assert_eq!(app.world().resource::<HudState>().targeting, Some(TargetMode::Move));
+        // The rest of the family alike; Armada I and STA64's own content aim nothing from the minimap.
+        use sta_content::Profile::*;
+        for (profile, aims) in [(Fo3, true), (FleetOps4, true), (Fo4, true), (Sta1Classic, false), (Native, false)] {
+            let mut app = minimap_app(feed_as(&[1], profile), HudState { targeting: Some(TargetMode::Move), ..Default::default() });
+            minimap_click(&mut app, Secondary, true);
+            assert_eq!(app.world().resource::<CommandQueue>().0.len(), usize::from(aims), "{profile:?}");
+            assert_eq!(app.world().resource::<HudState>().targeting.is_none(), aims, "{profile:?}");
+        }
+    }
+
+    /// Over the minimap the cursor is the armed command's own on open ground: refused for one that needs an object, the
+    /// arrow beside the map; content that aims nothing there keeps the panel's arrow.
+    #[test]
+    fn the_cursor_over_the_minimap_is_the_armed_commands() {
+        use crate::ui::cursor::{CursorAction as A, DEFAULT, WantedCursor, action_cursor};
+        use sta_content::Profile::{Sta1Classic, Sta2Classic};
+        let middle = Vec2::ZERO;
+        for (profile, unit, mode, at, want) in [
+            (Sta2Classic, 1, TargetMode::Attack, middle, action_cursor(A::Attack, false)),
+            (Sta2Classic, 3, TargetMode::Rally, middle, action_cursor(A::SetRallyPoint, false)),
+            (Sta2Classic, 2, TargetMode::Mine, middle, action_cursor(A::Mine, true)),
+            (Sta2Classic, 1, TargetMode::Attack, Vec2::new(0.0, 0.45), DEFAULT),
+            (Sta1Classic, 1, TargetMode::Attack, middle, DEFAULT),
+        ] {
+            let mut app = click_app(feed_as(&[unit], profile), HudState { targeting: Some(mode), ..Default::default() }, 0.0);
+            // A map half as deep as it is wide.
+            let bounds = (Vec2::ZERO, Vec2::new(1000.0, 500.0));
+            let map = crate::ui::radar::RadarMap::of_bounds(bounds.0, bounds.1);
+            app.insert_resource(crate::ui::radar::RadarState { map: Some(map), bounds: Some(bounds), ..Default::default() });
+            app.insert_resource(HudPointer(true));
+            app.world_mut().spawn((crate::ui::radar::RadarSquare, bevy::ui::RelativeCursorPosition { cursor_over: true, normalized: Some(at) }));
+            app.world_mut().run_system_once(armed_cursor).unwrap();
+            assert_eq!(app.world().resource::<WantedCursor>().0, want, "{profile:?} {mode:?} {at}");
+        }
     }
 
     /// A right press over the minimap's square does not cancel the armed command on Armada II content (it is the
-    /// command button there); anywhere else it still does, and on other content it cancels as on main (the click
-    /// then gives the ordinary minimap move).
+    /// command button there); anywhere else it still does, and on content that aims nothing from the minimap it
+    /// cancels (the click then gives the ordinary minimap move).
     #[test]
     fn a_right_press_over_the_minimap_keeps_the_armed_command() {
         for (a2, over, armed_after) in [(true, true, true), (true, false, false), (false, true, false), (false, false, false)] {

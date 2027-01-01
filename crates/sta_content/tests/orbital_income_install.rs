@@ -55,14 +55,15 @@ fn installs_parse_the_income_keys_without_warnings() {
         let bad = about_keys(&warnings);
         assert!(bad.is_empty(), "{label}: {bad:?}");
         let mut stations = 0;
-        let mut free_unit_stations = 0;
+        let mut other_stations = 0;
         let mut checked = 0;
         for u in db.units() {
             if let Some(m) = u.station_mining {
                 stations += 1;
-                assert!(u.class.0 == "p_mining" || u.free_unit.is_some(), "{label}: {}", u.odf);
+                // A computer player founds bases for the last three by the resources they declare.
+                assert!(matches!(u.class.0.as_str(), "p_mining" | "starbase" | "mining" | "trading_station") || u.free_unit.is_some(), "{label}: {}", u.odf);
                 if u.class.0 != "p_mining" {
-                    free_unit_stations += 1;
+                    other_stations += 1;
                     assert_eq!(m.multiplier, None, "{label}: {}", u.odf);
                     assert!(m.can_handle.is_some(), "{label}: {}", u.odf);
                 }
@@ -88,7 +89,7 @@ fn installs_parse_the_income_keys_without_warnings() {
                 assert_eq!(n.trickle_amount.is_some(), n.trickle_fraction.is_some(), "{label}: {}", u.odf);
             }
         }
-        eprintln!("{label}: {stations} stations with keys ({free_unit_stations} non-p_mining free-unit stations), {checked} nodes checked, profile {:?}", db.profile());
+        eprintln!("{label}: {stations} stations with keys ({other_stations} not p_mining), {checked} nodes checked, profile {:?}", db.profile());
         if a2_data && db.profile() == Profile::Sta2Classic {
             // Every planet whose node takes an orbital station carries the rate and amounts.
             for u in db.units().filter(|u| u.can_have_orbital_station) {

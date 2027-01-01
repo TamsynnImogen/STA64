@@ -688,6 +688,10 @@ pub(crate) fn unit_def_as(
     if profile != crate::Profile::Sta1Classic {
         d.repair.recycles_in_place = r.flag("recyclesInPlace");
     }
+    // Read by the yard loader alone (read from the executable, static); Armada I has no such key.
+    d.always_recompute_rally = profile.is_armada2()
+        && (matches!(d.class.0.as_str(), "shipyard" | "starbase") || d.class.0 == "buildyard" && profile.has_fo_hook())
+        && r.flag("alwaysRecomputeRallyPoint") == Some(true);
     d.repair.decommission_facility = decommission_facility(profile, &d.class.0, r.flag("decommissionFacility"));
     // A negative fraction is the engine's "unset": the yard's race fraction applies
     // (stock Armada II yard loader, root -1; read from the executable, static).
@@ -1490,6 +1494,26 @@ mod tests {
             assert_eq!(def("classLabel = \"starbase\"\nfootprintAligned = 2\n"), hooked, "{profile:?}");
             assert!(!def("classLabel = \"starbase\"\nfootprintAligned = false\n"), "{profile:?}");
             assert!(!def("classLabel = \"starbase\"\n"), "{profile:?}");
+        }
+    }
+
+    /// The `beneficialBuild` keys are read by the Fleet Operations hooks only, `beneficialBuildInvert` not by the 3.x
+    /// one. A radius that is not set takes the hooks' own, a list without a name switches the rule off. Invented values.
+    #[test]
+    fn the_beneficial_build_keys_are_read_by_the_fleet_operations_hooks_only() {
+        for profile in crate::Profile::ALL {
+            let def = |text: &str| unit_def_for_profile("u", &odf(&format!("classLabel = \"starbase\"\n{text}")), None, None, profile, false, &mut Vec::new())
+                .beneficial_build(profile);
+            let full = def("beneficialBuild = \"Depot relay.odf\"\nbeneficialBuildRadius = 40\nbeneficialBuildForce = 1\nbeneficialBuildInvert = 1\n");
+            assert_eq!(full.is_some(), profile.has_fo_hook(), "{profile:?}");
+            if let Some(rule) = full {
+                assert_eq!((rule.classes, rule.radius, rule.force), (vec!["depot".to_owned(), "relay".to_owned()], Fixed::from_int(40), true), "{profile:?}");
+                assert_eq!(rule.invert, profile != crate::Profile::Fo3, "{profile:?}");
+                let bare = def("beneficialBuild = \"depot\"\n").unwrap();
+                assert_eq!((bare.radius, bare.force, bare.invert), (Fixed::from_f64(crate::def::DEFAULT_BENEFICIAL_BUILD_RADIUS), false, false), "{profile:?}");
+            }
+            assert_eq!(def("beneficialBuildForce = 1\n"), None, "{profile:?}");
+            assert_eq!(def("beneficialBuild = \"\"\nbeneficialBuildForce = 1\n"), None, "{profile:?}");
         }
     }
 

@@ -1554,8 +1554,8 @@ pub fn run_headless(cfg: &crate::app::LaunchConfig) -> i32 {
 
 fn run_inner(cfg: &crate::app::LaunchConfig) -> i32 {
     use std::time::Duration;
-    let vfs = cfg.install_root.as_ref().and_then(|root| match sta_vfs::Vfs::mount_install(root, cfg.active_mod.as_deref()) {
-        Ok(vfs) => Some(vfs),
+    let vfs = cfg.install_root.as_ref().and_then(|root| match sta_content::profile::mount_install(root, cfg.active_mod.as_deref()) {
+        Ok((vfs, _)) => Some(vfs),
         Err(e) => {
             eprintln!("menu scene: no install at {} ({e}); fake content and two_bases()", root.display());
             None
@@ -1723,7 +1723,8 @@ mod tests {
             let expected_sliders = match screen {
                 Screen::SettingsPage(OptionsPage::Sound) => 5,
                 Screen::SettingsPage(OptionsPage::Game) => 2,
-                Screen::SettingsPage(OptionsPage::Graphics) => 1,
+                // The Advanced dialog's is the map depth.
+                Screen::Advanced | Screen::SettingsPage(OptionsPage::Graphics) => 1,
                 _ => 0,
             };
             assert_eq!(sliders, expected_sliders, "{name}: mounted slider tracks");

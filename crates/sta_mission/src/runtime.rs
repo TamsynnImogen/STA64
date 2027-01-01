@@ -743,6 +743,13 @@ impl MissionRuntime {
         out
     }
 
+    /// The match goes on from a save: the team text (`UI.teamText`, `SetTeamText`) reads empty until the
+    /// script writes it again, as the original clears it when it sets the teams up for the load (read
+    /// from the executable and the loader source, static).
+    pub fn after_load(&self) {
+        self.inner.ctx.borrow_mut().script_text.team_text.clear();
+    }
+
     /// Let the script read the host's AI hub: `IsAITeam` and `IsEnabled` (both games) answer
     /// from it, with this tick's switches not yet taken applied on top. Without a hub both
     /// answer false and are counted as unsupported.
@@ -750,17 +757,16 @@ impl MissionRuntime {
         self.inner.ctx.borrow_mut().ai_hub = Some(hub);
     }
 
-    /// The units the script removed with `Entity.remove` since the last call: a removal is not a
-    /// destruction the script means to show (A2 `ExplodeNow`, damage and hull edits are not listed).
-    /// A host drops the death effect of these ids' `Destroyed` events.
-    pub fn take_removed(&self) -> Vec<sta_core::EntityId> {
-        crate::api::take_removed(&mut self.inner.ctx.borrow_mut())
-    }
-
     /// Path lookups that found no such path or point (LUA-18), with counts ascending by
     /// name. The engine does nothing there, so they are not [`MissionRuntime::unsupported`].
     pub fn absent_paths(&self) -> Vec<(String, u32)> {
         self.inner.ctx.borrow().absent_paths.iter().map(|(k, v)| (k.clone(), *v)).collect()
+    }
+
+    /// The background and star calls of the script that still count, in call order: a client that begins a
+    /// loaded match presents them again.
+    pub fn starfield(&self) -> Vec<sta_sim::present::Presentation> {
+        self.inner.ctx.borrow().starfield.clone()
     }
 
     /// The spin weights the script set on nebulae, by the nebula's handle id (a script-made unit or a map
@@ -875,7 +881,7 @@ impl Controller for MissionRuntime {
             c.fresh = ids.iter().copied().filter(|id| !c.seen.contains(id)).collect();
             c.seen.extend(ids);
             api::note_replacements(&mut c);
-            api::note_built(&mut c);
+            api::note_view(&mut c);
             api::note_class_labels(&mut c);
             local_seat = c.seat;
         }

@@ -400,7 +400,8 @@ fn paint_skin(
                 node.image = wanted.clone();
             }
         } else {
-            commands.entity(entity).insert((
+            // The widget may be gone when this is applied (a redraw in the same frame): nothing to paint then.
+            commands.entity(entity).try_insert((
                 DropdownSkinImage,
                 ImageNode { image: wanted.clone(), image_mode: bevy::ui::widget::NodeImageMode::Stretch, ..default() },
             ));
@@ -408,7 +409,7 @@ fn paint_skin(
         true
     } else {
         if supplied {
-            commands.entity(entity).remove::<(ImageNode, DropdownSkinImage)>();
+            commands.entity(entity).try_remove::<(ImageNode, DropdownSkinImage)>();
         }
         false
     }
@@ -554,13 +555,28 @@ pub fn popup_place(left: f32, field_top: f32, field_bottom: f32, width: f32, pop
     (left * inverse_scale - 1.0, top * inverse_scale, width * inverse_scale + BORDER)
 }
 
+/// The left edge and width of a list at `left`, `width` wide as its field, whose longest entry
+/// needs `need`: wide enough for the entry and moved left where it would leave the window, all in
+/// logical pixels. STA64's own rule: what the originals do with a long entry is not measured.
+pub fn widen(left: f32, width: f32, need: f32, win_w: f32) -> (f32, f32) {
+    if need <= width {
+        return (left, width);
+    }
+    let width = need.min(win_w).max(width);
+    (left.min(win_w - width).max(0.0), width)
+}
+
 /// Keep every open list at its field: remove lists whose field is gone or closed, cut
 /// the others to the rows the window holds and put them at the field's laid-out
-/// rectangle ([`popup_place`]), as wide as the field.
-#[allow(clippy::type_complexity)]
+/// rectangle ([`popup_place`]), as wide as the field or the longest entry ([`widen`]).
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn place_popups(
     mut commands: Commands,
+    theme: Res<Theme>,
     window: Query<&Window, With<PrimaryWindow>>,
+    lists: Query<&Children, With<DropdownPopup>>,
+    entries: Query<&Children, With<DropdownOption>>,
+    labels: Query<&ComputedNode, With<DropdownLabel>>,
     mut popups: Query<(Entity, &DropdownPopup, &ComputedNode, &mut Node, &mut Visibility, Option<&UiTargetCamera>, &mut ScrollArea, &mut ScrollPosition)>,
     fields: Query<(&Dropdown, &ComputedNode, &UiGlobalTransform, &InheritedVisibility, &ComputedUiTargetCamera, &ComputedUiRenderTargetInfo), Without<DropdownPopup>>,
 ) {
@@ -577,7 +593,7 @@ pub(super) fn place_popups(
         if let Some(cam) = camera.get()
             && target.map(|t| t.0) != Some(cam)
         {
-            commands.entity(e).insert(UiTargetCamera(cam));
+            commands.entity(e).try_insert(UiTargetCamera(cam));
         }
         // Not laid out yet (first frame), or the field is not displayed: stay invisible.
         if field.size().x <= 0.0 || own.size().y <= 0.0 || !shown.get() {
@@ -608,6 +624,17 @@ pub(super) fn place_popups(
             win_h,
             inverse_scale,
         );
+        let longest = lists.get(e).into_iter().flatten()
+            .filter_map(|&row| entries.get(row).ok()).flatten()
+            .filter_map(|&label| labels.get(label).ok())
+            .map(|label| label.size().x).fold(0.0, f32::max);
+        let bar = if rows < area.count { BAR_W } else { 0.0 };
+        let need = longest * inverse_scale + 2.0 * theme.pad + BORDER + bar;
+        let win_w = match info.physical_size().x {
+            0 => window.single().map_or(f32::MAX, |w| w.physical_width() as f32),
+            w => w as f32,
+        };
+        let (left, width) = widen(left, width, need, win_w * inverse_scale);
         let (l, t, w, h) = (Val::Px(left), Val::Px(top), Val::Px(width), Val::Px(height));
         if node.left != l || node.top != t || node.width != w || node.height != h {
             node.left = l;

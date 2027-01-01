@@ -511,7 +511,7 @@ fn fleet_ops_rig_chooses_a_clear_approach_to_a_legal_site() {
     let on_grid = |(x, z): (i32, i32)| Vec3 { x: Fixed::from_int(x * station_sites::STEP), y: Fixed::ZERO, z: Fixed::from_int(z * station_sites::STEP) };
     let expected = station_sites::cells().map(on_grid).enumerate().find(|&(_, at)| stands(at) && !crosses(at)).unwrap();
     assert!(station_sites::cells().map(on_grid).any(|at| stands(at) && crosses(at)), "the setting tests nothing");
-    assert_eq!(ai.construction_site(&view, builder, product), Some(expected));
+    assert_eq!(site_at_home(&ai, &view, builder, product), Some(expected));
 }
 
 #[test]
@@ -553,7 +553,7 @@ fn fleet_ops_rig_avoids_the_rotated_footprint_of_an_existing_station() {
     }) };
     let old = sim.step(&[request(Vec3::from_f32([550.0, 0.0, 0.0]))]);
     assert!(old.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })));
-    let (_, at) = ai.construction_site(&view, builder, what).unwrap();
+    let (_, at) = site_at_home(&ai, &view, builder, what).unwrap();
     let admitted = sim.step(&[Command { seq: 2, ..request(at) }]);
     assert!(!admitted.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })));
     assert!(sim.production_view().iter().any(|row| {
@@ -599,7 +599,7 @@ fn a_rig_searches_the_sites_the_deep_map_depth_leaves_open() {
         let view = sim.view();
         let builder = view.units.iter().find(|u| u.def == setup.content.key("fx_rig").unwrap()).unwrap().id;
         let what = setup.content.key("fx_yard").unwrap();
-        let (n, at) = ai.construction_site(&view, builder, what).unwrap();
+        let (n, at) = site_at_home(&ai, &view, builder, what).unwrap();
         assert_eq!(n > 0, blocked, "{depth:?}");
         let out = sim.step(&[Command { player: P0, seq: 1, kind: CommandKind::Order(Order::Build { builder, what, at: Some(at) }) }]);
         assert!(!out.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })), "{depth:?}: the sim takes the site the AI chose");
@@ -608,12 +608,17 @@ fn a_rig_searches_the_sites_the_deep_map_depth_leaves_open() {
     }
 }
 
+/// The first point for `what` in the search round the seat's start.
+fn site_at_home(ai: &SkirmishController, view: &WorldView, builder: EntityId, what: ContentKey) -> Option<(usize, Vec3)> {
+    ai.construction_site(view, builder, what, ai.cfg.home, &Default::default())
+}
+
 fn map_no_nebulae(setup: &mut GameSetup) {
     Arc::make_mut(&mut setup.map).regions.retain(|region| region.kind != sta_content::RegionKind::Nebula);
 }
 
 #[test]
-fn fleet_ops_rig_site_search_skips_the_padded_nebula_square_the_sim_refuses() {
+fn fleet_ops_rig_site_search_skips_the_nebula_square_the_sim_refuses() {
     let mut product = sta_content::UnitDef::new("fx_yard", "shipyard");
     product.hull = Fixed::from_int(100);
     let mut rig = sta_content::UnitDef::new("fx_rig", "constructionrig");
@@ -623,24 +628,77 @@ fn fleet_ops_rig_site_search_skips_the_padded_nebula_square_the_sim_refuses() {
     let db = ContentDb::builder().profile(sta_content::Profile::Fo4).unit(rig).unit(product).build().unwrap();
     let mut setup = setup(7, db);
     let map = Arc::make_mut(&mut setup.map);
-    // The fake map's nebula sits 1800 to 4200 along z; its padded station-grid square starts at 0.
+    // The fake map's nebula blocks the square from 1800 to 4200 along z; the base's middle is inside it.
     map.objects = vec![sta_content::MapObject {
         odf: "fx_rig".into(), owner: Some(0), pos: Vec3::ZERO, heading: (Fixed::ZERO, Fixed::ONE),
         label: None, initial: None,
     }];
     let mut cfg = SkirmishConfig::from_setup(&setup, P0).unwrap();
-    cfg.home = Vec3::ZERO;
+    cfg.home = Vec3 { z: Fixed::from_int(1900), ..Vec3::ZERO };
     let ai = SkirmishController::new(cfg);
     let mut sim = Sim::from_setup(&setup);
     let view = sim.view();
     let builder = view.units.iter().find(|u| u.def == setup.content.key("fx_rig").unwrap()).unwrap().id;
     let what = setup.content.key("fx_yard").unwrap();
-    let (index, at) = ai.construction_site(&view, builder, what).unwrap();
-    assert!(index > 0, "the first ring site lies inside the padded nebula square");
+    let (index, at) = site_at_home(&ai, &view, builder, what).unwrap();
+    assert!(index > 0, "the first point lies inside the nebula's square");
     let result = sim.step(&[Command { player: P0, seq: 1, kind: CommandKind::Order(Order::Build {
         builder, what, at: Some(at),
     }) }]);
     assert!(!result.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })));
+}
+
+/// The search asks the sim's `beneficialBuildForce` rule: it finds a site near a listed object of its own and none
+/// where there is no such object; the build list then goes on to the row that brings one. Invented content.
+#[test]
+fn a_rig_builds_a_forced_station_only_where_the_sim_lets_it() {
+    for (profile, relay_stands) in [(Profile::Fo3, true), (Profile::Fo4, true), (Profile::Fo4, false)] {
+        let mut product = sta_content::UnitDef::new("fx_yard", "shipyard");
+        product.hull = Fixed::from_int(100);
+        let text = "classLabel = \"shipyard\"\nbeneficialBuild = \"fx_relay\"\nbeneficialBuildRadius = 600\nbeneficialBuildForce = 1\n";
+        let (loaded, _) = sta_content::odf::load_with(profile, &Default::default(), &["fx_yard".to_owned()], &mut |_, layer| (layer == 0).then(|| text.to_owned())).unwrap();
+        product.raw = loaded.unit(loaded.key("fx_yard").unwrap()).unwrap().raw.clone();
+        let mut relay = sta_content::UnitDef::new("fx_relay", "starbase");
+        relay.hull = Fixed::from_int(100);
+        let mut rig = sta_content::UnitDef::new("fx_rig", "constructionrig");
+        rig.hull = Fixed::from_int(100);
+        rig.movement = sta_content::MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 0.2);
+        rig.build.list = ["fx_yard", "fx_relay"].map(DefRef::new).to_vec();
+        let db = ContentDb::builder().profile(profile).unit(rig).unit(product).unit(relay).build().unwrap();
+        let mut setup = setup(7, db);
+        map_no_nebulae(&mut setup);
+        let object = |odf: &str, x| sta_content::MapObject {
+            odf: odf.into(), owner: Some(0), pos: Vec3 { x: Fixed::from_int(x), ..Vec3::ZERO },
+            heading: (Fixed::ZERO, Fixed::ONE), label: None, initial: None,
+        };
+        let mut objects = vec![object("fx_rig", -300)];
+        if relay_stands {
+            objects.push(object("fx_relay", 900));
+        }
+        Arc::make_mut(&mut setup.map).objects = objects;
+        let mut cfg = SkirmishConfig::from_setup(&setup, P0).unwrap();
+        cfg.home = Vec3::ZERO;
+        cfg.params.miners = 0;
+        cfg.params.build_list = ["fx_yard", "fx_relay"].map(|name| BuildItem {
+            unit: name.into(), count: Fixed::ONE, base: None, max: None, tech_level: None,
+        }).to_vec();
+        let mut ai = SkirmishController::new(cfg);
+        let mut sim = Sim::from_setup(&setup);
+        let view = sim.view();
+        let key = |odf| setup.content.key(odf).unwrap();
+        let builder = view.units.iter().find(|u| u.def == key("fx_rig")).unwrap().id;
+        let what = key("fx_yard");
+        let found = site_at_home(&ai, &view, builder, what);
+        assert_eq!(found.is_some(), relay_stands, "{profile:?}");
+        let mut out = Vec::new();
+        ai.think_as(&view, &[], &mut out, Think::FullNow);
+        let ordered: Vec<_> = out.iter().filter_map(|c| match c.kind { CommandKind::Order(Order::Build { what, .. }) => Some(what), _ => None }).collect();
+        assert_eq!(ordered, [key(if relay_stands { "fx_yard" } else { "fx_relay" })], "{profile:?}: the list goes on");
+        let Some((index, at)) = found else { continue };
+        assert!(index > 0, "{profile:?}: the base's middle is too far from the relay");
+        let result = sim.step(&[Command { player: P0, seq: 1, kind: CommandKind::Order(Order::Build { builder, what, at: Some(at) }) }]);
+        assert!(!result.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })), "{profile:?}");
+    }
 }
 
 /// A `footprintAligned` station (Fleet Operations 4, Roots): the computer tests and reserves the snapped site, the
@@ -675,7 +733,7 @@ fn a_rig_tests_and_reserves_the_snapped_site_of_an_aligned_station() {
         let view = sim.view();
         let builder = view.units.iter().find(|u| u.def == setup.content.key("fx_rig").unwrap()).unwrap().id;
         let what = setup.content.key("fx_yard").unwrap();
-        let (index, at) = ai.construction_site(&view, builder, what).unwrap();
+        let (index, at) = site_at_home(&ai, &view, builder, what).unwrap();
         let (x, z) = station_sites::cells().nth(index).unwrap();
         let raw = Vec3 { x: Fixed::from_int(7 + x * station_sites::STEP), y: Fixed::ZERO, z: Fixed::from_int(3 + z * station_sites::STEP) };
         assert_ne!(at, raw, "{profile:?}: off the placement grid");
@@ -837,7 +895,7 @@ fn a_rig_searches_past_a_craft_that_is_turning_into_a_station() {
         let view = sim.view();
         let (builder, embryo) = (unit(&view, "fx_rig"), unit(&view, "fx_embryo"));
         let what = setup.content.key("fx_yard").unwrap();
-        assert_eq!(ai.construction_site(&view, builder, what), Some((0, first)), "{profile:?}: free before the craft turns");
+        assert_eq!(site_at_home(&ai, &view, builder, what), Some((0, first)), "{profile:?}: free before the craft turns");
         let build = |seq, builder, what, at| Command { player: P0, seq, kind: CommandKind::Order(Order::Build { builder, what, at }) };
         let refused = |out: &sta_sim::TickOutput| out.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. }));
         assert!(!refused(&sim.step(&[build(1, embryo, setup.content.key("fx_hive").unwrap(), Some(view.unit(embryo).unwrap().pos))])), "{profile:?}");
@@ -845,11 +903,11 @@ fn a_rig_searches_past_a_craft_that_is_turning_into_a_station() {
         let view = sim.view();
         assert!(view.producer(embryo).is_some_and(|row| row.building.is_some()), "{profile:?}: the craft is turning");
         assert!(refused(&sim.step(&[build(2, builder, what, Some(first))])), "{profile:?}: the sim refuses the site beside it");
-        let (index, at) = ai.construction_site(&view, builder, what).unwrap();
+        let (index, at) = site_at_home(&ai, &view, builder, what).unwrap();
         assert!(index > 0, "{profile:?}: the computer searches past it");
         // The planner counts the craft as at its job while it orders; that takes no more room.
         ai.rig_jobs.insert(embryo, (setup.content.key("fx_hive").unwrap(), view.tick, view.unit(embryo).unwrap().pos));
-        assert_eq!(ai.construction_site(&view, builder, what), Some((index, at)), "{profile:?}: the same room during a plan");
+        assert_eq!(site_at_home(&ai, &view, builder, what), Some((index, at)), "{profile:?}: the same room during a plan");
         assert!(!refused(&sim.step(&[build(3, builder, what, Some(at))])), "{profile:?}: the sim takes the site the computer chose");
     }
 }
@@ -1587,22 +1645,47 @@ fn an_order_the_sim_could_not_serve_is_sent_again() {
     assert!(ai.rig_jobs.is_empty());
 }
 
+/// A builder on a long way keeps its job; one that stands without having begun is free after a while.
+#[test]
+fn a_builder_on_its_way_keeps_its_job() {
+    let s = setup(1, sta_content::fake::db());
+    let mut ai = SkirmishController::new(SkirmishConfig::from_setup(&s, P0).unwrap());
+    let (rig, mut view) = (EntityId(7), (*Sim::from_setup(&s).view()).clone());
+    ai.deploy_station(0, &mut Vec::new(), rig, s.content.key("fx_station").unwrap(), Vec3::ZERO);
+    let own = BTreeSet::from([rig]);
+    view.tick = 3 * RIG_TIMEOUT;
+    view.attrs.under_way = vec![rig];
+    ai.forget_rig_jobs(&view, &own);
+    assert!(ai.rig_jobs.contains_key(&rig), "still under way");
+    view.attrs.under_way.clear();
+    ai.forget_rig_jobs(&view, &own);
+    assert!(ai.rig_jobs.is_empty(), "it stands, and nothing came of the order");
+}
+
 /// A site that solids standing still shut in takes the points round it out of the search; another player's does not.
 #[test]
 fn a_site_out_of_reach_takes_its_neighbours_out_of_the_search() {
-    let s = setup(1, sta_content::fake::db());
+    let mut b = ContentDb::builder().profile(sta_content::Profile::Sta2Classic);
+    for u in sta_content::fake::db().units() {
+        let mut u = u.clone();
+        u.hardpoints.clear();
+        b = b.unit(u);
+    }
+    let s = setup(1, b.build().unwrap());
     let mut ai = SkirmishController::new(SkirmishConfig::from_setup(&s, P0).unwrap());
-    let grid = station_sites::SiteSearch::of(s.content.profile()) == station_sites::SiteSearch::Grid;
     let home = ai.cfg.home;
+    let builder = Own { id: EntityId(7), def: s.content.key("fx_station").unwrap(), pos: home, role: Role::Rig, finished: true, welding: false };
+    let rules = rules::BaseRules::of(s.content.profile()).unwrap();
+    ai.choose_base(rules, &Sim::from_setup(&s).view(), &[builder], &builder, s.content.key("fx_yard").unwrap(), 0);
     let (site, from) = (station_sites::point(home, (4, 0)), station_sites::point(home, (6, 0)));
     let next_to_it = station_sites::cells().position(|cell| cell == (4, 1)).unwrap();
     let rig = EntityId(7);
     let event = SimEvent::SiteOutOfReach { builder: rig, site, from };
     ai.absorb(1, std::slice::from_ref(&event));
-    assert!(!ai.station_sites.rests(next_to_it), "not its builder");
+    assert!(!ai.base_sites.rests(0, next_to_it), "not its builder");
     ai.deploy_station(2, &mut Vec::new(), rig, s.content.key("fx_station").unwrap(), site);
     ai.absorb(3, &[event, SimEvent::OrderAbandoned { id: rig }]);
-    assert_eq!(ai.station_sites.rests(next_to_it), grid);
+    assert!(ai.base_sites.rests(0, next_to_it));
     assert!(ai.rig_jobs.is_empty(), "the builder is free");
 }
 
@@ -1720,6 +1803,45 @@ fn roots_leaves_warships_whose_collision_radius_float_has_a_zero_low_byte_out_of
     assert_eq!(super::fleet_role(&db, db.key("fx_miner").unwrap()), Role::Miner);
 }
 
+/// A plan that switches the tech test off builds a locked entry of its list, and the simulation, told of it, takes
+/// the order; what the list does not name stays locked, and so does everything while the plan tests. Armada I's
+/// plans have no such switch.
+#[test]
+fn a_plan_without_the_tech_test_builds_the_locked_entries_of_its_list_only() {
+    use sta_content::Profile;
+    let base = sta_content::fake::db();
+    let content = |profile| {
+        // Both ships wait on a station nobody has.
+        let tree = TechTree::parse("plan.tt", "fx_station 0\nfx_yard 0\nfx_miner 0\nfx_turret 0\nfx_frigate 1 fx_turret\nfx_cruiser 1 fx_turret\n").0;
+        let mut builder = ContentDb::builder().profile(profile).features(base.features().clone()).tech_tree(tree);
+        for weapon in base.weapons() { builder = builder.weapon(weapon.clone()); }
+        for unit in base.units() { builder = builder.unit(unit.clone()); }
+        builder.build().unwrap()
+    };
+    for (profile, tests, built) in [
+        (Profile::Sta2Classic, 0, true), (Profile::Fo3, 0, true), (Profile::FleetOps4, 0, true), (Profile::Fo4, 0, true),
+        (Profile::Fo4, 1, false), (Profile::Sta1Classic, 0, false),
+    ] {
+        let setup = setup(7, content(profile));
+        let mut sim = Sim::from_setup(&setup);
+        start(&mut sim, &setup);
+        let (aip, _) = Aip::parse("plan.aip", &format!(
+            "int checkTechnologyAvailable = {tests};\nBuild_List_Element the_build_list[MAX_ELEMENTS] = {{{{ \"fx_frigate.odf\", 1 }}}};\n"));
+        let mut ai = SkirmishController::new(SkirmishConfig::from_setup(&setup, P0).unwrap().with_aip(&aip));
+        ai.cfg.params.miners = 0;
+        let mut ordered = BTreeSet::new();
+        for _ in 0..3 {
+            let mut out = Vec::new();
+            ai.think_as(&sim.view(), &[], &mut out, Think::FullNow);
+            ordered.extend(out.iter().filter_map(|c| match c.kind { CommandKind::Order(Order::Build { what, .. }) => Some(what), _ => None }));
+            let events = sim.step(&out).events;
+            assert!(!events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{profile:?} {tests}: {out:?}");
+        }
+        let expected: BTreeSet<_> = built.then(|| setup.content.key("fx_frigate").unwrap()).into_iter().collect();
+        assert_eq!(ordered, expected, "{profile:?} {tests}");
+    }
+}
+
 /// The Armada II family's computer player sends what its build plan asks of each resource: the
 /// entry it works on (the first not yet built enough) and the two after it, `count x cost`,
 /// with its AIP's tendencies; again only when that changes, also across a save. Armada I sends
@@ -1744,7 +1866,8 @@ fn the_resource_plan_covers_the_entry_worked_on_and_the_two_after_it() {
         }
         builder.build().unwrap()
     };
-    let text = "double resource_latinum_tendency = 0.5;\n\
+    // The plan keeps the tech test, so a withheld row stays out.
+    let text = "int checkTechnologyAvailable = 1;\ndouble resource_latinum_tendency = 0.5;\n\
         Build_List_Element the_build_list[MAX_ELEMENTS] = {{ \"fx_miner.odf\", 1 }, { \"fx_frigate.odf\", 2 }, \
         { \"fx_cruiser.odf\", 1 }, { \"fx_frigate.odf\", 3 }, { \"fx_cruiser.odf\", 9 }};\n";
     // No struct header: the rows read by position (unit, count), with a warning.
@@ -1778,9 +1901,19 @@ fn the_resource_plan_covers_the_entry_worked_on_and_the_two_after_it() {
             continue;
         }
         // The miner row is built: the window is two frigates, a cruiser and three frigates; with
-        // the frigate withheld, a cruiser, three frigates and nine cruisers.
-        let n = Fixed::from_int;
-        let costs = if tree.is_some() { [n(10 * 600 + 3 * 250), n(3 * 100), n(3 * 7)] } else { [n(5 * 250 + 600), n(5 * 100), n(5 * 7)] };
+        // the frigate withheld, a cruiser, three frigates and nine cruisers. Each class counts at what
+        // the seat pays for it, its handicap included.
+        let view = sim.view();
+        let paid = |odf: &str| view.build_cost(P0, &db.unit(db.key(odf).unwrap()).unwrap().build.cost);
+        let (frigate, cruiser) = (paid("fx_frigate"), paid("fx_cruiser"));
+        let (frigates, cruisers) = if tree.is_some() { (3, 10) } else { (5, 1) };
+        let costs = {
+            use sta_content::resources::{DILITHIUM, LATINUM, METAL};
+            // A class lists its costs only as far as it has any.
+            let of = |cost: &[Fixed], res: usize| cost.get(res).copied().unwrap_or(Fixed::ZERO);
+            [DILITHIUM, LATINUM, METAL].map(|res| of(&frigate, res) * Fixed::from_int(frigates) + of(&cruiser, res) * Fixed::from_int(cruisers))
+        };
+        assert_ne!(frigate, db.unit(db.key("fx_frigate").unwrap()).unwrap().build.cost, "{profile:?}: the seat has a handicap");
         assert_eq!(sent, [ResourcePlan { costs, tendencies: [Fixed::ZERO, Fixed::from_f64(0.5), Fixed::ZERO] }], "{profile:?} {tree:?}");
         if tree.is_some() {
             // The cruiser it queued meets the cruiser goal (the first row of a unit sets it):
@@ -1828,7 +1961,7 @@ fn the_plan_cursor_passes_a_row_it_has_sat_on_too_long() {
     let db = sta_content::fake::db();
     let row = |unit: &str| BuildItem { unit: unit.into(), count: Fixed::ONE, base: None, max: None, tech_level: None };
     let rows = [row("fx_frigate"), row("fx_cruiser")];
-    let plan = |floor| SkirmishController::resource_plan(&db, &rows, &Params::default(), floor, |_| 0, |_| Some(1), |_| false);
+    let plan = |floor| SkirmishController::resource_plan(&db, &rows, &Params::default(), floor, |_| true, <[Fixed]>::to_vec);
     assert_eq!(plan(0).1, 0);
     assert_eq!(plan(1), (ResourcePlan { costs: [Fixed::from_int(600), Fixed::ZERO, Fixed::ZERO], tendencies: [Fixed::ZERO; 3] }, 1));
 }
@@ -1876,7 +2009,9 @@ fn the_plan_cursor_never_passes_a_row_it_is_saving_for() {
         last = out.iter().find_map(|c| match c.kind { CommandKind::ResourcePlan(p) => Some(p), _ => None }).or(last);
     }
     assert_eq!(ai.plan_cursor.floor, 0);
-    assert_eq!(last.map(|p| p.costs[1]), Some(Fixed::from_int(100_000)));
+    // At what the seat pays, its handicap included.
+    let paid = sim.view().build_cost(P0, &[Fixed::ZERO, Fixed::from_int(100_000), Fixed::ZERO]);
+    assert_eq!(last.map(|p| p.costs[1]), Some(paid[1]));
 }
 
 /// A save in the middle of a stall keeps the count: restored at 100 plans, the row is passed at
@@ -2306,6 +2441,7 @@ fn two_armada_two_seats_switch_plans_and_answer_distress_calls() {
                 let called_strikes = |ai: &SkirmishController| ai.fleets().map_or(0, |f| f.fleets().iter()
                     .filter(|f| f.strike == Some(fleets::Strike { committed: true, priority: None }) && f.dest.is_some()).count());
                 let strikes_before = called_strikes(ai);
+                forced[i] += usize::from(ai.forced_now(view.clock));
                 ai.think_as(&view, &events, &mut out, Think::Full);
                 let from = out.len();
                 ai.answer_distress(&view, &events, &mut out);
@@ -2314,7 +2450,6 @@ fn two_armada_two_seats_switch_plans_and_answer_distress_calls() {
                     answers[i] += out[from..].iter().filter(|c| matches!(c.kind, CommandKind::Order(Order::Attack { .. }))).count();
                     strike_answers[i] += called_strikes(ai).saturating_sub(strikes_before);
                 }
-                forced[i] += usize::from(ai.forced_pass);
                 if let Some(stance) = ai.posture().stance {
                     stances[i].insert(format!("{stance:?}"));
                 }
@@ -2332,6 +2467,11 @@ fn two_armada_two_seats_switch_plans_and_answer_distress_calls() {
                 sim.winners(), stances[i], ai.posture().loaded.len(), ai.posture().loaded, calls[i], answers[i], strike_answers[i], forced[i], ai.posture().all_out.len());
         }
         assert!(seats.iter().all(|ai| !ai.posture().loaded.is_empty()), "{profile:?}: every seat loads its stance's plans");
+        // A normal seat chooses its stance by its strength from the first step on, and leaves the easy one alone.
+        assert!(!stances[0].is_empty() && !stances[0].contains("Easy"), "{profile:?}: {:?}", stances[0]);
+        for i in 0..2 {
+            assert!(forced[i] <= calls[i], "{profile:?} seat {i}: a forced pass answers a call");
+        }
         assert!(calls.iter().sum::<usize>() > 0, "{profile:?}: attacked seats call for help");
         assert!(answers.iter().sum::<usize>() + strike_answers.iter().sum::<usize>() > 0, "{profile:?}: calls are answered");
         assert_eq!(rejected, 0, "{profile:?}: every order is accepted");

@@ -12,7 +12,9 @@
 //!   it hits. It does not mark (and drops its target) when the target is phase cloaked, or when
 //!   the target is hidden in a nebula and its owner is not; nor when its owner is gone or dying
 //!   ([`Sim::mark_from_ordnance`]). A commanded special of such ordnance marks its target for the
-//!   caster's team as it is cast ([`Sim::mark_on_commanded_special`]).
+//!   caster's team as its cast is tried, whether it takes or not ([`Sim::mark_on_commanded_special`]).
+//! - **Class mark.** A unit whose class sets the Fleet Operations hooks' `invalidAsTarget` (the
+//!   content reads it for no other original game) is marked for every seat each time its marks are cleared.
 //! - **Lifetime.** The marks the readers see in one update are those made in the update before
 //!   (the engine clears the mask between its command processing and its ordnance update):
 //!   [`Sim::begin_invalid_marks`] opens the update's ordnance phase, [`Sim::finish_invalid_marks`]
@@ -88,7 +90,7 @@ fn bit(team: PlayerId) -> Option<u32> {
 pub struct InvalidTargets {
     /// What the readers see in this update: team bits per unit, ascending id, none zero.
     marks: Table<u32>,
-    /// Marks made by ordnance in this update's ordnance phase: they become [`Self::marks`] when
+    /// Marks made in this update's ordnance phase, by ordnance or by a unit's class: they become [`Self::marks`] when
     /// the phase closes. Empty between updates.
     next: Table<u32>,
     /// The ordnance phase is open (between `begin` and `finish`).
@@ -172,27 +174,41 @@ pub(crate) fn roots_gate_skips(lod_shift: Fixed, crew: Fixed) -> bool {
 impl Sim {
     /// Open the ordnance phase of this update (see the module docs): `hidden` are the units
     /// hidden in a nebula. Under Roots the marks of a craft or station an enemy hit within
-    /// [`ROOTS_KEEP_TICKS`] are kept at the clear; every other profile keeps none.
+    /// [`ROOTS_KEEP_TICKS`] are kept at the clear; every other profile keeps none. A unit whose
+    /// marks are cleared and whose class sets `invalidAsTarget` gets every seat's mark back.
     pub(crate) fn begin_invalid_marks(&mut self, db: &ContentDb, hidden: &[EntityId]) {
-        let keep = match InvalidMarks::of(db.profile()) {
-            InvalidMarks::None => return,
-            InvalidMarks::ForOneUpdate => Vec::new(),
+        let rule = InvalidMarks::of(db.profile());
+        if rule == InvalidMarks::None {
+            return;
+        }
+        let by_class: Vec<EntityId> = self.units.iter().filter(|u| db.unit(u.def).is_some_and(|d| d.invalid_as_target)).map(|u| u.id).collect();
+        let mut keep: Vec<EntityId> = match rule {
+            InvalidMarks::None | InvalidMarks::ForOneUpdate => Vec::new(),
             InvalidMarks::StayUnderFire => self
                 .invalid_targets
                 .marks
                 .iter()
                 .map(|(id, _)| id)
+                .chain(by_class.iter().copied())
                 .filter(|&id| {
                     self.units.get(id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station))
                         && self.alerts.since_hit(id, self.clock).is_some_and(|age| age < ROOTS_KEEP_TICKS)
                 })
                 .collect(),
         };
+        keep.sort_unstable();
+        keep.dedup();
+        let everyone = self.players.iter().filter_map(|(seat, _)| bit(*seat)).fold(0u32, |all, b| all | b);
         let it = &mut self.invalid_targets;
         it.keep = keep;
         it.hidden = hidden.to_vec();
         it.hidden.sort_unstable();
         it.next = Table::new();
+        for id in by_class {
+            if everyone != 0 && it.keep.binary_search(&id).is_err() {
+                it.next.insert(id, everyone);
+            }
+        }
         it.open = true;
     }
 
@@ -262,9 +278,11 @@ impl Sim {
     }
 
     /// A holding or tractor beam of `w` from `owner` held on `target` this update: the engine's
-    /// beam hits its target every update, which stamps the target's last enemy hit as any hit
+    /// beam hits its target every update, which notes the beam's owner as the target's attacker (the
+    /// assist answers it, `targeting`, and a death without a named killer falls to it, `death_rings`) and
+    /// stamps the target's last enemy hit as any hit
     /// does (`alert`: the yellow-alert opportunity window, the automatic specials' under-attack
-    /// test, the Roots keep above; it does not note the attacker for the assist), unless
+    /// test, the Roots keep above), unless
     /// the target is phase cloaked or hidden in a nebula from an owner that is not (read from the
     /// executables, static). Ordnance with the Fleet Operations hooks' `registerTargetHit = 0`
     /// stamps nothing, as its other hits do not (the hook's effect here is not traced; todo).
@@ -281,12 +299,17 @@ impl Sim {
         if hidden(target) && !hidden(owner) {
             return;
         }
-        if crate::relations::Diplomacy::new(&self.players, &self.relations).is_enemy(t.owner, o.owner) {
+        let enemy = crate::relations::Diplomacy::new(&self.players, &self.relations).is_enemy(t.owner, o.owner);
+        if self.keeps_engagement() {
+            self.engagement.note_hit(target, self.clock, owner);
+        }
+        self.note_last_attacker(db, target, owner);
+        if enemy {
             self.alerts.stamp(target, self.clock);
         }
     }
 
-    /// A commanded special of `w` cast by `caster` at `target`: an ordnance with
+    /// A commanded special of `w` that `caster` tried to cast at `target`: an ordnance with
     /// `forceInvalidateTarget` marks the target for the caster's team at once (seen by the
     /// readers of this update; the clear of the ordnance phase applies to it).
     pub(crate) fn mark_on_commanded_special(&mut self, db: &ContentDb, w: &WeaponDef, caster: EntityId, target: EntityId) {

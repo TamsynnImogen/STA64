@@ -43,9 +43,7 @@ impl Sim {
     /// no radius), and the craft's own explosion rules stay as they are.
     pub(crate) fn queue_latinum_blast(&mut self, db: &ContentDb, id: EntityId, radius: Fixed) -> bool {
         let Some(craft) = self.units.get(id) else { return false };
-        if radius <= Fixed::ZERO || db.unit(craft.def).is_none_or(|d| d.self_destruct_blast.is_none()) {
-            return false;
-        }
+        let Some(radius) = ring_end(db, craft.def, radius) else { return false };
         self.specials.a2.blasts.push(Blast {
             source: craft.id,
             def: craft.def,
@@ -62,9 +60,7 @@ impl Sim {
     /// `false`: no blast (no self-destruct explosion rule, or no radius).
     pub(crate) fn queue_mine_blast(&mut self, db: &ContentDb, mine: EntityId, at: Vec3, radius: Fixed) -> bool {
         let Some(def) = self.units.get(mine).map(|m| m.def) else { return false };
-        if radius <= Fixed::ZERO || db.unit(def).is_none_or(|d| d.self_destruct_blast.is_none()) {
-            return false;
-        }
+        let Some(radius) = ring_end(db, def, radius) else { return false };
         self.specials.a2.blasts.push(Blast { source: mine, def, weapon: ContentKey::NONE, at, radius, reached: Fixed::ZERO });
         true
     }
@@ -88,8 +84,8 @@ impl Sim {
     }
 
     pub(super) fn step_a2_blasts(&mut self, db: &ContentDb) {
-        let ticks = Fixed::from_int(TICK_HZ as i32);
         let ring = crate::specials::rules::ring_hits(db.profile());
+        let mut ended = Vec::new();
         for mut blast in std::mem::take(&mut self.specials.a2.blasts) {
             let artillery = if blast.def == ContentKey::NONE { db.weapon(blast.weapon) } else { None };
             let rule = if let Some(weapon) = artillery {
@@ -98,70 +94,114 @@ impl Sim {
                 db.unit(blast.def).and_then(|d| d.self_destruct_blast.as_ref())
             };
             let Some(rule) = rule else { continue; };
-            let step = (rule.rate * Fixed::from_int(2) / ticks).max(Fixed::from_bits(1));
-            blast.reached = add_capped(blast.reached, step, blast.radius);
             // The hit never names a weapon, and a shooter only where `RingHits` says so.
             let names_source = if artillery.is_some() { ring.artillery_names_shooter } else { ring.others_name_exploder };
             let by = if names_source { blast.source } else { EntityId::NONE };
             let credit = self.blast_credit(db, &blast);
-            for target in self.units.iter().filter(|u| {
-                matches!(u.kind, EntityKind::Craft | EntityKind::Station)
-                    && u.hull[0] > Fixed::ZERO
-                    && a1::in_range(blast.at, u.pos, blast.reached)
-            }) {
-                if ring.skips_phased && self.specials.phased(db, target) {
-                    continue;
-                }
-                // The distance is the one in space (read from the executables, static).
-                let (dx, dy, dz) = (target.pos.x - blast.at.x, target.pos.y - blast.at.y, target.pos.z - blast.at.z);
-                if dy.abs() > blast.reached {
-                    continue;
-                }
-                let d = (dx * dx + dz * dz + dy * dy).sqrt();
-                let share = (Fixed::ONE - d / blast.reached).max(Fixed::ZERO);
-                if share <= Fixed::ZERO {
-                    continue;
-                }
-                // Each frame the shockwave deals `damageBase + damageVariance x U[-1, 1]` times the
-                // falloff, both by the target's class (read from the executables, static).
-                let (damage, variance, crew_loss) = rule.against(db.unit(target.def).map_or("", |d| d.odf.as_str()));
-                let per_tick = crate::combat::casualty::varied(damage, variance, &mut self.rng) / ticks;
-                let hull = per_tick * share;
-                if hull <= Fixed::ZERO {
-                    continue;
-                }
-                // The hit goes through shields, a location roll and the crew laws with the
-                // shockwave's own crew keys (read from the executables, static).
-                self.specials.a2.blast_hits.push((self.events.len(), crew_loss, credit));
-                self.events.push(SimEvent::Hit {
-                    target: target.id,
-                    by,
-                    weapon: ContentKey::NONE,
-                    facing: shield_facing(target, blast.at),
-                    shield: Fixed::ZERO,
-                    hull,
-                    at: target.pos,
-                });
-            }
+            blast.reached = self.grow_ring(db, rule, Wave { at: blast.at, reached: blast.reached, end: blast.radius, by, credit });
             if blast.reached < blast.radius {
                 self.specials.a2.blasts.push(blast);
+            } else {
+                ended.push(blast.source);
+            }
+        }
+        // After the loop: another ring of the same craft may still have been waiting for its turn.
+        for source in ended {
+            if !self.units.contains(source) && !self.specials.a2.has_ring_of(source) {
+                self.death_rings.forget(source);
             }
         }
     }
 
+    /// One tick of an explosion's ring under `rule`: it grows and hurts each craft and station it has reached.
+    /// Returns how far it reaches now.
+    pub(crate) fn grow_ring(&mut self, db: &ContentDb, rule: &sta_content::SelfDestructBlast, wave: Wave) -> Fixed {
+        let Wave { at, reached, end, by, credit } = wave;
+        let ticks = Fixed::from_int(TICK_HZ as i32);
+        let step = (rule.rate * Fixed::from_int(2) / ticks).max(Fixed::from_bits(1));
+        let reached = add_capped(reached, step, end);
+        let skips_phased = crate::specials::rules::ring_hits(db.profile()).skips_phased;
+        for target in self.units.iter().filter(|u| {
+            matches!(u.kind, EntityKind::Craft | EntityKind::Station)
+                && u.hull[0] > Fixed::ZERO
+                && a1::in_range(at, u.pos, reached)
+        }) {
+            if skips_phased && self.specials.phased(db, target) {
+                continue;
+            }
+            // The distance is the one in space (read from the executables, static).
+            let (dx, dy, dz) = (target.pos.x - at.x, target.pos.y - at.y, target.pos.z - at.z);
+            if dy.abs() > reached {
+                continue;
+            }
+            let d = (dx * dx + dz * dz + dy * dy).sqrt();
+            let share = (Fixed::ONE - d / reached).max(Fixed::ZERO);
+            if share <= Fixed::ZERO {
+                continue;
+            }
+            // Each frame the shockwave deals `damageBase + damageVariance x U[-1, 1]` times the
+            // falloff, both by the target's class (read from the executables, static).
+            let (damage, variance, crew_loss) = rule.against(db.unit(target.def).map_or("", |d| d.odf.as_str()));
+            let per_tick = crate::combat::casualty::varied(damage, variance, &mut self.rng) / ticks;
+            let hull = per_tick * share;
+            if hull <= Fixed::ZERO {
+                continue;
+            }
+            // The hit goes through shields, a location roll and the crew laws with the
+            // shockwave's own crew keys (read from the executables, static).
+            self.specials.a2.blast_hits.push((self.events.len(), crew_loss, credit, None));
+            self.events.push(SimEvent::Hit {
+                target: target.id,
+                by,
+                weapon: ContentKey::NONE,
+                facing: shield_facing(target, at),
+                shield: Fixed::ZERO,
+                hull,
+                at: target.pos,
+            });
+        }
+        reached
+    }
+
     /// Who a kill by `blast`'s ring is credited to. Where the explosion's data say it
-    /// ([`rules::RingHits::kill_credit_by_the_explosion`]), the ring of a self-destruct or a latinum load carries the
-    /// exploding craft as its damage source only when its `selfDestruct` explosion sets `blameTheExploder`; otherwise
-    /// (no `blameTheShooter` either) it carries none, and a mine array's ring never carries one. An artillery ring
-    /// keeps the blast's source.
+    /// ([`ExplosionCredit`](crate::combat::rules::ExplosionCredit)), the ring of a self-destruct or a latinum load carries the
+    /// exploding craft as its damage source when its `selfDestruct` explosion sets `blameTheExploder`, else that
+    /// craft's last attacker when it sets `blameTheShooter` or is a shockwave itself, else none, and a mine array's
+    /// ring never carries one. A kill without a source falls to the victim's last attacker
+    /// ([`Sim::credit_last_attackers`]). An artillery ring keeps the blast's source.
     fn blast_credit(&self, db: &ContentDb, blast: &Blast) -> Option<EntityId> {
-        if !rules::ring_hits(db.profile()).kill_credit_by_the_explosion || blast.def == ContentKey::NONE {
+        if !crate::combat::rules::explosion_credit(db.profile()).goes_by_blame || blast.def == ContentKey::NONE {
             return Some(blast.source);
         }
         let def = db.unit(blast.def)?;
         if def.mine_array.is_some() {
             return None;
         }
-        def.stats.self_destruct.as_deref().filter(|name| db.explosion_blames_exploder(name)).map(|_| blast.source)
+        let explosion = def.stats.self_destruct.as_deref()?;
+        if db.explosion_blames_exploder(explosion) {
+            Some(blast.source)
+        } else if db.explosion_blames_attacker(explosion) {
+            self.death_rings.last_attacker(blast.source)
+        } else {
+            None
+        }
     }
+}
+
+/// How far the ring of the `selfDestruct` explosion of `def` goes when that explosion has `radius`: `radiusFactor`
+/// times it, whatever built the explosion (read from the executable, static). `None` without a ring or a radius.
+fn ring_end(db: &ContentDb, def: ContentKey, radius: Fixed) -> Option<Fixed> {
+    let end = radius * db.unit(def)?.self_destruct_blast.as_ref()?.radius_factor;
+    (end > Fixed::ZERO).then_some(end)
+}
+
+/// One tick of an explosion's ring ([`Sim::grow_ring`]).
+pub(crate) struct Wave {
+    pub(crate) at: Vec3,
+    /// How far it reached the tick before, and where it ends.
+    pub(crate) reached: Fixed,
+    pub(crate) end: Fixed,
+    /// Who its hits name, and who a kill is credited to.
+    pub(crate) by: EntityId,
+    pub(crate) credit: Option<EntityId>,
 }

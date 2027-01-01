@@ -29,6 +29,13 @@ pub struct GameSetup {
     pub options: GameOptions,
 }
 
+impl GameSetup {
+    /// Whether a seat is played on another machine, so that the game is not single-player.
+    pub(crate) fn networked(&self) -> bool {
+        self.players.iter().any(|p| matches!(p.control, Control::Remote | Control::RemoteAi(_)))
+    }
+}
+
 /// One seat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayerSetup {
@@ -94,9 +101,10 @@ pub struct GameOptions {
     #[serde(default = "build_time_default")]
     pub build_time_percent: u16,
     /// The difficulty the player chose for a single-player campaign mission; `None` for every
-    /// other game (skirmish, network). In the Armada II family it scales the human player's mining
-    /// (`economy::mining_difficulty`; read from the executable, static); it changes nothing else
-    /// yet.
+    /// other game (skirmish, network). It scales the human player's mining (Armada II family,
+    /// `economy::mining_difficulty`), the damage their units take (`combat::difficulty`) and the
+    /// wait between the special weapons units choose by themselves (`specials::automatic`; all
+    /// read from the executables, static).
     #[serde(default)]
     pub campaign_difficulty: Option<sta_content::Difficulty>,
     /// Resolved Armada I skirmish choices. Absent for missions, older
@@ -126,6 +134,14 @@ pub struct GameOptions {
     /// for profiles and default.
     #[serde(default = "slider_default")]
     pub unit_cost_percent: u16,
+    /// The match option "Ferengi": whether salvage craft may be in the game. On by default; the
+    /// Armada II family only (`crate::match_switches`).
+    #[serde(default = "on")]
+    pub ferengi: bool,
+    /// The match option "automatic special weapons": whether anything may set a craft's
+    /// special-weapon autonomy. As [`GameOptions::ferengi`] for profiles and default.
+    #[serde(default = "on")]
+    pub auto_special_weapons: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,7 +167,7 @@ impl Default for GameOptions {
         GameOptions { starting_resources: Default::default(), officer_limit: 0, directors_cut: false, allow_warp: true, armada_one_diplomacy: None,
             tech_level: sta_content::tech_level::DEFAULT_TECH_LEVEL, build_time_percent: sta_content::build_time::DEFAULT_PERCENT, campaign_difficulty: None, armada_one_start: None,
             map_depth: sta_content::MapDepth::Normal, ai_build_time_percent: slider_default(), ai_resource_cost_percent: slider_default(),
-            unit_cost_percent: slider_default() }
+            unit_cost_percent: slider_default(), ferengi: true, auto_special_weapons: true }
     }
 }
 

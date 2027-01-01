@@ -53,7 +53,10 @@
 //! (`CommandKind::Reserve`): drawn scouts (`a2_support`), strike-force ships (`fleets`)
 //! and the craft of an all-out attack that sees no enemy (`posture`). The first two still
 //! count in the build totals. The engine also flags a craft for its repair trip and
-//! clears the flag at the yard's exit; here a craft on that trip is left alone without it.
+//! clears the flag at the yard's exit. Here such a craft carries a mark of its own instead
+//! (`sta_sim`'s `Repairs::trip_marked`): no goal takes it, it does not leave for repair a
+//! second time, and it stays in the build totals, as the engine keeps it there. The flag's
+//! other effects (no distress answer, no idle jobs) hold only while it is on the trip.
 //!
 //! # Determinism
 //!
@@ -125,7 +128,7 @@ const MINERS_PER_NODE: usize = 4;
 /// Build-list entries the resource plan covers: the current one and the two after it (read
 /// from the executables, static).
 const PLAN_WINDOW: usize = 3;
-/// Ticks after which an unanswered rig order is forgotten.
+/// Ticks after which an unanswered rig order is forgotten, unless the rig is still on its way.
 const RIG_TIMEOUT: Tick = 2700;
 /// Ticks after which a sent order is no longer waiting for a rejection.
 const SENT_KEEP: Tick = 300;
@@ -258,6 +261,11 @@ enum Role {
     Other,
 }
 
+/// Whether a craft of class `d` takes an attack order.
+fn takes_attacks(db: &ContentDb, d: &sta_content::UnitDef) -> bool {
+    sta_sim::combat::weapons::can_attack(db, d) && !d.combat_orders_refused
+}
+
 fn role_of(db: &ContentDb, key: ContentKey) -> Role {
     let Some(d) = db.unit(key) else { return Role::Other };
     if d.is_evolver() && !d.build.list.is_empty() { return Role::Evolver; }
@@ -266,8 +274,9 @@ fn role_of(db: &ContentDb, key: ContentKey) -> Role {
         EntityKind::Station => Role::Yard,
         EntityKind::Craft if d.class.0 == "constructionrig" => Role::Rig,
         EntityKind::Craft if d.mines() => Role::Miner,
-        // The original AI's build list passes over a class with `canAttack = 0`.
-        EntityKind::Craft if sta_sim::combat::weapons::can_attack(db, d) && d.stats.can_attack != Some(false) => Role::Warship,
+        // The original AI's build list passes over a class with `canAttack = 0`, and the simulation refuses an attack
+        // order to one without the COMBAT type bit.
+        EntityKind::Craft if takes_attacks(db, d) && d.stats.can_attack != Some(false) => Role::Warship,
         _ => Role::Other,
     }
 }
@@ -502,6 +511,7 @@ pub struct SkirmishController {
     queued: BTreeMap<EntityId, Vec<(u32, ContentKey)>>,
     /// Rigs on their way to a site, with the def and when they were sent.
     rig_jobs: BTreeMap<EntityId, (ContentKey, Tick, Vec3)>,
+    /// Ring points tried for a station (the games without bases).
     sites_used: usize,
     /// What each unit is doing, as far as this controller ordered it.
     orders: BTreeMap<EntityId, OrderKey>,
@@ -524,22 +534,21 @@ pub struct SkirmishController {
     distress: Option<distress::Distress>,
     /// Armada II family idle scouts: whether each own `scout` craft drew the scout job.
     scout_draws: BTreeMap<EntityId, bool>,
-    /// Units that appeared in the last step, from its events; not saved.
-    just_spawned: BTreeSet<EntityId>,
     /// The last resource plan sent (saved from state version 5).
     plan_sent: Option<ResourcePlan>,
     /// The last scouting plan sent (saved from state version 11).
     scout_plan_sent: Option<ScoutPlan>,
     /// Where the resource plan's cursor may stand (saved from state version 6).
     plan_cursor: PlanCursor,
-    /// Fleet Operations 4.0: whether the sim was last told that the seat's plan skips the
-    /// replacement tech test; `None` before the first report, which the sim takes as no (saved
+    /// Armada II family: whether the sim was last told that the seat's plan skips the
+    /// tech test; `None` before the first report, which the sim takes as no (saved
     /// from state version 12).
     tech_skip_sent: Option<bool>,
-    /// Fleet Operations: the bases the seat has founded (saved from state version 13).
+    /// Armada II family: the bases the seat has founded (saved from state version 16).
     base_sites: base_sites::BaseSites,
-    /// The sites its search passes over for a while (Armada II family).
-    station_sites: station_sites::StationSites,
+    /// The enemy stations the seat's team has seen at some time, for the all-out attack (`posture`; saved from state
+    /// version 15).
+    seen_stations: BTreeSet<EntityId>,
     /// Armada II family: the seat's strategic map (saved from state version 7).
     strategic: Option<strategic_map::StrategicMap>,
     /// Armada II family: the seat's goals, squads and pairings (saved from state version 8).
@@ -640,13 +649,12 @@ impl SkirmishController {
             pd_on: BTreeSet::new(),
             distress: None,
             scout_draws: BTreeMap::new(),
-            just_spawned: BTreeSet::new(),
             plan_sent: None,
             scout_plan_sent: None,
             plan_cursor: PlanCursor::default(),
             tech_skip_sent: None,
             base_sites: Default::default(),
-            station_sites: Default::default(),
+            seen_stations: BTreeSet::new(),
             strategic,
             goals,
             fleets,
@@ -738,6 +746,22 @@ impl SkirmishController {
         }
     }
 
+    /// The computer player that plays on for a seat whose player left a network match: the
+    /// ordinary skirmish computer ([`SKIRMISH`]) for `player`, numbering its commands from
+    /// `seq_base`, which the caller puts past every command the seat's player sent (the lockstep
+    /// router refuses a number it has seen). It starts from whatever the seat holds when it
+    /// first thinks. A seat that is not in the setup gets the idle controller.
+    pub fn taking_over(setup: &GameSetup, player: PlayerId, seq_base: u32) -> Box<dyn Controller> {
+        match SkirmishConfig::for_instant_action(setup, player) {
+            Some(cfg) => {
+                let mut controller = Self::skirmish_seat(cfg, PERIOD, posture::Difficulty::Normal);
+                controller.set_seq_base(seq_base);
+                Box::new(controller)
+            }
+            None => Box::new(crate::IdleController),
+        }
+    }
+
     fn instant_action(cfg: SkirmishConfig, period: Tick, difficulty: posture::Difficulty) -> Box<dyn Controller> {
         Box::new(Self::skirmish_seat(cfg, period, difficulty))
     }
@@ -758,12 +782,8 @@ impl SkirmishController {
     /// Learn from the last tick's events (every call, whatever the period).
     fn absorb(&mut self, tick: Tick, events: &[SimEvent]) {
         let me = self.cfg.player;
-        self.just_spawned.clear();
         for e in events {
             match e {
-                SimEvent::Spawned { id } => {
-                    self.just_spawned.insert(*id);
-                }
                 // The sim ended a move order it could not serve (the stuck-order
                 // watch: no nearer for a long while): forget it, so the next plan
                 // sends the order again. `OrderBlocked` alone is a hold that keeps
@@ -774,9 +794,8 @@ impl SkirmishController {
                     // point it was sent to.
                     self.rig_jobs.remove(id);
                 }
-                SimEvent::SiteOutOfReach { builder, site, from } if self.rig_jobs.contains_key(builder)
-                    && station_sites::SiteSearch::of(self.cfg.content.profile()) == station_sites::SiteSearch::Grid => {
-                    self.station_sites.shut_in(self.cfg.home, *site, *from);
+                SimEvent::SiteOutOfReach { builder, site, from } if self.rig_jobs.contains_key(builder) => {
+                    self.base_sites.shut_in(*site, *from);
                 }
                 SimEvent::Rejected { player, seq } if *player == me => {
                     if let Some(s) = self.sent.remove(seq) {
@@ -808,7 +827,14 @@ impl SkirmishController {
             }
         }
         self.sent.retain(|_, s| tick.saturating_sub(s.tick) < SENT_KEEP);
-        self.rig_jobs.retain(|_, (_, t, _)| tick.saturating_sub(*t) < RIG_TIMEOUT);
+    }
+
+    /// Forget the jobs of the builders that are gone (`own`: this seat's units) and those nothing came of. A builder
+    /// under way keeps its job however long the way is: a new order might send it elsewhere halfway.
+    fn forget_rig_jobs(&mut self, view: &WorldView, own: &BTreeSet<EntityId>) {
+        self.rig_jobs.retain(|id, (_, since, _)| {
+            own.contains(id) && (view.tick.saturating_sub(*since) < RIG_TIMEOUT || view.attrs.under_way.binary_search(id).is_ok())
+        });
     }
 
     fn issue(&mut self, tick: Tick, out: &mut Vec<Command>, units: Vec<EntityId>, order: Order, key: Option<OrderKey>, builder: Option<EntityId>) -> u32 {
@@ -884,6 +910,10 @@ impl SkirmishController {
                     welding: u.flags.contains(UnitFlags::BUILDING),
                 });
             } else if me.relations.iter().any(|&(p, r)| p == u.owner && r == Relation::Enemy) {
+                // A station under construction takes no attack order.
+                if !finished(u) {
+                    continue;
+                }
                 // AI-05: an enemy derelict (crew below one of a crew maximum) is no target: the AI
                 // does not shoot derelicts apart (WORKPLAN row, Roots changelog; not measured).
                 if u.crew.is_some_and(|[now, max]| now < Fixed::ONE && max > Fixed::ZERO) {
@@ -923,7 +953,7 @@ impl SkirmishController {
         // A no-node Mine order (Armada II family) stays while the freighter lives.
         self.mining.retain(|id, node| ids.contains(id) && (*node == EntityId::NONE || known.contains_key(node)));
         self.queued.retain(|id, _| ids.contains(id));
-        self.rig_jobs.retain(|id, _| ids.contains(id));
+        self.forget_rig_jobs(view, &ids);
         self.scout_draws.retain(|id, _| ids.contains(id));
         self.waves.iter_mut().for_each(|w| w.members.retain(|m| ids.contains(m) && !repairing.contains(m)));
         self.waves.retain(|w| !w.members.is_empty());
@@ -1002,9 +1032,11 @@ impl SkirmishController {
 
         // What is held back: each resource, the team crew and the officers. The Armada II family's builds take
         // the built class's `crewCost` from the team crew with the other costs, and start only when
-        // the crew covers it, even a cost of 0 (read from the executables and hooks, static).
+        // the crew covers it, even a cost of 0 (read from the executables and hooks, static). A race
+        // whose builds take no crew counts 0.
         let seat = self.cfg.player;
-        let crew_cost = |d: &sta_content::UnitDef| db.profile().is_armada2().then_some(d.crew);
+        let uses_crew = view.uses_crew(seat);
+        let crew_cost = |d: &sta_content::UnitDef| db.profile().is_armada2().then_some(if uses_crew { d.crew } else { Fixed::ZERO });
         let mut reserve = Reserve { stock: vec![Fixed::ZERO; me.resources.len().max(4)], crew: Fixed::ZERO, officers: Fixed::ZERO };
         let add = |reserve: &mut Reserve, d: &sta_content::UnitDef| {
             for (i, &c) in view.build_cost(seat, &d.build.cost).iter().enumerate() {
@@ -1031,10 +1063,22 @@ impl SkirmishController {
         }
         // The planner counts officers like a resource: what needs more than are free waits (read from the
         // executable, static, for the Armada II family; in the other games because the sim refuses it as well).
-        // `[0, 0]`: the match sets no limit (a limit of 0 with none in use looks the same). What needs none is never held up, as in the sim.
+        // What needs none is never held up, as in the sim. `[0, 0]` is a match without a limit or one with a limit of 0;
+        // the seat's own row tells them apart.
+        let [officers_used, officer_limit] = me.officers;
+        let officers_limited = me.officers != [Fixed::ZERO; 2]
+            || view.attrs.seats.iter().any(|row| row.player == seat && row.officer_limit.is_some());
         let officers_free = |d: &sta_content::UnitDef, reserve: &Reserve| {
-            let [used, limit] = me.officers;
-            d.build.officers <= Fixed::ZERO || me.officers == [Fixed::ZERO; 2] || d.build.officers <= limit - used - reserve.officers
+            d.build.officers <= Fixed::ZERO || !officers_limited || d.build.officers <= officer_limit - officers_used - reserve.officers
+        };
+        // With a limit of 0 what needs officers can never be paid for: the planner passes it over rather than wait for
+        // good (STA64's own).
+        let officers_never = |d: &sta_content::UnitDef| officers_limited && officer_limit <= Fixed::ZERO && d.build.officers > Fixed::ZERO;
+        // A price above what the side's store can hold is never paid either: the planner passes the class over rather
+        // than wait for it or hold money back for it (STA64's own; docs/DIFFERENCES.md).
+        let store_never = |d: &sta_content::UnitDef| {
+            view.build_cost(seat, &d.build.cost).iter().enumerate()
+                .any(|(slot, &cost)| cost > Fixed::ZERO && view.store_cap(&db, seat, slot).is_some_and(|cap| cost > cap))
         };
         let affordable = |def: ContentKey, reserve: &Reserve| -> bool {
             db.unit(def).is_some_and(|d| {
@@ -1051,12 +1095,15 @@ impl SkirmishController {
                 add(reserve, d);
             }
         };
-        let plan_race = self.instant_action.then(|| state.race());
+        let skips_tech = self.plan_skips_tech();
+        let listed: BTreeSet<ContentKey> = rows.iter().filter_map(|row| db.key(&sta_content::techtree::stem(&row.unit))).collect();
         let buildable = |builder: ContentKey| -> Vec<ContentKey> {
             let Some(u) = db.unit(builder) else { return Vec::new() };
             u.build.list.iter()
                 .filter(|d| d.key != ContentKey::NONE)
-                .filter(|d| db.tech_tree().is_none_or(|tree| tree.allows_ai_build(&db, &d.odf, &u.odf, &state, plan_race)))
+                .filter(|d| !db.unit(d.key).is_some_and(officers_never))
+                .filter(|d| !db.unit(d.key).is_some_and(store_never))
+                .filter(|d| db.tech_tree().is_none_or(|tree| tree.allows_ai_build(&db, &d.odf, &u.odf, &state, skips_tech && listed.contains(&d.key))))
                 .map(|d| d.key)
                 .collect()
         };
@@ -1092,23 +1139,65 @@ impl SkirmishController {
                 variant_limits.entry(tag).and_modify(|n| *n = (*n).max(limit)).or_insert(limit);
             }
         }
+        // What one row asks for: `m_buildMAX` caps what a row ever orders, below zero not at all; here it only caps the
+        // number.
+        let row_asks = |row: &sta_content::BuildItem| {
+            let count = (row.count.to_bits() >> 32).max(0);
+            row.max.filter(|&max| max >= 0).map_or(count, |max| count.min(max)) as usize
+        };
+        // Freighters. Where they come from the build list ([`rules::lists_its_freighters`]) a row asks for its number on
+        // top of the rows of the same class before it, and `min_resource_force` is no count of them. STA64's own on top,
+        // so that no list can stop a seat for good: a seat without a freighter builds one before anything else, and
+        // passes the rows over with [`params::MINERS_MAX`] of them or with nothing left on the map to mine. It then takes
+        // that first freighter only when it can pay, without waiting for it.
+        let from_list = !rows.is_empty() && rules::lists_its_freighters(db.profile());
+        let to_mine = view.mission_cargo.nodes.iter().any(|(_, left)| left.iter().any(|&left| left != Fixed::ZERO))
+            || view.mission_objects.nodes.iter().any(|node| node.infinite);
+        let waits_for_miners = !from_list || to_mine;
+        let keep_miners = if from_list { self.cfg.params.miners.min(1) } else { self.cfg.params.miners };
+        let most_miners = if from_list && to_mine { params::MINERS_MAX } else { 0 };
+        let mut asked: BTreeMap<ContentKey, usize> = BTreeMap::new();
+        // Each row's class and how many of it there may be once the row is done.
+        let row_limits: Vec<Option<(ContentKey, usize)>> = rows.iter().map(|row| {
+            let key = db.key(&sta_content::techtree::stem(&row.unit))?;
+            if from_list && role_of(&db, key) == Role::Miner {
+                let asked = asked.entry(key).or_default();
+                *asked = asked.saturating_add(row_asks(row));
+                return Some((key, *asked));
+            }
+            Some((key, *list_limits.get(&key)?))
+        }).collect();
+        // Whether a row still asks for one more, with `total` built or on the way.
+        let unmet = |total: &BTreeMap<ContentKey, usize>, row: usize| {
+            row_limits[row].filter(|&(key, limit)| {
+                (role_of(&db, key) != Role::Miner || count_role(total, Role::Miner) < most_miners) && list_count(total, key) < limit
+            }).map(|(key, _)| key)
+        };
+        // The first row still open that a yard with these `options` can queue.
+        let next_row = |total: &BTreeMap<ContentKey, usize>, options: &[ContentKey]| {
+            (0..rows.len()).filter_map(|row| unmet(total, row)).find(|key| options.contains(key))
+        };
         if db.profile().is_armada2() {
-            // A row the team's tree withholds or does not list can never be finished: the
-            // cursor passes it, or it would hold the window for good.
-            let never = |key: ContentKey| db.tech_tree().zip(db.unit(key)).is_some_and(|(tree, unit)| {
+            // A row the team's tree withholds or does not list can never be finished, unless the plan skips
+            // the tech test: the cursor passes it, or it would hold the window for good.
+            // The same for a row that needs officers in a match that allows none.
+            let ruled_out = |key: ContentKey| !skips_tech && db.tech_tree().zip(db.unit(key)).is_some_and(|(tree, unit)| {
                 matches!(tree.availability(&unit.odf, &state), Availability::Withheld | Availability::NotListed)
             });
+            let never = |key: ContentKey| ruled_out(key) || db.unit(key).is_some_and(officers_never) || db.unit(key).is_some_and(store_never);
             let built = |key| list_count(&total, key);
-            let limit = |key| list_limits.get(&key).copied();
-            let (mut plan, cursor) = Self::resource_plan(&db, &rows, &self.cfg.params, self.plan_cursor.floor, built, limit, never);
+            let open = |row: usize| unmet(&total, row).is_some_and(|key| !never(key));
+            // The engine reads the seat's handicapped costs here too (read from the executable, static).
+            let cost = |cost: &[Fixed]| view.build_cost(seat, cost);
+            let (mut plan, cursor) = Self::resource_plan(&db, &rows, &self.cfg.params, self.plan_cursor.floor, open, cost);
             let at = rows.get(cursor).and_then(|row| db.key(&sta_content::techtree::stem(&row.unit)));
             let progress = at.map_or(0, built);
             // Only a row the team could build now counts towards passing it: one it waits on
             // (locked, or saving for its cost) keeps asking for what it needs.
             let ready = at.is_some_and(|key| affordable(key, &reserve)
-                && db.tech_tree().zip(db.unit(key)).is_none_or(|(tree, unit)| tree.availability(&unit.odf, &state).is_available()));
+                && (skips_tech || db.tech_tree().zip(db.unit(key)).is_none_or(|(tree, unit)| tree.availability(&unit.odf, &state).is_available())));
             if self.plan_cursor.stalled(cursor, progress, rows.len(), ready) {
-                (plan, _) = Self::resource_plan(&db, &rows, &self.cfg.params, self.plan_cursor.floor, built, limit, never);
+                (plan, _) = Self::resource_plan(&db, &rows, &self.cfg.params, self.plan_cursor.floor, open, cost);
             }
             self.send_plan(out, plan);
         }
@@ -1146,13 +1235,20 @@ impl SkirmishController {
         // available miner can be built.
         // A locked second-level prerequisite, or no usable rig, must not
         // freeze normal yard production.
-        let saving = count_role(&total, Role::Miner) < self.cfg.params.miners
+        // With the freighters from the build list, save as long for the first one, and for the next few while a yard's
+        // next row is one: the warships beyond the list would spend what it costs, plan after plan.
+        let miners_now = count_role(&total, Role::Miner);
+        let saving_for_row = from_list && miners_now < self.cfg.params.miners && own.iter().any(|o| {
+            o.role == Role::Yard && o.finished
+                && next_row(&total, &buildable(o.def)).is_some_and(|key| role_of(&db, key) == Role::Miner)
+        });
+        let saving = saving_for_row || (waits_for_miners && miners_now < keep_miners
             && (can_make_miners
                 || self.rig_jobs.values().any(|(k, _, _)| miner_prereqs.contains(k))
                 || own.iter().any(|o| !o.finished && miner_prereqs.contains(&o.def))
                 || own.iter().any(|o| {
                     o.role == Role::Rig && o.finished && buildable(o.def).iter().any(|k| miner_prereqs.contains(k) && total.get(k).copied().unwrap_or(0) == 0)
-                }));
+                })));
 
         // A Classic starbase can build a freighter without accepting its
         // cargo. With no authored build list, fund one usable drop-off before
@@ -1181,6 +1277,20 @@ impl SkirmishController {
             }
         }
 
+        // A seat without a freighter that waits for the price of one keeps that price from its other yards and its
+        // construction ships: they would spend it on the list, row after row, and the freighter would never come
+        // (STA64's own, as the first freighter is). Only while a finished yard can build that freighter now: a side
+        // whose yard is gone, unfinished or not allowed the freighter spends freely, on its base too.
+        if from_list && waits_for_miners && miners_now == 0 {
+            let first = own.iter().filter(|o| o.role == Role::Yard && o.finished)
+                .flat_map(|o| buildable(o.def))
+                .filter(|&k| role_of(&db, k) == Role::Miner)
+                .min_by_key(|&k| (!listed.contains(&k), cost_sum(&db, k), k));
+            if let Some(first) = first.filter(|&k| !affordable(k, &reserve)) {
+                spend(first, &mut reserve);
+            }
+        }
+
         // Yards, ascending id.
         for y in own.iter().filter(|o| matches!(o.role, Role::Yard | Role::Evolver) && o.finished) {
             if y.role == Role::Evolver
@@ -1197,19 +1307,14 @@ impl SkirmishController {
             let miners = count_role(&total, Role::Miner);
             let armies = count_role(&total, Role::Warship);
             let mut want: Option<ContentKey> = None;
-            if miners < self.cfg.params.miners {
-                want = opts.iter().copied().filter(|&k| role_of(&db, k) == Role::Miner).min_by_key(|&k| (cost_sum(&db, k), k));
+            if miners < keep_miners {
+                want = opts.iter().copied().filter(|&k| role_of(&db, k) == Role::Miner)
+                    .filter(|&k| waits_for_miners || affordable(k, &reserve))
+                    .min_by_key(|&k| (from_list && !listed.contains(&k), cost_sum(&db, k), k));
             }
             if want.is_none() {
                 // The AIP's rows that this producer can queue, in order.
-                want = rows
-                    .iter()
-                    .filter_map(|r| db.key(&sta_content::techtree::stem(&r.unit)))
-                    .find(|&k| {
-                        opts.contains(&k)
-                            && role_of(&db, k) != Role::Miner
-                            && list_limits.get(&k).is_some_and(|&lim| list_count(&total, k) < lim)
-                    });
+                want = next_row(&total, &opts);
             }
             if want.is_none() && !saving && armies < params::ARMY_CAP {
                 let mut ships: Vec<ContentKey> = opts.iter().copied()
@@ -1254,18 +1359,38 @@ impl SkirmishController {
             });
             order.into_iter().find_map(|p| sta_sim::production::orbit::snap(&planets, taken, p.pos).ok()).map(|slot| slot.at)
         };
+        let bases = rules::BaseRules::of(db.profile());
+        // For each row the station, how many there may be once the row is done, and its base. Where stations have bases
+        // a row asks for its number on top of the rows of the same station before it (read from the executable, static).
+        let mut asked: BTreeMap<ContentKey, usize> = BTreeMap::new();
+        let site_rows: Vec<(ContentKey, usize, usize)> = rows.iter().filter_map(|row| {
+            let key = db.key(&sta_content::techtree::stem(&row.unit))?;
+            let limit = if bases.is_some() {
+                let asked = asked.entry(key).or_default();
+                *asked = asked.saturating_add(row_asks(row));
+                *asked
+            } else {
+                *list_limits.get(&key)?
+            };
+            Some((key, limit, row.base.and_then(|base| usize::try_from(base).ok()).unwrap_or(0)))
+        }).collect();
+        // A station that may stand only near certain objects waits until one stands (`beneficialBuildForce`), and the rows
+        // after it go on: STA64's own, as for an orbital station without a free orbit.
+        let beneficial: Vec<_> = sta_sim::production::site::beneficial_objects(view, self.cfg.player).collect();
+        let has_a_place = |k| sta_sim::production::site::Beneficial::forced(&db, k)
+            .is_none_or(|rule| rule.has_a_place(beneficial.iter().copied()));
         for r in idle_rigs {
-            let opts: Vec<_> = buildable(r.def).into_iter().filter(|&k| needs_site(r.def, k)).collect();
-            let want = rows
+            let opts: Vec<_> = buildable(r.def).into_iter().filter(|&k| needs_site(r.def, k) && has_a_place(k)).collect();
+            let row = site_rows
                 .iter()
-                .filter_map(|row| db.key(&sta_content::techtree::stem(&row.unit)))
-                .find(|&k| {
+                .find(|&&(k, limit, _)| {
                     opts.contains(&k)
                         && (is_station(&db, k) || ai_builds_like_station(&db, k))
-                        && list_limits.get(&k).is_some_and(|&lim| list_count(&total, k) < lim)
+                        && list_count(&total, k) < limit
                         // An orbital station needs a free planet orbit (SIM-62).
                         && (!db.unit(k).is_some_and(sta_sim::production::orbit::is_orbital) || orbit_site(&taken, r.pos).is_some())
-                })
+                });
+            let want = row.map(|&(k, ..)| k)
                 .or_else(|| {
                     if count_role(&total, Role::Miner) >= self.cfg.params.miners { return None; }
                     miner_prereqs.iter().copied()
@@ -1302,20 +1427,24 @@ impl SkirmishController {
                         .min_by_key(|&k| (cost_sum(&db, k), k))
                 });
             let Some(what) = want.filter(|&k| affordable(k, &reserve)) else { continue };
+            if let Some(bases) = bases {
+                // A station no row asks for is for base 0.
+                self.choose_base(bases, view, own, r, what, row.map_or(0, |&(.., number)| number));
+            }
             let at = if db.unit(what).is_some_and(sta_sim::production::orbit::is_orbital) {
                 let at = orbit_site(&taken, r.pos).expect("checked above");
                 taken.push(at);
-                at
+                self.end_site_search();
+                Some(at)
+            } else if bases.is_some() {
+                self.take_base_site(view, r.id, what)
             } else {
-                let Some(at) = self.take_construction_site(view, r.id, what) else { continue };
-                at
+                self.take_construction_site(view, r.id, what)
             };
+            self.report_base(out);
+            let Some(at) = at else { continue };
             spend(what, &mut reserve);
             *total.entry(what).or_default() += 1;
-            // The base number of the row that asks for it; a station no row asks for is for base 0.
-            let base = rows.iter().find(|row| db.key(&sta_content::techtree::stem(&row.unit)) == Some(what))
-                .and_then(|row| usize::try_from(row.base?).ok()).unwrap_or(0);
-            self.note_station_order(own, r, what, base, at, out);
             self.deploy_station(tick, out, r.id, what, at);
         }
     }
@@ -1325,29 +1454,30 @@ impl SkirmishController {
         self.rig_jobs.insert(builder, (what, tick, at));
     }
 
-    /// [`Self::construction_site`], and note the point as used.
+    /// [`Self::construction_site`] on the rings round the start, and note the point as used.
     fn take_construction_site(&mut self, view: &WorldView, builder: EntityId, what: ContentKey) -> Option<Vec3> {
-        let found = self.construction_site(view, builder, what);
-        let first_ring = station_sites::SiteSearch::of(self.cfg.content.profile()).first_ring();
-        self.station_sites.searched(found.map(|(n, _)| n).filter(|&n| n < first_ring));
-        let (n, at) = found?;
-        if let Some(ring) = n.checked_sub(first_ring) {
-            self.sites_used = ring + 1;
-        }
+        let (n, at) = self.construction_site(view, builder, what, self.cfg.home, &Default::default())?;
+        self.sites_used = n + 1;
         Some(at)
     }
 
-    fn construction_site(&self, view: &WorldView, builder: EntityId, what: ContentKey) -> Option<(usize, Vec3)> {
+    /// The first point where the station `what` may stand, with its number in the search: on the grid round `centre`
+    /// but for the points that sit out, or on STA64's rings round the start.
+    fn construction_site(&self, view: &WorldView, builder: EntityId, what: ContentKey, centre: Vec3, resting: &station_sites::StationSites)
+        -> Option<(usize, Vec3)> {
         use sta_sim::production::site;
 
         let db = &self.cfg.content;
-        let search = station_sites::SiteSearch::of(db.profile());
-        // A ring's number follows the grid's.
-        let past = search.first_ring();
+        // Leave the ring cursor in place if everything is blocked so moving units can clear a site.
+        let grid = station_sites::SiteSearch::of(db.profile()) == station_sites::SiteSearch::Grid;
+        let points = grid.then(station_sites::cells).into_iter().flatten().enumerate()
+            .filter(|&(n, _)| !resting.rests(n))
+            .map(|(n, cell)| (n, station_sites::point(centre, cell)))
+            .chain((self.sites_used..self.sites_used.saturating_add(60)).filter(|_| !grid).map(|n| (n, self.site(n))));
         let Some(map) = self.cfg.map.as_ref().filter(|_| {
             db.profile().is_original_game()
         }) else {
-            return Some((past + self.sites_used, site::aligned(db, what, self.site(self.sites_used))));
+            return points.map(|(n, at)| (n, site::aligned(db, what, at))).next();
         };
         let visible = view.visibility.iter().find(|(player, _)| *player == self.cfg.player);
         let known = || view.units.iter()
@@ -1360,7 +1490,10 @@ impl SkirmishController {
             .filter_map(|unit| site::obstacle(db, unit.def, unit.pos, unit.heading, depth))
             .chain(self.rig_jobs.iter().filter(|(id, _)| {
                 view.unit(**id).is_none_or(|unit| turning_into(db, view, unit.id, unit.def).is_none())
-            }).map(|(_, &(def, _, at))| site::reserved(db, def, at, site::FORWARD, depth)))
+            }).map(|(id, &(def, _, at))| {
+                let rig = view.unit(*id).map_or(ContentKey::NONE, |unit| unit.def);
+                site::reserved_by(db, rig, def, at, site::FORWARD, depth)
+            }))
             // A craft that is turning into a station keeps the room of that station, by the placement check's own rule and
             // not as a job above. For another player's craft in sight this reads its build queue, but the check refuses
             // such a site to everyone, so it is no extra knowledge.
@@ -1374,20 +1507,16 @@ impl SkirmishController {
             }))
             .chain(view.retained_footprints.iter().copied().map(site::Obstacle::from))
             .collect();
-        // The Armada II family's own search first ([`station_sites`]), then STA64's rings, in the planner's order.
-        // Leave the cursor in place if everything is blocked so moving units can clear a site.
-        let grid = (search == station_sites::SiteSearch::Grid).then(station_sites::cells).into_iter().flatten().enumerate()
-            .filter(|&(n, _)| !self.station_sites.rests(n))
-            .map(|(n, cell)| (n, station_sites::point(self.cfg.home, cell)));
-        let rings = (self.sites_used..self.sites_used.saturating_add(60)).map(|n| (n, self.site(n)));
         let builder_def = view.unit(builder).map_or(ContentKey::NONE, |rig| rig.def);
+        let forced = site::Beneficial::forced(db, what)
+            .map(|rule| (rule, site::beneficial_objects(view, self.cfg.player).collect::<Vec<_>>()));
         let at_site = |at| site::candidate(db, what, at, site::FORWARD, depth).for_builder(db, builder_def, at);
-        let mut candidates = grid.chain(rings.map(|(n, at)| (n + past, at))).filter_map(|(n, at)| {
+        let mut candidates = points.filter_map(|(n, at)| {
             // A `footprintAligned` station is tested and reserved at the snapped point, as the hooks test it.
             let at = site::aligned(db, what, at);
             site::check_candidate(Some(&map.bounds), at_site(at), obstacles.iter().copied())
                 .is_ok().then_some((n, at))
-        });
+        }).filter(|&(_, at)| forced.as_ref().is_none_or(|(rule, objects)| rule.good(at, objects.iter().copied())));
         let first = candidates.next()?;
         let Some(rig) = view.unit(builder).filter(|_| db.profile().is_fleet_ops4_family()) else {
             return Some(first);
@@ -1414,25 +1543,24 @@ impl SkirmishController {
     /// What the build plan asks of each resource, for the team's resource priority (the Armada
     /// II family engines read it at every freighter's node pick, from the AIP's build list: the
     /// entry it works on and the two after it, `count x cost` summed, read from the executables,
-    /// static). STA64's planner has no cursor of its own: the entry it works on is the first row
-    /// it has not yet built enough of and can still build (`never`: the tree rules it out), the
-    /// closest equivalent (interim).
+    /// static; `cost` turns a class's authored cost into what the seat pays). STA64's planner has
+    /// no cursor of its own: the entry it works on is the first `open` row, one it has not yet
+    /// built enough of and can still build, the closest equivalent (interim).
     /// Returns the plan and the row it works on; rows before `floor` are passed over
     /// ([`PlanCursor`]).
-    fn resource_plan(db: &ContentDb, rows: &[sta_content::BuildItem], params: &Params, floor: usize, built: impl Fn(ContentKey) -> usize,
-        limit: impl Fn(ContentKey) -> Option<usize>, never: impl Fn(ContentKey) -> bool) -> (ResourcePlan, usize) {
+    fn resource_plan(db: &ContentDb, rows: &[sta_content::BuildItem], params: &Params, floor: usize, open: impl Fn(usize) -> bool,
+        cost: impl Fn(&[Fixed]) -> Vec<Fixed>) -> (ResourcePlan, usize) {
         use sta_content::resources::{DILITHIUM, LATINUM, METAL};
         let key = |row: &sta_content::BuildItem| db.key(&sta_content::techtree::stem(&row.unit));
-        let cursor = rows.iter().enumerate()
-            .position(|(i, row)| i >= floor && key(row).is_some_and(|k| !never(k) && limit(k).is_some_and(|n| built(k) < n)))
-            .unwrap_or(rows.len());
+        let cursor = (floor..rows.len()).find(|&row| open(row)).unwrap_or(rows.len());
         let mut sums = [0i128; 3];
         for row in rows.iter().skip(cursor).take(PLAN_WINDOW) {
             let Some(unit) = key(row).and_then(|k| db.unit(k)) else { continue };
             // The engine converts the count to a whole number first (toward zero).
             let count = i128::from(row.count.to_bits() / (1 << 32)).max(0);
+            let costs = cost(&unit.build.cost);
             for (slot, res) in [DILITHIUM, LATINUM, METAL].into_iter().enumerate() {
-                let cost = unit.build.cost.get(res).copied().unwrap_or(Fixed::ZERO).max(Fixed::ZERO);
+                let cost = costs.get(res).copied().unwrap_or(Fixed::ZERO).max(Fixed::ZERO);
                 sums[slot] += count * i128::from(cost.to_bits());
             }
         }
@@ -1451,17 +1579,19 @@ impl SkirmishController {
         out.push(Command { player: self.cfg.player, seq, kind: CommandKind::ResourcePlan(plan) });
     }
 
-    /// Tell the sim whether the seat's current plan skips the tech test, when that changed: the
-    /// Fleet Operations 4.0 replacement admission asks it of a computer player whose plan sets
-    /// `checkTechnologyAvailable` to 0 or leaves it out (the plan starts from the base plan and
-    /// every load lays its keys over it), and only while the team is a computer player
-    /// (`computer`); `sta_sim`'s `replacement` reads it. Read from the hook and the executable,
-    /// static. No other game reads it, so no other profile sends it.
+    /// Whether the seat's current plan skips the tech test: it sets `checkTechnologyAvailable` to 0 or
+    /// leaves it out (the plan starts from the base plan and every load lays its keys over it).
+    fn plan_skips_tech(&self) -> bool {
+        rules::plan_can_skip_the_tech_test(self.cfg.content.profile())
+            && self.cfg.params.plan.values().check_technology_available == 0
+    }
+
+    /// Tell the sim whether the seat's current plan skips the tech test, when that changed: the sim's
+    /// build test asks it, and in Fleet Operations 4.0 the replacement admission too, only while the
+    /// team is a computer player (`computer`). Read from the hook and the executable, static. A step
+    /// reports before it builds.
     pub(crate) fn report_plan_tech(&mut self, computer: bool, out: &mut Vec<Command>) {
-        if self.cfg.content.profile() != Profile::FleetOps4 {
-            return;
-        }
-        let skips = computer && self.cfg.params.plan.values().check_technology_available == 0;
+        let skips = computer && self.plan_skips_tech();
         if self.tech_skip_sent.unwrap_or(false) == skips {
             return;
         }
@@ -1682,6 +1812,7 @@ impl SkirmishController {
         self.absorb(view.tick, events);
         // The engines choose the skirmish plans before any team's pass of the step.
         self.posture_step(view, out);
+        self.report_plan_tech(true, out);
         self.observe_planner(view, events, out);
         self.observe_fleets(view, events, out);
         if mode != Think::UnitsOnly {
@@ -1694,6 +1825,7 @@ impl SkirmishController {
         // The engines run every fleet each AI step, whether the team's strategy runs or not.
         self.run_fleets(view, out);
         self.end_ai_step(view.clock);
+        self.idle_colony_ships(view, out);
         let Some(me) = view.player(self.cfg.player) else { return };
         let regular = view.tick.is_multiple_of(self.period) || mode == Think::FullNow;
         let strategy = mode != Think::UnitsOnly && self.a1_strategy_due(view.clock);
@@ -1713,6 +1845,8 @@ impl SkirmishController {
 mod distress;
 #[cfg(test)]
 mod handicap_tests;
+#[cfg(test)]
+mod build_list_tests;
 #[cfg(test)]
 mod a2_support_tests;
 #[cfg(test)]

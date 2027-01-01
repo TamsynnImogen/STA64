@@ -6,4 +6,4 @@ Build sparks (`weldingRadius`, `weldingSpeed`, `weldingSpriteName`), the Fleet O
 
 - [x] Build sparks: the per-spark animation speed (`weldingAnimSpeed`) is not applied; the shared sprite flipbook runs at the table's rate (#1989).
 - [x] `shieldScale` (Roots): the ordnance hit volume (sim), the selection ring and the placement buffer that shares its slot are not applied (#1989). (moved: the static reading and the follow-ups are in docs/todo/odf-roots-loss-shield.md, #2205; STA64 models no vertical placement buffer in any profile)
-- [ ] `animateBees`: a construction rig's bees play their model animation only when the builder sets it (default off); STA64 animates every bee. The target override's `segmentLength`, `segmentRadius`, `segmentTexture` and `segmentVariance` are not drawn. `docs/data/odf/shieldadd.toml` still says "no" and needs a regrade. (#1989)
+- [ ] The target override's `segmentLength`, `segmentRadius`, `segmentTexture` and `segmentVariance` are not drawn. (#1989)

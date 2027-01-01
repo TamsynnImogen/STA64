@@ -23,6 +23,8 @@ use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::window::PrimaryWindow;
 use sta_sim::setup::GameSetup;
 
+use super::match_options;
+
 mod data;
 mod mod_actions;
 mod mod_manager;
@@ -34,6 +36,7 @@ pub mod stock;
 mod tests;
 pub(crate) mod view;
 
+use crate::frontend::lobby::MpAct;
 pub use crate::frontend::lobby::{LobbyPlugin, MpFields, Multiplayer, NetGameReady, NetLaunch};
 pub use data::{
     ActiveMod, Browse, MAX_SEATS, MapEntry, ModEntry, ModLaunchOptions, SKIRMISH_AI, ScreenData, Seat, SeatControl,
@@ -171,7 +174,7 @@ impl Plugin for ScreensPlugin {
         }
         if !app.world().contains_resource::<ScreenData>() {
             let empty = sta_content::ContentDb::builder().build().expect("empty content");
-            app.insert_resource(ScreenData { content: std::sync::Arc::new(empty), races: std::sync::Arc::new(sta_content::Races::default()), colours: Default::default(), show_officer_limit: true, show_warp: true, show_map_depth: true, maps: Vec::new(), mods: Vec::new(), base_name: None, base_version: None });
+            app.insert_resource(ScreenData { content: std::sync::Arc::new(empty), races: std::sync::Arc::new(sta_content::Races::default()), colours: Default::default(), show_officer_limit: true, show_warp: true, show_map_depth: true, cinematic_window: false, maps: Vec::new(), mods: Vec::new(), base_name: None, base_version: None });
         }
         if !app.world().contains_resource::<State<AppState>>() {
             app.init_state::<AppState>();
@@ -201,21 +204,19 @@ impl Plugin for ScreensPlugin {
             .add_message::<StartGame>()
             .add_message::<ModChosen>()
             .add_message::<crate::frontend::campaign::StartMission>()
-            .add_message::<crate::frontend::campaign::RequestConversion>()
-            .add_message::<crate::game::mission_convert::CancelConversion>()
             .add_plugins(crate::frontend::lobby::LobbyPlugin)
             .add_systems(Startup, make_draft)
             .add_systems(OnEnter(AppState::FrontEnd), enter_front_end)
             .add_systems(OnEnter(Screen::SettingsPage(OptionsPage::Controls)), stock::open_controls)
             .add_systems(OnExit(Screen::SettingsPage(OptionsPage::Controls)), stock::close_controls)
-            .add_systems(Update, stock::offer_team_colors.before(read_graphics_info))
+            .add_systems(Update, stock::offer_graphics_switches.before(read_graphics_info))
             .add_systems(OnEnter(Screen::MapSelect), open_list)
             .add_systems(OnEnter(Screen::ModSelect), open_list)
             .add_message::<crate::editor::OpenMap>()
             .add_systems(OnEnter(Screen::MapEditorPicker), (open_list, load_editor_maps).chain())
             .add_systems(
                 Update,
-                (fit_scale, crate::ui::shell_layout::track_box, follow_data, on_keys, on_wheel, track_scroll, on_buttons, on_lists, crate::frontend::campaign::on_buttons, stock::on_dropdowns, rebuild, crate::frontend::campaign::rebuild, stock::restore_focus, (crate::frontend::lobby::drive, crate::frontend::lobby::on_buttons, crate::frontend::lobby::on_dropdowns, crate::frontend::lobby::on_text, crate::frontend::lobby::sync_map, crate::frontend::lobby::rebuild, 
+                (fit_scale, crate::ui::shell_layout::track_box, follow_data, on_keys, on_wheel, track_scroll, on_buttons, on_lists, crate::frontend::campaign::on_buttons, stock::on_dropdowns, stock::on_depth_slider, rebuild, crate::frontend::campaign::rebuild.before(crate::ui::theme::KitSet), stock::restore_focus, (crate::frontend::lobby::drive, crate::frontend::lobby::on_buttons, crate::frontend::lobby::on_dropdowns, crate::frontend::lobby::on_text, crate::frontend::lobby::sync_map, crate::frontend::lobby::rebuild.before(crate::ui::theme::KitSet), 
                     // A field gets its focus back after the kit handled this frame's keys.
                     crate::frontend::lobby::restore_focus.after_weak(crate::ui::theme::KitSet)).chain())
                     .chain()
@@ -246,13 +247,19 @@ impl Plugin for ScreensPlugin {
                 .run_if(in_state(AppState::FrontEnd)))
             .add_systems(Update, (crate::frontend::shell_art::sync_backdrop, crate::frontend::shell_art::fit_backdrops, crate::frontend::shell_art::sync_advanced_backdrop, crate::frontend::shell_art::sync_mission_backdrop, crate::frontend::shell_art::sync_a2_main_cluster, crate::frontend::shell_art::sync_a2_single_overlays, crate::frontend::shell_art::sync_idle_biks, // After media has drawn the frame and reported a play's end, so the strip is hidden in the
                     // frame the ended movie's picture went dark.
-                    crate::frontend::shell_art::play_a2_main_flare.after(crate::media::drive), crate::frontend::shell_art::sync_a2_hover_biks, crate::frontend::shell_art::paint_a1_sprite_buttons, crate::frontend::shell_art::paint_buttons, crate::frontend::shell_art::sync_options_sliders)
+                    crate::frontend::shell_art::play_a2_main_flare.after(crate::media::drive), crate::frontend::shell_art::sync_a2_hover_biks, crate::frontend::shell_art::paint_buttons, crate::frontend::shell_art::sync_options_sliders)
                 .chain()
                 .in_set(GameSet::Ui)
                 .after(rebuild)
                 .after(crate::frontend::campaign::rebuild)
                 .after(crate::frontend::lobby::rebuild)
                 .after(stock::paint_main_menu)
+                .run_if(in_state(AppState::FrontEnd)))
+            .add_systems(Update, crate::frontend::shell_art::paint_sprite_buttons
+                .in_set(GameSet::Ui)
+                .after(crate::ui::theme::KitSet)
+                .after(crate::frontend::campaign::rebuild)
+                .after(rebuild)
                 .run_if(in_state(AppState::FrontEnd)))
             .add_systems(OnExit(AppState::FrontEnd), (crate::frontend::shell_art::stop_a2_hover_biks, crate::frontend::shell_art::stop_idle_biks))
             .add_systems(Update, stock::a2_options::play_sound_preview
@@ -330,6 +337,7 @@ fn on_keys(
     screen: Res<State<Screen>>,
     boxes: Query<&ScrollBox>,
     acts: Query<(Entity, &Act)>,
+    room_acts: Query<(Entity, &MpAct)>,
     lists: Query<&crate::ui::theme::Dropdown>,
     mut browse: ResMut<Browse>,
     mut editor_picker: ResMut<EditorMapPicker>,
@@ -338,6 +346,15 @@ fn on_keys(
 ) {
     // An open dropdown list takes the keys; its Escape closes the list, not the screen.
     if lists.iter().any(|list| list.open) {
+        return;
+    }
+    if *screen.get() == Screen::Lobby {
+        // The options' dialog over the room; the room itself keeps Escape for its fields.
+        if keys.just_pressed(KeyCode::Escape)
+            && let Some((e, _)) = room_acts.iter().find(|(_, act)| **act == MpAct::Option(Act::CloseAdvanced(false)))
+        {
+            clicks.write(ButtonClicked(e));
+        }
         return;
     }
     if *screen.get() == Screen::Advanced {
@@ -485,6 +502,13 @@ pub(crate) fn on_buttons(
     let Some(mut draft) = draft else { return };
     for ButtonClicked(e) in clicks.read() {
         let Ok(&act) = acts.get(*e) else { continue };
+        let mut options = draft.options.clone();
+        if match_options::change(act, &data, &mut options) {
+            if draft.options != options {
+                draft.options = options;
+            }
+            continue;
+        }
         match act {
             Act::Goto(s) => {
                 if s == Screen::Advanced && *screen.get() == Screen::Setup {
@@ -560,27 +584,10 @@ pub(crate) fn on_buttons(
                     draft.cycle_team(row);
                 }
             }
-            Act::CycleResources if data.content.profile() != sta_content::Profile::Sta1Classic => draft.cycle_resources(),
-            Act::CycleResources => {}
-            Act::ArmadaOneStart(field) => field.change(&data.content, &mut draft.options),
-            Act::CycleTechLevel => {
-                let levels = super::tech_level::count(data.content.profile());
-                draft.options.tech_level = (draft.options.tech_level + 1) % levels;
-            }
-            Act::CycleOfficerLimit => draft.cycle_officer_limit(&data),
-            Act::ToggleDirectorsCut if data.content.profile() == sta_content::Profile::Sta1Classic => {
-                draft.options.directors_cut = !draft.options.directors_cut;
-            }
-            Act::ToggleDirectorsCut => {}
-            Act::ToggleWarp if data.warp_offered() => {
-                draft.options.allow_warp = !draft.options.allow_warp;
-            }
-            Act::ToggleWarp => {}
-            Act::CycleMapDepth => draft.cycle_map_depth(&data),
-            Act::SetBuildTime(percent) => {
-                draft.options.build_time_percent = sta_content::build_time::normalize(data.content.profile(), percent);
-            }
-            Act::SetSlider(slider, percent) => draft.options.set_slider(&data.content, slider, percent),
+            // `match_options::change` carried these out.
+            Act::CycleResources | Act::ArmadaOneStart(_) | Act::CycleTechLevel | Act::CycleOfficerLimit
+            | Act::ToggleDirectorsCut | Act::ToggleWarp | Act::ToggleFerengi | Act::ToggleAutoSpecials
+            | Act::CycleMapDepth | Act::SetBuildTime(_) | Act::SetSlider(..) => {}
             Act::CycleMatchSpeed => draft.speed = draft.speed.next(),
             Act::CycleFog => draft.fog = draft.fog.next(),
             Act::ToggleRandomPlacement => {
@@ -625,8 +632,7 @@ pub(crate) fn on_buttons(
                 next.set(Screen::Setup);
             }
             Act::DefaultOptions => {
-                draft.options = Default::default();
-                draft.options.armada_one_start = super::a1_start::initial(&data.content);
+                draft.options = match_options::defaults(&data);
                 draft.speed = crate::clock::MatchSpeed::Normal;
                 if *screen.get() == Screen::Setup {
                     draft.fog = SetupFog::default();

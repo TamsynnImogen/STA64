@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use sta_assets::{find_model, find_texture, load_model, model::Model};
 use sta_vfs::Vfs;
 
-const USAGE: &str = "usage: model_textures [--deny-missing] <install> <model> [mod]\n       model_textures [--deny-missing] --root <asset-root> <model>\nReports references exposed by the shared model loader. Found paths are lookup only; textures are not decoded.";
+const USAGE: &str = "usage: model_textures [--deny-missing] <install> <model> [mod]\n       model_textures [--deny-missing] --root <asset-root> <model>\nReports references exposed by the shared model loader. Found paths are lookup only; textures are not decoded. The mount is made without a game profile: paths follow STA64's own order, not the Fleet Operations hooks' DDS-first rule.";
 
 #[derive(Debug, PartialEq, Eq)]
 struct Options {

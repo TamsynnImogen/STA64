@@ -96,10 +96,9 @@ pub struct WeaponFx {
     /// The target (a unit) has gone: the beam is falling off from there.
     target_lost: bool,
     sustained_slot: Option<u8>,
-    /// The shooter is one the client does not draw (#1145): the shot is drawn only while it is over ground in sight
-    /// (a projectile: where it is now; a beam and the muzzle flare: where they start). Decided once at fire time for
-    /// the shooter, every frame for the ground, and only for a shot with this set. Interim: the original's rule for
-    /// this is not established.
+    /// The shooter was one the client did not draw at the fire (#1145): the muzzle flare is drawn only while the ground
+    /// where it starts is in sight, and so is the shot itself in the games `StockShots::shot_in_sight` names. Interim:
+    /// the original's rule for the flare is not established.
     hidden_shooter: bool,
     /// The flare where a beam lands (`FxKind::Impact`) on a target the client does not draw (#1145): shown only while
     /// the ground under the impact point is in sight. Interim, like `hidden_shooter`.
@@ -124,6 +123,21 @@ impl WeaponFx {
     pub fn end(&self) -> Vec3 {
         self.to
     }
+
+    /// Where the shot's ordnance is at game tick `now`, for its light (`special_lights`): the head of a shot in flight,
+    /// the start of a beam; a flare is none.
+    pub(super) fn light_place(&self, now: f64) -> Option<Vec3> {
+        match self.kind {
+            FxKind::Projectile => Some(self.start.lerp(self.to, ((now - self.fired as f64) as f32 / self.life).clamp(0.0, 1.0))),
+            FxKind::Beam => Some(self.from),
+            FxKind::Flash | FxKind::Impact => None,
+        }
+    }
+
+    /// Whether its shooter is one the client does not draw.
+    pub(super) fn hidden_shooter(&self) -> bool {
+        self.hidden_shooter
+    }
 }
 
 /// Opacity 0..1, applied to the material when there is one.
@@ -143,8 +157,12 @@ impl Plugin for WeaponFxPlugin {
         app.add_plugins(super::a1::A1FxPlugin);
         // The computer override's visual (sweep slice R5), drawn through the ordnance models `a1.rs` attaches.
         app.add_plugins((super::override_visual::OverrideVisualPlugin, super::commando_fall::CommandoFallPlugin));
+        // The model on the target of a micro-organism drain or a psionic disruption, the same way.
+        app.add_plugins(super::held_models::HeldModelPlugin);
         // The black hole creator's and flux wave's growing models (#1989), drawn through the same ordnance models.
         app.add_plugins(super::scaled_ordnance::ScaledOrdnancePlugin);
+        // The colonizer pods on their way to a planet, drawn through the same ordnance models.
+        app.add_plugins(super::colony_pods::ColonyPodPlugin);
         // The Stock look's shield hit (#1041): registers `Effect::ShieldHits`, hooked into the stock beams and shots.
         app.add_plugins(super::stock_shield_hits::StockShieldHitsPlugin);
         // The Stock look's shields-down effect (#1041), under the same gate.
@@ -298,7 +316,7 @@ pub(crate) fn spawn_fx(
                 let Some(def) = content.0.weapon(*weapon) else { continue };
                 // Tracked A1 ordnance is drawn from its persistent world-view pose.
                 // Fired remains available to the audio and gameplay readers.
-                if super::a1::tracked_kind(content.0.profile(), def).is_some() { continue; }
+                if super::a1::tracked_kind(content.0.profile(), def).is_some_and(|kind| !super::a1::flies_past(kind, target)) { continue; }
                 // Under the Stock look some specials draw nothing at the fire (`a1::nothing_at_fire`).
                 if stock.special_weapons_stock() && super::a1::nothing_at_fire(def) { continue; }
                 // A shooter drawn off its sim place (an orbiting miner) shoots from where it is drawn.
@@ -477,12 +495,12 @@ pub(super) fn update_fx(
     clock: Res<AnimClock>,
     link: Res<SimLink>,
     camera: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
-    mut q: Query<(Entity, &mut WeaponFx, &mut Transform, &mut FxAlpha, Option<&super::mining_beam::ModelBeam>)>,
+    mut q: Query<(Entity, &mut WeaponFx, &mut Transform, &mut FxAlpha, Option<&super::mining_beam::ModelBeam>, Option<&mut Visibility>)>,
 ) {
     let now_ticks = clock.now() * TICK_HZ as f64;
     let alpha = clock.alpha();
     let eye = camera.single().ok().map(|c| c.translation());
-    for (e, mut fx, mut tf, mut a, model_beam) in &mut q {
+    for (e, mut fx, mut tf, mut a, model_beam, visibility) in &mut q {
         let age = (now_ticks - fx.fired as f64) as f32;
         if age >= fx.life || fx.sustained_slot.is_some_and(|slot| {
             !sta_sim::specials::a1_special_active(link.curr(), fx.shooter, slot)
@@ -531,7 +549,12 @@ pub(super) fn update_fx(
             FxKind::Beam if model_beam.is_some() => {
                 // The ordnance's own model, from the firing point to the target (`mining_beam`).
                 let m = model_beam.expect("checked");
-                *tf = super::mining_beam::beam_transform(fx.from, fx.to, m.radius, m.length);
+                // A pose that draws nothing hides the model below.
+                let pose = super::mining_beam::beam_transform(fx.from, fx.to, m.radius, m.length);
+                a.0 = if pose.is_some() { 1.0 } else { 0.0 };
+                if let Some(pose) = pose {
+                    *tf = pose;
+                }
             }
             FxKind::Beam => {
                 let d = fx.to - fx.from;
@@ -589,12 +612,19 @@ pub(super) fn update_fx(
             }
         }
         // #1145: what must not be seen is not drawn, and the layers no longer cover a shot over ground the player has
-        // not seen. A shot of a shooter the client does not draw is shown only while it is over ground in sight.
-        if fx.hidden_shooter || fx.hidden_target {
-            let head = if fx.hidden_target { fx.to } else if fx.kind == FxKind::Projectile { fx.start.lerp(fx.to, k) } else { fx.from };
-            if !stock.ground_in_sight(head) {
-                a.0 = 0.0;
-            }
+        // not seen. The flares at the two ends follow the unit they are on, the shot its own rule.
+        let seen = match fx.kind {
+            FxKind::Beam => stock.shot_in_sight(&link, fx.shooter, &fx.target, fx.hidden_shooter, fx.from),
+            FxKind::Projectile => stock.shot_in_sight(&link, fx.shooter, &fx.target, fx.hidden_shooter, fx.start.lerp(fx.to, k)),
+            FxKind::Flash => !fx.hidden_shooter || stock.ground_in_sight(fx.from),
+            FxKind::Impact => !fx.hidden_target || stock.ground_in_sight(fx.to),
+        };
+        if !seen {
+            a.0 = 0.0;
+        }
+        // A model has no opacity to take: it is hidden as a whole.
+        if let (Some(_), Some(mut visibility)) = (model_beam, visibility) {
+            visibility.set_if_neq(if a.0 > 0.0 { Visibility::Inherited } else { Visibility::Hidden });
         }
     }
 }
@@ -630,18 +660,20 @@ fn apply_alpha(clock: Res<AnimClock>, mats: Option<ResMut<Assets<FxQuadMaterial>
 }
 
 /// What the simulation chose for one shot when it was made (Armada II family): the hit location
-/// it rolled, the node of its weapon it leaves from and the node of the location it flies to.
+/// it rolled, the node of its weapon it leaves from and the node of the location it flies to; and
+/// whether the shot missed its hit roll (`SimEvent::ShotMissed`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct ShotRoll {
     pub(super) location: Option<u8>,
     pub(super) firing: Option<u16>,
     pub(super) aim: Option<u16>,
+    pub(super) missed: bool,
 }
 
 /// What each `Fired` of `batch` chose, by the `Fired`'s place in the batch. The simulation sends
-/// a shot's `HitLocationRolled` and `ShotNodes` after its `Fired` and before the next `Fired` of
-/// that mount at that target, so two shots of one mount at one target in the same batch each
-/// keep their own (a shot that missed rolls no location).
+/// a shot's `HitLocationRolled`, `ShotNodes` and `ShotMissed` after its `Fired` and before the next
+/// `Fired` of that mount at that target, so two shots of one mount at one target in the same batch
+/// each keep their own (a shot that missed rolls no location).
 fn shot_rolls(batch: &[&SimEvent]) -> std::collections::BTreeMap<usize, ShotRoll> {
     let mut last_fired = std::collections::BTreeMap::new();
     let mut rolled: std::collections::BTreeMap<usize, ShotRoll> = std::collections::BTreeMap::new();
@@ -659,6 +691,11 @@ fn shot_rolls(batch: &[&SimEvent]) -> std::collections::BTreeMap<usize, ShotRoll
                 if let Some(&fired) = last_fired.get(&(*shooter, *weapon, *hardpoint, *target)) {
                     let roll = rolled.entry(fired).or_default();
                     (roll.firing, roll.aim) = (*firing, *aim);
+                }
+            }
+            SimEvent::ShotMissed { shooter, weapon, hardpoint, target } => {
+                if let Some(&fired) = last_fired.get(&(*shooter, *weapon, *hardpoint, *target)) {
+                    rolled.entry(fired).or_default().missed = true;
                 }
             }
             _ => {}
@@ -688,11 +725,15 @@ mod tests {
         let nodes = |firing, aim| SimEvent::ShotNodes { shooter, weapon, hardpoint: 0, target, firing: Some(firing), aim };
         let (first, second, missed) = (rolled(2), rolled(6), fired.clone());
         let (first_nodes, missed_nodes, second_nodes) = (nodes(1, Some(3)), nodes(0, None), nodes(2, Some(0)));
-        let batch = [&fired, &first, &first_nodes, &missed, &missed_nodes, &fired, &second, &second_nodes];
+        let told = SimEvent::ShotMissed { shooter, weapon, hardpoint: 0, target };
+        let batch = [&fired, &first, &first_nodes, &missed, &missed_nodes, &told, &fired, &second, &second_nodes];
         let rolls = shot_rolls(&batch);
-        assert_eq!(rolls.get(&0), Some(&ShotRoll { location: Some(2), firing: Some(1), aim: Some(3) }), "the first shot keeps its own");
-        assert_eq!(rolls.get(&3), Some(&ShotRoll { location: None, firing: Some(0), aim: None }), "a shot that missed rolled no location");
-        assert_eq!(rolls.get(&5), Some(&ShotRoll { location: Some(6), firing: Some(2), aim: Some(0) }));
+        assert_eq!(rolls.get(&0), Some(&ShotRoll { location: Some(2), firing: Some(1), aim: Some(3), missed: false }), "the first shot keeps its own");
+        assert_eq!(rolls.get(&3), Some(&ShotRoll { location: None, firing: Some(0), aim: None, missed: true }), "a shot that missed rolled no location and says so");
+        assert_eq!(rolls.get(&6), Some(&ShotRoll { location: Some(6), firing: Some(2), aim: Some(0), missed: false }), "the miss is the second shot's alone");
+        // A miss with no nodes sent (a model without them) is still its own shot's.
+        let bare = shot_rolls(&[&fired, &told, &fired, &second]);
+        assert_eq!((bare.get(&0).map(|r| r.missed), bare.get(&2).map(|r| r.missed)), (Some(true), Some(false)));
     }
 
     fn timeline(db: &sta_content::ContentDb) -> String {
@@ -749,18 +790,19 @@ mod tests {
 
     /// A beam fired at tick 45 by unit 1 at unit 2; `until` ends a unit (the script's
     /// `Destroyed`). Per frame: the beams and impacts alive, the shortest life and the longest beam.
-    fn beam_run(shooter_until: Option<u64>, target_until: Option<u64>, frames: usize) -> Vec<(usize, f32, f32)> {
+    fn beam_run(shooter_until: Option<u64>, target_until: Option<u64>, frames: usize) -> Vec<(usize, f32, f32, bool)> {
         beam_run_with(shooter_until, target_until, frames, None)
     }
 
     /// `fog`: a fog grid exists (the client then draws only what has an entity: here nothing, so the shooter is
     /// one the client does not draw).
-    fn beam_run_with(shooter_until: Option<u64>, target_until: Option<u64>, frames: usize, fog: Option<crate::render::fog::FogGrid>) -> Vec<(usize, f32, f32)> {
-        beam_run_inner(shooter_until, target_until, frames, fog, false)
+    fn beam_run_with(shooter_until: Option<u64>, target_until: Option<u64>, frames: usize, fog: Option<crate::render::fog::FogGrid>) -> Vec<(usize, f32, f32, bool)> {
+        beam_run_inner(shooter_until, target_until, frames, fog, None)
     }
 
-    /// `model`: every beam is drawn as a model beam (`mining_beam::ModelBeam` added as soon as it exists).
-    fn beam_run_inner(shooter_until: Option<u64>, target_until: Option<u64>, frames: usize, fog: Option<crate::render::fog::FogGrid>, model: bool) -> Vec<(usize, f32, f32)> {
+    /// `model`: every beam is drawn as a model beam of this `lengthScale` (`mining_beam::ModelBeam` added as soon as it
+    /// exists). The last value per frame: a model beam is shown.
+    fn beam_run_inner(shooter_until: Option<u64>, target_until: Option<u64>, frames: usize, fog: Option<crate::render::fog::FogGrid>, model: Option<f32>) -> Vec<(usize, f32, f32, bool)> {
         let db = sta_content::fake::db();
         let beam = db.key("fx_beam").unwrap().0;
         let until = |u: Option<u64>| u.map_or(String::new(), |t| format!(", until: {t}"));
@@ -787,17 +829,19 @@ mod tests {
         let mut out = Vec::new();
         for _ in 0..frames {
             app.update();
-            if model {
+            if let Some(length) = model {
                 let mut beams = app.world_mut().query_filtered::<(Entity, &WeaponFx), Without<super::super::mining_beam::ModelBeam>>();
                 let new: Vec<Entity> = beams.iter(app.world()).filter(|(_, f)| f.kind == FxKind::Beam).map(|(e, _)| e).collect();
                 for e in new {
-                    app.world_mut().entity_mut(e).insert(super::super::mining_beam::ModelBeam { radius: 1.0, length: 1.0 });
+                    app.world_mut().entity_mut(e).insert((super::super::mining_beam::ModelBeam { radius: 1.0, length }, Visibility::default()));
                 }
             }
+            let mut models = app.world_mut().query_filtered::<&Visibility, With<super::super::mining_beam::ModelBeam>>();
+            let shown = models.iter(app.world()).any(|v| *v != Visibility::Hidden);
             let mut q = app.world_mut().query::<&WeaponFx>();
             let live: Vec<&WeaponFx> = q.iter(app.world()).filter(|f| matches!(f.kind, FxKind::Beam | FxKind::Impact)).collect();
             let reach = live.iter().filter(|f| f.kind == FxKind::Beam).map(|f| f.to.distance(f.from)).fold(0.0, f32::max);
-            out.push((live.len(), live.iter().map(|f| f.life).fold(f32::MAX, f32::min), reach));
+            out.push((live.len(), live.iter().map(|f| f.life).fold(f32::MAX, f32::min), reach, shown));
         }
         out
     }
@@ -945,11 +989,21 @@ mod tests {
     #[test]
     fn a_model_beam_ends_at_once_when_its_target_is_gone() {
         // Per frame: whether a beam (not its flare) is alive, by its drawn reach.
-        let beams = |model: bool| beam_run_inner(None, Some(50), 70, None, model).iter().map(|r| r.2 > 0.0).collect::<Vec<_>>();
+        let beams = |model: bool| beam_run_inner(None, Some(50), 70, None, model.then_some(1.0)).iter().map(|r| r.2 > 0.0).collect::<Vec<_>>();
         let (faded, model) = (beams(false), beams(true));
         let last = |v: &[bool]| v.iter().rposition(|b| *b).unwrap();
         assert!(model.iter().any(|b| *b), "the model beam was drawn");
         assert!(last(&model) < last(&faded), "the model beam ended at frame {}, the faded one at {}", last(&model), last(&faded));
+    }
+
+    /// A model beam that draws nothing, by its scale or out of sight, is hidden as a whole.
+    #[test]
+    fn a_model_beam_that_draws_nothing_is_hidden() {
+        // The frame a beam's model is attached in comes before its first pose.
+        let shown = |fog, length| beam_run_inner(None, None, 70, fog, Some(length)).iter().filter(|r| r.3).count();
+        assert!(shown(None, 1.0) > 5, "drawn");
+        assert!(shown(None, 0.0) <= 1, "a length scale of zero draws nothing");
+        assert!(shown(Some(grid_seeing(&[])), 1.0) <= 1, "of a hidden shooter over ground out of sight");
     }
 
     #[test]

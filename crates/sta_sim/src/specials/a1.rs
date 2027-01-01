@@ -2,7 +2,7 @@
 //! dispatch also covers the stock campaign variants and inherited definitions.
 
 use serde::{Deserialize, Serialize};
-use sta_content::{A1SpecialDef, A1SpecialKind as Kind, ContentDb, Profile, UnitDef, WeaponDef, WeaponKind};
+use sta_content::{A1SpecialDef, A1SpecialKind as Kind, A2Target, ContentDb, Profile, UnitDef, WeaponDef, WeaponKind};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use super::Specials;
@@ -132,8 +132,8 @@ pub struct ScrambleView {
     pub weapon: ContentKey,
 }
 
-/// What a special holds on a unit, for drawing: the Armada I specials' holds, and the Armada II family's shield
-/// bubbles.
+/// What a special holds on a unit, for drawing: the Armada I specials' holds, the Armada II family's shield bubbles
+/// and the chants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum StatusKind {
     /// A Shield Disruptor hit: the shields are off.
@@ -151,6 +151,15 @@ pub enum StatusKind {
     Remodulated,
     /// Armada II family: the target of a running clairvoyant link (the renderer's shield bubble; view only).
     ClairvoyantLink,
+    /// A chant on the unit, one row per chant however many overlap (the renderer's glow; view only). `ends` is on the
+    /// sim's clock, which stands while a script pauses the match, so it names the chant for as long as it runs.
+    Chant { weapon: ContentKey, ends: Tick },
+    /// The unit a micro-organism drain or a psionic disruption beam of `weapon`, fired by `source`, works on, while
+    /// it does (the renderer's `particleArt` model; view only).
+    Held { weapon: ContentKey, source: EntityId },
+    /// The drones `source` sent to the unit, one row per firing, the first sent first (the renderer's drones; view
+    /// only). `source` may be gone.
+    Drones { source: EntityId, weapon: ContentKey },
 }
 
 /// One unit's [`StatusKind`] and the tick it ends (`None`: while it is switched on).
@@ -222,6 +231,16 @@ enum Pick<'a> {
     /// By an area launcher's `hitCondition` ([`crate::combat::hit_condition`]); where it leaves a
     /// target open, neutrals pass too (read from the executable, static).
     Launcher(&'a WeaponDef, u32),
+}
+
+/// What an order aims a special of `kind` at; `None` for one that is not aimed.
+pub(crate) fn aim(kind: Kind) -> Option<A2Target> {
+    match kind {
+        Kind::Gemini | Kind::EngineeringTeam => Some(A2Target::Entity),
+        Kind::Stasis => Some(A2Target::Point),
+        Kind::Mines | Kind::ChainPulsar | Kind::EngineOverload | Kind::Reflector | Kind::DetectCloak
+        | Kind::ShieldDisruptor | Kind::PointDefense => None,
+    }
 }
 
 pub(super) fn target_allowed(w: &WeaponDef, kind: Kind, craft: bool, relation: Relation) -> bool {
@@ -401,7 +420,7 @@ pub fn a1_special_target_ok(
         return false;
     };
     match (data.kind, target) {
-        (Kind::Stasis, Target::Point(at)) => in_range(u.pos, at, w.range),
+        (Kind::Stasis, Target::Point(at)) => super::a2::closes_in(db, u, w.range) || in_range(u.pos, at, w.range),
         (Kind::Gemini | Kind::EngineeringTeam, Target::Entity(id)) => {
             view.unit(id).is_some_and(|t| {
                 let relation = if u.owner == t.owner {
@@ -419,7 +438,7 @@ pub fn a1_special_target_ok(
                             && !d.invalid_as_target
                             && target_allowed(w, data.kind, kind == EntityKind::Craft, relation)
                     })
-                    && in_range(u.pos, t.pos, w.range)
+                    && (super::a2::closes_in(db, u, w.range) || super::a2::view_in_reach(db, u, t, w.range))
                     && (data.kind != Kind::Gemini
                         || view.a1_specials.copies.binary_search(&id).is_err())
             })
@@ -640,7 +659,7 @@ impl State {
         self.edit_hold(id, |h| h.stasis = h.stasis.max(until));
     }
 
-    fn cooling(&self, id: EntityId, slot: u8, now: Tick) -> bool {
+    pub(super) fn cooling(&self, id: EntityId, slot: u8, now: Tick) -> bool {
         self.ready
             .binary_search_by_key(&(id, slot), |r| (r.0, r.1))
             .is_ok_and(|i| self.ready[i].2 > now)
@@ -843,7 +862,7 @@ impl Sim {
     }
 
     /// Whether `weapon` may fire now, its research aside.
-    fn a1_weapon_ready(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, data: A1SpecialDef, slot: u8) -> bool {
+    pub(super) fn a1_weapon_ready(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, data: A1SpecialDef, slot: u8) -> bool {
         let id = caster.id;
         let dip = Diplomacy::new(&self.players, &self.relations);
         let trigger = if super::rules::special_gate(db.profile()).one_trigger {
@@ -858,6 +877,14 @@ impl Sim {
             && !self.specials.is_gemini(id)
             && !self.specials.a1.cooling(id, slot, self.clock)
             && active_enough(db, weapon, data, self.specials.energy_of(id).unwrap_or(def.special_energy_max))
+    }
+
+    /// Whether the unit-aimed special `w` of `u` takes `t`, its reach and its `validTargets` aside.
+    pub(super) fn a1_target_ok(&self, db: &ContentDb, w: &WeaponDef, data: A1SpecialDef, u: &Entity, t: &Entity) -> bool {
+        let dip = Diplomacy::new(&self.players, &self.relations);
+        eligible(t, db)
+            && target_allowed(w, data.kind, t.kind == EntityKind::Craft, dip.view(u.owner, t.owner))
+            && (data.kind != Kind::Gemini || !self.specials.is_gemini(t.id))
     }
 
     pub(super) fn ready_automatic_a1(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, data: A1SpecialDef, slot: u8) -> bool {
@@ -970,6 +997,7 @@ impl Sim {
                 .a1
                 .cooldown(id, slot, self.clock.saturating_add(w.refire));
         }
+        self.hold_regular_weapons(db, &caster, def, w);
         self.events.push(SimEvent::Fired {
             shooter: id,
             weapon: w.key,
@@ -1041,18 +1069,10 @@ impl Sim {
                 }
             }
             (Kind::Gemini | Kind::EngineeringTeam, Target::Entity(id)) => {
-                let dip = Diplomacy::new(&self.players, &self.relations);
                 if !self.units.get(id).is_some_and(|t| {
-                    eligible(t, db)
+                    self.a1_target_ok(db, w, data, u, t)
                         && crate::combat::hit_roll::valid_target(db, w, t)
-                        && target_allowed(
-                            w,
-                            data.kind,
-                            t.kind == EntityKind::Craft,
-                            dip.view(u.owner, t.owner),
-                        )
-                        && in_range(u.pos, t.pos, w.range)
-                        && (data.kind != Kind::Gemini || !self.specials.is_gemini(id))
+                        && super::a2::special_in_reach(db, u, t, w.range)
                 }) {
                     return None;
                 }
@@ -1151,7 +1171,7 @@ impl Sim {
                 *until = until.saturating_add(1);
             }
         };
-        self.weapons.waits().chain(self.specials.weapon_waits()).for_each(put_off);
+        self.weapons.waits().chain(self.specials.weapon_waits()).chain(self.economy.beam_waits()).for_each(put_off);
     }
 
     /// [`Specials::skipped_updates`] of this tick.
@@ -1359,17 +1379,15 @@ impl Sim {
         }
     }
 
-    /// Turns the hits in `events[from..]` that a reflector sends back onto their shooter. A
-    /// reflected hit drops the location its shot rolled on the reflector (`impact_rules`): the
-    /// original rolls a reflected shot's or beam's location anew on its new target when the
-    /// reflection makes it (read from the executable, static), which here is when it lands.
-    /// INTERIM: without the reflector's facing share (not determined).
-    pub(crate) fn reflect_special_hits(&mut self, db: &ContentDb, from: usize, impact_rules: &mut Vec<(usize, crate::combat::damage::ImpactRule)>) {
+    /// Turns the hits in `events[from..]` that a reflector sends back onto their shooter. A shot or beam that rolled
+    /// its hit location when it was made (`impact_rules`; the Armada II family) keeps it and lands on that location's
+    /// node on the shooter, the one nearest the point it had reached on the reflector (read from the executable,
+    /// static). Armada I rolls at the hit, so on the shooter (read from the executable, static).
+    pub(crate) fn reflect_special_hits(&mut self, db: &ContentDb, from: usize, impact_rules: &[(usize, crate::combat::damage::ImpactRule)]) {
         if self.specials.a1.holds.is_empty() {
             return;
         }
         let dip = Diplomacy::new(&self.players, &self.relations);
-        let mut retargeted = Vec::new();
         for (index, event) in (from..).zip(&mut self.events[from..]) {
             let SimEvent::Hit {
                 target,
@@ -1434,16 +1452,15 @@ impl Sim {
             }
             (*target, *by) = (*by, *target);
             *face = facing(source.heading, source.pos, defender.pos);
-            *at = source.pos;
-            retargeted.push(index);
-        }
-        for index in retargeted {
-            if let Ok(i) = impact_rules.binary_search_by_key(&index, |row| row.0) {
-                match impact_rules[i].1.retargeted() {
-                    Some(rule) => impact_rules[i].1 = rule,
-                    None => { impact_rules.remove(i); }
+            let location = impact_rules.binary_search_by_key(&index, |row| row.0).ok().and_then(|i| impact_rules[i].1.location());
+            *at = match location.zip(db.unit(source.def)) {
+                Some((location, class)) => {
+                    let node = crate::combat::casualty::aim_node(class, location, source, *at);
+                    let offset = crate::combat::casualty::aim_offset(db, location, node, source);
+                    Vec3 { x: source.pos.x + offset.x, y: source.pos.y + offset.y, z: source.pos.z + offset.z }
                 }
-            }
+                None => source.pos,
+            };
         }
     }
 }

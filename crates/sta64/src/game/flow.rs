@@ -366,7 +366,9 @@ pub(crate) fn drive_load(
                     p.report(&LoadReport::finished(stage));
                 }
             }
-            if p.is_active() && (deployment.is_none() || stock.as_ref().is_some_and(|s| s.plan.is_some())) {
+            // The loading screen stays up to the end of its hold where nothing follows it: no
+            // deployment, one that enters directly, or the stock screen ahead of the briefing.
+            if p.is_active() && (deployment.as_ref().is_none_or(|d| d.enters_directly()) || stock.as_ref().is_some_and(|s| s.plan.is_some())) {
                 return;
             }
         }
@@ -634,13 +636,16 @@ pub(crate) fn front_end_data(vfs: &sta_vfs::Vfs, catalogue: &mut Catalogue, inst
     let show_officer_limit = ScreenData::officer_control(db.profile(), cfg.as_ref());
     let show_warp = ScreenData::warp_control(db.profile(), cfg.as_ref());
     let show_map_depth = ScreenData::map_depth_control(db.profile(), cfg.as_ref());
-    Ok(FrontEndData { screens: ScreenData { content: db, races, colours, show_officer_limit, show_warp, show_map_depth, maps, mods, base_name: install_root.and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned()), base_version }, scene, menu_music })
+    let cinematic_window = crate::ui::hud::stock::has_cinematic_switch(vfs, db.profile(), &races);
+    Ok(FrontEndData { screens: ScreenData { content: db, races, colours, show_officer_limit, show_warp, show_map_depth, cinematic_window, maps, mods, base_name: install_root.and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned()), base_version }, scene, menu_music })
 }
 
-type RemountIntro<'w> = (
-    Option<Res<'w, crate::shared::movies::IntroSettings>>,
+/// What a remount reads and writes beside the lists: the intro's switch and queue, and the diagnostics file.
+type RemountExtras<'w> = (
+    Option<Res<'w, crate::shared::settings::Settings>>,
     Option<ResMut<'w, crate::media::MovieIds>>,
     Option<ResMut<'w, Messages<crate::media::PlayMovie>>>,
+    Option<Res<'w, crate::diagnostics::Report>>,
 );
 
 /// Use mod: remount the install and refresh the front-end lists and live scene.
@@ -655,7 +660,7 @@ fn remount(
     mut notices: MessageWriter<Notice>,
     browse: Option<Res<Browse>>,
     mut next: Option<ResMut<NextState<Screen>>>,
-    (intro, ids, movies): RemountIntro,
+    (settings, ids, movies, report): RemountExtras,
 ) {
     let Some(ModChosen(folder)) = chosen.read().last().cloned() else { return };
     let Some(root) = &config.install_root else {
@@ -678,6 +683,9 @@ fn remount(
             if let Some(note) = crate::mount_note(&vfs) {
                 info!("{note}");
             }
+            if let Some(report) = &report {
+                crate::note_mount(report, &browser.mount_summary, &vfs);
+            }
             browser.maps = d.screens.maps.iter().map(|m| m.def.name.clone()).collect();
             commands.insert_resource(SetupDraft::new(&d.screens));
             commands.insert_resource(d.screens.colours.clone());
@@ -697,7 +705,7 @@ fn remount(
     if let Some(browse) = browse {
         let options = ModLaunchOptions { no_intro: browse.mod_no_intro, no_ai: browse.mod_no_ai };
         commands.insert_resource(options);
-        if !options.no_intro && intro.is_some_and(|i| i.enabled) && let (Some(mut ids), Some(mut movies)) = (ids, movies) {
+        if !options.no_intro && settings.is_some_and(|s| s.intro) && let (Some(mut ids), Some(mut movies)) = (ids, movies) {
             crate::media::intro::queue_sequence(&vfs, &mut ids, |movie| { movies.write(movie); });
         }
     }

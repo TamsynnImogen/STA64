@@ -1050,6 +1050,7 @@ fn draw_tip(
                         let bindings = bindings.as_deref()?;
                         match map_stop.as_deref().filter(|stop| a == crate::shared::keys::Action::Stop && stop.give_stop(bindings)) {
                             Some(stop) => stop.plain_key(),
+                            None if a == crate::shared::keys::Action::Stop => bindings.own_stop_keys().first().copied(),
                             None => bindings.keys(a).first().copied(),
                         }
                     }).and_then(key_char);
@@ -1283,6 +1284,7 @@ mod tests {
         /// Units 1 (the player's) and 3 change hands at tick 3, and unit 5 (the player's) goes to nobody.
         struct Swapped(ScriptedSource);
         impl sta_sim::WorldSource for Swapped {
+            sta_sim::stateless_source!();
             fn step(&mut self, commands: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
                 let mut out = self.0.step(commands);
                 out.view = self.view();
@@ -1326,7 +1328,7 @@ mod tests {
         let mut app = rig();
         for text in [Some("A made up warning"), None] {
             let show = EventShow { text: text.map(str::to_owned), marker: None };
-            app.world_mut().write_message(EventShown { at: sta_sim::Vec3::ZERO, show });
+            app.world_mut().write_message(EventShown { at: None, show });
         }
         app.update();
         let lines: Vec<_> = app.world().resource::<ChatLog>().lines.iter().map(|line| line.text.clone()).collect();
@@ -1470,6 +1472,7 @@ mod tests {
     struct Shared(std::sync::Arc<std::sync::Mutex<sta_sim::WorldView>>);
 
     impl sta_sim::WorldSource for Shared {
+        sta_sim::stateless_source!();
         fn step(&mut self, _: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
             let mut world = self.0.lock().unwrap();
             world.tick += 1;

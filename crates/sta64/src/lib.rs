@@ -18,6 +18,7 @@ mod platform;
 mod audio;
 mod capture;
 mod save;
+mod command_errors;
 mod crash_report;
 mod shutdown;
 #[cfg(any(windows, target_os = "linux"))]
@@ -50,9 +51,27 @@ pub(crate) fn mount_summary(root: &std::path::Path, vfs: &sta_vfs::Vfs) -> Strin
     let profile = sta_content::Profile::detect_with_source(vfs);
     let mods = match vfs.mod_names() {
         mods if mods.is_empty() => "no mod active".to_owned(),
-        mods => format!("active mod {}", mods.join(" over ")),
+        mods => {
+            let named: Vec<String> = mods.iter().map(|name| mod_version(vfs, name).map_or_else(|| (*name).to_owned(), |v| format!("{name} (version {v})"))).collect();
+            format!("active mod {}", named.join(" over "))
+        }
     };
     format!("Install: {}\nMounted: {}  ({} FPQ archives)\nProfile: {profile}; {mods}", root.display(), chain.join(" -> "), archives)
+}
+
+/// The version a mounted mod states in its own `info.ini`.
+fn mod_version(vfs: &sta_vfs::Vfs, name: &str) -> Option<String> {
+    let (layer, source) = vfs.resolve_all("info.ini").into_iter().find(|(layer, _)| *layer == name)?;
+    let bytes = vfs.read_from(vfs.layer_index(layer)?, source).ok()?;
+    let ini = sta_vfs::mods::Ini::parse(&sta_vfs::text::decode_text(&bytes));
+    ini.get("mod", "Version").map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned)
+}
+
+/// What the diagnostics file says about a mount: the summary and the detection's hint.
+pub(crate) fn note_mount(report: &diagnostics::Report, summary: &str, vfs: &sta_vfs::Vfs) {
+    for line in summary.lines().map(str::to_owned).chain(mount_note(vfs)) {
+        report.note("Mount", &line);
+    }
 }
 
 /// The detection's hint for the modder, for the log only: the summary above is also drawn on screen.
@@ -199,6 +218,7 @@ pub fn run(mut cfg: LaunchConfig) {
     let report = diagnostics::Report::open();
     let (vfs, summary) = mount(&cfg, &report);
     println!("{summary}");
+    note_mount(&report, &summary, &vfs);
     if let Some(note) = mount_note(&vfs) {
         println!("{note}");
     }
@@ -226,6 +246,15 @@ pub fn run(mut cfg: LaunchConfig) {
     );
 
     let mut app = App::new();
+    // A player's session: a command that fails is logged and the match goes on. Automated runs
+    // (scripted playtests, frames, footage, STA64_AUTOMATED=1) keep Bevy's rule, as the tests do.
+    #[cfg(any(windows, target_os = "linux"))]
+    let player = maintenance::interactive(&cfg);
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let player = cfg.mission_render.is_none() && std::env::var_os("STA64_AUTOMATED").is_none();
+    if player {
+        app.set_error_handler(command_errors::carry_on_after_a_failed_command);
+    }
     let mut catalogue = map::Catalogue::with_report(report.clone());
     app.insert_resource(report)
         .init_resource::<shared::diagnostics::Diagnostics>()
@@ -315,6 +344,7 @@ pub fn run(mut cfg: LaunchConfig) {
             .insert_resource(map::MapSeat(None))
             .insert_resource(map::CameraLimits::from_cfg(rts.as_ref()))
             .insert_resource(input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()))
+            .insert_resource(input::camera_cinematic::ZoomHeights::from_cfg(rts.as_ref()))
             .insert_resource(crate::shared::mounted::Mounted(vfs))
             .insert_resource(maps);
     } else if cfg.windowed_scene() {
@@ -330,6 +360,7 @@ pub fn run(mut cfg: LaunchConfig) {
                 app.insert_resource(catalogue)
                     .insert_resource(map::CameraLimits::from_cfg(rts.as_ref()))
                     .insert_resource(input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()))
+                    .insert_resource(input::camera_cinematic::ZoomHeights::from_cfg(rts.as_ref()))
                     .insert_resource(crate::shared::mounted::Mounted(vfs))
                     .insert_resource(maps);
             }
@@ -352,6 +383,7 @@ pub fn run(mut cfg: LaunchConfig) {
             .insert_resource(catalogue)
             .insert_resource(map::CameraLimits::from_cfg(rts.as_ref()))
             .insert_resource(input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()))
+            .insert_resource(input::camera_cinematic::ZoomHeights::from_cfg(rts.as_ref()))
             .insert_resource(crate::shared::mounted::Mounted(vfs))
             .insert_resource(maps);
     } else {

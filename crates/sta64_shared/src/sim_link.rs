@@ -63,6 +63,8 @@ pub struct SimLink {
     cargo: Vec<sta_sim::economy::view::CargoView>,
     /// Resource-node amounts at the same tick as `curr` (UI-48).
     nodes: Vec<sta_sim::economy::view::NodeView>,
+    /// The units being recycled at the same tick as `curr`.
+    recycling: Vec<sta_sim::economy::recycle::RecycleView>,
     systems: Vec<sta_sim::combat::damage::SystemView>,
     impulse_caps: Vec<(EntityId, sta_sim::Fixed)>,
     /// Weapons that wait before their next shot, at the same tick as `curr`.
@@ -114,10 +116,11 @@ impl SimLink {
         let production = source.production_view();
         let cargo = source.cargo_view();
         let nodes = source.node_view();
+        let recycling = source.recycle_view();
         let systems = source.system_view();
         let impulse_caps = source.impulse_caps();
         let weapon_waits = source.weapon_waits();
-        SimLink { game: next_game(), source: SyncCell::new(source), router: SyncCell::new(router), prev: view.clone(), curr: view, production, cargo, nodes, systems, impulse_caps, weapon_waits, player, seq: 0, controllers: SyncCell::new(Vec::new()), mission_journal: false, controller_commands: 0, log: None, lifted: None, fog_lifted: false, match_fog_lifted: false, observer: false, mcp: None, in_flight: Vec::new() }
+        SimLink { game: next_game(), source: SyncCell::new(source), router: SyncCell::new(router), prev: view.clone(), curr: view, production, cargo, nodes, recycling, systems, impulse_caps, weapon_waits, player, seq: 0, controllers: SyncCell::new(Vec::new()), mission_journal: false, controller_commands: 0, log: None, lifted: None, fog_lifted: false, match_fog_lifted: false, observer: false, mcp: None, in_flight: Vec::new() }
     }
 
     /// A number for the game this link runs, unique in the process: client state kept per game (the station
@@ -203,6 +206,7 @@ impl SimLink {
         self.production = source.production_view();
         self.cargo = source.cargo_view();
         self.nodes = source.node_view();
+        self.recycling = source.recycle_view();
         self.systems = source.system_view();
         self.impulse_caps = source.impulse_caps();
         self.weapon_waits = source.weapon_waits();
@@ -233,6 +237,12 @@ impl SimLink {
     pub fn with_controllers(mut self, controllers: Vec<Box<dyn Controller>>) -> SimLink {
         self.controllers = SyncCell::new(controllers);
         self
+    }
+
+    /// Seats one more computer player while the match runs (a networked host's computer that
+    /// plays on for a player who left): it thinks from the next tick on, like the others.
+    pub fn add_controller(&mut self, controller: Box<dyn Controller>) {
+        self.controllers.get().push(controller);
     }
 
     pub fn with_mission_journal(mut self, mission: bool) -> Self {
@@ -273,6 +283,11 @@ impl SimLink {
         self.lifted.as_ref().map_or(&self.curr, |l| &l.1)
     }
 
+    /// Whether a mission script had the world paused in the last tick: the tick went on, the game clock did not.
+    pub fn script_paused(&self) -> bool {
+        self.curr.tick > self.prev.tick && self.curr.clock == self.prev.clock
+    }
+
     /// The sim's own view after the last tick, whatever the client shows: what captures, replays and
     /// anything that must not depend on a cheat read.
     pub fn real_curr(&self) -> &Arc<WorldView> {
@@ -309,6 +324,11 @@ impl SimLink {
     /// Resource-node amounts at the same simulation tick as `curr` (UI-48).
     pub fn nodes(&self) -> &[sta_sim::economy::view::NodeView] {
         &self.nodes
+    }
+
+    /// The units being recycled at the same simulation tick as `curr`, by id.
+    pub fn recycling(&self) -> &[sta_sim::economy::recycle::RecycleView] {
+        &self.recycling
     }
 
     /// Damaged or switched-off systems (UI-48 system icons), refreshed each tick.
@@ -436,6 +456,7 @@ impl SimLink {
         self.prev = std::mem::replace(&mut self.curr, view);
         self.production = production;
         self.cargo = cargo;
+        self.recycling.clear();
         self.impulse_caps.clear();
         self.weapon_waits.clear();
         self.refresh_lifted();
@@ -464,6 +485,7 @@ impl SimLink {
         self.production = self.source.get().production_view();
         self.cargo = self.source.get().cargo_view();
         self.nodes = self.source.get().node_view();
+        self.recycling = self.source.get().recycle_view();
         self.systems = self.source.get().system_view();
         self.impulse_caps = self.source.get().impulse_caps();
         self.weapon_waits = self.source.get().weapon_waits();
@@ -506,32 +528,6 @@ pub fn all_seen(view: &Arc<WorldView>) -> Arc<WorldView> {
         seen.clone_from(&ids);
     }
     Arc::new(v)
-}
-
-/// The ids of units a mission script removed with a removal call (`Entity.remove`) whose `Destroyed`
-/// the client has not met yet. Rule: a scripted removal shows no death effect (inferred from the stock
-/// openings showing none; not measured). Fed by the mission's controller after each think, read by
-/// [`step_sim`], which drops the matching `Destroyed` events. Calls that explode a unit on purpose,
-/// damage and hull edits are not listed. Armada I and II removal calls map to the same sim edit but
-/// are left out until their documentation says the original removes silently.
-#[derive(Resource, Clone, Default)]
-pub struct ScriptRemovals(std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<EntityId>>>);
-
-impl ScriptRemovals {
-    /// Ids the script has just removed.
-    pub fn add(&self, ids: impl IntoIterator<Item = EntityId>) {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).extend(ids);
-    }
-
-    /// Whether `id` was a scripted removal; the entry is spent (ids are not reused within a sim).
-    pub fn take(&self, id: EntityId) -> bool {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id)
-    }
-}
-
-/// A mission or match starting or ending: the list belonged to the last sim, whose ids the next one reuses.
-fn forget_removals(mut commands: Commands) {
-    commands.remove_resource::<ScriptRemovals>();
 }
 
 /// Marks a link the bench feeds itself: `step_sim` leaves it alone.
@@ -699,7 +695,7 @@ impl OrderKind {
         Some(match order {
             // The move-type commands (go, warp, guard, scout, patrol) say the same topic.
             Order::Move { .. } | Order::MoveWarp { .. } | Order::Guard { .. } | Order::Scout { .. } | Order::Patrol { .. } => OrderKind::Move,
-            Order::Stop { .. } | Order::StandDown { .. } => OrderKind::Stop,
+            Order::Stop { .. } | Order::StopKeepingQueue { .. } | Order::StandDown { .. } => OrderKind::Stop,
             // An attack at a point answers as an attack on a unit (the same command and voice topic in Armada II,
             // read from the executable, static).
             Order::Attack { .. } | Order::AttackPoint { .. } | Order::AttackAny { .. } | Order::TacticalAttack { .. } | Order::TacticalAttackPoint { .. } => OrderKind::Attack,
@@ -803,8 +799,6 @@ impl Plugin for SimLinkPlugin {
             .init_resource::<CommandQueue>()
             .init_resource::<Selection>()
             .init_resource::<SimEntities>()
-            .add_systems(OnEnter(crate::app::AppState::Loading), forget_removals)
-            .add_systems(OnExit(crate::app::AppState::InGame), forget_removals)
             .add_systems(Update, drop_unselectable_from_selection.in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>))
             .add_systems(Update, step_sim.in_set(GameSet::SimLink).run_if(resource_exists::<SimLink>).run_if(not(resource_exists::<BenchDriven>)).run_if(not(resource_exists::<SimHeld>)).run_if(play_mode).in_set(StepSim));
     }
@@ -823,7 +817,7 @@ pub struct SteppedTicks(pub Vec<SteppedTick>);
 pub struct SteppedTick {
     pub before: Arc<WorldView>,
     pub after: Arc<WorldView>,
-    /// Every event of the tick, scripted removals included.
+    /// Every event of the tick, silent removals included.
     pub events: Vec<SimEvent>,
 }
 
@@ -844,7 +838,6 @@ fn step_sim(
     mut selection: ResMut<Selection>,
     mut selection_changed: MessageWriter<SelectionChanged>,
     mut groups: Option<ResMut<ControlGroups>>,
-    removals: Option<Res<ScriptRemovals>>,
     (mut stepped, content, cinematic): StepExtras<'_>,
 ) {
     for kind in queue.0.drain(..) {
@@ -864,12 +857,10 @@ fn step_sim(
         if let Some(stepped) = &mut stepped {
             stepped.0.push(SteppedTick { before: link.prev.clone(), after: link.curr.clone(), events: events.clone() });
         }
-        // A unit the script removed with a removal call raises no death effect, sound, notice or
-        // music weight, at any tick of the mission (the script itself still sees the event). A
-        // destruction the script causes on purpose, or any other kill, is delivered as it is.
-        if let Some(r) = &removals {
-            events.retain(|e| !matches!(e, SimEvent::Destroyed { id, .. } if r.take(*id)));
-        }
+        // A unit that is taken out without a destruction (a script's removal call, what goes with its
+        // holder) raises no death effect, sound, notice or music weight: the original deletes it
+        // silently (read from the executables, static). The script and the admiral's log still see the event.
+        events.retain(|e| !matches!(e, SimEvent::Destroyed { cause: sta_sim::Removal::Removed, .. }));
         let remapped = remap_replaced_selection(&mut selection, &events, link.real_curr(), link.player());
         let selected = apply_replacement_select(&mut selection, groups.as_mut().map(|g| g.reborrow()), &events, link.real_curr(), link.player());
         if remapped || selected {
@@ -1093,6 +1084,11 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_that_keeps_the_queue_is_answered_as_a_stop() {
+        assert_eq!(OrderKind::of(&Order::StopKeepingQueue { units: vec![EntityId(8)] }), Some(OrderKind::Stop));
+    }
+
+    #[test]
     fn a_repair_ack_preserves_only_an_explicit_target() {
         let repair = |yard| Order::Repair {
             units: vec![EntityId(8)],
@@ -1220,7 +1216,6 @@ mod tests {
             &[SimEvent::Replaced { old, new: middle, select: false }], &view, PlayerId(0)));
         assert_eq!(selection.0, [old]);
     }
-    use bevy::ecs::system::RunSystemOnce;
     use bevy::time::TimeUpdateStrategy;
     use sta_sim::command::LocalRouter;
     use sta_sim::{Fixed, MoveStats, Sim};
@@ -1231,6 +1226,7 @@ mod tests {
         use sta_sim::view::{WarpPhase, WarpRow};
         struct Phased(Arc<WorldView>);
         impl WorldSource for Phased {
+            sta_sim::stateless_source!(movement_plan path_debug placement_edits production_view cargo_view node_view recycle_view system_view weapon_waits snapshot);
             fn step(&mut self, _: &[Command]) -> sta_sim::view::TickOutput {
                 sta_sim::view::TickOutput { view: self.0.clone(), events: Vec::new() }
             }
@@ -1283,7 +1279,7 @@ mod tests {
     fn observer_does_not_suppress_controller_commands() {
         let mut sim = Sim::new(1);
         let id = sim.spawn(0, SimVec3::ZERO, (Fixed::ZERO, Fixed::ONE), MoveStats::from_f32(140.0, 100.0, 1.0, 1.0, 1.0));
-        let killer = Killer { due: vec![(1, id, false)], removals: ScriptRemovals::default(), seq: 0 };
+        let killer = Killer { due: vec![(1, id, false)], seq: 0 };
         let mut link = SimLink::new(Box::new(sim), Box::new(LocalRouter::new()), PlayerId::BENCH)
             .with_controllers(vec![Box::new(killer)]).with_observer();
         assert!(link.tick().is_some());
@@ -1366,22 +1362,20 @@ mod tests {
         assert_eq!(app.world().resource::<Seen>().0, [SimEvent::Spawned { id }, ordered]);
     }
 
-    /// A stand-in script: after the tick a unit is due, it kills it (`listed`: through a removal call).
+    /// A stand-in script: after the tick a unit is due, it kills it, or removes it (`removed`).
     struct Killer {
         due: Vec<(u64, EntityId, bool)>,
-        removals: ScriptRemovals,
         seq: u32,
     }
 
     impl Controller for Killer {
         fn think(&mut self, view: &WorldView, _: &[SimEvent], out: &mut Vec<sta_sim::command::Command>) {
-            for &(tick, id, listed) in &self.due {
+            for &(tick, id, removed) in &self.due {
                 if view.tick == tick {
-                    if listed {
-                        self.removals.add([id]);
-                    }
+                    use sta_sim::command::Edit;
                     self.seq += 1;
-                    out.push(sta_sim::command::Command { player: PlayerId::SCRIPT, seq: self.seq, kind: CommandKind::Edit(sta_sim::command::Edit::Kill(id)) });
+                    let edit = if removed { Edit::Remove(id) } else { Edit::Kill(id) };
+                    out.push(sta_sim::command::Command { player: PlayerId::SCRIPT, seq: self.seq, kind: CommandKind::Edit(edit) });
                 }
             }
         }
@@ -1398,25 +1392,23 @@ mod tests {
         }
     }
 
-    /// A sim with `n` units, the stand-in script as its controller and `removals` as the world's list.
-    fn killer_app(n: usize, due: impl Fn(&[EntityId]) -> Vec<(u64, EntityId, bool)>, opening: bool) -> (App, Vec<EntityId>, ScriptRemovals) {
+    /// A sim with `n` units and the stand-in script as its controller.
+    fn killer_app(n: usize, due: impl Fn(&[EntityId]) -> Vec<(u64, EntityId, bool)>, opening: bool) -> (App, Vec<EntityId>) {
         let mut sim = Sim::new(1);
         let ids: Vec<EntityId> = (0..n).map(|i| sim.spawn(0, SimVec3::from_f32([i as f32 * 100.0, 0.0, 0.0]), (Fixed::ZERO, Fixed::ONE), MoveStats::from_f32(140.0, 100.0, 1.0, 1.0, 1.0))).collect();
-        let removals = ScriptRemovals::default();
-        let killer = Killer { due: due(&ids), removals: removals.clone(), seq: 0 };
+        let killer = Killer { due: due(&ids), seq: 0 };
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)))
             .configure_sets(Update, GameSet::SimLink)
             .add_plugins(SimLinkPlugin)
             .insert_resource(SimLink::new(Box::new(sim), Box::new(LocalRouter::new()), PlayerId(0)).with_controllers(vec![Box::new(killer)]))
-            .insert_resource(removals.clone())
             .init_resource::<Died>()
             .add_systems(Update, record_deaths.after(GameSet::SimLink));
         if opening {
             app.world_mut().resource_mut::<AnimClock>().start_fresh();
         }
-        (app, ids, removals)
+        (app, ids)
     }
 
     fn run(app: &mut App, ticks: u64) {
@@ -1429,7 +1421,7 @@ mod tests {
     /// applies on the next one. A change in how `SimLink::tick` steps and thinks fails here.
     #[test]
     fn a_controller_command_applies_on_the_next_tick() {
-        let (mut app, ids, _) = killer_app(1, |ids| vec![(1, ids[0], false)], false);
+        let (mut app, ids) = killer_app(1, |ids| vec![(1, ids[0], false)], false);
         run(&mut app, 6);
         assert_eq!(app.world().resource::<Died>().0, [(2, ids[0])], "thought after tick 1, applied on tick 2");
         assert_eq!(crate::clock::OPENING_TICKS, 4, "the number's parts are derived in `clock`; a changed latency means a new sum");
@@ -1437,33 +1429,22 @@ mod tests {
 
     #[test]
     fn a_script_removed_unit_raises_no_death_event_at_tick_2_nor_at_tick_500() {
-        let (mut app, ids, removals) = killer_app(2, |ids| vec![(1, ids[0], true), (499, ids[1], true)], false);
+        let (mut app, ids) = killer_app(2, |ids| vec![(1, ids[0], true), (499, ids[1], true)], false);
         run(&mut app, 520);
         assert!(app.world().resource::<SimLink>().curr().unit(ids[0]).is_none() && app.world().resource::<SimLink>().curr().unit(ids[1]).is_none(), "both are gone");
         assert!(app.world().resource::<Died>().0.is_empty(), "{:?}", app.world().resource::<Died>().0);
-        assert!(!removals.take(ids[0]) && !removals.take(ids[1]), "the entries are spent");
     }
 
     #[test]
     fn a_unit_the_script_destroys_on_purpose_keeps_its_effect_also_in_the_opening_ticks() {
-        let (mut app, ids, _) = killer_app(1, |ids| vec![(1, ids[0], false)], true);
+        let (mut app, ids) = killer_app(1, |ids| vec![(1, ids[0], false)], true);
         run(&mut app, 6);
         assert_eq!(app.world().resource::<Died>().0, [(4, ids[0])], "delivered in the first frame, which ran the opening ticks");
     }
 
     #[test]
-    fn a_new_sim_does_not_inherit_the_last_ones_removals() {
-        let (mut app, ids, removals) = killer_app(1, |ids| vec![(3, ids[0], false)], false);
-        removals.add([ids[0]]); // left over from a mission that ended
-        app.world_mut().run_system_once(forget_removals).unwrap();
-        app.update();
-        run(&mut app, 8);
-        assert_eq!(app.world().resource::<Died>().0, [(4, ids[0])], "the same id in a new sim shows its death");
-    }
-
-    #[test]
     fn an_ordinary_kill_keeps_its_effect_late_in_a_mission() {
-        let (mut app, ids, _) = killer_app(2, |ids| vec![(1, ids[0], true), (499, ids[1], false)], false);
+        let (mut app, ids) = killer_app(2, |ids| vec![(1, ids[0], true), (499, ids[1], false)], false);
         run(&mut app, 520);
         assert_eq!(app.world().resource::<Died>().0, [(500, ids[1])], "only the removed one is silent");
     }

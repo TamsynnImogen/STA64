@@ -337,7 +337,7 @@ fn goto(lua: &Lua, env: &Env, overload: usize, a: &[P]) -> mlua::Result<Value> {
     for (n, to) in points.into_iter().enumerate() {
         // GO_WARP asks for warp on its first leg (SIM-56); the rest are plain legs.
         if warp && n == 0 {
-            env.order("Goto", unit.id, |units| Order::MoveWarp { units, to, queue: false })?;
+            env.order("Goto", unit.id, |units| Order::MoveWarp { units, to, queue: false, mode: None })?;
         } else {
             env.order("Goto", unit.id, |units| Order::Move { units, to, queue: n > 0, mode: None })?;
         }
@@ -499,7 +499,7 @@ fn command_toward(e: &Env, name: &str, what: i64, unit: &UnitView, target: &Unit
     }
     match what {
         CMD_GO | CMD_GO_SINGLE => e.order(name, unit.id, |units| Order::Move { units, to: target.pos, queue: false, mode: None })?,
-        CMD_GO_WARP | CMD_GO_WARP_SINGLE => e.order(name, unit.id, |units| Order::MoveWarp { units, to: target.pos, queue: false })?,
+        CMD_GO_WARP | CMD_GO_WARP_SINGLE => e.order(name, unit.id, |units| Order::MoveWarp { units, to: target.pos, queue: false, mode: None })?,
         CMD_ATTACK => return attack(e, name, unit.id, target.id),
         CMD_GUARD => return guard(e, name, unit.id, target.id),
         CMD_MINE => e.order(name, unit.id, |units| Order::Mine { units, node: target.id })?,

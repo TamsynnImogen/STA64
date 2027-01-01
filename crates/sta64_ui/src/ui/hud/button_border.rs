@@ -6,6 +6,8 @@
 //! - the three colours are read once from the shared button ODF ([`BorderColours`]);
 //! - a button with a border picture tints it with the disabled colour when it is disabled, else with the
 //!   mouse-over colour while the cursor is over it (pressed included), else with the normal colour;
+//! - the colour multiplies the picture in display values (the sprite's vertex colour), as the face's does
+//!   ([`GuiImageDisplayTint`]), not in linear light;
 //! - the border is drawn over the face, at the button's rectangle, and the label over both (the border's draw
 //!   call follows the face's, then the label's; which picture each call draws is inferred);
 //! - which buttons have a border picture is each game's own rule: Armada I chooses one per button kind
@@ -20,7 +22,7 @@
 use bevy::picking::Pickable;
 use bevy::prelude::*;
 
-use crate::render::gui_sprites::GuiImage;
+use crate::render::gui_sprites::{GuiImage, GuiImageDisplayTint};
 use crate::shared::widgets::WidgetState;
 use crate::shared::mounted::Mounted;
 
@@ -81,6 +83,7 @@ pub(crate) fn attach(commands: &mut Commands, button: Entity, name: impl Into<St
             Pickable::IGNORE,
             Node { position_type: PositionType::Absolute, left: Val::Px(0.0), top: Val::Px(0.0), width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() },
             GuiImage::new(name).with_color(Color::NONE),
+            GuiImageDisplayTint(display_factors(Color::NONE)),
         ))
         .id();
     commands.entity(button).insert_children(0, &[border]);
@@ -93,12 +96,27 @@ fn load(mounted: Option<Res<Mounted>>, mut colours: ResMut<BorderColours>) {
     }
 }
 
-/// Tint each border by its button's state.
-fn tint(colours: Res<BorderColours>, buttons: Query<&WidgetState>, mut borders: Query<(&ChildOf, &mut GuiImage), With<ButtonBorder>>) {
-    for (parent, mut image) in &mut borders {
+/// The factors a border colour multiplies its picture by, in display values.
+fn display_factors(colour: Color) -> [f32; 3] {
+    let c = colour.to_srgba();
+    [c.red, c.green, c.blue]
+}
+
+/// Tint each border by its button's state: the colour's alpha stays the picture's tint (nothing is drawn without a
+/// button ODF), its channels multiply the picture in display values.
+fn tint(
+    colours: Res<BorderColours>,
+    buttons: Query<&WidgetState>,
+    mut borders: Query<(&ChildOf, &mut GuiImage, &mut GuiImageDisplayTint), With<ButtonBorder>>,
+) {
+    for (parent, mut image, mut display) in &mut borders {
         let want = colours.tint(buttons.get(parent.parent()).copied().unwrap_or_default());
         if image.color != want {
             image.color = want;
+        }
+        let factors = display_factors(want);
+        if display.0 != factors {
+            display.0 = factors;
         }
     }
 }
@@ -175,6 +193,13 @@ mod tests {
         *app.world_mut().get_mut::<WidgetState>(button).unwrap() = crate::shared::widgets::WidgetState::Disabled;
         app.update();
         assert_eq!(colour(&mut app), Color::srgb(0.25, 0.25, 0.25), "no disabled colour in the file: the engine's grey");
+        // The picture is multiplied by the colour in display values, not tinted in linear light.
+        let factors = app.world_mut().query_filtered::<&GuiImageDisplayTint, With<ButtonBorder>>().single(app.world()).unwrap().0;
+        assert_eq!(factors, [0.25, 0.25, 0.25]);
+        *app.world_mut().get_mut::<WidgetState>(button).unwrap() = crate::shared::widgets::WidgetState::Normal;
+        app.update();
+        let factors = app.world_mut().query_filtered::<&GuiImageDisplayTint, With<ButtonBorder>>().single(app.world()).unwrap().0;
+        assert_eq!(factors, [0.0, 0.5, 1.0]);
         // The border is the button's first child, so a label added at spawn stays over it.
         let first = app.world().get::<Children>(button).unwrap()[0];
         assert!(app.world().get::<ButtonBorder>(first).is_some());

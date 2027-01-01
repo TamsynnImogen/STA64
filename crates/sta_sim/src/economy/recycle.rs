@@ -3,8 +3,8 @@
 //!
 //! - *Order (S).* `Order::Decommission { units, yard }` for live, finished, own crafts and
 //!   stations that a script has not made undecommissionable (`SetCanBeDecommissioned`).
-//!   Roots also refuses a station while a launched hostile transporter party is in
-//!   flight to it (D: installed Roots `Engine_Changelog.txt:64`; exact pulse timing ours).
+//!   Roots also refuses a ship or station while a launched hostile transporter party is in
+//!   flight to it (S; exact pulse timing ours).
 //! - *Where (S, D).* A station, or a craft with `recyclesInPlace = 1`, is recycled where it
 //!   stands. Any other craft goes to the named yard when it is one of its owner's live,
 //!   finished yards that take decommissioned ships (`decommissionFacility`, resolved per profile
@@ -40,8 +40,7 @@
 //!   static) and then by the setup modifier for the classes it scales.
 //!
 //! Not done: `destroyedBiomatterCost`, `recycler`
-//! / `recycleExchangeRate`, the deconstruction effect, Roots' rule
-//! against decommissioning a ship being boarded, between-pulse boarding state, the Borg
+//! / `recycleExchangeRate`, between-pulse boarding state, the Borg
 //! holding beam, and the shared yard queue.
 //!
 //! Never done: `eventDecommission`. No game reads it; a decommission order always says the
@@ -74,6 +73,15 @@ pub struct Job {
     pub yard: Option<EntityId>,
     /// Ticks of recycling left once started; `None` while it travels or waits.
     pub left: Option<Tick>,
+}
+
+/// A unit whose recycling has started, for the client to draw ([`Sim::recycle_view`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecycleView {
+    pub unit: EntityId,
+    /// Ticks still to go, of the `ticks` the whole recycle takes.
+    pub left: Tick,
+    pub ticks: Tick,
 }
 
 /// Every unit being decommissioned, in the order the orders came.
@@ -186,6 +194,28 @@ pub(super) fn recycle_ticks(time: RecycleTime, def: &sta_content::UnitDef, perce
 }
 
 impl Sim {
+    /// The units whose recycling has started, by id.
+    pub fn recycle_view(&self) -> Vec<RecycleView> {
+        let Some(db) = self.content.as_deref() else { return Vec::new() };
+        let mut rows: Vec<RecycleView> = self.recycles.jobs.iter()
+            .filter_map(|&(unit, job)| {
+                let left = job.left?;
+                let ticks = self.recycle_length(db, self.units.get(unit)?)?;
+                Some(RecycleView { unit, left, ticks: ticks.max(left).max(1) })
+            })
+            .collect();
+        rows.sort_by_key(|r| r.unit);
+        rows
+    }
+
+    /// The whole ticks the recycling of `u` takes.
+    fn recycle_length(&self, db: &ContentDb, u: &Entity) -> Option<Tick> {
+        let percent = db.rules().cfg.deconstruct_percent_time.unwrap_or(DEFAULT_DECONSTRUCT).max(Fixed::ZERO);
+        let times = self.production.build_times();
+        let ticks = recycle_ticks(RecycleRules::of(db.profile()).time, db.unit(u.def)?, percent, times.ai(u.owner), times.setup);
+        Some((ticks.to_bits() >> 32).max(0) as Tick)
+    }
+
     /// A race's recycle fractions (dilithium, metal), the engine's 0.8 where it sets none.
     fn race_recycle(db: &ContentDb, race: &str) -> (Fixed, Fixed) {
         let r = db.rules().race_repair_of(race).unwrap_or_default();
@@ -221,11 +251,18 @@ impl Sim {
         (def.and_then(|d| d.repair.dilithium_recycling).unwrap_or(rd), def.and_then(|d| d.repair.metal_recycling).unwrap_or(rm))
     }
 
-    /// A live, finished yard of `owner` that takes decommissioned ships.
-    fn decommission_yard_ok(&self, db: &ContentDb, yard: EntityId, owner: PlayerId) -> bool {
+    /// A live, finished yard of `owner` ([`alive`] asks both) that takes decommissioned ships.
+    fn decommission_yard_stands(&self, db: &ContentDb, yard: EntityId, owner: PlayerId) -> bool {
         self.units.get(yard).is_some_and(|y| {
             y.owner == owner && alive(y) && y.kind == EntityKind::Station && db.unit(y.def).is_some_and(|d| d.repair.decommission_facility == Some(true))
         })
+    }
+
+    /// A yard a new order may send a ship to: one that stands ([`Sim::decommission_yard_stands`]) and is not being
+    /// taken apart itself, or the ship would be left on its way when the yard goes (STA64's own rule; not measured).
+    /// The ships already in its line keep their place for as long as it stands ([`Sim::step_recycles`]).
+    fn decommission_yard_ok(&self, db: &ContentDb, yard: EntityId, owner: PlayerId) -> bool {
+        self.decommission_yard_stands(db, yard, owner) && self.recycles.job_of(yard).is_none()
     }
 
     /// `Order::Decommission`.
@@ -235,6 +272,8 @@ impl Sim {
         let mut ids = units.to_vec();
         ids.sort();
         ids.dedup();
+        // Stations first: a yard of the same order takes none of its ships, whatever their ids.
+        ids.sort_by_key(|&id| self.units.get(id).is_none_or(|u| u.kind != EntityKind::Station));
         let mut taken = Vec::new();
         for id in ids {
             let Some(u) = self.units.get(id) else { continue };
@@ -244,7 +283,7 @@ impl Sim {
                 || (player.is_player() && u.owner != player)
                 || self.switches.get(id).no_decommission
                 || self.recycles.job_of(id).is_some()
-                || (rules.boarding_party_blocks_station && u.kind == EntityKind::Station && self.has_incoming_hostile_party(id, u.owner))
+                || (rules.boarding_party_blocks_order && self.has_incoming_hostile_party(id, u.owner))
             {
                 continue;
             }
@@ -292,6 +331,7 @@ impl Sim {
         self.clear_scripted(player, &taken);
         for &id in &taken {
             self.repairs.end(id);
+            self.colonies.end_process(id, false);
             self.set_target(id, None);
         }
         true
@@ -307,6 +347,7 @@ impl Sim {
             Order::Decommission { .. } => return,
             Order::Stop { units }
             | Order::StandDown { units }
+            | Order::StopKeepingQueue { units }
             | Order::Move { units, .. }
             | Order::MoveWarp { units, .. }
             | Order::Attack { units, .. }
@@ -338,15 +379,13 @@ impl Sim {
             return;
         }
         let Some(db) = self.content.clone() else { return };
-        let percent = db.rules().cfg.deconstruct_percent_time.unwrap_or(DEFAULT_DECONSTRUCT).max(Fixed::ZERO);
-        let times = self.production.build_times();
-        let rules = RecycleRules::of(db.profile());
         let mut heads: Vec<EntityId> = Vec::new();
         let mut done: Vec<EntityId> = Vec::new();
         for (id, job) in self.recycles.jobs.clone() {
             let Some(u) = self.units.get(id) else { continue };
-            let Some(def) = db.unit(u.def) else { continue };
-            let valid = alive(u) && job.yard.is_none_or(|y| self.decommission_yard_ok(&db, y, u.owner));
+            let Some(ticks) = self.recycle_length(&db, u) else { continue };
+            // A yard that is being taken apart itself goes on with its line while it stands; new orders pass it by.
+            let valid = alive(u) && job.yard.is_none_or(|y| self.decommission_yard_stands(&db, y, u.owner));
             if !valid {
                 self.recycles.end(id);
                 if u.kind == EntityKind::Craft {
@@ -354,8 +393,7 @@ impl Sim {
                 }
                 continue;
             }
-            let ticks = recycle_ticks(rules.time, def, percent, times.ai(u.owner), times.setup);
-            let start = |left: Option<Tick>| left.unwrap_or_else(|| (ticks.to_bits() >> 32).max(0) as Tick);
+            let start = |left: Option<Tick>| left.unwrap_or(ticks);
             let left = match job.yard {
                 None => Some(start(job.left)),
                 Some(y) => {

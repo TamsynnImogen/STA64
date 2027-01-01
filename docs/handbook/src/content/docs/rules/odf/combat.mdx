@@ -18,6 +18,8 @@ sources:
   - crates/sta64_ui/src/ui/hud/model.rs
   - crates/sta64_ui/src/ui/hud/model/grid.rs
   - crates/sta_content/src/explosion.rs
+  - crates/sta_content/src/explosion_object.rs
+  - crates/sta_sim/src/combat/death_rings.rs
   - crates/sta64_render/src/render/fx/stock_explosions.rs
   - crates/sta64_render/src/render/fx/stock_rumble.rs
   - crates/sta_content/src/explosion_object.rs
@@ -34,6 +36,7 @@ sources:
   - crates/sta_sim/src/combat/weapons.rs
   - crates/sta_sim/src/combat/weapons/
   - crates/sta_sim/src/combat/damage.rs
+  - crates/sta_sim/src/combat/difficulty.rs
   - crates/sta_sim/src/nebula/shields.rs
   - crates/sta_sim/src/system_holds.rs
   - crates/sta_sim/src/repair/service.rs
@@ -45,6 +48,8 @@ sources:
   - crates/sta64/src/audio/sfx.rs
   - crates/sta_sim/src/combat/targeting.rs
   - crates/sta_sim/src/movement/approach.rs
+  - crates/sta_sim/src/movement/rules.rs
+  - crates/sta_sim/src/movement/idle_facing.rs
   - crates/sta_content/src/def.rs
   - crates/sta_sim/src/specials/a2.rs
   - crates/sta_sim/src/specials/weapon_rules.rs
@@ -141,7 +146,9 @@ own computer sides. Starbases and special-forces craft are skipped. In
 the Armada II family a computer player's strike-force ships, its idle scouts and
 the ships of an all-out attack that sees no enemy are special forces too. There a
 craft that leaves a yard repaired is no longer special forces, also when a mission
-script made it so.
+script made it so. A craft that leaves for a yard by these keys does so once: when
+an order of its fleet calls it off its way, it fights on and does not leave again
+until it has left a yard after a repair.
 
 In the Armada II family a disabled shield generator replaces that health measure.
 A shield-disabling nebula, a cloak that drops the shields and a crew transfer
@@ -170,6 +177,10 @@ profiles this holds whatever the arc switch says, as in the original games:
   that moves but has no pitch servo (a Borg flight control, or a physics file
   without `pitchOmega`) tilts its arc toward the target's height instead, so only
   the bearing counts (interim).
+- A ship with the Borg flight control (`physics = "borg"`) has its arc about the
+  side it leads with, which is not always its nose.
+- A weapon a ship gains in play keeps its own class's `restrictFireArc` and
+  `fireArc`.
 - A weapon that leaves `fireArc` out gets the original engine's own narrow
   default arc, not an open one. A `fireArc` of 0 or less never fires; one above
   pi fires all round.
@@ -223,6 +234,10 @@ Set `STA64_shieldsAsArmour = 1` on the same unit for non-regenerating plates
 and hull impact effects. Conventional directional shields use the unit's
 normal `shieldRate`.
 
+In the Armada II family, damage without a known direction (an explosion, or a
+shot whose shooter is gone when it lands) takes from the whole charge: every
+sector loses the same share of its own.
+
 In Armada II family profiles, an ordinary weapon hit on an authored
 directional shield follows the charge in the sector it hit. When that
 sector runs out, its impact effect stops.
@@ -238,7 +253,8 @@ models and an always-visible outline have their own lifetimes.
 
 A unit's `fireball` names an explosion ODF; its `shockwave` names the ring that
 follows. In Armada II and Fleet Operations both are sized by the object's class radius
-(see [Firing reach](#firing-reach)), so `shieldPad` changes them too. A ship, station or other craft whose ODF (with its `#include`s) leaves
+(see [Firing reach](#firing-reach)), so `shieldPad` changes them too, and the
+ring hurts what it passes: give it a `damageBase` of 0 for a harmless one. A ship, station or other craft whose ODF (with its `#include`s) leaves
 `fireball` out dies with the game's own default explosion, as in every original
 game; set `fireball = "null"` for none. A key the explosion or shockwave ODF
 (with its `#include`s) leaves out
@@ -276,11 +292,16 @@ self-destruct explosion cannot be resolved. Native keeps its explicit choices.
 In Armada II and every Fleet Operations build the same `selfDestruct`
 explosion also goes off when a freighter explodes with latinum aboard, and a
 mine array sets it off on its target. A `selfDestruct` that names a shockwave
-ODF directly is the blast itself (STA64 draws it as a plain fireball for now).
-Who is credited with the ring's kills follows the original: set
-`blameTheExploder = 1` on the self-destruct explosion to credit the craft that
-blew up; without it the kills name no killer. A unit's death `fireball` and a
-mine array's blast never credit anyone. Armada I does not read the key.
+ODF directly is the blast itself, drawn as its ring with no fireball. A mine
+array and a freighter whose load can explode use the default explosion too when
+they omit the key.
+
+Who is credited with a ring's kills follows the original. Set
+`blameTheExploder = 1` on the `selfDestruct` explosion to credit the craft that
+blew up, or `blameTheShooter = 1` to credit the last craft that hit it. Without
+either, and always for the ring of a death `fireball` or a mine array, the kill
+goes to the last craft that hit the victim, and to nobody if there was none.
+Armada I does not read these keys, and its death rings do no damage in STA64.
 
 Every explosion object, a shockwave ring included, plays its `explSound` once,
 as a 3D sound at the explosion, when it is made: for a unit's death, a weapon
@@ -290,8 +311,8 @@ that limit; a longer name is cut and the cut name is looked up, so it
 silently finds nothing. Native uses the whole name. A missing file is silent. An omitted
 key inherits the parent class's value. Under the Fleet Operations profiles a
 `rumbleexplode` explosion sounds the same way, once, on its first moment. STA64
-does not make the explosions of mines, the omega weapon or the latinum blast
-yet, so an `explSound` on those stays silent.
+does not make the explosion of the omega weapon yet, so an `explSound` on that
+stays silent.
 
 Artillery ordnance (`classLabel = "artillery"`) fired at a location makes its
 `objectName` explosion where it lands, with `blastRadius`, in Armada I, Armada
@@ -422,8 +443,8 @@ does not have are dropped; an empty list aims at the model's centre.
   critical hits aim at the centre.
 - In the Armada II family the location is rolled when the shot is fired, the
   shot flies to that location's node and the hit lands there. The shooter's
-  firing node is the node the shot leaves from (see [Firing nodes](#firing-nodes)). A shot or beam that a reflector sends back rolls its location again
-  on the ship it now hits. With `cfgFACING_WEIGHT` above 0 in `RTS_CFG.h`, that
+  firing node is the node the shot leaves from (see [Firing nodes](#firing-nodes)). A shot or beam that a reflector sends back keeps its location and lands on that
+  location's node on the ship it now hits. A shot whose target is replaced on the way picks its node on the new unit. With `cfgFACING_WEIGHT` above 0 in `RTS_CFG.h`, that
   share of the roll favours locations whose nodes are near the shooter
   (`cfgFACING_CONSTANT` sets how fast the pull falls off with distance). The
   system lists and, in Fleet Operations, the hull-hit list take part; the
@@ -598,6 +619,8 @@ Range and arc are tested once for the weapon, from the ship's centre.
 - A slot without `weaponHardpoints#`, or one naming only nodes the model lacks,
   never fires: there is no fallback to the model's centre. Name `root` to fire
   from the centre.
+- Artillery fires at a point on the map: its round starts at the listed node
+  nearest that point, and no planet stops it.
 - A weapon gained in play fires from `extraWeaponHardpoints` (Fleet Operations),
   else from the first weapon slot's list. In Fleet Operations 3.x a ship
   without `extraWeaponHardpoints` gives such a weapon no list, so it never fires
@@ -700,6 +723,12 @@ that enemy out of its own picks until its guns reach it, the enemy moves away fr
 its place or hits the craft, or the craft gets another order. Under Armada I and Native rules the attack ends with
 its target.
 
+Under stock Armada II and Fleet Operations 3.x and 4.0 rules an idle craft turns
+where it stands to the enemy it has chosen, also while that enemy is still out of
+its weapons' reach. It does not leave its place and takes no order by itself for
+that. A craft at green alert, one with `turnToFire = 0` and one with an artillery
+weapon keep their heading. Roots craft keep theirs too for now.
+
 The score:
 
 - Stock Armada II: `attackPower` divided by the candidate's current shields,
@@ -731,7 +760,8 @@ attackPower = -1000
 does nothing) marks the ordnance's target as off limits for the firing ship's
 own player. In every Armada II family profile the ordnance sets the mark when it
 takes its target, on every update a beam is held, and when it hits; a special
-weapon ordered on a target sets it as it is cast. A phase-cloaked target is not
+weapon ordered on a target sets it as soon as the cast is tried, also when no shot
+leaves because the weapon is not ready. A phase-cloaked target is not
 marked, nor is a target hidden in a nebula when the firing ship is not.
 
 While a unit is marked for a player, that player's own ships and stations:
@@ -757,7 +787,15 @@ every update, so the marks last a little beyond the hold.
 A ship told to attack without a target keeps that order while the only enemies
 in reach are marked, and takes one once its mark is gone. A ship on search and
 destroy passes marked enemies over and moves on. An idle ship that answers an
-attacker attacks it like an order, marked or not.
+attacker attacks it like an order: one volley goes out, and it stays on that enemy,
+marked or not. An idle ship that attacks an enemy of its own choice goes over to
+another one when its enemy gets marked.
+
+In the Fleet Operations builds and Roots a unit whose class sets `invalidAsTarget`
+is marked for every side all the time. Ships leave it alone on their own, and an
+attack ordered on it fires one volley, then waits for the next order. In Roots
+marks are not cleared or renewed on a ship or station an enemy hit within the last
+1.6 seconds, so ordering the attack again right after a hit keeps it going.
 
 `lodShift` is an ordnance key only Roots reads:
 
@@ -812,6 +850,25 @@ hitMode = 4
 hitInvalid = 1
 ```
 
+## Campaign difficulty and damage
+
+In a single-player campaign mission, the human player's ships and stations take
+every hit times `EASY_DAMAGE` on easy, or times `HARD_DAMAGE` on hard and
+hardcore, before it is split between shields and hull. A mission script's
+damage to a system takes the same factor. Normal has none, and neither have
+computer players, skirmishes and network games. Without the entry the engine's
+own value counts. Both entries stand in `RTS_CFG.h`:
+
+```ini
+float EASY_DAMAGE = 0.6;
+float HARD_DAMAGE = 1.5;
+```
+
+The wait between special weapons that ships fire on their own is multiplied by
+`EASY_`, `DEFAULT_` or `HARD_SPECIAL_WEAPON_FIRE_MODIFIER`. In a campaign
+mission the mission's level picks the entry for every player; elsewhere a
+computer player's own level does.
+
 ## Special weapons a computer player chooses
 
 Ships and stations of a computer player choose and fire their special weapons
@@ -827,7 +884,8 @@ A few tests keep a unit from choosing:
 
 - A station with no attack under way chooses only for a computer player. Stock
   Armada II lets only a sensor array (`classLabel = "sensor"`) through;
-  Fleet Operations 3.x and 4.0 and Roots let every station through. A human
+  Fleet Operations 3.x and 4.0 and Roots let every station through. Such a
+  station does not ask its special-weapon autonomy. A human
   player's stations choose only while attacking, whatever their autonomy.
 - A unit with a special already switched on or running (a regeneration, a
   sustained beam, a speed boost, and so on) chooses none, unless that special
@@ -842,6 +900,9 @@ the best score above zero is cast. A weapon with `targetAlliedCraft = 1` looks
 at two allies, the one with the lowest shield fraction and then the one with the
 most shield points; any other weapon, unless it sets `targetEnemyCraft = 0`,
 looks at three enemies: the most threatening, the most shielded and the nearest.
+The picks leave out an enemy marked as invalid for the team, unless the weapon
+sets `ignoreValidAsTarget = 1`. A special at an enemy scores only with the
+enemy's centre within its `range`, though its shot reaches the hull.
 On equal scores the earlier candidate wins. A team's waiting cast favours a
 badly damaged caster, and a caster under an attack order unless the cast is at
 a position. In Roots the weakest-ally pick passes over
@@ -855,8 +916,10 @@ Armada II game:
   remodulation with `needTarget = 0` scores, and is cast on, its own carrier
   under the same test; the other games never cast it.
 - A technology assimilation beam scores the target's `intrinsicValue` when the
-  target carries a weapon with `assimilatable` that the caster does not hold,
-  while the caster has fewer taken weapons than its `maxExtraWeapons`.
+  target carries a special with `assimilatable` that its own side has the
+  technology for and the caster does not hold, while the caster has fewer taken
+  weapons than its `maxExtraWeapons`. The beam takes the first such weapon in
+  the order of the target's hardpoints.
 - A holding beam, in stock Armada II and Fleet Operations 3.x, scores the
   target's shield fraction times its `intrinsicValue`, more for a target with
   little crew left: a target with its shields down is never held. It scores
@@ -877,6 +940,21 @@ game:
   of up to a half.
 - A micro drain (`micro` ordnance) scores a quarter for each assessed enemy, at
   most 1.
+- An ion storm without `AItargetLocation` scores 1 at a station. At a craft it
+  needs three assessed enemies and weighs the enemies' `attackPower` against
+  the allies', plus a random part of up to a half.
+- A cloak enhancer scores 0.3 for each cloaked ally, a weapon enhancer and a
+  sensor scrambler the enemies' `attackPower` over the allies', at most 1. All
+  three need three tenths of the special energy, the scrambler also an enemy
+  near.
+- The quantum effect is for a ship outnumbered.
+- A self-destruct is the last resort: hull and crew nearly gone, engines dead,
+  more enemies than allies near, and never a hero.
+- A shield-sharing technology weapon (`techassim`) scores a half while another
+  craft of the player has room for a weapon the ship took and lacks it.
+
+A special with a position target that is chosen for a unit is aimed at the unit
+and its shot follows the unit.
 
 An area launcher (`areacannon`, `areamissile`) with `needTarget = 0` is chosen
 only while the nearest assessed enemy, surface to surface, is within its
@@ -942,6 +1020,13 @@ attack patterns follow one rule set. A craft flies its pattern once it no longer
 needs to close in on its target, at no more than its `combatSpeed`, and every
 point it aims at is kept on the map.
 
+How it closes in depends on the game. In stock Armada II a ship with an ordered
+pattern flies to its target at `combatSpeed` from any distance and never warps
+there, so it arrives later than ships without a pattern (measured). In Roots it
+closes in as without a pattern, at `impulseSpeed` or at warp (measured). The
+engines of Fleet Operations 3.x and 4.0 read like stock Armada II here (not
+measured), but STA64 still closes in as in Roots under those profiles.
+
 In a circle and a cloverleaf the craft steers at the point ahead without ever
 arriving there: `tooCloseToTurn` does not stop it, however small the target is.
 STA64 adds one thing of its own: where the point ahead lies off the map or inside
@@ -969,6 +1054,10 @@ ends where the craft came to a stand on it.
 Without the header entries, the executable's own initial values apply. The
 Native profile keeps STA64's own pattern steering.
 
+A ship keeps its ordered pattern for later attacks. Ordering the pattern it
+already has switches it off again, for each selected ship by itself; taking up a
+formation switches it off too.
+
 The Armada II family requires an enabled, possibly inherited `combat` flag for a player to order an attack pattern. A missing flag leaves the pattern unavailable. Automatic weapon fire has its own eligibility checks.
 
 ## Roots: attack patterns from the buffer slots
@@ -984,10 +1073,22 @@ side, flies the pattern its class sets:
 | `eastBuffer` | fly-by |
 
 Any value but zero counts, `-0` included. With several set, the later one in
-that order wins: `eastBuffer` over `westBuffer` over `northBuffer`. A pattern
-ordered by a player wins over the slots, and human players' ships keep the
-default. The other games read these keys for station placement only. Stations
+that order wins: `eastBuffer` over `westBuffer` over `northBuffer`. The keys work the
+same in a base file that the ship includes. An ordered pattern wins over the
+slots. The other games read these keys for station placement only. Stations
 that set the keys never fly a pattern.
+
+**Your own ships do not take the pattern.** A human player's ship stands and
+shoots until the player orders a pattern, in Roots as in STA64. To see the slots
+at work, watch the ships of a computer player. Roots has no key for the default
+pattern of a player's ships.
+
+A Fleet Operations fighter (`classLabel = "fighter"`) starts with the cloverleaf
+it flies round its carrier, so the keys do nothing on it.
+
+On a ship, `southBuffer = 0` makes a ship that dies while moving explode sooner,
+and `downBuffer = 0` changes its hit effects. Neither chooses a pattern, nor does
+`footPrintBuffer`; `upBuffer` is not read by Roots.
 
 ```ini title="raider.odf"
 classLabel = "craft"

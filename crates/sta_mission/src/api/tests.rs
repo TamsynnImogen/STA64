@@ -447,8 +447,8 @@ fn give_order_passes_the_target_kind_the_engine_command_reads() {
             Order::SearchAndDestroy { units: units.clone() },
             Order::Repair { units: units.clone(), yard: None },
             Order::AttackPoint { units: units.clone(), at: v(10, 20) },
-            Order::MoveWarp { units: units.clone(), to: v(30, 40), queue: false },
-            Order::MoveWarp { units: units.clone(), to: v(100, 0), queue: false },
+            Order::MoveWarp { units: units.clone(), to: v(30, 40), queue: false, mode: None },
+            Order::MoveWarp { units: units.clone(), to: v(100, 0), queue: false, mode: None },
             Order::Move { units: units.clone(), to: v(200, 0), queue: true, mode: None },
             Order::Patrol { units, points: vec![v(100, 0), v(200, 0)] },
         ]
@@ -540,9 +540,38 @@ fn cloaked_reads_true_while_engaging_cloaked_and_decloaking() {
 
 #[test]
 fn an_unbound_entity_method_is_reported_as_unsupported() {
-    let mut g = game("local hero = EntityFinder():findOne('hero'); hero:noSuchMethod(); hero:noSuchMethod()");
+    // Nil, as on the loader's objects: a call of it raises.
+    let mut g = game(
+        r#"
+        local hero = EntityFinder():findOne('hero')
+        CALLED = pcall(function() hero:noSuchMethod() end)
+        AGAIN = pcall(function() hero:noSuchMethod() end)
+        "#,
+    );
+    assert!(!g.global::<bool>("CALLED") && !g.global::<bool>("AGAIN"));
     assert!(g.rt.take_commands().is_empty());
     assert_eq!(g.rt.unsupported(), [("stub field entity.noSuchMethod".to_owned(), 2)]);
+}
+
+/// A member the loader's objects have and STA64 does not bind yet keeps the stand-in, so a script that
+/// calls it goes on; a name the loader does not have either reads nil. Both are counted.
+#[test]
+fn an_unbound_member_of_the_loaders_own_list_does_not_stop_a_script() {
+    let g = game(
+        r#"
+        local hero = EntityFinder():findOne('hero')
+        OWN = pcall(function() hero:home() end)
+        OWN_READ = hero.home ~= nil
+        NEITHER = pcall(function() hero:noSuchMethod() end)
+        NEITHER_READ = hero.noSuchField == nil
+        "#,
+    );
+    assert!(g.global::<bool>("OWN") && g.global::<bool>("OWN_READ"), "the loader's own member: the stand-in");
+    assert!(!g.global::<bool>("NEITHER") && g.global::<bool>("NEITHER_READ"), "no member of the loader: nil");
+    assert_eq!(
+        g.rt.unsupported(),
+        [("stub field entity.home".to_owned(), 2), ("stub field entity.noSuchField".to_owned(), 1), ("stub field entity.noSuchMethod".to_owned(), 1)],
+    );
 }
 
 #[test]
@@ -702,10 +731,12 @@ fn player_relations_and_overrides() {
         EQ = (Player(1) == p1) and (Player(0) ~= p1)
         OWNER_IS_P0 = EntityFinder():findOne('hero').player == p0
         p0:loadAIP('whatever.aip')
-        UNKNOWN = p0.nothingHere.deeper()
+        -- A name the loader's player does not have reads nil ([`super::handle_fields::unbound`]).
+        UNKNOWN = p0.nothingHere == nil
         "#,
     );
     g.run(1);
+    assert!(g.global::<bool>("UNKNOWN"));
     assert_eq!(g.global::<String>("R01"), "Enemy");
     assert_eq!(g.global::<String>("R10"), "Enemy");
     assert_eq!(g.global::<String>("SELF"), "Ally");

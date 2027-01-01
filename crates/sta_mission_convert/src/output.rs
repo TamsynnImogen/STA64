@@ -150,6 +150,8 @@ pub struct OutDir {
     keep_foreign: bool,
     /// Files of the Python tool moved aside in this run, `(old name, new name)`.
     moved: Vec<(String, String)>,
+    /// Those of `moved` that were the player's edits (not told yet).
+    moved_edits: Vec<(String, String)>,
     edited: Edited,
 }
 
@@ -191,7 +193,7 @@ impl OutDir {
                 resolved.display()
             ));
         }
-        let mut me = OutDir { root, manifest: Vec::new(), keep_foreign, moved: Vec::new(), edited };
+        let mut me = OutDir { root, manifest: Vec::new(), keep_foreign, moved: Vec::new(), moved_edits: Vec::new(), edited };
         match fs::symlink_metadata(&me.root) {
             Ok(m) if !m.is_dir() => return Err(format!("output folder {shown} exists and is not a folder")),
             Ok(_) => {}
@@ -308,7 +310,8 @@ impl OutDir {
     /// Renames `missions/<name>` to a name the tool never writes and the game never lists
     /// (`<name>.old`, `<name>.old2`, ... up to [`MAX_ASIDE`]): nothing is overwritten. Only a name
     /// that exists is skipped; any other error, or no free name, is an error with a clear text.
-    fn move_aside(&mut self, name: &str) -> Result<(), String> {
+    /// Answers with the new name.
+    fn move_aside(&mut self, name: &str) -> Result<String, String> {
         let mdir = self.missions();
         for k in 1..=MAX_ASIDE {
             let new = if k == 1 { format!("{name}.old") } else { format!("{name}.old{k}") };
@@ -332,13 +335,26 @@ impl OutDir {
                 let _ = fs::remove_file(&dest);
                 return Err(format!("cannot move {} aside: {e}", mdir.join(name).display()));
             }
-            self.moved.push((name.to_owned(), new));
-            return Ok(());
+            self.moved.push((name.to_owned(), new.clone()));
+            return Ok(new);
         }
         Err(format!(
             "cannot move {} aside: the names {name}.old to {name}.old{MAX_ASIDE} are all taken",
             mdir.join(name).display()
         ))
+    }
+
+    /// [`Self::move_aside`] for a script the player edited.
+    fn move_edit_aside(&mut self, name: &str) -> Result<(), String> {
+        let new = self.move_aside(name)?;
+        self.moved_edits.push((name.to_owned(), new));
+        Ok(())
+    }
+
+    /// The scripts the player edited that were moved aside since the last call: `(old name, new name)`. They are in
+    /// [`Self::take_moved`] too.
+    pub fn take_moved_edits(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.moved_edits)
     }
 
     /// The files moved aside since the last call: `(old name, new name)`.
@@ -418,6 +434,19 @@ impl OutDir {
         r
     }
 
+    /// Removes the temporary files killed runs left behind, over an hour old (a run that is still
+    /// writing has younger ones); nothing else. [`wipe`](Self::wipe) does it too; this is for a
+    /// caller that only ever converts single missions.
+    pub fn tidy(&self) -> Result<(), String> {
+        self.check()?;
+        remove_old_temps(&self.root, Some(MANIFEST));
+        let mdir = self.missions();
+        if mdir.is_dir() {
+            remove_old_temps(&mdir, None);
+        }
+        Ok(())
+    }
+
     /// A full run: removes the files the manifest lists (regular files with the content written),
     /// and the leftover temporary files of a killed run; then the manifest lists what remains.
     pub fn wipe(&mut self) -> Result<(), String> {
@@ -448,7 +477,7 @@ impl OutDir {
                     kept.insert(n);
                 } else if self.edited == Edited::Replace && self.is_edited(&n, &p) {
                     // the player's edit is moved aside, never deleted before its replacement exists
-                    self.move_aside(&n)?;
+                    self.move_edit_aside(&n)?;
                 }
             }
         }
@@ -477,9 +506,11 @@ impl OutDir {
         match fs::symlink_metadata(&target) {
             Err(_) => {}
             Ok(_) if self.is_ours(name, &target) => {}
-            Ok(_) if self.is_python_output(&target) => self.move_aside(name).map_err(WriteError::Collision)?,
+            Ok(_) if self.is_python_output(&target) => {
+                self.move_aside(name).map_err(WriteError::Collision)?;
+            }
             Ok(_) if self.edited == Edited::Keep && self.is_edited(name, &target) => return Err(WriteError::Kept),
-            Ok(_) if self.edited == Edited::Replace && self.is_edited(name, &target) => self.move_aside(name).map_err(WriteError::Collision)?,
+            Ok(_) if self.edited == Edited::Replace && self.is_edited(name, &target) => self.move_edit_aside(name).map_err(WriteError::Collision)?,
             Ok(_) => {
                 return Err(WriteError::Collision(format!(
                     "{} exists and this tool did not write it (or it changed since): refusing to overwrite it",

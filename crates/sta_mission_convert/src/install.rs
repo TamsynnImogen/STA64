@@ -393,9 +393,9 @@ fn mount_missions(vfs: &Vfs, only: &[String]) -> Vec<Mission> {
 /// What a run converts.
 #[derive(Debug, Clone, Default)]
 pub struct Options {
-    /// Only these missions (Armada II: a mission such as `a2_fed01`; Armada I: a map), compared in
-    /// lower case. Empty: every mission, and the run is a full one (it clears what an earlier run
-    /// wrote first).
+    /// Only these missions (Armada II: a mission such as `a2_fed01`, or a map that runs it;
+    /// Armada I: a map), compared in lower case. Empty: every mission, and the run is a full one
+    /// (it clears what an earlier run wrote first).
     pub only: Vec<String>,
     /// Armada I: also the DLL pairs no map names.
     pub include_unmapped: bool,
@@ -515,6 +515,9 @@ pub enum Event {
     /// began (`old` and `new` are names in `missions/`). Only the clearing at the start reports
     /// this as an event; later moves are in [`Summary::moved_late`].
     MovedAside { old: String, new: String },
+    /// A script the player edited was moved aside ([`Edited::Replace`]), at the start or later in the run. The
+    /// same file is also a [`Event::MovedAside`] or in [`Summary::moved_late`].
+    EditMoved { old: String, new: String },
     /// The missions are known: how many will be tried.
     Planned { total: usize },
     /// A mission is about to be converted (`index` counts from 0).
@@ -868,13 +871,12 @@ pub fn convert_install(
     if opts.only.is_empty() {
         s.cleared = true;
         if let Err(message) = out.wipe() {
+            tell_moved(out, sink);
             s.aborted = Some(Abort { stage: Stage::Clear, message });
             return s;
         }
     }
-    for (old, new) in out.take_moved() {
-        sink(&Event::MovedAside { old, new });
-    }
+    tell_moved(out, sink);
     let found = match found {
         Some(d) => Ok(d),
         None => install.discover(opts),
@@ -895,7 +897,22 @@ pub fn convert_install(
         Err(m) => s.finish_error = Some(m),
     }
     s.moved_late = out.take_moved();
+    tell_edits(out, sink);
     s
+}
+
+/// The files the clearing moved aside, also when it then failed.
+fn tell_moved(out: &mut OutDir, sink: &mut dyn FnMut(&Event)) {
+    for (old, new) in out.take_moved() {
+        sink(&Event::MovedAside { old, new });
+    }
+    tell_edits(out, sink);
+}
+
+fn tell_edits(out: &mut OutDir, sink: &mut dyn FnMut(&Event)) {
+    for (old, new) in out.take_moved_edits() {
+        sink(&Event::EditMoved { old, new });
+    }
 }
 
 fn run_missions(

@@ -86,9 +86,12 @@ fn in_place_it_takes_the_deconstruct_share_of_build_time_and_returns_the_race_fr
     let mut w = world(d, 600);
     let (ship, before) = (w.ship, [w.stock(0), w.stock(2), w.stock(3)]);
     assert!(!rejected(&w.order(vec![ship], None)));
-    // 300 build ticks x 0.67 (no header: stock A2's) = 201 ticks.
+    // 300 build ticks x 0.67 (no header: stock A2's): 0.67 in fixed point is a hair less, so 200 whole ticks.
     w.run(195);
     assert!(w.sim.unit(ship).is_some(), "still recycling");
+    let row = w.sim.recycle_view()[0];
+    assert_eq!((row.unit, row.ticks), (ship, 200));
+    assert!((1..=7).contains(&row.left), "{row:?}");
     w.run(10);
     assert!(w.sim.unit(ship).is_none(), "gone after the recycle time");
     // The race sets no fraction: the engine's 0.8; biomatter has no header fraction: 0.
@@ -107,6 +110,7 @@ fn at_a_yard_it_flies_there_and_returns_the_yards_fraction() {
     assert_eq!(w.sim.recycles.job_of(ship).and_then(|j| j.yard), Some(yard));
     w.run(2);
     assert!(w.sim.recycles.job_of(ship).is_some_and(|j| j.left.is_none()), "travelling first");
+    assert!(w.sim.recycle_view().is_empty(), "nothing comes apart on the way");
     assert!(w.sim.view().recycled_at_yard.is_empty(), "the yard has not started");
     while w.sim.recycles.job_of(ship).is_some_and(|j| j.left.is_none()) {
         w.run(1);
@@ -133,6 +137,30 @@ fn without_a_yard_banned_or_not_ones_own_it_is_refused() {
     let d = w.sim.content.clone().unwrap();
     let foe = w.sim.spawn_def(d.key("fx_cruiser").unwrap(), PlayerId(2), v(300, 300), (Fixed::ZERO, Fixed::ONE)).unwrap();
     assert!(rejected(&w.order(vec![foe], None)), "not ours");
+}
+
+/// A yard still being built recycles nothing (as before), and neither does one that is being recycled itself; no
+/// ship is sent to that one for repair by its own choice either. Before: a ship flew to a yard that was gone when it
+/// arrived.
+#[test]
+fn a_yard_under_construction_or_being_recycled_takes_no_ship() {
+    let d = db(|u| if u.odf == "fx_yard" { u.repair.repair_facility = Some(true) });
+    let mut w = world(Arc::clone(&d), 600);
+    let (ship, yard) = (w.ship, w.yard);
+    w.sim.units.get_mut(yard).unwrap().progress = Some(Fixed::ONE / Fixed::from_int(2));
+    assert!(rejected(&w.order(vec![ship], None)), "a building site");
+    assert!(rejected(&w.order(vec![ship], Some(yard))), "named or not");
+
+    let mut w = world(d, 600);
+    let (ship, yard) = (w.ship, w.yard);
+    assert!(!rejected(&w.order(vec![yard], None)), "the yard is recycled where it stands");
+    assert!(w.sim.recycles.job_of(yard).is_some());
+    assert!(rejected(&w.order(vec![ship], None)), "a yard being recycled");
+    let hull = w.sim.units.get_mut(ship).unwrap();
+    hull.hull[0] = hull.hull[1] / Fixed::from_int(2);
+    let repair = Command { player: PlayerId(1), seq: 2, kind: CommandKind::Order(Order::Repair { units: vec![ship], yard: None }) };
+    w.sim.step(&[repair]);
+    assert_eq!(w.sim.repairs().yard_of(ship), None, "nor chosen for a repair");
 }
 
 /// #1445: a script may forbid decommissioning a station as well as a ship (the engine's stations
@@ -197,6 +225,28 @@ fn another_order_stops_it_and_nothing_is_returned() {
     assert_eq!(w.stock(0), before);
 }
 
+/// A ship being recycled that a yard takes for repair is repaired, not recycled, by a priority repair as by a plain
+/// one. Before: the priority order left the recycling running beside the yard trip.
+#[test]
+fn a_priority_repair_stops_it_too() {
+    let d = db(|u| match u.odf.as_str() {
+        "fx_cruiser" => u.repair.recycles_in_place = Some(true),
+        "fx_yard" => u.repair.repair_facility = Some(true),
+        _ => {}
+    });
+    let mut w = world(d, 600);
+    let (ship, yard) = (w.ship, w.yard);
+    let hull = w.sim.units.get_mut(ship).unwrap();
+    hull.hull[0] = hull.hull[1] / Fixed::from_int(2);
+    assert!(!rejected(&w.order(vec![ship], None)));
+    w.run(50);
+    assert!(w.sim.recycles.job_of(ship).is_some());
+    let repair = Command { player: PlayerId(1), seq: 2, kind: CommandKind::Order(Order::PriorityRepair { units: vec![ship], yard: None }) };
+    w.sim.step(&[repair]);
+    assert_eq!(w.sim.repairs().yard_of(ship), Some(yard), "the yard takes it");
+    assert!(w.sim.recycles.job_of(ship).is_none(), "and the recycling is over");
+}
+
 #[test]
 fn a_snapshot_mid_recycle_continues_alike_and_bad_records_are_refused() {
     let d = db(|u| if u.odf == "fx_cruiser" { u.repair.recycles_in_place = Some(true) });
@@ -243,20 +293,25 @@ fn fo_recycle_amounts_and_time_replace_the_fractions_and_build_share() {
     assert!(near(w.stock(0) - before[0], 273.0) && near(w.stock(1) - before[1], 100.0) && near(w.stock(2) - before[2], 0.0) && near(w.stock(3) - before[3], 9.0), "{got:?}");
 }
 
-/// A station's shield is down so the authored transport launches a real party;
-/// default content gives it a 30-tick flight. Both seats have different teams.
 fn boarded_yard(profile: Profile) -> (W, EntityId) {
-    let d = db_profile(profile, |u| if u.odf == "fx_yard" { u.shields.recharge = Fixed::ZERO });
+    boarded(profile, |w| w.yard, v(0, 100))
+}
+
+/// The shield of `pick`'s unit is down so the authored transport launches a real party from a carrier at `from`;
+/// default content gives it a 30-tick flight. Both seats have different teams.
+fn boarded(profile: Profile, pick: fn(&W) -> EntityId, from: Vec3) -> (W, EntityId) {
+    let d = db_profile(profile, |u| if matches!(u.odf.as_str(), "fx_yard" | "fx_cruiser") { u.shields.recharge = Fixed::ZERO });
     let mut w = world(Arc::clone(&d), 600);
-    let carrier = w.sim.spawn_def(d.key("fx_cruiser").unwrap(), PlayerId(2), v(0, 100), (Fixed::ZERO, Fixed::ONE)).unwrap();
-    w.sim.units.get_mut(w.yard).unwrap().shields.now = [Fixed::ZERO; 4];
-    let transport = Command { player: PlayerId(2), seq: 1, kind: CommandKind::Order(Order::Transport { units: vec![carrier], target: w.yard, attack: false }) };
+    let target = pick(&w);
+    let carrier = w.sim.spawn_def(d.key("fx_cruiser").unwrap(), PlayerId(2), from, (Fixed::ZERO, Fixed::ONE)).unwrap();
+    w.sim.units.get_mut(target).unwrap().shields.now = [Fixed::ZERO; 4];
+    let transport = Command { player: PlayerId(2), seq: 1, kind: CommandKind::Order(Order::Transport { units: vec![carrier], target, attack: false }) };
     let events = w.sim.step(&[transport]).events;
     assert!(!events.iter().any(|e| matches!(e, SimEvent::Rejected { seq: 1, .. })));
-    assert_eq!(w.sim.transports().incoming(w.yard), 1, "a party launched on the order tick");
+    assert_eq!(w.sim.transports().incoming(target), 1, "a party launched on the order tick");
     let stop = Command { player: PlayerId(2), seq: 2, kind: CommandKind::Order(Order::Stop { units: vec![carrier] }) };
     w.sim.step(&[stop]);
-    assert_eq!(w.sim.transports().incoming(w.yard), 1, "stopping the carrier keeps its launched party");
+    assert_eq!(w.sim.transports().incoming(target), 1, "stopping the carrier keeps its launched party");
     (w, carrier)
 }
 
@@ -272,6 +327,17 @@ fn fo4_station_with_hostile_party_in_flight_refuses_decommission_until_arrival()
     assert_eq!(w.sim.unit(yard).unwrap().owner, PlayerId(1), "the strong station survives boarding");
     assert!(!rejected(&w.order(vec![yard], None)), "normal decommission follows arrival");
     assert!(w.sim.recycles.job_of(yard).is_some());
+}
+
+#[test]
+fn a_ship_with_a_hostile_party_in_flight_refuses_decommission_in_roots_only() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut w, _) = boarded(profile, |w| w.ship, v(0, 700));
+        let (ship, yard) = (w.ship, w.yard);
+        let refused = profile == Profile::Fo4;
+        assert_eq!(rejected(&w.order(vec![ship], Some(yard))), refused, "{profile:?}");
+        assert_eq!(w.sim.recycles.job_of(ship).is_none(), refused, "{profile:?}");
+    }
 }
 
 #[test]
@@ -735,4 +801,37 @@ fn a_craft_that_stopped_short_of_a_long_station_has_reached_it() {
         let (ship, yard) = (w.sim.units.get(w.ship).unwrap(), w.sim.units.get(w.yard).unwrap());
         assert_eq!(crate::avoid::has_reached_station(&d, ship, yard, super::recycle::DOCK_GAP), there, "{short} short");
     }
+}
+
+/// A ship already at a yard when the yard itself is ordered recycled keeps its place and goes on coming apart while
+/// the yard stands. Before: its recycling ended without a word on the next tick, and it stood at the dock.
+#[test]
+fn a_ship_already_at_a_yard_goes_on_when_the_yard_is_recycled() {
+    let mut w = world(db(|_| {}), 900);
+    let (ship, yard) = (w.ship, w.yard);
+    assert!(!rejected(&w.order(vec![ship], None)));
+    while w.sim.recycles.job_of(ship).is_some_and(|j| j.left.is_none()) {
+        w.run(1);
+    }
+    let left = w.sim.recycles.job_of(ship).and_then(|j| j.left).expect("docked and coming apart");
+    assert!(!rejected(&w.order(vec![yard], None)), "the yard is recycled where it stands");
+    w.run(2);
+    assert!(w.sim.recycles.job_of(yard).is_some());
+    let now = w.sim.recycles.job_of(ship).and_then(|j| j.left).expect("still at it");
+    assert!(now < left, "{now} of {left} ticks left");
+}
+
+/// One order to a ship and the only yard: the yard is recycled, the ship stays, whichever of the two has the lower
+/// id. Before: a ship with the lower id was sent to the yard that the same order took apart.
+#[test]
+fn a_yard_and_a_ship_of_one_order_do_not_depend_on_their_ids() {
+    let d = db(|_| {});
+    let mut w = world(Arc::clone(&d), 900);
+    let (ship, first) = (w.ship, w.yard);
+    assert!(w.sim.despawn(first, None));
+    let yard = w.sim.spawn_def(d.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    assert!(ship < yard);
+    assert!(!rejected(&w.order(vec![ship, yard], None)));
+    assert!(w.sim.recycles.job_of(yard).is_some(), "the yard goes");
+    assert!(w.sim.recycles.job_of(ship).is_none(), "the ship is not sent to it");
 }

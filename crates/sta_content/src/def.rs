@@ -887,15 +887,37 @@ impl SelfDestructBlast {
     /// The damage, its variance and the crew keys against a target of class `odf`: each key's row for
     /// the class, else its plain value. The variance is never below zero.
     pub fn against(&self, odf: &str) -> (Fixed, Fixed, OrdnanceCrewLoss) {
-        let plain = (self.damage, self.variance, self.crew_loss);
-        let Some(rows) = self.rows.as_deref() else { return plain };
-        let pick = |table: &Lookup, plain: Fixed| table.row(odf).unwrap_or(plain);
-        let crew_loss = OrdnanceCrewLoss {
-            threshold: pick(&rows.threshold, self.crew_loss.threshold),
-            shield: pick(&rows.shield_crew, self.crew_loss.shield),
-            hull: pick(&rows.hull_crew, self.crew_loss.hull),
-        };
-        (pick(&rows.damage, self.damage), pick(&rows.variance, self.variance).max(Fixed::ZERO), crew_loss)
+        against(self.damage, self.variance, self.crew_loss, self.rows.as_deref(), odf)
+    }
+}
+
+fn against(damage: Fixed, variance: Fixed, crew_loss: OrdnanceCrewLoss, rows: Option<&BlastRows>, odf: &str) -> (Fixed, Fixed, OrdnanceCrewLoss) {
+    let Some(rows) = rows else { return (damage, variance, crew_loss) };
+    let pick = |table: &Lookup, plain: Fixed| table.row(odf).unwrap_or(plain);
+    let law = OrdnanceCrewLoss {
+        threshold: pick(&rows.threshold, crew_loss.threshold),
+        shield: pick(&rows.shield_crew, crew_loss.shield),
+        hull: pick(&rows.hull_crew, crew_loss.hull),
+    };
+    (pick(&rows.damage, damage), pick(&rows.variance, variance).max(Fixed::ZERO), law)
+}
+
+/// The damage keys of something that hurts without an ordnance: `damageBase`, `damageVariance`, `damageThreshold`,
+/// `shieldCrewModifier` and `hullCrewModifier`, each with its rows per target class.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClassDamage {
+    pub damage: Fixed,
+    /// Never below zero.
+    pub variance: Fixed,
+    pub crew_loss: OrdnanceCrewLoss,
+    /// `None` when no key has any.
+    pub rows: Option<Arc<BlastRows>>,
+}
+
+impl ClassDamage {
+    /// As [`SelfDestructBlast::against`].
+    pub fn against(&self, odf: &str) -> (Fixed, Fixed, OrdnanceCrewLoss) {
+        against(self.damage, self.variance, self.crew_loss, self.rows.as_deref(), odf)
     }
 }
 
@@ -1019,7 +1041,7 @@ pub struct UnitDef {
     /// `miningMultiplier` and `resourcesCanHandle` of a class `p_mining` station
     /// (CON-51). `None` for other classes and for a station with neither key.
     pub station_mining: Option<crate::StationMining>,
-    /// Authored `resourcesCanHandle` for stock Armada II freighters.
+    /// Authored `resourcesCanHandle` of an Armada II family freighter; without the key its holds alone decide.
     pub mining_resources: Option<[bool; crate::resources::SLOTS]>,
     /// Trade rules for `trading_station` class units.
     pub trade_station: Option<TradeStationDef>,
@@ -1146,6 +1168,13 @@ pub struct UnitDef {
     /// The Armada II family: the vertical part of the build node's forward axis (unit length in
     /// three dimensions), which the new unit's exit leg follows; zero elsewhere, or with no node.
     pub launch_rise: Fixed,
+    /// The vertical part of the freight dock node's forward axis (unit length in three dimensions;
+    /// `dock.dir` is the level part's direction); zero with no node. Only mission scripts read it:
+    /// STA64's freighters come in level.
+    pub dock_rise: Fixed,
+    /// `alwaysRecomputeRallyPoint` of an Armada II family yard: the rally point is worked out
+    /// again at every use, so one that was set lasts until the next ship leaves.
+    pub always_recompute_rally: bool,
     /// The Armada II family: the height of the model's class sphere centre above its origin, at
     /// `ScaleSOD`, which the default rally point takes; zero elsewhere, or with no model. Set for
     /// builders and freight receivers (trading, mining stations and starbases), the units with a
@@ -1210,6 +1239,10 @@ pub struct UnitDef {
     /// The transfer interface's per-resource rates. Loaded receiver ODFs
     /// use zero for an absent rate; hand-built definitions can omit the array.
     pub freight_transfer: Option<[Fixed; crate::resources::SLOTS]>,
+    /// The Armada II family's transfer rates of crew and officers, `crewTransferRate` and
+    /// `officerTransferRate`; zero when absent. No freighter carries either: only mission scripts
+    /// read them.
+    pub personnel_transfer: [Fixed; 2],
     /// Armada II family mining stations and starbases: `<slot>ConversionRate` per slot; an
     /// unloaded amount of a slot whose rate is above zero is banked as that many times biomatter.
     /// `None` when no slot has a rate.
@@ -1550,6 +1583,22 @@ pub const FO_HOOK_FREIGHTER_SIZE: i64 = 1;
 /// from the executable, static; the same in every Armada II family engine).
 pub const DEFAULT_STATION_PLACEMENT_GRID_SIZE: f64 = 50.0;
 
+/// The Fleet Operations hooks' `beneficialBuildRadius` when a class chain does not set it (read from the hooks, static).
+pub const DEFAULT_BENEFICIAL_BUILD_RADIUS: f64 = 300.0;
+
+/// The objects a station's site is good beside, and what comes of it ([`UnitDef::beneficial_build`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BeneficialBuild {
+    /// `beneficialBuild`: class names, lower case. A name that is no class counts for nothing.
+    pub classes: Vec<String>,
+    /// `beneficialBuildRadius`: how near such an object has to stand, its middle to the site's.
+    pub radius: Fixed,
+    /// `beneficialBuildForce`: a site that is not good is refused. Else the good site only looks different.
+    pub force: bool,
+    /// `beneficialBuildInvert`: the site is good where no such object is near.
+    pub invert: bool,
+}
+
 /// The share of a cell the Fleet Operations 4 and Roots hooks add after cutting a `footprintAligned` site down to
 /// whole cells, putting it on the cell's centre (read from the hooks, static).
 pub const ALIGNED_CELL_OFFSET: f64 = 0.5;
@@ -1685,6 +1734,33 @@ impl UnitDef {
             (Fixed::from_bits(cells * Fixed::ONE.to_bits()) + offset) * cell
         };
         Some((snap(x), snap(z)))
+    }
+
+    /// The class's `beneficialBuild` keys, or `None` without a named class. Every Fleet Operations hook reads them
+    /// (inherited), but only the Fleet Operations 4 and Roots ones `beneficialBuildInvert`; no other game has them (read
+    /// from the hooks, static).
+    pub fn beneficial_build(&self, profile: crate::Profile) -> Option<BeneficialBuild> {
+        let reads_invert = match profile {
+            crate::Profile::Sta1Classic | crate::Profile::Sta2Classic | crate::Profile::Native => return None,
+            crate::Profile::Fo3 => false,
+            crate::Profile::FleetOps4 | crate::Profile::Fo4 => true,
+        };
+        let classes: Vec<String> = self.raw.str("beneficialBuild")?
+            .split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '"'))
+            .filter(|name| !name.is_empty())
+            .map(|name| name.to_ascii_lowercase())
+            .map(|name| name.strip_suffix(".odf").map(str::to_owned).unwrap_or(name))
+            .collect();
+        if classes.is_empty() {
+            return None;
+        }
+        let flag = |key: &str| self.raw.bool(key) == Some(true);
+        Some(BeneficialBuild {
+            classes,
+            radius: Fixed::from_f64(self.raw.f32("beneficialBuildRadius").filter(|v| v.is_finite()).map_or(DEFAULT_BENEFICIAL_BUILD_RADIUS, f64::from)),
+            force: flag("beneficialBuildForce"),
+            invert: reads_invert && flag("beneficialBuildInvert"),
+        })
     }
 
     /// `footprintBuffer`: the clearance a station keeps from the map edge and
@@ -1894,6 +1970,8 @@ impl UnitDef {
             build: BuildDef::default(),
             launch: None,
             launch_rise: Fixed::ZERO,
+            dock_rise: Fixed::ZERO,
+            always_recompute_rally: false,
             sphere_centre_height: Fixed::ZERO,
             build_radius: Fixed::ZERO,
             free_unit: None,
@@ -1917,6 +1995,7 @@ impl UnitDef {
             mining_rate: Fixed::ZERO,
             transfer_rate: Fixed::ZERO,
             freight_transfer: None,
+            personnel_transfer: [Fixed::ZERO; 2],
             freight_conversion: None,
             latinum_freighter: None,
             mine_array: None,
@@ -2276,6 +2355,10 @@ pub struct WeaponDef {
     /// zero (the root ordnance template's life is effectively endless; read from the executable,
     /// static). False for every other weapon.
     pub endless_mining_beam: bool,
+    /// Armada I only, a mining beam (ordnance class `minebm`) whose `damageBase` lists a sixth value: what each shot
+    /// moves from the moon into the hold (read from the executable, static). `None`: [`damage`](WeaponDef::damage),
+    /// as a single value stands for the whole list; a list too short for a sixth takes its first value (interim).
+    pub mining_lump: Option<Fixed>,
     /// `initialShotDelayModifier` (a Roots key): `None` when absent, which
     /// the engine treats as -1 (see `sta_sim::combat::weapons`).
     pub initial_shot_delay_modifier: Option<Fixed>,
@@ -2305,6 +2388,8 @@ pub struct WeaponDef {
     /// [`ProbeDef`]).
     pub probe: Option<ProbeDef>,
     pub uni_ordnance: Option<Box<UniOrdnanceDef>>,
+    /// What the drones of a `drones_weapon` do to their target; the launcher's own keys, as it has no ordnance.
+    pub drones: Option<Box<ClassDamage>>,
     /// A `regeneration` weapon without `special` under a Fleet Operations hook: its `regenModifier`, hull and
     /// shield points a second. It has no button; a craft that is granted it runs it by itself
     /// (`sta_sim::specials`).
@@ -2353,6 +2438,9 @@ pub struct WeaponDef {
     /// Explicit weapon override for legacy hardpoint arcs. An omitted value
     /// takes the firing unit's effective setting.
     pub legacy_fire_arcs: Option<bool>,
+    /// The arc `restrictFireArc` and `fireArc` give this weapon wherever it is mounted. An authored mount has it in
+    /// [`Hardpoint::arc`]; a weapon a craft gains in play has only this one.
+    pub arc: Option<FireArc>,
     /// Roots (Fo4) only: the weapon's restricted arc is about the shooter's rear axis, not its
     /// bow. Set when `restrictFireArc` is on and `fireEventID` names an entry of the events
     /// table other than its first (the engine keeps the event's id in that slot and flips the
@@ -2436,6 +2524,10 @@ pub struct ShotLook {
     pub impact_duration: Option<f32>,
     /// The computer override's visual (ordnance class `override`, every profile); `None` for other classes.
     pub override_visual: Option<OverrideVisual>,
+    /// `particleArt` of a micro-organism drain or a psionic disruption beam (ordnance classes `micro` and
+    /// `psidisrupt`, the Armada II family): the model drawn on the target while the effect works on it. `None` when
+    /// absent (nothing is drawn), for other classes and in the other profiles.
+    pub held_model: Option<String>,
     /// How a commando team stays on its target and falls away (ordnance class `klingoncommandoteam`, every
     /// profile); `None` for other classes.
     pub commando_fall: Option<CommandoFall>,
@@ -2445,6 +2537,9 @@ pub struct ShotLook {
     /// `shieldGeometryName`, as written (every ordnance class, every profile); `None` when absent. It picks the
     /// shield-hit type the ordnance's hits draw (`render/fx/stock_shield_hits.rs`).
     pub shield_geometry: Option<String>,
+    /// A chant of this ordnance puts no glow on the craft it holds: `TurnModifier` at exactly
+    /// [`ShotLook::CHANT_GLOW_OFF`], in Roots only. The key does nothing else in any game.
+    pub chant_glow_off: bool,
 }
 
 /// A commando team after its hit (read from the executables, static; Armada I and the Armada II family alike): it
@@ -2555,6 +2650,8 @@ impl ShotLook {
     pub const DEFAULT_IMPACT_DURATION: f32 = 1.0;
     /// `rollRate` of a nanite ordnance when the key is absent (read from the executable, static).
     pub const DEFAULT_ROLL_RATE: f32 = 1.0;
+    /// The `TurnModifier` that keeps a chant's glow off its craft in Roots (read from the executable, static).
+    pub const CHANT_GLOW_OFF: f32 = 99.0;
 
     /// A nanite shot's roll `age` seconds into its flight, radians, with `updates_per_second` game updates a second
     /// (read from the executables, static). Each update adds `rollRate` times the update's time to a stored angle and
@@ -3126,6 +3223,7 @@ impl WeaponDef {
             cloak_when_built: false,
             cloak_keeps_shields: false,
             endless_mining_beam: false,
+            mining_lump: None,
             initial_shot_delay_modifier: None,
             ignore_shot_delay_effects: false,
             ordnance_defence: false,
@@ -3138,6 +3236,7 @@ impl WeaponDef {
             area_volley: None,
             probe: None,
             uni_ordnance: None,
+            drones: None,
             unordered_regeneration: None,
             fleet_cloak: None,
             fleet_cloak_reveal: 0,
@@ -3159,6 +3258,7 @@ impl WeaponDef {
             damage_variance: Fixed::ZERO,
             features: None,
             legacy_fire_arcs: None,
+            arc: None,
             rear_arc: false,
             rear_arc_event: None,
             resource: None,

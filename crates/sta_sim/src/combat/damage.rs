@@ -43,7 +43,7 @@ use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, Profile};
 use sta_core::{EntityId, Fixed, PlayerId, Tick, TICK_HZ};
 
-use super::rules::{CannotDieRules, generator_off_empties_shields};
+use super::rules::{CannotDieRules, an_unplaced_hit_drains_every_sector, generator_off_empties_shields};
 use super::system_rules::{Regeneration, ScriptSystemDamage, the_first_mended_point_revives};
 use crate::command::Subsystem;
 use crate::event::SimEvent;
@@ -139,10 +139,11 @@ fn authored_recharge_shares_the_budget_and_redistributes_surplus() {
     assert_eq!(now, [10, 0, 5, 10].map(Fixed::from_int));
 }
 
-/// Recharge every unit's shields by its definition's rate.
+/// Recharge every unit's shields by its definition's rate. A station under construction has none yet: the
+/// originals make the building when it is finished (read from the executables, static).
 #[allow(clippy::too_many_arguments)] // separate system state borrowed by the tick
 pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::switches::SwitchTable, subsystems: &Subsystems, transports: &mut super::boarding::Transports, holds: &mut ZeroShieldHolds, tick: Tick, specials: &crate::specials::Specials, returns: &crate::nebula::NebulaShields) {
-    for u in units.iter_mut() {
+    for u in units.iter_mut().filter(|u| !u.is_unfinished()) {
         let pools = if u.shields.directional { 4 } else { 1 };
         let mut held = [false; 4];
         #[allow(clippy::needless_range_loop)] // `pool` addresses the parallel per-pool arrays
@@ -261,8 +262,6 @@ fn regenerate_hull(u: &mut Entity, db: &ContentDb, switches: &crate::switches::S
         || u.hull[0] <= Fixed::ZERO
         || u.hull[0] >= u.hull[1]
         || u.flags.contains(UnitFlags::DYING)
-        // STA64's construction drives an unfinished unit's hull.
-        || u.is_unfinished()
         || switches.no_repair(u.id)
         || subsystems.get(u.id).is_some_and(|r| r.derelict)
     {
@@ -292,7 +291,8 @@ pub(crate) enum ImpactRule {
     /// own crew law; the location is rolled when it lands (read from the executables, static).
     /// The second field is who is credited when the frame kills: the ring's damage source, which
     /// need not be the hit's `by` (`Sim::blast_credit`).
-    Blast(sta_content::OrdnanceCrewLoss, Option<EntityId>),
+    /// Drones hurt the same way, with a location of their own that is not rolled: the third field.
+    Blast(sta_content::OrdnanceCrewLoss, Option<EntityId>, Option<sta_content::target_hardpoints::AimLocation>),
 }
 
 impl ImpactRule {
@@ -306,7 +306,7 @@ impl ImpactRule {
     /// The shockwave's crew law of a blast hit.
     pub(super) fn blast(self) -> Option<sta_content::OrdnanceCrewLoss> {
         match self {
-            Self::Blast(law, _) => Some(law),
+            Self::Blast(law, ..) => Some(law),
             _ => None,
         }
     }
@@ -320,22 +320,27 @@ impl ImpactRule {
         }
     }
 
-    /// The rule for the same hit turned onto another target (a reflected shot or beam): the
-    /// location rolled on the first target goes, the variance stays, so the hit rolls its
-    /// location on the new target when it lands.
-    pub(crate) fn retargeted(self) -> Option<Self> {
-        match self {
-            Self::Aimed(multiplier, _) => (multiplier != Fixed::ONE).then_some(Self::Variance(multiplier)),
-            other => Some(other),
-        }
-    }
-
-    fn location(self) -> Option<sta_content::target_hardpoints::AimLocation> {
+    /// The hit location its shot rolled when it was made.
+    pub(crate) fn location(self) -> Option<sta_content::target_hardpoints::AimLocation> {
         match self {
             Self::Aimed(_, location) => Some(location),
+            Self::Blast(_, _, location) => location,
             _ => None,
         }
     }
+}
+
+fn sum(pools: [Fixed; 4]) -> Fixed {
+    pools.into_iter().fold(Fixed::ZERO, |a, b| a + b)
+}
+
+/// The sectors' charges after their `left` is all that is left of them: every sector keeps the same share of its own.
+fn shares(sectors: [Fixed; 4], left: Fixed) -> [Fixed; 4] {
+    let (left, whole) = (i128::from(left.to_bits()), i128::from(sum(sectors).to_bits()));
+    if whole <= 0 || left >= whole {
+        return sectors;
+    }
+    sectors.map(|now| Fixed::from_bits((i128::from(now.to_bits()) * left / whole) as i64))
 }
 
 /// The native extension scales the resolved hit before shield absorption,
@@ -381,7 +386,8 @@ impl DamageChannels {
 }
 
 /// Apply the `Hit`s in `events[from..]`; returns `(killed, killer)` in the
-/// order the lethal hits came.
+/// order the lethal hits came. A hit on a station under construction does nothing, as the damage routine
+/// of the originals' placeholder (read from the executables, static).
 #[allow(clippy::too_many_arguments)] // separate system state borrowed by the tick
 pub(crate) fn apply(
     units: &mut Entities,
@@ -410,9 +416,13 @@ pub(crate) fn apply(
             events.push(e);
             continue;
         };
-        let (mut shield, mut hull, mut down) = (Fixed::ZERO, Fixed::ZERO, false);
+        let (mut shield, mut hull, mut down, mut people) = (Fixed::ZERO, Fixed::ZERO, false, Fixed::ZERO);
+        let rule = impact_rules.binary_search_by_key(&index, |row| row.0).ok().map(|i| impact_rules[i].1);
+        let blast = rule.and_then(ImpactRule::blast);
+        let placed = blast.is_none() && by != target && db.weapon(weapon).is_some() && units.get(by).is_some();
         if let Some(t) = units.get_mut(target).filter(|t| {
             t.hull[0] > Fixed::ZERO
+                && !t.is_unfinished()
                 && !t.flags.contains(crate::view::UnitFlags::DYING)
                 && (damage > Fixed::ZERO || db.weapon(weapon).is_none_or(|w| !crate::specials::is_special(w)))
                 && !specials.stasis(target, tick)
@@ -420,7 +430,14 @@ pub(crate) fn apply(
                 && !specials.passes_ordnance(target)
                 && !specials.invincible(Some(db), t, tick)
         }) {
-            let pool = if t.shields.directional {
+            let damage = ctx.subsystems.difficulty_scaled(t.owner, t.kind, damage);
+            let sectors = (!placed && t.shields.directional && t.shields.facing_template.is_some()
+                && an_unplaced_hit_drains_every_sector(db.profile())).then_some(t.shields.now);
+            let pool = if let Some(sectors) = sectors {
+                // The whole charge stands in the first pool while the hit is worked out, then goes back in shares.
+                t.shields.now = [sum(sectors), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO];
+                0
+            } else if t.shields.directional {
                 usize::from(facing).min(3)
             } else {
                 0
@@ -428,10 +445,8 @@ pub(crate) fn apply(
             // SIM-39: the engine's casualty model for ordnance that has it.
             let def = db.unit(t.def);
             let weapon_def = db.weapon(weapon);
-            let rule = impact_rules.binary_search_by_key(&index, |row| row.0).ok().map(|i| impact_rules[i].1);
             // A blast hit takes the target's casualty model with the shockwave's crew law, not
             // the rule of the weapon that started the blast.
-            let blast = rule.and_then(ImpactRule::blast);
             let blast_model = def.zip(blast).filter(|(def, _)| db.unit_features(def).crew_loss_on_hit);
             let model = def.zip(weapon_def).filter(|(_, w)| blast.is_none() && db.weapon_features(w).crew_loss_on_hit);
             // A blast hit names no weapon, so no weapon's damage channels and no uni-ordnance shield
@@ -451,7 +466,7 @@ pub(crate) fn apply(
                 (None, _, Some((def, law))) => {
                     let saved = t.shields.now[pool];
                     if bypass { t.shields.now[pool] = Fixed::ZERO; }
-                    let (s, h, d) = super::casualty::after_variance(t, def, db, ctx, pool, damage, law);
+                    let (s, h, d) = super::casualty::after_variance_at(t, def, db, ctx, pool, damage, law, rule.and_then(ImpactRule::location));
                     if bypass { t.shields.now[pool] = saved; }
                     (shield, down) = (s, d);
                     h
@@ -476,8 +491,12 @@ pub(crate) fn apply(
                     channels.map_or(remainder, |rule| rule.hull(remainder))
                 }
             };
+            if let Some(sectors) = sectors {
+                t.shields.now = shares(sectors, t.shields.now[0]);
+            }
+            let emptied = if sectors.is_some() { t.shields.now == [Fixed::ZERO; 4] } else { t.shields.now[pool] == Fixed::ZERO };
             #[allow(clippy::collapsible_if)] // the inner `if let` stays separate
-            if damage > Fixed::ZERO && matches!(t.kind, EntityKind::Craft | EntityKind::Station) && t.shields.max > Fixed::ZERO && t.shields.now[pool] == Fixed::ZERO {
+            if damage > Fixed::ZERO && matches!(t.kind, EntityKind::Craft | EntityKind::Station) && t.shields.max > Fixed::ZERO && emptied {
                 let shields_wait = match db.profile() {
                     // Measured in Armada II; the hooks and Roots read from the hooks and the executable, static.
                     Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
@@ -491,7 +510,10 @@ pub(crate) fn apply(
                     // The emptying hit and every later hit at zero restart the timer.
                     let delay = super::boarding::shield_delay(db, def, super::boarding::TransportRules::of(db).target_shield_hold);
                     let until = tick.saturating_add(delay);
-                    if until > tick { holds.hold(target, pool, until); }
+                    if until > tick {
+                        let held = if sectors.is_some() { 0..4 } else { pool..pool + 1 };
+                        for pool in held { holds.hold(target, pool, until); }
+                    }
                 }
             }
             if let Some(taken) = a1_damage {
@@ -500,8 +522,8 @@ pub(crate) fn apply(
                 // SIM-30, a planet with a population row: damage that reaches the
                 // hull costs `0.1 x damage` people and the hull stays, so every hit
                 // of the tick counts in full (read from the executable, static).
-                // The event reports what the hull took: nothing; the people lost are the row's.
-                ctx.colonies.lose_population(target, wanted.max(Fixed::ZERO));
+                // The hit reports what the hull took: nothing; `PeopleLost` follows it with the people.
+                people = ctx.colonies.lose_population(target, wanted.max(Fixed::ZERO));
                 hull = Fixed::ZERO;
             } else {
                 match db.unit(t.def).filter(|def| db.unit_features(def).a1_compat && ctx.subsystems.get(target).is_some_and(|r| r.derelict)) {
@@ -514,8 +536,7 @@ pub(crate) fn apply(
                         }
                     }
                     None => {
-                        hull = wanted.min((t.hull[0] - floor).max(Fixed::ZERO));
-                        t.hull[0] = t.hull[0] - hull;
+                        hull = lose_hull(t, wanted, CannotDieRules::of(db.profile()));
                     }
                 }
             }
@@ -534,8 +555,9 @@ pub(crate) fn apply(
             }
             if t.hull[0] <= Fixed::ZERO {
                 let killer = match rule {
-                    Some(ImpactRule::Blast(_, credit)) => credit,
-                    _ => Some(by),
+                    Some(ImpactRule::Blast(_, credit, _)) => credit,
+                    // A hit by nobody (a storm no weapon made) names no source: the kill falls to the last attacker.
+                    _ => (by != EntityId::NONE).then_some(by),
                 };
                 killed.push((target, killer));
             }
@@ -549,6 +571,9 @@ pub(crate) fn apply(
             hull,
             at,
         });
+        if people > Fixed::ZERO {
+            events.push(SimEvent::PeopleLost { planet: target, by, people });
+        }
         if down {
             events.push(SimEvent::ShieldsDown { id: target, facing });
         }
@@ -586,6 +611,20 @@ pub(crate) fn hull_floor(unit: &crate::world::Entity, rules: CannotDieRules) -> 
         return (unit.hull[1] / Fixed::from_int(10)).max(Fixed::from_bits(1));
     }
     Fixed::ONE
+}
+
+/// Takes `wanted` from the hull of `unit`, down to its [`hull_floor`], and returns what it lost. Where a craft that
+/// cannot die keeps a tenth of its hull, the loss goes through the write that keeps it there: a craft already below the
+/// tenth comes out of it with the tenth, and lost nothing (read from the executables, static).
+pub(crate) fn lose_hull(unit: &mut crate::world::Entity, wanted: Fixed, rules: CannotDieRules) -> Fixed {
+    let floor = hull_floor(unit, rules);
+    if rules.keeps_a_tenth_of_its_hull && wanted > Fixed::ZERO && unit.hull[0] < floor {
+        unit.hull[0] = floor;
+        return Fixed::ZERO;
+    }
+    let lost = wanted.min((unit.hull[0] - floor).max(Fixed::ZERO));
+    unit.hull[0] = unit.hull[0] - lost;
+    lost
 }
 
 pub(super) fn protects_engines(unit: &crate::world::Entity, switches: &crate::switches::SwitchTable) -> bool {
@@ -656,11 +695,14 @@ pub struct Subsystems {
     /// The units that became derelicts since [`Self::take_lost_crews`]. Emptied after the setup, after every order
     /// and at the end of the tick, so it is not saved.
     lost_crews: Vec<EntityId>,
+    /// The campaign level's factor on the damage each human seat's units take ([`super::difficulty`]). Here because
+    /// every way damage reaches a unit already has this table.
+    pub(super) difficulty: super::difficulty::Rows,
 }
 
 impl Subsystems {
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty() && self.a1_remainders.is_empty()
+        self.rows.is_empty() && self.a1_remainders.is_empty() && self.difficulty.is_empty()
     }
 
     pub fn get(&self, id: EntityId) -> Option<SubsystemRow> {
@@ -733,17 +775,21 @@ impl Subsystems {
             rows,
             a1_remainders: _, // `a1_remainder_rows`
             lost_crews: _,    // empty between ticks
+            difficulty: _,    // `difficulty_rows`
         } = self;
         rows.iter().map(|(id, r)| (id, *r)).collect()
     }
 
-    /// `None` for rows out of order, with unknown switch bits or negative damage.
-    pub(crate) fn from_rows(rows: Vec<(EntityId, SubsystemRow)>) -> Option<Subsystems> {
+    /// `None` for rows out of order, with unknown switch bits or damage below zero on a system without a maximum a script
+    /// wrote (`own_maximum`): only such a one is mended past its class's points.
+    pub(crate) fn from_rows(rows: Vec<(EntityId, SubsystemRow)>, own_maximum: impl Fn(EntityId, usize) -> bool) -> Option<Subsystems> {
         // Every bit of `off` is a switch (2 to 4) or a destroyed latch (the others), and a latch
         // is set only while its system has damage left to mend.
-        let latches_hold_damage = |r: &SubsystemRow| (0..5).all(|n| !r.destroyed(n) || r.damage[n] > 0);
-        let valid = rows.iter().all(|(_, r)| r.damage.iter().all(|d| *d >= 0) && latches_hold_damage(r) && *r != SubsystemRow::default());
-        valid.then(|| Table::from_rows(rows)).flatten().map(|rows| Self { rows, a1_remainders: Table::default(), lost_crews: Vec::new() })
+        let valid = rows.iter().all(|(id, r)| {
+            *r != SubsystemRow::default()
+                && (0..5).all(|n| own_maximum(*id, n) || r.damage[n] >= 0 && (!r.destroyed(n) || r.damage[n] > 0))
+        });
+        valid.then(|| Table::from_rows(rows)).flatten().map(|rows| Self { rows, ..Self::default() })
     }
 
     pub(crate) fn a1_remainder_rows(&self) -> Vec<(EntityId, Fixed)> {
@@ -781,6 +827,7 @@ impl Subsystems {
                 h.fixed(*amount);
             }
         }
+        self.hash_difficulty(h);
     }
 }
 
@@ -883,22 +930,27 @@ impl Sim {
             return false;
         }
         let latched = self.subsystems.get(id).is_some_and(|r| r.destroyed(n));
-        // A script's write is raw: it mends a permanently disabled system without switching it on.
-        if (latched || !the_first_mended_point_revives(db.profile())) && points < Fixed::ZERO && !self.permanently_disabled(id, n) {
+        // A script's write is raw: it mends a permanently disabled system without switching it on, and so one whose
+        // written maximum is zero.
+        if (latched || !the_first_mended_point_revives(db.profile())) && points < Fixed::ZERO && !self.permanently_disabled(id, n)
+            && self.whole_at(id, n).is_some()
+        {
             // Where a system comes back only when it is whole, mended points work as any repair: they bring it back
             // then, and clear its latch.
             self.yard_repair_system(id, n, Fixed::from_bits(points.to_bits().saturating_neg()));
             return true;
         }
         let before = self.subsystems.get(id).map_or(0, |r| r.damage[n]);
+        // A maximum a script wrote: above the class's points it lets the system have more of them.
+        let whole = self.whole_at(id, n).unwrap_or(0);
         self.subsystems.edit(id, |r| {
             let now = Fixed::from_bits(r.damage[n]);
-            r.damage[n] = (now.to_bits().saturating_add(points.to_bits())).clamp(0, hp.to_bits());
+            r.damage[n] = (now.to_bits().saturating_add(points.to_bits())).clamp(whole.min(0), hp.to_bits());
         });
         // `ScriptSystemDamage::AsAHit`: a raw write that leaves a destroyed system whole (it was held by
         // the permanent-disable flag) drops the latch; like any whole system switched off, it comes
         // back on once the flag is cleared (read from the executable, static).
-        if latched && as_a_hit && self.subsystems.get(id).is_some_and(|r| r.damage[n] == 0) {
+        if latched && as_a_hit && self.subsystems.get(id).is_some_and(|r| r.damage[n] <= whole) {
             self.subsystems.edit(id, |r| r.set_destroyed(n, false));
             self.mark_returning(id, n);
         }
@@ -939,7 +991,8 @@ impl Sim {
     /// executable, static). In STA64's own profile a dead system is switched back on with its first
     /// mended point. A derelict unit stays off. A system with the permanent-disable flag (Roots) is
     /// neither mended nor switched on: every repair of the Armada II family skips it (read from
-    /// the executable, static).
+    /// the executable, static). A system is whole at its maximum, the class's or the one a script
+    /// wrote ([`Sim::whole_at`]), and no repair takes it further.
     pub(crate) fn yard_repair_system(&mut self, id: EntityId, n: usize, healed: Fixed) {
         if self.permanently_disabled(id, n) {
             return;
@@ -947,12 +1000,16 @@ impl Sim {
         let Some((hp, first_point_revives)) = self.content.as_deref().and_then(|db| Some((db.unit(self.units.get(id)?.def)?.system_hit_points[n], the_first_mended_point_revives(db.profile())))) else {
             return;
         };
+        let Some(whole) = self.whole_at(id, n) else { return };
         let before = self.subsystems.get(id).unwrap_or_default();
         let dead_before = hp > Fixed::ZERO && before.damage[n] >= hp.to_bits();
-        self.subsystems.edit(id, |r| r.damage[n] = r.damage[n].saturating_sub(healed.to_bits().max(0)).max(0));
+        // One a script left above its maximum keeps what it has.
+        let mended = before.damage[n].saturating_sub(healed.to_bits().max(0)).max(whole.min(before.damage[n]));
+        self.subsystems.edit(id, |r| r.damage[n] = mended);
         let after = self.subsystems.get(id).unwrap_or_default();
-        let back = if !first_point_revives || before.destroyed(n) { before.destroyed(n) && after.damage[n] == 0 } else { dead_before && after.damage[n] < hp.to_bits() };
-        if after.damage[n] == 0 && after.destroyed(n) {
+        let is_whole = mended <= whole;
+        let back = if !first_point_revives || before.destroyed(n) { before.destroyed(n) && is_whole } else { dead_before && mended < hp.to_bits() };
+        if is_whole && after.destroyed(n) {
             self.subsystems.edit(id, |r| r.set_destroyed(n, false));
         }
         if after.derelict {
@@ -960,7 +1017,7 @@ impl Sim {
         }
         if back {
             self.set_system_on(id, n, true);
-        } else if before.damage[n] > 0 && after.damage[n] == 0 && self.systems_have_two_flags() {
+        } else if before.damage[n] > whole && is_whole && self.systems_have_two_flags() {
             self.mark_returning(id, n);
         }
     }
@@ -989,6 +1046,7 @@ impl Sim {
         ids.extend(self.specials.a1.disabled_units());
         ids.extend(self.specials.a2_disabled_units());
         ids.extend(self.nebula_shields.generators_off());
+        ids.extend(self.craft_systems.ids());
         ids.sort();
         ids.dedup();
         ids.into_iter()
@@ -996,11 +1054,14 @@ impl Sim {
                 let def = db.unit(self.units.get(id)?.def)?;
                 let mut out = SystemView { entity: id, health: [Fixed::ONE; 5], on: [true; 5] };
                 for (n, sub) in [Subsystem::Engines, Subsystem::Weapons, Subsystem::Shields, Subsystem::LifeSupport, Subsystem::Sensors].into_iter().enumerate() {
-                    let (on, damage) = self.subsystem_state(id, sub)?;
-                    let hp = def.system_hit_points[n];
+                    let (on, _) = self.subsystem_state(id, sub)?;
                     out.on[n] = on;
-                    if hp > Fixed::ZERO {
-                        out.health[n] = ((hp - damage) / hp).max(Fixed::ZERO).min(Fixed::ONE);
+                    // Of the craft's own maximum, where a script wrote one.
+                    if def.system_hit_points[n] > Fixed::ZERO
+                        && let Some([now, max, _]) = self.system_points(id, n)
+                        && max > Fixed::ZERO
+                    {
+                        out.health[n] = (now / max).min(Fixed::ONE);
                     }
                 }
                 Some(out)

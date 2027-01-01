@@ -25,6 +25,7 @@ pub mod radar;
 pub mod radar_fog;
 pub mod radar_layers;
 mod radar_ping;
+mod radar_repair;
 mod radar_trace;
 #[cfg(test)]
 mod radar_sampling;
@@ -34,6 +35,8 @@ pub mod graphics;
 pub mod options;
 pub mod shell_art;
 pub mod shell_layout;
+#[cfg(test)]
+mod page_surround_tests;
 pub mod stock_tooltip;
 pub mod tooltip_frame;
 

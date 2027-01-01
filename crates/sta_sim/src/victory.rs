@@ -1,8 +1,9 @@
 //! Victory and elimination (SIM-13).
 //!
 //! Rules:
-//! - A seat is *alive* while it owns at least one craft or station. Resources,
-//!   projectiles and props never count.
+//! - A seat is *alive* while it owns at least one craft or finished station. Resources,
+//!   projectiles and props never count, nor does a station under construction, which is no craft in the
+//!   originals until it is finished (read from the executables, static).
 //! - Elimination is checked for a seat on the tick it loses a unit to damage,
 //!   or after a command batch transfers away one of its craft/stations.
 //!   Capture candidates require a configured seat; same-batch recovery survives
@@ -255,7 +256,7 @@ impl Victory {
         &self.eliminated
     }
 
-    /// Whether `p` still owns a craft or a station, derelict or not, or has one warping in.
+    /// Whether `p` still owns a craft or a finished station, derelict or not, or has one warping in.
     fn has_assets(
         units: &Entities, db: Option<&sta_content::ContentDb>, flights: &WarpIns, p: PlayerId,
         previous: &impl Fn(&crate::world::Entity) -> Option<PlayerId>,
@@ -263,10 +264,10 @@ impl Victory {
         flights.any_of(p) || units.iter().any(|u| Self::counts_as_asset(db, u) && previous(u).unwrap_or(u.owner) == p)
     }
 
-    /// Whether the unit keeps its owner alive: a craft or station whose definition
+    /// Whether the unit keeps its owner alive: a craft or finished station whose definition
     /// does not exclude it from victory (`fleet_policy.excluded_from_victory`).
     pub(crate) fn counts_as_asset(db: Option<&sta_content::ContentDb>, unit: &crate::world::Entity) -> bool {
-        matches!(unit.kind, EntityKind::Craft | EntityKind::Station)
+        matches!(unit.kind, EntityKind::Craft | EntityKind::Station) && !unit.is_unfinished()
             && !db.and_then(|db| db.unit(unit.def)).is_some_and(|def| def.fleet_policy.excluded_from_victory)
     }
 
@@ -401,7 +402,7 @@ impl crate::Sim {
         let configured = self.players.iter().filter(|(p, _)| self.idle_seats.binary_search(p).is_err())
             .fold(0, |mask, &(p, _)| mask | ArmadaOneVictory::seat_bit(p));
         let alive = self.units.iter().filter(|u| Victory::counts_as_asset(self.content.as_deref(), u)
-            && !u.is_unfinished() && !u.flags.contains(crate::view::UnitFlags::DYING)
+            && !u.flags.contains(crate::view::UnitFlags::DYING)
             // The original skips derelicts here (read from the executable, static).
             && !self.subsystems.get(u.id).is_some_and(|row| row.derelict))
             .fold(0, |mask, u| mask | ArmadaOneVictory::seat_bit(u.owner)) & configured;

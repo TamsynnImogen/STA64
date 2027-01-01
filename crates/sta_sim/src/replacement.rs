@@ -6,7 +6,7 @@ use sta_content::{ContentDb, WeaponDef, lifecycle::{ReplaceClass, ReplaceDef}};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Tick, Vec3};
 
 use crate::{Sim, SimEvent, command::{Order, Target}, specials::{SpecialKind, specials_indexed}, view::UnitFlags};
-use crate::production::site;
+use crate::production::{afford, rules::{PriceTest, taken}, site};
 use crate::ship_log::LogEntry;
 use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
 
@@ -667,12 +667,14 @@ impl Sim {
             self.movement.transfer_course(id, new);
             self.groups.replace_member(id, new, &self.units);
             self.scripted.replace_actor(id, new);
+            self.wormhole_transit.replace_craft(id, new);
         }
         let vessel = self.units.get(new).expect("newly promoted vessel");
         self.production.replace_rally_entity(id, vessel, db);
         self.recrew.transfer(id, vessel, db);
-        self.weapons.promote_attacker(id, new, crate::combat::weapons::armed(db, next));
+        self.weapons.promote_attacker(db, &self.units, id, new, crate::combat::weapons::armed(db, next));
         self.dying.replace_attacker(id, new);
+        self.death_rings.replace_attacker(id, new);
         let original = self.replacements.actors.get(id).and_then(|actor| actor.original).unwrap_or(source.def);
         self.link_replacement(new, source.def, original);
         self.fleet_ops4.replace_carrier(id, new);
@@ -710,7 +712,7 @@ impl Sim {
             self.subsystems.edit(new, |state| *state = row);
         }
         self.weapons.ammunition.carry_stores(old, new, before, next);
-        self.weapons.retarget_replacement_shots(old, new);
+        self.weapons.retarget_replacement_shots(db, &self.units, old, new);
         if source.kind == EntityKind::Craft {
             self.economy.carry_cargo(db, old, new, key);
             self.specials.carry_cloak(db, &mut self.units, source, new);
@@ -762,18 +764,24 @@ impl Sim {
         }
         if craft {
             self.copy_preserved_weapons(&db, &source, new);
-            self.weapons.retarget_replacement_shots(old, new);
+            self.weapons.retarget_replacement_shots(&db, &self.units, old, new);
             self.specials.carry_cloak(&db, &mut self.units, &source, new);
         }
         if linked {
             let original = self.replacements.actors.get(old).and_then(|actor| actor.original).unwrap_or(source.def);
             self.link_replacement(new, source.def, original);
+            // What it hit last and is still dying is the new craft's kill, as after a promotion (STA64's own rule;
+            // not measured).
+            self.dying.replace_attacker(old, new);
+            self.death_rings.replace_attacker(old, new);
         }
         // Stations are craft in the engine, so their entry goes on as well (read from the hook, static).
         self.log_successor(&db, &source, new, LogEntry::GoesOn);
         self.retire(old);
         if linked {
             self.events.push(SimEvent::Replaced { old, new, select: false });
+        } else {
+            self.events.push(SimEvent::Departed { id: old, how: crate::event::Departure::Replaced });
         }
         self.events.push(SimEvent::ScriptSpawned { request, id: new });
         true
@@ -999,7 +1007,7 @@ impl Sim {
         let says_refusal = manual && db.profile().is_fleet_ops4_family()
             && !self.queue_holds_replacement(db, id, index);
         let stock = self.economy.stock_of(source.owner);
-        let costs = self.economy.scaled_cost(source.owner, &options.cost);
+        let costs = self.economy.weapon_cost(source.owner, &options.cost);
         let crew = self.economy.crew_of(source.owner);
         let crew_short = options.crew_cost > crew.unwrap_or(Fixed::ZERO);
         let energy_capacity = self.specials.pool(id, def).map_or(Fixed::ZERO, |pool| pool.max);
@@ -1010,7 +1018,8 @@ impl Sim {
         let energy = if charged { current_energy - weapon.energy_cost } else { current_energy };
         // Both hooks test the special energy before the resources and refuse a short one silently.
         let says_refusal = says_refusal && energy >= Fixed::ZERO;
-        let first_lack = |officers_short| crate::production::afford::start_shortfall(&stock, &costs, officers_short, crew_short);
+        let price = PriceTest::of_weapon(db.profile());
+        let first_lack = |officers_short| afford::start_shortfall(price, &stock, &costs, officers_short, crew_short);
         if let Some(n) = rule.required_officers.filter(|&n| n != 0)
             && let Some(cap) = self.officer_limit(source.owner)
         {
@@ -1046,8 +1055,7 @@ impl Sim {
             return false;
         }
         // `charged` covers every manual activation, so its energy test is the one above.
-        if charged && energy < Fixed::ZERO || manual && (costs.iter().zip(&stock).any(|(&cost, &balance)| cost > balance)
-            || crew_short)
+        if charged && energy < Fixed::ZERO || manual && (afford::first_short(price, &stock, &costs).is_some() || crew_short)
         {
             if says_refusal && let Some(shortage) = first_lack(false) {
                 self.events.push(SimEvent::StartRefused { by: id, shortage });
@@ -1058,7 +1066,7 @@ impl Sim {
         // amount times the team's cost multiplier, and spends none of it; the Evolution and Roots hooks
         // never gate on them (read from the hooks, static).
         if manual && db.profile() == sta_content::Profile::Fo3 && options.required != [Fixed::ZERO; 4]
-            && self.economy.scaled_cost(source.owner, &options.required).iter().zip(&stock)
+            && self.economy.weapon_cost(source.owner, &options.required).iter().zip(&stock)
                 .any(|(&required, &balance)| required > balance)
         {
             return false;
@@ -1175,7 +1183,7 @@ impl Sim {
                 flights.push((new, at));
             } else if entry != at && self.units.get(new).is_some_and(|u| u.kind == EntityKind::Craft) {
                 self.edit_warp_speed(new, Some(options.warp_speed));
-                self.apply_scripted(source.owner, &Order::MoveWarp { units: vec![new], to: at, queue: false });
+                self.apply_scripted(source.owner, &Order::MoveWarp { units: vec![new], to: at, queue: false, mode: None });
             } else if let Some(carried) = &carried {
                 self.carry_orders(source.owner, new, carried);
             } else if let Some((attack, course)) = &native_carry && self.units.get(new).is_some_and(|u| u.kind == EntityKind::Craft) {
@@ -1210,7 +1218,7 @@ impl Sim {
         }
         if manual {
             for (slot, cost) in costs.into_iter().enumerate() {
-                if cost != Fixed::ZERO { self.economy.spend(source.owner, slot as u8, cost); }
+                if cost != Fixed::ZERO { self.economy.spend(source.owner, slot as u8, taken(stock.get(slot).copied().unwrap_or(Fixed::ZERO), cost)); }
             }
             // The Fleet Operations hooks give a negative `CrewCost` back through the team crew
             // add, which keeps to the team's crew capacity (read from the hooks, static).
@@ -1252,10 +1260,18 @@ impl Sim {
             self.replacements.set_mount(id, index, mount);
         } else {
             if self.units.get(last).is_some_and(|unit| unit.kind == EntityKind::Craft) {
-                self.weapons.retarget_replacement_shots(id, last);
+                self.weapons.retarget_replacement_shots(db, &self.units, id, last);
             }
             self.fleet_ops4.replace_carrier(id, last);
+            // What the source hit last and is still dying is its successor's kill, as after a promotion (STA64's own
+            // rule; not measured).
+            self.dying.replace_attacker(id, last);
+            self.death_rings.replace_attacker(id, last);
+            let before = self.fleet_ops4.rules.retained_footprints.len();
             self.retire(id);
+            if options.clears_footprint && def.is_starbase {
+                self.fleet_ops4.rules.retained_footprints.truncate(before);
+            }
         }
         if let Some(new) = named {
             self.events.push(SimEvent::NameHandedOn { old: id, new });
@@ -1368,7 +1384,7 @@ impl Sim {
     fn engine_open_spot(&self, db: &ContentDb, key: ContentKey, without: EntityId, origin: Vec3, taken: Vec<site::Obstacle>, tries: usize) -> Vec3 {
         // Whole units toward zero (`Fixed` is 32.32; integer division truncates toward zero).
         const UNIT: i64 = 1 << 32;
-        let buffer = db.rules().cfg.map_edge_buffer.unwrap_or(Fixed::ZERO);
+        let buffer = db.rules().cfg.map_edge_margin();
         let margin = Fixed::from_bits((buffer + Fixed::from_int(OPEN_SPOT_EDGE_EXTRA)).to_bits() / UNIT * UNIT);
         let start = crate::boundary::keep_on_map(origin, self.bounds, margin);
         let regions = self.regions.iter().enumerate().filter(|(i, _)| !self.region_states.is_removed(*i as u32)).map(|(_, region)| region);
@@ -1573,6 +1589,32 @@ CrewCost = -30
             sim.step(&[use_weapon(source, Target::None)]);
             assert!(sim.units.iter().any(|u| u.def == new), "{profile:?}");
             assert_eq!(sim.economy.crew_of(OWNER), Some(Fixed::from_int(want)), "{profile:?}");
+        }
+    }
+
+    /// A replacement costs its team the authored resources times the team's cost factor, not truncated, and the 3.x
+    /// hook's required amounts take it too (read from the hooks, static).
+    #[test]
+    fn a_replacement_costs_its_team_the_cost_factor() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4};
+        for (profile, odf, have, left) in [
+            (Fo3, "DilithiumCost = 25\n", 13, Some(0.5)),
+            (FleetOps4, "DilithiumCost = 25\n", 13, Some(0.5)),
+            (Fo4, "DilithiumCost = 25\n", 13, Some(0.5)),
+            // Half a unit of dilithium may miss in the 4.x hooks ([`crate::production::rules::PriceTest::of_weapon`]).
+            (Fo4, "DilithiumCost = 25\n", 12, Some(0.0)),
+            (Fo4, "DilithiumCost = 25\n", 11, None),
+            (Fo3, "requiredDilithium = 25\n", 13, Some(13.0)),
+            (Fo3, "requiredDilithium = 25\n", 12, None),
+        ] {
+            let (mut sim, _, old, new) = fixture_in(Some(profile), &format!("replacementKeepOwner = 1\n{odf}"));
+            sim.economy.set_ai_cost(vec![(OWNER, 0.5f32.to_bits())]);
+            sim.economy.set_stock(OWNER, [Fixed::from_int(have), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]);
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            sim.step(&[]);
+            sim.step(&[use_weapon(source, Target::None)]);
+            assert_eq!(sim.units.iter().any(|u| u.def == new), left.is_some(), "{profile:?} {odf} {have}");
+            assert_eq!(sim.economy.stock_of(OWNER)[0], left.map_or(Fixed::from_int(have), Fixed::from_f64), "{profile:?} {odf} {have}");
         }
     }
 
@@ -2100,14 +2142,15 @@ CrewCost = -30
 
     /// The Fleet Operations hooks' open-spot search first moves its point inside the map edge by
     /// `MAP_EDGE_BUFFER` plus the search's extra margin, in whole units toward zero; the height is
-    /// kept and a point already inside is not moved. Native has no such rule. Before: no profile
+    /// kept and a point already inside is not moved. A header without the entry leaves the
+    /// engine's own margin. Native has no such rule. Before: no profile
     /// moved the point.
     #[test]
     fn the_open_spot_search_starts_inside_the_map_edge() {
         let half = 8192; // `MapDef::empty`
         let at = |x: i32, z: i32| Vec3 { x: Fixed::from_int(x), y: Fixed::from_int(7), z: Fixed::from_int(z) };
         for profile in [sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4, sta_content::Profile::Native] {
-            for (buffer, margin) in [(None, 20), (Some(100.0), 120), (Some(55.5), 75)] {
+            for (buffer, margin) in [(None, 120), (Some(0.0), 20), (Some(55.5), 75)] {
                 // Small enough to stand at the moved point.
                 let (sim, db, _, new) = fixture_class_with(Some(profile), "craft", "", |def| def.launch = Some(clearance(10)));
                 let mut rules = db.rules().clone();
@@ -2124,6 +2167,24 @@ CrewCost = -30
                     let found = sim.open_spot(&db, new, EntityId::NONE, origin);
                     assert_eq!(found, if fo { moved } else { origin }, "{profile:?} {buffer:?} {origin:?}");
                 }
+            }
+        }
+    }
+
+    /// `replacementDontRemoveFootprint`: the ground an `is_starbase` source with `destroyFootprint` would keep blocked is
+    /// free again once its successor stands. Without the key, and for another class, it stays blocked.
+    #[test]
+    fn a_replaced_starbase_leaves_no_footprint_behind_with_the_key() {
+        for profile in HOOKS {
+            for (key, starbase, left) in [("", true, 1), ("replacementDontRemoveFootprint = 1\n", true, 0), ("replacementDontRemoveFootprint = 1\n", false, 1)] {
+                let (mut sim, _, old, _) = fixture_class_with(Some(profile), "starbase", key, |def| {
+                    def.fleet_policy.keep_footprint = def.odf == "replace_base";
+                    def.is_starbase = starbase && def.odf == "replace_base";
+                });
+                let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+                sim.step(&[use_weapon(source, Target::None)]);
+                assert!(sim.unit(source).is_none(), "{profile:?}: replaced");
+                assert_eq!(sim.view().retained_footprints.len(), left, "{profile:?} {key:?} starbase {starbase}");
             }
         }
     }
@@ -2186,7 +2247,8 @@ CrewCost = -30
     fn the_open_spot_search_tests_the_whole_ship() {
         for profile in HOOKS {
             let (sim, db, _, new) = fixture_in(Some(profile), "");
-            let edge = 8192 - 20;
+            // The engine's own `MAP_EDGE_BUFFER` counts without an entry (read from the executable, static).
+            let edge = 8192 - 120;
             let found = sim.open_spot(&db, new, EntityId::NONE, spot(9000, 300));
             assert_eq!(found, spot(edge - 75, 225), "{profile:?}: too wide for the moved point itself");
 
@@ -2954,6 +3016,12 @@ CrewCost = -30
             }).expect("a receipt");
             assert!(out.events.contains(&SimEvent::Replaced { old, new, select: false }), "{profile:?}");
             assert!(!sim.units.contains(old), "gone silently");
+            assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Departed { .. })), "it has a successor");
+            // Something that is no craft takes no link: the old unit departs.
+            let plain = sim.spawn_def(old_def, OWNER, Vec3::from_f32([-120.0, 0.0, 40.0]), HEADING).unwrap();
+            sim.units.get_mut(plain).unwrap().kind = EntityKind::Prop;
+            let unlinked = sim.step(&[script(Edit::ScriptReplace { request: 7, old: plain, odf: new_def })]);
+            assert!(unlinked.events.contains(&SimEvent::Departed { id: plain, how: crate::event::Departure::Replaced }), "{profile:?}");
             assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Destroyed { .. })));
             let unit = sim.units.get(new).unwrap();
             assert_eq!((unit.def, unit.owner, unit.pos), (new_def, OWNER, Vec3::from_f32([120.0, 0.0, -40.0])));
@@ -2964,6 +3032,33 @@ CrewCost = -30
             assert!(!sim.apply_edit(PlayerId::SCRIPT, &Edit::ScriptReplace { request: 6, old, odf: new_def }));
             assert!(!sim.apply_edit(PlayerId::SCRIPT, &Edit::ScriptReplace { request: 6, old: new, odf: ContentKey(9_999) }));
             assert!(!sim.apply_edit(PlayerId::BENCH, &Edit::ScriptReplace { request: 6, old: new, odf: old_def }), "scripts only");
+        }
+    }
+
+    /// A craft that goes on as another keeps the kill it made while its victim still dies: through its replace
+    /// weapon and through a script's replace as through a promotion (STA64's own rule; not measured). Before: only
+    /// the promotion handed it on, and the kill was nobody's.
+    #[test]
+    fn the_successor_takes_the_kill_its_source_made() {
+        use crate::command::Edit;
+        for profile in HOOKS {
+            for way in 0..3 {
+                let (mut sim, db, old, new) = fixture_in(Some(profile), "replacementKeepOwner = 0\n");
+                let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+                let victim = sim.spawn_def(old, OWNER, Vec3::from_f32([400.0, 0.0, 0.0]), HEADING).unwrap();
+                assert!(sim.start_dying(&db, vec![(victim, Some(source))]).is_empty(), "{profile:?}: it has a dying phase");
+                let made = match way {
+                    0 => replace_now(&mut sim, source, new).expect("replaced"),
+                    1 => {
+                        assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::ScriptReplace { request: 5, old: source, odf: new }));
+                        sim.units.iter().find(|u| u.def == new).expect("replaced").id
+                    }
+                    _ => sim.promote_vessel(&db, source, new).expect("promoted"),
+                };
+                assert!(!sim.units.contains(source), "{profile:?}, way {way}: the source is gone");
+                assert!(sim.dying.contains(victim), "{profile:?}, way {way}: still dying");
+                assert!(sim.dying.killed_by(made) && !sim.dying.killed_by(source), "{profile:?}, way {way}");
+            }
         }
     }
 

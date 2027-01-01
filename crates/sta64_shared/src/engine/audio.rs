@@ -24,8 +24,8 @@ pub enum Bus {
 #[derive(Debug, Clone)]
 pub struct PlaySound {
     pub name: String,
-    /// On [`Bus::Voice`]: the event's place, which has its text and its mark on the minimap shown ([`EventShown`]). The
-    /// line itself is heard without a position.
+    /// On [`Bus::Voice`]: the event's place, where its mark is drawn on the minimap ([`EventShown`]). The line itself is
+    /// heard without a position.
     pub at: Option<SimVec3>,
     pub bus: Bus,
     /// The object a positioned sound comes from and moves with; `None` for one that stays where it starts.
@@ -68,10 +68,11 @@ pub struct EventMarker {
     pub color: [f32; 3],
 }
 
-/// An event with a place was admitted (its `TriggerInterval` has passed).
+/// An event was admitted (its `TriggerInterval` has passed).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EventShown {
-    pub at: SimVec3,
+    /// Where it was raised; `None` for one raised at nothing, whose text is shown and whose mark is not.
+    pub at: Option<SimVec3>,
     pub show: EventShow,
 }
 

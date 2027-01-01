@@ -2,6 +2,7 @@
 //! match's views and events, without adding gameplay state or commands.
 
 mod report;
+mod rules;
 mod scoring;
 mod stock;
 #[cfg(test)]
@@ -18,7 +19,8 @@ use crate::shared::ui_profile::UiProfile;
 use crate::ui::SEPARATOR;
 use crate::ui::theme::{ButtonClicked, Theme, disabled_button, kit_button, kit_text};
 use report::{Report, Tab};
-use sta_content::admirals_log::individual::SortKey;
+pub use report::SavedLog;
+use sta_content::admirals_log::individual::{BuildSort, SortKey, scroll_dragged};
 
 const PAGE_ROWS: usize = 8;
 /// The rules file the Armada II family parses for the scoring weights; its own includes bring in the
@@ -39,6 +41,8 @@ pub struct AdmiralsLog {
     current: Option<Report>,
     last: Option<Report>,
     last_campaign: bool,
+    /// The log of the save being loaded, until the match's own log is up.
+    import: Option<SavedLog>,
     dialog: Option<Dialog>,
     /// Each seat slot's economy total from the last log built, kept for the life of the process.
     economy_totals: scoring::Totals,
@@ -54,8 +58,8 @@ struct Dialog {
     status: Option<String>,
     /// The Ships screen's filter button (0 shows every ship).
     filter: usize,
-    /// The Build screen's sort key.
-    sort: SortKey,
+    /// What the Build screen is sorted by, and in which direction.
+    sort: BuildSort,
     /// How far the current individual screen's list is scrolled, in canvas pixels.
     scroll: i32,
 }
@@ -69,11 +73,47 @@ struct ScrollRange { max: i32, view: i32 }
 #[derive(Clone, Copy)]
 enum Step { Line(i32), Page(i32) }
 
+/// The scroll area of the list on screen, in canvas pixels: its height, where the slider stands in it and how tall the
+/// slider is, and how far the list scrolls.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+struct ScrollTrack { height: i32, tab_top: i32, tab_height: i32, max: i32 }
+
+/// A slider held with the pointer: where in the scroll area it was taken, in canvas pixels from the area's top, and
+/// how far the list was scrolled then.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Grab { at: f32, scroll: i32 }
+
+/// One frame of dragging the slider. `pointer` is where the pointer is in the scroll area, from its centre in units
+/// of its size; `None` when it is not known. Returns the grab to keep and the list's new scroll offset, if it changes.
+/// The slider is taken by a press on it and follows the pointer only while the pointer is on the scroll area (read
+/// from the executable, static); it is let go when the button is.
+fn drag(grab: Option<Grab>, held: bool, pressed_now: bool, pointer: Option<Vec2>, track: &ScrollTrack, scroll: i32) -> (Option<Grab>, Option<i32>) {
+    if !held { return (None, None); }
+    let Some(pointer) = pointer.filter(|p| p.x.abs() <= 0.5 && p.y.abs() <= 0.5) else { return (grab, None) };
+    let at = (pointer.y + 0.5) * track.height as f32;
+    match grab {
+        None => {
+            let on_slider = at >= track.tab_top as f32 && at <= (track.tab_top + track.tab_height) as f32;
+            ((pressed_now && on_slider).then_some(Grab { at, scroll }), None)
+        }
+        Some(taken) => {
+            let to = scroll_dragged(taken.scroll, (at - taken.at) as i32, track.height, track.tab_height, track.max);
+            (grab, (to != scroll).then_some(to))
+        }
+    }
+}
+
 impl AdmiralsLog {
     pub fn is_open(&self) -> bool { self.dialog.is_some() }
     pub(crate) fn has_current(&self) -> bool { self.current.is_some() }
     pub fn has_last(&self) -> bool { self.last.is_some() }
     pub fn has_campaign(&self) -> bool { self.last_campaign && self.last.is_some() }
+
+    /// The running match's log, as a save keeps it. Right after a load, before the log took it in, the loaded one.
+    pub fn saved(&self) -> Option<SavedLog> { self.import.clone().or_else(|| self.current.as_ref().map(Report::save)) }
+
+    /// The match just loaded goes on with `log`.
+    pub fn load(&mut self, log: Option<SavedLog>) { self.import = log; }
 
     pub(crate) fn observe(&mut self, before: &WorldView, after: &WorldView, events: &[SimEvent], content: &ContentDb) {
         if let Some(report) = &mut self.current {
@@ -88,7 +128,7 @@ impl AdmiralsLog {
         };
         if let Some(report) = report {
             report.build(&mut self.economy_totals);
-            self.dialog = Some(Dialog { source, tab: Tab::Score, seat: report.local, page: 0, status: None, filter: 0, sort: SortKey::default(), scroll: 0 });
+            self.dialog = Some(Dialog { source, tab: Tab::Score, seat: report.local, page: 0, status: None, filter: 0, sort: BuildSort::default(), scroll: 0 });
         }
     }
 
@@ -110,6 +150,7 @@ pub fn match_title(link: &SimLink, net: Option<&crate::shared::run::NetSetup>) -
     net.map_or_else(|| "Match".to_owned(), |game| game.map.clone())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn start(
     mut log: ResMut<AdmiralsLog>,
     link: Option<Res<SimLink>>,
@@ -118,6 +159,7 @@ fn start(
     net: Option<Res<crate::shared::run::NetSetup>>,
     editing: Option<Res<crate::shared::run::EditorOpen>>,
     authoring: Option<Res<crate::shared::run::AuthoringRun>>,
+    mission: Option<Res<crate::shared::mission_run::MissionRun>>,
 ) {
     log.dialog = None;
     log.current = None;
@@ -136,6 +178,7 @@ fn start(
     let replay = link.replay();
     let title = match_title(&link, net.as_deref());
     let mut report = Report::new(link.real_curr(), &content.0, title, link.player(), replay, cfg.as_ref());
+    report.campaign = mission.is_some();
     if replay.is_none() && let Some(net) = net {
         // A networked link keeps no replay; the seats' races come from the match setup.
         report.set_races(&net.races);
@@ -159,6 +202,7 @@ fn finish(
     state: Option<Res<State<AppState>>>,
 ) {
     log.dialog = None;
+    log.import = None;
     let (Some(mut report), Some(link), Some(content)) = (log.current.take(), link, content) else { return; };
     if skips_log(mission.as_deref(), loading.is_some()) { return; }
     report.refresh(link.real_curr(), &content.0, true);
@@ -224,7 +268,7 @@ fn input(
             Action::Tab(tab) => { dialog.tab = tab; dialog.page = 0; dialog.scroll = 0; }
             Action::Seat(seat) => { dialog.seat = seat; dialog.page = 0; dialog.scroll = 0; }
             Action::Filter(filter) => { dialog.filter = filter; dialog.scroll = 0; }
-            Action::Sort(sort) => { dialog.sort = sort; dialog.scroll = 0; }
+            Action::Sort(key) => { dialog.sort = dialog.sort.pressed(key); dialog.scroll = 0; }
             Action::Scroll(step) => {
                 let delta = match step {
                     Step::Line(n) => n * sta_content::admirals_log::individual::LINE_HEIGHT,
@@ -242,6 +286,26 @@ fn input(
             Action::Done => log.dialog = None,
         }
     }
+}
+
+/// Moves the list with the slider while it is held.
+fn drag_slider(
+    mut log: ResMut<AdmiralsLog>,
+    mouse: Option<Res<ButtonInput<MouseButton>>>,
+    tracks: Query<(&ScrollTrack, &bevy::ui::RelativeCursorPosition)>,
+    mut grab: Local<Option<Grab>>,
+) {
+    let Some(mouse) = mouse else { return };
+    let Some(scroll) = log.dialog.as_ref().map(|d| d.scroll) else { *grab = None; return };
+    // The list is drawn anew after every step, and its new scroll area knows the pointer a frame later: the grab stays.
+    let Some((track, pointer)) = tracks.iter().next() else {
+        if !mouse.pressed(MouseButton::Left) { *grab = None; }
+        return;
+    };
+    let (kept, to) = drag(*grab, mouse.pressed(MouseButton::Left), mouse.just_pressed(MouseButton::Left), pointer.normalized, track, scroll);
+    *grab = kept;
+    // Only a step writes to the log: every write draws the dialog anew.
+    if let Some(to) = to && let Some(dialog) = log.dialog.as_mut() { dialog.scroll = to; }
 }
 
 fn export(report: &Report) -> std::io::Result<std::path::PathBuf> {
@@ -391,6 +455,15 @@ fn forget_art(mounted: Option<Res<crate::shared::mounted::Mounted>>, mut art: Re
 
 /// The log follows every tick the link ran this frame.
 fn follow_ticks(mut ticks: ResMut<SteppedTicks>, mut log: ResMut<AdmiralsLog>, content: Option<Res<ContentRes>>) {
+    if log.import.is_some() && log.has_current() && let Some(content) = &content {
+        let log = &mut *log;
+        if let (Some(saved), Some(report)) = (log.import.take(), &mut log.current) {
+            report.restore(&saved, &content.0);
+            // Ticks of the world the save replaced.
+            let first = ticks.0.iter().position(|t| t.before.tick == report.tick).unwrap_or(ticks.0.len());
+            ticks.0.drain(..first);
+        }
+    }
     if ticks.0.is_empty() {
         return;
     }
@@ -418,6 +491,7 @@ impl Plugin for AdmiralsLogPlugin {
             .add_systems(Update, follow_ticks.in_set(GameSet::SimLink).after(StepSim))
             // On Escape the pause menu must see that its overlay still owns the key.
             .add_systems(Update, input.in_set(GameSet::Ui).in_set(crate::app::UiStep::MatchLog))
+            .add_systems(Update, drag_slider.in_set(GameSet::Ui).after(input).before(draw))
             .add_systems(Update, draw.in_set(GameSet::Ui).after(input));
     }
 }

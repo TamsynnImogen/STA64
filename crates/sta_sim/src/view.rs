@@ -178,6 +178,11 @@ pub struct WorldView {
     /// ascending id. Other warp moves are not in it. Derived; no state of its own.
     #[serde(default)]
     pub ai_retreating: Vec<EntityId>,
+    /// Craft of computer sides that carry the mark of a repair trip they left for by themselves
+    /// ([`crate::repair::Repairs::trip_marked`]), ascending id: a computer player gives them no new goal. Copied from
+    /// the simulation's state each tick.
+    #[serde(default)]
+    pub trip_marked: Vec<EntityId>,
     /// Craft that take an order to a repair yard: they can get there and need something a yard repairs. Ascending id.
     /// Derived; no state of its own.
     #[serde(default)]
@@ -190,8 +195,9 @@ pub struct WorldView {
     /// Craft a yard is taking apart, from the moment the yard starts, ascending id. Derived; no state of its own.
     #[serde(default)]
     pub recycled_at_yard: Vec<EntityId>,
-    /// Craft a weapon enhancer or a sensor scrambler aura reaches this tick, ascending by craft then kind: the wave
-    /// lights the renderer draws on their hulls. Derived from the special-weapon effects; presentation only.
+    /// Craft a weapon enhancer or a sensor scrambler aura reaches this tick, objects whose own speed boost runs and
+    /// craft a psionic insanity holds, ascending by unit then kind: the wave lights the renderer draws on their hulls.
+    /// Derived from the special-weapon effects; presentation only.
     #[serde(default)]
     pub aura_rows: Vec<AuraRow>,
     /// The effects that show an icon in a Fleet Operations single-unit display's effect bar, in effect order: ascending
@@ -268,6 +274,16 @@ pub struct ProducerRow {
     pub building: Option<[u64; 2]>,
     /// Where its new craft go: the rally point set on it (an entity rally at that entity's position).
     pub rally: Option<Vec3>,
+    /// A yard or trading station: where its craft go while no rally point is set on it.
+    #[serde(default)]
+    pub default_rally: Option<Vec3>,
+    /// The unit it last finished, while that is in the match.
+    #[serde(default)]
+    pub last_built: Option<EntityId>,
+    /// The ticks its last build had left when it was stopped; zero once the next one starts, and
+    /// after a build that was finished.
+    #[serde(default)]
+    pub time_left: u64,
     /// The site a construction rig is welding.
     pub welding: Option<EntityId>,
     /// Its research pods, by slot.
@@ -280,7 +296,7 @@ pub struct ProducerRow {
     #[serde(default)]
     pub dock_line: Vec<EntityId>,
     /// The phase of the trader at its trade berth: 0 none or just docked, 1 loading, 2 unloading,
-    /// 3 leaving (the Roots loader's `TradingStation.DockingState`).
+    /// 3 in the one tick its visit ends (the Roots loader's `TradingStation.DockingState`).
     #[serde(default)]
     pub docking_state: u8,
     /// The Ferengi trader on its way to or trading at this station.
@@ -674,6 +690,17 @@ impl WorldView {
         self.attrs.special_forces.binary_search(&id).is_ok()
     }
 
+    /// Whether the craft has something to do: it is under way, attacks, repairs or is repaired, or colonises a planet.
+    pub fn is_busy(&self, id: EntityId) -> bool {
+        let attrs = &self.attrs;
+        attrs.under_way.binary_search(&id).is_ok()
+            || attrs.order_rows.binary_search_by_key(&id, |row| row.unit).is_ok_and(|i| {
+                let row = &attrs.order_rows[i];
+                row.attack.is_some() || row.repair != crate::attrs::RepairJob::None
+            })
+            || self.mission_cargo.colony_ship(id).is_some()
+    }
+
     /// Whether the craft is currently queued for or undergoing yard repair (derived from `attrs.order_rows`).
     pub fn is_getting_repaired(&self, id: EntityId) -> bool {
         self.attrs
@@ -681,6 +708,11 @@ impl WorldView {
             .binary_search_by_key(&id, |r| r.unit)
             .ok()
             .is_some_and(|i| self.attrs.order_rows[i].repair == crate::attrs::RepairJob::GettingRepaired)
+    }
+
+    /// Whether the craft carries the mark of a repair trip ([`WorldView::trip_marked`]).
+    pub fn is_trip_marked(&self, id: EntityId) -> bool {
+        self.trip_marked.binary_search(&id).is_ok()
     }
 
     /// Whether the craft is currently queued for yard repair or executing an AI retreat warp.
@@ -700,6 +732,18 @@ impl WorldView {
         }
         let (unit, handicap) = (r.unit_cost.map_or(1.0, f32::from_bits), r.factor.map_or(1.0, f32::from_bits));
         scaled.into_iter().map(|c| crate::ai_handicap::scale_cost(c, unit, handicap)).collect()
+    }
+
+    /// The most of stock slot `slot` the team of `player` can hold:
+    /// [`Economy::store_cap`](crate::economy::Economy::store_cap) as the view carries it. `None`: no maximum.
+    pub fn store_cap(&self, db: &sta_content::ContentDb, player: PlayerId, slot: usize) -> Option<Fixed> {
+        crate::economy::store_cap_of(db, slot, || self.attrs.seats.iter().find(|seat| seat.player == player).and_then(|seat| seat.dilithium_cap))
+    }
+
+    /// Whether `player`'s builds take crew from the team:
+    /// [`Economy::uses_crew`](crate::economy::Economy::uses_crew) as the view carries it.
+    pub fn uses_crew(&self, player: PlayerId) -> bool {
+        !self.cost_rules.binary_search_by_key(&player, |r| r.player).is_ok_and(|i| self.cost_rules[i].crew_free)
     }
 
     pub fn player(&self, id: PlayerId) -> Option<&PlayerView> {
@@ -762,17 +806,21 @@ pub struct EffectBarRow {
     pub ticks_left: Option<Tick>,
 }
 
-/// Which aura reaches a craft, for its wave light ([`WorldView::aura_rows`]).
+/// Which aura or effect a craft carries, for its wave light ([`WorldView::aura_rows`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum AuraKind {
     /// A weapon enhancer (`affectorType` 1).
     Weapons,
     /// A sensor scrambler (`affectorType` 2).
     Sensors,
+    /// Its own speed boost (a station's too).
+    Speed,
+    /// A psionic insanity that holds it.
+    Insanity,
 }
 
-/// One craft an aura reaches: the craft, the aura's kind and the weapon that casts it (the first one, when several
-/// of a kind reach the craft).
+/// One craft an aura reaches or an effect holds: the craft, the kind and the weapon that casts it (the first one, when
+/// several of a kind reach the craft).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuraRow {
     pub unit: EntityId,
@@ -854,6 +902,9 @@ pub struct CostRule {
     /// The match's unit cost modifier, `f32` bits; `None` for one.
     #[serde(default)]
     pub unit_cost: Option<u32>,
+    /// The seat's race pays no crew for a build ([`WorldView::uses_crew`]).
+    #[serde(default)]
+    pub crew_free: bool,
 }
 
 /// One player.

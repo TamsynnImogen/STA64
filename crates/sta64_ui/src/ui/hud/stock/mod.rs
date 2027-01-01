@@ -13,6 +13,7 @@ mod selection_readouts;
 pub(super) use selection_readouts::update as update_selection_readouts;
 pub(super) use selection_readouts::update_race_icon;
 pub(super) use window::apply_switch as apply_cinematic_switch;
+pub use window::has_switch as has_cinematic_switch;
 pub(super) use info::update_backdrop_fallback;
 pub(super) use info::tint_ammunition;
 pub(super) use info::{magazine_caption, NO_RESOURCE, resource_colour, text as info_text};
@@ -851,7 +852,7 @@ mod capture_tests {
     #[test]
     fn authored_capture_stays_in_trade_menu_and_uses_localized_keys() {
         let mut carrier = sta_content::UnitDef::new("ui_carrier", "craft");
-        carrier.transport.welding_anim_speed = Some(Fixed::ZERO);
+        carrier.transport.assault = true;
         let mut freight = sta_content::UnitDef::new("ui_freight", "cargo_ship");
         freight.trade_cargo_capacity = Some(Fixed::from_int(10));
         let db = Arc::new(sta_content::ContentDb::builder()

@@ -1,7 +1,7 @@
 //! Orders: right click moves the selection to the order point ([`super::where_point`]; Tab held lays a path of
 //! queued moves, Shift queues only where Shift does not lift the point), or attacks an enemy under the cursor;
-//! S (or Space) stops, unless the install's input map gives the stop ([`super::input_map::StopControls`], given by the
-//! HUD's command hotkey table); F1..F3 set the formation. Commands go to [`CommandQueue`]; [`OrderIssued`] says what was
+//! S (or Space) stops, in Armada I and STA64's own content (the Armada II family's stop is a palette command the HUD
+//! gives, `ui::hud::press`); F1..F3 set the formation. Commands go to [`CommandQueue`]; [`OrderIssued`] says what was
 //! asked, for voice acks.
 
 use bevy::prelude::*;
@@ -35,18 +35,25 @@ type OrderPointer<'w> = (
     Option<Res<'w, super::right_drag::OverviewDrag>>,
 );
 
-/// The order point, the waypoint path and the input map's special-weapon controls, double clicks, cancel controls,
-/// the stops left to the HUD's cancel, the input map's stop controls and the keys that press an item.
+/// The order point, the waypoint path, the input map's special-weapon controls, double clicks, the keys that press
+/// an item, and the order rings.
 type OrderPath<'w> = (
     Res<'w, WherePoint>,
     ResMut<'w, WaypointPath>,
     Option<Res<'w, super::input_map::SpecialControls>>,
     Option<Res<'w, super::input_map::DoubleClicks>>,
-    Option<Res<'w, super::input_map::CancelControls>>,
-    Option<ResMut<'w, super::input_map::WithheldStop>>,
-    Option<Res<'w, super::input_map::StopControls>>,
     Option<Res<'w, crate::shared::keys::BuildKeys>>,
+    Option<ResMut<'w, super::where_point::OrderRings>>,
 );
+
+/// Whether the path's "laid" flag falls: the waypoint key went down again, or it is up and was not let go in this
+/// frame. The flag has to outlive the frame of the release, in which the strategic icons ask it (they share the
+/// key's default, Tab), and no longer: with the waypoint key on another key, a later Tab would else find the flag
+/// of an old path and not switch the icons.
+fn laid_flag_falls(bindings: &KeyBindings, keys: &ButtonInput<KeyCode>) -> bool {
+    let key = Action::EnterWaypoint;
+    bindings.just_pressed(key, keys) || (!bindings.pressed(key, keys) && !bindings.keys(key).iter().any(|&k| keys.just_released(k)))
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn order(
@@ -63,12 +70,9 @@ pub(crate) fn order(
     mut queue: ResMut<CommandQueue>,
     mut targets: ResMut<OrderTargets>,
     mut issued: MessageWriter<OrderIssued>,
-    (where_point, mut path, special, doubles, cancel, mut withheld, map_stop, build_keys): OrderPath,
+    (where_point, mut path, special, doubles, build_keys, mut rings): OrderPath,
 ) {
-    if let Some(withheld) = withheld.as_mut().filter(|w| !w.0.is_empty()) {
-        withheld.0.clear();
-    }
-    if bindings.just_pressed(Action::EnterWaypoint, &keys) {
+    if path.laid && laid_flag_falls(&bindings, &keys) {
         path.laid = false;
     }
     // Only own units take orders; an inspected enemy is left alone.
@@ -83,24 +87,16 @@ pub(crate) fn order(
     let profile = content.as_deref().map_or(sta_content::Profile::Native, |c| c.0.profile());
     let no_doubles = super::input_map::DoubleClicks::default();
     let doubles = doubles.as_deref().unwrap_or(&no_doubles);
-    let own_stop = !map_stop.as_deref().is_some_and(|stop| stop.give_stop(&bindings));
     // A key that presses an item of the selected producers gives only that.
     let builds = |a: Action| build_keys.as_deref().is_some_and(|build| build.take(a, &bindings, profile));
-    if own_stop && !builds(Action::Stop) && bindings.game_just_pressed(Action::Stop, profile, &keys) {
-        // A producer whose build the same press cancels takes no stop (`CancelControls`).
-        let cancels = cancel.as_deref().is_some_and(|cancel| cancel.just_pressed(&keys, &buttons, doubles));
-        let (units, building): (Vec<_>, Vec<_>) = own.iter().copied()
-            .partition(|&id| !cancels || withheld.is_none() || crate::ui::hud::cancel::order(link.production(), id).is_none());
-        if let Some(withheld) = withheld.as_mut().filter(|_| !building.is_empty()) {
-            withheld.0 = building;
+    // In the Armada II family the HUD gives the palette's stop command for this key (`ui::hud::press`).
+    let hud_stops = hud.is_some() && super::rules::palette_commands(profile);
+    if !hud_stops && !builds(Action::Stop) && bindings.game_just_pressed(Action::Stop, profile, &keys) {
+        for id in &own {
+            targets.0.remove(id);
         }
-        if !units.is_empty() {
-            for id in &units {
-                targets.0.remove(id);
-            }
-            queue.0.push(CommandKind::Order(Order::Stop { units: units.clone() }));
-            issued.write(OrderIssued { units, kind: OrderKind::Stop, to: None });
-        }
+        queue.0.push(CommandKind::Order(Order::Stop { units: own.clone() }));
+        issued.write(OrderIssued { units: own.clone(), kind: OrderKind::Stop, to: None });
     }
     // The build page owns the function keys: an item's key must not also set a formation.
     let building = hud.as_deref().is_some_and(|hud| hud.page == crate::ui::hud::Page::Build);
@@ -172,6 +168,12 @@ pub(crate) fn order(
     }
     let mut acks = Vec::new();
     ground_order(&ground, to, &mut OrderOut { queue: &mut queue, targets: &mut targets, issued: &mut acks });
+    // A point order without a target that was taken leaves its ring at the point.
+    if let Some(rings) = rings.as_deref_mut()
+        && acks.iter().any(|ack| ack.kind == OrderKind::Move)
+    {
+        rings.add(to);
+    }
     issued.write_batch(acks);
 }
 
@@ -311,7 +313,7 @@ pub(crate) fn ground_order(g: &Ground, to: Vec3, out: &mut OrderOut) {
         }
     }
     let mode = group_move_mode(content, units.len(), mode_flip);
-    let order = if warp { Order::MoveWarp { units: units.clone(), to, queue: shift } } else { Order::Move { units: units.clone(), to, queue: shift, mode } };
+    let order = if warp { Order::MoveWarp { units: units.clone(), to, queue: shift, mode: None } } else { Order::Move { units: units.clone(), to, queue: shift, mode } };
     out.queue.0.push(CommandKind::Order(order));
     out.issued.push(OrderIssued { units, kind: OrderKind::Move, to: Some(to) });
 }
@@ -365,8 +367,8 @@ fn alt_makes_a_warp_move(profile: sta_content::Profile) -> bool {
 /// A right-click on the minimap (`RadarClick`, Secondary, inside the map's rectangle): the same
 /// order a right-click on that ground point would give (no hit-test of a unit's dot: the click
 /// gives the point, never a unit), except that a plain move becomes a warp move unless Alt is
-/// held. Nothing without an own selection, while a placement or an armed pick waits (interim:
-/// armed modes are not aimed from the minimap), or in a cutscene. Grade: the
+/// held. Nothing without an own selection, while a placement or an armed pick waits (the HUD aims
+/// those: `hud::pick::armed_from_minimap`), or in a cutscene. Grade: the
 /// warp move measured once at normal conditions; the Alt case and a short click read from the
 /// executable, static, not measured. What the sim does with the warp move of a craft that cannot
 /// warp, or of a short leg, is the sim's existing warp-move rule (interim, unchanged here).
@@ -582,6 +584,7 @@ mod tests {
         use sta_sim::{TickOutput, WorldSource, WorldView};
         struct Frozen(std::sync::Arc<WorldView>);
         impl WorldSource for Frozen {
+            sta_sim::stateless_source!();
             fn step(&mut self, _: &[Command]) -> TickOutput {
                 TickOutput { view: self.0.clone(), events: vec![] }
             }
@@ -611,6 +614,7 @@ mod tests {
         use sta_sim::{TickOutput, WorldSource, WorldView};
         struct Frozen(std::sync::Arc<WorldView>);
         impl WorldSource for Frozen {
+            sta_sim::stateless_source!();
             fn step(&mut self, _: &[Command]) -> TickOutput { TickOutput { view: self.0.clone(), events: vec![] } }
             fn view(&self) -> std::sync::Arc<WorldView> { self.0.clone() }
         }
@@ -641,6 +645,7 @@ mod tests {
         use sta_sim::{TickOutput, WorldSource, WorldView};
         struct Frozen(std::sync::Arc<WorldView>);
         impl WorldSource for Frozen {
+            sta_sim::stateless_source!();
             fn step(&mut self, _: &[Command]) -> TickOutput {
                 TickOutput { view: self.0.clone(), events: vec![] }
             }
@@ -696,38 +701,6 @@ mod tests {
         let (cmds, msgs) = run(&mut app);
         assert_eq!(cmds, [CommandKind::Order(Order::Stop { units: vec![a] })]);
         assert_eq!(msgs[0].kind, OrderKind::Stop);
-    }
-
-    /// A press that is both STA64's stop key and the palette's cancel key: a producer with a build takes the cancel
-    /// (the HUD gives it) and not the stop, which would drop its whole queue; the rest of the selection stops.
-    #[test]
-    fn a_stop_press_that_is_also_the_cancel_key_leaves_a_builder_to_the_cancel() {
-        use super::super::input_map::{CancelControls, InputMap, WithheldStop};
-        use sta_sim::production::view::{ProductionJobView, ProductionView};
-        let stop = |units: Vec<EntityId>| CommandKind::Order(Order::Stop { units });
-        for (map, builds, selected, stops) in [
-            ("zz_drop {\n+ keyboard S\n}\n", true, 2, 1),
-            ("zz_drop {\n+ keyboard S\n}\n", true, 1, 0),
-            ("zz_drop {\n+ keyboard S\n}\n", false, 2, 2),
-            ("zz_drop {\n+ keyboard C\n}\n", true, 2, 2),
-        ] {
-            let (mut app, [ship, yard, _]) = app();
-            app.insert_resource(CancelControls(InputMap::parse(map).0.controls().to_vec())).init_resource::<WithheldStop>();
-            app.insert_resource(Selection([yard, ship][..selected].to_vec()));
-            let view = app.world().resource::<SimLink>().curr().clone();
-            let job = ProductionJobView { queue_id: Some(sta_sim::command::BuildQueueId(3)), def: sta_content::fake::db().key("fx_cruiser").unwrap(), progress: Fixed::ZERO, paid: true, started: true };
-            let row = ProductionView { builder: yard, jobs: vec![job], site: None, portal: None, research: None, officer_upgrades: None };
-            app.world_mut().resource_mut::<SimLink>().feed_with_production(view, if builds { vec![row] } else { Vec::new() });
-            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyS);
-            let expected: Vec<_> = match stops {
-                0 => vec![],
-                1 => vec![stop(vec![ship])],
-                _ => vec![stop(vec![yard, ship])],
-            };
-            assert_eq!(run(&mut app).0, expected, "{map} builds {builds} selected {selected}");
-            let left = if stops < selected { vec![yard] } else { Vec::new() };
-            assert_eq!(app.world().resource::<WithheldStop>().0, left, "{map} builds {builds}: left to the HUD");
-        }
     }
 
     #[test]
@@ -829,7 +802,7 @@ mod tests {
         let (mut app, [a, ..]) = radar_app();
         let (cmds, msgs) = radar_click(&mut app, Vec2::new(2000.0, -3000.0), SEC, true, &[]);
         let to = SimVec3::from_f32([2000.0, 0.0, -3000.0]);
-        assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a], to, queue: false })]);
+        assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a], to, queue: false, mode: None })]);
         assert_eq!((msgs.len(), msgs[0].kind, &msgs[0].units), (1, OrderKind::Move, &vec![a]));
         assert_eq!(app.world().resource::<OrderTargets>().0.get(&a), Some(&to));
     }
@@ -845,7 +818,7 @@ mod tests {
         let (cmds, _) = radar_click(&mut app, Vec2::new(2000.0, 700.0), SEC, true, &[KeyCode::AltRight]);
         assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a], to: plain, queue: false, mode: None })]);
         let (cmds, msgs) = radar_click(&mut app, Vec2::new(2000.0, 700.0), SEC, true, &[KeyCode::ShiftLeft]);
-        assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a], to, queue: true })]);
+        assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a], to, queue: true, mode: None })]);
         assert_eq!((msgs.len(), msgs[0].kind), (1, OrderKind::Move));
         let (cmds, _) = radar_click(&mut app, Vec2::new(2000.0, 700.0), SEC, true, &[KeyCode::ShiftLeft, KeyCode::AltLeft]);
         assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a], to: plain, queue: true, mode: None })]);
@@ -891,6 +864,7 @@ mod tests {
         use sta_sim::{Fixed, TickOutput, WorldSource, WorldView};
         struct Frozen(std::sync::Arc<WorldView>);
         impl WorldSource for Frozen {
+            sta_sim::stateless_source!();
             fn step(&mut self, _: &[Command]) -> TickOutput {
                 TickOutput { view: self.0.clone(), events: vec![] }
             }
@@ -908,7 +882,7 @@ mod tests {
             app.insert_resource(SimLink::new(Box::new(Frozen(std::sync::Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(0)));
             let to = SimVec3::from_f32([2000.0, 0.0, 700.0]);
             let (cmds, _) = radar_click(&mut app, Vec2::new(2000.0, 700.0), SEC, true, &[]);
-            let want = if warps { Order::MoveWarp { units: vec![a], to, queue: false } } else { Order::Move { units: vec![a], to, queue: false, mode: None } };
+            let want = if warps { Order::MoveWarp { units: vec![a], to, queue: false, mode: None } } else { Order::Move { units: vec![a], to, queue: false, mode: None } };
             assert_eq!(cmds, [CommandKind::Order(want)], "warp speed {speed:?}");
         }
     }
@@ -937,6 +911,7 @@ mod tests {
         use sta_sim::{TickOutput, WorldSource, WorldView};
         struct Frozen(std::sync::Arc<WorldView>);
         impl WorldSource for Frozen {
+            sta_sim::stateless_source!();
             fn step(&mut self, _: &[Command]) -> TickOutput {
                 TickOutput { view: self.0.clone(), events: vec![] }
             }
@@ -961,7 +936,7 @@ mod tests {
             let to = SimVec3::from_f32([2000.0, 0.0, 700.0]);
             let plain = SimVec3::from_f32([2000.0, middle(&app), 700.0]);
             let (cmds, _) = radar_click(&mut app, Vec2::new(2000.0, 700.0), SEC, true, &[]);
-            let want = if offered { Order::MoveWarp { units: vec![a], to, queue: false } } else { Order::Move { units: vec![a], to: plain, queue: false, mode: None } };
+            let want = if offered { Order::MoveWarp { units: vec![a], to, queue: false, mode: None } } else { Order::Move { units: vec![a], to: plain, queue: false, mode: None } };
             assert_eq!(cmds, [CommandKind::Order(want)], "minimap: content {content:?} mission {mission} match option off {match_off}");
             // The main view's Alt click on open ground.
             app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::AltLeft);
@@ -982,6 +957,7 @@ mod tests {
         use sta_sim::{TickOutput, WorldSource, WorldView};
         struct Frozen(std::sync::Arc<WorldView>);
         impl WorldSource for Frozen {
+            sta_sim::stateless_source!();
             fn step(&mut self, _: &[Command]) -> TickOutput {
                 TickOutput { view: self.0.clone(), events: vec![] }
             }
@@ -997,7 +973,7 @@ mod tests {
             let to = SimVec3::from_f32([2000.0, 0.0, 700.0]);
             let plain = SimVec3::from_f32([2000.0, middle(&app), 700.0]);
             let (cmds, _) = radar_click(&mut app, Vec2::new(2000.0, 700.0), SEC, true, &[KeyCode::ShiftLeft]);
-            let want = if warp_on { Order::MoveWarp { units: vec![a], to, queue: true } } else { Order::Move { units: vec![a], to: plain, queue: true, mode: None } };
+            let want = if warp_on { Order::MoveWarp { units: vec![a], to, queue: true, mode: None } } else { Order::Move { units: vec![a], to: plain, queue: true, mode: None } };
             assert_eq!(cmds, [CommandKind::Order(want)], "warp on: {warp_on}");
         }
     }
@@ -1101,13 +1077,13 @@ mod tests {
         app.insert_resource(Selection(vec![a, b]));
         let to = SimVec3::from_f32([1000.0, 0.0, 1000.0]);
         let (cmds, msgs) = radar_click(&mut app, Vec2::new(1000.0, 1000.0), SEC, true, &[]);
-        assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a, b], to, queue: false })]);
+        assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a, b], to, queue: false, mode: None })]);
         assert_eq!((msgs.len(), &msgs[0].units), (1, &vec![a, b]));
         let (cmds, _) = radar_click(&mut app, Vec2::new(1000.0, 1000.0), SEC, true, &[KeyCode::AltLeft]);
         let plain = SimVec3::from_f32([1000.0, middle(&app), 1000.0]);
         assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a, b], to: plain, queue: false, mode: Some(sta_sim::command::MoveMode::Formation) })]);
         let (cmds, _) = radar_click(&mut app, Vec2::new(1000.0, 1000.0), SEC, true, &[KeyCode::ShiftLeft]);
-        assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a, b], to, queue: true })]);
+        assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a, b], to, queue: true, mode: None })]);
     }
 
     /// End to end on the fake sim with authored formation files: the one order of a selection forms a group, and the
@@ -1296,6 +1272,69 @@ mod tests {
         ]);
         assert_eq!(msgs.len(), 1);
         assert!(app.world().resource::<WaypointPath>().points.is_empty());
+    }
+
+    /// The "laid" flag of a path lives through the frame the waypoint key is let go in, for the icon key that asks
+    /// it then, and falls in the next one: also when the waypoint key is not Tab.
+    #[test]
+    fn the_laid_flag_falls_the_frame_after_the_waypoint_key_is_let_go() {
+        let mut bindings = KeyBindings::default();
+        bindings.rebind(Action::EnterWaypoint, KeyCode::KeyX);
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::KeyX);
+        assert!(laid_flag_falls(&bindings, &keys), "the key goes down: an older path's flag falls");
+        keys.clear();
+        assert!(!laid_flag_falls(&bindings, &keys), "held");
+        keys.release(KeyCode::KeyX);
+        assert!(!laid_flag_falls(&bindings, &keys), "the frame of the release");
+        keys.clear();
+        assert!(laid_flag_falls(&bindings, &keys), "the frame after");
+        // Tab is no longer the waypoint key: holding it keeps no flag.
+        keys.press(KeyCode::Tab);
+        assert!(laid_flag_falls(&bindings, &keys));
+
+        // In the order system: laid with the other key, the flag is gone before Tab is touched.
+        let (mut app, _) = app();
+        app.insert_resource(bindings);
+        run(&mut app);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyX);
+        aim_at(&mut app, 100.0, -200.0);
+        click(&mut app, false);
+        assert!(app.world().resource::<WaypointPath>().laid);
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().reset_all();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::KeyX);
+        run(&mut app);
+        assert!(app.world().resource::<WaypointPath>().laid, "the frame of the release keeps it");
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        run(&mut app);
+        assert!(!app.world().resource::<WaypointPath>().laid, "a later Tab finds no flag");
+    }
+
+    /// A move to open ground leaves an order ring at its point; an order on a target leaves none, and neither does a
+    /// point laid for a path.
+    #[test]
+    fn a_move_to_open_ground_leaves_an_order_ring_and_an_order_on_a_target_none() {
+        use super::super::where_point::OrderRings;
+        let (mut app, _) = app();
+        app.init_resource::<OrderRings>();
+        aim_at(&mut app, -500.0, 0.0);
+        let (cmds, _) = click(&mut app, false);
+        assert!(matches!(cmds.as_slice(), [CommandKind::Order(Order::Attack { .. })]), "{cmds:?}");
+        assert!(app.world().resource::<OrderRings>().0.is_empty(), "an attack has a target");
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().reset_all();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Tab);
+        aim_at(&mut app, 100.0, -200.0);
+        click(&mut app, false);
+        assert!(app.world().resource::<OrderRings>().0.is_empty(), "a laid point is no order yet");
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().reset_all();
+        app.world_mut().resource_mut::<WaypointPath>().points.clear();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        aim_at(&mut app, 200.0, -300.0);
+        let (cmds, _) = click(&mut app, false);
+        assert!(matches!(cmds.as_slice(), [CommandKind::Order(Order::Move { .. })]), "{cmds:?}");
+        let at: Vec<Vec3> = app.world().resource::<OrderRings>().0.iter().map(|ring| ring.at).collect();
+        assert_eq!(at, [Vec3::new(200.0, 0.0, 300.0)]);
     }
 
     /// The click's map point comes from the pointer in the square's own coordinates, so it does

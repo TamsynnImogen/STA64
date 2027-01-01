@@ -11,13 +11,18 @@ sources:
   - crates/sta64_render/src/render/fx/mod.rs
   - crates/sta64_render/src/render/fx/repair_sparks.rs
   - crates/sta64_render/src/render/fx/bees.rs
+  - crates/sta64_render/src/render/fx/drones.rs
   - crates/sta64_render/src/render/fx/stock_weld_sparks.rs
   - crates/sta64_render/src/render/construction.rs
+  - crates/sta64_render/src/render/unbuild.rs
   - crates/sta64_render/src/render/fx/stock_shields_down.rs
   - crates/sta64_render/src/render/fx/stock_shield_hits.rs
   - crates/sta64_render/src/render/fx/stock_shield_hits/cap.rs
   - crates/sta64_render/src/render/fx/stock_shield_hits/models.rs
   - crates/sta64_render/src/render/fx/stock_shield_hits/rules.rs
+  - crates/sta64_render/src/render/fx/stock_shots/shield_beams.rs
+  - crates/sta64_render/src/render/fx/stock_shots/geometry.rs
+  - crates/sta64_render/src/render/fx/stock_shots/rules.rs
   - crates/sta_sim/src/combat/ordnance_motion.rs
   - crates/sta64_render/src/render/fx/stock_bubbles.rs
   - crates/sta64_render/src/render/overlays/bubble.rs
@@ -25,6 +30,7 @@ sources:
   - crates/sta64_render/src/render/stock/nebula_light.rs
   - crates/sta64_render/src/render/stock/object_lights.rs
   - crates/sta64_render/src/render/stock/wave_lights.rs
+  - crates/sta64_render/src/render/fx/special_lights.rs
   - crates/sta64_render/src/render/fx/a1.rs
   - crates/sta64_render/src/render/shared_team_colour.rs
   - crates/sta64_render/src/render/fx/scaled_ordnance.rs
@@ -120,12 +126,14 @@ and beam flare keep their own settings. Remount after changing the module select
 
 ### Sparks of damaged systems
 
-A damaged system throws sparks in every game profile. While a system is below its
-full hit points, one spark appears every `<system>SparkTime` seconds at one of that
+A damaged system throws sparks while someone repairs it: the craft's crew, a yard or
+a repair ship. One spark appears every `<system>SparkTime` seconds at one of that
 system's `<system>TargetHardpoints` nodes, picked at random. `<system>` is `engines`,
 `weapons`, `shieldGenerator`, `lifeSupport` or `sensors`. A destroyed system sparks
-too, until it is whole again. A system that is switched off or disabled for a time
-does not, and neither does a craft whose crew has fallen under one.
+too, until it is whole again. A system the crew does not work on draws none: one that
+is held off by a script or for a time by a weapon, any on a craft whose crew has
+fallen under one, and any after a script's `CraftCanRepair(false)`. Under the Native
+profile the crew repairs nothing, so sparks show only at a yard or a repair ship.
 
 ```ini title="mymod_cruiser.odf"
 enginesTargetHardpoints = "sample_engine_left" "sample_engine_right"
@@ -151,14 +159,18 @@ absent, Armada I, Armada II and Fleet Operations look for the default model
 in your mounted content. Native requires an explicit model. Use
 `workerBeeName = "empty"` to hide the model while keeping the welding beam.
 `timeUntilTakeoff`, `timeWelding` and `timeUntilClosure` time the bees' trip,
-and `weldingBeamSprite` and `weldingBeamWidth` their beam.
+and `weldingBeamSprite` and `weldingBeamWidth` their beam. In Armada II and Fleet
+Operations the model's own animation plays only with `animateBees = 1` on the rig.
 
 In the legacy profiles only the construction rig class reads these keys, as in
 the originals: bee keys on an evolver or a shipyard do nothing. A rig that
 leaves a key out gets the engine's own value, so an omitted count still sends
 out a full set of bees. The Native profile draws bees for any class that sets
-`numberOfWorkerBees`, and only then. Drone-type special weapons that name bee
-keys draw no bees in STA64 yet.
+`numberOfWorkerBees`, and only then.
+
+A `drones_weapon` reads `workerBeeName`, `weldingBeamSprite` and
+`weldingBeamWidth` too, with the same defaults, for the drones it sends; see
+[Drones](../../rules/odf/specials/#drones).
 
 ### Build sparks
 
@@ -170,7 +182,19 @@ first, mesh groups and faces in file order), their number growing in proportion
 to the build time until the whole model shows at completion. The build time is
 the build's own, as the producer runs it: the build-time modifier and a computer
 player's handicaps change it. A build shorter
-than the delay grows from its start.
+than the delay grows from its start. The model's own sprites and particle
+emitters come with its first face, those of its running lights when it is done.
+
+In the Armada II family the same picture runs backwards when a unit is recycled
+or a build is cancelled: the model loses its faces evenly, with sparks, until
+nothing is left. Starting from a whole model this takes
+`DECONSTRUCT_PERCENT_TIME` (`RTS_CFG.h`) of the build time; a recycled unit
+follows its own recycling time. When the yard dies, or an unfinished station is
+destroyed, the faces that stand fly apart as hull pieces. The Native profile
+does the same. In Armada I an unfinished model just goes.
+
+An evolver's cocoon fades in at the evolver's size, grows to the size of the new
+unit and breaks into pieces at the end.
 
 In the Stock look each newly revealed face's three edges get a spark, each edge
 of a mesh once, running from its lower-numbered vertex to the other. The built
@@ -197,13 +221,34 @@ unit that sets it is revealed in that many spatial slices along the model's
 longest axis instead, each slice's boundary edges getting the sparks. The Native
 profile uses the slices by default.
 
+### Where a shot ends
+
+In the Armada II and Fleet Operations profiles a pulse, a bolt or a torpedo ends
+where its flight meets the raised shield of its target, and its shield hit and
+explosion stand there, the explosion turned along the flight. Ordnance with
+`ignoreShield = 1` flies on to the hull, as every shot does when the shields are
+down or when it is fired from inside the shield. Such a shot raises its shield
+hit on raised shields whatever the shield absorbed.
+
+A shot that misses its hit roll has no target there. It is aimed one bounding
+radius beside the target, in a random direction across the line of fire, and
+flies straight on until its `lifeSpan` ends (without the key, as far as its
+weapon's range). A beam that misses is drawn along the same line to the weapon's
+range for `BEAM_MISS_LIFETIME` seconds of `RTS_CFG.h`, and is not drawn when the
+header has no such entry. Nothing is hit and no shield or hull effect appears.
+Only a weapon whose own `classLabel` is `cannon` or `launcher` (under the Fleet
+Operations hooks `cannonimp` too) fires anything on a miss; a miss of any other
+weapon class costs its energy, plays its sound and reloads, and no shot is drawn.
+Armada I's rule is not read yet: there a miss is still drawn into the target.
+
 ### Colour and animation of a shield hit
 
 In the Armada II and Fleet Operations profiles a shield hit is drawn with its texture's stored
 colour numbers doubled and tinted from green (full shields) to red (empty),
 clamped at full: a texel stored as 64 shows as 128. The shields-down model and
-the special weapons' shield bubbles are doubled the same way, untinted. Armada I's brightness is not measured yet and is
-drawn dimmer. In the
+the special weapons' shield bubbles are doubled the same way, untinted, and so is a shockwave ring, which is built
+the same way. Armada I's brightness is not measured yet and is
+drawn dimmer; its shockwave ring keeps the stored colour. In the
 Fleet Operations profiles (FO 3.x, FO 4 and Roots) the texture animation of each
 hit starts at its first cell when the shot lands; in Armada I and Armada II all
 hits show the same cell of one running animation.
@@ -391,9 +436,17 @@ frame, and uses `Radius` as a beam's full width, as for a phaser:
 - **Beams while the toggled special runs** (the accelerator cannon, the energy-shield converter, shield inversion):
   `lifeSpan` plays no part.
   - The energy-shield converter is coloured from its target's shields: green at full, red at none.
-  - Shield inversion is coloured from the firing ship's own shields. It runs from the
-    firing hardpoint to the target's shield shape, whatever the target's shields or the
-    ordnance's `ignoreShield`.
+  - Shield inversion is coloured from the firing ship's own shields.
+  - Both run from the firing hardpoint to the target's shield shape, whatever the
+    target's shields or the ordnance's `ignoreShield`.
+  - Both keep shield effects at their ends for as long as the beam stands, turning with it
+    and coloured from the shields of the ship they are on. The converter shows the
+    `ShieldAdd` type on its target. Shield inversion shows `ShieldSub` on its target and
+    `ShieldAdd` on the firing ship, unless its ordnance has `ignoreShield` or the target's
+    shields are at zero when it starts.
+  - In Roots `ignoreShield` also takes the effect away from the converter, and a `damageBase`
+    other than zero on shield inversion's ordnance shows the plain shield hit on the
+    target. It does no damage.
 - **Pulse streaks** (the repulsion field, the ion storm and the nebula flux shots): drawn as a pulse phaser's
   shot, `Length` long.
 - **A sprite in flight** (the computer override shot): a camera-facing square of half size `Radius`.
@@ -557,7 +610,8 @@ otherwise the plain hit (the original games fail there). The Native profile
 compares the name exactly.
 
 A shipyard whose ODF sets `buildAnimation = 1` moves its whole model with its
-building. In Armada II and Fleet Operations the model goes to its last key while
+building. Without the key the model keeps still while the yard builds (the Native
+profile plays it anyway). In Armada II and Fleet Operations the model goes to its last key while
 the yard is idle and back to its first while it builds. A craft it has just built
 holds the model where it is until the craft has left the yard. Each change
 starts the play again from its own end. A starbase that sets the key does the
@@ -577,11 +631,15 @@ Stock look follows in flight (most Armada I special weapons) carries
 it too, and so do a black hole creator and a flux wave while their models are
 drawn, a Fleet Operations hook torpedo (`unitorpedo`) in the Stock look, and
 (Armada II and Fleet Operations) a repulsion field's shot (`rfield`), which
-flies as a pulse streak and lights from its head. Mines, the nebula creator, the
-repulsion wave and the other Fleet Operations hook classes' ordnance do not
-light yet. Stock Armada II shows ordnance lights only at its higher graphics
+flies as a pulse streak and lights from its head. A psionic disruption and a
+clairvoyant link light from the firing hardpoint for as long as they run, also
+after their beam is gone. A repulsion wave lights from where it was fired for
+its ordnance's `lifeSpan`, and a nebula creator from the middle of its cloud
+while the cloud stands. A gravity mine does not light yet in the Fleet
+Operations games. Stock Armada II shows ordnance lights only at its higher graphics
 detail levels (a fresh profile has none); the Fleet Operations games start at
-the highest level, so their shots light by default. STA64 always lights them.
+the highest level, so their shots light by default. STA64 always lights them
+(an accepted difference).
 
 Under the Fleet Operations profiles (and Native) any other object that sets
 `lightColor` carries the same light, in that colour, at its centre, for example
@@ -595,9 +653,9 @@ lightFalloffRange = 20.0
 ```
 
 Write the colour from 0 to 1, as stock data does; a larger number saturates the
-lit colour. At most sixteen point lights (nebulae, shots and objects together,
-the nearest to the camera) light the hulls at once, so in a fight with many lit
-shots a nebula's light can drop out for a while.
+lit colour. Every light that reaches a hull lights it, wherever the camera
+stands. Up to 512 lights (nebulae, objects and shots together) in view at once
+count, and up to 32 at any one place; beyond that the last shots light nothing.
 
 ### Aura wave lights
 
@@ -611,6 +669,12 @@ craft. The enhancer's colour is its weapon ODF's `cycleColorRed`,
 but, as in the original, the first enhanced craft drawn fixes the colour for the
 rest of the program's run: a second enhancer with another colour shows the first
 one. The scrambler's colour is fixed. Armada I has neither.
+
+Three more bands have a fixed shape and colour: on a ship or station whose own
+speed boost runs, on a craft a psionic insanity holds, and on a craft whose cloak
+an ally's cloak enhancer strengthens. All of them add up. The bands run on real
+time: they keep moving while the game is paused, and the game speed does not
+change their pace.
 
 ```ini title="mymod_booster.odf"
 cycleColorRed = 0.3
@@ -737,6 +801,28 @@ eye offset are the model's bounding sphere radius after `scaleSOD` — counting
 every mesh vertex, every sprite node's quad corners (billboard and oriented)
 and every cloud emitter's box — and the square is centred at the object's place
 plus that sphere's centre, unrotated.
+
+### Chant glow
+
+In the Stock look, a ship or station held by a chant (an ordnance of class
+`deathchant`) glows in every original game, at the size and place of the
+transport glow. The engine takes the picture and its colour from one fixed
+`@sprite_node` of the sprite tables. A mod that defines that node again changes
+the glow for every chant, and a black node shows none.
+
+In Roots a single ordnance leaves its glow out with `turnModifier` at exactly
+99; the key does nothing else, there or in any other game:
+
+```ini
+classLabel = "deathchant"
+specialValue = 12       // seconds the chant holds
+DamageModifier = 1.2
+turnModifier = 99.0     // Roots: no glow
+```
+
+An object has one such glow at a time. The first chant or transport to start
+lights it, and the end of any chant on the object puts it out, also while
+another chant still runs.
 
 ## Reference
 

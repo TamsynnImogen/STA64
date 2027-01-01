@@ -184,9 +184,10 @@ fn existing_order_tags_and_payload_field_order_are_frozen() {
         Order::MoveWarp {
             units: vec![id],
             to: point(13, 14),
-            queue: false
+            queue: false,
+            mode: None,
         },
-        (vec![id], point(13, 14), false)
+        (vec![id], point(13, 14), false, None::<sta_sim::command::MoveMode>)
     );
 }
 
