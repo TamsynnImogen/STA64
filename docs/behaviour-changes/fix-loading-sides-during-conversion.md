@@ -1,4 +1,4 @@
-# PR #0000: The loading picture's sky shows from the first frame while a mission is prepared
+# PR #3025: The loading picture's sky shows from the first frame while a mission is prepared
 
 Evidence grade: none needed for a rule of the originals; the sides are those the loading screen already has
 once the load itself runs.
