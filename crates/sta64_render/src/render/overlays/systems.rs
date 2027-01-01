@@ -195,7 +195,7 @@ fn row_rects(b: Rect, window_height: f32, style: &SystemIconStyle) -> [Rect; COU
 }
 
 /// The table entry of icon `index` under the sprite key `key`: the numbered entry, and for the first one a bare entry too.
-pub fn icon_entry<'a>(table: &'a sta_assets::a2fmt::spr::SpriteTable, key: &str, index: usize) -> Option<&'a sta_assets::a2fmt::spr::Sprite> {
+pub fn icon_entry<'a>(table: &'a gui_sprites::InterfaceTables, key: &str, index: usize) -> Option<&'a sta_assets::a2fmt::spr::Sprite> {
     table.sprite(&format!("{key}.{index}")).or_else(|| (index == 0).then(|| table.sprite(key)).flatten())
 }
 
@@ -208,6 +208,8 @@ pub struct SystemArt {
     tried_for_mount: bool,
     /// The sprite key the faces were looked up by.
     sprite: String,
+    /// The race's table the art was looked up with ([`gui_sprites::skin_path`]): another one reads again.
+    table: Option<String>,
 }
 
 impl SystemArt {
@@ -222,20 +224,21 @@ impl SystemArt {
     }
 }
 
-pub(super) fn load_art(mut art: ResMut<SystemArt>, style: Res<SystemIconStyle>, profile: Option<Res<UiProfile>>, mounted: Option<Res<Mounted>>) {
+pub(super) fn load_art(mut art: ResMut<SystemArt>, style: Res<SystemIconStyle>, profile: Option<Res<UiProfile>>, mounted: Option<Res<Mounted>>, skin: Option<Res<gui_sprites::GuiSkin>>) {
     let Some(mounted) = mounted.filter(|_| bars_look(profile.as_deref())) else {
         if art.tried_for_mount {
             *art = SystemArt::default();
         }
         return;
     };
-    if art.tried_for_mount && !mounted.is_changed() && art.sprite == style.sprite {
+    let path = gui_sprites::skin_path(skin.as_deref());
+    if art.tried_for_mount && !mounted.is_changed() && art.sprite == style.sprite && art.table == path {
         return;
     }
-    let table = gui_sprites::read_table(&mounted.0, "sprites/gui_global.spr");
+    let table = gui_sprites::InterfaceTables::read(&mounted.0, path.as_deref());
     let mut cache = GuiSprites::default();
     let faces = std::array::from_fn(|i| Face::of(icon_entry(&table, &style.sprite, i)?, &mounted.0, &mut cache));
-    *art = SystemArt { faces, painted: HashMap::new(), tried_for_mount: true, sprite: style.sprite.clone() };
+    *art = SystemArt { faces, painted: HashMap::new(), tried_for_mount: true, sprite: style.sprite.clone(), table: path };
 }
 
 /// One icon's node: `place` 0 to 4 in the unit's row.

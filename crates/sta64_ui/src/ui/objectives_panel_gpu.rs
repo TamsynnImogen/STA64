@@ -57,7 +57,7 @@ fn the_installed_games_cfg_and_sprites_give_the_panel_art_where_the_rule_is_esta
             let gui = crate::ui::hud::gui_sheet::gui_layout(&vfs, cfg).unwrap_or_else(|| panic!("{label}: {cfg} missing"));
             let mut images = Assets::<Image>::default();
             let mut cache = GuiSprites::default();
-            let art = load_art(&gui, &vfs, &mut images, &mut cache);
+            let art = load_art(&gui, &vfs, None, &mut images, &mut cache);
             match (expect, art) {
                 (true, Ok(a)) => {
                     assert!(!a.pieces.is_empty(), "{label} {cfg}");

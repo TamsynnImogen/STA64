@@ -5,7 +5,7 @@ use std::sync::Arc;
 use bevy::image::CompressedImageFormats;
 use bevy::picking::Pickable;
 use bevy::prelude::*;
-use sta_assets::a2fmt::spr::{Animation, Skip, SpriteTable};
+use sta_assets::a2fmt::spr::{Animation, Skip};
 use sta_assets::spr_anim::{self, SpriteBlend};
 
 use super::{BridgeState, GuiImageSampling, GuiSprites, SceneFit, WINDOW_KEY, absolute, gui_sprites};
@@ -18,7 +18,7 @@ use crate::ui::radar_layers::AdditiveImage;
 #[derive(Debug)]
 pub(super) struct Layer {
     destination: [f32; 4],
-    image: Handle<Image>,
+    pub(super) image: Handle<Image>,
     crop: Rect,
     size: Vec2,
     additive: bool,
@@ -28,7 +28,7 @@ pub(super) struct Layer {
 pub(super) fn load(
     prefix: &str,
     layout: &StockLayout,
-    table: &SpriteTable,
+    table: &gui_sprites::InterfaceTables,
     vfs: &sta_vfs::Vfs,
     images: &mut Assets<Image>,
     cache: &mut GuiSprites,
@@ -47,7 +47,12 @@ pub(super) fn load(
             if !additive && !matches!(sprite.skip, Skip::Colour(_)) {
                 sprite.skip = Skip::Colour(WINDOW_KEY);
             }
-            let (image, size) = gui_sprites::page(&sprite, GuiImageSampling::Nearest, vfs, cache, images, CompressedImageFormats::empty())?;
+            // An added layer has no alpha to settle; the others take theirs as the frame does.
+            let (image, size) = if additive {
+                gui_sprites::page(&sprite, GuiImageSampling::Nearest, vfs, cache, images, CompressedImageFormats::empty())?
+            } else {
+                gui_sprites::interface_page(&sprite, GuiImageSampling::Nearest, vfs, cache, images, CompressedImageFormats::empty())?
+            };
             let crop = gui_sprites::crop(&sprite, size)?;
             let animations = sprite.anims.iter().filter_map(|id| table.animation(id).cloned()).collect();
             Some(Arc::new(Layer {
@@ -194,7 +199,7 @@ mod tests {
         let mut images = Assets::default();
         let mut cache = GuiSprites::default();
         for (prefix, animated) in [("d_", 6), ("f_", 4), ("k_", 4), ("r_", 4), ("b_", 7)] {
-            let art = super::super::load_art(prefix, Some(&gui), &vfs, &mut images, &mut cache).unwrap();
+            let art = super::super::load_art(prefix, Some(&gui), &vfs, None, &mut images, &mut cache).unwrap();
             let playing: Vec<_> = art.layers.iter().filter(|l| !l.animations.is_empty()).collect();
             assert_eq!(playing.len(), animated, "{prefix}");
             for layer in playing {

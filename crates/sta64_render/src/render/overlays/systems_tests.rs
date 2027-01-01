@@ -240,7 +240,7 @@ fn install_every_system_icon_has_its_table_entry() {
         return;
     };
     let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), None).unwrap();
-    let table = gui_sprites::read_table(&vfs, "sprites/gui_global.spr");
+    let table = gui_sprites::InterfaceTables::read(&vfs, None);
     let found = (0..COUNT).filter(|&i| icon_entry(&table, SPRITE, i).is_some()).count();
     assert_eq!(found, COUNT, "an entry for every system");
 }

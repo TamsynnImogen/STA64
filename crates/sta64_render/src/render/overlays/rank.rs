@@ -47,27 +47,30 @@ const RANKS: i32 = 32;
 pub struct RankArt {
     icons: BTreeMap<i32, Handle<Image>>,
     tried_for_mount: bool,
+    /// The race's table the art was looked up with ([`gui_sprites::skin_path`]): another one reads again.
+    table: Option<String>,
 }
 
 #[cfg(test)]
 impl RankArt {
     /// Art with a picture for each of these ranks.
     pub(super) fn for_test(ranks: &[i32]) -> Self {
-        RankArt { icons: ranks.iter().map(|&n| (n, Handle::default())).collect(), tried_for_mount: true }
+        RankArt { icons: ranks.iter().map(|&n| (n, Handle::default())).collect(), tried_for_mount: true, table: None }
     }
 }
 
-pub(super) fn load_art(mut art: ResMut<RankArt>, profile: Option<Res<UiProfile>>, mounted: Option<Res<Mounted>>, images: Option<ResMut<Assets<Image>>>) {
+pub(super) fn load_art(mut art: ResMut<RankArt>, profile: Option<Res<UiProfile>>, mounted: Option<Res<Mounted>>, images: Option<ResMut<Assets<Image>>>, skin: Option<Res<gui_sprites::GuiSkin>>) {
     let (Some(mounted), Some(mut images)) = (mounted.filter(|_| fleet_ops_look(profile.as_deref())), images) else {
         if art.tried_for_mount {
             *art = RankArt::default();
         }
         return;
     };
-    if art.tried_for_mount && !mounted.is_changed() {
+    let path = gui_sprites::skin_path(skin.as_deref());
+    if art.tried_for_mount && !mounted.is_changed() && art.table == path {
         return;
     }
-    let table = gui_sprites::read_table(&mounted.0, "sprites/gui_global.spr");
+    let table = gui_sprites::InterfaceTables::read(&mounted.0, path.as_deref());
     let mut cache = GuiSprites::default();
     let icons = (1..=RANKS)
         .filter_map(|n| {
@@ -75,7 +78,7 @@ pub(super) fn load_art(mut art: ResMut<RankArt>, profile: Option<Res<UiProfile>>
             Some((n, images.add(gui_sprites::face_image(pixels, w, h, GuiImageSampling::Linear))))
         })
         .collect();
-    *art = RankArt { icons, tried_for_mount: true };
+    *art = RankArt { icons, tried_for_mount: true, table: path };
 }
 
 /// The rank icon of a unit.

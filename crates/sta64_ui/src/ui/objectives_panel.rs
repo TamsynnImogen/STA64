@@ -114,10 +114,12 @@ impl ObjectivesArt {
         &mut self,
         gui: Option<&sta_content::GuiLayout>,
         vfs: Option<&sta_vfs::Vfs>,
+        race: Option<&str>,
         images: &mut Assets<Image>,
     ) -> Option<Arc<Art>> {
         if let Some(g) = gui {
-            let sig = signature(g);
+            // The race's table is part of what was read: another race reads again.
+            let sig = format!("{} {race:?}", signature(g));
             if self.sig.as_deref() != Some(&sig) {
                 self.sig = Some(sig);
                 self.loaded = None;
@@ -125,7 +127,7 @@ impl ObjectivesArt {
         }
         if self.loaded.is_none() {
             let result = match (gui, vfs) {
-                (Some(g), Some(v)) => load_art(g, v, images, &mut self.cache),
+                (Some(g), Some(v)) => load_art(g, v, race, images, &mut self.cache),
                 _ => Err(ArtError { transient: true, why: "no install or gui cfg yet".to_owned() }),
             };
             match result {
@@ -154,20 +156,22 @@ fn signature(gui: &sta_content::GuiLayout) -> String {
 }
 
 /// Every `objectivesBackgroundPanel_<n>` piece of the cfg cropped from its sprite `objectives_panel.<n>`
-/// (the name the cfg's `objectivesBackgroundPanel` gives) in `gui_global.spr`.
-pub(crate) fn load_art(gui: &sta_content::GuiLayout, vfs: &sta_vfs::Vfs, images: &mut Assets<Image>, cache: &mut GuiSprites) -> Result<Art, ArtError> {
+/// (the name the cfg's `objectivesBackgroundPanel` gives) in the interface's list: the table `race` (the local
+/// race's, a path in the mount) first, then `gui_global.spr`. Each piece takes its alpha as its material does in the
+/// mounted game ([`gui_sprites::interface_alpha`]).
+pub(crate) fn load_art(gui: &sta_content::GuiLayout, vfs: &sta_vfs::Vfs, race: Option<&str>, images: &mut Assets<Image>, cache: &mut GuiSprites) -> Result<Art, ArtError> {
     let canvas = canvas_of(Some(gui));
     let stock = StockLayout::new(gui, Vec2::new(canvas.0, canvas.1));
     let pieces = stock.pieces("objectivesBackgroundPanel");
     if pieces.is_empty() {
         return Err(ArtError::data("the gui cfg has no `objectivesBackgroundPanel` pieces"));
     }
-    let table = gui_sprites::read_table(vfs, "sprites/gui_global.spr");
+    let table = gui_sprites::InterfaceTables::read(vfs, race);
     let mut out = Vec::new();
     for piece in pieces {
         let name = format!("{}.{}", piece.name, piece.frame);
         let sprite = table.sprite(&name).ok_or_else(|| ArtError::data(format!("sprite `{name}` is not in gui_global.spr")))?;
-        let (handle, size) = gui_sprites::page(sprite, GuiImageSampling::Nearest, vfs, cache, images, CompressedImageFormats::empty())
+        let (handle, size) = gui_sprites::interface_page(sprite, GuiImageSampling::Nearest, vfs, cache, images, CompressedImageFormats::empty())
             .ok_or_else(|| ArtError::data(format!("texture of `{name}` is missing")))?;
         let crop = gui_sprites::crop(sprite, size).ok_or_else(|| ArtError::data(format!("sprite `{name}` has no usable rectangle")))?;
         out.push(ArtPiece { frame: piece.frame, rect: [piece.rect.x, piece.rect.y, piece.rect.w, piece.rect.h], image: handle, crop });
@@ -324,7 +328,8 @@ objectivesHeaderInformationArea = 20 200 600 30
 objectivesOkayButtonArea = 450 250 120 30
 ";
 
-    pub(crate) const SPR: &[u8] = b"objectives_panel.0 tile 0 0 1 1\nobjectives_panel.1 tile 1 0 1 1\n";
+    /// Under a blended material, so that the picture's alpha counts in every game.
+    pub(crate) const SPR: &[u8] = b"@tmaterial=alpha\nobjectives_panel.0 tile 0 0 1 1\nobjectives_panel.1 tile 1 0 1 1\n";
 
     pub(crate) fn gui(text: &str) -> sta_content::GuiLayout {
         let (cfg, warnings) = sta_content::GuiCfg::parse("synthetic.cfg", text);
@@ -424,12 +429,58 @@ mod tests {
 
     use super::fixtures::*;
 
+    /// A 2x1 picture of 32 bits with the alphas 100 and 128.
+    fn faint() -> Vec<u8> {
+        let mut bytes = tga();
+        (bytes[21], bytes[25]) = (100, 128);
+        bytes
+    }
+
+    /// The panel's pieces take their alpha as their material does in the mounted game: cut at half in Armada I's
+    /// `interface`, solid under `default`, blended elsewhere.
+    #[test]
+    fn the_pieces_follow_their_material_in_the_mounted_game() {
+        for (profile, material, alphas) in [
+            ("sta1-classic", "interface", (0, 255)), ("sta1-classic", "default", (255, 255)),
+            ("sta2-classic", "interface", (100, 128)), ("sta2-classic", "default", (255, 255)),
+            ("fo4", "interface", (100, 128)), ("native", "default", (100, 128)),
+        ] {
+            let manifest = format!("[mod]\nid = \"art\"\nname = \"Art\"\nversion = \"1.0.0\"\nprofile = \"{profile}\"\n");
+            let table = String::from_utf8_lossy(SPR).replace("=alpha", &format!("={material}"));
+            let (vfs, _t) = mount(&[("manifest.toml", manifest.into_bytes()), ("sprites/gui_global.spr", table.into_bytes()), ("textures/rgb/tile.tga", faint())]);
+            assert_eq!(sta_content::Profile::detect(&vfs), sta_content::Profile::from_name(profile).unwrap());
+            let mut images = Assets::<Image>::default();
+            let mut cache = crate::render::gui_sprites::GuiSprites::default();
+            let art = load_art(&gui(CFG), &vfs, None, &mut images, &mut cache).expect("art");
+            let data = images.get(&art.pieces[0].image).unwrap().data.as_ref().unwrap().clone();
+            assert_eq!((data[3], data[7]), alphas, "{profile}, {material}");
+        }
+    }
+
+    /// The race's table defines a piece before the common one; a piece it does not define is the common one.
+    #[test]
+    fn the_races_table_defines_a_piece_before_the_common_one() {
+        let (vfs, _t) = mount(&[
+            ("sprites/gui_global.spr", SPR.to_vec()), ("sprites/gui_race.spr", b"objectives_panel.1 own 0 0 1 1\n".to_vec()),
+            ("textures/rgb/tile.tga", tga()), ("textures/rgb/own.tga", faint()),
+        ]);
+        let mut images = Assets::<Image>::default();
+        let mut art = ObjectivesArt::default();
+        let with_race = art.get(Some(&gui(CFG)), Some(&vfs), Some("sprites/gui_race.spr"), &mut images).expect("loads");
+        assert_ne!(with_race.pieces[0].image, with_race.pieces[1].image, "piece 1 is the race's picture");
+        assert_eq!(with_race.pieces[1].crop, Rect::new(0.0, 0.0, 1.0, 1.0));
+        let common = art.get(Some(&gui(CFG)), Some(&vfs), None, &mut images).expect("another race reads again");
+        assert!(!Arc::ptr_eq(&with_race, &common));
+        assert_eq!(common.pieces[0].image, common.pieces[1].image, "both pieces from the common table's page");
+        assert_eq!(common.pieces[1].crop, Rect::new(1.0, 0.0, 2.0, 1.0));
+    }
+
     #[test]
     fn the_art_is_the_cfg_pieces_cropped_from_the_table_and_keeps_the_texture_alpha() {
         let (vfs, _t) = art_install();
         let mut images = Assets::<Image>::default();
         let mut cache = crate::render::gui_sprites::GuiSprites::default();
-        let art = load_art(&gui(CFG), &vfs, &mut images, &mut cache).expect("art");
+        let art = load_art(&gui(CFG), &vfs, None, &mut images, &mut cache).expect("art");
         assert_eq!(art.pieces.iter().map(|p| p.frame).collect::<Vec<_>>(), [0, 1]);
         assert_eq!(art.pieces[1].rect, [200.0, 0.0, 200.0, 300.0]);
         assert_eq!(art.black, Some([20.0, 60.0, 360.0, 180.0]));
@@ -437,7 +488,7 @@ mod tests {
         assert_eq!((data[3], data[7]), (128, 255), "no colour key: the texture's own alpha");
         // A cfg without the black area has none.
         let plain = gui(&CFG.replace("objectivesBlackArea = 20 60 360 180\n", ""));
-        assert_eq!(load_art(&plain, &vfs, &mut images, &mut cache).unwrap().black, None);
+        assert_eq!(load_art(&plain, &vfs, None, &mut images, &mut cache).unwrap().black, None);
     }
 
     #[test]
@@ -445,12 +496,12 @@ mod tests {
         let mut images = Assets::<Image>::default();
         let mut cache = crate::render::gui_sprites::GuiSprites::default();
         let (no_table, _t1) = mount(&[]);
-        let why = load_art(&gui(CFG), &no_table, &mut images, &mut cache).unwrap_err().why;
+        let why = load_art(&gui(CFG), &no_table, None, &mut images, &mut cache).unwrap_err().why;
         assert!(why.contains("objectives_panel.0"), "{why}");
         let (no_texture, _t2) = mount(&[("sprites/gui_global.spr", SPR.to_vec())]);
-        assert!(load_art(&gui(CFG), &no_texture, &mut images, &mut cache).unwrap_err().why.contains("texture"));
+        assert!(load_art(&gui(CFG), &no_texture, None, &mut images, &mut cache).unwrap_err().why.contains("texture"));
         let (vfs, _t3) = art_install();
-        let why = load_art(&gui("screenWidth = 800\nscreenHeight = 600\n"), &vfs, &mut images, &mut cache).unwrap_err().why;
+        let why = load_art(&gui("screenWidth = 800\nscreenHeight = 600\n"), &vfs, None, &mut images, &mut cache).unwrap_err().why;
         assert!(why.contains("no `objectivesBackgroundPanel` pieces"), "{why}");
     }
 
@@ -461,7 +512,7 @@ mod tests {
         let (vfs, _t) = art_install();
         let mut images = Assets::<Image>::default();
         let mut cache = crate::render::gui_sprites::GuiSprites::default();
-        let art = load_art(&gui(CFG_OVERSIZE), &vfs, &mut images, &mut cache).expect("art past the panel area");
+        let art = load_art(&gui(CFG_OVERSIZE), &vfs, None, &mut images, &mut cache).expect("art past the panel area");
         assert_eq!(art.pieces.iter().map(|p| (p.frame, p.rect)).collect::<Vec<_>>(), [(0, [0.0, 0.0, 400.0, 300.0]), (1, [350.0, 0.0, 400.0, 300.0])]);
     }
 
@@ -492,16 +543,16 @@ mod tests {
         let (vfs, _t) = art_install();
         let mut images = Assets::<Image>::default();
         let mut art = ObjectivesArt::default();
-        assert!(art.get(None, Some(&vfs), &mut images).is_none() && art.generation == 0, "no cfg yet: nothing remembered");
-        assert!(art.get(Some(&gui(CFG)), None, &mut images).is_none() && art.generation == 0);
-        let first = art.get(Some(&gui(CFG)), Some(&vfs), &mut images).expect("loads");
+        assert!(art.get(None, Some(&vfs), None, &mut images).is_none() && art.generation == 0, "no cfg yet: nothing remembered");
+        assert!(art.get(Some(&gui(CFG)), None, None, &mut images).is_none() && art.generation == 0);
+        let first = art.get(Some(&gui(CFG)), Some(&vfs), None, &mut images).expect("loads");
         assert_eq!(art.generation, 1);
-        assert!(Arc::ptr_eq(&first, &art.get(Some(&gui(CFG)), Some(&vfs), &mut images).unwrap()), "the same cfg is not read again");
+        assert!(Arc::ptr_eq(&first, &art.get(Some(&gui(CFG)), Some(&vfs), None, &mut images).unwrap()), "the same cfg is not read again");
         // A cfg the data cannot satisfy is kept as a failure (one log line), and a good one replaces it.
         let missing = CFG.replace("objectives_panel", "no_such_panel");
-        assert!(art.get(Some(&gui(&missing)), Some(&vfs), &mut images).is_none());
+        assert!(art.get(Some(&gui(&missing)), Some(&vfs), None, &mut images).is_none());
         let after_failure = art.generation;
-        assert!(art.get(Some(&gui(&missing)), Some(&vfs), &mut images).is_none() && art.generation == after_failure);
-        assert!(art.get(Some(&gui(CFG)), Some(&vfs), &mut images).is_some());
+        assert!(art.get(Some(&gui(&missing)), Some(&vfs), None, &mut images).is_none() && art.generation == after_failure);
+        assert!(art.get(Some(&gui(CFG)), Some(&vfs), None, &mut images).is_some());
     }
 }

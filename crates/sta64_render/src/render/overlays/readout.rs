@@ -157,6 +157,8 @@ pub struct RowArt {
 pub struct BarArt {
     pub rows: [Option<RowArt>; 3],
     tried_for_mount: bool,
+    /// The race's table the art was looked up with ([`gui_sprites::skin_path`]): another one reads again.
+    table: Option<String>,
 }
 
 pub(super) fn load_art(
@@ -164,6 +166,7 @@ pub(super) fn load_art(
     profile: Option<Res<UiProfile>>,
     mounted: Option<Res<Mounted>>,
     images: Option<ResMut<Assets<Image>>>,
+    skin: Option<Res<gui_sprites::GuiSkin>>,
 ) {
     let (Some(mounted), Some(mut images)) = (mounted, images) else {
         if art.rows.iter().any(Option::is_some) {
@@ -178,14 +181,16 @@ pub(super) fn load_art(
         }
         return;
     }
-    if mounted.is_changed() {
+    let path = gui_sprites::skin_path(skin.as_deref());
+    if mounted.is_changed() || art.table != path {
         art.tried_for_mount = false;
     }
     if art.tried_for_mount {
         return;
     }
     art.tried_for_mount = true;
-    let table = gui_sprites::read_table(&mounted.0, "sprites/gui_global.spr");
+    let table = gui_sprites::InterfaceTables::read(&mounted.0, path.as_deref());
+    art.table = path;
     let mut cache = GuiSprites::default();
     art.rows = SPRITES.map(|name| {
         let sprite = table.sprite(name)?;
@@ -358,6 +363,38 @@ mod tests {
         assert!(!shows(&neutral_hovered, EntityId(9), sta_sim::world::NEUTRAL, false, false), "hovered neutral");
         assert!(!shows(&neutral_hovered, EntityId(8), sta_sim::world::NEUTRAL, true, false), "selected neutral, another neutral hovered");
         assert!(!shows(&neutral_hovered, EntityId(1), PlayerId(1), true, false), "selected own unit, neutral hovered");
+    }
+
+    /// The bars are looked up in the interface's list: the race's table first, read again when the race changes.
+    #[test]
+    fn the_races_table_defines_a_bar_before_the_common_one() {
+        use std::fs;
+        let root = std::env::temp_dir().join(format!("sta64-bar-art-race-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let data = root.join("Data");
+        fs::create_dir_all(data.join("sprites")).unwrap();
+        fs::create_dir_all(data.join("textures/rgb")).unwrap();
+        fs::write(data.join("sprites/gui_global.spr"), b"select_hull_bar bars 0 0 8 2\nselect_energy_bar bars 0 2 8 2\n").unwrap();
+        fs::write(data.join("sprites/gui_race.spr"), b"select_hull_bar bars 4 0 4 2\n").unwrap();
+        let mut tga = vec![0u8; 18];
+        (tga[2], tga[12], tga[14], tga[16]) = (2, 8, 4, 24);
+        tga.extend([255u8; 96]);
+        fs::write(data.join("textures/rgb/bars.tga"), tga).unwrap();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Assets<Image>>()
+            .init_resource::<BarArt>()
+            .insert_resource(UiProfile::Armada2)
+            .insert_resource(gui_sprites::GuiSkin { table: Some("gui_race.spr".into()) })
+            .insert_resource(Mounted(sta_vfs::Vfs::mount_install(&root, None).unwrap()))
+            .add_systems(Update, load_art);
+        app.update();
+        let rects = |app: &App| app.world().resource::<BarArt>().rows.clone().map(|row| row.map(|art| art.rect));
+        assert_eq!(rects(&app), [None, Some(Rect::new(4.0, 0.0, 8.0, 2.0)), Some(Rect::new(0.0, 2.0, 8.0, 4.0))], "the race's hull bar, the common energy bar");
+        app.world_mut().resource_mut::<gui_sprites::GuiSkin>().table = None;
+        app.update();
+        assert_eq!(rects(&app)[1], Some(Rect::new(0.0, 0.0, 8.0, 2.0)), "another race: read again");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

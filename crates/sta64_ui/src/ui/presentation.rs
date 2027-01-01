@@ -1252,7 +1252,7 @@ fn draw_panel(
     window: Option<Single<&Window, With<bevy::window::PrimaryWindow>>>,
     mounted: Option<Res<crate::shared::mounted::Mounted>>,
     images: Option<ResMut<Assets<Image>>>,
-    art: Option<ResMut<crate::ui::objectives_panel::ObjectivesArt>>,
+    (art, skin): (Option<ResMut<crate::ui::objectives_panel::ObjectivesArt>>, Option<Res<crate::render::gui_sprites::GuiSkin>>),
 ) {
     use crate::ui::objectives_panel as op;
     let gui = hud.as_deref().and_then(|h| h.gui.as_ref());
@@ -1267,7 +1267,7 @@ fn draw_panel(
     }
     let art_node = match (want.is_some() && profile.as_deref().is_some_and(|p| p.is_stock()), art, images) {
         // The picture is dropped with the mount's other caches (`game::flow::invalidate_mount_caches`).
-        (true, Some(mut art), Some(mut images)) => art.get(gui, mounted.as_ref().map(|m| &m.0), &mut images).map(|a| (a, art.generation)),
+        (true, Some(mut art), Some(mut images)) => art.get(gui, mounted.as_ref().map(|m| &m.0), crate::render::gui_sprites::skin_path(skin.as_deref()).as_deref(), &mut images).map(|a| (a, art.generation)),
         _ => None,
     };
     let fit = hud.as_deref().map_or_else(Default::default, |h| h.fit);

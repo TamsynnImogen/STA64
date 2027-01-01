@@ -1,8 +1,8 @@
 feature = "sprite.table.gui"
 what = "The common interface table, then the table of the race"
-code = ["crates/sta64_render/src/render/gui_sprites.rs"]
+code = ["crates/sta64_render/src/render/gui_sprites.rs", "crates/sta64_ui/src/ui/objectives_panel.rs", "crates/sta64_ui/src/ui/bridge_scene.rs", "crates/sta64_render/src/render/overlays/"]
 
 [support]
 status = "partial"
-note = "Where both define a name the race's table wins, in every game: the original reads it second into the same list and finds the newest definition first (measured in Armada II, Roots and Armada I, and on one button in Fleet Operations 4; Fleet Operations 3 runs Armada II's code here). The objectives panel, the bridge scene and the marks drawn in the world read the common table only. A race that names no table gets none; the original then reads a default table."
+note = "Where both define a name the race's table wins, in every game: the original reads it second into the same list and finds the newest definition first (measured in Armada II, Roots and Armada I, and on one button in Fleet Operations 4; Fleet Operations 3 runs Armada II's code here). The objectives panel, the bridge scene and the marks drawn over units (selection mark, bars, rank and system icons, group backing) look in the same list (read from the executables, static; in Armada I the list was read, its use by the marks was not). A race's line whose picture is missing hides the common one for the objectives panel, the bridge scene and the marks, as in the original; for buttons and panel pictures STA64 still falls back to the common one. An Armada I race that names no table gets none; the original then reads a default table."
 verified = { A1 = "bench", A2 = "bench", FO3 = "exe", FO4 = "bench", Roots = "bench" }
