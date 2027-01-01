@@ -1,4 +1,4 @@
-# Trial: glows added as stored numbers in a layer camera (#2949; PR number follows)
+# Trial: glows added as stored numbers in a layer camera (#2949, PR #3001)
 
 ## Needs your check
 
