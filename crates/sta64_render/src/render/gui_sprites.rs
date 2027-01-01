@@ -538,44 +538,42 @@ fn page_tinted(
 /// The tables in the order a name is looked up: the race's table, then the common one. Every game
 /// reads the common table first and the race's table after it into one list, and finds the
 /// definition read last, so the race's definition wins where both define a name (Armada II,
-/// Roots and Armada I: measured; Fleet Operations: Armada II's code, no change found in the hook
-/// library, static). The pictures that differ are [`GuiImageSource::GuiCommonFirst`]. The race key
+/// Roots and Armada I: measured; Fleet Operations 4: measured on one button; 3.x: Armada II's code,
+/// no change found in the hook library, static). The pictures that differ are [`GuiImageSource::GuiCommonFirst`]. The race key
 /// `interfaceSpritesOverrideGlobal` of earlier STA64 versions is accepted and changes nothing.
 fn table_order<'a>(selected: Option<&'a SpriteTable>, global: Option<&'a SpriteTable>) -> [Option<&'a SpriteTable>; 2] {
     [selected, global]
 }
 
+/// The sprites of the candidate `names`, best first. The tables are one list in the originals, so a name is
+/// looked for in both of them before the next name is tried.
 fn ordered_sprites(
     names: &[String],
     selected: Option<&SpriteTable>,
     global: Option<&SpriteTable>,
 ) -> Vec<Sprite> {
-    table_order(selected, global)
-        .into_iter()
-        .flatten()
-        .flat_map(|table| names.iter().filter_map(|name| table.sprite(name)))
-        .cloned()
-        .collect()
+    let tables = table_order(selected, global);
+    names.iter().flat_map(|name| tables.into_iter().flatten().filter_map(move |table| table.sprite(name))).cloned().collect()
 }
 
+/// As [`ordered_sprites`] for frame `frame` of each name: `<name>.<frame>` in both tables, then, for the first
+/// frame, the bare name in both.
 fn frame_sprites(
     names: &[String],
     frame: usize,
     selected: Option<&SpriteTable>,
     global: Option<&SpriteTable>,
 ) -> Vec<Sprite> {
-    table_order(selected, global)
-        .into_iter()
-        .flatten()
-        .flat_map(|table| {
-            names.iter().filter_map(move |name| {
-                let suffix = format!(".{frame}");
-                let entry = if name.ends_with(&suffix) { name.clone() } else { format!("{name}{suffix}") };
-                table.sprite(&entry).or_else(|| (frame == 0).then(|| table.sprite(name)).flatten())
-            })
-        })
-        .cloned()
-        .collect()
+    let suffix = format!(".{frame}");
+    let mut entries = Vec::new();
+    for name in names {
+        let numbered = name.ends_with(&suffix);
+        entries.push(if numbered { name.clone() } else { format!("{name}{suffix}") });
+        if frame == 0 && !numbered {
+            entries.push(name.clone());
+        }
+    }
+    ordered_sprites(&entries, selected, global)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -612,7 +610,6 @@ fn art_tinted(
     if let Some(found) = cache.resolved.get(&key) {
         return found.clone();
     }
-    // Try every candidate in the race's table before the common one.
     let candidates = match source {
         GuiImageSource::Gui if button => ordered_sprites(names, cache.selected.as_ref(), cache.global.as_ref()),
         GuiImageSource::Gui => frame_sprites(names, frame, cache.selected.as_ref(), cache.global.as_ref()),
@@ -1085,7 +1082,7 @@ keyed atlas 0 0 2 1
         app.add_plugins(MinimalPlugins)
             .init_resource::<Assets<Image>>()
             .init_resource::<GuiSprites>()
-            .insert_resource(GuiSkin { table: None, ..default() })
+            .insert_resource(GuiSkin { table: None })
             .insert_resource(Mounted(vfs))
             .add_systems(Update, paint);
         let colour = Color::srgba(0.5, 0.75, 1.0, 0.5);
@@ -1237,18 +1234,22 @@ keyed atlas 0 0 2 1
         assert_eq!(ordered_sprites(&race_only, Some(&selected), Some(&global))[0].texture, "chosen");
         let only_global = vec!["only_global".into()];
         assert_eq!(ordered_sprites(&only_global, Some(&selected), Some(&global))[0].texture, "global");
-        // Candidate names: the race's table is tried for every name before the common table.
+        // Candidate names: the first name that either table has, whichever table that is.
         let names = vec!["only_global".into(), "only_race".into()];
-        assert_eq!(ordered_sprites(&names, Some(&selected), Some(&global))[0].texture, "chosen");
+        assert_eq!(ordered_sprites(&names, Some(&selected), Some(&global))[0].texture, "global");
+        assert_eq!(frame_sprites(&names, 0, Some(&selected), Some(&global))[0].texture, "global");
+        let names = vec!["absent".into(), "both".into(), "only_global".into()];
+        let found: Vec<_> = ordered_sprites(&names, Some(&selected), Some(&global)).into_iter().map(|s| (s.name, s.texture)).collect();
+        assert_eq!(found, [("both", "chosen"), ("both", "global"), ("only_global", "global")].map(|(n, t)| (n.to_owned(), t.to_owned())));
         // No race table: the common one alone.
         assert_eq!(ordered_sprites(&both, None, Some(&global))[0].texture, "global");
         assert!(ordered_sprites(&both, None, None).is_empty());
     }
 
     #[test]
-    fn numbered_frames_follow_table_priority_and_are_distinct() {
-        let selected = SpriteTable::parse(b"second.0 chosen 0 0 2 2\nsecond.1 chosen 2 0 2 2\n");
-        let global = SpriteTable::parse(b"first.0 global 0 0 2 2\nfirst.1 global 0 0 2 2\n");
+    fn numbered_frames_follow_name_then_table_priority_and_are_distinct() {
+        let selected = SpriteTable::parse(b"first.0 chosen 0 0 2 2\nfirst.1 chosen 2 0 2 2\nbare chosen 0 0 2 2\n");
+        let global = SpriteTable::parse(b"first.0 global 0 0 2 2\nfirst.1 global 0 0 2 2\nfirst.2 global 4 0 2 2\nsecond.2 global 6 0 2 2\nbare.0 global 0 0 2 2\n");
         let names = vec!["first".into(), "second".into()];
         let first = frame_sprites(&names, 0, Some(&selected), Some(&global));
         let second = frame_sprites(&names, 1, Some(&selected), Some(&global));
@@ -1256,6 +1257,10 @@ keyed atlas 0 0 2 1
         assert_eq!(second[0].texture, "chosen");
         assert_eq!(first[0].rect, [0.0, 0.0, 2.0, 2.0]);
         assert_eq!(second[0].rect, [2.0, 0.0, 2.0, 2.0]);
+        // A frame the race's table lacks is the common table's, and the earlier name comes first.
+        assert_eq!(frame_sprites(&names, 2, Some(&selected), Some(&global))[0].rect, [4.0, 0.0, 2.0, 2.0]);
+        // The numbered entry of either table comes before the bare name of either.
+        assert_eq!(frame_sprites(&["bare".into()], 0, Some(&selected), Some(&global))[0].texture, "global");
         assert_eq!(frame_sprites(&names, 0, None, Some(&global))[0].texture, "global");
         assert_eq!(ordered_sprites(&names, Some(&selected), Some(&global)).len(), 0);
     }
@@ -1291,8 +1296,8 @@ keyed atlas 0 0 2 1
         fs::create_dir_all(data.join("sprites")).unwrap();
         fs::create_dir_all(data.join("textures/rgb")).unwrap();
         fs::write(data.join("sprites/gui_choice.spr"), b"@include parts.spr\n").unwrap();
-        fs::write(data.join("sprites/parts.spr"), b"second chosen 0 0 2 2\npanel.0 chosen 0 0 2 2\npanel.1 chosen 2 0 2 2\ntwice chosen 2 0 2 2\n").unwrap();
-        fs::write(data.join("sprites/gui_global.spr"), b"first global 0 0 2 2\nlost missing 0 0 2 2\ntwice global 0 0 2 2\n").unwrap();
+        fs::write(data.join("sprites/parts.spr"), b"first chosen 0 0 2 2\ntorn missing 0 0 2 2\npanel.0 chosen 0 0 2 2\npanel.1 chosen 2 0 2 2\ntwice chosen 2 0 2 2\n").unwrap();
+        fs::write(data.join("sprites/gui_global.spr"), b"first global 0 0 2 2\nlost missing 0 0 2 2\ntwice global 0 0 2 2\ntorn global 0 0 2 2\n").unwrap();
         let tga = |red: u8| {
             let mut bytes = vec![0u8; 18];
             bytes[2] = 2; // uncompressed true colour
@@ -1311,7 +1316,7 @@ keyed atlas 0 0 2 1
         app.add_plugins(MinimalPlugins)
             .init_resource::<Assets<Image>>()
             .init_resource::<GuiSprites>()
-            // The race's table wins over the common one for the button's candidate names.
+            // Both tables define the button's first candidate name: the race's picture is drawn.
             .insert_resource(GuiSkin { table: Some("gui_choice.spr".into()) })
             .insert_resource(Mounted(vfs))
             .add_systems(Update, paint);
@@ -1357,6 +1362,8 @@ keyed atlas 0 0 2 1
             app.world_mut().spawn((GuiImage::new("twice"), Node::default())).id(),
             app.world_mut().spawn((GuiImage::new("twice").with_source(GuiImageSource::GuiCommonFirst), Node::default())).id(),
         );
+        // The race's entry has no texture: the common table's entry of that name is drawn.
+        let torn = app.world_mut().spawn((GuiImage::new("torn"), Node::default())).id();
         app.insert_resource(crate::render::sprites::SpriteTables(std::sync::Arc::new(
             SpriteTable::parse(b"wire.0 chosen 0 0 2 2\n"),
         )));
@@ -1368,6 +1375,7 @@ keyed atlas 0 0 2 1
         assert_eq!(app.world().get::<ImageNode>(wire).unwrap().rect, Some(Rect::new(0.0, 0.0, 2.0, 2.0)));
         assert_eq!(app.world().get::<ImageNode>(doubled).unwrap().rect, Some(Rect::new(2.0, 0.0, 4.0, 2.0)));
         assert_eq!(app.world().get::<ImageNode>(doubled_common).unwrap().rect, Some(Rect::new(0.0, 0.0, 2.0, 2.0)));
+        assert_eq!(app.world().get::<ImageNode>(torn).unwrap().image, app.world().get::<ImageNode>(doubled_common).unwrap().image);
         // Without art an opener draws nothing; any other button keeps STA64's face under its text.
         assert_eq!(app.world().get::<BackgroundColor>(blank).unwrap().0, Color::NONE);
         assert_eq!(app.world().get::<BackgroundColor>(faced).unwrap().0, Color::WHITE);
@@ -1385,7 +1393,7 @@ keyed atlas 0 0 2 1
         assert_eq!(images.get(&linear).unwrap().sampler, ImageSampler::linear());
         assert_eq!(images.get(&nearest).unwrap().data, images.get(&linear).unwrap().data);
         assert_eq!(app.world().resource::<GuiSprites>().pages.len(), 4, "two samplings, the common page and the missing texture");
-        assert_eq!(app.world().resource::<GuiSprites>().resolved.len(), 8);
+        assert_eq!(app.world().resource::<GuiSprites>().resolved.len(), 9);
         app.update();
         assert_eq!(app.world().get::<ImageNode>(panel).unwrap().image, nearest);
         assert_eq!(app.world().get::<ImageNode>(smooth_panel).unwrap().image, linear);

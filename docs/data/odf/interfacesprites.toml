@@ -7,5 +7,5 @@ purpose = "Sprite file used by the faction's interface"
 
 [support]
 status = "yes"
-note = "Armada II and Fleet Operations supply a default path only when absent. Race sprite table of the local presentation race; an absent key uses an engine default sprite file. Every game, Armada I included, loads the global GUI sprite file first and keeps the first definition of a name, so a name in both files takes the global entry. Executable (static); Fleet Operations derived."
-verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
+note = "Armada II and Fleet Operations supply a default path only when absent. Race sprite table of the local presentation race; an absent key uses an engine default sprite file. Every game, Armada I included, loads the global GUI sprite file first and the race's file after it, and finds the definition read last, so a name in both files takes the race's entry (measured in Armada II, Roots and Armada I, and on one button in Fleet Operations 4; Fleet Operations 3 read from the executable, static). One exception, measured: the icons of Armada I's three resource readouts take the global entry. The objectives panel, the bridge scene and the marks drawn in the world read the global file only."
+verified = { A1 = "bench", A2 = "bench", FO3 = "exe", FO4 = "bench", Roots = "bench" }

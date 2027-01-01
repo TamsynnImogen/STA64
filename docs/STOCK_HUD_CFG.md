@@ -263,7 +263,7 @@ The selected panel's variant determines the origin:
 `hull`, `shields`, `crew_amt`, `energy_amt` and `shipName`; icon rectangles
 are `icon_hull`, `icon_shields`, `icon_crew_amt` and `icon_energy_amt`.
 Their GUI SPR names are `hull`, `shields`, `crew_amt` and `energy_amt`, resolved
-through `gui_global.spr` then the selected GUI table. Zero-area rectangles
+through the selected GUI table, then `gui_global.spr`. Zero-area rectangles
 suppress their own element. The authored CFG scales independently on both axes.
 
 Hull, shields and energy show rounded whole percentages as bare numbers,

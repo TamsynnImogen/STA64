@@ -15,8 +15,9 @@ Load that SPR table and its includes through the existing mounted VFS. The
 selected table is searched first and the shared global GUI table second: the
 originals read the global table first and the race's table after it into one
 list and find the newest definition, so the race's definition of a name wins
-(measured in Armada II, Roots and Armada I; Fleet Operations runs Armada II's
-code here). One exception, measured: the icons of Armada I's three resource
+(measured in Armada II, Roots, Armada I and Fleet Operations 4; version 3 runs
+Armada II's code here). Of several candidate names the first that either table has is
+taken. One exception, measured: the icons of Armada I's three resource
 readouts take the global table's definition first. The race ODF key
 `interfaceSpritesOverrideGlobal` of earlier STA64 versions is accepted and has
 no effect. Never
