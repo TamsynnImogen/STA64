@@ -443,48 +443,66 @@ fn a_blocked_mission_shows_its_reason_and_cannot_be_started() {
     assert!(app.world().resource::<Seen>().0.is_empty());
 }
 
+/// No screen of the list speaks of the conversion or of how a mission's script came about.
+fn assert_nothing_about_the_conversion(app: &mut App) {
+    let shown = screen_texts(app);
+    for word in ["onvert", "xperimental", "Prepare missions", "python3"] {
+        assert!(!shown.iter().any(|t| t.contains(word)), "{word:?} in {shown:?}");
+    }
+}
+
 #[test]
-fn a_mission_waiting_for_a_conversion_offers_prepare_missions_and_a_converted_one_is_marked() {
+fn a_mission_waiting_for_its_conversion_is_started_like_any_other_and_no_screen_names_the_conversion() {
     let mut cs = fixture(false, None);
     cs.progress.campaigns.get_mut("federation").unwrap().complete = true;
-    for b in cs.blocked.iter_mut() {
-        b.reason = "legacy DLL only (syn_kl01R.drl): needs a Lua conversion on LUA-05".into();
-    }
-    assert!(cs.awaits_conversion());
-    // the base game of an install: the mission says what the button does, and there is a button;
-    // no command to run by hand any more
     legacy_kl01(&mut cs);
     cs.convertible = true;
+    assert!(cs.awaits_conversion() && cs.waits_for_conversion("klingon", 0));
+    assert!(cs.can_start("klingon", 0) && cs.converts_on_start("klingon", 0));
+    assert!(matches!(cs.state("klingon", 0), MissionState::Blocked(_)), "the book still says it has no script");
     let mut app = app_with(cs, None, 1.0);
+    app.init_resource::<Seen>().add_systems(Last, record);
     go(&mut app, Screen::SinglePlayer);
     press(&mut app, CampaignAct::Card(2));
+    assert_nothing_about_the_conversion(&mut app);
     let shown = screen_texts(&mut app);
-    assert!(shown.iter().any(|t| t == "Prepare missions converts it from your own game files."), "{shown:?}");
-    assert!(!shown.iter().any(|t| t.contains("python3")), "{shown:?}");
-    assert!(has(&mut app, CampaignAct::Convert(ConvertMode::Prepare)) && !has(&mut app, CampaignAct::Convert(ConvertMode::Again)) && !has(&mut app, CampaignAct::CancelConvert));
-    // a mod is active (not convertible): neither the sentence nor the button
+    assert!(shown.iter().any(|t| t == "1. Unfinished"), "no mark after the name: {shown:?}");
+    assert!(!shown.iter().any(|t| t == "This mission cannot be started yet."), "{shown:?}");
+    press(&mut app, CampaignAct::ToBriefing);
+    assert_nothing_about_the_conversion(&mut app);
+    press(&mut app, CampaignAct::Start);
+    assert_eq!(app.world().resource::<Seen>().0, vec![StartMission { campaign: "klingon".into(), mission: 0 }]);
+
+    // Where the game converts nothing (the mod family's own base game), the mission cannot be started.
     let mut cs = fixture(false, None);
     cs.progress.campaigns.get_mut("federation").unwrap().complete = true;
     cs.pretend_legacy();
+    assert!(!cs.can_start("klingon", 0) && !cs.converts_on_start("klingon", 0));
     let mut app = app_with(cs, None, 1.0);
     go(&mut app, Screen::SinglePlayer);
     press(&mut app, CampaignAct::Card(2));
-    assert!(!screen_texts(&mut app).iter().any(|t| t.starts_with("Prepare missions")));
-    assert!(!has(&mut app, CampaignAct::Convert(ConvertMode::Prepare)) && !has(&mut app, CampaignAct::Convert(ConvertMode::Again)));
+    assert!(screen_texts(&mut app).iter().any(|t| t == "1. Unfinished (cannot run yet)"));
+    press(&mut app, CampaignAct::ToBriefing);
+    assert!(!has(&mut app, CampaignAct::Start));
 
-    // A mounted conversion marks the missions whose script it holds, in the list and the details.
+    // A mounted conversion: the missions whose script it holds are known, and shown like the others.
     let dir = temp_dir("converted");
     std::fs::create_dir_all(dir.join("missions")).unwrap();
     std::fs::write(dir.join("missions/syn_fed01.lua"), "-- converted\n").unwrap();
     let mut cs = fixture(true, None);
     cs.mark_converted(&dir, &Default::default());
-    assert_eq!(cs.experimental.iter().collect::<Vec<_>>(), ["syn_fed01.bzn"]);
+    assert_eq!(cs.converted.iter().collect::<Vec<_>>(), ["syn_fed01.bzn"]);
+    // It is checked against the install when it is started, where the game converts.
+    assert!(!cs.converts_on_start("federation", 0), "not without a conversion to run");
+    cs.convertible = true;
+    assert!(cs.converts_on_start("federation", 0));
+    assert!(!cs.converts_on_start("tutorials", 0), "a mission with the install's own script is only loaded");
+    assert!(!cs.converts_on_start("federation", 1), "a mission that is not reached is not started at all");
     let mut app = app_with(cs, None, 1.0);
     go(&mut app, Screen::SinglePlayer);
     press(&mut app, CampaignAct::Card(1));
-    let texts: Vec<String> = app.world_mut().query::<&crate::render::sprite_font::SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect();
-    assert!(texts.iter().any(|t| t.contains("(experimental)")), "{texts:?}");
-    assert!(texts.iter().any(|t| t.starts_with("Experimental: converted")), "{texts:?}");
+    assert_nothing_about_the_conversion(&mut app);
+    assert!(screen_texts(&mut app).iter().any(|t| t == "1. First Light"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -542,22 +560,10 @@ fn the_briefing_shows_the_book_text() {
 }
 
 // ---------------------------------------------------------------------------
-// The conversion on the mission list (LUA-15k)
+// What is left of the conversion on STA64's own mission list
 // ---------------------------------------------------------------------------
 
-use crate::game::mission_convert::{CancelConversion, ConversionState, Outcome, Refusal};
-
-/// What the mission list's conversion controls sent.
-#[derive(Resource, Default)]
-struct Asked {
-    convert: Vec<RequestConversion>,
-    cancel: usize,
-}
-
-fn record_asks(mut asked: ResMut<Asked>, mut c: MessageReader<RequestConversion>, mut x: MessageReader<CancelConversion>) {
-    asked.convert.extend(c.read().copied());
-    asked.cancel += x.read().count();
-}
+use crate::game::mission_convert::{ConversionState, Outcome};
 
 /// The Klingon list (its one mission waits for a conversion), the way the base game shows it.
 fn waiting_list() -> App {
@@ -566,130 +572,37 @@ fn waiting_list() -> App {
     legacy_kl01(&mut cs);
     cs.convertible = true;
     let mut app = app_with(cs, None, 1.0);
-    app.init_resource::<Asked>().add_systems(Last, record_asks);
     go(&mut app, Screen::SinglePlayer);
     press(&mut app, CampaignAct::Card(2));
     app
 }
 
 #[test]
-fn the_list_shows_the_progress_and_cancel_while_it_runs_and_the_buttons_send_their_requests() {
+fn the_list_has_no_conversion_controls_whatever_the_conversion_does() {
     let mut app = waiting_list();
-    // nothing has run: Prepare missions; it asks for a run that may use the cache and the stamp
-    assert!(has(&mut app, CampaignAct::Convert(ConvertMode::Prepare)) && !has(&mut app, CampaignAct::CancelConvert));
-    press(&mut app, CampaignAct::Convert(ConvertMode::Prepare));
-    assert_eq!(app.world().resource::<Asked>().convert, vec![RequestConversion { mode: ConvertMode::Prepare }]);
-    // running: the progress counts the mission being converted, Cancel replaces the button
-    app.insert_resource(ConversionState { running: true, total: 20, done: 6, runs: 1, ..default() });
-    settle(&mut app);
-    let shown = screen_texts(&mut app);
-    assert!(shown.iter().any(|t| t == "Preparing missions 7 of 20"), "{shown:?}");
-    assert!(has(&mut app, CampaignAct::CancelConvert) && !has(&mut app, CampaignAct::Convert(ConvertMode::Prepare)) && !has(&mut app, CampaignAct::Convert(ConvertMode::Again)));
-    press(&mut app, CampaignAct::CancelConvert);
-    assert_eq!(app.world().resource::<Asked>().cancel, 1);
-    // cancelled with nothing converted: it says so, and the plain Prepare missions is still the offer
-    // (a cancelled automatic run must not leave the forced one as the only button)
-    *app.world_mut().resource_mut::<ConversionState>() = ConversionState { outcome: Some(Outcome::Cancelled { converted: 0 }), runs: 1, ..default() };
-    settle(&mut app);
-    assert!(screen_texts(&mut app).iter().any(|t| t == "Preparing the missions was cancelled."));
-    assert!(has(&mut app, CampaignAct::Convert(ConvertMode::Prepare)) && !has(&mut app, CampaignAct::Convert(ConvertMode::Again)) && !has(&mut app, CampaignAct::CancelConvert));
-    // a normal run that ended without more (or was skipped): Convert again, which only forces
-    *app.world_mut().resource_mut::<ConversionState>() = ConversionState { outcome: Some(Outcome::Skipped), runs: 1, ..default() };
-    settle(&mut app);
-    assert!(has(&mut app, CampaignAct::Convert(ConvertMode::Again)) && !has(&mut app, CampaignAct::Convert(ConvertMode::Prepare)));
-    assert!(!has(&mut app, CampaignAct::Convert(ConvertMode::ReplaceEdited)), "nothing is edited: nothing to replace");
-    press(&mut app, CampaignAct::Convert(ConvertMode::Again));
-    assert_eq!(app.world().resource::<Asked>().convert.last(), Some(&RequestConversion { mode: ConvertMode::Again }));
-}
-
-#[test]
-fn replacing_what_the_player_edited_is_a_button_of_its_own() {
-    use sta_mission_convert::output::OutDir;
-    // the resolved folder: `OutDir` refuses a write when its folder no longer resolves to itself
-    let dir = sta_mission_convert::paths::resolve(&temp_dir("replace-button")).unwrap();
-    let mut out = OutDir::inspect(&dir, dir.clone(), false).unwrap();
-    out.write("syn_fed01.lua", b"-- converted one\n").unwrap();
-    out.write("syn_fed02.lua", b"-- converted two\n").unwrap();
-    out.finish().unwrap();
-    std::fs::write(dir.join("missions/syn_fed01.lua"), b"-- the player's own\n").unwrap();
-    let mut cs = fixture(true, None);
-    cs.mark_converted(&dir, &Default::default());
-    cs.convertible = true;
-    let mut app = app_with(cs, None, 1.0);
-    app.init_resource::<Asked>().add_systems(Last, record_asks);
-    go(&mut app, Screen::SinglePlayer);
-    press(&mut app, CampaignAct::Card(1));
-    // something is converted: Convert again (which keeps the edit), and the replacement beside it, named
-    assert!(has(&mut app, CampaignAct::Convert(ConvertMode::Again)) && has(&mut app, CampaignAct::Convert(ConvertMode::ReplaceEdited)));
-    assert!(screen_texts(&mut app).iter().any(|t| t.eq_ignore_ascii_case("Replace 1 edited script")));
-    press(&mut app, CampaignAct::Convert(ConvertMode::Again));
-    assert_eq!(app.world().resource::<Asked>().convert, vec![RequestConversion { mode: ConvertMode::Again }], "one click on Convert again asks to keep the edit");
-    press(&mut app, CampaignAct::Convert(ConvertMode::ReplaceEdited));
-    assert_eq!(app.world().resource::<Asked>().convert.last(), Some(&RequestConversion { mode: ConvertMode::ReplaceEdited }));
-    // no replacement while the run goes
-    app.insert_resource(ConversionState { running: true, total: 2, runs: 1, ..default() });
-    settle(&mut app);
-    assert!(!has(&mut app, CampaignAct::Convert(ConvertMode::ReplaceEdited)) && has(&mut app, CampaignAct::CancelConvert));
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn the_button_and_the_sentence_of_a_waiting_mission_agree_with_a_converted_set_mounted() {
-    // after a restart: part of the missions are converted, one still waits
-    let mut cs = fixture(false, None);
-    cs.progress.campaigns.get_mut("federation").unwrap().complete = true;
-    cs.pretend_legacy();
-    cs.convertible = true;
-    cs.experimental.insert("syn_fed01.bzn".into());
-    let mut app = app_with(cs, None, 1.0);
-    for c in &mut app.world_mut().resource_mut::<Campaigns>().book.campaigns {
-        for m in &mut c.missions {
-            if m.bzn == "syn_kl01.bzn" {
-                m.script = MissionScript::LegacyDll { files: vec!["syn_kl01R.drl".into()] };
-            }
-        }
-    }
-    go(&mut app, Screen::SinglePlayer);
-    press(&mut app, CampaignAct::Card(2));
-    assert!(has(&mut app, CampaignAct::Convert(ConvertMode::Again)) && !has(&mut app, CampaignAct::Convert(ConvertMode::Prepare)));
-    let shown = screen_texts(&mut app);
-    assert!(shown.iter().any(|t| t == "Convert again tries it once more from your own game files."), "{shown:?}");
-    assert!(!shown.iter().any(|t| t.starts_with("Prepare missions converts")), "{shown:?}");
-}
-
-#[test]
-fn how_a_run_ended_is_said_under_the_list_and_a_refusal_leaves_no_button() {
-    let mut app = waiting_list();
-    let end = |app: &mut App, outcome: Outcome| {
-        *app.world_mut().resource_mut::<ConversionState>() = ConversionState { outcome: Some(outcome), runs: 1, ..default() };
-        settle(app);
-        screen_texts(app)
+    let slots = |app: &mut App| {
+        let mut s: Vec<CSlot> = app.world_mut().query::<&CPlaced>().iter(app.world()).map(|p| p.0).collect();
+        s.sort_by_key(|s| format!("{s:?}"));
+        s
     };
-    app.init_resource::<ConversionState>();
-    let shown = end(&mut app, Outcome::Completed { total: 5, converted: 4, cached: 0, failed: 1 });
-    assert!(shown.iter().any(|t| t == "4 missions ready (experimental); 1 could not be converted."), "{shown:?}");
-    let shown = end(&mut app, Outcome::Aborted("no write permission".into()));
-    assert!(shown.iter().any(|t| t == "Preparing the missions stopped: no write permission"), "{shown:?}");
-    let shown = end(&mut app, Outcome::Busy);
-    assert!(shown.iter().any(|t| t == "Another STA64 is preparing these missions."), "{shown:?}");
-    // nothing to say for a skipped run
-    let shown = end(&mut app, Outcome::Skipped);
-    assert!(!shown.iter().any(|t| t.starts_with("Preparing the missions") || t.contains("missions ready")), "{shown:?}");
-    assert!(has(&mut app, CampaignAct::Convert(ConvertMode::Again)));
-    // a refusal the player cannot act on: the text and no button
-    let shown = end(&mut app, Outcome::Refused(Refusal::Output("output folder x is inside the install".into())));
-    assert!(shown.iter().any(|t| t.starts_with("The missions cannot be prepared: output folder x")), "{shown:?}");
-    assert!(!has(&mut app, CampaignAct::Convert(ConvertMode::Again)) && !has(&mut app, CampaignAct::Convert(ConvertMode::Prepare)));
+    let idle = slots(&mut app);
+    for state in [
+        ConversionState { running: true, total: 20, done: 6, runs: 1, ..default() },
+        ConversionState { outcome: Some(Outcome::Skipped), runs: 1, ..default() },
+        ConversionState { outcome: Some(Outcome::Aborted("no room".into())), runs: 2, ..default() },
+    ] {
+        app.insert_resource(state);
+        settle(&mut app);
+        assert_eq!(slots(&mut app), idle, "the same parts whatever the conversion does");
+        assert!(!screen_texts(&mut app).iter().any(|t| t.contains("Preparing") || t.contains("no room")));
+    }
+    assert_eq!(idle.len(), layout::slots_of(Screen::Missions).len());
 }
 
 #[test]
-fn a_failed_mission_shows_its_own_failure_where_the_blocked_reason_is() {
+fn a_mission_that_could_not_be_made_ready_says_why_in_its_details() {
     let mut app = waiting_list();
-    // the converter names the mission by its DLL: the book records the DLLs of the mission as data (the
-    // blocked reason's wording is not read: it is set to something else here)
-    for b in app.world_mut().resource_mut::<Campaigns>().blocked.iter_mut() {
-        b.reason = "legacy DLL only: needs a Lua conversion".into();
-    }
+    // the converter names the mission by its DLL: the book records the DLLs of the mission as data
     for c in &mut app.world_mut().resource_mut::<Campaigns>().book.campaigns {
         for m in &mut c.missions {
             if m.bzn == "syn_kl01.bzn" {
@@ -705,17 +618,16 @@ fn a_failed_mission_shows_its_own_failure_where_the_blocked_reason_is() {
     });
     settle(&mut app);
     let shown = screen_texts(&mut app);
-    assert!(shown.iter().any(|t| t == "The conversion of this mission failed: DecodeError: not a mission"), "{shown:?}");
+    assert!(shown.iter().any(|t| t == "This mission could not be made ready from your game files: DecodeError: not a mission"), "{shown:?}");
     assert!(!shown.iter().any(|t| t.contains("DecodeError: other")), "another mission's failure is not shown here: {shown:?}");
-    assert!(!shown.iter().any(|t| t.starts_with("Prepare missions converts")), "the failure replaces the offer: {shown:?}");
     // keyed by the map's name too
     app.world_mut().resource_mut::<ConversionState>().failures = vec![("syn_kl01".into(), "DecodeError: by the map".into())];
     settle(&mut app);
-    assert!(screen_texts(&mut app).iter().any(|t| t == "The conversion of this mission failed: DecodeError: by the map"));
+    assert!(screen_texts(&mut app).iter().any(|t| t.ends_with("DecodeError: by the map")));
 }
 
 #[test]
-fn a_script_the_player_edited_is_marked_and_kept_apart_from_the_others() {
+fn a_script_the_player_edited_is_known_and_said_in_its_details() {
     use sta_mission_convert::output::OutDir;
     // the resolved folder: `OutDir` refuses a write when its folder no longer resolves to itself
     let dir = sta_mission_convert::paths::resolve(&temp_dir("edited-marks")).unwrap();
@@ -726,57 +638,18 @@ fn a_script_the_player_edited_is_marked_and_kept_apart_from_the_others() {
     std::fs::write(dir.join("missions/syn_fed01.lua"), b"-- the player's own\n").unwrap();
     let mut cs = fixture(true, None);
     cs.mark_converted(&dir, &Default::default());
-    assert_eq!(cs.experimental.iter().collect::<Vec<_>>(), ["syn_fed01.bzn", "syn_fed02.bzn"]);
+    assert_eq!(cs.converted.iter().collect::<Vec<_>>(), ["syn_fed01.bzn", "syn_fed02.bzn"]);
     assert_eq!(cs.edited.iter().collect::<Vec<_>>(), ["syn_fed01.bzn"], "only the changed file is the player's");
     cs.convertible = true;
     let mut app = app_with(cs, None, 1.0);
     go(&mut app, Screen::SinglePlayer);
     press(&mut app, CampaignAct::Card(1));
     let shown = screen_texts(&mut app);
-    assert!(shown.iter().any(|t| t.ends_with("First Light (edited)")), "{shown:?}");
-    assert!(!shown.iter().any(|t| t.ends_with("Second Wind (edited)")), "{shown:?}");
-    assert!(shown.iter().any(|t| t.starts_with("You edited this converted script")), "{shown:?}");
-    assert!(!shown.iter().any(|t| t.starts_with("Experimental: converted")), "an edited script is not called a plain conversion: {shown:?}");
+    assert!(shown.iter().any(|t| t == "1. First Light"), "no mark after the name: {shown:?}");
+    assert!(shown.iter().any(|t| t.starts_with("You edited this mission's script")), "{shown:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn the_conversion_controls_keep_their_regions_in_every_window_and_scale() {
-    // the status line, Cancel and the other controls: exact regions, none over another, all inside
-    check_layout_with(
-        Screen::Missions,
-        &[CSlot::ListStatus, CSlot::ListConvert],
-        &|cs| cs.convertible = true,
-        &|app| {
-            app.insert_resource(ConversionState { running: true, total: 20, done: 6, runs: 1, ..default() });
-        },
-    );
-    // the replacement button beside Convert again
-    check_layout_with(
-        Screen::Missions,
-        &[CSlot::ListConvert, CSlot::ListReplace],
-        &|cs| {
-            cs.convertible = true;
-            cs.edited.insert("syn_fed01.bzn".into());
-        },
-        &|app| {
-            app.insert_resource(ConversionState { outcome: Some(Outcome::Skipped), runs: 1, ..default() });
-        },
-    );
-    // and a result with a long text stays in its region
-    check_layout_with(
-        Screen::Missions,
-        &[CSlot::ListStatus, CSlot::ListConvert],
-        &|cs| cs.convertible = true,
-        &|app| {
-            let why = "x".repeat(300);
-            app.insert_resource(ConversionState { outcome: Some(Outcome::Aborted(why)), runs: 1, ..default() });
-        },
-    );
-}
-
-// ---------------------------------------------------------------------------
-// Shell art (#931): authored pictures, generated here
 // ---------------------------------------------------------------------------
 
 use crate::frontend::shell_art::ShellBackdrop;
@@ -1184,58 +1057,149 @@ fn a_mount_without_the_pictures_keeps_the_widget_theme_and_a_screen_change_swaps
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn the_conversion_line_and_buttons_stay_visible_and_usable_on_the_picture() {
-    let dir = authored_mount("shell-convert", true);
-    for (_, w, h) in [("4:3", 1600, 1200), ("16:9", 1920, 1080), ("21:9", 3440, 1440)] {
-        let mut cs = fixture(false, None);
-        cs.progress.campaigns.get_mut("federation").unwrap().complete = true;
-        legacy_kl01(&mut cs);
-        cs.convertible = true;
-        let mut app = art_app(&dir, false, cs, (w, h));
-        app.init_resource::<Asked>().add_systems(Last, record_asks);
-        go(&mut app, Screen::SinglePlayer);
-        press(&mut app, CampaignAct::Card(2));
-        assert_eq!(screen(&app), Screen::Missions);
-        assert_eq!(backdrops(&mut app).len(), 1);
-        // Prepare missions is there, inside its region and above the picture, and a click reaches it.
-        let b = app.world().resource::<crate::ui::shell_layout::StockBox>().0;
-        let region_of = |app: &mut App, slot: CSlot| {
-            let (_, e) = app.world_mut().query::<(Entity, &CPlaced)>().iter(app.world()).map(|(e, p)| (p.0, e)).find(|(s, _)| *s == slot).unwrap();
-            node_rect(app, e)
-        };
-        let r = region_of(&mut app, CSlot::ListConvert);
-        // The same arrangement the screen was built with: the stock modal under a stock profile.
-        let modal = {
-            let w = app.world();
-            w.get_resource::<crate::frontend::screens::ScreensConfig>().is_some_and(|c| stock_modal(w.get_resource::<crate::shared::ui_profile::UiProfile>(), c.layout))
-        };
-        let want_box = if modal { crate::frontend::screens::stock::layout::art_box(b) } else { b };
-        // Stock Armada II's list window has its own place and size; the mod family keeps its own.
-        let armada2 = crate::frontend::screens::stock::campaign_art::CardGame::of(app.world().resource::<ScreenData>().content.profile(), modal).is_some();
-        let want_reg = match (modal, armada2) {
-            (true, true) => layout::a2_modal_region(CSlot::ListConvert).unwrap(),
-            (true, false) => layout::fo_modal_region(CSlot::ListConvert).unwrap(),
-            (false, _) => layout::slot_region(false, CSlot::ListConvert),
-        };
-        let want = want_reg.px(want_box);
-        assert!((r.min - want.min).length() < 0.01 && (r.max - want.max).length() < 0.01);
-        press(&mut app, CampaignAct::Convert(ConvertMode::Prepare));
-        assert_eq!(app.world().resource::<Asked>().convert, vec![RequestConversion { mode: ConvertMode::Prepare }]);
-        // The progress line and Cancel while it runs.
-        app.insert_resource(ConversionState { running: true, total: 20, done: 6, runs: 1, ..default() });
-        settle(&mut app);
-        assert!(screen_texts(&mut app).iter().any(|t| t == "Preparing missions 7 of 20"));
-        assert!(!region_of(&mut app, CSlot::ListStatus).size().min_element().is_nan());
-        press(&mut app, CampaignAct::CancelConvert);
-        assert_eq!(app.world().resource::<Asked>().cancel, 1);
-        // Convert again, and the replacement of an edited script.
-        app.world_mut().resource_mut::<Campaigns>().edited.insert("syn_fed01.bzn".into());
-        *app.world_mut().resource_mut::<ConversionState>() = ConversionState { outcome: Some(Outcome::Skipped), runs: 1, ..default() };
-        settle(&mut app);
-        assert!(has(&mut app, CampaignAct::Convert(ConvertMode::Again)) && has(&mut app, CampaignAct::Convert(ConvertMode::ReplaceEdited)));
-        assert_eq!(backdrops(&mut app).len(), 1, "the screen was rebuilt around the same single picture");
+/// The mission list of the Federation campaign under the look `ui_profile` asks for, with the first
+/// mission won (two missions can be reached) unless `fresh`.
+fn stock_list_app(tag: &str, ui_profile: &str, fresh: bool, window: (u32, u32)) -> (App, PathBuf) {
+    let dir = authored_mount_for(tag, true, ui_profile);
+    let mut cs = fixture(true, None);
+    if !fresh {
+        won_first(&mut cs);
     }
+    let mut app = art_app(&dir, false, cs, window);
+    app.init_resource::<Seen>().add_systems(Last, record).init_resource::<ButtonInput<KeyCode>>();
+    go(&mut app, Screen::SinglePlayer);
+    press(&mut app, CampaignAct::Card(1));
+    assert_eq!(screen(&app), Screen::Missions);
+    (app, dir)
+}
+
+/// The words on the rows of the stock list, top to bottom.
+fn row_names(app: &mut App) -> Vec<String> {
+    let mut rows: Vec<(usize, Entity)> = app.world_mut().query::<(Entity, &CampaignAct)>().iter(app.world()).filter_map(|(e, a)| match a {
+        CampaignAct::Row(i) => Some((*i, e)),
+        _ => None,
+    }).collect();
+    rows.sort_unstable();
+    rows.into_iter()
+        .map(|(_, e)| {
+            let kids = app.world().get::<Children>(e).expect("a row has its name");
+            kids.iter().find_map(|k| app.world().get::<crate::render::sprite_font::SpriteText>(k)).expect("the name").text.clone()
+        })
+        .collect()
+}
+
+const STOCK_LOOKS: [&str; 3] = ["armada1", "armada2", "fleetops"];
+
+#[test]
+fn a_stock_mission_list_shows_the_names_of_the_reachable_missions_and_two_buttons_and_nothing_else() {
+    for look in STOCK_LOOKS {
+        for (_, w, h) in [("4:3", 1600, 1200), ("16:9", 1920, 1080), ("21:9", 3440, 1440)] {
+            // A fresh campaign: the one mission that can be reached. The second one has no row.
+            let (mut app, dir) = stock_list_app("stock-list-fresh", look, true, (w, h));
+            assert_eq!(row_names(&mut app), ["First Light"], "{look}");
+            std::fs::remove_dir_all(dir).unwrap();
+            // With the first one won, both; the won one carries no mark.
+            let (mut app, dir) = stock_list_app("stock-list", look, false, (w, h));
+            assert_eq!(row_names(&mut app), ["First Light", "Second Wind"], "{look}");
+            let mut slots: Vec<CSlot> = app.world_mut().query::<&CPlaced>().iter(app.world()).map(|p| p.0).collect();
+            slots.sort_by_key(|s| format!("{s:?}"));
+            assert_eq!(slots, [CSlot::ListBack, CSlot::ListPlay, CSlot::ListRows, CSlot::ListTitle], "{look}: the heading, the rows and the two buttons");
+            let shown = screen_texts(&mut app);
+            for word in ["won", "experimental", "locked", "onvert", "1.", "Briefing", "The synthetic fleet"] {
+                assert!(!shown.iter().any(|t| t.contains(word)), "{look}: {word:?} in {shown:?}");
+            }
+            assert!(!has(&mut app, CampaignAct::ToBriefing), "{look}: the list starts the mission itself");
+            // The heading is words in the Armada II window and a picture in Armada I's.
+            assert_eq!(shown.iter().filter(|t| *t == "Select Mission").count(), usize::from(look != "armada1"), "{look}: {shown:?}");
+            assert!(shown.iter().any(|t| t == "OK") && shown.iter().any(|t| t == "Cancel"), "{look}: {shown:?}");
+            // Every part stands where the window's plan has it.
+            let list = match look {
+                "armada1" => layout::StockList::Armada1,
+                // the test's content is not stock Armada II's, so its look gets the larger window
+                _ => layout::StockList::FleetOps,
+            };
+            let plan = layout::stock_list(list);
+            let b = crate::frontend::screens::stock::layout::art_box(fit_box(Vec2::new(w as f32, h as f32)));
+            let placed: Vec<(CSlot, Entity)> = app.world_mut().query::<(Entity, &CPlaced)>().iter(app.world()).map(|(e, p)| (p.0, e)).collect();
+            for (slot, e) in placed {
+                let want = match slot {
+                    CSlot::ListTitle => plan.title,
+                    CSlot::ListRows => plan.rows_area(),
+                    CSlot::ListPlay => plan.ok,
+                    _ => plan.cancel,
+                }
+                .px(b);
+                let r = node_rect(&app, e);
+                assert!((r.min - want.min).length() < 0.01 && (r.max - want.max).length() < 0.01, "{look} {slot:?}: {r:?} is not {want:?}");
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_stock_list_row_picks_its_mission_and_the_confirmation_starts_it_without_a_briefing_screen() {
+    use crate::frontend::shell_art::SpriteHeld;
+    for look in STOCK_LOOKS {
+        let (mut app, dir) = stock_list_app("stock-list-start", look, false, (1600, 1200));
+        let held = |app: &mut App| -> Vec<usize> {
+            app.world_mut().query_filtered::<&CampaignAct, With<SpriteHeld>>().iter(app.world()).filter_map(|a| match a {
+                CampaignAct::Row(i) => Some(*i),
+                _ => None,
+            }).collect()
+        };
+        assert_eq!(held(&mut app), [1], "{look}: the furthest mission is the picked one");
+        press(&mut app, CampaignAct::Row(0));
+        assert_eq!(app.world().resource::<Campaigns>().mission, 0);
+        assert_eq!(held(&mut app), [0], "{look}: the picked row keeps its pressed picture");
+        press(&mut app, CampaignAct::Start);
+        assert_eq!(app.world().resource::<Seen>().0, vec![StartMission { campaign: "federation".into(), mission: 0 }], "{look}");
+        assert_eq!(screen(&app), Screen::Missions, "{look}: no briefing screen in between");
+        // Enter confirms and Escape cancels.
+        app.world_mut().resource_mut::<Seen>().0.clear();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        settle(&mut app);
+        assert_eq!(app.world().resource::<Seen>().0.len(), 1, "{look}: Enter");
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        settle(&mut app);
+        assert_eq!(screen(&app), Screen::SinglePlayer, "{look}: Escape");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn under_a_stock_look_the_debrief_starts_the_next_mission_and_a_mission_waiting_for_its_script_is_asked_for() {
+    let dir = authored_mount("stock-debrief", true);
+    let mut cs = fixture(true, None);
+    cs.finish("federation", 0, RunResult::Won);
+    let mut app = art_app(&dir, false, cs, (1600, 1200));
+    app.init_resource::<Seen>().add_systems(Last, record);
+    go(&mut app, Screen::Debrief);
+    press(&mut app, CampaignAct::Pick(1));
+    assert_eq!(app.world().resource::<Seen>().0, vec![StartMission { campaign: "federation".into(), mission: 1 }]);
+    assert_ne!(screen(&app), Screen::Briefing);
+    // A mission whose script is still to be made has its row and its start.
+    let mut cs = fixture(false, None);
+    cs.progress.campaigns.get_mut("federation").unwrap().complete = true;
+    legacy_kl01(&mut cs);
+    cs.convertible = true;
+    let mut app = art_app(&dir, false, cs, (1600, 1200));
+    app.init_resource::<Seen>().add_systems(Last, record);
+    go(&mut app, Screen::SinglePlayer);
+    press(&mut app, CampaignAct::Card(2));
+    assert_eq!(row_names(&mut app), ["Unfinished"]);
+    press(&mut app, CampaignAct::Start);
+    assert_eq!(app.world().resource::<Seen>().0, vec![StartMission { campaign: "klingon".into(), mission: 0 }]);
+    // While its script is made, the list under the loading screen takes no clicks.
+    app.insert_resource(Preparation::Running { campaign: "klingon".into(), mission: 0 });
+    press(&mut app, CampaignAct::Start);
+    press(&mut app, CampaignAct::ToSinglePlayer);
+    assert_eq!(app.world().resource::<Seen>().0.len(), 1);
+    assert_eq!(screen(&app), Screen::Missions);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1431,21 +1395,17 @@ fn the_stock_armada_ii_mission_list_keeps_every_campaign_card_behind_it_and_stan
     assert_eq!((node.left, node.top, node.width, node.height), (Val::Px(want.min.x), Val::Px(want.min.y), Val::Px(want.width()), Val::Px(want.height())));
     assert!(want.center().x < b.x / 2.0, "left of the centre");
     assert_eq!(want.width() / want.height(), 230.0 / 445.0);
-    // Every part of the list is inside the window.
-    for slot in [CSlot::ListTitle, CSlot::ListRows, CSlot::ListDetails, CSlot::ListStatus, CSlot::ListConvert, CSlot::ListReplace, CSlot::ListPlay, CSlot::ListBack] {
-        let (r, p) = (layout::a2_modal_region(slot).unwrap(), layout::A2_MISSION_PANEL);
-        assert!(r.x >= p.x && r.y >= p.y && r.x + r.w <= p.x + p.w && r.y + r.h <= p.y + p.h, "{slot:?}: {r:?}");
-    }
+    // The rows and buttons are the window's own, at its own size.
+    let plan = layout::stock_list(layout::StockList::Armada2);
+    let (rows, _) = app.world_mut().query::<(Entity, &CPlaced)>().iter(app.world()).map(|(e, p)| (e, p.0)).find(|(_, s)| *s == CSlot::ListRows).unwrap();
+    let (got, want) = (node_rect(&app, rows), plan.rows_area().px(b));
+    assert!((got.min - want.min).length() < 0.01 && (got.max - want.max).length() < 0.01, "{got:?} {want:?}");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
-fn the_armada_i_list_window_stands_at_the_originals_place_with_its_parts_inside() {
+fn the_armada_i_list_window_stands_at_the_originals_place() {
     let p = layout::A1_MISSION_PANEL;
     assert_eq!((p.x, p.w), (280.0, 240.0), "centred across");
     assert!(p.y > (600.0 - p.h) / 2.0, "lower than centred");
-    for slot in [CSlot::ListTitle, CSlot::ListRows, CSlot::ListDetails, CSlot::ListStatus, CSlot::ListConvert, CSlot::ListReplace, CSlot::ListPlay, CSlot::ListBack] {
-        let r = layout::a1_modal_region(slot).unwrap();
-        assert!(r.x >= p.x && r.y >= p.y && r.x + r.w <= p.x + p.w && r.y + r.h <= p.y + p.h, "{slot:?}: {r:?}");
-    }
 }

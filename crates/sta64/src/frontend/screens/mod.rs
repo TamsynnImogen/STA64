@@ -204,8 +204,6 @@ impl Plugin for ScreensPlugin {
             .add_message::<StartGame>()
             .add_message::<ModChosen>()
             .add_message::<crate::frontend::campaign::StartMission>()
-            .add_message::<crate::frontend::campaign::RequestConversion>()
-            .add_message::<crate::game::mission_convert::CancelConversion>()
             .add_plugins(crate::frontend::lobby::LobbyPlugin)
             .add_systems(Startup, make_draft)
             .add_systems(OnEnter(AppState::FrontEnd), enter_front_end)
@@ -249,13 +247,19 @@ impl Plugin for ScreensPlugin {
                 .run_if(in_state(AppState::FrontEnd)))
             .add_systems(Update, (crate::frontend::shell_art::sync_backdrop, crate::frontend::shell_art::fit_backdrops, crate::frontend::shell_art::sync_advanced_backdrop, crate::frontend::shell_art::sync_mission_backdrop, crate::frontend::shell_art::sync_a2_main_cluster, crate::frontend::shell_art::sync_a2_single_overlays, crate::frontend::shell_art::sync_idle_biks, // After media has drawn the frame and reported a play's end, so the strip is hidden in the
                     // frame the ended movie's picture went dark.
-                    crate::frontend::shell_art::play_a2_main_flare.after(crate::media::drive), crate::frontend::shell_art::sync_a2_hover_biks, crate::frontend::shell_art::paint_a1_sprite_buttons, crate::frontend::shell_art::paint_buttons, crate::frontend::shell_art::sync_options_sliders)
+                    crate::frontend::shell_art::play_a2_main_flare.after(crate::media::drive), crate::frontend::shell_art::sync_a2_hover_biks, crate::frontend::shell_art::paint_buttons, crate::frontend::shell_art::sync_options_sliders)
                 .chain()
                 .in_set(GameSet::Ui)
                 .after(rebuild)
                 .after(crate::frontend::campaign::rebuild)
                 .after(crate::frontend::lobby::rebuild)
                 .after(stock::paint_main_menu)
+                .run_if(in_state(AppState::FrontEnd)))
+            .add_systems(Update, crate::frontend::shell_art::paint_sprite_buttons
+                .in_set(GameSet::Ui)
+                .after(crate::ui::theme::KitSet)
+                .after(crate::frontend::campaign::rebuild)
+                .after(rebuild)
                 .run_if(in_state(AppState::FrontEnd)))
             .add_systems(OnExit(AppState::FrontEnd), (crate::frontend::shell_art::stop_a2_hover_biks, crate::frontend::shell_art::stop_idle_biks))
             .add_systems(Update, stock::a2_options::play_sound_preview

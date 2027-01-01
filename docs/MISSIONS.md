@@ -576,55 +576,57 @@ mission's ending from a mid-mission state (headless, stand-in host).
   no player can. A mission whose baseline ends by itself within the cap scores FAIL (not n/a) in columns 2 and 3 when
   its entry is not earlier. The selection of the end steps is documented in `ending.rs`.
 
-## Playing stock Armada II missions (experimental)
+## Playing stock missions
 
 A stock mission is a compiled DLL (`*R.drl` rules, `*S.dsl` script) that STA64
-never loads (D2), so the resolver finds no Lua and the campaign book blocks
-the mission as "legacy DLL only": the mission list shows it "(cannot run
-yet)". The conversion makes the Lua the resolver wants, and the game runs it
-itself, from the player's own install, with the converter library
-("Converting an install's missions" below is the same converter on the command
-line). Nothing has to be run by hand.
+never loads (D2), so the resolver finds no Lua and the campaign book records
+the mission as "legacy DLL only". The conversion makes the Lua the resolver
+wants, and the game runs it itself, from the player's own install, with the
+converter library ("Converting an install's missions" below is the same
+converter on the command line). Nothing has to be run by hand, and no screen
+has a button or a mark for it: such a mission is listed and started like any
+other.
 
-**When it runs.** By itself, once a session, the first time the campaign cards
-of Single Player are shown for the base game of an install whose missions wait
-for a conversion. Later runs are the player's, with the buttons under the
-mission list:
+**When it runs.** When the player starts a mission, behind its loading screen,
+as the first stage of the load ("Preparing the mission"). Only that mission is
+converted (the converter is asked for it by the name of its map), on a thread
+of its own, so the loading screen keeps drawing and its bar moves. This
+happens for a mission that has no script yet and for one that runs a converted
+script: that one is checked against the install's mission file and the
+converter, and made again when either changed. An unchanged mission comes from
+the converter's cache. Nothing is converted before a mission is asked for.
 
-| Button | When it is offered | What it does |
-|---|---|---|
-| Prepare missions | nothing is converted yet and no run has just ended | a normal run; a mission whose inputs are unchanged comes from the cache, and a run whose inputs and output are those of the last complete run is skipped |
-| Convert again | something is converted, or a normal run ended without doing more | converts everything again, ignoring the cache and the record of the last run; scripts the player edited are kept |
-| Replace 1 edited script / Replace N edited scripts | at least one converted script was edited | as Convert again, and each edited script is moved aside as `<name>.old` (`.old2`, `.old3` and so on when that name is taken) and a fresh conversion is written in its place |
-| Cancel | while a run is going | stops the run between two missions. Before the first one the earlier conversion is left untouched. Later, only what this run has written so far is left: a full run replaces the earlier set, so the missions it had not reached are gone until the next run |
+**How it ends.** The campaigns are loaded again when a script appeared or was
+made anew (the player's place and progress are kept), and the mission loads
+behind the same loading screen. A mission that could not be made ready takes
+the loading screen down and leaves the player on the mission list, with a
+notice that names the mission and the reason (the converter's reason for that
+mission, a fault's text, a refusal, or that another STA64 is converting the
+same install: a lock beside the output keeps two game processes from
+converting one install at once). The same text goes to the log, which "Report
+a problem" collects. Each script is written under a temporary name and then
+renamed, so a failed or interrupted run never leaves half a script.
 
-While a run is going the line under the list reads "Preparing missions N of
-M". The run is on its own thread and the game stays usable.
-
-**How a run ends.** A notice and the line under the mission list say how many
-missions are ready (marked experimental), how many could not be converted, and
-how many edited scripts were kept. A mission whose conversion failed stays
-"(cannot run yet)" and its details give the converter's reason for that
-mission. When the files may have changed the campaigns are loaded again, so the
-converted scripts are mounted and the missions marked, and the player stays on
-the screen, campaign and mission they were on; during a match this waits until
-the player is back in the front end. A run can also end as cancelled, as
-stopped by a fault (with its text), as refused, or because another STA64 is
-already preparing the same install: a lock beside the output keeps two game
-processes from converting one install at once.
+**Escape** while the mission is prepared gives the mission list back at once
+and asks the run to stop. What it had written stays and is used by the next
+start.
 
 **Edited scripts.** A converted script the player has changed since the
-converter wrote it is the player's: the mission list marks it "(edited)", a
-run keeps it as it is, and so does Convert again. Only the Replace button
-writes over it, and the edit is then moved aside under the `.old` name (or the
-next free one) in the same folder, never deleted or overwritten.
+converter wrote it is the player's: a start keeps it as it is, and STA64's own
+mission list says so in the mission's details. To have it made again, delete
+the file; the next start of the mission writes a fresh one. (The converter's
+command line can also replace edited scripts, keeping each under an `.old`
+name.)
 
-**Where it applies.** What is offered follows the install and the mod that is
+**All missions at once.** The command line converts a whole install in one
+run ("Converting an install's missions" below); the game then finds every
+script in place and each start only checks its own.
+
+**Where it applies.** What is converted follows the install and the mod that is
 active (ADR 0004 D6: a conversion layer follows the install and the mod it was
 made for).
 
-- A plain stock install, no mod: its own missions, as before; the first run of
-  a session also starts by itself when missions wait.
+- A plain stock install, no mod: its own missions.
 - The mod family's own base game (the mount detects Roots or Fleet Operations
   3.x) with no mod active: nothing. Its missions are scripts already, and the
   stock campaign found at the root of a hand-made install is not converted under
@@ -632,11 +634,9 @@ made for).
   campaign mounts the stock game as its own install, where the first rule applies.
 - A mod is active: the compiled missions of that mod, through the install's mount
   with that mod (the mod, its parents, the base data unless a mod of the chain is
-  standalone: the converter's `--mod`, see "The missions of a mod"). Only from
-  the mission list's buttons, never by itself. The output and the cache are keyed
-  to the install and the mod, and are mounted only while that mod is active on
-  that install. Such a run has no stamp and relies on the cache, which skips every
-  unchanged mission.
+  standalone: the converter's `--mod`, see "The missions of a mod"). The output
+  and the cache are keyed to the install and the mod, and are mounted only while
+  that mod is active on that install.
 
 The conversion of a mod's missions needs the engine files that name the engine's
 calls (`Armada2.exe` and `armada2.map`). They are looked for at the install's own
@@ -645,18 +645,18 @@ the stock folder looked at: the `stock_folder` line of the settings file
 (`settings.cfg`, set by hand; there is no picker) names a stock Armada II folder
 that has them; it is only read. The line must be an absolute path (a relative one is
 refused, as the folder it would mean depends on where the game was started). When
-neither has them the run is refused, and the mission list says which files are
+neither has them the run is refused, and the notice says which files are
 missing, from which folder, and which line of which file (its full path) to set.
 Engine files at the install's root that the converter does not accept do not block the
 setting: the run then goes on with the `stock_folder` when it is set, and says so
 when it is not.
 
-The run is refused, with its reason shown, when no user data folder is known,
+The run is refused, with its reason in the notice, when no user data folder is known,
 when the folder is not an install the converter can read missions from, when the
 active mod cannot be opened with the install (the mount's own reason), when the
 engine files are missing as above, or when the output or cache folder is one the
 converter does not accept (inside an install, a game folder or the checkout). An
-install with no mission DLL has nothing to convert and nothing is shown.
+install with no mission DLL has nothing to convert.
 
 **Where the scripts go.** `missions/<map>.lua` in
 `<user data dir>/converted/<key>/` (see the next section for the folder and
@@ -693,7 +693,7 @@ cargo run --release -p sta_mission_convert -- --install "<game root>"
 | `--mod <name>` | convert the compiled missions of this mod inside the install instead of the base game's (see below) |
 | `--engine <folder>` | Armada II: read the engine files in this folder instead of the install root |
 | `--out <folder>` | write here instead of the data directory's folder |
-| `--only <mission>` | convert one mission; may be given several times |
+| `--only <mission>` | convert one mission, named by its own name or by a map that runs it; may be given several times |
 | `--include-unmapped` | Armada I: also the DLL pairs no map names |
 | `--keep-foreign` | go on in an output folder that holds `.lua` files the tool did not write, leaving them untouched (default: refuse the folder) |
 | `--cache` | keep converted missions in the data directory and reuse them |

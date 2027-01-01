@@ -10,7 +10,8 @@
 //! frames after the last stage finishes. A load is told to the screen as
 //! stages the game's load really has ([`LoadStage`]): mount the install,
 //! build the content database, convert the map, load models and textures, set
-//! up the sim. Each stage reports `done` of `total` steps, either by writing
+//! up the sim. A campaign mission whose script is made from the install first has one more stage
+//! before them ([`LoadStage::Script`], begun with [`LoadProgress::begin_with_script`]). Each stage reports `done` of `total` steps, either by writing
 //! a [`LoadReport`] message or by calling [`LoadProgress::report`] directly:
 //!
 //! ```ignore
@@ -79,6 +80,9 @@ use crate::shared::camera::{LoadingCamera, StillCamera};
 /// The parts of a game load, in the order the game does them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum LoadStage {
+    /// Make the mission's script from the install's own mission file (`game::convert_frontend`). Only a
+    /// load begun with [`LoadProgress::begin_with_script`] has this stage; it is not in [`LoadStage::ALL`].
+    Script,
     /// Mount the install and the mod chain (`Vfs::mount_install`).
     Mount,
     /// Read the game's data into the content database (`ContentDb::load`).
@@ -92,11 +96,13 @@ pub enum LoadStage {
 }
 
 impl LoadStage {
+    /// The stages every load has.
     pub const ALL: [LoadStage; 5] = [LoadStage::Mount, LoadStage::Content, LoadStage::MapConvert, LoadStage::Assets, LoadStage::SimSetup];
 
     /// The name a mark carries.
     pub fn name(self) -> &'static str {
         match self {
+            LoadStage::Script => "script",
             LoadStage::Mount => "mount",
             LoadStage::Content => "content",
             LoadStage::MapConvert => "map",
@@ -108,6 +114,7 @@ impl LoadStage {
     /// What the screen says while the stage runs, in the player's words.
     pub fn doing(self) -> &'static str {
         match self {
+            LoadStage::Script => "Preparing the mission",
             LoadStage::Mount => "Mounting the game files",
             LoadStage::Content => "Reading the game's data",
             LoadStage::MapConvert => "Building the map",
@@ -116,10 +123,12 @@ impl LoadStage {
         }
     }
 
-    /// Share of the whole bar, in percent; the five add up to 100. Models and
-    /// textures are the long part of a real load, mounting the short one.
+    /// Share of the whole bar, in percent; the five of [`LoadStage::ALL`] add up to 100. Models and
+    /// textures are the long part of a real load, mounting the short one. A load with a script
+    /// stage has that stage's weight on top, and its bar is the share of the larger sum.
     pub fn weight(self) -> u32 {
         match self {
+            LoadStage::Script => 15,
             LoadStage::Mount => 5,
             LoadStage::Content => 15,
             LoadStage::MapConvert => 15,
@@ -171,10 +180,12 @@ struct StageState {
 /// Frames the finished screen stays up before it goes (a blink at 60 a second).
 const HOLD_FRAMES: u32 = 20;
 
-/// Where the load is: the five stages, the step in hand and the marks so far.
+/// Where the load is: the stages, the step in hand and the marks so far.
 #[derive(Resource, Debug, Default)]
 pub struct LoadProgress {
-    stages: [StageState; 5],
+    stages: [StageState; 6],
+    /// This load has the script stage ([`LoadStage::Script`]).
+    with_script: bool,
     step: Option<String>,
     active: bool,
     /// Frames since the load began; the marks' tick.
@@ -194,6 +205,23 @@ impl LoadProgress {
         self.mark("load.begin", vec![]);
     }
 
+    /// Start the load of a mission whose script is made first: as [`begin`](Self::begin), with the
+    /// script stage ahead of the others.
+    pub fn begin_with_script(&mut self) {
+        self.begin();
+        self.with_script = true;
+    }
+
+    /// Whether this load has the script stage.
+    pub fn has_script_stage(&self) -> bool {
+        self.with_script
+    }
+
+    /// The stages of this load, in order.
+    fn stages_of_load(&self) -> impl Iterator<Item = LoadStage> + '_ {
+        self.with_script.then_some(LoadStage::Script).into_iter().chain(LoadStage::ALL)
+    }
+
     /// Whether the screen is to be up.
     pub fn is_active(&self) -> bool {
         self.active
@@ -201,14 +229,15 @@ impl LoadProgress {
 
     /// Every stage is finished.
     pub fn is_complete(&self) -> bool {
-        self.stages.iter().all(|s| s.finished)
+        self.stages_of_load().all(|s| self.stages[s.index()].finished)
     }
 
     /// Overall progress in percent, 0..=100: the stages' weights times how far
     /// each is.
     pub fn percent(&self) -> u32 {
-        let sum: f32 = LoadStage::ALL.iter().map(|s| s.weight() as f32 * self.stages[s.index()].fraction).sum();
-        (sum.round() as u32).min(100)
+        let sum: f32 = self.stages_of_load().map(|s| s.weight() as f32 * self.stages[s.index()].fraction).sum();
+        let whole: u32 = self.stages_of_load().map(LoadStage::weight).sum();
+        ((sum * 100.0 / whole as f32).round() as u32).min(100)
     }
 
     /// 0..=1 for a bar.
@@ -224,8 +253,8 @@ impl LoadProgress {
     /// The stage the screen says is under way: the first one not finished that
     /// has started, else the first not finished.
     pub fn current(&self) -> Option<LoadStage> {
-        let open = |s: &&LoadStage| !self.stages[s.index()].finished;
-        LoadStage::ALL.iter().find(|s| self.stages[s.index()].started && open(s)).or_else(|| LoadStage::ALL.iter().find(open)).copied()
+        let open = |s: &LoadStage| !self.stages[s.index()].finished;
+        self.stages_of_load().find(|s| self.stages[s.index()].started && open(s)).or_else(|| self.stages_of_load().find(open))
     }
 
     /// What the screen says it is doing: the step's text after the stage's
@@ -243,6 +272,10 @@ impl LoadProgress {
     pub fn report(&mut self, r: &LoadReport) {
         if !self.active {
             self.begin();
+        }
+        if r.stage == LoadStage::Script && !self.with_script {
+            // Only a load begun for it has the stage: the bar of another would jump back.
+            return;
         }
         let i = r.stage.index();
         if !self.stages[i].started {
@@ -688,6 +721,13 @@ fn spawn_foot(p: &mut ChildSpawnerCommands, t: &Theme, progress: &LoadProgress) 
     ));
 }
 
+/// The deployment that shows itself on this screen. One that enters the match directly (a stock
+/// look: the originals start a loaded game by themselves) shows nothing: the screen is the load's,
+/// up for as long as the load and its hold last.
+fn presenting(deployment: Option<Res<super::deployment::Deployment>>) -> Option<Res<super::deployment::Deployment>> {
+    deployment.filter(|d| !d.enters_directly())
+}
+
 /// Put the screen up when a load is under way and none is shown.
 #[allow(clippy::too_many_arguments)]
 fn show_screen(
@@ -708,6 +748,7 @@ fn show_screen(
     (profile, strings, mut stock): (Option<Res<UiProfile>>, Option<Res<Strings>>, ResMut<StockLoadScreen>),
     window: Option<Single<&Window, With<PrimaryWindow>>>,
 ) {
+    let deployment = presenting(deployment);
     let deployment_briefing = deployment.as_ref().filter(|d| d.show_briefing());
     if (deployment.is_some() && deployment_briefing.is_none())
         || (deployment_briefing.is_none() && !progress.is_active()) || !roots.is_empty()
@@ -956,6 +997,7 @@ fn rebuild_on_info_or_theme_change(
     // A stock screen hands off to the briefing only after its completed bar has been held.
     // Only the briefing displays LoadInfo. Late title/briefing changes must
     // not replace an already visible stock picture, tip and bar.
+    let deployment = presenting(deployment);
     let stock = !stock_bar.is_empty();
     let handoff = if stock {
         !progress.is_active()
@@ -981,7 +1023,7 @@ fn hide_screen(
     if !progress.is_active() && stock.plan.is_some() {
         stock.plan = None; // the next load picks its own tip
     }
-    if deployment.as_ref().map_or(!progress.is_active(), |d| !d.show_briefing()) {
+    if presenting(deployment).as_ref().map_or(!progress.is_active(), |d| !d.show_briefing()) {
         despawn_all(commands, &parts);
     }
 }
@@ -1009,7 +1051,7 @@ fn update_screen(
     mut logged: Local<String>,
     deployment: Option<Res<super::deployment::Deployment>>,
 ) {
-    if !progress.is_active() && !deployment.is_some_and(|d| d.show_briefing()) {
+    if !progress.is_active() && !presenting(deployment).is_some_and(|d| d.show_briefing()) {
         return;
     }
     let words = progress.doing();
@@ -1064,7 +1106,7 @@ fn turn_sky(
     clock: Option<Res<AnimClock>>, time: Res<Time>, mut camera: Query<&mut Transform, (With<LoadingCamera>, Without<StillCamera>)>,
     deployment: Option<Res<super::deployment::Deployment>>,
 ) {
-    if deployment.is_some_and(|d| d.show_scene()) {
+    if presenting(deployment).is_some_and(|d| d.show_scene()) {
         return;
     }
     let t = anim_time(clock.as_deref(), &time);

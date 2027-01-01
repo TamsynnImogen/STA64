@@ -11,12 +11,16 @@
 //!
 //! - **Select.** The card of a locked campaign is off and shows the install's locked text
 //!   (`*_incomplete`); the others open that campaign's mission list.
-//! - **Mission list.** Every mission of the campaign, each marked won, locked (not reached
-//!   yet, or its campaign is locked) or blocked ([`CampaignBook::blocked`]: the mission cannot
-//!   run to a win in STA64 yet; the picked mission's reason is shown and it cannot be started).
-//!   Under the rows, the in-game conversion (LUA-15k, `game::convert_frontend`): its progress or
-//!   result line, Cancel while it runs, else Prepare missions or Convert again; a blocked mission shows
-//!   the conversion's failure for it, and a converted script the player edited is marked.
+//! - **Mission list.** Under a stock look it is the original's window and nothing more: a heading, a
+//!   row button with the name of each mission that can be reached, the confirmation and Cancel
+//!   (Armada I and II: read from the executables, static, and seen on the running originals; Roots:
+//!   the same window, its executable, static). The confirmation starts the picked mission. STA64's
+//!   own layout lists every mission of the campaign, each marked won, locked (not reached yet, or
+//!   its campaign is locked) or blocked ([`CampaignBook::blocked`]: the mission cannot run to a win
+//!   in STA64 yet), with the picked mission's details beside the list.
+//! - **Missions made from the install.** A mission whose script is converted from the install's own
+//!   mission file is startable like any other: the conversion is a step of its loading screen
+//!   (`game::convert_frontend`, [`Preparation`]). No screen here says which missions those are.
 //! - **Briefing.** The text of the book (the objectives file the mission's script names: title,
 //!   summary, goals). Start waits while a bridge scene is playing
 //!   ([`MissionMovieLog::busy`](crate::media::campaign::MissionMovieLog::busy)).
@@ -38,6 +42,8 @@ use bevy::math::{Rect, Vec2};
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 use sta_mission::campaign::{Blocked, Campaign, CampaignBook, CampaignMission, CampaignProgress, CampaignRunner, MissionHost, MissionScript, Transition};
+use crate::shared::i18n::Strings;
+use crate::shared::widgets::{UiButton, WidgetState};
 
 use crate::app::AppState;
 use crate::frontend::screens::stock::StockBoxNode;
@@ -53,7 +59,7 @@ pub mod layout;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use layout::{CSlot, Confirm, confirm, region, slot_region};
+use layout::{CSlot, StockList, region};
 
 // ---------------------------------------------------------------------------
 // The model
@@ -162,14 +168,14 @@ pub struct Campaigns {
     pub debrief: Option<Debrief>,
     /// Why saved progress was not used (shown once in the log).
     pub load_warning: Option<String>,
-    /// Missions whose script is a converted Armada II DLL mission (lower-case `.bzn`
-    /// names): experimental, marked as such on the screens.
-    pub experimental: std::collections::BTreeSet<String>,
-    /// Missions among those that carry a converted script whose file the player edited since the
-    /// conversion wrote it (lower-case `.bzn` names): a run keeps them, "Convert again" replaces them.
+    /// Missions whose script was converted from the install's own mission file (lower-case `.bzn`
+    /// names).
+    pub converted: std::collections::BTreeSet<String>,
+    /// Missions among those whose converted script the player edited since the conversion wrote
+    /// it (lower-case `.bzn` names): a conversion keeps them as they are.
     pub edited: std::collections::BTreeSet<String>,
-    /// Whether the in-game conversion can be offered here: the base game of an install (D6: a mod's
-    /// chain is not converted) with missions waiting for a conversion or one already mounted.
+    /// Whether the game converts missions here: a plain stock install's own, or an active mod's
+    /// (D6), with missions waiting for a conversion or one already mounted.
     pub convertible: bool,
 }
 
@@ -178,11 +184,11 @@ impl Campaigns {
     pub fn new(book: CampaignBook, host: Arc<dyn MissionHost + Send + Sync>, store: ProgressStore) -> Campaigns {
         let (progress, load_warning) = store.load(&book);
         let blocked = book.blocked();
-        Campaigns { book, progress, store, host, blocked, campaign: None, mission: 0, debrief: None, load_warning, experimental: Default::default(), edited: Default::default(), convertible: false }
+        Campaigns { book, progress, store, host, blocked, campaign: None, mission: 0, debrief: None, load_warning, converted: Default::default(), edited: Default::default(), convertible: false }
     }
 
     /// Mark the missions whose script file exists under `converted` (a mounted conversion,
-    /// [`sta_mission::converted`]) as experimental, except those whose path is in `own` (lower
+    /// [`sta_mission::converted`]) as converted, except those whose path is in `own` (lower
     /// case; the install's own scripts, which shadow the conversion).
     pub fn mark_converted(&mut self, converted: &Path, own: &std::collections::BTreeSet<String>) {
         // File names compared in lower case: the mount is case-insensitive, the disk may not be.
@@ -201,7 +207,7 @@ impl Campaigns {
                     && held.contains(&path.to_ascii_lowercase())
                     && !own.contains(&path.to_ascii_lowercase())
                 {
-                    self.experimental.insert(m.bzn.to_ascii_lowercase());
+                    self.converted.insert(m.bzn.to_ascii_lowercase());
                     if edited.contains(&path.to_ascii_lowercase()) {
                         self.edited.insert(m.bzn.to_ascii_lowercase());
                     }
@@ -210,9 +216,9 @@ impl Campaigns {
         }
     }
 
-    /// Whether the mission runs a converted (experimental) script.
-    pub fn is_experimental(&self, m: &CampaignMission) -> bool {
-        self.experimental.contains(&m.bzn.to_ascii_lowercase())
+    /// Whether the mission runs a script converted from the install's mission file.
+    pub fn is_converted(&self, m: &CampaignMission) -> bool {
+        self.converted.contains(&m.bzn.to_ascii_lowercase())
     }
 
     /// Whether the mission's converted script is one the player edited.
@@ -247,6 +253,29 @@ impl Campaigns {
     /// Whether some mission is blocked only for want of a Lua conversion.
     pub fn awaits_conversion(&self) -> bool {
         self.blocked.iter().any(|b| b.reason.starts_with("legacy DLL only"))
+    }
+
+    /// Whether `mission` is blocked only for want of its conversion.
+    pub fn waits_for_conversion(&self, campaign: &str, mission: usize) -> bool {
+        self.blocked.iter().any(|b| b.campaign == campaign && b.index == mission && b.reason.starts_with("legacy DLL only"))
+    }
+
+    /// Whether starting `mission` first converts its script (`game::convert_frontend`): the game
+    /// converts here, and the mission waits for its script or runs a converted one, which is then
+    /// checked against the install's file and the converter and made again when either changed.
+    pub fn converts_on_start(&self, campaign: &str, mission: usize) -> bool {
+        self.convertible
+            && self.progress.may_start(&self.book, campaign, mission)
+            && (self.waits_for_conversion(campaign, mission) || self.mission(campaign, mission).is_some_and(|(_, m)| self.is_converted(m)))
+    }
+
+    /// Whether the player can start `mission`: it is ready, or its conversion is all it waits for.
+    pub fn can_start(&self, campaign: &str, mission: usize) -> bool {
+        match self.state(campaign, mission) {
+            MissionState::Ready => true,
+            MissionState::Blocked(_) => self.convertible && self.waits_for_conversion(campaign, mission),
+            MissionState::Locked => false,
+        }
     }
 
     /// The campaign shown on card `i` of Single Player: the book's `i`-th (the shell's slot order).
@@ -352,26 +381,26 @@ fn mission_of_file(file: &str) -> String {
     base.strip_suffix(['s', 'r']).unwrap_or(base).to_owned()
 }
 
-/// What a request to the conversion asks for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConvertMode {
-    /// Prepare missions: a normal run (the cache and the stamp may answer for it).
-    Prepare,
-    /// Convert again: ignore the cache and the stamp. The scripts the player edited are kept.
-    Again,
-    /// Replace edited scripts: as `Again`, and each script the player edited is moved aside (as
-    /// `<name>.old`) and the tool's own is written in its place. Only this asks for that.
-    ReplaceEdited,
+/// The mission whose script is being made ready behind the loading screen, between the player's
+/// start and the load itself (`game::convert_frontend` drives it).
+#[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
+pub enum Preparation {
+    #[default]
+    Idle,
+    /// The conversion runs; the campaign screens take no clicks.
+    Running { campaign: String, mission: usize },
+    /// The script is there: the start that follows goes straight to the load.
+    Ready { campaign: String, mission: usize },
 }
 
-/// Prepare the missions: written by the mission list's conversion buttons and the automatic start,
-/// read by `game::convert_frontend`, which knows the install.
-#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RequestConversion {
-    pub mode: ConvertMode,
+impl Preparation {
+    pub fn is_running(&self) -> bool {
+        matches!(self, Preparation::Running { .. })
+    }
 }
 
-/// Start this mission: written by the briefing's Start, read by `game::mission_host`.
+/// Start this mission: written by the stock list's confirmation and the briefing's Start, read by
+/// `game::mission_host` (and first by `game::convert_frontend` when its script is to be converted).
 #[derive(Message, Debug, Clone, PartialEq, Eq)]
 pub struct StartMission {
     pub campaign: String,
@@ -393,10 +422,8 @@ pub enum CampaignAct {
     Start,
     /// The debrief's Next mission (or Retry): pick that mission and open its briefing.
     Pick(usize),
-    /// One of the mission list's conversion buttons.
-    Convert(ConvertMode),
-    /// The mission list's Cancel, while the conversion runs.
-    CancelConvert,
+    /// A row of the stock mission list: pick that mission.
+    Row(usize),
 }
 
 /// The mission list's rows.
@@ -416,8 +443,24 @@ pub fn covers(screen: Screen) -> bool {
 // Systems
 // ---------------------------------------------------------------------------
 
-/// Clicks on campaign controls and on the mission list.
-#[allow(clippy::too_many_arguments)]
+/// What the click handler reads to know the look and whether a start is being prepared.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct Surroundings<'w> {
+    prep: Option<Res<'w, Preparation>>,
+    profile: Option<Res<'w, crate::shared::ui_profile::UiProfile>>,
+    config: Option<Res<'w, crate::frontend::screens::ScreensConfig>>,
+    keys: Option<Res<'w, ButtonInput<KeyCode>>>,
+    screen: Option<Res<'w, State<Screen>>>,
+}
+
+impl Surroundings<'_> {
+    fn modal(&self) -> bool {
+        self.config.as_ref().is_some_and(|c| stock_modal(self.profile.as_deref(), c.layout))
+    }
+}
+
+/// Clicks on campaign controls and on the mission list; under a stock look also the list window's
+/// keys (Enter confirms, Escape cancels, as in the originals: Armada II's executable, static).
 pub(crate) fn on_buttons(
     mut clicks: MessageReader<ButtonClicked>,
     mut picks: MessageReader<ListSelected>,
@@ -427,21 +470,38 @@ pub(crate) fn on_buttons(
     log: Option<Res<MissionMovieLog>>,
     mut next: ResMut<NextState<Screen>>,
     mut start: MessageWriter<StartMission>,
-    mut convert: MessageWriter<RequestConversion>,
-    mut cancel: MessageWriter<crate::game::mission_convert::CancelConversion>,
+    around: Surroundings,
 ) {
     let Some(mut campaigns) = campaigns else {
         clicks.clear();
         picks.clear();
         return;
     };
+    // While a mission's script is made ready the loading screen is up: nothing under it is clicked.
+    if around.prep.as_ref().is_some_and(|p| p.is_running()) {
+        clicks.clear();
+        picks.clear();
+        return;
+    }
     for p in picks.read() {
         if lists.contains(p.list) && campaigns.mission != p.index {
             campaigns.mission = p.index;
         }
     }
-    for ButtonClicked(e) in clicks.read() {
-        let Ok(&act) = acts.get(*e) else { continue };
+    let modal = around.modal();
+    let wait = log.as_ref().is_some_and(|l| l.busy());
+    let mut todo: Vec<CampaignAct> = clicks.read().filter_map(|ButtonClicked(e)| acts.get(*e).ok().copied()).collect();
+    if modal
+        && around.screen.as_ref().is_some_and(|s| *s.get() == Screen::Missions)
+        && let Some(keys) = &around.keys
+    {
+        if keys.just_pressed(KeyCode::Escape) {
+            todo.push(CampaignAct::ToSinglePlayer);
+        } else if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
+            todo.push(CampaignAct::Start);
+        }
+    }
+    for act in todo {
         match act {
             CampaignAct::Card(i) => {
                 let Some(c) = campaigns.card(i) else { continue };
@@ -466,19 +526,29 @@ pub(crate) fn on_buttons(
             CampaignAct::ToSinglePlayer => {
                 next.set(Screen::SinglePlayer);
             }
+            CampaignAct::Row(m) => {
+                if campaigns.mission != m {
+                    campaigns.mission = m;
+                }
+            }
             CampaignAct::Pick(m) => {
                 campaigns.mission = m;
-                next.set(Screen::Briefing);
-            }
-            CampaignAct::Convert(mode) => {
-                convert.write(RequestConversion { mode });
-            }
-            CampaignAct::CancelConvert => {
-                cancel.write(crate::game::mission_convert::CancelConversion);
+                // A stock look has no briefing screen: the next mission is loaded at once.
+                match campaigns.campaign.clone() {
+                    Some(id) if modal => {
+                        if !wait && campaigns.state(&id, m) != MissionState::Locked {
+                            start.write(StartMission { campaign: id, mission: m });
+                        }
+                    }
+                    _ => next.set(Screen::Briefing),
+                }
             }
             CampaignAct::Start => {
                 let Some(id) = campaigns.campaign.clone() else { continue };
-                if campaigns.state(&id, campaigns.mission) == MissionState::Ready && !log.as_ref().is_some_and(|l| l.busy()) {
+                // The stock window has no place for a reason: a mission that cannot run yet is
+                // asked for all the same, and the start says why not (`game::mission_host`).
+                let may = if modal { campaigns.state(&id, campaigns.mission) != MissionState::Locked } else { campaigns.can_start(&id, campaigns.mission) };
+                if may && !wait {
                     start.write(StartMission { campaign: id, mission: campaigns.mission });
                 }
             }
@@ -503,7 +573,7 @@ pub(crate) fn rebuild(
     mut busy: Local<bool>,
     admirals_log: Option<Res<crate::ui::admirals_log::AdmiralsLog>>,
     profile: Option<Res<crate::shared::ui_profile::UiProfile>>,
-    (config, data): (Option<Res<crate::frontend::screens::ScreensConfig>>, Option<Res<crate::frontend::screens::ScreenData>>),
+    (config, data, strings): (Option<Res<crate::frontend::screens::ScreensConfig>>, Option<Res<crate::frontend::screens::ScreenData>>, Option<Res<Strings>>),
 ) {
     let (screen, Some(campaigns)) = (*screen.get(), campaigns) else { return };
     if !covers(screen) {
@@ -527,7 +597,7 @@ pub(crate) fn rebuild(
     let armada1 = profile.as_deref() == Some(&crate::shared::ui_profile::UiProfile::Armada1);
     // The same choice as the Single Player screen makes: by the game the content is of.
     let card_game = data.as_deref().and_then(|d| crate::frontend::screens::stock::campaign_art::CardGame::of(d.content.profile(), modal)).filter(|_| modal);
-    spawn(&mut commands, screen, &Ctx { theme: &theme, campaigns: &campaigns, convert: convert.as_deref(), wait, b: stock_box.0, admirals_log: admirals_log.as_deref().is_some_and(crate::ui::admirals_log::AdmiralsLog::has_campaign), modal, armada1, card_game }, camera.map(|c| c.0));
+    spawn(&mut commands, screen, &Ctx { theme: &theme, campaigns: &campaigns, convert: convert.as_deref(), wait, b: stock_box.0, admirals_log: admirals_log.as_deref().is_some_and(crate::ui::admirals_log::AdmiralsLog::has_campaign), modal, armada1, card_game, strings: strings.as_deref() }, camera.map(|c| c.0));
 }
 
 // ---------------------------------------------------------------------------
@@ -538,20 +608,23 @@ pub(crate) fn rebuild(
 pub struct Ctx<'a> {
     pub theme: &'a Theme,
     pub campaigns: &'a Campaigns,
-    /// The in-game conversion's state (`game::mission_convert`), when the game has it.
+    /// The last conversion's state (`game::mission_convert`), when the game has it: a mission it
+    /// failed for says so in STA64's own list.
     pub convert: Option<&'a crate::game::mission_convert::ConversionState>,
     /// A bridge scene is playing: Start and Next wait.
     pub wait: bool,
     /// The box the regions are fractions of, logical px.
     pub b: Vec2,
     pub admirals_log: bool,
-    /// Stock look: the mission list is the narrow modal and OK starts the mission directly.
+    /// Stock look: the mission list is the original's window and its confirmation starts the mission.
     pub modal: bool,
     /// Stock Armada I uses the 192x405 `sppanel` modal and `spok` buttons.
     pub armada1: bool,
     /// The stock game whose campaign cards stay behind the list window; stock Armada II also
     /// places the window itself.
     pub card_game: Option<crate::frontend::screens::stock::campaign_art::CardGame>,
+    /// The install's own words for the list window's heading and buttons.
+    pub strings: Option<&'a Strings>,
 }
 
 impl Ctx<'_> {
@@ -560,16 +633,23 @@ impl Ctx<'_> {
         self.modal && !self.armada1 && self.card_game == Some(crate::frontend::screens::stock::campaign_art::CardGame::Armada2)
     }
 
-    /// The stock list window's rectangle in the box.
-    fn panel(&self) -> Rect {
-        let panel = if self.armada1 {
-            layout::A1_MISSION_PANEL
+    /// Which original's list window is drawn; none under STA64's own layout.
+    fn stock_list(&self) -> Option<StockList> {
+        if !self.modal {
+            None
+        } else if self.armada1 {
+            Some(StockList::Armada1)
         } else if self.armada2_window() {
-            layout::A2_MISSION_PANEL
+            Some(StockList::Armada2)
         } else {
-            layout::FO_MISSION_PANEL
-        };
-        panel.px(self.b)
+            Some(StockList::FleetOps)
+        }
+    }
+
+    /// The install's text for a part of the list window (the section and keys the Armada II
+    /// executable asks its text table for; static), else STA64's.
+    fn list_word(&self, key: &str, fallback: &str) -> String {
+        self.strings.and_then(|s| s.section_label("mission_select", key)).map(str::to_owned).filter(|w| !w.trim().is_empty()).unwrap_or_else(|| tr(fallback))
     }
 }
 
@@ -623,67 +703,23 @@ fn para(t: &Theme, text: impl Into<String>, size: f32, colour: Color) -> impl Bu
     (Node { margin: UiRect::bottom(Val::Px(t.gap)), ..default() }, children![sprite_text_styled(text, size, colour, SpriteTextStyle::role(font_role(t, size)).wrap_to_parent().with_scalable(t.scalable_text))])
 }
 
-fn mission_region(ctx: &Ctx, slot: CSlot) -> Rect {
-    let r = if ctx.modal && ctx.armada1 {
-        layout::a1_modal_region(slot).unwrap_or_else(|| slot_region(ctx.modal, slot))
-    } else if ctx.armada2_window() {
-        layout::a2_modal_region(slot).unwrap_or_else(|| slot_region(ctx.modal, slot))
-    } else if ctx.modal {
-        layout::fo_modal_region(slot).unwrap_or_else(|| slot_region(ctx.modal, slot))
-    } else {
-        slot_region(ctx.modal, slot)
-    };
-    r.px(ctx.b)
-}
-
 fn act_button(p: &mut Box_, ctx: &Ctx, slot: CSlot, text: &str, act: CampaignAct, on: bool) {
-    let r = mission_region(ctx, slot);
+    let r = region(slot).px(ctx.b);
     let skin = match slot {
-        CSlot::ListPlay => ShellButton::SmallLeft,
-        CSlot::ListBack => ShellButton::SmallRight,
-        CSlot::BriefBack | CSlot::DebList => ShellButton::Left,
-        CSlot::BriefStart | CSlot::DebNext => ShellButton::Right,
+        CSlot::ListPlay | CSlot::BriefBack | CSlot::DebList => ShellButton::Left,
+        CSlot::ListBack | CSlot::BriefStart | CSlot::DebNext => ShellButton::Right,
         _ => ShellButton::Center,
     };
-    let mut t = ctx.theme.clone();
-    if ctx.modal && matches!(slot, CSlot::ListPlay | CSlot::ListBack | CSlot::ListConvert | CSlot::ListReplace) {
-        t.button_h = r.height();
-        t.text_size = (r.height() * 0.56).clamp(11.0, t.text_size);
-    }
-    let a1_sprite = if ctx.modal && ctx.armada1 {
-        match slot {
-            CSlot::ListPlay | CSlot::ListBack => Some(crate::frontend::shell_art::A1_BTN_SP_OK),
-            CSlot::ListConvert | CSlot::ListReplace => Some(crate::frontend::shell_art::A1_BTN_SP_GAME),
-            _ => None,
-        }
+    if on {
+        put(p, slot, r, (kit_button(ctx.theme, text, r.width()), skin, act));
     } else {
-        None
-    };
-    if let Some(stems) = a1_sprite {
-        t.caps_buttons = false;
-        t.kit_text_on = Color::srgb(0.92, 0.96, 1.0);
-        if on {
-            put(p, slot, r, (kit_button(&t, text, r.width()), crate::frontend::shell_art::A1SpriteButton(stems), act));
-        } else {
-            put(p, slot, r, (disabled_button(&t, text, r.width()), crate::frontend::shell_art::A1SpriteButton(stems)));
-        }
-    } else if on {
-        put(p, slot, r, (kit_button(&t, text, r.width()), skin, act));
-    } else {
-        put(p, slot, r, (disabled_button(&t, text, r.width()), skin));
+        put(p, slot, r, (disabled_button(ctx.theme, text, r.width()), skin));
     }
 }
 
 fn title(p: &mut Box_, ctx: &Ctx, slot: CSlot, text: &str) {
     let t = ctx.theme;
-    let r = mission_region(ctx, slot);
-    if ctx.modal && t.scalable_text && slot == CSlot::ListTitle {
-        // MissionSelectBG.bmp bakes "Select Mission" at the top of the modal; hide the
-        // fallback title when mounted art is active so the two do not collide.
-        put(p, slot, r, (kit_text(t, t.caps(text, t.caps_titles), t.title_size, t.title), crate::frontend::shell_art::ShellFallbackFrame));
-    } else {
-        put(p, slot, r, kit_text(t, t.caps(text, t.caps_titles), t.title_size, t.title));
-    }
+    put(p, slot, region(slot).px(ctx.b), kit_text(t, t.caps(text, t.caps_titles), t.title_size, t.title));
 }
 
 fn current<'a>(ctx: &'a Ctx) -> Option<(&'a Campaign, &'a CampaignMission)> {
@@ -691,8 +727,11 @@ fn current<'a>(ctx: &'a Ctx) -> Option<(&'a Campaign, &'a CampaignMission)> {
     ctx.campaigns.mission(id, ctx.campaigns.mission)
 }
 
+/// The ink of the stock list window's words: dark on its light buttons and rows, as the
+/// originals draw them (seen on the running originals).
+const LIST_INK: Color = Color::srgb(0.03, 0.03, 0.05);
+
 fn missions(p: &mut Box_, ctx: &Ctx) {
-    let t = ctx.theme;
     if let Some(game) = ctx.card_game {
         // The originals open the list as a window over the Single Player screen, which stays as
         // it was: every card's picture, the chosen campaign's in its hover state (executable, static).
@@ -701,27 +740,103 @@ fn missions(p: &mut Box_, ctx: &Ctx) {
         let opens = |i: usize| cs.card(i).is_some_and(|c| cs.is_open(&c.id));
         crate::frontend::screens::stock::campaign_art::spawn(p, game, Rect::from_corners(Vec2::ZERO, ctx.b), opens, chosen, false);
     }
-    if ctx.modal {
-        // Opaque modal frame behind the mission list, matching the mounted modal bitmap's native
-        // aspect ratio on the 4:3 box so the panel never stretches.
-        let frame_rect = ctx.panel();
-        let fill = Color::srgb(0.01, 0.02, 0.04);
-        p.spawn((
-            crate::frontend::shell_art::MissionSelectBackdrop(fill),
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(frame_rect.min.x),
-                top: Val::Px(frame_rect.min.y),
-                width: Val::Px(frame_rect.width()),
-                height: Val::Px(frame_rect.height()),
-                border: UiRect::all(Val::Px(2.0)),
-                ..default()
-            },
-            BackgroundColor(fill),
-            BorderColor::all(t.accent2),
-            Pickable::IGNORE,
-        ));
+    match ctx.stock_list() {
+        Some(list) => stock_missions(p, ctx, list),
+        None => kit_missions(p, ctx),
     }
+}
+
+/// A button of the stock list window: the install's picture under a word in the window's ink.
+fn stock_button(theme: &Theme, node: Node, word: &str, size: f32, on: bool) -> impl Bundle {
+    (
+        UiButton,
+        if on { WidgetState::Normal } else { WidgetState::Disabled },
+        Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, overflow: Overflow::clip(), ..node },
+        BackgroundColor(Color::NONE),
+        children![kit_text(theme, word.to_owned(), size, LIST_INK)],
+    )
+}
+
+fn placed(r: Rect) -> Node {
+    Node { position_type: PositionType::Absolute, left: Val::Px(r.min.x), top: Val::Px(r.min.y), width: Val::Px(r.width()), height: Val::Px(r.height()), ..default() }
+}
+
+/// The original's list window: the heading, a row for each mission that can be reached, the
+/// confirmation and Cancel. Nothing else is drawn in it (both executables' paint routines, static;
+/// seen on the running originals): a mission that cannot be reached yet has no row.
+fn stock_missions(p: &mut Box_, ctx: &Ctx, list: StockList) {
+    use crate::frontend::shell_art::{A1_BTN_SP_GAME, A1_BTN_SP_OK, A1_SP_SELECT, A2_MISSION_ROW, ShellSpriteButton, SpriteFallbackFill, SpriteHeld};
+    let (t, cs) = (ctx.theme, ctx.campaigns);
+    let plan = layout::stock_list(list);
+    let frame = plan.panel.px(ctx.b);
+    let fill = Color::srgb(0.01, 0.02, 0.04);
+    p.spawn((
+        crate::frontend::shell_art::MissionSelectBackdrop(fill),
+        Node { border: UiRect::all(Val::Px(2.0)), ..placed(frame) },
+        BackgroundColor(fill),
+        BorderColor::all(t.accent2),
+        Pickable::IGNORE,
+    ));
+    let row = plan.row.px(ctx.b);
+    let size = (row.height() * 0.7).max(8.0);
+    let plain = SpriteFallbackFill(Color::srgb(0.62, 0.66, 0.72));
+    let heading = plan.title.px(ctx.b);
+    match list {
+        // Armada I's heading is a picture of the install; without it the words stand in.
+        StockList::Armada1 => {
+            p.spawn((CPlaced(CSlot::ListTitle), placed(heading), BackgroundColor(Color::NONE), ShellSpriteButton([A1_SP_SELECT; 3]), Pickable::IGNORE));
+        }
+        StockList::Armada2 | StockList::FleetOps => {
+            p.spawn((
+                CPlaced(CSlot::ListTitle),
+                Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..placed(heading) },
+                Pickable::IGNORE,
+                children![kit_text(t, ctx.list_word("title", "Select Mission"), (heading.height() * 0.8).max(8.0), LIST_INK)],
+            ));
+        }
+    }
+    let (row_art, button_art) = match list {
+        StockList::Armada1 => (A1_BTN_SP_GAME, Some(A1_BTN_SP_OK)),
+        StockList::Armada2 | StockList::FleetOps => (A2_MISSION_ROW, None),
+    };
+    let chosen = cs.campaign.as_deref().and_then(|id| cs.book.campaign(id));
+    let area = plan.rows_area().px(ctx.b);
+    let gap = (plan.pitch - plan.row.h) * ctx.b.y / crate::ui::shell_layout::DESIGN.y;
+    p.spawn((
+        CPlaced(CSlot::ListRows),
+        MissionList,
+        Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(gap), overflow: Overflow { x: OverflowAxis::Clip, y: OverflowAxis::Scroll }, ..placed(area) },
+    ))
+    .with_children(|rows| {
+        let Some(c) = chosen else { return };
+        for m in c.missions.iter().filter(|m| cs.state(&c.id, m.index) != MissionState::Locked) {
+            let node = Node { width: Val::Px(row.width()), height: Val::Px(row.height()), flex_shrink: 0.0, ..default() };
+            let mut e = rows.spawn((stock_button(t, node, &mission_name(m), size, true), ShellSpriteButton(row_art), plain, CampaignAct::Row(m.index)));
+            if m.index == cs.mission {
+                e.insert(SpriteHeld);
+            }
+        }
+    });
+    let picked = chosen.is_some_and(|c| cs.state(&c.id, cs.mission) != MissionState::Locked);
+    for (slot, r, word, act, on) in [
+        (CSlot::ListPlay, plan.ok.px(ctx.b), ctx.list_word("ok_button", "OK"), CampaignAct::Start, picked && !ctx.wait),
+        (CSlot::ListBack, plan.cancel.px(ctx.b), ctx.list_word("cancel_button", "Cancel"), CampaignAct::ToSinglePlayer, true),
+    ] {
+        let size = (r.height() * 0.62).max(8.0);
+        let mut e = p.spawn((CPlaced(slot), stock_button(t, placed(r), &word, size, on)));
+        match button_art {
+            Some(stems) => e.insert((ShellSpriteButton(stems), plain)),
+            None => e.insert(if slot == CSlot::ListPlay { ShellButton::SmallLeft } else { ShellButton::SmallRight }),
+        };
+        if on {
+            e.insert(act);
+        }
+    }
+}
+
+/// STA64's own mission list: every mission with its mark, and the picked mission's details.
+fn kit_missions(p: &mut Box_, ctx: &Ctx) {
+    let t = ctx.theme;
     let cs = ctx.campaigns;
     let Some(c) = cs.campaign.as_deref().and_then(|id| cs.book.campaign(id)) else {
         title(p, ctx, CSlot::ListTitle, &tr("Missions"));
@@ -735,28 +850,25 @@ fn missions(p: &mut Box_, ctx: &Ctx) {
         .map(|m| {
             let mark = match cs.state(&c.id, m.index) {
                 MissionState::Locked => tr(" (locked)"),
-                MissionState::Blocked(_) => tr(" (cannot run yet)"),
-                MissionState::Ready if cs.is_won(&c.id, m.index) && cs.is_edited(m) => tr(" (won, edited)"),
-                MissionState::Ready if cs.is_edited(m) => tr(" (edited)"),
-                MissionState::Ready if cs.is_won(&c.id, m.index) && cs.is_experimental(m) => tr(" (won, experimental)"),
-                MissionState::Ready if cs.is_won(&c.id, m.index) => tr(" (won)"),
-                MissionState::Ready if cs.is_experimental(m) => tr(" (experimental)"),
-                MissionState::Ready => String::new(),
+                MissionState::Blocked(_) if !cs.can_start(&c.id, m.index) => tr(" (cannot run yet)"),
+                _ if cs.is_won(&c.id, m.index) => tr(" (won)"),
+                _ => String::new(),
             };
             format!("{}. {}{mark}", m.index + 1, mission_name(m))
         })
         .collect();
     let refs: Vec<&str> = rows.iter().map(String::as_str).collect();
     let pick = cs.mission.min(c.missions.len().saturating_sub(1));
-    let r = mission_region(ctx, CSlot::ListRows);
+    let r = region(CSlot::ListRows).px(ctx.b);
     p.spawn((
         CPlaced(CSlot::ListRows),
         Node { position_type: PositionType::Absolute, left: Val::Px(r.min.x), top: Val::Px(r.min.y), width: Val::Px(r.width()), height: Val::Px(r.height()), flex_direction: FlexDirection::Column, overflow: Overflow { x: OverflowAxis::Clip, y: OverflowAxis::Scroll }, ..default() },
         children![(list(t, &refs, (!refs.is_empty()).then_some(pick)), MissionList)],
     ));
     let state = cs.state(&c.id, pick);
+    let startable = cs.can_start(&c.id, pick);
     let picked = c.missions.get(pick);
-    block(p, CSlot::ListDetails, mission_region(ctx, CSlot::ListDetails), |d| {
+    block(p, CSlot::ListDetails, region(CSlot::ListDetails).px(ctx.b), |d| {
         if let Some(overview) = &c.overview {
             d.spawn(para(t, overview.clone(), t.small_size, t.text_dim));
         }
@@ -767,30 +879,18 @@ fn missions(p: &mut Box_, ctx: &Ctx) {
                 let why = if cs.is_open(&c.id) { tr("Win the missions before it to open it.") } else { c.locked_text.clone().unwrap_or_else(|| tr("This campaign is locked.")) };
                 d.spawn(para(t, why, t.text_size, t.warn));
             }
-            MissionState::Blocked(reason) => {
+            MissionState::Blocked(reason) if !startable => {
                 d.spawn(para(t, tr("This mission cannot be started yet."), t.text_size, t.bad));
                 d.spawn(para(t, reason.clone(), t.small_size, t.text_dim));
-                let failures = ctx.convert.map_or(&[][..], |c| c.failures.as_slice());
-                if let Some(why) = cs.conversion_failure(m, failures) {
-                    d.spawn(para(t, trf("The conversion of this mission failed: {0}", &[&why]), t.small_size, t.bad));
-                } else if matches!(m.script, MissionScript::LegacyDll { .. }) {
-                    // the sentence names the button the player has
-                    match conversion_offer(cs, ctx.convert) {
-                        Offer::Prepare => {
-                            d.spawn(para(t, tr("Prepare missions converts it from your own game files."), t.small_size, t.warn));
-                        }
-                        Offer::Again => {
-                            d.spawn(para(t, tr("Convert again tries it once more from your own game files."), t.small_size, t.warn));
-                        }
-                        Offer::None => {}
-                    }
-                }
             }
-            MissionState::Ready => {
+            MissionState::Blocked(_) | MissionState::Ready => {
+                // What the last try to make this mission's script said, when it failed.
+                let failures = ctx.convert.map_or(&[][..], |c| c.failures.as_slice());
+                if let Some(why) = cs.conversion_failure(m, failures).filter(|_| state != MissionState::Ready) {
+                    d.spawn(para(t, trf("This mission could not be made ready from your game files: {0}", &[&why]), t.small_size, t.bad));
+                }
                 if cs.is_edited(m) {
-                    d.spawn(para(t, tr("You edited this converted script: it is kept as you left it. Replace edited scripts moves it aside as a .old file and writes a fresh conversion."), t.small_size, t.warn));
-                } else if cs.is_experimental(m) {
-                    d.spawn(para(t, tr("Experimental: converted from the original mission file. It may stop early or misbehave."), t.small_size, t.warn));
+                    d.spawn(para(t, tr("You edited this mission's script: it is kept as you left it. Delete the file to have it made again."), t.small_size, t.warn));
                 }
                 if let Some(b) = &m.briefing {
                     d.spawn(para(t, first_paragraph(&b.text), t.text_size, t.text));
@@ -798,89 +898,8 @@ fn missions(p: &mut Box_, ctx: &Ctx) {
             }
         }
     });
-    act_button(p, ctx, CSlot::ListBack, &tr(if ctx.modal { "Cancel" } else { "Previous menu" }), CampaignAct::ToSinglePlayer, true);
-    match confirm(ctx.modal, state == MissionState::Ready, state != MissionState::Locked) {
-        Confirm::Start => act_button(p, ctx, CSlot::ListPlay, &tr("OK"), CampaignAct::Start, !ctx.wait),
-        Confirm::Briefing => act_button(p, ctx, CSlot::ListPlay, &tr("Briefing"), CampaignAct::ToBriefing, true),
-        Confirm::Off => act_button(p, ctx, CSlot::ListPlay, &tr(if ctx.modal { "OK" } else { "Briefing" }), CampaignAct::ToBriefing, false),
-    }
-    conversion_controls(p, ctx);
-}
-
-/// The status line under the list and the conversion's button: Cancel while it runs, else Prepare
-/// missions (nothing converted yet) or Convert again.
-fn conversion_controls(p: &mut Box_, ctx: &Ctx) {
-    let (t, cs) = (ctx.theme, ctx.campaigns);
-    let state = ctx.convert;
-    if let Some((text, colour)) = state.and_then(|s| conversion_status(cs, s, t)) {
-        block(p, CSlot::ListStatus, mission_region(ctx, CSlot::ListStatus), |d| {
-            d.spawn(para(t, text, t.small_size, colour));
-        });
-    }
-    if state.is_some_and(|s| s.running) {
-        act_button(p, ctx, CSlot::ListConvert, &tr("Cancel"), CampaignAct::CancelConvert, true);
-        return;
-    }
-    match conversion_offer(cs, state) {
-        Offer::None => return,
-        Offer::Prepare => act_button(p, ctx, CSlot::ListConvert, &tr("Prepare missions"), CampaignAct::Convert(ConvertMode::Prepare), true),
-        Offer::Again => act_button(p, ctx, CSlot::ListConvert, &tr("Convert again"), CampaignAct::Convert(ConvertMode::Again), true),
-    }
-    // Replacing what the player edited is its own button, named for what it does
-    let n = cs.edited.len();
-    if n > 0 {
-        let label = if n == 1 { tr("Replace 1 edited script") } else { trf("Replace {0} edited scripts", &[&n.to_string()]) };
-        act_button(p, ctx, CSlot::ListReplace, &label, CampaignAct::Convert(ConvertMode::ReplaceEdited), true);
-    }
-}
-
-/// Which conversion button the list offers, when none runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Offer {
-    /// None: not the base game, or a refusal the player cannot act on (the data folder inside the
-    /// install, say).
-    None,
-    /// Prepare missions: nothing is converted and the last run did not end in a result.
-    Prepare,
-    /// Convert again: something is converted, or a normal run ended without doing more.
-    Again,
-}
-
-/// The one rule for the button and the sentence a waiting mission shows.
-fn conversion_offer(cs: &Campaigns, state: Option<&crate::game::mission_convert::ConversionState>) -> Offer {
-    use crate::game::mission_convert::Outcome;
-    let refused = state.is_some_and(|s| matches!(&s.outcome, Some(Outcome::Refused(r)) if r.is_fault()));
-    if !cs.convertible || refused || state.is_some_and(|s| s.running) {
-        return Offer::None;
-    }
-    let ended_without_more = state.is_some_and(|s| matches!(s.outcome, Some(Outcome::Skipped | Outcome::Completed { .. })));
-    if !cs.experimental.is_empty() || ended_without_more { Offer::Again } else { Offer::Prepare }
-}
-
-/// "4 missions ready (experimental)", for the status line and the notice.
-pub fn missions_ready(n: usize) -> String {
-    if n == 1 { tr("1 mission ready (experimental)") } else { trf("{0} missions ready (experimental)", &[&n.to_string()]) }
-}
-
-/// What the conversion tells the player under the list: the progress while it runs, else how the
-/// last run ended (nothing when there was none, or it did nothing).
-fn conversion_status(cs: &Campaigns, s: &crate::game::mission_convert::ConversionState, t: &Theme) -> Option<(String, Color)> {
-    use crate::game::mission_convert::Outcome;
-    if s.running {
-        let text = if s.total == 0 { tr("Preparing missions") } else { trf("Preparing missions {0} of {1}", &[&(s.done + 1).min(s.total).to_string(), &s.total.to_string()]) };
-        return Some((text, t.text));
-    }
-    let kept = if cs.edited.is_empty() { String::new() } else { trf(" {0} edited script(s) kept.", &[&cs.edited.len().to_string()]) };
-    Some(match s.outcome.as_ref()? {
-        Outcome::Completed { converted, failed, .. } if *failed > 0 => (trf("{0}; {1} could not be converted.{2}", &[&missions_ready(*converted), &failed.to_string(), &kept]), t.warn),
-        Outcome::Completed { converted, .. } if *converted > 0 => (trf("{0}.{1}", &[&missions_ready(*converted), &kept]), t.good),
-        Outcome::Completed { .. } | Outcome::Skipped | Outcome::AlreadyRunning => return None,
-        Outcome::Cancelled { .. } => (tr("Preparing the missions was cancelled."), t.warn),
-        Outcome::Aborted(why) => (trf("Preparing the missions stopped: {0}", &[why]), t.bad),
-        Outcome::Busy => (tr("Another STA64 is preparing these missions."), t.warn),
-        Outcome::Refused(r) if r.is_fault() => (trf("The missions cannot be prepared: {0}", &[&r.to_string()]), t.bad),
-        Outcome::Refused(_) => return None,
-    })
+    act_button(p, ctx, CSlot::ListBack, &tr("Previous menu"), CampaignAct::ToSinglePlayer, true);
+    act_button(p, ctx, CSlot::ListPlay, &tr("Briefing"), CampaignAct::ToBriefing, state != MissionState::Locked);
 }
 
 fn first_paragraph(text: &str) -> String {
@@ -915,12 +934,12 @@ fn briefing(p: &mut Box_, ctx: &Ctx) {
             }
         }
     });
-    let state = ctx.campaigns.state(&c.id, m.index);
+    let startable = ctx.campaigns.can_start(&c.id, m.index);
     act_button(p, ctx, CSlot::BriefBack, &tr("Mission list"), CampaignAct::ToMissions, true);
-    let (label, on) = match &state {
-        MissionState::Ready if ctx.wait => (tr("Please wait"), false),
-        MissionState::Ready => (tr("Start mission"), true),
-        _ => (tr("Cannot start"), false),
+    let (label, on) = match startable {
+        true if ctx.wait => (tr("Please wait"), false),
+        true => (tr("Start mission"), true),
+        false => (tr("Cannot start"), false),
     };
     act_button(p, ctx, CSlot::BriefStart, &label, CampaignAct::Start, on);
 }

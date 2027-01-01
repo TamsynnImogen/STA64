@@ -950,10 +950,10 @@ fn install_gated_a2_converted_mission_starts_from_the_screens_and_runs() {
 }
 
 /// Synthetic (no game files): a mounted conversion makes the missions the install has no
-/// script for startable and marks them experimental; the install's own Lua is not marked
+/// script for startable and knows them as converted; the install's own Lua is not marked
 /// (it wins); without the folder those missions stay blocked and nothing is marked.
 #[test]
-fn a_converted_folder_makes_scriptless_missions_startable_and_experimental() {
+fn a_converted_folder_makes_scriptless_missions_startable_and_known_as_converted() {
     let tmp = temp_dir("convmount");
     let (install, conv) = (tmp.join("install"), tmp.join("converted"));
     // The install root holds a `Data` folder; the files below live in it.
@@ -985,19 +985,19 @@ fn a_converted_folder_makes_scriptless_missions_startable_and_experimental() {
     let (without, _) = load_campaigns_with(&vfs, Some(&root), None, None, store(&tmp)).expect("campaigns");
     assert_eq!(state(&without, 0), MissionState::Ready);
     assert!(without.book.blocked().iter().any(|b| b.bzn == "syn_fed02.bzn"), "no script of its own: blocked");
-    assert!(without.experimental.is_empty());
+    assert!(without.converted.is_empty());
 
     let (with, _) = load_campaigns_with(&vfs, Some(&root), None, Some(&conv), store(&tmp)).expect("campaigns");
     assert_eq!(state(&with, 0), MissionState::Ready);
     // fed01 has the install's own script, which wins and is not marked; fed02 only has the conversion.
-    assert_eq!(with.experimental.iter().collect::<Vec<_>>(), ["syn_fed02.bzn"]);
+    assert_eq!(with.converted.iter().collect::<Vec<_>>(), ["syn_fed02.bzn"]);
     assert!(!with.book.blocked().iter().any(|b| b.bzn == "syn_fed02.bzn"), "the conversion unblocks it");
     let (c, m) = with.mission("federation", 0).unwrap();
     let (_, reader) = with.host.script(c, m).unwrap();
     assert!(String::from_utf8_lossy(&reader("missions/syn_fed01.lua").unwrap()).contains("Hold the line"));
     // An absent folder is ignored, like none.
     let (absent, _) = load_campaigns_with(&vfs, Some(&root), None, Some(&tmp.join("nope")), store(&tmp)).expect("campaigns");
-    assert!(absent.experimental.is_empty());
+    assert!(absent.converted.is_empty());
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
@@ -1024,8 +1024,8 @@ fn install_gated_stock_a2_campaign_is_startable_after_conversion() {
     let (_, cs) = load();
     let total: usize = cs.book.campaigns.iter().map(|c| c.missions.len()).sum();
     let blocked = cs.book.blocked();
-    eprintln!("stock A2: {total} missions, {} blocked, {} experimental", blocked.len(), cs.experimental.len());
-    assert!(cs.experimental.len() == total, "the conversion supplies the stock missions");
+    eprintln!("stock A2: {total} missions, {} blocked, {} converted", blocked.len(), cs.converted.len());
+    assert!(cs.converted.len() == total, "the conversion supplies the stock missions");
     assert!(blocked.is_empty(), "every stock mission can start: {blocked:?}");
     let cards: Vec<usize> = (0..cs.book.campaigns.len()).filter(|i| cs.state(&cs.book.campaigns[*i].id, 0) == crate::frontend::campaign::MissionState::Ready).collect();
     assert!(!cards.is_empty(), "a campaign whose first mission starts");
@@ -1278,4 +1278,153 @@ fn a_networked_match_runs_on_under_the_objectives_window() {
     let at = mission_tick(&app);
     settle(&mut app, 20);
     assert!(objectives_shown(&app) && mission_tick(&app) > at);
+}
+
+// ---------------------------------------------------------------------------
+// A mission whose script is made from the install when it is started
+// ---------------------------------------------------------------------------
+
+mod prepared_start {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::frontend::campaign::tests::{FakeHost, source};
+    use crate::frontend::campaign::{Preparation, ProgressStore, StartMission};
+    use crate::frontend::loading::{LoadProgress, LoadStage};
+    use crate::game::convert_frontend::{CampaignLoader, ConvertFrontendPlugin};
+    use crate::game::mission_convert::{CancelConversion, ConversionFinished, ConversionState, Outcome, StartConversion};
+    use crate::shared::notices::{Notice, Severity};
+
+    /// The conversion's stand-in: it takes the request and ends when the test says how.
+    #[derive(Resource, Default)]
+    struct Converter {
+        asked: Vec<StartConversion>,
+        end: Option<Outcome>,
+        cancelled: usize,
+        told: Vec<Notice>,
+    }
+
+    fn stand_in(
+        mut asked: MessageReader<StartConversion>,
+        mut cancels: MessageReader<CancelConversion>,
+        mut told: MessageReader<Notice>,
+        mut c: ResMut<Converter>,
+        mut state: ResMut<ConversionState>,
+        mut fin: MessageWriter<ConversionFinished>,
+    ) {
+        c.told.extend(told.read().cloned());
+        c.cancelled += cancels.read().count();
+        for a in asked.read() {
+            c.asked.push(a.clone());
+            state.running = true;
+        }
+        if state.running
+            && let Some(outcome) = c.end.take()
+        {
+            state.running = false;
+            state.runs += 1;
+            state.outcome = Some(outcome.clone());
+            fin.write(ConversionFinished { outcome });
+        }
+    }
+
+    /// The campaigns as they load once the Klingon mission has its script: it wins after a moment.
+    fn with_the_script() -> Campaigns {
+        let src = Arc::new(source(true).with("missions/syn_kl01.lua", "MMM.register(function(t) if t >= 0.5 then Mission:finish(true, 0) end end)\n"));
+        let book = sta_mission::campaign::CampaignBook::load(&*src, sta_mission::campaign::ShellLayout::Armada2);
+        let mut cs = Campaigns::new(book, Arc::new(FakeHost(src)), ProgressStore::none());
+        cs.progress.campaigns.get_mut("federation").unwrap().complete = true;
+        cs.convertible = true;
+        cs
+    }
+
+    /// The Klingon mission waits for its script; the game converts here.
+    fn waiting() -> Campaigns {
+        let mut cs = fixture(false, None);
+        cs.progress.campaigns.get_mut("federation").unwrap().complete = true;
+        cs.pretend_legacy();
+        cs.convertible = true;
+        cs
+    }
+
+    fn waiting_app() -> App {
+        let mut app = app(waiting());
+        app.add_plugins(ConvertFrontendPlugin)
+            .init_resource::<ConversionState>()
+            .init_resource::<Converter>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_message::<StartConversion>()
+            .add_message::<CancelConversion>()
+            .add_message::<ConversionFinished>()
+            .insert_resource(FlowConfig { install_root: Some(std::path::PathBuf::from("no-such-install")) })
+            .insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::default()))
+            .insert_resource(CampaignLoader(Arc::new(|_, _, _| Some((with_the_script(), Default::default())))))
+            .add_systems(Update, stand_in.after(crate::game::convert_frontend::prepare).before(crate::game::convert_frontend::finished));
+        settle(&mut app, 4);
+        app
+    }
+
+    #[test]
+    fn the_mission_is_converted_behind_the_loading_screen_and_then_played() {
+        let mut app = waiting_app();
+        app.world_mut().write_message(StartMission { campaign: "klingon".into(), mission: 0 });
+        settle(&mut app, 6);
+        // The conversion runs: the loading screen is up in the front end, nothing is loaded yet.
+        assert_eq!(state(&app), AppState::FrontEnd);
+        assert!(app.world().resource::<Preparation>().is_running());
+        assert!(!app.world().contains_resource::<MissionRun>() && !app.world().contains_resource::<MissionLaunch>());
+        let p = app.world().resource::<LoadProgress>();
+        assert!(p.is_active() && p.current() == Some(LoadStage::Script));
+        let asked = &app.world().resource::<Converter>().asked;
+        assert_eq!(asked.iter().map(|a| a.only.clone()).collect::<Vec<_>>(), [vec!["syn_kl01".to_owned()]], "that mission alone");
+        // It ends: the mission loads behind the same screen and starts.
+        app.world_mut().resource_mut::<Converter>().end = Some(Outcome::Completed { total: 1, converted: 1, cached: 0, failed: 0 });
+        app.update();
+        app.update();
+        assert!(app.world().resource::<LoadProgress>().is_active(), "the screen stays up from the conversion into the load");
+        until(&mut app, 400, |app| state(app) == AppState::InGame);
+        assert_eq!(state(&app), AppState::InGame);
+        assert_eq!(*app.world().resource::<Preparation>(), Preparation::Idle);
+        assert_eq!(app.world().resource::<Seen>().began, ["syn_kl01.bzn"]);
+        assert!(app.world().resource::<Converter>().told.is_empty());
+    }
+
+    #[test]
+    fn a_failed_conversion_returns_to_the_mission_list_with_a_message() {
+        let mut app = waiting_app();
+        app.world_mut().write_message(StartMission { campaign: "klingon".into(), mission: 0 });
+        settle(&mut app, 3);
+        app.world_mut().resource_mut::<Converter>().end = Some(Outcome::Aborted("the disk is full".into()));
+        // The campaigns load again as they were: the mission still waits.
+        app.insert_resource(CampaignLoader(Arc::new(|_, _, _| Some((waiting(), Default::default())))));
+        settle(&mut app, 8);
+        assert_eq!(state(&app), AppState::FrontEnd);
+        assert_eq!(*app.world().resource::<Preparation>(), Preparation::Idle);
+        assert!(!app.world().resource::<LoadProgress>().is_active());
+        assert!(!app.world().contains_resource::<MissionLaunch>());
+        let told = &app.world().resource::<Converter>().told;
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert_eq!(told[0].severity, Severity::Bad);
+        assert!(told[0].text.contains("cannot be started") && told[0].text.contains("the disk is full"), "{:?}", told[0].text);
+    }
+
+    #[test]
+    fn escape_during_the_conversion_cancels_the_start() {
+        let mut app = waiting_app();
+        app.world_mut().write_message(StartMission { campaign: "klingon".into(), mission: 0 });
+        settle(&mut app, 3);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        app.update();
+        assert_eq!(app.world().resource::<Converter>().cancelled, 1);
+        assert_eq!(*app.world().resource::<Preparation>(), Preparation::Idle);
+        assert!(!app.world().resource::<LoadProgress>().is_active());
+        // The run ends as cancelled: nothing starts and nothing is said.
+        app.world_mut().resource_mut::<Converter>().end = Some(Outcome::Cancelled { converted: 0 });
+        settle(&mut app, 8);
+        assert_eq!(state(&app), AppState::FrontEnd);
+        assert!(!app.world().contains_resource::<MissionLaunch>());
+        assert!(app.world().resource::<Converter>().told.is_empty());
+    }
 }

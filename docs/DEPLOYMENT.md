@@ -1,5 +1,12 @@
 # Pre-match deployment
 
+The deployment screen belongs to STA64's own look. Under a stock look (the
+Armada I, Armada II and Fleet Operations family screens) there is none: as in
+the originals, a loaded match starts by itself when its loading screen is done,
+a campaign mission and Instant Action alike, and the deployment options below
+have no effect. A mission's own opening film plays in the match and is skipped
+there, with Escape or a click.
+
 Start Instant Action or a campaign mission from the windowed frontend to
 open the briefing. Use **Previous tip** and **Next tip** to read the gameplay
 tips at your own pace. **Enter Battle** enables when the map is ready.
