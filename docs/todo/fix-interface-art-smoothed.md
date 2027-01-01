@@ -1,0 +1,8 @@
+# Interface art is smoothed in the Fleet Operations family
+
+## Follow-ups
+
+- [ ] The originals draw interface art half a pixel off (no correction for the pixel centre: read from the executable, static), so their smoothing is not the same on the left and the right edge of a picture; STA64 centres it (`render/gui_sprites.rs` `page_tinted`, `texture.filter.point-interface`).
+- [ ] A button that recharges and a partly filled weapon picture are composed from their own cell alone, so nothing of the neighbouring cell shows at their edges while they fill (`render/gui_sprites.rs` `recharge_art`, `render/picture_fill.rs`).
+- [ ] A sprite on a model that faces the camera keeps its size in the originals below a model node that has a size (a size track, a node's own size); only its place moves. STA64 scales it there. The size of the whole unit does apply to it, in both, but where that size is uneven the originals take the one across the unit for both sides of the sprite (read from the executables, static). No installed file has a sized node above such a sprite; a mod can (`render/sprites.rs` `face_camera`; `node.billboard`, `anim.scale`).
+- [ ] HUD pictures under `default` or `alpha` are drawn unfiltered, in every game; the originals filter these materials linearly (read from the executables, static), as STA64 does for fonts (`render/sprite_font.rs` `material_filter`). In a Fleet Operations mod such a button is blocky beside a smooth one. Filtering them also changes the HUD of Armada I and II, so compare frames of each game first (`render/gui_sprites.rs` `smoothed`, `texture.filter.point-interface`).

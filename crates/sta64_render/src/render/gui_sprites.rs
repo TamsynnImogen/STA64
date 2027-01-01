@@ -2,8 +2,8 @@
 //! selected table then the global table; missing art preserves text fallback.
 //! The table is read through the mounted VFS (D1, D3); no executable content is
 //! loaded (D2).
-//! Button art uses its static SPR rectangle. Armada I buttons with the
-//! default material ignore texture alpha and can still use a colour key.
+//! Button art uses its static SPR rectangle. Art whose material does not blend
+//! ignores its picture's alpha ([`material_ignores_alpha`]) and can still use a colour key.
 
 use std::collections::HashMap;
 
@@ -13,7 +13,6 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use sta_assets::a2fmt::spr::{Skip, Sprite, SpriteTable};
 
-use crate::shared::ui_profile::UiProfile;
 use crate::shared::widgets::{UiButton, WidgetState};
 use crate::shared::mounted::Mounted;
 
@@ -34,8 +33,8 @@ fn wrapped_axes(sprite: &Sprite, size: UVec2) -> [bool; 2] {
 }
 type ArtKey = (Vec<String>, usize, GuiImageSource, bool, GuiImageSampling, TintKey);
 type ResolvedArt = Option<(Handle<Image>, Rect)>;
-/// Decoded page pixels by lower-case texture name and key colour.
-type CpuPages = HashMap<(String, Option<[u8; 3]>), Option<std::sync::Arc<sta_assets::Rgba>>>;
+/// Decoded page pixels by lower-case texture name, key colour and whether the alpha is ignored.
+type CpuPages = HashMap<(String, Option<[u8; 3]>, bool), Option<std::sync::Arc<sta_assets::Rgba>>>;
 
 #[derive(Resource, Default)]
 pub struct GuiSkin {
@@ -47,9 +46,13 @@ pub struct GuiSprites {
     selected_path: Option<String>,
     selected: Option<SpriteTable>,
     global: Option<SpriteTable>,
-    opaque_default_buttons: bool,
+    /// The game whose content is mounted, asked once per load.
+    profile: Option<sta_content::Profile>,
+    /// [`interface_is_smoothed`] of the mount, asked once per load.
+    interface_smoothed: Option<bool>,
     pages: HashMap<PageKey, Option<AtlasPage>>,
-    /// Decoded, colour-keyed page pixels on the CPU, by texture and key colour: only the recharge fill reads them.
+    /// Decoded, colour-keyed page pixels on the CPU, by texture, key colour and whether the alpha is ignored:
+    /// only composites read them.
     cpu_pages: CpuPages,
     /// Counts the reloads of the tables, so a recharge composite built from older art is built again.
     generation: u32,
@@ -170,26 +173,56 @@ pub(crate) fn two_colour_sweep(rgba: &mut [u8], w: u32, h: u32, inside: [f32; 3]
     }
 }
 
+/// Whether the game draws interface art under `material` without blending and without an alpha test, so that the
+/// picture covers its whole rectangle whatever its alpha holds. A sprite without a material has `default`.
+fn material_ignores_alpha(profile: sta_content::Profile, material: &str) -> bool {
+    use sta_content::Profile;
+    let default = material.is_empty() || material.eq_ignore_ascii_case("default");
+    match profile {
+        // Read from the executable, static; `opaque` is no material of this game and stays blended (not measured).
+        Profile::Sta1Classic => default,
+        // `default` seen in the original, the rest read from the executable, static.
+        Profile::Sta2Classic => default || material.eq_ignore_ascii_case("opaque"),
+        // The same table and draw as Armada II (read from the executables, static).
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => default || material.eq_ignore_ascii_case("opaque"),
+        Profile::Native => false, // Ours: the picture's alpha counts.
+    }
+}
+
+/// [`material_ignores_alpha`] for `sprite` in the mounted game.
+fn ignores_alpha(sprite: &Sprite, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> bool {
+    let profile = *cache.profile.get_or_insert_with(|| sta_content::Profile::detect(vfs));
+    material_ignores_alpha(profile, &sprite.material)
+}
+
+/// Apply a colour key and, where the alpha is ignored, make every other texel solid.
+fn settle_alpha(rgba: &mut [u8], key_colour: Option<[u8; 3]>, opaque: bool) {
+    if !opaque && key_colour.is_none() {
+        return;
+    }
+    for px in rgba.chunks_exact_mut(4) {
+        if key_colour.is_some_and(|colour| px[..3] == colour) {
+            px[3] = 0;
+        } else if opaque {
+            px[3] = 255;
+        }
+    }
+}
+
 /// The page pixels of a sprite on the CPU, colour key applied (as [`page_tinted`] reads them).
-fn cpu_page(sprite: &Sprite, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> Option<std::sync::Arc<sta_assets::Rgba>> {
+fn cpu_page(sprite: &Sprite, opaque: bool, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> Option<std::sync::Arc<sta_assets::Rgba>> {
     let key_colour = match sprite.skip {
         Skip::Colour(c) => Some(c),
         Skip::Unset | Skip::Off => None,
     };
-    let key = (sprite.texture.to_ascii_lowercase(), key_colour);
+    let key = (sprite.texture.to_ascii_lowercase(), key_colour, opaque);
     if let Some(found) = cache.cpu_pages.get(&key) {
         return found.clone();
     }
     let found = (|| {
         let (path, format) = sta_assets::find_texture(vfs, &sprite.texture)?;
         let mut rgba = sta_assets::decode_rgba(vfs, &path, format).ok()?;
-        if let Some(colour) = key_colour {
-            for px in rgba.pixels.chunks_exact_mut(4) {
-                if px[..3] == colour {
-                    px[3] = 0;
-                }
-            }
-        }
+        settle_alpha(&mut rgba.pixels, key_colour, opaque);
         (rgba.width > 0 && rgba.height > 0).then(|| std::sync::Arc::new(rgba))
     })();
     cache.cpu_pages.insert(key, found.clone());
@@ -205,9 +238,19 @@ pub(crate) struct Face {
 }
 
 impl Face {
-    /// The face of `sprite`, `None` where its picture cannot be read on the CPU.
+    /// The face of `sprite` with its picture's alpha, `None` where the picture cannot be read on the CPU.
     pub(crate) fn of(sprite: &Sprite, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> Option<Face> {
-        let page = cpu_page(sprite, vfs, cache)?;
+        Face::read(sprite, false, vfs, cache)
+    }
+
+    /// The face of `sprite` as interface art: solid where its material ignores the alpha.
+    fn of_interface(sprite: &Sprite, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> Option<Face> {
+        let opaque = ignores_alpha(sprite, vfs, cache);
+        Face::read(sprite, opaque, vfs, cache)
+    }
+
+    fn read(sprite: &Sprite, opaque: bool, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> Option<Face> {
+        let page = cpu_page(sprite, opaque, vfs, cache)?;
         Face::cut(&page, crop(sprite, UVec2::new(page.width, page.height))?)
     }
 
@@ -270,9 +313,10 @@ fn recharge_art(
         return Some((held.handle.clone(), held.rect));
     }
     let candidates = ordered_sprites(names, cache.selected.as_ref(), cache.global.as_ref());
-    let Face { mut pixels, w, h } = candidates.iter().find_map(|sprite| Face::of(sprite, vfs, cache))?;
+    let (sprite, Face { mut pixels, w, h }) = candidates.iter().find_map(|sprite| Some((sprite, Face::of_interface(sprite, vfs, cache)?)))?;
     sweep_composite(&mut pixels, w, h, k, f);
-    let handle = images.add(face_image(pixels, w, h, GuiImageSampling::Nearest));
+    let sampling = sampling_of(sprite, GuiImageSampling::Nearest, vfs, cache);
+    let handle = images.add(face_image(pixels, w, h, sampling));
     let rect = Rect::new(0.0, 0.0, w as f32, h as f32);
     commands.entity(entity).insert(RechargeArt { handle: handle.clone(), rect, key });
     Some((handle, rect))
@@ -305,7 +349,8 @@ pub enum GuiImageSource {
 }
 
 /// Texture filtering for one GUI picture. Buttons and ordinary pictures keep
-/// the existing crisp sampling unless a consumer explicitly opts in.
+/// the crisp sampling unless a consumer explicitly opts in or the game smooths
+/// the sprite's material ([`interface_is_smoothed`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum GuiImageSampling {
     #[default]
@@ -320,6 +365,30 @@ impl GuiImageSampling {
             Self::Linear => ImageSampler::linear(),
         }
     }
+}
+
+/// Whether the engine filters art under its built-in `interface` material linearly. `font` and `nofilter` stay
+/// unfiltered in every game.
+fn interface_is_smoothed(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        // The hooks change the material's filter (read from the hooks, static; seen in a frame of Roots).
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        Profile::Sta1Classic => false, // Read from the executable, static.
+        Profile::Sta2Classic => false, // Measured.
+        Profile::Native => false,      // Ours.
+    }
+}
+
+/// Whether `sprite` is drawn smoothed because of its material, whatever its user asked for.
+fn smoothed(sprite: &Sprite, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> bool {
+    sprite.material.eq_ignore_ascii_case("interface")
+        && *cache.interface_smoothed.get_or_insert_with(|| interface_is_smoothed(sta_content::Profile::detect(vfs)))
+}
+
+/// How `sprite` is filtered where its user asks for `asked`.
+pub(crate) fn sampling_of(sprite: &Sprite, asked: GuiImageSampling, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> GuiImageSampling {
+    if smoothed(sprite, vfs, cache) { GuiImageSampling::Linear } else { asked }
 }
 
 /// A static SPR picture. `names` are ordered prefix candidates; `frame` selects
@@ -447,25 +516,23 @@ fn page_tinted(
         Skip::Colour(c) => Some(c),
         Skip::Unset | Skip::Off => None,
     };
+    // Smoothed interface art is cut at the plain edges of its rectangle, as in the originals: an edge takes in some of
+    // the cell beside it, and at the edge of the page some of the opposite one (the former measured in Roots, the
+    // latter from the textures' repeat, read from the executable, static).
+    let smooth = smoothed(sprite, vfs, cache);
+    let sampling = if smooth { GuiImageSampling::Linear } else { sampling };
+    let wraps = |size| if smooth { [true; 2] } else { wrapped_axes(sprite, size) };
     let key = (sprite.texture.to_ascii_lowercase(), key_colour, opaque, sampling, tint.and_then(tint_key));
     if let Some(found) = cache.pages.get(&key) {
         let page = found.as_ref()?;
-        if let Some(handle) = page.handles.get(&wrapped_axes(sprite, page.size)) {
+        if let Some(handle) = page.handles.get(&wraps(page.size)) {
             return Some((handle.clone(), page.size));
         }
     }
     let result = (|| {
         let (path, format) = sta_assets::find_texture(vfs, &sprite.texture)?;
         let mut image = if let Ok(mut rgba) = sta_assets::decode_rgba(vfs, &path, format) {
-            if opaque || key_colour.is_some() {
-                for px in rgba.pixels.chunks_exact_mut(4) {
-                    if key_colour.is_some_and(|colour| px[..3] == colour) {
-                        px[3] = 0;
-                    } else if opaque {
-                        px[3] = 255;
-                    }
-                }
-            }
+            settle_alpha(&mut rgba.pixels, key_colour, opaque);
             if let Some(k) = tint {
                 display_multiply(&mut rgba.pixels, k);
             }
@@ -492,7 +559,7 @@ fn page_tinted(
                 _ => return None,
             };
             let bytes = vfs.read(&path)?.ok()?;
-            Image::from_buffer(
+            let mut image = Image::from_buffer(
                 &bytes,
                 ImageType::Extension(ext),
                 formats,
@@ -500,7 +567,14 @@ fn page_tinted(
                 sampling.sampler(),
                 RenderAssetUsages::RENDER_WORLD,
             )
-            .ok()?
+            .ok()?;
+            // A PNG stands for the picture it replaces. A compressed KTX2 page keeps its alpha.
+            if opaque && image.texture_descriptor.format == TextureFormat::Rgba8UnormSrgb
+                && let Some(data) = image.data.as_mut()
+            {
+                settle_alpha(data, None, true);
+            }
+            image
         };
         image.sampler = sampling.sampler();
         let size = UVec2::new(
@@ -510,7 +584,7 @@ fn page_tinted(
         if size.x == 0 || size.y == 0 {
             return None;
         }
-        let wrap = wrapped_axes(sprite, size);
+        let wrap = wraps(size);
         let sampler = image.sampler.get_or_init_descriptor();
         if wrap[0] {
             sampler.address_mode_u = ImageAddressMode::Repeat;
@@ -614,10 +688,7 @@ fn art_tinted(
     };
     let mut found = None;
     for sprite in candidates {
-        // The Armada I button draw applies the sprite's default material with alpha blending and
-        // alpha testing disabled (read from the executable, static).
-        let opaque = button && cache.opaque_default_buttons
-            && (sprite.material.is_empty() || sprite.material.eq_ignore_ascii_case("default"));
+        let opaque = ignores_alpha(&sprite, vfs, cache);
         let Some((handle, size)) = page_tinted(&sprite, sampling, vfs, cache, images, formats, tint, opaque) else {
             continue;
         };
@@ -650,7 +721,6 @@ pub fn paint(
     mut commands: Commands,
     mounted: Option<Res<Mounted>>,
     skin: Option<Res<GuiSkin>>,
-    ui_profile: Option<Res<UiProfile>>,
     sprites: Option<ResMut<GuiSprites>>,
     images: Option<ResMut<Assets<Image>>>,
     device: Option<Res<bevy::render::renderer::RenderDevice>>,
@@ -701,12 +771,7 @@ pub fn paint(
         return;
     };
     let selected_path = skin.as_ref().and_then(|s| s.table.as_deref()).and_then(table_path);
-    let opaque_default_buttons = match ui_profile.as_deref().copied().unwrap_or_default() {
-        UiProfile::Armada1 => true,
-        UiProfile::Lcars | UiProfile::Armada2 | UiProfile::FleetOps => false,
-    };
     let reload = !sprites.loaded
-        || sprites.opaque_default_buttons != opaque_default_buttons
         || mounted.as_ref().is_some_and(|m| m.is_changed())
         || skin.as_ref().is_some_and(|s| s.is_changed())
         || shared.as_ref().is_some_and(|s| s.is_changed())
@@ -717,7 +782,8 @@ pub fn paint(
         sprites.generation = sprites.generation.wrapping_add(1);
         sprites.resolved.clear();
         sprites.selected_path = selected_path.clone();
-        sprites.opaque_default_buttons = opaque_default_buttons;
+        sprites.profile = None;
+        sprites.interface_smoothed = None;
         sprites.selected = mounted
             .as_ref()
             .and_then(|m| selected_path.as_deref().map(|p| read_table(&m.0, p)));
@@ -734,8 +800,10 @@ pub fn paint(
         sprites.cpu_pages.clear();
         sprites.generation = sprites.generation.wrapping_add(1);
         sprites.resolved.clear();
+        sprites.interface_smoothed = None;
         sprites.selected = None;
         sprites.global = None;
+        sprites.profile = None;
         sprites.loaded = false;
     }
     for (entity, button, state, colors, active, image, children, background, display_tint, (fill, held, blank)) in &mut buttons {
@@ -829,13 +897,15 @@ pub fn paint(
                 let mut sprite = frame_sprites(&panel.names, panel.frame, sprites.selected.as_ref(), sprites.global.as_ref())
                     .into_iter().next().unwrap_or_else(|| Sprite {
                         name: name.clone(), texture: name.clone(), rect: atlas_crop.0,
-                        reference: [None; 2], material: String::new(), skip: Skip::Unset, anims: Vec::new(),
+                        // No table names it, so no material hides its alpha.
+                        reference: [None; 2], material: "alpha".into(), skip: Skip::Unset, anims: Vec::new(),
                         origin: None, cursor: false, chromakey: false, snap_to_pixel: false,
                         tile_u: false, other_flags: Vec::new(),
                     });
                 sprite.rect = atlas_crop.0;
                 sprite.reference = [None; 2];
-                let (handle, size) = page(&sprite, panel.sampling, &mounted.0, &mut sprites, &mut images, formats)?;
+                let opaque = ignores_alpha(&sprite, &mounted.0, &mut sprites);
+                let (handle, size) = page_tinted(&sprite, panel.sampling, &mounted.0, &mut sprites, &mut images, formats, None, opaque)?;
                 // This is an explicit pixel crop of a GUI picture, not an SPR entry.
                 let rect = crop(&sprite, size)?;
                 (rect.min.cmpge(Vec2::ZERO).all() && rect.max.cmple(size.as_vec2()).all())
@@ -934,61 +1004,91 @@ mod tests {
         }
     }
 
-    #[test]
-    fn armada_one_default_buttons_ignore_texture_alpha_and_keep_colour_keys() {
-        let root = std::env::temp_dir().join(format!("sta64-button-alpha-{}", std::process::id()));
+    /// A mount of a game by `profile` whose common table is `table`, with a 2 by 1 picture of 32 bits in
+    /// `textures/rgb/atlas.tga`: one clear texel, one faint one.
+    fn clear_art_app(name: &str, profile: &str, table: &str) -> (App, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!("sta64-{name}-{profile}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let data = root.join("Data");
         fs::create_dir_all(data.join("sprites")).unwrap();
         fs::create_dir_all(data.join("textures/rgb")).unwrap();
-        fs::write(data.join("sprites/gui_global.spr"), b"implicit atlas 0 0 2 1
-@tmaterial=interface
-other atlas 0 0 2 1
-@tmaterial=default
-face atlas 0 0 2 1
-@skip=(150,100,40)
-keyed atlas 0 0 2 1
-").unwrap();
+        fs::write(data.join("manifest.toml"), format!("[mod]\nid = \"art\"\nname = \"Art\"\nversion = \"1.0.0\"\nprofile = \"{profile}\"\n")).unwrap();
+        fs::write(data.join("sprites/gui_global.spr"), table).unwrap();
         let mut tga = vec![0u8; 18];
-        tga[2] = 2;
-        tga[12] = 2;
-        tga[14] = 1;
-        tga[16] = 32;
-        tga[17] = 8;
+        (tga[2], tga[12], tga[14], tga[16], tga[17]) = (2, 2, 1, 32, 8);
         tga.extend_from_slice(&[40, 100, 150, 0, 60, 120, 200, 80]);
         fs::write(data.join("textures/rgb/atlas.tga"), tga).unwrap();
-
+        let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
+        assert_eq!(sta_content::Profile::detect(&vfs), sta_content::Profile::from_name(profile).unwrap());
         let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .init_resource::<Assets<Image>>()
-            .init_resource::<GuiSprites>()
-            .init_resource::<GuiSkin>()
-            .insert_resource(Mounted(sta_vfs::Vfs::mount_install(&root, None).unwrap()))
-            .insert_resource(UiProfile::Armada1)
-            .add_systems(Update, paint);
-        let [implicit, other, face, keyed] = ["implicit", "other", "face", "keyed"].map(|name| {
-            app.world_mut().spawn((UiButton, WidgetState::Normal, GuiButton {
-                names: vec![name.into()], keep_label: false,
-            })).id()
-        });
-        let panel = app.world_mut().spawn(GuiImage::new("face")).id();
-        let pixels = |app: &App, entity: Entity| {
-            let node = app.world().get::<ImageNode>(entity).unwrap();
-            app.world().resource::<Assets<Image>>().get(&node.image).unwrap().data.clone().unwrap()
-        };
-        let original = [150, 100, 40, 0, 200, 120, 60, 80];
+        app.add_plugins(MinimalPlugins).init_resource::<Assets<Image>>().init_resource::<GuiSprites>().init_resource::<GuiSkin>()
+            .insert_resource(Mounted(vfs)).add_systems(Update, paint);
+        (app, root)
+    }
 
-        app.update();
-        assert_eq!(pixels(&app, face), [150, 100, 40, 255, 200, 120, 60, 255]);
-        assert_eq!(pixels(&app, implicit), pixels(&app, face));
-        assert_eq!(pixels(&app, keyed), [150, 100, 40, 0, 200, 120, 60, 255]);
-        assert_eq!(pixels(&app, other), original);
-        assert_eq!(pixels(&app, panel), original);
+    fn shown_alphas(app: &App, entity: Entity) -> Vec<u8> {
+        let node = app.world().get::<ImageNode>(entity).unwrap();
+        let image = app.world().resource::<Assets<Image>>().get(&node.image).unwrap();
+        image.data.as_ref().unwrap().chunks_exact(4).map(|px| px[3]).collect()
+    }
 
-        app.insert_resource(UiProfile::Armada2);
-        app.update();
-        assert_eq!(pixels(&app, face), original);
-        fs::remove_dir_all(root).unwrap();
+    /// `default` (also unnamed) and `opaque` art covers its rectangle in the games whose material ignores the alpha,
+    /// however it is drawn; a colour key still cuts, and blended materials and our own content keep the alpha.
+    #[test]
+    fn interface_art_ignores_its_alpha_where_the_games_material_does() {
+        const TABLE: &str = "implicit atlas 0 0 2 1\n@tmaterial=default\nface atlas 0 0 2 1\n@tmaterial=opaque\nsolid atlas 0 0 2 1\n\
+            @tmaterial=interface\nsoft atlas 0 0 2 1\n@tmaterial=default\n@skip=(150,100,40)\nkeyed atlas 0 0 2 1\n";
+        for (profile, default, opaque) in [
+            ("sta1-classic", true, false), ("sta2-classic", true, true), ("fo3", true, true),
+            ("fleetops4", true, true), ("fo4", true, true), ("native", false, false),
+        ] {
+            let (mut app, root) = clear_art_app("interface-alpha", profile, TABLE);
+            let ones = DisplayTint { normal: [1.0; 3], hovered: [1.0; 3], pressed: [1.0; 3], active: [1.0; 3], disabled: [1.0; 3] };
+            let half = picture_fill::Fill { part: picture_fill::FillPart::Left, share: 0.5, inside: [1.0; 3], outside: [0.5; 3] };
+            let mut expected = Vec::new();
+            for (name, ignored) in [("implicit", default), ("face", default), ("solid", opaque), ("soft", false)] {
+                let alphas = if ignored { [255, 255] } else { [0, 80] };
+                let button = || (UiButton, WidgetState::Normal, GuiButton { names: vec![name.into()], keep_label: false });
+                let world = app.world_mut();
+                for (what, entity) in [
+                    ("button", world.spawn(button()).id()),
+                    ("tinted button", world.spawn((button(), ones)).id()),
+                    ("recharging button", world.spawn((button(), ones, RechargeFill(Some(0.5)))).id()),
+                    ("picture", world.spawn(GuiImage::new(name)).id()),
+                    ("tinted picture", world.spawn((GuiImage::new(name), GuiImageDisplayTint([1.0; 3]))).id()),
+                    ("filled picture", world.spawn((GuiImage::new(name), PictureFill(Some(half)))).id()),
+                    ("crop", world.spawn((GuiImage::new(name), GuiAtlasCrop([0.0, 0.0, 2.0, 1.0]))).id()),
+                ] {
+                    expected.push((format!("{profile}: {name}, {what}"), entity, alphas));
+                }
+            }
+            let keyed = app.world_mut().spawn(GuiImage::new("keyed")).id();
+            expected.push((format!("{profile}: colour key"), keyed, if default { [0, 255] } else { [0, 80] }));
+            let no_entry = app.world_mut().spawn((GuiImage::new("atlas"), GuiAtlasCrop([0.0, 0.0, 2.0, 1.0]))).id();
+            expected.push((format!("{profile}: a picture no table names"), no_entry, [0, 80]));
+            app.update();
+            for (what, entity, alphas) in expected {
+                assert_eq!(shown_alphas(&app, entity), alphas, "{what}");
+            }
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    /// A PNG that replaces such a picture is solid too.
+    #[test]
+    fn a_png_under_the_default_material_ignores_its_alpha() {
+        for (profile, alphas) in [("sta2-classic", [255, 255]), ("native", [0, 80])] {
+            let (mut app, root) = clear_art_app("interface-png", profile, "face sheet 0 0 2 1\n");
+            let image = Image::new(Extent3d { width: 2, height: 1, depth_or_array_layers: 1 }, TextureDimension::D2,
+                vec![150, 100, 40, 0, 200, 120, 60, 80], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
+            image.try_into_dynamic().unwrap().save(root.join("Data/textures/rgb/sheet.png")).unwrap();
+            // A mount lists its files when it is made.
+            app.insert_resource(Mounted(sta_vfs::Vfs::mount_install(&root, None).unwrap()));
+            let face = app.world_mut().spawn(GuiImage::new("face")).id();
+            app.update();
+            assert_eq!(shown_alphas(&app, face), alphas, "{profile}");
+            fs::remove_dir_all(root).unwrap();
+        }
     }
 
     #[test]
@@ -1218,6 +1318,47 @@ keyed atlas 0 0 2 1
         assert!(Face::cut(&page, Rect::new(0., 0., 100_000., 100_000.)).is_none());
     }
 
+    /// The Fleet Operations family filters art under `interface`; no other game and no other material is touched.
+    #[test]
+    fn interface_art_is_smoothed_in_the_fleet_operations_family_only() {
+        let root = std::env::temp_dir().join(format!("sta64-smoothed-art-{}", std::process::id()));
+        for (profile, smoothed) in [("fo3", true), ("fleetops4", true), ("fo4", true), ("sta1-classic", false), ("sta2-classic", false), ("native", false)] {
+            let _ = fs::remove_dir_all(&root);
+            let data = root.join("Data");
+            fs::create_dir_all(data.join("sprites")).unwrap();
+            fs::create_dir_all(data.join("textures/rgb")).unwrap();
+            fs::write(data.join("manifest.toml"), format!("[mod]\nid = \"art\"\nname = \"Art\"\nversion = \"1.0.0\"\nprofile = \"{profile}\"\n")).unwrap();
+            fs::write(data.join("sprites/gui_global.spr"), b"sprite_table\n@referenceWidth=4\n@referenceHeight=4\n@tmaterial=interface\nsoft page 0 0 2 2\n\
+                @tmaterial=font\nletters page 0 0 2 2\n@tmaterial=nofilter\nhard page 0 0 2 2\n").unwrap();
+            let mut tga = vec![0u8; 18];
+            (tga[2], tga[12], tga[14], tga[16]) = (2, 4, 4, 24);
+            tga.extend([90u8; 48]);
+            fs::write(data.join("textures/rgb/page.tga"), tga).unwrap();
+            let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
+            assert_eq!(sta_content::Profile::detect(&vfs), sta_content::Profile::from_name(profile).unwrap());
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins).init_resource::<Assets<Image>>().init_resource::<GuiSprites>().init_resource::<GuiSkin>()
+                .insert_resource(Mounted(vfs)).add_systems(Update, paint);
+            let button = app.world_mut().spawn((UiButton, WidgetState::Normal, GuiButton { names: vec!["soft".into()], keep_label: false }, Node::default())).id();
+            let filling = app.world_mut().spawn((UiButton, WidgetState::Normal, GuiButton { names: vec!["soft".into()], keep_label: false }, Node::default(),
+                DisplayTint { normal: [1.0; 3], hovered: [1.0; 3], pressed: [1.0; 3], active: [1.0; 3], disabled: [1.0; 3] }, RechargeFill(Some(0.5)))).id();
+            let [soft, letters, hard] = ["soft", "letters", "hard"].map(|name| app.world_mut().spawn((GuiImage::new(name), Node::default())).id());
+            let weapon = app.world_mut().spawn((GuiImage::new("soft"), Node::default(),
+                PictureFill(Some(picture_fill::Fill { part: picture_fill::FillPart::Left, share: 0.5, inside: [1.0; 3], outside: [0.5; 3] })))).id();
+            app.update();
+            let linear = |entity| {
+                let image = app.world().get::<ImageNode>(entity).unwrap().image.clone();
+                let mut sampler = app.world().resource::<Assets<Image>>().get(&image).unwrap().sampler.clone();
+                sampler.get_or_init_descriptor().mag_filter == bevy::image::ImageFilterMode::Linear
+            };
+            for (what, entity) in [("button", button), ("recharging button", filling), ("picture", soft), ("filled picture", weapon)] {
+                assert_eq!(linear(entity), smoothed, "{profile}: {what}");
+            }
+            assert!(!linear(letters) && !linear(hard), "{profile}: `font` and `nofilter`");
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn race_table_wins_over_the_common_table() {
         // A name both define comes from the race's table; a name only one defines from that one.
@@ -1412,9 +1553,7 @@ keyed atlas 0 0 2 1
             200
         );
         assert_eq!(app.world().get::<Visibility>(label), Some(&Visibility::Hidden));
-        // The race's art wins in Armada I as in the Armada II family; the common table's art
-        // shows once there is no race table.
-        app.insert_resource(crate::shared::ui_profile::UiProfile::Armada1);
+        // The race's art stays; the common table's art shows once there is no race table.
         app.update();
         let image = app.world().get::<ImageNode>(button).unwrap();
         assert_eq!(

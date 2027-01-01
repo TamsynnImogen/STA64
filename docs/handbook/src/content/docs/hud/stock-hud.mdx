@@ -575,8 +575,12 @@ The race ODF's `interfaceSprites` selects a sprite table (and its includes,
 through the layered files). A name that both the race's table and the mount's
 global GUI sprite table define comes from the race's table, as in the original
 games (Armada I as well as the Armada II family, Fleet Operations and Roots);
-the global table supplies the names the race's table lacks. (Three
-places still read the global table only in STA64: the objectives panel, the bridge scene and the marks drawn in
+the global table supplies the names the race's table lacks. Names are compared
+as they are written, number included: where the HUD asks for picture 0 of a
+name, an entry `my_art.0` in either table comes before a plain `my_art` in
+either, so the global table's `my_art.0` beats the race's plain `my_art`.
+Define `my_art.0` in the race's table too. (Three places still read the global
+table only in STA64: the objectives panel, the bridge scene and the marks drawn in
 the world, such as selection marks.) So a race that
 wants its own art for a name of the global table only has to define that name
 in its own table. Earlier STA64 versions took the global table's art and had a
@@ -593,6 +597,12 @@ the entry is there and its texture is not, STA64 uses the other table's entry
 of that name, and where that gives no picture either its plain button face (the
 original a white square). A mount or skin change invalidates cached art.
 
+Fleet Operations 3.x, 4 and Roots smooth sprites under `@tmaterial=interface`
+when they are scaled; Armada I and II draw them with hard pixels. Sprites under
+`font` or `nofilter` keep hard pixels in every game. A smoothed sprite takes in
+a little of the picture beside it on its sheet, so leave a pixel of the same
+colour (or of nothing) round each one.
+
 Button art is looked up by a sprite id with a `b_` prefix, one per command.
 A special weapon's button is `b_` plus the weapon ODF's file name, point defence and cloaks
 included; without that picture it shows the weapon's name as text. (Native content may leave the
@@ -601,8 +611,11 @@ before the next one. Build items try `b_` plus their model's base name, then the
 share one generic id. The ids STA64 has verified are listed in
 [GUI_BUTTON_SPRITES.md](https://github.com/TamsynnImogen/STA64/blob/main/docs/GUI_BUTTON_SPRITES.md).
 
-Armada I draws button art using the `default` sprite material at full opacity.
-It uses this material when the SPR table leaves the material unspecified.
+A button or panel picture under the `default` sprite material ignores the alpha
+of its picture in all the original games: it covers its whole rectangle. The same
+goes for an entry without `@tmaterial`, and, except in Armada I, for `opaque`.
+To let the alpha count, put the entry under `interface` or `alpha`. In content
+made for STA64 itself the alpha always counts.
 An authored `@skip` colour still makes matching pixels transparent.
 Native files have one image per command, and STA64 tints it for hover, pressed
 and disabled states instead of looking for other files.
@@ -947,8 +960,8 @@ role from the screen width, and each family has its own rule. Stock Armada II
 names a role set of font files per size and draws each at a scale that depends
 on its size; STA64 follows that rule. Fleet Operations 3.x, 4 and Roots replace
 it: their default text is set smaller, there is an extra smaller role with a font set of its own, each
-glyph texel covers exactly one screen pixel, and the choice between smooth and
-pixel-exact sampling is the opposite of Armada II's. In Roots the smaller role
+glyph texel covers exactly one screen pixel, and every size is sampled smooth
+(Armada II samples a font at its exact size pixel by pixel). In Roots the smaller role
 writes the ship's name on each icon of a group of up to 16 ships: centred on
 the bottom edge of `infoMultiShipName_#`, a long name going up by a line. Armada I has
 one font for all text and scales it with the screen; it loads `font` and

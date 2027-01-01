@@ -71,8 +71,12 @@ pub(super) fn load_art(mut art: ResMut<GroupArt>, profile: Option<Res<UiProfile>
         return;
     }
     let table = gui_sprites::read_table(&mounted.0, "sprites/gui_global.spr");
-    let face = table.sprite(BACKING_SPRITE).and_then(|s| Face::of(s, &mounted.0, &mut GuiSprites::default()));
-    let backing = face.map(|Face { pixels, w, h }| images.add(gui_sprites::face_image(pixels, w, h, GuiImageSampling::Nearest)));
+    let backing = table.sprite(BACKING_SPRITE).and_then(|s| {
+        let mut cache = GuiSprites::default();
+        let Face { pixels, w, h } = Face::of(s, &mounted.0, &mut cache)?;
+        let sampling = gui_sprites::sampling_of(s, GuiImageSampling::Nearest, &mounted.0, &mut cache);
+        Some(images.add(gui_sprites::face_image(pixels, w, h, sampling)))
+    });
     *art = GroupArt { backing, tried_for_mount: true };
 }
 
