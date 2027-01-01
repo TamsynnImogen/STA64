@@ -1,5 +1,9 @@
 # Sprite tables are read as the originals read them
 
+## Needs your check
+
+- [?] A colour key that cannot be read (a blank line among the keys of a `colour` animation, which some installed fade-outs have as their last key) repeats the colour of the key before it in STA64; what the originals take was not determined. Compare one such explosion late in its fade on the bench (`a2fmt::spr`, `anim.colour`).
+
 ## Follow-ups
 
 - [ ] In which order the common interface table and the race's table count when both define a name: STA64 takes the common one, on a reading of 2026-12-11; three readings of the list code on 2026-12-31 say the table read last, the race's, wins in Armada I and II (read from the executables, static; the readings disagree). Settle it on the bench with a table of our own, then set the order and the meaning of `interfaceSpritesOverrideGlobal` (`render/gui_sprites.rs` `table_order`, `docs/data/assets/sprite/table.gui.toml`).
@@ -20,4 +24,3 @@
 - [ ] `@skip` colours are read as numbers from 0 to 255; the originals read 0 to 1 and take white for anything above (read from the executables, static). Compare with the installed tables before changing it.
 - [ ] An `@animation` whose interpolation word or `@auto` word is unknown: the originals stop reading the block and keep an animation without keys; what that plays was not read. STA64 keeps it as one that never animates (`a2fmt::spr`, `anim.interp`).
 - [ ] A key time written with a leading `+` adds to the time before it in STA64; where exactly the originals look for the sign was read two ways (`a2fmt::spr`, `anim.colour`). No installed table writes one.
-- [ ] A colour key that cannot be read (a blank line among the keys of a `colour` animation, which some installed tables have as their last key) is white in STA64; what the originals take was not determined (`a2fmt::spr`, `anim.colour`).

@@ -830,12 +830,16 @@ impl SpriteTable {
                     // An integer read: `0.8` and `.8` are 0, so off.
                     Field::Draw => arg(0).and_then(parse_f32).map(|v| KeyValue::Bool(v as i32 != 0)).ok_or(KeyValue::Bool(false)),
                     // A colour outside 0 to 1 is white, as on a sprite node. What the engines take for a colour that
-                    // is not there was not determined; white here too.
-                    Field::Colour => arg(0)
-                        .and_then(parse_tuple::<3>)
-                        .filter(|c| c.iter().all(|v| (0.0..=1.0).contains(v)))
-                        .map(KeyValue::Colour)
-                        .ok_or(KeyValue::Colour([1.0; 3])),
+                    // is not there (a blank line among the keys) was not determined: the colour of the key before
+                    // it here, so that a fade which ends on such a line stays where it ended.
+                    Field::Colour => match arg(0).and_then(parse_tuple::<3>) {
+                        Some(c) if c.iter().all(|v| (0.0..=1.0).contains(v)) => Ok(KeyValue::Colour(c)),
+                        Some(_) => {
+                            self.warn(file, i, "keyframe colour outside 0 to 1 (white)");
+                            Ok(KeyValue::Colour([1.0; 3]))
+                        }
+                        None => Err(anim.keys.last().map_or(KeyValue::Colour([1.0; 3]), |k| k.value)),
+                    },
                     Field::Offset => match (arg(0).and_then(parse_i32), arg(1).and_then(parse_i32)) {
                         (Some(u), Some(v)) => Ok(KeyValue::Offset([u as f32, v as f32])),
                         (u, v) => Err(KeyValue::Offset([u.unwrap_or(0) as f32, v.unwrap_or(0) as f32])),
@@ -846,7 +850,7 @@ impl SpriteTable {
                     }
                 };
                 let value = value.unwrap_or_else(|zero| {
-                    self.warn(file, i, "keyframe value unreadable (read as 0, a colour as white)");
+                    self.warn(file, i, "keyframe value unreadable (a number reads as 0, a colour as the key before it)");
                     zero
                 });
                 anim.keys.push(Key { time, value });
@@ -1250,6 +1254,11 @@ own y 0 0 1 1
         let t = SpriteTable::parse(b"@animation k\noffset 3 0 step\n@keyframes\n8 8 # first\n\n# not a key\n16 0 // third\n24 0\n");
         let keys: Vec<_> = t.animation("k").unwrap().keys.iter().map(|k| k.value).collect();
         assert_eq!(keys, [KeyValue::Offset([8.0, 8.0]), KeyValue::Offset([0.0, 0.0]), KeyValue::Offset([16.0, 0.0])]);
+        // A fade whose last key is a blank line ends on the colour it had, at time 0 as the engines read the line.
+        let t = SpriteTable::parse(b"@animation fade\ncolour 3 2 linear\n@keyframes\n0 (1,1,1)\n2 (0,0,0)\n\n");
+        let fade = t.animation("fade").unwrap();
+        assert_eq!(fade.keys[2], Key { time: Some(0.0), value: KeyValue::Colour([0.0; 3]) });
+        assert_eq!(t.warnings.len(), 1, "{:?}", t.warnings);
         // A colour key outside 0 to 1 is white.
         let t = SpriteTable::parse(b"@animation hot\ncolour 2 0 step\n@keyframes\n(0.5,0,0)\n(2,0,0)\n");
         assert_eq!(t.animation("hot").unwrap().keys.iter().map(|k| k.value).collect::<Vec<_>>(), [KeyValue::Colour([0.5, 0.0, 0.0]), KeyValue::Colour([1.0; 3])]);
