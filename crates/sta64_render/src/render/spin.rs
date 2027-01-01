@@ -328,6 +328,7 @@ mod tests {
     struct Held(std::sync::Arc<sta_sim::WorldView>);
 
     impl sta_sim::WorldSource for Held {
+        sta_sim::stateless_source!();
         fn view(&self) -> std::sync::Arc<sta_sim::WorldView> {
             self.0.clone()
         }
@@ -526,7 +527,7 @@ mod tests {
         assert_eq!(background_rate("background_obj", Some(0.5), true), None);
     }
 
-    /// Armada I is not measured: it keeps its previous rule.
+    /// Armada I: planets turn as in the family, background objects stand still, a black hole keeps its earlier rule.
     #[test]
     fn armada_one_turns_its_planets_and_black_holes_only() {
         // A background object of Armada I stands still: measured on a moon of that class over half a minute.

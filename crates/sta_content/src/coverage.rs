@@ -155,6 +155,8 @@ pub const READ_CFG_KEYS: &[&str] = &[
     "cfgSOUND_SHELL_BUTTON_CLICK",
     "cfgSOUND_INGAME_CHAT_SEND",
     "cfgSOUND_INGAME_CHAT_RECEIVE",
+    // The most officers a mission's header start gives (`MissionStart`).
+    "MAX_OFFICERS",
     // The lines on screen during a match (client only): their time and their distance.
     "SCROLL_INTERVAL",
     "DEFAULT_CHAT_TEXT_HEIGHT",
@@ -171,6 +173,10 @@ pub const READ_CFG_KEYS: &[&str] = &[
     "cfgTACTICAL_WHERE_MODE",
     "DISABLE_HEIGHT_CHANGE",
     "GRID_FX_MAX_SIZE",
+    "GRID_FX_MIN_SIZE",
+    "GRID_FX_GROWTH_RATE",
+    "GRID_FX_GROWTH_INTERVAL",
+    "GRID_FX_ROTATION_SPEED",
     // The computer players' cloaks (`sta_sim::specials::computer_cloak`).
     "EASY_AI_CLOAK_PERCENT",
     "MEDIUM_AI_CLOAK_PERCENT",
@@ -179,6 +185,14 @@ pub const READ_CFG_KEYS: &[&str] = &[
     // Where the computer players found their bases (`sta_ai`'s `skirmish::base_sites`).
     "cfgPLANET_BASE_BUILD_BUFFER",
     "cfgRESOURCE_LATINUM_SPACING",
+    // The difficulty levels (`sta_sim`'s `combat::difficulty`, `specials::automatic` and `ai_handicap`).
+    "EASY_DAMAGE",
+    "HARD_DAMAGE",
+    "EASY_SPECIAL_WEAPON_FIRE_MODIFIER",
+    "DEFAULT_SPECIAL_WEAPON_FIRE_MODIFIER",
+    "HARD_SPECIAL_WEAPON_FIRE_MODIFIER",
+    "MEDIUM_AI_COST_AND_SPEED_HANDICAP",
+    "HARD_AI_COST_AND_SPEED_HANDICAP",
     // #2304: the strategic-view growth of small craft (`StrategicViewCfg`, render only).
     "cfgMIN_STRATEGIC_VIEW_OBJECT_RADIUS",
     "cfgMAX_STRATEGIC_VIEW_OBJECT_SCALE",

@@ -192,6 +192,9 @@ fn game(p: &mut Box<'_>, ctx: &Ctx, scale: f32) {
     let mut compact = ctx.theme.clone();
     compact.row_h = 24.0 * scale;
     at(p, scale, [175.0, 296.0, 330.0, 24.0], crate::ui::options::intro_switch(&compact, ctx.settings));
+    compact.button_h = 30.0 * scale;
+    let level = crate::ui::options::campaign_level(&compact, ctx.settings, ctx.data.content.profile(), 310.0 * scale);
+    at(p, scale, [175.0, 332.0, 310.0, 30.0], (level, OptionsDropdown));
 }
 
 fn graphics(p: &mut Box<'_>, ctx: &Ctx, scale: f32) {

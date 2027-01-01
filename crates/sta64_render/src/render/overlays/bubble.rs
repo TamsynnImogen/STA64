@@ -570,6 +570,7 @@ mod tests {
             let mut def = UnitDef::new("fixture", class);
             let text = text.to_owned();
             def.raw = std::sync::Arc::new(sta_odf::resolve("fixture", &mut |_| Some(text.clone())).unwrap());
+            def.stats.shield_scale = def.raw.f32("shieldScale").map(|s| sta_sim::Fixed::from_f64(f64::from(s)));
             def
         };
         let (craft, station, zero) = (unit("craft", "shieldScale = 1.5"), unit("starbase", "shieldScale = 1.5"), unit("craft", "shieldScale = 0"));
@@ -657,6 +658,7 @@ mod tests {
 
         struct Frozen(Arc<WorldView>);
         impl WorldSource for Frozen {
+            sta_sim::stateless_source!();
             fn view(&self) -> Arc<WorldView> {
                 self.0.clone()
             }
@@ -773,6 +775,7 @@ mod tests {
                 let mut def = sta_content::UnitDef::new("scaled", "craft");
                 let text = key.to_owned();
                 def.raw = Arc::new(sta_odf::resolve("scaled", &mut |_| Some(text.clone())).unwrap());
+                def.stats.shield_scale = def.raw.f32("shieldScale").map(|s| sta_sim::Fixed::from_f64(f64::from(s)));
                 let db = Arc::new(sta_content::ContentDb::builder().profile(profile).unit(def).build().unwrap());
                 let mut u = unit(1, 1);
                 u.def = db.key("scaled").unwrap();

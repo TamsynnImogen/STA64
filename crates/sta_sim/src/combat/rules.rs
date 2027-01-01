@@ -39,6 +39,17 @@ pub(crate) fn ultritium_ball_fires(profile: Profile) -> bool {
     }
 }
 
+/// Whether the level of a single-player campaign mission scales the damage the human player's units take
+/// ([`super::difficulty`]).
+pub(crate) fn campaign_level_scales_damage(profile: Profile) -> bool {
+    match profile {
+        // S; the Fleet Operations hooks and Roots keep the routine.
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // ours, not chosen
+        Profile::Native => false,
+    }
+}
+
 /// Whether a regular shot needs and takes special energy from its owner's pool
 /// ([`sta_content::WeaponDef::shot_energy`]).
 pub(crate) fn shots_cost_energy(profile: Profile) -> bool {
@@ -143,7 +154,7 @@ pub(crate) fn cannon_counts_a_changing_cloak(profile: Profile) -> bool {
 /// A craft or station that cannot die (`CraftCannotDie`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CannotDieRules {
-    /// Its hull stays at a tenth of the maximum; else at one point.
+    /// Its hull stays at a tenth of the maximum, and any hull damage lifts a lower one there; else at one point.
     pub keeps_a_tenth_of_its_hull: bool,
     /// Hits and a script's system damage pass its engines over, unless it may become derelict.
     pub engines_take_no_damage: bool,
@@ -173,6 +184,19 @@ impl CannotDieRules {
                 engines_ignore_timed_effects: false,
             },
         }
+    }
+}
+
+/// Whether a hit on a craft with shield sectors of its own that comes from no known side (a blast, a shot whose shooter
+/// is gone) is taken from the whole charge, so that every sector loses its share; else from the sector it lands on.
+pub(crate) fn an_unplaced_hit_drains_every_sector(profile: Profile) -> bool {
+    match profile {
+        // Read from the source of the extension that adds the sectors, static.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // The extension does not run there.
+        Profile::Sta1Classic => false,
+        // ours
+        Profile::Native => false,
     }
 }
 

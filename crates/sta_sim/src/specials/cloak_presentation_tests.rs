@@ -169,3 +169,29 @@ fn build(sim: &mut Sim, id: EntityId) {
     sim.cloak_built_units(from);
     run(sim, &[], 1);
 }
+
+/// A script's `buildFreighter` makes its unit through the same constructor as every other spawn,
+/// so it comes into being cloaked where a built one does.
+#[test]
+fn a_script_built_free_unit_takes_the_spawn_cloak() {
+    for built in [true, false] {
+        let base = content_with_step(Profile::Fo4, built);
+        let mut den = sta_content::UnitDef::new("fx_den", "mining");
+        den.hull = Fixed::from_int(100);
+        den.free_unit = Some("fx_cloaker_plain".into());
+        let mut b = sta_content::ContentDb::builder().profile(Profile::Fo4).features(base.features().clone()).unit(den);
+        for w in base.weapons() {
+            b = b.weapon(w.clone());
+        }
+        for u in base.units() {
+            b = b.unit(u.clone());
+        }
+        let (mut sim, db) = world_with(Arc::new(b.build().unwrap()));
+        let den = sim.spawn_def(db.key("fx_den").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+        let before = sim.events.len();
+        assert!(sim.script_build_freighter(1, den));
+        let made = sim.events[before..].iter().find_map(|e| match e { SimEvent::ScriptSpawned { id, .. } => Some(*id), _ => None }).unwrap();
+        run(&mut sim, &[], 1);
+        assert_eq!(sim.specials.cloak_state(made).is_some(), built);
+    }
+}

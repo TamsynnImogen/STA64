@@ -222,9 +222,8 @@ impl Economy {
 /// normal. Ascending seat.
 pub(crate) fn mining_difficulty(s: &crate::setup::GameSetup) -> Vec<(PlayerId, Fixed)> {
     use crate::setup::Control;
-    let networked = s.players.iter().any(|p| matches!(p.control, Control::Remote | Control::RemoteAi(_)));
     let humans = s.players.iter().filter(|p| p.control == Control::Human).map(|p| p.id);
-    mining_difficulty_of(&s.content, &s.options, networked, humans)
+    mining_difficulty_of(&s.content, &s.options, s.networked(), humans)
 }
 
 /// [`mining_difficulty`] from its parts: the content, the options, whether any seat is played on

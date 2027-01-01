@@ -239,6 +239,12 @@ impl SimLink {
         self
     }
 
+    /// Seats one more computer player while the match runs (a networked host's computer that
+    /// plays on for a player who left): it thinks from the next tick on, like the others.
+    pub fn add_controller(&mut self, controller: Box<dyn Controller>) {
+        self.controllers.get().push(controller);
+    }
+
     pub fn with_mission_journal(mut self, mission: bool) -> Self {
         self.mission_journal = mission;
         self
@@ -1215,6 +1221,7 @@ mod tests {
         use sta_sim::view::{WarpPhase, WarpRow};
         struct Phased(Arc<WorldView>);
         impl WorldSource for Phased {
+            sta_sim::stateless_source!(movement_plan path_debug placement_edits production_view cargo_view node_view recycle_view system_view weapon_waits snapshot);
             fn step(&mut self, _: &[Command]) -> sta_sim::view::TickOutput {
                 sta_sim::view::TickOutput { view: self.0.clone(), events: Vec::new() }
             }

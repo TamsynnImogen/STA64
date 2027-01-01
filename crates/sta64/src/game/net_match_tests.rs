@@ -22,7 +22,7 @@ use sta_content::{RaceDef, Races};
 use sta_core::{PlayerId, Vec3};
 use sta_net::lockstep::{Destination, Fault};
 use sta_net::proto::{Message, TurnCommands};
-use sta_net::resync::ResyncLimits;
+use sta_net::resync::{ResyncEvent, ResyncLimits};
 use sta_net::transport::{Relay, RelayConfig};
 use sta_sim::command::{Command, CommandKind, Edit, Order};
 use sta_sim::replay::StartRec;
@@ -31,7 +31,7 @@ use sta_sim::{EntityId, Sim};
 
 use super::flow::*;
 use super::net_match::*;
-use super::net_overlay::NetStatus;
+use super::net_overlay::{DropSeatButton, NetStatus, droppable};
 use crate::app::{AppState, configure_sets};
 use crate::clock::{AnimClock, ClockMode};
 use crate::frontend::lobby::tests::*;
@@ -129,7 +129,7 @@ fn tmp(name: &str) -> PathBuf {
 }
 
 fn opts(dir: &Path) -> NetOptions {
-    NetOptions { report_dir: Some(dir.to_path_buf()), stall_after: Duration::from_millis(60), drop_grace: Duration::from_millis(400), limits: None }
+    NetOptions { report_dir: Some(dir.to_path_buf()), stall_after: Duration::from_millis(60), drop_grace: Duration::from_millis(400), drop_after: Duration::from_millis(300), limits: None }
 }
 
 /// The map view's build, as a stand-in: what `map::rebuild` does for a lobby match, with the
@@ -430,6 +430,41 @@ fn a_networked_link_has_no_replay_but_the_log_gets_the_map_and_seat_races() {
     }
 }
 
+/// What the link shows of a game beside the view, and what the sim under it answers now.
+type Lists = (Vec<sta_sim::production::view::ProductionView>, Vec<sta_sim::economy::view::CargoView>, Vec<sta_sim::economy::view::NodeView>, Vec<sta_sim::combat::damage::SystemView>, Vec<sta_sim::combat::weapons::WeaponWait>, Vec<Option<sta_sim::Fixed>>, Vec<sta_sim::economy::recycle::RecycleView>);
+
+fn lists_of_link(link: &SimLink) -> Lists {
+    let ids: Vec<EntityId> = link.curr().units.iter().map(|u| u.id).collect();
+    (link.production().to_vec(), link.cargo().to_vec(), link.nodes().to_vec(), link.systems().to_vec(), ids.iter().flat_map(|&id| link.weapon_waits(id).cloned()).collect(), ids.iter().map(|&id| link.impulse_cap(id)).collect(), link.recycling().to_vec())
+}
+
+fn lists_of_sim(sim: &Sim) -> Lists {
+    let caps = sta_sim::WorldSource::view(sim).units.iter().map(|u| sta_sim::WorldSource::impulse_caps(sim).into_iter().find(|row| row.0 == u.id).map(|row| row.1)).collect();
+    (sim.production_view(), sim.cargo_view(), sim.node_view(), sim.system_view(), sim.weapon_waits(), caps, sim.recycle_view())
+}
+
+#[test]
+fn a_networked_link_shows_the_lists_of_its_sim() {
+    let _one = one_at_a_time();
+    let (r, dir) = (fast_relay(), tmp("lists"));
+    let mut apps = launch(&r, 1, 0, &[], &opts(&dir));
+    run_to(&mut apps, 60);
+    // A ship of the host's sim gets its sensors switched off, so the sim lists a system row. Only this
+    // peer applies it; the lists are compared in the update that ran the tick, before any peer notices.
+    let cruiser = net_data().content.key("fx_cruiser").unwrap();
+    let ship = apps[0].world().resource::<SimLink>().curr().units.iter().find(|u| u.owner == PlayerId(0) && u.def == cruiser).expect("a ship of the host").id;
+    game(&apps[0]).inject(Fault::Inject(Command { player: PlayerId::SCRIPT, seq: 9_000_001, kind: CommandKind::Edit(Edit::Subsystem(ship, sta_sim::command::Subsystem::Sensors, false)) }));
+    until(&mut apps, "the host's sim lists the switched-off system", |a| game(&a[0]).read(|s| !s.peer().sim().system_view().is_empty()));
+    let link = apps[0].world().resource::<SimLink>();
+    let sim_lists = game(&apps[0]).read(|s| {
+        assert_eq!(link.curr().tick, s.peer().tick(), "the link stepped with the peer");
+        lists_of_sim(s.peer().sim())
+    });
+    assert_eq!(sim_lists.3.iter().map(|row| (row.entity, row.on[4])).collect::<Vec<_>>(), vec![(ship, false)]);
+    assert!(!sim_lists.5.iter().all(Option::is_none), "the ships have speed limits");
+    assert_eq!(lists_of_link(link), sim_lists);
+}
+
 #[test]
 fn three_clients_play_in_step() {
     let _one = one_at_a_time();
@@ -537,13 +572,24 @@ fn a_client_that_drops_is_marked_and_the_others_play_on() {
     for a in &apps {
         let lines = a.world().resource::<NetStatus>().0.clone();
         let dropped = lines.iter().find(|l| l.contains("Dropped out")).unwrap_or_else(|| panic!("{lines:?}"));
-        assert!(dropped.contains("Data") && dropped.contains("not decided yet"), "{dropped}");
+        assert!(dropped.contains("Data") && dropped.contains("The computer plays on for them"), "{dropped}");
         assert!(!lines.iter().any(|l| l.contains("Waiting for")));
     }
-    // NET-02's behaviour: the seat's units are still in the game, and nothing eliminated it.
-    let view = apps[0].world().resource::<SimLink>().curr().clone();
-    assert!(view.units.iter().any(|u| u.owner == PlayerId(2)));
-    assert!(!view.players.iter().find(|p| p.id == PlayerId(2)).unwrap().eliminated);
+    // Nobody is eliminated for leaving: the seat's units are still in the game, and on every
+    // peer the seat is a computer's now.
+    for a in &apps {
+        let view = a.world().resource::<SimLink>().curr().clone();
+        assert!(view.units.iter().any(|u| u.owner == PlayerId(2)));
+        assert!(!view.players.iter().find(|p| p.id == PlayerId(2)).unwrap().eliminated);
+        assert_eq!(view.ai_seats, [PlayerId(2)], "the seat is a computer's in the sim");
+    }
+    // Every peer made the switch at the same tick: the command is in both replays at one tick.
+    let switched = |a: &App| game(a).with_peer(|p| p.replay().commands.iter().find(|l| l.command.kind == CommandKind::ComputerTakesOver).map(|l| (l.tick, l.command.player)));
+    assert!(switched(&apps[0]).is_some_and(|(_, seat)| seat == PlayerId(2)), "{:?}", switched(&apps[0]));
+    assert_eq!(switched(&apps[0]), switched(&apps[1]));
+    // The host runs the computer for the seat, the guest does not.
+    let controllers = |a: &mut App| a.world_mut().resource_mut::<SimLink>().controllers();
+    assert_eq!((controllers(&mut apps[0]), controllers(&mut apps[1])), (1, 0));
     // The host said so as it happened.
     assert!(game(&apps[0]).read(|s| s.said.iter().any(|l| l.contains("lost the connection"))));
     // Shown in the match, in the colour of the player: the loss on the host, the drop everywhere.
@@ -553,7 +599,268 @@ fn a_client_that_drops_is_marked_and_the_others_play_on() {
     };
     assert!(shown(&apps[0], "lost the connection"));
     assert!(apps.iter().all(|a| shown(a, "dropped out of the game")));
+    assert!(apps.iter().all(|a| shown(a, "The computer plays on for Data")));
+    // The computer plays: its commands for the seat reach both peers through the router, they
+    // stay in step, and with both frozen at one tick their snapshots are the same bytes.
+    let switch = switched(&apps[0]).unwrap().0;
+    run_to(&mut apps, switch + 3000);
+    assert!(assert_same_digests(&apps) > 900);
+    for a in &apps {
+        let from_computer = game(a).with_peer(|p| p.replay().commands.iter().filter(|l| l.command.player == PlayerId(2) && l.tick > switch).count());
+        assert!(from_computer > 0, "the computer sent nothing for the seat in 3000 ticks");
+        assert!(game(a).read(|s| s.violations.is_empty() && s.ending.is_none()), "the computer's commands are the host's to send");
+    }
+    let target = apps.iter().map(|a| game(a).tick()).max().unwrap() + 30;
+    for a in &mut apps {
+        a.world_mut().insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_micros(33_400)));
+        a.world_mut().insert_resource(Stop(target));
+    }
+    until(&mut apps, "both peers sit at the target tick", |a| a.iter().all(|x| game(x).tick() == target));
+    let (a, b) = (apps[0].world_mut().resource_mut::<SimLink>().snapshot(), apps[1].world_mut().resource_mut::<SimLink>().snapshot());
+    assert!(a.is_some() && a == b, "the snapshots differ at tick {target}");
     gone.world();
+}
+
+#[test]
+fn a_peer_repaired_after_a_takeover_plays_on_with_the_computers_seat() {
+    let _one = one_at_a_time();
+    let (r, dir) = (fast_relay(), tmp("takeover-repair"));
+    let o = NetOptions { limits: Some(ResyncLimits { min_attempt_interval: Duration::from_millis(1), bytes_per_sec: 100_000_000, burst_bytes: 100_000_000, ..ResyncLimits::default() }), ..opts(&dir) };
+    let mut apps = launch(&r, 2, 1, &[], &o);
+    run_to(&mut apps, 300);
+    game(&apps[2]).control().abort();
+    let gone = apps.pop().unwrap();
+    until(&mut apps, "the host drops the seat", |a| a.iter().all(|x| game(x).read(|s| s.dropped.contains_key(&PlayerId(2)))));
+    let dropped = game(&apps[0]).tick();
+    run_to(&mut apps, dropped + 300);
+    // The guest goes out of step and takes the host's state: the snapshot holds the seat as a
+    // computer's, and the router's seed that the host speaks for it.
+    game(&apps[1]).inject(spoil());
+    until(&mut apps, "the guest is repaired", |a| game(&a[1]).read(|s| s.desync.as_ref().is_some_and(|d| d.stage == DesyncStage::Repaired)) && game(&a[0]).tick() > dropped + 400);
+    let repaired = game(&apps[0]).tick();
+    run_to(&mut apps, repaired + 1500);
+    for a in &apps {
+        assert_eq!(a.world().resource::<SimLink>().curr().ai_seats, [PlayerId(2)]);
+        // A guest that did not know the host speaks for the seat would call its commands a violation.
+        assert!(game(a).read(|s| s.violations.is_empty() && s.ending.is_none()), "{:?}", game(a).read(|s| s.said.clone()));
+    }
+    let from_computer = game(&apps[0]).with_peer(|p| p.replay().commands.iter().filter(|l| l.command.player == PlayerId(2) && l.tick > repaired).count());
+    assert!(from_computer > 0, "the computer sent nothing after the repair, so the test shows nothing");
+    // The digests agree again from the repair on.
+    let (a, b) = (game(&apps[0]).with_peer(|p| p.replay().digests.clone()), game(&apps[1]).with_peer(|p| p.replay().digests.clone()));
+    let last = a.iter().rev().find(|(t, _)| b.iter().any(|(u, _)| u == t)).unwrap();
+    assert!(last.0 > repaired, "no common digest after the repair");
+    assert_eq!(b.iter().find(|(u, _)| *u == last.0).unwrap().1, last.1);
+    gone.world();
+}
+
+/// The seats `a`'s waiting box offers to drop right now.
+fn offers(a: &App) -> Vec<(PlayerId, String)> {
+    game(a).read(|s| droppable(s, Instant::now()))
+}
+
+fn drop_buttons(a: &mut App) -> Vec<(Entity, PlayerId)> {
+    a.world_mut().query::<(Entity, &DropSeatButton)>().iter(a.world()).map(|(e, b)| (e, b.0)).collect()
+}
+
+fn status_has(a: &App, words: &str) -> bool {
+    a.world().resource::<NetStatus>().0.iter().any(|l| l.contains(words))
+}
+
+#[test]
+fn the_host_drops_a_frozen_client_and_only_the_host_can() {
+    let _one = one_at_a_time();
+    let (r, dir) = (fast_relay(), tmp("frozen"));
+    let mut apps = launch(&r, 2, 1, &[], &opts(&dir));
+    run_to(&mut apps, 300);
+    // Seat 2's game freezes: its window stops updating while its connection stays up.
+    let frozen = apps.pop().unwrap();
+    assert!(!game(&apps[0]).drop_waited_for(PlayerId(2)), "nobody is waited for yet");
+    // Both read the wait. Once it has lasted long enough the host is offered the drop, and the
+    // guest reads who decides.
+    until(&mut apps, "the host is offered the drop", |a| offers(&a[0]) == [(PlayerId(2), "Data".to_string())] && status_has(&a[1], "The host can stop waiting"));
+    assert!(status_has(&apps[0], "Waiting for Data") && status_has(&apps[1], "Waiting for Data"));
+    assert!(offers(&apps[1]).is_empty() && drop_buttons(&mut apps[1]).is_empty(), "a guest has no button");
+    assert!(!game(&apps[1]).drop_waited_for(PlayerId(2)), "only the host decides");
+    assert!(!game(&apps[0]).drop_waited_for(PlayerId(0)), "never the host's own seat");
+    assert!(!game(&apps[0]).drop_waited_for(PlayerId(1)), "nor a seat nobody waits for");
+    // To keep waiting is to leave the button alone: the match stands and nobody is dropped.
+    let at = game(&apps[0]).tick();
+    sleep_ms(150);
+    for a in apps.iter_mut() {
+        a.update();
+    }
+    assert!(game(&apps[0]).tick() <= at + 3);
+    assert!(apps.iter().all(|a| game(a).read(|s| s.dropped.is_empty())));
+    // The host presses it.
+    let buttons = drop_buttons(&mut apps[0]);
+    assert_eq!(buttons.iter().map(|b| b.1).collect::<Vec<_>>(), [PlayerId(2)]);
+    crate::ui::theme::click(apps[0].world_mut(), buttons[0].0);
+    let said = |a: &App, words: &str| game(a).read(|s| s.said.iter().any(|l| l.contains(words)));
+    // The host holds the seat as dropped from the moment it schedules the drop; every peer says so when the drop
+    // takes effect.
+    until(&mut apps, "the seat is dropped everywhere", |a| a.iter().all(|x| game(x).read(|s| s.dropped.contains_key(&PlayerId(2))) && said(x, "dropped out of the game")));
+    assert!(said(&apps[0], "the host stopped waiting"));
+    assert!(!said(&apps[0], "lost the connection"), "a seat the host dropped is not held for a rejoin");
+    assert!(apps.iter().all(|a| said(a, "dropped out of the game")));
+    // A late answer: the frozen game wakes up and learns that it was removed.
+    let mut late = vec![frozen];
+    until(&mut late, "the frozen client is back at the front end", |a| state(&a[0]) == AppState::FrontEnd);
+    let notice = late[0].world().resource::<Multiplayer>().notice.clone().unwrap();
+    assert!(notice.contains("removed"), "{notice}");
+    // The others play on in step, and the box is gone.
+    run_to(&mut apps, at + 600);
+    assert!(assert_same_digests(&apps) > 100);
+    for a in &mut apps {
+        assert!(drop_buttons(a).is_empty() && !status_has(a, "Waiting for"));
+    }
+}
+
+#[test]
+fn the_host_can_end_the_rejoin_wait_of_a_seat_that_lost_its_connection() {
+    let _one = one_at_a_time();
+    let (r, dir) = (fast_relay(), tmp("grace"));
+    // A rejoin grace no test would sit through.
+    let o = NetOptions { drop_grace: Duration::from_secs(3600), ..opts(&dir) };
+    let mut apps = launch(&r, 2, 1, &[], &o);
+    run_to(&mut apps, 300);
+    game(&apps[2]).control().abort();
+    let gone = apps.pop().unwrap();
+    until(&mut apps, "the host is offered the drop", |a| offers(&a[0]) == [(PlayerId(2), "Data".to_string())]);
+    assert!(game(&apps[0]).read(|s| s.departed.contains_key(&PlayerId(2)) && s.dropped.is_empty()), "held for a rejoin until the host decides");
+    let at = game(&apps[0]).tick();
+    assert!(game(&apps[0]).drop_waited_for(PlayerId(2)));
+    assert!(!game(&apps[0]).drop_waited_for(PlayerId(2)), "once");
+    until(&mut apps, "the seat is dropped everywhere", |a| a.iter().all(|x| game(x).read(|s| s.dropped.contains_key(&PlayerId(2)))));
+    run_to(&mut apps, at + 450);
+    assert!(assert_same_digests(&apps) > 100);
+    gone.world();
+}
+
+#[test]
+fn a_guest_whose_host_shows_no_sign_of_a_repair_ends_with_the_reason() {
+    let _one = one_at_a_time();
+    let (r, dir) = (fast_relay(), tmp("overdue"));
+    // The time the host gives one repair, after which a silent host is given up: short here.
+    let o = NetOptions { limits: Some(ResyncLimits { send_deadline: Duration::from_millis(1500), ack_wait: Duration::ZERO, ..ResyncLimits::default() }), ..opts(&dir) };
+    let mut apps = launch(&r, 1, 0, &[], &o);
+    run_to(&mut apps, 300);
+    // What the guest's peer reports when it is stopped, not diverged itself, and the host has
+    // not said in `ResyncLimits::repair_wait` that the others were repaired.
+    game(&apps[1]).on_resync_event(ResyncEvent::RepairOverdue);
+    // The cue alone does not end the match: the host may still be sending its state.
+    apps[1].update();
+    assert!(playing(&apps[1]) && game(&apps[1]).ending().is_none(), "the cue ended the match");
+    assert!(game(&apps[1]).read(|s| s.said.iter().any(|l| l.contains("taking long to repair"))));
+    // No word from the host for as long as a repair may take: the match is over, with the reason.
+    until(&mut apps, "the guest is back at the front end", |a| state(&a[1]) == AppState::FrontEnd);
+    assert_eq!(screen_of(&apps[1]), Screen::Multiplayer);
+    let notice = apps[1].world().resource::<Multiplayer>().notice.clone().unwrap();
+    assert!(notice.contains("was not repaired in time"), "{notice}");
+}
+
+#[test]
+fn a_repair_the_host_reports_after_the_cue_keeps_the_match() {
+    let _one = one_at_a_time();
+    let (r, dir) = (fast_relay(), tmp("late-repair"));
+    let o = NetOptions { limits: Some(ResyncLimits { send_deadline: Duration::from_millis(300), ack_wait: Duration::ZERO, ..ResyncLimits::default() }), ..opts(&dir) };
+    let mut apps = launch(&r, 1, 0, &[], &o);
+    run_to(&mut apps, 300);
+    // The repair of another seat took longer than `repair_wait` (a large game, a slow line):
+    // the guest gets the cue, and then the host's word that the last seat is repaired.
+    game(&apps[1]).on_resync_event(ResyncEvent::RepairOverdue);
+    game(&apps[1]).on_resync_event(ResyncEvent::Resynced { slot: PlayerId(0), turn: 0, count: 0, last: true });
+    sleep_ms(500);
+    let at = game(&apps[0]).tick();
+    run_to(&mut apps, at + 90);
+    assert!(apps.iter().all(playing), "a match that was repaired late was ended");
+    assert!(game(&apps[1]).ending().is_none());
+}
+
+#[test]
+fn a_wait_from_before_a_desync_stop_does_not_count_when_the_match_plays_on() {
+    let _one = one_at_a_time();
+    let (r, dir) = (fast_relay(), tmp("stale-wait"));
+    // The host repairs nobody: the match stays stopped for as long as the test looks at it.
+    let o = NetOptions { limits: Some(ResyncLimits { resyncs_per_seat: 0, min_attempt_interval: Duration::from_millis(1), repair_wait: Duration::from_secs(3600), ..ResyncLimits::default() }), ..opts(&dir) };
+    let mut apps = launch(&r, 1, 0, &[], &o);
+    run_to(&mut apps, 300);
+    game(&apps[1]).inject(spoil());
+    until(&mut apps, "the host is stopped", |a| game(&a[0]).read(|s| s.desync.is_some()));
+    // The host was waiting for the guest's record when the stop came.
+    game(&apps[0]).set_stall(Instant::now(), vec![PlayerId(1)]);
+    // The stop takes that wait away: whoever is waited for after it is waited for from then,
+    // and the host's drop button goes by that time.
+    until(&mut apps, "the stop ends the wait", |a| game(&a[0]).read(|s| s.stall.is_none()));
+    assert!(offers(&apps[0]).is_empty());
+}
+
+#[test]
+fn after_a_repaired_desync_a_frozen_client_is_waited_for_and_can_be_dropped() {
+    let _one = one_at_a_time();
+    let (r, dir) = (fast_relay(), tmp("repaired-then-frozen"));
+    let o = NetOptions { limits: Some(ResyncLimits { min_attempt_interval: Duration::from_millis(1), bytes_per_sec: 100_000_000, burst_bytes: 100_000_000, ..ResyncLimits::default() }), ..opts(&dir) };
+    let mut apps = launch(&r, 2, 1, &[], &o);
+    run_to(&mut apps, 300);
+    game(&apps[1]).inject(spoil());
+    until(&mut apps, "the desync is repaired on the host", |a| game(&a[0]).read(|s| s.desync.as_ref().is_some_and(|d| d.stage == DesyncStage::Repaired)) && game(&a[0]).tick() > 400);
+    let at = game(&apps[0]).tick();
+    run_to(&mut apps, at + 90);
+    // Seat 2's game freezes. The repaired desync is over: the box and the host's button come
+    // as in a match that never went out of step.
+    let frozen = apps.pop().unwrap();
+    until(&mut apps, "the host is offered the drop", |a| offers(&a[0]) == [(PlayerId(2), "Data".to_string())] && status_has(&a[0], "Waiting for Data"));
+    assert!(game(&apps[0]).drop_waited_for(PlayerId(2)));
+    until(&mut apps, "the seat is dropped everywhere", |a| a.iter().all(|x| game(x).read(|s| s.dropped.contains_key(&PlayerId(2)))));
+    frozen.world();
+}
+
+#[test]
+fn a_guest_that_leaves_through_the_menu_is_dropped_without_a_wait() {
+    let _one = one_at_a_time();
+    let (r, dir) = (fast_relay(), tmp("menu-leave"));
+    // A rejoin grace and a wait for the host's button that no test would sit through: only the
+    // leaver's own word can end the wait for it.
+    let o = NetOptions { drop_grace: Duration::from_secs(3600), drop_after: Duration::from_secs(3600), ..opts(&dir) };
+    let mut apps = launch(&r, 2, 1, &[], &o);
+    run_to(&mut apps, 300);
+    // F10 on seat 2: leave.
+    apps[2].world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::F10);
+    until(&mut apps, "the leaver is at the front end and its seat is dropped", |a| state(&a[2]) == AppState::FrontEnd && a[..2].iter().all(|x| game(x).read(|s| s.dropped.contains_key(&PlayerId(2)))));
+    apps[2].world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::F10);
+    let said = |a: &App, words: &str| game(a).read(|s| s.said.iter().any(|l| l.contains(words)));
+    assert!(said(&apps[0], "Data left the game") && said(&apps[1], "Data left the game"), "every peer reads that the player left");
+    assert!(!said(&apps[0], "lost the connection"), "a player who left is not held for a rejoin");
+    // The others play on in step.
+    let mut rest = apps.split_off(2);
+    let at = game(&apps[0]).tick();
+    run_to(&mut apps, at + 300);
+    assert!(assert_same_digests(&apps) > 50);
+    // The computer plays on for a player who left, as for one who was dropped.
+    for a in &apps {
+        assert_eq!(a.world().resource::<SimLink>().curr().ai_seats, [PlayerId(2)]);
+        assert!(said(a, "The computer plays on for Data"));
+    }
+    rest.clear();
+}
+
+#[test]
+fn a_host_that_will_not_repair_ends_the_match_for_everyone_with_the_reason() {
+    let _one = one_at_a_time();
+    let (r, dir) = (fast_relay(), tmp("unrepaired"));
+    // The host repairs nobody and gives a repair a moment only.
+    let o = NetOptions { limits: Some(ResyncLimits { resyncs_per_seat: 0, min_attempt_interval: Duration::from_millis(1), repair_wait: Duration::from_millis(300), ..ResyncLimits::default() }), ..opts(&dir) };
+    let mut apps = launch(&r, 1, 0, &[], &o);
+    run_to(&mut apps, 300);
+    game(&apps[1]).inject(spoil());
+    until(&mut apps, "the match is over on both", |a| a.iter().all(|x| state(x) == AppState::FrontEnd));
+    let notice = |a: &App| a.world().resource::<Multiplayer>().notice.clone().unwrap();
+    // The host names the reason and its report. The guest reads the same reason, not only
+    // that the host left.
+    let (host, guest) = (notice(&apps[0]), notice(&apps[1]));
+    assert!(host.contains("was not repaired in time") && host.contains(".star"), "{host}");
+    assert!(guest.contains("was not repaired in time") && !guest.contains("host left"), "{guest}");
+    assert!(!reports(&dir).is_empty());
 }
 
 #[test]
@@ -651,8 +958,9 @@ fn side_of(path: &Path, data: &ScreenData) -> sta_net::diagnose::Side {
 fn an_injected_desync_halts_every_peer_and_writes_reports_the_diagnosis_localises() {
     let _one = one_at_a_time();
     let (r, dir) = (fast_relay(), tmp("desync"));
-    // The host will not repair anyone (a seat with no resyncs left): the match stays stopped.
-    let o = NetOptions { limits: Some(ResyncLimits { resyncs_per_seat: 0, min_attempt_interval: Duration::from_millis(1), repair_wait: Duration::from_secs(3), ..ResyncLimits::default() }), ..opts(&dir) };
+    // The host will not repair anyone (a seat with no resyncs left): the match stays stopped
+    // for as long as the host gives a repair (here: longer than the test looks at it).
+    let o = NetOptions { limits: Some(ResyncLimits { resyncs_per_seat: 0, min_attempt_interval: Duration::from_millis(1), repair_wait: Duration::from_secs(3600), ..ResyncLimits::default() }), ..opts(&dir) };
     let mut apps = launch(&r, 2, 1, &[], &o);
     run_to(&mut apps, 300);
     // Damage on seat 1's sim only, applied on its next step.
@@ -681,7 +989,10 @@ fn an_injected_desync_halts_every_peer_and_writes_reports_the_diagnosis_localise
         assert!(lines.iter().any(|l| l.contains("out of step at tick")), "{lines:?}");
         assert!(lines.iter().any(|l| l.contains("Report:") && l.contains(".star")), "{lines:?}");
     }
-    until(&mut apps, "every peer says the match is stopped for good", |a| a.iter().all(|x| x.world().resource::<NetStatus>().0.iter().any(|l| l.contains("stopped for good"))));
+    // The host, which will not repair the seat, and the seat it refused say that the match is stopped for good. The
+    // third peer waits for the host's word: it is told nothing more until the host ends the match or shows no sign.
+    until(&mut apps, "the host and the refused seat say the match is stopped for good", |a| a.iter().take(2).all(|x| x.world().resource::<NetStatus>().0.iter().any(|l| l.contains("stopped for good"))));
+    assert!(playing(&apps[2]) && game(&apps[2]).ending().is_none(), "the waiting peer ended the match");
     // Reports: one `.star` and one sidecar per peer, and the diagnosis finds the injected tick.
     let files = reports(&dir);
     assert_eq!(files.len(), 3, "{files:?}");

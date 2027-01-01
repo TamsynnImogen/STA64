@@ -268,6 +268,16 @@ pub struct ProducerRow {
     pub building: Option<[u64; 2]>,
     /// Where its new craft go: the rally point set on it (an entity rally at that entity's position).
     pub rally: Option<Vec3>,
+    /// A yard or trading station: where its craft go while no rally point is set on it.
+    #[serde(default)]
+    pub default_rally: Option<Vec3>,
+    /// The unit it last finished, while that is in the match.
+    #[serde(default)]
+    pub last_built: Option<EntityId>,
+    /// The ticks its last build had left when it was stopped; zero once the next one starts, and
+    /// after a build that was finished.
+    #[serde(default)]
+    pub time_left: u64,
     /// The site a construction rig is welding.
     pub welding: Option<EntityId>,
     /// Its research pods, by slot.
@@ -280,7 +290,7 @@ pub struct ProducerRow {
     #[serde(default)]
     pub dock_line: Vec<EntityId>,
     /// The phase of the trader at its trade berth: 0 none or just docked, 1 loading, 2 unloading,
-    /// 3 leaving (the Roots loader's `TradingStation.DockingState`).
+    /// 3 in the one tick its visit ends (the Roots loader's `TradingStation.DockingState`).
     #[serde(default)]
     pub docking_state: u8,
     /// The Ferengi trader on its way to or trading at this station.

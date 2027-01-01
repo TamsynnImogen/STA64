@@ -273,3 +273,25 @@ fn point_fire_keeps_the_turret_traverse() {
     assert!(turret.allows_point(entity, ahead));
     assert!(!turret.allows_point(entity, astern), "the traverse still holds");
 }
+
+/// A restricted arc on a craft with the Borg flight control is about the side it leads with in the Armada II family.
+/// Before: about its nose.
+#[test]
+fn a_borg_craft_s_arc_is_about_its_leading_side() {
+    for profile in Profile::ALL {
+        let (mut sim, db) = game(profile, 400);
+        let ship = spawn(&mut sim, &db, "gunship", 0, point(0, 0));
+        // Under way along +x: that flank leads, and the craft does not turn.
+        let mut entity = sim.unit(ship).unwrap().clone();
+        entity.borg = Some(crate::kinematics::borg::bound_for(&entity, (Fixed::ONE, Fixed::ZERO)));
+        let (unit, weapon) = (db.unit(entity.def).unwrap(), db.weapon(db.key("shell").unwrap()).unwrap());
+        let bow = sta_content::FireArc { dir: (Fixed::ZERO, Fixed::ONE), min_dot: Fixed::from_f64(0.9) };
+        let gate = super::weapons::ArcGate::for_unit_mount(&db, unit, weapon, Some(bow));
+        let family = profile.is_armada2();
+        assert_eq!(gate.allows(&entity, point(250, 0)), family, "{profile:?}: the leading flank");
+        assert_eq!(gate.allows(&entity, point(0, 250)), !family, "{profile:?}: the nose");
+        assert!(!gate.allows(&entity, point(-250, 0)), "{profile:?}: the other flank");
+        entity.borg = None;
+        assert!(gate.allows(&entity, point(0, 250)), "{profile:?}: every other craft by its nose");
+    }
+}

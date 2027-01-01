@@ -410,13 +410,14 @@ pub struct Sim {
     belts: belts::Belts,
     /// Armada II family mine arrays (`mine_array`); saved, and in the digest once any exists.
     mine_arrays: mine_array::MineArrays,
-    /// Engine fields missions wrote that no rule reads yet (`mission_objects`); saved, and in the
-    /// digest once any is written.
+    /// Engine fields missions wrote (`mission_objects`); saved, and in the digest once any is written.
     script_objects: mission_objects::ScriptObjects,
     /// The craft-system fields missions wrote (#2028 S1).
     craft_systems: craft_systems::CraftSystems,
     /// The draw scales and seat colours missions wrote (#2028 H1).
     script_draw: script_draw::ScriptDraw,
+    /// The race each planet last lived under (`colony::last_race`); saved, and in the digest once a planet has one.
+    last_races: colony::last_race::LastRaces,
 }
 
 impl Sim {
@@ -528,6 +529,7 @@ impl Sim {
             belts: Default::default(),
             mine_arrays: Default::default(),
             script_objects: Default::default(),
+            last_races: Default::default(),
             craft_systems: Default::default(),
             script_draw: Default::default(),
         }
@@ -703,6 +705,8 @@ impl Sim {
             CommandKind::Reserve(id) => return self.reserve_craft(c.player, *id),
             // Only a computer player blows its own craft up like this (`spawn`).
             CommandKind::Scuttle(id) => return self.scuttle_craft(c.player, *id),
+            // A player left for good: the seat is a computer's from here on (`ai_team`).
+            CommandKind::ComputerTakesOver => return self.computer_takes_over(c.player),
             CommandKind::Edit(e) => {
                 return match self.economy.apply_edit(c.player, e) {
                     Some(ok) => ok,
@@ -1203,9 +1207,11 @@ impl Sim {
         self.apply_formation_solo_targets();
         // Before routing: the displaced goal replaces the order's own (Armada II family).
         self.displace_move_goals();
-        self.rest_at_taken_goals();
-        // The collision solids of this tick: routing and steering change targets, not solids.
+        // The collision solids of this tick: resting, routing and steering change targets, not solids.
         let obstacles = self.obstacles();
+        // Before resting, so that the first tick after a load works with the same places.
+        self.nav.clear_goals = self.find_clear_goals(&obstacles);
+        self.rest_at_taken_goals();
         let mut routed = self.route_orders(&gravity_wells, &plans);
         let followers = self.update_and_steer_formation_followers(&gravity_wells, &routed, &obstacles);
         routed.extend(followers);
@@ -1233,7 +1239,8 @@ impl Sim {
         self.belts.step(&mut self.regions);
         self.push_out_of_fields();
         if let Some(db) = self.content.clone() {
-            production::orbit::step(&db, &mut self.units);
+            let held = self.held_by_beams();
+            production::orbit::step(&db, &mut self.units, &held);
             let race_modifiers: Vec<_> = self.players.iter().map(|p| (p.0, db.rules().race_mining_rate_modifier(self.seat_race(p.0).unwrap_or("")))).collect();
             self.economy.orbital_income(&db, &self.units, self.clock, &race_modifiers);
             self.step_shield_returns(&db);
@@ -1311,7 +1318,7 @@ impl Sim {
                 impact_rules.extend(blast_hits.into_iter().map(|(index, law, credit)| (index, combat::damage::ImpactRule::Blast(law, credit))));
                 impact_rules.sort_by_key(|row| row.0);
             }
-            self.reflect_special_hits(&db, from, &mut impact_rules);
+            self.reflect_special_hits(&db, from, &impact_rules);
             self.record_engagement(from);
             self.record_enemy_hits(from);
             self.record_last_attackers(from);
@@ -1400,6 +1407,7 @@ impl Sim {
                 |u| self.specials.temporarily_controlled_by(u, self.clock));
         }
         self.step_colonies();
+        self.step_last_races();
         let colony_crew = self.content.as_deref().map(|db| self.colony_crew_income(db)).unwrap_or_default();
         if let Some(db) = self.content.clone() {
             self.step_ship_attacks(&db);
@@ -1484,7 +1492,7 @@ impl Sim {
                     self.set_craft_name(product, &name);
                 }
                 if self.units.get(product).is_some_and(|unit| unit.kind == world::EntityKind::Craft) {
-                    self.weapons.retarget_replacement_shots(builder, product);
+                    self.weapons.retarget_replacement_shots(db, &self.units, builder, product);
                 }
                 if self.units.get(builder).and_then(|unit| db.unit(unit.def)).is_some_and(sta_content::UnitDef::is_evolver) {
                     self.events.push(SimEvent::Transformed { old: vec![builder], new: vec![product], how: sta_content::def::LogOrigin::Evolved });
@@ -1772,6 +1780,7 @@ impl Sim {
             self.production.hash_into(&mut h);
         }
         self.production.hash_build_time(&mut h);
+        self.production.hash_memory(&mut h);
         if !self.victory.is_empty() {
             self.victory.hash_into(&mut h);
         }
@@ -1891,6 +1900,7 @@ impl Sim {
         self.script_objects.hash_into(&mut h);
         self.craft_systems.hash_into(&mut h);
         self.script_draw.hash_into(&mut h);
+        self.last_races.hash_into(&mut h);
         // The script's game-speed setting (nothing is hashed before a script sets one).
         if let Some(setting) = self.game_speed_setting {
             h.str("script-game-speed-v1");

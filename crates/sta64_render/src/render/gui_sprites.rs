@@ -371,6 +371,14 @@ impl GuiImage {
 #[derive(Component)]
 pub struct GuiImageFallbackColor(Color);
 
+/// Opt-in per static picture, as [`DisplayTint`] is per button: the picture is replaced by a copy multiplied per
+/// channel in display (sRGB-encoded) values and drawn with a white tint at the alpha of [`GuiImage::color`],
+/// instead of that colour as the generic tint (which multiplies in linear light). The originals tint a sprite with
+/// its vertex colour, which multiplies the stored texel values (read from the executables, static). Where the
+/// copy cannot be built (a format not decoded here, a filled or cropped picture) the generic tint stays.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct GuiImageDisplayTint(pub [f32; 3]);
+
 /// An authored crop in texture pixels for a single static picture.
 #[derive(Component)]
 pub struct GuiAtlasCrop(pub [f32; 4]);
@@ -675,7 +683,7 @@ pub fn paint(
     >,
     mut panels: Query<
         (Entity, &GuiImage, Option<&GuiAtlasCrop>, Option<&mut ImageNode>, Option<&mut BackgroundColor>, Option<&GuiImageFallbackColor>,
-            (Option<&PictureFill>, Option<&PictureFillArt>)),
+            (Option<&PictureFill>, Option<&PictureFillArt>, Option<&GuiImageDisplayTint>)),
         Without<GuiButton>,
     >,
     mut labels: Query<&mut Visibility, With<GuiButtonLabel>>,
@@ -818,7 +826,7 @@ pub fn paint(
             }
         }
     }
-    for (entity, panel, atlas_crop, image, background, fallback, (fill, held)) in &mut panels {
+    for (entity, panel, atlas_crop, image, background, fallback, (fill, held, display)) in &mut panels {
         let filled = fill.and_then(|fill| fill.0).filter(|_| has_sources).and_then(|fill| {
             picture_fill::art(entity, &panel.names, panel.sampling, fill, held, &mounted.as_ref()?.0, &mut sprites, &mut images, &mut commands)
         });
@@ -829,6 +837,7 @@ pub fn paint(
                 shared.as_ref().map(|table| (GuiImageSource::SharedSprites, Some(table.0.as_ref()))),
             _ => None,
         };
+        let mut display_copy = false;
         let found = if filled.is_some() {
             filled
         } else if let Some(atlas_crop) = atlas_crop {
@@ -850,11 +859,20 @@ pub fn paint(
                     .then_some((handle, rect))
             })
         } else {
-            source.and_then(|(source, table)| art(
-                &panel.names, panel.frame, source, false, panel.sampling, table,
-                &mounted.as_ref().unwrap().0, &mut sprites, &mut images, formats,
-            ))
+            source.and_then(|(source, table)| {
+                let vfs = &mounted.as_ref().unwrap().0;
+                if let Some(tint) = display
+                    && let Some(copy) = art_tinted(&panel.names, panel.frame, source, false, panel.sampling, table,
+                        vfs, &mut sprites, &mut images, formats, Some(tint.0))
+                {
+                    display_copy = true;
+                    return Some(copy);
+                }
+                art(&panel.names, panel.frame, source, false, panel.sampling, table, vfs, &mut sprites, &mut images, formats)
+            })
         };
+        // The copy carries the colour already; only the alpha is left to the tint.
+        let color = if display_copy { Color::WHITE.with_alpha(panel.color.alpha()) } else { color };
         if let Some((handle, rect)) = found {
             let rect = panel.region.map_or(rect, |region| {
                 Rect::from_corners(rect.min + region.min * rect.size(), rect.min + region.max * rect.size())
@@ -1050,6 +1068,50 @@ keyed atlas 0 0 2 1
         app.world_mut().entity_mut(tinted).insert(GuiActive(false));
         app.update();
         assert_eq!(pixel(&app, tinted), (vec![150, 50, 0], Color::WHITE), "disabled: multiplied by its colour");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A static picture with a display tint draws a copy multiplied in display values, white at its colour's alpha;
+    /// one without keeps the picture and its colour as the generic tint.
+    #[test]
+    fn a_display_tint_picture_draws_a_premultiplied_copy_and_keeps_only_the_alpha_as_tint() {
+        let root = std::env::temp_dir().join(format!("sta64-display-tint-picture-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let data = root.join("Data");
+        fs::create_dir_all(data.join("sprites")).unwrap();
+        fs::create_dir_all(data.join("textures/rgb")).unwrap();
+        fs::write(data.join("sprites/gui_global.spr"), b"frame frame 0 0 2 2\n").unwrap();
+        let mut tga = vec![0u8; 18];
+        tga[2] = 2;
+        tga[12] = 2;
+        tga[14] = 2;
+        tga[16] = 24;
+        for _ in 0..4 {
+            tga.extend_from_slice(&[40, 100, 150]); // blue, green, red
+        }
+        fs::write(data.join("textures/rgb/frame.tga"), tga).unwrap();
+        let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Assets<Image>>()
+            .init_resource::<GuiSprites>()
+            .insert_resource(GuiSkin { table: None, ..default() })
+            .insert_resource(Mounted(vfs))
+            .add_systems(Update, paint);
+        let colour = Color::srgba(0.5, 0.75, 1.0, 0.5);
+        let tinted = app.world_mut().spawn((GuiImage::new("frame").with_color(colour), GuiImageDisplayTint([0.5, 0.75, 1.0]))).id();
+        let plain = app.world_mut().spawn(GuiImage::new("frame").with_color(colour)).id();
+        let pixel = |app: &App, e: Entity| {
+            let node = app.world().get::<ImageNode>(e).unwrap();
+            (app.world().resource::<Assets<Image>>().get(&node.image).unwrap().data.as_ref().unwrap()[..3].to_vec(), node.color)
+        };
+        app.update();
+        assert_eq!(pixel(&app, tinted), (vec![75, 75, 40], Color::WHITE.with_alpha(0.5)), "multiplied in display values");
+        assert_eq!(pixel(&app, plain), (vec![150, 100, 40], colour), "without the component: the generic tint");
+        // The factors follow the component.
+        app.world_mut().get_mut::<GuiImageDisplayTint>(tinted).unwrap().0 = [1.0, 0.5, 0.0];
+        app.update();
+        assert_eq!(pixel(&app, tinted).0, vec![150, 50, 0]);
         let _ = fs::remove_dir_all(&root);
     }
 

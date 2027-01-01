@@ -1146,6 +1146,13 @@ pub struct UnitDef {
     /// The Armada II family: the vertical part of the build node's forward axis (unit length in
     /// three dimensions), which the new unit's exit leg follows; zero elsewhere, or with no node.
     pub launch_rise: Fixed,
+    /// The vertical part of the freight dock node's forward axis (unit length in three dimensions;
+    /// `dock.dir` is the level part's direction); zero with no node. Only mission scripts read it:
+    /// STA64's freighters come in level.
+    pub dock_rise: Fixed,
+    /// `alwaysRecomputeRallyPoint` of an Armada II family yard: the rally point is worked out
+    /// again at every use, so one that was set lasts until the next ship leaves.
+    pub always_recompute_rally: bool,
     /// The Armada II family: the height of the model's class sphere centre above its origin, at
     /// `ScaleSOD`, which the default rally point takes; zero elsewhere, or with no model. Set for
     /// builders and freight receivers (trading, mining stations and starbases), the units with a
@@ -1210,6 +1217,10 @@ pub struct UnitDef {
     /// The transfer interface's per-resource rates. Loaded receiver ODFs
     /// use zero for an absent rate; hand-built definitions can omit the array.
     pub freight_transfer: Option<[Fixed; crate::resources::SLOTS]>,
+    /// The Armada II family's transfer rates of crew and officers, `crewTransferRate` and
+    /// `officerTransferRate`; zero when absent. No freighter carries either: only mission scripts
+    /// read them.
+    pub personnel_transfer: [Fixed; 2],
     /// Armada II family mining stations and starbases: `<slot>ConversionRate` per slot; an
     /// unloaded amount of a slot whose rate is above zero is banked as that many times biomatter.
     /// `None` when no slot has a rate.
@@ -1937,6 +1948,8 @@ impl UnitDef {
             build: BuildDef::default(),
             launch: None,
             launch_rise: Fixed::ZERO,
+            dock_rise: Fixed::ZERO,
+            always_recompute_rally: false,
             sphere_centre_height: Fixed::ZERO,
             build_radius: Fixed::ZERO,
             free_unit: None,
@@ -1960,6 +1973,7 @@ impl UnitDef {
             mining_rate: Fixed::ZERO,
             transfer_rate: Fixed::ZERO,
             freight_transfer: None,
+            personnel_transfer: [Fixed::ZERO; 2],
             freight_conversion: None,
             latinum_freighter: None,
             mine_array: None,
@@ -2396,6 +2410,9 @@ pub struct WeaponDef {
     /// Explicit weapon override for legacy hardpoint arcs. An omitted value
     /// takes the firing unit's effective setting.
     pub legacy_fire_arcs: Option<bool>,
+    /// The arc `restrictFireArc` and `fireArc` give this weapon wherever it is mounted. An authored mount has it in
+    /// [`Hardpoint::arc`]; a weapon a craft gains in play has only this one.
+    pub arc: Option<FireArc>,
     /// Roots (Fo4) only: the weapon's restricted arc is about the shooter's rear axis, not its
     /// bow. Set when `restrictFireArc` is on and `fireEventID` names an entry of the events
     /// table other than its first (the engine keeps the event's id in that slot and flips the
@@ -3207,6 +3224,7 @@ impl WeaponDef {
             damage_variance: Fixed::ZERO,
             features: None,
             legacy_fire_arcs: None,
+            arc: None,
             rear_arc: false,
             rear_arc_event: None,
             resource: None,

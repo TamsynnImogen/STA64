@@ -8,6 +8,7 @@
 //! Controls: left click/drag select, right click move, Space stop, Left/Right
 //! map, PgUp/PgDn x10, WASD pan, middle-drag orbit, wheel zoom, R reset view.
 
+mod rules;
 mod sky;
 mod stars;
 
@@ -800,7 +801,7 @@ impl Plugin for MapPlugin {
                     input.after_weak(crate::input::camera_cinematic::consume).run_if(crate::shared::run::menu_closed)
                         .run_if(crate::shared::text_entry::game_input_free)
                         .run_if(not(crate::shared::run::cutscene_running)),
-                    (rebuild.in_set(MapRebuild).after_weak(crate::input::camera_cinematic::consume), stars::follow_detail).chain(),
+                    (rebuild.in_set(MapRebuild).after_weak(crate::input::camera_cinematic::consume), stars::follow_detail, stars::apply_script_stars).chain(),
                     (crate::render::stock::nebula::follow_regions, crate::render::stock::nebula::switch).chain(),
                     radar_click.run_if(crate::shared::run::menu_closed).run_if(crate::shared::text_entry::game_input_free),
                     // Under the in-game menu (UI-34) the camera stands still.
