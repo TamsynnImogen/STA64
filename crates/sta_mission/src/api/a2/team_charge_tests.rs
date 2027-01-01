@@ -108,3 +108,49 @@ fn a_derelict_blows_up_and_a_team_nobody_has_does_nothing() {
     assert!(!commands.iter().any(|c| matches!(&c.kind, CommandKind::Order(Order::AttackPoint { units, .. }) | CommandKind::ScriptOrder(Order::AttackPoint { units, .. }) if units.contains(&ids[0]))));
     assert!(rt.eval::<()>("A2.TeamKamikaze()").is_err());
 }
+
+/// The charge stands when the team's computer player answers a distress call with the same ships in the same update
+/// (the engine runs its computer players before the script; read from the executable, static).
+#[test]
+fn the_charge_stands_against_the_computer_players_orders_of_the_same_update() {
+    use sta_ai::AiRequest;
+    use sta_sim::SimEvent;
+    let (fake_db, view, ids) = scene();
+    let mut builder = ContentDb::builder().profile(sta_content::Profile::Sta2Classic);
+    for unit in fake_db.units() {
+        builder = builder.unit(unit.clone());
+    }
+    for weapon in fake_db.weapons() {
+        builder = builder.weapon(weapon.clone());
+    }
+    let db = Arc::new(builder.build().unwrap());
+    let seat = |n| PlayerSetup { id: PlayerId(n), team: TeamId(n), race: "fx".into(), control: Control::Idle };
+    let setup = GameSetup { seed: 3, map: Arc::new(MapDef::empty()), content: db.clone(), players: vec![seat(0), seat(1)], options: GameOptions::default() };
+    let mut view = view;
+    view.visibility.clear();
+    view.clock = 10;
+    let hit = SimEvent::Hit {
+        target: ids[4], by: ids[5], weapon: sta_core::ContentKey::NONE, facing: 0, shield: Fixed::ONE, hull: Fixed::ZERO, at: Vec3::ZERO,
+    };
+    let answers = |charge: bool| {
+        let mut rt = runtime(&db, &view);
+        let hub = sta_ai::MissionAiHub::new(sta_ai::AipLibrary::default());
+        let mut ai = hub.controller(&setup, PlayerId(1));
+        hub.submit_requests([AiRequest::Disable(PlayerId(1))]);
+        if charge {
+            rt.eval::<()>("A2.TeamKamikaze(1)").unwrap();
+        }
+        let mut out = rt.take_commands();
+        hub.submit_orders(&out);
+        let first = out.len();
+        ai.think(&view, std::slice::from_ref(&hit), &mut out);
+        let mut ordered: Vec<EntityId> = out[first..].iter().filter_map(|c| match c.kind.order() {
+            Some(Order::Attack { units, .. }) => Some(units.clone()),
+            _ => None,
+        }).flatten().filter(|id| ids[..2].contains(id)).collect();
+        ordered.sort();
+        ordered
+    };
+    assert_eq!(answers(false), sorted(ids[..2].to_vec()), "without the charge both cruisers answer the call");
+    assert_eq!(answers(true), []);
+}

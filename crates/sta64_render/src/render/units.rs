@@ -1135,7 +1135,9 @@ pub(super) fn interpolated_attitude(link: &SimLink, id: EntityId, alpha: f32) ->
     }
     let [p0, b0] = old.unwrap_or_default().map(|angle| angle.to_f32());
     let [p1, b1] = new.unwrap_or_default().map(|angle| angle.to_f32());
-    Some([p0 + (p1 - p0) * alpha, b0 + (b1 - b0) * alpha])
+    // The short way round: a scripted spin passes half a turn (`sta_sim::kinematics::tumble`).
+    let turn = |from: f32, to: f32| from + ((to - from + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI) * alpha;
+    Some([turn(p0, p1), turn(b0, b1)])
 }
 
 /// Where and how the editor draws units when that differs from the simulation. Inserted and written by `editor`, before

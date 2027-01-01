@@ -253,6 +253,8 @@ pub struct Entity {
     pub(crate) borg: Option<crate::kinematics::borg::State>,
     /// The smooth control's pitch and bank ([`crate::kinematics::attitude`]).
     pub(crate) attitude: Option<crate::kinematics::attitude::Attitude>,
+    /// A script's spin of a craft that is not under power ([`crate::kinematics::tumble`]).
+    pub(crate) tumble: Option<crate::kinematics::tumble::Tumble>,
     /// Where it is moving to.
     pub target: Option<Vec3>,
     /// Copied from the definition at spawn, so movement never looks it up.
@@ -300,6 +302,7 @@ impl Entity {
             a1_flight: None,
             borg: None,
             attitude: None,
+            tumble: None,
             target: None,
             stats,
             hull: [Fixed::ZERO; 2],
@@ -425,6 +428,9 @@ impl Entity {
         }
         if let Some(attitude) = self.attitude {
             attitude.hash_into(h);
+        }
+        if let Some(tumble) = self.tumble {
+            tumble.hash_into(h);
         }
         match self.target {
             Some(t) => {

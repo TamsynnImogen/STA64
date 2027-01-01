@@ -103,6 +103,7 @@ use sta_sim::view::{PlayerView, Relation, UnitFlags, UnitView, WorldView};
 use sta_sim::world::EntityKind;
 
 use rules::Planner;
+use strategic_map::AI_STEP_TICKS;
 
 pub use params::{Params, SupportGoals};
 pub use a1_goals::ArmyGoals;
@@ -501,6 +502,7 @@ pub struct SkirmishController {
     cfg: SkirmishConfig,
     instant_action: bool,
     period: Tick,
+    /// Where the strategy cycle started on the game clock ([`Self::reset_strategy_cycle`]).
     strategy_epoch: Tick,
     last_strategy_clock: Option<Tick>,
     rng: u64,
@@ -692,13 +694,39 @@ impl SkirmishController {
         self.last_strategy_clock != Some(clock) && (elapsed % 1_000_000) % period == team
     }
 
-    pub(crate) fn reset_a1_strategy_cycle(&mut self, clock: Tick) -> bool {
-        if Planner::of(self.cfg.content.profile()) != Planner::ArmadaOne {
-            return false;
+    /// A script restarts the strategy cycle at `clock`. Whether the seat's planner keeps such a
+    /// cycle; else its next plan is simply due now.
+    pub(crate) fn reset_strategy_cycle(&mut self, clock: Tick) -> bool {
+        match Planner::of(self.cfg.content.profile()) {
+            Planner::ArmadaOne => {
+                self.strategy_epoch = clock;
+                self.last_strategy_clock = None;
+                self.a1_strategy_period().is_some()
+            }
+            // The next AI step is the cycle's step 0. The engines ran this step's planner before the script, so a pass
+            // that falls due on it goes by the old count ([`Self::strategy_clock`] is asked first).
+            Planner::Strategic => {
+                self.strategy_epoch = (clock / AI_STEP_TICKS + 1) * AI_STEP_TICKS;
+                true
+            }
+            Planner::Plain => false,
         }
-        self.strategy_epoch = clock;
-        self.last_strategy_clock = None;
-        self.a1_strategy_period().is_some()
+    }
+
+    /// Whether all teams share one strategy cycle, which a script restarts for all of them at once.
+    pub(crate) fn shares_the_strategy_cycle(&self) -> bool {
+        Planner::of(self.cfg.content.profile()) == Planner::Strategic
+    }
+
+    /// Whether an order a mission script gives a ship stands against the seat's own of the same tick.
+    pub(crate) fn a_scripts_order_stands(&self) -> bool {
+        rules::a_scripts_order_stands(self.cfg.content.profile())
+    }
+
+    /// The Armada II family's clock of the planner's slots (map, goals, matching): the game clock since the cycle
+    /// last started.
+    fn strategy_clock(&self, clock: Tick) -> Tick {
+        clock.saturating_sub(self.strategy_epoch)
     }
 
     /// Number this controller's commands from `base` (clear of another sender

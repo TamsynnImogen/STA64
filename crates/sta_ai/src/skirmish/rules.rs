@@ -48,6 +48,17 @@ pub(super) fn has_the_hooks_planner_changes(profile: Profile) -> bool {
     }
 }
 
+/// Whether an order a mission script gives a ship stands against the computer player's own of the same update: the
+/// engine runs its computer players before the script, and a craft takes the last order it got.
+pub(super) fn a_scripts_order_stands(profile: Profile) -> bool {
+    match profile {
+        // S
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        Profile::Sta1Classic => false, // ?
+        Profile::Native => false, // ours
+    }
+}
+
 /// Whether the computer player has the simulation flag the craft it takes out of its planner as special forces.
 pub(super) fn flags_its_special_forces(profile: Profile) -> bool {
     match profile {

@@ -251,6 +251,16 @@ fn actors(order: &mut Order) -> Actors<'_> {
     }
 }
 
+impl Order {
+    /// The units it is given to, for an order given to a list of units.
+    pub fn unit_list_mut(&mut self) -> Option<&mut Vec<EntityId>> {
+        match actors(self) {
+            Actors::List(units) => Some(units),
+            Actors::None | Actors::One(_) => None,
+        }
+    }
+}
+
 /// Whether a hit that can do no damage (zero damage, or a target that is phase cloaked or invincible)
 /// still shortens a dying unit's phase.
 fn harmless_hits_shorten(profile: sta_content::Profile) -> bool {

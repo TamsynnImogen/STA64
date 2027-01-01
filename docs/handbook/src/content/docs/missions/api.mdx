@@ -448,13 +448,31 @@ These calls no stock mission makes follow the original engines:
   starts with the `pathType` the map file gives it.
 - In Armada II, Fleet Operations and Roots, `CommandAllShips`,
   `SetCommandWhatWhoVO` and `SetCommandWhatWhoParamVO` give the commands the
-  engine carries out without a target (stop 3, repair 17, search and destroy 22,
-  scout 24, the alerts 27 to 29, the autonomy levels 46 to 51) whatever the
-  object; an autonomy level then stops the craft. `CommandAllShips` also gives
-  attack 6 (each craft engages what it sees) and mine 21 (without a node: each
-  freighter picks its own). `SetCommandWhatWhoVO` also
-  takes go-single 5 (as go) and go-warp 43 and 44 (a move toward the object that
-  asks for warp). Other commands raise an error and are listed as unsupported.
+  engine carries out without a target (stop 3, recrew 15, repair 17,
+  decommission 20, search and destroy 22, scout 24, the alerts 27 to 29, the
+  autonomy levels 46 to 51, super repair 53) whatever the object; an autonomy
+  level then stops the craft. `CommandAllShips` also gives attack 6 (each craft
+  engages what it sees), mine 21 (without a node: each freighter picks its own),
+  patrol 26 (of the spot the craft stands on), rally point 16 (on the yard
+  itself) and transport 13 (ends a transport). A move, a follow or a guard has
+  nowhere to go without an object, so there it stops the craft.
+- The two calls with an object also take the move commands (go 4, go-single 5,
+  go-warp 43 and 44, wormhole 31, go to rally point 33: a move to where the
+  object is now), attack, guard 23, mine, patrol (between the craft and the
+  object), rally point and the trading commands. `SetCommandWhatWhoWhereVO`
+  always builds the named class at the position, whatever command it names. The
+  commands the engine uses only internally (its queue state, formation slots,
+  trading lots) give no order and are listed as unsupported.
+- `SetAngularVelocity(craft, Vector3)` spins a craft that is not under power (its
+  engines off, or a derelict) for good: x is the pitch, y the yaw, z the roll, in
+  radians per second. A craft that steers overwrites it at once, and a station
+  never turns.
+- An order a script gives a craft stands against an order the computer player
+  gives the same craft in the same step. `ResetStrategyCycle()` starts the
+  computer players' planning cycle again: each one plans at its own step of the
+  cycle, not at once.
+- `Special_Attack` fires at its target even when the craft's owner does not see
+  it.
 - `StopAllShips` is `CommandAllShips` with the stop command. Armada I's
   `CommandAllShips` takes Armada I command numbers (stop 2, attack 5 and 7);
   its first flag keeps only special-forces craft, its second leaves out

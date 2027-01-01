@@ -599,7 +599,7 @@ impl SkirmishController {
             let mut units = Vec::new();
             // A station's distress call forces the pass on the next AI step (read from the executable,
             // static), whether the seat's strategy runs or not.
-            let due = map_pass_due(view.clock, self.cfg.params.plan.values().recompute_strategy_period, seat)
+            let due = map_pass_due(self.strategy_clock(view.clock), self.cfg.params.plan.values().recompute_strategy_period, seat)
                 || self.forced_now(view.clock);
             // The sim takes the team's threat peak on the same pass, for a weapon aimed at it.
             if due && db.reads_threat_peak() {

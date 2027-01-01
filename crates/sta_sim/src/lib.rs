@@ -1534,7 +1534,7 @@ impl Sim {
         let sight = sensors::compute_memo(&mut self.nav.sight, &self.units, self.content.as_deref(), relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.clock, self.bounds);
         // The Armada II family's freighters pick only nodes their team has seen (`economy::node_choice`).
         if self.content.as_deref().is_some_and(economy::picks_in_step) {
-            self.economy.record_seen(&sight.shared, &self.units);
+            self.economy.record_seen(&sight.own, &self.units);
         }
         let map = self.nav.sight.sight_map();
         TickOutput { view: Arc::new(self.build_view_with(sight, map)), events: std::mem::take(&mut self.events) }

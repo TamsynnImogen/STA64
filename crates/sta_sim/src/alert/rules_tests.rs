@@ -25,3 +25,8 @@ fn only_armada_one_ties_these_to_the_alert() {
     assert_eq!(games(a_guard_order_sets_red), [Sta1Classic]);
     assert_eq!(games(a_wary_unit_returns_fire_only), [Sta1Classic]);
 }
+
+#[test]
+fn the_armada_two_family_forgets_the_ordered_target_on_an_alert_order() {
+    assert_eq!(games(an_alert_order_forgets_the_ordered_target), [Fo4, FleetOps4, Fo3, Sta2Classic]);
+}

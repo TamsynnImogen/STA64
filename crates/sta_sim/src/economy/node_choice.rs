@@ -59,9 +59,9 @@
 //! a bonus from the computer player's build plan for planets; the plan is not lockstep state, so
 //! planets are left out (interim).
 //!
-//! What a seat has seen: every resource node in its sight (its allies' shared sight included) at
-//! the end of a tick is remembered, saved and hashed (`Economy::record_seen`). Whether the engine's
-//! seen bit counts an ally's sight was not read (interim).
+//! What a seat has seen: every resource node in its own sight at the end of a tick is remembered,
+//! saved and hashed (`Economy::record_seen`). An ally's sight does not count: the engine sets the
+//! bit of the seat whose sensors, or borrowed sensors, cover the node (read from the executable, static).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -459,8 +459,8 @@ impl Economy {
         self.seen.get(&id).copied().unwrap_or(0)
     }
 
-    /// Remember the resource nodes each seat sees now (`sight`: what each seat sees, its allies'
-    /// sight included). Armada II family only.
+    /// Remember the resource nodes each seat sees now (`sight`: what each seat's own sensors see,
+    /// no ally's). Armada II family only.
     pub(crate) fn record_seen(&mut self, sight: &crate::sensors::Sight, units: &Entities) {
         for (player, ids) in sight {
             let Some(bit) = 1u64.checked_shl(u32::from(player.0)) else { continue };

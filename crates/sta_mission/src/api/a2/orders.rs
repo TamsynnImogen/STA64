@@ -55,9 +55,9 @@ use crate::api::{Shared, edit_feedback, pos_f64, to_vec3, vector};
 const MAX_OMEGA: f64 = sta_sim::command::MAX_SCRIPT_OMEGA as f64;
 /// `AiCommand` values (read from the executable) the `SetCommand*VO` calls use.
 use crate::api::engine_command::cmd::{
-    ATTACK as CMD_ATTACK, BUILD as CMD_BUILD, END_TRADE as CMD_TRADE_DESTINATION, GIVE_RESOURCE as CMD_TRADE_LOAD, GO as CMD_GO,
-    GO_SINGLE as CMD_GO_SINGLE, GO_WARP as CMD_GO_WARP, GO_WARP_SINGLE as CMD_GO_WARP_SINGLE, GUARD as CMD_GUARD, LAST as CMD_LAST,
-    MINE as CMD_MINE, START_TRADE as CMD_TRADE_SOURCE, STOP as CMD_STOP,
+    ATTACK as CMD_ATTACK, BUILD as CMD_BUILD, END_TRADE as CMD_TRADE_DESTINATION, GIVE_RESOURCE as CMD_TRADE_LOAD,
+    GO_WARP as CMD_GO_WARP, GO_WARP_SINGLE as CMD_GO_WARP_SINGLE, GUARD as CMD_GUARD, LAST as CMD_LAST,
+    MINE as CMD_MINE, START_TRADE as CMD_TRADE_SOURCE,
 };
 use crate::api::engine_command::Untargeted;
 
@@ -486,11 +486,15 @@ fn guard(e: &Env, name: &str, unit: EntityId, ward: EntityId) -> mlua::Result<Va
     nothing()
 }
 
-/// SET_COMMAND `what` from `unit` toward the object `target` (`SetCommandWhatWhoVO`): the
-/// commands that ignore their target (`engine_command`), GO and GO_SINGLE (a move to the object),
-/// GO_WARP and GO_WARP_SINGLE (`Goto(unit, object, true)`: a move that asks for warp), ATTACK,
-/// GUARD, MINE and the cargo route ends. Anything else raises and is counted.
+/// SET_COMMAND `what` from `unit` toward the object `target` (`SetCommandWhatWhoVO`, and
+/// `SetCommandWhatWhoParamVO` for every command that does not read its parameter): the commands
+/// that ignore their target (`engine_command`), the move commands (a move to the object; GO_WARP
+/// and GO_WARP_SINGLE ask for warp, as `Goto(unit, object, true)` does), ATTACK, GUARD, MINE,
+/// PATROL (between where the unit is and where the object is), SET_RALLY_POINT (the object's
+/// position) and the cargo route ends. BUILD and COLONIZE do nothing with a craft as target. One of
+/// the engine's own commands is counted and gives no order (read from the executable, static).
 fn command_toward(e: &Env, name: &str, what: i64, unit: &UnitView, target: &UnitView) -> mlua::Result<Value> {
+    use crate::api::engine_command::{cmd, moves};
     if let Some(command) = Untargeted::of(what) {
         for order in command.orders(unit.id) {
             e.order(name, unit.id, |_| order)?;
@@ -498,33 +502,23 @@ fn command_toward(e: &Env, name: &str, what: i64, unit: &UnitView, target: &Unit
         return nothing();
     }
     match what {
-        CMD_GO | CMD_GO_SINGLE => e.order(name, unit.id, |units| Order::Move { units, to: target.pos, queue: false, mode: None })?,
         CMD_GO_WARP | CMD_GO_WARP_SINGLE => e.order(name, unit.id, |units| Order::MoveWarp { units, to: target.pos, queue: false, mode: None })?,
+        n if moves(n) => e.order(name, unit.id, |units| Order::Move { units, to: target.pos, queue: false, mode: None })?,
         CMD_ATTACK => return attack(e, name, unit.id, target.id),
         CMD_GUARD => return guard(e, name, unit.id, target.id),
         CMD_MINE => e.order(name, unit.id, |units| Order::Mine { units, node: target.id })?,
+        cmd::PATROL => e.order(name, unit.id, |units| Order::Patrol { units, points: vec![unit.pos, target.pos] })?,
+        cmd::SET_RALLY_POINT => {
+            e.order(name, unit.id, |builders| Order::Rally { builders, at: sta_sim::command::Target::Point(target.pos) })?;
+        }
+        CMD_BUILD | cmd::COLONIZE => {}
         CMD_TRADE_SOURCE | CMD_TRADE_DESTINATION => {
             let action = if what == CMD_TRADE_SOURCE { TradeAction::Source(target.id) } else { TradeAction::Destination(target.id) };
             return cargo_route(e, name, unit, target, action);
         }
-        other => {
-            let why = format!("{} toward an object has no order in the sim seam", command_name(other));
-            return Err(e.gap(name, &why));
-        }
+        other => e.ctx.borrow_mut().unsupported(&format!("A2.{name}: command {other} is one of the engine's own and gives no order")),
     }
     nothing()
-}
-
-/// The commands the `SetCommandWhat...VO` calls can map onto the sim's orders.
-fn command_name(what: i64) -> String {
-    match what {
-        CMD_STOP => "STOP".into(),
-        CMD_GO => "GO".into(),
-        CMD_ATTACK => "ATTACK".into(),
-        CMD_MINE => "MINE".into(),
-        CMD_BUILD => "BUILD".into(),
-        n => format!("command {n}"),
-    }
 }
 
 fn command_arg(name: &str, what: &P) -> mlua::Result<i64> {
@@ -655,8 +649,8 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     // the path at once, speed zeroed, orders kept; `PointAt(unit, path|object)`
     // faces point 0 / the object's position at once (yaw only here); both do
     // nothing for an absent or dying unit. `SetAngularVelocity(unit, Vector)`
-    // sets the turn rate, where only the yaw (y component, positive turning +z
-    // toward +x) is modelled; the sim ignores it for a craft with its engines on.
+    // sets the pitch, yaw and roll rate of a craft that is not under power
+    // (`sta_sim::kinematics::tumble`); the sim ignores it for a craft that steers.
     // A path the map lacks: nothing, as the engine's null lookup does (read from the executable,
     // static).
     table.set("SetPosition", def(lua, &env, "SetPosition", &["hs", "hsi"], |lua, e, ov, a| {
@@ -705,8 +699,11 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     })?)?;
     table.set("SetAngularVelocity", def(lua, &env, "SetAngularVelocity", &["hv"], |_, e, _, a| {
         let Some(unit) = e.alive(a[0].id()) else { return nothing() };
-        let (_, y, _) = a[1].vec();
-        edit_feedback::queue(&mut e.ctx.borrow_mut(), "A2.SetAngularVelocity", Edit::AngularVelocity(unit.id, Fixed::from_f64(-y.clamp(-MAX_OMEGA, MAX_OMEGA))))?;
+        // The engine's x is the pitch (positive nose down), y the yaw (positive from +z toward +x)
+        // and z the roll; the sim's pitch and yaw rates run the other way.
+        let (x, y, z) = a[1].vec();
+        let rate = |v: f64| Fixed::from_f64(v.clamp(-MAX_OMEGA, MAX_OMEGA));
+        edit_feedback::queue(&mut e.ctx.borrow_mut(), "A2.SetAngularVelocity", Edit::Spin(unit.id, [rate(-x), rate(-y), rate(z)]))?;
         nothing()
     })?)?;
 
@@ -838,30 +835,25 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         let (Some(unit), Some(target)) = (e.alive(a[0].id()), e.alive(a[2].id())) else { return nothing() };
         command_toward(e, "SetCommandWhatWhoVO", what, &unit, &target)
     })?)?;
-    // The parameter is read by GUARD (not at all) and GIVE_RESOURCE (the resource); the commands
-    // that ignore their target ignore it too. The rest raise: what a parameter does to them is not
-    // measured.
+    // The parameter is read only by GIVE_RESOURCE (the resource) and by some of the engine's own
+    // commands (a follow's mode, a queue item, a formation, an attack mode, a trading lot), which
+    // `command_toward` counts; every other command is what it is without one (read from the
+    // executable, static).
     table.set("SetCommandWhatWhoParamVO", def(lua, &env, "SetCommandWhatWhoParamVO", &["hihib"], |_, e, _, a| {
         let what = command_arg("SetCommandWhatWhoParamVO", &a[1])?;
         let (Some(unit), Some(target)) = (e.alive(a[0].id()), e.alive(a[2].id())) else { return nothing() };
-        if what == CMD_GUARD || Untargeted::of(what).is_some() {
-            return command_toward(e, "SetCommandWhatWhoParamVO", what, &unit, &target);
-        }
         if what == CMD_TRADE_LOAD {
             let Some(resource) = i32::try_from(a[3].int()).ok().and_then(TradeResource::from_native) else { return nothing() };
             let action = TradeAction::LoadAt { station: target.id, resource };
             return cargo_route(e, "SetCommandWhatWhoParamVO", &unit, &target, action);
         }
-        let why = format!("{} with a parameter has no order in the sim seam", command_name(what));
-        Err(e.gap("SetCommandWhatWhoParamVO", &why))
+        command_toward(e, "SetCommandWhatWhoParamVO", what, &unit, &target)
     })?)?;
+    // The engine's routine reads neither the command nor the voice flag: it is always BUILD of the
+    // named class at the position (read from the executable, static).
     table.set("SetCommandWhatWhoWhereVO", def(lua, &env, "SetCommandWhatWhoWhereVO", &["hisvb"], |_, e, _, a| {
-        let what = command_arg("SetCommandWhatWhoWhereVO", &a[1])?;
+        command_arg("SetCommandWhatWhoWhereVO", &a[1])?;
         let Some(unit) = e.alive(a[0].id()) else { return nothing() };
-        if what != CMD_BUILD {
-            let why = format!("{} at a position has no order in the sim seam", command_name(what));
-            return Err(e.gap("SetCommandWhatWhoWhereVO", &why));
-        }
         // A class the engine does not find: nothing (read from the executable, static).
         let Some(key) = e.ctx.borrow().content.as_ref().and_then(|db| db.key(stem(a[2].text()))) else {
             return nothing();

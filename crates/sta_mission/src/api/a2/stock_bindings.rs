@@ -28,11 +28,9 @@
 //!   not a station when `flag_b` is set, and that carries the special-forces
 //!   flag when `flag_a` is set (LUA-28). The command is given with
 //!   no target, the same way `Stop(unit)` and `AI_Attack(unit)` give theirs
-//!   (read from the executable, static): `ATTACK` (6) without a target is
-//!   `Order::AttackAny`, and every command the engine carries out without
-//!   reading a target (STOP, GET_REPAIR, SEARCH_AND_DESTROY, SCOUT, the three
-//!   alerts, the six autonomy levels: `api::engine_command`) is that order.
-//!   Any other command raises and is counted before anything is queued. The
+//!   (read from the executable, static); what each command then is stands in
+//!   `api::engine_command`. One of the engine's own commands is counted and
+//!   gives no order. The
 //!   derelict test is the
 //!   crew approximation `IsCompromised` uses. Craft with no player owner (the
 //!   neutral seat) cannot be ordered and are skipped. Orders go out in
@@ -43,14 +41,13 @@ use std::rc::Rc;
 
 use mlua::{Function, Lua, MultiValue, Table, Value};
 use sta_core::{EntityId, Fixed};
-use sta_sim::command::Order;
 use sta_sim::view::{UnitFlags, UnitView};
 
 use super::queries::craft_family;
 use crate::api::search::odf_ok;
 use crate::api::{Ctx, Shared};
 
-use crate::api::engine_command::{Untargeted, cmd::{ATTACK as CMD_ATTACK, LAST as CMD_LAST, MINE as CMD_MINE}};
+use crate::api::engine_command::{Given, cmd::LAST as CMD_LAST};
 
 /// What `GetNextCraft` returns when no list walk is in progress (before any
 /// `GetFirstCraft`, or after the end). Not measured: the engine's cursor is
@@ -66,11 +63,6 @@ enum Cursor {
     At(EntityId),
     /// Past the last element.
     End,
-}
-
-fn gap(ctx: &Shared, name: &str, why: &str) -> mlua::Error {
-    ctx.borrow_mut().unsupported(&format!("A2.{name}: {why}"));
-    mlua::Error::runtime(format!("A2.{name} is not available: {why}"))
 }
 
 fn bad(name: &str, i: usize, want: &str) -> mlua::Error {
@@ -214,16 +206,6 @@ fn command_all_ships(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()>
                     .ok_or_else(|| mlua::Error::runtime(format!("A2.{NAME} requires a valid team number")))?;
                 Some(seat)
             };
-            // ATTACK without a target engages what the craft sees; MINE without a target leaves
-            // the node to the freighter's own mining step (read from the executable, static).
-            // `None` stands for those two.
-            let untargeted = match command {
-                CMD_ATTACK | CMD_MINE => None,
-                n => match Untargeted::of(n) {
-                    Some(u) => Some(u),
-                    None => return Err(gap(&c, NAME, &format!("command {n} has no order without a target"))),
-                },
-            };
             let candidates: Vec<EntityId> = {
                 let b = c.borrow();
                 b.view
@@ -247,11 +229,17 @@ fn command_all_ships(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()>
                 }
                 targets.push(id);
             }
+            // The command arrives with no target (`engine_command::without_target`).
             for id in targets {
-                let orders = match untargeted {
-                    Some(u) => u.orders(id),
-                    None if command == CMD_MINE => vec![Order::Mine { units: vec![id], node: EntityId::NONE }],
-                    None => vec![Order::AttackAny { units: vec![id] }],
+                let given = {
+                    let b = c.borrow();
+                    let Some(unit) = b.alive(id) else { continue };
+                    let producer = b.def(unit).is_some_and(|d| d.is_producer_class());
+                    crate::api::engine_command::without_target(command, id, unit.pos, producer)
+                };
+                let Given::Orders(orders) = given else {
+                    c.borrow_mut().unsupported(&format!("A2.{NAME}: command {command} is one of the engine's own and gives no order"));
+                    break;
                 };
                 for order in orders {
                     if !c.borrow_mut().order(id, |_| order) {

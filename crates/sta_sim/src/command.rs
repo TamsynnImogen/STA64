@@ -763,6 +763,12 @@ pub enum Edit {
     /// `maxExtraWeapons` ([`crate::specials`]). Rejected outside the Fleet Operations hook profiles, for
     /// anything gone or dying and for a key that is no weapon. SCRIPT/BENCH only. Appended tag 82.
     AddWeapon(EntityId, ContentKey),
+    /// Mission `SetAngularVelocity`: the pitch, yaw and roll rate of a craft in radians per second
+    /// (nose up, from +X toward +Z, right wing up), each clamped to +-[`MAX_SCRIPT_OMEGA`]. Stored
+    /// only for a craft that is not under power (engines off, or a derelict), which then turns
+    /// without decay ([`crate::kinematics::tumble`]); accepted and without effect for any other
+    /// unit. SCRIPT/BENCH only. Appended tag 83.
+    Spin(EntityId, [Fixed; 3]),
 }
 
 /// What an [`Edit::CraftSystem`] writes (appended variants only).
@@ -1317,6 +1323,7 @@ mod tests {
             (Edit::Invincible(EntityId(3), true), 80),
             (Edit::AiTeam { seat: PlayerId(2), ai: true, lobby: false }, 81),
             (Edit::AddWeapon(EntityId(3), ContentKey(4)), 82),
+            (Edit::Spin(EntityId(3), [Fixed::ONE, -Fixed::ONE, Fixed::ZERO]), 83),
         ];
         for (edit, tag) in edits {
             let bytes = postcard::to_allocvec(&edit).unwrap();

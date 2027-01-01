@@ -341,6 +341,7 @@ impl Shared {
         drop(rt);
         let mut seats = self.seats.lock().unwrap_or_else(PoisonError::into_inner);
         seats.hub.submit_requests(loads.iter().cloned());
+        seats.hub.submit_orders(&out[first..]);
         for ai in &mut seats.ai {
             ai.think(view, events, out);
         }
