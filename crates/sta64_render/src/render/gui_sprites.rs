@@ -304,9 +304,6 @@ pub struct BlankWithoutArt;
 pub enum GuiImageSource {
     #[default]
     Gui,
-    /// The interface tables with the common one before the race's: for the few pictures where the original shows
-    /// the common table's definition although the race's table has one too (see the users).
-    GuiCommonFirst,
     SharedSprites,
 }
 
@@ -573,7 +570,7 @@ fn page_tinted(
 /// reads the common table first and the race's table after it into one list, and finds the
 /// definition read last, so the race's definition wins where both define a name (Armada II,
 /// Roots and Armada I: measured; Fleet Operations 4: measured on one button; 3.x: Armada II's code,
-/// no change found in the hook library, static). The pictures that differ are [`GuiImageSource::GuiCommonFirst`]. The race key
+/// no change found in the hook library, static). The race key
 /// `interfaceSpritesOverrideGlobal` of earlier STA64 versions is accepted and changes nothing.
 fn table_order<'a>(selected: Option<&'a SpriteTable>, global: Option<&'a SpriteTable>) -> [Option<&'a SpriteTable>; 2] {
     [selected, global]
@@ -647,7 +644,6 @@ fn art_tinted(
     let candidates = match source {
         GuiImageSource::Gui if button => ordered_sprites(names, cache.selected.as_ref(), cache.global.as_ref()),
         GuiImageSource::Gui => frame_sprites(names, frame, cache.selected.as_ref(), cache.global.as_ref()),
-        GuiImageSource::GuiCommonFirst => frame_sprites(names, frame, cache.global.as_ref(), cache.selected.as_ref()),
         GuiImageSource::SharedSprites => frame_sprites(names, frame, shared, None),
     };
     let mut found = None;
@@ -855,7 +851,7 @@ pub fn paint(
         });
         let color = if filled.is_some() { Color::WHITE } else { panel.color };
         let source = match panel.source {
-            GuiImageSource::Gui | GuiImageSource::GuiCommonFirst if has_sources => Some((panel.source, None)),
+            GuiImageSource::Gui if has_sources => Some((panel.source, None)),
             GuiImageSource::SharedSprites if mounted.is_some() =>
                 shared.as_ref().map(|table| (GuiImageSource::SharedSprites, Some(table.0.as_ref()))),
             _ => None,
@@ -1374,7 +1370,7 @@ keyed atlas 0 0 2 1
         fs::create_dir_all(data.join("textures/rgb")).unwrap();
         fs::write(data.join("sprites/gui_choice.spr"), b"@include parts.spr\n").unwrap();
         fs::write(data.join("sprites/parts.spr"), b"first chosen 0 0 2 2\ntorn missing 0 0 2 2\npanel.0 chosen 0 0 2 2\npanel.1 chosen 2 0 2 2\ntwice chosen 2 0 2 2\n").unwrap();
-        fs::write(data.join("sprites/gui_global.spr"), b"first global 0 0 2 2\nlost missing 0 0 2 2\ntwice global 0 0 2 2\ntorn global 0 0 2 2\n").unwrap();
+        fs::write(data.join("sprites/gui_global.spr"), b"first global 0 0 2 2\nlost missing 0 0 2 2\ntwice global 0 0 2 2\nplain global 0 0 2 2\ntorn global 0 0 2 2\n").unwrap();
         let tga = |red: u8| {
             let mut bytes = vec![0u8; 18];
             bytes[2] = 2; // uncompressed true colour
@@ -1434,11 +1430,10 @@ keyed atlas 0 0 2 1
             GuiImage::new("panel").with_frame(1).with_sampling(GuiImageSampling::Linear),
             Node::default(),
         )).id();
-        // One name in both tables: the race's rectangle by default, the common one for a common-first picture.
-        let (doubled, doubled_common) = (
-            app.world_mut().spawn((GuiImage::new("twice"), Node::default())).id(),
-            app.world_mut().spawn((GuiImage::new("twice").with_source(GuiImageSource::GuiCommonFirst), Node::default())).id(),
-        );
+        // One name in both tables: the race's rectangle.
+        let doubled = app.world_mut().spawn((GuiImage::new("twice"), Node::default())).id();
+        // Only the common table has this name.
+        let common = app.world_mut().spawn((GuiImage::new("plain"), Node::default())).id();
         // The race's entry has no texture: the common table's entry of that name is drawn.
         let torn = app.world_mut().spawn((GuiImage::new("torn"), Node::default())).id();
         app.insert_resource(crate::render::sprites::SpriteTables(std::sync::Arc::new(
@@ -1451,8 +1446,7 @@ keyed atlas 0 0 2 1
         app.update();
         assert_eq!(app.world().get::<ImageNode>(wire).unwrap().rect, Some(Rect::new(0.0, 0.0, 2.0, 2.0)));
         assert_eq!(app.world().get::<ImageNode>(doubled).unwrap().rect, Some(Rect::new(2.0, 0.0, 4.0, 2.0)));
-        assert_eq!(app.world().get::<ImageNode>(doubled_common).unwrap().rect, Some(Rect::new(0.0, 0.0, 2.0, 2.0)));
-        assert_eq!(app.world().get::<ImageNode>(torn).unwrap().image, app.world().get::<ImageNode>(doubled_common).unwrap().image);
+        assert_eq!(app.world().get::<ImageNode>(torn).unwrap().image, app.world().get::<ImageNode>(common).unwrap().image);
         // Without art an opener draws nothing; any other button keeps STA64's face under its text.
         assert_eq!(app.world().get::<BackgroundColor>(blank).unwrap().0, Color::NONE);
         assert_eq!(app.world().get::<BackgroundColor>(faced).unwrap().0, Color::WHITE);

@@ -17,10 +17,8 @@ originals read the global table first and the race's table after it into one
 list and find the newest definition, so the race's definition of a name wins
 (measured in Armada II, Roots, Armada I and Fleet Operations 4; version 3 runs
 Armada II's code here). Of several candidate names the first that either table has is
-taken. One exception, measured: the icons of Armada I's three resource
-readouts take the global table's definition first. The race ODF key
-`interfaceSpritesOverrideGlobal` of earlier STA64 versions is accepted and has
-no effect. Never
+taken. The race ODF key `interfaceSpritesOverrideGlobal` of earlier STA64
+versions is accepted and has no effect. Never
 scan other factions' tables or derive a filename from the race/config name.
 An absent table or sprite leaves the global fallback available; an unavailable
 image leaves a readable text button. A mount/skin change invalidates cached art.

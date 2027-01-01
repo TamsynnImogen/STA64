@@ -17,8 +17,8 @@
 //! - **Briefing and debrief.** Armada II has none: a won mission shows no screen of its
 //!   own (`do_success_mission` only advances the counter; the Admiral's Log comes up after
 //!   a win and its Done returns to Single Player), measured by Refit's bench. Both screens
-//!   follow the plan's flow (UI-25), not a stock screen. Armada I and Fleet Operations
-//!   were **not measured**; the same regions are used for every game.
+//!   are STA64's own look's (the plan's flow, UI-25); a stock look shows neither. Armada I and
+//!   Fleet Operations were **not measured**.
 
 use crate::frontend::screens::stock::layout::{Grade, Region};
 

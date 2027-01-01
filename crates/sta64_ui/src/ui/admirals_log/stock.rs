@@ -42,7 +42,7 @@ use sta_content::admirals_log::{LABEL_SECTION, LogLayout, Rect, TABLE_LABELS};
 use sta_sim::view::Relation;
 
 use super::report::{Report, SecondLine, Tab};
-use super::{Action, Dialog, LogRoot};
+use super::{Action, Dialog, LOG_Z, LogRoot};
 use crate::shared::i18n::{Strings, tr};
 use crate::render::sprite_font::{SpriteTextStyle, sprite_text_styled};
 use crate::ui::theme::{Theme, font_role};
@@ -362,7 +362,7 @@ pub(super) fn draw(commands: &mut Commands, report: &Report, dialog: &Dialog, cl
     let image = |handle: &Handle<Image>| ImageNode { image: handle.clone(), image_mode: bevy::ui::widget::NodeImageMode::Stretch, ..default() };
 
     commands.spawn((
-        LogRoot, GlobalZIndex(980), Pickable { should_block_lower: true, is_hoverable: false },
+        LogRoot, GlobalZIndex(LOG_Z), Pickable { should_block_lower: true, is_hoverable: false },
         Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100),
             align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
         BackgroundColor(Color::BLACK.with_alpha(0.75)),
@@ -416,7 +416,7 @@ pub(super) fn draw(commands: &mut Commands, report: &Report, dialog: &Dialog, cl
             }
             if let Some(status) = &dialog.status {
                 let r = l.dialog_rect;
-                w.spawn((Node { position_type: PositionType::Absolute, left: px(r.x as f32 * k), top: px((r.y + r.h) as f32 * k), width: px(r.w as f32 * k), ..default() }, Pickable::IGNORE))
+                w.spawn((Node { position_type: PositionType::Absolute, left: px(r.x as f32 * k), top: px(r.y.saturating_add(r.h) as f32 * k), width: px(r.w as f32 * k), ..default() }, Pickable::IGNORE))
                     .with_children(|s| { s.spawn(text(f, status.clone(), LINE * k, button_colour, false)); });
             }
         });

@@ -55,7 +55,8 @@
 //! sim time and while a bridge scene plays ([`MissionMovieLog::busy`], with a limit), then writes
 //! [`LeaveMatch`]. Back at the front end [`finish_mission`] records the result
 //! ([`Campaigns::finish`](crate::frontend::campaign::Campaigns::finish): progress, saved) and opens
-//! the debrief. F10 before the end abandons the mission: a loss, progress unchanged. A mission
+//! the debrief; a stock look has no such screen and goes back to Single Player, under the Admiral's
+//! Log (the Armada II family), or to the campaign's mission list (Armada I). F10 before the end abandons the mission: a loss, progress unchanged. A mission
 //! whose script does not load never reaches `InGame` and goes back to the mission list.
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -625,7 +626,11 @@ fn run_mission(
 }
 
 /// Back at the front end: record what happened and open the debrief (or the list, when the
-/// mission never started). Takes the mission's resources and what it left on the screen down.
+/// mission never started). Under a stock look there is no debrief: Armada II shows the Admiral's Log
+/// (it opens itself over the screen chosen here) and its Done leads back to Single Player (measured after
+/// a win; INTERIM after a loss), where the campaign's card picks the mission that follows. INTERIM for
+/// Armada I, whose screens after a mission were not measured: the mission list with that mission picked,
+/// Single Player after a campaign's last. Takes the mission's resources and what it left on the screen down.
 #[allow(clippy::too_many_arguments)]
 fn finish_mission(
     run: Option<Res<MissionRun>>,
@@ -638,6 +643,8 @@ fn finish_mission(
     fade: Option<ResMut<crate::ui::presentation::FadeState>>,
     cineractive: Option<ResMut<crate::shared::run::CineractiveState>>,
     camera: Option<ResMut<crate::shared::camera::CinematicCamera>>,
+    (profile, config): (Option<Res<crate::shared::ui_profile::UiProfile>>, Option<Res<crate::frontend::screens::ScreensConfig>>),
+    mut notices: MessageWriter<Notice>,
 ) {
     let Some(run) = run else { return };
     commands.remove_resource::<MissionRun>();
@@ -677,11 +684,28 @@ fn finish_mission(
         Some(_) => RunResult::Lost,
         None => RunResult::Abandoned,
     };
-    if campaigns.finish_blocked(&run.campaign, run.mission, result, run.blocked.clone()).is_some() {
-        next.set(Screen::Debrief);
-    } else {
+    let armada_ii = campaigns.book.layout == sta_mission::campaign::ShellLayout::Armada2;
+    let stock = config.is_some_and(|c| crate::frontend::campaign::stock_modal(profile.as_deref(), c.layout));
+    let Some(debrief) = campaigns.finish_blocked(&run.campaign, run.mission, result, run.blocked.clone()) else {
         next.set(Screen::Missions);
+        return;
+    };
+    if !stock {
+        next.set(Screen::Debrief);
+        return;
     }
+    // What the debrief screen would have said and the player has to know.
+    if debrief.blocked.is_some() {
+        notices.write(Notice::new(Severity::Warn, "The mission ended on something STA64 cannot do yet; it was not counted as a loss. See the log."));
+    }
+    if let Some(why) = &debrief.save_error {
+        notices.write(Notice::new(Severity::Bad, format!("Progress could not be saved: {why}")));
+    }
+    next.set(match debrief.transition {
+        _ if armada_ii => Screen::SinglePlayer,
+        sta_mission::campaign::Transition::CampaignComplete { .. } => Screen::SinglePlayer,
+        _ => Screen::Missions,
+    });
 }
 
 /// The install's side of [`MissionHost`] for the client: scripts are read through a mount of

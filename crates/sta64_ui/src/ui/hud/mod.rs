@@ -318,7 +318,7 @@ impl Plugin for HudPlugin {
                         stock::update_race_icon,
                         readouts::update,
                         stock::update_hull_tints,
-                        stock::update_a1_tints,
+                        (stock::update_a1_tints, stock::tint_resource_icons).chain(),
                         status_gpu::refresh,
                         status_gpu::update_values,
                     ).chain(),

@@ -10,12 +10,13 @@ use super::super::model::{self, HudFeed, Info};
 use super::super::panels::GroupTile;
 use super::super::status::node_fraction;
 use super::layout::StockLayout;
-use crate::render::gui_sprites::{GuiAtlasCrop, GuiImage, GuiImageSampling, GuiImageSource};
+use crate::render::gui_sprites::{GuiAtlasCrop, GuiImage, GuiImageDisplayTint, GuiImageSampling};
 use crate::ui::notices::Tooltip;
 use crate::ui::hud::{portrait, readouts::{self, Readout}};
 use crate::render::sprite_font::{FontRole, SpriteText, SpriteTextStyle, sprite_text_styled};
 use crate::render::stock_font::{FontRule, HAlign, StockRole, StockTextCanvas, VAlign};
 use crate::ui::theme::Theme;
+use crate::shared::team_colours::{MapTeamColours, TeamColours, owner_mark_colour};
 use crate::shared::widgets::{UiButton, WidgetState};
 
 #[path = "identity.rs"]
@@ -710,6 +711,28 @@ const SEPARATE_RESOURCES: [(&str, usize, &str); 3] = super::SEPARATE_RESOURCES;
 /// Text colour of the separate resource readouts (also what the GPU test samples).
 pub(super) const SEPARATE_READOUT_TEXT: Color = Color::srgb(0.5, 0.5, 0.5);
 
+/// The icon of one of the separate resource readouts.
+#[derive(Component)]
+pub(in crate::ui::hud) struct ResourceIcon;
+
+/// Armada I multiplies the icons of its three resource readouts by the local player's map colour, in stored values
+/// (read from the executable, static; a frame of stock tables shows it). Nothing else of the readout takes it.
+pub(in crate::ui::hud) fn tint_resource_icons(
+    feed: Res<HudFeed>,
+    palette: Option<Res<TeamColours>>,
+    map: Option<Res<MapTeamColours>>,
+    mut icons: Query<(&mut GuiImage, &mut GuiImageDisplayTint), With<ResourceIcon>>,
+) {
+    for (mut image, mut tint) in &mut icons {
+        let colour = owner_mark_colour(palette.as_deref(), map.as_deref(), feed.player).unwrap_or(Color::WHITE);
+        if image.color != colour {
+            image.color = colour;
+        }
+        let c = colour.to_srgba();
+        tint.set_if_neq(GuiImageDisplayTint([c.red, c.green, c.blue]));
+    }
+}
+
 fn spawn_separate_resources(commands: &mut Commands, root: Entity, layout: &StockLayout, feed: &HudFeed, theme: &Theme) {
     for (prefix, id, flag) in SEPARATE_RESOURCES {
         let Some(area) = layout.panel(prefix) else {
@@ -723,12 +746,10 @@ fn spawn_separate_resources(commands: &mut Commands, root: Entity, layout: &Stoc
         for piece in layout.pieces_in(prefix, &format!("{prefix}BackgroundPanel")) {
             picture(commands, root, place(origin, piece.rect), &piece.name, piece.frame);
         }
-        // The icons of Armada I's three readouts show the common table's sprite where both tables define the
-        // name, unlike every other picture of its HUD seen (measured; the mechanism is not known).
         if let Some(name) = layout.name(&format!("{prefix}Icon"))
             && let Some(r) = layout.at(origin, &format!("{prefix}IconArea"))
         {
-            commands.entity(root).with_child((node(r), Pickable::IGNORE, GuiImage::new(name).with_source(GuiImageSource::GuiCommonFirst)));
+            commands.entity(root).with_child((node(r), Pickable::IGNORE, GuiImage::new(name), GuiImageDisplayTint([1.0; 3]), ResourceIcon));
         }
         let Some(r) = layout.at(origin, &format!("{prefix}TextArea")) else {
             continue;

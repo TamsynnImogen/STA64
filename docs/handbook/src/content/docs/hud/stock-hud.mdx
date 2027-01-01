@@ -579,17 +579,18 @@ the global table supplies the names the race's table lacks. Names are compared
 as they are written, number included: where the HUD asks for picture 0 of a
 name, an entry `my_art.0` in either table comes before a plain `my_art` in
 either, so the global table's `my_art.0` beats the race's plain `my_art`.
-Define `my_art.0` in the race's table too. (One exception,
-as in the original: the icons of Armada I's three resource readouts take the
-global table's definition first. And three places still read the global table
-only in STA64: the objectives panel, the bridge scene and the marks drawn in
+Define `my_art.0` in the race's table too. (Three places still read the global
+table only in STA64: the objectives panel, the bridge scene and the marks drawn in
 the world, such as selection marks.) So a race that
 wants its own art for a name of the global table only has to define that name
 in its own table. Earlier STA64 versions took the global table's art and had a
 race key, `interfaceSpritesOverrideGlobal = 1`, to turn that round: the key is
 still accepted without a warning and has no effect, and it can be deleted.
 STA64 never scans other races' tables and never derives
-a file name from the race or config name. Missing art leaves a readable text
+a file name from the race or config name. Armada I draws the icons of its three
+separate resource readouts (`<name>Icon` in the layout file) in the player's
+map colour: the picture is multiplied by it, so a white or grey icon shows the
+pure colour. Missing art leaves a readable text
 button, not a crash. A menu button has no text: without an entry in either
 table it is blank, as in the original, but still works and has its tooltip. If
 the entry is there and its texture is not, STA64 uses the other table's entry
