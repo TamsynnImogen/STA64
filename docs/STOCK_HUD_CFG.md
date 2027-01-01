@@ -4,7 +4,7 @@ Status: implemented; the UI-18 issue is closed, as is UI-26 (live station queues
 
 Implements accepted modding decisions D1/D2/D3/D5. UI-17 (#370) is merged.
 The stock renderer consumes the mounted local race's interface CFG and selected
-GUI SPR table (the global gui_global.spr table first, then the race table; see GUI_BUTTON_SPRITES.md). LCARS restores the existing
+GUI SPR table (the race table first, then the global gui_global.spr table; see GUI_BUTTON_SPRITES.md). LCARS restores the existing
 Refit layout/grid. Gameplay/capability/command handling remains shared.
 
 Which cfg keys the HUD code uses by name, panel by panel, is in the generated

@@ -446,7 +446,6 @@ mod tests {
             interface: None,
             interface_sprites: None,
             music: Vec::new(),
-            sprites_override_global: false,
             button_sounds: Some(race_buttons("fx_click.wav", "fx_rollover.wav")),
         });
         app.update();

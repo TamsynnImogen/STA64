@@ -3293,7 +3293,7 @@ fn installed_palette_buttons_without_art_are_blank_or_labelled() {
                 }
             }
             let names: Vec<_> = found.keys().cloned().collect();
-            let missing = crate::render::gui_sprites::without_art(&vfs, race.interface_sprites.as_deref(), race.interface_sprites_override_global, &names);
+            let missing = crate::render::gui_sprites::without_art(&vfs, race.interface_sprites.as_deref(), &names);
             for (names, _) in names.iter().zip(missing).filter(|(_, missing)| *missing) {
                 let (what, unlabelled) = found[names];
                 eprintln!("{kind:?} {}: {what} {names:?} has no picture, label {}", race.name, !unlabelled);

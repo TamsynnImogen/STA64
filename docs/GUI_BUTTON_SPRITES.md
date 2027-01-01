@@ -12,11 +12,13 @@ the shared Android/desktop gameplay implementation are unchanged.
 The local player's resolved race ODF selects `interfaceSprites`, independently
 of `interfaceConfiguration`. Captured or selected units do not change the skin.
 Load that SPR table and its includes through the existing mounted VFS. The
-shared global GUI table is searched first and the selected table second; the first
-definition of a name wins (Armada II family, read from the executable, static; Armada I
-keeps the selected table first, not compared yet). The race ODF key
-`interfaceSpritesOverrideGlobal = 1` (STA64 extension, not read by the original
-engines) puts the selected table first. Never
+selected table is searched first and the shared global GUI table second: the
+originals read the global table first and the race's table after it into one
+list and find the newest definition, so the race's definition of a name wins
+(measured in Armada II and in Roots; read from the executable, static, in
+Armada I; Fleet Operations runs Armada II's code here). The race ODF key
+`interfaceSpritesOverrideGlobal` of earlier STA64 versions is accepted and has
+no effect. Never
 scan other factions' tables or derive a filename from the race/config name.
 An absent table or sprite leaves the global fallback available; an unavailable
 image leaves a readable text button. A mount/skin change invalidates cached art.

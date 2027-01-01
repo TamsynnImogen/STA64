@@ -6,7 +6,6 @@
 
 ## Follow-ups
 
-- [ ] In which order the common interface table and the race's table count when both define a name: STA64 takes the common one, on a reading of 2026-12-11; three readings of the list code on 2026-12-31 say the table read last, the race's, wins in Armada I and II (read from the executables, static; the readings disagree). Settle it on the bench with a table of our own, then set the order and the meaning of `interfaceSpritesOverrideGlobal` (`render/gui_sprites.rs` `table_order`, `docs/data/assets/sprite/table.gui.toml`).
 - [ ] A race that names no interface table gets none; the originals then read a default table (`render/gui_sprites.rs`, `table.gui`).
 - [ ] Fleet Operations and Roots try `<name>_<race>` first for every picture that the HUD's panels load by name (not for buttons, backgrounds and the pictures of the selection display); STA64 does so for cursors and selection marks only, and does it in Armada I and II as well, where the original never does (read from the hook library, static). Needs a switch per picture (`render/gui_sprites.rs` `art_tinted`, `ui/cursor.rs` `candidates`; `table.race-suffix`).
 - [ ] Interface pictures do not play `@anim`; the originals run a sprite's animations on every draw in the interface too: a button picture with `@anim` steps through its rows and wraps (measured in Armada II; the pace was not pinned down) (read from the executables, static; `render/gui_sprites.rs`, `option.anim`).

@@ -136,9 +136,10 @@ pub struct RaceDef {
     pub interface: Option<String>,
     /// Authored `interfaceSprites` GUI table, independent of the layout cfg.
     pub interface_sprites: Option<String>,
-    /// `interfaceSpritesOverrideGlobal`: 1 makes this race's `interfaceSprites` table win over the
-    /// global GUI sprite file for the names it defines (default 0: the global file wins, as in the
-    /// original). STA64 extension, not read by the original engines.
+    /// `interfaceSpritesOverrideGlobal`, a key of earlier STA64 versions: read so that a mod which
+    /// sets it loads without a warning, and without effect. The race's `interfaceSprites` table
+    /// wins over the common interface table for the names it defines in every game, whatever is
+    /// written here.
     pub interface_sprites_override_global: bool,
     pub single_player_music: Option<String>,
     pub multiplayer_music: Option<String>,

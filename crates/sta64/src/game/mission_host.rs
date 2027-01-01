@@ -262,7 +262,6 @@ impl MissionLaunch {
             interface: def.interface.clone(),
             interface_sprites: def.interface_sprites.clone(),
             music: races.playlist(def, false),
-            sprites_override_global: def.interface_sprites_override_global,
             button_sounds: races.button_sounds(&def.name).cloned(),
         })
     }
