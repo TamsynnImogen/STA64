@@ -43,7 +43,7 @@ use sta_vfs::Vfs;
 use crate::shared::mounted::Mounted;
 
 pub use crate::render::stock_font::GlyphFilter;
-use crate::render::stock_font::{FontRule, HAlign, StockChoice, StockPlace, StockRole, StockTextCanvas, VAlign, place_offset, snap};
+use crate::render::stock_font::{FontRule, HAlign, ROOTS_SMALL_PREFIX, StockChoice, StockPlace, StockRole, StockTextCanvas, VAlign, place_offset, snap};
 
 /// Plain text's whole multiple may draw at most this share smaller than asked (15% below).
 /// Where no font and multiple of the mod fits both bounds, plain text is not crisp: it is
@@ -159,13 +159,18 @@ impl SpriteFont {
                 continue;
             };
             let a1 = is_char_line(l);
-            let mut uv = strip(&lines, uv_id, a1);
-            let w = strip(&lines, w_id, a1);
+            let mut uv = strip(&lines, uv_id);
+            let mut w = strip(&lines, w_id);
             // Armada I's strips run one corner past the last width (one corner more
             // than widths); a corner with no width cannot be drawn and is dropped. Fewer corners
             // than widths is a damaged table.
             if a1 && uv.len() == w.len() + 1 && !w.is_empty() {
                 uv.truncate(w.len());
+            }
+            // The Fleet Operations family's smallest font names fewer widths than corners and is drawn by its
+            // engines all the same; the last width stands for the missing ones (that it is the last is STA64's own).
+            if !a1 && w.len() < uv.len() && let Some(last) = w.last().cloned() {
+                w.resize(uv.len(), last);
             }
             if texture.is_empty() || height <= 0.0 || uv.is_empty() || uv.len() != w.len() {
                 continue;
@@ -270,6 +275,11 @@ impl SpriteFont {
             }
         }
         self.blank.extend(found);
+    }
+
+    /// Whether the font [`lacks`](Self::lacks) no character of `text`.
+    pub fn draws(&self, text: &str) -> bool {
+        !text.chars().any(|c| self.lacks(c))
     }
 
     /// `line` cut into runs the font draws (`false`) and runs it lacks (`true`).
@@ -393,6 +403,18 @@ pub fn wrap_lines(text: &str, max: f32, measure: &dyn Fn(&str) -> f32) -> Vec<St
     out
 }
 
+/// Where a line starts in its block, with `room` left beside it. With `whole` (the stock HUD's rule) on a whole
+/// pixel, as the engine starts a text (`stock_font::snap`): between two pixels linear sampling would blur it. A half
+/// goes down, because the engine centres in a rectangle one unit narrower than the block.
+fn line_offset(align: Align, room: f32, whole: bool) -> f32 {
+    let dx = match align {
+        Align::Left => 0.0,
+        Align::Center => (room / 2.0).max(0.0),
+        Align::Right => room.max(0.0),
+    };
+    if whole { dx.floor() } else { dx }
+}
+
 /// The index in `text` (in characters) at which each of its wrapped `lines` starts.
 fn line_starts(text: &str, lines: &[String]) -> Vec<usize> {
     let all: Vec<char> = text.chars().collect();
@@ -442,11 +464,7 @@ impl SpriteFont {
         };
         let mut quads = Vec::new();
         for (i, l) in laid.iter().enumerate() {
-            let dx = match align {
-                Align::Left => 0.0,
-                Align::Center => ((width - l.width) / 2.0).max(0.0),
-                Align::Right => (width - l.width).max(0.0),
-            };
+            let dx = line_offset(align, width - l.width, round_up);
             for q in &l.quads {
                 let mut q = *q;
                 q.rect[0] += dx;
@@ -478,11 +496,7 @@ impl SpriteFont {
         let mut out = Vec::new();
         for (row, (start, line)) in line_starts(text, &lines).into_iter().zip(&lines).enumerate() {
             let chars: Vec<char> = line.chars().collect();
-            let dx = match align {
-                Align::Left => 0.0,
-                Align::Center => ((block - width(&chars)) / 2.0).max(0.0),
-                Align::Right => (block - width(&chars)).max(0.0),
-            };
+            let dx = line_offset(align, block - width(&chars), round_up);
             for &m in marks.iter().filter(|&&m| m >= start && m < start + chars.len()) {
                 let k = m - start;
                 out.push([width(&chars[..k]) + dx, row as f32 * h + h - thick, width(&chars[k..=k]), thick]);
@@ -626,17 +640,15 @@ fn is_page_line(l: &str) -> bool {
     l.starts_with("page") || is_char_line(l)
 }
 
-/// Armada I's form of the page line. Only this form gets the Armada I leniencies (comment
-/// lines inside strips, one corner more than widths): Armada II family files in the other
-/// form load exactly as before.
+/// Armada I's form of the page line. Only this form may have one corner more than widths as its end mark.
 fn is_char_line(l: &str) -> bool {
     l.strip_prefix("char").is_some_and(|rest| rest.starts_with(['\t', ' ']))
 }
 
-/// The numbers of an animation strip: one entry per line after `@keyframes`, up to the
-/// first blank or `@` line. With `skip_comments` (Armada I's form), lines holding only a `#` comment (Armada I labels each run of
-/// glyphs that way) are skipped; they do not end the strip.
-fn strip(lines: &[&str], id: &str, skip_comments: bool) -> Vec<Vec<f32>> {
+/// The numbers of an animation strip: one entry per line after `@keyframes`, up to the first blank, `@` or page
+/// line. A line that holds only a `#` comment labels a run of glyphs and is passed over (Armada I's fonts and the
+/// Fleet Operations family's smallest one have them; read from data).
+fn strip(lines: &[&str], id: &str) -> Vec<Vec<f32>> {
     let Some(at) = lines
         .iter()
         .position(|l| l.starts_with("@animation") && l.split_whitespace().nth(1) == Some(id))
@@ -648,14 +660,14 @@ fn strip(lines: &[&str], id: &str, skip_comments: bool) -> Vec<Vec<f32>> {
     for l in &lines[at + 1..] {
         let raw = l.trim();
         let l = l.split('#').next().unwrap_or("").trim();
-        if skip_comments && started && l.is_empty() && raw.starts_with('#') {
+        if started && l.is_empty() && raw.starts_with('#') {
             continue;
         }
         if !started {
             started = l == "@keyframes";
             continue;
         }
-        if l.is_empty() || l.starts_with('@') {
+        if l.is_empty() || l.starts_with('@') || is_page_line(raw) {
             break;
         }
         out.push(
@@ -848,6 +860,12 @@ impl SpriteFonts {
         Some((font, choice, glyph_scale(rule, choice.tier, canvas.physical(px), canvas.sheet)))
     }
 
+    /// [`stock_choice`](Self::stock_choice) for `text`. `None` too when that font lacks one of its characters: the
+    /// plain path draws such a text, and its [`place`](SpriteTextStyle::place) does not count.
+    pub fn stock_text(&self, text: &str, role: StockRole, canvas: &StockTextCanvas, px: f32) -> Option<(&LoadedFont, StockChoice, Vec2)> {
+        self.stock_choice(role, canvas, px).filter(|(f, ..)| f.font.draws(text))
+    }
+
     /// The font file `name` (a stem, any case), if the mounted install has it and it fits.
     pub fn named(&self, name: &str) -> Option<&LoadedFont> {
         self.fonts.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, f)| f)
@@ -875,8 +893,7 @@ impl SpriteFonts {
                 return Some((f, k));
             }
         }
-        self.fonts
-            .values()
+        self.general()
             .filter(|f| f.font.height() > 0.0)
             .map(|f| {
                 let k = k_for(f.font.height());
@@ -919,8 +936,7 @@ impl SpriteFonts {
             }
         }
         // Nearest drawn height, the larger on a tie, then the smaller multiple.
-        self.fonts
-            .values()
+        self.general()
             .filter(|f| f.font.height() > 0.0)
             .map(|f| {
                 let (k, drawn) = best_k(f.font.height());
@@ -943,8 +959,7 @@ impl SpriteFonts {
         if f.font.height() * k as f32 >= desired - 0.5 {
             return Some((f, k));
         }
-        self.fonts
-            .values()
+        self.general()
             .filter(|f| f.font.height() > 0.0)
             .map(|f| {
                 let k = ((desired - 0.5) / f.font.height()).ceil().max(1.0) as u32;
@@ -954,9 +969,16 @@ impl SpriteFonts {
             .map(|(f, k, _)| (f, k))
     }
 
+    /// The fonts a text without a stock role may take: all but the extra small set where the font rule has that
+    /// role (the Fleet Operations hooks open it for nothing else).
+    fn general(&self) -> impl Iterator<Item = &LoadedFont> {
+        let own_role = self.rule.is_some_and(|rule| rule.base(StockRole::Small).is_some());
+        self.fonts.iter().filter(move |(name, _)| !own_role || !name.to_ascii_lowercase().starts_with(ROOTS_SMALL_PREFIX)).map(|(_, f)| f)
+    }
+
     /// The font whose glyph height is nearest `size` px.
     pub fn pick(&self, size: f32) -> Option<&LoadedFont> {
-        self.fonts.values().min_by(|a, b| {
+        self.general().min_by(|a, b| {
             (a.font.height() - size)
                 .abs()
                 .total_cmp(&(b.font.height() - size).abs())
@@ -1712,7 +1734,7 @@ fn resolve_text(
             .filter(|_| !style.native && !style.scaled && scalable.is_none())
             .and_then(|role| fonts.stock_choice(role, if style.in_window { &whole_window } else { canvas }, px));
         let marks: &[usize] = if ruled.is_some() { &style.underline } else { &[] };
-        let stock = ruled.filter(|(f, ..)| !t.text.chars().any(|c| f.font.lacks(c)));
+        let stock = ruled.filter(|(f, ..)| f.font.draws(&t.text));
         let crisp = if stock.is_none() && !style.native && !style.scaled && scalable.is_none() {
             // A sprite font's nominal height carries leading above and below its ink; a
             // label with a readable floor asks for the font that inks as tall as the
@@ -3478,42 +3500,66 @@ mod tests {
         assert!(SpriteFont::parse("font", &fewer_uv).is_none());
     }
 
-    /// Armada II's `page` form keeps its old rule: a comment-only line inside a strip ends it,
-    /// so the font is rejected exactly as before, and a surplus corner is not trimmed.
+    /// Armada II's `page` form: a comment-only line labels a run of glyphs and does not end the strip, and a corner
+    /// without a width takes the last width. A width without a corner is damage: the page is dropped.
     #[test]
-    fn page_form_keeps_its_strict_strips() {
-        let labelled = SAMPLE.replacen("@keyframes\n0\t0", "@keyframes\n# label\n0\t0", 1);
-        // The damaged page is dropped (page b of the sample survives), as before.
-        assert_eq!(SpriteFont::parse("F", &labelled).unwrap().pages.len(), 1);
-        let extra = SAMPLE.replacen("\n\n@animation f_a_w", "\n30\t0\n\n@animation f_a_w", 1);
-        assert_eq!(SpriteFont::parse("F", &extra).unwrap().pages.len(), 1);
-        assert_eq!(SpriteFont::parse("F", SAMPLE).unwrap().pages.len(), 2);
+    fn page_form_reads_labelled_and_short_width_strips() {
+        let whole = SpriteFont::parse("F", SAMPLE).unwrap();
+        let labelled = SAMPLE.replacen("@keyframes\n0\t0", "@keyframes\n# label\n0\t0", 1).replacen("\n8.5\n", "\n# label\n8.5\n", 1);
+        assert_eq!(SpriteFont::parse("F", &labelled).unwrap().pages, whole.pages);
+        let short = SpriteFont::parse("F", &SAMPLE.replacen("8.5\n6\n", "8.5\n", 1)).unwrap();
+        assert_eq!((short.len(), short.glyph(0x22).unwrap().1.w), (whole.len(), 8.5));
+        // A label at the end of a strip, with the page line right behind it: both pages are whole.
+        let unspaced = SAMPLE.replacen("7\n9\n\npagea", "7\n9\n# end\npagea", 1);
+        assert_ne!(unspaced, SAMPLE);
+        assert_eq!(SpriteFont::parse("F", &unspaced).unwrap().pages, whole.pages);
+        let fewer_corners = SAMPLE.replacen("10\t0\t#!\n", "", 1);
+        assert_eq!(SpriteFont::parse("F", &fewer_corners).unwrap().pages.len(), 1);
     }
 
-    /// Install-gated, Armada II family: a file in the `page` form with a comment-only line
-    /// inside a strip is not read (as before), so the set of loaded fonts is unchanged.
+    /// A centred line of stock text starts on a whole pixel, and so does the rule under its marked letter.
     #[test]
-    fn page_form_fonts_with_labels_stay_unloaded_on_installed_a2_family() {
+    fn centred_stock_lines_start_on_whole_pixels() {
+        let font = SpriteFont::parse("F", SAMPLE).unwrap();
+        let first = |whole, wrap: Option<f32>, align| font.layout_block_xy("#", Vec2::ONE, whole, wrap, align).quads[0].rect[0];
+        let (left, line) = (first(true, None, Align::Left), font.layout_xy("#", Vec2::ONE, true).width);
+        for spare in [4.0, 5.0, 5.5] {
+            let wrap = Some(line + spare);
+            assert_eq!(first(true, wrap, Align::Center) - left, 2.0, "{spare}");
+            assert_eq!(font.underline_rects("#", &[0], Vec2::ONE, true, wrap, Align::Center)[0][0], 2.0, "{spare}");
+        }
+        let line = font.measure("#", 1.0);
+        assert_eq!(first(false, Some(line + 5.0), Align::Center) - first(false, None, Align::Left), 2.5, "other text is not moved");
+    }
+
+    /// Only its own role draws in the extra small set; a small text without a role keeps the nearest other font.
+    /// Under a rule without that role the files are fonts like any other.
+    #[test]
+    fn the_small_set_is_no_choice_for_other_texts() {
+        let mut fonts = SpriteFonts { rule: Some(FontRule::Roots), ..default() };
+        for (name, h) in [("fontsmall_5", 10.0), ("fontfinal4_9", 14.0)] {
+            fonts.fonts.insert(name.into(), font_of_height(name, h));
+        }
+        let names = [fonts.pick(9.0), fonts.crisp(None, 10.0).map(|f| f.0), fonts.crisp_plain(14.0, 14.0).map(|f| f.0), fonts.crisp_at_least(None, 10.0).map(|f| f.0)]
+            .map(|f| f.map(|f| f.font.name.clone()));
+        assert_eq!(names, std::array::from_fn(|_| Some("fontfinal4_9".to_owned())));
+        assert!(fonts.named("fontsmall_5").is_some());
+        for rule in [None, Some(FontRule::Stock)] {
+            fonts.rule = rule;
+            assert_eq!(fonts.pick(9.0).unwrap().font.name, "fontsmall_5", "{rule:?}");
+        }
+    }
+
+    /// Install-gated: every size of the small set that holds glyphs is read on the Fleet Operations family.
+    #[test]
+    fn the_small_font_loads_on_the_installed_fleet_operations_family() {
         for (label, root, m) in installs() {
             let Ok(vfs) = Vfs::mount_install(&root, m.as_deref()) else { continue };
-            let loaded: Vec<String> = read_fonts(&vfs).into_iter().map(|f| f.name.to_ascii_lowercase()).collect();
-            for path in vfs.list("sprites") {
-                let file = path.rsplit('/').next().unwrap_or(&path).to_ascii_lowercase();
-                if !file.starts_with("font") || !file.ends_with(".spr") {
-                    continue;
-                }
-                let Some(Ok(bytes)) = vfs.read(&path) else { continue };
-                let text = String::from_utf8_lossy(&bytes);
-                let lines: Vec<&str> = text.lines().map(str::trim).collect();
-                let labelled = lines.windows(2).any(|w| w[0] == "@keyframes" && w[1].starts_with('#'));
-                let has_char = lines.iter().any(|l| is_char_line(l));
-                if labelled && !has_char {
-                    assert!(
-                        !loaded.contains(&file[..file.len() - 4].to_owned()),
-                        "{label}: {file} loads although a strip starts with a comment line"
-                    );
-                }
-            }
+            let Some(file) = vfs.list("sprites").into_iter().find(|p| p.to_ascii_lowercase().ends_with("/fontsmall_5.spr")) else { continue };
+            let fonts = read_fonts(&vfs);
+            let font = fonts.iter().find(|f| f.name.eq_ignore_ascii_case("fontsmall_5")).unwrap_or_else(|| panic!("{label}: {file} not read"));
+            let (px, size) = decode_page(&vfs, &font.pages[0].texture).expect("its texture");
+            assert!(page_fit(font, 0, size, &px).is_some_and(|fit| fit >= MIN_FIT), "{label}: glyphs beside their sheet");
         }
     }
 

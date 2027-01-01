@@ -10,3 +10,4 @@
 ## Follow-ups
 
 - [ ] Armada I measures the distance ahead of a yard without the node by the model's bounding sphere; STA64 uses the yard's class radius (repair) and the horizontal bounding circle (build). Compare the three on the bench.
+- [ ] Armada I: an attacker stops closing in as soon as a node of any of its weapons reaches the target; another ordinary weapon of the same ship may stay silent there.

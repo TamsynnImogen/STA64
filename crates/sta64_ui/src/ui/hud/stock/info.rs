@@ -352,17 +352,27 @@ pub(super) fn clip_to_rect(commands: &mut Commands, text: Entity, vertical: bool
         let Some(parent) = world.get::<ChildOf>(text).map(ChildOf::parent) else { return };
         // The original never clips text to its rectangle: on the stock text path of the Armada II
         // family's engines a long free-text name runs on, as there. The clip stays for every other path
-        // (Armada I's own rule is not read).
-        if world.get::<SpriteTextStyle>(text).is_some_and(|s| s.place.is_some())
-            && world.get_resource::<crate::render::sprite_font::SpriteFonts>().is_some_and(|f| matches!(f.rule, Some(FontRule::Stock | FontRule::Roots)))
-            && world.get_resource::<StockTextCanvas>().is_some_and(|c| c.0.is_some())
-        {
+        // (Armada I's own rule is not read), also for a text the rule's font cannot draw: another font draws it,
+        // without the placement.
+        if on_stock_path(world, text) {
             return;
         }
         if let Some(mut node) = world.get_mut::<Node>(parent) {
             node.overflow = if vertical { Overflow::clip() } else { Overflow::clip_x() };
         }
     });
+}
+
+/// Whether the font rule of an Armada II family engine draws and places `text`.
+fn on_stock_path(world: &mut World, text: Entity) -> bool {
+    use crate::render::sprite_font::SpriteFonts;
+    let scale = world.query_filtered::<&Window, With<bevy::window::PrimaryWindow>>().iter(world).next().map_or(1.0, |w| w.scale_factor());
+    let px = world.get_resource::<UiScale>().map_or(1.0, |u| u.0) * scale;
+    let (Some(words), Some(style)) = (world.get::<SpriteText>(text), world.get::<SpriteTextStyle>(text)) else { return false };
+    let (Some(fonts), Some(canvas)) = (world.get_resource::<SpriteFonts>(), world.get_resource::<StockTextCanvas>()) else { return false };
+    style.place.is_some()
+        && matches!(fonts.rule, Some(FontRule::Stock | FontRule::Roots))
+        && style.stock.is_some_and(|role| fonts.stock_text(&words.text, role, canvas, px).is_some())
 }
 
 /// A group tile name longer than this wraps in the stock tile font and is clipped on both axes.
@@ -716,7 +726,8 @@ pub(super) const SEPARATE_READOUT_TEXT: Color = Color::srgb(0.5, 0.5, 0.5);
 pub(in crate::ui::hud) struct ResourceIcon;
 
 /// Armada I multiplies the icons of its three resource readouts by the local player's map colour, in stored values
-/// (read from the executable, static; a frame of stock tables shows it). Nothing else of the readout takes it.
+/// (measured with a red, a blue and a green player). Nothing else of the readout takes it. The product is not
+/// brightened: a yellow icon is dark green for a blue player, as in the original.
 pub(in crate::ui::hud) fn tint_resource_icons(
     feed: Res<HudFeed>,
     palette: Option<Res<TeamColours>>,
@@ -1155,9 +1166,11 @@ fn small_ship_labels(profile: sta_content::Profile) -> Option<usize> {
     }
 }
 
-/// The style of a [`small_ship_labels`] name. An install without the small font set keeps the nearest font.
+/// The style of a [`small_ship_labels`] name: wrapped at its rectangle's width, each line centred, the last line on
+/// the rectangle's bottom edge, so a second line goes up and nothing is cut (read from the hook, static). An
+/// install without the small font set keeps the nearest font.
 fn small_label_style(width: f32) -> SpriteTextStyle {
-    SpriteTextStyle { tint_all: true, ..SpriteTextStyle::role(FontRole::Small).stock_role(StockRole::Small).wrapped(width) }
+    SpriteTextStyle { tint_all: true, ..SpriteTextStyle::role(FontRole::Small).stock_role(StockRole::Small).wrapped(width).centered().placed(HAlign::Centre, VAlign::Bottom) }
 }
 
 /// The CFG's information font names a stock role when it matches one of the
@@ -1650,24 +1663,46 @@ mod tests {
         assert_eq!(overflow(&|t| t == "Short"), vec![Overflow::clip_x()]);
     }
 
+    /// An authored font of every ASCII glyph, as the file `name`.
+    fn ascii_font(name: &str) -> crate::render::sprite_font::LoadedFont {
+        let (corners, widths) = ("0\t0\n".repeat(95), "5\n".repeat(95));
+        let text = format!("sprite_table\n@referenceWidth=64\n@referenceHeight=64\n\n@animation f_uv\n@keyframes\n{corners}\n@animation f_w\n@keyframes\n{widths}\npagea\ttex\t\t0\t0\t0\t10\t@anim=f_uv\t@anim=f_w\n");
+        let font = crate::render::sprite_font::SpriteFont::parse(name, &text).expect("authored font");
+        crate::render::sprite_font::LoadedFont::new(font, vec![])
+    }
+
     /// A placed name on the stock path of the Armada II family's engines runs on past its rectangle; every
-    /// other install keeps the clip.
+    /// other install keeps the clip, and so does a name the rule's font cannot draw: without the font file, or with
+    /// a character it lacks.
     #[test]
     fn a_placed_name_is_clipped_only_outside_the_armada_ii_family() {
         use crate::render::sprite_font::SpriteFonts;
         use crate::render::stock_font::{STOCK_SPACE, StockCanvas};
-        for (rule, clipped) in [(Some(FontRule::Stock), false), (Some(FontRule::Roots), false), (Some(FontRule::Armada1), true), (None, true)] {
+        let (plain, lacking) = ("A long given name", "A long g\u{ef}ven name");
+        let (label, small) = (StockRole::Default, StockRole::Small);
+        let (stock, roots) = (Some(FontRule::Stock), Some(FontRule::Roots));
+        for (rule, role, file, name, clipped) in [
+            (stock, label, "fontfinal4_10", plain, false),
+            (roots, label, "fontfinal4_9", plain, false),
+            (roots, small, "fontsmall_5", plain, false),
+            (roots, small, "fontsmall_5", lacking, true),
+            (roots, small, "fontfinal4_9", plain, true),
+            (Some(FontRule::Armada1), label, "font", plain, true),
+            (None, label, "fontfinal4_10", plain, true),
+        ] {
             let mut world = World::new();
-            world.insert_resource(SpriteFonts { rule, ..default() });
+            let mut fonts = SpriteFonts { rule, ..default() };
+            fonts.fonts.insert(file.into(), ascii_font(file));
+            world.insert_resource(fonts);
             world.insert_resource(StockTextCanvas(Some(StockCanvas { hud: STOCK_SPACE, window: STOCK_SPACE, sheet: STOCK_SPACE, fit: crate::shared::settings::HudFit::Centred })));
             let slot = world.spawn(Node::default()).id();
-            let style = SpriteTextStyle::default().stock_label().placed(HAlign::Left, VAlign::Centre);
-            let text = world.spawn((sprite_text_styled("A long given name", 18.0, Color::WHITE, style), ChildOf(slot))).id();
+            let style = SpriteTextStyle::default().stock_role(role).placed(HAlign::Left, VAlign::Centre);
+            let text = world.spawn((sprite_text_styled(name, 18.0, Color::WHITE, style), ChildOf(slot))).id();
             let mut queue = CommandQueue::default();
             clip_to_rect(&mut Commands::new(&mut queue, &world), text, false);
             queue.apply(&mut world);
             let want = if clipped { Overflow::clip_x() } else { Overflow::visible() };
-            assert_eq!(world.get::<Node>(slot).unwrap().overflow, want, "{rule:?}");
+            assert_eq!(world.get::<Node>(slot).unwrap().overflow, want, "{rule:?} {role:?} {file} {name}");
         }
     }
 
@@ -1695,6 +1730,9 @@ mod tests {
         let roots = names(Profile::Fo4, 16);
         assert_eq!(roots.len(), 1);
         assert_eq!((roots[0].0, roots[0].1.stock, roots[0].1.scaled), (Color::WHITE, Some(StockRole::Small), false));
+        let place = roots[0].1.place.expect("placed in its rectangle");
+        assert_eq!((place.h, place.v, place.rect), (HAlign::Centre, VAlign::Bottom, Vec2::new(40.0, 9.0)));
+        assert_eq!((roots[0].1.wrap, roots[0].1.align), (Some(40.0), crate::render::sprite_font::Align::Center));
         assert!(names(Profile::Fo4, 17).is_empty(), "a larger selection shows no names");
         for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
             let other = names(profile, 17);
