@@ -234,14 +234,17 @@ fn a_group_with_a_cloaked_member_keeps_out_together() {
 /// Start and goal in the margin round the nebula: the craft flies along the margin, not across the nebula.
 #[test]
 fn a_cloaked_craft_in_the_margin_does_not_cut_across_the_nebula() {
-    for profile in PROFILES {
-        let mut sim = sim_with(vec![shroud(-460, 0)], content(profile));
-        let ship = put(&mut sim, "fx_cloaker_plain", v(0, 0));
-        cloak(&mut sim, ship);
-        go(&mut sim, vec![ship], v(-460, 460), None);
-        let closest = fly(&mut sim, &[ship], v(-460, 0), 6000)[0];
-        assert!(closest > 400.0, "{profile:?}: cut across: {closest}");
-        assert!(gap(sim.unit(ship).unwrap().pos, v(-460, 460)) < 20.0, "{profile:?}");
+    for (radius, from, to) in [(400, 445, (222, 385)), (300, 345, (0, 345))] {
+        let (centre, to) = (v(-from, 0), v(to.0 - from, to.1));
+        for profile in PROFILES {
+            let mut sim = sim_with(vec![sphere(RegionKind::Nebula, "fx_shroud", -from, 0, radius)], content(profile));
+            let ship = put(&mut sim, "fx_cloaker_plain", v(0, 0));
+            cloak(&mut sim, ship);
+            go(&mut sim, vec![ship], to, None);
+            let closest = fly(&mut sim, &[ship], centre, 6000)[0];
+            assert!(closest > f64::from(radius), "{profile:?}, radius {radius}: cut across: {closest}");
+            assert!(gap(sim.unit(ship).unwrap().pos, to) < 20.0, "{profile:?}, radius {radius}");
+        }
     }
 }
 
