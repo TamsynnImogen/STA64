@@ -63,6 +63,8 @@ sources:
   - crates/sta_mission/src/api/a2/fleets/rules.rs
   - crates/sta_mission/src/api/a2/fleets/stages.rs
   - crates/sta_mission/src/api/a2/fleets/store.rs
+  - crates/sta_mission/src/api/a2/team_charge.rs
+  - crates/sta64_ui/src/ui/admirals_log/report.rs
   - crates/sta_sim/src/group/pace.rs
   - crates/sta_mission/src/runtime.rs
   - crates/sta_mission/src/api/a1/seams.rs
@@ -468,8 +470,17 @@ These calls no stock mission makes follow the original engines:
   An unknown ODF returns 0 and keeps the object.
 - `PauseSimulation` and `UnpauseSimulation` stop and restart the world while
   the mission script keeps running.
+- `RemoveFromAdLog(object)` takes a ship or station out of the Admiral's Log:
+  its entries on the Ships screen go, and it no longer counts as built. The
+  handle need not name a live object. `AddToAdLog(object)` puts a live one back
+  with a new entry; for an object that is in the log it does nothing.
+- `TeamKamikaze(team)` is a team's last charge: every craft of the team becomes
+  special forces; its derelicts, its classes with `is_starbase`, its evolvers,
+  construction ships, freighters and cargo ships, and every craft whose engines
+  or life support are out blow up; the rest attack the point
+  `GetMainEnemyBaseLocation(team)` answers. `TeamAttackAll` is not bound yet.
 - `AddBillboardEffect` (one per object until `RemoveBillboardEffect`),
-  `TriggerGameEvent`, `AddToAdLog`, `StartCredits` and `EndCredits` are
+  `TriggerGameEvent`, `StartCredits` and `EndCredits` are
   passed to the client, which does not show them yet.
 - `SetVelocity` and `SetCombatSpeed` are accepted and counted as unsupported:
   they have no effect yet.
@@ -539,6 +550,10 @@ from its executable, static; not measured):
   the leader's route at their own speed (default on). `SetFormation(n)` exists
   on move fleets only and picks the formation file by its `m_formationID`
   (default the column).
+- When a fleet forms up where it is (a siege fleet at the end of its
+  gathering, an attack or defend fleet when it goes quiet), its ships are
+  taken as the groups a move order would make of them, and each group lines up
+  on its centre ship, the one nearest the group's middle.
 - A **move fleet** goes to its destination as one group and is idle again once
   every ship is near it, or after a time-out. A new destination set on the way
   is sent when it is idle.

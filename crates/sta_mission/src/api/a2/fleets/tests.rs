@@ -480,6 +480,35 @@ fn the_rally_time_out_is_shorter_in_roots_and_ends_with_a_form_up() {
     }
 }
 
+/// The form-up goes to where the centre ship stands, the member nearest the fleet's middle, not
+/// to the middle itself.
+#[test]
+fn a_fleet_forms_up_on_its_centre_ship() {
+    let mut w = siege(Profile::Sta2Classic, p(9000.0, 9000.0));
+    w.tick();
+    // Middle at x 1420; the second ship is nearest.
+    for (id, x) in [(1, 1300.0), (2, 1440.0), (3, 1520.0)] {
+        w.place(id, p(x, 0.0));
+    }
+    assert_eq!(moves(&w.tick()), [(ids(&[1, 2, 3]), p(1440.0, 0.0))]);
+}
+
+/// Members that stand apart at the rally time-out form up as the clusters a group move makes of
+/// them, each on its own centre ship.
+#[test]
+fn a_scattered_fleet_forms_up_cluster_by_cluster() {
+    let mut w = siege(Profile::Sta2Classic, p(9000.0, 9000.0));
+    w.tick();
+    w.ticks(60 * HZ - 1);
+    for (id, x) in [(1, 1400.0), (2, 1500.0), (3, 6000.0)] {
+        w.place(id, p(x, 0.0));
+    }
+    let o = w.tick();
+    assert_eq!(moves(&o), [(ids(&[1, 2]), p(1400.0, 0.0)), (ids(&[3]), p(6000.0, 0.0))]);
+    let formed: Vec<_> = o.iter().filter_map(|(_, o)| match o { Order::Formation { units, .. } => Some(units.clone()), _ => None }).collect();
+    assert_eq!(formed, [ids(&[1, 2]), ids(&[3])]);
+}
+
 #[test]
 fn roots_frigates_assault_and_a_hit_scout_calls_no_defenders() {
     let mut w = World::new(Profile::Fo4, &[("t_frig", 0, p(3000.0, 0.0)), ("fx_station", 1, p(3100.0, 0.0))]);
@@ -538,7 +567,10 @@ fn an_attack_fleet_attacks_once_under_a_quarter_is_far_and_one_is_close_then_for
     w.hit(2, 99);
     assert!(w.ticks(20 * HZ).is_empty());
     let o = w.ticks(2);
-    assert_eq!(o[0].1, Order::Formation { units: ids(&[1, 2, 3, 4, 5]), kind: content_formation_kind(0).unwrap() });
+    // The fifth ship still stands apart: it is a cluster of its own.
+    let formed: Vec<_> = o.iter().filter_map(|(_, o)| match o { Order::Formation { units, kind } => Some((units.clone(), *kind)), _ => None }).collect();
+    let none = content_formation_kind(0).unwrap();
+    assert_eq!(formed, [(ids(&[1, 2, 3, 4]), none), (ids(&[5]), none)]);
     // Idle with the flag cleared: nothing more.
     assert!(w.ticks(10 * HZ).is_empty());
 }
