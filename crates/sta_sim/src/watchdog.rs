@@ -319,6 +319,16 @@ impl Watchdog {
         self.own_picks.insert(id, pick);
     }
 
+    /// The craft that attack an enemy of their own choice, with it, ascending; not those whose order names the enemy.
+    pub(crate) fn free_picks(&self) -> impl Iterator<Item = (EntityId, EntityId)> + '_ {
+        self.own_picks.iter().filter(|(_, pick)| !pick.named).map(|(id, pick)| (id, pick.enemy))
+    }
+
+    /// Whether `id` attacks `enemy` of its own accord, and not by an order.
+    pub(crate) fn is_own_pick(&self, id: EntityId, enemy: EntityId) -> bool {
+        self.own_picks.get(id).is_some_and(|pick| pick.enemy == enemy)
+    }
+
     /// Drop the given-up enemies `over` says so of.
     fn lift(&mut self, over: impl Fn(EntityId, &GivenUp) -> bool) {
         let mut empty = Vec::new();

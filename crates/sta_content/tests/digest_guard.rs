@@ -22,7 +22,6 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
     ("ShotLook", "roll_rate", "the picture of a shot"),
     ("CommandoFall", "stay", "the picture of a landing"),
     ("OverrideVisual", "owner", "the picture of a shot"),
-    ("TransportDef", "assault", "not read; the simulation's own `assault` is a match mode"),
     ("ReplaceOptions", "event", "a voice line"),
     // Read for the players' eyes and ears alone.
     ("UnitStatsDef", "percent_nebula_warn", "when the crew warns of a nebula"),

@@ -11,6 +11,7 @@ sources:
   - crates/sta64_render/src/render/fx/mod.rs
   - crates/sta64_render/src/render/fx/repair_sparks.rs
   - crates/sta64_render/src/render/fx/bees.rs
+  - crates/sta64_render/src/render/fx/drones.rs
   - crates/sta64_render/src/render/fx/stock_weld_sparks.rs
   - crates/sta64_render/src/render/construction.rs
   - crates/sta64_render/src/render/unbuild.rs
@@ -165,8 +166,11 @@ In the legacy profiles only the construction rig class reads these keys, as in
 the originals: bee keys on an evolver or a shipyard do nothing. A rig that
 leaves a key out gets the engine's own value, so an omitted count still sends
 out a full set of bees. The Native profile draws bees for any class that sets
-`numberOfWorkerBees`, and only then. Drone-type special weapons that name bee
-keys draw no bees in STA64 yet.
+`numberOfWorkerBees`, and only then.
+
+A `drones_weapon` reads `workerBeeName`, `weldingBeamSprite` and
+`weldingBeamWidth` too, with the same defaults, for the drones it sends; see
+[Drones](../../rules/odf/specials/#drones).
 
 ### Build sparks
 

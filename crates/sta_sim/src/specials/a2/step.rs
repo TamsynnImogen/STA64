@@ -371,12 +371,15 @@ impl Sim {
             return;
         }
         if let Some(status) = status {
+            // Drones hurt for the whole of their time: the effects of this tick have run already, and the tick an
+            // effect ends on does nothing, so theirs ends one tick later (read from the executable, static).
+            let drones = Tick::from(status == Status::Stock(stock::Status::Drones));
             self.specials.a2.record_effect(Effect {
                 target: id,
                 source: shot.source,
                 weapon: w.key,
                 status,
-                until: self.clock.saturating_add(rule.duration.max(1)),
+                until: self.clock.saturating_add(rule.duration.max(1)).saturating_add(drones),
             });
         }
         if let Some(t) = self.units.get(id) {

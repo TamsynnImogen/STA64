@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use sta_content::stock_special::{Aura, Beam, FieldKind, StockSpecial};
 use sta_content::{A2Effect, A2SpecialDef, ContentDb, Profile, WeaponDef};
+use sta_content::target_hardpoints::AimLocation;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use super::weapon_rules::{self, AffectorRules};
@@ -75,7 +76,7 @@ impl Status {
                 | (Self::Disguise { .. }, StockSpecial::HoloEmitter)
                 | (Self::Nanites(_), StockSpecial::Nanites { .. })
                 | (Self::Field { .. }, StockSpecial::Field { .. })
-                | (Self::Drones, StockSpecial::Drones { .. })
+                | (Self::Drones, StockSpecial::Drones)
                 | (Self::Aura(_), StockSpecial::Aura { .. })
                 | (
                     Self::Assimilated(_),
@@ -1462,7 +1463,7 @@ impl Sim {
                 });
                 return None;
             }
-            StockSpecial::Drones { .. } => Status::Drones,
+            StockSpecial::Drones => Status::Drones,
             _ => return None,
         };
         Some(status)
@@ -1526,21 +1527,26 @@ impl Sim {
                 let Some(w) = db.weapon(effect.weapon) else {
                     return false;
                 };
-                let Some(A2Effect::Stock(StockSpecial::Drones { damage })) =
-                    w.a2_special.map(|r| r.effect)
-                else {
+                let Some(drones) = w.drones.as_deref() else {
                     return false;
                 };
                 if let Some(unit) = self.units.get(effect.target) {
-                    self.events.push(crate::event::SimEvent::Hit {
-                        target: unit.id,
-                        by: effect.source,
-                        weapon: effect.weapon,
-                        facing: 0,
-                        shield: Fixed::ZERO,
-                        hull: damage / tick_rate,
-                        at: unit.pos,
-                    });
+                    let (damage, variance, crew_loss) = drones.against(db.unit(unit.def).map_or("", |d| d.odf.as_str()));
+                    let hull = drone_damage(damage, variance);
+                    if hull > Fixed::ZERO {
+                        // No hit of a shot: it names neither the ship nor the weapon, nobody is credited, and its
+                        // location is the hull, never rolled (read from the executable, static).
+                        self.specials.a2.blast_hits.push((self.events.len(), crew_loss, None, Some(AimLocation::Hull)));
+                        self.events.push(crate::event::SimEvent::Hit {
+                            target: unit.id,
+                            by: EntityId::NONE,
+                            weapon: ContentKey::NONE,
+                            facing: 0,
+                            shield: Fixed::ZERO,
+                            hull,
+                            at: unit.pos,
+                        });
+                    }
                 }
             }
             Status::Rogue
@@ -1670,6 +1676,19 @@ fn field_fraction(tick: Tick, started: Tick, until: Tick, growth: Tick, shrink: 
         }
     };
     ratio(tick.saturating_sub(started), growth).min(ratio(until.saturating_sub(tick), shrink))
+}
+
+/// Drones: how often a second their damage counts (read from the executable, static).
+pub(in crate::specials) const DRONE_HITS_PER_SECOND: i32 = 10;
+/// Drones: `damageVariance` is divided by this and added (read from the executable, static).
+pub(in crate::specials) const DRONE_VARIANCE_DIVISOR: i32 = 2;
+
+/// The drones' damage of one tick: `damageBase` and a fixed share of `damageVariance`, without a draw, times a fixed
+/// factor per second (read from the executable, static; the Fleet Operations engines and hooks and Roots leave the
+/// routine alone).
+fn drone_damage(damage: Fixed, variance: Fixed) -> Fixed {
+    // Divided first: the largest value a file may give stays in range.
+    (damage + variance / Fixed::from_int(DRONE_VARIANCE_DIVISOR)) / Fixed::from_int(TICK_HZ as i32) * Fixed::from_int(DRONE_HITS_PER_SECOND)
 }
 
 fn point_travel(from: Vec3, to: Vec3, speed: Fixed) -> Tick {

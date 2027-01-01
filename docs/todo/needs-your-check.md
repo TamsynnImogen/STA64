@@ -24,4 +24,3 @@
 - [ ] Command palette flags: whether the computer player transports with units whose `transporter` is 0 (the sim now takes the order; STA64's AI issues none). Bench question.
 - [ ] Command palette flags: the FO hooks' rewritten palette closes an open submenu with one extra `alert` test, equivalence not established.
 - [ ] The planet flag: crew losses from population and the targets of one weapon class follow the planet class instead of the flag (`planet.toml` = partial). Not visible today: no installed game has such a weapon, and the craft that set the flag in Fleet Operations meet no ordnance that kills crew.
-- [ ] Roots: a plain transport order that cannot start against a crewed enemy whose race can be captured becomes a transport attack when the ship has `weldingAnimSpeed` 0 and is not docked.

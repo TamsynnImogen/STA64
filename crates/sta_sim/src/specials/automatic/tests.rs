@@ -1514,7 +1514,7 @@ fn the_quantum_effect_and_the_drones_have_scores_of_their_own() {
         let score = score_of(&sim, &db, caster);
         assert!(score >= Fixed::from_f64(0.7499) && score <= Fixed::ONE, "{profile:?}: {score:?}");
 
-        let drones = stock(StockSpecial::Drones { damage: Fixed::ONE });
+        let drones = stock(StockSpecial::Drones);
         let (mut sim, db, [caster, _], foe) = scene_with_effect(profile, Control::Ai("skirmish".into()), true, drones, A2Target::Entity);
         sim.units.get_mut(foe).unwrap().shields.now[0] = Fixed::from_int(500);
         assert!(close(score_of(&sim, &db, caster), 0.5), "{profile:?}: half its shields");

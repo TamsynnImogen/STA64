@@ -27,12 +27,16 @@ use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 pub mod approach;
 pub(crate) mod directors_cut;
 pub(crate) mod gravity;
+mod idle_facing;
 mod rules;
 #[cfg(test)]
 #[path = "movement/approach_tests.rs"]
 pub(crate) mod approach_tests;
 #[cfg(test)]
 mod gravity_tests;
+#[cfg(test)]
+#[path = "movement/idle_facing_tests.rs"]
+mod idle_facing_tests;
 #[cfg(test)]
 #[path = "movement/pattern_flight_tests.rs"]
 mod pattern_flight_tests;

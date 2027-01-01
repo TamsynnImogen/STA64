@@ -698,12 +698,14 @@ pub(super) fn target_order(
             let id = target?;
             if !transport_target(feed, id) { return None; }
             let attack = mode == TargetMode::TransportAttack;
+            // A transport attack takes an enemy only, as the sim does (read from the executable, static).
+            if attack && !feed.view.unit(id).is_some_and(|t| enemy_target(feed, t.owner)) { return None; }
             // The target is never its own carrier (the sim drops it too); nothing left, nothing to send.
             let carriers: Vec<EntityId> = commands::transporters(feed, &ids, attack)
                 .into_iter().filter(|c| *c != id).collect();
             let carriers = commands::in_transport_range(feed, carriers, id);
             if carriers.is_empty() { return None; }
-            // The sim checks range, shields and the target's side for both commands.
+            // The sim checks range and shields for both commands.
             ids = carriers.clone();
             vec![Order::Transport { units: carriers, target: id, attack }]
         }
@@ -1093,7 +1095,7 @@ mod target_tests {
     fn mine_available(f: &HudFeed) -> bool { target_mode_available(f, TargetMode::Mine) }
 
     #[test]
-    fn roots_transport_attack_uses_only_ready_zero_weld_carriers() {
+    fn roots_transport_attack_uses_only_ready_carriers_with_assault_or_zero_weld() {
         let fake = sta_content::fake::db();
         let mut builder = sta_content::ContentDb::builder()
             .profile(sta_content::Profile::Fo4)
@@ -1101,6 +1103,7 @@ mod target_tests {
         for weapon in fake.weapons() { builder = builder.weapon(weapon.clone()); }
         for unit in fake.units() {
             let mut unit = unit.clone();
+            // The capture command stays with the Roots craft that had it (interim, `boarding::attack_offered`).
             if unit.odf == "fx_cruiser" { unit.transport.welding_anim_speed = Some(Fixed::ZERO); }
             builder = builder.unit(unit);
         }
@@ -1124,6 +1127,10 @@ mod target_tests {
         assert!(target_order(&f, TargetMode::TransportAttack, Some(EntityId(4)), None).is_none());
         f.selected = vec![EntityId(1)];
         assert!(target_order(&f, TargetMode::TransportAttack, Some(EntityId(1)), None).is_none());
+        // An own ship short of crew takes a transport and no transport attack.
+        Arc::make_mut(&mut f.view).units[1].crew = Some([Fixed::from_int(10), Fixed::from_int(50)]);
+        assert!(target_order(&f, TargetMode::Transport, Some(EntityId(2)), None).is_some());
+        assert!(target_order(&f, TargetMode::TransportAttack, Some(EntityId(2)), None).is_none());
     }
 
     #[test]

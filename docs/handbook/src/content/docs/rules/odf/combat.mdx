@@ -49,6 +49,7 @@ sources:
   - crates/sta_sim/src/combat/targeting.rs
   - crates/sta_sim/src/movement/approach.rs
   - crates/sta_sim/src/movement/rules.rs
+  - crates/sta_sim/src/movement/idle_facing.rs
   - crates/sta_content/src/def.rs
   - crates/sta_sim/src/specials/a2.rs
   - crates/sta_sim/src/specials/weapon_rules.rs
@@ -722,6 +723,12 @@ that enemy out of its own picks until its guns reach it, the enemy moves away fr
 its place or hits the craft, or the craft gets another order. Under Armada I and Native rules the attack ends with
 its target.
 
+Under stock Armada II and Fleet Operations 3.x and 4.0 rules an idle craft turns
+where it stands to the enemy it has chosen, also while that enemy is still out of
+its weapons' reach. It does not leave its place and takes no order by itself for
+that. A craft at green alert, one with `turnToFire = 0` and one with an artillery
+weapon keep their heading. Roots craft keep theirs too for now.
+
 The score:
 
 - Stock Armada II: `attackPower` divided by the candidate's current shields,
@@ -753,7 +760,8 @@ attackPower = -1000
 does nothing) marks the ordnance's target as off limits for the firing ship's
 own player. In every Armada II family profile the ordnance sets the mark when it
 takes its target, on every update a beam is held, and when it hits; a special
-weapon ordered on a target sets it as it is cast. A phase-cloaked target is not
+weapon ordered on a target sets it as soon as the cast is tried, also when no shot
+leaves because the weapon is not ready. A phase-cloaked target is not
 marked, nor is a target hidden in a nebula when the firing ship is not.
 
 While a unit is marked for a player, that player's own ships and stations:
@@ -779,7 +787,15 @@ every update, so the marks last a little beyond the hold.
 A ship told to attack without a target keeps that order while the only enemies
 in reach are marked, and takes one once its mark is gone. A ship on search and
 destroy passes marked enemies over and moves on. An idle ship that answers an
-attacker attacks it like an order, marked or not.
+attacker attacks it like an order: one volley goes out, and it stays on that enemy,
+marked or not. An idle ship that attacks an enemy of its own choice goes over to
+another one when its enemy gets marked.
+
+In the Fleet Operations builds and Roots a unit whose class sets `invalidAsTarget`
+is marked for every side all the time. Ships leave it alone on their own, and an
+attack ordered on it fires one volley, then waits for the next order. In Roots
+marks are not cleared or renewed on a ship or station an enemy hit within the last
+1.6 seconds, so ordering the attack again right after a hit keeps it going.
 
 `lodShift` is an ordnance key only Roots reads:
 
