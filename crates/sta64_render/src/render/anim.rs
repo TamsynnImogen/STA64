@@ -1507,11 +1507,16 @@ mod tests {
         let mut bad = Vec::new();
         // Each model's unit, from the ODFs: what it builds and whether it is armed.
         let (index, _) = sta_content::OdfIndex::build(&vfs);
+        // The models of yards that build and whose ODF switches `buildAnimation` on.
+        let mut moving_yards = std::collections::BTreeSet::new();
         let caps: std::collections::BTreeMap<String, Caps> = match sta_content::ContentDb::load(&vfs, &index) {
             Ok((db, _)) => {
                 let mut m = std::collections::BTreeMap::new();
                 for u in db.units() {
                     let c = Caps::of(u, &db);
+                    if !u.build.list.is_empty() && u.animates_builds(db.profile()) {
+                        moving_yards.insert(u.model.to_ascii_lowercase());
+                    }
                     let e = m.entry(u.model.to_ascii_lowercase()).or_insert(Caps::default());
                     e.builds |= c.builds;
                     e.armed |= c.armed;
@@ -1566,6 +1571,9 @@ mod tests {
                 // The model's unit decides; a model no unit uses is an effect or a map
                 // object, with no sim unit to wait for.
                 let t = trigger_for(caps.get(&name.to_ascii_lowercase()).copied());
+                if moving_yards.contains(&name.to_ascii_lowercase()) {
+                    assert_eq!(t, Trigger::Build, "{name}: its yard's building moves it");
+                }
                 by_trigger.entry(format!("{t:?}")).or_default().push(format!("{name}({events_here})"));
             }
         }
@@ -1574,8 +1582,8 @@ mod tests {
             println!("event tracks, trigger {t}: {}", models.join(" "));
         }
         assert!(!by_trigger.is_empty(), "no model has an event track: the check is vacuous");
-        // The models resolve to their units: some event tracks belong to builders.
-        assert!(by_trigger.contains_key("Build"), "no model resolved to a builder: {:?}", by_trigger.keys());
+        // The models resolve to their units. Which triggers occur is the content's choice.
+        assert!(by_trigger.keys().any(|t| t != "Idle"), "no model with an event track resolved to a unit: {:?}", by_trigger.keys());
         assert!(bad.is_empty(), "scenery tracks classed as events: {bad:?}");
     }
 
