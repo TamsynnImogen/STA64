@@ -587,9 +587,10 @@ in its own table. Earlier STA64 versions took the global table's art and had a
 race key, `interfaceSpritesOverrideGlobal = 1`, to turn that round: the key is
 still accepted without a warning and has no effect, and it can be deleted.
 STA64 never scans other races' tables and never derives
-a file name from the race or config name. Armada I draws the icons of its three
-separate resource readouts (`<name>Icon` in the layout file) in the player's
-map colour: the picture is multiplied by it, so a white or grey icon shows the
+a file name from the race or config name. A layout without a
+`resourcePanelArea` has separate resource readouts, as Armada I's own layouts
+do. Their icons (`<name>Icon` in the layout file) are drawn in the player's map
+colour: the picture is multiplied by it, so a white or grey icon shows the
 pure colour. Missing art leaves a readable text
 button, not a crash. A menu button has no text: without an entry in either
 table it is blank, as in the original, but still works and has its tooltip. If
