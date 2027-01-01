@@ -41,7 +41,7 @@ struct HullParams {
     mhl: vec4<f32>,   // the highlight of a part with a specular map: colour and exponent (zero: none)
     emission_a: vec4<f32>,
     emission_b: vec4<f32>, // xy: sensors and weapons; zw: warp and impulse bloom boost
-    nmod: vec4<f32>,  // x: the part's SOD lighting model (Stock), which picks how the nebula lights reach it; y: 1 the group adds its colour to the frame, 2 blends it by the texture's alpha (0: solid); z: 1 a part drawn with relief: the lights alone, no ambient, no team colour, 2 the same with the even light of a scene without a map (amb.rgb); w: the level-of-detail bias of the texture
+    nmod: vec4<f32>,  // x: the part's SOD lighting model (Stock), which picks how the nebula lights reach it; y: 1 the group adds its colour to the frame, 2 blends it by the texture's alpha, 3 by one half of it, 4 by three tenths of it (0: solid); z: 1 a part drawn with relief: the lights alone, no ambient, no team colour, 2 the same with the even light of a scene without a map (amb.rgb); w: the level-of-detail bias of the texture
     bmin: vec4<f32>,  // a faded unit's part (hulls/fade.rs): its bounding box's lowest corner in its own space; w: 1 when known
     bsize: vec4<f32>, // the box's size
     // The game's ghost lighting material (#2244, `light.odf`), for a copy out of sight: in place of mamb, mdif, mspc.
@@ -552,7 +552,11 @@ fn fragment(i: FragInInstance) -> @location(0) vec4<f32> {
     let c = shade(n, wp, t, sm, em);
     let out = vec4<f32>(c.rgb * ghost_light(i.instance_index), c.a);
     // An additive group adds its lit colour whatever the texture's alpha holds (zero alpha: the premultiplied blend
-    // then only adds); a blended one covers by the texture's alpha.
+    // then only adds); a blended one covers by the texture's alpha, a `translucent` one by one half of it and a
+    // `fog` one by three tenths of it.
+    if k.nmod.y > 2.5 {
+        return vec4<f32>(out.rgb, out.a * t.a * select(0.5, 0.3, k.nmod.y > 3.5));
+    }
     if k.nmod.y > 1.5 {
         return vec4<f32>(out.rgb, out.a * t.a);
     }
