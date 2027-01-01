@@ -1842,6 +1842,10 @@ fn rebuild(
         // A resource rock's model turns on a pivot below the object, which `render::units::place` leaves alone. The
         // map's own orientation of the object (under the untilted map root) sets a background planet's spin axis.
         let under = crate::render::spin::scenery_pivot(ctx.commands, entity, &class, odf, crate::render::spin::object_key(o.entity_id, [o.transform[9], o.transform[10], o.transform[11]]), content.profile().is_armada2(), tf.rotation);
+        if under != entity || !is_sim_object {
+            // The model's root is no unit of the sim: its tracks still follow the object's class.
+            ctx.commands.entity(under).insert(crate::render::anim::SceneryTracks::of(content.profile(), def));
+        }
         let stats = model_scene::spawn(&mut ctx, &model, under);
         if damage == model_scene::DamageNodes::Live {
             crate::render::units::state_nodes::mark(ctx.commands, content.profile(), &model, &stats);

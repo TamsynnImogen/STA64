@@ -934,6 +934,10 @@ pub fn attach_models(
                 // identity stands in for its frame in a background planet's spin.
                 crate::render::spin::scenery_pivot(ctx.commands, e, &def.class.0, &def.raw, sim.map_or(0, |s| s.0.0 as u64), content.0.profile().is_armada2(), Quat::IDENTITY)
             };
+            if under != e {
+                // The model's root is the pivot, not the unit: its tracks still follow the unit's class.
+                ctx.commands.entity(under).insert(crate::render::anim::SceneryTracks::of(content.0.profile(), def));
+            }
             model_scene::spawn_with_odf(&mut ctx, &model, under, &def.raw)
         };
         if damage == model_scene::DamageNodes::Live {

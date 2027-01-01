@@ -403,3 +403,25 @@ fn borg_parts_follow_the_crafts_own_race() {
         assert!(other.visible(hull), "{profile:?}: the hull is drawn after the change");
     }
 }
+
+/// The repeating tracks of a unit whose class sets no `animation` rest, also where its model hangs on a pivot of its
+/// own (a planet, a black hole, a moon, a nebula). STA64's own content keeps looping them.
+#[test]
+fn keyless_scenery_on_a_pivot_rests_its_repeating_tracks() {
+    use crate::render::anim::{AmbientGate, assign_gates};
+    for profile in FAMILY.into_iter().chain([Profile::Sta1Classic, Profile::Native]) {
+        for class in ["planet_obj", "blackhole_obj", "scrap", "nebula_obj", "background_obj", "craft"] {
+            let mut model = model(&[("root", None), ("mesh_body", Some(0))]);
+            let key = |x| Matrix34 { m: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, x, 0.0, 0.0] };
+            model.channels = vec![sta_assets::model::Channel { node: "mesh_body".into(), period: 1.0, keys: sta_assets::model::Keys::Matrix(vec![key(0.0), key(5.0), key(0.0)]) }];
+            let mut bench = Bench::of_class(profile, class, 0, "", &[], model);
+            bench.app.add_systems(Update, assign_gates.after(attach_models));
+            bench.show(None);
+            let body = bench.node("mesh_body");
+            let world = bench.app.world();
+            assert!(world.get::<model_scene::NodeAnim>(body).is_some(), "{profile:?} {class}: the body has its track");
+            let gate = world.get::<AmbientGate>(body).copied();
+            assert_eq!(gate, (profile != Profile::Native).then_some(AmbientGate::Rest), "{profile:?} {class}");
+        }
+    }
+}
