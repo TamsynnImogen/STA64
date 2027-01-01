@@ -135,7 +135,8 @@ its lighting material, as in the original engine:
   An entry that names a picture is cut out at half alpha unless its two blend
   factors are both "one" (added light); one that blends by the picture's alpha
   is cut under one half and blended above. An entry whose picture name is
-  empty is drawn solid, with the picture of the entry's own name.
+  empty is drawn solid, with the picture of the entry's own name (Armada I draws it
+  without any picture; STA64 shows the picture there too).
 - `default`, in a file of version 1.7 or later: cut out in the same way **if the
   texture's file has an alpha channel**. That is decided by the file, not by what
   the picture holds: a 32-bit TGA, a 16-bit TGA whose header names alpha bits, an

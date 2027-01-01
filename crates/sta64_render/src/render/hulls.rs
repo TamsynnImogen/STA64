@@ -138,10 +138,9 @@ pub fn hull_triangles(mesh: &Mesh) -> Option<HullTriangles> {
 /// How a part's group is laid over the frame, by the blend its SOD group names. The Stock look lights an additive or
 /// blended group like the rest of the model (lighting model 0 stays flat), and an additive one adds its whole colour
 /// whatever the texture's alpha holds: measured on Armada II and the Roots engine; Armada I and Fleet Operations read
-/// from the executables, static. `wormhole` blends by the texture's alpha like `alpha` (measured on Armada II and
-/// Roots); that it is lit like `alpha` is read from the executable, static: the two materials hold the same state and
-/// a texture material carries no lighting switch. `translucent` covers by one half of the texture's alpha (measured on Armada II
-/// and Roots: a picture without alpha gives one half, alpha one half a quarter, alpha zero nothing) and `fog` by three
+/// from the executables, static. `wormhole` blends by the texture's alpha and is lit like `alpha` (measured on
+/// Armada I, Armada II and Roots). `translucent` covers by one half of the texture's alpha (measured on Armada I,
+/// Armada II and Roots: a picture without alpha gives one half, alpha one half a quarter, alpha zero nothing) and `fog` by three
 /// tenths of it (read from the executable, static). The names follow `materials.rs`, the engine's rarely used ones included.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HullBlend {

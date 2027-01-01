@@ -312,7 +312,8 @@ impl Model {
                     SodKind::Mesh(m) => {
                         // Before 1.7 the texture comes from the file's material table. An entry that names no
                         // picture makes no material in the engine: the mesh then shows the picture of its
-                        // material's name, solid, whatever the entry's factors (measured on Armada II and Roots).
+                        // material's name, solid, whatever the entry's factors (measured on Armada II and Roots; Armada I
+                        // shows no picture there, an accepted difference).
                         let entry = sod.texture_materials.iter().find(|t| t.ident.eq_ignore_ascii_case(&m.texture_material));
                         let diffuse = m
                             .diffuse_texture()
