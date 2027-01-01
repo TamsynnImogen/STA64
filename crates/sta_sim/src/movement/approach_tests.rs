@@ -482,6 +482,29 @@ fn roots_leaves_a_range_skip_button_slot_weapon_out_of_the_engagement_range() {
     }
 }
 
+/// The same from the ODF text to the range: a Roots craft leaves the weapon with the range-skip `buttonSlot` out, every
+/// other game counts it.
+#[test]
+fn the_range_skip_button_slot_reaches_the_attack_range_from_an_odf() {
+    let files = [
+        ("rs_ship.odf", "classLabel = \"CLASS\"\nweapon1 = \"rs_short\"\nweapon2 = \"rs_long\"\n"),
+        ("rs_short.odf", "classLabel = \"cannon\"\nwpnName = \"S\"\nrange = 300\nordName = \"rs_ord\"\n"),
+        ("rs_long.odf", "classLabel = \"cannon\"\nwpnName = \"L\"\nrange = 900\nbuttonSlot = 9999\nordName = \"rs_ord\"\n"),
+        ("rs_ord.odf", "classLabel = \"pulse\"\ndamageBase = 5\nshotSpeed = 500\nlifeSpan = 2\n"),
+    ];
+    let names: Vec<String> = files.iter().map(|(name, _)| name.trim_end_matches(".odf").to_owned()).collect();
+    for profile in Profile::ALL {
+        // Each game's own class label of a warship: Armada I makes no object of one it does not have.
+        let class = if profile == Profile::Sta1Classic { "wingman" } else { "craft" };
+        let (db, _) = sta_content::odf::load_with(profile, &sta_content::Overrides::default(), &names, &mut |name, level| {
+            files.iter().find(|(file, _)| level == 0 && *file == name).map(|(_, text)| text.replace("CLASS", class))
+        }).unwrap();
+        let ship = db.unit(db.key("rs_ship").unwrap()).unwrap();
+        let expected = if profile == Profile::Fo4 { 300 } else { 900 };
+        assert_eq!(super::approach::attack_range(&db, ship), Some(n(expected)), "{profile:?}");
+    }
+}
+
 /// A Roots craft class whose buffer slots carry `keys`, attacking from seat 1 under `control`.
 fn buffered(profile: Profile, keys: &str, control: Control) -> (Sim, EntityId, EntityId) {
     let base = db(profile, Some(1100));

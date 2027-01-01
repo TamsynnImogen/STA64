@@ -25,7 +25,7 @@ use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 use sta_content::{ContentDb, UnitDef};
-use sta_sim::{ContentKey, EntityId, MinerPhase, SimEvent, TICK_HZ, Tick};
+use sta_sim::{ContentKey, EntityId, MinerPhase, SimEvent, TICK_HZ, Tick, WorldView};
 
 use crate::app::{AppState, GameSet};
 use crate::clock::AnimClock;
@@ -63,13 +63,23 @@ pub struct MiningWeapon {
 }
 
 
-/// The weapon of `unit` that mines a node of resource `slot`: the hardpoint the shared rule
+/// The weapon of `unit` that mines resource `slot`: the hardpoint the shared rule
 /// ([`sta_content::weapon::mining_hardpoint`]) picks, the one the sim takes its range from.
 pub fn mining_weapon(db: &ContentDb, unit: &UnitDef, slot: usize) -> Option<MiningWeapon> {
     let i = sta_content::weapon::mining_hardpoint(db, unit, slot)?;
     let hp = &unit.hardpoints[i];
     let w = db.weapon(hp.weapon.key)?;
     Some(MiningWeapon { key: hp.weapon.key, hardpoint: i as u8, range: w.range.to_f32(), refire: w.refire })
+}
+
+/// The weapon the freighter `id` works `node` with. It goes by the resource the freighter mines (its mining record's),
+/// not by the node's own, which only serves a source that sends no records.
+fn working_weapon(db: &ContentDb, view: &WorldView, id: EntityId, node: EntityId) -> Option<MiningWeapon> {
+    let unit = db.unit(view.unit(id)?.def)?;
+    let slot = view.mission_cargo.hold(id).and_then(|hold| hold.carried).map(usize::from)
+        .or_else(|| Some(sta_content::resources::def_node_slot(db.unit(view.unit(node)?.def)?)))
+        .unwrap_or(sta_content::resources::DILITHIUM);
+    mining_weapon(db, unit, slot)
 }
 
 /// Where a miner's model is drawn off its sim position, per sim entity, in render space.
@@ -157,8 +167,7 @@ fn track(
         let SimEvent::MinerPhase { id, phase, node, dock } = ev else { continue };
         let db = &content.0;
         let unit = link.curr().unit(*id).and_then(|u| db.unit(u.def));
-        let slot = link.curr().unit(*node).and_then(|n| db.unit(n.def)).map_or(sta_content::resources::DILITHIUM, sta_content::resources::def_node_slot);
-        let weapon = unit.and_then(|u| mining_weapon(db, u, slot));
+        let weapon = working_weapon(db, link.curr(), *id, *node);
         let from_offset = offsets.0.get(id).copied().unwrap_or(Vec3::ZERO);
         let speed = unit.map_or(0.0, |u| u.movement.max_speed.to_f32());
         let dock = dock.map(|d| to_bevy(d.to_f32()));
@@ -196,6 +205,7 @@ fn animate(
     mut miners: ResMut<Miners>,
     mut offsets: ResMut<VisualOffsets>,
     link: Res<SimLink>,
+    content: Res<ContentRes>,
     ents: Res<SimEntities>,
     clock: Res<AnimClock>,
     mut q: Query<&mut Transform, With<crate::sim_link::SimEntity>>,
@@ -219,11 +229,13 @@ fn animate(
             (MinerPhase::Unloading, None) => 1.0,
             _ => smooth(t / BLEND),
         };
-        if let (MinerPhase::Mining, Some(wp)) = (w.phase, w.weapon.as_ref())
-            && now >= w.next_shot
-        {
-            shots.write(MiningShot { shooter: *id, weapon: wp.key, node: w.node });
-            w.next_shot = now + wp.refire.max(1) as f64 / TICK_HZ as f64;
+        if w.phase == MinerPhase::Mining && w.weapon.is_some() && now >= w.next_shot {
+            // An empty hold takes another resource when the node runs out of the first, without a new phase.
+            if let Some(weapon) = working_weapon(&content.0, link.curr(), *id, w.node) {
+                shots.write(MiningShot { shooter: *id, weapon: weapon.key, node: w.node });
+                w.next_shot = now + weapon.refire.max(1) as f64 / TICK_HZ as f64;
+                w.weapon = Some(weapon);
+            }
         }
         let offset = match (w.phase, w.dock) {
             (MinerPhase::Unloading, Some(dock)) if w.glide.is_some() => (dock - sim) * blend + w.from_offset * (1.0 - blend),
@@ -361,7 +373,7 @@ mod tests {
     }
 
     #[test]
-    fn the_beam_follows_the_resource_of_the_node() {
+    fn the_beam_follows_the_resource_the_freighter_mines() {
         let mut dil = WeaponDef::new("m_dil", "minebm", WeaponKind::Beam);
         dil.range = sta_sim::Fixed::from_int(100);
         let mut ore = WeaponDef::new("m_ore", "minebm", WeaponKind::Beam);
@@ -371,12 +383,27 @@ mod tests {
             Hardpoint { weapon: DefRef::new("m_dil"), node: "hp01".into(), arc: None },
             Hardpoint { weapon: DefRef::new("m_ore"), node: "hp02".into(), arc: None },
         ];
-        let db = ContentBuilder::default().weapon(dil).weapon(ore).unit(miner).build().unwrap();
+        let db = ContentBuilder::default().weapon(dil).weapon(ore).unit(miner).unit(UnitDef::new("m_node", "planet")).build().unwrap();
         let u = db.unit(db.key("m_two").unwrap()).unwrap();
         let odf = |slot| db.weapon(mining_weapon(&db, u, slot).unwrap().key).unwrap().odf.clone();
         assert_eq!(odf(sta_content::resources::DILITHIUM), "m_dil");
         assert_eq!(odf(sta_content::resources::METAL), "m_ore");
         assert_eq!(mining_weapon(&db, u, sta_content::resources::METAL).unwrap().hardpoint, 1);
+        // On a dilithium node that holds metal too, the beam is the one of the resource the freighter mines there.
+        let text = "{ units: [
+            { id: 1, def: \"m_node\", owner: 0, hull: 1, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] },
+            { id: 2, def: \"m_two\", owner: 0, hull: 1, rails: [{ at: 0, pos: { x: 90, y: 0, z: 0 } }] },
+        ], events: [] }";
+        let source = ScriptedSource::from_json5(text, &db).unwrap();
+        let mut view = WorldView::clone(SimLink::new(Box::new(source), Box::new(LocalRouter::new()), PlayerId(0)).curr());
+        let (node, two) = (EntityId(1), EntityId(2));
+        let drawn = |view: &WorldView| db.weapon(working_weapon(&db, view, two, node).unwrap().key).unwrap().odf.clone();
+        assert_eq!(drawn(&view), "m_dil");
+        let n = sta_sim::Fixed::from_int;
+        view.mission_cargo.holds = vec![sta_sim::economy::view::CargoView {
+            entity: two, amount: n(0), capacity: n(90), resource: None, carried: Some(sta_content::resources::METAL as u8), crew: false,
+        }];
+        assert_eq!(drawn(&view), "m_ore");
     }
 
     /// Scripted cycle: mining from tick 10, the load carried off at tick 200, unloading at

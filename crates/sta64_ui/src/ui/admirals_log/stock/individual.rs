@@ -7,18 +7,35 @@
 //! picture's own size, cut to the rectangle (never stretched); a rectangle with no size draws nothing
 //! (read from the executable, static).
 //!
-//! INTERIM, and not read from the original (N): the header and filter texts (STA64's own words, not
-//! the install's string table), the sort directions, the columns' cell texts, what a battle is, the
-//! effectiveness formula and wording, and the scroll step (a line per arrow, a window per click beside
-//! the slider).
+//! Column headers come from the label file's log section, the Ships filter texts and the lines that end
+//! a destroyed ship's entry from the string table, and the Build and Tally class names go through the
+//! string table (read from the executable, static). STA64's own word stands where the install has no
+//! such text, and for the first filter button.
+//!
+//! INTERIM, and not read from the original (N): the Battles cells' texts, the Tally effectiveness
+//! formula and wording, what the Build date column shows, and the lines of a Ships entry for the
+//! fleets it joined and the ships it defeated, which STA64 does not write.
 
 use sta_content::admirals_log::individual::{
     self as rules, FILTER_BUTTONS, IndividualLayout, ScrollRects, SortKey, filter_button, filter_group, scroll_max, scroll_tab, ship_image_path,
 };
+use sta_content::admirals_log::{BATTLES_LABELS, BUILD_LABELS, TALLY_LABELS};
 
 use super::*;
 use crate::ui::admirals_log::report::{BattleRow, SALVAGED_LABEL, ShipEnd, ShipEntry, change_label, clock, taken_label};
-use crate::ui::admirals_log::Step;
+use crate::ui::admirals_log::{ScrollTrack, Step};
+
+/// The string-table keys of the Ships filter buttons after the first, in button order (lookup names; read from the
+/// executable, static). The first button's text is STA64's own word.
+const FILTER_LABELS: [&str; FILTER_BUTTONS - 1] =
+    ["ADLOG_FILTER_ASSAULT", "ADLOG_FILTER_BATTLESHIP", "ADLOG_FILTER_DESTROYER", "ADLOG_FILTER_SCIENCE", "ADLOG_FILTER_OTHER"];
+/// The string-table keys of the line that ends a destroyed ship's entry, and of what stands in it when no craft is
+/// known to have done it (lookup names; read from the executable, static).
+const DESTROYED_BY_LABEL: &str = "ADM_DESTROYED_BY";
+const UNKNOWN_LABEL: &str = "ADM_UNKNOWN";
+/// What the engine sets before the bracket with a killer's class and side, on a line of its own (read from the
+/// executable, static).
+const KILLER_INDENT: &str = "                 ";
 
 /// What a screen reports back: the list's scroll range and its window height.
 type Range = (i32, i32);
@@ -97,6 +114,11 @@ fn scrollbar(s: &mut ChildSpawnerCommands, rects: &ScrollRects, il: &IndividualL
     button(s, rects.down, &down, None, Action::Scroll(Step::Line(1)), k, f);
     let tab = scroll_tab(rects.area, il.scroll_art.tab_w, il.scroll_art.tab_h, offset, max);
     let area = rects.area;
+    if area.w > 0 && area.h > 0 {
+        // Where the pointer is on the bar, for dragging the slider; the page buttons below take the presses.
+        s.spawn((ScrollTrack { height: area.h, tab_top: tab.y - area.y, tab_height: tab.h, max }, bevy::ui::RelativeCursorPosition::default(),
+            Pickable::IGNORE, at(area, Vec2::ZERO, k)));
+    }
     button(s, Rect { h: tab.y - area.y, ..area }, &[], None, Action::Scroll(Step::Page(-1)), k, f);
     let below = tab.y + tab.h;
     button(s, Rect { y: below, h: area.y + area.h - below, ..area }, &[], None, Action::Scroll(Step::Page(1)), k, f);
@@ -139,10 +161,14 @@ fn ships(s: &mut ChildSpawnerCommands, report: &Report, dialog: &Dialog, l: &Log
     let filter_art = [sh.filter_art.as_deref(), sh.filter_art_selected.as_deref()].map(|p| p.and_then(|p| f.load(p, fo, None)));
     for i in 0..FILTER_BUTTONS {
         let art = if i == dialog.filter { [filter_art[1].clone()] } else { [filter_art[0].clone()] };
-        let label = match (i, filter_group(i).first()) {
-            (0, _) => tr("All"),
-            (_, Some(class)) => tr(&format!("{class:?}")),
-            _ => tr("Other"),
+        let own = match (i, filter_group(i).first()) {
+            (0, _) => "All".to_owned(),
+            (_, Some(class)) => format!("{class:?}"),
+            _ => "Other".to_owned(),
+        };
+        let label = match i.checked_sub(1).and_then(|n| FILTER_LABELS.get(n)) {
+            Some(key) => f.game_text(key, &own),
+            None => tr(&own),
         };
         button(s, filter_button(sh.filter_first, sh.filter_space, i), &art, Some((label, button_colour)), Action::Filter(i), k, f);
     }
@@ -178,6 +204,14 @@ pub(in crate::ui::admirals_log) fn heading(name: &str, class: &str) -> String {
     format!("{name} ({class})")
 }
 
+/// The two lines that end the entry of a ship a known craft destroyed: the label, the killer by its own name (by its
+/// class when it has none) and the time; then, set in, its class and its side in brackets (read from the executable,
+/// static; the engine writes the date first, as on every line: STA64's lines end with their time).
+pub(in crate::ui::admirals_log) fn killer_lines(label: &str, name: &str, class: &str, side: &str, when: &str) -> [String; 2] {
+    let who = if name.is_empty() { class } else { name };
+    [format!("{} {who} {when}", label.trim_end()), format!("{KILLER_INDENT}({class}, {side})")]
+}
+
 /// A Ships entry's lines: which ship it is, how it came, how it ended.
 fn ship_text(e: &ShipEntry, f: &Frame) -> String {
     let mut lines = vec![heading(&e.name, &f.class_text(&e.class))];
@@ -190,8 +224,12 @@ fn ship_text(e: &ShipEntry, f: &Frame) -> String {
         lines.push(format!("{} {}", came.trim_end(), clock(e.born)));
     }
     match &e.end {
-        Some((tick, ShipEnd::Destroyed(Some(by)))) => lines.push(format!("{} {by} {}", tr("Destroyed by"), clock(*tick))),
-        Some((tick, ShipEnd::Destroyed(None))) => lines.push(format!("{} {}", tr("Destroyed"), clock(*tick))),
+        Some((tick, ShipEnd::Destroyed(Some(by)))) => {
+            lines.extend(killer_lines(&f.game_text(DESTROYED_BY_LABEL, "Destroyed by"), &by.name, &f.class_text(&by.class), &by.side, &clock(*tick)));
+        }
+        Some((tick, ShipEnd::Destroyed(None))) => {
+            lines.push(format!("{} {} {}", f.game_text(DESTROYED_BY_LABEL, "Destroyed by").trim_end(), f.game_text(UNKNOWN_LABEL, "an unknown cause").trim_end(), clock(*tick)));
+        }
         Some((tick, ShipEnd::Recycled)) => lines.push(format!("{} {}", f.game_text(&e.recycled_key, "Recycled").trim_end(), clock(*tick))),
         Some((tick, ShipEnd::Became(how))) => if let Some((key, fallback)) = change_label(*how) {
             lines.push(format!("{} {}", f.game_text(key, fallback).trim_end(), clock(*tick)));
@@ -213,8 +251,8 @@ fn ship_text(e: &ShipEntry, f: &Frame) -> String {
 fn battles(s: &mut ChildSpawnerCommands, report: &Report, dialog: &Dialog, l: &LogLayout, k: f32, f: &mut Frame, fo: bool, colour: Color) -> Range {
     let il = &l.individual;
     let b = &il.battles;
-    for (r, label) in b.columns.iter().zip(["Battle", "Own fleet", "Allied", "Enemy"]) {
-        header(s, *r, tr(label), l, k, f);
+    for ((r, key), own) in b.columns.iter().zip(BATTLES_LABELS).zip(["Battle", "Own fleet", "Allied", "Enemy"]) {
+        header(s, *r, f.label_or(key, own), l, k, f);
     }
     let rows = report.battle_rows(dialog.seat);
     let divider = il.divider.as_deref().and_then(|p| f.load(p, fo, None));
@@ -245,9 +283,10 @@ fn build(s: &mut ChildSpawnerCommands, report: &Report, dialog: &Dialog, l: &Log
     let b = &il.build;
     let button_colour = rgb(l.button_text_colour);
     let sort_art = [b.sort_art.as_deref(), b.sort_art_selected.as_deref()].map(|p| p.and_then(|p| f.load(p, fo, None)));
-    for (i, (key, label)) in SortKey::ALL.into_iter().zip(["Class", "Stardate", "Built", "Lost"]).enumerate() {
-        let art = if key == dialog.sort { [sort_art[1].clone()] } else { [sort_art[0].clone()] };
-        button(s, il.sort_button(i), &art, Some((tr(label), button_colour)), Action::Sort(key), k, f);
+    // A sort button's text is its column's header.
+    for (i, ((key, label), own)) in SortKey::ALL.into_iter().zip(BUILD_LABELS).zip(["Class", "Stardate", "Built", "Lost"]).enumerate() {
+        let art = if key == dialog.sort.key { [sort_art[1].clone()] } else { [sort_art[0].clone()] };
+        button(s, il.sort_button(i), &art, Some((f.label_or(label, own), button_colour)), Action::Sort(key), k, f);
     }
     let rows = report.build_rows(dialog.seat, dialog.sort);
     let end = b.first_y + rows.len() as i32 * b.row_height;
@@ -258,7 +297,7 @@ fn build(s: &mut ChildSpawnerCommands, report: &Report, dialog: &Dialog, l: &Log
         for (i, row) in rows.iter().enumerate() {
             let y = b.first_y + i as i32 * b.row_height;
             let stardate = if row.stardate == u64::MAX { "-".to_owned() } else { clock(row.stardate) };
-            let texts = [row.class.clone(), stardate, row.built.to_string(), row.lost.to_string()];
+            let texts = [f.class_text(&row.class), stardate, row.built.to_string(), row.lost.to_string()];
             for (r, t) in b.columns.iter().zip(texts) { cell(list, &win, r.x, r.w, y, t, k, f, colour); }
         }
     });
@@ -269,14 +308,17 @@ fn build(s: &mut ChildSpawnerCommands, report: &Report, dialog: &Dialog, l: &Log
 fn tally(s: &mut ChildSpawnerCommands, report: &Report, dialog: &Dialog, l: &LogLayout, k: f32, f: &Frame, colour: Color) {
     let il = &l.individual;
     let t = &il.tally;
-    for (r, label) in t.columns.iter().zip(["Class", "Built", "Lost", "Kills", "Destroyed"]) {
-        header(s, *r, tr(label), l, k, f);
+    for ((r, key), own) in t.columns.iter().zip(TALLY_LABELS).zip(["Class", "Built", "Lost", "Kills", "Destroyed"]) {
+        header(s, *r, f.label_or(key, own), l, k, f);
     }
-    // No scroll bar: rows that would run past the bottom are not drawn.
-    let room = ((il.bottom_y - t.first_y) / t.row_height.max(1)).max(0) as usize;
-    for (i, row) in report.tally_rows(dialog.seat).iter().take(room).enumerate() {
+    // No scroll bar and no `bottomY`: every row is laid out, and the screen's rectangle cuts what runs past it (read
+    // from the executable, static). The rows stand by their class names as shown (which compare the engine uses is
+    // not read, I).
+    let mut rows: Vec<_> = report.tally_rows(dialog.seat).into_iter().map(|row| (f.class_text(&row.class), row)).collect();
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    for (i, (class, row)) in rows.iter().enumerate() {
         let y = t.first_y + i as i32 * t.row_height;
-        let texts = [row.class.clone(), row.built.to_string(), row.lost.to_string(), row.kills.to_string(), row.destroyed.to_string()];
+        let texts = [class.clone(), row.built.to_string(), row.lost.to_string(), row.kills.to_string(), row.destroyed.to_string()];
         for (r, text_) in t.columns.iter().zip(texts) {
             s.spawn((at(Rect { x: r.x, y, w: r.w, h: t.row_height }, Vec2::ZERO, k), Pickable::IGNORE))
                 .with_children(|c| { c.spawn(text(f, text_, LINE * k, colour, false)); });
@@ -287,8 +329,8 @@ fn tally(s: &mut ChildSpawnerCommands, report: &Report, dialog: &Dialog, l: &Log
         Some(rating) => format!("{} {rating}%", tr("Effectiveness")),
         None => format!("{} -", tr("Effectiveness")),
     }];
-    lines.extend(e.most.map(|c| format!("{} {c}", tr("Most effective:"))));
-    lines.extend(e.least.map(|c| format!("{} {c}", tr("Least effective:"))));
+    lines.extend(e.most.map(|c| format!("{} {}", tr("Most effective:"), f.class_text(&c))));
+    lines.extend(e.least.map(|c| format!("{} {}", tr("Least effective:"), f.class_text(&c))));
     lines.extend(e.versus.iter().map(|(name, kills, lost)| format!("{} {name}: {kills} / {lost}", tr("Against"))));
     // The effectiveness text takes the general text colour, not the player's (read from the executable, static).
     s.spawn((TallyEffectiveness, at(t.effectiveness, Vec2::ZERO, k), Pickable::IGNORE))

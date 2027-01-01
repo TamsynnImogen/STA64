@@ -328,6 +328,28 @@ fn float_edit(lua: &Lua, ctx: &Shared, name: &'static str, label: &'static str, 
     })
 }
 
+/// `name(id, points)`: damage to one system. It runs the original's damage routine, so the human player's craft and
+/// stations take it on the mission's level, as any hit (read from the executable, static); the routine's other factor,
+/// the match's damage modifier, is one in every mission. Negative points mend and are not scaled.
+fn system_damage(lua: &Lua, ctx: &Shared, name: &'static str, label: &'static str, system: Subsystem) -> mlua::Result<Function> {
+    let c = ctx.clone();
+    lua.create_function(move |_, args: MultiValue| {
+        arity(name, &args, 2)?;
+        let value = number(name, &args, 1)?;
+        if !value.is_finite() {
+            return Err(bad(name, 1, "a finite number"));
+        }
+        let id = EntityId(integer(name, &args[0])?);
+        if !settable(&c, name, id)? {
+            return Ok(());
+        }
+        let mut c = c.borrow_mut();
+        let points = Fixed::from_f64(value);
+        let points = c.view.owner_of(id).map_or(points, |owner| c.view.script_reads.damage_on_level(owner, points));
+        edit_feedback::queue(&mut c, label, Edit::SubsystemDamage(id, system, points))
+    })
+}
+
 /// `name(id, bool)` queued as the typed edit `make` builds; nothing for a handle
 /// that is absent or dying.
 fn bool_edit(lua: &Lua, ctx: &Shared, name: &'static str, label: &'static str, make: fn(EntityId, bool) -> Edit) -> mlua::Result<Function> {
@@ -840,11 +862,11 @@ fn seams(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
             Ok(Value::Nil)
         })?,
     )?;
-    table.set("DamageEngines", float_edit(lua, ctx, "DamageEngines", "A2.DamageEngines", |id, v| Edit::SubsystemDamage(id, Subsystem::Engines, v))?)?;
-    table.set("DamageSensors", float_edit(lua, ctx, "DamageSensors", "A2.DamageSensors", |id, v| Edit::SubsystemDamage(id, Subsystem::Sensors, v))?)?;
-    table.set("DamageLifeSupport", float_edit(lua, ctx, "DamageLifeSupport", "A2.DamageLifeSupport", |id, v| Edit::SubsystemDamage(id, Subsystem::LifeSupport, v))?)?;
-    table.set("DamageShieldGenerator", float_edit(lua, ctx, "DamageShieldGenerator", "A2.DamageShieldGenerator", |id, v| Edit::SubsystemDamage(id, Subsystem::Shields, v))?)?;
-    table.set("DamageWeapons", float_edit(lua, ctx, "DamageWeapons", "A2.DamageWeapons", |id, v| Edit::SubsystemDamage(id, Subsystem::Weapons, v))?)?;
+    table.set("DamageEngines", system_damage(lua, ctx, "DamageEngines", "A2.DamageEngines", Subsystem::Engines)?)?;
+    table.set("DamageSensors", system_damage(lua, ctx, "DamageSensors", "A2.DamageSensors", Subsystem::Sensors)?)?;
+    table.set("DamageLifeSupport", system_damage(lua, ctx, "DamageLifeSupport", "A2.DamageLifeSupport", Subsystem::LifeSupport)?)?;
+    table.set("DamageShieldGenerator", system_damage(lua, ctx, "DamageShieldGenerator", "A2.DamageShieldGenerator", Subsystem::Shields)?)?;
+    table.set("DamageWeapons", system_damage(lua, ctx, "DamageWeapons", "A2.DamageWeapons", Subsystem::Weapons)?)?;
     // SIM-30: the population as given, no clamp (read from the executable, static); the
     // sim rejects a handle that is not a live producer planet.
     table.set("SetPlanetCivPop", float_edit(lua, ctx, "SetPlanetCivPop", "A2.SetPlanetCivPop", Edit::PlanetPopulation)?)?;

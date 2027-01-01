@@ -942,3 +942,57 @@ fn an_armada_one_yard_without_a_docking_buffer_uses_the_engines() {
     assert_eq!(berth(None), berth(Some(90)));
     assert_ne!(berth(None), berth(Some(0)));
 }
+
+/// `alwaysRecomputeRallyPoint`: the yard works its rally point out again as the repaired ship
+/// leaves, so the one that was set is gone.
+#[test]
+fn a_repaired_ship_ends_a_rally_point_its_yard_always_recomputes() {
+    for always in [false, true] {
+        let db = db_on(Some(sta_content::Profile::Sta2Classic), |u| match u.odf.as_str() {
+            "fx_yard" => {
+                u.radius = Fixed::from_int(120);
+                u.always_recompute_rally = always;
+            }
+            "fx_cruiser" => u.radius = Fixed::from_int(30),
+            _ => {}
+        });
+        let mut w = world(db, -650);
+        let (ship, yard) = (w.ship, w.yard);
+        let rally = Order::Rally { builders: vec![yard], at: crate::command::Target::Point(v(0, 1800)) };
+        assert!(!rejected(&w.sim.step(&[Command { player: PlayerId(1), seq: 9, kind: CommandKind::Order(rally) }]).events));
+        w.damage(ship);
+        assert!(!rejected(&w.order(vec![ship], Some(yard))));
+        assert!(w.sim.production.rally_for_test(yard).is_some(), "it holds until a ship leaves");
+        for _ in 0..60 * TICK_HZ {
+            w.sim.step(&[]);
+            // Mended and clear of the berth: the yard works its point out as the departure ends.
+            let leaving = w.sim.repairs().dock_motions().iter().any(|m| m.0 == ship);
+            if w.whole(ship) && w.sim.repairs().yard_of(ship).is_none() && !leaving {
+                break;
+            }
+        }
+        assert!(w.whole(ship), "not repaired");
+        assert_eq!(w.sim.production.rally_for_test(yard).is_none(), always);
+    }
+}
+
+/// The view lists the systems a yard mends while the ship is at its berth, whatever `CraftCanRepair` says of the crew,
+/// and not on the way there.
+#[test]
+fn the_view_lists_the_systems_a_yard_mends() {
+    let mut w = world(db(|u| if u.odf == "fx_cruiser" { u.repair.system_times[0] = Some(Fixed::from_int(500)) }), 600);
+    let ship = w.ship;
+    w.damage(ship);
+    w.sim.switches.edit(ship, |s| s.no_repair = true);
+    assert!(!rejected(&w.order(vec![ship], None)));
+    let shown = |w: &W| w.sim.view().attrs.mending_systems.clone();
+    assert!(shown(&w).is_empty(), "on its way");
+    w.sim.units.get_mut(ship).unwrap().pos = v(0, 20);
+    for _ in 0..3 * TICK_HZ {
+        w.sim.step(&[]);
+        if !shown(&w).is_empty() {
+            break;
+        }
+    }
+    assert_eq!(shown(&w), [(ship, 1)], "at the berth");
+}

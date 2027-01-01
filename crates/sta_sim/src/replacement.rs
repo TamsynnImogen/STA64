@@ -6,7 +6,7 @@ use sta_content::{ContentDb, WeaponDef, lifecycle::{ReplaceClass, ReplaceDef}};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Tick, Vec3};
 
 use crate::{Sim, SimEvent, command::{Order, Target}, specials::{SpecialKind, specials_indexed}, view::UnitFlags};
-use crate::production::site;
+use crate::production::{afford, rules::{PriceTest, taken}, site};
 use crate::ship_log::LogEntry;
 use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
 
@@ -672,7 +672,7 @@ impl Sim {
         let vessel = self.units.get(new).expect("newly promoted vessel");
         self.production.replace_rally_entity(id, vessel, db);
         self.recrew.transfer(id, vessel, db);
-        self.weapons.promote_attacker(id, new, crate::combat::weapons::armed(db, next));
+        self.weapons.promote_attacker(db, &self.units, id, new, crate::combat::weapons::armed(db, next));
         self.dying.replace_attacker(id, new);
         self.death_rings.replace_attacker(id, new);
         let original = self.replacements.actors.get(id).and_then(|actor| actor.original).unwrap_or(source.def);
@@ -712,7 +712,7 @@ impl Sim {
             self.subsystems.edit(new, |state| *state = row);
         }
         self.weapons.ammunition.carry_stores(old, new, before, next);
-        self.weapons.retarget_replacement_shots(old, new);
+        self.weapons.retarget_replacement_shots(db, &self.units, old, new);
         if source.kind == EntityKind::Craft {
             self.economy.carry_cargo(db, old, new, key);
             self.specials.carry_cloak(db, &mut self.units, source, new);
@@ -764,7 +764,7 @@ impl Sim {
         }
         if craft {
             self.copy_preserved_weapons(&db, &source, new);
-            self.weapons.retarget_replacement_shots(old, new);
+            self.weapons.retarget_replacement_shots(&db, &self.units, old, new);
             self.specials.carry_cloak(&db, &mut self.units, &source, new);
         }
         if linked {
@@ -1007,7 +1007,7 @@ impl Sim {
         let says_refusal = manual && db.profile().is_fleet_ops4_family()
             && !self.queue_holds_replacement(db, id, index);
         let stock = self.economy.stock_of(source.owner);
-        let costs = self.economy.scaled_cost(source.owner, &options.cost);
+        let costs = self.economy.weapon_cost(source.owner, &options.cost);
         let crew = self.economy.crew_of(source.owner);
         let crew_short = options.crew_cost > crew.unwrap_or(Fixed::ZERO);
         let energy_capacity = self.specials.pool(id, def).map_or(Fixed::ZERO, |pool| pool.max);
@@ -1018,7 +1018,8 @@ impl Sim {
         let energy = if charged { current_energy - weapon.energy_cost } else { current_energy };
         // Both hooks test the special energy before the resources and refuse a short one silently.
         let says_refusal = says_refusal && energy >= Fixed::ZERO;
-        let first_lack = |officers_short| crate::production::afford::start_shortfall(&stock, &costs, officers_short, crew_short);
+        let price = PriceTest::of_weapon(db.profile());
+        let first_lack = |officers_short| afford::start_shortfall(price, &stock, &costs, officers_short, crew_short);
         if let Some(n) = rule.required_officers.filter(|&n| n != 0)
             && let Some(cap) = self.officer_limit(source.owner)
         {
@@ -1054,8 +1055,7 @@ impl Sim {
             return false;
         }
         // `charged` covers every manual activation, so its energy test is the one above.
-        if charged && energy < Fixed::ZERO || manual && (costs.iter().zip(&stock).any(|(&cost, &balance)| cost > balance)
-            || crew_short)
+        if charged && energy < Fixed::ZERO || manual && (afford::first_short(price, &stock, &costs).is_some() || crew_short)
         {
             if says_refusal && let Some(shortage) = first_lack(false) {
                 self.events.push(SimEvent::StartRefused { by: id, shortage });
@@ -1066,7 +1066,7 @@ impl Sim {
         // amount times the team's cost multiplier, and spends none of it; the Evolution and Roots hooks
         // never gate on them (read from the hooks, static).
         if manual && db.profile() == sta_content::Profile::Fo3 && options.required != [Fixed::ZERO; 4]
-            && self.economy.scaled_cost(source.owner, &options.required).iter().zip(&stock)
+            && self.economy.weapon_cost(source.owner, &options.required).iter().zip(&stock)
                 .any(|(&required, &balance)| required > balance)
         {
             return false;
@@ -1218,7 +1218,7 @@ impl Sim {
         }
         if manual {
             for (slot, cost) in costs.into_iter().enumerate() {
-                if cost != Fixed::ZERO { self.economy.spend(source.owner, slot as u8, cost); }
+                if cost != Fixed::ZERO { self.economy.spend(source.owner, slot as u8, taken(stock.get(slot).copied().unwrap_or(Fixed::ZERO), cost)); }
             }
             // The Fleet Operations hooks give a negative `CrewCost` back through the team crew
             // add, which keeps to the team's crew capacity (read from the hooks, static).
@@ -1260,7 +1260,7 @@ impl Sim {
             self.replacements.set_mount(id, index, mount);
         } else {
             if self.units.get(last).is_some_and(|unit| unit.kind == EntityKind::Craft) {
-                self.weapons.retarget_replacement_shots(id, last);
+                self.weapons.retarget_replacement_shots(db, &self.units, id, last);
             }
             self.fleet_ops4.replace_carrier(id, last);
             // What the source hit last and is still dying is its successor's kill, as after a promotion (STA64's own
@@ -1589,6 +1589,32 @@ CrewCost = -30
             sim.step(&[use_weapon(source, Target::None)]);
             assert!(sim.units.iter().any(|u| u.def == new), "{profile:?}");
             assert_eq!(sim.economy.crew_of(OWNER), Some(Fixed::from_int(want)), "{profile:?}");
+        }
+    }
+
+    /// A replacement costs its team the authored resources times the team's cost factor, not truncated, and the 3.x
+    /// hook's required amounts take it too (read from the hooks, static).
+    #[test]
+    fn a_replacement_costs_its_team_the_cost_factor() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4};
+        for (profile, odf, have, left) in [
+            (Fo3, "DilithiumCost = 25\n", 13, Some(0.5)),
+            (FleetOps4, "DilithiumCost = 25\n", 13, Some(0.5)),
+            (Fo4, "DilithiumCost = 25\n", 13, Some(0.5)),
+            // Half a unit of dilithium may miss in the 4.x hooks ([`crate::production::rules::PriceTest::of_weapon`]).
+            (Fo4, "DilithiumCost = 25\n", 12, Some(0.0)),
+            (Fo4, "DilithiumCost = 25\n", 11, None),
+            (Fo3, "requiredDilithium = 25\n", 13, Some(13.0)),
+            (Fo3, "requiredDilithium = 25\n", 12, None),
+        ] {
+            let (mut sim, _, old, new) = fixture_in(Some(profile), &format!("replacementKeepOwner = 1\n{odf}"));
+            sim.economy.set_ai_cost(vec![(OWNER, 0.5f32.to_bits())]);
+            sim.economy.set_stock(OWNER, [Fixed::from_int(have), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]);
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            sim.step(&[]);
+            sim.step(&[use_weapon(source, Target::None)]);
+            assert_eq!(sim.units.iter().any(|u| u.def == new), left.is_some(), "{profile:?} {odf} {have}");
+            assert_eq!(sim.economy.stock_of(OWNER)[0], left.map_or(Fixed::from_int(have), Fixed::from_f64), "{profile:?} {odf} {have}");
         }
     }
 

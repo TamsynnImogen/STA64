@@ -87,6 +87,14 @@ pub enum CommandKind {
     /// Armada II and Fleet Operations; read from the executable, static). Only a computer player's own craft; in a
     /// network game only the host may send it (`sta_net` authorizes). Appended tag 12.
     Scuttle(EntityId),
+    /// A computer player takes over the seat of a player who left a network match for good
+    /// (nobody is eliminated for leaving; decided 2026-12-24, STA64's own rule in every game).
+    /// From this command on the seat is a computer seat in every rule that asks
+    /// (`Sim::computer_takes_over`), so the switch happens at the same tick on every peer, and
+    /// it is in snapshots and replays. Sent in the seat's name; refused for a seat that is a
+    /// computer's or idle already. In a network game only the host may send it, with the drop
+    /// of that seat and never for its own (`sta_net` authorizes). Appended tag 13.
+    ComputerTakesOver,
 }
 
 /// How a computer player's craft on the scout order pick their points outside missions, in the
@@ -708,7 +716,7 @@ pub enum Edit {
     /// orbit ([`crate::production`], `orbit`). Rejected for anything but a live orbital station
     /// on a planet's orbit. SCRIPT/BENCH only. Appended tag 74.
     OrbitBearing(EntityId, Fixed),
-    /// A mission's write of an engine field no STA64 rule reads yet (the Roots loader's
+    /// A mission's write of an engine field of one object (the Roots loader's
     /// `Wormhole.name`, `PlanetMiningBase.numberOfHoldingBeams` and `Nebula.allowConstruction`),
     /// kept, saved and read back ([`crate::mission_objects`]). Rejected for a unit of another
     /// class and for anything gone or dying. SCRIPT/BENCH only. Appended tag 75.
@@ -750,6 +758,11 @@ pub enum Edit {
     /// only, its lobby kind follows). Rejected outside the Armada II family and for a seat the
     /// match does not have. SCRIPT/BENCH only. Appended tag 81.
     AiTeam { seat: PlayerId, ai: bool, lobby: bool },
+    /// `entity:addWeapon(name)` (the Roots loader; read from the loader source and the executable,
+    /// static): the craft carries the weapon class beside its own weapons from now on, up to its class's
+    /// `maxExtraWeapons` ([`crate::specials`]). Rejected outside the Fleet Operations hook profiles, for
+    /// anything gone or dying and for a key that is no weapon. SCRIPT/BENCH only. Appended tag 82.
+    AddWeapon(EntityId, ContentKey),
 }
 
 /// What an [`Edit::CraftSystem`] writes (appended variants only).
@@ -800,8 +813,8 @@ pub enum FreighterHold {
 /// What an [`Edit::BuildQueue`] does (appended variants only).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BuildQueueEdit {
-    /// Append an item through the producer's ordinary queue rules, charging nothing more than
-    /// queueing does.
+    /// Append an item while the queue is under its cap: no other check of a player's order, and
+    /// no charge before the item starts.
     Push(ContentKey),
     /// Take the first entry off the list, refunding nothing.
     Pop,
@@ -1278,7 +1291,15 @@ mod tests {
     }
 
     #[test]
-    fn roots_world_edits_append_tags_71_to_79() {
+    fn computer_takes_over_appends_command_tag_13() {
+        let bytes = postcard::to_allocvec(&CommandKind::ComputerTakesOver).unwrap();
+        assert_eq!(bytes, [13]);
+        assert_eq!(postcard::from_bytes::<CommandKind>(&bytes).unwrap(), CommandKind::ComputerTakesOver);
+        assert_eq!(CommandKind::ComputerTakesOver.order(), None);
+    }
+
+    #[test]
+    fn roots_world_edits_append_tags_71_to_82() {
         let edits = [
             (Edit::FreighterHold(EntityId(3), FreighterHold::Amount(Fixed::ONE)), 71),
             (Edit::FreighterHold(EntityId(3), FreighterHold::Resource(2)), 71),
@@ -1295,6 +1316,7 @@ mod tests {
             (Edit::SeatColour(PlayerId(2), [Fixed::from_int(2), Fixed::ZERO, -Fixed::ONE]), 79),
             (Edit::Invincible(EntityId(3), true), 80),
             (Edit::AiTeam { seat: PlayerId(2), ai: true, lobby: false }, 81),
+            (Edit::AddWeapon(EntityId(3), ContentKey(4)), 82),
         ];
         for (edit, tag) in edits {
             let bytes = postcard::to_allocvec(&edit).unwrap();
@@ -1322,7 +1344,7 @@ mod tests {
         tags.dedup();
         assert_eq!(tags.len(), n, "an edit tag is documented twice");
         // The newest ones encode as documented.
-        for (edit, tag) in [(Edit::ImmediateCloak(EntityId(3)), 63u8), (Edit::BuildQueue(EntityId(3), BuildQueueEdit::Pop), 64), (Edit::BuildFreighter { request: 1, station: EntityId(3) }, 65), (Edit::RepairTarget(EntityId(3), EntityId(4)), 66), (Edit::ScriptFleet { units: vec![EntityId(3)] }, 67), (Edit::MaxSpecialEnergy(EntityId(3), Fixed::ONE), 68), (Edit::NodeAmount(EntityId(3), 0, Fixed::ONE), 69), (Edit::ColonyShip(EntityId(3), ColonyCounter::Colonists, Fixed::ONE), 70), (Edit::FreighterHold(EntityId(3), FreighterHold::Resource(1)), 71), (Edit::NodeInfinite(EntityId(3), true), 72), (Edit::FieldTimeLeft(EntityId(3), Fixed::ONE), 73), (Edit::OrbitBearing(EntityId(3), Fixed::ONE), 74), (Edit::ScriptObject(EntityId(3), ScriptObjectWrite::AllowConstruction(true)), 75), (Edit::ScriptReplace { request: 1, old: EntityId(3), odf: ContentKey(4) }, 76), (Edit::CraftSystem(EntityId(3), Subsystem::Shields, SystemField::MaxHitpoints(5)), 77), (Edit::EntityScale(EntityId(3), [Fixed::ONE; 3]), 78), (Edit::SeatColour(PlayerId(0), [Fixed::ONE; 3]), 79), (Edit::Invincible(EntityId(3), false), 80), (Edit::AiTeam { seat: PlayerId(1), ai: false, lobby: true }, 81)] {
+        for (edit, tag) in [(Edit::ImmediateCloak(EntityId(3)), 63u8), (Edit::BuildQueue(EntityId(3), BuildQueueEdit::Pop), 64), (Edit::BuildFreighter { request: 1, station: EntityId(3) }, 65), (Edit::RepairTarget(EntityId(3), EntityId(4)), 66), (Edit::ScriptFleet { units: vec![EntityId(3)] }, 67), (Edit::MaxSpecialEnergy(EntityId(3), Fixed::ONE), 68), (Edit::NodeAmount(EntityId(3), 0, Fixed::ONE), 69), (Edit::ColonyShip(EntityId(3), ColonyCounter::Colonists, Fixed::ONE), 70), (Edit::FreighterHold(EntityId(3), FreighterHold::Resource(1)), 71), (Edit::NodeInfinite(EntityId(3), true), 72), (Edit::FieldTimeLeft(EntityId(3), Fixed::ONE), 73), (Edit::OrbitBearing(EntityId(3), Fixed::ONE), 74), (Edit::ScriptObject(EntityId(3), ScriptObjectWrite::AllowConstruction(true)), 75), (Edit::ScriptReplace { request: 1, old: EntityId(3), odf: ContentKey(4) }, 76), (Edit::CraftSystem(EntityId(3), Subsystem::Shields, SystemField::MaxHitpoints(5)), 77), (Edit::EntityScale(EntityId(3), [Fixed::ONE; 3]), 78), (Edit::SeatColour(PlayerId(0), [Fixed::ONE; 3]), 79), (Edit::Invincible(EntityId(3), false), 80), (Edit::AiTeam { seat: PlayerId(1), ai: false, lobby: true }, 81), (Edit::AddWeapon(EntityId(3), ContentKey(5)), 82)] {
             assert_eq!(postcard::to_allocvec(&edit).unwrap()[0], tag, "{edit:?}");
         }
     }

@@ -39,6 +39,7 @@ formation slots, including each slot's own height.
 | Right-click | Gives the order at the point. Shift does not queue it |
 | Tab held, right-clicks | Each click lays a waypoint at the current point and height and gives no order yet |
 | Tab let go | Sends one move per waypoint in the order laid. The first move replaces the selection's orders and the rest queue behind it. If no waypoint was laid, Tab switches the strategic icon mode as before |
+| Patrol armed, Tab held, right-clicks | Each click lays a point of the patrol. Letting Tab go orders a patrol that loops through the points laid. Not in the `native` profile |
 | Shift-click on a unit | Adds it to the selection, as before |
 
 **Shift queues orders (legacy)** is a player setting on the Controls page of
@@ -46,12 +47,20 @@ the options, off by default. When it is on, Shift queues moves as STA64 did
 before this change, and the height gesture moves to its own key, the
 `height_modifier` action (default: the backquote key, rebindable). The setting
 is saved as `shift_queues_orders = true | false` in the settings file. The
-waypoint key is the rebindable `enter_waypoint` action, on Tab by default.
+waypoint key is the rebindable `enter_waypoint` action, on Tab by default; the
+armed Patrol reads the same key. With the action on another key, Tab only
+switches the strategic icon mode.
 
 While the cursor would give a move, warp move, patrol or rally order, with a
 selection and nothing under the cursor, a white square marks the point. A
 vertical post links it to the zero plane: green when the point is above the
 plane, red at or below it. The unit under the cursor gets the same post.
+The square and the posts are hidden while the in-game menu, a mission window,
+the chat box or the editor is open.
+
+A move, or an armed command, given at open space leaves an **order ring** at
+its point: a white square that turns and shrinks away within a moment. An order
+given on a unit leaves none.
 
 ## Per game
 
@@ -59,13 +68,15 @@ plane, red at or below it. The unit under the cursor gets the same post.
 |---|---|---|---|---|
 | `sta2classic`, `native` | yes | from `cfgTACTICAL_WHERE_MODE` | yes | yes |
 | `fo3`, `fleetops4`, `fo4` | unless `DISABLE_HEIGHT_CHANGE = 1` | from `cfgTACTICAL_WHERE_MODE` | yes | unless `DISABLE_HEIGHT_CHANGE = 1` |
-| `sta1classic` | no | midway between `SHIP_COMBAT_FLOOR` and `SHIP_COMBAT_CEILING` | no | no |
+| `sta1classic` | no | midway between `SHIP_COMBAT_FLOOR` and `SHIP_COMBAT_CEILING` | yes | no |
+
+Every profile draws the order ring.
 
 Where the gesture is off, Shift still queues moves.
 
 ## Config entries (`RTS_CFG.h`)
 
-`cfgTACTICAL_WHERE_MODE`, `DISABLE_HEIGHT_CHANGE` and `GRID_FX_MAX_SIZE`
+`cfgTACTICAL_WHERE_MODE`, `DISABLE_HEIGHT_CHANGE` and the `GRID_FX_` entries
 change only how the client places and marks the order point. They are not in
 the rules digest, so players with different values can still play together.
 `SHIP_COMBAT_FLOOR` and `SHIP_COMBAT_CEILING` are also rules of the combat
@@ -76,7 +87,14 @@ space and stay in the digest.
 | `cfgTACTICAL_WHERE_MODE` | Height of the plane while the point is not lifted. `1`: the camera's look-at height. `2`: the selection's current average height. `3` (the default when absent): a height kept until the selection changes, then the selection's average destination height. Any other value: the zero plane |
 | `DISABLE_HEIGHT_CHANGE` | Read in the Fleet Operations profiles only. `1` turns off the gesture and the posts. The default is `0` |
 | `SHIP_COMBAT_FLOOR`, `SHIP_COMBAT_CEILING` | The lowest and highest height of a lifted point. Their midpoint is the height of minimap orders other than a warp move, and the Armada I plane |
-| `GRID_FX_MAX_SIZE` | Size of the square: a quarter of the value on each side of the point |
+| `GRID_FX_MAX_SIZE` | Size of the square: a quarter of the value on each side of the point. Also the order ring's first size, from its centre to a corner |
+| `GRID_FX_MIN_SIZE` | The order ring disappears once it is smaller than this |
+| `GRID_FX_GROWTH_RATE` | The ring's size is multiplied by this at each step. Only a value between 0 and 1 is taken, so the ring always shrinks |
+| `GRID_FX_GROWTH_INTERVAL` | Seconds of real time between two steps. A value below a thirtieth of a second counts as a thirtieth: the original games take at most one step per drawn frame, and STA64 takes 30 steps a second for that at any frame rate |
+| `GRID_FX_ROTATION_SPEED` | The ring's turn in radians at its first size. The turn gets smaller as the ring shrinks |
+
+An entry the header leaves out takes the value built into the original
+games, which is the same in all of them.
 
 On the minimap, a warp move takes the order point's current height, and every
 other minimap order goes to the midpoint of the combat floor and ceiling.

@@ -245,7 +245,7 @@ fn a_travelling_craft_is_pinned_in_the_whole_state_digest() {
     run(&mut sim, a, b);
     assert_eq!(sim.digest(), PINNED_TRAVEL_DIGEST, "{:#x}", sim.digest());
 }
-const PINNED_TRAVEL_DIGEST: u64 = 0x1b41_a447_a495_eceb;
+const PINNED_TRAVEL_DIGEST: u64 = 0xb9be_19cf_9b78_da80;
 
 #[test]
 fn the_same_run_gives_the_same_digest() {

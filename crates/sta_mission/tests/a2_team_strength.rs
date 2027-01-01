@@ -63,6 +63,27 @@ Mission.rules[#Mission.rules + 1] = { name = 'TimeGatedRule', action = 'gated', 
     format!("{head}{PRELUDE}\n{body}\n{ENGINE}\n")
 }
 
+/// An array slot the script never set reaches a call as nil, where the engine reads the null
+/// handle: the call answers for no object, and the mission goes on.
+#[test]
+fn a_nil_handle_is_the_null_handle() {
+    let src = mission().replacen("Mission.gated = 0\n", "Mission.gated = 0\nMission.ask = function(...) return A(...) end\n", 1);
+    let rt = runtime_of(&src);
+    let ask = |args: &str| rt.eval::<f64>(&format!("local v = Mission_.ask({args}) return v == false and 0 or v")).unwrap();
+    assert_eq!(ask("'GetCrew', nil"), ask("'GetCrew', 0"), "the call's own answer for no object");
+    assert_eq!(ask("'GetCrew', nil"), -1.0);
+    assert_eq!(ask("'IsAlive', nil"), 0.0);
+    rt.eval::<()>("Mission_.ask('SetSpecialEnergy', nil, 5)").unwrap();
+    assert!(!rt.eval::<bool>("return Mission_.callFailed").unwrap());
+    assert!(rt.eval::<bool>("return next(Mission_.failed) == nil").unwrap());
+    // Each answer for no object is counted, so a report still shows the unset handle.
+    assert_eq!(rt.eval::<i64>("return Mission_.invalid.GetCrew").unwrap(), 2);
+    assert_eq!(rt.eval::<i64>("return Mission_.invalid.SetSpecialEnergy").unwrap(), 1);
+    // A wrong argument that is not nil still fails.
+    rt.eval::<()>("Mission_.ask('GetCrew', 'x')").unwrap();
+    assert!(rt.eval::<bool>("return Mission_.callFailed").unwrap());
+}
+
 fn unit(id: u32, owner: PlayerId, now: i32, max: i32, dying: bool) -> UnitView {
     UnitView {
         id: EntityId(id),
@@ -164,6 +185,36 @@ fn the_sum_is_the_max_hull_of_the_teams_craft_every_20_seconds_of_game_time() {
     let none: Vec<UnitView> = Vec::new();
     run(&mut rt, 2 * period + 1, 3 * period + 1, &|t| if t < 3 * period { units.clone() } else { none.clone() });
     assert_eq!((value(&rt, 1), value(&rt, 2)), (0.0, 0.0));
+}
+
+/// `moons_team_N` counts the resource objects a team owns, on the strengths' cycle; an Armada I
+/// mission's are not fed.
+#[test]
+fn the_moon_variables_count_the_teams_resource_objects() {
+    let period = 20 * sta_core::TICK_HZ as u64;
+    let mut content = sta_content::ContentDb::builder();
+    let mut node = sta_content::UnitDef::new("fx_node", "planet");
+    node.resource = Some(0);
+    content = content.unit(node).unit(sta_content::UnitDef::new("fx_boat", "craft"));
+    let db = std::sync::Arc::new(content.build().unwrap());
+    let moon = |id, owner| UnitView { def: db.key("fx_node").unwrap(), ..unit(id, owner, 1, 1, false) };
+    let ship = |id, owner| UnitView { def: db.key("fx_boat").unwrap(), ..unit(id, owner, 1, 1, false) };
+    let bind = "for n = 1, 8 do BindVar('p_strength_team_' .. n, 'hot_float', EngineVar('strength_team_' .. n, 'hot_float')) end\n";
+    for (game, want) in [("", [2i64, 0]), (" game = 'a1',", [-1, -1])] {
+        let src = mission_of(game).replacen(bind, &format!("{bind}for n = 1, 2 do BindVar('p_moons_team_' .. n, 'hot_int', EngineVar('moons_team_' .. n, 'hot_int')) end\n"), 1);
+        let cfg = MissionConfig { player_numbering: PlayerNumbering::ArmadaTeams, content: Some(db.clone()), ..MissionConfig::default() };
+        let mut rt = MissionRuntime::from_source_with("missions/T.lua", &src, 1, cfg);
+        let count = |rt: &MissionRuntime| [1, 2].map(|n| rt.eval::<i64>(&format!("return Mission_.vars.p_moons_team_{n}.value")).unwrap());
+        assert_eq!(count(&rt), [-1, -1], "the engine's start value");
+        let units = vec![moon(1, seat(1)), moon(2, seat(1)), ship(3, seat(2)), moon(4, sta_sim::world::NEUTRAL)];
+        run(&mut rt, 0, 1, &|_| units.clone());
+        assert_eq!(count(&rt), want, "{game}");
+        // A moon that is gone leaves the count at the next recount.
+        run(&mut rt, 1, period, &|_| units[1..].to_vec());
+        assert_eq!(count(&rt), want, "{game}");
+        run(&mut rt, period, period + 1, &|_| units[1..].to_vec());
+        assert_eq!(count(&rt)[0], want[0].min(1), "{game}");
+    }
 }
 
 #[test]

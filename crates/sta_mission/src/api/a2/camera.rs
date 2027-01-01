@@ -479,18 +479,19 @@ fn call_mission_objects(ctx: &Shared, method: &str, forced: Option<bool>) {
 /// MMM's `Camera` singleton: `Camera:center(Vector | entity | path, index)` moves the strategy
 /// camera there (mostly at a mission's start and after a cineractive); `Camera.target = v` is
 /// `Camera:center(v)`, as the loader's property setter is (read from the loader source).
-/// `Camera.target` reads the place a Vector last centred it on, or nil before any: the live
-/// camera is each client's own, which lockstep mission Lua cannot read (ruling Q9).
+/// `Camera.target` reads the place the script last centred it on, whether by a point, an entity or
+/// a path point (the engine has one camera interest, which all three move; read from the loader
+/// source, static), or nil before any: the live camera is each client's own, which lockstep mission
+/// Lua cannot read (ruling Q9). An entity counts where it stood at the call.
 struct Camera {
     ctx: Shared,
-    last: std::cell::Cell<Option<[f64; 3]>>,
 }
 
 impl Camera {
     /// Centre on the place `t` and remember it as `target`.
     fn center_on(&self, t: &mlua::Table) -> mlua::Result<()> {
         let p = position(t)?;
-        self.last.set(Some([f64::from(p.x.to_f32()), f64::from(p.y.to_f32()), f64::from(p.z.to_f32())]));
+        self.ctx.borrow_mut().camera.note_centred(crate::api::pos_f64(p));
         camera_intent::submit(&mut self.ctx.borrow_mut(), Intent::Call { name: "Camera.center", args: vec![ArgRef::Ready(Arg::Position(p))] })
             .map_err(mlua::Error::runtime)
     }
@@ -499,7 +500,8 @@ impl Camera {
 impl UserData for Camera {
     fn add_fields<F: UserDataFields<Self>>(f: &mut F) {
         f.add_field_method_get("target", |lua, c| {
-            let Some([x, y, z]) = c.last.get() else { return Ok(Value::Nil) };
+            let centred = c.ctx.borrow().camera.centred();
+            let Some([x, y, z]) = centred else { return Ok(Value::Nil) };
             Ok(Value::Table(crate::api::vector(lua, (x, y, z))?))
         });
         f.add_field_method_set("target", |_, c, value: Value| {
@@ -528,13 +530,20 @@ impl UserData for Camera {
                         Value::Number(n) if n.fract() == 0.0 && (0.0..=f64::from(i32::MAX)).contains(n) => *n as i64,
                         _ => return Err(mlua::Error::runtime("Camera:center requires a nonnegative path point index")),
                     };
+                    camera_intent::note_centred_on_path(&mut c.ctx.borrow_mut(), &name, index);
                     return super::native_camera::submit(&c.ctx, "CenterCamera", vec![Arg::Text(name), Arg::Int(index)]);
                 }
                 _ => return Err(mlua::Error::runtime("Camera:center takes one Vector or entity, or a Path and a point index")),
             };
             let arg = match first {
                 Value::Table(t) => return c.center_on(t),
-                Value::UserData(u) if u.is::<Entity>() => ArgRef::Spot(spot(first)?),
+                Value::UserData(u) if u.is::<Entity>() => {
+                    let spot = spot(first)?;
+                    if let Some(place) = crate::api::point_of(&c.ctx, first) {
+                        c.ctx.borrow_mut().camera.note_centred(place);
+                    }
+                    ArgRef::Spot(spot)
+                }
                 _ => {
                     c.ctx.borrow_mut().unsupported("Camera:center(nil)");
                     return Ok(());
@@ -558,7 +567,7 @@ impl UserData for Camera {
 }
 
 pub(super) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
-    lua.globals().raw_set("Camera", lua.create_userdata(Camera { ctx: ctx.clone(), last: Default::default() })?)?;
+    lua.globals().raw_set("Camera", lua.create_userdata(Camera { ctx: ctx.clone() })?)?;
     lua.globals().raw_set(
         "Cineractive",
         lua.create_userdata(Cineractive {
@@ -935,6 +944,34 @@ mod tests {
         assert!(matches!(&p[1], Presentation::Call { name, args } if name == "Camera.center" && matches!(args[..], [Arg::Position(_)])));
         assert!(rt.eval::<()>("Camera.target = 5").is_err());
         assert!(rt.eval::<()>("Camera:center(Path('made_up_path'), -1)").is_err());
+    }
+
+    #[test]
+    fn camera_target_reads_the_last_place_whatever_named_it() {
+        let db = std::sync::Arc::new(sta_content::fake::db());
+        let ship = sta_sim::world::Entity::from_def(
+            db.unit(db.key("fx_cruiser").unwrap()).unwrap(),
+            db.features(),
+            sta_core::PlayerId(0),
+            crate::api::to_vec3(30.0, 0.0, 40.0),
+            (Fixed::ZERO, Fixed::ONE),
+        );
+        let mut unit = ship.view();
+        unit.id = sta_core::EntityId(1);
+        let cfg = crate::api::MissionConfig {
+            view: Some(sta_sim::WorldView { units: vec![unit], ..Default::default() }),
+            content: Some(db),
+            paths: vec![("Lane".into(), vec![[1.0, 0.0, 2.0], [3.0, 0.0, 4.0]])],
+            ..Default::default()
+        };
+        let rt = MissionRuntime::from_source_with("T.lua", "", 1, cfg);
+        rt.eval::<()>("function at() return Camera.target.x .. ' ' .. Camera.target.z end").unwrap();
+        let at = |call: &str| rt.eval::<String>(&format!("{call}; return at()")).unwrap();
+        assert_eq!(at("Camera:center(EntityFinder():findOne())"), "30.0 40.0");
+        assert_eq!(at("Camera:center(Path('Lane'), 1)"), "3.0 4.0");
+        assert_eq!(at("Camera:center(Path('Lane'), 9)"), "3.0 4.0", "no such point: the camera stays");
+        assert_eq!(at("A2.CenterCamera(1)"), "30.0 40.0", "the same camera");
+        assert_eq!(at("A2.CenterCamera('Lane', 0)"), "1.0 2.0");
     }
 
     #[test]

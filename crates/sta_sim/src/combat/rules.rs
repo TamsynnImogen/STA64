@@ -39,6 +39,17 @@ pub(crate) fn ultritium_ball_fires(profile: Profile) -> bool {
     }
 }
 
+/// Whether the level of a single-player campaign mission scales the damage the human player's units take
+/// ([`super::difficulty`]).
+pub(crate) fn campaign_level_scales_damage(profile: Profile) -> bool {
+    match profile {
+        // S; the Fleet Operations hooks and Roots keep the routine.
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // ours, not chosen
+        Profile::Native => false,
+    }
+}
+
 /// Whether a regular shot needs and takes special energy from its owner's pool
 /// ([`sta_content::WeaponDef::shot_energy`]).
 pub(crate) fn shots_cost_energy(profile: Profile) -> bool {
@@ -143,7 +154,7 @@ pub(crate) fn cannon_counts_a_changing_cloak(profile: Profile) -> bool {
 /// A craft or station that cannot die (`CraftCannotDie`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CannotDieRules {
-    /// Its hull stays at a tenth of the maximum; else at one point.
+    /// Its hull stays at a tenth of the maximum, and any hull damage lifts a lower one there; else at one point.
     pub keeps_a_tenth_of_its_hull: bool,
     /// Hits and a script's system damage pass its engines over, unless it may become derelict.
     pub engines_take_no_damage: bool,
@@ -173,6 +184,19 @@ impl CannotDieRules {
                 engines_ignore_timed_effects: false,
             },
         }
+    }
+}
+
+/// Whether a hit on a craft with shield sectors of its own that comes from no known side (a blast, a shot whose shooter
+/// is gone) is taken from the whole charge, so that every sector loses its share; else from the sector it lands on.
+pub(crate) fn an_unplaced_hit_drains_every_sector(profile: Profile) -> bool {
+    match profile {
+        // Read from the source of the extension that adds the sectors, static.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // The extension does not run there.
+        Profile::Sta1Classic => false,
+        // ours
+        Profile::Native => false,
     }
 }
 
@@ -424,6 +448,17 @@ impl IdleFire {
     }
 }
 
+/// Whether a craft that still closes in to use an ordered special fires its regular weapons at its own best target
+/// instead of the special's.
+pub(crate) fn closing_in_for_a_special_fires_at_the_own_pick(profile: Profile) -> bool {
+    match profile {
+        Profile::Fo4 => true, // S
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => false, // S
+        Profile::Sta1Classic => false, // ?; not asked there
+        Profile::Native => false, // ours
+    }
+}
+
 /// Whether a unit remembers one fire target, as long as it could still pick it. Return fire and the guards read it; the
 /// unit's other weapons may fire elsewhere.
 pub(crate) fn a_unit_remembers_its_fire_target(profile: Profile) -> bool {
@@ -532,6 +567,44 @@ impl Transporter {
             Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::UnitAndRace,
             Profile::Native => Self::UnitAndRace, // ours; reached only where a mod switches `crew_loss_on_hit` on
         }
+    }
+}
+
+/// How the transport attack goes: an attack that boards its target as soon as that can be boarded
+/// ([`super::boarding`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TransportAttack {
+    /// Only a class with `ASSAULT` takes the order.
+    pub order_needs_assault: bool,
+    /// A plain attack order of a human's craft with `ASSAULT` becomes one, unless its special weapon autonomy is low.
+    pub humans_convert: bool,
+    /// One of a computer's craft becomes one at low special weapon autonomy too, and not only above it.
+    pub computers_convert_at_low: bool,
+    /// Whether the crews are compared before a boarding: a computer boards a crew of under half its own maximum only,
+    /// a human's craft that chose the target itself one of under its whole maximum.
+    pub compares_crews: bool,
+}
+
+impl TransportAttack {
+    /// `None` for a game without a transport attack.
+    pub(crate) fn of(profile: Profile) -> Option<Self> {
+        match profile {
+            // S
+            Profile::Sta2Classic => Some(Self { order_needs_assault: true, humans_convert: true, computers_convert_at_low: true, compares_crews: false }),
+            // S: the executable's conversion, the hooks' comparison.
+            Profile::Fo3 | Profile::FleetOps4 => Some(Self { order_needs_assault: true, humans_convert: true, computers_convert_at_low: true, compares_crews: true }),
+            // S
+            Profile::Fo4 => Some(Self { order_needs_assault: false, humans_convert: false, computers_convert_at_low: false, compares_crews: true }),
+            // S: it has no such command.
+            Profile::Sta1Classic => None,
+            // ours, not chosen
+            Profile::Native => None,
+        }
+    }
+
+    /// Whether a plain attack order of a craft with `ASSAULT` becomes a transport attack.
+    pub(crate) fn converts(&self, computer: bool, special_autonomy: u8) -> bool {
+        if computer { self.computers_convert_at_low || special_autonomy > 0 } else { self.humans_convert && special_autonomy > 0 }
     }
 }
 

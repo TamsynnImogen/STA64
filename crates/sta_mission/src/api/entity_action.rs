@@ -55,6 +55,8 @@ pub(crate) enum EntityAction {
     Cloak(bool),
     /// `immediateCloak()`: straight to fully cloaked (`Edit::ImmediateCloak`).
     ImmediateCloak,
+    /// `addWeapon(name)`: the weapon class (`Edit::AddWeapon`).
+    AddWeapon(sta_core::ContentKey),
     /// `explode()`: destroyed at once, with its explosion (`Edit::Kill`).
     Explode,
     ForceOntoMap(bool),
@@ -190,6 +192,7 @@ impl EntityAction {
             | Self::Invincible(_)
             | Self::Cloak(_)
             | Self::ImmediateCloak
+            | Self::AddWeapon(_)
             | Self::Explode
             | Self::ForceOntoMap(_)
             | Self::PerceivedTeam(_)

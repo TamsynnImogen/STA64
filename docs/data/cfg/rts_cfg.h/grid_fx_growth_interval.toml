@@ -1,0 +1,5 @@
+file = "RTS_CFG.h"
+entry = "GRID_FX_GROWTH_INTERVAL"
+status = "yes"
+note = "Seconds of real time between two steps of the order ring, where longer than a thirtieth of a second; an absent entry takes the executables' own default. The originals step once per drawn frame at most; STA64 steps by time, an accepted difference (docs/DIFFERENCES.md, Menus and HUD)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

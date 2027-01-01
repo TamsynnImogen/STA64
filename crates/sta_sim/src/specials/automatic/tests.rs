@@ -5,7 +5,7 @@ use sta_core::{TeamId, Vec3};
 
 use super::*;
 use crate::command::{AutonomyKind, AutonomyLevel, Command, CommandKind, Edit, Order};
-use crate::setup::{GameOptions, PlayerSetup};
+use crate::setup::{Control, GameOptions, PlayerSetup};
 use crate::{SimEvent, TickOutput, WorldSource};
 
 fn scene(profile: Profile, control: Control, bypass: bool) -> (Sim, Arc<ContentDb>, [EntityId; 2], EntityId) {
@@ -270,6 +270,32 @@ fn native_difficulty_scales_the_team_timer() {
         assert_eq!(team.ready_after, until);
         assert_eq!(sim.autonomy.levels(sim.units.iter().next().unwrap().id)[1], 2);
     }
+}
+
+/// A campaign mission's level times every seat's wait, whoever plays it; the header's factors count, and a fixed level
+/// of a start location outside a campaign.
+#[test]
+fn a_campaign_missions_level_scales_every_teams_timer() {
+    let seat = |id, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
+    let ready = |header: &str, level, start_levels: Vec<(u8, AiDifficulty)>, control: Control| {
+        let (rules, warnings) = sta_content::Rules::from_header(header);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let content = Arc::new(ContentDb::builder().profile(Profile::Sta2Classic).build().unwrap().with_rules(rules));
+        let teams = Teams::from_setup(&GameSetup {
+            seed: 1, map: Arc::new(MapDef { start_levels, ..MapDef::empty() }), content,
+            players: vec![seat(0, Control::Human), seat(1, control)],
+            options: GameOptions { campaign_difficulty: level, ..GameOptions::default() },
+        });
+        [0, 1].map(|id| teams.get(PlayerId(id)).ready_after)
+    };
+    let hard_ai = || Control::Ai("skirmish_hard".into());
+    assert_eq!(ready("", Some(Difficulty::Easy), vec![], hard_ai()), [300, 300], "the mission's level, not the team's");
+    assert_eq!(ready("", Some(Difficulty::Hardcore), vec![], Control::Idle), [37, 37]);
+    assert_eq!(ready("", None, vec![], hard_ai()), [150, 37], "a skirmish: the team's own");
+    assert_eq!(ready("", None, vec![(1, AiDifficulty::Easy)], Control::Idle), [150, 300]);
+    let header = "float DEFAULT_SPECIAL_WEAPON_FIRE_MODIFIER = 3.0;\nfloat HARD_SPECIAL_WEAPON_FIRE_MODIFIER = 1.0;\n";
+    assert_eq!(ready(header, Some(Difficulty::Normal), vec![], Control::Idle), [450, 450]);
+    assert_eq!(ready(header, None, vec![], hard_ai()), [450, 150]);
 }
 
 /// `combat::invalid_target`: the enemy picks of an automatic special pass over a target marked
@@ -1328,6 +1354,21 @@ fn an_idle_computer_station_chooses_a_special_whatever_its_autonomy() {
     }
 }
 
+/// Armada II family: the idle routine of a computer player's station does not ask whether the station is special
+/// forces either. One with an attack under way keeps the autonomy test.
+#[test]
+fn an_idle_computer_station_chooses_a_special_though_it_is_special_forces() {
+    for profile in ARMADA_TWO {
+        let (mut sim, _, casters, foe) = computer_stations(profile, "sensor");
+        for id in casters {
+            sim.switches.edit(id, |s| s.special_forces = true);
+        }
+        sim.autonomy.set_for_test(casters[0], [0, 0]);
+        sim.weapons.set_attack(casters[0], foe);
+        assert_eq!(casts(&sim.step(&[])), [casters[1]], "{profile:?}");
+    }
+}
+
 /// Armada II family: a special at an enemy has no score with the enemy's centre beyond its `range`, though its shot
 /// would reach the hull.
 #[test]
@@ -1473,7 +1514,7 @@ fn the_quantum_effect_and_the_drones_have_scores_of_their_own() {
         let score = score_of(&sim, &db, caster);
         assert!(score >= Fixed::from_f64(0.7499) && score <= Fixed::ONE, "{profile:?}: {score:?}");
 
-        let drones = stock(StockSpecial::Drones { damage: Fixed::ONE });
+        let drones = stock(StockSpecial::Drones);
         let (mut sim, db, [caster, _], foe) = scene_with_effect(profile, Control::Ai("skirmish".into()), true, drones, A2Target::Entity);
         sim.units.get_mut(foe).unwrap().shields.now[0] = Fixed::from_int(500);
         assert!(close(score_of(&sim, &db, caster), 0.5), "{profile:?}: half its shields");

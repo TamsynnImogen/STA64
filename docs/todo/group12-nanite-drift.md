@@ -3,7 +3,6 @@
 ## Needs your check
 
 - [x] Bench (#1772): the original steps once per simulation tick, by whole pixels in the HUD's layout space, with no time scaling and no steps while paused; STA64 does the same (measured).
-- [ ] Stock Armada II: only these parts drift: cinematic view, minimap, ship display, command palette, button panel, resource panel and replay panel. The communication, objectives, message and pause windows stay (read from the executable, static). STA64 moves every visible panel of the cfg.
 
 ## Follow-ups
 

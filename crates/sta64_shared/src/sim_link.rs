@@ -239,6 +239,12 @@ impl SimLink {
         self
     }
 
+    /// Seats one more computer player while the match runs (a networked host's computer that
+    /// plays on for a player who left): it thinks from the next tick on, like the others.
+    pub fn add_controller(&mut self, controller: Box<dyn Controller>) {
+        self.controllers.get().push(controller);
+    }
+
     pub fn with_mission_journal(mut self, mission: bool) -> Self {
         self.mission_journal = mission;
         self
@@ -275,6 +281,11 @@ impl SimLink {
     /// The view after the last tick, as the client draws it (every unit shown while the fog is lifted).
     pub fn curr(&self) -> &Arc<WorldView> {
         self.lifted.as_ref().map_or(&self.curr, |l| &l.1)
+    }
+
+    /// Whether a mission script had the world paused in the last tick: the tick went on, the game clock did not.
+    pub fn script_paused(&self) -> bool {
+        self.curr.tick > self.prev.tick && self.curr.clock == self.prev.clock
     }
 
     /// The sim's own view after the last tick, whatever the client shows: what captures, replays and
