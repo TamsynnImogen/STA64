@@ -73,6 +73,10 @@ impl SkipKeys {
         applies.then(|| self.colours.get(&picture_key(name)).copied()).flatten()
     }
 
+    /// Whether a table puts the picture `name` under a colour at all, whatever its file is.
+    pub fn names(&self, name: &str) -> bool {
+        self.colours.contains_key(&picture_key(name))
+    }
 }
 
 impl WorldSkip {

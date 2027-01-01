@@ -155,7 +155,7 @@ fn spawn_group(commands: &mut Commands, host: Entity, partial: bool) -> Entity {
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn attach(
-    ctx: &mut SpawnCtx, models: &mut UnitModels, vfs: &sta_vfs::Vfs, odf: &sta_odf::Odf,
+    ctx: &mut SpawnCtx, models: &mut UnitModels, vfs: &sta_vfs::Vfs, odf: &sta_odf::Odf, profile: sta_content::Profile,
     host_model: &Model, stats: &model_scene::SpawnStats, host: Entity, id: EntityId, partial: bool,
 ) {
     let mut remaining = 1024;
@@ -181,7 +181,7 @@ pub(super) fn attach(
         let Some((path, model)) = models.for_deployment(vfs, &route.model) else { continue };
         let points = ["Hardpoint", "Interaction"].map(|suffix| {
             odf.list(&format!("{key}{suffix}")).into_iter().filter_map(|name| {
-                let i = host_model.nodes.iter().position(|n| n.name.eq_ignore_ascii_case(name.trim_matches('"')))?;
+                let i = crate::render::named_node::index(profile, &host_model.nodes, name.trim_matches('"'))?;
                 let entity = stats.nodes.get(i).copied().flatten()?;
                 let local = model_scene::to_bevy(&host_model.model_transform(i)).translation * host_scale;
                 Some(Point { entity, local: Some(local), reserved: 0 })

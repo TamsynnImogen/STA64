@@ -173,16 +173,26 @@ impl Loader<'_> {
     /// The picture of a sprite under `@skip`, drawn with `blend`: the texels of the colour clear and black, then the
     /// blend's fixed alpha as [`Self::sprite`] has it. The outer `None`: no colour applies to this picture.
     fn keyed_sprite(&mut self, name: &str, blend: SpriteBlend) -> Option<Option<Handle<Image>>> {
-        if self.skip_keys().colours.is_empty() {
+        // Most pictures stand under no colour: no file is looked for.
+        if !self.skip_keys().names(name) {
             return None;
         }
-        let (path, fmt) = sta_assets::find_texture_variant(self.vfs, name, false)?;
-        let keys = self.skip_keys();
-        let (rule, colour) = (keys.rule, keys.colour(name, fmt == Fmt::Dds)?);
         let key = format!("k:{:?}:{}", blend.fixed_alpha(), name.to_ascii_lowercase());
+        // A picture that could not be keyed is remembered too, so its file is read and reported once.
+        let miss = format!("kx:{}", name.to_ascii_lowercase());
         if let Some(h) = self.cache.map.get(&key) {
             return Some(h.clone());
         }
+        if self.cache.map.contains_key(&miss) {
+            return None;
+        }
+        let found = sta_assets::find_texture_variant(self.vfs, name, false);
+        let keys = self.skip_keys();
+        let Some(((path, fmt), colour)) = found.and_then(|(path, fmt)| Some(((path, fmt), keys.colour(name, fmt == Fmt::Dds)?))) else {
+            self.cache.map.insert(miss, None);
+            return None;
+        };
+        let rule = keys.rule;
         let image = sta_assets::decode_rgba(self.vfs, &path, fmt)
             .map_err(|e| warn!("{path}: a sprite under @skip is drawn with that colour: {e}"))
             .ok()
@@ -195,6 +205,7 @@ impl Loader<'_> {
             });
         let Some(image) = image else {
             // A file the CPU cannot decode (KTX2, PNG): the picture as it is.
+            self.cache.map.insert(miss, None);
             return None;
         };
         let handle = self.keep(image);

@@ -699,13 +699,14 @@ fn spawn_mesh(
         // picture that is not there leaves the first (Armada II family: read from the executable, static).
         // An additive group adds its picture's light at full strength, whatever the picture's alpha (the blend is one
         // and one in every game: read from the executables, static). A hull part's shader leaves the alpha out; a
-        // sky's part is drawn by Bevy's additive material, which multiplies by it, so it takes a copy with full alpha.
-        let sky_light = ctx.unlit
+        // part of a model drawn unlit (a sky, an effect's field model) is drawn by Bevy's additive material, which
+        // multiplies by it, so it takes a copy with full alpha.
+        let unlit_add = ctx.unlit
             && native.is_none()
             && model.format == sta_assets::model::SourceFormat::Sod
             && crate::render::materials::lookup(drawn_blend(group, glow_mesh)).alpha_mode == AlphaMode::Add;
         let first = |ctx: &mut SpawnCtx, name: &str| {
-            if sky_light { ctx.textures.sprite(name, sta_assets::spr_anim::SpriteBlend::Add) } else { ctx.textures.colour(name, false) }
+            if unlit_add { ctx.textures.sprite(name, sta_assets::spr_anim::SpriteBlend::Add) } else { ctx.textures.colour(name, false) }
         };
         let diffuse = maps.diffuse.as_deref().and_then(|n| match rules.second_picture(maps.alternate.as_deref(), ctx.borg) {
             rules::SecondPicture::Named(own) => ctx.textures.colour(own, false).or_else(|| ctx.textures.colour(n, false)),

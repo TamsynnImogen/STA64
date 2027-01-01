@@ -82,13 +82,13 @@ fn forget(mut timers: ResMut<RepairSparkTimers>) {
 }
 
 /// The model node of unit `root` named `name`, if its model has it.
-fn find_node(root: Entity, name: &str, children: &Query<&Children>, names: &Query<&Name>) -> Option<Entity> {
-    children.iter_descendants(root).find(|e| names.get(*e).is_ok_and(|n| n.as_str().eq_ignore_ascii_case(name.trim())))
+fn find_node(profile: sta_content::Profile, root: Entity, name: &str, children: &Query<&Children>, names: &Query<(&Name, Option<&crate::render::appearance::ModelNode>)>) -> Option<Entity> {
+    crate::render::named_node::find(Some(profile), root, name.trim(), children, names)
 }
 
 /// The nodes of system `n`'s target hardpoints that the model under `root` has, in the order the ODF lists them.
-fn system_nodes(def: &UnitDef, n: usize, root: Entity, children: &Query<&Children>, names: &Query<&Name>) -> Vec<Entity> {
-    def.stats.system_target_hardpoints[n].iter().filter(|s| !s.trim().is_empty()).filter_map(|s| find_node(root, s, children, names)).collect()
+fn system_nodes(profile: sta_content::Profile, def: &UnitDef, n: usize, root: Entity, children: &Query<&Children>, names: &Query<(&Name, Option<&crate::render::appearance::ModelNode>)>) -> Vec<Entity> {
+    def.stats.system_target_hardpoints[n].iter().filter(|s| !s.trim().is_empty()).filter_map(|s| find_node(profile, root, s, children, names)).collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -102,7 +102,7 @@ fn emit_repair_sparks(
     ents: Option<Res<SimEntities>>,
     radii: Query<(&SelectRadius, Option<&super::impacts::ShieldHull>)>,
     children: Query<&Children>,
-    names: Query<&Name>,
+    names: Query<(&Name, Option<&crate::render::appearance::ModelNode>)>,
     mut timers: ResMut<RepairSparkTimers>,
     mut logged: Local<bool>,
 ) {
@@ -124,7 +124,7 @@ fn emit_repair_sparks(
                 continue;
             }
             let Some(root) = ents.as_ref().and_then(|m| m.0.get(&id)).copied() else { continue };
-            let nodes = system_nodes(def, n, root, &children, &names);
+            let nodes = system_nodes(content.0.profile(), def, n, root, &children, &names);
             if nodes.is_empty() {
                 continue;
             }

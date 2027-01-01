@@ -1000,7 +1000,7 @@ pub fn attach_models(
             continue;
         }
         if let Some(unit) = sim && def.latinum_freighter.is_some() {
-            super::particles::attach_latinum_spray(ctx.commands, ctx.sprites, unit.0, &def.raw, &model.nodes, &stats.nodes);
+            super::particles::attach_latinum_spray(ctx.commands, ctx.sprites, unit.0, &def.raw, content.0.profile(), &model.nodes, &stats.nodes);
         }
         if (!partial || sim.is_some()) && let Some(overlay) = def.overlay_model.as_deref()
             && let Some(CachedUnitModel { model, path, .. }) = models.get(&vfs.0, overlay)
@@ -1030,7 +1030,7 @@ pub fn attach_models(
         if let Some(unit) = sim
             && content.0.profile() != sta_content::Profile::Sta1Classic
         {
-            swarm::attach(&mut ctx, &mut models, &vfs.0, &def.raw, &model, &stats, e, unit.0, partial);
+            swarm::attach(&mut ctx, &mut models, &vfs.0, &def.raw, content.0.profile(), &model, &stats, e, unit.0, partial);
         }
         let policy = models.appearance.entry(need.0).or_insert_with(|| {
             crate::render::appearance::ModelInstance::new(need.0, model.clone(), model_scale, def).policy

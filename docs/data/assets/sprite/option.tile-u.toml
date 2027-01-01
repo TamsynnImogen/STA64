@@ -4,6 +4,6 @@ code = ["crates/sta64_render/src/render/fx/stock_shots.rs"]
 
 [support]
 status = { A2 = "partial", FO3 = "yes", FO4 = "yes", Roots = "partial" }
-note = "Beams repeat once per width of the rectangle, in world units, as in the original. The original repeats the whole picture, STA64 the rectangle; they are the same where the rectangle spans the picture, as on every installed beam of Fleet Operations 3 and 4: an accepted difference there (docs/DIFFERENCES.md). An installed beam of Armada II, and one that comes with Roots, has a narrower rectangle (todo)."
+note = "Beams repeat once per width of the rectangle, in world units, as in the original. The original repeats the whole picture, STA64 the rectangle; they are the same where the rectangle spans the picture, as on every installed beam of Fleet Operations 3 and 4: an accepted difference there (docs/DIFFERENCES.md). Installed files of Armada II and of Roots reach it with a narrower rectangle (todo)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -38,6 +38,7 @@ pub struct StockShots<'w, 's> {
     map_teams: Option<Res<'w, crate::shared::team_colours::MapTeamColours>>,
     children: Query<'w, 's, &'static Children>,
     named: Query<'w, 's, (&'static Name, &'static GlobalTransform)>,
+    model_nodes: Query<'w, 's, &'static crate::render::appearance::ModelNode>,
     transforms: Query<'w, 's, &'static GlobalTransform>,
     geometry: Query<'w, 's, (Option<&'static SelectRadius>, Option<&'static ShieldHull>)>,
     drawn: Query<'w, 's, &'static crate::render::units::DrawnScale>,
@@ -79,7 +80,9 @@ impl StockShots<'_, '_> {
     /// The entity of node `node` in unit `unit`'s posed model.
     pub(in crate::render::fx) fn find_node(&self, unit: EntityId, node: &str) -> Option<Entity> {
         let root = *self.ents.as_ref()?.0.get(&unit)?;
-        self.children.iter_descendants(root).find(|e| self.named.get(*e).is_ok_and(|(name, _)| name.as_str().eq_ignore_ascii_case(node)))
+        let profile = self.content.as_ref().map(|c| c.0.profile());
+        let found = self.children.iter_descendants(root).filter(|e| self.named.get(*e).is_ok_and(|(name, _)| name.as_str().eq_ignore_ascii_case(node)));
+        crate::render::named_node::pick(profile, found.map(|e| (e, self.model_nodes.get(e).ok().copied())))
     }
 
     /// Where a node found by [`Self::find_node`] is now, from the unit's own origin (render space).
