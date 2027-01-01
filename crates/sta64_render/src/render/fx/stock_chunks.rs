@@ -79,7 +79,7 @@ use sta_sim::{EntityId, Removal, SimEvent, TICK_HZ};
 use crate::app::GameSet;
 use crate::clock::AnimClock;
 use crate::render::construction::ConstructionPart;
-use crate::render::hulls::{HullPart, HullSource, HullTriangle, HullTriangles};
+use crate::render::hulls::{HullPart, HullSource, HullTriangle, HullTriangles, HullView, loose_material};
 use crate::render::profile::{Effect, ProfileEffects, RenderProfile};
 use crate::sim_link::{ContentRes, SimEntities, SimLink, SimMsg};
 
@@ -414,9 +414,11 @@ fn spawn_pieces(
     link: Option<Res<SimLink>>,
     children: Query<&Children>,
     unfinished: Query<(), With<ConstructionPart>>,
-    parts: Query<(&HullTriangles, &GlobalTransform, Option<&HullSource>, Option<&MeshMaterial3d<StandardMaterial>>, Option<&InheritedVisibility>), With<HullPart>>,
+    parts: Query<(&HullPart, &HullTriangles, &GlobalTransform, Option<&HullSource>, Option<&MeshMaterial3d<StandardMaterial>>, Option<&InheritedVisibility>)>,
     live: Query<(Entity, &HullPiece)>,
     meshes: Option<ResMut<Assets<Mesh>>>,
+    view: Option<Res<HullView>>,
+    mut materials: Option<ResMut<Assets<StandardMaterial>>>,
 ) {
     let stock = stock_pieces(profile.as_deref(), effects.as_deref());
     let (Some(mut meshes), Some(content), Some(ents), true) = (meshes, content, ents, stock) else {
@@ -454,11 +456,12 @@ fn spawn_pieces(
         let drawn: Vec<Part> = children
             .iter_descendants(root)
             .filter_map(|e| {
-                let (tris, at, source, standard, shown) = parts.get(e).ok()?;
+                let (hull, tris, at, source, standard, shown) = parts.get(e).ok()?;
                 if shown.is_some_and(|v| !v.get()) || tris.0.is_empty() {
                     return None;
                 }
                 let material = source.map(|s| s.source.clone()).or_else(|| standard.map(|m| m.0.clone()))?;
+                let material = loose_material(material, hull, view.as_deref(), materials.as_deref_mut());
                 Some(Part { tris: &tris.0[..], at: *at, material })
             })
             .collect();
@@ -553,9 +556,11 @@ pub(in crate::render) struct Shatter<'w, 's> {
     effects: Option<Res<'w, ProfileEffects>>,
     content: Option<Res<'w, ContentRes>>,
     children: Query<'w, 's, &'static Children>,
-    parts: Query<'w, 's, DrawnPart, With<HullPart>>,
+    parts: Query<'w, 's, (&'static HullPart, DrawnPart)>,
     live: Query<'w, 's, (Entity, &'static HullPiece)>,
     meshes: Option<ResMut<'w, Assets<Mesh>>>,
+    view: Option<Res<'w, HullView>>,
+    materials: Option<ResMut<'w, Assets<StandardMaterial>>>,
 }
 
 impl Shatter<'_, '_> {
@@ -565,7 +570,7 @@ impl Shatter<'_, '_> {
         let Some(meshes) = self.meshes.as_deref_mut() else { return };
         let mut drawn = Vec::new();
         for e in self.children.iter_descendants(root) {
-            let Ok((kept, building, at, source, standard, shown)) = self.parts.get(e) else { continue };
+            let Ok((hull, (kept, building, at, source, standard, shown))) = self.parts.get(e) else { continue };
             let tris = match building {
                 Some(part) => {
                     let revealed = meshes.get(&part.partial).map(mesh_triangles).unwrap_or_default();
@@ -576,6 +581,7 @@ impl Shatter<'_, '_> {
             };
             let Some(material) = source.map(|s| s.source.clone()).or_else(|| standard.map(|m| m.0.clone())) else { continue };
             if shown.is_none_or(|v| v.get()) && !tris.is_empty() {
+                let material = loose_material(material, hull, self.view.as_deref(), self.materials.as_deref_mut());
                 drawn.push((tris, *at, material));
             }
         }
