@@ -31,6 +31,10 @@ const GREY: [u8; 3] = [128, 128, 128];
 const PLATE: [u8; 3] = [40, 160, 90];
 /// Cell centres: four columns, the upper row over black, the lower over grey.
 const X: [f32; 4] = [-4.5, -1.5, 1.5, 4.5];
+/// The factor of the tinted glows, which fill the gap between the rows.
+const TINT: [f32; 3] = [1.0, 0.5, 0.25];
+/// Where they are: three of them on one place, over black.
+const TINTED: Vec2 = Vec2::new(0.0, 0.0);
 const Y: [f32; 2] = [3.0, -3.0];
 
 fn flat(colour: [u8; 3], alpha: u8) -> Image {
@@ -115,6 +119,20 @@ fn frame(msaa: Msaa, layer: bool) -> Option<Vec<u8>> {
     put(X[1], Y[1], 2, false);
     put(X[2], Y[1], 0, true);
     put(X[3], Y[1], 1, true);
+    // Three tinted glows on one place, over black (a shockwave ring is such a stack).
+    let strip = {
+        let mut mesh = Mesh::from(Rectangle::new(4.0, 1.0));
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0f32; 4]; 4]);
+        app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh)
+    };
+    let tinted = {
+        let texture = app.world_mut().resource_mut::<Assets<Image>>().add(flat(GLOW, 255));
+        let params = ShotParams { rect: Vec4::new(0.0, 0.0, 1.0, 1.0), flags: Vec4::ZERO, tint: Vec3::from(TINT).extend(1.0) };
+        app.world_mut().resource_mut::<Assets<StockShotMaterial>>().add(StockShotMaterial { params, texture })
+    };
+    for i in 0..3 {
+        app.world_mut().spawn((Mesh3d(strip.clone()), MeshMaterial3d(tinted.clone()), Transform::from_translation(TINTED.extend(0.6 + 0.01 * i as f32)), RenderLayers::layer(STORED_LAYER)));
+    }
     let mut solid = |size: Vec2, at: Vec3, colour: [u8; 3]| {
         let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(Rectangle::new(size.x, size.y));
         let [r, g, b] = colour;
@@ -184,6 +202,8 @@ fn check(msaa: Msaa) {
     assert_near(glow(&on, 2, 0), [180, 255, 255], &format!("msaa {n}: three glows on black"));
     assert_near(glow(&on, 0, 1), [188, 218, 248], &format!("msaa {n}: one glow on grey"));
     assert_near(glow(&on, 1, 1), [248, 255, 255], &format!("msaa {n}: two glows on grey"));
+    // A tint multiplies the stored numbers, and the stack adds the products: three times (60, 45, 30).
+    assert_near(at(&on, TINTED.x, TINTED.y), [180, 135, 90], &format!("msaa {n}: three tinted glows on black"));
     // A veil blends the stored numbers behind it with its own.
     assert_near(glow(&on, 3, 0), veiled([120, 180, 240]), &format!("msaa {n}: a veil over two glows on black"));
     assert_near(glow(&on, 2, 1), veiled(GREY), &format!("msaa {n}: a veil over grey"));
@@ -206,7 +226,8 @@ fn check(msaa: Msaa) {
             // Outside every quad by a margin, or well inside a plate.
             let in_quad = X.iter().any(|cx| (x - cx).abs() < 1.4) && Y.iter().any(|cy| (y - cy).abs() < 1.4);
             let in_plate = X.iter().any(|cx| (x - cx - 0.9).abs() < 0.3) && Y.iter().any(|cy| (y - cy).abs() < 1.2);
-            if in_quad && !in_plate {
+            let in_strip = (x - TINTED.x).abs() < 2.2 && (y - TINTED.y).abs() < 0.7;
+            if (in_quad && !in_plate) || in_strip {
                 continue;
             }
             let i = ((py * SIZE + px) * 4) as usize;

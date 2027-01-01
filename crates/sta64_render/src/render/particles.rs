@@ -24,6 +24,7 @@
 //! Particles are a visual effect. They live outside the deterministic simulation.
 
 use crate::clock::AnimClock;
+use crate::render::fx::stock_shots::{blend_code, ShotParams, StockShotMaterial};
 use crate::render::sprites::SpriteTables;
 use crate::sim_link::SimEntity;
 use bevy::asset::RenderAssetUsages;
@@ -361,9 +362,12 @@ pub fn draw(
     emitters: Query<(&Emitter, &InheritedVisibility)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut stored_materials: Option<ResMut<Assets<StockShotMaterial>>>,
     mut loader: crate::render::textures::LoaderParams,
 ) {
     let Ok(cam) = camera.single() else { return };
+    // Trial (#2949): drawn in the stored layer, with colours as the tables give them (`stored_layer.rs`).
+    let stored = crate::render::stored_layer::particles_in_layer() && stored_materials.is_some();
     let (right, up) = (cam.right().as_vec3(), cam.up().as_vec3());
     let table = &tables.0;
 
@@ -403,7 +407,8 @@ pub fn draw(
         }
         let (u0, v0) = (t.uv[0] + off[0], t.uv[1] + off[1]);
         let (u1, v1) = (u0 + t.uv[2], v0 + t.uv[3]);
-        let colour = linear(c, mult.get(&p.owner).copied().unwrap_or(1.0));
+        let times = mult.get(&p.owner).copied().unwrap_or(1.0);
+        let colour = if stored { [c[0] * times, c[1] * times, c[2] * times, 1.0] } else { linear(c, times) };
         let g = geo.entry((t.texture.to_ascii_lowercase(), t.blend)).or_default();
         let base = g.pos.len() as u32;
         let (r, u) = (right * hx, up * hy);
@@ -437,19 +442,25 @@ pub fn draw(
             Some((h, _)) => h.clone(),
             None => {
                 let texture = loader.loader().sprite(&key.0, key.1);
-                let material = materials.add(StandardMaterial {
-                    base_color: Color::WHITE,
-                    base_color_texture: texture,
-                    unlit: true,
-                    double_sided: true,
-                    cull_mode: None,
-                    alpha_mode: crate::render::sprites::alpha_mode(key.1),
-                    ..default()
-                });
                 let h = meshes.add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));
-                let e = commands
-                    .spawn((Mesh3d(h.clone()), MeshMaterial3d(material), Transform::IDENTITY, bevy::camera::visibility::NoFrustumCulling, Visibility::Hidden))
-                    .id();
+                let e = commands.spawn((Mesh3d(h.clone()), Transform::IDENTITY, bevy::camera::visibility::NoFrustumCulling, Visibility::Hidden)).id();
+                match (stored_materials.as_mut().filter(|_| stored), &texture) {
+                    (Some(mats), Some(texture)) => {
+                        let params = ShotParams { rect: Vec4::new(0.0, 0.0, 1.0, 1.0), flags: Vec4::new(0.0, 0.0, 0.0, blend_code(key.1)), tint: Vec4::ONE };
+                        commands.entity(e).insert(MeshMaterial3d(mats.add(StockShotMaterial { params, texture: texture.clone() })));
+                    }
+                    _ => {
+                        commands.entity(e).insert(MeshMaterial3d(materials.add(StandardMaterial {
+                            base_color: Color::WHITE,
+                            base_color_texture: texture,
+                            unlit: true,
+                            double_sided: true,
+                            cull_mode: None,
+                            alpha_mode: crate::render::sprites::alpha_mode(key.1),
+                            ..default()
+                        })));
+                    }
+                }
                 sys.batches.insert(key.clone(), (h.clone(), e));
                 h
             }
@@ -462,6 +473,10 @@ pub fn draw(
             continue;
         }
         if let Some(mut m) = meshes.get_mut(&handle) {
+            if stored {
+                // The layer's material reads a normal.
+                m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 1.0, 0.0]; g.pos.len()]);
+            }
             m.insert_attribute(Mesh::ATTRIBUTE_POSITION, g.pos);
             m.insert_attribute(Mesh::ATTRIBUTE_UV_0, g.uv);
             m.insert_attribute(Mesh::ATTRIBUTE_COLOR, g.col);

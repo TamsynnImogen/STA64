@@ -412,7 +412,8 @@ fn the_shader_preserves_stock_colour_and_alpha_in_ldr() {
             "struct TestView { world_position: vec4<f32> }; @group(0) @binding(0) var<uniform> view: TestView;",
         ));
     }
-    assert!(src.contains("let emission = texel.rgb * in.color.rgb * k.tint.rgb;"));
+    assert!(src.contains("let tint = in.color.rgb * k.tint.rgb;"));
+    assert!(src.contains("select(texel.rgb * tint, from_srgb(to_srgb(texel.rgb) * tint), stored)"), "the tint multiplies light, and stored numbers in the stored layer");
     assert!(src.contains("vec4<f32>(emission, 0.0)"));
     // Only the blend code (flags.w) makes a drawing other than additive: alpha 0 out, the frame's alpha untouched.
     assert!(src.contains("vec4<f32>(emission * texel.a, texel.a)"));

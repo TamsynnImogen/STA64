@@ -45,7 +45,9 @@ fn from_srgb(c: vec3<f32>) -> vec3<f32> {
 }
 
 // What the frame takes in light: the colour times its coverage, and the coverage (0 for an additive drawing).
-fn shade(in: FragIn) -> vec4<f32> {
+// `stored`: the drawing goes into the stored layer, where a colour multiplies the texture's stored numbers, as the
+// original engines multiply it. A drawing of several layers comes out right only with both, the product and the sum.
+fn shade(in: FragIn, stored: bool) -> vec4<f32> {
     if k.flags.y > 1.5 && k.flags.y < 2.5 {
         // Axial falloff is proportional to the squared chord distance from the cap's pole.
         let radial = sqrt(max(0.0, 1.0 - in.color.r));
@@ -74,8 +76,8 @@ fn shade(in: FragIn) -> vec4<f32> {
     let texel = textureSampleGrad(shot_texture, shot_sampler, uv, dx, dy);
     if k.flags.y > 2.5 {
         // The original engines multiply colours as stored and clamp at full.
-        let stored = to_srgb(texel.rgb) * in.color.rgb * k.tint.rgb;
-        return vec4<f32>(from_srgb(clamp(stored, vec3<f32>(0.0), vec3<f32>(1.0))), 0.0);
+        let product = to_srgb(texel.rgb) * in.color.rgb * k.tint.rgb;
+        return vec4<f32>(from_srgb(clamp(product, vec3<f32>(0.0), vec3<f32>(1.0))), 0.0);
     }
     if k.flags.y > 0.5 {
         let size = vec2<f32>(textureDimensions(shot_texture));
@@ -87,7 +89,8 @@ fn shade(in: FragIn) -> vec4<f32> {
         let fade = smoothstep(0.0, 0.24, in.color.r) * smoothstep(0.0, 0.22, facing);
         return vec4<f32>(light * k.tint.rgb * fade, 0.0);
     }
-    let emission = texel.rgb * in.color.rgb * k.tint.rgb;
+    let tint = in.color.rgb * k.tint.rgb;
+    let emission = select(texel.rgb * tint, from_srgb(to_srgb(texel.rgb) * tint), stored);
     if k.flags.w > 1.5 {
         if texel.a < 0.5 {
             discard;
@@ -105,7 +108,7 @@ fn shade(in: FragIn) -> vec4<f32> {
 @if(STORED_OUT)
 @fragment
 fn fragment(in: FragIn) -> @location(0) vec4<f32> {
-    let c = shade(in);
+    let c = shade(in, true);
     let cover = max(c.a, 1.0e-6);
     return vec4<f32>(select(to_srgb(c.rgb), to_srgb(c.rgb / cover) * c.a, c.a > 0.0), c.a);
 }
@@ -113,5 +116,5 @@ fn fragment(in: FragIn) -> @location(0) vec4<f32> {
 @if(!STORED_OUT)
 @fragment
 fn fragment(in: FragIn) -> @location(0) vec4<f32> {
-    return shade(in);
+    return shade(in, false);
 }

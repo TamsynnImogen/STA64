@@ -52,11 +52,17 @@ pub const STORED_LAYER: usize = 6;
 /// and the frame-time comparison only.
 pub const ENV: &str = "STA64_STORED_LAYER";
 
-/// Trial: `STA64_STORED_LAYER_SPRITES=1` also draws sprite nodes (nebula puffs, running lights) through the layer. A
+/// Trial: `STA64_STORED_LAYER_SPRITES=1` also draws sprite nodes (nebula puffs, running lights) and particles through the layer. A
 /// switch of its own, so that frames show the shots alone and both; it goes with [`ENV`].
 pub fn preview_sprites() -> bool {
     static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("STA64_STORED_LAYER_SPRITES").as_deref() == Ok("1"));
     *ON
+}
+
+/// Trial: particles (a ship's exhaust) are made for the layer when both switches are on at the start; their material is
+/// chosen once, so the performance run's toggle does not move it back.
+pub fn particles_in_layer() -> bool {
+    requested() && preview_sprites()
 }
 
 /// Whether the environment asks for the layer.
