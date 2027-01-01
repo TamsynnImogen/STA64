@@ -473,20 +473,24 @@ impl Turn<'_> {
         self.mark(units);
     }
 
-    /// Form `formation` where the fleet is (`SetFleetFormation`).
-    ///
-    /// INTERIM (B1b): the sim has no order to form up in place; the fleet sets the formation and
-    /// makes a formation move to the centre of its live members, which lays the slots out there.
+    /// Form `formation` where the fleet is (`SetFleetFormation`): the engine splits the fleet into
+    /// the clusters a group move makes and sends each cluster, in the formation, to where its
+    /// centre ship stands, the member nearest the cluster's middle (read from the executable,
+    /// static; the same code in Fleet Operations and Roots).
     pub(super) fn form_in_place(&mut self, live: &[Live], formation: i64) {
-        let n = live.len() as f64;
-        let centre = live.iter().fold((0.0, 0.0, 0.0), |a, l| (a.0 + l.pos.0 / n, a.1 + l.pos.1 / n, a.2 + l.pos.2 / n));
-        let units: Vec<EntityId> = live.iter().map(|l| l.id).collect();
-        if let Some(kind) = self.formation_kind(formation) {
-            self.order(units.clone(), |units| Order::Formation { units, kind });
+        // Without content every member is one cluster.
+        let radius = self.c.content.as_deref().map_or(f64::INFINITY, |db| f64::from(db.group_rules().cluster_radius.to_f32()));
+        let kind = self.formation_kind(formation);
+        for cluster in clusters(live, radius) {
+            let units: Vec<EntityId> = cluster.iter().map(|l| l.id).collect();
+            let at = centre_ship(&cluster);
+            if let Some(kind) = kind {
+                self.order(units.clone(), |units| Order::Formation { units, kind });
+            }
+            let to = to_vec3(at.0, at.1, at.2);
+            self.order(units.clone(), |units| Order::Move { units, to, queue: false, mode: Some(MoveMode::Formation) });
+            self.mark(units);
         }
-        let to = to_vec3(centre.0, centre.1, centre.2);
-        self.order(units.clone(), |units| Order::Move { units, to, queue: false, mode: Some(MoveMode::Formation) });
-        self.mark(units);
     }
 
     /// The sim's formation kind for an engine formation id: the content's formation file of that
@@ -503,4 +507,41 @@ impl Turn<'_> {
 
 fn units_of(live: &[Live]) -> Vec<EntityId> {
     live.iter().map(|l| l.id).collect()
+}
+
+/// The clusters a group move makes of `live` (`sta_sim::group`, ADR 0011 G1): in ascending id
+/// order each craft joins the nearest cluster whose middle is within `radius` in the map plane,
+/// else starts one.
+fn clusters(live: &[Live], radius: f64) -> Vec<Vec<&Live>> {
+    let mut sorted: Vec<&Live> = live.iter().collect();
+    sorted.sort_by_key(|l| l.id);
+    let mut out: Vec<Vec<&Live>> = Vec::new();
+    for l in sorted {
+        let near = out
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let m = middle(c);
+                ((l.pos.0 - m.0).powi(2) + (l.pos.2 - m.2).powi(2), i)
+            })
+            .filter(|&(d, _)| d <= radius * radius)
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        match near {
+            Some((_, i)) => out[i].push(l),
+            None => out.push(vec![l]),
+        }
+    }
+    out
+}
+
+fn middle(cluster: &[&Live]) -> P3 {
+    let n = cluster.len() as f64;
+    cluster.iter().fold((0.0, 0.0, 0.0), |a, l| (a.0 + l.pos.0 / n, a.1 + l.pos.1 / n, a.2 + l.pos.2 / n))
+}
+
+/// Where the cluster's centre ship stands: the first member nearest its middle, height counted.
+fn centre_ship(cluster: &[&Live]) -> P3 {
+    let m = middle(cluster);
+    let far = |l: &&Live| (l.pos.0 - m.0).powi(2) + (l.pos.1 - m.1).powi(2) + (l.pos.2 - m.2).powi(2);
+    cluster.iter().min_by(|a, b| far(a).total_cmp(&far(b))).map_or(m, |l| l.pos)
 }

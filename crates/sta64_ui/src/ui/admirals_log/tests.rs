@@ -363,6 +363,48 @@ fn a_gone_effect_objects_kill_counts_for_its_team_and_no_class() {
     assert!(report.tally_rows(PlayerId(0)).iter().all(|row| row.kills == 0));
 }
 
+/// A mission script takes a ship out of the log and puts it back: the entry and its count as built go and come with the calls,
+/// and a save keeps which ships are out.
+#[test]
+fn a_script_takes_a_ship_out_of_the_log_and_puts_it_back() {
+    use sta_sim::present::{Arg, Presentation};
+    let db = fixture();
+    let ship = |id, owner| UnitView {
+        id: EntityId(id), def: db.key("fx_cruiser").unwrap(), owner: PlayerId(owner), pos: Vec3::ZERO,
+        heading: (Fixed::ZERO, Fixed::ONE), speed: Fixed::ZERO, hull: [Fixed::from_int(100); 2], shields: [[Fixed::ZERO; 2]; 4],
+        flags: UnitFlags::SELECTABLE, progress: None, crew: None, energy: None, autonomy: None,
+    };
+    let call = |name: &str, arg| SimEvent::Present(Presentation::Call { name: name.into(), args: vec![arg] });
+    let built = |report: &Report| report.build_rows(PlayerId(0), most(SortKey::Built)).iter().map(|r| r.built).sum::<u32>();
+    let world = |tick| WorldView { tick, players: vec![seat(0, false), seat(1, false)], units: vec![ship(1, 0), ship(2, 0), ship(3, 1)], ..default() };
+    let mut report = Report::new(&world(0), &db, "t".into(), PlayerId(0), None, None);
+    assert_eq!((report.ships(PlayerId(0), 0).len(), built(&report)), (2, 2));
+
+    report.observe(&world(0), &world(1), &[call("A2.RemoveFromAdLog", Arg::Int(1))], &db);
+    report.refresh(&world(1), &db, false);
+    assert_eq!((report.ships(PlayerId(0), 0).len(), built(&report)), (1, 1), "the live ship gets no new entry");
+    assert_eq!(report.ships(PlayerId(1), 0).len(), 1);
+
+    // A loaded log still leaves the ship out.
+    let mut loaded = Report::new(&world(1), &db, "t".into(), PlayerId(0), None, None);
+    loaded.restore(&report.save(), &db);
+    loaded.refresh(&world(1), &db, false);
+    assert_eq!(loaded.ships(PlayerId(0), 0).len(), 1);
+
+    // Putting back a ship that is in the log changes nothing; the one taken out comes back once.
+    let back = [call("A2.AddToAdLog", Arg::Entity(EntityId(2))), call("A2.AddToAdLog", Arg::Entity(EntityId(1)))];
+    loaded.observe(&world(1), &world(2), &back, &db);
+    assert_eq!((loaded.ships(PlayerId(0), 0).len(), built(&loaded)), (2, 2));
+
+    // A ship that is gone already is taken out all the same.
+    let gone = WorldView { tick: 3, units: vec![ship(1, 0), ship(3, 1)], ..world(3) };
+    loaded.observe(&world(2), &gone, &[SimEvent::Destroyed { id: EntityId(2), by: None, cause: Removal::Exploded }], &db);
+    assert_eq!(loaded.ships(PlayerId(0), 0).len(), 2);
+    let later = WorldView { tick: 4, ..gone.clone() };
+    loaded.observe(&gone, &later, &[call("A2.RemoveFromAdLog", Arg::Int(2))], &db);
+    assert_eq!(loaded.ships(PlayerId(0), 0).len(), 1);
+}
+
 #[test]
 fn races_given_without_a_replay_select_the_biomatter_path() {
     // A networked match keeps no replay: its seats' races come from the setup instead.

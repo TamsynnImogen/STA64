@@ -2,7 +2,7 @@
 
 ## Needs your check
 
-- [?] Admiral's Log entries of `RemoveFromAdLog` / `AddToAdLog`: how the log shows a ship taken out or put back is not established (the original's log pane did not draw on the bench); the calls stay retained requests with no effect. Bench item for #2946.
+- [?] Admiral's Log entries of `RemoveFromAdLog` / `AddToAdLog`: the log now drops and re-opens the ship's entries (read from the executable, static); how the original's pane looks afterwards is not seen (its log pane did not draw on the bench). Bench item for #2946.
 - [?] Compare the font, placement and fade of Roots `UI:addMessage` text with the original. (#2946)
 - [?] Armada I `SucceedMission` / `FailMission` end timing is read from the executable only (the Armada I bench has no scene harness yet): confirm a later time delays the end screen on the original.
 

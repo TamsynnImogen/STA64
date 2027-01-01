@@ -100,6 +100,7 @@ const DEFERRED_ON_PENDING: &[&str] = &[
     "Mine",
     "Patrol",
     "PointAt",
+    "RemoveFromAdLog",
     "RemoveObject",
     "ResetImpulseSpeed",
     "Scout",
