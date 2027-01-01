@@ -324,10 +324,11 @@ struct StockMaterial(Handle<StandardMaterial>);
 fn to_rock(commands: &mut Commands, e: Entity, old: Option<Handle<StandardMaterial>>, rock: Handle<RockMaterial>) {
     let mut c = commands.entity(e);
     // A moon's rock may already wear the hull look (it is drawn with it until its surface is baked).
-    c.insert((RockMat, MeshMaterial3d(rock)))
-        .remove::<(MeshMaterial3d<StandardMaterial>, MeshMaterial3d<crate::render::hulls::HullMaterial>, crate::render::hulls::HullSource)>();
+    // `try_`: a unit or a scenery object that goes takes its parts with it in the same frame.
+    c.try_insert((RockMat, MeshMaterial3d(rock)))
+        .try_remove::<(MeshMaterial3d<StandardMaterial>, MeshMaterial3d<crate::render::hulls::HullMaterial>, crate::render::hulls::HullSource)>();
     if let Some(old) = old {
-        c.insert(StockMaterial(old));
+        c.try_insert(StockMaterial(old));
     }
 }
 
@@ -343,7 +344,7 @@ fn revert_to_stock(
         return;
     }
     for (e, _part, stock) in &parts {
-        commands.entity(e).insert(MeshMaterial3d(stock.0.clone())).remove::<(RockMat, MeshMaterial3d<RockMaterial>, StockMaterial)>();
+        commands.entity(e).try_insert(MeshMaterial3d(stock.0.clone())).try_remove::<(RockMat, MeshMaterial3d<RockMaterial>, StockMaterial)>();
     }
 }
 
@@ -583,6 +584,52 @@ mod tests {
         assert!(app.world().get_entity(removed).is_err());
         assert!(app.world().get::<MoonDark>(retained).is_none());
         assert_eq!(app.world().get::<MeshMaterial3d<StandardMaterial>>(retained).map(|m| m.0.id()), Some(own.id()));
+    }
+
+    /// Parts that go in the frame their material changes, to the recipe surface or back, stop nothing.
+    #[test]
+    fn changing_a_rocks_material_tolerates_its_removal_in_the_same_update() {
+        #[derive(Component)]
+        struct Going;
+        #[derive(Component)]
+        struct Waiting(Handle<StandardMaterial>);
+
+        fn take_away(mut commands: Commands, going: Query<Entity, With<Going>>) {
+            for e in &going {
+                commands.entity(e).despawn();
+            }
+        }
+        fn dress(mut commands: Commands, waiting: Query<(Entity, &Waiting), Without<RockMat>>) {
+            for (e, w) in &waiting {
+                to_rock(&mut commands, e, Some(w.0.clone()), Handle::default());
+            }
+        }
+
+        let mut world = World::new();
+        let mut effects = ProfileEffects::default();
+        effects.register_stock(Effect::Scenery);
+        world.insert_resource(effects);
+        world.insert_resource(RenderProfile::Stock);
+        let own = Assets::<StandardMaterial>::default().add(StandardMaterial::default());
+        let part = RockPart { recipe: "r".into(), centre: Vec3::ZERO, inv_extent: Vec3::ONE, moon: false };
+        let gone = world.spawn((part.clone(), Waiting(own.clone()), Going)).id();
+        let kept = world.spawn((part, Waiting(own.clone()))).id();
+        let mut to_surface = Schedule::default();
+        to_surface.add_systems((take_away, dress).chain_ignore_deferred());
+        to_surface.run(&mut world);
+        assert!(world.get_entity(gone).is_err());
+        assert!(world.get::<RockMat>(kept).is_some());
+
+        let (gone, kept) = {
+            let part = world.get::<RockPart>(kept).unwrap().clone();
+            (kept, world.spawn((part, RockMat, StockMaterial(own.clone()))).id())
+        };
+        world.entity_mut(gone).insert(Going);
+        let mut back = Schedule::default();
+        back.add_systems((take_away, revert_to_stock).chain_ignore_deferred());
+        back.run(&mut world);
+        assert!(world.get_entity(gone).is_err());
+        assert_eq!(world.get::<MeshMaterial3d<StandardMaterial>>(kept).map(|m| m.0.id()), Some(own.id()));
     }
 
     #[derive(Resource, Default)]

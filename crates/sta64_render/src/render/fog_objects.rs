@@ -362,12 +362,13 @@ pub fn apply_gates(
         if *v != want {
             *v = want;
         }
+        // `try_`: a nebula a script removes goes in the same frame (`stock::nebula::follow_regions`).
         match (sight == Sight::Remembered, out) {
             (true, false) => {
-                commands.entity(e).insert((OutOfSight, GhostLight(g.ghost), StillSince(clock.seconds())));
+                commands.entity(e).try_insert((OutOfSight, GhostLight(g.ghost), StillSince(clock.seconds())));
             }
             (false, true) => {
-                commands.entity(e).remove::<(OutOfSight, GhostLight, StillSince)>();
+                commands.entity(e).try_remove::<(OutOfSight, GhostLight, StillSince)>();
             }
             _ => {}
         }

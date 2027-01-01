@@ -261,7 +261,8 @@ impl Plugin for PlanetPlugin {
             .init_resource::<CityRaces>()
             .add_systems(Update, (add_surface_systems(), place_glows))
             .add_systems(Update, (turn_clouds, wobble_clouds).after_weak(crate::render::profile::ProfileKey).distributive_run_if(resource_exists::<crate::clock::AnimClock>))
-            .add_systems(Update, colony_systems())
+            // After the units' view has taken planets off the screen: one that goes gets no new layers.
+            .add_systems(Update, colony_systems().after(crate::app::GameSet::Interpolate))
             .add_systems(PostUpdate, update.after(TransformSystems::Propagate));
     }
 }
