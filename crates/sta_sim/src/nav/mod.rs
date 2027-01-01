@@ -38,7 +38,7 @@
 //!     warp, [`Sim::costing`]), over its own radius: one that does not slow costs open space
 //!     and is not planned round; for a craft that has something running which the nebula
 //!     ends for good, or is in a group with such a member ([`Sim::route_keeps`]), it is a danger
-//!     as above instead (STA64's own rule): one that switches cloaks off (`disableCloak`) for a
+//!     as above instead, cheaper in the margin than where it acts (STA64's own rule): one that switches cloaks off (`disableCloak`) for a
 //!     craft cloaked or engaging its cloak (ADR 0011, "Cloaked craft keep out of nebulae that
 //!     decloak them"; every profile), one that switches weapons off (`disableWeapons`) for a
 //!     craft towing with a tractor beam (Armada II family);
@@ -726,6 +726,12 @@ impl KeepOut {
         self.plan.keeps_out(p, anchor, self.floor, keeps)
     }
 
+    /// Whether `p`, a point on the way of a craft that `keeps` something and is bound for `place`, lies in the
+    /// area planned round a nebula that would end it and does not hold `place`.
+    pub(crate) fn ends_at(&self, p: Vec3, place: Vec3, keeps: Keeps) -> bool {
+        self.plan.ends_at(p, place, keeps)
+    }
+
     /// Keep a shifted lane point outside a powered craft's collision shell.
     /// The other offsets still apply when the leader is also inside the shell.
     pub(crate) fn clear_black_holes(&self, mut p: Vec3, anchor: Vec3, hull: Fixed) -> Vec3 {
@@ -980,8 +986,8 @@ impl Sim {
     /// content does not know) leaves nothing behind, as it leaves no effect.
     ///
     /// `enders`: instead, the nebulae costed by time that end a cloak or a tow, with what they end,
-    /// as a craft that has it ([`Sim::route_keeps`]) pays them: danger, over the radius times the
-    /// safety coefficient. A declared or dangerous one is in the plain list already.
+    /// as a craft that has it ([`Sim::route_keeps`]) pays them: danger, and in the margin the safety
+    /// coefficient adds [`MARGIN`](nebulae::MARGIN) of it. A declared or dangerous one is in the plain list already.
     fn nebulae(&self, rules: &PathingRules, enders: bool) -> Vec<(Keeps, Nebula)> {
         let default = cell_cost(rules.default_cost, rules);
         let db = self.content.as_deref();
@@ -1016,20 +1022,22 @@ impl Sim {
             if cost == default && !rule.speed_dependent() {
                 continue;
             }
+            // The margin; where the nebula acts it costs the whole (`NebulaPlan::dangers`).
+            let cost = if enders { cost / nebulae::MARGIN } else { cost };
             match r.shape {
                 RegionShape::Sphere { centre, radius } => {
                     let index = u32::try_from(i).unwrap_or(u32::MAX);
                     if effects.is_none() && self.region_states.is_removed(index) {
                         continue;
                     }
-                    // One too high or too low to reach the plane the craft fly in ends nothing (`nebula::covers`).
-                    if enders && centre.y.abs() > radius {
-                        continue;
-                    }
                     // A harmless nebula costs time only where it acts, its own extent; one planned
                     // round keeps the safety coefficient's margin.
                     let planned = if matches!(rule, NebulaRule::Time(_)) { radius } else { radius * rules.nebula_safety };
                     for (centre, _) in self.region_states.cover(index, centre) {
+                        // One too high or too low to reach the plane the craft fly in ends nothing there (`nebula::covers`).
+                        if enders && centre.y.abs() > radius {
+                            continue;
+                        }
                         out.push((ends, Nebula {
                             hazard: Hazard { shape: Solid::Sphere { centre, radius: planned }, cost },
                             core: Solid::Sphere { centre, radius },

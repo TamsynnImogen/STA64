@@ -53,13 +53,13 @@ impl Sim {
     /// fields), the hazards with their cell cost (nebulae, asteroid footprints, black holes that
     /// cost rather than block) and the open-space cost they compare with. The nebulae that
     /// end what one of `ids` (the selected craft) keeps ([`Sim::route_keeps`]) are shown at the
-    /// danger cost it pays.
+    /// costs it pays.
     pub(crate) fn debug_planner_map(&mut self, ids: &[EntityId]) -> PlannerMap {
         let rules = self.pathing_rules();
         let nebulae = self.nebula_plan(&rules);
         let (obstacles, black_holes) = self.planner_obstacles(&rules, true);
         let keeps = ids.iter().map(|&id| self.route_keeps(id)).fold(super::Keeps::default(), super::Keeps::or);
-        let enders: Vec<super::Hazard> = nebulae.ending(keeps).map(|n| n.hazard).collect();
+        let enders: Vec<super::Hazard> = nebulae.dangers(keeps).collect();
         let hazard = |h: &super::Hazard| PlannerHazard { shape: h.shape, cost: h.cost, blocked: h.cost == BLOCKED };
         PlannerMap {
             solids: obstacles.iter().map(crate::avoid::Obstacle::shape).collect(),

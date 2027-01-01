@@ -145,6 +145,20 @@ fn a_towing_craft_ignores_a_nebula_out_of_reach() {
     assert!(tows(&sim, tug), "lost its load");
 }
 
+/// Start and goal in the margin round the nebula: the tug flies along the margin, not across the nebula.
+#[test]
+fn a_towing_craft_in_the_margin_does_not_cut_across_the_nebula() {
+    for profile in ARMADA_TWO {
+        let (mut sim, tug, wreck) = scene(profile, "tug", vec![jam(-460, 0)]);
+        take(&mut sim, tug, wreck);
+        go(&mut sim, vec![tug], v(-460, 460), None);
+        let closest = fly(&mut sim, &[tug], v(-460, 0))[0];
+        assert!(closest > 400.0, "{profile:?}: cut across: {closest}");
+        assert_near(&sim, tug, v(-460, 460), profile);
+        assert!(tows(&sim, tug), "{profile:?}: lost its load");
+    }
+}
+
 /// An order into the nebula is flown, past another one on the way, and costs the tow.
 #[test]
 fn a_goal_inside_the_nebula_is_reached_and_ends_the_tow() {

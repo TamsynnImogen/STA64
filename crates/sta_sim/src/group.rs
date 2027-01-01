@@ -263,10 +263,18 @@ impl Group {
 
     /// Whether `at`, a point on the course of the member `id`, lies as near the destination as its place there
     /// can: the places are turned with the last leg, so only their distance is known.
-    pub(crate) fn has_its_place_at(&self, id: EntityId, at: Vec3) -> bool {
+    fn has_its_place_at(&self, id: EntityId, at: Vec3) -> bool {
         let reach = |offset: Vec3| formation_move::flat_dist_xz(offset, Vec3::ZERO);
         let own = self.offset_from_leader(id).map_or(Fixed::ZERO, reach);
         formation_move::within_xz(at, self.destination, own + reach(self.leader_member().offset) + Fixed::ONE)
+    }
+
+    /// Which of `points`, the course of the member `id` from the point it steers at on, is its place at the
+    /// destination: with wide places a point on the way may lie as near, so the last of the first that do in a row.
+    /// Moves queued behind it may come back to the same destination. `None` where its place was moved off something.
+    pub(crate) fn place_among(&self, id: EntityId, points: &[Vec3]) -> Option<usize> {
+        let first = points.iter().position(|&p| self.has_its_place_at(id, p))?;
+        Some(first + points[first..].iter().take_while(|&&p| self.has_its_place_at(id, p)).count() - 1)
     }
 
     /// `id`'s slot offset relative to the current leader's slot offset, in

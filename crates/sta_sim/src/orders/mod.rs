@@ -1015,20 +1015,10 @@ impl Sim {
             // the group's destination (STA64's own). What is queued after that place counts as before.
             let to_goal = match (self.movement.course(id), self.groups.of_entity(id)) {
                 (Some(course), Some(g)) if routing && g.mode == crate::command::MoveMode::Group && !g.script_fleet => {
-                    let mut from = real.unwrap_or(goal);
-                    let mut rest = to_goal;
-                    // The last of them that can be its place: with wide places a point on the way may lie as near
-                    // the destination. None, where its place was moved off something: each point counts alone.
-                    let mut to_place = None;
-                    for next in course.waypoints.iter().map(Some).chain([None]) {
-                        if g.has_its_place_at(id, from) {
-                            to_place = Some(rest);
-                        }
-                        let Some(next) = next else { break };
-                        rest = rest + crate::group::formation_move::flat_dist_xz(from, *next);
-                        from = *next;
-                    }
-                    to_place.unwrap_or(to_goal)
+                    let points: Vec<Vec3> = std::iter::once(real.unwrap_or(goal)).chain(course.waypoints.iter().copied()).collect();
+                    // Where none is its place each point counts alone.
+                    let legs = g.place_among(id, &points).map_or(&[][..], |k| &points[..=k]);
+                    legs.windows(2).fold(to_goal, |way, leg| way + crate::group::formation_move::flat_dist_xz(leg[0], leg[1]))
                 }
                 _ => to_goal,
             };

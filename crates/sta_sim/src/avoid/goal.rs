@@ -1,6 +1,6 @@
 //! Move-goal displacement off stopped objects (Armada II family, `avoidanceClass`).
 //!
-//! Every tick, before routing, a craft on a plain move whose goal lies strictly inside a
+//! Every tick, before routing, a craft on a move at impulse or warp whose goal lies strictly inside a
 //! stopped craft, station or planet near it has its goal turned toward the edge of that
 //! obstacle, keeping the distance it has to travel. The new goal replaces the order's goal,
 //! so the rule works again from it on the next tick and the goal leaves the obstacle over a
@@ -26,10 +26,11 @@
 //! STA64 choices: the first obstacle is the lowest id (the engine's order is its range
 //! tree's); a goal exactly at the obstacle's centre is left as it is (undefined in the
 //! original). A goal on the line through the mover and the obstacle's centre comes out
-//! unchanged by the formula, as in the original. A "plain move" is a craft with a target
+//! unchanged by the formula, as in the original. Such a move is a craft with a target
 //! and none of the jobs that aim it themselves (attack, scripted order, mining, mining a
 //! ship, trade, docking, colonizing, repair, construction, wormhole transit): the original
-//! applies the rule to its move and idle command only.
+//! applies the rule to its move and idle command only. A warp move counts as a move here; whether it
+//! does in the original was not read.
 //!
 //! Formation followers (ADR 0011 G5) take the original's follow branch instead, on the slot
 //! point they steer at ([`follower_slot`]; read from the executable, static, the

@@ -189,4 +189,47 @@ impl Sim {
         let filed = out.iter().zip(filed).filter(|(_, points)| !points.is_empty()).map(|((id, _), points)| (*id, points)).collect();
         GroupRoutes { routes: out, files, filed }
     }
+
+    /// The points on the way a group move stored for its members were laid when it was ordered. Once a member
+    /// has something running that a nebula ends (`Sim::route_keeps`), those in such a nebula are left out, as
+    /// they would have been then: a craft flies to a point inside a nebula. Its place at the destination stays,
+    /// and so do the moves queued behind it.
+    pub(crate) fn drop_points_that_end_something(&mut self) {
+        let groups: Vec<(usize, crate::nav::Keeps)> = self.groups.groups.iter().enumerate()
+            .filter(|(_, g)| g.mode == crate::command::MoveMode::Group)
+            .map(|(i, g)| (i, self.keeps_among(g.members.iter().map(|m| m.entity))))
+            .filter(|(_, keeps)| keeps.any())
+            .collect();
+        if groups.is_empty() {
+            return;
+        }
+        let Some(keep_out) = self.formation_keep_out() else { return };
+        let mut moved = Vec::new();
+        for (i, keeps) in groups {
+            let g = &self.groups.groups[i];
+            for id in g.members.iter().map(|m| m.entity) {
+                let Some(target) = self.units.get(id).filter(|u| self.on_plain_or_warp_move(u)).and_then(|u| u.target) else { continue };
+                let Some(course) = self.movement.course(id) else { continue };
+                let mut points: Vec<Vec3> = std::iter::once(target).chain(course.waypoints.iter().copied()).collect();
+                let Some(k) = g.place_among(id, &points) else { continue };
+                let (place, before) = (points[k], points.len());
+                let mut n = 0;
+                points.retain(|&p| {
+                    n += 1;
+                    n > k || !keep_out.ends_at(p, place, keeps)
+                });
+                if points.len() < before {
+                    moved.push((id, target, points));
+                }
+            }
+        }
+        for (id, old, mut points) in moved {
+            let target = points.remove(0);
+            self.movement.set_waypoints(id, points);
+            if target != old {
+                self.set_target(id, Some(target));
+                self.watchdog.carry_over(id, target);
+            }
+        }
+    }
 }

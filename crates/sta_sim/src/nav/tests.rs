@@ -1364,7 +1364,7 @@ fn add_to_planner_zero_drops_the_footprint_and_keeps_the_collision_shape() {
 }
 
 /// A mission's edit of the nebula `index` (as `RemoveObject` and `SetPosition` send it).
-fn edit_nebula(sim: &mut Sim, edit: crate::command::RegionEdit) {
+pub(super) fn edit_nebula(sim: &mut Sim, edit: crate::command::RegionEdit) {
     let out = sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(crate::command::Edit::Region(edit)) }]);
     assert!(!out.events.iter().any(|e| matches!(e, crate::event::SimEvent::Rejected { .. })), "{edit:?} refused");
 }
