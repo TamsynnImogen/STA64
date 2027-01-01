@@ -1,4 +1,4 @@
-# Interface pictures: Armada I's cut-out, one list for the panel, the bridge and the marks, race cursors by game
+# Interface pictures (#3035): Armada I cuts them out; one list for the panel, the bridge and the marks; race cursors by game
 
 ## Needs your check
 
