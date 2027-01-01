@@ -765,6 +765,8 @@ pub fn consume(
                     glows.remove(sta_sim::EntityId(raw));
                 }
             }
+            // The Admiral's Log takes these two from the same events (`admirals_log::report`).
+            Presentation::Call { name, .. } if name == "A2.RemoveFromAdLog" || name == "A2.AddToAdLog" => {}
             Presentation::Call { name, .. } => {
                 unhandled.note(name);
             }
@@ -2616,6 +2618,9 @@ mod tests {
         send(&mut app, Presentation::Music { name: "m".into(), looped: false });
         send(&mut app, Presentation::Music { name: "n".into(), looped: false });
         send(&mut app, Presentation::Call { name: "A1.StartCredits".into(), args: vec![] });
+        // The Admiral's Log consumes its two calls.
+        send(&mut app, Presentation::Call { name: "A2.RemoveFromAdLog".into(), args: vec![Arg::Int(3)] });
+        send(&mut app, Presentation::Call { name: "A2.AddToAdLog".into(), args: vec![Arg::Entity(sta_sim::EntityId(3))] });
         assert_eq!(app.world().resource::<Unhandled>().list(), [("A1.StartCredits", 1), ("Music", 2)]);
     }
 
