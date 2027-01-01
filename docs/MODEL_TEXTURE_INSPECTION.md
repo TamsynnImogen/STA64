@@ -73,6 +73,11 @@ origin, encoding, byte count, UV set and sampler. Encoded image bytes are not
 dumped; this is still not a decoder or rendered-parity check. Original legacy
 six-role output and exit meanings remain unchanged.
 
+The tool mounts the install without detecting the game, so it reports STA64's
+own texture order; a Fleet Operations or Roots match asks for a loose DDS in
+`textures` of any layer before a TGA (handbook, Graphics > Textures) and can
+show another file where a mod and the game below hold one name in both formats.
+
 Use existing lookup semantics without changing them: a higher-priority layer
 wins before format preference, names are case-insensitive, and the shared
 basename/extension lookup remains authoritative. Do not add direct filesystem

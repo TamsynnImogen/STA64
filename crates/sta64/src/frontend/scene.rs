@@ -1554,8 +1554,8 @@ pub fn run_headless(cfg: &crate::app::LaunchConfig) -> i32 {
 
 fn run_inner(cfg: &crate::app::LaunchConfig) -> i32 {
     use std::time::Duration;
-    let vfs = cfg.install_root.as_ref().and_then(|root| match sta_vfs::Vfs::mount_install(root, cfg.active_mod.as_deref()) {
-        Ok(vfs) => Some(vfs),
+    let vfs = cfg.install_root.as_ref().and_then(|root| match sta_content::profile::mount_install(root, cfg.active_mod.as_deref()) {
+        Ok((vfs, _)) => Some(vfs),
         Err(e) => {
             eprintln!("menu scene: no install at {} ({e}); fake content and two_bases()", root.display());
             None

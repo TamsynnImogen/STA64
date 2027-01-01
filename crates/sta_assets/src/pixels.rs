@@ -80,6 +80,22 @@ fn half_normals(src: &Rgba) -> Rgba {
     out
 }
 
+/// `src` at `width` x `height`: itself when it has that size, else each texel taken from the nearest place in it.
+pub fn stretch(src: Rgba, width: u32, height: u32) -> Rgba {
+    if (src.width, src.height) == (width, height) {
+        return src;
+    }
+    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height as u64 {
+        let sy = (y * src.height as u64 / height as u64) as usize;
+        for x in 0..width as u64 {
+            let at = (sy * src.width as usize + (x * src.width as u64 / width as u64) as usize) * 4;
+            pixels.extend_from_slice(&src.pixels[at..at + 4]);
+        }
+    }
+    Rgba { width, height, has_alpha: src.has_alpha, pixels }
+}
+
 /// Complete a partial chain (e.g. hand-authored levels that stop early) by
 /// box-filtering from the last level down to 1x1.
 pub fn complete_mips(mut levels: Vec<Rgba>) -> Vec<Rgba> {

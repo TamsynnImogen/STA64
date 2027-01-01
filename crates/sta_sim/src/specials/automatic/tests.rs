@@ -1516,7 +1516,7 @@ fn an_automatic_special_at_a_target_leaves_the_crafts_orders() {
         user.hardpoints.push(Hardpoint { weapon: DefRef::new("gun"), node: "hp01".into(), arc: None });
     };
     // An attack it was ordered to make, not one an idle craft took up on its own.
-    let ordered = |sim: &Sim, id| sim.weapons.attack_of(id).filter(|&enemy| !sim.watchdog.own_picks_rec().contains(&(id, enemy)));
+    let ordered = |sim: &Sim, id| sim.weapons.attack_of(id).filter(|&enemy| !sim.watchdog.own_picks_rec().iter().any(|&(craft, pick)| (craft, pick.enemy) == (id, enemy)));
     for profile in ARMADA_TWO {
         let (mut sim, _, casters, _) = scene_with(profile, Control::Ai("skirmish".into()), true, A2Effect::Polaron, A2Target::Entity, |_| {}, armed);
         assert_eq!(casts(&sim.step(&[])), casters, "{profile:?}");

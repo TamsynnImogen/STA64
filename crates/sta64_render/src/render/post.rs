@@ -261,7 +261,7 @@ mod tests {
 
     fn app(fx: PostFx) -> (App, Entity, Entity) {
         let mut app = App::new();
-        // Like the game: a failed command panics instead of logging.
+        // A failed command is a failed test (the game itself logs it and carries on).
         app.set_error_handler(bevy::ecs::error::panic).add_plugins(PostFxPlugin { initial: fx });
         let main = app.world_mut().spawn(Camera3d::default()).id();
         let bg = app.world_mut().spawn((Camera3d::default(), BackgroundCamera)).id();

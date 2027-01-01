@@ -2,7 +2,7 @@
 
 ## Needs your check
 
-- [?] A match against a hard computer player of a race that cloaks (stock Armada II and Roots): its fleets set off cloaked, stay together, and in Roots show themselves when they or an ally near them are under attack. In stock Armada II and Fleet Operations a cloaked fleet that arrives for an attack without a chosen target stays cloaked and does not fire until it gets one; compare with the original.
+- [?] A match against a hard computer player of a race that cloaks (stock Armada II and Roots): its fleets set off cloaked, stay together, and in Roots show themselves when they or an ally near them are under attack.
 
 ## Follow-ups
 

@@ -1355,6 +1355,7 @@ mod tests {
     }
 
     impl WorldSource for Patched {
+        sta_sim::stateless_source!();
         fn step(&mut self, c: &[sta_sim::command::Command]) -> TickOutput {
             let o = self.0.step(c);
             TickOutput {
@@ -1444,6 +1445,7 @@ mod tests {
     }
 
     impl WorldSource for BeeSource {
+        sta_sim::stateless_source!();
         fn step(&mut self, commands: &[sta_sim::command::Command]) -> TickOutput {
             let output = self.0.step(commands);
             TickOutput { view: bee_view(output.view), events: output.events }
