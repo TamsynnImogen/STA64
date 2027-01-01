@@ -747,7 +747,7 @@ fn an_order_given_to_a_handle_built_this_tick_is_held_and_replayed_after_the_rec
     rt.think(&out.view, &out.events, &mut resumed);
     let kinds: Vec<_> = resumed.into_iter().map(|c| c.kind).collect();
     assert!(matches!(kinds[0], CommandKind::Edit(Edit::Heading(i, _)) if i == id), "{kinds:?}");
-    assert!(matches!(kinds[1], CommandKind::Edit(Edit::AngularVelocity(i, _)) if i == id), "{kinds:?}");
+    assert!(matches!(kinds[1], CommandKind::Edit(Edit::Spin(i, _)) if i == id), "{kinds:?}");
     assert!(matches!(kinds[2], CommandKind::Edit(Edit::MaxSpeed(i, Some(_))) if i == id), "{kinds:?}");
     assert_eq!(kinds.len(), 3);
     // Nothing is replayed twice.

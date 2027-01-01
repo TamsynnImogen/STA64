@@ -719,6 +719,7 @@ impl EntityRec {
             a1_flight: _,
             borg: _,
             attitude: _,
+            tumble: _,
             // Read from the definition again.
             mobile_station: _,
         } = e;
@@ -792,6 +793,7 @@ impl EntityRec {
             a1_flight: None,
             borg: None,
             attitude: None,
+            tumble: None,
             target: self.target,
             stats: MoveStats {
                 max_speed: s.max_speed,
@@ -1107,6 +1109,12 @@ impl Sim {
         if !quad_overrides.is_empty() {
             out.extend_from_slice(b"QCAP");
             out.extend(postcard::to_allocvec(&quad_overrides).expect("snapshot serialises"));
+        }
+        // Appended in the development format, after the shield block: scripted spins (`kinematics::tumble`).
+        let tumbles: Vec<_> = entities.iter().filter_map(|unit| Some((unit.id, unit.tumble?))).collect();
+        if !tumbles.is_empty() {
+            out.extend_from_slice(b"SPIN");
+            out.extend(postcard::to_allocvec(&tumbles).expect("snapshot serialises"));
         }
         crate::fingerprint::append(&mut out);
         out
@@ -2040,10 +2048,20 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
-        let quad_overrides: Vec<(EntityId, [Fixed; 4])> = if let Some(data) = rest.strip_prefix(b"QCAP").filter(|_| format > PRE_DEV_FORMAT) {
-            let (rows, tail): (Vec<(EntityId, [Fixed; 4])>, _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
-            if !tail.is_empty() || rows.is_empty() || rows.windows(2).any(|r| r[0].0 >= r[1].0) {
-                return Err(corrupt("quad shield capacity rows"));
+        let (quad_overrides, rest): (Vec<(EntityId, [Fixed; 4])>, &[u8]) = match rest.strip_prefix(b"QCAP").filter(|_| format > PRE_DEV_FORMAT) {
+            Some(data) => {
+                let (rows, tail): (Vec<(EntityId, [Fixed; 4])>, _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
+                if rows.is_empty() || rows.windows(2).any(|r| r[0].0 >= r[1].0) {
+                    return Err(corrupt("quad shield capacity rows"));
+                }
+                (rows, tail)
+            }
+            None => (Vec::new(), rest),
+        };
+        let tumbles: Vec<(EntityId, crate::kinematics::tumble::Tumble)> = if let Some(data) = rest.strip_prefix(b"SPIN").filter(|_| format > PRE_DEV_FORMAT) {
+            let (rows, tail): (Vec<(EntityId, crate::kinematics::tumble::Tumble)>, _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
+            if !tail.is_empty() || rows.is_empty() || rows.windows(2).any(|r| r[0].0 >= r[1].0) || rows.iter().any(|r| !r.1.valid()) {
+                return Err(corrupt("scripted spin rows"));
             }
             rows
         } else if rest.is_empty() {
@@ -2126,6 +2144,10 @@ impl Sim {
                     unit.stats.attitude = def.movement.attitude;
                 }
             }
+        }
+        for (id, tumble) in tumbles {
+            let unit = units.get_mut(id).filter(|unit| unit.kind == EntityKind::Craft).ok_or_else(|| corrupt("scripted spin owner"))?;
+            unit.tumble = Some(tumble);
         }
         for (id, caps) in quad_overrides {
             let unit = units.get_mut(id).ok_or_else(|| corrupt("quad shield capacity owner"))?;

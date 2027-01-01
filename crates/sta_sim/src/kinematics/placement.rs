@@ -21,8 +21,8 @@
 //! - Turn rate: a craft with its engines on has the value overwritten by its
 //!   own controller within a tick (STA64's models would instead decay it, so the edit does not store it), so it has no lasting effect [measured, read from
 //!   the executable, static]; a craft with its engines off keeps the rate
-//!   without decay [measured: 21 s constant]. Pitch and roll components are not
-//!   modelled. Not a craft: accepted, nothing stored (the original stores it and
+//!   without decay [measured: 21 s constant]. The pitch and roll rates, and the
+//!   spin of a derelict, are [`super::tumble`]'s. Not a craft: accepted, nothing stored (the original stores it and
 //!   integrates nothing) [read from the executable, static, not exhaustive].
 
 use sta_content::Profile;

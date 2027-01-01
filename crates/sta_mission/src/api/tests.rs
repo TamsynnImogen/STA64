@@ -1265,8 +1265,8 @@ fn a_gap_that_changes_who_fights_taints_every_later_read() {
 
 #[test]
 fn a_raised_command_all_ships_is_a_world_effect_gap() {
-    // Orders for many craft that did not go out: later reads are tainted.
-    let s = "pcall(A2.CommandAllShips, 4, 0, nil, false, false)\nif A2.IsAlive(2) then A2.SucceedMission(0, 0) end";
+    // Orders for many craft that did not go out (one of the engine's own commands): later reads are tainted.
+    let s = "pcall(A2.CommandAllShips, 10, 0, nil, false, false)\nif A2.IsAlive(2) then A2.SucceedMission(0, 0) end";
     assert!(matches!(end_state(s), MissionEndState::HeldWin(_)));
 }
 

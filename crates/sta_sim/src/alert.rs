@@ -5,8 +5,10 @@
 //!
 //! - **Alert** is one level per craft or station: red (default), yellow,
 //!   green. `Edit::Alert` writes it directly: no voice, no command reset, no
-//!   target clear (the original's HUD order resets the command; under Armada
-//!   II `Order::Alert` does not yet). A craft's row is dropped when it is set
+//!   target clear. The order (`Order::Alert`: the HUD buttons and a script's
+//!   alert command) also makes the unit forget its ordered attack target in
+//!   the Armada II family, at every level: the attack goes on without one;
+//!   yellow and green let go of the engaged target too. A craft's row is dropped when it is set
 //!   to red. The default is red, green for a `defaultGreenAlert` class (both
 //!   games). A unit built by a yard
 //!   copies its producer's level (the engine copies it at `FinishBuild`); a
@@ -385,12 +387,21 @@ impl Sim {
     pub(crate) fn order_alert(&mut self, owner: PlayerId, ids: &[EntityId], level: AlertState) -> bool {
         let ends_attack = level != AlertState::Red
             && self.content.as_deref().is_some_and(|db| rules::a_lower_alert_ends_the_attack(db.profile()));
+        let forgets_target = self.content.as_deref().is_some_and(|db| rules::an_alert_order_forgets_the_ordered_target(db.profile()));
         let mut accepted = false;
         for &id in ids {
             if self.unit(id).is_some_and(|u| !owner.is_player() || u.owner == owner) {
                 let taken = self.edit_alert(id, level);
                 if taken && ends_attack {
                     self.drop_attack_for_alert(owner, id);
+                }
+                if taken && forgets_target {
+                    if level != AlertState::Red {
+                        self.alerts.clear_aim(id);
+                    }
+                    if self.weapons.attack_of(id).is_some() {
+                        self.lose_targets(&[id]);
+                    }
                 }
                 accepted |= taken;
             }

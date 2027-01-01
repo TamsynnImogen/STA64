@@ -387,3 +387,30 @@ fn player_alert_applies_only_to_owned_live_actors_and_uses_the_combat_gate() {
     assert_eq!(sim.alert_of(enemy), AlertState::Red);
     assert_eq!(sim.alert_of(own), AlertState::Green);
 }
+
+/// Armada II family (read from the executable, static): every command resets the ordered target, the alert
+/// commands too, and leaves the craft in its attack, which goes on without one.
+#[test]
+fn an_alert_order_makes_an_attacker_forget_its_ordered_target_and_attack_on() {
+    for level in [AlertState::Red, AlertState::Yellow, AlertState::Green] {
+        let (mut sim, s, t) = duel();
+        WorldSource::step(&mut sim, &[attack(1, vec![s], t)]);
+        assert_eq!(sim.weapons.attack_of(s), Some(t));
+        let order = Command { player: PlayerId(1), seq: 2, kind: CommandKind::Order(Order::Alert { units: vec![s], level }) };
+        WorldSource::step(&mut sim, &[order]);
+        // The attack is one without a target now (it may take the same enemy again by itself).
+        // At green such an attack finds no target it may take and ends in the same update.
+        if level == AlertState::Green {
+            assert_eq!((sim.weapons.attack_of(s), sim.scripted.job(s).is_none()), (None, true));
+        } else {
+            assert!(matches!(sim.scripted.job(s), Some(crate::orders::Job::AttackAny)), "{level:?}: {:?}", sim.scripted.job(s));
+        }
+        assert_eq!(sim.alert_of(s), level);
+    }
+    // A script's direct alert write is no command: the attack keeps its target.
+    let (mut sim, s, t) = duel();
+    WorldSource::step(&mut sim, &[attack(1, vec![s], t)]);
+    assert!(script(&mut sim, Edit::Alert(s, AlertState::Green)));
+    assert_eq!(sim.weapons.attack_of(s), Some(t));
+    assert!(sim.scripted.job(s).is_none());
+}

@@ -207,10 +207,20 @@ impl Sim {
             overrides: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.override_visuals(db)),
             scaled_shots: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.scaled_shots(db)),
             nebula_creators: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.nebula_creators(db, &self.units, self.clock)),
-            attitudes: self.units.iter().filter_map(|unit| unit.a1_flight
-                .map(|flight| (unit.id, [flight.pitch, flight.bank]))
-                .or_else(|| unit.attitude.map(|a| (unit.id, [a.pitch, a.roll])))
-                .or_else(|| crate::kinematics::borg::tilt(unit).map(|t| (unit.id, t)))).collect(),
+            // A scripted spin of a craft not under power turns on top of the attitude it had.
+            attitudes: self.units.iter().filter_map(|unit| {
+                let flown = unit.a1_flight.map(|flight| [flight.pitch, flight.bank])
+                    .or_else(|| unit.attitude.map(|a| [a.pitch, a.roll]))
+                    .or_else(|| crate::kinematics::borg::tilt(unit));
+                let spun = unit.tumble.map(|t| [t.pitch, t.roll]);
+                match (flown, spun) {
+                    (None, None) => None,
+                    (flown, spun) => {
+                        let (f, s) = (flown.unwrap_or_default(), spun.unwrap_or_default());
+                        Some((unit.id, [f[0] + s[0], f[1] + s[1]]))
+                    }
+                }
+            }).collect(),
             probe_scans: self.specials.probe_eyes(self.content.as_deref()).into_iter()
                 .map(|eye| ProbeScanRow { owner: eye.owner, at: eye.pos, range: eye.range }).collect(),
             landing_scales: self.colonies.landing_scales(),

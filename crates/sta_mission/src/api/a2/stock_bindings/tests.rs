@@ -267,10 +267,14 @@ fn command_all_ships_gives_the_commands_that_need_no_target() {
 fn command_all_ships_raises_and_counts_what_it_cannot_serve_before_queueing() {
     let s = scene();
     let mut rt = runtime(&s);
-    // A command with no order without a target.
-    assert!(rt.eval::<()>("A2.CommandAllShips(4, 0, nil, false, false)").is_err());
-    assert!(counted(&rt, "CommandAllShips: command 4"));
+    // One of the engine's own commands (the queue state): counted once, no order, no error.
+    rt.eval::<()>("A2.CommandAllShips(10, 0, nil, false, false)").unwrap();
+    assert!(counted(&rt, "A2.CommandAllShips: command 10"));
     assert!(rt.take_commands().is_empty());
+    // GO without a target plans a move to where the craft is and stops: a stop.
+    rt.eval::<()>("A2.CommandAllShips(4, 0, 'fx_cruiser', false, false)").unwrap();
+    let kinds: Vec<_> = rt.take_commands().into_iter().map(|c| c.kind).collect();
+    assert!(!kinds.is_empty() && kinds.iter().all(|k| matches!(k, CommandKind::Order(Order::Stop { .. }) | CommandKind::ScriptOrder(Order::Stop { .. }))), "{kinds:?}");
     for bad in [
         "A2.CommandAllShips(3, 0, nil, false)",
         "A2.CommandAllShips(57, 0, nil, false, false)",

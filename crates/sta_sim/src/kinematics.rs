@@ -101,6 +101,7 @@ use sta_core::{Fixed, TICK_HZ, Vec3};
 use crate::{Sim, Unit};
 
 mod placement;
+pub(crate) mod tumble;
 pub mod a1;
 pub(crate) mod attitude;
 pub(crate) mod borg;
@@ -705,6 +706,7 @@ impl Sim {
             pace_caps.sort_by_key(|c| c.0);
         }
         self.step_drifting_spin();
+        self.step_tumbles();
         let db = self.content.as_deref();
         let armada_one = db.is_some_and(|db| db.profile() == Profile::Sta1Classic);
         let combat_band = self.combat_band();
