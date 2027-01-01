@@ -1869,9 +1869,15 @@ fn resolve_text(
         for &stale in existing.iter().skip(used) {
             commands.entity(stale).despawn();
         }
-        if let Some((_, _, k)) = stock.filter(|_| !style.underline.is_empty()) {
-            for r in f.font.underline_rects(&t.text, &style.underline, k, true, style.wrap.map(|w| w * px), style.align) {
-                let r = r.map(f32::round);
+        if !marks.is_empty() {
+            // The scale and wrap `lay` was laid out with.
+            let (k, wrap) = match (stock, crisp) {
+                (Some((_, _, k)), _) => (k, style.wrap.map(|w| w * px)),
+                (None, Some((_, k))) => (Vec2::splat(k as f32), style.wrap.map(|w| w * px)),
+                (None, None) => (Vec2::splat(if style.native { 1.0 } else { t.size / f.font.height() }), style.wrap),
+            };
+            for r in f.font.underline_rects(&t.text, marks, k, stock.is_some(), wrap, style.align) {
+                let r = if physical { r.map(f32::round) } else { r };
                 commands.entity(e).with_child((
                     UnderlineRule,
                     Node {
@@ -2288,6 +2294,10 @@ mod tests {
     /// a 64 x 64 sheet, the second holds the rest on a sheet half as high, and each page
     /// line has its own reference size above it. Cells are 4 x 4, sixteen to a row.
     fn two_page_font(first: usize) -> SpriteFont {
+        SpriteFont::parse("two", &two_page_text(first)).expect("authored two-page font")
+    }
+
+    fn two_page_text(first: usize) -> String {
         let strips = |id: &str, n: usize| {
             let mut s = format!("@animation {id}_uv\noffset {n} 0.0 step\n@keyframes\n");
             for i in 0..n {
@@ -2299,12 +2309,11 @@ mod tests {
             }
             s
         };
-        let text = format!(
+        format!(
             "sprite_table\n@referenceWidth=64\n@referenceHeight=64\n@tmaterial=font\n\n{}\npagea\tfa\t0\t0\t0\t4\t@anim=fa_uv\t@anim=fa_w\r\n\n@referenceWidth=64\n@referenceHeight=32\n@tmaterial=font\n\n{}\npageb\tfb\t0\t0\t0\t4\t@anim=fb_uv\t@anim=fb_w\n",
             strips("fa", first),
             strips("fb", 224 - first)
-        );
-        SpriteFont::parse("two", &text).expect("authored two-page font")
+        )
     }
 
     /// The fault behind umlauts drawn as another sign or as a gap in the larger font sizes:
@@ -2385,6 +2394,47 @@ mod tests {
         assert_eq!(f.runs("250$125"), vec![(false, "250$125".to_owned())]);
         assert!(!f.lacks(' ') && !f.lacks('\u{a0}'));
         assert_eq!(f.runs("Bl\u{e5}b\u{e6}r"), vec![(false, "Bl".to_owned()), (true, "\u{e5}".to_owned()), (false, "b\u{e6}r".to_owned())]);
+    }
+
+    /// Loading a mounted mod's fonts looks for their empty letters, after its glyph table: a code the table names is
+    /// not borrowed. The table is read as Windows-1252 when it is not UTF-8.
+    #[test]
+    fn loading_the_fonts_marks_empty_letters_and_keeps_the_glyph_tables_codes() {
+        let dir = std::env::temp_dir().join(format!("sta64-blankfont-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for d in ["Sprites", "Textures/RGB"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        let first = 0xc0 - 0x20;
+        std::fs::write(dir.join("Sprites/font.spr"), two_page_text(first)).unwrap();
+        std::fs::write(dir.join("ui.ini"), b"[Glyphs]\nD8 = Gr\xfcn\n").unwrap();
+        let f = two_page_font(first);
+        for (page, (name, w, h)) in [("fa", 64u16, 64u16), ("fb", 64, 32)].into_iter().enumerate() {
+            let mut px = vec![0u8; usize::from(w) * usize::from(h) * 4];
+            for code in (FIRST_CODE..=255).filter(|c| ![0xd8, 0xf8].contains(c)) {
+                let (p, g) = f.glyph(code).unwrap();
+                if p == page {
+                    let i = ((g.y as usize + 1) * usize::from(w) + g.x as usize + 1) * 4;
+                    px[i..i + 4].copy_from_slice(&[255; 4]);
+                }
+            }
+            // Uncompressed, 32 bits, top row first.
+            let mut tga = vec![0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            tga.extend(w.to_le_bytes());
+            tga.extend(h.to_le_bytes());
+            tga.extend([32, 0x28]);
+            tga.extend(px);
+            std::fs::write(dir.join(format!("Textures/RGB/{name}.tga")), tga).unwrap();
+        }
+        let mut vfs = Vfs::default();
+        vfs.push_dir("root".into(), dir.clone()).unwrap();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).init_resource::<Assets<Image>>().init_resource::<SpriteFonts>().init_resource::<GlyphWords>();
+        app.insert_resource(Mounted(vfs)).add_systems(Update, (load_glyph_words, load_fonts).chain());
+        app.update();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(app.world().resource::<GlyphWords>().0.get(&0xd8).map(String::as_str), Some("Gr\u{fc}n"));
+        assert_eq!(app.world().resource::<SpriteFonts>().fonts["font"].font.blank, BTreeSet::from([0xf8]));
     }
 
     /// Install-gated: in every install's fonts that load, each page's reference size has

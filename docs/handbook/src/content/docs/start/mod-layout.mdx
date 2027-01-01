@@ -25,7 +25,9 @@ import StatusBadge from '../../../components/StatusBadge.astro';
 
 A mod folder holds an `info.ini` and the files it changes, in the same folders
 the game itself uses. STA64 stacks it over its parent mod and the base `Data`
-(see [Installing mods](../installing-mods/)).
+(see [Installing mods](../installing-mods/)). `info.ini` is read as UTF-8, or as
+Windows-1252 when it is not valid UTF-8, so accented letters in the name and the
+description show in either encoding.
 
 ## Examples
 
