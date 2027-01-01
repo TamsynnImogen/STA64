@@ -495,6 +495,25 @@ fn under_the_stock_look_a_button_text_drops_the_marker_and_the_marked_glyphs_are
     assert!(style(&mut app).underline.is_empty());
 }
 
+/// A letter the stock font lacks takes the tooltip off the stock placement, not its underlines: each marked
+/// character still gets its rule on the screen.
+#[test]
+fn a_text_with_a_letter_the_font_lacks_keeps_the_underlines() {
+    let mut app = stock_rig();
+    if !app.is_plugin_added::<crate::render::sprite_font::SpriteFontPlugin>() {
+        app.add_plugins(crate::render::sprite_font::SpriteFontPlugin);
+    }
+    let rules = |app: &mut App| app.world_mut().query_filtered::<(), With<crate::render::sprite_font::UnderlineRule>>().iter(app.world()).count();
+    hover(&mut app, Tooltip::new("^Z\u{e5}p <^Z>"), 10.0);
+    app.update();
+    assert!(!app.world().resource::<TipStock>().0, "placed plainly");
+    assert_eq!(style(&mut app).underline, [0, 5]);
+    assert_eq!(rules(&mut app), 2);
+    hover(&mut app, Tooltip::new("Pl\u{e5}in"), 10.0);
+    app.update();
+    assert_eq!(rules(&mut app), 0);
+}
+
 #[test]
 fn a_bound_key_fills_the_slot_and_the_string_keeps_its_letter_where_there_is_no_binding() {
     use crate::shared::keys::{Action, KeyBindings};

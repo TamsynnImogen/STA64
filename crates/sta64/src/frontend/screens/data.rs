@@ -317,7 +317,7 @@ impl ScreenData {
     /// Version string from the mounted install's `info.ini` (`[mod] Version`).
     pub fn version_in(vfs: &sta_vfs::Vfs) -> Option<String> {
         let bytes = vfs.read("info.ini")?.ok()?;
-        sta_vfs::mods::Ini::parse(&String::from_utf8_lossy(&bytes))
+        sta_vfs::mods::Ini::parse(&sta_vfs::text::decode_text(&bytes))
             .get("mod", "Version")
             .map(str::trim)
             .filter(|v| !v.is_empty())

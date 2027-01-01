@@ -257,6 +257,32 @@ fn caption(strings: Option<&Strings>, key: &str, fallback: &str) -> String {
     strings.and_then(|s| s.native_label(key)).filter(|t| !t.trim().is_empty()).map_or_else(|| tr(fallback), str::to_owned)
 }
 
+/// The section of the mounted `label.map` with the captions of the original games' own in-game menu (a lookup name
+/// the install's data defines; read from data).
+const MENU_SECTION: &str = "escape_menu";
+
+/// The caption the original's in-game menu has for `key`, else the translated `fallback`: an entry that does what an
+/// original entry does carries the install's words for it, in the install's language.
+fn menu_caption(strings: Option<&Strings>, key: &str, fallback: &str) -> String {
+    strings.and_then(|s| s.section_label(MENU_SECTION, key)).filter(|t| !t.trim().is_empty()).map_or_else(|| tr(fallback), str::to_owned)
+}
+
+/// The entry that leaves the match. In a mission it is the original's entry that gives the mission up; the originals'
+/// menu has no entry by that meaning for a match that is no mission, so there the words are STA64's own.
+fn exit_caption(strings: Option<&Strings>, mission: bool) -> String {
+    if mission { menu_caption(strings, "abort", "Exit to main menu") } else { tr("Exit to main menu") }
+}
+
+/// The entry that ends the program: the original's entry for leaving the game.
+fn quit_caption(strings: Option<&Strings>) -> String {
+    menu_caption(strings, "exit_to_windows", "Quit to desktop")
+}
+
+/// The entry that opens the log of the match so far: the original's entry for it.
+fn log_caption(strings: Option<&Strings>) -> String {
+    menu_caption(strings, "stats", "View Admiral’s Log")
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OverlayStyle {
     Kit,
@@ -564,8 +590,8 @@ fn spawn_menu(commands: &mut Commands, page: MenuPage, parts: &Parts, b: Vec2) {
                     }
                     button(p, t, MenuSlot::Options, b, style, &caption(parts.strings, "options", "Options"), MenuAct::Options);
                     button(p, t, MenuSlot::Diagnostics, b, style, &tr("Diagnostics"), MenuAct::Diagnostics);
-                    button(p, t, MenuSlot::Exit, b, style, &tr("Exit to main menu"), MenuAct::AskExit);
-                    button(p, t, MenuSlot::Quit, b, style, &tr("Quit to desktop"), MenuAct::AskQuit);
+                    button(p, t, MenuSlot::Exit, b, style, &exit_caption(parts.strings, parts.mission), MenuAct::AskExit);
+                    button(p, t, MenuSlot::Quit, b, style, &quit_caption(parts.strings), MenuAct::AskQuit);
                     if parts.mission && parts.armada1 {
                         button(p, t, MenuSlot::Objectives, b, style, &tr("Objectives"), MenuAct::Objectives);
                     } else if parts.admirals_log {
@@ -573,13 +599,13 @@ fn spawn_menu(commands: &mut Commands, page: MenuPage, parts: &Parts, b: Vec2) {
                         let bt = if style.is_stock() { fo_button_theme(t, r.height()) } else { t.clone() };
                         if style.is_stock() {
                             put(p, MenuSlot::Objectives, b, style, (
-                                kit_button(&bt, &tr("View Admiral’s Log"), r.width()),
+                                kit_button(&bt, &log_caption(parts.strings), r.width()),
                                 OverlayShellButton(row_skin),
                                 crate::ui::admirals_log::OpenLog::Current,
                             ));
                         } else {
                             put(p, MenuSlot::Objectives, b, style, (
-                                kit_button(t, &tr("View Admiral’s Log"), r.width()),
+                                kit_button(t, &log_caption(parts.strings), r.width()),
                                 crate::ui::admirals_log::OpenLog::Current,
                             ));
                         }
