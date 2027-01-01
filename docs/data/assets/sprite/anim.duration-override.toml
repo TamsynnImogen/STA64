@@ -4,5 +4,5 @@ code = ["crates/sta64_render/src/render/fx/stock_shots.rs"]
 
 [support]
 status = "partial"
-note = "Applied. Where several weapons name one sprite with different lengths STA64 takes the last; which one the original takes is not known. Inferred for Armada I."
-verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
+note = "Applied to the first animation of the weapon's sprite. Which weapon counts when several name one sprite is an accepted difference (docs/DIFFERENCES.md). In the original the length also holds for every other sprite that names the same animation, and Armada I applies a length of zero as well; STA64 does neither."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
