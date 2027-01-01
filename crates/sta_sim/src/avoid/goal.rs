@@ -44,7 +44,7 @@
 //! **A taken goal** ([`Sim::rest_at_taken_goals`]; STA64's own, not measured): moving the goal
 //! does not always free it. One exactly at the obstacle's centre stays there, and in a crowd it is
 //! moved off one craft into the next. The mover then pressed against the parked craft at full power
-//! until the stuck-order watch ended its order. So a craft on a plain move whose goal a parked craft
+//! until the stuck-order watch ended its order. So a craft on a move order whose goal a parked craft
 //! stands on (its own group's too) has arrived when it touches that craft, or another parked one
 //! within [`TAKEN_REACH`] of its own radii of the goal, and has made no real headway for
 //! [`TAKEN_WAIT`]. Touching is measured as craft are held apart: by the full radii, in 3-D. The wait

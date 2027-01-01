@@ -316,6 +316,31 @@ fn a_queued_second_leg_does_not_keep_the_followers_at_warp_past_the_first_goal()
     }
 }
 
+/// In a group move of craft far apart a point on the way can lie as near the destination as a follower's place
+/// there: the warp ends before the place, not before that point.
+#[test]
+fn a_point_near_the_goal_does_not_end_the_warp_of_a_wide_groups_followers() {
+    let db = db(true, None);
+    for gap in [200, 300] {
+        let mut sim = game(&db, &[v(0, 0)]);
+        let ids: Vec<_> = (0..9).map(|i| craft_of(&mut sim, WIDE, v(320 + gap * (i % 3 - 1), -4000 + gap * (i / 3 - 1)))).collect();
+        sim.step(&[move_order(&ids, v(320, 1200), MoveMode::Group, false, 0)]);
+        let mut ended = vec![false; ids.len()];
+        for _ in 0..60 * HZ {
+            sim.step(&[]);
+            for (ended, id) in ended.iter_mut().zip(&ids) {
+                let u = sim.unit(*id).unwrap();
+                if !*ended && sim.approach_warp.phase(*id) == Some(WARP_OUT) {
+                    *ended = true;
+                    let (left, lead) = (distance(u.pos, u.target.unwrap()), warp_lead(u.stats.warp_speed, u.stats.max_speed, sim.class_radius(u.def)));
+                    assert!(left <= lead, "{gap} apart, {id:?}: {left:?} before its place, not {lead:?}");
+                }
+            }
+        }
+        assert!(ended.iter().all(|e| *e), "{gap} apart: {ended:?}");
+    }
+}
+
 #[test]
 fn a_group_on_its_way_round_a_field_runs_the_same_twice_and_from_a_snapshot() {
     let db = db(true, None);
