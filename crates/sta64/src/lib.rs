@@ -63,7 +63,7 @@ pub(crate) fn mount_summary(root: &std::path::Path, vfs: &sta_vfs::Vfs) -> Strin
 fn mod_version(vfs: &sta_vfs::Vfs, name: &str) -> Option<String> {
     let (layer, source) = vfs.resolve_all("info.ini").into_iter().find(|(layer, _)| *layer == name)?;
     let bytes = vfs.read_from(vfs.layer_index(layer)?, source).ok()?;
-    let ini = sta_vfs::mods::Ini::parse(&String::from_utf8_lossy(&bytes));
+    let ini = sta_vfs::mods::Ini::parse(&sta_vfs::text::decode_text(&bytes));
     ini.get("mod", "Version").map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned)
 }
 

@@ -4,12 +4,14 @@
 //!
 //! **File format** (as the original Tooltip Lab and Refit read it). A font `.spr` is a
 //! table with a `@referenceWidth`/`@referenceHeight` (the texel space of the numbers;
-//! absent in Armada II's own files, where the texture's size stands in) and one or more
+//! where a file has none, the texture's size stands in) and one or more
 //! `page<a,b,c>` lines: `pagea<TAB>texture<TAB>..<TAB>glyph height<TAB>@anim=<uv><TAB>@anim=<w>`.
 //! Each page names two animation strips (`@animation <id>` ... `@keyframes`, one line per
 //! glyph): `<id>_uv` holds each glyph's top left corner `x y`, `<id>_w` its width. Pages
 //! continue one another: page a holds codes 0x20.., page b the codes after page a's last
-//! entry, and so on. The byte -> glyph table is therefore the strips themselves; it
+//! entry, and so on. Each page has its own reference size: the one declared last above
+//! its `page` line, as for any sprite (a font's pages differ in it where their
+//! textures differ in size; read from data). The byte -> glyph table is therefore the strips themselves; it
 //! differs per mod (Roots has one page per font on a 1024 wide sheet, the Classic mod
 //! three on 256 wide ones) and holds the single-byte glyphs the game draws as pictures
 //! (resource symbols at 0x80 and up) like any other code. Text is Windows-1252.
@@ -71,6 +73,12 @@ pub struct Page {
     pub glyphs: Vec<GlyphEntry>,
     /// The `@tmaterial=` the file declares before this page line (lower case), if any.
     pub material: Option<String>,
+    /// The texel space of this page's glyph numbers: the `@referenceWidth`/`@referenceHeight`
+    /// (or Armada I's single `@reference=`) declared last above its page line, per axis, as
+    /// the sprite tables set it for any sprite. `None` when the file declares none above
+    /// the line: the texture's own size stands in. A font's pages differ where their
+    /// textures do (read from data).
+    pub reference: Option<[f32; 2]>,
 }
 
 /// How a page's declared material samples it: `wormhole`, `default` and `alpha` filter
@@ -89,14 +97,16 @@ pub fn material_filter(material: Option<&str>) -> GlyphFilter {
 pub struct SpriteFont {
     /// File stem as the VFS reports it (lower case), e.g. `fontsmall`.
     pub name: String,
-    /// `@referenceWidth`/`@referenceHeight`, or Armada I's single `@reference=`, when the file sets them.
-    pub reference: Option<[f32; 2]>,
     /// Texels the pen advances past each glyph beyond its strip width. Armada I's `char`
     /// form: the engine adds a constant 1.0 per drawn character to the glyph's width (read
     /// from the executable, static), which is the one column the sheets leave between
     /// cells. Armada II's `page` form: 0, its strip widths already are the advances.
     pub spacing: f32,
     pub pages: Vec<Page>,
+    /// Codes whose cell on the page holds no ink although the table gives it a width: a
+    /// letter the font's artist left out (see [`SpriteFont::mark_blank`]). Found from the
+    /// page pixels when the font is loaded; empty for a font that was only parsed.
+    pub blank: BTreeSet<u8>,
 }
 
 /// Where a code lives: page, index in the page.
@@ -106,20 +116,22 @@ impl SpriteFont {
     /// Read one font file. `None` when it holds no page with a glyph strip.
     pub fn parse(name: &str, text: &str) -> Option<SpriteFont> {
         let lines: Vec<&str> = text.lines().map(|l| l.trim_end_matches('\r')).collect();
-        let num = |key: &str| {
-            lines
-                .iter()
-                .find_map(|l| l.strip_prefix(key))
-                .and_then(|v| v.split('#').next()?.trim().parse::<f32>().ok())
-        };
-        // Armada II's form sets `@referenceWidth`/`@referenceHeight`; Armada I's sets one
-        // `@reference=<n>` for both axes.
-        let reference = num("@referenceWidth=")
-            .zip(num("@referenceHeight="))
-            .map(|(w, h)| [w, h])
-            .or_else(|| num("@reference=").map(|n| [n, n]));
         let mut pages = Vec::new();
         for (line_no, l) in lines.iter().enumerate().filter(|(_, l)| is_page_line(l)) {
+            // The reference size in force at a page line is the last declaration above it,
+            // per axis. Armada II's form sets `@referenceWidth`/`@referenceHeight`; Armada
+            // I's sets one `@reference=<n>` for both axes.
+            let num = |key: &str| {
+                lines[..line_no]
+                    .iter()
+                    .rev()
+                    .find_map(|l| l.strip_prefix(key))
+                    .and_then(|v| v.split('#').next()?.trim().parse::<f32>().ok())
+            };
+            let reference = num("@referenceWidth=")
+                .zip(num("@referenceHeight="))
+                .map(|(w, h)| [w, h])
+                .or_else(|| num("@reference=").map(|n| [n, n]));
             // The material in force at a page line is the last declaration above it.
             let material = lines[..line_no].iter().rev().find_map(|m| {
                 let v = m.strip_prefix("@tmaterial=")?;
@@ -175,14 +187,15 @@ impl SpriteFont {
                 height,
                 glyphs,
                 material,
+                reference,
             });
         }
         let spacing = if lines.iter().any(|l| is_char_line(l)) { 1.0 } else { 0.0 };
         (!pages.is_empty()).then(|| SpriteFont {
             name: name.to_owned(),
-            reference,
             spacing,
             pages,
+            blank: BTreeSet::new(),
         })
     }
 
@@ -204,14 +217,52 @@ impl SpriteFont {
     }
 
     /// Whether the font cannot draw `ch`: it is not a Windows-1252 character, or the
-    /// table has no drawable glyph for its byte, so `layout` would show `?` (ADR 0007 T4).
-    /// A real `?`, `\n` and control characters are not "lacking".
+    /// table has no drawable glyph for its byte, so `layout` would show `?` (ADR 0007 T4),
+    /// or the glyph's cell is empty ([`blank`](Self::blank)), so `layout` would leave a gap.
+    /// A real `?`, `\n`, control characters and white space are not "lacking".
     pub fn lacks(&self, ch: char) -> bool {
         if ch == '?' || (ch as u32) < 0x20 {
             return false;
         }
         let code = windows_1252(ch);
-        code == b'?' || self.glyph(code).is_none_or(|(_, g)| g.w <= 0.0)
+        code == b'?' || self.glyph(code).is_none_or(|(_, g)| g.w <= 0.0) || (self.blank.contains(&code) && !ch.is_whitespace() && !ch.is_control())
+    }
+
+    /// The reference size of `page`'s glyph numbers (see [`Page::reference`]).
+    pub fn reference(&self, page: usize) -> Option<[f32; 2]> {
+        self.pages.get(page).and_then(|p| p.reference)
+    }
+
+    /// Give every page the reference size `reference` (a font built in code).
+    pub fn set_reference(&mut self, reference: Option<[f32; 2]>) {
+        for p in &mut self.pages {
+            p.reference = reference;
+        }
+    }
+
+    /// Record the codes of `page` whose cell holds no ink in the page's pixels (`tex`,
+    /// `rgba`) although the table gives them a width. The stock fonts keep a narrow empty
+    /// cell for each letter they were not drawn with (several accented and Nordic letters,
+    /// some punctuation; read from data): drawn as it is, the word shows a gap. Such a
+    /// code counts as one the font [`lacks`](Self::lacks), so the text is drawn in the
+    /// scalable font at the same size. The space, the no-break space and the soft hyphen
+    /// are empty by nature and stay the font's.
+    pub fn mark_blank(&mut self, page: usize, tex: UVec2, rgba: &[u8]) {
+        let Some(p) = self.pages.get(page) else { return };
+        let mut found = Vec::new();
+        for code in FIRST_CODE..=255u8 {
+            let Some((gp, g)) = self.glyph(code) else { continue };
+            if gp != page || g.w <= 0.0 || matches!(code, b' ' | 0xa0 | 0xad) {
+                continue;
+            }
+            let r = texel_rect(p.reference, tex, [g.x, g.y, g.w, p.height]);
+            let (x0, x1) = (r.min.x.round() as i64, r.max.x.round() as i64);
+            let (y0, y1) = (r.min.y.round() as i64, r.max.y.round() as i64);
+            if !(y0..y1).any(|y| (x0..x1).any(|x| has_ink(tex, rgba, x, y))) {
+                found.push(code);
+            }
+        }
+        self.blank.extend(found);
     }
 
     /// `line` cut into runs the font draws (`false`) and runs it lacks (`true`).
@@ -480,7 +531,7 @@ pub fn coloured_glyphs(font: &SpriteFont, page: usize, tex: UVec2, rgba: &[u8]) 
         if gp != page || g.w <= 0.0 || code.is_ascii_alphanumeric() {
             continue;
         }
-        let r = texel_rect(font.reference, tex, [g.x, g.y, g.w, p.height]);
+        let r = texel_rect(p.reference, tex, [g.x, g.y, g.w, p.height]);
         let (mut ink, mut colour) = (0u32, 0u32);
         for y in (r.min.y.round() as i64).max(0)..(r.max.y.round() as i64).min(i64::from(tex.y)) {
             for x in (r.min.x.round() as i64).max(0)..(r.max.x.round() as i64).min(i64::from(tex.x)) {
@@ -638,15 +689,7 @@ pub fn texel_rect(reference: Option<[f32; 2]>, tex: UVec2, src: [f32; 4]) -> Rec
 /// page has none of those glyphs.
 pub fn page_fit(font: &SpriteFont, page: usize, tex: UVec2, rgba: &[u8]) -> Option<f32> {
     let p = font.pages.get(page)?;
-    let ink = |x: i64, y: i64| {
-        if x < 0 || y < 0 || x >= i64::from(tex.x) || y >= i64::from(tex.y) {
-            return false;
-        }
-        let i = (y as usize * tex.x as usize + x as usize) * 4;
-        let px = rgba.get(i..i + 4).unwrap_or(&[0; 4]);
-        let lum = u32::from(px[0].max(px[1]).max(px[2]));
-        u32::from(px[3]) * lum / 255 > 24
-    };
+    let ink = |x: i64, y: i64| has_ink(tex, rgba, x, y);
     let (mut tested, mut good) = (0u32, 0u32);
     for code in (b'0'..=b'9').chain(b'A'..=b'Z').chain(b'a'..=b'z') {
         let Some((gp, g)) = font.glyph(code) else {
@@ -655,7 +698,7 @@ pub fn page_fit(font: &SpriteFont, page: usize, tex: UVec2, rgba: &[u8]) -> Opti
         if gp != page || g.w <= 0.0 {
             continue;
         }
-        let r = texel_rect(font.reference, tex, [g.x, g.y, g.w, p.height]);
+        let r = texel_rect(p.reference, tex, [g.x, g.y, g.w, p.height]);
         let (x0, x1) = (r.min.x.round() as i64, r.max.x.round() as i64);
         let (y0, y1) = (r.min.y.round() as i64, r.max.y.round() as i64);
         let inside = (y0..y1).any(|y| (x0..x1).any(|x| ink(x, y)));
@@ -666,6 +709,18 @@ pub fn page_fit(font: &SpriteFont, page: usize, tex: UVec2, rgba: &[u8]) -> Opti
         good += u32::from(inside && clean);
     }
     (tested > 0).then(|| good as f32 / tested as f32)
+}
+
+/// Whether the pixel `(x, y)` of a page (`tex` wide and high, `rgba`) is part of a glyph:
+/// light enough and opaque enough. Outside the page nothing is.
+fn has_ink(tex: UVec2, rgba: &[u8], x: i64, y: i64) -> bool {
+    if x < 0 || y < 0 || x >= i64::from(tex.x) || y >= i64::from(tex.y) {
+        return false;
+    }
+    let i = (y as usize * tex.x as usize + x as usize) * 4;
+    let px = rgba.get(i..i + 4).unwrap_or(&[0; 4]);
+    let lum = u32::from(px[0].max(px[1]).max(px[2]));
+    u32::from(px[3]) * lum / 255 > 24
 }
 
 /// Fonts scoring below this are not drawn (see [`page_fit`]).
@@ -966,7 +1021,7 @@ fn load_fonts(
     let profile = sta_content::Profile::detect(&vfs.0);
     let rule = FontRule::of(profile);
     fonts.rule = rule;
-    for font in read_fonts(&vfs.0) {
+    for mut font in read_fonts(&vfs.0) {
         if rule.is_some_and(|r| !r.opens(&font.name.to_ascii_lowercase())) {
             continue;
         }
@@ -988,6 +1043,9 @@ fn load_fonts(
                 font.name
             );
             continue;
+        }
+        for (i, (px, size)) in decoded.iter().enumerate() {
+            font.mark_blank(i, *size, px);
         }
         let coloured: BTreeSet<u8> = decoded
             .iter()
@@ -1276,7 +1334,7 @@ fn load_glyph_words(vfs: Option<Res<Mounted>>, mut words: ResMut<GlyphWords>) {
 fn glyph_node(f: &LoadedFont, q: &GlyphQuad, inv: f32, crisp: bool, colour: Color, filter: GlyphFilter) -> Option<impl Bundle> {
     let (_, tex) = f.pages.get(q.page)?;
     let image = f.image(q.page, filter)?;
-    let rect = texel_rect(f.font.reference, *tex, q.src);
+    let rect = texel_rect(f.font.reference(q.page), *tex, q.src);
     Some((
         ImageNode { image: image.clone(), rect: Some(rect), color: colour, ..default() },
         // Crisp glyph offsets and sizes are whole physical pixels already; taffy's
@@ -1785,7 +1843,7 @@ mod tests {
     fn parse_reads_pages_as_one_continuing_table() {
         let f = SpriteFont::parse("F", SAMPLE).unwrap();
         assert_eq!(
-            (f.reference, f.pages.len(), f.len(), f.height()),
+            (f.reference(0), f.pages.len(), f.len(), f.height()),
             (Some([256.0, 128.0]), 2, 5, 12.0)
         );
         assert_eq!(
@@ -1882,7 +1940,7 @@ mod tests {
         );
 
         let mut f = SpriteFont::parse("F", SAMPLE).unwrap();
-        f.reference = None;
+        f.set_reference(None);
         app.world_mut().resource_mut::<SpriteFonts>().fonts.insert(
             "F".into(),
             LoadedFont::new(
@@ -2115,6 +2173,143 @@ mod tests {
         assert!(f.runs("").is_empty());
     }
 
+    /// Every letter and sign of Windows-1252 above ASCII that a Western European text can
+    /// hold (German, French, Spanish, Italian, Portuguese, the Nordic languages).
+    fn western_letters() -> Vec<char> {
+        (0xc0u32..=0xff).chain([0x8a, 0x8c, 0x8e, 0x9a, 0x9c, 0x9e, 0x9f, 0xa1, 0xaa, 0xab, 0xba, 0xbb, 0xbf]).filter(|u| !matches!(*u, 0xd7 | 0xf7)).map(|u| sta_content::strings::decode_text(&[u as u8]).chars().next().unwrap()).collect()
+    }
+
+    /// An authored font in Armada II's form with a full table (0x20 to 0xff) on two pages,
+    /// as the stock fonts of the larger sizes are built: the first page is `first` glyphs on
+    /// a 64 x 64 sheet, the second holds the rest on a sheet half as high, and each page
+    /// line has its own reference size above it. Cells are 4 x 4, sixteen to a row.
+    fn two_page_font(first: usize) -> SpriteFont {
+        let strips = |id: &str, n: usize| {
+            let mut s = format!("@animation {id}_uv\noffset {n} 0.0 step\n@keyframes\n");
+            for i in 0..n {
+                s += &format!("{}\t{}\n", (i % 16) * 4, (i / 16) * 4);
+            }
+            s += &format!("\n@animation {id}_w\nwidth {n} 0.0 step\n@keyframes\n");
+            for _ in 0..n {
+                s += "3\n";
+            }
+            s
+        };
+        let text = format!(
+            "sprite_table\n@referenceWidth=64\n@referenceHeight=64\n@tmaterial=font\n\n{}\npagea\tfa\t0\t0\t0\t4\t@anim=fa_uv\t@anim=fa_w\r\n\n@referenceWidth=64\n@referenceHeight=32\n@tmaterial=font\n\n{}\npageb\tfb\t0\t0\t0\t4\t@anim=fb_uv\t@anim=fb_w\n",
+            strips("fa", first),
+            strips("fb", 224 - first)
+        );
+        SpriteFont::parse("two", &text).expect("authored two-page font")
+    }
+
+    /// The fault behind umlauts drawn as another sign or as a gap in the larger font sizes:
+    /// a font's later page has a reference size of its own, and its glyphs must be cut from
+    /// the sheet with that size, not with the first page's.
+    #[test]
+    fn each_page_cuts_its_glyphs_with_its_own_reference_size() {
+        // The second page starts at 0xc0, so every accented letter lives on it.
+        let f = two_page_font(0xc0 - 0x20);
+        assert_eq!((f.reference(0), f.reference(1)), (Some([64.0, 64.0]), Some([64.0, 32.0])));
+        let sheets = [UVec2::new(64, 64), UVec2::new(64, 32)];
+        for ch in western_letters() {
+            let lay = f.layout(&ch.to_string(), 1.0);
+            let q = lay.quads[0];
+            assert_eq!(q.code, windows_1252(ch), "{ch}");
+            let (page, g) = f.glyph(q.code).unwrap();
+            assert_eq!(q.page, page, "{ch}");
+            // Reference and sheet sizes are equal per page: the cell is cut where the strips say.
+            let cut = texel_rect(f.reference(q.page), sheets[q.page], q.src);
+            assert_eq!(cut, Rect::new(g.x, g.y, g.x + 3.0, g.y + 4.0), "{ch} ({:#x}) is cut from the wrong place of page {page}", q.code);
+        }
+        // A sheet stored at twice its reference size is scaled on both axes, per page.
+        let q = f.layout("\u{fc}", 1.0).quads[0];
+        let g = f.glyph(0xfc).unwrap().1;
+        assert_eq!(texel_rect(f.reference(q.page), UVec2::new(128, 64), q.src), Rect::new(g.x * 2.0, g.y * 2.0, (g.x + 3.0) * 2.0, (g.y + 4.0) * 2.0));
+    }
+
+    /// A page line with no reference size above it takes none (the sheet's own size stands
+    /// in), and a size declared for a later page does not reach back to it.
+    #[test]
+    fn a_reference_size_applies_from_its_line_on() {
+        let text = SAMPLE.replace("@referenceWidth=256\n@referenceHeight=128\n", "").replace("pageb\t", "@referenceWidth=256\n@referenceHeight=128\npageb\t");
+        let f = SpriteFont::parse("F", &text).unwrap();
+        assert_eq!((f.reference(0), f.reference(1)), (None, Some([256.0, 128.0])));
+    }
+
+    /// A cell with a width and no ink is a letter the font was not drawn with: it counts as
+    /// lacking, so the text falls to the scalable font instead of showing a gap. The space
+    /// and cells with ink stay the font's.
+    #[test]
+    fn an_empty_cell_counts_as_a_letter_the_font_lacks() {
+        let mut f = two_page_font(0xc0 - 0x20);
+        let sheets = [UVec2::new(64, 64), UVec2::new(64, 32)];
+        // Ink in every cell of both sheets, except the cells of two letters on the second
+        // page and of the space on the first.
+        let empty = [0xe5u8, 0xeb, b' '];
+        let mut pixels: Vec<Vec<u8>> = sheets.iter().map(|s| vec![0u8; (s.x * s.y * 4) as usize]).collect();
+        for code in FIRST_CODE..=255u8 {
+            let (page, g) = f.glyph(code).unwrap();
+            if empty.contains(&code) {
+                continue;
+            }
+            let i = ((g.y as usize + 1) * sheets[page].x as usize + g.x as usize + 1) * 4;
+            pixels[page][i..i + 4].copy_from_slice(&[255; 4]);
+        }
+        assert!(western_letters().into_iter().all(|c| !f.lacks(c)), "nothing is known to be empty before the sheets are read");
+        for (page, px) in pixels.iter().enumerate() {
+            f.mark_blank(page, sheets[page], px);
+        }
+        assert_eq!(f.blank, BTreeSet::from([0xe5, 0xeb]));
+        for ch in western_letters() {
+            assert_eq!(f.lacks(ch), matches!(ch, '\u{e5}' | '\u{eb}'), "{ch}");
+        }
+        assert!(!f.lacks(' ') && !f.lacks('\u{a0}'));
+        assert_eq!(f.runs("Bl\u{e5}b\u{e6}r"), vec![(false, "Bl".to_owned()), (true, "\u{e5}".to_owned()), (false, "b\u{e6}r".to_owned())]);
+    }
+
+    /// Install-gated: in every install's fonts that load, each page's reference size has
+    /// the proportions of its own texture (a later page cut with the first page's size
+    /// does not), and every Western European letter is either drawn from a cell with ink
+    /// inside its sheet or counted as lacking, so it is drawn in the scalable font.
+    #[test]
+    fn installed_fonts_draw_every_western_letter_or_hand_it_to_the_scalable_font() {
+        for (label, root, m) in installs() {
+            let Ok(vfs) = Vfs::mount_install(&root, m.as_deref()) else {
+                eprintln!("{label}: skipped");
+                continue;
+            };
+            for mut f in read_fonts(&vfs) {
+                let decoded: Vec<_> = f.pages.iter().filter_map(|p| decode_page(&vfs, &p.texture)).collect();
+                if decoded.len() != f.pages.len() || !decoded.iter().enumerate().all(|(i, (px, size))| page_fit(&f, i, *size, px).is_none_or(|v| v >= MIN_FIT)) {
+                    continue;
+                }
+                for (i, (px, size)) in decoded.iter().enumerate() {
+                    if let Some([rw, rh]) = f.reference(i) {
+                        let (sheet, declared) = (size.x as f32 / size.y as f32, rw / rh);
+                        assert!((sheet / declared - 1.0).abs() < 0.03, "{label}: {} page {i} is {size} but is read in {rw} x {rh}", f.name);
+                    }
+                    f.mark_blank(i, *size, px);
+                }
+                let (mut own, mut handed) = (0, 0);
+                for ch in western_letters() {
+                    if f.lacks(ch) {
+                        handed += 1;
+                        continue;
+                    }
+                    own += 1;
+                    let q = f.layout(&ch.to_string(), 1.0).quads[0];
+                    let (px, size) = &decoded[q.page];
+                    let r = texel_rect(f.reference(q.page), *size, q.src);
+                    assert!(r.min.x >= 0.0 && r.min.y >= 0.0 && r.max.x <= size.x as f32 + 0.5 && r.max.y <= size.y as f32 + 0.5, "{label}: {} cuts {:#x} outside its sheet", f.name, q.code);
+                    let ink = (r.min.y.round() as i64..r.max.y.round() as i64).any(|y| (r.min.x.round() as i64..r.max.x.round() as i64).any(|x| has_ink(*size, px, x, y)));
+                    assert!(ink, "{label}: {} would draw {:#x} as a gap", f.name, q.code);
+                }
+                eprintln!("{label}: {}: {own} letters its own, {handed} from the scalable font", f.name);
+            }
+        }
+    }
+
     #[test]
     fn a_character_the_font_lacks_is_drawn_in_the_ttf_not_as_a_question_mark() {
         let mut app = App::new();
@@ -2329,7 +2524,7 @@ mod tests {
             .find(|f| f.name.eq_ignore_ascii_case("FontSmall"))
             .expect("FontSmall");
         assert_eq!(
-            (font.reference, font.height()),
+            (font.reference(0), font.height()),
             (Some([1024.0, 256.0]), 23.0)
         );
         let l = font.layout("DILITHIUM 4000", 1.0);
@@ -2363,7 +2558,7 @@ mod tests {
         let zero = digits.quads[0].src;
         assert_eq!((zero[0], zero[1]), (234.0, 2.0));
         // Equal texture and reference size: the texel rect is the source rect.
-        let r = texel_rect(font.reference, UVec2::new(1024, 256), l.quads[0].src);
+        let r = texel_rect(font.reference(0), UVec2::new(1024, 256), l.quads[0].src);
         assert_eq!(
             (r.min.x, r.min.y, r.max.x, r.max.y),
             (561.0, 2.0, 572.0, 25.0)
@@ -2409,7 +2604,7 @@ mod tests {
             })
             .collect();
         f.pages[0].height = 10.0;
-        f.reference = Some([256.0, 128.0]);
+        f.set_reference(Some([256.0, 128.0]));
         let tex = UVec2::new(256, 128);
         let mut px = vec![0u8; 256 * 128 * 4];
         for g in &f.pages[0].glyphs {
@@ -2422,7 +2617,7 @@ mod tests {
         }
         assert_eq!(page_fit(&f, 0, tex, &px), Some(1.0));
         // A reference twice the sheet: every rectangle lands at the wrong place.
-        f.reference = Some([512.0, 256.0]);
+        f.set_reference(Some([512.0, 256.0]));
         assert!(page_fit(&f, 0, tex, &px).unwrap() < MIN_FIT);
     }
 
@@ -2439,9 +2634,9 @@ mod tests {
             .collect();
         SpriteFont {
             name: "T".into(),
-            reference: None,
             spacing: 0.0,
-            pages: vec![Page { texture: "t".into(), height: h, glyphs, material: None }],
+            pages: vec![Page { texture: "t".into(), height: h, glyphs, material: None, reference: None }],
+            blank: BTreeSet::new(),
         }
     }
 
@@ -2532,7 +2727,7 @@ mod tests {
             .map(|n| GlyphEntry { x: 12.0 * n as f32, y: 0.0, w: 10.0 })
             .collect();
         f.pages[0].height = 10.0;
-        f.reference = Some([128.0, 16.0]);
+        f.set_reference(Some([128.0, 16.0]));
         let tex = UVec2::new(128, 16);
         let mut px = vec![0u8; 128 * 16 * 4];
         let fill = |px: &mut Vec<u8>, n: usize, rgba: [u8; 4]| {
@@ -2796,7 +2991,7 @@ mod tests {
         let mut f = ttf_like(19.0);
         f.name = "fontmedium".into();
         let mut lf = LoadedFont::new(f, vec![(Handle::default(), UVec2::new(256, 256))]);
-        lf.font.reference = None;
+        lf.font.set_reference(None);
         app.world_mut().resource_mut::<SpriteFonts>().fonts.insert("fontmedium".into(), lf);
         let e = app.world_mut().spawn(sprite_text_styled("Federation campaign", 20.0, Color::WHITE, SpriteTextStyle::role(FontRole::Medium))).id();
         app.update();
@@ -2833,7 +3028,7 @@ mod tests {
             let mut f = ttf_like(*h);
             f.name = format!("font{i}");
             let mut lf = LoadedFont::new(f, vec![(Handle::default(), UVec2::new(256, 256))]);
-            lf.font.reference = None;
+            lf.font.set_reference(None);
             app.world_mut().resource_mut::<SpriteFonts>().fonts.insert(format!("font{i}"), lf);
         }
         let e = app.world_mut().spawn(sprite_text("Federation campaign", size, Color::WHITE)).id();
@@ -2936,7 +3131,7 @@ mod tests {
         let mut font = ttf_like(23.0);
         font.name = "fontsmall".into();
         let mut loaded = LoadedFont::new(font, vec![(Handle::default(), UVec2::new(256,256))]);
-        loaded.font.reference = None;
+        loaded.font.set_reference(None);
         app.world_mut().resource_mut::<SpriteFonts>().fonts.insert("fontsmall".into(), loaded);
         let e = app.world_mut().spawn(sprite_text_styled("USS Dunlop", 12.0, Color::WHITE,
             SpriteTextStyle { scaled: true, ..SpriteTextStyle::role(FontRole::Small).wrapped(86.0) })).id();
@@ -2962,7 +3157,7 @@ mod tests {
         let mut font = ttf_like(23.0);
         font.name = "fontsmall".into();
         let mut loaded = LoadedFont::new(font, vec![(Handle::default(), UVec2::new(256, 256))]);
-        loaded.font.reference = None;
+        loaded.font.set_reference(None);
         app.world_mut().resource_mut::<SpriteFonts>().fonts.insert("fontsmall".into(), loaded);
         let height = |app: &mut App, style: SpriteTextStyle, scale: f32| {
             app.insert_resource(UiScale(scale));
@@ -3031,7 +3226,7 @@ mod tests {
     #[test]
     fn armada_i_form_parses_with_labels_and_a_single_reference() {
         let f = SpriteFont::parse("font", &a1_form(20)).unwrap();
-        assert_eq!(f.reference, Some([64.0, 64.0]));
+        assert_eq!(f.reference(0), Some([64.0, 64.0]));
         assert_eq!((f.pages.len(), f.len(), f.height()), (1, 20, 8.0));
         assert_eq!(f.pages[0].texture, "sheet");
         // Code 0x2A is glyph 10: column 2, row 1; widths cycle 3, 4, 5.
@@ -3156,7 +3351,7 @@ mod tests {
         fonts.sort_by(|a, b| a.name.cmp(&b.name));
         assert_eq!(fonts.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["fontfinal4_13", "fontfinal4_14", "fontfinal4_18", "fontfinal4_31"]);
         // The settings of the including file do not reach the included one.
-        assert!(fonts.iter().all(|f| f.height() == fonts[0].height() && f.pages.len() == fonts[0].pages.len() && f.reference == fonts[0].reference));
+        assert!(fonts.iter().all(|f| f.height() == fonts[0].height() && f.pages.len() == fonts[0].pages.len() && f.reference(0) == fonts[0].reference(0)));
     }
 
     /// Install-gated: Armada I's `font.spr` and `font_jag.spr` load, and every printable
@@ -3183,7 +3378,7 @@ mod tests {
             for code in 0x20u8..0x7f {
                 let (p, g) = f.glyph(code).unwrap_or_else(|| panic!("{stem}: no glyph {code:#x}"));
                 assert!(g.w > 0.0, "{stem}: empty glyph {code:#x}");
-                let r = texel_rect(f.reference, size, [g.x, g.y, g.w, f.pages[p].height]);
+                let r = texel_rect(f.reference(p), size, [g.x, g.y, g.w, f.pages[p].height]);
                 assert!(
                     r.min.x >= 0.0 && r.min.y >= 0.0 && r.max.x <= size.x as f32 && r.max.y <= size.y as f32,
                     "{stem}: glyph {code:#x} outside its texture"
@@ -3206,14 +3401,15 @@ mod tests {
     fn authored(name: &str, h: f32, w: f32, material: Option<&str>) -> SpriteFont {
         SpriteFont {
             name: name.into(),
-            reference: None,
             spacing: 0.0,
             pages: vec![Page {
                 texture: "t".into(),
                 height: h,
                 glyphs: (0x20u8..=0x7e).map(|_| GlyphEntry { x: 0.0, y: 0.0, w }).collect(),
                 material: material.map(str::to_owned),
+                reference: None,
             }],
+            blank: BTreeSet::new(),
         }
     }
 

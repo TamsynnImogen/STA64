@@ -32,7 +32,6 @@ fn registry() -> sta_assets::Rgba {
     }
     let font = SpriteFont {
         name: "synthetic_registry".into(),
-        reference: None,
         spacing: 0.0,
         pages: vec![Page {
             texture: "original_fixture".into(),
@@ -45,7 +44,10 @@ fn registry() -> sta_assets::Rgba {
                 })
                 .collect(),
             material: None,
+            reference: None,
         }],
+
+        blank: Default::default(),
     };
     text::rasterize(
         &font,

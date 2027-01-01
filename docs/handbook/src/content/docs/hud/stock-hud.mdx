@@ -895,6 +895,14 @@ are detected by content. A font file may consist of one `@include <file>` line:
 it then has the glyphs of that file, so one drawing can serve several sizes.
 Where the mod has no font, STA64's own baked font is the fallback.
 
+A reference size applies to the `page` lines below it, up to the next one, so a
+page whose texture has another size than the first declares its own above its
+line. A letter the font cannot draw is drawn in STA64's own font at the same
+size, inside the same line: a character outside Windows-1252, a code past the
+end of the strips, a glyph of width 0, and a glyph whose cell in the texture is
+empty although it has a width. To leave a letter out of a font, leave its cell
+empty; to draw an empty glyph on purpose, use the space.
+
 **Size, scale and sampling.** The original engines choose a font file per text
 role from the screen width, and each family has its own rule. Stock Armada II
 names a role set of font files per size and draws each at a scale that depends
