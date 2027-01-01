@@ -102,9 +102,10 @@ fn way_in(db: &Arc<ContentDb>, key: ContentKey, gap: i32, cloak: bool) -> Option
 /// The ODF and `avoidanceClass` of a ship that stays cloaked.
 type Stays = (String, Option<i32>);
 
-/// The content of the install and its armed ships with a stock cloaking device.
+/// The content of the install, without a mod, and its armed ships with a stock cloaking device. A mod on Roots may give
+/// its ships the Fleet Operations device instead, or have none of the class that fires from its cloak.
 fn cloaking_ships(kind: Kind, profile: Profile) -> Option<(Arc<ContentDb>, Vec<ContentKey>)> {
-    let vfs = sta_testkit::install_with_mod(kind)?.mount()?;
+    let vfs = sta_vfs::Vfs::mount_install(&sta_testkit::install(kind)?, None).ok()?;
     let (index, _) = OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load(&vfs, &index).unwrap();
     assert_eq!(db.profile(), profile);

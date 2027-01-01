@@ -294,14 +294,16 @@ fn installed_classic_and_enhanced_refuse_and_name_the_differing_key() {
     assert_eq!((diff.host.as_deref(), diff.joiner.as_deref()), (Some("unset"), Some("30")));
     let all = classic.digest().differences(enhanced.digest());
     let cfg: Vec<&str> = all.iter().map(|d| d.key.as_str()).filter(|k| k.starts_with("RTS_CFG.h:")).collect();
-    // The six header keys, and the special-weapon autonomy default (Classic
+    // The eight header keys, and the special-weapon autonomy default (Classic
     // leaves it to the engine, 0; Enhanced sets 1). Its movement autonomy is
     // 1, the engine default, so that key agrees.
     assert_eq!(cfg, [
         "RTS_CFG.h:BASE_CREW_PER_SEC",
         "RTS_CFG.h:CRAFT_DEFAULT_SPECIALWEAPON_AUTONOMY",
+        "RTS_CFG.h:EASY_DAMAGE",
         "RTS_CFG.h:HARD_AI_COST_HANDICAP",
         "RTS_CFG.h:HARD_AI_SPEED_HANDICAP",
+        "RTS_CFG.h:HARD_DAMAGE",
         "RTS_CFG.h:REPAIR_SHIP_DISTANCE",
         "RTS_CFG.h:SHIELD_DAMAGE_PROTECTION",
         "RTS_CFG.h:cfgFREIGHTERS_PER_NEBULA",
