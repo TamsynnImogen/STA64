@@ -1,4 +1,4 @@
-# Textures at a distance: levels of a DDS, pictures too large for the card (PR #0)
+# Textures at a distance: levels of a DDS, pictures too large for the card (PR #3026)
 
 ## Needs your check
 

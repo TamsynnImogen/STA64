@@ -1,4 +1,4 @@
-# PR #0: textures: the smaller levels of a DDS, pictures too large for the card
+# PR #3026: textures: the smaller levels of a DDS, pictures too large for the card
 
 Evidence grades: that the Fleet Operations hooks and Roots keep a DDS file's levels and make the missing ones is read from
 the hooks (static). What the originals do with a picture their graphics card does not take was not followed; the rule is
