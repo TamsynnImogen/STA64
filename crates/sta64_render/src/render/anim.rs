@@ -107,7 +107,11 @@ pub enum AnimMode {
 
 impl AnimMode {
     pub fn of(def: &sta_content::UnitDef) -> AnimMode {
-        match def.raw.i64("animation") {
+        AnimMode::of_odf(&def.raw)
+    }
+
+    pub fn of_odf(odf: &sta_odf::Odf) -> AnimMode {
+        match odf.i64("animation") {
             None | Some(0) | Some(3) => AnimMode::Off,
             Some(1) => AnimMode::Once,
             Some(_) => AnimMode::Loop,
@@ -597,8 +601,9 @@ pub fn ambient_gate(mode: AnimMode, transfer: bool, rests: bool) -> Option<Ambie
     }
 }
 
-/// On the root of a model that is not itself the entity of a sim unit: a map object the sim does not hold (a nebula), or
-/// the pivot a planet, a moon, a black hole or a nebula turns on. What the object's own `animation` key and class make of
+/// On the root of a model that is not itself the entity of a sim unit: a map object the sim does not hold (a nebula), the
+/// pivot a planet, a moon, a black hole or a nebula turns on, or a picture of a class (a placement ghost, a hull in its
+/// yard, a disguise). What the object's own `animation` key and class make of
 /// its repeating tracks; no event plays them. Without it such a model loops (the model viewer, effects).
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SceneryTracks {
@@ -666,12 +671,17 @@ pub fn play_gated(
     link: Res<crate::sim_link::SimLink>,
     clock: Res<AnimClock>,
     roots: Query<&crate::sim_link::SimEntity>,
+    scenery: Query<(), With<SceneryTracks>>,
     mut q: Query<(&NodeAnim, &crate::render::appearance::ModelNode, &mut AmbientGate, &mut Transform)>,
 ) {
     let now = clock.now();
     for (track, node, mut gate, mut tf) in &mut q {
         // None: scenery the sim does not hold under this entity ([`SceneryTracks`]), which no event plays.
         let id = roots.get(node.root).ok().map(|id| id.0);
+        if id.is_none() && !scenery.contains(node.root) {
+            // A unit's drawing that is no unit any more, a station's last-seen copy: it keeps the pose it had.
+            continue;
+        }
         let (next, pose) = match *gate {
             AmbientGate::Docked(start) => {
                 let docked = id.and_then(|id| link.curr().unit(id)).is_some_and(|u| u.flags.contains(sta_sim::view::UnitFlags::DOCKED));
@@ -1284,6 +1294,10 @@ mod tests {
             .insert_resource(AnimClock::new(crate::clock::ClockMode::Bench { step: 0.3 }, 0))
             .insert_resource(crate::sim_link::SimLink::new(Box::new(sta_sim::Sim::new(0)), Box::new(sta_sim::command::LocalRouter::new()), sta_sim::PlayerId(0)))
             .add_systems(Update, (assign_gates, play_gated).chain());
+        let copy = {
+            let root = app.world_mut().spawn(Transform::IDENTITY).id();
+            app.world_mut().spawn((track.clone(), crate::render::appearance::ModelNode { root, index: 0 }, GateChecked, AmbientGate::Docked(Some(0.0)), Transform::from_scale(Vec3::splat(9.0)))).id()
+        };
         let mut drawn = |scenery: Option<&str>| {
             let root = app.world_mut().spawn(Transform::IDENTITY).id();
             if let Some(text) = scenery {
@@ -1304,6 +1318,7 @@ mod tests {
         assert_eq!(pose(still), track.pose_at(0.0));
         assert_eq!(pose(once), track.pose_at(1.0), "played to its last key");
         assert!(app.world().get::<AmbientGate>(looping).is_none(), "left to the looping player");
+        assert_eq!(pose(copy).scale, Vec3::splat(9.0), "a station's last-seen copy keeps the pose it had");
     }
 
     /// A weapon's shots animate its owner only if its ODF says `animateOwner`; a weapon with no

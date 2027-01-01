@@ -422,6 +422,44 @@ fn keyless_scenery_on_a_pivot_rests_its_repeating_tracks() {
             assert!(world.get::<model_scene::NodeAnim>(body).is_some(), "{profile:?} {class}: the body has its track");
             let gate = world.get::<AmbientGate>(body).copied();
             assert_eq!(gate, (profile != Profile::Native).then_some(AmbientGate::Rest), "{profile:?} {class}");
+            // A picture of the class that is no unit: a placement ghost, a hull in its yard, a disguise.
+            let key = bench.key;
+            let picture = bench.app.world_mut().spawn((NeedsModel(key), TeamColour(Color::WHITE), Transform::IDENTITY, Visibility::default())).id();
+            bench.app.update();
+            bench.app.update();
+            let world = bench.app.world_mut();
+            let mut nodes = world.query_filtered::<(Entity, Option<&AmbientGate>), With<model_scene::NodeAnim>>();
+            let of_picture: Vec<Option<AmbientGate>> = nodes.iter(world).filter(|(e, _)| {
+                let mut at = *e;
+                while let Some(up) = world.get::<ChildOf>(at) {
+                    at = up.parent();
+                }
+                at == picture
+            }).map(|(_, gate)| gate.copied()).collect();
+            assert_eq!(of_picture, [(profile != Profile::Native).then_some(AmbientGate::Rest)], "{profile:?} {class}: a picture");
         }
+    }
+}
+
+/// A ship the map view placed is drawn anew when its race changes sides, with the parts under `borg` and again without.
+#[test]
+fn a_ship_the_map_view_placed_is_drawn_anew_when_it_is_taken() {
+    let nodes = [("root", None), ("mesh_hull", Some(0)), ("damage", Some(0)), ("borg", Some(2)), ("lamp_b", Some(3))];
+    for profile in FAMILY.into_iter().chain([Profile::Sta1Classic, Profile::Native]) {
+        let mut bench = Bench::new(profile, "other", &[], model(&nodes));
+        let placed = bench.app.world_mut().spawn((SimEntity(ID), assimilated::Assimilated(false), Transform::IDENTITY, Visibility::default())).id();
+        bench.show(Some([100.0, 100.0]));
+        assert_eq!(bench.app.world().resource::<SimEntities>().0[&ID], placed, "{profile:?}: as the map placed it");
+        for _ in 0..2 {
+            bench.show_as(Some([100.0, 100.0]), |view| view.attrs.races = vec![(ID, "borg".into())]);
+        }
+        assert!(bench.app.world().get_entity(placed).is_err(), "{profile:?}");
+        let world = bench.app.world_mut();
+        assert_eq!(world.query::<&SimEntity>().iter(world).count(), 1, "{profile:?}: one drawing of it");
+        assert!(bench.lamps().contains(&"lamp_b".to_owned()), "{profile:?}: taken");
+        for _ in 0..2 {
+            bench.show(Some([100.0, 100.0]));
+        }
+        assert!(!bench.lamps().contains(&"lamp_b".to_owned()), "{profile:?}: taken back");
     }
 }

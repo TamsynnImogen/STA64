@@ -295,7 +295,7 @@ const MIN_SCRIPT_SCALE: f32 = 1.0 / 64.0;
 type LiveUnits = (&'static mut HullShare, &'static mut UnitOwner, Has<Cloaked>, Option<&'static mut SystemsOff>, Option<&'static mut CrewState>, Option<&'static assimilated::Assimilated>);
 
 /// The damage state of a unit the scene placed itself.
-type PlacedUnits = (Option<&'static mut HullShare>, Option<&'static mut SystemsOff>, Option<&'static mut CrewState>);
+type PlacedUnits = (Option<&'static mut HullShare>, Option<&'static mut SystemsOff>, Option<&'static mut CrewState>, Option<&'static assimilated::Assimilated>);
 
 /// Give `e` this state: written only where it differs from what it `has`.
 fn follow<T: Component<Mutability = bevy::ecs::component::Mutable> + PartialEq>(commands: &mut Commands, e: Entity, has: Option<Mut<T>>, now: T) {
@@ -428,9 +428,11 @@ pub fn sync_units(
             commands.entity(e).try_despawn();
         }
     }
-    // A unit whose race changed sides since its model was built is drawn anew (`assimilated`).
+    // A unit whose race changed sides since its model was built is drawn anew (`assimilated`), one the map view placed
+    // as well: from then on it is drawn from the view, like a unit that comes into sight again.
     if let Some(content) = &content {
-        let changed: Vec<EntityId> = map.0.iter().filter(|(id, e)| assimilated::built_otherwise(live.get(**e).ok().and_then(|unit| unit.5), curr, &content.0, **id)).map(|(id, _)| *id).collect();
+        let built = |e: Entity| live.get(e).ok().and_then(|unit| unit.5).or_else(|| placed.get(e).ok().and_then(|unit| unit.3)).copied();
+        let changed: Vec<EntityId> = map.0.iter().filter(|(id, e)| assimilated::built_otherwise(built(**e), curr, &content.0, **id)).map(|(id, _)| *id).collect();
         for id in changed {
             if let Some(e) = map.0.remove(&id) {
                 commands.entity(e).try_despawn();
@@ -461,7 +463,7 @@ pub fn sync_units(
                         commands.entity(e).remove::<Cloaked>();
                     }
                 }
-            } else if let Ok((was_hull, was_off, was_crew)) = placed.get_mut(e) {
+            } else if let Ok((was_hull, was_off, was_crew, _)) = placed.get_mut(e) {
                 // A ship the map view drew for its own object: its damage state follows the
                 // view too (it is the same unit), or its system and hull nodes, hull bar and
                 // smoke would never change.
@@ -881,6 +883,11 @@ pub fn attach_models(
         if sim.is_some() {
             // What the race said, not what was drawn: a disguised unit must not be drawn anew every frame.
             commands.entity(e).insert(assimilated::Assimilated(of_race));
+        }
+        if sim.is_none() && override_model.is_none() {
+            // A picture of a class (a placement ghost, a hull in its yard, a disguise, a copy a save had): its tracks follow
+            // the class. An effect's model (`override_model`) loops.
+            commands.entity(e).insert(crate::render::anim::SceneryTracks::of(content.0.profile(), def));
         }
         parts.set_game(content.0.profile());
         let mut ctx = SpawnCtx {

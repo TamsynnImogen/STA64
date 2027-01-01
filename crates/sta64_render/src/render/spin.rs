@@ -160,7 +160,8 @@ pub fn scenery_pivot(commands: &mut Commands, parent: Entity, class: &str, odf: 
     }
     let Some(rate) = background_rate(class, odf.f32("Rotation"), family) else { return parent };
     if family && class.eq_ignore_ascii_case("ionstorm_obj") {
-        commands.entity(parent).insert(NodeSpin { rate });
+        let tracks_rest = crate::render::anim::AnimMode::of_odf(odf) == crate::render::anim::AnimMode::Off;
+        commands.entity(parent).insert(NodeSpin { rate, tracks_rest });
         return parent;
     }
     if class.eq_ignore_ascii_case("planet_obj") {
@@ -176,6 +177,8 @@ pub fn scenery_pivot(commands: &mut Commands, parent: Entity, class: &str, odf: 
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct NodeSpin {
     pub rate: f32,
+    /// The class's `animation` key rests the model's tracks, so a node with one turns from its first key.
+    pub tracks_rest: bool,
 }
 
 /// The frame's turn systems. The mesh nodes of a new ion storm get their [`Turn`] before [`turn`] runs, so they never
@@ -185,17 +188,22 @@ pub fn turn_systems() -> impl bevy::ecs::schedule::IntoScheduleConfigs<bevy::ecs
 }
 
 /// Give each newly spawned mesh node of a model whose root carries [`NodeSpin`] its own [`Turn`] about its up axis. A
-/// node that plays a model animation keeps the animation (INTERIM: the original's order of the two is not traced).
+/// node that plays a model animation keeps the animation (INTERIM: the original's order of the two is not traced); one
+/// whose track rests stands on its first key and turns from there.
 #[allow(clippy::type_complexity)]
 pub fn spin_mesh_nodes(
     mut commands: Commands,
-    fresh: Query<(Entity, &crate::render::appearance::ModelNode, &Transform), (Added<crate::render::appearance::ModelNode>, With<crate::render::model_scene::MeshNode>, Without<crate::render::model_scene::NodeAnim>, Without<crate::render::anim::EventAnim>)>,
+    fresh: Query<(Entity, &crate::render::appearance::ModelNode, &Transform, Option<&crate::render::model_scene::NodeAnim>), (Added<crate::render::appearance::ModelNode>, With<crate::render::model_scene::MeshNode>, Without<crate::render::anim::EventAnim>)>,
     roots: Query<&NodeSpin>,
 ) {
-    for (e, node, tf) in &fresh {
-        if let Ok(spin) = roots.get(node.root) {
-            commands.entity(e).insert(Turn { base: tf.rotation, axis: Vec3::Y, rate: spin.rate });
-        }
+    for (e, node, tf, track) in &fresh {
+        let Ok(spin) = roots.get(node.root) else { continue };
+        let pose = match track {
+            None => *tf,
+            Some(track) if spin.tracks_rest => track.pose_at(0.0),
+            Some(_) => continue,
+        };
+        commands.entity(e).try_remove::<crate::render::model_scene::NodeAnim>().try_insert((pose, Turn { base: pose.rotation, axis: Vec3::Y, rate: spin.rate }));
     }
 }
 
@@ -720,7 +728,7 @@ mod tests {
         let mut app = rig();
         app.add_systems(Update, spin_mesh_nodes.before(turn));
         let rate = -0.6;
-        let storm = app.world_mut().spawn((Transform::IDENTITY, NodeSpin { rate })).id();
+        let storm = app.world_mut().spawn((Transform::IDENTITY, NodeSpin { rate, tracks_rest: false })).id();
         let tilt = Quat::from_rotation_x(0.5);
         let outer = app.world_mut().spawn((Transform::from_rotation(tilt), ModelNode { root: storm, index: 0 }, MeshNode, ChildOf(storm))).id();
         let inner = app.world_mut().spawn((Transform::from_xyz(2.0, 0.0, 0.0), ModelNode { root: storm, index: 1 }, MeshNode, ChildOf(outer))).id();
@@ -742,6 +750,34 @@ mod tests {
         assert_eq!(rotation(&app, still), Quat::IDENTITY);
     }
 
+    /// A storm's mesh with a track of its own turns too while the class's key rests the track, from the track's first
+    /// key; a track that plays keeps the node.
+    #[test]
+    fn a_storm_mesh_with_a_resting_track_turns() {
+        use crate::render::appearance::ModelNode;
+        use crate::render::model_scene::{AnimKeys, MeshNode, NodeAnim};
+        for (text, turns) in [("", true), ("animation = 2\n", false)] {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, TransformPlugin))
+                .insert_resource(AnimClock::new(ClockMode::Bench { step: 1.0 / TICK_HZ as f64 }, 1))
+                .insert_resource(SimLink::new(Box::new(Held(view_at(0))), Box::new(sta_sim::command::LocalRouter::new()), sta_sim::PlayerId::BENCH))
+                .add_systems(Update, turn_systems());
+            let root = app.world_mut().spawn(Transform::IDENTITY).id();
+            let class = odf(&format!("classLabel = \"ionstorm_obj\"\nRotation = 0.02\n{text}"));
+            scenery_pivot(&mut app.world_mut().commands(), root, "ionstorm_obj", &class, 1, true, Quat::IDENTITY);
+            app.world_mut().flush();
+            let track = NodeAnim { period: 1.0, base: Transform::from_xyz(3.0, 0.0, 0.0), keys: AnimKeys::Scale(vec![2.0, 1.0]) };
+            let node = app.world_mut().spawn((Transform::IDENTITY, ModelNode { root, index: 0 }, MeshNode, track, ChildOf(root))).id();
+            run(&mut app, 2);
+            assert_eq!(app.world().get::<Turn>(node).is_some(), turns, "{text:?}");
+            if turns {
+                let at = app.world().get::<Transform>(node).unwrap();
+                assert_eq!((at.translation.x, at.scale.x), (3.0, 2.0), "the first key");
+                assert_ne!(at.rotation, Quat::IDENTITY);
+            }
+        }
+    }
+
     /// A storm that appears in a running match shows its turned pose in its first frame, and nodes that came while no
     /// storm existed do not turn.
     #[test]
@@ -757,7 +793,7 @@ mod tests {
         let still = app.world_mut().spawn((Transform::IDENTITY, ModelNode { root: other, index: 0 }, MeshNode, ChildOf(other))).id();
         run(&mut app, 30);
         let rate = -0.6;
-        let storm = app.world_mut().spawn((Transform::IDENTITY, NodeSpin { rate })).id();
+        let storm = app.world_mut().spawn((Transform::IDENTITY, NodeSpin { rate, tracks_rest: false })).id();
         let node = app.world_mut().spawn((Transform::IDENTITY, ModelNode { root: storm, index: 0 }, MeshNode, ChildOf(storm))).id();
         run(&mut app, 1);
         let t = 31.0 / TICK_HZ as f32;
