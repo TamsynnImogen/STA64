@@ -4,5 +4,5 @@ code = ["crates/sta64_render/src/render/materials.rs", "crates/sta64_render/src/
 
 [support]
 status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
-note = "Cut where the file of the texture has an alpha channel (32-bit TGA, 16-bit TGA with alpha bits, uncompressed DDS with an alpha mask, PNG with alpha), from file version 1.7 on; not on a glowing mesh, with relief drawn or with a compressed DDS; in Fleet Operations and Roots never on a mesh with the bump flag. Armada I: a mesh with a self-illuminating material is left whole as in the other games, which was not read for Armada I."
+note = "Cut where the file of the texture has an alpha channel (32-bit TGA, uncompressed DDS with an alpha mask, PNG with alpha, and a 16-bit TGA with alpha bits, which only the Fleet Operations family reads), from file version 1.7 on; not on a glowing mesh, with relief drawn or with a compressed DDS; in Fleet Operations and Roots never on a mesh with the bump flag. Armada I: a mesh with a self-illuminating material is left whole as in the other games, which was not read for Armada I."
 verified = { A1 = "bench", A2 = "bench", FO3 = "exe", FO4 = "bench", Roots = "bench" }

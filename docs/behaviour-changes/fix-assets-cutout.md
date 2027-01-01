@@ -1,6 +1,8 @@
 # PR #2985: Model parts are cut out, blended and drawn solid as their texture material says
 
-Evidence grade: measured on Armada I, Armada II, Fleet Operations 4 and Roots for the `default` cut-out; measured on Armada I, Armada II and Roots for `wormhole` (blended by alpha and lit), `translucent`, unknown names drawn solid and the table entries of files before 1.7; read from the executables, static, for Fleet Operations 3.x and for every other row.
+Evidence grade: measured on Armada I, Armada II, Fleet Operations 4 and Roots for the `default` cut-out, `wormhole` blended by alpha, `translucent` and unknown names drawn solid; measured on Armada I, Armada II and Roots for the light on `wormhole` and the table entries of files before 1.7; an uncompressed DDS counts and a compressed one does not: measured on Fleet Operations 4 and Roots (the Armada games load no DDS); a 16-bit TGA: the Fleet Operations reader, static (Armada II reads none, Armada I was not read); read from the executables, static, for Fleet Operations 3.x and for every other row.
+
+A visible case: a mod's flat disc round a black hole, drawn with a `default` part whose picture is partly under half alpha, has hard edges now, by the same rule. The pieces an exploding ship breaks into are cut as the ship was: a part that is drawn whole on the ship is whole in the pieces.
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|

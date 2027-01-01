@@ -5,4 +5,4 @@ code = ["crates/sta64_render/src/render/materials.rs", "crates/sta64_render/src/
 [support]
 status = "partial"
 note = "Lit correctly and blended at one half of the alpha of the texture, but laid over the picture in linear light, see sprite.blend.space."
-verified = { A1 = "bench", A2 = "bench", FO3 = "exe", FO4 = "exe", Roots = "bench" }
+verified = { A1 = "bench", A2 = "bench", FO3 = "exe", FO4 = "bench", Roots = "bench" }

@@ -721,12 +721,48 @@ pub(crate) fn takes_hull_look(m: &StandardMaterial, part: &HullPart, view: &Hull
         && m.metallic_roughness_texture.is_none()
 }
 
+/// The part is drawn through the bump path. An additive or blended group is drawn like one of a mesh without a bump map
+/// (read from the executables, static).
+fn draws_relief(m: &StandardMaterial, part: &HullPart, view: &HullView) -> bool {
+    part.mapped_bump && m.normal_map_texture.is_some() && !view.armada_one && part.drawn_blend(m) == HullBlend::Solid
+}
+
+/// Whether a part's texels under half alpha are cut out: the one place that decides it, for the hull and for the pieces
+/// it breaks into ([`loose_material`]).
+///
+/// A mask material is an alpha-tested group: `alphathreshold`, a pre-1.7 table entry that tests, or a `default` group
+/// whose picture's file has an alpha channel (`materials::default_cut`). The engine's bump path turns the test off on
+/// every pass (read from the executable, static; stock Armada II 1.1, the engine Fleet Operations 3.x runs unchanged
+/// there; a `default` group with relief measured on Roots). A blended table entry of a file before 1.7 tests as well as
+/// blends (`HullPart::tested`). Elsewhere the alpha is self-illumination or unused. A2FOExtensions feeds its configured
+/// SOD height companion into that same DOT3 path (guide p. 511). A missing map or failed tangent generation leaves the
+/// original cutout active. One flag serves depth, colour and bloom, so their silhouettes cannot disagree. Under the
+/// Fleet Operations and Roots hooks a mesh with the bump flag is not cut even while relief is off
+/// (`stock::hulls::bump_mesh_is_never_cut`).
+fn is_cut(m: &StandardMaterial, part: &HullPart, view: &HullView) -> bool {
+    (matches!(m.alpha_mode, AlphaMode::Mask(_)) || (part.tested && part.drawn_blend(m) == HullBlend::Alpha))
+        && !draws_relief(m, part, view)
+        && !(part.bump_flag && view.bump_uncut)
+}
+
+/// The standard material for pieces of a part's hull: the part's own, or a solid copy of it where the hull is drawn
+/// whole although its material would cut it ([`is_cut`]).
+pub(crate) fn loose_material(own: Handle<StandardMaterial>, part: &HullPart, view: Option<&HullView>, materials: Option<&mut Assets<StandardMaterial>>) -> Handle<StandardMaterial> {
+    let (Some(view), Some(materials)) = (view, materials) else { return own };
+    match materials.get(&own) {
+        Some(m) if matches!(m.alpha_mode, AlphaMode::Mask(_)) && !is_cut(m, part, view) => {
+            let solid = StandardMaterial { alpha_mode: AlphaMode::Opaque, ..m.clone() };
+            materials.add(solid)
+        }
+        _ => own,
+    }
+}
+
 /// The hull material for a standard one: Refit's `[Hulls]` values, the texture, the
 /// normal map and the team colour (the base colour) carried over.
 pub fn hull_material(m: &StandardMaterial, part: &HullPart, view: &HullView) -> HullMaterial {
     let bump = m.normal_map_texture.is_some();
-    // An additive or blended group is drawn like one of a mesh without a bump map (read from the executables, static).
-    let mapped_dot3 = part.mapped_bump && bump && !view.armada_one && part.drawn_blend(m) == HullBlend::Solid;
+    let mapped_dot3 = draws_relief(m, part, view);
     // A part the Stock look draws with relief shows its own material and no team colour (measured on Armada II, Fleet
     // Operations 4 and Roots; Fleet Operations 3.x read from the executable, static).
     let part = &if view.team_hidden || (view.stock && mapped_dot3) { part.without_team() } else { *part };
@@ -735,20 +771,7 @@ pub fn hull_material(m: &StandardMaterial, part: &HullPart, view: &HullView) -> 
     } else {
         (AMBIENT, SPEC, SPEC_POW, RIM, SUN)
     };
-    // A mask material is an alpha-tested group: `alphathreshold`, a pre-1.7 table entry that tests, or a `default`
-    // group whose picture's file has an alpha channel (`materials::default_cut`). The engine's bump path turns the
-    // test off on every pass (read from the executable, static; stock Armada II 1.1, the engine Fleet Operations 3.x
-    // runs unchanged there; a `default` group with relief measured on Roots). A blended table entry of a file before
-    // 1.7 tests as well as blends (`HullPart::tested`). Elsewhere the alpha is self-illumination or unused.
-    // A2FOExtensions feeds its configured SOD height companion into that same DOT3
-    // path (guide p. 511). A missing map or failed tangent generation leaves the
-    // original cutout active. Keep one flag for depth, colour and bloom so their
-    // silhouettes cannot disagree.
-    // Under the Fleet Operations and Roots hooks a mesh with the bump flag is not cut even while relief is off
-    // (`stock::hulls::bump_mesh_is_never_cut`).
-    let cut = (matches!(m.alpha_mode, AlphaMode::Mask(_)) || (part.tested && part.drawn_blend(m) == HullBlend::Alpha))
-        && !mapped_dot3
-        && !(part.bump_flag && view.bump_uncut);
+    let cut = is_cut(m, part, view);
     let mut params = HullParams {
         amb: Vec3::from(amb).extend(if part.self_illum || (part.mesh_glow && !view.armada_one) { SELF_ILLUM } else { 0.0 }),
         misc: Vec4::new(1.0, spec, pow, sun),

@@ -299,8 +299,10 @@ pub fn decode_tga(path: &str, data: &[u8]) -> Result<Rgba, AssetError> {
 
 /// Whether a texture file is one "with alpha" for the engine, which decides it when it reads the file's header and
 /// never looks at the picture: a 32-bit TGA, a 16-bit TGA whose header names alpha bits, an uncompressed DDS with an
-/// alpha mask. A block-compressed DDS is none, whatever its blocks hold (measured on Armada II and Roots; the TGA rule
-/// read from the executables of every game, static). Of STA64's own formats a PNG with an alpha channel is one, as the
+/// alpha mask. The 32-bit TGA is measured on Armada I, Armada II and Roots, the DDS on Fleet Operations 4 and Roots: a
+/// block-compressed one is none, whatever its blocks hold (the Armada games load no DDS). The 16-bit TGA is the Fleet
+/// Operations reader's rule (read from the hook, static); Armada II reads no such file, and STA64, which shows one in
+/// every game, takes the same rule there. Of STA64's own formats a PNG with an alpha channel is one, as the
 /// TGA it replaces would be, and a KTX2 is none, like the compressed DDS.
 pub fn file_has_alpha(data: &[u8], fmt: TextureFormat) -> bool {
     match fmt {

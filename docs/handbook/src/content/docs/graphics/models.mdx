@@ -142,7 +142,8 @@ its lighting material, as in the original engine:
   the picture holds: a 32-bit TGA, a 16-bit TGA whose header names alpha bits, an
   uncompressed DDS with an alpha mask and a PNG with an alpha channel count; a
   24-bit TGA, a block-compressed DDS (DXT1, DXT3, DXT5) and a KTX2 file do not,
-  whatever their texels hold. A hull drawn with a bump map is not cut; in Fleet
+  whatever their texels hold. (Armada II itself reads no 16-bit TGA; STA64 shows one
+  in every game.) A hull drawn with a bump map is not cut; in Fleet
   Operations and Roots a mesh that carries the bump flag is never cut, with the
   bump option on or off. If the
   alpha channel of a hull texture holds other data, such a part gets holes, as
