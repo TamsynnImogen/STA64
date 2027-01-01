@@ -2559,7 +2559,7 @@ mod view_tests {
     }
 
     /// An app [`attach_models`] runs in: `names` are models of one node each, 3 units along X of their origin.
-    fn model_app(db: sta_content::ContentDb, names: &[&str], initial: SimView) -> App {
+    fn model_app(db: sta_content::ContentDb, names: &[&str], initial: WorldView) -> App {
         use crate::render::construction::ConstructionEdges;
         use sta_assets::a2fmt::Matrix34;
         use sta_assets::model::{Node, NodeKind, SourceFormat};
@@ -2610,7 +2610,8 @@ mod view_tests {
             w.spawn((SimEntity(EntityId(1)), NeedsModel(key), TeamColour(Color::WHITE)));
             w.run_system_once(attach_models).unwrap();
             let mut nodes = w.query::<(&Name, &Transform)>();
-            nodes.iter(w).find(|(name, _)| name.as_str() == "hole_model").unwrap().1.translation.x / 3.0
+            let (_, pose) = nodes.iter(w).find(|(name, _)| name.as_str() == "hole_model").unwrap();
+            pose.translation.x / 3.0
         };
         for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
             assert_eq!(drawn_at(profile, "blackhole_obj", "scaleSize = 1.5\n"), 3.0, "{profile:?}");
