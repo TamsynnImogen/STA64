@@ -455,13 +455,13 @@ fn the_selected_player_is_highlighted_only_on_the_individual_screens() {
 }
 
 #[test]
-fn a_player_button_cuts_the_name_and_adds_the_winner_label() {
-    assert_eq!(stock::player_text("Commodore Quillon-Vex", "Side 2", None), ["Commodore Quill", "Side 2"]);
-    assert_eq!(stock::player_text("Ada", "Side 1", Some("CHAMPION")), ["Ada", "Side 1 CHAMPION"]);
+fn a_player_button_cuts_the_name_and_gives_the_winner_label_its_own_line() {
+    assert_eq!(stock::player_lines("Commodore Quillon-Vex", "Side 2".into(), None), ["Commodore Quill", "Side 2"]);
+    assert_eq!(stock::player_lines("Ada", "Side 1".into(), Some("CHAMPION".into())), ["Ada", "Side 1", "CHAMPION"]);
 }
 
 #[test]
-fn a_player_buttons_text_breaks_before_the_race_icon_and_ends_at_the_button() {
+fn a_player_buttons_text_ends_before_the_race_icon_and_at_the_button() {
     let button = sta_content::admirals_log::Rect { x: 7, y: 9, w: 200, h: 60 };
     for profile in [Profile::Sta2Classic, Profile::Fo4] {
         let m = stock::Metrics::of(profile);
@@ -471,17 +471,55 @@ fn a_player_buttons_text_breaks_before_the_race_icon_and_ends_at_the_button() {
         assert_eq!((without.x + without.w, without.y + without.h), (200, 60), "{profile:?}");
         let small = stock::text_box(m, sta_content::admirals_log::Rect { x: 0, y: 0, w: 1, h: 1 }, true);
         assert_eq!((small.w, small.h), (0, 0), "{profile:?}: a button smaller than its insets");
+        assert_eq!(stock::winner_line(m, without, 1), m.font_height, "{profile:?}: room enough");
+        assert!(stock::winner_line(m, small, 3) > 0.0, "{profile:?}: text that would be too small is cut instead");
     }
-    // The second line carries the width of the box; a name is never broken. The test's layout has no race icon.
-    let mut app = open_with_look(Profile::Sta2Classic, UiProfile::Armada2);
-    let seats: Vec<Entity> = app.world_mut().query::<(Entity, &Action)>().iter(app.world()).filter(|(_, a)| matches!(a, Action::Seat(_))).map(|(e, _)| e).collect();
-    assert_eq!(seats.len(), 2);
-    for seat in seats {
-        let area = app.world().get::<Children>(seat).unwrap()[0];
-        assert_eq!(app.world().get::<Node>(area).unwrap().overflow, Overflow::clip());
-        let wraps: Vec<Option<f32>> = app.world().get::<Children>(area).unwrap().iter()
-            .map(|e| app.world().get::<crate::render::sprite_font::SpriteTextStyle>(e).unwrap().wrap).collect();
-        assert_eq!(wraps, [None, Some(80.0 - 8.0)]);
+}
+
+/// Every line of a winner's button, with a race icon beside it, lies inside the button: its height is the exact
+/// height its text is drawn with.
+#[test]
+fn all_lines_of_a_winners_button_fit_its_height_in_every_window() {
+    use crate::render::sprite_font::{SpriteText, SpriteTextStyle};
+    let layout = LAYOUT.replace("playerButtonRect1 = 10 50 80 30", "playerButtonRect1 = 10 50 140 46") + "fxRaceIcon = bitmaps/made_up/icon.png\n";
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (width, height) in [(1024, 768), (1280, 720), (1600, 900), (1920, 1080), (2560, 1440)] {
+            let case = format!("{profile:?}, {width}x{height}");
+            let ui_scale = height as f32 / 1080.0;
+            let mut app = app_with(profile, |app| {
+                app.insert_resource(layout_mount_with_pictures(&layout, &[("bitmaps/made_up/icon.png", UVec2::splat(8))]))
+                    .insert_resource(UiProfile::Armada2)
+                    .insert_resource(UiScale(ui_scale))
+                    .init_resource::<Assets<Image>>();
+                app.world_mut().spawn((Window { resolution: bevy::window::WindowResolution::new(width, height), ..default() }, bevy::window::PrimaryWindow));
+            });
+            {
+                let mut log = app.world_mut().resource_mut::<AdmiralsLog>();
+                let report = log.current.as_mut().expect("a running match has a log");
+                report.set_races(&[(PlayerId(0), "fx".into()), (PlayerId(1), "fx".into())]);
+                report.mark_winners(Some(true));
+                log.open(OpenLog::Current);
+            }
+            app.update();
+            let world = app.world_mut();
+            let button = world.query::<(Entity, &Action)>().iter(world).find(|(_, a)| matches!(a, Action::Seat(PlayerId(0)))).map(|(e, _)| e).expect("the winner's button");
+            let parts = world.get::<Children>(button).unwrap().to_vec();
+            let (area, icon) = (world.get::<Node>(parts[0]).unwrap().clone(), world.get::<Node>(parts[1]).expect("the race icon").clone());
+            assert_eq!(area.overflow, Overflow::clip(), "{case}");
+            assert!(px_of(area.left) + px_of(area.width) <= px_of(icon.left) + 0.01, "{case}: the text ends before the icon");
+            assert!(px_of(area.top) + px_of(area.height) <= px_of(world.get::<Node>(button).unwrap().height) + 0.01, "{case}");
+            let rows = world.get::<Children>(parts[0]).unwrap().to_vec();
+            assert_eq!(rows.len(), 3, "{case}: name, second line, winner");
+            let mut used = 0.0;
+            for row in rows {
+                let line = px_of(world.get::<Node>(row).unwrap().height);
+                used += line;
+                let text = world.get::<Children>(row).unwrap()[0];
+                assert_eq!(world.get::<SpriteText>(text).unwrap().size, line, "{case}");
+                assert!(world.get::<SpriteTextStyle>(text).unwrap().scaled, "{case}: drawn exactly this high");
+            }
+            assert!(used <= px_of(area.height) + 0.01, "{case}: {used} in {}", px_of(area.height));
+        }
     }
 }
 

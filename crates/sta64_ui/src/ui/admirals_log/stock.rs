@@ -101,6 +101,8 @@ impl Metrics {
 
 /// Characters of the seat name a player button shows (read from the executable, static).
 const NAME_CHARS: usize = 15;
+/// The least height of a player button's text line, in canvas pixels: smaller text cannot be read, and is cut instead.
+const LEAST_LINE: f32 = 10.0;
 /// Text lines of the table cells and entry lists, in canvas pixels (INTERIM: the engine's label
 /// fonts are not established).
 const LINE: f32 = 16.0;
@@ -127,20 +129,27 @@ pub(super) fn highlights_player(tab: Tab) -> bool {
     matches!(tab, Tab::Battles | Tab::Ships | Tab::Build | Tab::Tally)
 }
 
-/// A player button's lines: the name cut to its length, then the second line with the winner label.
-pub(super) fn player_text(name: &str, team: &str, winner: Option<&str>) -> [String; 2] {
-    let second = winner.map_or_else(|| team.to_owned(), |label| format!("{team} {label}"));
-    [name.chars().take(NAME_CHARS).collect(), second]
+/// A player button's lines: the name cut to its length, the second line, and for a winner its label. The engine
+/// writes the label behind the second line, in a narrow face (read from the executable, static). In the wider fonts
+/// STA64 draws with it would end under the race icon, so it has a line of its own (STA64's own).
+pub(super) fn player_lines(name: &str, second: String, winner: Option<String>) -> Vec<String> {
+    let name = name.chars().take(NAME_CHARS).collect();
+    [name, second].into_iter().chain(winner).collect()
 }
 
 /// The box of a player button's text, in canvas pixels relative to the button: from the insets to the button's lower
-/// edge, and to the race icon or, without one, to the right edge. The engine breaks the text at words and cuts it at
-/// the button's edges, then draws the icon over it (read from the executable, static). In its narrow face the lines
-/// end before the icon; in the wider fonts STA64 draws with they would not, so STA64 breaks and cuts them there.
+/// edge, and to the race icon or, without one, to the right edge. Text beyond it is cut. The engine cuts at the
+/// button's edges only and draws the icon over the text (read from the executable, static).
 pub(super) fn text_box(metrics: Metrics, button: Rect, icon: bool) -> Rect {
     let (x, y) = (metrics.text_inset.x as i32, metrics.text_inset.y as i32);
     let right = if icon { button.w.min(metrics.icon[0] as i32) } else { button.w };
     Rect { x, y, w: (right - x).max(0), h: (button.h - y).max(0) }
+}
+
+/// The height of a winner's text lines, in canvas pixels: the button font's, or less where that many lines would not
+/// fit the height of their box, but never below [`LEAST_LINE`].
+pub(super) fn winner_line(metrics: Metrics, area: Rect, lines: usize) -> f32 {
+    metrics.font_height.min(area.h as f32 / lines.max(1) as f32).max(LEAST_LINE)
 }
 
 /// The string-table key of a player button's second line, STA64's own word where the install has no such text, and
@@ -362,7 +371,7 @@ pub(super) fn draw(commands: &mut Commands, report: &Report, dialog: &Dialog, cl
         let (key, own, number) = second_line_label(report.second_line(id));
         let team = format!("{}{}", f.game_text(key, own), number.map_or_else(String::new, |n| n.to_string()));
         let winner = report.is_winner(id).then(|| f.game_text(WINNER_LABEL, "Victor"));
-        (i, id, button, icon, player_text(name, &team, winner.as_deref()))
+        (i, id, button, icon, player_lines(name, team, winner))
     }).collect();
     let button_colour = rgb(l.button_text_colour);
     let font = metrics.font_height * k;
@@ -415,12 +424,18 @@ pub(super) fn draw(commands: &mut Commands, report: &Report, dialog: &Dialog, cl
                 node.with_children(|b| {
                     let area = text_box(metrics, r, icon.is_some());
                     b.spawn((Node { flex_direction: FlexDirection::Column, ..at(area, Vec2::ZERO, k) }, Pickable::IGNORE)).with_children(|b| {
-                        let [name, second] = lines;
-                        // A name keeps its one line, so that the winner label has room below.
                         let style = SpriteTextStyle::role(font_role(f.theme, font));
-                        let wrapped = SpriteTextStyle { wrap: Some(area.w as f32 * k), ..style.clone() };
-                        b.spawn(sprite_text_styled(name.as_str(), font, button_colour, style));
-                        b.spawn(sprite_text_styled(second.as_str(), font, button_colour, wrapped));
+                        if lines.len() > 2 {
+                            // Exactly this high (`scaled`), so that the winner's line is not cut at the button's edge.
+                            let line = winner_line(metrics, area, lines.len()) * k;
+                            for s in lines {
+                                b.spawn((Node { height: px(line), flex_shrink: 0.0, ..default() }, Pickable::IGNORE)).with_children(|b| {
+                                    b.spawn(sprite_text_styled(s.as_str(), line, button_colour, SpriteTextStyle { scaled: true, ..style.clone() }));
+                                });
+                            }
+                        } else {
+                            for s in lines { b.spawn(sprite_text_styled(s.as_str(), font, button_colour, style.clone())); }
+                        }
                     });
                     if let Some((handle, _)) = icon {
                         let [x, y, w, h] = metrics.icon;
