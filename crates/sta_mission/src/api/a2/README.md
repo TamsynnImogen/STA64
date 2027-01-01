@@ -857,7 +857,7 @@ differs under the Fleet Operations hook, see below).
   model), `ReplaceObject` (silent replacement at the object's place and heading, a pending handle; an unknown
   ODF returns 0 and keeps the object, as the Fleet Operations hook does, where the stock game crashes).
 - **Presentation requests** (`A2.<Name>` calls, no consumer yet): `AddBillboardEffect` (the first per object
-  until `RemoveBillboardEffect`), `TriggerGameEvent` (a negative index names no event), `AddToAdLog`,
+  until `RemoveBillboardEffect`), `TriggerGameEvent` (a negative index names no event),
   `StartCredits`, `EndCredits`, `EnableLight` on a labelled map light.
 - **Counted gaps:** `SetVelocity`, `SetCombatSpeed`, `MonitorInputControls`. Open points: the PR's
   `docs/todo/mission-mod-api-actions.md`.

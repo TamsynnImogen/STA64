@@ -418,8 +418,8 @@ impl SkirmishController {
 }
 
 /// Whether `craft` cannot join an all-out attack: derelict, or its engines or life support off for whatever reason. Its
-/// weapons are not asked for (read from the executable, static).
-fn cannot_go(view: &WorldView, craft: &UnitView) -> bool {
+/// weapons are not asked for (read from the executable, static). A mission script's team charge asks the same.
+pub fn cannot_go(view: &WorldView, craft: &UnitView) -> bool {
     // Places in the view's rows of systems.
     const ENGINES: usize = 0;
     const LIFE_SUPPORT: usize = 3;

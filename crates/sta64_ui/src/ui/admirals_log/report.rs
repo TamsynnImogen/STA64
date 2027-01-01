@@ -12,6 +12,7 @@ use sta_content::{ContentDb, ContentKey, RaceLogLabels};
 use sta_core::{EntityId, TeamId};
 use sta_sim::craft_names::CraftName;
 use sta_sim::event::{Departure, Removal, SimEvent};
+use sta_sim::present::{Arg, Presentation};
 use sta_sim::replay::Replay;
 use sta_sim::view::{RefitRecord, Relation, UnitFlags, UnitView};
 use sta_sim::world::EntityKind;
@@ -288,6 +289,9 @@ pub(super) struct Report {
     /// Every live ship or station the log knows. Two ships share an entry when a replacement weapon
     /// keeps its owner and does not register the result.
     holders: BTreeMap<EntityId, Holder>,
+    /// Ships a mission script took out of the log (`RemoveFromAdLog`) and did not put back: the log opens no
+    /// entry for them again.
+    struck: BTreeSet<EntityId>,
     /// The newest of the simulation's replacement rows the log has taken in ([`WorldView::refit_log`],
     /// ascending by the new craft).
     last_row: EntityId,
@@ -314,6 +318,9 @@ struct SavedReport {
     ships: BTreeMap<EntryId, Ship>,
     #[serde(with = "pairs")]
     holders: BTreeMap<EntityId, Holder>,
+    /// A log saved before this was kept has none.
+    #[serde(default)]
+    struck: BTreeSet<EntityId>,
     last_row: EntityId,
     battles: Vec<Battle>,
     #[serde(with = "pairs")]
@@ -534,7 +541,7 @@ impl Report {
             }).collect(),
             weights, built: None, history: VecDeque::new(), next_sample: view.tick,
             sample_ticks: sample_ticks(cfg), base_sample_ticks: sample_ticks(cfg), snapshots: Vec::new(),
-            names: BTreeMap::new(), bases: BTreeMap::new(), words: BTreeMap::new(), ships: BTreeMap::new(), holders: BTreeMap::new(), last_row: newest_row(view), battles: Vec::new(), hits: BTreeMap::new(), labels: BTreeMap::new(),
+            names: BTreeMap::new(), bases: BTreeMap::new(), words: BTreeMap::new(), ships: BTreeMap::new(), holders: BTreeMap::new(), struck: BTreeSet::new(), last_row: newest_row(view), battles: Vec::new(), hits: BTreeMap::new(), labels: BTreeMap::new(),
             resources: std::array::from_fn(|i| db.resources().name(i).to_owned()),
         };
         report.refresh(view, db, true);
@@ -549,7 +556,7 @@ impl Report {
         SavedLog(json!({
             "tick": self.tick, "from_tick": self.from_tick, "players": list(&self.players), "history": self.history,
             "next_sample": self.next_sample, "sample_ticks": self.sample_ticks, "snapshots": self.snapshots,
-            "ships": list(&self.ships), "holders": list(&self.holders), "last_row": self.last_row,
+            "ships": list(&self.ships), "holders": list(&self.holders), "struck": self.struck, "last_row": self.last_row,
             "battles": self.battles, "hits": list(&self.hits),
         }))
     }
@@ -558,10 +565,10 @@ impl Report {
     pub(super) fn restore(&mut self, saved: &SavedLog, db: &ContentDb) {
         let Ok(saved) = SavedReport::deserialize(&saved.0) else { return };
         if !saved.players.keys().eq(self.players.keys()) { return; }
-        let SavedReport { tick, from_tick, players, history, next_sample, sample_ticks, snapshots, ships, holders, last_row, battles, hits } = saved;
+        let SavedReport { tick, from_tick, players, history, next_sample, sample_ticks, snapshots, ships, holders, struck, last_row, battles, hits } = saved;
         (self.tick, self.from_tick, self.players, self.history) = (tick, from_tick, players, history);
         (self.next_sample, self.sample_ticks, self.snapshots) = (next_sample, sample_ticks.max(1), snapshots);
-        (self.ships, self.holders, self.last_row) = (ships, holders, last_row);
+        (self.ships, self.holders, self.struck, self.last_row) = (ships, holders, struck, last_row);
         (self.battles, self.hits) = (battles, hits);
         let defs: BTreeSet<ContentKey> = self.players.values().flat_map(|s| s.classes.keys().copied())
             .chain(self.ships.values().map(|s| s.def)).chain(self.history.iter().map(|e| e.def))
@@ -656,6 +663,7 @@ impl Report {
             self.sample_ticks = self.base_sample_ticks;
             self.ships.clear();
             self.holders.clear();
+            self.struck.clear();
             self.last_row = newest_row(before);
             self.battles.clear();
             self.hits.clear();
@@ -673,6 +681,16 @@ impl Report {
         let mut taken = BTreeMap::new();
         for event in events {
             let entry = match *event {
+                SimEvent::Present(Presentation::Call { ref name, ref args }) => {
+                    match (name.as_str(), args.as_slice()) {
+                        ("A2.RemoveFromAdLog", &[Arg::Int(raw)]) => {
+                            if let Ok(raw) = u32::try_from(raw) { self.strike(db, EntityId(raw)); }
+                        }
+                        ("A2.AddToAdLog", &[Arg::Entity(id)]) => self.relist(view, db, id),
+                        _ => {}
+                    }
+                    continue;
+                }
                 SimEvent::BuildStarted { builder, what } => {
                     // INTERIM: the cost of a job counts as spent when it starts (not measured against
                     // the original's own spending events).
@@ -872,7 +890,7 @@ impl Report {
     /// loaded match its row says under whose entry it goes, and how it came.
     fn meet(&mut self, view: &WorldView, db: &ContentDb, unit: &UnitView) {
         let Some(group) = bucket(db, unit.def) else { return };
-        if !self.players.contains_key(&unit.owner) || self.holders.contains_key(&unit.id)
+        if !self.players.contains_key(&unit.owner) || self.holders.contains_key(&unit.id) || self.struck.contains(&unit.id)
             || unit.flags.contains(UnitFlags::DYING) || unit.progress.is_some_and(|p| p < Fixed::ONE)
         {
             return;
@@ -918,6 +936,27 @@ impl Report {
         self.enter(db, id, owner, def, true, origin, tick);
         self.holders.insert(id.ship, Holder::of(id));
         self.count_built(owner, def, group, tick);
+    }
+
+    /// A mission script takes the ship `id` out of the log (`RemoveFromAdLog`): every entry opened for that ship goes,
+    /// whether the ship still lives or not, and with it its count as built, which the engine takes from the entries
+    /// (read from the executable, static). The log opens no entry for it again until the script puts it back.
+    fn strike(&mut self, db: &ContentDb, id: EntityId) {
+        let gone: Vec<EntryId> = self.ships.keys().filter(|entry| entry.ship == id).copied().collect();
+        for entry in &gone {
+            let Some(ship) = self.ships.remove(entry) else { continue };
+            let Some(seat) = self.players.get_mut(&ship.owner) else { continue };
+            if let Some(group) = bucket(db, ship.def) { seat.fleet[group].built = seat.fleet[group].built.saturating_sub(1); }
+            if let Some(class) = seat.classes.get_mut(&ship.def) { class.built = class.built.saturating_sub(1); }
+        }
+        self.holders.retain(|_, holder| !gone.contains(&holder.entry));
+        self.struck.insert(id);
+    }
+
+    /// A mission script puts a live ship into the log (`AddToAdLog`): one it took out gets a new entry from now on.
+    fn relist(&mut self, view: &WorldView, db: &ContentDb, id: EntityId) {
+        if !self.struck.remove(&id) { return; }
+        if let Some(unit) = view.unit(id) { self.meet(view, db, unit); }
     }
 
     fn count_built(&mut self, owner: PlayerId, def: ContentKey, group: usize, tick: u64) {

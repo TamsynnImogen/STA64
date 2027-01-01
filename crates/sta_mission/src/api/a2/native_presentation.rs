@@ -5,8 +5,8 @@
 //! `Presentation::Call` named `A2.<method>` with the typed arguments in call
 //! order. Raw ints, floats, flags and strings are retained, never
 //! reinterpreted (a minimap message's second int is not guessed to be a colour
-//! or an id). There is no client consumer yet: queuing a request is not
-//! playback. Script-pointer calls (`script *` first argument), handle-returning
+//! or an id). The client consumes most of them (`sta64_ui::ui::presentation`; `RemoveFromAdLog`
+//! is the Admiral's Log's); one it does not know is listed as unhandled. Script-pointer calls (`script *` first argument), handle-returning
 //! calls and completion queries need a lifecycle contract and are not here.
 
 use mlua::{Lua, MultiValue, Table, Value};
