@@ -161,6 +161,9 @@ fn level_files_are_spelt_and_sized_as_the_game_reads_them() {
     f.write("Data/Textures/RGB/sky.1.tga", &tga(4, 20));
     // A mod's picture takes the levels of the game below it.
     f.write("Data/Mods/M/Textures/RGB/two.tga", &tga(4, 150));
+    // Level files that stop before a single texel: one only.
+    f.write("Data/Textures/RGB/short.tga", &tga(8, 200));
+    f.write("Data/Textures/RGB/short_1.tga", &tga(4, 70));
     let (authored, generated) = ([(4, 150), (2, 90), (1, 30)], [(4, 200), (2, 200), (1, 200)]);
 
     for search in [PictureSearch::ArmadaTwo, PictureSearch::FleetOperations] {
@@ -168,13 +171,15 @@ fn level_files_are_spelt_and_sized_as_the_game_reads_them() {
         assert_eq!(chain(&vfs, "two"), authored);
         assert_eq!(chain(&vfs, "one"), generated, "the dotted spelling is Armada I's");
         assert_eq!(chain(&vfs, "ship"), generated);
-        assert_eq!(chain(&vfs, "odd"), [(4, 200), (2, 60), (1, 60)], "drawn, at the size of its place");
+        assert_eq!(chain(&vfs, "odd"), [(4, 200), (2, 60)], "drawn, at the size of its place, and nothing made below it");
+        assert_eq!(chain(&vfs, "short"), [(8, 200), (4, 70)], "the last level file is the last level");
         assert_eq!(chain(&vfs, "sky"), generated);
     }
     let vfs = f.mount(PictureSearch::Own);
     assert_eq!(chain(&vfs, "two"), authored);
     assert_eq!(chain(&vfs, "one"), generated);
     assert_eq!(chain(&vfs, "odd"), generated, "another picture, not a level");
+    assert_eq!(chain(&vfs, "short"), [(8, 200), (4, 70), (2, 70), (1, 70)], "our own mods get the whole chain");
     let vfs = f.mount(PictureSearch::ArmadaOne);
     assert_eq!(chain(&vfs, "two"), [(4, 150), (2, 150), (1, 150)], "the underscore spelling is not read");
     assert_eq!(chain(&vfs, "one"), [(4, 200), (2, 80), (1, 80)]);

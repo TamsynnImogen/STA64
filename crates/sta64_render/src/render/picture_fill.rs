@@ -33,6 +33,7 @@ pub struct PictureFillArt {
     handle: Handle<Image>,
     rect: Rect,
     key: ArtFrom,
+    moved: Moved,
 }
 
 /// The names, the filtering, the fill and the sprite tables' generation.
@@ -68,16 +69,20 @@ pub(super) fn art(
     commands: &mut Commands,
 ) -> Option<(Handle<Image>, Rect)> {
     let fill = Fill { share: (fill.share * SHARE_STEPS).floor() / SHARE_STEPS, ..fill };
-    if let Some(held) = held.filter(|h| h.key.0 == names && (h.key.1, h.key.2, h.key.3) == (sampling, fill, cache.generation)) {
+    let same = |h: &&PictureFillArt| h.key.0 == names && (h.key.1, h.key.2, h.key.3) == (sampling, fill, cache.generation) && h.moved.stands(cache.seconds);
+    if let Some(held) = held.filter(same) {
         return Some((held.handle.clone(), held.rect));
     }
     let candidates = ordered_sprites(names, cache.selected.as_ref(), cache.global.as_ref());
-    let (sprite, Face { mut pixels, w, h }) = candidates.iter().find_map(|sprite| Some((sprite, Face::of_interface(sprite, vfs, cache)?)))?;
+    let (sprite, Face { mut pixels, w, h }, moved) = candidates.iter().find_map(|sprite| {
+        let (face, moved) = Face::of_interface_now(sprite, vfs, cache)?;
+        Some((sprite, face, moved))
+    })?;
     composite(&mut pixels, w, h, fill);
     let filter = sampling_of(sprite, sampling, vfs, cache);
     let handle = images.add(face_image(pixels, w, h, filter));
     let rect = Rect::new(0.0, 0.0, w as f32, h as f32);
-    commands.entity(entity).insert(PictureFillArt { handle: handle.clone(), rect, key: (names.to_vec(), sampling, fill, cache.generation) });
+    commands.entity(entity).insert(PictureFillArt { handle: handle.clone(), rect, key: (names.to_vec(), sampling, fill, cache.generation), moved });
     Some((handle, rect))
 }
 

@@ -370,12 +370,24 @@ pub fn dds_levels_completed(vfs: &Vfs) -> bool {
     }
 }
 
-/// The full mip chain of a TGA: the base, then the hand-authored levels beside it ([`level_spelling`]), counted
-/// until the first one that is missing, then box-filtered levels down to 1x1. Each level is found through the
-/// layers on its own, so a mod's picture can take the levels of the game below it, as in the originals. A level
-/// of another size, where the game takes it, is stretched to its place.
+/// Whether a TGA with `levels` (its base and the level files beside it) has further levels made below them. A
+/// picture with level files ends at its last one in the Armada II family (measured in Armada II and Roots, colour
+/// and height maps alike). A picture without any gets a whole chain of STA64's own (docs/DIFFERENCES.md), as do
+/// the pictures of Armada I, which was not looked at, and of STA64's own mods.
+pub fn tga_levels_completed(vfs: &Vfs, levels: usize) -> bool {
+    match vfs.picture_search() {
+        PictureSearch::ArmadaTwo | PictureSearch::FleetOperations => levels <= 1,
+        PictureSearch::ArmadaOne | PictureSearch::Own => true,
+    }
+}
+
+/// The mip chain of a TGA: the base, then the hand-authored levels beside it ([`level_spelling`]), counted until
+/// the first one that is missing, then, where [`tga_levels_completed`], box-filtered levels down to 1x1. Each level
+/// is found through the layers on its own, so a mod's picture can take the levels of the game below it, as in the
+/// originals. A level of another size, where the game takes it, is stretched to its place.
 pub fn tga_mip_chain(vfs: &Vfs, path: &str, base: Rgba) -> Vec<Rgba> {
-    pixels::complete_mips(tga_authored_levels(vfs, path, base))
+    let levels = tga_authored_levels(vfs, path, base);
+    if tga_levels_completed(vfs, levels.len()) { pixels::complete_mips(levels) } else { levels }
 }
 
 /// The base of a TGA and the hand-authored levels beside it, as [`tga_mip_chain`] finds them, and nothing made

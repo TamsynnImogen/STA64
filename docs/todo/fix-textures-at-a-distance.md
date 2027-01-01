@@ -8,7 +8,7 @@
 
 - [ ] `texture.mip.dds-chain`: interface pictures are loaded elsewhere and get no made levels. Settle whether any is drawn small enough to need them before the grade rises. If a mod brings many one-level files and loading grows visibly, make the levels on worker threads.
 - [ ] Second reader for `texture.mip.dds-chain` and `texture.size.limits`; the grades stay `partial` until then.
-- [ ] Waiting for the bench (#2946), left as they are: a TGA without level files and one whose level files stop early (`texture.mip.none-generated`, `texture.mip.files-a2`), the level files of bump maps (`texture.mip.files-a2`), and the edge of the sky (`texture.address.clamp-sky`).
+- [x] Waiting for the bench (#2946), left as they are: a TGA without level files and one whose level files stop early (`texture.mip.none-generated`, `texture.mip.files-a2`), the level files of bump maps (`texture.mip.files-a2`), and the edge of the sky (`texture.address.clamp-sky`). (the TGA and bump level files are settled; the edge of the sky stays open, texture.address.clamp-sky) (done in fix/asset-bench-rules)
 - [ ] Interface pictures, fonts, hull markings and the pictures that say where a planet is colonised are loaded elsewhere and are not made smaller where the graphics card does not take them (`texture.size.limits`).
 - [ ] Emissive maps declared in `ART_CFG.h` get all smaller levels from their largest, not the levels their `.dds` holds: six maps are brought to one size first (`texture.mip.dds-chain`).
 - [ ] A layered KTX2 larger than the graphics card takes is left out with a warning, not made smaller: it stores its levels in another order (`texture.size.limits`).

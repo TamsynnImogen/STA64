@@ -467,7 +467,7 @@ fn plain_box_keeps_build_composition_and_an_existing_verbose_lock_reason() {
 fn the_underline_rules_sit_on_the_marked_glyph_cells_across_wraps_and_alignment() {
     let f = fonts();
     let font = &f.fonts["fontfinal4_10"].font;
-    let at = |text: &str, marks: &[usize], wrap: Option<f32>, align| font.underline_rects(text, marks, Vec2::ONE, true, wrap, align);
+    let at = |text: &str, marks: &[usize], wrap: Option<f32>, align| font.underline_rects(text, marks, Vec2::ONE, crate::render::stock_font::Pen::Float, wrap, align);
     // Glyphs 10 wide and 14 high: one pixel on the bottom row of each marked cell.
     assert_eq!(at("Hi there", &[0, 3], None, crate::render::sprite_font::Align::Left), [[0.0, 13.0, 10.0, 1.0], [30.0, 13.0, 10.0, 1.0]]);
     // A wrap drops the space it breaks at: the mark on it gives no rule, the next line's marks count from its start.
@@ -478,7 +478,7 @@ fn the_underline_rules_sit_on_the_marked_glyph_cells_across_wraps_and_alignment(
     assert_eq!(at("ab", &[0], Some(100.0), crate::render::sprite_font::Align::Center), [[40.0, 13.0, 10.0, 1.0]]);
     // No marks, or marks past the text: none; thicker at a larger scale.
     assert!(at("ab", &[], None, crate::render::sprite_font::Align::Left).is_empty() && at("ab", &[9], None, crate::render::sprite_font::Align::Left).is_empty());
-    assert_eq!(font.underline_rects("a", &[0], Vec2::splat(2.0), true, None, crate::render::sprite_font::Align::Left), [[0.0, 26.0, 20.0, 2.0]]);
+    assert_eq!(font.underline_rects("a", &[0], Vec2::splat(2.0), crate::render::stock_font::Pen::Float, None, crate::render::sprite_font::Align::Left), [[0.0, 26.0, 20.0, 2.0]]);
 }
 
 #[test]

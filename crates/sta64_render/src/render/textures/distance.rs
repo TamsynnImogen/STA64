@@ -182,7 +182,7 @@ pub(super) mod tests {
     }
 
     /// A height map's level files are read, each converted on its own: the relief of a level file shows at its
-    /// distance, and below the last file the levels are made from it. Without level files the levels come from the
+    /// distance, and the last file is the last level in the Armada II family (our own mods get the whole chain). Without level files the levels come from the
     /// base. Invented pictures: a flat base and a ridged level file.
     #[test]
     fn a_height_map_reads_its_own_level_files() {
@@ -192,13 +192,16 @@ pub(super) mod tests {
         let without = Pictures::new("bump-base", &[("hull_h.tga", flat)]);
         let level = |image: &Image, from: usize, texels: usize| image.data.as_ref().unwrap()[from * 4..(from + texels) * 4].to_vec();
         let level_flat = |texels: &[u8]| texels.chunks_exact(4).all(|px| px[..3] == [128, 128, 255]);
-        for search in [PictureSearch::ArmadaTwo, PictureSearch::FleetOperations] {
+        for (search, levels) in [(PictureSearch::ArmadaTwo, 2), (PictureSearch::FleetOperations, 2), (PictureSearch::Own, 4)] {
             let image = load(&with.mount(search), |l| l.normal_from_height("hull_h"));
-            assert_eq!(image.texture_descriptor.mip_level_count, 4, "{search:?}");
+            assert_eq!(image.texture_descriptor.mip_level_count, levels, "{search:?}");
+            assert_eq!(image.data.as_ref().unwrap().len(), if levels == 2 { 80 * 4 } else { 85 * 4 }, "{search:?}");
             assert!(level_flat(&level(&image, 0, 64)), "{search:?}: the base is flat");
             let second = level(&image, 64, 16);
             assert!(second[4] < 128 - 20 && second[12] > 128 + 20, "{search:?}: the level file's slopes, {:?}", &second[..16]);
-            assert!(!level_flat(&level(&image, 80, 4)), "{search:?}: made from the level file below it");
+            if levels > 2 {
+                assert!(!level_flat(&level(&image, 80, 4)), "{search:?}: made from the level file below it");
+            }
             let image = load(&without.mount(search), |l| l.normal_from_height("hull_h"));
             assert!(level_flat(&level(&image, 0, 85)), "{search:?}: no level file, every level from the base");
         }

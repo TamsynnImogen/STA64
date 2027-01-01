@@ -43,7 +43,7 @@ use sta_vfs::Vfs;
 use crate::shared::mounted::Mounted;
 
 pub use crate::render::stock_font::GlyphFilter;
-use crate::render::stock_font::{FontRule, HAlign, ROOTS_SMALL_PREFIX, StockChoice, StockPlace, StockRole, StockTextCanvas, VAlign, place_offset, snap};
+use crate::render::stock_font::{FontRule, HAlign, Pen, ROOTS_SMALL_PREFIX, StockChoice, StockPlace, StockRole, StockTextCanvas, VAlign, place_offset, snap};
 
 /// Plain text's whole multiple may draw at most this share smaller than asked (15% below).
 /// Where no font and multiple of the mod fits both bounds, plain text is not crisp: it is
@@ -306,13 +306,12 @@ impl SpriteFont {
     /// A character the font cannot draw is drawn as `?`, then skipped when that is
     /// missing too. A control code (a tab) is skipped, with no advance.
     pub fn layout(&self, text: &str, scale: f32) -> Layout {
-        self.layout_xy(text, Vec2::splat(scale), false)
+        self.layout_xy(text, Vec2::splat(scale), Pen::Plain)
     }
 
-    /// [`layout`](Self::layout) with a scale per axis. With `round_up` the pen advances by each
-    /// glyph's scaled advance rounded up to a whole pixel (the stock HUD's rule, see
-    /// `stock_font`; a hair under a whole number counts as whole, against float noise).
-    pub fn layout_xy(&self, text: &str, scale: Vec2, round_up: bool) -> Layout {
+    /// [`layout`](Self::layout) with a scale per axis and the advance of `pen` (a rounded pen takes a
+    /// hair under a whole number as whole, against float noise).
+    pub fn layout_xy(&self, text: &str, scale: Vec2, pen: Pen) -> Layout {
         let h = self.height();
         let (mut x, mut y, mut width) = (0.0f32, 0.0f32, 0.0f32);
         let mut quads = Vec::new();
@@ -343,7 +342,7 @@ impl SpriteFont {
                 src: [g.x, g.y, g.w, h],
             });
             let advance = (g.w + self.spacing) * scale.x;
-            x += if round_up { (advance - 1e-3).ceil() } else { advance };
+            x += if pen == Pen::RoundedUp { (advance - 1e-3).ceil() } else { advance };
         }
         let lines = text.split('\n').count().max(1);
         Layout {
@@ -443,18 +442,18 @@ impl SpriteFont {
     /// block (`max_width`, else the widest line). The block's `width` is that width and
     /// its `height` is one glyph height per line.
     pub fn layout_block(&self, text: &str, scale: f32, max_width: Option<f32>, align: Align) -> Layout {
-        self.layout_block_xy(text, Vec2::splat(scale), false, max_width, align)
+        self.layout_block_xy(text, Vec2::splat(scale), Pen::Plain, max_width, align)
     }
 
-    /// [`layout_block`](Self::layout_block) with a scale per axis and optionally the pen
-    /// advance rounded up per glyph ([`layout_xy`](Self::layout_xy)).
-    pub fn layout_block_xy(&self, text: &str, scale: Vec2, round_up: bool, max_width: Option<f32>, align: Align) -> Layout {
+    /// [`layout_block`](Self::layout_block) with a scale per axis and the rules of `pen`
+    /// ([`layout_xy`](Self::layout_xy)).
+    pub fn layout_block_xy(&self, text: &str, scale: Vec2, pen: Pen, max_width: Option<f32>, align: Align) -> Layout {
         let lines = match max_width {
-            Some(w) => wrap_lines(text, w, &|s| self.layout_xy(s, scale, round_up).width),
+            Some(w) => wrap_lines(text, w, &|s| self.layout_xy(s, scale, pen).width),
             None => text.split('\n').map(str::to_owned).collect(),
         };
         let h = self.height() * scale.y;
-        let laid: Vec<Layout> = lines.iter().map(|l| self.layout_xy(l, scale, round_up)).collect();
+        let laid: Vec<Layout> = lines.iter().map(|l| self.layout_xy(l, scale, pen)).collect();
         let widest = laid.iter().fold(0.0f32, |m, l| m.max(l.width));
         // Left aligned text takes the width it needs; centred and right aligned text is
         // aligned inside the whole box.
@@ -464,7 +463,7 @@ impl SpriteFont {
         };
         let mut quads = Vec::new();
         for (i, l) in laid.iter().enumerate() {
-            let dx = line_offset(align, width - l.width, round_up);
+            let dx = line_offset(align, width - l.width, pen != Pen::Plain);
             for q in &l.quads {
                 let mut q = *q;
                 q.rect[0] += dx;
@@ -484,19 +483,19 @@ impl SpriteFont {
     /// text, gives none. Measured at one window size (one tooltip frame): the rule is one pixel
     /// thick on the last row of the line cell and spans the glyph cell; its thickness at other
     /// scales is interim (one texel).
-    pub fn underline_rects(&self, text: &str, marks: &[usize], scale: Vec2, round_up: bool, max_width: Option<f32>, align: Align) -> Vec<[f32; 4]> {
+    pub fn underline_rects(&self, text: &str, marks: &[usize], scale: Vec2, pen: Pen, max_width: Option<f32>, align: Align) -> Vec<[f32; 4]> {
         let lines = match max_width {
-            Some(w) => wrap_lines(text, w, &|s| self.layout_xy(s, scale, round_up).width),
+            Some(w) => wrap_lines(text, w, &|s| self.layout_xy(s, scale, pen).width),
             None => text.split('\n').map(str::to_owned).collect(),
         };
-        let block = self.layout_block_xy(text, scale, round_up, max_width, align).width;
+        let block = self.layout_block_xy(text, scale, pen, max_width, align).width;
         let h = self.height() * scale.y;
         let thick = scale.y.round().max(1.0);
-        let width = |chars: &[char]| self.layout_xy(&chars.iter().collect::<String>(), scale, round_up).width;
+        let width = |chars: &[char]| self.layout_xy(&chars.iter().collect::<String>(), scale, pen).width;
         let mut out = Vec::new();
         for (row, (start, line)) in line_starts(text, &lines).into_iter().zip(&lines).enumerate() {
             let chars: Vec<char> = line.chars().collect();
-            let dx = line_offset(align, block - width(&chars), round_up);
+            let dx = line_offset(align, block - width(&chars), pen != Pen::Plain);
             for &m in marks.iter().filter(|&&m| m >= start && m < start + chars.len()) {
                 let k = m - start;
                 out.push([width(&chars[..k]) + dx, row as f32 * h + h - thick, width(&chars[k..=k]), thick]);
@@ -1855,8 +1854,9 @@ fn resolve_text(
             continue;
         }
         // `inv` turns the layout's units into logical px (physical for crisp text).
+        let stock_pen = fonts.rule.map_or(Pen::Float, FontRule::pen);
         let (lay, inv) = if let Some((_, _, k)) = stock {
-            (f.font.layout_block_xy(&t.text, k, true, style.wrap.map(|w| w * px), style.align), 1.0 / px)
+            (f.font.layout_block_xy(&t.text, k, stock_pen, style.wrap.map(|w| w * px), style.align), 1.0 / px)
         } else if let Some((_, k)) = crisp {
             (f.font.layout_physical(&t.text, k, style.wrap.map(|w| w * px), style.align), 1.0 / px)
         } else {
@@ -1919,7 +1919,7 @@ fn resolve_text(
                 (None, Some((_, k))) => (Vec2::splat(k as f32), style.wrap.map(|w| w * px)),
                 (None, None) => (Vec2::splat(if style.native { 1.0 } else { t.size / f.font.height() }), style.wrap),
             };
-            for r in f.font.underline_rects(&t.text, marks, k, stock.is_some(), wrap, style.align) {
+            for r in f.font.underline_rects(&t.text, marks, k, if stock.is_some() { stock_pen } else { Pen::Plain }, wrap, style.align) {
                 let r = if physical { r.map(f32::round) } else { r };
                 commands.entity(e).with_child((
                     UnderlineRule,
@@ -3537,15 +3537,15 @@ mod tests {
     #[test]
     fn centred_stock_lines_start_on_whole_pixels() {
         let font = SpriteFont::parse("F", SAMPLE).unwrap();
-        let first = |whole, wrap: Option<f32>, align| font.layout_block_xy("#", Vec2::ONE, whole, wrap, align).quads[0].rect[0];
-        let (left, line) = (first(true, None, Align::Left), font.layout_xy("#", Vec2::ONE, true).width);
+        let first = |pen, wrap: Option<f32>, align| font.layout_block_xy("#", Vec2::ONE, pen, wrap, align).quads[0].rect[0];
+        let (left, line) = (first(Pen::Float, None, Align::Left), font.layout_xy("#", Vec2::ONE, Pen::Float).width);
         for spare in [4.0, 5.0, 5.5] {
             let wrap = Some(line + spare);
-            assert_eq!(first(true, wrap, Align::Center) - left, 2.0, "{spare}");
-            assert_eq!(font.underline_rects("#", &[0], Vec2::ONE, true, wrap, Align::Center)[0][0], 2.0, "{spare}");
+            assert_eq!(first(Pen::Float, wrap, Align::Center) - left, 2.0, "{spare}");
+            assert_eq!(font.underline_rects("#", &[0], Vec2::ONE, Pen::Float, wrap, Align::Center)[0][0], 2.0, "{spare}");
         }
         let line = font.measure("#", 1.0);
-        assert_eq!(first(false, Some(line + 5.0), Align::Center) - first(false, None, Align::Left), 2.5, "other text is not moved");
+        assert_eq!(first(Pen::Plain, Some(line + 5.0), Align::Center) - first(Pen::Plain, None, Align::Left), 2.5, "other text is not moved");
     }
 
     /// Only its own role draws in the extra small set; a small text without a role keeps the nearest other font.
@@ -3805,19 +3805,23 @@ mod tests {
         assert!(SpriteFonts::default().stock_choice(StockRole::Default, &canvas(sq, sq, Centred), 1.0).is_none());
     }
 
+    /// Armada II's pen adds the scaled width as it is, so a line does not drift; Armada I's rounds each up.
     #[test]
-    fn the_pen_advances_by_the_scaled_width_rounded_up() {
+    fn each_rules_pen_advances_by_the_scaled_width() {
         let f = authored("f", 10.0, 5.5, None);
-        let lay = f.layout_xy("abc", Vec2::new(1.2, 0.75), true);
-        let xs: Vec<f32> = lay.quads.iter().map(|q| q.rect[0]).collect();
-        assert_eq!(xs, [0.0, 7.0, 14.0], "5.5 * 1.2 = 6.6 advances 7");
+        let xs = |pen| f.layout_xy("abc", Vec2::new(1.2, 0.75), pen).quads.iter().map(|q| q.rect[0]).collect::<Vec<f32>>();
+        for (x, want) in xs(FontRule::Stock.pen()).into_iter().zip([0.0, 6.6, 13.2]) {
+            assert!((x - want).abs() < 1e-5, "{x} {want}");
+        }
+        assert_eq!(xs(FontRule::Roots.pen()), xs(Pen::Float));
+        assert_eq!(xs(Pen::Plain), xs(Pen::Float));
+        assert_eq!(xs(FontRule::Armada1.pen()), [0.0, 7.0, 14.0], "5.5 * 1.2 = 6.6 advances 7");
+        let lay = f.layout_xy("abc", Vec2::new(1.2, 0.75), Pen::Float);
         assert!((lay.quads[0].rect[2] - 6.6).abs() < 1e-5 && (lay.quads[0].rect[3] - 7.5).abs() < 1e-5);
+        assert!((lay.width - 19.8).abs() < 1e-4, "{}", lay.width);
         // A whole advance does not round up past itself.
-        let w = authored("w", 10.0, 17.0, None).layout_xy("ab", Vec2::ONE, true);
+        let w = authored("w", 10.0, 17.0, None).layout_xy("ab", Vec2::ONE, Pen::RoundedUp);
         assert_eq!(w.quads[1].rect[0], 17.0);
-        // Without rounding the pen advances by the exact scaled width, as before.
-        let exact: Vec<f32> = f.layout_xy("abc", Vec2::splat(1.2), false).quads.iter().map(|q| q.rect[0]).collect();
-        assert_eq!(exact, f.layout("abc", 1.2).quads.iter().map(|q| q.rect[0]).collect::<Vec<_>>());
     }
 
     #[test]
@@ -3827,14 +3831,14 @@ mod tests {
         for text in ["a\tb", "\tab", "\t\ta\tb\t\tc", "a\u{1}b\u{1f}", "a\r"] {
             let plain = text.chars().filter(|c| (*c as u32) >= 0x20).collect::<String>();
             // The stock HUD's text and every other sprite text (tooltips, menus) alike.
-            for round_up in [true, false] {
-                let (got, want) = (f.layout_xy(text, scale, round_up), f.layout_xy(&plain, scale, round_up));
+            for pen in [Pen::Plain, Pen::Float, Pen::RoundedUp] {
+                let (got, want) = (f.layout_xy(text, scale, pen), f.layout_xy(&plain, scale, pen));
                 assert_eq!(got.quads.iter().map(|q| q.rect).collect::<Vec<_>>(), want.quads.iter().map(|q| q.rect).collect::<Vec<_>>(), "{text:?}");
                 assert_eq!(got.width, want.width, "{text:?}");
             }
         }
         // A line break stays a line break.
-        assert_eq!(f.layout_xy("a\nb", scale, true).quads.len(), 2);
+        assert_eq!(f.layout_xy("a\nb", scale, Pen::Float).quads.len(), 2);
         assert!(f.layout("a\nb", 1.0).quads[1].rect[1] > 0.0);
     }
 
@@ -3869,7 +3873,7 @@ mod tests {
         assert!(s.iter().all(|(i, _)| *i == lin), "20 is not the target 24: linear");
         let px = |v: Val| if let Val::Px(v) = v { v } else { panic!("px") };
         assert!((px(s[0].1.width) - 6.6).abs() < 1e-4 && (px(s[0].1.height) - 24.0).abs() < 1e-4);
-        assert_eq!(px(s[1].1.left), 7.0);
+        assert!((px(s[1].1.left) - 6.6).abs() < 1e-4, "the advance is not rounded");
         // No baseline lift on the rule's path.
         assert_eq!(px(app.world().get::<Node>(stock).unwrap().top), 0.0);
         // Outside the stock style: nearest, and none of the rule's scale.
@@ -4068,9 +4072,9 @@ mod tests {
             app.world_mut().spawn(sprite_text_styled(text, 18.0, Color::WHITE, style)).id()
         };
         // The default role draws its 20-high font 1:1 here (a line box of 20) with 5.5-wide
-        // glyphs advancing 6. A 10-high rectangle: (9 - 20) / 2 = -5.5, snapped to -5.
+        // glyphs. A 10-high rectangle: (9 - 20) / 2 = -5.5, snapped to -5.
         let left = spawn(&mut app, "ab", HAlign::Left, VAlign::Centre, Vec2::new(50.0, 10.0));
-        // Centred both ways: x (49 - 12) / 2 = 18.5, snapped to 19.
+        // Centred both ways: x (49 - 11) / 2 = 19.
         let both = spawn(&mut app, "ab", HAlign::Centre, VAlign::Centre, Vec2::new(50.0, 10.0));
         // Wider than its rectangle: negative x, not wrapped (one row), not clipped.
         let wide = spawn(&mut app, "abcd", HAlign::Centre, VAlign::Top, Vec2::new(10.0, 40.0));
@@ -4081,9 +4085,9 @@ mod tests {
         assert_eq!((n.position_type, px(n.left), px(n.top)), (PositionType::Absolute, 0.0, -5.0));
         assert_eq!(px(n.height), 20.0);
         let n = node(&app, both);
-        assert_eq!((px(n.left), px(n.top), px(n.width)), (19.0, -5.0, 12.0));
+        assert_eq!((px(n.left), px(n.top), px(n.width)), (19.0, -5.0, 11.0));
         let n = node(&app, wide);
-        assert_eq!((px(n.left), px(n.top), px(n.width), px(n.height)), (-7.0, 0.0, 24.0, 20.0), "(9 - 24) / 2 = -7.5 snaps to -7; one line");
+        assert_eq!((px(n.left), px(n.top), px(n.width), px(n.height)), (-6.0, 0.0, 22.0, 20.0), "(9 - 22) / 2 = -6.5 snaps to -6; one line");
         assert!(node(&app, wide).overflow == Overflow::visible());
     }
 
@@ -4326,9 +4330,9 @@ mod tests {
         app.update();
         let node = app.world().get::<Node>(e).unwrap().clone();
         let px = |v: Val| if let Val::Px(v) = v { v } else { panic!("px") };
-        // The title font at this HUD is 24 high (frame) at 1.25, glyphs 5.5 wide advancing 7: the
-        // block is 14 wide and 30 high in a 720 x 80 box: ((719 - 14) / 2, (79 - 30) / 2) = (352.5, 24.5).
+        // The title font at this HUD is 24 high (frame) at 1.25, glyphs 5.5 wide: the block is
+        // 13.75 wide and 30 high in a 720 x 80 box: ((719 - 13.75) / 2, (79 - 30) / 2) = (352.6, 24.5).
         assert_eq!(node.position_type, PositionType::Absolute);
-        assert_eq!((px(node.left), px(node.top), px(node.width), px(node.height)), (353.0, 25.0, 14.0, 30.0));
+        assert_eq!((px(node.left), px(node.top), px(node.width), px(node.height)), (353.0, 25.0, 13.75, 30.0));
     }
 }

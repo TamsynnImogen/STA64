@@ -11,7 +11,8 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, ImageAddressMode, ImageSampler, ImageType};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use sta_assets::a2fmt::spr::{Skip, Sprite, SpriteTable};
+use sta_assets::a2fmt::spr::{Animation, Field, Skip, Sprite, SpriteTable};
+use sta_assets::spr_anim;
 
 use crate::shared::widgets::{UiButton, WidgetState};
 use crate::shared::mounted::Mounted;
@@ -32,7 +33,8 @@ fn wrapped_axes(sprite: &Sprite, size: UVec2) -> [bool; 2] {
     ])
 }
 type ArtKey = (Vec<String>, usize, GuiImageSource, bool, GuiImageSampling, TintKey);
-type ResolvedArt = Option<(Handle<Image>, Rect)>;
+/// A picture and its rectangle at rest, and for one that moves, how and over a page of which size.
+type ResolvedArt = Option<(Handle<Image>, Rect, Option<(Motion, UVec2)>)>;
 /// Decoded page pixels by lower-case texture name, key colour and how the alpha is taken.
 type CpuPages = HashMap<(String, Option<[u8; 3]>, AlphaRule), Option<std::sync::Arc<sta_assets::Rgba>>>;
 
@@ -56,8 +58,46 @@ pub struct GuiSprites {
     cpu_pages: CpuPages,
     /// Counts the reloads of the tables, so a recharge composite built from older art is built again.
     generation: u32,
+    /// The time of this frame on the sprites' clock, which every `@anim` in the interface shares.
+    seconds: f32,
     resolved: HashMap<ArtKey, ResolvedArt>,
     loaded: bool,
+}
+
+/// The animations of a sprite that move its rectangle over its page (`@anim`). The originals run them in every
+/// interface draw, looping, in game time and in one phase for all pictures (read from the executables, static; the
+/// pace and the shared phase measured in Armada II and Roots). Colour and visibility animations are not played.
+#[derive(Clone, Debug)]
+pub(crate) struct Motion(std::sync::Arc<[Animation]>);
+
+impl Motion {
+    /// The moving animations of `sprite`, each looked up by `find`; `None` for a still picture.
+    fn of<'a>(sprite: &Sprite, find: impl Fn(&str) -> Option<&'a Animation>) -> Option<Motion> {
+        if sprite.anims.is_empty() {
+            return None;
+        }
+        let moving = |a: &&Animation| matches!(a.field, Field::Offset | Field::UOffset | Field::VOffset);
+        let anims: Vec<Animation> = sprite.anims.iter().filter_map(|id| find(id)).filter(moving).cloned().collect();
+        (!anims.is_empty()).then(|| Motion(anims.into()))
+    }
+
+    /// How far the rectangle stands from its place at `seconds`, in whole texels of a page of `size`.
+    fn shift(&self, seconds: f32, size: UVec2) -> Vec2 {
+        let offset = self.0.iter().fold(Vec2::ZERO, |at, a| at + Vec2::from_array(spr_anim::offset_of(spr_anim::value(a, seconds, spr_anim::LOOP))));
+        let shift = (offset * size.as_vec2()).round();
+        if shift.is_finite() { shift } else { Vec2::ZERO }
+    }
+}
+
+impl GuiSprites {
+    /// The [`Motion`] of `sprite`, its animations looked up as a sprite is, in `shared` for art of that table.
+    fn motion(&self, sprite: &Sprite, shared: Option<&SpriteTable>) -> Option<Motion> {
+        let tables = match shared {
+            Some(table) => [Some(table), None],
+            None => table_order(self.selected.as_ref(), self.global.as_ref()),
+        };
+        Motion::of(sprite, |id| tables.into_iter().flatten().find_map(|table| table.animation(id)))
+    }
 }
 
 /// Ordered authored sprite name candidates for one button.
@@ -141,6 +181,18 @@ pub struct RechargeArt {
     handle: Handle<Image>,
     rect: Rect,
     key: (Vec<String>, TintKey, u32, u32),
+    moved: Moved,
+}
+
+/// Where a composite cut from a moving picture stood, to cut it again when the picture has moved on.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Moved(Option<(Motion, UVec2, Vec2)>);
+
+impl Moved {
+    /// Whether the picture still stands there at `seconds`.
+    fn stands(&self, seconds: f32) -> bool {
+        self.0.as_ref().is_none_or(|(motion, size, shift)| motion.shift(seconds, *size) == *shift)
+    }
 }
 
 /// Whether the face point at `(u, v)` (0..1 across the face, `v` down) lies in a recharge sweep of fraction `f`:
@@ -279,10 +331,20 @@ impl Face {
         Face::cut(page, Rect { min: rect.min + shift, max: rect.max + shift })
     }
 
-    /// The face of `sprite` as interface art: its alpha as its material takes it ([`interface_alpha`]).
-    fn of_interface(sprite: &Sprite, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> Option<Face> {
+    /// The face of `sprite` as interface art, at the time the cache holds: its alpha as its material takes it
+    /// ([`interface_alpha`]), its rectangle moved as its animation has it ([`Motion`]).
+    fn of_interface_now(sprite: &Sprite, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> Option<(Face, Moved)> {
         let rule = alpha_rule(sprite, vfs, cache);
-        Face::read(sprite, rule, vfs, cache)
+        let page = cpu_page(sprite, rule, vfs, cache)?;
+        let size = UVec2::new(page.width, page.height);
+        let rect = crop(sprite, size)?;
+        let moved = Moved(cache.motion(sprite, None).map(|motion| {
+            let shift = motion.shift(cache.seconds, size);
+            (motion, size, shift)
+        }));
+        let shift = moved.0.as_ref().map_or(Vec2::ZERO, |m| m.2);
+        let face = Face::cut(&page, Rect { min: rect.min + shift, max: rect.max + shift })?;
+        Some((face, moved))
     }
 
     fn read(sprite: &Sprite, rule: AlphaRule, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> Option<Face> {
@@ -345,16 +407,19 @@ fn recharge_art(
     commands: &mut Commands,
 ) -> Option<(Handle<Image>, Rect)> {
     let key = (names.to_vec(), tint_key(k), f.to_bits(), cache.generation);
-    if let Some(held) = held.filter(|h| h.key == key) {
+    if let Some(held) = held.filter(|h| h.key == key && h.moved.stands(cache.seconds)) {
         return Some((held.handle.clone(), held.rect));
     }
     let candidates = ordered_sprites(names, cache.selected.as_ref(), cache.global.as_ref());
-    let (sprite, Face { mut pixels, w, h }) = candidates.iter().find_map(|sprite| Some((sprite, Face::of_interface(sprite, vfs, cache)?)))?;
+    let (sprite, Face { mut pixels, w, h }, moved) = candidates.iter().find_map(|sprite| {
+        let (face, moved) = Face::of_interface_now(sprite, vfs, cache)?;
+        Some((sprite, face, moved))
+    })?;
     sweep_composite(&mut pixels, w, h, k, f);
     let sampling = sampling_of(sprite, GuiImageSampling::Nearest, vfs, cache);
     let handle = images.add(face_image(pixels, w, h, sampling));
     let rect = Rect::new(0.0, 0.0, w as f32, h as f32);
-    commands.entity(entity).insert(RechargeArt { handle: handle.clone(), rect, key });
+    commands.entity(entity).insert(RechargeArt { handle: handle.clone(), rect, key, moved });
     Some((handle, rect))
 }
 
@@ -582,7 +647,8 @@ fn page_tinted(
         AlphaRule::Cut => GuiImageSampling::Nearest, // See [`sampling_of`].
         AlphaRule::Blended | AlphaRule::Solid => sampling,
     };
-    let wraps = |size| if smooth { [true; 2] } else { wrapped_axes(sprite, size) };
+    // A picture that moves may leave its page, which repeats.
+    let wraps = |size| if smooth || !sprite.anims.is_empty() { [true; 2] } else { wrapped_axes(sprite, size) };
     let key = (sprite.texture.to_ascii_lowercase(), key_colour, rule, sampling, tint.and_then(tint_key));
     if let Some(found) = cache.pages.get(&key) {
         let page = found.as_ref()?;
@@ -770,8 +836,15 @@ fn art_tinted(
     tint: Option<[f32; 3]>,
 ) -> Option<(Handle<Image>, Rect)> {
     let key = (names.to_vec(), frame, source, button, sampling, tint.and_then(tint_key));
+    let seconds = cache.seconds;
+    let now = move |found: &ResolvedArt| {
+        found.as_ref().map(|(handle, rect, motion)| {
+            let shift = motion.as_ref().map_or(Vec2::ZERO, |(motion, size)| motion.shift(seconds, *size));
+            (handle.clone(), Rect { min: rect.min + shift, max: rect.max + shift })
+        })
+    };
     if let Some(found) = cache.resolved.get(&key) {
-        return found.clone();
+        return now(found);
     }
     let candidates = match source {
         GuiImageSource::Gui if button => ordered_sprites(names, cache.selected.as_ref(), cache.global.as_ref()),
@@ -785,12 +858,14 @@ fn art_tinted(
             continue;
         };
         if let Some(rect) = crop(&sprite, size) {
-            found = Some((handle, rect));
+            let shared = (source == GuiImageSource::SharedSprites).then_some(shared).flatten();
+            found = Some((handle, rect, cache.motion(&sprite, shared).map(|motion| (motion, size))));
             break;
         }
     }
-    cache.resolved.insert(key, found.clone());
-    found
+    let shown = now(&found);
+    cache.resolved.insert(key, found);
+    shown
 }
 
 /// Which of the button names have no picture in the race table `table` and the global one of a mounted install (for
@@ -817,6 +892,7 @@ pub fn paint(
     images: Option<ResMut<Assets<Image>>>,
     device: Option<Res<bevy::render::renderer::RenderDevice>>,
     shared: Option<Res<crate::render::sprites::SpriteTables>>,
+    clock: crate::render::sprites::SpriteClock,
     mut buttons: Query<
         (
             Entity,
@@ -862,6 +938,7 @@ pub fn paint(
         }
         return;
     };
+    sprites.seconds = clock.seconds();
     let selected_path = skin_path(skin.as_deref());
     let reload = !sprites.loaded
         || mounted.as_ref().is_some_and(|m| m.is_changed())
@@ -1050,6 +1127,10 @@ pub fn paint(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "gui_motion_tests.rs"]
+mod motion_tests;
 
 #[cfg(test)]
 mod tests {

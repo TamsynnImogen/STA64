@@ -38,6 +38,8 @@ pub struct TextureCache {
     /// The `@skip` colours of the mount's sprite tables and the game's rule for them, with the layer names they were
     /// read for ([`mount_key`]).
     pub skip_keys: Option<(String, rules::SkipKeys)>,
+    /// The mounted game, by mount.
+    pub profile: Option<(String, sta_content::Profile)>,
 }
 
 /// What names a mount: a cache entry read for another one is read again.
@@ -156,11 +158,33 @@ impl Loader<'_> {
         handle
     }
 
+    /// The mounted game, asked once per mount.
+    fn profile(&mut self) -> sta_content::Profile {
+        let key = mount_key(self.vfs);
+        if self.cache.profile.as_ref().is_none_or(|(k, _)| *k != key) {
+            self.cache.profile = Some((key, sta_content::Profile::detect(self.vfs)));
+        }
+        self.cache.profile.as_ref().expect("just set").1
+    }
+
+    /// How a sprite node of a model that names `material` and `picture` is drawn: as every sprite
+    /// ([`spr_anim::sprite_blend`]), except that `default` covers what is behind where the game draws it so
+    /// ([`rules::node_default_is_solid`]). A picture under `@skip` keeps its keyed texels clear.
+    pub(crate) fn node_blend(&mut self, material: &str, picture: &str) -> SpriteBlend {
+        let blend = sta_assets::spr_anim::sprite_blend(material);
+        if !material.eq_ignore_ascii_case("default") || !rules::node_default_is_solid(self.profile()) {
+            return blend;
+        }
+        let keyed = self.skip_keys().names(picture)
+            && sta_assets::find_texture(self.vfs, picture).is_some_and(|(_, fmt)| self.skip_keys().colour(picture, fmt == Fmt::Dds).is_some());
+        if keyed { blend } else { SpriteBlend::Solid }
+    }
+
     /// The sprite tables' `@skip` colours and the game's rule for them, read once per mount.
     fn skip_keys(&mut self) -> &rules::SkipKeys {
         let key = mount_key(self.vfs);
         if self.cache.skip_keys.as_ref().is_none_or(|(k, _)| *k != key) {
-            let rule = rules::WorldSkip::of(sta_content::Profile::detect(self.vfs));
+            let rule = rules::WorldSkip::of(self.profile());
             let keys = match rule {
                 rules::WorldSkip::Never => rules::SkipKeys::default(),
                 rules::WorldSkip::Dds | rules::WorldSkip::Every => rules::SkipKeys::of(rule, &sta_assets::load_sprite_table(self.vfs)),
@@ -268,7 +292,8 @@ impl Loader<'_> {
     /// height map; a TGA is a height map. DDS measured on the Roots engine, TGA on it and on Armada II; the Fleet
     /// Operations hooks load a DDS the same way (read from the executables, static). The Armada games read no
     /// DDS of their own. The smaller levels of a TGA height map are its own level files, each converted on its own
-    /// (Armada II family: read from the executable, static); below the last of them the levels are made from it.
+    /// (Armada II family: read from the executable, static); whether more are made below the last of them is
+    /// [`sta_assets::tga_levels_completed`].
     fn height_image(&mut self, key: String, find: impl FnOnce(&sta_vfs::Vfs) -> Option<(String, sta_assets::TextureFormat)>) -> Option<Handle<Image>> {
         if let Some(h) = self.cache.map.get(&key) {
             return h.clone();
@@ -279,8 +304,11 @@ impl Loader<'_> {
             }
             let px = sta_assets::decode_rgba(self.vfs, &path, fmt).map_err(|e| warn!("{e}")).ok()?;
             let heights = if fmt == Fmt::Tga { sta_assets::tga_authored_levels(self.vfs, &path, px) } else { vec![px] };
-            let normals = heights.iter().map(sta_assets::pixels::height_to_normal).collect();
-            Some(upload(&sta_assets::pixels::complete_normal_mips(normals), false))
+            let mut normals: Vec<_> = heights.iter().map(sta_assets::pixels::height_to_normal).collect();
+            if sta_assets::tga_levels_completed(self.vfs, normals.len()) {
+                normals = sta_assets::pixels::complete_normal_mips(normals);
+            }
+            Some(upload(&normals, false))
         });
         let handle = img.and_then(|i| self.keep(i));
         self.cache.map.insert(key, handle.clone());

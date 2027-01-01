@@ -4,5 +4,5 @@ code = ["crates/sta64_render/src/render/sprites.rs", "crates/sta64_ui/src/ui/cur
 
 [support]
 status = "partial"
-note = "Played in the world, on shots, on cursors, on the layers of the Armada I bridge and on the rank marks over ships. Buttons and panel pictures stay still; in the original every interface picture plays its animation. For Armada II that is an accepted difference (docs/DIFFERENCES.md): none installed names an animation; installed files of Armada I reach it (todo). The cursor's clock runs on in a pause (todo). The pace on an interface picture is not settled: a frame of the original showed a slower step than the animation's own length gives."
-verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
+note = "Played in the world, on shots, on cursors, on the layers of the Armada I bridge, on buttons, panel pictures and the rank marks over ships. On buttons, panel pictures and rank marks a step is the animation's length over its keys in game time, in one phase for all (measured in Armada II and Roots on buttons and a panel picture; rank marks and Armada I not seen). Not played: colour and visibility animations on interface pictures, and animations on the objectives panel, the bridge frame and the other marks over units (todo). The cursor's clock runs on in a pause (todo)."
+verified = { A1 = "exe", A2 = "bench", FO3 = "exe", FO4 = "exe", Roots = "bench" }

@@ -51,10 +51,21 @@ pub(crate) fn plain_rings_and_stars(profile: Profile) -> bool {
 /// The same for the transporter's and the chant's glow.
 pub(crate) fn plain_transport_glow(profile: Profile) -> bool {
     match profile {
-        // S: as any draw of Armada II.
-        Profile::Sta2Classic => true,
-        // The glow under the Fleet Operations hooks and Armada I's were not followed; Native is ours.
-        Profile::Sta1Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 | Profile::Native => false,
+        // S: as any draw of Armada II. Roots: measured for the transporter; the chant's glow fills the same slot.
+        Profile::Sta2Classic | Profile::Fo4 => true,
+        // The glow under the hooks of Fleet Operations 3 and 4 and Armada I's were not followed; Native is ours.
+        Profile::Sta1Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Native => false,
+    }
+}
+
+/// Whether a model's sprite node under the material `default` is drawn solid, the alpha of its picture ignored,
+/// and not cut at half alpha. Shots, particles and model parts have rules of their own.
+pub(crate) fn node_default_is_solid(profile: Profile) -> bool {
+    match profile {
+        // Measured in Armada II and Roots; Fleet Operations 3 and 4 run the same draw (read, static).
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Armada I's was not seen; Native is ours.
+        Profile::Sta1Classic | Profile::Native => false,
     }
 }
 
@@ -133,7 +144,9 @@ mod tests {
         let by = |rule: fn(Profile) -> bool| Profile::ALL.into_iter().filter(|&p| rule(p)).collect::<Vec<_>>();
         assert_eq!(by(plain_rings_and_stars).len(), 4);
         assert!(!plain_rings_and_stars(Sta1Classic));
-        assert_eq!(by(plain_transport_glow), [Sta2Classic]);
+        assert_eq!(by(plain_transport_glow), [Fo4, Sta2Classic]);
+        assert_eq!(by(node_default_is_solid).len(), 4);
+        assert!(!node_default_is_solid(Sta1Classic) && !node_default_is_solid(Native));
     }
 
     #[test]
