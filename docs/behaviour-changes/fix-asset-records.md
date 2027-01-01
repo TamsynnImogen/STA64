@@ -1,4 +1,4 @@
-# PR #0: Armada I's title font, the free freighter's race
+# PR #3033: Armada I's title font, the free freighter's race
 
 Evidence grade: read from the executables, static; neither was seen on screen.
 

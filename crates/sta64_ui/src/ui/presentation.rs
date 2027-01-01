@@ -1069,10 +1069,11 @@ fn spawn_layers(mut commands: Commands) {
     ));
 }
 
-/// A typed title takes the title role of the stock font rule, a subtitle the default one (read from the
-/// executable, static). Placement: the script's own.
+/// A typed title takes the mission-title role of the stock font rule (the title role's font in the Armada II
+/// family, a font file of its own in Armada I), a subtitle the default one (read from the executables,
+/// static). Placement: the script's own.
 fn title_role(subtitle: bool) -> StockRoleMark {
-    StockRoleMark::new(if subtitle { StockRole::Default } else { StockRole::Title })
+    StockRoleMark::new(if subtitle { StockRole::Default } else { StockRole::MissionTitle })
 }
 
 fn draw_titles(mut commands: Commands, theme: Res<Theme>, mut titles: ResMut<Titles>, layer: Query<(Entity, Option<&Children>), With<TitleLayer>>) {
@@ -2888,7 +2889,7 @@ mod tests {
         send(&mut app, Presentation::Title { id: 2, text: "Sub".into(), subtitle: true, seconds: None });
         app.update();
         let marks: Vec<(String, Option<StockRole>)> = app.world_mut().query::<(&SpriteText, &StockRoleMark)>().iter(app.world()).map(|(t, m)| (t.text.clone(), m.role)).collect();
-        assert!(marks.contains(&("Hello".to_owned(), Some(crate::render::stock_font::StockRole::Title))), "{marks:?}");
+        assert!(marks.contains(&("Hello".to_owned(), Some(crate::render::stock_font::StockRole::MissionTitle))), "{marks:?}");
         assert!(marks.contains(&("Sub".to_owned(), Some(crate::render::stock_font::StockRole::Default))), "{marks:?}");
     }
 
