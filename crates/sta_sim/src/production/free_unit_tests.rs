@@ -136,6 +136,33 @@ fn completed_station_gets_exactly_one_free_unit_for_its_owner_at_the_dock() {
     assert_eq!(miners(&sim).len(), 1);
 }
 
+/// The free unit takes the race of its station, which took it from its construction ship when the build
+/// started; a station of its class's own race leaves the unit its class's race. Kept across a save.
+#[test]
+fn the_free_unit_takes_the_race_of_its_station() {
+    let (mut plain, _) = built_station(content_free(Some("fx_miner"), true));
+    plain.step(&[]);
+    let miner = miners(&plain)[0];
+    assert_eq!(plain.attrs.race(miner), None, "no override where the races agree");
+
+    let content = content_free(Some("fx_miner"), true);
+    let mut sim = game_with(content.clone());
+    let rig = spawn(&mut sim, "fx_rig", v(0, 0));
+    fund(&mut sim, 1500);
+    sim.attrs.set_race(rig, "other_race");
+    assert!(build(&mut sim, rig, "fx_station", Some(v(10, 0))));
+    let station = EntityId(rig.0 + 1);
+    for _ in 0..1800 {
+        sim.step(&[]);
+    }
+    assert_eq!(sim.unit(station).unwrap().progress, None);
+    assert_eq!(sim.unit_race(station), Some("other_race"));
+    let miner = miners(&sim)[0];
+    assert_eq!(sim.unit_race(miner), Some("other_race"));
+    let restored = Sim::from_snapshot(&sim.snapshot(), Some(content)).unwrap();
+    assert_eq!(restored.unit_race(miner), Some("other_race"));
+}
+
 #[test]
 fn no_key_or_unknown_name_gives_nothing() {
     for free in [None, Some("no_such_unit")] {

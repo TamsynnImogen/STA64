@@ -14,6 +14,8 @@
 //!   build time and no officers, and its starting crew (`crewCost`) is taken
 //!   from the station's crew. Interim: the station's crew stops at zero when
 //!   it is lower than that cost.
+//! - The unit takes the station's race where that is not its class's own
+//!   (`Sim::inherit_station_races`, and the mission call in `script.rs`).
 //! - First act: a freighter heads for the nearest compatible live resource
 //!   node, measured from the station origin; without one it stays idle.
 //! - A name that is not a unit (the loader warns), or an absent key, spawns nothing.
