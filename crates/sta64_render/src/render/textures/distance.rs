@@ -168,8 +168,44 @@ pub(super) mod tests {
         }
     }
 
+    /// A 24-bit TGA, `side` texels each way, every row holding these greys.
+    pub(in crate::render::textures) fn grey_tga(side: u16, row: &[u8]) -> Vec<u8> {
+        let mut file = vec![0u8; 18];
+        file[2] = 2;
+        file[12..14].copy_from_slice(&side.to_le_bytes());
+        file[14..16].copy_from_slice(&side.to_le_bytes());
+        file[16] = 24;
+        for _ in 0..side {
+            file.extend(row.iter().flat_map(|&v| [v; 3]));
+        }
+        file
+    }
+
+    /// A height map's level files are read, each converted on its own: the relief of a level file shows at its
+    /// distance, and below the last file the levels are made from it. Without level files the levels come from the
+    /// base. Invented pictures: a flat base and a ridged level file.
+    #[test]
+    fn a_height_map_reads_its_own_level_files() {
+        let flat = grey_tga(8, &[100; 8]);
+        let ridged = grey_tga(4, &[0, 85, 170, 85]);
+        let with = Pictures::new("bump-levels", &[("hull_h.tga", flat.clone()), ("hull_h_1.tga", ridged)]);
+        let without = Pictures::new("bump-base", &[("hull_h.tga", flat)]);
+        let level = |image: &Image, from: usize, texels: usize| image.data.as_ref().unwrap()[from * 4..(from + texels) * 4].to_vec();
+        let level_flat = |texels: &[u8]| texels.chunks_exact(4).all(|px| px[..3] == [128, 128, 255]);
+        for search in [PictureSearch::ArmadaTwo, PictureSearch::FleetOperations] {
+            let image = load(&with.mount(search), |l| l.normal_from_height("hull_h"));
+            assert_eq!(image.texture_descriptor.mip_level_count, 4, "{search:?}");
+            assert!(level_flat(&level(&image, 0, 64)), "{search:?}: the base is flat");
+            let second = level(&image, 64, 16);
+            assert!(second[4] < 128 - 20 && second[12] > 128 + 20, "{search:?}: the level file's slopes, {:?}", &second[..16]);
+            assert!(!level_flat(&level(&image, 80, 4)), "{search:?}: made from the level file below it");
+            let image = load(&without.mount(search), |l| l.normal_from_height("hull_h"));
+            assert!(level_flat(&level(&image, 0, 85)), "{search:?}: no level file, every level from the base");
+        }
+    }
+
     /// `get` with a loader over `vfs`, and the picture it gave.
-    fn load(vfs: &Vfs, get: impl FnOnce(&mut Loader) -> Option<Handle<Image>>) -> Image {
+    pub(in crate::render::textures) fn load(vfs: &Vfs, get: impl FnOnce(&mut Loader) -> Option<Handle<Image>>) -> Image {
         let (mut cache, mut images) = (TextureCache::default(), Assets::<Image>::default());
         let handle = get(&mut Loader { vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::BC }).expect("a picture");
         images.remove(&handle).unwrap()

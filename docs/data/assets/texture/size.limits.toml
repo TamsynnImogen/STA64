@@ -3,5 +3,6 @@ what = "The largest picture"
 code = ["crates/sta_assets/src/fit.rs", "crates/sta64_render/src/render/textures/distance.rs"]
 
 [support]
-status = "partial"
-note = "The limit of the graphics card. Of a model, planet, sprite or effect texture beyond it the largest levels are dropped, or it is halved where it has one level only. No limit of the original's own was found, and what it does with a picture its card does not take was not followed. Interface pictures, fonts and hull markings are not made smaller (todo)."
+status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "The limit of the graphics card. Of a model, planet, sprite or effect texture beyond it the largest levels are dropped, or it is halved where it has one level only. The original has no limit of its own: Armada II does not create a texture its card refuses and draws without it, and so does the Fleet Operations family for a TGA, while its hooks fit a DDS to the card (read from the executable and hooks, static). STA64 fits both: an accepted difference (docs/DIFFERENCES.md), no installed file of the refused kind is that large. Armada I was not read (todo). Interface pictures are cut into their sprites before they reach the card, so only a single sprite larger than the limit would fail."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

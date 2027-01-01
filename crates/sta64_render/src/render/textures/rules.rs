@@ -1,0 +1,191 @@
+//! What each game does with the `@skip` colour of a sprite table on a sprite drawn in the world.
+//!
+//! **S** means read from the game's executable or its hooks, static; **ours** STA64's own choice.
+
+use sta_content::Profile;
+use std::collections::HashMap;
+
+/// Which files of a picture named under `@skip` lose the texels of that colour when the picture is drawn in the world
+/// (a sprite on a model, a particle, a star, a shot). Interface pictures and cursors have their own rule
+/// (`gui_sprites`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WorldSkip {
+    /// The texture loader does not look at the colour.
+    #[default]
+    Never,
+    /// Only a DDS: the hook's loader hands the colour on with the file. A texel of that colour that is opaque
+    /// becomes clear and black.
+    Dds,
+    /// Every picture the table names under it.
+    Every,
+}
+
+impl WorldSkip {
+    pub fn of(profile: Profile) -> WorldSkip {
+        match profile {
+            // S: the colour is stored with the texture and read all through its texture code. How a keyed texel is
+            // drawn was not followed; STA64 makes it clear and black, as the Fleet Operations loader does.
+            Profile::Sta1Classic => WorldSkip::Every,
+            // S: the colour is stored and the TGA reader never asks for it; the Fleet Operations 3 hook hands its
+            // loader no colour.
+            Profile::Sta2Classic | Profile::Fo3 => WorldSkip::Never,
+            // S: the hooks hand the colour to their DDS loader; a TGA keeps Armada II's reader.
+            Profile::FleetOps4 | Profile::Fo4 => WorldSkip::Dds,
+            // Ours: a picture's own alpha says what is clear.
+            Profile::Native => WorldSkip::Never,
+        }
+    }
+}
+
+/// The `@skip` colours of a mount's sprite tables by picture, and the game's rule for them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SkipKeys {
+    pub rule: WorldSkip,
+    /// By picture name without extension, lower case.
+    pub colours: HashMap<String, [u8; 3]>,
+}
+
+impl SkipKeys {
+    /// The colour belongs to the picture, not to the sprite: of several lines that name one picture the last
+    /// decides (which of them the games take was not read).
+    pub fn of(rule: WorldSkip, table: &sta_assets::a2fmt::spr::SpriteTable) -> SkipKeys {
+        use sta_assets::a2fmt::spr::Skip;
+        let mut colours = HashMap::new();
+        if rule != WorldSkip::Never {
+            for sprite in &table.sprites {
+                let name = picture_key(&sprite.texture);
+                match sprite.skip {
+                    Skip::Colour(colour) => colours.insert(name, colour),
+                    Skip::Unset | Skip::Off => colours.remove(&name),
+                };
+            }
+        }
+        SkipKeys { rule, colours }
+    }
+
+    /// The colour to clear in the file of `name`, which is a DDS or not.
+    pub fn colour(&self, name: &str, dds: bool) -> Option<[u8; 3]> {
+        let applies = match self.rule {
+            WorldSkip::Never => false,
+            WorldSkip::Dds => dds,
+            WorldSkip::Every => true,
+        };
+        applies.then(|| self.colours.get(&picture_key(name)).copied()).flatten()
+    }
+
+}
+
+impl WorldSkip {
+    /// Clear the texels of `colour`. Under [`WorldSkip::Dds`] only opaque ones: that loader compares the whole
+    /// texel, alpha included.
+    pub fn clear(self, pixels: &mut [u8], colour: [u8; 3]) {
+        let opaque_only = self == WorldSkip::Dds;
+        for px in pixels.chunks_exact_mut(4) {
+            if px[..3] == colour && (!opaque_only || px[3] == 255) {
+                px.copy_from_slice(&[0; 4]);
+            }
+        }
+    }
+}
+
+fn picture_key(name: &str) -> String {
+    sta_assets::stem(name).to_ascii_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::textures::distance::tests::{Pictures, dds_file};
+    use crate::render::textures::{Loader, TextureCache};
+    use bevy::image::CompressedImageFormats;
+    use bevy::prelude::*;
+    use sta_assets::spr_anim::SpriteBlend;
+    use sta_vfs::PictureSearch;
+
+    #[test]
+    fn armada_one_keys_every_picture_and_the_late_fleet_operations_games_a_dds() {
+        use Profile::*;
+        let by = |rule| Profile::ALL.into_iter().filter(|&p| WorldSkip::of(p) == rule).collect::<Vec<_>>();
+        assert_eq!(by(WorldSkip::Every), [Sta1Classic]);
+        assert_eq!(by(WorldSkip::Dds), [FleetOps4, Fo4]);
+        assert_eq!(by(WorldSkip::Never).len(), 3);
+    }
+
+    const TABLE: &str = "@reference=4\n@tmaterial=alpha\n@skip=(200,100,50)\nspark Flare 0 0 4 4\nmote dust 0 0 4 4\n@skip=off\nlate dust 0 0 4 4\nplain glow 0 0 4 4\n";
+
+    fn table() -> sta_assets::a2fmt::spr::SpriteTable {
+        sta_assets::a2fmt::spr::SpriteTable::load("sprites.spr", |_| Some(TABLE.as_bytes().to_vec()))
+    }
+
+    #[test]
+    fn the_colour_belongs_to_the_picture_and_the_last_line_decides() {
+        let keys = SkipKeys::of(WorldSkip::Every, &table());
+        assert_eq!(keys.colour("flare", false), Some([200, 100, 50]));
+        assert_eq!(keys.colour("FLARE.tga", true), Some([200, 100, 50]));
+        assert_eq!(keys.colour("dust", false), None, "a later line without the colour");
+        assert_eq!(keys.colour("glow", false), None);
+        let dds = SkipKeys::of(WorldSkip::Dds, &table());
+        assert_eq!((dds.colour("flare", true), dds.colour("flare", false)), (Some([200, 100, 50]), None));
+        assert_eq!(SkipKeys::of(WorldSkip::Never, &table()), SkipKeys::default());
+    }
+
+    /// A TGA whose texels are given red first, with alpha.
+    fn tga(side: u16, texels: &[[u8; 4]]) -> Vec<u8> {
+        let mut file = vec![0u8; 18];
+        file[2] = 2;
+        file[12..14].copy_from_slice(&side.to_le_bytes());
+        file[14..16].copy_from_slice(&side.to_le_bytes());
+        (file[16], file[17]) = (32, 8);
+        file.extend(texels.iter().flat_map(|&[r, g, b, a]| [b, g, r, a]));
+        file
+    }
+
+    /// A sprite's picture under `@skip` loses the texels of that colour where the game's loader takes the colour:
+    /// every file in Armada I, a DDS in Fleet Operations 4 and Roots (there only an opaque texel), none elsewhere.
+    /// Invented pictures: two texels of the colour, one of them half clear, and two others.
+    #[test]
+    fn a_world_sprites_picture_loses_the_skip_colour_by_the_games_rule() {
+        let texels = [[200, 100, 50, 255], [200, 100, 50, 128], [10, 20, 30, 255], [1, 2, 3, 40]];
+        let blue_first: Vec<u8> = texels.iter().flat_map(|&[r, g, b, a]| [b, g, r, a]).collect();
+        let pictures = Pictures::new("skip", &[("flare.tga", tga(2, &texels)), ("beam.dds", dds_file(None, 2, 1, &blue_first))]);
+        let vfs = pictures.mount(PictureSearch::Own);
+        let first = |rule: WorldSkip, name: &str, blend: SpriteBlend| {
+            let (mut cache, mut images) = (TextureCache::default(), Assets::<Image>::default());
+            let colours = [("flare".to_owned(), [200, 100, 50]), ("beam".to_owned(), [200, 100, 50])].into_iter().collect();
+            cache.skip_keys = Some((crate::render::textures::mount_key(&vfs), SkipKeys { rule, colours }));
+            let mut loader = Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::NONE };
+            let handle = loader.sprite(name, blend).expect("a picture");
+            let shared = loader.colour(name, false) == Some(handle.clone());
+            let image = images.get(&handle).unwrap();
+            let mut texels: Vec<[u8; 4]> = image.data.as_ref().unwrap()[..16].chunks_exact(4).map(|px| [px[0], px[1], px[2], px[3]]).collect();
+            texels.sort();
+            (texels, shared)
+        };
+        let sorted = |mut texels: Vec<[u8; 4]>| { texels.sort(); texels };
+        let untouched = sorted(texels.to_vec());
+        let all_cleared = sorted(vec![[0; 4], [0; 4], [10, 20, 30, 255], [1, 2, 3, 40]]);
+        let opaque_cleared = sorted(vec![[0; 4], [200, 100, 50, 128], [10, 20, 30, 255], [1, 2, 3, 40]]);
+        for name in ["flare", "beam"] {
+            assert_eq!(first(WorldSkip::Never, name, SpriteBlend::Alpha), (untouched.clone(), true), "{name}");
+            assert_eq!(first(WorldSkip::Every, name, SpriteBlend::Alpha), (all_cleared.clone(), false), "{name}");
+        }
+        assert_eq!(first(WorldSkip::Dds, "flare", SpriteBlend::Alpha), (untouched, true), "a TGA keeps the stock reader");
+        assert_eq!(first(WorldSkip::Dds, "beam", SpriteBlend::Alpha), (opaque_cleared, false));
+        // A sprite that adds its light draws every texel at full alpha: a cleared one is black and adds nothing.
+        let added = first(WorldSkip::Every, "flare", SpriteBlend::Add).0;
+        assert_eq!(added, sorted(vec![[0, 0, 0, 255], [0, 0, 0, 255], [10, 20, 30, 255], [1, 2, 3, 255]]));
+    }
+
+    /// The mount's own tables and profile give the keys, once.
+    #[test]
+    fn the_keys_are_read_from_the_mounts_tables() {
+        let pictures = Pictures::new("skip-mount", &[("flare.tga", tga(1, &[[200, 100, 50, 255]]))]);
+        let vfs = pictures.mount(PictureSearch::Own);
+        let (mut cache, mut images) = (TextureCache::default(), Assets::<Image>::default());
+        let mut loader = Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::NONE };
+        loader.sprite("flare", SpriteBlend::Alpha).unwrap();
+        let (key, keys) = cache.skip_keys.clone().expect("read with the first sprite");
+        assert_eq!(key, crate::render::textures::mount_key(&vfs));
+        assert_eq!(keys.rule, WorldSkip::of(Profile::detect(&vfs)));
+    }
+}

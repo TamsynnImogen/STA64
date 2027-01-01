@@ -242,6 +242,7 @@ fn copy_json(c: &CopyRecord) -> Value {
         "systems": c.systems,
         "crew": [c.crew.share, c.crew.threshold],
         "derelict": c.crew.derelict,
+        "assimilated": c.assimilated,
     })
 }
 
@@ -263,6 +264,8 @@ fn copy_of(v: &Value) -> Option<CopyRecord> {
         hull: float(&v["hull"])?,
         systems: u8::try_from(v["systems"].as_u64()?).ok()?,
         crew: CrewState { share, threshold: v["crew"][1].as_f64()?, derelict: v["derelict"].as_bool()? },
+        // A record without it (an older build's): the look of the class's race.
+        assimilated: v["assimilated"].as_bool(),
     })
 }
 
@@ -349,6 +352,7 @@ pub(super) mod tests {
             hull: 0.6,
             systems: 0b101,
             crew: CrewState { share: 0.3, threshold: 0.45, derelict: false },
+            assimilated: (id == 4).then_some(true),
         }
     }
 
@@ -371,6 +375,19 @@ pub(super) mod tests {
         let (back, notes) = ClientRecord::decode(VERSION, &r.encode()).unwrap();
         assert_eq!(back, r);
         assert!(notes.is_empty());
+    }
+
+    /// A copy's assimilated look is kept; a record without it (an older build's) still gives the copy, drawn by its
+    /// class's race.
+    #[test]
+    fn a_copy_keeps_its_assimilated_look_and_is_read_without_one() {
+        let mut value: Value = serde_json::from_slice(&full().encode()).unwrap();
+        assert_eq!(value["copies"][0]["assimilated"], json!(true));
+        assert_eq!(value["copies"][1]["assimilated"], Value::Null);
+        value["copies"][0].as_object_mut().unwrap().remove("assimilated");
+        let (rec, notes) = ClientRecord::decode(VERSION, value.to_string().as_bytes()).unwrap();
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(rec.copies, [CopyRecord { assimilated: None, ..full().copies[0] }, full().copies[1]]);
     }
 
     #[test]

@@ -89,7 +89,7 @@ pub fn attach<'a>(
         let ModelSod::Sod(sod) = sod else {
             continue;
         };
-        let Some(index) = sod.find(node) else {
+        let Some(index) = crate::target_hardpoints::attachment_node(sod, node, profile) else {
             if authored.is_some() {
                 warnings.push(Warning::new(
                     format!("sod/{key}.sod"),

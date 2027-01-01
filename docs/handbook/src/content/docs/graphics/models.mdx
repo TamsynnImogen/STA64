@@ -234,6 +234,7 @@ sprite table, the same way in every game and look:
 
 - `additive`, or no name: adds the picture's whole colour. The picture's alpha
   changes nothing; to dim a glow, darken its picture or the `@sprite_node` colour.
+  The same holds for an additive part of a model, on a sky model as well.
 - `alpha`, `wormhole`, `atmosphere`: laid over what is behind by the picture's alpha.
 - `translucent`: laid over at a fixed half, whatever the picture's alpha.
 - `alphathreshold` and `default`: cut out at half alpha. A picture without an
@@ -371,7 +372,11 @@ Some rules of the original readers matter when you build a model by hand:
 
 - Of several nodes with one name, a child hangs under the last one read before
   it, and an animation track or a texture animation goes to the last one in the
-  file. Give every node its own name.
+  file. An attachment point named twice (a weapon, build, dock or repair
+  point) is the last of the name in the Armada and Fleet Operations profiles and
+  the first in a mod of STA64's own. The nodes a craft's state switches
+  (`damage`, `crew`, `borg`, `lights` and the system nodes) are the last of
+  their name. Give every node its own name.
 - A node cannot carry a size: when one of its three axes is more than a
   hundredth off length 1, all three are drawn at length 1. Scale the vertices,
   or use a size track.

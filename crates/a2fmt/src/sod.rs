@@ -428,6 +428,12 @@ impl Sod {
         self.nodes.iter().position(|n| n.name.eq_ignore_ascii_case(name))
     }
 
+    /// The last node of that name in the file, ASCII case-insensitive: the one the original games
+    /// find, whose list of a model's nodes is searched newest first (read from the executables, static).
+    pub fn find_last(&self, name: &str) -> Option<usize> {
+        self.nodes.iter().rposition(|n| n.name.eq_ignore_ascii_case(name))
+    }
+
     pub fn lighting_material(&self, name: &str) -> Option<&LightingMaterial> {
         self.lighting_materials.iter().find(|m| m.name.eq_ignore_ascii_case(name))
     }

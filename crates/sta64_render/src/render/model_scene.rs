@@ -697,10 +697,20 @@ fn spawn_mesh(
         };
         // An assimilated craft's second picture: the one the file names, and only then the first name with `_b`; a
         // picture that is not there leaves the first (Armada II family: read from the executable, static).
+        // An additive group adds its picture's light at full strength, whatever the picture's alpha (the blend is one
+        // and one in every game: read from the executables, static). A hull part's shader leaves the alpha out; a
+        // sky's part is drawn by Bevy's additive material, which multiplies by it, so it takes a copy with full alpha.
+        let sky_light = ctx.unlit
+            && native.is_none()
+            && model.format == sta_assets::model::SourceFormat::Sod
+            && crate::render::materials::lookup(drawn_blend(group, glow_mesh)).alpha_mode == AlphaMode::Add;
+        let first = |ctx: &mut SpawnCtx, name: &str| {
+            if sky_light { ctx.textures.sprite(name, sta_assets::spr_anim::SpriteBlend::Add) } else { ctx.textures.colour(name, false) }
+        };
         let diffuse = maps.diffuse.as_deref().and_then(|n| match rules.second_picture(maps.alternate.as_deref(), ctx.borg) {
             rules::SecondPicture::Named(own) => ctx.textures.colour(own, false).or_else(|| ctx.textures.colour(n, false)),
             rules::SecondPicture::Suffixed => ctx.textures.colour(n, true),
-            rules::SecondPicture::None => ctx.textures.colour(n, false),
+            rules::SecondPicture::None => first(ctx, n),
         });
         let texture = want(&maps.diffuse, diffuse, stats);
         // SOD bump path: a normal map or a height map by file type (DDS or TGA). M3D: by content.
@@ -1536,6 +1546,70 @@ mod tests {
                 seen += 1;
             }
             assert_eq!(seen, want.len(), "every mesh became a part");
+        }
+        let _ = std::fs::remove_dir_all(&root_dir);
+    }
+
+    /// An additive part of a sky model adds its picture's light at full strength: its texture is a copy with full
+    /// alpha. The same part on a craft, and a sky's part that blends by alpha, keep the picture as it is. Invented files.
+    #[test]
+    fn an_additive_part_of_a_sky_ignores_its_pictures_alpha() {
+        use bevy::ecs::world::CommandQueue;
+        use bevy::image::CompressedImageFormats;
+        use sta_assets::model::{Maps, Node, SourceFormat};
+        let root_dir = std::env::temp_dir().join(format!("sta64-sky-additive-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root_dir);
+        let dir = root_dir.join("Data/textures/rgb");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut tga = vec![0u8; 18];
+        (tga[2], tga[12], tga[14], tga[16], tga[17]) = (2, 1, 1, 32, 8);
+        tga.extend([200, 150, 100, 64]);
+        std::fs::write(dir.join("haze.tga"), tga).unwrap();
+        let vfs = sta_vfs::Vfs::mount_install(&root_dir, None).unwrap();
+        let sprites = SpriteTable::default();
+        let mesh = |blend: &str| Node {
+            name: blend.into(),
+            parent: None,
+            children: vec![],
+            transform: Matrix34::IDENTITY,
+            kind: NodeKind::Mesh(ModelMesh {
+                positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+                uvs: vec![[0.5, 0.5]],
+                groups: vec![Group { material: "plain".into(), blend: blend.into(), maps: Maps { diffuse: Some("haze".into()), ..Maps::default() }, faces: vec![[(0, 0), (1, 0), (2, 0)]] }],
+                two_sided: false,
+                flags: 0,
+            }),
+        };
+        let model = Model { format: SourceFormat::Sod, version: 1.93, materials: vec![], nodes: vec![mesh("additive"), mesh("alpha")], channels: vec![], flipbooks: vec![], warnings: vec![], pbr: None };
+        for (unlit, want) in [(true, [255, 64]), (false, [64, 64])] {
+            let (mut meshes, mut materials, mut images) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default(), Assets::<Image>::default());
+            let mut cache = crate::render::textures::TextureCache::default();
+            let mut world = World::new();
+            let root = world.spawn((Transform::IDENTITY, Visibility::default())).id();
+            let mut queue = CommandQueue::default();
+            {
+                let mut commands = Commands::new(&mut queue, &world);
+                let mut ctx = SpawnCtx {
+                    commands: &mut commands, meshes: &mut meshes, materials: &mut materials,
+                    textures: Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::NONE },
+                    team: Color::WHITE, borg: false, sprites: &sprites, damage: crate::render::model_scene::DamageNodes::LeftOut,
+                    normal_maps: false, parts: None, model_key: "written".into(), unlit,
+                    scale: 1.0, diffuse_tint: false,
+                };
+                spawn(&mut ctx, &model, root);
+            }
+            queue.apply(&mut world);
+            let mut seen = 0;
+            let mut q = world.query::<(&crate::render::appearance::ModelPart, &MeshMaterial3d<StandardMaterial>)>();
+            for (part, material) in q.iter(&world) {
+                let material = materials.get(&material.0).expect("spawned material");
+                let image = images.get(material.base_color_texture.as_ref().expect("a picture")).expect("the image");
+                let data = image.data.as_ref().expect("texels");
+                assert_eq!(data[3], want[part.node], "{} unlit {unlit}", model.nodes[part.node].name);
+                assert_eq!(data[..3], [100, 150, 200], "the colours stay");
+                seen += 1;
+            }
+            assert_eq!(seen, 2);
         }
         let _ = std::fs::remove_dir_all(&root_dir);
     }

@@ -3,6 +3,6 @@ what = "Source and destination blend factors of a table entry"
 code = ["crates/sta_assets/src/model.rs", "crates/sta64_render/src/render/hulls.rs"]
 
 [support]
-status = "partial"
-note = "The pairs the installed files use map to the right blend, a source-alpha pair is blended and cut at half alpha, and an entry without a picture name is solid (Armada I shows it without its picture, see docs/DIFFERENCES.md). Any other pair takes the nearest of the three; no installed file has one."
+status = "yes"
+note = "The pairs the installed files use map to the right blend, a source-alpha pair is blended and cut at half alpha, and an entry without a picture name is solid (Armada I shows it without its picture, see docs/DIFFERENCES.md). The original blends with exactly the two factors; STA64 draws any other pair as the nearest of the three, an accepted difference (docs/DIFFERENCES.md): no installed file has one."
 verified = { A1 = "bench", A2 = "bench", FO3 = "exe", FO4 = "exe", Roots = "bench" }

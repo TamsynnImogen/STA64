@@ -7,7 +7,7 @@
 //!   are decoded on the CPU. Smaller levels a file lacks: `distance`.
 //! - A picture larger than the graphics card takes: `distance`.
 //! - KTX2 / PNG: Bevy's decoders.
-//! - Height maps (SOD 1.93 bump path) become tangent-space normal maps.
+//! - Height maps (SOD 1.93 bump path) become tangent-space normal maps, level file by level file.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, ImageAddressMode, ImageSampler, ImageSamplerDescriptor, ImageType};
@@ -21,6 +21,7 @@ mod distance;
 #[cfg(test)]
 mod distance_gpu;
 mod pbr;
+pub mod rules;
 pub(crate) use distance::note_card_limit;
 pub(crate) use pbr::TextureUse;
 
@@ -34,6 +35,14 @@ pub struct TextureCache {
     pub map_config: Option<(String, crate::render::mapped::MapSuffixes)>,
     /// The faction suffixes the mount's races declare, with the layer names they were read for.
     pub race_suffixes: Option<(String, Vec<String>)>,
+    /// The `@skip` colours of the mount's sprite tables and the game's rule for them, with the layer names they were
+    /// read for ([`mount_key`]).
+    pub skip_keys: Option<(String, rules::SkipKeys)>,
+}
+
+/// What names a mount: a cache entry read for another one is read again.
+pub(crate) fn mount_key(vfs: &sta_vfs::Vfs) -> String {
+    vfs.layers().iter().map(|l| l.name()).collect::<Vec<_>>().join("|")
 }
 
 pub fn repeat_sampler() -> ImageSampler {
@@ -127,7 +136,12 @@ impl Loader<'_> {
     /// The picture of a sprite drawn with `blend`. Where the blend's alpha is fixed ([`SpriteBlend::fixed_alpha`]) the
     /// picture is a copy holding that alpha in every texel; a picture that holds it already, or whose format cannot be
     /// changed (block-compressed KTX2), is the shared [`Self::colour`] texture.
+    /// A picture its sprite table puts under `@skip` is a copy without the texels of that colour, where the game's
+    /// loader takes the colour ([`rules::WorldSkip`]).
     pub fn sprite(&mut self, name: &str, blend: SpriteBlend) -> Option<Handle<Image>> {
+        if let Some(keyed) = self.keyed_sprite(name, blend) {
+            return keyed;
+        }
         let Some(alpha) = blend.fixed_alpha() else { return self.colour(name, false) };
         let key = format!("a:{alpha}:{}", name.to_ascii_lowercase());
         if let Some(h) = self.cache.map.get(&key) {
@@ -140,6 +154,52 @@ impl Loader<'_> {
         };
         self.cache.map.insert(key, handle.clone());
         handle
+    }
+
+    /// The sprite tables' `@skip` colours and the game's rule for them, read once per mount.
+    fn skip_keys(&mut self) -> &rules::SkipKeys {
+        let key = mount_key(self.vfs);
+        if self.cache.skip_keys.as_ref().is_none_or(|(k, _)| *k != key) {
+            let rule = rules::WorldSkip::of(sta_content::Profile::detect(self.vfs));
+            let keys = match rule {
+                rules::WorldSkip::Never => rules::SkipKeys::default(),
+                rules::WorldSkip::Dds | rules::WorldSkip::Every => rules::SkipKeys::of(rule, &sta_assets::load_sprite_table(self.vfs)),
+            };
+            self.cache.skip_keys = Some((key, keys));
+        }
+        &self.cache.skip_keys.as_ref().expect("just set").1
+    }
+
+    /// The picture of a sprite under `@skip`, drawn with `blend`: the texels of the colour clear and black, then the
+    /// blend's fixed alpha as [`Self::sprite`] has it. The outer `None`: no colour applies to this picture.
+    fn keyed_sprite(&mut self, name: &str, blend: SpriteBlend) -> Option<Option<Handle<Image>>> {
+        if self.skip_keys().colours.is_empty() {
+            return None;
+        }
+        let (path, fmt) = sta_assets::find_texture_variant(self.vfs, name, false)?;
+        let keys = self.skip_keys();
+        let (rule, colour) = (keys.rule, keys.colour(name, fmt == Fmt::Dds)?);
+        let key = format!("k:{:?}:{}", blend.fixed_alpha(), name.to_ascii_lowercase());
+        if let Some(h) = self.cache.map.get(&key) {
+            return Some(h.clone());
+        }
+        let image = sta_assets::decode_rgba(self.vfs, &path, fmt)
+            .map_err(|e| warn!("{path}: a sprite under @skip is drawn with that colour: {e}"))
+            .ok()
+            .map(|mut pixels| {
+                rule.clear(&mut pixels.pixels, colour);
+                if let Some(alpha) = blend.fixed_alpha() {
+                    pixels.pixels.chunks_exact_mut(4).for_each(|px| px[3] = alpha);
+                }
+                upload(&sta_assets::pixels::generate_mips(&pixels), true)
+            });
+        let Some(image) = image else {
+            // A file the CPU cannot decode (KTX2, PNG): the picture as it is.
+            return None;
+        };
+        let handle = self.keep(image);
+        self.cache.map.insert(key, handle.clone());
+        Some(handle)
     }
 
     /// The texture with `alpha` in every texel of every level; `None` when the shared texture serves as well.
@@ -196,7 +256,8 @@ impl Loader<'_> {
     /// in Direct3D's convention (red towards +u, green towards +v, down the picture), so a grey one is not a
     /// height map; a TGA is a height map. DDS measured on the Roots engine, TGA on it and on Armada II; the Fleet
     /// Operations hooks load a DDS the same way (read from the executables, static). The Armada games read no
-    /// DDS of their own.
+    /// DDS of their own. The smaller levels of a TGA height map are its own level files, each converted on its own
+    /// (Armada II family: read from the executable, static); below the last of them the levels are made from it.
     fn height_image(&mut self, key: String, find: impl FnOnce(&sta_vfs::Vfs) -> Option<(String, sta_assets::TextureFormat)>) -> Option<Handle<Image>> {
         if let Some(h) = self.cache.map.get(&key) {
             return h.clone();
@@ -206,7 +267,9 @@ impl Loader<'_> {
                 return self.dds_normal_map(&path);
             }
             let px = sta_assets::decode_rgba(self.vfs, &path, fmt).map_err(|e| warn!("{e}")).ok()?;
-            Some(upload(&sta_assets::pixels::generate_normal_mips(&sta_assets::pixels::height_to_normal(&px)), false))
+            let heights = if fmt == Fmt::Tga { sta_assets::tga_authored_levels(self.vfs, &path, px) } else { vec![px] };
+            let normals = heights.iter().map(sta_assets::pixels::height_to_normal).collect();
+            Some(upload(&sta_assets::pixels::complete_normal_mips(normals), false))
         });
         let handle = img.and_then(|i| self.keep(i));
         self.cache.map.insert(key, handle.clone());
