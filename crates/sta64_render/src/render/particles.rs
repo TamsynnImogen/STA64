@@ -633,6 +633,13 @@ mod tests {
     }
 
     #[test]
+    fn a_particle_of_a_table_without_a_reference_size_is_cut_from_the_engines_default_one() {
+        let table = SpriteTable::parse(b"sprite_table\n@tmaterial=additive\nmist tex 0 0 64 32\n@sprite_node vapor mist const (2,2) (1,1,1) billboard\n\
+            @emitter plume\ntype=spray\nsprite=vapor\nlifespan=1\n@end_emitter\n");
+        assert_eq!(Template::new(&table, "plume").unwrap().uv, [0.0, 0.0, 0.25, 0.125]);
+    }
+
+    #[test]
     fn a_particle_grows_or_shrinks_by_its_expansion_rate() {
         let t = Template { size: [3.5, 3.0], growth: -1.0, ..Arc::unwrap_or_clone(template(EmitterType::Spray)) };
         assert_eq!(half_size(&t, 0.0), [3.5, 3.0]);

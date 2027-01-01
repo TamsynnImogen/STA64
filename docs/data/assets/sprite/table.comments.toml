@@ -4,4 +4,5 @@ code = ["crates/a2fmt/src/spr.rs"]
 
 [support]
 status = "yes"
+note = "Also inside an `@animation` or `@emitter` block: a line that starts with `#` is passed over, every other line of the block counts, a blank one too."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

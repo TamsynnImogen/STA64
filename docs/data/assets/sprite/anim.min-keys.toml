@@ -4,4 +4,5 @@ code = ["crates/a2fmt/src/spr.rs"]
 
 [support]
 status = "yes"
+note = "The lines that follow a refused animation are read as lines of the table, as in the original. A block without a `@keyframes` line runs on to the next such line, so it takes the keys of the animation after it, which then does not exist."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

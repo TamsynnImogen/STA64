@@ -18,3 +18,5 @@
 - [ ] The credits table is not read: there is no credits screen (`table.credits`).
 - [ ] Armada I: which clock the sprites follow in a pause. The game's counter is used, and the system clock while the game is paused under a second condition that was not identified (read from the executable, static; `anim.clock`).
 - [ ] `@skip` colours are read as numbers from 0 to 255; the originals read 0 to 1 and take white for anything above (read from the executables, static). Compare with the installed tables before changing it.
+- [ ] An `@animation` whose interpolation word or `@auto` word is unknown: the originals stop reading the block and keep an animation without keys; what that plays was not read. STA64 keeps it as one that never animates (`a2fmt::spr`, `anim.interp`).
+- [ ] A key time written with a leading `+` adds to the time before it in STA64; where exactly the originals look for the sign was read two ways (`a2fmt::spr`, `anim.colour`). No installed table writes one.

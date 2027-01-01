@@ -1479,3 +1479,14 @@ fn face_camera_skips_only_boards_that_already_face_the_camera() {
     // The script moves the boards (the test would pass trivially on a constant).
     assert!(every.windows(2).filter(|w| w[0] != w[1]).count() >= 5);
 }
+
+#[test]
+fn a_sprite_node_above_its_sprite_is_reported_with_file_and_line() {
+    let table = sta_assets::a2fmt::spr::SpriteTable::load("root.spr", |name| match name {
+        "root.spr" => Some(b"sprite_table\n@include nodes.spr\n@tmaterial=additive\nglow tex 0 0 8 8\n".to_vec()),
+        "nodes.spr" => Some(b"sprite_table\n\n@sprite_node lamp glow const (1,1) (1,1,1) billboard\n".to_vec()),
+        _ => None,
+    });
+    assert_eq!(table_messages(&table), ["nodes.spr:3: @sprite_node names a sprite that is not defined above it"]);
+    assert!(table_messages(&sta_assets::a2fmt::spr::SpriteTable::parse(b"sprite_table\nglow tex 0 0 8 8\n@sprite_node lamp glow const (1,1) (1,1,1)\n")).is_empty());
+}

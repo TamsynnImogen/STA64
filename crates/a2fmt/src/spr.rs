@@ -26,16 +26,19 @@
 //!   and an emitter's sprite node take the newest definition above them, and a later definition of the same name
 //!   does not change what an earlier line took. A sprite or sprite node that follows only further down is not
 //!   found. A lookup by name after loading finds the newest definition.
-//! - An `@animation` with fewer than two keys does not exist.
+//! - An `@animation` with fewer than two keys does not exist, and neither does an emitter without a sprite node.
+//! - The lines of an `@animation` or `@emitter` block are read by the same words and the same comment rule; a
+//!   blank line inside a block counts as a line (`SpriteTable::animation_block`, `SpriteTable::emitter_block`).
 //!
 //! Kept on purpose where the engines differ (docs/DIFFERENCES.md): a file without the `sprite_table` header line is
-//! read, line ends of one character are read, a group in parentheses may hold blanks, a line starting with `//`
-//! is passed over, and an animation is also found when it stands below the line that names it.
+//! read, line ends of one character are read, a group in parentheses may hold blanks, a line the engines would
+//! take for a sprite of an odd name is passed over with a warning, a block that runs into the end of the file
+//! ends there, and an animation is also found when it stands below the line that names it.
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::text::{lines, parse_f32, parse_i32, parse_tuple, strip_comment, tokens};
+use crate::text::{lines, parse_f32, parse_i32, parse_tuple};
 
 /// Colour-key transparency for the sprites after it (`@skip=`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -255,8 +258,8 @@ pub enum EmitterType {
 pub struct EmitterDef {
     pub id: String,
     pub emitter_type: EmitterType,
-    /// A `@sprite_node` id. Without one the engine creates no emitter, and none either when the sprite node does
-    /// not stand above the emitter: the name then finds nothing ([`written_name`] gives it back).
+    /// A `@sprite_node` id, one that stands above the emitter's `sprite` line. The engines make no emitter without
+    /// one, and the table holds none.
     pub sprite: Option<String>,
     /// Stored by the engine, never used.
     pub pixel: [f32; 3],
@@ -454,7 +457,7 @@ impl SpriteTable {
             let lno = i + 1;
             let line = all[i].trim();
             i += 1;
-            if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
+            if line.is_empty() || line.starts_with('#') {
                 continue;
             }
             let toks = words(line);
@@ -690,8 +693,14 @@ impl SpriteTable {
         self.animations.push(anim);
     }
 
-    /// Reads an `@animation` block starting after its header line; returns the index of
-    /// the next line to read.
+    /// Reads an `@animation` block starting after its header line; returns the index of the next line to read.
+    ///
+    /// As the engines read it (read from the executables, static): the line after the header is the definition, and
+    /// a blank line counts as one. With fewer than two keys, or a field the engines do not know, the block ends
+    /// there and its other lines are read as lines of the table. After the definition every line is passed over
+    /// until one starts with `@keyframes`; `@auto`, `@origin` and `@size` on the way are taken. So a block that has
+    /// no `@keyframes` line takes the keys of the next block that has one, and the animations between do not exist.
+    /// Then, without `@auto`, exactly as many lines as the definition declares are keys, whatever they hold.
     fn animation_block(
         &mut self,
         all: &[String],
@@ -705,54 +714,40 @@ impl SpriteTable {
             self.warn(file, lno, "@animation without an id");
             return i;
         };
-        // The definition line: the next non-empty, non-comment line.
-        let mut def: Option<Vec<String>> = None;
-        while i < all.len() {
-            let l = strip_comment(&all[i], true).trim();
-            i += 1;
-            if !l.is_empty() {
-                def = Some(tokens(l));
-                break;
-            }
-        }
-        let Some(def) = def else {
+        let Some(def) = block_line(all, &mut i) else {
             self.warn(file, lno, "@animation at end of file");
             return i;
         };
-        let field = match def[0].to_ascii_lowercase().as_str() {
+        let def = words(def);
+        let word = |k: usize| def.get(k).map_or("", String::as_str);
+        let mut key_count = parse_i32(word(1)).unwrap_or(0).max(0) as u32;
+        if key_count < 2 {
+            self.warn(file, lno, "@animation with fewer than two keys (the engine refuses it)");
+            return i;
+        }
+        let field = match word(0).to_ascii_lowercase().as_str() {
             "draw" => Field::Draw,
-            "colour" | "color" => Field::Colour,
+            "colour" => Field::Colour,
             "offset" => Field::Offset,
             "u_offset" => Field::UOffset,
             "v_offset" => Field::VOffset,
             "width" => Field::Width,
             _ => {
                 self.warn(file, lno, "@animation with an unknown field");
-                return i - 1;
+                return i;
             }
         };
-        let mut key_count = def.get(1).and_then(|t| parse_i32(t)).unwrap_or(0).max(0) as u32;
         if key_count > MAX_KEYS {
             self.warn(file, lno, "@animation key count too large (clamped)");
             key_count = MAX_KEYS;
         }
-        let length = def.get(2).and_then(|t| parse_f32(t)).unwrap_or(0.0);
-        let interp = match def.get(3).map(|t| t.to_ascii_lowercase()) {
-            Some(t) if t == "linear" => Interp::Linear,
-            Some(t) if t == "tiled_linear" => Interp::TiledLinear,
-            _ => Interp::Step,
-        };
-        // The engines warn and make no animation; the lines of its block are passed over here.
-        let refused = key_count < 2;
-        if refused {
-            self.warn(file, lno, "@animation with fewer than two keys (the engine refuses it)");
-        }
+        let length = parse_f32(word(2)).unwrap_or(0.0);
         let mut anim = Animation {
             id: id.clone(),
             field,
             key_count,
             length,
-            interp,
+            interp: Interp::Step,
             auto: None,
             auto_origin: [0.0, 0.0],
             auto_size: None,
@@ -760,107 +755,107 @@ impl SpriteTable {
             keys: Vec::new(),
             reference: reference_in_force(st.reference),
         };
-        // Options up to @keyframes. Anything else ends the block without keys.
-        while i < all.len() {
-            let l = strip_comment(&all[i], true).trim();
-            if l.is_empty() {
-                i += 1;
-                continue;
-            }
-            let lt = l.to_ascii_lowercase();
-            if lt.starts_with("@keyframes") {
-                anim.has_keyframes_line = true;
-                i += 1;
-                break;
-            } else if let Some(a) = lt.strip_prefix("@auto=") {
-                anim.auto = match a.trim() {
-                    "square" => Some(Auto::Square),
-                    "row" => Some(Auto::Row),
-                    "column" => Some(Auto::Column),
-                    "scalar" => Some(Auto::Scalar),
-                    _ => {
-                        self.warn(file, i + 1, "unknown @auto");
-                        None
-                    }
-                };
-                i += 1;
-            } else if lt.starts_with("@origin") || lt.starts_with("@size") {
-                let rest = l[if lt.starts_with("@origin") { 7 } else { 5 }..]
-                    .trim_start_matches(['=', ' ', '\t']);
-                let v = parse_tuple::<2>(&rest.replace([' ', '\t'], ""));
-                match (lt.starts_with("@origin"), v) {
-                    (true, Some(v)) => anim.auto_origin = v,
-                    (false, Some(v)) => anim.auto_size = Some(v),
-                    _ => self.warn(file, i + 1, "unreadable @origin/@size"),
-                }
-                i += 1;
-            } else {
-                break;
-            }
-        }
-        if !anim.has_keyframes_line {
-            self.warn(file, lno, "@animation without @keyframes (it never animates)");
-            if !refused {
+        anim.interp = match word(3).to_ascii_lowercase().as_str() {
+            "step" => Interp::Step,
+            "linear" => Interp::Linear,
+            "tiled_linear" => Interp::TiledLinear,
+            _ => {
+                // The engines stop reading the block here. What their animation without keys plays was not read:
+                // here it exists and never animates.
+                self.warn(file, lno, "@animation with an unknown interpolation (it never animates)");
                 self.push_animation(anim);
+                return i;
             }
-            return i;
+        };
+        loop {
+            let Some(l) = block_line(all, &mut i) else {
+                // The engines do not come back from a block that runs into the end of the file.
+                self.warn(file, lno, "@animation without @keyframes (it never animates)");
+                self.push_animation(anim);
+                return i;
+            };
+            let w = words(l);
+            let first = w.first().map(|f| f.to_ascii_lowercase()).unwrap_or_default();
+            let value = w.get(1).map_or("", String::as_str);
+            if first.starts_with("@keyframes") {
+                anim.has_keyframes_line = true;
+                break;
+            }
+            match first.as_str() {
+                "@auto" => {
+                    anim.auto = match value.to_ascii_lowercase().as_str() {
+                        "square" => Some(Auto::Square),
+                        "row" => Some(Auto::Row),
+                        "column" => Some(Auto::Column),
+                        "scalar" => Some(Auto::Scalar),
+                        _ => {
+                            // The block ends here, as an unknown interpolation ends it.
+                            self.warn(file, i, "unknown @auto (the animation never animates)");
+                            self.push_animation(anim);
+                            return i;
+                        }
+                    }
+                }
+                "@origin" | "@size" => match parse_tuple::<2>(value) {
+                    Some(v) if first == "@origin" => anim.auto_origin = v,
+                    Some(v) => anim.auto_size = Some(v),
+                    None => self.warn(file, i, "unreadable @origin/@size"),
+                },
+                f if f.starts_with("@animation") => {
+                    self.warn(file, i, "@animation inside a block that still waits for @keyframes: it does not exist, and the block above takes its keys")
+                }
+                _ => {}
+            }
         }
         if anim.auto.is_none() {
             let timed = length > 0.0;
             let mut last_t = 0.0f32;
-            while (anim.keys.len() as u32) < key_count && i < all.len() {
-                let l = strip_comment(&all[i], true).trim();
-                if l.starts_with('@') {
+            while (anim.keys.len() as u32) < key_count {
+                let Some(l) = block_line(all, &mut i) else {
+                    self.warn(file, lno, "@animation has fewer keys than declared");
                     break;
-                }
-                i += 1;
-                if l.is_empty() {
-                    continue;
-                }
-                let t = tokens(l);
-                let mut at = 0;
-                let time = if timed {
-                    let tt = &t[0];
-                    let rel = tt.starts_with('+');
-                    let Some(v) = parse_f32(tt.trim_start_matches('+')) else {
-                        self.warn(file, i, "keyframe time unreadable");
-                        continue;
-                    };
-                    at = 1;
-                    last_t = if rel { last_t + v } else { v };
-                    Some(last_t)
-                } else {
-                    None
                 };
+                let t = words(l);
+                let mut at = 0;
+                let time = timed.then(|| {
+                    let tt = t.first().map_or("", String::as_str);
+                    let v = parse_f32(tt.trim_start_matches('+')).unwrap_or(0.0);
+                    at = 1;
+                    last_t = if tt.starts_with('+') { last_t + v } else { v };
+                    last_t
+                });
                 let arg = |k: usize| t.get(at + k).map(|s| s.as_str());
+                // Every line is a key. Where the engines read a number that is not there they get 0.
                 let value = match field {
                     // An integer read: `0.8` and `.8` are 0, so off.
-                    Field::Draw => arg(0).and_then(parse_f32).map(|v| KeyValue::Bool(v as i32 != 0)),
-                    Field::Colour => arg(0).and_then(parse_tuple::<3>).map(KeyValue::Colour),
+                    Field::Draw => arg(0).and_then(parse_f32).map(|v| KeyValue::Bool(v as i32 != 0)).ok_or(KeyValue::Bool(false)),
+                    Field::Colour => arg(0).and_then(parse_tuple::<3>).map(KeyValue::Colour).ok_or(KeyValue::Colour([0.0; 3])),
                     Field::Offset => match (arg(0).and_then(parse_i32), arg(1).and_then(parse_i32)) {
-                        (Some(u), Some(v)) => Some(KeyValue::Offset([u as f32, v as f32])),
-                        _ => None,
+                        (Some(u), Some(v)) => Ok(KeyValue::Offset([u as f32, v as f32])),
+                        (u, v) => Err(KeyValue::Offset([u.unwrap_or(0) as f32, v.unwrap_or(0) as f32])),
                     },
                     // Whole numbers, as the engines read them.
                     Field::UOffset | Field::VOffset | Field::Width => {
-                        arg(0).and_then(parse_f32).map(|v| KeyValue::Scalar(libm::truncf(v)))
+                        arg(0).and_then(parse_f32).map(|v| KeyValue::Scalar(libm::truncf(v))).ok_or(KeyValue::Scalar(0.0))
                     }
                 };
-                match value {
-                    Some(value) => anim.keys.push(Key { time, value }),
-                    None => self.warn(file, i, "keyframe value unreadable"),
-                }
-            }
-            if (anim.keys.len() as u32) < key_count {
-                self.warn(file, lno, "@animation has fewer keys than declared");
+                let value = value.unwrap_or_else(|zero| {
+                    self.warn(file, i, "keyframe value unreadable (read as 0)");
+                    zero
+                });
+                anim.keys.push(Key { time, value });
             }
         }
-        if !refused {
-            self.push_animation(anim);
-        }
+        self.push_animation(anim);
         i
     }
 
+    /// Reads an `@emitter` block starting after its header line; returns the index of the next line to read.
+    ///
+    /// As the engines read it (read from the executables, static): every line to `@end_emitter` is a word and its
+    /// value, split as everywhere ([`words`]), and a line they do not know is passed over with a warning. The sprite
+    /// node is looked up where its line stands. Without one the engines make no emitter, so an older emitter of
+    /// the same name stays the one that is found.
     fn emitter_block(
         &mut self,
         all: &[String],
@@ -886,38 +881,32 @@ impl SpriteTable {
         if e.id.is_empty() {
             self.warn(file, lno, "@emitter without an id");
         }
-        let mut closed = false;
-        while i < all.len() {
-            let l = strip_comment(&all[i], true).trim();
-            i += 1;
-            if l.is_empty() {
-                continue;
-            }
-            if l.to_ascii_lowercase().starts_with("@end_emitter") {
-                closed = true;
+        loop {
+            let Some(l) = block_line(all, &mut i) else {
+                // The engines do not come back from a block that runs into the end of the file.
+                self.warn(file, lno, "@emitter without @end_emitter");
                 break;
-            }
-            let Some(eq) = l.find('=') else {
-                self.warn(file, i, "emitter line without '='");
-                continue;
             };
-            let key = l[..eq].trim().to_ascii_lowercase();
-            let val = l[eq + 1..].trim();
+            let w = words(l);
+            let key = w.first().map(|k| k.to_ascii_lowercase()).unwrap_or_default();
+            let val = w.get(1).map_or("", String::as_str);
             let f = || parse_f32(val).unwrap_or(0.0);
             match key.as_str() {
-                "type" => {
-                    e.emitter_type = match val.to_ascii_lowercase().as_str() {
-                        "cloud" => EmitterType::Cloud,
-                        "beam" => EmitterType::Beam,
-                        "spray" => EmitterType::Spray,
-                        _ => {
-                            self.warn(file, i, "unknown emitter type; using spray");
-                            EmitterType::Spray
-                        }
+                "@end_emitter" => break,
+                "type" => match val.to_ascii_lowercase().as_str() {
+                    "cloud" => e.emitter_type = EmitterType::Cloud,
+                    "beam" => e.emitter_type = EmitterType::Beam,
+                    "spray" => e.emitter_type = EmitterType::Spray,
+                    // The kind in force stays.
+                    _ => self.warn(file, i, "unknown emitter type (the kind above it stays)"),
+                },
+                "sprite" => {
+                    e.sprite = self.sprite_node(val).map(|n| n.id.clone());
+                    if e.sprite.is_none() {
+                        self.warn(file, i, "@emitter names a sprite node that is not defined above it (no emitter is made)");
                     }
                 }
-                "sprite" => e.sprite = Some(String::from(val)),
-                "pixel" => e.pixel = parse_tuple::<3>(&val.replace([' ', '\t'], "")).unwrap_or(e.pixel),
+                "pixel" => e.pixel = parse_tuple::<3>(val).unwrap_or(e.pixel),
                 "velocity" => e.velocity = f(),
                 "expansion_rate" => e.expansion_rate = f(),
                 "lifespan" => e.lifespan = f(),
@@ -925,25 +914,30 @@ impl SpriteTable {
                 "spread_angle" => e.spread_angle = f(),
                 "particle_count" => e.particle_count = parse_i32(val).unwrap_or(0),
                 "cloud_radius" => e.cloud_radius = f(),
-                _ => e.unknown.push((key, String::from(val))),
-            }
-        }
-        if !closed {
-            self.warn(file, lno, "@emitter without @end_emitter");
-        }
-        // The sprite node has to stand above the emitter; the engines make no emitter without one.
-        if let Some(name) = e.sprite.take() {
-            match self.sprite_node(&name) {
-                Some(n) => e.sprite = Some(n.id.clone()),
-                None => {
-                    self.warn(file, lno, "@emitter names a sprite node that is not defined above it");
-                    e.sprite = Some(unbound_name(&name));
+                _ => {
+                    self.warn(file, i, "unknown emitter line");
+                    e.unknown.push((key, String::from(val)));
                 }
             }
         }
-        self.emitters.push(e);
+        if e.sprite.is_some() {
+            self.emitters.push(e);
+        }
         i
     }
+}
+
+/// The next line of a block, as the engines take it: a line whose first character after blanks is `#` is passed
+/// over, every other line counts, a blank one too. `i` ends after the line.
+fn block_line<'a>(all: &'a [String], i: &mut usize) -> Option<&'a str> {
+    while let Some(l) = all.get(*i) {
+        *i += 1;
+        let l = l.trim();
+        if !l.starts_with('#') {
+            return Some(l);
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -970,14 +964,14 @@ draw 4 2.0 step\r\n\
 offset 16 4.0 step\r\n\
 @auto=square\r\n\
 @keyframes\r\n\
-@animation broken\r\n\
-colour 2 1 linear\r\n\
 @emitter rift\r\n\
 type=cloud\r\n\
 sprite=ventplas\r\n\
 spread_angle=3.0\r\n\
 particle_count=30\r\n\
-@end_emitter\r\n";
+@end_emitter\r\n\
+@animation broken\r\n\
+colour 2 1 linear\r\n";
 
     #[test]
     fn later_sprite_node_with_the_same_id_wins() {
@@ -1017,20 +1011,20 @@ particle_count=30\r\n\
     }
 
     #[test]
-    fn unknown_emitter_type_warns_with_included_file_and_line_and_uses_spray() {
+    fn unknown_emitter_type_warns_with_included_file_and_line_and_keeps_the_kind_in_force() {
         let t = SpriteTable::load("root.spr", |name| match name {
-            "root.spr" => Some(b"@include child.spr\n".to_vec()),
-            "child.spr" => Some(b"@emitter unknown\ntype=mist\n@end_emitter\n".to_vec()),
+            "root.spr" => Some(b"dot x 0 0 1 1\n@sprite_node puff dot const (1,1) (1,1,1)\n@include child.spr\n".to_vec()),
+            "child.spr" => Some(b"@emitter unknown\ntype=cloud\ntype=mist\nsprite=puff\n@end_emitter\n".to_vec()),
             _ => None,
         });
 
-        assert_eq!(t.emitter("unknown").unwrap().emitter_type, EmitterType::Spray);
+        assert_eq!(t.emitter("unknown").unwrap().emitter_type, EmitterType::Cloud);
         assert_eq!(
             t.warnings,
             [Warning {
                 file: String::from("child.spr"),
-                line: 2,
-                message: "unknown emitter type; using spray",
+                line: 3,
+                message: "unknown emitter type (the kind above it stays)",
             }]
         );
     }
@@ -1038,7 +1032,8 @@ particle_count=30\r\n\
     #[test]
     fn supported_and_default_emitter_types_do_not_warn() {
         let t = SpriteTable::parse(
-            b"@emitter default\n@end_emitter\n@emitter spray\ntype=Spray\n@end_emitter\n@emitter cloud\ntype=cloud\n@end_emitter\n@emitter beam\ntype=BEAM\n@end_emitter\n",
+            b"dot x 0 0 1 1\n@sprite_node puff dot const (1,1) (1,1,1)\n@emitter default\nsprite=puff\n@end_emitter\n@emitter spray\ntype=Spray\nsprite=puff\n@end_emitter\n\
+              @emitter cloud\ntype=cloud\nsprite=puff\n@end_emitter\n@emitter beam\ntype=BEAM\nsprite=puff\n@end_emitter\n",
         );
 
         assert_eq!(t.emitter("default").unwrap().emitter_type, EmitterType::Spray);
@@ -1175,7 +1170,8 @@ own y 0 0 1 1
         assert_eq!(t.sprites.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["b", "c"]);
         assert!(t.sprite("b").unwrap().cursor, "the rest of the line is read as options");
         assert_eq!(t.sprite("c").unwrap().anims, ["none"]);
-        assert!(t.warnings.is_empty(), "{:?}", t.warnings);
+        // The last line is a sprite line that cannot be read, not a comment.
+        assert_eq!(t.warnings.len(), 1, "{:?}", t.warnings);
     }
 
     /// A line takes the newest definition above it and keeps it; a lookup by name finds the newest of all.
@@ -1210,9 +1206,9 @@ own y 0 0 1 1
         // A sprite or a sprite node that stands only further down is not found.
         let early = t.sprite_node("early").unwrap();
         assert!(t.sprite(&early.sprite).is_none());
-        let soon = t.emitter("soon").unwrap().sprite.clone().unwrap();
-        assert!(t.sprite_node(&soon).is_none());
-        assert_eq!((written_name(&soon), written_name(&early.sprite)), ("after", "late"));
+        assert_eq!(written_name(&early.sprite), "late");
+        // An emitter whose sprite node stands only further down is not made.
+        assert!(t.emitter("soon").is_none());
         assert_eq!(t.warnings.len(), 2, "{:?}", t.warnings);
         // An animation is (ours).
         assert!(t.animation(early.animation.as_deref().unwrap()).is_some());
@@ -1225,6 +1221,61 @@ own y 0 0 1 1
         assert!(t.animation("one").is_none());
         assert!(t.sprite("dot").unwrap().anims.iter().all(|a| t.animation(a).is_none()));
         assert!(t.sprite_node("lamp").unwrap().animation.as_deref().is_none_or(|a| t.animation(a).is_none()));
+    }
+
+    /// The block of a refused animation is not passed over: its lines are lines of the table.
+    #[test]
+    fn the_lines_after_a_refused_animation_are_read_as_lines_of_the_table() {
+        let t = SpriteTable::parse(b"@animation one\ncolour 1 1 step\ndot x 0 0 1 1\n@animation wrong\nshade 2 1 step\nspot x 0 0 1 1\n");
+        assert!(t.animation("one").is_none() && t.animation("wrong").is_none());
+        assert!(t.sprite("dot").is_some() && t.sprite("spot").is_some());
+    }
+
+    /// Inside a block every line counts but a comment line, and words end as everywhere.
+    #[test]
+    fn an_animation_block_is_read_by_the_words_and_lines_of_the_engines() {
+        // No `@keyframes`: the block runs on to the next one, whose animation does not exist.
+        let t = SpriteTable::parse(b"@animation bare\ncolour 2 2 linear\n0 (1,0,0)\n1 (0,1,0)\n\n# next\n@animation fade\ncolour 2 5 linear\n@keyframes\n0 (1,1,1)\n5 (0,0,0)\n");
+        assert!(t.animation("fade").is_none());
+        let bare = t.animation("bare").unwrap();
+        assert_eq!((bare.length, bare.keys.len(), bare.keys[1]), (2.0, 2, Key { time: Some(5.0), value: KeyValue::Colour([0.0; 3]) }));
+        assert_eq!(t.warnings.len(), 1, "{:?}", t.warnings);
+        // Among the keys a blank line is a key of zeros and a comment line is none; what follows a key is not read.
+        let t = SpriteTable::parse(b"@animation k\noffset 3 0 step\n@keyframes\n8 8 # first\n\n# not a key\n16 0 // third\n24 0\n");
+        let keys: Vec<_> = t.animation("k").unwrap().keys.iter().map(|k| k.value).collect();
+        assert_eq!(keys, [KeyValue::Offset([8.0, 8.0]), KeyValue::Offset([0.0, 0.0]), KeyValue::Offset([16.0, 0.0])]);
+        // `@auto`, `@origin` and `@size` split as every word does; a blank before the sign leaves the value empty.
+        let t = SpriteTable::parse(b"@animation a\noffset 4 1 step\n@auto row\n@origin=(8,0)\n@size = (4,4)\n@keyframes\n");
+        let a = t.animation("a").unwrap();
+        assert_eq!((a.auto, a.auto_origin, a.auto_size), (Some(Auto::Row), [8.0, 0.0], None));
+        // The American spelling is no field of the engines.
+        assert!(SpriteTable::parse(b"@animation c\ncolor 2 1 step\n@keyframes\n0 (1,1,1)\n1 (0,0,0)\n").animation("c").is_none());
+    }
+
+    #[test]
+    fn an_emitter_block_is_read_by_the_words_and_lines_of_the_engines() {
+        let t = SpriteTable::parse(
+            b"dot x 0 0 1 1\n@sprite_node puff dot const (1,1) (1,1,1)\n\
+              @emitter vent\ntype cloud\nsprite=puff # the node\nvelocity 3\nlifespan = 9\n# lifespan=7\n\nspread_angle=30 // degrees\n@end_emitter\n",
+        );
+        let e = t.emitter("vent").unwrap();
+        assert_eq!((e.emitter_type, e.sprite.as_deref(), e.velocity, e.lifespan, e.spread_angle), (EmitterType::Cloud, Some("puff"), 3.0, 0.0, 30.0));
+        // The blank line is a line the engines do not know.
+        assert_eq!(t.warnings.len(), 1, "{:?}", t.warnings);
+    }
+
+    /// An emitter that is not made does not stand in front of an older one of its name.
+    #[test]
+    fn an_emitter_without_its_sprite_node_leaves_the_older_one_of_its_name() {
+        let t = SpriteTable::parse(
+            b"dot x 0 0 1 1\n@sprite_node puff dot const (1,1) (1,1,1)\n\
+              @emitter vent\nsprite=puff\nvelocity=3\n@end_emitter\n\
+              @emitter vent\nsprite=later\nvelocity=5\n@end_emitter\n\
+              @emitter vent\nvelocity=7\n@end_emitter\n\
+              @sprite_node later dot const (1,1) (1,1,1)\n",
+        );
+        assert_eq!(t.emitter("vent").unwrap().velocity, 3.0);
+        assert_eq!(t.emitters.len(), 1);
     }
 
     #[test]

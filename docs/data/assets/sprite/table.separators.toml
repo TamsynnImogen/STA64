@@ -4,5 +4,5 @@ code = ["crates/a2fmt/src/spr.rs"]
 
 [support]
 status = "yes"
-note = "Words end at a blank or an equals sign, so a blank before the sign leaves the value empty, as in the original. A size or colour in parentheses may hold blanks: an accepted difference (docs/DIFFERENCES.md)."
+note = "Words end at a blank or an equals sign, so a blank before the sign leaves the value empty, as in the original. The lines of an `@animation` or `@emitter` block are split the same way. A size or colour in parentheses may hold blanks: an accepted difference (docs/DIFFERENCES.md)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -14,4 +14,12 @@
 | `@animation` with fewer than two keys | all | played its one key | does not exist | the originals refuse it (read from the executables, static) |
 | key times of `offset`, `u_offset`, `v_offset` and `width` animations | all | kept when a gap was long | always evenly spaced | the originals store times for visibility and colour only (read from the executables, static) |
 | a lone `v_offset` key | Armada II family | scaled by the reference height | scaled by the reference width | read from the executable, static |
+| lines inside an `@animation` or `@emitter` block | all | a value had to follow an equals sign; `#` and `//` cut a line off; blank lines were passed over | words end at a blank or an equals sign as everywhere; only a line starting with `#` is passed over; a blank line counts as a line (among keys it is a key of zeros) | read from the executable, static |
+| an `@animation` block without a `@keyframes` line | all | ended at the first line that is not an option, without keys | runs on to the next `@keyframes` line: it takes the keys that follow, and the animations between do not exist | read from the executable, static |
+| the keys of an `@animation` | all | a line that could not be read was passed over and a line starting with `@` ended the keys | exactly as many lines as declared are keys; a number that is not there is 0 | read from the executable, static |
+| `color` as the field of an `@animation` | all | read as `colour` | not a field: the animation does not exist | the originals know `colour` only (read from the executables, static) |
+| the lines after an `@animation` that is refused (fewer than two keys, unknown field) | all | passed over | read as lines of the table | read from the executables, static |
+| an `@emitter` without a sprite node that stands above its `sprite` line | all | stood in the table and hid an older emitter of the same name | is not made; the older emitter stays | read from the executable, static |
+| `type` of an `@emitter` with an unknown word | all | `spray` | the kind in force stays | read from the executable, static |
+| what a sprite table's reader could not take as written | all | counted, not shown | written to the log with file and line each time the tables are loaded | a sprite node above its sprite is otherwise lost without a word |
 | `billboard` on a `@sprite_node`, a colour outside 0 to 1 | all | `billboard` only in lower case; the colour as written | any case; white | read from the executables, static |

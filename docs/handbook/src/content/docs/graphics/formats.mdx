@@ -64,6 +64,10 @@ How a table (`Sprites/*.spr`) is read, in every game:
   second.
 - The numbers of a sprite line and of `@reference` are whole numbers; a
   fraction is dropped.
+- Inside an `@animation` or `@emitter` block every line counts except a line
+  that starts with `#`: put no blank lines between keys. An `@animation`
+  needs its `@keyframes` line, or it takes the keys of the next animation.
+- What the reader cannot take as written goes to the log with file and line.
 - An `@animation` needs at least two keys. Key times count for `draw` and
   `colour` only; the other fields play their keys evenly.
 

@@ -25,6 +25,25 @@ use std::sync::Arc;
 #[derive(Resource, Clone)]
 pub struct SpriteTables(pub Arc<SpriteTable>);
 
+/// What the reader of the tables could not take as written, one line each with the file and the line: a modder's
+/// sprite node that stands above its sprite is not drawn, and this is where they learn why.
+pub fn table_messages(table: &SpriteTable) -> Vec<String> {
+    table.warnings.iter().map(|w| format!("{}:{}: {}", if w.file.is_empty() { "sprite table" } else { &w.file }, w.line, w.message)).collect()
+}
+
+/// Writes [`table_messages`] to the log whenever the tables are loaded anew.
+pub fn report_tables(tables: Res<SpriteTables>) {
+    /// Lines written per load; the rest is counted.
+    const SHOWN: usize = 60;
+    let messages = table_messages(&tables.0);
+    for m in messages.iter().take(SHOWN) {
+        warn!("sprite tables: {m}");
+    }
+    if messages.len() > SHOWN {
+        warn!("sprite tables: {} more lines could not be read as written", messages.len() - SHOWN);
+    }
+}
+
 /// A sprite-node quad and what animates it.
 #[derive(Component)]
 #[require(SpriteKeys)]
