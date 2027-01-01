@@ -861,6 +861,8 @@ impl Sim {
             ai_team: _,
             // Set and cleared around one command.
             script_order: _,
+            // The loader's: a restored match has its entities already.
+            map_objects: _,
             mine_cast: _,
             team_changes: _, // `next_tick_rec`
             // Empty between ticks.
@@ -2470,6 +2472,7 @@ impl Sim {
             match_switches,
             map_depth,
             starts: b.starts,
+            map_objects: Vec::new(),
             regions: b.regions,
             bounds,
             confinement,
