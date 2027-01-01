@@ -215,7 +215,17 @@ impl Plugin for A1FxPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ProfileEffects>();
         app.world_mut().resource_mut::<ProfileEffects>().register_stock(Effect::SpecialWeapons);
-        app.add_systems(Update, attach_models.after(sync).run_if(super::mining_beam::can_attach).in_set(GameSet::Interpolate));
+        // After every system that fires, ends or hides an ordnance or takes its host off the screen: a model whose
+        // root goes in the frame it came is never spawned. Before the passes that dress new model parts.
+        app.add_systems(
+            Update,
+            attach_models
+                .after(GameSet::Interpolate)
+                .before(crate::render::appearance::AppearanceSet)
+                .before(crate::render::shared_team_colour::tint)
+                .before(crate::render::hulls::HullApply)
+                .run_if(super::mining_beam::can_attach),
+        );
         app.add_systems(
             Update,
             sync.in_set(GameSet::Interpolate)

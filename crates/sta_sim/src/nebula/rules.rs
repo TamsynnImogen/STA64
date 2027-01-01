@@ -21,7 +21,7 @@ pub(super) fn repair_reaches_destroyed_systems(profile: Profile) -> bool {
 }
 
 /// Whether `disableWeapons` leaves the weapons of this class of craft on.
-pub(super) fn weapons_stay_on(profile: Profile, def: &UnitDef) -> bool {
+pub(crate) fn weapons_stay_on(profile: Profile, def: &UnitDef) -> bool {
     let freighter = def.class.0 == "freighter";
     let colony_ship = def.class.0 == "colony";
     match profile {

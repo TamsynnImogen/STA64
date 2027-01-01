@@ -603,23 +603,25 @@ pub fn assign_gates(
     roots: Query<&crate::sim_link::SimEntity>,
     fresh: Query<(Entity, &crate::render::appearance::ModelNode), UngatedAmbient>,
 ) {
+    // `try_insert`: an effect whose time is up (`fx::weapons`) or a unit gone (`units::sync_units`) takes its parts
+    // with it in the same frame.
     for (e, node) in &fresh {
         let Ok(id) = roots.get(node.root).map(|id| id.0) else {
             // No sim unit (model viewer, map objects): loops, as before.
-            commands.entity(e).insert(GateChecked);
+            commands.entity(e).try_insert(GateChecked);
             continue;
         };
         let Some(c) = content.as_deref() else { continue };
         let Some(def) = link.curr().unit(id).and_then(|u| c.0.unit(u.def)) else { continue };
         let caps = Caps::of(def, &c.0);
         let mut ec = commands.entity(e);
-        ec.insert(GateChecked);
+        ec.try_insert(GateChecked);
         if def.animates_builds(c.0.profile()) {
-            ec.insert(AmbientGate::Yard(YardPlayback::new(c.0.profile())));
+            ec.try_insert(AmbientGate::Yard(YardPlayback::new(c.0.profile())));
         } else if def.animates_repair(c.0.profile()) {
-            ec.insert(AmbientGate::Repair { playback: RepairPlayback::default(), mode: caps.mode, started: None });
+            ec.try_insert(AmbientGate::Repair { playback: RepairPlayback::default(), mode: caps.mode, started: None });
         } else if let Some(g) = ambient_gate(caps.mode, caps.transfer) {
-            ec.insert(g);
+            ec.try_insert(g);
         }
     }
 }
@@ -1323,6 +1325,38 @@ mod tests {
                 app.world().get::<Transform>(node).unwrap().translation.x
             })
             .collect()
+    }
+
+    #[test]
+    fn gating_a_track_tolerates_its_model_going_in_the_same_frame() {
+        #[derive(Component)]
+        struct Going;
+
+        fn take_away(mut commands: Commands, going: Query<Entity, With<Going>>) {
+            for e in &going {
+                commands.entity(e).despawn();
+            }
+        }
+
+        let (mut app, unit) = dock_app(300, false);
+        let world = app.world_mut();
+        let track = |world: &mut World, root: Entity, going: bool| {
+            let e = world.spawn((door(), crate::render::appearance::ModelNode { root, index: 0 }, Transform::IDENTITY)).id();
+            if going {
+                world.entity_mut(e).insert(Going);
+            }
+            e
+        };
+        // A part of a unit, and one of a model no sim unit stands behind (an effect, a projection, a map object).
+        let model = world.spawn_empty().id();
+        let gone = [track(world, unit, true), track(world, model, true)];
+        let kept = [track(world, unit, false), track(world, model, false)];
+        let mut schedule = Schedule::default();
+        schedule.add_systems((take_away, assign_gates).chain_ignore_deferred());
+        schedule.run(world);
+        assert!(gone.iter().all(|&e| world.get_entity(e).is_err()));
+        assert!(kept.iter().all(|&e| world.get::<GateChecked>(e).is_some()));
+        assert!(world.get::<AmbientGate>(kept[0]).is_some(), "the drop-off's track is gated");
     }
 
     /// An ambient (cycle) track of a drop-off whose ODF has no `animation` key rests until a

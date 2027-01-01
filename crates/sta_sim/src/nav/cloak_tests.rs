@@ -219,7 +219,7 @@ fn a_group_with_a_cloaked_member_keeps_out_together() {
             }
             go(&mut sim, vec![a, b, c], v(0, 3000), Some(mode));
             if cloaked {
-                assert!(sim.routes_cloaked(b) && sim.routes_cloaked(c), "{mode:?}: the group is routed cloaked");
+                assert!(sim.route_keeps(b).cloak && sim.route_keeps(c).cloak, "{mode:?}: the group is routed cloaked");
             }
             fly(&mut sim, &[a, b, c], v(0, 1500), 9000)
         };

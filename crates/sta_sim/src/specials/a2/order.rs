@@ -563,6 +563,14 @@ impl Sim {
         }).map(|channel| (channel.source, channel.slot))
     }
 
+    /// Whether `source` tows something with a tractor beam.
+    pub(crate) fn tows(&self, db: &ContentDb, source: EntityId) -> bool {
+        self.specials.a2.channels.iter().any(|channel| {
+            channel.source == source && db.weapon(channel.weapon).and_then(|w| w.a2_special)
+                .is_some_and(|rule| matches!(rule.effect, A2Effect::TractorBeam(_)))
+        })
+    }
+
     pub(crate) fn release_tractor(&mut self, source: EntityId, slot: u8) {
         self.specials.a2.channels.retain(|channel| channel.source != source || channel.slot != slot);
     }
