@@ -19,7 +19,7 @@ fn unit_team_change(from: Option<sta_core::TeamId>, to: Option<sta_core::TeamId>
 impl Sim {
     pub(crate) fn communications_peers(&self, from: PlayerId, to: PlayerId) -> bool {
         from != to && from.is_player() && to.is_player()
-            && !self.victory.is_eliminated(to)
+            && !self.is_eliminated(to)
             && self.players.iter().any(|&(id, _)| id == from)
             && self.players.iter().any(|&(id, _)| id == to)
     }
@@ -35,7 +35,7 @@ impl Sim {
         let armada_one = db.profile() == sta_content::Profile::Sta1Classic;
         if armada_one {
             let diplomacy = crate::relations::Diplomacy::new(&self.players, &self.relations);
-            if !self.communications_peers(from, to) || self.victory.is_eliminated(from)
+            if !self.communications_peers(from, to) || self.is_eliminated(from)
                 || diplomacy.confirmed(from, to) == crate::view::Relation::Enemy
             {
                 return false;
@@ -117,7 +117,7 @@ impl Sim {
     /// sender's live stock. Both banks apply their live capacities (read
     /// from the executable, static).
     fn gift_a1_resource(&mut self, from: PlayerId, to: PlayerId, slot: u8, amount: Fixed) -> bool {
-        if !self.communications_peers(from, to) || self.victory.is_eliminated(from) || amount <= Fixed::ZERO {
+        if !self.communications_peers(from, to) || self.is_eliminated(from) || amount <= Fixed::ZERO {
             return false;
         }
         let requested = Fixed::from_int((amount.to_bits() >> 32) as i32);
@@ -151,7 +151,7 @@ impl Sim {
         }
         let destination = to == NEUTRAL
             || (to.is_player() && (self.players.is_empty() || self.players.iter().any(|&(p, _)| p == to)));
-        if !destination || self.victory.is_eliminated(to) {
+        if !destination || self.is_eliminated(to) {
             return false;
         }
         let Some(unit) = self.units.get(id) else {

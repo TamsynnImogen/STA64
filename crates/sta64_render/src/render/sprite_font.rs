@@ -83,10 +83,12 @@ pub struct Page {
 
 /// How a page's declared material samples it: `wormhole`, `default` and `alpha` filter
 /// linearly, `interface`, `font` and `nofilter` (and no declaration, and any other name)
-/// sample nearest. Grade: read from data (the key), the materials' meaning read from the
+/// sample nearest; where the mounted engine filters `interface` ([`FontRule::filters_interface`]), so does
+/// that one. Grade: read from data (the key), the materials' meaning read from the
 /// executable, static; the engine can override it per font (see `stock_font`).
-pub fn material_filter(material: Option<&str>) -> GlyphFilter {
+pub fn material_filter(material: Option<&str>, rule: Option<FontRule>) -> GlyphFilter {
     match material {
+        Some("interface") if rule.is_some_and(FontRule::filters_interface) => GlyphFilter::Linear,
         Some("wormhole" | "default" | "alpha") => GlyphFilter::Linear,
         _ => GlyphFilter::Nearest,
     }
@@ -788,11 +790,13 @@ pub struct LoadedFont {
     /// Per page, the same texture with a linear sampler (clamp to edge), when the page may be
     /// drawn linear: its material says so, or the font is one of the stock role sets.
     pub linear: Vec<Option<Handle<Image>>>,
+    /// The font rule of the install the font came from.
+    pub rule: Option<FontRule>,
 }
 
 impl LoadedFont {
     pub fn new(font: SpriteFont, pages: Vec<(Handle<Image>, UVec2)>) -> Self {
-        LoadedFont { font, pages, coloured: BTreeSet::new(), linear: Vec::new() }
+        LoadedFont { font, pages, coloured: BTreeSet::new(), linear: Vec::new(), rule: None }
     }
 
     /// The image of a page sampled as `filter`; the nearest one where the page has no linear copy.
@@ -807,7 +811,7 @@ impl LoadedFont {
     /// How a page is sampled when the text is stock HUD text outside the role rule: as its
     /// declared material says.
     pub fn declared_filter(&self, page: usize) -> GlyphFilter {
-        material_filter(self.font.pages.get(page).and_then(|p| p.material.as_deref()))
+        material_filter(self.font.pages.get(page).and_then(|p| p.material.as_deref()), self.rule)
     }
 }
 
@@ -1090,13 +1094,14 @@ fn load_fonts(
             // Linear copies only where linear can be drawn: a role-set font in the family that
             // runs the rule, or a page whose declared material says so.
             let role_set = rule.is_some_and(|r| r.is_role_set(&font.name.to_ascii_lowercase()));
-            let wants = role_set || material_filter(font.pages[i].material.as_deref()) == GlyphFilter::Linear;
+            let wants = role_set || material_filter(font.pages[i].material.as_deref(), rule) == GlyphFilter::Linear;
             let (page, smooth) = upload_page(px, size, &mut images, wants);
             pages.push(page);
             linear.push(smooth);
         }
         let mut loaded = LoadedFont::new(font, pages);
         loaded.linear = linear;
+        loaded.rule = rule;
         loaded.coloured = coloured;
         fonts.fonts.insert(loaded.font.name.clone(), loaded);
     }
@@ -3645,10 +3650,14 @@ mod tests {
         assert_eq!(mats, [Some("wormhole"), Some("font")]);
         assert_eq!(SpriteFont::parse("f", SAMPLE).unwrap().pages[0].material, None);
         for m in ["wormhole", "default", "alpha"] {
-            assert_eq!(material_filter(Some(m)), GlyphFilter::Linear, "{m}");
+            assert_eq!(material_filter(Some(m), None), GlyphFilter::Linear, "{m}");
         }
         for m in [Some("interface"), Some("font"), Some("nofilter"), Some("other"), None] {
-            assert_eq!(material_filter(m), GlyphFilter::Nearest, "{m:?}");
+            for rule in [None, Some(FontRule::Stock), Some(FontRule::Armada1)] {
+                assert_eq!(material_filter(m, rule), GlyphFilter::Nearest, "{m:?} {rule:?}");
+            }
+            let smooth = if m == Some("interface") { GlyphFilter::Linear } else { GlyphFilter::Nearest };
+            assert_eq!(material_filter(m, Some(FontRule::Roots)), smooth, "{m:?}");
         }
     }
 
@@ -3693,7 +3702,7 @@ mod tests {
     }
 
     /// Roots' sets (authored): the default role at its smaller sizes with one texel per pixel and
-    /// the inverted sampling, the extra small role from its own set; the stock family is unchanged.
+    /// linear sampling, the extra small role from its own set; the stock family is unchanged.
     #[test]
     fn the_roots_rule_picks_its_own_sets_scale_and_filter() {
         use crate::shared::settings::HudFit::{Centred, Stretched};
@@ -3718,13 +3727,13 @@ mod tests {
         assert_eq!(pick(StockRole::Default, sq, sq, Centred), ("fontfinal4_18".into(), GlyphFilter::Linear, Vec2::ONE));
         assert_eq!(pick(StockRole::Small, sq, sq, Centred), ("fontsmall_10".into(), GlyphFilter::Linear, Vec2::ONE));
         // Title keeps the stock size but not the stock scale or sampling.
-        assert_eq!(pick(StockRole::Title, sq, sq, Centred), ("fontfinal4_24".into(), GlyphFilter::Nearest, Vec2::ONE));
+        assert_eq!(pick(StockRole::Title, sq, sq, Centred), ("fontfinal4_24".into(), GlyphFilter::Linear, Vec2::ONE));
         // 1280x720 stretched: target 14 is loaded: linear, scale 1 on both axes (the stock rule gives 0.75 on y).
         let wide = Vec2::new(1280.0, 720.0);
         assert_eq!(pick(StockRole::Default, wide, wide, Stretched), ("fontfinal4_14".into(), GlyphFilter::Linear, Vec2::ONE));
-        // 1920 wide: target 22 is above the largest size: nearest.
+        // 1920 wide: target 22 is above the largest size: linear as well.
         let hd = Vec2::new(1920.0, 1080.0);
-        assert_eq!(pick(StockRole::Default, hd, hd, Stretched), ("fontfinal4_18".into(), GlyphFilter::Nearest, Vec2::ONE));
+        assert_eq!(pick(StockRole::Default, hd, hd, Stretched), ("fontfinal4_18".into(), GlyphFilter::Linear, Vec2::ONE));
         // The stock family keeps its rule (title at 1.25 here) and has no small role.
         let stock = authored_family(&mut images);
         let (_, ch, k) = stock.stock_choice(StockRole::Title, &canvas(sq, sq, Centred), 1.0).unwrap();

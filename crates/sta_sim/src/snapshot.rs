@@ -848,8 +848,7 @@ impl Sim {
             tick, clock, rng, units, labels, craft_names, players, ai_seats, plan_skips_tech, ai_levels, base_sites,
             idle_seats, scripted_mission, content, directors_cut, a1_maneuvers, match_warp_off,
             match_switches, map_depth, starts, regions, bounds, confinement, perception, events, weapons, movement, economy,
-            production, victory, collect_latinum, match_flags, a1_hero_flags, planet_majority,
-            defended_planets, assault, disabled_map_lights, specials, automatic_specials, threat_peaks,
+            production, objectives, disabled_map_lights, specials, automatic_specials, threat_peaks,
             retreat_spots, black_hole_drift, autonomy, attack_modes, flyby_runs, ferengi, approach_warp,
             engagement, invalid_targets, enemy_of_all, last_special_beneficial, alerts, start_effects,
             replacements, warp_ins, ranks, fleet_ops4, watchdog, subsystems, zero_shield_holds, attrs,
@@ -873,6 +872,9 @@ impl Sim {
             // not checked here.
             nav: _,
         } = self;
+        let crate::victory::ObjectivesRec {
+            eliminated, undecided, armada_one, collect_latinum, match_flags, a1_hero_flags, planet_majority, defended_planets, assault,
+        } = objectives.to_rec();
         let (entities, next_entity) = units.saved();
         let body = Body {
             tick: *tick,
@@ -901,7 +903,7 @@ impl Sim {
             weapons: weapons.to_rec(),
             economy: economy.to_rec(),
             production: production.to_rec(),
-            victory: victory.to_rec(),
+            victory: eliminated,
             specials: specials.to_rec(),
         };
         let mut out = Vec::new();
@@ -985,11 +987,11 @@ impl Sim {
         out.extend(postcard::to_allocvec(&wormhole_transit.stuffed).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(colonies.flight_record()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&ferengi.policy).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(collect_latinum).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(match_flags).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(planet_majority).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(defended_planets).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(assault).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&collect_latinum).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&match_flags).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&planet_majority).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&defended_planets).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&assault).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&economy.trade_display_rec()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(disabled_map_lights).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&automatic_specials.to_record()).expect("snapshot serialises"));
@@ -1000,8 +1002,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(economy.a1_dilithium_caps()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&a1_maneuvers.rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&weapons.beam_aims()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&victory.armada_one).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(a1_hero_flags).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&armada_one).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&a1_hero_flags).expect("snapshot serialises"));
         let legacy_a1_scouting = content.as_ref().is_some_and(|db| db.rules().legacy_a1_scouting());
         out.extend(postcard::to_allocvec(&(a1_exploration, legacy_a1_scouting)).expect("snapshot serialises"));
         let flight: Vec<_> = units.iter().filter_map(|unit| unit.a1_flight.map(|flight| (unit.id, flight))).collect();
@@ -1067,7 +1069,7 @@ impl Sim {
         // Appended in the development format: the teams' peak threats.
         out.extend(postcard::to_allocvec(&threat_peaks.rows()).expect("snapshot serialises"));
         // Appended in the development format: the seats out once the match is decided.
-        out.extend(postcard::to_allocvec(victory.undecided()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&undecided).expect("snapshot serialises"));
         // Appended in the development format: the flights of Roots' artillery rounds.
         out.extend(postcard::to_allocvec(specials.a2.rounds()).expect("snapshot serialises"));
         // Appended in the development format: the craft whose weapons went down (`overrideSubSystem`).
@@ -2483,13 +2485,17 @@ impl Sim {
             weapons,
             economy,
             production,
-            victory: crate::victory::Victory::from_rec(&b.victory),
-            collect_latinum,
-            match_flags,
-            a1_hero_flags,
-            planet_majority,
-            defended_planets,
-            assault,
+            objectives: crate::victory::Objectives::from_rec(crate::victory::ObjectivesRec {
+                eliminated: b.victory,
+                undecided: undecided_seats,
+                armada_one: armada_one_victory,
+                collect_latinum,
+                match_flags,
+                a1_hero_flags,
+                planet_majority,
+                defended_planets,
+                assault,
+            }),
             disabled_map_lights,
             automatic_specials,
             black_hole_drift,
@@ -2547,10 +2553,9 @@ impl Sim {
             craft_systems: Default::default(),
             script_draw: Default::default(),
         };
-        if armada_one_victory.is_some_and(|mode: crate::victory::ArmadaOneVictory| !mode.valid(&sim)) {
+        if !sim.armada_one_victory_valid() {
             return Err(corrupt("invalid Armada I multiplayer victory state"));
         }
-        sim.victory.armada_one = armada_one_victory;
         if next_tick.nebula_latch.windows(2).any(|w| w[0] >= w[1]) {
             return Err(corrupt("craft inside a nebula"));
         }
@@ -2560,8 +2565,7 @@ impl Sim {
         sim.weapons.first_waits = next_tick.first_waits;
         sim.economy.announce = next_tick.miners;
         sim.weapons.restore_last_targets(next_tick.last_targets).ok_or_else(|| corrupt("current targets of the last tick"))?;
-        let armada2 = sim.content.as_deref().is_some_and(|db| db.profile().is_armada2());
-        if !undecided_seats.is_empty() && !armada2 || !sim.victory.restore_undecided(undecided_seats, &sim.players) {
+        if !sim.undecided_seats_valid() {
             return Err(corrupt("invalid undecided seats"));
         }
         let (weapons, now) = (&sim.weapons, sim.clock);
@@ -2580,22 +2584,8 @@ impl Sim {
         sim.retreat_spots = crate::repair::retreat_spots::RetreatSpots::from_rows(retreat_spots, &sim.units)
             .filter(|rows| fo_hook || rows.is_empty())
             .ok_or_else(|| corrupt("retreat spots"))?;
-        if !sim.match_flags_valid() || sim.collect_latinum.is_some() && !sim.match_flags.is_empty() {
-            return Err(corrupt("invalid Capture the Flag state"));
-        }
-        if sim.planet_majority.as_ref().is_some_and(|mode| {
-            !mode.valid(&sim) || sim.collect_latinum.is_some() || !sim.match_flags.is_empty()
-        }) {
-            return Err(corrupt("invalid Colonize Planets state"));
-        }
-        if !sim.defended_planets_valid() {
-            return Err(corrupt("invalid Defend Planet state"));
-        }
-        if sim.assault.as_ref().is_some_and(|mode| {
-            !mode.valid(&sim) || sim.collect_latinum.is_some() || sim.planet_majority.is_some()
-                || !sim.match_flags.is_empty() || !sim.defended_planets.is_empty()
-        }) {
-            return Err(corrupt("invalid Assault state"));
+        if let Some(fault) = sim.match_modes_fault() {
+            return Err(corrupt(fault));
         }
         if let Some(record) = belts {
             sim.belts = crate::belts::Belts::from_rec(record, &sim.regions).map_err(|why| SnapshotError::Corrupt(why.into()))?;
