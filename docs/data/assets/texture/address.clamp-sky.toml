@@ -4,5 +4,5 @@ code = ["crates/sta64_render/src/render/space.rs", "crates/sta64/src/map/sky.rs"
 
 [support]
 status = "partial"
-note = "Skies of six pictures are clamped; a sky model repeats, so seams are possible (todo). Not known for Armada I."
+note = "Skies of six pictures are clamped; a sky model repeats, where the Armada II family clamps, so seams are possible (todo). Armada I: no clamp was found, and its reader keeps the coordinates inside the picture (read from the executable, static; one reading, so Armada I is not among the verified games yet)."
 verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -4,6 +4,6 @@ code = ["crates/a2fmt/src/spr.rs"]
 
 [support]
 status = "parsed"
-note = "The option is read and not used."
+note = "The option is read and not used. The installed tables set it for the fog pictures of the minimap, where STA64 draws fog of its own in the mean colour of each picture; that look was not compared with the originals (todo)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
