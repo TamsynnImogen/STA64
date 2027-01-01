@@ -132,8 +132,8 @@ its lighting material, as in the original engine:
 
 - `alphathreshold`: texels with alpha below one half are cut out.
 - A file before version 1.7 names an entry of its own texture-material table.
-  An entry that names a picture is cut out at half alpha unless its two blend
-  factors are both "one" (added light); one that blends by the picture's alpha
+  An entry that names a picture adds its colour when its two blend factors are
+  both "one"; every other one is cut out at half alpha, and one that blends by the picture's alpha
   is cut under one half and blended above. An entry whose picture name is
   empty is drawn solid, with the picture of the entry's own name (Armada I draws it
   without any picture; STA64 shows the picture there too).
@@ -179,11 +179,6 @@ its lighting material, as in the original engine:
   and `fog` (laid over at three tenths of the texture's alpha). STA64 draws them with the
   usual texture filter and no wire frame. Armada I draws `interface` solid and
   cut out at half alpha instead; STA64 does not tell that apart.
-
-In a file before version 1.7 a mesh names an entry of the file's own
-texture-material table. An entry whose blend factors are both "one" adds its
-colour. Every other entry cuts out texels with alpha below one half, and one
-that blends by the source alpha is laid over by the texture's alpha as well.
 
 ### Light on a SOD model
 

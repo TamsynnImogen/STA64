@@ -41,7 +41,7 @@ struct HullParams {
     mhl: vec4<f32>,   // the highlight of a part with a specular map: colour and exponent (zero: none)
     emission_a: vec4<f32>,
     emission_b: vec4<f32>, // xy: sensors and weapons; zw: warp and impulse bloom boost
-    nmod: vec4<f32>,  // x: the part's SOD lighting model (Stock), which picks how the nebula lights reach it; y: 1 the group adds its colour to the frame, 2 blends it by the texture's alpha, 3 by one half (0: solid); z: 1 a part drawn with relief: the lights alone, no ambient, no team colour, 2 the same with the even light of a scene without a map (amb.rgb); w: the level-of-detail bias of the texture
+    nmod: vec4<f32>,  // x: the part's SOD lighting model (Stock), which picks how the nebula lights reach it; y: 1 the group adds its colour to the frame, 2 blends it by the texture's alpha, 3 by one half of it, 4 by three tenths of it (0: solid); z: 1 a part drawn with relief: the lights alone, no ambient, no team colour, 2 the same with the even light of a scene without a map (amb.rgb); w: the level-of-detail bias of the texture
     bmin: vec4<f32>,  // a faded unit's part (hulls/fade.rs): its bounding box's lowest corner in its own space; w: 1 when known
     bsize: vec4<f32>, // the box's size
     // The game's ghost lighting material (#2244, `light.odf`), for a copy out of sight: in place of mamb, mdif, mspc.
