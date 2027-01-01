@@ -1,4 +1,4 @@
-# The Admiral's Log always fits the game window (fix/admirals-log-fits-screen, PR #0000)
+# The Admiral's Log always fits the game window (fix/admirals-log-fits-screen, PR #3009)
 
 ## Needs your check
 

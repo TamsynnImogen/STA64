@@ -1,4 +1,4 @@
-# PR #0000: The Admiral's Log always fits the game window
+# PR #3009: The Admiral's Log always fits the game window
 
 Evidence grade: not measured (STA64's own rule; what the engines draw of a layout that reaches beyond their shell canvas is not established). That the layouts of the reference installs lie on their game's canvas: read from data.
 
