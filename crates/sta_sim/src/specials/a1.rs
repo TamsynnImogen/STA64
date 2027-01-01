@@ -157,6 +157,9 @@ pub enum StatusKind {
     /// The unit a micro-organism drain or a psionic disruption beam of `weapon`, fired by `source`, works on, while
     /// it does (the renderer's `particleArt` model; view only).
     Held { weapon: ContentKey, source: EntityId },
+    /// The drones `source` sent to the unit, one row per firing, the first sent first (the renderer's drones; view
+    /// only). `source` may be gone.
+    Drones { source: EntityId, weapon: ContentKey },
 }
 
 /// One unit's [`StatusKind`] and the tick it ends (`None`: while it is switched on).

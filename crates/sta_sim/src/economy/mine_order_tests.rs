@@ -619,6 +619,31 @@ fn an_own_station_is_kept_without_fire_and_a_planet_is_dropped_at_once() {
     }
 }
 
+/// While its Mine attack is on an own station, which its weapon refuses, a freighter fires at no other enemy in reach
+/// either, in Roots too, whose combat craft do so on their way (the freighter's controller fires no regular weapon by
+/// itself; read from the executable, static).
+#[test]
+fn a_freighter_on_its_mine_attack_leaves_other_enemies_alone() {
+    for profile in A2_FAMILY {
+        let mut sim = armed_freighters(profile);
+        let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(600, 0));
+        let station = spawn(&mut sim, "fx_yard", HUMAN, v(700, 0));
+        let f = spawn(&mut sim, "fx_miner", HUMAN, v(500, 0));
+        let enemy = spawn(&mut sim, "fx_frigate", AI, v(560, 60));
+        let e = sim.units.get_mut(enemy).unwrap();
+        e.flags = e.flags.with(crate::view::UnitFlags::WEAPONS_OFF, true);
+        mine(&mut sim, HUMAN, f, moon);
+        mine(&mut sim, HUMAN, f, station);
+        assert_eq!(sim.economy.ship_attack(f), Some(station), "{profile:?}");
+        for _ in 0..150 {
+            let events = sim.step(&[]).events;
+            let shot = events.iter().any(|e| matches!(e, crate::event::SimEvent::Fired { shooter, target: crate::command::Target::Entity(t), .. } if *shooter == f && *t == enemy));
+            assert!(!shot, "{profile:?}");
+        }
+        assert_eq!(sim.economy.ship_attack(f), Some(station), "{profile:?}");
+    }
+}
+
 /// A freighter whose `weaponIndexForShips` names a weapon STA64 has no mount for: the engine's
 /// weapon list holds every weapon the class names, so it takes the order as an attack all the
 /// same (the index is not checked against the list; read from the executable, static). In the
