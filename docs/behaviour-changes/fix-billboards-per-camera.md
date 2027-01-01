@@ -1,4 +1,4 @@
-# PR #0000: camera-facing sprites face the camera that draws them
+# PR #3039: camera-facing sprites face the camera that draws them
 
 Evidence grade: not measured (what the original's second view does with its sprites was not read or measured; a
 screen-aligned sprite that is aligned to another camera's screen is a drawing fault in any view).

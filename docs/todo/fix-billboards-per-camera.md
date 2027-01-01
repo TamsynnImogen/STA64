@@ -1,4 +1,4 @@
-# Camera-facing sprites face the camera that draws them (PR #0000)
+# Camera-facing sprites face the camera that draws them (PR #3039)
 
 ## Needs your check
 
