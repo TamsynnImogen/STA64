@@ -1,4 +1,4 @@
-# PR #0: Animated lights and sprites play at the originals' pace
+# PR #3031: Animated lights and sprites play at the originals' pace
 
 Evidence grade: read from the executables, static, twice and independently for Armada I and II; that the Fleet Operations engines and their weapon classes run the same code is read from the hooks, static. Nothing here is measured in a running game.
 
