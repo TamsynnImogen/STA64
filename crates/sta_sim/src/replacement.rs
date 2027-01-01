@@ -669,6 +669,7 @@ impl Sim {
             self.scripted.replace_actor(id, new);
             self.wormhole_transit.replace_craft(id, new);
         }
+        self.replace_follow_goal(id, new);
         let vessel = self.units.get(new).expect("newly promoted vessel");
         self.production.replace_rally_entity(id, vessel, db);
         self.recrew.transfer(id, vessel, db);

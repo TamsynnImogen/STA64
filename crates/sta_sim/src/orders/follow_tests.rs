@@ -2,12 +2,13 @@
 
 use std::sync::Arc;
 
-use sta_content::{ContentDb, Profile, UnitDef};
-use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Vec3};
+use sta_content::{ContentDb, MapDef, Profile, Region, RegionKind, RegionShape, UnitDef};
+use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, TeamId, Vec3};
 
 use super::{A1OrderMode, Job};
 use crate::command::{Command, CommandKind, Edit, Order};
 use crate::movement::approach_tests;
+use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::{Sim, SimEvent, WorldSource};
 
 const AHEAD: (Fixed, Fixed) = (Fixed::ZERO, Fixed::ONE);
@@ -73,8 +74,24 @@ fn scene(profile: Profile) -> (Sim, Arc<ContentDb>) {
     let mut station = UnitDef::new("st_base", "starbase");
     station.radius = n(60);
     station.hull = n(100_000);
-    let db = Arc::new(builder.unit(station).build().unwrap());
+    let mut other = station.clone();
+    other.odf = "st_base_b".into();
+    let mut hole = UnitDef::new("st_hole", "blackhole_obj");
+    hole.black_hole = Some(sta_content::def::BlackHoleDef { radius: n(300), event_radius: n(100), force: n(1) });
+    let db = Arc::new(builder.unit(station).unit(other).unit(hole).build().unwrap());
     (approach_tests::sim_with(Arc::clone(&db)), db)
+}
+/// [`scene`] on a map with asteroid fields, each a centre and a radius.
+fn scene_with(profile: Profile, fields: &[(Vec3, i32)]) -> (Sim, Arc<ContentDb>) {
+    let (_, db) = scene(profile);
+    let mut map = MapDef::empty();
+    map.bounds = (v(-8000, -8000), v(8000, 8000));
+    map.regions = fields.iter().map(|&(centre, radius)| Region {
+        kind: RegionKind::AsteroidField, odf: "fx_rocks".into(), shape: RegionShape::Sphere { centre, radius: n(radius) },
+    }).collect();
+    let seat = PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "st".into(), control: Control::Idle };
+    let sim = Sim::from_setup(&GameSetup { seed: 5, map: Arc::new(map), content: Arc::clone(&db), players: vec![seat], options: GameOptions::default() });
+    (sim, db)
 }
 fn ship(sim: &mut Sim, db: &ContentDb, at: Vec3) -> EntityId {
     sim.spawn_def(db.key("st_target").unwrap(), PlayerId(1), at, AHEAD).unwrap()
@@ -311,6 +328,158 @@ fn a_follower_survives_a_snapshot_and_a_forged_row_is_refused() {
         let (a, b) = (WorldSource::step(&mut sim, &[]), WorldSource::step(&mut loaded, &[]));
         assert_eq!(a.view.digest, b.view.digest);
     }
-    sim.scripted.rows.insert(crowd[0], Job::Follow { target: EntityId(9999), offset: Vec3::ZERO, warp: false });
+    sim.scripted.rows.insert(crowd[0], Job::Follow { target: EntityId(9999), offset: Vec3::ZERO, warp: false, rest: None });
     assert!(Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&db))).is_err());
+}
+
+/// Nobody of `ids` moves, or is told to, in the next minute and a half.
+fn stay(sim: &mut Sim, ids: &[EntityId]) -> bool {
+    let at: Vec<Vec3> = ids.iter().map(|&id| sim.unit(id).unwrap().pos).collect();
+    (0..90 * HZ).all(|_| {
+        WorldSource::step(sim, &[]);
+        ids.iter().zip(&at).all(|(&id, &at)| still(sim, id) && flat(sim.unit(id).unwrap().pos, at) < 1.0)
+    })
+}
+
+#[test]
+fn nine_followers_of_a_ship_beside_a_solid_come_to_rest_clear_of_it() {
+    for profile in FAMILY {
+        for rocks in [true, false] {
+            // The ship rests 40 from the edge of the field, or of the zone the planner keeps clear round a black hole.
+            let fields = if rocks { vec![(v(440, 0), 400)] } else { vec![] };
+            let (mut sim, db) = scene_with(profile, &fields);
+            let clear = if rocks { 400.0 } else {
+                sim.spawn_def(db.key("st_hole").unwrap(), PlayerId::BENCH, v(190, 0), AHEAD).unwrap();
+                150.0
+            };
+            let middle = if rocks { v(440, 0) } else { v(190, 0) };
+            let (lead, crowd) = nine(&mut sim, &db);
+            let orders: Vec<Command> = crowd.iter().map(|&id| go_after(&[id], lead)).collect();
+            let ended = run(&mut sim, &orders, 60 * HZ);
+            let what = format!("{profile:?}, rocks {rocks}");
+            for &id in &crowd {
+                assert!(still(&sim, id) && follows(&sim, id) == Some(lead), "{what}: {id:?} goes on to {:?}", sim.unit(id).unwrap().target);
+                let off = flat(sim.unit(id).unwrap().pos, middle);
+                assert!(off > clear + 9.0, "{what}: {id:?} is {off} from the middle of the solid");
+                assert!(apart(&sim, id, lead) < 450.0, "{what}: {} away", apart(&sim, id, lead));
+            }
+            assert!(closest(&sim, &crowd) > 24.0, "{what}");
+            assert!(stay(&mut sim, &crowd), "{what}: they stay");
+            assert_eq!(ended, 0, "{what}: nobody was stuck");
+        }
+    }
+}
+
+/// The ship rests in a narrow dead end between fields: most places beside it lie in them.
+#[test]
+fn followers_of_a_ship_in_a_pocket_rest_and_do_not_start_again() {
+    for profile in FAMILY {
+        let (mut sim, db) = scene_with(profile, &[(v(-460, 0), 400), (v(460, 0), 400), (v(0, 430), 380)]);
+        let (lead, crowd) = nine(&mut sim, &db);
+        let orders: Vec<Command> = crowd.iter().map(|&id| go_after(&[id], lead)).collect();
+        let ended = run(&mut sim, &orders, 120 * HZ);
+        assert!(stay(&mut sim, &crowd), "{profile:?}");
+        assert!(crowd.iter().all(|&id| follows(&sim, id) == Some(lead)), "{profile:?}");
+        assert_eq!(ended, 0, "{profile:?}: nobody was stuck");
+        // It comes out again: they go with it.
+        run(&mut sim, &[fly(lead, v(0, -3000))], 90 * HZ);
+        assert!(crowd.iter().all(|&id| still(&sim, id) && apart(&sim, id, lead) < 450.0), "{profile:?}");
+    }
+}
+
+/// The ship rests at the end of a slot hardly wider than a ship: there are fewer places than followers.
+#[test]
+fn followers_without_a_place_of_their_own_rest_where_they_get_to() {
+    for profile in FAMILY {
+        let (mut sim, db) = scene_with(profile, &[(v(-3030, 0), 3000), (v(3030, 0), 3000), (v(0, 450), 400)]);
+        let (lead, crowd) = nine(&mut sim, &db);
+        let orders: Vec<Command> = crowd.iter().map(|&id| go_after(&[id], lead)).collect();
+        let ended = run(&mut sim, &orders, 120 * HZ);
+        assert!(!sim.settle_follow_places(&db).crowded.is_empty(), "{profile:?}: the slot is too long");
+        assert_eq!(ended, 0, "{profile:?}: nobody was stuck");
+        assert!(stay(&mut sim, &crowd), "{profile:?}");
+        assert!(crowd.iter().all(|&id| follows(&sim, id) == Some(lead) && apart(&sim, id, lead) < 500.0), "{profile:?}");
+    }
+}
+
+#[test]
+fn a_follower_the_watch_stopped_waits_until_the_ship_has_moved_on() {
+    let (mut sim, db) = scene(Profile::Sta2Classic);
+    let lead = ship(&mut sim, &db, v(0, 0));
+    let id = ship(&mut sim, &db, v(0, -600));
+    run(&mut sim, &[go_after(&[id], lead)], HZ);
+    sim.rest_follower(id);
+    assert!(stay_after_braking(&mut sim, id));
+    let mut loaded = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&db))).unwrap();
+    assert_eq!(sim.digest(), loaded.digest());
+    for sim in [&mut sim, &mut loaded] {
+        run(sim, &[fly(lead, v(1500, 0))], 60 * HZ);
+        assert!(still(sim, id) && apart(sim, id, lead) < 350.0);
+    }
+}
+fn stay_after_braking(sim: &mut Sim, id: EntityId) -> bool {
+    run(sim, &[], 10 * HZ);
+    stay(sim, &[id])
+}
+
+/// Armada I was not read, and the Native profile keeps its own rule.
+#[test]
+fn outside_the_armada_two_family_the_command_is_a_move_to_where_the_object_was() {
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        let (mut sim, db) = scene(profile);
+        let lead = ship(&mut sim, &db, v(0, 0));
+        let id = ship(&mut sim, &db, v(0, -1500));
+        run(&mut sim, &[go_after(&[id], lead), fly(lead, v(4000, 0))], HZ);
+        assert!(sim.scripted.is_empty(), "{profile:?}: a move and no more");
+        run(&mut sim, &[], 60 * HZ);
+        assert!(still(&sim, id) && flat(sim.unit(id).unwrap().pos, v(0, 0)) < 30.0, "{profile:?}: {:?}", sim.unit(id).unwrap().pos);
+        // Toward a station: not stopped short of it by this rule, nor sent after it.
+        let station = base(&mut sim, &db, v(3000, -3000));
+        run(&mut sim, &[go_after(&[id], station)], HZ);
+        assert!(sim.scripted.is_empty(), "{profile:?}");
+    }
+}
+
+/// A rank-up and a class for a new owner exchange the object under the command.
+#[test]
+fn the_command_goes_on_with_an_object_that_changes_its_class() {
+    for profile in FAMILY {
+        for by_owner in [false, true] {
+            let (mut sim, db) = scene(profile);
+            let (lead, station) = (ship(&mut sim, &db, v(0, 0)), base(&mut sim, &db, v(3000, 0)));
+            let (id, other) = (ship(&mut sim, &db, v(0, -900)), ship(&mut sim, &db, v(3000, -2000)));
+            run(&mut sim, &[go_after(&[id], lead), go_after(&[other], station)], HZ);
+            let change = |sim: &mut Sim, old, class: &str| {
+                let key = db.key(class).unwrap();
+                if by_owner { sim.swap_owner_class(&db, old, key) } else { sim.promote_vessel(&db, old, key) }.unwrap()
+            };
+            let (lead, station) = (change(&mut sim, lead, "st_destroy"), change(&mut sim, station, "st_base_b"));
+            assert_eq!(follows(&sim, id), Some(lead), "{profile:?}, by owner {by_owner}");
+            assert_eq!(sim.scripted.toward.get(other).map(|t| t.object), Some(station), "{profile:?}, by owner {by_owner}");
+            run(&mut sim, &[fly(lead, v(0, 2000))], 60 * HZ);
+            assert!(still(&sim, id) && apart(&sim, id, lead) < 350.0, "{profile:?}: {} away", apart(&sim, id, lead));
+            assert!(still(&sim, other) && apart(&sim, other, station) < 102.0, "{profile:?}");
+        }
+    }
+}
+
+#[test]
+fn a_follower_goes_on_at_impulse_behind_a_ship_that_warps_away() {
+    for profile in FAMILY {
+        let (mut sim, db) = scene(profile);
+        let lead = ship(&mut sim, &db, v(0, 0));
+        let id = ship(&mut sim, &db, v(0, -800));
+        run(&mut sim, &[go_after(&[id], lead)], 20 * HZ);
+        let top = sim.unit(id).unwrap().stats.max_speed;
+        let away = script(CommandKind::Order(Order::MoveWarp { units: vec![lead], to: v(0, 7000), queue: false, mode: None }));
+        let (mut farthest, mut ended) = (0.0_f32, 0);
+        for i in 0..100 * HZ {
+            ended += run(&mut sim, if i == 0 { std::slice::from_ref(&away) } else { &[] }, 1);
+            farthest = farthest.max(apart(&sim, id, lead));
+            assert!(sim.unit(id).unwrap().speed <= top + n(1), "{profile:?}: it does not warp");
+        }
+        assert!(farthest > 1500.0, "{profile:?}: the ship got away: {farthest}");
+        assert!(still(&sim, id) && apart(&sim, id, lead) < 350.0 && follows(&sim, id) == Some(lead), "{profile:?}: {} away", apart(&sim, id, lead));
+        assert_eq!(ended, 0, "{profile:?}");
+    }
 }

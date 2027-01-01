@@ -2,7 +2,8 @@
 //!
 //! # The roll (read from the executables, static; the Fleet Operations hooks leave it alone)
 //!
-//! A craft of a computer seat rolls when it takes a move, at warp or not, to a point farther off than `RTS_CFG.h`
+//! A craft of a computer seat rolls when it takes a move, at warp or not, to a point (or after a ship, between the
+//! two bounding spheres) farther off than `RTS_CFG.h`
 //! `cfg_MIN_MOVE_DISTANCE_FOR_CLOAK`, and whenever it takes a scout order. It does not roll while an enemy hit it
 //! within the last second (Roots: three seconds). The chance is `EASY_`, `MEDIUM_` or `HARD_AI_CLOAK_PERCENT` by the
 //! seat's level; then the craft engages its cloak as on any order: the research, the energy and the recloak wait
@@ -33,16 +34,28 @@ use crate::orders::Job;
 impl Sim {
     /// The craft that took the move `order` roll for their cloak. A queued leg is no new order in the originals.
     pub(crate) fn computer_cloaks_after_order(&mut self, order: &Order) {
-        let (Order::Move { units, to, queue: false, .. } | Order::MoveWarp { units, to, queue: false, .. }) = order else { return };
+        let (units, to, ship) = match order {
+            Order::Move { units, to, queue: false, .. } | Order::MoveWarp { units, to, queue: false, .. } => (units, *to, None),
+            Order::Follow { units, target, .. } => match self.units.get(*target) {
+                Some(ship) => (units, ship.pos, Some(self.class_radius(ship.def))),
+                None => return,
+            },
+            _ => return,
+        };
         if self.ai_levels.is_empty() {
             return;
         }
         let Some(db) = self.content.clone() else { return };
         let Some(rule) = computer_cloak(db.profile()) else { return };
         let reach = db.rules().cfg.min_move_distance_for_cloak();
-        let to = self.clamp_move_goal(*to);
+        let to = if ship.is_some() { to } else { self.clamp_move_goal(to) };
         for &id in units {
-            if self.follows_a_leader(id) || !self.units.get(id).is_some_and(|u| u.target.is_some() && farther(u.pos, to, reach)) {
+            let goes = self.units.get(id).is_some_and(|u| match ship {
+                // Its first point is set later in the tick.
+                Some(radius) => matches!(self.scripted.job(id), Some(Job::Follow { .. })) && farther(u.pos, to, reach + radius + self.class_radius(u.def)),
+                None => u.target.is_some() && farther(u.pos, to, reach),
+            });
+            if self.follows_a_leader(id) || !goes {
                 continue;
             }
             self.roll_computer_cloak(&db, rule, id);

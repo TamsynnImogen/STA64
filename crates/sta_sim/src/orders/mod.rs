@@ -173,7 +173,8 @@ pub enum Job {
     TacticalAttack,
     A1Scout(A1Scout),
     /// Appended: see [`follow`](self::follow). `offset`: its place beside the ship. `warp`: it may warp on its way there.
-    Follow { target: EntityId, offset: Vec3, warp: bool },
+    /// `rest`: where the ship was when the follower could get no nearer; it waits until the ship has moved from there.
+    Follow { target: EntityId, offset: Vec3, warp: bool, rest: Option<Vec3> },
 }
 
 /// Active process modes queried by mission scripts (Armada I and II).
@@ -260,6 +261,19 @@ impl Scripted {
             process.replace_target(old, new);
         }
     }
+    /// Whoever goes to or follows `old` goes on with `new`, which takes its place.
+    pub(crate) fn replace_goal(&mut self, old: EntityId, new: EntityId) {
+        for (_, job) in self.rows.iter_mut() {
+            if let Job::Follow { target, .. } = job && *target == old {
+                *target = new;
+            }
+        }
+        for (_, toward) in self.toward.iter_mut() {
+            if toward.object == old {
+                toward.object = new;
+            }
+        }
+    }
     /// The guard `id` goes on with another ward, at the offset it has.
     fn set_ward(&mut self, id: EntityId, next: EntityId) {
         if let Some(Job::Guard { ward, .. }) = self.rows.get_mut(id) {
@@ -325,13 +339,15 @@ impl Scripted {
     pub(crate) fn from_rows(rows: Vec<(EntityId, Job)>) -> Option<Scripted> {
         // A scout's explored cells ascend and its radius is a sane size (a
         // forged huge one would stall the destination search).
+        let near = |at: &Vec3| [at.x, at.y, at.z].iter().all(|c| c.abs() <= Fixed::from_int(1_000_000));
         let sane = |j: &Job| match j {
             Job::Scout { radius, explored, .. } => {
                 *radius > Fixed::ZERO && *radius <= Fixed::from_int(1_000_000) && explored.windows(2).all(|w| w[0] < w[1])
             }
             Job::A1Scout(job) => job.valid(),
             // A forged far one would overflow the station's place.
-            Job::Guard { offset, .. } | Job::Follow { offset, .. } => [offset.x, offset.y, offset.z].iter().all(|c| c.abs() <= Fixed::from_int(1_000_000)),
+            Job::Guard { offset, .. } => near(offset),
+            Job::Follow { offset, rest, .. } => near(offset) && rest.as_ref().is_none_or(near),
             _ => true,
         };
         if !rows.iter().all(|(_, j)| sane(j)) {
@@ -408,11 +424,15 @@ impl Scripted {
                     h.u64(ward.0 as u64);
                     v3(h, offset);
                 }
-                Job::Follow { target, offset, warp } => {
+                Job::Follow { target, offset, warp, rest } => {
                     h.u64(12);
                     h.u64(target.0 as u64);
                     v3(h, offset);
                     h.u64(u64::from(*warp));
+                    h.u64(u64::from(rest.is_some()));
+                    if let Some(at) = rest {
+                        v3(h, at);
+                    }
                 }
             }
         }
@@ -643,7 +663,7 @@ impl Sim {
                 for &id in &ids {
                     let offset = self.follow_offset(id, *target);
                     self.set_target(id, None);
-                    self.scripted.rows.insert(id, Job::Follow { target: *target, offset, warp: *warp });
+                    self.scripted.rows.insert(id, Job::Follow { target: *target, offset, warp: *warp, rest: None });
                 }
             }
             _ => return false,
@@ -771,7 +791,7 @@ impl Sim {
         if ids.is_empty() && self.scripted.toward.is_empty() { return; }
         let Some(db) = self.content.clone() else { return };
         self.step_toward();
-        let circling = self.settle_follow_places(&db);
+        let unplaced = self.settle_follow_places(&db);
         let armada_one = db.profile() == sta_content::Profile::Sta1Classic;
         let (players, rel, unlike) = (self.players.clone(), self.relations.clone(), self.enemy_of_all.clone());
         let dip = crate::relations::Diplomacy::new(&players, &rel).with_unlike(&unlike);
@@ -918,7 +938,7 @@ impl Sim {
                     let seen = seats.then(|| visibility.iter().find(|(p, _)| *p == owner).map_or(&[][..], |(_, ids)| ids.as_slice()));
                     self.step_guard(id, ward, offset, &db, dip, seen);
                 }
-                Job::Follow { target, .. } => self.step_follow(id, target, circling.contains(&id), &db),
+                Job::Follow { target, .. } => self.step_follow(id, target, &unplaced, &db),
                 Job::A1Scout(job) => {
                     let job = self.step_a1_scout(id, pos, owner, has_target, job);
                     self.scripted.rows.insert(id, Job::A1Scout(job));

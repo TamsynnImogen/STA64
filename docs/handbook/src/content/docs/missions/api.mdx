@@ -373,11 +373,14 @@ from their executables. Several names say less than the call does:
   the object is, not to where it was at the call. At a station or anything else
   that stands still the unit stops and the order is over; a wormhole takes it
   through. A ship is followed until the unit gets another order or the ship is
-  lost, whether it cloaks, warps, changes owner or takes a wormhole (the
-  follower does not enter it), and `GetCurrentCommand` keeps answering go. Test
+  lost, whether it cloaks, warps, changes owner or takes a wormhole. The
+  follower does not enter that wormhole after it, but takes a wormhole pair
+  that makes its way shorter where its team may travel through wormholes
+  (`player.useWormholes`). All the while `GetCurrentCommand` keeps answering go. Test
   the distance to find out whether a follower has caught up: the unit is never
   idle. Several units that follow one ship get a place each beside it. Armada I's
-  `Goto` still goes to where the object was.
+  `Goto` still goes to where the object was, and so does a go command under the
+  Native profile.
 - The trailing integer of Armada I `Goto`, `Stop` and `Attack` is never read.
 - `CraftCannotDie(h, true)` in the Armada II family: the hull never falls below
   a tenth of its maximum, whatever takes it down. Timed effects do not switch

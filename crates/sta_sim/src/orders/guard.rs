@@ -160,7 +160,7 @@ impl Sim {
     /// The live craft or station that goes on under the log entry of `ward`, however many swaps
     /// later: the oldest one, should several live. Only the Fleet Operations games keep these links
     /// ([`crate::view::RefitRecord`]).
-    fn ward_successor(&self, ward: EntityId) -> Option<EntityId> {
+    pub(super) fn ward_successor(&self, ward: EntityId) -> Option<EntityId> {
         let mut line = vec![ward];
         // Ascending ids, and a result is younger than its source, so one pass follows the whole line.
         for row in self.fleet_ops4.rules.refit_log.values() {

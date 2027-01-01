@@ -9,4 +9,5 @@
 ## Follow-ups
 
 - [ ] Armada I: whether a script's go command toward an object follows it is not read; STA64 flies to where the object was when the call was made.
+- [ ] Whether a go command toward a ship goes on with the ship that replaces it (rank-up, a new owner's class, replacement weapon) is not read; STA64 treats it as a guard's ward.
 - [ ] A queued go toward an object (`giveOrder(Order.Go, object, true)`) is a point, where the object is at the call. What the loader's engine does with a queued object is not read.

@@ -15,6 +15,16 @@ pub(super) struct ScoutCaution {
     pub(super) persons_avoid_harmful_nebulae: bool,
 }
 
+/// Whether a script's go command toward an object goes to wherever the object is ([`super::follow`]); else it is a move
+/// to where the object was when it was given.
+pub(super) fn goes_after_objects(profile: Profile) -> bool {
+    match profile {
+        Profile::Native => false,      // ours
+        Profile::Sta1Classic => false, // ?
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true, // S
+    }
+}
+
 impl ScoutCaution {
     pub(super) fn of(profile: Profile) -> Self {
         let minds = match profile {

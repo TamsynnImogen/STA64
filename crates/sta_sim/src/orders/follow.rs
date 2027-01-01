@@ -5,7 +5,10 @@
 //! gone or dying. At a station, or at anything that is no craft, it stops once the gap between the two bounding
 //! spheres is below its `tooCloseToTurn`. Behind a ship it never stops by itself, and its command stays "go".
 //! Neither a cloak, a new owner, a warp nor a wormhole ends it: the craft goes on to wherever the ship is. A
-//! wormhole as the object is flown into, which ends the order on the far side. Armada I was not read.
+//! wormhole as the object is flown into, which ends the order on the far side. Where its team may travel through
+//! wormholes, it takes a pair that makes the way shorter, as on the way to a point, and goes on from the far side
+//! ([`Sim::gate_on_the_way`]). Armada I was not read: there, and under the Native profile, the command is a move to
+//! where the object was ([`super::rules::goes_after_objects`]).
 //!
 //! - **Things that stand still** are flown to by an ordinary move ([`Sim::go_to_object`]), with everything that
 //!   holds for one; [`Toward`] remembers the object, to go after it if it is moved and to stop at it or when it
@@ -18,6 +21,9 @@
 //!     from, or the next one free, in rings of eight ([`Sim::settle_follow_places`]).
 //!   - Followers of followers count as one convoy with the ship at its head, and no two in it share a place.
 //!     Who is nearer the head, then who is older, keeps the place.
+//!   - Beside a ship at rest, a place has room between the solids that stop a craft, and outside black holes.
+//!     Where no place has, the follower stays where it is once it is among them. One that the stuck-order watch
+//!     stops there waits until the ship has moved on, so that it does not fly to and fro in a pocket.
 //!   - Ships that follow each other in a circle have no head. Each only closes up to the one it follows.
 
 use std::collections::BTreeMap;
@@ -28,11 +34,12 @@ use sta_core::{EntityId, Fixed, Vec3};
 
 use super::guard::{OFFSET_RADII, PLANNING_DISTANCE};
 use super::Job;
-use crate::avoid::object_centre;
+use crate::avoid::{Obstacle, object_centre};
 use crate::combat::ordnance_motion::{difference, direction, length};
 use crate::command::Order;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind};
+use crate::spatial::push_from_shape;
 use crate::Sim;
 
 /// Two places of a convoy are at least the two radii times this apart, 1.125: less than
@@ -46,6 +53,15 @@ const RINGS: i32 = 4;
 pub(crate) struct Toward {
     pub(crate) object: EntityId,
     pub(crate) at: Vec3,
+}
+
+/// The followers without a place of their own this tick.
+#[derive(Default)]
+pub(super) struct Unplaced {
+    /// They follow in a circle, or somebody who does.
+    circling: Vec<EntityId>,
+    /// No place beside their ship has room.
+    pub(super) crowded: Vec<EntityId>,
 }
 
 /// How a go command toward an object is carried out.
@@ -81,6 +97,13 @@ impl Sim {
 
     /// How a go command of `units` toward `object` is carried out.
     pub(crate) fn go_to_object(&self, units: &[EntityId], object: EntityId, warp: bool) -> Go {
+        let point = |to: Vec3| {
+            let units = units.to_vec();
+            Go::Move(if warp { Order::MoveWarp { units, to, queue: false, mode: None } } else { Order::Move { units, to, queue: false, mode: None } })
+        };
+        if !self.goes_after_objects() {
+            return self.units.get(object).map_or(Go::Nowhere, |o| point(o.pos));
+        }
         let Some(o) = self.goal_object(object) else { return Go::Nowhere };
         if units == [object] {
             // The craft is where it is sent.
@@ -89,13 +112,16 @@ impl Sim {
         if o.kind == EntityKind::Craft && !o.mobile_station {
             return Go::Follow;
         }
-        let (units, to) = (units.to_vec(), o.pos);
-        Go::Move(if warp { Order::MoveWarp { units, to, queue: false, mode: None } } else { Order::Move { units, to, queue: false, mode: None } })
+        point(o.pos)
+    }
+
+    fn goes_after_objects(&self) -> bool {
+        self.content.as_deref().is_some_and(|db| super::rules::goes_after_objects(db.profile()))
     }
 
     /// Those of `units` that took the move [`Go::Move`] remember that it was made to `object`.
     pub(crate) fn remember_object_of_move(&mut self, units: &[EntityId], object: EntityId) {
-        let Some(at) = self.units.get(object).map(|o| o.pos) else { return };
+        let Some(at) = self.units.get(object).map(|o| o.pos).filter(|_| self.goes_after_objects()) else { return };
         for &id in units {
             let flies = self.units.get(id).is_some_and(|u| u.target.is_some()) && self.on_move_alone(id);
             if flies {
@@ -148,9 +174,54 @@ impl Sim {
         self.leave_group(id);
     }
 
-    /// `object` left the world: whoever went to it or followed it stops now, so that none is saved with an
-    /// object that is gone.
+    /// The object `old` goes on as `new`: whoever goes to it or follows it does so too.
+    pub(crate) fn replace_follow_goal(&mut self, old: EntityId, new: EntityId) {
+        self.scripted.replace_goal(old, new);
+        self.wormhole_transit.replace_goal(old, new);
+    }
+
+    /// The follower `id` goes on after `ship` from where it is, or stays when the ship is gone.
+    pub(crate) fn follow_on(&mut self, id: EntityId, ship: EntityId) {
+        self.set_target(id, None);
+        if ship != id && self.goal_object(ship).is_some() {
+            let offset = self.follow_offset(id, ship);
+            self.scripted.rows.insert(id, Job::Follow { target: ship, offset, warp: false, rest: None });
+        }
+    }
+
+    /// The stuck-order watch stops `id`: a follower near its ship waits until that has moved.
+    pub(crate) fn rest_follower(&mut self, id: EntityId) {
+        let Some(&Job::Follow { target, .. }) = self.scripted.job(id) else { return };
+        let (Some(u), Some(w)) = (self.units.get(id), self.units.get(target)) else { return };
+        let at = w.pos;
+        if length(difference(u.pos, at)) <= Fixed::from_int(PLANNING_DISTANCE)
+            && let Some(Job::Follow { rest, .. }) = self.scripted.rows.get_mut(id)
+        {
+            *rest = Some(at);
+        }
+    }
+
+    /// `object` left the world: whoever went to it or followed it goes on with the one that takes its place, as a
+    /// guard does ([`super::guard`]), or stops now, so that none is saved with an object that is gone.
     pub(crate) fn end_follows_of(&mut self, object: EntityId) {
+        if self.scripted.is_empty() && self.wormhole_transit.is_empty() {
+            return;
+        }
+        if let Some(next) = self.ward_successor(object) {
+            self.replace_follow_goal(object, next);
+            // A craft cannot follow itself.
+            if matches!(self.scripted.job(next), Some(Job::Follow { target, .. }) if *target == next) {
+                self.end_follow(next);
+            }
+            return;
+        }
+        for id in self.wormhole_transit.going_after(object) {
+            let flies_there = self.wormhole_transit.pending.contains_key(&id);
+            self.wormhole_transit.drop_post(id);
+            if flies_there {
+                self.end_follow(id);
+            }
+        }
         let toward = self.scripted.toward.iter().filter(|(_, t)| t.object == object).map(|(id, _)| id);
         let followers = self.scripted.rows.iter().filter(|(_, job)| matches!(job, Job::Follow { target, .. } if *target == object)).map(|(id, _)| id);
         for id in toward.chain(followers).collect::<Vec<_>>() {
@@ -170,6 +241,24 @@ impl Sim {
         places(side, self.follow_step(u, w)).next().unwrap_or(Vec3::ZERO)
     }
 
+    /// Forget the rest of the followers whose ship has moved on. Returns the ones that still rest.
+    fn resting_followers(&mut self) -> Vec<EntityId> {
+        let rows: Vec<(EntityId, EntityId, Vec3)> = self.scripted.rows.iter().filter_map(|(id, job)| match job {
+            Job::Follow { target, rest: Some(at), .. } => Some((id, *target, *at)),
+            _ => None,
+        }).collect();
+        rows.into_iter().filter_map(|(id, ship, at)| {
+            let (u, w) = (self.units.get(id)?, self.units.get(ship)?);
+            if length(difference(w.pos, at)) <= self.follow_step(u, w) {
+                return Some(id);
+            }
+            if let Some(Job::Follow { rest, .. }) = self.scripted.rows.get_mut(id) {
+                *rest = None;
+            }
+            None
+        }).collect()
+    }
+
     /// The followers with the ship each goes after and its place there, ascending.
     fn followers(&self) -> Vec<(EntityId, EntityId, Vec3)> {
         self.scripted.rows.iter().filter_map(|(id, job)| match job {
@@ -178,13 +267,13 @@ impl Sim {
         }).collect()
     }
 
-    /// Give every follower whose place is taken the next free one (module docs). Returns the ones that follow in a
-    /// circle, or somebody who does.
-    pub(super) fn settle_follow_places(&mut self, db: &ContentDb) -> Vec<EntityId> {
+    /// Give every follower whose place is taken the next free one (module docs).
+    pub(super) fn settle_follow_places(&mut self, db: &ContentDb) -> Unplaced {
         let rows = self.followers();
         if rows.is_empty() {
-            return Vec::new();
+            return Unplaced::default();
         }
+        let resting = self.resting_followers();
         let ahead: BTreeMap<EntityId, EntityId> = rows.iter().map(|&(id, target, _)| (id, target)).collect();
         // How many ships there are from `id` to the head, and the head.
         let to_head = |id: EntityId| {
@@ -197,19 +286,29 @@ impl Sim {
             }
             Some((steps, at))
         };
-        let mut circling = Vec::new();
+        let mut unplaced = Unplaced::default();
         let mut order = Vec::new();
         for &(id, target, offset) in &rows {
             match to_head(id) {
                 Some((steps, head)) => order.push((steps, id, head, target, offset)),
-                None => circling.push(id),
+                None => unplaced.circling.push(id),
             }
         }
         order.sort_unstable_by_key(|row| (row.0, row.1));
         let obstacles = self.follower_obstacles().map(|(_, obstacles)| obstacles).unwrap_or_default();
-        // Who of each convoy is or will be where, by head.
+        // What stops a craft, and the black holes the planner keeps it out of.
+        let solids: Vec<Obstacle> = self.obstacles().into_iter().chain(self.black_hole_navigation()).collect();
+        // Who of each convoy is or will be where, by head. Those that rest stay where they are.
         let mut convoys: BTreeMap<EntityId, Vec<(EntityId, Vec3, Fixed)>> = BTreeMap::new();
+        for &(_, id, head, ..) in order.iter().filter(|row| resting.binary_search(&row.1).is_ok()) {
+            let (Some(u), Some(h)) = (self.units.get(id), self.units.get(head)) else { continue };
+            convoys.entry(head).or_insert_with(|| vec![(head, object_centre(db, h), self.class_radius(h.def))])
+                .push((id, object_centre(db, u), self.class_radius(u.def)));
+        }
         for (_, id, head, target, offset) in order {
+            if resting.binary_search(&id).is_ok() {
+                continue;
+            }
             let (Some(u), Some(w)) = (self.units.get(id), self.goal_object(target)) else { continue };
             let Some(h) = self.units.get(head) else { continue };
             let convoy = convoys.entry(head).or_insert_with(|| vec![(head, object_centre(db, h), self.class_radius(h.def))]);
@@ -219,35 +318,50 @@ impl Sim {
             let in_way = |at: Vec3| convoy.iter().any(|c| length(difference(c.1, at)) < (c.2 + radius) * APART);
             // A parked craft, a station or a planet counts only beside a ship at rest: the others pass by.
             let parked_at = |at: Vec3| self.leader_idle(head) && crate::avoid::goal::stands_on(&obstacles, at, radius, |o| o == id || ahead.contains_key(&o));
+            // Likewise the solids, which a ship under way leaves behind.
+            let room = self.body_radius(u.def) + Fixed::from_int(crate::avoid::MARGIN) - Fixed::ONE;
+            let in_solid = |at: Vec3| h.target.is_none() && solids.iter().any(|o| {
+                o.bars_goals_of(id, None) && o.near(at, room) && push_from_shape(at, room, &o.shape()) != (Fixed::ZERO, Fixed::ZERO)
+            });
             let outside = |at: Vec3| self.bounds.is_some_and(|(lo, hi)| at.x < lo.x || at.x > hi.x || at.z < lo.z || at.z > hi.z);
             let free = |offset: &Vec3| {
                 let at = place(*offset);
-                !in_way(at) && !parked_at(at) && !outside(at)
+                !in_way(at) && !parked_at(at) && !in_solid(at) && !outside(at)
             };
             let step = self.follow_step(u, w);
-            let chosen = if free(&offset) { offset } else { places(offset, step).find(free).unwrap_or(offset) };
-            let at = place(chosen);
+            let found = if free(&offset) { Some(offset) } else { places(offset, step).find(free) };
+            let chosen = found.unwrap_or(offset);
+            let here = object_centre(db, u);
+            let crowded = found.is_none() && length(difference(here, from)) <= step * Fixed::from_int(RINGS);
+            if crowded {
+                unplaced.crowded.push(id);
+            }
+            let at = if crowded { here } else { place(chosen) };
             convoy.push((id, at, radius));
             if chosen != offset && let Some(Job::Follow { offset, .. }) = self.scripted.rows.get_mut(id) {
                 *offset = chosen;
             }
         }
-        circling
+        unplaced
     }
 
-    /// One tick of a craft that follows the ship `target` (module docs). `circling`: in a circle of followers.
-    pub(super) fn step_follow(&mut self, id: EntityId, target: EntityId, circling: bool, db: &ContentDb) {
+    /// One tick of a craft that follows the ship `target` (module docs).
+    pub(super) fn step_follow(&mut self, id: EntityId, target: EntityId, unplaced: &Unplaced, db: &ContentDb) {
         let Some(w) = self.goal_object(target).cloned() else {
             self.end_follow(id);
             return;
         };
-        let (Some(u), Some(&Job::Follow { offset, warp, .. })) = (self.units.get(id).cloned(), self.scripted.job(id)) else { return };
+        let (Some(u), Some(&Job::Follow { offset, warp, rest, .. })) = (self.units.get(id).cloned(), self.scripted.job(id)) else { return };
         if self.wormhole_transit.in_transit(id) {
+            return;
+        }
+        if rest.is_some() || unplaced.crowded.contains(&id) {
+            self.set_target(id, None);
             return;
         }
         let (u_at, w_at) = (object_centre(db, &u), object_centre(db, &w));
         let slack = self.class_radius(u.def) + crate::kinematics::arrive_distance();
-        if circling {
+        if unplaced.circling.contains(&id) {
             let step = self.follow_step(&u, &w);
             let d = difference(u_at, w_at);
             let len = length(d);
@@ -261,6 +375,11 @@ impl Sim {
         let place = Vec3 { x: w_at.x + offset.x, y: w_at.y + offset.y, z: w_at.z + offset.z };
         let off = length(difference(u_at, place));
         if off > Fixed::from_int(PLANNING_DISTANCE) {
+            // A warp move is not routed through gates either.
+            if !warp && let Some(gate) = self.gate_on_the_way(db, &u, w.pos) {
+                self.follow_through(id, target, gate);
+                return;
+            }
             self.set_target(id, Some(self.clamp_move_goal(place)));
             return;
         }

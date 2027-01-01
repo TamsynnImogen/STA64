@@ -954,6 +954,7 @@ impl Sim {
             self.scripted.remove(id);
             self.approach_warp.remove(id);
         }
+        self.rest_follower(id);
         if let Some(u) = self.units.get_mut(id) {
             u.target = None;
         }

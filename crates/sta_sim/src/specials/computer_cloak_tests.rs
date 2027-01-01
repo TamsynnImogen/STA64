@@ -84,6 +84,26 @@ fn a_warp_move_rolls_and_a_queued_leg_does_not() {
     }
 }
 
+/// A script's go command after a ship rolls as a move does, by the gap between the two bounding spheres.
+#[test]
+fn a_go_command_after_a_ship_rolls_by_the_distance_to_it() {
+    for profile in Profile::ALL {
+        let rule = FAMILY.contains(&profile);
+        for (control, gap, cloaks) in [(hard(), 1010, rule), (hard(), 990, false), (Control::Human, 1010, false)] {
+            let mut sim = sim_of(profile, control);
+            let c = put(&mut sim, "fx_cloaker", 1, v(0, 0));
+            let radius = |sim: &Sim, id| sim.class_radius(sim.unit(id).unwrap().def);
+            let lead = put(&mut sim, "fx_frigate", 1, v(0, 0));
+            let radii = radius(&sim, c) + radius(&sim, lead);
+            // Armada I and Native move to the ship's middle, which is farther off than the gap.
+            sim.units.get_mut(lead).unwrap().pos.x = Fixed::from_int(gap) + radii;
+            let go = CommandKind::ScriptOrder(Order::Follow { units: vec![c], target: lead, warp: false });
+            run(&mut sim, &[Command { player: PlayerId(1), seq: 0, kind: go }], 1);
+            assert_eq!(sim.specials.cloak_state(c).is_some(), cloaks, "{profile:?} {gap}");
+        }
+    }
+}
+
 /// A craft an enemy hit within the last second (Roots: three) does not roll.
 #[test]
 fn a_craft_under_fire_does_not_cloak_for_its_move() {

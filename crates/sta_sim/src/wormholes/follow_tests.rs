@@ -60,3 +60,67 @@ fn a_follower_goes_after_a_ship_that_took_a_gate() {
         assert!(apart < 600.0, "{profile:?}: {apart} away");
     }
 }
+
+/// Where its team may travel, a follower takes the pair that makes its way shorter, here the only way there is, and
+/// goes on from the far side.
+#[test]
+fn a_follower_whose_team_may_travel_takes_a_gate_pair_to_a_walled_off_ship() {
+    use sta_content::{Region, RegionKind, RegionShape};
+    for profile in A2_FAMILY {
+        for travel in [true, false] {
+            let d = db_of(profile, false);
+            let (mut sim, lead, id) = world_of(&d, &[NEAR, FAR], &[]);
+            let half = Fixed::from_int(30_000);
+            let (min, max) = (Vec3 { x: -half, y: Fixed::ZERO, z: Fixed::from_int(2500) }, Vec3 { x: half, y: Fixed::ZERO, z: Fixed::from_int(3000) });
+            sim.regions = vec![Region { kind: RegionKind::AsteroidField, odf: "fx_rocks".into(), shape: RegionShape::Box { min, max } }];
+            sim.units.get_mut(lead).unwrap().pos = v(5600, 5600);
+            script(&mut sim, crate::command::WormholeEdit::Travel(PlayerId(1), travel));
+            sim.step(&[go(vec![id], lead)]);
+            let through = step_through(&mut sim, HZ * 120);
+            let apart = super::super::flat_distance(sim.unit(lead).unwrap().pos, sim.unit(id).unwrap().pos).to_f32();
+            assert_eq!(through, if travel { vec![id] } else { Vec::new() }, "{profile:?}");
+            assert_eq!(apart < 600.0, travel, "{profile:?}: {apart} away");
+            assert!(follows(&sim, id), "{profile:?}: the command stays");
+        }
+    }
+}
+
+/// On its way to the gate: the ship comes back to this side, is lost, or is exchanged; the gate is lost.
+#[test]
+fn a_follower_on_its_way_to_a_gate_keeps_to_its_ship() {
+    use super::super::transit::Post;
+    for profile in A2_FAMILY {
+        let d = db_of(profile, false);
+        let start = || {
+            let (mut sim, lead, id) = world_of(&d, &[(3000, 0), (9000, 9000)], &[]);
+            sim.units.get_mut(lead).unwrap().pos = v(9500, 9000);
+            script(&mut sim, crate::command::WormholeEdit::Travel(PlayerId(1), true));
+            sim.step(&[go(vec![id], lead)]);
+            step_through(&mut sim, HZ);
+            assert_eq!(sim.wormhole_transit.pending.get(&id).and_then(|p| p.post), Some(Post::Go(lead)), "{profile:?}");
+            (sim, lead, id)
+        };
+        let (mut sim, lead, id) = start();
+        sim.units.get_mut(lead).unwrap().pos = v(-1000, 0);
+        assert!(step_through(&mut sim, HZ * 60).is_empty() && follows(&sim, id), "{profile:?}: back on this side");
+        at_rest_apart(&sim, &[lead, id]);
+
+        let (mut sim, lead, id) = start();
+        sim.despawn_removed(lead);
+        assert!(step_through(&mut sim, HZ * 60).is_empty() && sim.scripted.is_empty(), "{profile:?}: lost");
+        at_rest_apart(&sim, &[id]);
+
+        let (mut sim, lead, id) = start();
+        let class = d.key("fx_destroyer").or_else(|| d.key("fx_frigate")).unwrap();
+        let new = sim.promote_vessel(&d, lead, class).unwrap();
+        assert_eq!(step_through(&mut sim, HZ * 90), [id], "{profile:?}");
+        assert!(matches!(sim.scripted.job(id), Some(Job::Follow { target, .. }) if *target == new), "{profile:?}: exchanged");
+
+        let (mut sim, _, id) = start();
+        let mut loaded = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&d))).unwrap();
+        assert_eq!(sim.digest(), loaded.digest());
+        sim.despawn_removed(label_id(&sim, "G0"));
+        assert!(step_through(&mut sim, HZ).is_empty() && follows(&sim, id), "{profile:?}: it goes on overland");
+        assert_eq!(step_through(&mut loaded, HZ * 90), [id], "{profile:?}: a loaded one goes through");
+    }
+}
