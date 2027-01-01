@@ -20,6 +20,31 @@ pub struct MapNebulae {
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MapRegion(pub u32);
 
+/// What the pointer finds a nebula by and what its tooltip says: on the entity that draws a map nebula, and on a
+/// nebula made in the match.
+#[derive(Component, Clone, Debug)]
+pub struct NebulaPick {
+    /// The model's box.
+    pub bounds: crate::render::overlays::ModelBounds,
+    /// The class's `unitName`, else its class label.
+    pub class_name: String,
+    /// The class's `tooltip` and `verboseTooltip` keys.
+    pub tooltip: Option<String>,
+    pub verbose: Option<String>,
+}
+
+impl NebulaPick {
+    pub fn new(def: &sta_content::UnitDef, bounds: crate::render::overlays::ModelBounds) -> Self {
+        let key = |k: &str| def.raw.quoted(k).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
+        Self {
+            bounds,
+            class_name: crate::shared::craft_names::unit_name(def).unwrap_or(&def.class.0).to_owned(),
+            tooltip: key("tooltip"),
+            verbose: key("verboseTooltip"),
+        }
+    }
+}
+
 /// The map region of a nebula or asteroid-field object (`kind`) at `(x, z)` (game space) of class `odf`:
 /// the first of `regions` not yet `taken` of that kind and class standing there (both come from the one
 /// map object).

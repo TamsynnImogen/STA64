@@ -257,6 +257,7 @@ impl Plugin for HudPlugin {
             .init_resource::<HudPointer>()
             .init_resource::<crate::ui::cursor::WantedCursor>()
             .init_resource::<crate::shared::selection::HoveredUnit>()
+            .init_resource::<crate::shared::selection::HoveredNebula>()
             .init_resource::<stock::StockState>()
             .init_resource::<crate::input::input_map::SpecialControls>()
             .init_resource::<crate::input::input_map::OrderControls>()

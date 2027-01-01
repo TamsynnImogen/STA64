@@ -15,7 +15,9 @@ use crate::render::units::SelectRadius;
 use crate::sim_link::{SimEntity, SimLink};
 use crate::ui::hud::{HudFeed, HudPointer};
 
-use crate::shared::selection::HoveredUnit;
+use crate::shared::selection::{HoveredNebula, HoveredUnit};
+use crate::render::fog_objects::{OutOfSight, SightGate};
+use crate::render::stock::nebula::NebulaPick;
 
 /// What the hover rule reads of an object: its sim id, size, place and (when the model is replaced by a
 /// symbol) its icon.
@@ -59,6 +61,44 @@ pub fn follows_original_pick(content: Option<&sta_content::ContentDb>) -> bool {
     content.is_some_and(|c| c.profile().is_armada2())
 }
 
+/// The nebulae the pointer can rest on. They are apart from the objects: a nebula has a tooltip and nothing else.
+#[derive(bevy::ecs::system::SystemParam)]
+#[allow(clippy::type_complexity)]
+pub struct Nebulae<'w, 's> {
+    hovered: Option<ResMut<'w, HoveredNebula>>,
+    clouds: Query<'w, 's, (Entity, &'static NebulaPick, &'static GlobalTransform, Option<&'static SimEntity>, Option<&'static ChildOf>)>,
+    gates: Query<'w, 's, (&'static Visibility, Has<OutOfSight>), With<SightGate>>,
+}
+
+impl Nebulae<'_, '_> {
+    /// The nebula under the pointer: the original's pick among the nebulae the viewer has in sight.
+    fn pick(&self, aim: &AimState, link: &SimLink, feed: &HudFeed) -> Option<Entity> {
+        let right = aim.clip_from_world.row(0).truncate().normalize_or_zero();
+        let mut found = Vec::new();
+        let mut entities = Vec::new();
+        for (entity, nebula, gt, sim, parent) in &self.clouds {
+            // One made in the match is a unit of the sim; one of the map is under the gate that hides it.
+            let seen = match sim {
+                Some(id) => eligible(link, feed, id.0),
+                None => parent.and_then(|p| self.gates.get(p.parent()).ok()).is_none_or(|(v, out)| *v != Visibility::Hidden && !out),
+            };
+            if !seen {
+                continue;
+            }
+            let at = gt.translation();
+            let Some(centre) = aim.project(at) else { continue };
+            let radius = (nebula.bounds.max - nebula.bounds.min).length() * 0.5;
+            let radius = aim.project(at + right * radius).map_or(0.0, |p| p.distance(centre));
+            let rect = project_bounds(nebula.bounds, gt.to_matrix(), aim.clip_from_world, aim.size)
+                .map_or_else(|| Rect::from_center_half_size(centre, Vec2::splat(radius)), |(r, _)| r);
+            let id = EntityId(entities.len() as u32);
+            entities.push(entity);
+            found.push(Candidate { id, centre, radius, rect, speed: 0.0, nebula: true });
+        }
+        pick(&found, aim.cursor, canvas_unit(aim.size)).and_then(|id| entities.get(id.0 as usize).copied())
+    }
+}
+
 /// Track the current map hover without changing selection or issuing orders. Where the content follows the
 /// original's rule the pick is that rule (nearest projected centre, accepted within a radius or inside the
 /// speed-scaled box, held for a moment on a fast mover over empty space); elsewhere it is the pick by ray as
@@ -75,6 +115,7 @@ pub fn track(
     units: Targetable,
     rule_units: HoverUnits,
     mut sticky: Local<Sticky>,
+    mut nebulae: Nebulae,
     mut hovered: ResMut<HoveredUnit>,
 ) {
     let aim = aim.and_then(|a| a.0);
@@ -101,6 +142,18 @@ pub fn track(
     };
     if hovered.0 != next {
         hovered.0 = next;
+    }
+    // Only where no object is: a ship in or behind a nebula keeps the pointer.
+    let nebula = next.is_none().then(|| {
+        let (link, feed) = (link.as_deref()?, feed.as_deref()?);
+        let aim = aim.filter(|_| !over_hud && !covered)?;
+        let shown = feed.content.as_deref().is_some_and(|c| super::rules::nebula_tooltips(c.profile()));
+        shown.then(|| nebulae.pick(&aim, link, feed)).flatten()
+    }).flatten();
+    if let Some(mut found) = nebulae.hovered.take()
+        && found.0 != nebula
+    {
+        found.0 = nebula;
     }
 }
 
@@ -149,9 +202,12 @@ fn candidates(aim: &AimState, link: &SimLink, feed: &HudFeed, units: &HoverUnits
         let radius_px = aim.project(centre_world + right * radius).map_or(0.0, |p| p.distance(centre));
         let rect = project_bounds(model, gt.to_matrix(), aim.clip_from_world, aim.size)
             .map_or_else(|| Rect::from_center_half_size(centre, Vec2::splat(radius_px)), |(r, _)| r);
+        // A nebula made in the match is no object to click either ([`Nebulae`]).
         let class = link.curr().unit(id).zip(feed.content.as_deref()).and_then(|(u, db)| db.unit(u.def)).map(|d| d.class.0.as_str());
-        let nebula = class == Some("nebula_obj");
-        out.push(Candidate { id, centre, radius: radius_px, rect, speed, nebula });
+        if class == Some("nebula_obj") {
+            continue;
+        }
+        out.push(Candidate { id, centre, radius: radius_px, rect, speed, nebula: false });
     }
     out
 }

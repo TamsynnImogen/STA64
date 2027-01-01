@@ -877,14 +877,28 @@ fn on_out(ev: On<PointerLeave>, mut hover: ResMut<TipHover>) {
     }
 }
 
-/// The unit under the pointer, for the tooltip box when no interface element has one: what its tooltip
+/// What of the map the pointer rests on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TipTarget {
+    Unit(sta_sim::EntityId),
+    /// A nebula, by the entity that draws it.
+    Nebula(Entity),
+}
+
+impl From<sta_sim::EntityId> for TipTarget {
+    fn from(id: sta_sim::EntityId) -> Self {
+        Self::Unit(id)
+    }
+}
+
+/// The unit or nebula under the pointer, for the tooltip box when no interface element has one: what its tooltip
 /// is made of and how long the pointer has rested on it. Under the Armada II stock look it composes
 /// the original's short and verbose texts ([`tooltip_text`](super::hud::stock::tooltip_text)) and
 /// follows the stock delays; every other look shows the name the selection card uses, at once (the Fleet
 /// Operations hooks build this text themselves; it is not read).
 #[derive(Resource, Default, Debug, Clone, PartialEq)]
 pub struct UnitTip {
-    pub target: Option<sta_sim::EntityId>,
+    pub target: Option<TipTarget>,
     /// The plain look's one line (STA64's own choice of name).
     pub plain: String,
     /// What the stock look composes from.
@@ -897,7 +911,7 @@ pub struct UnitTip {
 
 impl UnitTip {
     /// One step of the hover clock: a new target (or none) restarts it, the same target adds `dt`.
-    pub fn step(&mut self, next: Option<(sta_sim::EntityId, String, super::hud::stock::tooltip_text::WorldTipParts)>, dt: f32) {
+    pub fn step(&mut self, next: Option<(TipTarget, String, super::hud::stock::tooltip_text::WorldTipParts)>, dt: f32) {
         match next {
             Some((id, plain, parts)) if self.target == Some(id) => {
                 self.rest += dt.max(0.0);
@@ -921,9 +935,14 @@ impl UnitTip {
     /// verbose text from the verbose delay; else the plain name, at once.
     pub fn text(&self, stock: bool, delays: &TipDelays, look: super::hud::stock::tooltip_text::Lookup) -> Option<String> {
         use super::hud::stock::tooltip_text::{world_short, world_verbose};
-        self.target?;
+        let target = self.target?;
         if !stock {
-            return Some(self.plain.clone()).filter(|t| !t.is_empty());
+            // A nebula has no name of its own: its text is the short one.
+            let plain = match target {
+                TipTarget::Unit(_) => self.plain.clone(),
+                TipTarget::Nebula(_) => world_short(&self.parts, look),
+            };
+            return Some(plain).filter(|t| !t.is_empty());
         }
         let text = if self.rest >= delays.verbose {
             world_verbose(&self.parts, look)
@@ -952,8 +971,11 @@ fn world_parts(feed: &crate::ui::hud::model::HudFeed, u: &UnitView) -> super::hu
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn unit_tip(
     hover: Option<Res<crate::shared::selection::HoveredUnit>>,
+    nebula: Option<Res<crate::shared::selection::HoveredNebula>>,
+    nebulae: Query<&crate::render::stock::nebula::NebulaPick>,
     feed: Option<Res<crate::ui::hud::model::HudFeed>>,
     time: Option<Res<Time<Real>>>,
     mut tip: ResMut<UnitTip>,
@@ -976,7 +998,18 @@ fn unit_tip(
         let shown = u.flags.contains(sta_sim::view::UnitFlags::SELECTABLE)
             && !u.flags.contains(sta_sim::view::UnitFlags::DYING)
             && feed.view.visible_to(feed.player).iter().any(|v| v.id == id);
-        shown.then(|| (id, feed.name(u), world_parts(&feed, u)))
+        shown.then(|| (TipTarget::Unit(id), feed.name(u), world_parts(&feed, u)))
+    }).or_else(|| {
+        let entity = nebula?.0?;
+        let n = nebulae.get(entity).ok()?;
+        let parts = super::hud::stock::tooltip_text::WorldTipParts {
+            craft: false,
+            name: None,
+            class_name: n.class_name.clone(),
+            tooltip: n.tooltip.clone(),
+            verbose: n.verbose.clone(),
+        };
+        Some((TipTarget::Nebula(entity), String::new(), parts))
     });
     let dt = time.map_or(0.0, |t| t.delta_secs());
     if next.is_some() || tip.target.is_some() {
@@ -1071,7 +1104,8 @@ fn draw_tip(
                     Some(text)
                 })
                 .filter(|text| !text.is_empty()),
-            None => unit.as_deref().and_then(|u| u.text(unit_texts, delays, &look)),
+            // A nebula's texts are the same in every game that shows them, the Fleet Operations ones included.
+            None => unit.as_deref().and_then(|u| u.text(unit_texts || stock && matches!(u.target, Some(TipTarget::Nebula(_))), delays, &look)),
         };
         (shown, underline)
     };
@@ -1271,7 +1305,7 @@ mod tests {
 
     /// A hovered unit whose plain tooltip line is `name`.
     fn unit_tip_named(name: &str) -> UnitTip {
-        UnitTip { target: Some(sta_sim::EntityId(1)), plain: name.to_owned(), ..default() }
+        UnitTip { target: Some(sta_sim::EntityId(1).into()), plain: name.to_owned(), ..default() }
     }
 
     fn texts(app: &mut App) -> Vec<String> {
@@ -1853,7 +1887,7 @@ mod tests {
         app.update();
         let e = app.world_mut().spawn(Tooltip::new("").verbose("GUI_DETAILS")).id();
         *app.world_mut().resource_mut::<UnitTip>() = UnitTip {
-            target: Some(sta_sim::EntityId(1)),
+            target: Some(sta_sim::EntityId(1).into()),
             plain: "USS Test".into(),
             ..default()
         };

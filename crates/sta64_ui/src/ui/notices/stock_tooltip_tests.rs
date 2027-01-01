@@ -218,7 +218,7 @@ fn the_fleet_operations_look_takes_the_stock_box() {
     assert_eq!(frame_drawn(&mut app).0, Display::Flex);
     app.insert_resource(TooltipMode::Pointer);
     *app.world_mut().resource_mut::<TipHover>() = TipHover::default();
-    app.world_mut().insert_resource(UnitTip { target: Some(sta_sim::EntityId(1)), plain: "Plain".into(), parts: parts(), rest: 0.0 });
+    app.world_mut().insert_resource(UnitTip { target: Some(sta_sim::EntityId(1).into()), plain: "Plain".into(), parts: parts(), rest: 0.0 });
     app.update();
     assert_eq!((words(&mut app), node(&mut app).display), ("Plain".to_owned(), Display::Flex));
     // Without a stock HUD on screen the plain box shows, opaque.
@@ -241,7 +241,7 @@ fn the_armada_ii_look_without_the_stock_font_rule_changes_nothing() {
     app.update();
     assert_eq!(*app.world().resource::<TipDelays>(), TipDelays::STOCK);
     // A unit under the pointer: the plain name at once, not the composed text.
-    app.world_mut().insert_resource(UnitTip { target: Some(sta_sim::EntityId(1)), plain: "Plain".into(), parts: parts(), rest: 0.0 });
+    app.world_mut().insert_resource(UnitTip { target: Some(sta_sim::EntityId(1).into()), plain: "Plain".into(), parts: parts(), rest: 0.0 });
     app.update();
     let words = app.world_mut().query_filtered::<&SpriteText, With<TipText>>().single(app.world()).unwrap().text.clone();
     assert_eq!(words, "Plain");
@@ -358,15 +358,15 @@ fn the_world_clock_resets_on_a_new_target_and_not_on_movement_within_it() {
     let look = |k: &str| k.to_owned();
     let id = |n| sta_sim::EntityId(n);
     let mut tip = UnitTip::default();
-    tip.step(Some((id(1), "N".into(), parts())), 0.1);
+    tip.step(Some((id(1).into(), "N".into(), parts())), 0.1);
     assert_eq!(tip.rest, 0.0, "the first frame of a hover starts at zero");
     assert_eq!(tip.text(true, &d, &look), None);
-    tip.step(Some((id(1), "N".into(), parts())), 0.5);
+    tip.step(Some((id(1).into(), "N".into(), parts())), 0.5);
     assert_eq!(tip.text(true, &d, &look).as_deref(), Some("N - C"));
-    tip.step(Some((id(1), "N".into(), parts())), 2.6);
+    tip.step(Some((id(1).into(), "N".into(), parts())), 2.6);
     assert_eq!(tip.text(true, &d, &look), Some("N - T:\nVT".to_owned()));
     // Another unit restarts both steps.
-    tip.step(Some((id(2), "M".into(), parts())), 0.1);
+    tip.step(Some((id(2).into(), "M".into(), parts())), 0.1);
     assert_eq!(tip.text(true, &d, &look), None);
     // Leaving the unit clears the tooltip.
     tip.step(None, 0.1);
@@ -379,7 +379,7 @@ fn a_world_target_without_verbose_text_keeps_its_short_text_and_other_looks_show
     let d = TipDelays { short: 0.5, verbose: 3.0 };
     let look = |k: &str| k.to_owned();
     let bare = WorldTipParts { tooltip: None, verbose: None, ..parts() };
-    let mut tip = UnitTip { target: Some(sta_sim::EntityId(3)), plain: "Plain".into(), parts: bare, rest: 9.0 };
+    let mut tip = UnitTip { target: Some(sta_sim::EntityId(3).into()), plain: "Plain".into(), parts: bare, rest: 9.0 };
     assert_eq!(tip.text(true, &d, &look).as_deref(), Some("N - C"));
     tip.rest = 0.0;
     assert_eq!(tip.text(false, &d, &look).as_deref(), Some("Plain"));
@@ -987,7 +987,7 @@ fn off_shows_no_tooltip_of_an_element_or_a_unit() {
     assert_eq!(frame_text(&app), None);
     // The unit under the pointer has none either.
     *app.world_mut().resource_mut::<TipHover>() = TipHover::default();
-    *app.world_mut().resource_mut::<UnitTip>() = UnitTip { target: Some(sta_sim::EntityId(7)), plain: "Unit".into(), parts: parts(), rest: 10.0 };
+    *app.world_mut().resource_mut::<UnitTip>() = UnitTip { target: Some(sta_sim::EntityId(7).into()), plain: "Unit".into(), parts: parts(), rest: 10.0 };
     app.update();
     assert_eq!(node(&mut app).display, Display::None);
     // Back on: the unit's tooltip shows.
@@ -1103,5 +1103,51 @@ fn gpu_frame_of_the_framed_mode_with_the_installed_sheet() {
     if let Ok(dir) = std::env::var("STA64_UI_CAPTURE_DIR") {
         std::fs::create_dir_all(&dir).unwrap();
         rgba.save(std::path::Path::new(&dir).join("tooltip-frame-a2-800x600.png")).unwrap();
+    }
+}
+
+/// A hovered nebula reads the game's tooltip under both stock looks: the class's text (its name without one) after
+/// the short delay, the longer form after the verbose one, and no craft name.
+#[test]
+fn a_hovered_nebula_follows_the_delays_and_keys_in_both_stock_looks() {
+    use crate::shared::selection::{HoveredNebula, HoveredUnit};
+    for (tooltip, verbose, short, long) in [
+        (None, None, "Invented Haze", "Invented Haze"),
+        (Some("A haze"), Some("It hides."), "A haze", "A haze:\nIt hides."),
+    ] {
+        let mut app = stock_rig();
+        app.init_resource::<HoveredUnit>().init_resource::<crate::ui::hud::model::HudFeed>();
+        let cloud = crate::render::stock::nebula::NebulaPick {
+            bounds: crate::render::overlays::ModelBounds::fallback(1.0),
+            class_name: "Invented Haze".into(),
+            tooltip: tooltip.map(str::to_owned),
+            verbose: verbose.map(str::to_owned),
+        };
+        let cloud = app.world_mut().spawn(cloud).id();
+        app.insert_resource(HoveredNebula(Some(cloud)));
+        app.update();
+        assert_eq!(node(&mut app).display, Display::None, "before the delay");
+        app.world_mut().resource_mut::<UnitTip>().rest = TipDelays::STOCK.short;
+        app.update();
+        assert_eq!((words(&mut app).as_str(), node(&mut app).display), (short, Display::Flex));
+        app.world_mut().resource_mut::<UnitTip>().rest = TipDelays::STOCK.verbose;
+        app.update();
+        assert_eq!(words(&mut app), long);
+        app.insert_resource(HoveredNebula(None));
+        app.update();
+        assert_eq!(node(&mut app).display, Display::None);
+    }
+    // The Fleet Operations look too, whose units keep their plain name.
+    let mut app = frame_rig(UiProfile::FleetOps, crate::ui::tooltip_frame::TooltipMode::Pointer);
+    {
+        let mut fonts = app.world_mut().resource_mut::<SpriteFonts>();
+        fonts.rule = Some(FontRule::Roots);
+        fonts.fonts.insert("fontfinal4_9".into(), LoadedFont::new(authored_font(10, 14), vec![(Handle::default(), UVec2::new(256, 256))]));
+    }
+    let tip = |rest| UnitTip { target: Some(TipTarget::Nebula(Entity::PLACEHOLDER)), plain: String::new(), parts: WorldTipParts { craft: false, name: None, ..parts() }, rest };
+    for (rest, shown) in [(0.0, None), (TipDelays::STOCK.short, Some("T")), (TipDelays::STOCK.verbose, Some("T:\nVT"))] {
+        *app.world_mut().resource_mut::<UnitTip>() = tip(rest);
+        app.update();
+        assert_eq!((node(&mut app).display == Display::Flex).then(|| words(&mut app)).as_deref(), shown, "{rest}");
     }
 }
