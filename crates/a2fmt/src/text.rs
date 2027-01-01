@@ -1,5 +1,5 @@
 //! Shared helpers for the text formats (`.spr`, ODF): Latin-1 decoding, comment
-//! stripping and tokenising.
+//! stripping.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -53,51 +53,6 @@ pub fn strip_comment(line: &str, hash: bool) -> &str {
         i += 1;
     }
     line
-}
-
-/// Splits on whitespace, but keeps a parenthesised group such as `( 1, 0.5 ,1)` as one
-/// token (with its inner whitespace removed), and a double-quoted string as one token
-/// (quotes kept).
-pub fn tokens(line: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut depth = 0u32;
-    let mut quoted = false;
-    for c in line.chars() {
-        if quoted {
-            cur.push(c);
-            if c == '"' {
-                quoted = false;
-            }
-            continue;
-        }
-        match c {
-            '"' => {
-                quoted = true;
-                cur.push(c);
-            }
-            '(' => {
-                depth += 1;
-                cur.push(c);
-            }
-            ')' => {
-                depth = depth.saturating_sub(1);
-                cur.push(c);
-            }
-            c if c.is_whitespace() => {
-                if depth == 0 {
-                    if !cur.is_empty() {
-                        out.push(core::mem::take(&mut cur));
-                    }
-                }
-            }
-            c => cur.push(c),
-        }
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
 }
 
 /// Parses a float the way C's `atof` would for the inputs these files hold: an optional
@@ -206,12 +161,7 @@ mod tests {
     }
 
     #[test]
-    fn tokenising() {
-        let t = tokens("@sprite_node a b c (2, 2) (1,1,1) billboard");
-        assert_eq!(t.len(), 7);
-        assert_eq!(t[4], "(2,2)");
-        let t = tokens("names = \"USS A\" \"USS B\"");
-        assert_eq!(t, ["names", "=", "\"USS A\"", "\"USS B\""]);
+    fn a_comment_sign_inside_quotes_is_no_comment() {
         assert_eq!(strip_comment("a = \"x//y\" // c", true), "a = \"x//y\" ");
     }
 }

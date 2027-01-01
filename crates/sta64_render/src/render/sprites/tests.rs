@@ -791,7 +791,7 @@ fn table_1236_text() -> String {
             "@animation pulse\n",
             "@sprite_node blinkFlip flipdot strobe (1,1) (1,1,1) billboard\n\
              @sprite_node nanNode nanspr const (1,1) (1,1,1) billboard\n\
-             @sprite_node hotNode dot const (1,1) (1e39,0.5,0.5) billboard\n\
+             @sprite_node hotNode dot const (1,1) (1,0.5,0.5) billboard\n\
              @animation nanoff\nu_offset 2 1.0 linear\n@keyframes\n0.0 1e39\n0.5 0\n@animation pulse\n",
         )
 }
@@ -812,7 +812,12 @@ fn table_1236_swapped() -> SpriteTables {
 
 /// A sprite node of [`table_1236`] as `model_scene::spawn_sprite_node` makes it, under `parent`.
 fn spawn_node_1236(app: &mut App, node: &str, parent: Option<Entity>) -> Entity {
-    let (m, mut fx, _) = material_of(&table_1236(), node);
+    let (mut m, mut fx, _) = material_of(&table_1236(), node);
+    if node == "hotNode" {
+        // A table cannot give the overflow: a colour above 1 reads as white.
+        fx.colour[0] = f32::INFINITY;
+        m.base_color = Color::srgb(f32::INFINITY, 0.5, 0.5);
+    }
     let h = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(m);
     fx.material = h.clone();
     let mut e = app.world_mut().spawn((fx, MeshMaterial3d(h), Visibility::default()));
@@ -1515,4 +1520,15 @@ fn face_camera_skips_only_boards_that_already_face_the_camera() {
     assert_eq!(every, skipping);
     // The script moves the boards (the test would pass trivially on a constant).
     assert!(every.windows(2).filter(|w| w[0] != w[1]).count() >= 5);
+}
+
+#[test]
+fn a_sprite_node_above_its_sprite_is_reported_with_file_and_line() {
+    let table = sta_assets::a2fmt::spr::SpriteTable::load("root.spr", |name| match name {
+        "root.spr" => Some(b"sprite_table\n@include nodes.spr\n@tmaterial=additive\nglow tex 0 0 8 8\n".to_vec()),
+        "nodes.spr" => Some(b"sprite_table\n\n@sprite_node lamp glow const (1,1) (1,1,1) billboard\n".to_vec()),
+        _ => None,
+    });
+    assert_eq!(table_messages(&table), ["nodes.spr:3: @sprite_node names a sprite that is not defined above it"]);
+    assert!(table_messages(&sta_assets::a2fmt::spr::SpriteTable::parse(b"sprite_table\nglow tex 0 0 8 8\n@sprite_node lamp glow const (1,1) (1,1,1)\n")).is_empty());
 }
