@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use bevy::prelude::*;
 use sta_content::Profile::{self, *};
 use sta_content::{ContentKey, UnitDef};
 use sta_sim::EntityId;
@@ -435,7 +434,8 @@ fn a_loaded_save_shows_its_units_settled_and_forgets_the_match_it_replaces() {
     let [yard, once] = ["fx_moving_yard", "fx_moving_once"].map(|odf| {
         sim.spawn_def(db.key(odf).unwrap(), sta_sim::PlayerId(0), sta_sim::Vec3::ZERO, (sta_sim::Fixed::ZERO, sta_sim::Fixed::ONE)).unwrap()
     });
-    assert_eq!(yard, YARD, "the id a unit of the replaced match had");
+    assert_eq!([yard, once], [YARD, MINING], "the ids units of the replaced match had");
+    assert!(game.shows(RIG, 0.0).is_some());
     for _ in 0..300 {
         sta_sim::WorldSource::step(&mut sim, &[]);
     }
@@ -444,7 +444,7 @@ fn a_loaded_save_shows_its_units_settled_and_forgets_the_match_it_replaces() {
     game.0.update();
     assert!(game.0.world().resource::<AnimClock>().game_time() < 1.0);
     assert_eq!([yard, once].map(|u| game.shows(u, 0.0)), [Some(LAST); 2]);
-    assert_eq!(game.shows(MINING, 0.0), None);
+    assert_eq!(game.shows(RIG, 0.0), None, "no unit of the save has this id");
     // From here on it moves as in any match.
     game.then(5.0, true, |_| {});
     assert_eq!([game.shows(yard, 0.0), game.shows(yard, 9.0)], [Some(LAST), Some(FIRST)]);
