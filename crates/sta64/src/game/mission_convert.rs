@@ -1389,12 +1389,12 @@ mod tests {
         );
         let plan = decide_with(&root, None, Some(&data), &env()).unwrap();
         let one = |app: &mut App| {
-            app.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: None, forced: false, replace_edited: false, only: vec!["fed1".into()] });
+            app.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: None, forced: false, replace_edited: false, only: vec!["syn_one".into()] });
             finish_run(app);
         };
         // no stamp yet: the run is made and leaves none
         one(&mut app);
-        assert_eq!(*asked.lock().unwrap(), [vec!["fed1".to_owned()]]);
+        assert_eq!(*asked.lock().unwrap(), [vec!["syn_one".to_owned()]]);
         assert!(!plan.stamp_path.exists(), "a run for one mission is not a complete run");
         // a whole run writes its stamp; a run for one mission is made all the same and keeps it
         request(&mut app, &root, false);

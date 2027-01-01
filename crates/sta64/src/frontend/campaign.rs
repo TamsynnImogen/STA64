@@ -649,7 +649,8 @@ impl Ctx<'_> {
     /// The install's text for a part of the list window (the section and keys the Armada II
     /// executable asks its text table for; static), else STA64's.
     fn list_word(&self, key: &str, fallback: &str) -> String {
-        list_word(self.strings.and_then(|s| s.section_label("mission_select", key)), fallback)
+        const SECTION: &str = "mission_select";
+        list_word(self.strings.and_then(|s| if s.section_label_is_blank(SECTION, key) { Some("") } else { s.section_label(SECTION, key) }), fallback)
     }
 }
 
