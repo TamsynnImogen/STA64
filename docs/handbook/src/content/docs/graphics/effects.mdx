@@ -53,6 +53,7 @@ sources:
   - crates/sta_content/src/stock_special.rs
   - crates/sta64_render/src/render/fx/commando_fall.rs
   - crates/sta64_render/src/render/anim.rs
+  - crates/sta64_render/src/render/anim/motion.rs
   - crates/sta64_render/src/render/anim/rules.rs
   - crates/sta64_render/src/render/planet.wesl
 adr:
@@ -610,27 +611,39 @@ struck craft's `ShieldDown` model in the Roots profile when it has one, and
 otherwise the plain hit (the original games fail there). The Native profile
 compares the name exactly.
 
-A shipyard whose ODF sets `buildAnimation = 1` moves its whole model with its
-building. Without the key the model keeps still while the yard builds (the Native
-profile plays it anyway). In Armada II and Fleet Operations the model goes to its last key while
-the yard is idle and back to its first while it builds. A craft it has just built
-holds the model where it is until the craft has left the yard. Each change
-starts the play again from its own end. A starbase that sets the key does the
-same. In Armada I a shipyard rests on its first key until its first build ends,
-then goes to the last key whenever a build finishes or is cancelled, and back
-when the next one starts.
+A unit's model moves as a whole: every event plays all its tracks together, in one of
+three ways, and starts them anew even in the middle of a play. They loop, they play forward
+and hold the last key, or they play back and hold the first. What starts them in the
+original games' profiles (read from the executables, static):
 
-A ship, station or map object (a planet, a moon, a nebula) of an original game keeps its model's repeating motion (a
-turning dish, a ring, drifting clouds) still on its first key unless its ODF says otherwise:
-`animation = 2` loops every track of the model, `animation = 1` plays them once
-when the unit is finished and holds the last key, and 0, 3 or no key rests them.
-Any other value loops. A station that takes freighters (a mining or trading station, a starbase, or
-one whose ODF names a `dockingHardpoint`) loops while one is docked.
-The rocks of an asteroid field always loop. A placement ghost and a hull in its
-yard follow the key of their class. A model that is neither (an effect,
-a shot, the model viewer) loops as well, and so does everything in STA64's own
-profile. Turning that the game does itself, such as a planet's `Rotation`, goes on all the same. The same in Armada I, Armada II, Fleet Operations and Roots; read from
-the executables and measured in Armada I, Armada II and Roots.
+| Event | Armada I | Armada II, Fleet Operations, Roots |
+|---|---|---|
+| Made with `animation` 0, 3 or no key | rests on the first key | the same |
+| Made with `animation = 1` | plays forward from its creation and holds | plays forward on the match's clock and holds, so a unit made later stands on its last key at once |
+| Made with `animation = 2` or any other value | loops from its creation | loops on the match's clock |
+| Its weapon with `animateOwner = 1` fires | no such key | forward and hold, again at each shot |
+| A construction ship starts a build / its last worker is back | forward / back | the same |
+| A shipyard or starbase with `buildAnimation = 1` | back when a build starts, forward when one ends; it stands on its first key until then | back while it builds, forward while it is idle |
+| A craft docks at a shipyard for repairs / leaves | forward / back | the same, unless `repairAnimation = 0` |
+| A freighter docks at a station / leaves | loops / forward and hold (mining stations) | loops / rests on the first key (mining and trading stations, starbases) |
+| The model is still being built | holds the last key | the same |
+| A placement ghost | rests | the same |
+
+No event sets the loop of `animation = 2` going again: a yard with it stops turning when the first craft
+docks for repairs, and a station when the first freighter leaves, as in the original games.
+
+Without `buildAnimation` a yard keeps still while it builds. In Armada II and Fleet Operations a
+craft the yard has just built holds the model where it is until the craft has left. An Armada I
+sensor station never loops: `animation = 2` plays it once, as 1 does. So build a model whose
+parts should rest open so that its last key is the open pose.
+
+The rocks of an asteroid field always loop. Planets, moons and nebulae follow their own `animation`
+key; turning that the game does itself, such as a planet's `Rotation`, goes on all the same.
+A wormhole generator does not move its craft's model yet.
+
+A model that is no unit (an effect, a shot, the model viewer) and everything in STA64's own
+profile plays its tracks one by one: a repeating track loops, one that ends away from where it
+starts plays forward and back on its event.
 
 ### Shot and object lights
 

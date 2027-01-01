@@ -1,29 +1,30 @@
 //! Model animation by event (RND-18).
 //!
-//! A SOD animation channel is a step flipbook of evenly spaced keys over a period,
-//! and the file says nothing about when it should run: node names are the modeller's
-//! (`Box01`, `Door03`) and the ODFs name no tracks. What the file does say is whether
-//! the track is a *cycle*. A rotating dish, a pulsing light or a drifting field ends
-//! one step short of where it began, so looping it is seamless; a bay door or a build
-//! arm ends far from its first key (open, extended) and looping it snaps it shut and
-//! open again nonstop. So the rule is data-driven and the same in Armada, Armada II,
-//! Fleet Operations and every mod: a channel whose last key is far from its first
-//! (against its own key-to-key step) is an *event* track; the rest are *ambient*.
+//! A SOD animation channel is a step flipbook of evenly spaced keys over a period, and the file says nothing about when
+//! it should run: node names are the modeller's (`Box01`, `Door03`) and the ODFs name no tracks.
 //!
-//! Ambient tracks keep looping in [`model_scene::animate`] on a model without a sim unit and in STA64's own profile.
-//! On a unit of an original game they rest on their first key unless the unit's `animation` key or one of the
-//! events below plays them (`rules::idle_tracks_rest`). An event track rests on
-//! its first key (shut) and plays once forward and back (open, then close) on the sim
-//! clock when its model's unit does what the unit's own data says it can do (RND-21):
+//! **Units, map objects and pictures of a class in an original game** move as one (`motion`): every event of a unit
+//! sets one way of playing for all tracks of its model (loop, forward and hold the last key, back and hold the first)
+//! and starts it anew. Which event plays what in which game is `rules`.
+//!
+//! **Everything else** (STA64's own profile, the model viewer, effects) plays its tracks one by one, by a rule of
+//! STA64's own. What the file does say is whether a track is a *cycle*. A rotating dish, a pulsing light or a drifting
+//! field ends one step short of where it began, so looping it is seamless; a bay door or a build arm ends far from its
+//! first key (open, extended) and looping it snaps it shut and open again nonstop. So a channel whose last key is far
+//! from its first (against its own key-to-key step) is an *event* track; the rest are *ambient*.
+//!
+//! Ambient tracks loop ([`model_scene::animate`]) unless an [`AmbientGate`] holds them back. An event track rests on its
+//! first key (shut) and plays once forward and back (open, then close) on the sim clock when its model's unit does what
+//! the unit's own data says it can do (RND-21):
 //!
 //! - a unit that **builds** (`build.list`, the ODF's build items) plays on
-//!   [`SimEvent::BuildStarted`] and [`SimEvent::Built`]: bay doors, build arms;
+//!   [`SimEvent::BuildStarted`] and [`SimEvent::Built`]: bay doors, build arms. A construction ship's stay open until
+//!   every worker is home (`ConstructionBays`);
 //! - a unit that is **armed** and builds nothing (`hardpoints`, the ODF's weapon
 //!   slots) plays on [`SimEvent::Fired`] of its own: turrets, platform weapons, special
 //!   weapons such as hyper artillery;
-//! - a model **without a sim unit** (the model viewer, a map-view ship, an effect
-//!   model) has nothing to wait for and plays on its own, then rests a period
-//!   ([`Trigger::Idle`]; the rest is ours, nothing in the model says it);
+//! - a model **without a sim unit** (the model viewer, an effect model) has nothing to wait for and plays on its own,
+//!   then rests a period ([`Trigger::Idle`]; the rest is ours, nothing in the model says it);
 //! - a unit that neither builds nor fires and takes deposits (class `mining`,
 //!   `p_mining`, `starbase`, or an ODF `dockingHardpoint`) plays while a freighter is docked at it
 //!   ([`Trigger::Dock`], the view's `UnitFlags::DOCKED`): looped while docked, at rest
@@ -31,38 +32,13 @@
 //! - any other unit that neither builds nor fires has no event that says when
 //!   ([`Trigger::None`]); the track rests.
 //!
-//! What the original engine does, per trigger (read from the executable, static; the
-//! triggers are a rig starting a build, a worker bee's return, a dock at a transfer station
-//! or a shipyard, and a weapon's shot): every one sets the owner's animation flags and
-//! restarts its clock. Flag 1 loops, flag 2 plays forward once and holds the last key, flag 4 plays
-//! backwards once and holds the first key. A rig sets 2 when the build starts and 4 once the
-//! last worker bee is back: **workers at work** is the construction hold already done
-//! by `ConstructionBays` (open from the start of the build until every worker is
-//! home). A freighter docking at a transfer station sets 1 on the station (loop) and
-//! its leaving disables the station's animation (rest). A craft docking at a shipyard
-//! sets 2 and its leaving 4 when the ODF's `repairAnimation` is not 0. A weapon with `animateOwner = 1` sets 2
-//! on its owner at every shot (what [`Trigger::Fire`] approximates by "armed", since
-//! the weapon key is not in the content database yet). **Deploy** has no trigger of its
-//! own in the engine: a unit that deploys either builds (the rig above) or is armed
-//! (`bor_dodeca_relay*` plays on its own weapon); wormhole objects (`wtranwrp`) are
-//! animated by the generator that opens and closes them, not by a unit's own state.
-//!
-//! A shipyard whose ODF sets `buildAnimation` drives its whole model by its building instead (read from the
-//! executables, static; [`YardPlayback`]): Armada II and Fleet Operations set flag 4 (back to the first key) while it
-//! builds, keep the flag they have while a craft they built is still leaving through their build output, and set
-//! flag 2 (forward to the last key) otherwise, each update and only on a change, so an idle yard stands open and
-//! building outranks the repair dock. A starbase runs the shipyard's update, so one that sets the key does the same.
-//! Each change restarts the play: forward from the first key, or back from the last. Armada I sets the same two flags
-//! on events only, 4 when a build starts and 2 when one finishes or is cancelled, so its yard rests shut until its
-//! first build ends. A yard without the key never moves with its building (same grade).
-//!
-//! A unit a replacement weapon with `replacementAnimate` made (Fleet Operations hooks; read from the hooks, static) plays
-//! its tracks once when it appears ([`PlayOnArrival`]).
+//! A shipyard whose ODF sets `buildAnimation` drives its whole model by its building instead ([`YardPlayback`]).
 //!
 //! The choice is read from the unit's content, never from a model or track name.
+mod motion;
 mod rules;
 
-use self::rules::YardMotion;
+pub use self::motion::{ModelMotions, Motion, WithModel};
 use crate::clock::AnimClock;
 use crate::render::model_scene::NodeAnim;
 #[cfg(test)]
@@ -122,7 +98,7 @@ impl AnimMode {
 /// What a unit's content says it can do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Caps {
-    /// `build.list` is not empty, and the unit is no yard that keeps still (`rules::yard_rests_without_the_key`).
+    /// `build.list` is not empty.
     pub builds: bool,
     /// Has a weapon whose shots animate its owner (see [`owner_animates`]).
     pub armed: bool,
@@ -148,8 +124,7 @@ pub fn owner_animates(w: &sta_content::WeaponDef, profile: sta_content::Profile)
 impl Caps {
     pub fn of(def: &sta_content::UnitDef, db: &sta_content::ContentDb) -> Caps {
         Caps {
-            builds: !def.build.list.is_empty()
-                && (def.animates_builds(db.profile()) || !rules::yard_rests_without_the_key(db.profile(), &def.class.0)),
+            builds: !def.build.list.is_empty(),
             armed: def.hardpoints.iter().any(|h| db.weapon(h.weapon.key).is_some_and(|w| owner_animates(w, db.profile()))),
             drop_off: matches!(def.class.0.as_str(), "mining" | "p_mining" | "starbase") || def.raw.str("dockingHardpoint").is_some(),
             transfer: matches!(def.class.0.as_str(), "mining" | "p_mining") || def.raw.str("dockingHardpoint").is_some(),
@@ -215,20 +190,6 @@ pub fn classify(keys: &Keys) -> TrackKind {
     }
 }
 
-#[cfg(test)]
-fn key_len(k: &Keys) -> usize {
-    match k {
-        Keys::Matrix(k) => k.len(),
-        Keys::Scale(k) => k.len(),
-    }
-}
-
-#[cfg(test)]
-fn ratio(keys: &Keys) -> f32 {
-    let (path, span) = path_span(keys);
-    if path > 0.0 { span / path } else { 0.0 }
-}
-
 /// An event track on a model: rests on its first key until its owner's event.
 #[derive(Component)]
 pub struct EventAnim {
@@ -247,7 +208,6 @@ pub struct EventAnim {
     assigned: bool,
     /// Wall-clock time an idle track may play again.
     idle_from: f64,
-    repair: Option<RepairPlayback>,
     yard: Option<YardPlayback>,
 }
 
@@ -262,7 +222,6 @@ impl EventAnim {
             trigger: Trigger::Build,
             assigned: false,
             idle_from: 0.0,
-            repair: None,
             yard: None,
         }
     }
@@ -322,19 +281,9 @@ pub fn triggers(event: &SimEvent) -> Option<(sta_sim::EntityId, Trigger)> {
     }
 }
 
-/// Units that play their event tracks once when their model is first drawn (`replacementAnimate`).
+/// Units whose models play forward once as they appear (`replacementAnimate`, the Fleet Operations games).
 #[derive(Resource, Debug, Default)]
 pub struct PlayOnArrival(pub std::collections::BTreeSet<sta_sim::EntityId>);
-
-/// Start the arrival play of a fresh track. One whose shots or builds play it plays as it does then; one that would rest
-/// plays forward once and holds, the engine's own play.
-fn play_arrival(a: &mut EventAnim, now: f64) {
-    match a.trigger {
-        Trigger::Build | Trigger::Fire => a.started = Some(now),
-        Trigger::None | Trigger::Dock => a.trigger = Trigger::Once,
-        Trigger::Loop | Trigger::Once | Trigger::Idle => {}
-    }
-}
 
 /// Gives each new event track its trigger from its unit's content. A track whose root has
 /// no sim entity is idle; one whose unit's definition is not known (no content loaded)
@@ -344,10 +293,7 @@ pub fn assign_triggers(
     content: Option<Res<crate::sim_link::ContentRes>>,
     roots: Query<&crate::sim_link::SimEntity>,
     mut fresh: Query<&mut EventAnim>,
-    arrivals: Option<ResMut<PlayOnArrival>>,
-    clock: Res<AnimClock>,
 ) {
-    let mut arrived = std::collections::BTreeSet::new();
     for mut a in &mut fresh {
         if a.assigned {
             continue;
@@ -359,8 +305,7 @@ pub fn assign_triggers(
                 let def = link.curr().unit(id).and_then(|u| c.0.unit(u.def));
                 match def {
                     Some(d) => {
-                        a.repair = d.animates_repair(c.0.profile()).then(RepairPlayback::default);
-                        a.yard = d.animates_builds(c.0.profile()).then(|| YardPlayback::new(c.0.profile()));
+                        a.yard = d.animates_builds(c.0.profile()).then(YardPlayback::default);
                         Some(Caps::of(d, &c.0))
                     }
                     None => continue,
@@ -370,15 +315,6 @@ pub fn assign_triggers(
         };
         a.trigger = trigger_for(caps);
         a.assigned = true;
-        if let Some(id) = unit.filter(|id| arrivals.as_ref().is_some_and(|on| on.0.contains(id))) {
-            play_arrival(&mut a, clock.now());
-            arrived.insert(id);
-        }
-    }
-    if let Some(mut arrivals) = arrivals
-        && !arrivals.0.is_empty()
-    {
-        arrivals.0.retain(|id| !arrived.contains(id) && link.curr().unit(*id).is_some());
     }
 }
 
@@ -477,58 +413,8 @@ pub enum AmbientGate {
     Docked(Option<f64>),
     /// Plays forward once from the moment the unit is complete, then holds the last key.
     Once(Option<f64>),
-    /// Shipyard repair flags apply to the whole authored animation.
-    Repair { playback: RepairPlayback, mode: AnimMode, started: Option<f64>, rests: bool },
     /// A shipyard's `buildAnimation`: the whole model follows its building.
     Yard(YardPlayback),
-    /// Rests on its first key: nothing in the unit's content plays it (`rules::idle_tracks_rest`).
-    Rest,
-}
-
-/// A shipyard's `buildAnimation` playback (see the module notes): which end the model goes to, from what the view says
-/// of its building.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct YardPlayback {
-    playback: RepairPlayback,
-    motion: YardMotion,
-    building: bool,
-    /// A build has ended since the yard was made.
-    ended: bool,
-    /// The flag the yard holds: `Some(true)` forward to the last key (2), `Some(false)` back to the first (4).
-    flag: Option<bool>,
-}
-
-impl YardPlayback {
-    pub fn new(profile: sta_content::Profile) -> Self {
-        YardPlayback { playback: RepairPlayback::default(), motion: YardMotion::of(profile), building: false, ended: false, flag: None }
-    }
-
-    /// Whether the model goes to its last key (flag 2) rather than its first (flag 4, or no flag yet). `launching`:
-    /// a craft the yard built is still leaving through its build output, which holds the flag the yard has.
-    pub fn open(&mut self, building: bool, launching: bool) -> bool {
-        if self.building && !building {
-            self.ended = true;
-        }
-        self.building = building;
-        match self.motion {
-            YardMotion::AfterFirstBuild => !building && self.ended,
-            YardMotion::WhileIdle => !building,
-            YardMotion::HeldByLaunch => {
-                if building {
-                    self.flag = Some(false);
-                } else if !launching {
-                    self.flag = Some(true);
-                }
-                self.flag == Some(true)
-            }
-        }
-    }
-
-    fn pose(&mut self, track: &NodeAnim, now: f64, building: bool, launching: bool) -> Transform {
-        let open = self.open(building, launching);
-        let pose = if self.motion == YardMotion::HeldByLaunch { self.playback.restarting_pose(track, now, open) } else { self.playback.pose(track, now, open) };
-        pose.unwrap_or_else(|| track.pose_at(0.0))
-    }
 }
 
 /// Whether the view shows `id` building: its production head has started.
@@ -536,41 +422,25 @@ fn unit_building(link: &crate::sim_link::SimLink, id: sta_sim::EntityId) -> bool
     link.production().iter().any(|row| row.builder == id && row.jobs.first().is_some_and(|j| j.started))
 }
 
+/// A shipyard's `buildAnimation` in STA64's own profile: the model stands open while the yard does not build and shut
+/// while it does. A change moves on from the pose the model has.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct RepairPlayback {
+pub struct YardPlayback {
     from: f32,
     since: Option<f64>,
     open: bool,
 }
 
-impl RepairPlayback {
-    fn pose(&mut self, track: &NodeAnim, now: f64, docked: bool) -> Option<Transform> {
-        self.pose_from(track, now, docked, false)
-    }
-
-    /// As [`Self::pose`], but a change of direction restarts the play from its own end (forward from the first key,
-    /// back from the last), as the engine's trigger does.
-    fn restarting_pose(&mut self, track: &NodeAnim, now: f64, open: bool) -> Option<Transform> {
-        self.pose_from(track, now, open, true)
-    }
-
-    fn pose_from(&mut self, track: &NodeAnim, now: f64, docked: bool, restart: bool) -> Option<Transform> {
-        let mut fraction = self.since.map_or(0.0, |since| {
+impl YardPlayback {
+    fn pose(&mut self, track: &NodeAnim, now: f64, building: bool) -> Transform {
+        let fraction = self.since.map_or(0.0, |since| {
             let step = (now - since).max(0.0) as f32 / track.period;
             (self.from + if self.open { step } else { -step }).clamp(0.0, 1.0)
         });
-        if docked != self.open {
-            self.open = docked;
-            self.from = if !restart { fraction } else if docked { 0.0 } else { 1.0 };
-            fraction = self.from;
-            self.since = Some(now);
+        if self.open == building {
+            *self = YardPlayback { from: fraction, since: Some(now), open: !building };
         }
-        self.since?;
-        if !docked && fraction <= 0.0 {
-            self.since = None;
-            fraction = 0.0;
-        }
-        Some(track.pose_at(fraction))
+        track.pose_at(fraction)
     }
 }
 
@@ -587,38 +457,40 @@ fn unit_docked(link: &crate::sim_link::SimLink, id: sta_sim::EntityId) -> bool {
 #[derive(Component)]
 pub struct GateChecked;
 
-/// What the unit's `animation` key and class make of its ambient tracks (the engine animates every
-/// track of the model alike; this is the part that differs from looping all the time):
-/// a drop-off whose key is off rests until docked, any unit with key 1 plays once. Key 2
-/// keeps looping. Any other unit with the key off rests where `rests` says so (`rules::idle_tracks_rest`) and
-/// loops otherwise.
-pub fn ambient_gate(mode: AnimMode, transfer: bool, rests: bool) -> Option<AmbientGate> {
+/// What the unit's `animation` key and class make of its ambient tracks in STA64's own profile: a drop-off whose key
+/// is off rests until docked, any unit with key 1 plays once. Any other keeps looping.
+pub fn ambient_gate(mode: AnimMode, transfer: bool) -> Option<AmbientGate> {
     match (mode, transfer) {
         (AnimMode::Once, _) => Some(AmbientGate::Once(None)),
         (AnimMode::Off, true) => Some(AmbientGate::Docked(None)),
-        (AnimMode::Off, false) if rests => Some(AmbientGate::Rest),
         _ => None,
     }
 }
 
 /// On the root of a model that is not itself the entity of a sim unit: a map object the sim does not hold (a nebula), the
 /// pivot a planet, a moon, a black hole or a nebula turns on, or a picture of a class (a placement ghost, a hull in its
-/// yard, a disguise). What the object's own `animation` key and class make of
-/// its repeating tracks; no event plays them. Without it such a model loops (the model viewer, effects).
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+/// yard, a disguise). Its tracks play as the object's own `animation` key and class say; no event plays them. Without it
+/// such a model loops (the model viewer, effects).
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
 pub struct SceneryTracks {
+    class: String,
+    key: Option<i64>,
     mode: AnimMode,
-    rests: bool,
 }
 
 impl SceneryTracks {
-    pub fn of(profile: sta_content::Profile, def: &sta_content::UnitDef) -> Self {
-        SceneryTracks { mode: AnimMode::of(def), rests: rules::idle_tracks_rest(profile, &def.class.0) }
+    pub fn of(def: &sta_content::UnitDef) -> Self {
+        SceneryTracks { class: def.class.0.clone(), key: def.raw.i64("animation"), mode: AnimMode::of(def) }
+    }
+
+    /// How an original game plays the tracks of such a model made at `now`.
+    fn motion(&self, profile: sta_content::Profile, now: f64) -> Option<Motion> {
+        Motion::of(profile, &self.class, self.key, now)
     }
 }
 
 /// Ambient tracks not yet looked at.
-type UngatedAmbient = (With<NodeAnim>, Without<EventAnim>, Without<GateChecked>);
+type UngatedAmbient = (With<NodeAnim>, Without<EventAnim>, Without<GateChecked>, Without<WithModel>);
 
 /// Gives each ambient track its gate once its unit's definition is known.
 pub fn assign_gates(
@@ -636,7 +508,7 @@ pub fn assign_gates(
             // No sim unit: scenery by its own class, anything else (the model viewer, effects) loops.
             let mut ec = commands.entity(e);
             ec.try_insert(GateChecked);
-            if let Some(gate) = scenery.get(node.root).ok().and_then(|s| ambient_gate(s.mode, false, s.rests)) {
+            if let Some(gate) = scenery.get(node.root).ok().and_then(|s| ambient_gate(s.mode, false)) {
                 ec.try_insert(gate);
             }
             continue;
@@ -644,26 +516,13 @@ pub fn assign_gates(
         let Some(c) = content.as_deref() else { continue };
         let Some(def) = link.curr().unit(id).and_then(|u| c.0.unit(u.def)) else { continue };
         let caps = Caps::of(def, &c.0);
-        let rests = rules::idle_tracks_rest(c.0.profile(), &def.class.0);
         let mut ec = commands.entity(e);
         ec.try_insert(GateChecked);
         if def.animates_builds(c.0.profile()) {
-            ec.try_insert(AmbientGate::Yard(YardPlayback::new(c.0.profile())));
-        } else if def.animates_repair(c.0.profile()) {
-            ec.try_insert(AmbientGate::Repair { playback: RepairPlayback::default(), mode: caps.mode, started: None, rests });
-        } else if let Some(g) = ambient_gate(caps.mode, caps.transfer || rules::docks_freighters(c.0.profile(), &def.class.0), rests) {
+            ec.try_insert(AmbientGate::Yard(YardPlayback::default()));
+        } else if let Some(g) = ambient_gate(caps.mode, caps.transfer) {
             ec.try_insert(g);
         }
-    }
-}
-
-/// The pose of a repair yard's repeating track while no craft plays it: by the yard's `animation` key, and with the
-/// key off at rest on the first key where the game rests idle tracks (`rests`).
-fn repair_idle_pose(track: &NodeAnim, mode: AnimMode, rests: bool, now: f64, started: Option<f64>) -> Transform {
-    match mode {
-        AnimMode::Once => once_pose(track, started.map(|s| (now - s) as f32)),
-        AnimMode::Off if rests => track.pose_at(0.0),
-        AnimMode::Off | AnimMode::Loop => track.loop_at(now as f32),
     }
 }
 
@@ -697,16 +556,10 @@ pub fn play_gated(
                 let start = start.or_else(|| id.is_none_or(|id| complete(&link, id)).then_some(now));
                 (AmbientGate::Once(start), once_pose(track, start.map(|s| (now - s) as f32)))
             }
-            AmbientGate::Repair { mut playback, mode, started, rests } => {
-                let started = started.or_else(|| (mode == AnimMode::Once && id.is_some_and(|id| complete(&link, id))).then_some(now));
-                let pose = playback.pose(track, now, id.is_some_and(|id| unit_docked(&link, id))).unwrap_or_else(|| repair_idle_pose(track, mode, rests, now, started));
-                (AmbientGate::Repair { playback, mode, started, rests }, pose)
-            }
             AmbientGate::Yard(mut yard) => {
-                let pose = yard.pose(track, now, id.is_some_and(|id| unit_building(&link, id)), id.is_some_and(|id| unit_launching(&link, id)));
+                let pose = yard.pose(track, now, id.is_some_and(|id| unit_building(&link, id)));
                 (AmbientGate::Yard(yard), pose)
             }
-            AmbientGate::Rest => (AmbientGate::Rest, track.pose_at(0.0)),
         };
         if *gate != next {
             *gate = next;
@@ -776,16 +629,9 @@ pub fn play_events(clock: Res<AnimClock>,
     let now = clock.now();
     for (mut a, mut tf) in &mut q {
         let owner = roots.get(a.root).ok().map(|id| id.0);
-        let EventAnim { repair, yard, track, .. } = &mut *a;
+        let EventAnim { yard, track, .. } = &mut *a;
         if let Some(yard) = yard {
-            let (building, launching) = owner.zip(link.as_deref()).map_or((false, false), |(id, l)| (unit_building(l, id), unit_launching(l, id)));
-            let pose = yard.pose(track, now, building, launching);
-            if *tf != pose { *tf = pose; }
-            continue;
-        }
-        if let Some(repair) = repair
-            && let Some(pose) = repair.pose(track, now, owner.is_some_and(|id| link.as_deref().is_some_and(|l| unit_docked(l, id))))
-        {
+            let pose = yard.pose(track, now, owner.zip(link.as_deref()).is_some_and(|(id, l)| unit_building(l, id)));
             if *tf != pose { *tf = pose; }
             continue;
         }
@@ -849,11 +695,21 @@ fn construction_pose(a: &mut EventAnim, now: f64, held: bool) -> (Transform, boo
     }
 }
 
+/// The systems that move an original game's units and pictures, each model as one.
+pub fn whole_models() -> impl IntoScheduleConfigs<bevy::ecs::system::ScheduleSystem, ()> {
+    (motion::follow_units, motion::adopt_tracks, motion::pose_models).chain()
+}
+
 pub fn add_systems(app: &mut App) {
     use crate::app::GameSet;
-    app.add_message::<SimMsg>().add_systems(
+    app.add_message::<SimMsg>().init_resource::<ModelMotions>().add_systems(
         Update,
-        (assign_triggers, assign_gates, play_idle, start_events, track_docks, play_gated, play_events)
+        (
+            // An original game's units and pictures, whole models ...
+            whole_models(),
+            // ... and what is left, track by track.
+            (assign_triggers, assign_gates, play_idle, start_events, track_docks, play_gated, play_events).chain(),
+        )
             .chain()
             .after(crate::render::fx::specials::ConstructionSet)
             .in_set(GameSet::Interpolate)
@@ -912,98 +768,18 @@ mod tests {
         }
     }
 
+    /// STA64's own yard with `buildAnimation` stands open while idle and moves on from the pose it has.
     #[test]
-    fn shipyard_repair_opens_once_holds_and_closes() {
+    fn a_native_build_animation_yard_moves_between_its_two_ends() {
         let door = door();
-        let mut repair = RepairPlayback::default();
-        let mut position = |second, docked| repair.pose(&door, second, docked).map(|tf| tf.translation.x);
-        assert_eq!(position(0.0, false), None);
-        assert_eq!(position(1.0, true), Some(0.0));
-        assert_eq!(position(3.0, true), Some(19.0));
-        assert_eq!(position(10.0, true), Some(19.0));
-        assert_eq!(position(11.0, false), Some(19.0));
-        assert!((8.0..=11.0).contains(&position(12.0, false).unwrap()));
-        assert_eq!(position(13.0, false), Some(0.0));
-        assert_eq!(position(14.0, false), None);
-    }
-
-    /// Sweep M3: an Armada II family yard with `buildAnimation` stands open while idle and shuts while it builds; an
-    /// Armada I yard rests shut until its first build ends.
-    #[test]
-    fn a_build_animation_yard_opens_by_its_building_per_game() {
-        for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
-            let mut yard = YardPlayback::new(profile);
-            assert_eq!([yard.open(false, false), yard.open(true, false), yard.open(false, false)], [true, false, true], "{profile:?}");
-        }
-        let mut yard = YardPlayback::new(sta_content::Profile::Sta1Classic);
-        assert_eq!([yard.open(false, false), yard.open(true, false), yard.open(false, false), yard.open(true, false)], [false, false, true, false]);
-    }
-
-    /// An Armada II family yard keeps the flag it has while a craft it built leaves through its build output: shut
-    /// after a build until the craft is out, then open; a yard that never had a flag stays at rest.
-    #[test]
-    fn a_build_animation_yard_holds_while_its_new_craft_leaves() {
-        for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
-            let mut yard = YardPlayback::new(profile);
-            assert!(!yard.open(false, true), "{profile:?}: no flag yet");
-            assert!(!yard.open(true, false));
-            assert!(!yard.open(false, true), "{profile:?}: held shut while the craft leaves");
-            assert!(yard.open(false, false), "{profile:?}: open once it is out");
-            assert!(yard.open(false, true), "{profile:?}: held open");
-        }
-        for profile in [sta_content::Profile::Native, sta_content::Profile::Sta1Classic] {
-            let mut yard = YardPlayback::new(profile);
-            assert!(!yard.open(true, false));
-            assert!(yard.open(false, true), "{profile:?}: no output hold, the yard opens when the build ends");
-        }
-    }
-
-    /// Each change of flag restarts the play from its own end: a yard told to shut half way through opening jumps to
-    /// the last key and plays back from there.
-    #[test]
-    fn a_build_animation_yard_restarts_its_play_on_each_change() {
-        let door = door();
-        let mut yard = YardPlayback::new(sta_content::Profile::Fo4);
-        let mut position = |second, building| yard.pose(&door, second, building, false).translation.x;
+        let mut yard = YardPlayback::default();
+        let mut position = |second, building| yard.pose(&door, second, building).translation.x;
         assert_eq!(position(0.0, false), 0.0);
         assert!((position(1.0, false) - 9.5).abs() < 0.6, "half way open");
-        assert_eq!(position(1.0, true), 19.0, "back from the last key");
-        assert!((position(2.0, true) - 9.5).abs() < 0.6);
-        assert_eq!(position(2.0, false), 0.0, "forward from the first key");
-        // Armada I and Native move on from the pose they have.
-        for profile in [sta_content::Profile::Native, sta_content::Profile::Sta1Classic] {
-            let mut yard = YardPlayback::new(profile);
-            let mut position = |second, building| yard.pose(&door, second, building, false).translation.x;
-            position(0.0, true);
-            assert_eq!(position(0.0, false), 0.0, "{profile:?}: a build ended, so even Armada I opens");
-            assert!((position(1.0, false) - 9.5).abs() < 0.6);
-            assert!((position(1.0, true) - 9.5).abs() < 0.6, "{profile:?}: no jump to the last key");
-        }
-    }
-
-    /// A starbase that sets `buildAnimation` runs the shipyard's update in the Armada II family.
-    #[test]
-    fn a_starbase_animates_its_builds_in_the_armada_two_family() {
-        let base = unit("starbase", true, "buildAnimation = 1");
-        for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
-            assert!(base.animates_builds(profile), "{profile:?}");
-        }
-        assert!(!base.animates_builds(sta_content::Profile::Sta1Classic));
-        assert!(!unit("starbase", true, "").animates_builds(sta_content::Profile::Fo4));
-    }
-
-    /// Sweep M3: the yard's model moves to the end its building asks for.
-    #[test]
-    fn a_build_animation_yard_moves_its_model_between_the_two_ends() {
-        let door = door();
-        let mut yard = YardPlayback::new(sta_content::Profile::Sta2Classic);
-        let mut position = |second, building| yard.pose(&door, second, building, false).translation.x;
-        assert_eq!(position(0.0, false), 0.0);
-        assert_eq!(position(5.0, false), 19.0);
-        assert_eq!(position(6.0, true), 19.0);
-        assert_eq!(position(9.0, true), 0.0);
-        let mut a1 = YardPlayback::new(sta_content::Profile::Sta1Classic);
-        assert_eq!(a1.pose(&door, 5.0, false, false).translation.x, 0.0);
+        assert!((position(1.0, true) - 9.5).abs() < 0.6, "no jump");
+        assert_eq!(position(6.0, true), 0.0);
+        assert_eq!(position(6.0, false), 0.0);
+        assert_eq!(position(9.0, false), 19.0);
     }
 
     #[test]
@@ -1160,40 +936,6 @@ mod tests {
         assert_eq!(trigger_for(yard), Trigger::Build);
     }
 
-    /// Only STA64's own content moves a yard without `buildAnimation`; a rig opens its bay in every game.
-    #[test]
-    fn a_yard_without_the_key_rests_while_it_builds() {
-        let list = |class: &str, text: &str, profile| {
-            let mut u = sta_content::UnitDef::new("fx_builder", class);
-            u.raw = odf(text);
-            u.build.list = vec![sta_content::DefRef { odf: "fx_ship".into(), key: sta_content::ContentKey::NONE }];
-            let ship = sta_content::UnitDef::new("fx_ship", "craft");
-            let db = sta_content::ContentDb::builder().profile(profile).unit(u).unit(ship).build().unwrap();
-            trigger_for(Some(Caps::of(db.unit(db.key("fx_builder").unwrap()).unwrap(), &db)))
-        };
-        use sta_content::Profile;
-        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-            assert_ne!(list("shipyard", "", profile), Trigger::Build, "{profile:?}");
-            assert_eq!(list("shipyard", "buildAnimation = 1", profile), Trigger::Build, "{profile:?}");
-            assert_eq!(list("constructionrig", "", profile), Trigger::Build, "{profile:?}");
-        }
-        assert_ne!(list("starbase", "", Profile::Sta2Classic), Trigger::Build);
-        assert_eq!(list("shipyard", "", Profile::Native), Trigger::Build);
-    }
-
-    /// `replacementAnimate`: a track nothing plays goes to its last key and holds it, a turret's plays as at a shot.
-    #[test]
-    fn an_arrival_plays_the_tracks_once() {
-        let mut rest = EventAnim::new(door(), Entity::PLACEHOLDER);
-        rest.trigger = Trigger::None;
-        play_arrival(&mut rest, 3.0);
-        assert_eq!(rest.trigger, Trigger::Once);
-        let mut turret = EventAnim::new(door(), Entity::PLACEHOLDER);
-        turret.trigger = Trigger::Fire;
-        play_arrival(&mut turret, 3.0);
-        assert_eq!((turret.trigger, turret.started), (Trigger::Fire, Some(3.0)));
-    }
-
     fn odf(text: &str) -> std::sync::Arc<sta_odf::Odf> {
         let text = text.to_owned();
         std::sync::Arc::new(sta_odf::resolve("u", &mut |_| Some(text.clone())).unwrap())
@@ -1243,83 +985,13 @@ mod tests {
         assert!(!unit("sensor", false, "buildAnimation = 1").animates_builds(p));
     }
 
-    /// A repair yard with its `animation` key off keeps its repeating tracks on the first key while no craft plays
-    /// them, where the game rests idle tracks; with the key on they loop.
     #[test]
-    fn an_idle_repair_yard_rests_its_repeating_tracks() {
-        let track = NodeAnim { period: 1.0, base: Transform::IDENTITY, keys: AnimKeys::Scale(vec![1.0, 2.0, 3.0, 4.0]) };
-        let first = track.pose_at(0.0);
-        for now in [0.0, 0.4, 7.7] {
-            assert_eq!(repair_idle_pose(&track, AnimMode::Off, true, now, None), first, "at {now}");
-        }
-        assert_ne!(repair_idle_pose(&track, AnimMode::Off, false, 0.4, None), first, "STA64's own content loops");
-        assert_ne!(repair_idle_pose(&track, AnimMode::Loop, true, 0.4, None), first, "`animation = 2` loops");
-        assert_eq!(repair_idle_pose(&track, AnimMode::Once, true, 0.4, None), once_pose(&track, None));
-    }
-
-    #[test]
-    fn ambient_tracks_are_gated_only_where_the_engine_rests_them() {
-        for rests in [false, true] {
-            assert_eq!(ambient_gate(AnimMode::Off, true, rests), Some(AmbientGate::Docked(None)));
-            assert_eq!(ambient_gate(AnimMode::Once, false, rests), Some(AmbientGate::Once(None)));
-            assert_eq!(ambient_gate(AnimMode::Loop, true, rests), None);
-            assert_eq!(ambient_gate(AnimMode::Loop, false, rests), None);
-        }
-        assert_eq!(ambient_gate(AnimMode::Off, false, false), None);
-        assert_eq!(ambient_gate(AnimMode::Off, false, true), Some(AmbientGate::Rest));
-    }
-
-    /// A model that is no unit of the sim plays its repeating tracks as its class says: at rest without the `animation`
-    /// key, in a loop with 2, and once from the start with 1. A model of no class at all loops.
-    #[test]
-    fn scenery_plays_its_tracks_by_its_own_class() {
-        use sta_content::Profile;
-        let class = |text: &str| {
-            let mut def = sta_content::UnitDef::new("fx_cloud", "nebula_obj");
-            def.raw = odf(text);
-            def
-        };
-        let gate = |profile, text: &str| {
-            let s = SceneryTracks::of(profile, &class(text));
-            ambient_gate(s.mode, false, s.rests)
-        };
-        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-            assert_eq!(gate(profile, "classLabel = \"nebula_obj\"\n"), Some(AmbientGate::Rest), "{profile:?}");
-            assert_eq!(gate(profile, "classLabel = \"nebula_obj\"\nanimation = 2\n"), None, "{profile:?}");
-            assert_eq!(gate(profile, "classLabel = \"nebula_obj\"\nanimation = 1\n"), Some(AmbientGate::Once(None)), "{profile:?}");
-        }
-
-        let track = NodeAnim { period: 1.0, base: Transform::IDENTITY, keys: AnimKeys::Scale(vec![1.0, 2.0, 3.0, 4.0]) };
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .insert_resource(AnimClock::new(crate::clock::ClockMode::Bench { step: 0.3 }, 0))
-            .insert_resource(crate::sim_link::SimLink::new(Box::new(sta_sim::Sim::new(0)), Box::new(sta_sim::command::LocalRouter::new()), sta_sim::PlayerId(0)))
-            .add_systems(Update, (assign_gates, play_gated).chain());
-        let copy = {
-            let root = app.world_mut().spawn(Transform::IDENTITY).id();
-            app.world_mut().spawn((track.clone(), crate::render::appearance::ModelNode { root, index: 0 }, GateChecked, AmbientGate::Docked(Some(0.0)), Transform::from_scale(Vec3::splat(9.0)))).id()
-        };
-        let mut drawn = |scenery: Option<&str>| {
-            let root = app.world_mut().spawn(Transform::IDENTITY).id();
-            if let Some(text) = scenery {
-                app.world_mut().entity_mut(root).insert(SceneryTracks::of(Profile::Fo4, &class(text)));
-            }
-            app.world_mut().spawn((track.clone(), crate::render::appearance::ModelNode { root, index: 0 }, Transform::from_scale(Vec3::splat(9.0)))).id()
-        };
-        let (still, once, looping) = (drawn(Some("classLabel = \"nebula_obj\"\n")), drawn(Some("classLabel = \"nebula_obj\"\nanimation = 1\n")), drawn(None));
-        for _ in 0..12 {
-            let mut clock = app.world_mut().resource_mut::<AnimClock>();
-            for _ in 0..clock.begin_frame(0.0) {
-                clock.ticked();
-            }
-            clock.end_frame();
-            app.update();
-        }
-        let pose = |e| *app.world().get::<Transform>(e).unwrap();
-        assert_eq!(pose(still), track.pose_at(0.0));
-        assert_eq!(pose(once), track.pose_at(1.0), "played to its last key");
-        assert!(app.world().get::<AmbientGate>(looping).is_none(), "left to the looping player");
-        assert_eq!(pose(copy).scale, Vec3::splat(9.0), "a station's last-seen copy keeps the pose it had");
+    fn ambient_tracks_are_gated_by_the_key_and_the_dock() {
+        assert_eq!(ambient_gate(AnimMode::Off, true), Some(AmbientGate::Docked(None)));
+        assert_eq!(ambient_gate(AnimMode::Once, false), Some(AmbientGate::Once(None)));
+        assert_eq!(ambient_gate(AnimMode::Loop, true), None);
+        assert_eq!(ambient_gate(AnimMode::Loop, false), None);
+        assert_eq!(ambient_gate(AnimMode::Off, false), None);
     }
 
     /// A weapon's shots animate its owner only if its ODF says `animateOwner`; a weapon with no
@@ -1607,134 +1279,9 @@ mod tests {
         assert!((3..=4).contains(&peaks) && shut_after, "plays: {peaks}");
         assert!(app.world().get::<EventAnim>(node).unwrap().trigger == Trigger::Idle);
     }
-
-    /// With an install variable (docs/GATED_TESTS.md): every model's tracks, ambient
-    /// or event. Stock ships' open-ended tracks are bay doors and arms, so the
-    /// listing is printed (run with `--nocapture`) and the check is that such tracks
-    /// exist and that no event track is on a planet, nebula or field.
-    #[test]
-    fn install_lists_tracks_as_ambient_or_event() {
-        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
-        let root = found.root_string();
-        let m = found.active_mod.clone();
-        let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), m.as_deref()).unwrap();
-        let (mut ambient, mut event) = (0, 0);
-        let mut bad = Vec::new();
-        // Each model's unit, from the ODFs: what it builds and whether it is armed.
-        let (index, _) = sta_content::OdfIndex::build(&vfs);
-        // The models of yards that build and whose ODF switches `buildAnimation` on.
-        let mut moving_yards = std::collections::BTreeSet::new();
-        let caps: std::collections::BTreeMap<String, Caps> = match sta_content::ContentDb::load(&vfs, &index) {
-            Ok((db, _)) => {
-                let mut m = std::collections::BTreeMap::new();
-                for u in db.units() {
-                    let c = Caps::of(u, &db);
-                    if !u.build.list.is_empty() && u.animates_builds(db.profile()) {
-                        moving_yards.insert(u.model.to_ascii_lowercase());
-                    }
-                    let e = m.entry(u.model.to_ascii_lowercase()).or_insert(Caps::default());
-                    e.builds |= c.builds;
-                    e.armed |= c.armed;
-                    e.drop_off |= c.drop_off;
-                    e.transfer |= c.transfer;
-                    if e.mode == AnimMode::Off {
-                        e.mode = c.mode;
-                    }
-                }
-                m
-            }
-            Err(e) => panic!("content did not load: {e}"),
-        };
-        let mut by_trigger: std::collections::BTreeMap<String, Vec<String>> = Default::default();
-        for name in sta_assets::list_models(&vfs) {
-            let Some((path, fmt)) = sta_assets::find_model(&vfs, &name) else {
-                continue;
-            };
-            let Ok(model) = sta_assets::load_model(&vfs, &path, fmt) else {
-                continue;
-            };
-            let mut line = Vec::new();
-            let mut events_here = 0;
-            for c in model.channels.iter().filter(|c| c.period > 0.0) {
-                let kind = classify(&c.keys);
-                match kind {
-                    TrackKind::Ambient => ambient += 1,
-                    TrackKind::Event => {
-                        event += 1;
-                        events_here += 1;
-                        if name.starts_with("map_planet")
-                            || name.starts_with("map_nebula")
-                            || name.contains("asteroid")
-                            || name.contains("field")
-                        {
-                            bad.push(format!("{name}:{}", c.node));
-                        }
-                    }
-                }
-                line.push(format!(
-                    "{}={kind:?}({:.2},p{},k{})",
-                    c.node,
-                    ratio(&c.keys),
-                    c.period,
-                    key_len(&c.keys)
-                ));
-            }
-            if !line.is_empty() {
-                println!("{name}: {}", line.join(" "));
-            }
-            if events_here > 0 {
-                // The model's unit decides; a model no unit uses is an effect or a map
-                // object, with no sim unit to wait for.
-                let t = trigger_for(caps.get(&name.to_ascii_lowercase()).copied());
-                if moving_yards.contains(&name.to_ascii_lowercase()) {
-                    assert_eq!(t, Trigger::Build, "{name}: its yard's building moves it");
-                }
-                by_trigger.entry(format!("{t:?}")).or_default().push(format!("{name}({events_here})"));
-            }
-        }
-        println!("tracks: {ambient} ambient, {event} event");
-        for (t, models) in &by_trigger {
-            println!("event tracks, trigger {t}: {}", models.join(" "));
-        }
-        assert!(!by_trigger.is_empty(), "no model has an event track: the check is vacuous");
-        // The models resolve to their units. Which triggers occur is the content's choice.
-        assert!(by_trigger.keys().any(|t| t != "Idle"), "no model with an event track resolved to a unit: {:?}", by_trigger.keys());
-        assert!(bad.is_empty(), "scenery tracks classed as events: {bad:?}");
-    }
-
-    /// With an install variable (docs/GATED_TESTS.md): which units' ambient tracks the `animation`
-    /// key and class hold back, listed per gate (run with `--nocapture`). On Armada and Armada II
-    /// stock the mining stations are among them: their cycle tracks rest until a freighter docks.
-    #[test]
-    fn install_lists_gated_ambient_tracks() {
-        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
-        let root = found.root_string();
-        let m = found.active_mod.clone();
-        let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), m.as_deref()).unwrap();
-        let (index, _) = sta_content::OdfIndex::build(&vfs);
-        let (db, _) = sta_content::ContentDb::load(&vfs, &index).expect("content loads");
-        let mut by_gate: std::collections::BTreeMap<String, Vec<String>> = Default::default();
-        for u in db.units() {
-            let Some((path, fmt)) = sta_assets::find_model(&vfs, &u.model) else { continue };
-            let Ok(model) = sta_assets::load_model(&vfs, &path, fmt) else { continue };
-            let ambient = model
-                .channels
-                .iter()
-                .filter(|c| c.period > 0.0 && classify(&c.keys) == TrackKind::Ambient)
-                .count();
-            if ambient == 0 {
-                continue;
-            }
-            let caps = Caps::of(u, &db);
-            let g = ambient_gate(caps.mode, caps.transfer, rules::idle_tracks_rest(db.profile(), &u.class.0));
-            by_gate.entry(format!("{g:?}")).or_default().push(format!("{}({ambient})", u.odf));
-        }
-        for (g, units) in &by_gate {
-            println!("ambient tracks, gate {g}: {} units: {}", units.len(), units.join(" "));
-        }
-        assert!(!by_gate.is_empty(), "no unit has ambient tracks: the check is vacuous");
-    }
 }
 
+#[cfg(test)]
+mod motion_tests;
 #[cfg(test)]
 mod rules_tests;

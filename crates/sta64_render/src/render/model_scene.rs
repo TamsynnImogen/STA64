@@ -61,18 +61,26 @@ pub enum AnimKeys {
 
 impl NodeAnim {
     pub fn pose_at(&self, phase: f32) -> Transform {
-        self.sample(phase * self.period, false)
+        self.forward_at(phase * self.period)
     }
 
     pub fn loop_at(&self, elapsed: f32) -> Transform {
-        self.sample(elapsed, true)
+        self.sample(|period| elapsed.rem_euclid(period) / period)
     }
 
-    fn sample(&self, elapsed: f32, repeat: bool) -> Transform {
-        let index = |n: usize, period: f32| {
-            let phase = if repeat { elapsed.rem_euclid(period) / period } else { elapsed / period };
-            ((phase * n as f32) as usize).min(n - 1)
-        };
+    /// Played once: each channel holds its last key after its own period.
+    pub fn forward_at(&self, elapsed: f32) -> Transform {
+        self.sample(|period| elapsed / period)
+    }
+
+    /// Played once backwards: each channel holds its first key after its own period.
+    pub fn back_at(&self, elapsed: f32) -> Transform {
+        self.sample(|period| (1.0 - elapsed / period).max(0.0))
+    }
+
+    /// The pose where `phase` gives how far, 0 to 1, a channel of that period is.
+    fn sample(&self, phase: impl Fn(f32) -> f32) -> Transform {
+        let index = |n: usize, period: f32| ((phase(period) * n as f32) as usize).min(n - 1);
         match &self.keys {
             AnimKeys::Matrix(keys) => keys[index(keys.len(), self.period)],
             AnimKeys::Scale(keys) => self.base.with_scale(Vec3::splat(keys[index(keys.len(), self.period)])),
@@ -1021,7 +1029,11 @@ fn spawn_part(ctx: &mut SpawnCtx, part: &CachedPart, parent: Entity, surface: (u
 }
 
 /// Plays node animation (SOD and M3D): a step flipbook, evenly spaced keys.
-pub fn animate(clock: Res<crate::clock::AnimClock>, mut q: Query<(&NodeAnim, &mut Transform), Without<crate::render::anim::AmbientGate>>) {
+#[allow(clippy::type_complexity)]
+pub fn animate(
+    clock: Res<crate::clock::AnimClock>,
+    mut q: Query<(&NodeAnim, &mut Transform), (Without<crate::render::anim::AmbientGate>, Without<crate::render::anim::WithModel>)>,
+) {
     let t = clock.wall() as f32;
     for (anim, mut tf) in &mut q {
         *tf = anim.loop_at(t);
