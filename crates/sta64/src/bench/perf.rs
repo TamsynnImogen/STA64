@@ -394,7 +394,7 @@ fn apply_variant(
         .and_then(|s| s.split_once('x').and_then(|(w, h)| Some(Vec2::new(w.parse().ok()?, h.parse().ok()?))))
         .unwrap_or(Vec2::new(360.0, 260.0));
     let both = on("action");
-    let bench = (both || on("action-sky") || on("action-scene")).then_some(crate::render::action_camera::ActionBench { size, sky: both || on("action-sky"), scene: both || on("action-scene") });
+    let bench = (both || on("action-sky") || on("action-scene")).then_some(crate::render::action_camera::ActionBench { size, sky: both || on("action-sky"), scene: both || on("action-scene"), radius: crate::render::action_camera::ActionBench::RADIUS });
     match (bench, action.as_deref()) {
         (Some(b), a) if a != Some(&b) => commands.insert_resource(b),
         (None, Some(_)) => commands.remove_resource::<crate::render::action_camera::ActionBench>(),

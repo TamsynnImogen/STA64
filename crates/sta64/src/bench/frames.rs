@@ -63,6 +63,9 @@ pub struct Capture {
     /// Session mode: frames are asked for by `frame NAME`, not by tick.
     on_demand: bool,
     request: Option<String>,
+    /// A second picture written beside every frame, as `<frame>-action.png`: the action window's
+    /// (`pair_view::ACTION_VIEW`).
+    beside: Option<Handle<Image>>,
 }
 
 /// What the capture lets this frame do.
@@ -92,6 +95,7 @@ impl Capture {
             saved: Arc::new(AtomicUsize::new(0)),
             on_demand: cfg.frames.is_empty(),
             request: None,
+            beside: None,
         }
     }
 
@@ -117,6 +121,23 @@ impl Capture {
         self.request = Some(name.to_owned());
         self.settle = SETTLE;
         Ok(())
+    }
+
+    /// Write `image` beside every frame from now on, as `<frame>-action.png`.
+    pub fn write_beside(&mut self, image: Handle<Image>) {
+        self.beside = Some(image);
+    }
+
+    /// Whether a second picture is written beside the frames.
+    pub fn has_beside(&self) -> bool {
+        self.beside.is_some()
+    }
+
+    /// Ask for the second picture of the frame `stem`; it is read back in the same frame as the first.
+    fn shoot_beside(&self, stem: &str, commands: &mut Commands) {
+        if let Some(image) = &self.beside {
+            commands.spawn(Screenshot::image(image.clone())).observe(save_to_disk(self.dir.join(format!("{stem}-action.png"))));
+        }
     }
 
     /// The image the frames are read from.
@@ -160,6 +181,7 @@ impl Capture {
             }
             let path = self.dir.join(format!("{name}.png"));
             let _ = std::fs::create_dir_all(&self.dir);
+            self.shoot_beside(&name, commands);
             let saved = self.saved.clone();
             let shown = path.clone();
             commands
@@ -184,6 +206,7 @@ impl Capture {
         }
         let path = self.dir.join(format!("tick-{at:06}.png"));
         let _ = std::fs::create_dir_all(&self.dir);
+        self.shoot_beside(&format!("tick-{at:06}"), commands);
         let saved = self.saved.clone();
         let shown = path.clone();
         commands

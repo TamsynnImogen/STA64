@@ -124,8 +124,11 @@ pub struct SpriteFade(pub f32);
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct SpriteStill(pub f32);
 
-/// Faces the camera every frame.
+/// Faces the camera: the map camera on the CPU ([`face_camera`]), and each other view in its vertex stage
+/// where its mesh says so ([`facing`]). Its box is kept by [`face_camera`], not taken from the mesh: it
+/// holds the board however a view turns it ([`facing::board_bounds`]).
 #[derive(Component)]
+#[require(bevy::camera::primitives::Aabb, bevy::camera::visibility::NoAutoAabb)]
 pub struct Billboard;
 
 /// A SOD mesh part whose texture scrolls with a sprite-table `@animation`
@@ -496,7 +499,9 @@ pub fn animate(
     }
 }
 
-/// Turn billboard quads to face the camera, whatever their parents' rotation.
+/// Turn billboard quads to face the map camera, whatever their parents' rotation. A view that looks
+/// another way turns them to itself when it draws them ([`facing`]); this rotation is what the map view
+/// draws and what everything on the CPU reads.
 ///
 /// A board's rotation is a function of the camera's rotation and its parent's world rotation only.
 /// In a frame where the camera's rotation has the bits of the last run's, the boards visited are
@@ -507,6 +512,9 @@ pub fn animate(
 /// writes are those of visiting every board. Every board is visited when the camera turned, after a
 /// frame without a main camera, and when an entity with children became a board, stopped being one,
 /// or lost its `GlobalTransform` (which could turn a board's parent into one that is not looked up).
+///
+/// A visit also sets the board's box from its scale ([`facing::board_bounds`]), written on change: a
+/// board whose scale changes has a changed `Transform` and is visited.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn face_camera(
     camera: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
@@ -516,7 +524,7 @@ pub fn face_camera(
     with_children: Query<(), With<Children>>,
     mut lost_board: RemovedComponents<Billboard>,
     mut lost_global: RemovedComponents<GlobalTransform>,
-    mut boards: ParamSet<(Query<(Entity, &mut Transform, &ChildOf), With<Billboard>>, Touched)>,
+    mut boards: ParamSet<(Query<(Entity, &mut Transform, &ChildOf, &mut bevy::camera::primitives::Aabb), With<Billboard>>, Touched)>,
     mut facing: Local<Facing>,
 ) {
     // Removal readers are read in full every run, so none carries old events into the next.
@@ -540,15 +548,15 @@ pub fn face_camera(
     let mut boards = boards.p0();
     if all {
         orphans.clear();
-        for (e, tf, child_of) in &mut boards {
-            if face(tf, child_of, &parents, cam_rot) {
+        for (e, tf, child_of, bounds) in &mut boards {
+            if face(tf, bounds, child_of, &parents, cam_rot) {
                 orphans.push(e);
             }
         }
     } else {
         let mut visit = |e: Entity, orphans: &mut Vec<Entity>| {
-            if let Ok((e, tf, child_of)) = boards.get_mut(e)
-                && face(tf, child_of, &parents, cam_rot)
+            if let Ok((e, tf, child_of, bounds)) = boards.get_mut(e)
+                && face(tf, bounds, child_of, &parents, cam_rot)
             {
                 orphans.push(e);
             }
@@ -579,7 +587,7 @@ type Touched<'w, 's> = Query<'w, 's, Entity, (With<Billboard>, Or<(Changed<Trans
 /// One board's rotation: its parent's world rotation undone, then the camera's. Returns whether
 /// its parent is not looked up (no `GlobalTransform`, or a board), in which case the parent's
 /// rotation is taken as the identity.
-fn face(mut tf: Mut<Transform>, child_of: &ChildOf, parents: &Query<&GlobalTransform, Without<Billboard>>, cam_rot: Quat) -> bool {
+fn face(mut tf: Mut<Transform>, mut bounds: Mut<bevy::camera::primitives::Aabb>, child_of: &ChildOf, parents: &Query<&GlobalTransform, Without<Billboard>>, cam_rot: Quat) -> bool {
     let parent = parents.get(child_of.parent()).ok();
     let parent_rot = parent.map(|g| g.compute_transform().rotation).unwrap_or(Quat::IDENTITY);
     // Written only when its bits change, so a still camera leaves the boards' transforms
@@ -588,6 +596,10 @@ fn face(mut tf: Mut<Transform>, child_of: &ChildOf, parents: &Query<&GlobalTrans
     let rot = parent_rot.inverse() * cam_rot;
     if tf.rotation.to_array().map(f32::to_bits) != rot.to_array().map(f32::to_bits) {
         tf.rotation = rot;
+    }
+    let want = facing::board_bounds(tf.scale);
+    if *bounds != want {
+        *bounds = want;
     }
     parent.is_none()
 }
@@ -603,6 +615,7 @@ pub struct Facing {
     touched: Vec<Entity>,
 }
 
+pub mod facing;
 pub mod material;
 pub(super) mod pace;
 
@@ -612,3 +625,5 @@ mod tests;
 mod gpu_tests;
 #[cfg(test)]
 mod blend_gpu;
+#[cfg(test)]
+mod facing_gpu;

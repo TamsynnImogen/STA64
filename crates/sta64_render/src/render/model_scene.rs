@@ -412,7 +412,7 @@ fn spawn_impl(
         .iter()
         .map(|(node, anim, offset)| (node.to_ascii_lowercase(), (anim.clone(), *offset)))
         .collect();
-    let quad = ctx.meshes.add(sprites::unit_quad());
+    let quad = SpriteQuads::new(ctx.meshes);
 
     let mut min = Vec3::splat(f32::MAX);
     let mut max = Vec3::splat(f32::MIN);
@@ -526,7 +526,20 @@ fn spawn_impl(
     stats
 }
 
-fn spawn_sprite_node(ctx: &mut SpawnCtx, id: &str, parent: Entity, quad: &Handle<Mesh>,
+/// The two quads of sprite nodes: a flat node's, and a board's, which says in its vertices that it faces
+/// the camera (`sprites::facing`).
+struct SpriteQuads {
+    flat: Handle<Mesh>,
+    board: Handle<Mesh>,
+}
+
+impl SpriteQuads {
+    fn new(meshes: &mut Assets<Mesh>) -> Self {
+        Self { flat: meshes.add(sprites::unit_quad()), board: meshes.add(sprites::facing::board_quad()) }
+    }
+}
+
+fn spawn_sprite_node(ctx: &mut SpawnCtx, id: &str, parent: Entity, quad: &SpriteQuads,
     construction_owner: Option<Entity>,
     stats: &mut SpawnStats,
 ) -> Option<Entity> {
@@ -561,7 +574,7 @@ fn spawn_sprite_node(ctx: &mut SpawnCtx, id: &str, parent: Entity, quad: &Handle
         (Vec3::new(def.size[0], def.size[1], 1.0), false)
     };
     let mut e = ctx.commands.spawn((
-        Mesh3d(quad.clone()),
+        Mesh3d(if billboard { quad.board.clone() } else { quad.flat.clone() }),
         MeshMaterial3d(material.clone()),
         Transform::from_scale(scale),
         Visibility::default(),
@@ -605,7 +618,7 @@ pub fn spawn_planet_nimbus(ctx: &mut SpawnCtx, model_name: &str, root: Entity) -
     if ctx.sprites.sprite_node(id).is_none() {
         return false;
     }
-    let quad = ctx.meshes.add(sprites::unit_quad());
+    let quad = SpriteQuads::new(ctx.meshes);
     let mut stats = SpawnStats::default();
     match spawn_sprite_node(ctx, id, root, &quad, None, &mut stats) {
         Some(e) => {

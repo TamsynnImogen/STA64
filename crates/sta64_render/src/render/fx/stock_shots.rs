@@ -108,6 +108,7 @@ use crate::app::GameSet;
 use crate::clock::AnimClock;
 use crate::render::profile::{Effect, ProfileEffects};
 use crate::render::sprites::SpriteTables;
+use crate::render::sprites::facing;
 use crate::render::sprites::pace::own_shot_length;
 use crate::render::units::to_bevy;
 use crate::sim_link::{ContentRes, SimLink, SimMsg};
@@ -1201,7 +1202,7 @@ mod batch_tests {
     fn a_batch_mesh_carries_the_attributes_the_material_reads() {
         let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
         assert_eq!(missing_attributes(&m).len(), 4, "a new batch mesh is empty (and hidden until filled)");
-        fill_batch_mesh(&mut m, vec![[0.0; 3]; 3], vec![[0.0; 2]; 3], vec![[1.0; 4]; 3], vec![0, 1, 2]);
+        fill_batch_mesh(&mut m, vec![[0.0; 3]; 3], vec![[0.0; 2]; 3], vec![[1.0; 4]; 3], vec![0, 1, 2], Facing::default());
         assert!(missing_attributes(&m).is_empty());
     }
 }
@@ -1209,6 +1210,11 @@ mod batch_tests {
 impl Material for StockShotMaterial {
     fn fragment_shader() -> ShaderRef {
         ShaderRef::Path(AssetPath::parse("embedded://sta64_render/render/fx/stock_shots.wesl").into_owned())
+    }
+    /// Shots, flares and cluster boards face the view that draws them ([`facing`]); every other mesh of this
+    /// material goes through Bevy's own statements there.
+    fn vertex_shader() -> ShaderRef {
+        facing::vertex_shader()
     }
     /// A blended pass (drawn after the opaque ones, never writing depth); the blend itself is set in
     /// [`additive_state`].
@@ -1299,10 +1305,16 @@ pub struct ShotBatches {
 
 #[derive(Default)]
 struct Geo {
+    /// The corners as the map camera sees them.
     pos: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
     col: Vec<[f32; 4]>,
     idx: Vec<u32>,
+    /// How each corner faces the camera, for the views that are not the map's (`sprites::facing`): the point it is
+    /// laid out from with its kind, the ribbon's direction, and the offset from that point.
+    lay: Vec<[f32; 4]>,
+    along: Vec<[f32; 3]>,
+    off: Vec<[f32; 2]>,
 }
 
 impl Geo {
@@ -1310,9 +1322,34 @@ impl Geo {
         self.quad_in(corners, [0.0, 0.0, u_end, 1.0], colour);
     }
 
-    /// A quad whose texture coordinates span `[u, v, width, height]`.
+    /// A ribbon from `a` to `b` ([`ribbon_corners`]): every view lays it across its own line of sight.
+    fn ribbon(&mut self, eye: Vec3, a: Vec3, b: Vec3, width: f32, u_end: f32, colour: Vec3) {
+        self.quad(ribbon_corners(eye, a, b, width), u_end, colour);
+        let (n, h) = (self.lay.len() - 4, width * 0.5);
+        for (k, (end, side)) in [(a, h), (b, h), (b, -h), (a, -h)].into_iter().enumerate() {
+            self.lay[n + k] = [end.x, end.y, end.z, facing::RIBBON];
+            self.along[n + k] = (b - a).to_array();
+            self.off[n + k] = [side, 0.0];
+        }
+    }
+
+    /// A screen-aligned square about `c` ([`billboard_corners`]), its texture spanning `rect`: every view aligns it
+    /// to its own screen.
+    fn board(&mut self, c: Vec3, right: Vec3, up: Vec3, half: f32, rect: [f32; 4], colour: Vec3) {
+        self.quad_in(billboard_corners(c, right, up, half), rect, colour);
+        let n = self.lay.len() - 4;
+        for (k, off) in [[-half, half], [half, half], [half, -half], [-half, -half]].into_iter().enumerate() {
+            self.lay[n + k] = [c.x, c.y, c.z, facing::BATCH_BOARD];
+            self.off[n + k] = off;
+        }
+    }
+
+    /// A quad whose texture coordinates span `[u, v, width, height]`, drawn where its corners are in every view.
     fn quad_in(&mut self, corners: [Vec3; 4], [u, v, w, h]: [f32; 4], colour: Vec3) {
         let base = self.pos.len() as u32;
+        self.lay.extend([[0.0; 4]; 4]);
+        self.along.extend([[0.0, 0.0, 1.0]; 4]);
+        self.off.extend([[0.0; 2]; 4]);
         let uvs = [[u, v], [u + w, v], [u + w, v + h], [u, v + h]];
         for (c, uv) in corners.iter().zip(uvs) {
             self.pos.push(c.to_array());
@@ -1333,6 +1370,9 @@ fn refresh_sprites(tables: Option<Res<SpriteTables>>, content: Option<Res<Conten
     }
 }
 
+/// The whole of a sprite's texture rectangle.
+const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
 /// One quad per live shot, shown flare and posed sprite, by sprite: the shots' own geometry (a ribbon or streak
 /// from its texture's start to its end, a screen-aligned square for a sprite, a flare or a posed sprite).
 fn lay_out<'a>(shots: impl Iterator<Item = &'a StockShot>, flares: impl Iterator<Item = &'a Flare>, poses: impl Iterator<Item = &'a PoseSprite>, sprites: &ShotSprites, eye: Vec3, right: Vec3, up: Vec3) -> BTreeMap<String, Geo> {
@@ -1344,23 +1384,22 @@ fn lay_out<'a>(shots: impl Iterator<Item = &'a StockShot>, flares: impl Iterator
         match s.geom {
             Geom::Segment { a, b } => {
                 let u_end = if s.path == ShotPath::Ribbon && sprite.tile_u { a.distance(b) / sprite.rect_width } else { 1.0 };
-                g.quad(ribbon_corners(eye, a, b, s.radius), u_end, s.colour);
+                g.ribbon(eye, a, b, s.radius, u_end, s.colour);
             }
-            Geom::Billboard { c } => g.quad(billboard_corners(c, right, up, s.radius), 1.0, s.colour),
+            Geom::Billboard { c } => g.board(c, right, up, s.radius, WHOLE, s.colour),
             Geom::Model { .. } | Geom::None => {}
         }
     }
     for f in flares.filter(|f| f.shown) {
         if sprites.get_lower(&f.sprite).is_some() {
-            geo.entry(f.sprite.clone()).or_default().quad(billboard_corners(f.at, right, up, f.half), 1.0, f.colour);
+            geo.entry(f.sprite.clone()).or_default().board(f.at, right, up, f.half, WHOLE, f.colour);
         }
     }
     for p in poses {
         let Some(sprite) = sprites.get_lower(&p.sprite) else { continue };
-        let corners = billboard_corners(p.at, right, up, p.half);
         match p.anim {
-            Some(t) => geo.entry(own_clock_key(&p.sprite)).or_default().quad_in(corners, sprite.rect_at(t), p.colour),
-            None => geo.entry(p.sprite.clone()).or_default().quad(corners, 1.0, p.colour),
+            Some(t) => geo.entry(own_clock_key(&p.sprite)).or_default().board(p.at, right, up, p.half, sprite.rect_at(t), p.colour),
+            None => geo.entry(p.sprite.clone()).or_default().board(p.at, right, up, p.half, WHOLE, p.colour),
         }
     }
     geo
@@ -1430,18 +1469,37 @@ fn draw_shots(
         // The batch sorts among the blended things at its centroid; its vertices are relative to it.
         let centre = g.pos.iter().fold(Vec3::ZERO, |a, p| a + Vec3::from(*p)) / g.pos.len() as f32;
         let pos: Vec<[f32; 3]> = g.pos.iter().map(|p| (Vec3::from(*p) - centre).to_array()).collect();
+        let lay: Vec<[f32; 4]> = g.lay.iter().map(|l| if l[3] == 0.0 { *l } else { [l[0] - centre.x, l[1] - centre.y, l[2] - centre.z, l[3]] }).collect();
         cmds.entity(b.entity).try_insert((Visibility::Inherited, Transform::from_translation(centre)));
         if let Some(mut m) = meshes.get_mut(&b.mesh) {
-            fill_batch_mesh(&mut m, pos, g.uv, g.col, g.idx);
+            fill_batch_mesh(&mut m, pos, g.uv, g.col, g.idx, Facing { lay, along: g.along, off: g.off });
         }
     }
 }
 
-/// Give a batch's mesh everything the material's fragment stage reads (position, normal, uv, colour) and its indices.
-fn fill_batch_mesh(m: &mut Mesh, pos: Vec<[f32; 3]>, uv: Vec<[f32; 2]>, col: Vec<[f32; 4]>, idx: Vec<u32>) {
-    let normals = vec![[0.0, 0.0, 1.0]; pos.len()];
+/// How a batch's corners face the camera (`sprites::facing`), one entry per vertex: the tangent (the point a corner
+/// is laid out from, and its kind), the normal (a ribbon's direction) and the second uv (the offset).
+#[derive(Default)]
+struct Facing {
+    lay: Vec<[f32; 4]>,
+    along: Vec<[f32; 3]>,
+    off: Vec<[f32; 2]>,
+}
+
+/// Give a batch's mesh everything the material's stages read (position, normal, uv, colour, and how it faces the
+/// camera) and its indices. Without `facing` the corners are drawn where they are in every view.
+fn fill_batch_mesh(m: &mut Mesh, pos: Vec<[f32; 3]>, uv: Vec<[f32; 2]>, col: Vec<[f32; 4]>, idx: Vec<u32>, facing: Facing) {
+    let n = pos.len();
+    let fit = |len: usize| len == n;
+    let Facing { lay, along, off } = if fit(facing.lay.len()) && fit(facing.along.len()) && fit(facing.off.len()) {
+        facing
+    } else {
+        Facing { lay: vec![[0.0; 4]; n], along: vec![[0.0, 0.0, 1.0]; n], off: vec![[0.0; 2]; n] }
+    };
     m.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
-    m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, along);
+    m.insert_attribute(Mesh::ATTRIBUTE_TANGENT, lay);
+    m.insert_attribute(Mesh::ATTRIBUTE_UV_1, off);
     m.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
     m.insert_attribute(Mesh::ATTRIBUTE_COLOR, col);
     m.insert_indices(Indices::U32(idx));
@@ -1510,6 +1568,7 @@ impl Plugin for StockShotsMaterialPlugin {
     fn build(&self, app: &mut App) {
         crate::render::safe_mode::register_mesh_guard(app);
         embedded_asset!(app, "stock_shots.wesl");
+        facing::register(app);
         app.add_plugins(MaterialPlugin::<StockShotMaterial>::default());
     }
 }
