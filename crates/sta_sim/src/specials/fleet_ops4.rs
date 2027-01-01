@@ -8,7 +8,7 @@ use super::super::hook_rules;
 use super::{Effect, Shot, Status as A2Status};
 use crate::combat::weapons::CannonProgress;
 use crate::production::{afford::{Shortfall, start_shortfall}, rules::{PriceTest, taken}};
-use crate::{Sim, SimEvent, command::{Subsystem, Target}, relations::Diplomacy, view::UnitFlags, world::{Entity, EntityKind}};
+use crate::{Sim, SimEvent, command::{Subsystem, Target}, view::UnitFlags, world::{Entity, EntityKind}};
 
 const DISABLE: [Subsystem; 5] = [Subsystem::Weapons, Subsystem::Engines, Subsystem::Shields, Subsystem::LifeSupport, Subsystem::Sensors];
 const DRAIN: [u32; 4] = [7, 8, 9, 10];
@@ -267,7 +267,7 @@ impl Sim {
         let initial: Vec<_> = self.specials.a2.effects.iter().copied().filter(|e| e.status == A2Status::Fleet(Status::InitialCloak)).collect();
         for effect in initial {
             let (Some(unit), Some(w)) = (self.units.get(effect.target), db.weapon(effect.weapon)) else { continue };
-            let dip = Diplomacy::new(&self.players, &self.relations);
+            let dip = self.diplomacy();
             if !unit.is_unfinished() && super::a1::researched_in_world(db, &self.units, dip, unit, w) {
                 self.specials.a2.effects.retain(|e| *e != effect);
                 if self.specials.cloak_state(effect.target).is_none() {
@@ -386,7 +386,7 @@ impl Sim {
     }
 
     fn fleet_spy_target(&mut self, db: &ContentDb, caster: &Entity, sabotaging: bool) -> Option<EntityId> {
-        let dip = Diplomacy::new(&self.players, &self.relations);
+        let dip = self.diplomacy();
         let targets: Vec<_> = self.units.iter().filter(|u| u.kind == EntityKind::Craft && u.hull[0] > Fixed::ZERO
             && !u.is_unfinished() && !u.flags.contains(UnitFlags::DYING) && dip.is_enemy(caster.owner, u.owner)
             && db.unit(u.def).is_some_and(|def| !def.hidden && !def.invalid_as_target)
@@ -632,7 +632,7 @@ impl Sim {
         let running = Effect { target: id, source: id, weapon, until: grant.until, status: A2Status::Fleet(Status::GrantRunning) };
         let same = |e: &Effect| e.target == id && e.weapon == weapon && e.status == running.status;
         let was_on = self.specials.a2.effects.iter().any(same);
-        let triggered = self.trigger_allows(db, unit, def, w, Diplomacy::new(&self.players, &self.relations));
+        let triggered = self.trigger_allows(db, unit, def, w, self.diplomacy());
         let on = if triggered { !was_on && self.specials.energy_left(id, def) >= w.energy_cost } else { was_on };
         let mut stays = false;
         if on {

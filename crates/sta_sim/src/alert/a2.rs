@@ -102,7 +102,7 @@ impl Sim {
             return;
         }
         let picks = self.idle_picks(&db, ready.clone());
-        let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
+        let dip = self.diplomacy().with_unlike(&self.enemy_of_all);
         let derelicts = Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
         let mut orders: Vec<(EntityId, OwnPick)> = Vec::new();
         for id in ready {

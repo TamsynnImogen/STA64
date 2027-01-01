@@ -7,7 +7,6 @@ use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use crate::Sim;
 use crate::combat::ordnance_motion::{difference, direction, dot, length, max_axis, shield_entry, steer, travel};
-use crate::relations::Diplomacy;
 use crate::specials::rules;
 use crate::specials::weapon_rules::MineFlight;
 use crate::view::UnitFlags;
@@ -133,7 +132,7 @@ impl Sim {
         at: Vec3,
         detect: Fixed,
     ) -> Option<EntityId> {
-        let dip = Diplomacy::new(&self.players, &self.relations);
+        let dip = self.diplomacy();
         self.units.iter().filter(|target| {
             target.id != layer
                 && matches!(target.kind, EntityKind::Craft | EntityKind::Station)
@@ -173,7 +172,7 @@ impl Sim {
                 flight.target = self.mine_takes(db, weapon, (flight.caster, flight.owner), flight.at, detect);
                 return true;
             }
-            let dip = Diplomacy::new(&self.players, &self.relations);
+            let dip = self.diplomacy();
             flight.target = self.units.iter().filter(|target| {
                 target.id != flight.caster
                     && matches!(target.kind, EntityKind::Craft | EntityKind::Station)

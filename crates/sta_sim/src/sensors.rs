@@ -745,7 +745,7 @@ mod tests {
                 let mut sim = Sim::from_setup(&GameSetup { seed: 3, content: Arc::clone(&db), map: Arc::new(MapDef::empty()),
                     players: vec![seat(0, 0)], options: GameOptions::default() });
                 sim.spawn_def(db.key("fx_seer").unwrap(), PlayerId(0), at(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
-                let inputs = Inputs::read(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick, sim.bounds);
+                let inputs = Inputs::read(&sim.units, sim.content.as_deref(), sim.diplomacy(), &sim.specials, &sim.subsystems, sim.tick, sim.bounds);
                 assert_eq!(inputs.seers.len(), 1);
                 let sees = clears && (class == "craft" || profile != Profile::Fo4);
                 assert_eq!(inputs.seers[0].range > Fixed::ZERO, sees, "{profile:?} {class} {clears}");
@@ -764,9 +764,9 @@ mod tests {
         let db = Arc::clone(sim.content.as_ref().unwrap());
         let a = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(0), at(0, 8000), (Fixed::ZERO, Fixed::ONE)).unwrap();
         sim.spawn_def(db.key("fx_frigate").unwrap(), PlayerId(2), at(300, 8000), (Fixed::ZERO, Fixed::ONE)).unwrap();
-        let read = |sim: &Sim| Inputs::read(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick, sim.bounds);
+        let read = |sim: &Sim| Inputs::read(&sim.units, sim.content.as_deref(), sim.diplomacy(), &sim.specials, &sim.subsystems, sim.tick, sim.bounds);
         let base = read(&sim);
-        assert_eq!(sight(&base), compute(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick, sim.bounds));
+        assert_eq!(sight(&base), compute(&sim.units, sim.content.as_deref(), sim.diplomacy(), &sim.specials, &sim.subsystems, sim.tick, sim.bounds));
         // not read: equal inputs
         let mut other = sim.clone();
         let u = other.units.get_mut(a).unwrap();

@@ -40,7 +40,7 @@ impl Sim {
         let Some(caster) = self.units.get(id).filter(|u| (!player.is_player() || u.owner == player) && u.hull[0] > Fixed::ZERO && !u.is_unfinished()).cloned() else { return false };
         let Some(def) = db.unit(caster.def) else { return false };
         let Some((_, w, rule)) = ordered_at(db, def, slot, self.specials.assimilated(id)) else { return false };
-        let dip = Diplomacy::new(&self.players, &self.relations);
+        let dip = self.diplomacy();
         let may_use = !w.multi_ship
             && !self.specials.stasis(id, self.clock)
             && !self.specials.is_gemini(id)
@@ -149,7 +149,7 @@ impl Sim {
         // (read from the executable, static).
         if self.a2_toggle_refire(db, id, slot, target) {
             let in_reach = self.a2_special_in_reach(db, id, slot, target);
-            if in_reach && !self.trigger_allows(db, &caster, def, w, Diplomacy::new(&self.players, &self.relations)) {
+            if in_reach && !self.trigger_allows(db, &caster, def, w, self.diplomacy()) {
                 return Some(false);
             }
             if !self.a2_switch_off_dropped(db, id, slot, w) {
@@ -197,7 +197,7 @@ impl Sim {
             }
             return Some(false);
         }
-        let dip = Diplomacy::new(&self.players, &self.relations);
+        let dip = self.diplomacy();
         let cooldown = self
             .specials
             .a2
@@ -359,7 +359,7 @@ impl Sim {
             }
             return Some(accepted);
         }
-        let dip = Diplomacy::new(&self.players, &self.relations);
+        let dip = self.diplomacy();
         let area_rule = w.a1_area_cannon.filter(|_| crate::combat::a1_area_cannon::area_cannons_search_the_grid(db.profile()));
         let mut targets = match (target, toggle.is_some(), area_rule) {
             (_, true, _) => Vec::new(),

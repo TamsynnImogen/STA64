@@ -467,7 +467,7 @@ impl crate::Sim {
             }
         }
         let Some((stranded, in_play)) = standing else { return };
-        let dip = Diplomacy::new(&self.players, &self.relations);
+        let dip = self.diplomacy();
         if in_play.is_empty() || in_play.iter().any(|&a| in_play.iter().any(|&b| !dip.confirmed_ally(a, b))) {
             return;
         }
@@ -497,7 +497,7 @@ impl crate::Sim {
 
     /// The winning seats once only one team is left, else `None`.
     pub fn winners(&self) -> Option<Vec<PlayerId>> {
-        self.objectives.winners(Diplomacy::new(&self.players, &self.relations))
+        self.objectives.winners(self.diplomacy())
     }
 
     /// Snapshot check of Armada I's multiplayer outcome.

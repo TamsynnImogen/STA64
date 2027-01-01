@@ -227,7 +227,7 @@ impl Sim {
             && !self.specials.a2.effects.iter().any(|effect| {
                 effect.target == caster.id && effect.status == Status::Regenerate(slot) && effect.until > self.clock
             })
-            && self.ready_a2_cast(db, caster, def, weapon, cooldown, Diplomacy::new(&self.players, &self.relations))
+            && self.ready_a2_cast(db, caster, def, weapon, cooldown, self.diplomacy())
             && self.weapons.ammunition.affordable(caster, def, weapon.ammunition_cost) > 0
             && self.computer_cloak_allows(db, caster.id, weapon)
     }
@@ -243,7 +243,7 @@ impl Sim {
         match rule {
             Ordered::Own(_) => {
                 let cooldown = self.specials.a2.cooling.binary_search_by_key(&(caster.id, slot), |r| (r.0, r.1));
-                self.a2_weapon_ready(db, caster, def, w, cooldown, Diplomacy::new(&self.players, &self.relations))
+                self.a2_weapon_ready(db, caster, def, w, cooldown, self.diplomacy())
             }
             Ordered::Shared(data, _) => self.a1_weapon_ready(db, caster, def, w, data, slot),
         }
@@ -257,7 +257,7 @@ impl Sim {
         if !self.a2_special_hold_valid(db, player, id, slot, target) {
             return false;
         }
-        let (Some(caster), dip) = (self.units.get(id), Diplomacy::new(&self.players, &self.relations)) else { return false };
+        let (Some(caster), dip) = (self.units.get(id), self.diplomacy()) else { return false };
         let Some(def) = db.unit(caster.def) else { return false };
         let Some((_, w, rule)) = ordered_at(db, def, slot, self.specials.assimilated(id)) else { return false };
         (!self.a2_order_asks_research(db, player) || self.a2_researched(db, caster, w, dip))
@@ -324,7 +324,7 @@ impl Sim {
             Ordered::Shared(..) => self.specials.a1.cooling(id, slot, self.clock),
         };
         // The trigger's own refusals (weapons off or held, a cloak that does not let it fire) keep the order.
-        self.trigger_allows(db, caster, def, w, Diplomacy::new(&self.players, &self.relations))
+        self.trigger_allows(db, caster, def, w, self.diplomacy())
             && (recharging
             || self.specials.energy_of(id).unwrap_or(def.special_energy_max) < w.energy_cost
             || self.weapons.ammunition.affordable(caster, def, w.ammunition_cost) == 0)
@@ -358,7 +358,7 @@ impl Sim {
         {
             return false;
         }
-        let dip = Diplomacy::new(&self.players, &self.relations);
+        let dip = self.diplomacy();
         let target = match target {
             Target::Entity(t) if rule.own().is_some_and(|rule| terrain_artillery(w, rule)) => {
                 let Some(t) = self.units.get(t).filter(|t| t.hull[0] > Fixed::ZERO && !t.flags.contains(UnitFlags::DYING)

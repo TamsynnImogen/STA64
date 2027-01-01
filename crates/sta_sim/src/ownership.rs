@@ -27,14 +27,14 @@ impl Sim {
     fn gift_recipient(&self, from: PlayerId, to: PlayerId) -> bool {
         self.communications_peers(from, to)
             && self.content.as_deref().is_some_and(|db| db.profile().has_fo_hook())
-            && crate::relations::Diplomacy::new(&self.players, &self.relations).confirmed_ally(from, to)
+            && self.diplomacy().confirmed_ally(from, to)
     }
 
     pub(crate) fn gift_units(&mut self, from: PlayerId, to: PlayerId, ids: &[EntityId]) -> bool {
         let Some(db) = self.content.clone() else { return false; };
         let armada_one = db.profile() == sta_content::Profile::Sta1Classic;
         if armada_one {
-            let diplomacy = crate::relations::Diplomacy::new(&self.players, &self.relations);
+            let diplomacy = self.diplomacy();
             if !self.communications_peers(from, to) || self.is_eliminated(from)
                 || diplomacy.confirmed(from, to) == crate::view::Relation::Enemy
             {

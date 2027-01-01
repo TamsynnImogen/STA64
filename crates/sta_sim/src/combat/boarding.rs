@@ -98,7 +98,6 @@ use super::casualty::{Ctx, kill_crew};
 use super::rules::{TransportAttack, Transporter, captured_starbase_shares_its_sight};
 use crate::avoid::object_centre;
 use crate::production::rules::LostJobs;
-use crate::relations::Diplomacy;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv};
 use crate::{Sim, SimEvent};
@@ -621,7 +620,7 @@ impl Sim {
     /// orders and shield holds alone are not boarding; arrival also loses a party
     /// whose source left the world and checks the party's current diplomatic view.
     pub(crate) fn has_incoming_hostile_party(&self, target: EntityId, owner: PlayerId) -> bool {
-        let diplomacy = Diplomacy::new(&self.players, &self.relations);
+        let diplomacy = self.diplomacy();
         self.transports.parties.iter().any(|p| {
             p.target == target && self.units.get(p.source).is_some() && diplomacy.is_enemy(p.team, owner)
         })
@@ -650,7 +649,7 @@ impl Sim {
             return false;
         }
         let target_owner = t.owner;
-        let diplomacy = Diplomacy::new(&self.players, &self.relations);
+        let diplomacy = self.diplomacy();
         let mut ids: Vec<EntityId> = carriers
             .iter()
             .copied()
@@ -720,7 +719,7 @@ impl Sim {
             && u.kind == EntityKind::Craft
             && !self.repairs.guided(id)
             && t.crew.is_some_and(|c| c[0] >= Fixed::ONE)
-            && Diplomacy::new(&self.players, &self.relations).is_enemy(u.owner, t.owner)
+            && self.diplomacy().is_enemy(u.owner, t.owner)
             && !self.is_being_taken_apart(target)
             && !self.can_board(db, id, target)
     }
@@ -742,7 +741,7 @@ impl Sim {
             && tdef.planet_role.is_none()
             && shield_total(t) <= SHIELDS_DOWN
             && in_reach(db, TransportRules::of(db).range, (c, cdef), (t, tdef))
-            && Diplomacy::new(&self.players, &self.relations).is_enemy(c.owner, t.owner)
+            && self.diplomacy().is_enemy(c.owner, t.owner)
             && can_be_commandeered(db, self.unit_race(target).unwrap_or(""))
             && (self.same_team(c.owner, t.owner) || can_commandeer(db, self.unit_race(carrier).unwrap_or("")))
             && !self.is_being_taken_apart(target)
@@ -914,7 +913,7 @@ impl Sim {
             return false;
         }
         let (owner, tshield, tpos_owner) = (c.owner, shield_total(t), t.owner);
-        let enemy = Diplomacy::new(&self.players, &self.relations).is_enemy(owner, tpos_owner);
+        let enemy = self.diplomacy().is_enemy(owner, tpos_owner);
         if enemy {
             let derelict = self.subsystems.get(target).is_some_and(|r| r.derelict);
             let shielded = if races_only { !pool_down(t, derelict) } else { tshield > SHIELDS_DOWN };
@@ -998,7 +997,7 @@ impl Sim {
         let Some(def) = db.unit(t.def) else { return false };
         let owner = t.owner;
         let derelict = self.subsystems.get(p.target).is_some_and(|r| r.derelict);
-        let enemy = Diplomacy::new(&self.players, &self.relations).is_enemy(p.team, owner);
+        let enemy = self.diplomacy().is_enemy(p.team, owner);
         if !enemy {
             // Crew above the maximum is lost (M).
             if let Some(t) = self.units.get_mut(p.target) {

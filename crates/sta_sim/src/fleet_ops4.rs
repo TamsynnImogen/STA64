@@ -190,7 +190,7 @@ impl Sim {
     /// The enemy the carrier `carrier` of the fighter `u` fights: whom it attacks or aims at, else who hit it within
     /// the last second (these stand in for the engine's record of a craft's fight). `seen`: what its team sees.
     fn carrier_threat(&self, db: &ContentDb, u: &Entity, carrier: EntityId, seen: Option<&[EntityId]>) -> Option<EntityId> {
-        let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
+        let dip = self.diplomacy().with_unlike(&self.enemy_of_all);
         let derelicts = targeting::Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
         [self.weapons.current_target(carrier), self.alerts.aim_of(carrier), self.engagement.hit_of(carrier).map(|hit| hit.1)]
             .into_iter().flatten().filter_map(|id| self.units.get(id))

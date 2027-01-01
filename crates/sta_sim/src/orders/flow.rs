@@ -25,7 +25,6 @@ use sta_content::{A2Effect, ContentDb};
 use sta_core::{EntityId, PlayerId};
 
 use crate::command::{Order, Target};
-use crate::relations::Diplomacy;
 use crate::specials::SpecialKind;
 use crate::Sim;
 
@@ -118,7 +117,7 @@ impl Sim {
         }
         let need_target = w.base.need_target.unwrap_or(false);
         if w.base.switch_to_attack.unwrap_or(true) {
-            let dip = Diplomacy::new(&self.players, &self.relations);
+            let dip = self.diplomacy();
             let enemy = match target {
                 Target::Entity(t) if w.base.force_invalidate_target != Some(true) => self.units.get(t)
                     .filter(|t| t.hull[0] > sta_core::Fixed::ZERO && !t.flags.contains(crate::view::UnitFlags::DYING) && dip.is_enemy(owner, t.owner))

@@ -12,7 +12,6 @@ use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Vec3};
 use super::a2::{give_shields, shield_room};
 use crate::{Sim, SimEvent};
 use crate::combat::weapons::sphere_gap;
-use crate::relations::Diplomacy;
 use crate::view::{Relation, UnitFlags};
 use crate::world::{Entity, EntityKind, Fnv};
 
@@ -172,7 +171,7 @@ impl Sim {
     /// ally, cloaked or without a crew too. The computer warns of it, whoever is there.
     pub(super) fn pause_craft_around(&mut self, shooter: Shooter, weapon: ContentKey, place: Vec3, radius: Fixed, until: sta_core::Tick) {
         self.events.push(SimEvent::PauseLanded { owner: shooter.owner, weapon, at: place });
-        let teams = Diplomacy::new(&self.players, &self.relations);
+        let teams = self.diplomacy();
         let paused: Vec<_> = self.units.iter()
             .filter(|t| t.id != shooter.id && craft(t) && !t.is_unfinished()
                 && teams.view(shooter.owner, t.owner) != Relation::Ally && super::a1::in_range(place, t.pos, radius))

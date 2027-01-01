@@ -758,7 +758,7 @@ impl crate::Sim {
     /// [`suits`] for `what` ordered from `builder` at `at`, by the side of the builder's owner.
     pub(crate) fn site_suits(&self, db: &ContentDb, builder: sta_core::EntityId, what: ContentKey, at: Vec3) -> bool {
         let Some(owner) = self.units.get(builder).map(|unit| unit.owner) else { return true };
-        let sides = crate::relations::Diplomacy::new(&self.players, &self.relations);
+        let sides = self.diplomacy();
         let objects = self.units.iter()
             .filter(|unit| !unit.is_unfinished() && !unit.flags.contains(crate::view::UnitFlags::DYING))
             .map(|unit| (unit.def, unit.pos, unit.owner == owner, sides.confirmed_ally(owner, unit.owner)));

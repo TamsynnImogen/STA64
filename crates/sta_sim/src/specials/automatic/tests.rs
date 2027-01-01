@@ -948,7 +948,7 @@ fn utility_of(sim: &Sim, db: &ContentDb, caster: EntityId) -> Option<(Fixed, Tar
     };
     let weapon = db.weapon(db.key("automatic").unwrap()).unwrap();
     let def = db.unit(unit.def).unwrap();
-    let dip = Diplomacy::new(&sim.players, &sim.relations);
+    let dip = sim.diplomacy();
     sim.automatic_a2_utility(db, &situation, crate::specials::nodes::Mounted { def, mount: 0, weapon }, weapon.a2_special.unwrap(), dip, &mut sim.rng.clone())
 }
 

@@ -1631,14 +1631,13 @@ fn self_destruct_toggles_per_unit_at_each_units_own_slot() {
 /// would answer with the old sight if its inputs left the effect out.
 #[test]
 fn the_sensor_memo_follows_intel_and_jamming() {
-    use crate::relations::Diplomacy;
     use crate::sensors::{Memo, Passes, compute, compute_memo};
     use sta_content::stock_special::StockSpecial;
     let fresh = |sim: &Sim| -> Passes {
-        compute(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick, sim.bounds)
+        compute(&sim.units, sim.content.as_deref(), sim.diplomacy(), &sim.specials, &sim.subsystems, sim.tick, sim.bounds)
     };
     let memoised = |memo: &mut Memo, sim: &Sim| -> Passes {
-        compute_memo(memo, &sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick, sim.bounds)
+        compute_memo(memo, &sim.units, sim.content.as_deref(), sim.diplomacy(), &sim.specials, &sim.subsystems, sim.tick, sim.bounds)
     };
     let check = |sim: &mut Sim, cast: Command, what: &str| {
         let mut memo = Memo::default();
@@ -1908,7 +1907,7 @@ fn the_first_of_two_scramblers_counts() {
                 sim.step(&[cast(1, jammer, slot, Target::None)]);
             }
             let content = sim.content.clone().unwrap();
-            let teams = crate::relations::Diplomacy::new(&sim.players, &sim.relations);
+            let teams = sim.diplomacy();
             let mut rng = sim.rng.clone();
             let missed = (0..20).filter(|_| crate::combat::hit_roll::shot_misses(&content, &sim.specials, &sim.units, teams, &sim.subsystems, sim.clock,
                 sim.units.get(shooter).unwrap(), &gun, sim.units.get(target).unwrap(), Fixed::ONE, &mut rng)).count();

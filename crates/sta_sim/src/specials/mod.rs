@@ -1392,7 +1392,7 @@ impl crate::Sim {
         let mut ids: Vec<EntityId> = self.specials.pending.iter().map(|(id, _)| id).chain(fleet_cloaked).collect();
         ids.sort_unstable();
         ids.dedup();
-        let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
+        let dip = self.diplomacy();
         ids.retain(|&id| {
             let Some(unit) = self.units.get(id) else { return false };
             let Some(def) = db.unit(unit.def) else { return false };
@@ -1507,7 +1507,7 @@ impl crate::Sim {
         };
         weapon.is_none_or(|(kind, w)| {
             kind != SpecialKind::Cloak
-                || a1::researched_in_world(db, &self.units, crate::relations::Diplomacy::new(&self.players, &self.relations), unit, w)
+                || a1::researched_in_world(db, &self.units, self.diplomacy(), unit, w)
         })
     }
 }

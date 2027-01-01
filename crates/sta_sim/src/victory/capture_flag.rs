@@ -6,7 +6,6 @@ use sta_content::MapObjective;
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use super::Objectives;
-use crate::relations::Diplomacy;
 use crate::setup::GameSetup;
 use crate::view::UnitFlags;
 use crate::world::{EntityKind, Fnv, distance_squared};
@@ -105,7 +104,7 @@ impl Sim {
                 continue;
             };
             let position = unit.pos;
-            let teams = Diplomacy::new(&self.players, &self.relations);
+            let teams = self.diplomacy();
             let towing = self.active_tractor_for(&db, flag.id);
             let mut enemy_tug = None;
             if let Some((ship, slot)) = towing && let Some(tug) = self.units.get(ship) {
@@ -142,7 +141,7 @@ impl Sim {
                     continue;
                 }
             }
-            let teams = Diplomacy::new(&self.players, &self.relations);
+            let teams = self.diplomacy();
             let enemy_base = self.units.iter().filter(|u| !u.is_unfinished() && !u.flags.contains(UnitFlags::DYING)
                 && db.unit(u.def).is_some_and(|d| d.is_starbase || d.class.0 == "starbase")
                 && distance_squared(position, u.pos) <= CAPTURE_RADIUS_SQUARED)

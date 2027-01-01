@@ -203,7 +203,7 @@ impl Sim {
         let Some((db, u)) = self.content.as_deref().zip(self.units.get(id)) else { return false };
         let Some(def) = db.unit(u.def).filter(|_| ScoutCaution::of(db.profile()).flees_an_armed_enemy) else { return false };
         let reach = def.sensor.max(crate::movement::approach::attack_range(db, def).unwrap_or(Fixed::ZERO));
-        let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
+        let dip = self.diplomacy().with_unlike(&self.enemy_of_all);
         let derelicts = targeting::Derelicts::of(&self.subsystems, &self.attrs, &self.ai_seats, &self.idle_seats);
         self.units.iter().any(|t| {
             distance_squared(u.pos, t.pos) <= square(reach)

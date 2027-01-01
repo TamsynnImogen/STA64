@@ -9,7 +9,6 @@ use super::{add_capped, target_ok, weapon_at_with};
 use crate::Sim;
 use crate::combat::boarding::{Party, race_strength};
 use crate::command::Subsystem;
-use crate::relations::Diplomacy;
 use crate::view::UnitFlags;
 use crate::world::Shields;
 
@@ -79,7 +78,7 @@ impl Sim {
                 rule,
                 &source,
                 &target,
-                Diplomacy::new(&self.players, &self.relations),
+                self.diplomacy(),
                 reach,
                 channel.mine.then(|| self.perceived_owner(target.id)).flatten(),
             )

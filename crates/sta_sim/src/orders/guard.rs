@@ -185,7 +185,7 @@ impl Sim {
     /// enemy's ward only where [`takes_any_ward`]. Empty when the ward is not a live craft or station.
     pub(super) fn guard_takers(&self, player: PlayerId, ids: Vec<EntityId>, ward: EntityId) -> Vec<EntityId> {
         let Some(w) = self.live_ward(ward) else { return Vec::new() };
-        let dip = Diplomacy::new(&self.players, &self.relations);
+        let dip = self.diplomacy();
         let any_owner = !player.is_player() || self.content.as_deref().is_some_and(|db| takes_any_ward(db.profile()));
         ids.into_iter()
             .filter(|&id| id != ward)
@@ -467,7 +467,7 @@ impl Sim {
             return Vec::new();
         }
         let Some(db) = self.content.as_deref() else { return Vec::new() };
-        let dip = Diplomacy::new(&self.players, &self.relations);
+        let dip = self.diplomacy();
         self.scripted.rows.iter().filter_map(|(id, job)| {
             let Job::Guard { ward, .. } = *job else { return None };
             let u = self.units.get(id)?;

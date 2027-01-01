@@ -204,7 +204,7 @@ impl Sim {
                     continue;
                 }
             }
-            let relation = Diplomacy::new(&self.players, &self.relations).view(shot.owner, t.owner);
+            let relation = self.diplomacy().view(shot.owner, t.owner);
             // The area launcher checked its directional stance when it created this shot.
             let area_shot = w.a1_area_cannon.is_some()
                 && crate::combat::a1_area_cannon::area_cannons_search_the_grid(db.profile());

@@ -299,7 +299,7 @@ impl Sim {
         if hidden(target) && !hidden(owner) {
             return;
         }
-        let enemy = crate::relations::Diplomacy::new(&self.players, &self.relations).is_enemy(t.owner, o.owner);
+        let enemy = self.diplomacy().is_enemy(t.owner, o.owner);
         if self.keeps_engagement() {
             self.engagement.note_hit(target, self.clock, owner);
         }
