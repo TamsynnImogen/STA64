@@ -2851,9 +2851,12 @@ mod tests {
             failed.push(format!("{}: armed ships in range do not hit each other", a.odf));
         }
         assert!(failed.is_empty(), "{} failed:\n{}", failed.len(), failed.join("\n"));
-        // A mod with multiplayer maps alone may place no seat's ship.
         println!("{maps} maps, a ship moved on {moved}");
         assert!(maps > 0 && linked > 0, "no map with units to test on");
+        if moved == 0 {
+            // A mod with multiplayer maps alone may place no seat's ship.
+            println!("SKIP: no sampled map has a seat's ship to move (the links and the fight were checked)");
+        }
     }
 
     /// With an install variable (docs/GATED_TESTS.md): every mobile builder in the
