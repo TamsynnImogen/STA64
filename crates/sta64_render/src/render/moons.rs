@@ -157,6 +157,7 @@ mod tests {
     /// One view with fixed resource nodes: `(id, amount, start, infinite)`.
     struct Mined(std::sync::Arc<sta_sim::WorldView>, Vec<(u32, i32, i32, bool)>);
     impl sta_sim::source::WorldSource for Mined {
+        sta_sim::stateless_source!(movement_plan path_debug placement_edits production_view cargo_view recycle_view system_view weapon_waits impulse_caps snapshot);
         fn step(&mut self, _: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
             sta_sim::TickOutput { view: self.0.clone(), events: Vec::new() }
         }

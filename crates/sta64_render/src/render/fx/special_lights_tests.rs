@@ -50,6 +50,7 @@ impl Patched {
 }
 
 impl WorldSource for Patched {
+    sta_sim::stateless_source!();
     fn step(&mut self, commands: &[Command]) -> TickOutput {
         let mut out = self.inner.step(commands);
         out.view = self.patch(out.view);
