@@ -49,13 +49,14 @@ fn kind_of(dds: &Dds) -> Result<DdsKind, DdsError> {
     }
 }
 
-/// The header names an alpha channel of an uncompressed picture: the alpha flag with a mask that is not empty.
-/// A block-compressed file answers no, whatever its blocks hold.
+/// The header names an alpha channel beside the colour of an uncompressed picture: the colour flag, the alpha flag
+/// and an alpha mask that is not empty, at 16 or 32 bits alike. A block-compressed file answers no, whatever its
+/// blocks hold, and so does a picture of alpha alone.
 pub fn uncompressed_alpha(data: &[u8]) -> bool {
     let Ok(dds) = Dds::read(data) else { return false };
     let pf = &dds.header.spf;
     kind_of(&dds) == Ok(DdsKind::Uncompressed)
-        && pf.flags.intersects(ddsfile::PixelFormatFlags::ALPHA_PIXELS | ddsfile::PixelFormatFlags::ALPHA)
+        && pf.flags.contains(ddsfile::PixelFormatFlags::RGB | ddsfile::PixelFormatFlags::ALPHA_PIXELS)
         && pf.a_bit_mask.unwrap_or(0) != 0
 }
 

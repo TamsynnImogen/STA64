@@ -348,6 +348,8 @@ mod tests {
         assert!(file_has_alpha(&dds(0x41, &[0; 4], 32, 0xff00_0000), TextureFormat::Dds));
         assert!(!file_has_alpha(&dds(0x40, &[0; 4], 32, 0), TextureFormat::Dds), "32 bits without an alpha mask");
         assert!(!file_has_alpha(&dds(0x40, &[0; 4], 24, 0), TextureFormat::Dds));
+        assert!(file_has_alpha(&dds(0x41, &[0; 4], 16, 0xf000), TextureFormat::Dds), "16 bits with an alpha mask count as 32 do");
+        assert!(!file_has_alpha(&dds(0x2, &[0; 4], 8, 0xff), TextureFormat::Dds), "alpha alone, no colour");
         for fourcc in [b"DXT1", b"DXT3", b"DXT5"] {
             assert!(!file_has_alpha(&dds(0x4, fourcc, 0, 0), TextureFormat::Dds), "block-compressed files never count");
         }

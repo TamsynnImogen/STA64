@@ -17,6 +17,9 @@ add_nomipf
 cloaked
 alpha_nof
 interface
+bink
+font
+fog
 lambert
 phong
 phon

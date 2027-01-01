@@ -5,6 +5,10 @@ status: works
 sidebar:
   order: 2
 sources:
+  - crates/sta64_render/src/render/materials.rs
+  - crates/sta64_render/src/render/hulls.rs
+  - crates/sta64_render/src/render/model_scene.rs
+  - crates/sta_assets/src/dds.rs
   - crates/sta64_render/src/render/textures.rs
   - crates/sta64_render/src/render/particles.rs
   - crates/sta64_render/src/render/sprites.rs
@@ -135,8 +139,10 @@ its lighting material, as in the original engine:
   whatever their texels hold. A hull drawn with a bump map is not cut. If the
   alpha channel of a hull texture holds other data, such a part gets holes, as
   it does in the original: name the texture material `opaque`, or save the
-  texture without an alpha channel. The texture itself decides, never its Borg
-  variant or its picture without team colours.
+  texture without an alpha channel. The file the mesh names decides, never its
+  Borg variant or its picture without team colours. A fine grid gets thinner
+  with distance, because the smaller levels of the texture average its alpha;
+  and the shadow of a cut part is still the shadow of the whole part.
 - A glowing mesh (Armada II, Fleet Operations and Roots, SOD 1.9 and later):
   the alpha marks the lit-from-within texels on every group of the mesh. A mesh
   glows when its mesh flag value 4 is set (SOD 1.93), or when any of its groups
@@ -147,9 +153,10 @@ its lighting material, as in the original engine:
   self-illuminating lighting material glows there, on that group alone.
 - `alpha`, `atmosphere` and `wormhole`: the mesh is laid over what is behind
   it by the texture's alpha.
-- `translucent`: laid over at a fixed half, whatever the texture's alpha holds
-  (in the Stock look; the Remaster look and an `.m3d` model still use the
-  texture's alpha).
+- `translucent`: laid over at a fixed half (in the Stock look; the Remaster
+  look and an `.m3d` model still use the texture's alpha). Use a texture
+  without an alpha channel with it: whether the original also scales the half
+  by the texture's alpha has not been measured.
 - `additive`: adds its colour; in the Stock look the alpha is ignored. To dim an
   additive part, darken its texture.
 - `opaque`: the alpha is ignored and the mesh draws whole.
@@ -160,8 +167,10 @@ its lighting material, as in the original engine:
   ([accepted difference](https://github.com/TamsynnImogen/STA64/blob/main/docs/DIFFERENCES.md)).
 - The engine also knows `default_persp`, `nofilter`, `self_illuminating` and
   `wireframe` (drawn like `opaque`), `add_nomipf` and `cloaked` (like `additive`),
-  `alpha_nof` and `interface` (like `alpha`). STA64 draws them with the usual
-  texture filter and no wire frame.
+  `alpha_nof`, `interface` and `font` (like `alpha`), `bink` (like `opaque`)
+  and `fog` (laid over at a fixed three tenths). STA64 draws them with the
+  usual texture filter and no wire frame. Armada I draws `interface` solid and
+  cut out at half alpha instead; STA64 does not tell that apart.
 
 In a file before version 1.7 a mesh names an entry of the file's own
 texture-material table. An entry whose blend factors are both "one" adds its

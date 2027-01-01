@@ -62,7 +62,12 @@ const TABLE: &[(&str, MaterialSpec)] = &[
     ("add_nomipf", GLOW),
     ("cloaked", GLOW),
     ("alpha_nof", BLEND),
+    // Armada I builds `interface` solid and alpha-tested instead (read from its executable, static): not told apart.
     ("interface", BLEND),
+    ("bink", OPAQUE),
+    ("font", BLEND),
+    // A fixed three tenths under the Stock look (`hulls::HullBlend::Fog`); by the picture's alpha elsewhere.
+    ("fog", BLEND),
 ];
 
 /// A group named `default` is cut out at half alpha when its picture's file has an alpha channel
@@ -137,6 +142,9 @@ mod tests {
             ("cloaked", "additive"),
             ("alpha_nof", "alpha"),
             ("interface", "alpha"),
+            ("bink", "opaque"),
+            ("font", "alpha"),
+            ("fog", "alpha"),
         ] {
             assert_eq!(known(rare), known(common), "{rare}");
         }

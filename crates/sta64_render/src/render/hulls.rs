@@ -138,10 +138,11 @@ pub fn hull_triangles(mesh: &Mesh) -> Option<HullTriangles> {
 /// How a part's group is laid over the frame, by the blend its SOD group names. The Stock look lights an additive or
 /// blended group like the rest of the model (lighting model 0 stays flat), and an additive one adds its whole colour
 /// whatever the texture's alpha holds: measured on Armada II and the Roots engine; Armada I and Fleet Operations read
-/// from the executables, static. `wormhole` blends by the texture's alpha like `alpha`, and `translucent` covers by
-/// one half whatever the texture's alpha holds (measured on Armada I, Armada II, Fleet Operations 4 and Roots; Fleet
-/// Operations 3.x read from the executable, static). The names follow `materials.rs`, the engine's rarely used ones
-/// included.
+/// from the executables, static. `wormhole` blends by the texture's alpha like `alpha` (measured on Armada II and
+/// Roots); that it is lit like `alpha` is read from the executable, static: the two materials hold the same state and
+/// a texture material carries no lighting switch. `translucent` covers by one half (measured on Armada II and Roots
+/// with one picture; whether that picture's alpha scales it further was not separated) and `fog` by three tenths
+/// (read from the executable, static). The names follow `materials.rs`, the engine's rarely used ones included.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HullBlend {
     /// Opaque or cut out: every name that is no blend, and any name the engine does not know.
@@ -152,6 +153,8 @@ pub enum HullBlend {
     Alpha,
     /// Covers by one half.
     Half,
+    /// Covers by three tenths.
+    Fog,
 }
 
 impl HullBlend {
@@ -159,8 +162,9 @@ impl HullBlend {
     pub fn from_name(blend: &str) -> HullBlend {
         match blend.to_ascii_lowercase().as_str() {
             "additive" | "add_nomipf" | "cloaked" => HullBlend::Add,
-            "alpha" | "atmosphere" | "wormhole" | "alpha_nof" | "interface" | sta_assets::model::BLEND_TESTED => HullBlend::Alpha,
+            "alpha" | "atmosphere" | "wormhole" | "alpha_nof" | "interface" | "font" | sta_assets::model::BLEND_TESTED => HullBlend::Alpha,
             "translucent" => HullBlend::Half,
+            "fog" => HullBlend::Fog,
             _ => HullBlend::Solid,
         }
     }
@@ -172,6 +176,7 @@ impl HullBlend {
             HullBlend::Add => 1.0,
             HullBlend::Alpha => 2.0,
             HullBlend::Half => 3.0,
+            HullBlend::Fog => 4.0,
         }
     }
 }
@@ -215,6 +220,7 @@ impl HullPart {
             (AlphaMode::Add, HullBlend::Add) => HullBlend::Add,
             (AlphaMode::Blend, HullBlend::Alpha) => HullBlend::Alpha,
             (AlphaMode::Blend, HullBlend::Half) => HullBlend::Half,
+            (AlphaMode::Blend, HullBlend::Fog) => HullBlend::Fog,
             _ => HullBlend::Solid,
         }
     }
@@ -271,7 +277,7 @@ pub struct HullParams {
     /// Sensors/weapons in xy, additional warp/impulse bloom gain in zw.
     pub emission_b: Vec4,
     /// x the SOD lighting model of the part (Stock look), which picks how the nebula lights reach it; y the
-    /// group's [`HullBlend`] (0 solid, 1 additive, 2 blended by the texture's alpha, 3 by one half); z 1 on a part drawn with relief,
+    /// group's [`HullBlend`] (0 solid, 1 additive, 2 blended by the texture's alpha, 3 by one half, 4 by three tenths); z 1 on a part drawn with relief,
     /// which takes the lights alone, no ambient and no team colour, 2 the same with the [`NeutralLight`]; w the level-of-detail bias the texture is read
     /// with ([`HullView::texture_bias`]).
     pub nmod: Vec4,
@@ -371,7 +377,7 @@ impl Material for HullMaterial {
     fn alpha_mode(&self) -> AlphaMode {
         if self.params.nmod.y == HullBlend::Add.code() {
             AlphaMode::Add
-        } else if self.params.nmod.y == HullBlend::Alpha.code() || self.params.nmod.y == HullBlend::Half.code() || fade::blended(&self.params) {
+        } else if self.params.nmod.y >= HullBlend::Alpha.code() || fade::blended(&self.params) {
             AlphaMode::Blend
         } else if self.params.cut.x > 0.5 {
             AlphaMode::Mask(0.5)
@@ -1249,9 +1255,12 @@ mod tests {
         stock.set_stock(true);
         let m = StandardMaterial { alpha_mode: AlphaMode::Blend, ..standard() };
         let code = |name: &str| hull_material(&m, &HullPart { blend: HullBlend::from_name(name), ..default() }, &stock).params.nmod.y;
-        assert_eq!((code("alpha"), code("wormhole"), code("translucent")), (2.0, 2.0, 3.0));
+        assert_eq!((code("alpha"), code("wormhole"), code("font"), code("translucent"), code("fog")), (2.0, 2.0, 2.0, 3.0, 4.0));
         let shader = include_str!("hulls.wesl").split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(shader.contains("if k.nmod.y > 2.5 { return vec4<f32>(out.rgb, out.a * 0.5); }"), "one half, whatever the texture's alpha");
+        assert!(shader.contains("if k.nmod.y > 2.5 { return vec4<f32>(out.rgb, out.a * select(0.5, 0.3, k.nmod.y > 3.5)); }"), "one half, and three tenths for `fog`");
+        for name in ["translucent", "fog"] {
+            assert_eq!(hull_material(&m, &HullPart { blend: HullBlend::from_name(name), ..default() }, &stock).alpha_mode(), AlphaMode::Blend, "{name}");
+        }
     }
 
     /// A blended table entry of a file before 1.7 also drops its texels under half alpha, in the Stock look that draws
