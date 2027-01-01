@@ -824,8 +824,11 @@ impl Sim {
                         running = self.production.cancel(&db, &self.units, &mut self.economy, c.player, &eligible);
                     }
                     for (site, builder) in self.production.cancel_welds(&eligible) {
-                        if let Some(what) = self.units.get(site).map(|u| u.def) {
+                        if let Some((owner, what)) = self.units.get(site).map(|u| (u.owner, u.def)) {
                             running.push((builder, what));
+                            if let Some(db) = &self.content {
+                                production::refund_stopped_site(&mut self.economy, db, &self.units, owner, what);
+                            }
                         }
                         self.despawn_removed(site);
                     }
@@ -1169,6 +1172,7 @@ impl Sim {
         // The computer seats' red-alert pursuit comes before the assist in the idle routine.
         self.step_computer_pursuit();
         self.assist_idle();
+        self.own_picks_leave_marked_enemies();
         self.step_green_flee();
         self.step_ai_retreat();
         self.step_scripted();
@@ -1177,7 +1181,7 @@ impl Sim {
         self.step_ferengi();
         let gravity_wells = self.gravity_wells();
         let nebulae = self.nebula_effects_skip_phased(nebulae);
-        self.hold_nebula_sensors(&nebulae);
+        self.hold_nebula_systems(&nebulae);
         let mut speed_caps = if nebulae.is_empty() { Vec::new() } else { self.nebula_speed_caps(&nebulae) };
         // Armada II family freighters carrying latinum (`speedFractionCarryingLatinum`).
         if let Some(db) = self.content.as_deref() {
@@ -1199,6 +1203,8 @@ impl Sim {
         plans.extend(self.guard_face_plans());
         // Fleet Operations fighters circling their carrier.
         plans.extend(self.fighter_plans());
+        // Idle craft turning to the enemy they hold in their own pick (`movement::idle_facing`).
+        plans.extend(self.idle_face_plans());
         plans.sort_by_key(|p| p.0);
         // Before routing and avoidance replace targets with detours.
         let gate_pairs = self.gate_pairs();
@@ -1273,6 +1279,7 @@ impl Sim {
             self.begin_invalid_marks(&db, &hidden);
             self.specials.set_ordnance_pass(self.warp_ins.ids());
             let mut lost = self.step_a2_specials(&db, &hidden);
+            self.step_placed_storms(&db);
             self.step_death_rings(&db);
             lost.extend(died);
             lost.extend(fallen_into_wells);
@@ -1293,6 +1300,7 @@ impl Sim {
                 held.extend(self.wormhole_transit.transits.keys().copied());
             }
             held.extend(nebula_holds.held.iter().copied());
+            held.extend(self.step_transport_attacks(&db));
             self.weapons.hold_fire(held);
             self.weapons.quiet_idle_fire(self.fighters_holding_idle_fire(&db));
             self.weapons.set_unordered(if combat::rules::an_attack_outlives_its_target(db.profile()) { self.scripted.attacking_without_a_target() } else { Vec::new() });
@@ -1315,7 +1323,7 @@ impl Sim {
             }
             let blast_hits = std::mem::take(&mut self.specials.a2.blast_hits);
             if !blast_hits.is_empty() {
-                impact_rules.extend(blast_hits.into_iter().map(|(index, law, credit)| (index, combat::damage::ImpactRule::Blast(law, credit))));
+                impact_rules.extend(blast_hits.into_iter().map(|(index, law, credit, at)| (index, combat::damage::ImpactRule::Blast(law, credit, at))));
                 impact_rules.sort_by_key(|row| row.0);
             }
             self.reflect_special_hits(&db, from, &impact_rules);
@@ -1689,7 +1697,7 @@ impl Sim {
         }).unwrap_or_default();
         let effect_bar_rows = self.content.as_deref().map(|db| self.specials.effect_bar_rows(db, self.clock)).unwrap_or_default();
         let ai_retreating = self.flying_to_retreat_spots();
-        let mut view = WorldView { armada_one_victory: self.victory.armada_one, mission_cargo: self.mission_cargo_view(), mission_objects: self.mission_objects_view(), construction_counts, ammunition, allied_repair_yards: self.fleet_ops4.ally_yards.iter().copied().collect(), ai_seats: self.ai_seats.clone(), cost_rules: self.economy.cost_rule_rows(players.iter().map(|p| p.id)), ai_retreating, launching_yards: self.repairs.launching_yards(), recycled_at_yard: self.recycles.started_at_yard(), yard_takes: self.yard_takes_rows(), tick: self.tick, clock: self.clock, digest: self.digest(), units, players, collect_latinum: self.collect_latinum.clone(), match_flags: self.match_flag_view(), a1_hero_flags: self.a1_hero_flags_view(), planet_majority: self.planet_majority.clone(), defended_planets: self.defended_planets.clone(), assault: self.assault.clone(), trade_display: self.economy.trade_display(), disabled_map_lights: self.disabled_map_lights.iter().cloned().collect(), visibility, scanned, sight: Some(map), sensor_range_overrides, perceived_owners, real_owners, dock_queued, retained_footprints: self.fleet_ops4.rules.retained_footprints.clone(), cease_fire_until: self.fleet_ops4.rules.cease_fire_until, refit_log: self.fleet_ops4.rules.refit_log.values().copied().collect(), gone_objects: self.gone_objects.rows(), appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, game_speed: self.game_speed_setting, match_warp_off: self.match_warp_off, map_depth: self.map_depth, build_time_factor: self.production.build_time_factor(), move_modes: self.groups.move_mode_rows(), attack_modes: self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect(), priority_repairs: self.repairs.priority_rows().to_vec(), a1_order_modes: self.a1_order_modes(), held_systems: self.held_system_rows(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), order_rows: self.order_rows(), under_way: self.under_way(), ..self.attrs.view() }, active_point_defence, effect_bar_rows, recrewing: self.recrew.active_ids(), a1_specials: self.specials.effect_view(self.clock, &self.units, self.content.as_deref(), &self.subsystems), warp_rows: self.warp_rows(), craft_names: self.craft_names.rows(), cloak_rows: self.specials.cloak_rows(self.content.as_deref(), &self.units), beam_rows: self.weapons.beam_rows(), shot_rows: self.shot_rows(), region_rows: self.region_states.rows().collect(), transport_rows: self.transports.pairs().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions), aura_rows, producer_rows: self.producer_rows(), script_reads: self.script_reads_view(), target_tests: self.target_tests_view() };
+        let mut view = WorldView { armada_one_victory: self.victory.armada_one, mission_cargo: self.mission_cargo_view(), mission_objects: self.mission_objects_view(), construction_counts, ammunition, allied_repair_yards: self.fleet_ops4.ally_yards.iter().copied().collect(), ai_seats: self.ai_seats.clone(), cost_rules: self.economy.cost_rule_rows(players.iter().map(|p| p.id)), ai_retreating, trip_marked: self.repairs.trip_mark_rows().to_vec(), launching_yards: self.repairs.launching_yards(), recycled_at_yard: self.recycles.started_at_yard(), yard_takes: self.yard_takes_rows(), tick: self.tick, clock: self.clock, digest: self.digest(), units, players, collect_latinum: self.collect_latinum.clone(), match_flags: self.match_flag_view(), a1_hero_flags: self.a1_hero_flags_view(), planet_majority: self.planet_majority.clone(), defended_planets: self.defended_planets.clone(), assault: self.assault.clone(), trade_display: self.economy.trade_display(), disabled_map_lights: self.disabled_map_lights.iter().cloned().collect(), visibility, scanned, sight: Some(map), sensor_range_overrides, perceived_owners, real_owners, dock_queued, retained_footprints: self.fleet_ops4.rules.retained_footprints.clone(), cease_fire_until: self.fleet_ops4.rules.cease_fire_until, refit_log: self.fleet_ops4.rules.refit_log.values().copied().collect(), gone_objects: self.gone_objects.rows(), appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, game_speed: self.game_speed_setting, match_warp_off: self.match_warp_off, map_depth: self.map_depth, build_time_factor: self.production.build_time_factor(), move_modes: self.groups.move_mode_rows(), attack_modes: self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect(), priority_repairs: self.repairs.priority_rows().to_vec(), a1_order_modes: self.a1_order_modes(), held_systems: self.held_system_rows(), mending_systems: self.mending_system_rows(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), order_rows: self.order_rows(), under_way: self.under_way(), ..self.attrs.view() }, active_point_defence, effect_bar_rows, recrewing: self.recrew.active_ids(), a1_specials: self.specials.effect_view(self.clock, &self.units, self.content.as_deref(), &self.subsystems), warp_rows: self.warp_rows(), craft_names: self.craft_names.rows(), cloak_rows: self.specials.cloak_rows(self.content.as_deref(), &self.units), beam_rows: self.weapons.beam_rows(), shot_rows: self.shot_rows(), region_rows: self.region_states.rows().collect(), transport_rows: self.transports.pairs().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions), aura_rows, producer_rows: self.producer_rows(), script_reads: self.script_reads_view(), target_tests: self.target_tests_view() };
         if let Some(db) = self.content.as_deref() {
             view.a1_specials.cloak_enhanced = self.specials.cloak_enhanced(db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations));
         }
@@ -1906,6 +1914,22 @@ impl Sim {
             h.str("script-game-speed-v1");
             h.u64(u64::from(setting));
         }
+        // What the section digests held and this one did not: peers compare this digest each turn, so two games that
+        // differed in a yard's line, a recycling, a recrewing, a gate's link or a moved nebula alone ran on unnoticed
+        // until a hull or a position followed. Each hashes nothing while it is empty.
+        if !self.recrew.is_empty() {
+            self.recrew.hash_into(&mut h);
+        }
+        if !self.repairs.is_empty() {
+            self.repairs.hash_into(&mut h);
+        }
+        self.repairs.hash_unreached(&mut h);
+        self.watchdog.hash_picks(&mut h);
+        self.repairs.hash_trip_marks(&mut h);
+        self.recycles.hash_into(&mut h);
+        self.wormhole_links.hash_into(&mut h);
+        self.region_states.hash_into(&mut h);
+        self.wormhole_transit.hash_into(&mut h);
         h.0
     }
 }

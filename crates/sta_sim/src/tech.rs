@@ -19,16 +19,18 @@
 //!   static); an AI plan that skips the technology check is
 //!   [`sta_content::TechTree::allows_ai_build`]'s. The HUD's build page asks
 //!   the same function.
-//! - Orders check technology on admission. Deferred FO 4 yards also recheck
-//!   at the head, after earlier products have entered the world.
+//! - Orders check technology on admission, a mission script's where the game
+//!   does ([`ScriptBuildTech`]). Deferred FO 4 yards also recheck at the head,
+//!   after earlier products have entered the world.
 
 use sta_content::{ContentDb, TechState};
 use sta_content::techtree::TeamRequirement;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TeamId};
 
+use crate::production::rules::ScriptBuildTech;
 use crate::relations::Diplomacy;
 use crate::view::{Relation, UnitFlags, WorldView};
-use crate::world::{Entities, Entity};
+use crate::world::{Entities, Entity, EntityKind};
 
 /// One player's holdings as the tech tree asks for them.
 pub struct Owned<'a> {
@@ -59,6 +61,23 @@ impl<'a> BuildContext<'a> {
     fn seat_race(self, player: PlayerId) -> Option<&'a str> {
         crate::team_pool::seat_race(self.attrs, self.factions, player)
     }
+
+    /// The race the tech tree asks about for something `player` owns: the seat's, whatever the race of the class. The
+    /// class's race stands in for a seat without one.
+    fn tree_race(self, player: PlayerId, class: Option<&'a sta_content::UnitDef>) -> &'a str {
+        owner_race(self.seat_race(player), class)
+    }
+}
+
+/// See [`BuildContext::tree_race`].
+fn owner_race<'a>(seat: Option<&'a str>, class: Option<&'a sta_content::UnitDef>) -> &'a str {
+    seat.filter(|race| !race.is_empty()).unwrap_or_else(|| class.map_or("", |def| def.race.as_str()))
+}
+
+/// The race the tech tree asks about for a producer of `class` that `player` owns, as the sim's build test does: a
+/// captured station follows its new owner (the tree belongs to the team; read from the hooks, static).
+pub fn producer_race_in_view<'a>(view: &'a WorldView, player: PlayerId, class: &'a sta_content::UnitDef) -> &'a str {
+    owner_race(view.attrs.seats.iter().find(|seat| seat.player == player).and_then(|seat| seat.race.as_deref()), Some(class))
 }
 
 #[derive(Clone, Copy)]
@@ -292,8 +311,9 @@ pub(crate) fn gift_allowed(db: &ContentDb, sim: &crate::Sim, to: PlayerId, def: 
     db.tech_tree().is_none_or(|tree| matches!(tree.availability(&def.odf, &state), Availability::Available | Availability::NotListed))
 }
 
-/// Whether `builder`'s owner may build `what` now. False for an unknown
-/// builder (the order is refused anyway).
+/// Whether the order being applied may have `builder` build `what` now. False for an unknown builder (the order is
+/// refused anyway). A mission script's order passes the tech tree where the game does not ask it for one
+/// ([`ScriptBuildTech`]); the class gates and the yard's modules hold for every order.
 pub(crate) fn build_allowed(
     db: &ContentDb,
     sim: &crate::Sim,
@@ -336,9 +356,15 @@ pub(crate) fn build_allowed(
         return false;
     }
     if db.tech_tree().is_none() && definition.and_then(|d| db.build_modules(d)).is_none() { return true; }
-    let race = definition.map_or("", |d| d.race.as_str());
-    let state = Owned::in_sim(db, sim, b.owner, race);
-    product_available(db, b, what, &state, sim.build_context())
+    let context = sim.build_context();
+    let state = Owned::in_sim(db, sim, b.owner, context.tree_race(b.owner, definition));
+    let asks_tree = !sim.script_order || match ScriptBuildTech::of(db.profile()) {
+        ScriptBuildTech::AsOrdered => true,
+        // A structure a rig places has no queue to be tested in.
+        ScriptBuildTech::AsTheJobStarts => !definition.is_some_and(EntityKind::producer_def),
+        ScriptBuildTech::Never => false,
+    };
+    modules_permit(db, b, what, &state) && (!asks_tree || tree_offers(db, b, what, &state, context))
 }
 
 /// An unpaid head contributes no capacity until construction starts.
@@ -348,26 +374,31 @@ pub(crate) fn head_allowed(
 ) -> bool {
     let Some(b) = units.get(builder) else { return false };
     if db.tech_tree().is_none() && db.unit(b.def).and_then(|d| db.build_modules(d)).is_none() { return true; }
-    let race = db.unit(b.def).map_or("", |d| d.race.as_str());
+    let race = context.tree_race(b.owner, db.unit(b.def));
     let mut state = Owned::with_production(db, units, production, context, b.owner, race);
     state.live_only = true;
-    product_available(db, b, what, &state, context)
+    modules_permit(db, b, what, &state) && tree_offers(db, b, what, &state, context)
 }
 
-fn product_available(db: &ContentDb, b: &Entity, what: ContentKey, state: &Owned<'_>, context: BuildContext<'_>) -> bool {
-    let modules = db.unit(b.def).and_then(|def| db.build_modules(def));
+/// Whether the modules of `b` permit `what`; a producer without modules permits everything.
+fn modules_permit(db: &ContentDb, b: &Entity, what: ContentKey, state: &Owned<'_>) -> bool {
+    db.unit(b.def).and_then(|def| db.build_modules(def))
+        .is_none_or(|modules| modules.permits_product(what, |slot| slot.missing_technology(db, state).is_none()))
+}
+
+/// Whether the tech tree offers `what` to the owner of `b`; content without a tree offers everything.
+fn tree_offers(db: &ContentDb, b: &Entity, what: ContentKey, state: &Owned<'_>, context: BuildContext<'_>) -> bool {
     let Some(name) = db.name(what) else { return false };
-    modules.is_none_or(|modules| modules.permits_product(what, |slot| slot.missing_technology(db, state).is_none()))
-        && db.tech_tree().is_none_or(|tree| {
-            let builder = db.name(b.def).unwrap_or("");
-            let skips = context.plan_skips_tech.binary_search(&b.owner).is_ok();
-            // A mission's computer seat is no AI seat of the match, but reports its plan like one.
-            if skips || context.ai_seats.contains(&b.owner) {
-                tree.allows_ai_build(db, name, builder, state, skips)
-            } else {
-                tree.availability_for_builder(db, name, builder, state, false).is_available()
-            }
-        })
+    db.tech_tree().is_none_or(|tree| {
+        let builder = db.name(b.def).unwrap_or("");
+        let skips = context.plan_skips_tech.binary_search(&b.owner).is_ok();
+        // A mission's computer seat is no AI seat of the match, but reports its plan like one.
+        if skips || context.ai_seats.contains(&b.owner) {
+            tree.allows_ai_build(db, name, builder, state, skips)
+        } else {
+            tree.availability_for_builder(db, name, builder, state, false).is_available()
+        }
+    })
 }
 
 /// Replacement checks tech and fleet capacity independently. The projected
@@ -392,7 +423,7 @@ pub(crate) fn replacement_allowed_for(
     what: ContentKey, ignore_tech: bool, ignore_cap: bool, reverse_tech: bool,
 ) -> (bool, bool) {
     let Some(tree) = db.tech_tree() else { return (true, true) };
-    let race = db.unit(builder).map_or("", |d| d.race.as_str());
+    let race = sim.build_context().tree_race(owner, db.unit(builder));
     let Some(name) = db.name(what) else { return (false, false) };
     let Some(builder) = db.name(builder) else { return (false, false) };
     let state = Owned::in_sim(db, sim, owner, race).excluding(exclude);
@@ -723,6 +754,68 @@ mod tests {
         check(&sim, false);
         sim.collect_latinum = crate::victory::CollectLatinum::new(Fixed::ONE);
         check(&sim, true);
+    }
+
+    /// A captured yard builds by its new owner's race: at the order, for the head of its queue and in the view.
+    #[test]
+    fn a_captured_yard_asks_the_tree_for_its_owners_race() {
+        let xml = "<techtree><object ODF=\"fx_yard.odf\"/>\
+            <object ODF=\"fx_cruiser.odf\"><requirement race=\"fx\"/></object>\
+            <object ODF=\"fx_frigate.odf\"><requirement race=\"visitors\"/></object></techtree>";
+        let mut sim = game(Some(xml), [0, 1]);
+        sim.attrs.set_player_race(P1, "visitors");
+        let yard = spawn(&mut sim, "fx_yard", P0);
+        let db = sim.content().unwrap().clone();
+        let [cruiser, frigate] = ["fx_cruiser", "fx_frigate"].map(|odf| db.key(odf).unwrap());
+        let class = db.unit(db.key("fx_yard").unwrap()).unwrap();
+        for (owner, race, allowed) in [(P0, "fx", cruiser), (P1, "visitors", frigate)] {
+            sim.units.get_mut(yard).unwrap().owner = owner;
+            for what in [cruiser, frigate] {
+                assert_eq!(build_allowed(&db, &sim, yard, what), what == allowed, "{owner:?}");
+                assert_eq!(head_allowed(&db, &sim.units, &sim.production, sim.build_context(), yard, what), what == allowed, "{owner:?}");
+            }
+            assert_eq!(producer_race_in_view(&sim.view(), owner, class), race);
+        }
+    }
+
+    /// Armada II family: a mission script's build of an item the tree does not offer is queued. Armada II and Fleet
+    /// Operations 3.x build it; Fleet Operations 4 and Roots ask the tree as the job starts, and it leaves the queue.
+    #[test]
+    fn a_script_queues_a_build_the_tech_tree_does_not_offer() {
+        use sta_content::Profile;
+        let fake = sta_content::fake::db();
+        for (profile, queued, started) in [
+            (Profile::Sta1Classic, false, false), (Profile::Native, false, false),
+            (Profile::Sta2Classic, true, true), (Profile::Fo3, true, true),
+            (Profile::FleetOps4, true, false), (Profile::Fo4, true, false),
+        ] {
+            let mut b = ContentDb::builder().profile(profile).features(profile.features());
+            for w in fake.weapons() {
+                b = b.weapon(w.clone());
+            }
+            for u in fake.units() {
+                b = b.unit(u.clone());
+            }
+            let (tree, warnings) = TechTree::parse("t.tt", TREE);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            let content = Arc::new(b.tech_tree(tree).build().unwrap());
+            let what = content.key("fx_frigate").unwrap();
+            let mut sim = Sim::from_setup(&GameSetup {
+                seed: 3, map: Arc::new(sta_content::MapDef::empty()), content,
+                players: vec![PlayerSetup { id: P0, team: TeamId(0), race: "fx".into(), control: Control::Human }],
+                options: GameOptions::default(),
+            });
+            let yard = spawn(&mut sim, "fx_yard", P0);
+            for slot in 0..4 {
+                sim.step(&[Command { player: PlayerId::BENCH, seq: 0, kind: CommandKind::Edit(Edit::Cargo(P0, slot, Fixed::from_int(5000))) }]);
+            }
+            assert!(!build(&mut sim, P0, yard, "fx_frigate"), "{profile:?}: a player");
+            let order = Order::Build { builder: yard, what, at: None };
+            let events = sim.step(&[Command { player: P0, seq: 2, kind: CommandKind::ScriptOrder(order) }]).events;
+            assert_eq!(!events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), queued, "{profile:?}: queued");
+            assert_eq!(events.iter().any(|e| matches!(e, SimEvent::BuildStarted { .. })), started, "{profile:?}: started");
+            assert_eq!(sim.production.queue(yard).len(), usize::from(started), "{profile:?}: still in the queue");
+        }
     }
 
     #[test]

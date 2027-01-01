@@ -21,9 +21,9 @@
 //!   stock here and checked per class in `weapons::spawn_fx`; `Effect::Weapons` is not.
 //! - **Sprite.** `Sprite` names a sprite of the whole sprite table (the includes followed); its
 //!   rectangle and flipbook are the table's. `spriteDuration` above 0 replaces the length of the
-//!   sprite's first animation channel (read from the executable, static). Which ordnance wins
-//!   when several name one sprite is INTERIM: the last in content order (the original's class
-//!   load order is not determined). All shots of one sprite show one flipbook frame, on the game
+//!   sprite's first animation channel (read from the executable, static). Of several
+//!   that name one sprite the last in content order wins; the original takes the class it loaded last, which changes from
+//!   match to match (docs/DIFFERENCES.md). All shots of one sprite show one flipbook frame, on the game
 //!   clock, which stands while the game is paused (measured).
 //! - **Material.** Unlit, texture times vertex colour, added to the frame exactly (the texture's
 //!   alpha darkens nothing; measured), depth test on, depth write off (the test measured; the
@@ -88,7 +88,7 @@
 //! - **Lights.** An ordnance that sets `lightColor` carries a point light at the shot's place while the shot is
 //!   drawn: a sprite's centre, a pulse's head, a beam's start (the ordnance's own place, the firing hardpoint; read
 //!   from the executable, static, in every game). [`collect_lights`] hands them to the Stock hulls' point lights
-//!   (`render/stock/nebula_light.rs`, which has the falloff rule). A shot the Stock look does not draw has no light.
+//!   (`render/stock/nebula_light.rs`, which has the falloff rule). `special_lights.rs` lights the ordnance not drawn here.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -174,7 +174,7 @@ impl ShotSprite {
 }
 
 /// `spriteDuration` for `sprite` over all ordnance naming it: the last in content order wins
-/// (INTERIM: the original's load order is not determined). 0 counts as no override.
+/// (the original: the class loaded last, on demand; docs/DIFFERENCES.md). 0 counts as no override.
 pub fn duration_override<'a>(weapons: impl Iterator<Item = &'a WeaponDef>, sprite: &str) -> Option<f32> {
     weapons
         .filter(|w| w.look.sprite.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(sprite)))
@@ -382,7 +382,7 @@ pub struct StockShot {
     course: Vec3,
     /// The weapon's `beneficial` flag (a beam that helps its target draws no hull impact where no shield is up).
     beneficial: bool,
-    /// `BEAM_MISS_LIFETIME` in ticks, when the header sets it.
+    /// `BEAM_MISS_LIFETIME` in ticks (`ShotCfg::miss_lifetime`).
     miss: Option<f32>,
     /// The firing hardpoint's node, and the target hardpoint chosen at fire, as entities of the posed
     /// models (found once, at fire; none where the model lacks the node).
@@ -401,8 +401,8 @@ pub struct StockShot {
     shield_end: Vec3,
     /// The target was already gone from the view when the shot was fired (the shot killed it).
     pinned: bool,
-    /// The shooter is one the client does not draw (#1145): the shot is drawn only while it is over ground in sight
-    /// (a beam: where it starts; a pulse or torpedo: where it is now). Interim: the original's rule is not established.
+    /// The shooter was one the client did not draw at the fire (#1145), for the games that ask then
+    /// ([`StockShots::shot_in_sight`]).
     hidden_shooter: bool,
     /// The muzzle flare this shot raises on its first frame (a beam of a class with one).
     muzzle_flare: Option<FlareSpec>,
@@ -455,6 +455,23 @@ impl StockShot {
             Geom::Segment { a, .. } => a,
         };
         Some((at, light))
+    }
+
+    /// The light this ribbon leaves at its hardpoint when it has stood its time and its special runs on
+    /// ([`SpecialLook::light_stays`]).
+    fn light_that_stays(&self, db: &sta_content::ContentDb) -> Option<super::special_lights::RestingLight> {
+        let (light, slot) = (self.light.clone()?, self.sustained_slot?);
+        let def = db.weapon(self.weapon)?;
+        special_look(db.profile(), drawing_class(def)).filter(|look| look.light_stays)?;
+        Some(super::special_lights::RestingLight {
+            light,
+            shooter: self.shooter,
+            hidden_shooter: self.hidden_shooter,
+            at: self.origin,
+            mount: Some(super::special_lights::Mount { node: self.node, native: self.native_mount }),
+            slot: Some(slot),
+            ends: None,
+        })
     }
 
     /// A shot's direction of flight, from its muzzle to the target's last place (projectiles).
@@ -671,6 +688,9 @@ pub(super) fn update_shots(
             s.unbound_fallback = true;
         }
         if age >= s.life && s.bound.is_none() && !(s.flown && !s.unbound_fallback) {
+            if let Some(light) = ctx.content.as_ref().and_then(|c| s.light_that_stays(&c.0)) {
+                cmds.spawn(light);
+            }
             cmds.entity(e).try_despawn();
             continue;
         }
@@ -1021,16 +1041,15 @@ pub(super) fn update_shots(
                 }
             };
         }
-        // #1145: a shot of a shooter the client does not draw is drawn only while it is over ground in sight.
-        if s.hidden_shooter {
-            let head = match s.geom {
-                Geom::Billboard { c } | Geom::Model { c, .. } => c,
-                Geom::Segment { a, .. } if s.path != ShotPath::Ribbon => a,
-                _ => s.muzzle,
-            };
-            if !ctx.ground_in_sight(head) {
-                s.geom = Geom::None;
-            }
+        // #1145: what the player may not see is not drawn. The shot's own place is where a beam starts and where a
+        // pulse or torpedo is now.
+        let head = match s.geom {
+            Geom::Billboard { c } | Geom::Model { c, .. } => c,
+            Geom::Segment { a, .. } if s.path != ShotPath::Ribbon => a,
+            _ => s.muzzle,
+        };
+        if !ctx.shot_in_sight(&link, s.shooter, &s.target, s.hidden_shooter, head) {
+            s.geom = Geom::None;
         }
     }
     // Where each beam's hull hit struck: its end on the hull (the hull-hit spark is drawn there, `stock_hull_hits`).
@@ -1067,8 +1086,8 @@ pub(super) fn pose_models(mut q: Query<(&StockShot, &mut Transform, &mut Visibil
     }
 }
 
-/// The entities [`clear`] drops: shots and flares.
-type OfTheMatch = Or<(With<StockShot>, With<Flare>)>;
+/// The entities [`clear`] drops: shots, flares and the lights ordnance leaves.
+type OfTheMatch = Or<(With<StockShot>, With<Flare>, With<super::special_lights::RestingLight>)>;
 
 /// Leaving the match drops every shot (its model with it) and flare: none of them outlives its match.
 fn clear(mut cmds: Commands, q: Query<Entity, OfTheMatch>) {
@@ -1151,11 +1170,11 @@ pub fn additive_state(d: &mut RenderPipelineDescriptor) {
 }
 
 /// The shader's blend code (`flags.w` of [`ShotParams`]) for a sprite of `blend`: 0 additive, 1 blended by its picture's
-/// alpha (a fixed half is in the picture, `Loader::sprite`), 2 cut out at half alpha.
+/// alpha (a fixed half, or a solid one's full alpha, is in the picture, `Loader::sprite`), 2 cut out at half alpha.
 pub fn blend_code(blend: SpriteBlend) -> f32 {
     match blend {
         SpriteBlend::Add => 0.0,
-        SpriteBlend::Alpha | SpriteBlend::Half => 1.0,
+        SpriteBlend::Alpha | SpriteBlend::Half | SpriteBlend::Solid => 1.0,
         SpriteBlend::Cut => 2.0,
     }
 }
@@ -1258,6 +1277,7 @@ fn blend_key(sprite: &str, blend: SpriteBlend) -> String {
         SpriteBlend::Alpha => format!("{sprite}{BLENDED}"),
         SpriteBlend::Cut => format!("{sprite}{CUT_OUT}"),
         SpriteBlend::Half => format!("{sprite}{HALF}"),
+        SpriteBlend::Solid => format!("{sprite}{SOLID}"),
     }
 }
 
@@ -1269,6 +1289,8 @@ fn split_blend_key(key: &str) -> (&str, SpriteBlend) {
         (name, SpriteBlend::Cut)
     } else if let Some(name) = key.strip_suffix(HALF) {
         (name, SpriteBlend::Half)
+    } else if let Some(name) = key.strip_suffix(SOLID) {
+        (name, SpriteBlend::Solid)
     } else {
         (key, SpriteBlend::Add)
     }
@@ -1277,6 +1299,7 @@ fn split_blend_key(key: &str) -> (&str, SpriteBlend) {
 const BLENDED: char = '\u{2}';
 const CUT_OUT: char = '\u{3}';
 const HALF: char = '\u{4}';
+const SOLID: char = '\u{5}';
 
 /// One batch per sprite: all its live shots in one mesh, rebuilt every frame.
 #[derive(Resource, Default)]
@@ -1474,6 +1497,7 @@ impl Plugin for StockShotsPlugin {
         );
         app.init_resource::<crate::render::stock::nebula_light::PointLights>();
         app.add_systems(Update, collect_lights.after(update_shots).in_set(GameSet::Interpolate));
+        super::special_lights::register(app);
         app.add_systems(Update, pose_models.after(update_shots).in_set(GameSet::Interpolate));
         app.add_systems(OnExit(crate::app::AppState::InGame), clear);
         app.add_systems(

@@ -51,12 +51,20 @@ struct HullParams {
 };
 
 // The Stock look's point lights, nebulae, shots and objects (render/stock/nebula_light.rs): one buffer every hull
-// material binds. The array length is nebula_light.rs's MAX_LIGHTS.
+// material binds. The lengths are nebula_light.rs's MAX_LIGHTS and GRID_CELLS (a side) squared. The grid lies over the map
+// plane: each cell holds one bit per light whose reach covers any of it, so a point walks only the lights near it.
 struct NebulaLights {
-    pos: array<vec4<f32>, 16>, // each light's world position; w its falloff start
-    col: array<vec4<f32>, 16>, // its colour (the light's own numbers); w its falloff range
-    count: vec4<f32>,         // x: how many
+    head: vec4<f32>,             // x: how many lights; y: how many words of a cell's bits are in use
+    grid: vec4<f32>,             // xy: the grid's lowest corner (world x and z); zw: cells per world unit
+    pos: array<vec4<f32>, 512>,  // each light's world position; w its falloff start
+    col: array<vec4<f32>, 512>,  // its colour (the light's own numbers); w its falloff range
+    cells: array<array<vec4<u32>, 4>, 1024>,
 };
+const LIGHT_GRID: i32 = 32;
+// Words of bits in a cell, and the most lights a pixel walks (nebula_light.rs's CELL_WORDS and MAX_CELL_LIGHTS, which
+// names no more in a cell): the walk is bounded whatever the buffer holds.
+const LIGHT_CELL_WORDS: u32 = 16u;
+const LIGHT_CELL_MAX: i32 = 32;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> k: HullParams;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var tex: texture_2d<f32>;
@@ -76,8 +84,8 @@ struct NebulaLights {
 // angular speed, and its direction (engine axes) times the wave number, then the cloak ripple's lane: the cloak's and
 // the construction's opacity, the ripple's phase and its rule (0 none, 1 the engine's, 2 Roots').
 @group(constants::MATERIAL_BIND_GROUP) @binding(11) var<storage, read> fades: array<vec4<f32>>;
-const SLOT_VEC4S: u32 = 6u;
-const MAX_WAVES: i32 = 2;
+const SLOT_VEC4S: u32 = 12u;
+const MAX_WAVES: i32 = 5;
 
 // The first lane of the unit's slot (`uv.w`, its sign says blended or opaque), if it has one.
 fn unit_slot() -> u32 {
@@ -334,6 +342,27 @@ fn nebula_light(n: vec3<f32>, wp: vec3<f32>, j: i32) -> vec3<f32> {
     return mat_dif() * nebula.col[j].rgb * f;
 }
 
+// Every point light that reaches `wp` (render/stock/nebula_light.rs): the lights of the point's grid cell, in their order,
+// at most LIGHT_CELL_MAX of them.
+fn point_lights(n: vec3<f32>, wp: vec3<f32>) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    let at = vec2<i32>(floor((wp.xz - nebula.grid.xy) * nebula.grid.zw));
+    if nebula.head.x < 0.5 || any(at < vec2<i32>(0)) || any(at >= vec2<i32>(LIGHT_GRID)) {
+        return sum;
+    }
+    let cell = u32(at.y * LIGHT_GRID + at.x);
+    var left = LIGHT_CELL_MAX;
+    for (var w = 0u; w < min(u32(nebula.head.y), LIGHT_CELL_WORDS); w++) {
+        var bits = nebula.cells[cell][w / 4u][w % 4u];
+        while bits != 0u && left > 0 {
+            sum += nebula_light(n, wp, i32(w * 32u + firstTrailingBit(bits)));
+            bits &= bits - 1u;
+            left -= 1;
+        }
+    }
+    return sum;
+}
+
 // Stock: the original engine's fixed-function lighting from the SOD material, per light
 // diffuse colour times N.L, specular added after the texture, the lit colour clipped at 1.
 fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec3<f32>) -> vec4<f32> {
@@ -360,10 +389,7 @@ fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec
         }
     }
     // The point lights (nebulae, shots, objects), added to the same sum as the directional ones.
-    let ncount = min(i32(nebula.count.x), 16);
-    for (var j = 0; j < ncount; j++) {
-        dif += nebula_light(n, wp, j) * relief;
-    }
+    dif += point_lights(n, wp) * relief;
     // The unit's wave lights, added before the clamp (a negative half darkens) in their own colour, whatever the
     // diffuse colour; model 0 takes none (below).
     base += wave_sum;

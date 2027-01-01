@@ -358,7 +358,153 @@ fn regeneration_adds_shields_and_repair_mends_live_systems() {
     assert!(near(calm - open, Fixed::from_int(30)), "30 a second over the recharge: {:?}", calm - open);
     assert_eq!(engines_open, Fixed::from_int(50));
     assert!(near(engines, Fixed::from_int(47)), "3 a second: {engines:?}");
-    assert_eq!(sensors, Fixed::from_int(100), "a destroyed system is not repaired (interim)");
+    assert_eq!(sensors, Fixed::from_int(100), "STA64's own rules leave a destroyed system alone");
+}
+
+const EVERY_GAME: [(Profile, bool); 6] = [
+    (Profile::Sta2Classic, true), (Profile::Fo3, true), (Profile::FleetOps4, true), (Profile::Fo4, true),
+    (Profile::Sta1Classic, false), (Profile::Native, false),
+];
+
+/// `repairValue` in the Armada II family also mends a system a hit destroyed, and the system is on again once it is
+/// whole. Elsewhere only the craft's own repair, if any, does.
+#[test]
+fn a_repairing_nebula_brings_a_destroyed_system_back_in_the_armada_ii_family() {
+    let at = v(1000, 1000);
+    for (profile, mends) in EVERY_GAME {
+        let mut s = sim_with(vec![neb("fx_calm", at, 300)], content_in(false, Some(profile)));
+        let id = put(&mut s, "fx_cruiser", 1, at);
+        assert!(s.edit_subsystem_damage(id, Subsystem::Sensors, Fixed::from_int(100)));
+        run(&mut s, 30);
+        let left = s.subsystem_state(id, Subsystem::Sensors).unwrap().1;
+        // 3 points a second from the nebula, about one from the craft's own repair.
+        assert_eq!(left < f(97.5), mends, "{profile:?}: {left:?}");
+        if mends {
+            run(&mut s, 30 * 40);
+            assert_eq!(s.subsystem_state(id, Subsystem::Sensors), Some((true, Fixed::ZERO)), "{profile:?}");
+        }
+    }
+}
+
+/// `disableWeapons` and `disableCrew` in the Armada II family: the systems stay off for a second after the craft has
+/// left, also over a save. Elsewhere no timer runs.
+#[test]
+fn weapons_and_life_support_stay_off_a_second_after_leaving_in_the_armada_ii_family() {
+    for (profile, timed) in EVERY_GAME {
+        let db = content_in(false, Some(profile));
+        let mut s = sim_with(vec![neb("fx_quiet", v(1000, 1000), 120)], db.clone());
+        let id = put(&mut s, "fx_cruiser", 1, v(1000, 1000));
+        let on = |s: &Sim| [Subsystem::Weapons, Subsystem::LifeSupport].map(|sub| s.subsystem_state(id, sub).unwrap().0);
+        s.step(&[]);
+        assert_eq!(on(&s), [!timed; 2], "{profile:?}: inside");
+        let depart = CommandKind::Edit(crate::command::Edit::Position(id, v(1000, 1300)));
+        s.step(&[Command { player: PlayerId::BENCH, seq: 0, kind: depart }]);
+        let mut loaded = Sim::from_snapshot(&s.snapshot(), Some(db)).unwrap();
+        run(&mut loaded, TICK_HZ - 3);
+        assert_eq!(on(&loaded), [!timed; 2], "{profile:?}: just outside");
+        loaded.step(&[]);
+        assert_eq!(on(&loaded), [true; 2], "{profile:?}: a second later");
+    }
+}
+
+/// In the Armada II family a damaged system that a nebula switched off comes back only once it is whole.
+#[test]
+fn a_damaged_system_stays_off_after_the_nebula_until_it_is_whole() {
+    for (profile, _) in EVERY_GAME.into_iter().filter(|g| g.1) {
+        for damage in [0, 2] {
+            let mut s = sim_with(vec![neb("fx_quiet", v(1000, 1000), 120)], content_in(false, Some(profile)));
+            let id = put(&mut s, "fx_cruiser", 1, v(1000, 1000));
+            assert!(s.edit_subsystem_damage(id, Subsystem::Weapons, Fixed::from_int(damage)));
+            s.step(&[]);
+            s.units.get_mut(id).unwrap().pos = v(1000, 1300);
+            let back = (1..900).find(|_| {
+                s.step(&[]);
+                s.subsystem_state(id, Subsystem::Weapons).unwrap().0
+            });
+            let back = back.unwrap_or_else(|| panic!("{profile:?}: the weapons came back"));
+            assert_eq!(s.subsystem_state(id, Subsystem::Weapons).unwrap().1, Fixed::ZERO, "{profile:?}: whole again");
+            assert_eq!(back > TICK_HZ + 5, damage > 0, "{profile:?}, damage {damage}: after {back} ticks");
+        }
+    }
+}
+
+/// The same for a system with nothing damaged that is short of a maximum a script wrote past its class's points: it
+/// stays off after the nebula until the crew has mended it up to that maximum. Before: it stayed off only on a craft
+/// that had some other damage.
+#[test]
+fn a_system_short_of_a_written_maximum_stays_off_after_the_nebula_until_it_is_whole() {
+    for (profile, _) in EVERY_GAME.into_iter().filter(|g| g.1) {
+        let mut s = sim_with(vec![neb("fx_quiet", v(1000, 1000), 120)], content_in(false, Some(profile)));
+        let id = put(&mut s, "fx_cruiser", 1, v(1000, 1000));
+        assert!(s.edit_craft_system(id, Subsystem::Weapons, crate::command::SystemField::MaxHitpoints(102)));
+        assert!(s.subsystems.get(id).is_none(), "{profile:?}: nothing damaged");
+        s.step(&[]);
+        s.units.get_mut(id).unwrap().pos = v(1000, 1300);
+        let back = (1..900).find(|_| {
+            s.step(&[]);
+            s.subsystem_state(id, Subsystem::Weapons).unwrap().0
+        });
+        let back = back.unwrap_or_else(|| panic!("{profile:?}: the weapons came back"));
+        let [now, max, _] = s.system_points(id, 1).unwrap();
+        assert_eq!((now, max), (Fixed::from_int(102), Fixed::from_int(102)), "{profile:?}: whole again");
+        assert!(back > TICK_HZ + 5, "{profile:?}: after {back} ticks");
+    }
+}
+
+/// `disableWeapons` spares freighters, and colony ships in every game that has them. Life support goes off in both.
+#[test]
+fn a_weapons_nebula_spares_freighters_and_colony_ships() {
+    let at = v(1000, 1000);
+    for (profile, timed) in EVERY_GAME {
+        let base = content_in(false, Some(profile));
+        let mut b = ContentDb::builder().profile(profile).features(base.features().clone());
+        for w in base.weapons() {
+            b = b.weapon(w.clone());
+        }
+        for u in base.units() {
+            b = b.unit(u.clone());
+        }
+        let cruiser = base.units().find(|u| u.odf == "fx_cruiser").unwrap();
+        for class in ["freighter", "colony"] {
+            let mut u = cruiser.clone();
+            u.odf = format!("t_{class}");
+            u.class = sta_content::ClassLabel::new(class);
+            b = b.unit(u);
+        }
+        let db = Arc::new(b.build().unwrap());
+        let mut s = sim_with(vec![neb("fx_quiet", at, 300)], db.clone());
+        let ids = ["fx_cruiser", "t_freighter", "t_colony"].map(|odf| put(&mut s, odf, 1, at));
+        let inside = s.nebula_contents();
+        let holds = s.nebula_systems(&db, &inside);
+        let held = ids.map(|id| holds.held.contains(&id));
+        assert_eq!(held, [true, false, profile == Profile::Sta1Classic], "{profile:?}");
+        assert_eq!(ids.map(|id| holds.life_support_off.contains(&id)), [true; 3], "{profile:?}");
+        s.step(&[]);
+        let weapons_timed = ids.map(|id| s.specials.a2_held(id, Subsystem::Weapons, s.clock));
+        assert_eq!(weapons_timed, [timed, false, false], "{profile:?}");
+    }
+}
+
+/// No nebula starts a disable timer on the engines, whatever else it switches off, and damaged engines are not held
+/// off until they are whole as the other systems are: a craft can always fly out. The shield generator has its own
+/// rules (`shields`).
+#[test]
+fn no_nebula_switches_the_engines_off() {
+    let all = nebula("t_all", "disableWeapons = 1\ndisableShields = 1\ndisableCrew = 1\ndisableSensors = 1\ndisableCloak = 1\n");
+    let all = all.nebula_effects.unwrap();
+    for (profile, _) in EVERY_GAME {
+        let db = content_in(false, Some(profile));
+        for sub in [Subsystem::Engines, Subsystem::Shields] {
+            assert!(!rules::starts_disable_timer(&db, &all, sub), "{profile:?}: {sub:?}");
+        }
+        let mut s = sim_with(vec![neb("fx_quiet", v(1000, 1000), 120)], db);
+        let id = put(&mut s, "fx_cruiser", 1, v(1000, 1000));
+        assert!(s.edit_subsystem_damage(id, Subsystem::Engines, Fixed::from_int(50)));
+        for _ in 0..TICK_HZ + 5 {
+            s.step(&[]);
+            assert!(s.subsystem_state(id, Subsystem::Engines).unwrap().0 && !s.system_switched_off(id, 0), "{profile:?}");
+        }
+    }
 }
 
 #[test]

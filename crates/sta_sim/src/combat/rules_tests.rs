@@ -69,6 +69,7 @@ fn each_game_gets_its_beams() {
 fn each_game_gets_its_shots_and_its_idle_fire() {
     assert_eq!(games(|p| ShotDamage::of(p) == ShotDamage::UpgradedAtHit), ARMADA_2_FAMILY);
     assert_eq!(games(|p| IdleFire::of(p) == IdleFire::WithinScanRadius), ARMADA_2_FAMILY);
+    assert_eq!(games(closing_in_for_a_special_fires_at_the_own_pick), [Fo4]);
     assert_eq!(games(a_unit_remembers_its_fire_target), [Sta1Classic]);
     assert_eq!(games(a_point_order_silences_other_weapons), [Native, Fo4, FleetOps4, Fo3, Sta2Classic]);
 }

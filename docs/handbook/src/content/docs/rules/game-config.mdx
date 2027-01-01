@@ -114,6 +114,7 @@ even when a compatibility mod uses them.
 |---|---|
 | Officers and crew | `MP_OFFICER_LIMIT`, `MP_OFFICER_LIST_SIZE`, `SINGLE_PLAYER_OFFICER_LIMIT`, `STARTING_CREW_CAPACITY`, `STARTING_DILITHIUM`, `STARTING_LATINUM`, `STARTING_METAL` and `STARTING_CREW` (Armada II family: what every team of a mission starts with when the map has no team table, with their sum as biomatter; a skirmish starts from the race; the mission officer limit is `SINGLE_PLAYER_OFFICER_LIMIT`, at most `MAX_OFFICERS`), `BASE_CREW_PER_SEC`, `cfgStartingCrew`, `cfgMaxOfficers` |
 | Start values | `cfgStartingDilithium`, `cfgMaxDilithium` |
+| The most a team can hold (Armada II family; see [Resources](../odf/economy/)) | `MAX_DILITHIUM`, `MAX_LATINUM`, `MAX_METAL`, `MAX_BIOMATTER` |
 | Path planner | `USE_PATH_PLANNING`, `DEFAULT_TERRAIN_VALUE`, `IMPASSABLE_TERRAIN`, `OFF_MAP_PATHING_COST`, `NEBULAE_PATHING_COST`, `NEBULAE_PATHING_SAFETY_COEFFICIENT`, `HIGHEST_QUADTREE_GRID_RESOLUTION` |
 | Formations | `FORMATION_SPACING`, `FORMATION_LEADER_SLOWDOWN`, `cfgDEFAULT_TO_FORMATION_MOVE`, `DEFAULT_TO_FORMATION_MOVE`, `FORMATIONS_RELATIVE_TO_SHIP` |
 | Warp | `cfg_MIN_MOVE_WARP_DISTANCE`, `cfgTOO_CLOSE_TO_WARP`, `cfg_WARP_INHIBITION_BUFFER`, `cfg_WARP_INHIBITION_COST`, `cfgPLANET_DEWARP_RADIUS_MULTIPLIER`, `cfgBLACKHOLE_DEWARP_RADIUS_MULTIPLIER` |
@@ -182,6 +183,13 @@ Rules for values:
   simple quotient such as a constant divided by a constant.
 - A race ODF may carry per-race values (repair, boarding, mining rate, trade,
   crew) that are also typed rules; see [Races](../races/).
+
+`cfgSTRATEGIC_GRID_RENDER` and `cfgTACTICAL_GRID_RENDER` say what the map grid
+shows when a map starts, in the normal and in the tactical view: `0` the grid,
+`1` the grid with height bars, `2` nothing. A file without the entry shows the
+grid. Armada I does not read the two entries: its grid starts shown and its
+grid key only hides and shows it. The grid's colour is fixed per game. This is drawing only and not part of
+the rules digest.
 
 ### ART_CFG.h
 

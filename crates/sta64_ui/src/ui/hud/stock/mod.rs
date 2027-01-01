@@ -852,7 +852,7 @@ mod capture_tests {
     #[test]
     fn authored_capture_stays_in_trade_menu_and_uses_localized_keys() {
         let mut carrier = sta_content::UnitDef::new("ui_carrier", "craft");
-        carrier.transport.welding_anim_speed = Some(Fixed::ZERO);
+        carrier.transport.assault = true;
         let mut freight = sta_content::UnitDef::new("ui_freight", "cargo_ship");
         freight.trade_cargo_capacity = Some(Fixed::from_int(10));
         let db = Arc::new(sta_content::ContentDb::builder()

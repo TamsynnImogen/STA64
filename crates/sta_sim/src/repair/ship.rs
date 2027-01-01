@@ -55,7 +55,7 @@ use crate::Sim;
 use crate::avoid::{has_reached_station, object_centre, surface_gap};
 use crate::controller::IdleRoutine;
 use crate::view::UnitFlags;
-use crate::world::EntityKind;
+use crate::world::{Entity, EntityKind};
 
 /// Seconds between an idle repair ship's looks for work (S).
 pub const AUTO_REPAIR_SECS: u32 = 4;
@@ -233,6 +233,17 @@ impl Sim {
         true
     }
 
+    /// What the repair ships' beams are at work on now.
+    pub(super) fn beamed(&self, db: &ContentDb) -> impl Iterator<Item = EntityId> {
+        self.repairs.beams.iter().filter_map(move |&(ship, target, _)| {
+            let (rate, range) = self.repair_ship(db, ship)?;
+            let (s, t) = (self.units.get(ship)?, self.units.get(target)?);
+            let works = rate > Fixed::ZERO && self.beam_target_ok(db, ship, target) && !self.specials.update_skipped(db.profile(), ship, self.clock);
+            let (gap, at_edge) = beam_gap(db, s, t, range);
+            (works && (gap < range || at_edge)).then_some(target)
+        })
+    }
+
     /// One tick of every repair ship's beam.
     pub(super) fn step_beams(&mut self, db: &ContentDb) {
         for (ship, target, unflagged) in self.repairs.beams.clone() {
@@ -249,11 +260,9 @@ impl Sim {
             }
             let (rate, range) = rs.unwrap_or_default();
             let (Some(s), Some(t)) = (self.units.get(ship), self.units.get(target)) else { continue };
-            let radius = |e: &crate::world::Entity| db.unit(e.def).map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
+            let radius = |e: &Entity| db.unit(e.def).map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
             let (sr, tr) = (radius(s), radius(t));
-            let gap = surface_gap(db, s, t);
-            // As near to a station as steering brings it.
-            let at_edge = gap >= range && range > Fixed::ZERO && t.kind == EntityKind::Station && has_reached_station(db, s, t, range);
+            let (gap, at_edge) = beam_gap(db, s, t, range);
             let in_reach = gap < range || at_edge;
             // The target is kept out of range (read from the Roots executable and hook, static).
             let waits = unflagged
@@ -283,6 +292,13 @@ impl Sim {
             }
         }
     }
+}
+
+/// The gap between a repair ship and its target, and whether the target is a station it is as near to as steering
+/// brings it (its beam, of `range`, then reaches).
+fn beam_gap(db: &ContentDb, ship: &Entity, target: &Entity, range: Fixed) -> (Fixed, bool) {
+    let gap = surface_gap(db, ship, target);
+    (gap, gap >= range && range > Fixed::ZERO && target.kind == EntityKind::Station && has_reached_station(db, ship, target, range))
 }
 
 /// The point `reach` from `target` towards `from` on the plane (straight ahead of the target

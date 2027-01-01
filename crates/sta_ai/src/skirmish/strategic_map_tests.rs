@@ -72,6 +72,16 @@ fn cells_count_rows_from_the_top_and_cut_toward_zero() {
     assert_eq!(grid.centre(7, 2), at(-1500, -3500));
     // A cell width below one builds no grid (a missing settings entry).
     assert!(Grid::new(BOUNDS, -1).is_none() && Grid::new(BOUNDS, 0).is_none());
+    // 8000 by 8000: 250 by 250 cells of 32 fit, cells of 31 and of 1 are widened by doubling.
+    for (asked, width) in [(32, 32), (31, 62), (1, 32)] {
+        let grid = Grid::new(BOUNDS, asked).unwrap();
+        assert_eq!(grid.resolution, width, "asked for {asked}");
+        assert!(grid.len() <= super::MAX_CELLS);
+    }
+    // Any bounds get a grid.
+    let far = Fixed::from_bits(i64::MAX);
+    let (low, high) = (Vec3 { x: Fixed::from_bits(i64::MIN), y: Fixed::ZERO, z: Fixed::from_bits(i64::MIN) }, Vec3 { x: far, y: Fixed::ZERO, z: far });
+    assert!(Grid::new((low, high), 1).is_some_and(|grid| grid.len() <= super::MAX_CELLS));
     assert!(StrategicMap::new(BOUNDS, &MapConfig { death_resolution: -1, ..config(2) }).is_none());
 }
 

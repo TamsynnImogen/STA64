@@ -2,6 +2,7 @@
 
 use super::Production;
 use super::rules::BuildCrewRules;
+use crate::command::TeamOp;
 use crate::economy::{Economy, RESOURCES};
 use crate::view::UnitFlags;
 use crate::world::{Entities, Entity, EntityKind};
@@ -15,8 +16,10 @@ pub(crate) struct TransferPlan {
     attached_yards: Vec<EntityId>,
     refund: Option<(PlayerId, [Fixed; RESOURCES])>,
     crew_refund: Option<(PlayerId, Fixed)>,
-    /// `Some` where a refund stops at the crew capacity: that capacity, taken before the transfer.
-    crew_capacity: Option<Option<Fixed>>,
+    /// `Some` where a refund looks at the crew capacity: how, and that capacity, taken before the transfer.
+    crew_add: Option<(TeamOp, Option<Fixed>)>,
+    /// The old owner's store maxima ([`Economy::store_cap`]).
+    store_caps: [Option<Fixed>; RESOURCES],
     children: Vec<EntityId>,
 }
 
@@ -38,9 +41,9 @@ impl Production {
             attached_yards: Vec::new(),
             refund: None,
             crew_refund: None,
-            crew_capacity: db
-                .filter(|_| crew_rules.is_some_and(|rules| rules.refund_stops_at_capacity))
-                .map(|db| eco.crew_capacity(units, db, unit.owner)),
+            crew_add: db.zip(crew_rules.and_then(|rules| rules.refund.op()))
+                .map(|(db, op)| (op, eco.crew_capacity(units, db, unit.owner))),
+            store_caps: std::array::from_fn(|i| db.and_then(|db| eco.store_cap(db, unit.owner, i as u8))),
             children: Vec::new(),
         };
         let stock = eco.stock_of(unit.owner);
@@ -52,7 +55,7 @@ impl Production {
             let def = db?.unit(deploy.def)?;
             if deploy.paid {
                 plan.credit(&mut balance, unit.owner, &eco.build_cost(unit.owner, &def.build.cost), true)?;
-                plan.owe_crew(unit.owner, crew_rules?.charge.of_build(def))?;
+                plan.owe_crew(unit.owner, crew_rules?.charge.of_build(def, eco.uses_crew(unit.owner)))?;
             }
         }
         for (child, weld) in self.welds.iter().filter(|(_, w)| w.builder == id) {
@@ -83,7 +86,7 @@ impl Production {
             let prepaid = db?.unit_features(db?.unit(unit.def)?).pay_on_queue;
             plan.credit(&mut balance, unit.owner, &eco.build_cost(unit.owner, &def.build.cost), prepaid)?;
             if prepaid {
-                plan.owe_crew(unit.owner, crew_rules?.charge.of_build(def))?;
+                plan.owe_crew(unit.owner, crew_rules?.charge.of_build(def, eco.uses_crew(unit.owner)))?;
             }
             plan.children.push(child);
         }
@@ -93,7 +96,8 @@ impl Production {
         for (child, link) in self.research.iter() {
             if link.station != id { continue; }
             let yard = units.get(child)?;
-            if !db?.unit(yard.def).is_some_and(|u| u.class.0 == "shipyard") { continue; }
+            // One that stays with the old owner keeps its jobs.
+            if !db?.unit(yard.def).is_some_and(|u| u.class.0 == "shipyard" && !u.fleet_policy.keep_research) { continue; }
             if yard.owner != unit.owner { return None; }
             self.check_transfer_queue(db, crew_rules, eco, yard, &mut plan, &mut balance)?;
             plan.attached_yards.push(child);
@@ -143,7 +147,7 @@ impl Production {
             };
             plan.credit(balance, unit.owner, &eco.build_cost(unit.owner, &def.build.cost), refundable)?;
             if refundable {
-                plan.owe_crew(unit.owner, crew_rules?.charge.of_build(def))?;
+                plan.owe_crew(unit.owner, crew_rules?.charge.of_build(def, eco.uses_crew(unit.owner)))?;
             }
         }
         Some(())
@@ -165,8 +169,8 @@ impl Production {
             eco.set_stock(owner, stock);
         }
         if let Some((owner, crew)) = plan.crew_refund {
-            match plan.crew_capacity {
-                Some(capacity) => super::apply_build_crew(eco, owner, crew, capacity),
+            match plan.crew_add {
+                Some((op, capacity)) => super::apply_build_crew(eco, owner, crew, capacity, op),
                 None => super::officer_upgrades::credit_crew(eco, owner, crew),
             }
         }
@@ -174,8 +178,8 @@ impl Production {
     }
 }
 
-/// A yard's queue taken out for a capture (SIM-46): the boarders' capture loses
-/// it with no refund (measured); put back when the transfer is refused.
+/// A producer's queue taken out without a refund (SIM-46), see [`super::rules::LostJobs`]; put back when the boarders'
+/// transfer is refused.
 pub(crate) struct ForfeitedQueue(Option<Vec<super::Item>>);
 
 impl Production {
@@ -188,7 +192,7 @@ impl Production {
         Some(queue)
     }
 
-    pub(crate) fn take_queue_for_capture(&mut self, id: EntityId) -> ForfeitedQueue {
+    pub(crate) fn take_queue(&mut self, id: EntityId) -> ForfeitedQueue {
         ForfeitedQueue(self.lose_queue(id))
     }
 
@@ -229,7 +233,8 @@ impl TransferPlan {
                 return None;
             }
             if refundable {
-                balance[slot] = Fixed::from_bits(balance[slot].to_bits().checked_add(cost.to_bits())?);
+                let sum = Fixed::from_bits(balance[slot].to_bits().checked_add(cost.to_bits())?);
+                balance[slot] = self.store_caps[slot].map_or(sum, |cap| sum.min(cap));
                 self.refund = Some((owner, *balance));
             }
         }

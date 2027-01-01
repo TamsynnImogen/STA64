@@ -12,4 +12,3 @@
 
 - [ ] A planet-shield build item and `Planet.hasShields` reading it (always false until then).
 - [ ] The wormhole name overlay shows `Wormhole.name`.
-- [ ] A new ion storm closes the storms it overlaps.

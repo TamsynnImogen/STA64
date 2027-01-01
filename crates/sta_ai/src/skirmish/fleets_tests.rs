@@ -480,27 +480,120 @@ fn a_fleet_flies_in_the_formation_of_its_kind() {
     }
 }
 
-/// A ship repairing another craft stays at it when its fleet answers an attack, as one being repaired does.
+/// A ship repairing another craft stays at it when its fleet answers an attack. One on its way to its own repair stays
+/// on it under the Fleet Operations hooks and Roots; stock Armada II sends it to defend like the others.
 #[test]
 fn a_ship_repairing_another_is_not_sent_to_defend() {
     use sta_sim::attrs::OrderRow;
-    let db = content(Profile::Sta2Classic);
-    let units = [(1, ME, "fx_frigate", at(0, 0)), (2, ME, "fx_frigate", at(50, 0)), (3, ME, "fx_frigate", at(200, 0)), (9, FOE, "fx_frigate", at(300, 0))];
-    let hit = [SimEvent::Hit { target: EntityId(3), by: EntityId(9), weapon: ContentKey::NONE, facing: 0, shield: n(1), hull: Fixed::ZERO, at: at(200, 0) }];
-    for (repair, sent) in [
-        (RepairJob::RepairingOther, vec![EntityId(2)]), (RepairJob::GettingRepaired, vec![EntityId(2)]), (RepairJob::None, vec![EntityId(1), EntityId(2)]),
-    ] {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = content(profile);
+        let hooks = profile != Profile::Sta2Classic;
+        let units = [(1, ME, "fx_frigate", at(0, 0)), (2, ME, "fx_frigate", at(50, 0)), (3, ME, "fx_frigate", at(200, 0)), (9, FOE, "fx_frigate", at(300, 0))];
+        let hit = [SimEvent::Hit { target: EntityId(3), by: EntityId(9), weapon: ContentKey::NONE, facing: 0, shield: n(1), hull: Fixed::ZERO, at: at(200, 0) }];
+        let both = vec![EntityId(1), EntityId(2)];
+        for (repair, sent) in [
+            (RepairJob::RepairingOther, vec![EntityId(2)]),
+            (RepairJob::GettingRepaired, if hooks { vec![EntityId(2)] } else { both.clone() }),
+            (RepairJob::None, both.clone()),
+        ] {
+            let mut ai = controller(&db, "", false);
+            found(&mut ai, FleetKind::Attack, &[1, 2], at(0, 0));
+            let mut v = view(&db, 0, &units);
+            v.attrs.order_rows = vec![OrderRow { unit: EntityId(1), leader: None, attack: None, repair }];
+            ai.observe_fleets(&v, &hit, &mut Vec::new());
+            let (mut s, fleets) = ai.step(&v).unwrap();
+            let mut fleet = fleets.fleets.swap_remove(0);
+            send_defenders(&mut fleet, fleets, &[EntityId(1), EntityId(2)], EntityId(3), &mut s);
+            let mut ordered: Vec<EntityId> = s.acts.iter().flat_map(|a| a.units.clone()).collect();
+            ordered.sort_unstable();
+            assert_eq!(ordered, sent, "{profile:?} {repair:?}");
+        }
+    }
+}
+
+/// Stock Armada II, Fleet Operations 3 and 4, Roots: a fleet's orders go to every ship it lists, also one on its way
+/// to repair, which stays in the fleet. Before: the fleets left such a ship out of every order.
+#[test]
+fn a_fleets_orders_reach_a_ship_on_its_way_to_repair() {
+    use sta_sim::attrs::OrderRow;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = content(profile);
         let mut ai = controller(&db, "", false);
-        found(&mut ai, FleetKind::Attack, &[1, 2], at(0, 0));
-        let mut v = view(&db, 0, &units);
-        v.attrs.order_rows = vec![OrderRow { unit: EntityId(1), leader: None, attack: None, repair }];
-        ai.observe_fleets(&v, &hit, &mut Vec::new());
-        let (mut s, fleets) = ai.step(&v).unwrap();
-        let mut fleet = fleets.fleets.swap_remove(0);
-        send_defenders(&mut fleet, fleets, &[EntityId(1), EntityId(2)], EntityId(3), &mut s);
-        let mut ordered: Vec<EntityId> = s.acts.iter().flat_map(|a| a.units.clone()).collect();
-        ordered.sort_unstable();
-        assert_eq!(ordered, sent, "{repair:?}");
+        {
+            let fleets = ai.fleets.as_mut().unwrap();
+            let i = fleets.found(FleetKind::Attack, &[EntityId(1), EntityId(2)], false);
+            fleets.fleets[i].dest = Some(at(1000, 0));
+            // Its wait at the rally is over at the clock below: it sets off.
+            fleets.fleets[i].stage = Stage::Rally;
+        }
+        let units = [(1, ME, "fx_frigate", at(0, 0)), (2, ME, "fx_frigate", at(0, 100))];
+        let mut v = view(&db, (ATTACK_RALLY_WAIT / AI_STEP_TICKS + 1) * AI_STEP_TICKS, &units);
+        v.attrs.order_rows = vec![OrderRow { unit: EntityId(2), leader: None, attack: None, repair: RepairJob::GettingRepaired }];
+        v.trip_marked = vec![EntityId(2)];
+        let mut out = Vec::new();
+        ai.run_fleets(&v, &mut out);
+        let moved = |id| out.iter().any(|c| match &c.kind {
+            CommandKind::Order(o) => matches!(o, Order::Move { .. } | Order::MoveWarp { .. }) && mentions(o, id),
+            _ => false,
+        });
+        assert!(moved(EntityId(1)) && moved(EntityId(2)), "{profile:?}: both move in");
+        assert_eq!(ai.fleets().unwrap().fleets()[0].ships, [EntityId(1), EntityId(2)], "{profile:?}: it stays in its fleet");
+        assert!(!out.iter().any(|c| matches!(&c.kind, CommandKind::Order(Order::Repair { .. }))), "{profile:?}: no order to a yard");
+    }
+}
+
+/// STA64's own, an accepted difference: a ship that carries the mark of a repair trip and has nothing to do, whose
+/// fleet has ended (it stands idle with nowhere to go, or only marked ships are left in it) or which is in none,
+/// leaves the fleet and is ordered to a yard, which ends the mark. The engines leave it where it stands for the rest
+/// of the match.
+#[test]
+fn a_marked_ship_whose_fleet_has_ended_is_sent_to_a_yard() {
+    use sta_sim::attrs::OrderRow;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = content(profile);
+        let units = [(1, ME, "fx_frigate", at(0, 0)), (2, ME, "fx_frigate", at(0, 100))];
+        // `fleet`: the destination and whether it is a strike force. The ships sent to a yard, and whether ship 2
+        // is in no fleet afterwards.
+        let run = |fleet: Option<(Option<Vec3>, bool)>, edit: &dyn Fn(&mut WorldView)| {
+            let mut ai = controller(&db, "", false);
+            if let Some((dest, strike)) = fleet {
+                let fleets = ai.fleets.as_mut().unwrap();
+                let i = fleets.found(FleetKind::Attack, &[EntityId(1), EntityId(2)], strike);
+                fleets.fleets[i].dest = dest;
+                if strike {
+                    fleets.strike_members.extend([EntityId(1), EntityId(2)]);
+                }
+            }
+            let mut v = view(&db, AI_STEP_TICKS, &units);
+            v.trip_marked = vec![EntityId(2)];
+            edit(&mut v);
+            let mut out = Vec::new();
+            ai.run_fleets(&v, &mut out);
+            let sent: Vec<Vec<EntityId>> = out.iter().filter_map(|c| match &c.kind {
+                CommandKind::Order(Order::Repair { units, yard: None }) => Some(units.clone()),
+                _ => None,
+            }).collect();
+            (sent, ai.fleets().unwrap().fleet_of(EntityId(2)).is_none())
+        };
+        let ended = Some((None, false));
+        let none: Vec<Vec<EntityId>> = Vec::new();
+        assert_eq!(run(ended, &|_: &mut WorldView| {}), (vec![vec![EntityId(2)]], true), "{profile:?}: its fleet has ended");
+        assert_eq!(run(None, &|_: &mut WorldView| {}), (vec![vec![EntityId(2)]], true), "{profile:?}: in no fleet");
+        assert_eq!(run(Some((Some(at(1000, 0)), false)), &|_: &mut WorldView| {}), (none.clone(), false), "{profile:?}: a fleet at work");
+        let both_marked = |v: &mut WorldView| v.trip_marked = vec![EntityId(1), EntityId(2)];
+        assert_eq!(run(Some((Some(at(1000, 0)), false)), &both_marked), (vec![vec![EntityId(1)], vec![EntityId(2)]], true), "{profile:?}: only marked ships are left");
+        assert_eq!(run(Some((None, true)), &|_: &mut WorldView| {}), (none.clone(), false), "{profile:?}: an idle strike force");
+        assert_eq!(run(Some((Some(at(1000, 0)), true)), &both_marked), (none.clone(), false), "{profile:?}: a strike force of marked ships");
+        assert_eq!(run(ended, &|v: &mut WorldView| v.trip_marked.clear()), (none.clone(), false), "{profile:?}: no mark");
+        assert_eq!(run(ended, &|v: &mut WorldView| v.attrs.under_way = vec![EntityId(2)]), (none.clone(), false), "{profile:?}: under way");
+        let on_its_trip = |v: &mut WorldView| {
+            v.attrs.order_rows = vec![OrderRow { unit: EntityId(2), leader: None, attack: None, repair: RepairJob::GettingRepaired }];
+        };
+        assert_eq!(run(ended, &on_its_trip), (none.clone(), false), "{profile:?}: still on its trip");
+        // A script's ship: it leaves the fleet, as every ship a mission flags, and gets no order from the seat.
+        let flagged = |v: &mut WorldView| v.attrs.special_forces = vec![EntityId(2)];
+        assert_eq!(run(ended, &flagged), (none.clone(), true), "{profile:?}: special forces, its fleet has ended");
+        assert_eq!(run(None, &flagged), (none.clone(), true), "{profile:?}: special forces, in no fleet");
     }
 }
 
@@ -813,7 +906,7 @@ fn a_craft_that_joins_a_strike_force_is_reserved() {
 }
 
 /// A damaged ship of an explore fleet that the sim sends to repair reaches the yard and is
-/// repaired: the fleet gives it no orders while it retreats.
+/// repaired: a fleet in its scouting stage does not send its order again to a ship on its way to repair.
 #[test]
 fn a_damaged_explore_ship_sent_to_repair_reaches_the_yard() {
     use sta_content::RaceBoarding;

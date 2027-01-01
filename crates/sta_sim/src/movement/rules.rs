@@ -17,3 +17,16 @@ pub(crate) fn an_ordered_pattern_closes_in_at_combat_speed(profile: Profile) -> 
         Profile::Fo4 => false, // M
     }
 }
+
+/// Whether an idle craft that is not on hold fire turns to the target it holds in its own pick, in or out of weapon
+/// reach, and stays where it is.
+pub(crate) fn an_idle_craft_turns_to_its_pick(profile: Profile) -> bool {
+    match profile {
+        Profile::Native => false, // ours
+        Profile::Sta1Classic => false, // not read
+        Profile::Sta2Classic => true, // S
+        Profile::Fo3 | Profile::FleetOps4 => true, // S: the engine's routine, which the hooks keep
+        // Interim: Roots changes this routine; whether its craft still turns waits for the bench (#2946).
+        Profile::Fo4 => false,
+    }
+}

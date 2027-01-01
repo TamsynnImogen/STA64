@@ -1,0 +1,5 @@
+file = "ART_CFG.h"
+entry = "STARFIELD_MEDIUM_STAR_NUM_REPRESENTATIONS"
+status = "yes"
+note = "Armada I: how many sprites the layer has (`.0`, `.1` and so on); each star takes one at random. Missing or below one: only `.0` (STA64's own guard). The Armada II family takes its sprites from the starfield ODF; whether it reads the entry is not established."
+verified = { A1 = "exe" }

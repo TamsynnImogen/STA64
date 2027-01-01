@@ -283,6 +283,11 @@ impl SimLink {
         self.lifted.as_ref().map_or(&self.curr, |l| &l.1)
     }
 
+    /// Whether a mission script had the world paused in the last tick: the tick went on, the game clock did not.
+    pub fn script_paused(&self) -> bool {
+        self.curr.tick > self.prev.tick && self.curr.clock == self.prev.clock
+    }
+
     /// The sim's own view after the last tick, whatever the client shows: what captures, replays and
     /// anything that must not depend on a cheat read.
     pub fn real_curr(&self) -> &Arc<WorldView> {
