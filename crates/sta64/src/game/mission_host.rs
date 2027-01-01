@@ -78,7 +78,7 @@ use crate::shared::run::LeaveMatch;
 use crate::shared::mission_run::MissionRun;
 use crate::shared::run::{MatchFogLifted, MatchMap, MissionRunning};
 use crate::app::{AppState, GameSet};
-use crate::frontend::campaign::{Campaigns, MissionState, ProgressStore, RunResult, StartMission, mission_name};
+use crate::frontend::campaign::{Campaigns, MissionState, Preparation, ProgressStore, RunResult, StartMission, mission_name};
 use crate::frontend::loading::{LoadInfo, LoadProgress};
 use crate::frontend::screens::{Screen, ScreenData};
 use crate::map::MapSeat;
@@ -143,6 +143,9 @@ impl MissionLaunch {
         }
         let (campaign, index) = identity.mission.rsplit_once('/').ok_or("the saved mission name is invalid")?;
         let mission = index.parse().map_err(|_| "the saved mission number is invalid")?;
+        if campaigns.convertible && campaigns.waits_for_conversion(campaign, mission) {
+            return Err("the mission's script, which is made from your game files, is not there any more; start the mission once to have it made again, then load the save".into());
+        }
         let launch = Self::from_book(campaigns, campaign, mission, seed)?;
         if launch.script != identity.script_path {
             return Err("the saved mission's script path changed".into());
@@ -358,8 +361,12 @@ pub fn is_fault(error: &str) -> bool {
 
 /// A campaign screen asked for a mission: check it, tell the loading screen what it is and let
 /// the map view build it.
+///
+/// A mission whose script is made from the install first ([`Campaigns::converts_on_start`]) is left
+/// to `convert_frontend`, which sends the start again once the script is there
+/// ([`Preparation::Ready`]); the loading screen it put up goes on into this load.
 #[allow(clippy::too_many_arguments)]
-fn on_start_mission(
+pub(super) fn on_start_mission(
     mut starts: MessageReader<StartMission>,
     campaigns: Option<Res<Campaigns>>,
     data: Res<ScreenData>,
@@ -370,21 +377,42 @@ fn on_start_mission(
     progress: Option<ResMut<LoadProgress>>,
     browser: Option<ResMut<crate::map::MapBrowser>>,
     settings: Option<Res<crate::shared::settings::Settings>>,
+    mut prep: Option<ResMut<Preparation>>,
+    look: Option<Res<crate::shared::ui_profile::UiProfile>>,
 ) {
     let Some(StartMission { campaign, mission }) = starts.read().last().cloned() else { return };
     let Some(campaigns) = campaigns else { return };
+    let mut prepared = false;
+    if let Some(prep) = prep.as_deref_mut() {
+        if matches!(&*prep, Preparation::Ready { campaign: c, mission: m } if *c == campaign && *m == mission) {
+            *prep = Preparation::Idle;
+            prepared = true;
+        } else if prep.is_running() || campaigns.converts_on_start(&campaign, mission) {
+            return;
+        }
+    }
     let launch = match MissionLaunch::new(&campaigns, &campaign, mission) {
         Ok(l) => MissionLaunch { difficulty: settings.as_deref().map(|s| s.campaign_difficulty).unwrap_or_default(), ..l },
         Err(e) => {
             warn!("mission: {e}");
-            notices.write(Notice::new(Severity::Bad, format!("Cannot start: {e}")));
+            // The reason of a mission without a script is the log's: it names files and packages.
+            let text = match campaigns.mission(&campaign, mission) {
+                Some((_, m)) if campaigns.waits_for_conversion(&campaign, mission) => format!("{} cannot be started: it has no script STA64 can run", mission_name(m)),
+                _ => format!("Cannot start: {e}"),
+            };
+            notices.write(Notice::new(Severity::Bad, text));
+            if let (true, Some(mut p)) = (prepared, progress) {
+                p.dismiss();
+            }
             return;
         }
     };
     info!("mission: {} ({}, {}) from {}", launch.title, campaign, launch.map, launch.script);
     if let Some(mut info) = info {
         let m = campaigns.mission(&campaign, mission).map(|(_, m)| m);
-        let b = m.and_then(|m| m.briefing.as_ref());
+        // STA64's own text, for its own look: Armada II's loading screen is a picture and a bar; what Armada I's shows is
+        // not established, and its list window shows no briefing either.
+        let b = m.and_then(|m| m.briefing.as_ref()).filter(|_| look.is_none_or(|l| !l.is_stock()));
         *info = LoadInfo {
             kicker: format!("{} {}", campaigns.book.campaign(&campaign).map_or_else(String::new, crate::frontend::campaign::campaign_name), mission + 1),
             title: launch.title.clone(),
@@ -395,7 +423,8 @@ fn on_start_mission(
     }
     let mut browser = browser;
     launch.activate(&mut commands, browser.as_deref_mut());
-    if let Some(mut p) = progress {
+    // A load that began with the script's stage goes on from there.
+    if let Some(mut p) = progress.filter(|p| !(prepared && p.is_active() && p.has_script_stage())) {
         p.begin();
     }
     commands.insert_resource(MapSeat(Some(launch.player().0)));
@@ -727,10 +756,10 @@ pub fn load_campaigns_in(vfs: &sta_vfs::Vfs, install_root: Option<&std::path::Pa
 }
 
 /// [`load_campaigns_in`] with the converted-missions folder `converted` (when it holds
-/// scripts) mounted below the install: maps with no Lua of their own run the converted one,
-/// marked experimental (D6: the layer follows the install and mod it was made for; the
-/// install's own scripts win). Without it, missions that wait for a conversion carry the
-/// command to run.
+/// scripts) mounted below the install: maps with no Lua of their own run the converted one
+/// (D6: the layer follows the install and mod it was made for; the install's own scripts win).
+/// A mission that waits for its conversion is converted when the player starts it
+/// (`convert_frontend`).
 pub fn load_campaigns_with(
     vfs: &sta_vfs::Vfs,
     install_root: Option<&std::path::Path>,
@@ -768,14 +797,14 @@ pub fn load_campaigns_with(
     let mut campaigns = Campaigns::new(book, Arc::new(ClientHost::new(Arc::new(host_vfs))), store);
     if let Some(dir) = mounted {
         campaigns.mark_converted(dir, &own);
-        info!("campaigns: {} missions run converted scripts from {} (experimental)", campaigns.experimental.len(), dir.display());
+        info!("campaigns: {} missions run converted scripts from {}", campaigns.converted.len(), dir.display());
     }
-    // The in-game conversion is offered where missions wait for it or a conversion is already mounted
+    // The game converts where missions wait for it or a conversion is already mounted
     // (`game::mission_convert`): for a plain stock install its own missions, with a mod active that mod's, and
     // not for the mod family's own base game (#1407: the engine pair at the root does not make an offer).
     campaigns.convertible = install_root.is_some() && !family_base && (campaigns.awaits_conversion() || mounted.is_some());
     if campaigns.convertible && mounted.is_none() {
-        info!("campaigns: missions wait for a Lua conversion (Prepare missions on the mission list)");
+        info!("campaigns: missions wait for a Lua conversion (each is converted when it is started)");
     }
     if let Some(w) = &campaigns.load_warning {
         warn!("campaigns: saved progress not used: {w}");

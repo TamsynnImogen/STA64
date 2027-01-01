@@ -43,28 +43,7 @@ pub const STRINGS_FILE: &str = "Dynamic_Localized_Strings.h";
 /// The file name of the label map.
 pub const LABEL_FILE: &str = "label.map";
 
-/// Windows-1252 code points for bytes 0x80..=0x9F (the rest equal Latin-1).
-const CP1252_HIGH: [char; 32] = [
-    '\u{20AC}', '\u{81}', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
-    '\u{02C6}', '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}', '\u{8D}', '\u{017D}', '\u{8F}',
-    '\u{90}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}',
-    '\u{02DC}', '\u{2122}', '\u{0161}', '\u{203A}', '\u{0153}', '\u{9D}', '\u{017E}', '\u{0178}',
-];
-
-/// Decodes a game text file: UTF-8 when it is valid, else Windows-1252.
-pub fn decode_text(bytes: &[u8]) -> String {
-    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-    match std::str::from_utf8(bytes) {
-        Ok(s) => s.to_owned(),
-        Err(_) => bytes
-            .iter()
-            .map(|&b| match b {
-                0x80..=0x9F => CP1252_HIGH[(b - 0x80) as usize],
-                _ => b as char,
-            })
-            .collect(),
-    }
-}
+pub use sta_vfs::text::decode_text;
 
 /// Every layer's copy of `path`, lowest priority first, decoded.
 fn layers_low_to_high(vfs: &Vfs, path: &str) -> Vec<String> {
@@ -213,6 +192,8 @@ pub struct LabelMap {
     /// The same texts by section and key (`section\nkey`, both lower case), for readers that name
     /// the section, as the engine's text-label lookup does.
     by_section: HashMap<String, Vec<String>>,
+    /// Entries (`section\nkey`) the highest layer that names them leaves blank: a text the game is not to draw.
+    blank: std::collections::HashSet<String>,
 }
 
 fn add_text(map: &mut HashMap<String, Vec<String>>, key: String, value: &str) {
@@ -250,12 +231,16 @@ impl LabelMap {
             }
             let key = rest[..open].trim();
             let value = rest[open + 1..close].trim();
+            if !key.is_empty() && value.is_empty() {
+                map.blank.insert(format!("{section}\n{}", key.to_ascii_lowercase()));
+            }
             if !key.is_empty() && (keep_empty || !value.is_empty()) {
                 let key = key.to_ascii_lowercase();
                 add_text(&mut map.by_section, format!("{section}\n{key}"), value);
                 add_text(&mut map.by_key, key, value);
             }
         }
+        map.blank.retain(|k| map.by_section.get(k).is_none_or(|texts| texts.iter().all(String::is_empty)));
         map
     }
 
@@ -274,6 +259,8 @@ impl LabelMap {
         let mut out = LabelMap::default();
         for text in layers_low_to_high(vfs, LABEL_FILE) {
             let layer = LabelMap::parse_labels(&text, keep_empty);
+            out.blank.retain(|k| !layer.by_section.contains_key(k));
+            out.blank.extend(layer.blank);
             for (map, top) in [(&mut out.by_key, layer.by_key), (&mut out.by_section, layer.by_section)] {
                 for (key, mut texts) in top {
                     let v = map.entry(key).or_default();
@@ -299,6 +286,12 @@ impl LabelMap {
             .get(&format!("{}\n{}", section.to_ascii_lowercase(), key.to_ascii_lowercase()))
             .map(Vec::as_slice)
             .unwrap_or(&[])
+    }
+
+    /// Whether the highest layer that names `key` inside `section` leaves it blank. [`get_in`](Self::get_in) skips
+    /// blanks, so it answers a lower layer's text or none.
+    pub fn is_blank_in(&self, section: &str, key: &str) -> bool {
+        self.blank.contains(&format!("{}\n{}", section.to_ascii_lowercase(), key.to_ascii_lowercase()))
     }
 
     pub fn len(&self) -> usize {
@@ -347,6 +340,20 @@ mod tests {
         let l = LabelMap::parse("# c\nmulti {\n\t+ title\t{ }\n    + GoodDayToDie.bzn {A Good Day to Die}\n\t+ kling4.bzn\t{A Good Day to Die}\n}\n");
         assert_eq!(l.get("GOODDAYTODIE.bzn"), ["A Good Day to Die"]);
         assert!(l.get("title").is_empty());
+    }
+
+    #[test]
+    fn a_higher_layers_blank_label_is_known_and_a_higher_layers_text_ends_it() {
+        let (low, high) = (tmp("blank_low"), tmp("blank_high"));
+        std::fs::write(low.join(LABEL_FILE), "list {\n + title {Pick One}\n + foot {}\n}\n").unwrap();
+        std::fs::write(high.join(LABEL_FILE), "list {\n + Title {}\n + foot {Done}\n}\n").unwrap();
+        let mut vfs = Vfs::default();
+        vfs.push_dir("mod".into(), high).unwrap();
+        vfs.push_dir("Data".into(), low).unwrap();
+        let l = LabelMap::load(&vfs);
+        assert!(l.is_blank_in("LIST", "title") && !l.is_blank_in("list", "foot"));
+        assert!(!l.is_blank_in("list", "missing") && !l.is_blank_in("other", "title"));
+        assert_eq!(l.get_in("list", "foot"), ["Done"]);
     }
 
     #[test]
