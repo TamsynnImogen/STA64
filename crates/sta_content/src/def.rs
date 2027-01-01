@@ -426,10 +426,9 @@ pub struct TurretMount {
     pub return_to_rest: bool,
 }
 
-/// Armada I phaser endpoints resolved from their model nodes, in scaled local space.
+/// The nodes of its target an Armada I beam ends at, in scaled local space.
 #[derive(Debug, Clone, Default)]
 pub struct A1BeamHardpoints {
-    pub origins: Vec<(usize, sta_core::Vec3)>,
     /// Per system slot, the nodes of `<system>TargetHardpoints` the model has. Armada I's
     /// hull and critical hits aim at the model root: it reads `hullTargetHardpoints` and
     /// `criticalTargetHardpoints` but never uses them (no effect in Armada I; see
@@ -953,7 +952,7 @@ pub struct UnitDef {
     pub fleet_policy: FleetUnitPolicy,
     pub overlay_model: Option<String>,
     /// Per mount (index into `hardpoints`) whose `weaponHardpoints#` list names more than one
-    /// node, the whole list (every profile), and in the Armada II family per mount without one
+    /// node, the whole list (every profile), and in the original games per mount without one
     /// an empty list (see `target_hardpoints::weapon_nodes`).
     pub mount_nodes: Vec<(u32, Vec<String>)>,
     pub fighter: Option<FighterDef>,
@@ -1151,8 +1150,9 @@ pub struct UnitDef {
     /// Where an Armada II family mine steers on this unit, per hit location, in scaled model
     /// space ([`crate::target_hardpoints::LocationAims`]). `None`: every location aims at the origin.
     pub mine_aim: Option<crate::target_hardpoints::LocationAims>,
-    /// Armada II family: the resolved firing and aim nodes a shot's hit location is rolled
-    /// and aimed with ([`crate::target_hardpoints::HitHardpoints`]). Empty in other profiles.
+    /// The resolved firing nodes of the original games, and the aim nodes an Armada II family
+    /// shot's hit location is rolled and aimed with ([`crate::target_hardpoints::HitHardpoints`]).
+    /// Empty in Native.
     pub hit_hardpoints: crate::target_hardpoints::HitHardpoints,
     /// Scaled model offsets for stock torpedo launch, by weapon mount index.
     pub torpedo_origins: Vec<(usize, sta_core::Vec3)>,

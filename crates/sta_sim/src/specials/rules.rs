@@ -246,3 +246,28 @@ pub(crate) fn a_new_storm_closes_others(profile: Profile) -> bool {
         Profile::Native => true,
     }
 }
+
+/// What a special used without a target asks of its weapon's listed nodes, by its launcher class, where the nodes ask the
+/// reach ([`super::nodes`]; Armada I alone, read from the executable, static).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LaunchNode {
+    /// Nothing leaves a node of the list: it works whatever the list holds. A gate opens at a node of its own.
+    NotAsked,
+    /// It goes off all the same, and launches at each target one of its nodes reaches.
+    PerTarget,
+    /// It is switched on and paid all the same; only the object it makes needs the node nearest the unit's centre.
+    ForItsObject,
+    /// It leaves from the node nearest a point just behind the unit; without one it is not used.
+    Needed,
+}
+
+impl LaunchNode {
+    pub(crate) fn of(weapon: &sta_content::WeaponDef) -> Self {
+        match weapon.launcher.0.as_str() {
+            "cloakingdevice" | "phasecloakdevice" | "detectcloak" | "reflectweapon" | "regeneration" | "selfdestruct" | "wormholegen" => Self::NotAsked,
+            "areacannon" | "areamissile" => Self::PerTarget,
+            "toggleweapon" => Self::ForItsObject,
+            _ => Self::Needed,
+        }
+    }
+}

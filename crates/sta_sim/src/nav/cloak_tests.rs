@@ -7,7 +7,7 @@ use std::sync::Arc;
 use sta_content::{ContentDb, Profile, Region, RegionKind};
 use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 
-use super::tests::{gap, nebula, sim_with, sphere, v};
+use super::tests::{edit_nebula, gap, nebula, sim_with, sphere, v};
 use crate::command::{Command, CommandKind, MoveMode, Order};
 use crate::specials::CloakState;
 use crate::{Sim, WorldSource};
@@ -227,6 +227,56 @@ fn a_group_with_a_cloaked_member_keeps_out_together() {
         assert!(open.iter().any(|&c| c < 400.0), "{mode:?}: uncloaked, the group flies through: {open:?}");
         let kept = run(true);
         assert!(kept.iter().all(|&c| c > 400.0), "{mode:?}: a member entered: {kept:?}");
+    }
+}
+
+/// Start and goal in the margin round the nebula: the craft flies along the margin, not across the nebula.
+#[test]
+fn a_cloaked_craft_in_the_margin_does_not_cut_across_the_nebula() {
+    for (radius, from, to) in [(400, 445, (222, 385)), (300, 345, (0, 345))] {
+        let (centre, to) = (v(-from, 0), v(to.0 - from, to.1));
+        for profile in PROFILES {
+            let mut sim = sim_with(vec![sphere(RegionKind::Nebula, "fx_shroud", -from, 0, radius)], content(profile));
+            let ship = put(&mut sim, "fx_cloaker_plain", v(0, 0));
+            cloak(&mut sim, ship);
+            go(&mut sim, vec![ship], to, None);
+            let closest = fly(&mut sim, &[ship], centre, 6000)[0];
+            assert!(closest > f64::from(radius), "{profile:?}, radius {radius}: cut across: {closest}");
+            assert!(gap(sim.unit(ship).unwrap().pos, to) < 20.0, "{profile:?}, radius {radius}");
+        }
+    }
+}
+
+/// A nebula acts on whole map cells, so on a craft just outside its radius too: a cloaked craft whose straight way
+/// leads past it there keeps clear of those cells.
+#[test]
+fn a_cloaked_craft_keeps_clear_of_the_outermost_cells_a_nebula_acts_on() {
+    for profile in PROFILES {
+        let mut sim = sim_with(vec![shroud(-410, 1500)], content(profile));
+        let ship = put(&mut sim, "fx_cloaker_plain", v(0, 0));
+        cloak(&mut sim, ship);
+        go(&mut sim, vec![ship], v(0, 3000), None);
+        let closest = fly(&mut sim, &[ship], v(-410, 1500), 6000)[0];
+        assert!(closest > 435.0, "{profile:?}: {closest} from the centre");
+        assert!(gap(sim.unit(ship).unwrap().pos, v(0, 3000)) < 20.0, "{profile:?}");
+    }
+}
+
+/// What a moved and then removed nebula leaves behind counts by its own height at each of its two places.
+#[test]
+fn a_leftover_is_gone_round_only_where_it_reaches_the_plane() {
+    let high = |x: i32| Vec3 { y: Fixed::from_int(500), ..v(x, 1500) };
+    for (placed, drawn, round) in [(v(3000, 1500), high(0), false), (high(3000), v(0, 1500), true)] {
+        let mut region = shroud(0, 0);
+        region.shape = sta_content::RegionShape::Sphere { centre: placed, radius: Fixed::from_int(400) };
+        let mut sim = sim_with(vec![region], content(Profile::Sta2Classic));
+        edit_nebula(&mut sim, crate::command::RegionEdit::Move(0, drawn));
+        edit_nebula(&mut sim, crate::command::RegionEdit::Remove(0));
+        let ship = put(&mut sim, "fx_cloaker_plain", v(0, 0));
+        cloak(&mut sim, ship);
+        go(&mut sim, vec![ship], v(0, 3000), None);
+        let closest = fly(&mut sim, &[ship], v(0, 1500), 6000)[0];
+        assert_eq!(closest > 400.0, round, "{placed:?} drawn at {drawn:?}: {closest}");
     }
 }
 

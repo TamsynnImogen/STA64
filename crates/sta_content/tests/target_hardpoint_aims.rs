@@ -149,23 +149,24 @@ fn armada_two_family_hit_locations_keep_every_listed_node_the_model_has() {
         assert_eq!(hit.locations[6], [v([0.0, 50.0, 0.0]), v([0.0, 5.0, 0.0])], "{profile:?}: hull hits at the critical key");
         assert_eq!(hit.extra_origins, [Vec3::ZERO], "{profile:?}: `root` is the origin");
     }
-    assert!(unit(&fixture.load(Profile::Sta1Classic)).hit_hardpoints.is_empty(), "Armada I keeps its own beam nodes");
+    let db = fixture.load(Profile::Sta1Classic);
+    assert!(unit(&db).hit_hardpoints.locations.iter().all(Vec::is_empty), "Armada I keeps its own beam nodes");
 }
 
 #[test]
-fn every_armada_two_family_game_keeps_each_mount_s_whole_firing_list() {
+fn every_original_game_keeps_each_mount_s_whole_firing_list() {
     let armed = format!("{ODF}weapon1 = \"w_gun\"\nweaponHardpoints1 = \"eng_far\" \"no_such_node\" \"crew_pt\"\n\
         weapon2 = \"w_gun\"\nweaponHardpoints2 = \"hull_pt\"\n");
     let fixture = Fixture::new(&armed)
         .with_file("w_gun.odf", "wpnName = \"Gun\"\nclassLabel = \"cannon\"\nordName = \"o_shot\"\nrange = 500\n")
         .with_file("o_shot.odf", "classLabel = \"photontorpedo\"\ndamageBase = 20\nshotSpeed = 300\n");
     let first = vec![v([0.0, 0.0, -60.0]), v([10.0, 0.0, 0.0])];
-    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let db = fixture.load(profile);
         let hit = &unit(&db).hit_hardpoints;
         assert_eq!(hit.origins, [(0, first.clone()), (1, vec![v([0.0, 5.0, 0.0])])], "{profile:?}: every listed node the model has");
         assert_eq!(hit.firing_nodes(0, 2), first.as_slice(), "{profile:?}");
-        let extra = if profile == Profile::Sta2Classic { first.clone() } else { vec![Vec3::ZERO] };
+        let extra = if matches!(profile, Profile::Sta1Classic | Profile::Sta2Classic) { first.clone() } else { vec![Vec3::ZERO] };
         assert_eq!(hit.extra_origins, extra, "{profile:?}: the key's list, else the first slot's whole list");
     }
 }
@@ -207,4 +208,21 @@ fn fleet_operations_3_gives_a_gained_weapon_no_list_without_the_key() {
     for profile in [Profile::Sta2Classic, Profile::FleetOps4, Profile::Fo4] {
         assert_eq!(unit(&fixture.load(profile)).hit_hardpoints.extra_origins, [v([10.0, 0.0, 0.0])], "{profile:?}: the first slot's list");
     }
+}
+
+/// The nodes a weapon may fire from decide who can shoot whom, so two installs whose models differ there do not match.
+#[test]
+fn an_armada_one_model_s_firing_nodes_are_part_of_the_content_hash() {
+    let hash = |list: &str| {
+        let fixture = Fixture::new(&format!("{ODF}weapon1 = \"w_gun\"\nweaponHardpoints1 = {list}\n"))
+            .with_file("w_gun.odf", "wpnName = \"Gun\"\nclassLabel = \"cannon\"\nordName = \"o_shot\"\nrange = 500\n")
+            .with_file("o_shot.odf", "classLabel = \"photontorpedo\"\ndamageBase = 20\nshotSpeed = 300\n");
+        let db = fixture.load(Profile::Sta1Classic);
+        (db.hash(), unit(&db).hit_hardpoints.origins.clone())
+    };
+    let (two, nodes) = hash("\"eng_far\" \"crew_pt\"");
+    assert_eq!(nodes, [(0, vec![v([0.0, 0.0, -60.0]), v([10.0, 0.0, 0.0])])]);
+    let (none, nodes) = hash("\"no_such_node\"");
+    assert!(nodes.is_empty(), "no fallback to the centre");
+    assert_ne!(two, none);
 }

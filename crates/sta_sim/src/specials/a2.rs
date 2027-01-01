@@ -46,7 +46,7 @@ mod step;
 mod targets;
 
 use super::weapon_rules::{self, DriveAtAnObject, follows_artillery};
-use super::{authored_a1_gate_exit, cloak_lets_special, passes_cloak_hold, rules, weapon_hold};
+use super::{authored_a1_gate_exit, cloak_lets_special, nodes, passes_cloak_hold, rules, weapon_hold};
 use area::area_search;
 pub(super) use channel::{give_shields, shield_room};
 use drain::add_capped;

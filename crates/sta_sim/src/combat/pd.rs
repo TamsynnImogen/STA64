@@ -373,6 +373,11 @@ impl Pd {
                 let cycle = w.cannon_cycle.as_ref().filter(|def| def.repeat_at < def.delays.len())
                     .map(|def| Cycle { tick, key: (u.id, i as u8), def, progress: &mut *progress });
                 let arc = super::weapons::ArcGate::for_mount(db, w, None);
+                // Armada I takes a shot only where one of the weapon's nodes reaches it; with none it drains
+                // energy and shoots nothing (`fire_node`).
+                let nodes_reach = super::fire_node::nodes_ask_the_reach(db, def);
+                let node_at = |at| if nodes_reach { super::fire_node::choose_for_point(db, def, i, u, at, w.range).and_then(super::fire_node::Muzzle::index) } else { None };
+                let reaches = |at| if nodes_reach { node_at(at).is_some() } else { flat(u.pos, at).1 <= w.range && arc.allows(u, at) };
                 if w.ordnance_defence && feats.pd_energy && OrdnanceDefence::of(db.profile()) != OrdnanceDefence::AsPointDefence {
                     if let Some(mounts) = self.ready.get_mut(u.id) {
                         Self::fleet_ops_scan(&mut mounts[i], cycle, i as u8, w, u, db, units, teams, shots, specials, arc, (tick, bounds.map_or(sta_core::Vec3::ZERO, |(min, _)| min)),
@@ -382,7 +387,7 @@ impl Pd {
                 }
                 if feats.pd_energy || laser {
                     self.energy_cycle(
-                        u.id, i, w, cycle, feats.pd_debt_timer, u, units, teams, shots, specials, arc, || ammunition.spend(u, def, w.ammunition_cost), rng, events,
+                        u.id, i, w, cycle, feats.pd_debt_timer, u, units, teams, shots, specials, Reach { at: &reaches, node: &node_at }, || ammunition.spend(u, def, w.ammunition_cost), rng, events,
                     );
                     continue;
                 }
@@ -400,7 +405,7 @@ impl Pd {
                         .get(s.shooter)
                         .is_some_and(|sh| teams.is_seat(sh.owner) && teams.confirmed_ally(sh.owner, u.owner));
                     let d = flat(u.pos, s.pos).1;
-                    if friendly || d > w.range || !arc.allows(u, s.pos) || best.is_some_and(|(bd, _)| d >= bd) {
+                    if friendly || !reaches(s.pos) || best.is_some_and(|(bd, _)| d >= bd) {
                         continue;
                     }
                     best = Some((d, k));
@@ -424,6 +429,7 @@ impl Pd {
                     hardpoint: i as u8,
                     target: Target::Point(s.pos),
                 });
+                events.extend(SimEvent::node_of_a_shot_at_a_point(u.id, w.key, i as u8, node_at(s.pos)));
             }
         }
     }
@@ -525,11 +531,10 @@ impl Pd {
     /// Nearest hostile shot in range that is aimed at the unit or at a confirmed ally of it.
     fn nearest(
         u: &crate::world::Entity,
-        w: &sta_content::WeaponDef,
         units: &Entities,
         teams: crate::relations::Diplomacy<'_>,
         shots: &[Shot],
-        arc: super::weapons::ArcGate,
+        reaches: &dyn Fn(sta_core::Vec3) -> bool,
     ) -> Option<usize> {
         let mut best: Option<(Fixed, usize)> = None;
         for (k, s) in shots.iter().enumerate() {
@@ -542,7 +547,7 @@ impl Pd {
                 .get(s.shooter)
                 .is_some_and(|sh| teams.is_seat(sh.owner) && teams.confirmed_ally(sh.owner, u.owner));
             let d = flat(u.pos, s.pos).1;
-            if friendly || d > w.range || !arc.allows(u, s.pos) || best.is_some_and(|(bd, _)| d >= bd) {
+            if friendly || !reaches(s.pos) || best.is_some_and(|(bd, _)| d >= bd) {
                 continue;
             }
             best = Some((d, k));
@@ -564,7 +569,7 @@ impl Pd {
         teams: crate::relations::Diplomacy<'_>,
         shots: &mut Vec<Shot>,
         specials: &mut Specials,
-        arc: super::weapons::ArcGate,
+        reach: Reach<'_>,
         mut spend: impl FnMut() -> bool,
         rng: &mut Rng,
         events: &mut Vec<SimEvent>,
@@ -587,7 +592,7 @@ impl Pd {
             || !(debt || fixed_reload) || m.timer <= Fixed::ZERO,
             |c| c.tick >= m.ready,
         ) {
-            let Some(k) = Self::nearest(u, w, units, teams, shots, arc) else { break };
+            let Some(k) = Self::nearest(u, units, teams, shots, reach.at) else { break };
             if !spend() { break; }
             let s = shots.remove(k);
             if let Some(cycle) = &mut cycle {
@@ -604,12 +609,22 @@ impl Pd {
                 hardpoint: i as u8,
                 target: Target::Point(s.pos),
             });
+            events.extend(SimEvent::node_of_a_shot_at_a_point(id, w.key, i as u8, (reach.node)(s.pos)));
         }
         if empty {
             m.on = false;
             events.push(SimEvent::PointDefenceChanged { id, on: false });
         }
     }
+}
+
+/// What one point defence reaches from where its unit stands.
+#[derive(Clone, Copy)]
+struct Reach<'a> {
+    /// Whether it reaches a shot at that place.
+    at: &'a dyn Fn(sta_core::Vec3) -> bool,
+    /// The listed node it fires from at that place, where the nodes ask the reach.
+    node: &'a dyn Fn(sta_core::Vec3) -> Option<u16>,
 }
 
 /// The row or column of the search grid `offset` from the map's corner lies in: cells of 200 units, taken row by row,

@@ -232,6 +232,9 @@ pub(crate) enum ShotOrigin {
     Centre,
     /// The weapon's listed node nearest the target that no planet blocks; without one the weapon holds its fire.
     ClearNode,
+    /// The weapon's listed node nearest the target among those within the weapon's range of it, which is the only
+    /// reach the weapon asks; planets do not stop it. Without one nothing is launched.
+    NodeInReach,
 }
 
 impl ShotOrigin {
@@ -239,7 +242,7 @@ impl ShotOrigin {
         match profile {
             // S; the Fleet Operations hooks and Roots keep the routines.
             Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::ClearNode,
-            Profile::Sta1Classic => Self::Centre, // ?
+            Profile::Sta1Classic => Self::NodeInReach, // S
             Profile::Native => Self::Centre, // ours
         }
     }

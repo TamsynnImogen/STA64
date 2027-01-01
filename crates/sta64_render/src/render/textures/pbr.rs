@@ -42,7 +42,7 @@ impl Loader<'_> {
             uploaded
         });
         let handle = match uploaded {
-            Ok(image) => Some(self.images.add(image)),
+            Ok(image) => self.keep(image),
             Err(error) => {
                 warn!("native texture {:?}: {error}", image.origin);
                 None

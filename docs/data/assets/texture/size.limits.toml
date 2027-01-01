@@ -1,7 +1,7 @@
 feature = "texture.size.limits"
 what = "The largest picture"
-code = ["crates/sta64_render/src/render/textures.rs"]
+code = ["crates/sta_assets/src/fit.rs", "crates/sta64_render/src/render/textures/distance.rs"]
 
 [support]
 status = "partial"
-note = "The limit of the graphics card, as in the original as far as read; a picture beyond it is not tested (todo)."
+note = "The limit of the graphics card. Of a model, planet, sprite or effect texture beyond it the largest levels are dropped, or it is halved where it has one level only. No limit of the original's own was found, and what it does with a picture its card does not take was not followed. Interface pictures, fonts and hull markings are not made smaller (todo)."

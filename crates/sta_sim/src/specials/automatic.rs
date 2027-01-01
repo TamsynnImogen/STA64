@@ -381,7 +381,7 @@ impl Sim {
         }
         let mut best = None;
         let slots = super::with_assimilated(db, def, self.specials.assimilated(caster.id));
-        for (slot, (_, kind, weapon)) in (0..=u8::MAX).zip(slots) {
+        for (slot, (mount, kind, weapon)) in (0..=u8::MAX).zip(slots) {
             let choice = if self.cease_fire_holds(weapon) {
                 None
             } else if kind == SpecialKind::PointDefence {
@@ -391,13 +391,16 @@ impl Sim {
             } else if let Some(data) = weapon.a2_special {
                 // Ready first: the original scores, and draws for, only a weapon it could fire.
                 self.ready_automatic_a2(db, caster, def, weapon, slot)
-                    .then(|| self.automatic_a2_utility(db, combat, weapon, data, dip, rng)).flatten()
+                    .then(|| self.automatic_a2_utility(db, combat, super::nodes::Mounted { def, mount, weapon }, data, dip, rng)).flatten()
             } else if let Some(data) = weapon.a1_special {
-                self.automatic_a1_utility(db, combat, weapon, data)
+                self.automatic_a1_utility(db, combat, super::nodes::Mounted { def, mount, weapon }, data)
                     .filter(|_| self.ready_automatic_a1(db, caster, def, weapon, data, slot))
             } else {
                 None
             };
+            // A special that would be refused for want of a node is not chosen in place of another.
+            let choice = choice.filter(|&(_, target)| target != Target::None || kind == SpecialKind::PointDefence
+                || super::nodes::start(db, caster, def, mount, weapon, target, caster.pos) != super::nodes::Start::Refused);
             if let Some((score, target)) = choice.filter(|(score, _)| *score > Fixed::ZERO)
                 && best.as_ref().is_none_or(|(previous, _)| score > *previous)
             {
