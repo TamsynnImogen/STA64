@@ -915,12 +915,23 @@ Where the mod has no font, STA64's own baked font is the fallback.
 
 A reference size applies to the `page` lines below it, up to the next one, so a
 page whose texture has another size than the first declares its own above its
-line. A letter the font cannot draw is drawn in a plain sans-serif font of the
-player's system at the same size, inside the same line: a character outside Windows-1252, a code past the
-end of the strips, a glyph of width 0, and a glyph whose cell in the texture is
-empty although it has a width (a faint stray pixel does not count as a
-drawing). To leave a letter out of a font, leave its cell
-empty; to draw an empty glyph on purpose, use the space.
+line.
+
+A character the font cannot draw is borrowed from a plain sans-serif font of the
+player's system, inside the same line and somewhat larger than its neighbours: a
+character outside Windows-1252, a code past the end of the strips, a glyph of
+width 0, and a letter whose cell in the texture is empty although it has a width
+(one faint stray pixel does not count as a drawing). If the system has none of
+the fonts STA64 looks for, a borrowed character above ASCII shows as an empty
+box.
+
+An empty cell stays a gap of its own width when its code is no letter, such as a
+`$` used as a spacer, or when the `[Glyphs]` table names it. So to leave a letter
+out of a font, leave its cell empty; to use a letter's code for an empty glyph on
+purpose, give the code an entry in `[Glyphs]`. That table stands in the mod's
+`ui.ini` or `info.ini` and names the codes the fonts draw as pictures, one
+`<code in hex> = <word>` per line; the word is shown where no font of the mod is
+used.
 
 **Size, scale and sampling.** The original engines choose a font file per text
 role from the screen width, and each family has its own rule. Stock Armada II
