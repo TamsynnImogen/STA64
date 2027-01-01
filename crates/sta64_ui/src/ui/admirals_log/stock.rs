@@ -127,13 +127,20 @@ pub(super) fn highlights_player(tab: Tab) -> bool {
     matches!(tab, Tab::Battles | Tab::Ships | Tab::Build | Tab::Tally)
 }
 
-/// A player button's text: the name cut to its length, the second line, the winner label.
-pub(super) fn player_text(name: &str, team: &str, winner: Option<&str>) -> String {
-    let name: String = name.chars().take(NAME_CHARS).collect();
-    match winner {
-        Some(label) => format!("{name}\n{team} {label}"),
-        None => format!("{name}\n{team}"),
-    }
+/// A player button's lines: the name cut to its length, then the second line with the winner label.
+pub(super) fn player_text(name: &str, team: &str, winner: Option<&str>) -> [String; 2] {
+    let second = winner.map_or_else(|| team.to_owned(), |label| format!("{team} {label}"));
+    [name.chars().take(NAME_CHARS).collect(), second]
+}
+
+/// The box of a player button's text, in canvas pixels relative to the button: from the insets to the button's lower
+/// edge, and to the race icon or, without one, to the right edge. The engine breaks the text at words and cuts it at
+/// the button's edges, then draws the icon over it (read from the executable, static). In its narrow face the lines
+/// end before the icon; in the wider fonts STA64 draws with they would not, so STA64 breaks and cuts them there.
+pub(super) fn text_box(metrics: Metrics, button: Rect, icon: bool) -> Rect {
+    let (x, y) = (metrics.text_inset.x as i32, metrics.text_inset.y as i32);
+    let right = if icon { button.w.min(metrics.icon[0] as i32) } else { button.w };
+    Rect { x, y, w: (right - x).max(0), h: (button.h - y).max(0) }
 }
 
 /// The string-table key of a player button's second line, STA64's own word where the install has no such text, and
@@ -401,13 +408,20 @@ pub(super) fn draw(commands: &mut Commands, report: &Report, dialog: &Dialog, cl
                         .with_children(|b| { b.spawn(text(f, label.clone(), font, button_colour, true)); });
                 });
             }
-            for (i, id, button, icon, label) in &seats {
+            for (i, id, button, icon, lines) in &seats {
                 let r = l.player_button(*i);
                 let mut node = w.spawn((at(r, Vec2::ZERO, k), UiButton, WidgetState::Normal, Action::Seat(*id)));
                 if let Some((handle, _)) = button { node.insert(image(handle)); }
                 node.with_children(|b| {
-                    b.spawn((Node { position_type: PositionType::Absolute, left: px(metrics.text_inset.x * k), top: px(metrics.text_inset.y * k), ..default() }, Pickable::IGNORE))
-                        .with_children(|b| { b.spawn(text(f, label.clone(), font, button_colour, false)); });
+                    let area = text_box(metrics, r, icon.is_some());
+                    b.spawn((Node { flex_direction: FlexDirection::Column, ..at(area, Vec2::ZERO, k) }, Pickable::IGNORE)).with_children(|b| {
+                        let [name, second] = lines;
+                        // A name keeps its one line, so that the winner label has room below.
+                        let style = SpriteTextStyle::role(font_role(f.theme, font));
+                        let wrapped = SpriteTextStyle { wrap: Some(area.w as f32 * k), ..style.clone() };
+                        b.spawn(sprite_text_styled(name.as_str(), font, button_colour, style));
+                        b.spawn(sprite_text_styled(second.as_str(), font, button_colour, wrapped));
+                    });
                     if let Some((handle, _)) = icon {
                         let [x, y, w, h] = metrics.icon;
                         b.spawn((image(handle), Pickable::IGNORE, Node { position_type: PositionType::Absolute, left: px(x * k), top: px(y * k), width: px(w * k), height: px(h * k), ..default() }));

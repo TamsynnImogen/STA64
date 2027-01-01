@@ -456,8 +456,33 @@ fn the_selected_player_is_highlighted_only_on_the_individual_screens() {
 
 #[test]
 fn a_player_button_cuts_the_name_and_adds_the_winner_label() {
-    assert_eq!(stock::player_text("Commodore Quillon-Vex", "Side 2", None), "Commodore Quill\nSide 2");
-    assert_eq!(stock::player_text("Ada", "Side 1", Some("CHAMPION")), "Ada\nSide 1 CHAMPION");
+    assert_eq!(stock::player_text("Commodore Quillon-Vex", "Side 2", None), ["Commodore Quill", "Side 2"]);
+    assert_eq!(stock::player_text("Ada", "Side 1", Some("CHAMPION")), ["Ada", "Side 1 CHAMPION"]);
+}
+
+#[test]
+fn a_player_buttons_text_breaks_before_the_race_icon_and_ends_at_the_button() {
+    let button = sta_content::admirals_log::Rect { x: 7, y: 9, w: 200, h: 60 };
+    for profile in [Profile::Sta2Classic, Profile::Fo4] {
+        let m = stock::Metrics::of(profile);
+        let with_icon = stock::text_box(m, button, true);
+        assert_eq!((with_icon.x + with_icon.w, with_icon.y + with_icon.h), (m.icon[0] as i32, 60), "{profile:?}");
+        let without = stock::text_box(m, button, false);
+        assert_eq!((without.x + without.w, without.y + without.h), (200, 60), "{profile:?}");
+        let small = stock::text_box(m, sta_content::admirals_log::Rect { x: 0, y: 0, w: 1, h: 1 }, true);
+        assert_eq!((small.w, small.h), (0, 0), "{profile:?}: a button smaller than its insets");
+    }
+    // The second line carries the width of the box; a name is never broken. The test's layout has no race icon.
+    let mut app = open_with_look(Profile::Sta2Classic, UiProfile::Armada2);
+    let seats: Vec<Entity> = app.world_mut().query::<(Entity, &Action)>().iter(app.world()).filter(|(_, a)| matches!(a, Action::Seat(_))).map(|(e, _)| e).collect();
+    assert_eq!(seats.len(), 2);
+    for seat in seats {
+        let area = app.world().get::<Children>(seat).unwrap()[0];
+        assert_eq!(app.world().get::<Node>(area).unwrap().overflow, Overflow::clip());
+        let wraps: Vec<Option<f32>> = app.world().get::<Children>(area).unwrap().iter()
+            .map(|e| app.world().get::<crate::render::sprite_font::SpriteTextStyle>(e).unwrap().wrap).collect();
+        assert_eq!(wraps, [None, Some(80.0 - 8.0)]);
+    }
 }
 
 #[test]
