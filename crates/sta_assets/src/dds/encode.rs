@@ -94,8 +94,8 @@ fn end_points<'a>(texels: impl Iterator<Item = &'a [u8; 4]> + Clone) -> ([u8; 4]
     let count = texels.clone().count() as f32;
     let mut mean = [0f32; 3];
     for t in texels.clone() {
-        for c in 0..3 {
-            mean[c] += t[c] as f32 / count;
+        for (m, &v) in mean.iter_mut().zip(t) {
+            *m += v as f32 / count;
         }
     }
     let mut spread = [[0f32; 3]; 3];
@@ -186,10 +186,10 @@ mod tests {
     fn bc1_keeps_clear_texels_clear_and_no_others() {
         let solid = Rgba { width: 4, height: 4, has_alpha: true, pixels: [90, 90, 90, 255].repeat(16) };
         assert!(round_trip(DdsKind::Bc1, &solid).chunks_exact(4).all(|t| t[3] == 255), "one colour has equal end points");
-        let pixels: Vec<u8> = (0..16u8).flat_map(|i| [i * 16, 128, 255 - i * 16, if i % 4 == 0 { 127 } else { 128 }]).collect();
+        let pixels: Vec<u8> = (0..16u8).flat_map(|i| [i * 16, 128, 255 - i * 16, if i.is_multiple_of(4) { 127 } else { 128 }]).collect();
         let back = round_trip(DdsKind::Bc1, &Rgba { width: 4, height: 4, has_alpha: true, pixels });
         for (i, t) in back.chunks_exact(4).enumerate() {
-            assert_eq!(t[3], if i % 4 == 0 { 0 } else { 255 }, "texel {i}");
+            assert_eq!(t[3], if i.is_multiple_of(4) { 0 } else { 255 }, "texel {i}");
         }
         let nothing = Rgba { width: 4, height: 4, has_alpha: true, pixels: vec![0; 64] };
         assert_eq!(round_trip(DdsKind::Bc1, &nothing), [0; 64]);

@@ -116,7 +116,7 @@ mod tests {
     /// A checker of single black and white texels: the one level flickers at a distance, every level below is grey.
     #[test]
     fn a_compressed_file_of_one_level_gets_the_smaller_ones() {
-        let checker = Rgba { width: 16, height: 16, has_alpha: true, pixels: (0..256u32).flat_map(|i| if (i + i / 16) % 2 == 0 { [255; 4] } else { [0, 0, 0, 255] }).collect() };
+        let checker = Rgba { width: 16, height: 16, has_alpha: true, pixels: (0..256u32).flat_map(|i| if (i + i / 16).is_multiple_of(2) { [255; 4] } else { [0, 0, 0, 255] }).collect() };
         for kind in PACKED {
             let blocks = encode(kind, &checker);
             for levels in [0, 1] {

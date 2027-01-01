@@ -139,7 +139,7 @@ mod tests {
 
     #[test]
     fn a_picture_of_one_level_is_halved_until_it_fits() {
-        let checker: Vec<u8> = (0..64u32).flat_map(|i| if (i + i / 16) % 2 == 0 { [200, 100, 0, 255] } else { [0, 100, 200, 255] }).collect();
+        let checker: Vec<u8> = (0..64u32).flat_map(|i| if (i + i / 16).is_multiple_of(2) { [200, 100, 0, 255] } else { [0, 100, 200, 255] }).collect();
         let p = Picture { texels: Texels::Rgba8, width: 16, height: 4, layers: 1, levels: 1, data: checker.clone() };
         let got = fit(&p, 5).unwrap().unwrap();
         assert_eq!(got, Picture { width: 4, height: 1, data: [100, 100, 100, 255].repeat(4), ..p.clone() });

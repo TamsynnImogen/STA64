@@ -55,7 +55,7 @@ fn distant_textures_are_drawn_from_their_smaller_levels() {
     }
 
     // Cells of two texels, black and white.
-    let pixels = (0..TEXELS * TEXELS).flat_map(|i| if (i % TEXELS / 2 + i / TEXELS / 2) % 2 == 0 { [255; 4] } else { [0, 0, 0, 255] }).collect();
+    let pixels = (0..TEXELS * TEXELS).flat_map(|i| if (i % TEXELS / 2 + i / TEXELS / 2).is_multiple_of(2) { [255; 4] } else { [0, 0, 0, 255] }).collect();
     let checker = Rgba { width: TEXELS, height: TEXELS, has_alpha: true, pixels };
     // Red in the three largest levels, green below (blue first in the file).
     let coded: Vec<u8> = (0..8).flat_map(|l| (if l < 3 { [0, 0, 255, 255] } else { [0, 255, 0, 255] }).repeat(((TEXELS >> l) * (TEXELS >> l)) as usize)).collect();

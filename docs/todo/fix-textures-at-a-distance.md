@@ -2,7 +2,7 @@
 
 ## Needs your check
 
-- [?] Roots: fly the camera away from ships and stations whose texture file holds one level. Fine detail fades evenly and no longer flickers; close up nothing has changed.
+- [?] Roots: fly the camera away from planets with an atmosphere. Its fine detail fades evenly and no longer flickers; close up nothing has changed. Ships and stations look as before: their colour textures hold their levels already.
 
 ## Follow-ups
 
