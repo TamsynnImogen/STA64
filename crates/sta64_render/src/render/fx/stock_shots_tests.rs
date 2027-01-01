@@ -2290,6 +2290,29 @@ fn gpu_a_shot_adds_to_the_frame_and_the_texture_alpha_does_not_darken_it() {
     assert!(hidden[0] <= 3 && hidden[2] <= 3, "the shot shows through an opaque surface in front: {hidden:?}");
 }
 
+/// A shot whose sprite's picture is in no mounted file is still drawn, with the white default picture, which leaves
+/// its plain colour.
+#[test]
+fn a_shot_without_a_picture_is_drawn_in_its_plain_colour() {
+    use bevy::ecs::system::RunSystemOnce;
+    let table = SpriteTable::parse(b"sprite_table\n@referenceWidth=64\n@tmaterial=additive\nbolt tex_nowhere 0 0 32 32\n");
+    let db = ContentBuilder::default().weapon(weapon("w_bolt", "phaser", WeaponKind::Beam, ShotLook { life_span: Some(1.0), ..look("bolt") })).build().unwrap();
+    let mut world = World::new();
+    world.insert_resource(ShotSprites::build(&table, &db));
+    world.insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::default()));
+    world.init_resource::<crate::render::textures::TextureCache>();
+    world.init_resource::<Assets<Image>>();
+    world.init_resource::<Assets<Mesh>>();
+    world.init_resource::<Assets<StockShotMaterial>>();
+    world.init_resource::<ShotBatches>();
+    world.spawn((Camera3d::default(), GlobalTransform::from_xyz(0.0, 0.0, 100.0)));
+    world.spawn(authored_shot(ShotPath::Sprite, Geom::Billboard { c: Vec3::ZERO }, 2.0, "bolt"));
+    world.run_system_once(draw_shots).unwrap();
+    let batch = world.resource::<ShotBatches>().map.get("bolt").expect("the shot is drawn");
+    let material = world.resource::<Assets<StockShotMaterial>>().get(&batch.material).unwrap();
+    assert_eq!(material.texture, Handle::default());
+}
+
 /// A stock shot as the update system leaves it, for the layout and the frame tests.
 fn authored_shot(path: ShotPath, geom: Geom, radius: f32, sprite: &str) -> StockShot {
     StockShot {
@@ -2409,7 +2432,7 @@ fn gpu_the_atlas_is_drawn_in_its_cell_the_right_way_round_and_in_frame_order() {
     let texture = app.world_mut().resource_mut::<Assets<Image>>().add(atlas);
 
     // Its sprite table and content, resolved the way the game resolves them: one sprite, four frames in a second, row by row.
-    let table = SpriteTable::parse(b"sprite_table\n@referenceWidth=64\n@referenceHeight=64\n@tmaterial=additive\natlas tex_atlas 0 0 32 32 @anim=flip4\n@animation flip4\noffset 4 1.0 step\n@auto=square\n@keyframes\n");
+    let table = SpriteTable::parse(b"sprite_table\n@referenceWidth=64\n@referenceHeight=64\n@tmaterial=additive\natlas tex_atlas 0 0 32 32 @anim=flip4\nband tex_atlas 16 0 32 32 @tile_u\n@animation flip4\noffset 4 1.0 step\n@auto=square\n@keyframes\n");
     let db = ContentBuilder::default().weapon(weapon("w_atlas", "phaser", WeaponKind::Beam, ShotLook { life_span: Some(1.0), ..look("atlas") })).build().unwrap();
     let sprites = ShotSprites::build(&table, &db);
     let sprite = sprites.get("atlas").expect("the authored sprite resolves").clone();
@@ -2430,8 +2453,25 @@ fn gpu_the_atlas_is_drawn_in_its_cell_the_right_way_round_and_in_frame_order() {
         .with_inserted_indices(Indices::U32(g.idx.clone()));
     let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh);
     let params_at = |t: f32| ShotParams { rect: Vec4::from(sprite.rect_at(t)), flags: Vec4::new(f32::from(sprite.tile_u), 0.0, 0.0, 0.0), tint: Vec4::ONE };
-    let material = app.world_mut().resource_mut::<Assets<StockShotMaterial>>().add(StockShotMaterial { params: params_at(0.0), texture });
+    let material = app.world_mut().resource_mut::<Assets<StockShotMaterial>>().add(StockShotMaterial { params: params_at(0.0), texture: texture.clone() });
+    let material_texture = texture;
     app.world_mut().spawn((Mesh3d(mesh), MeshMaterial3d(material.clone()), Transform::IDENTITY));
+    // A tiled ribbon two repeats long (a repeat is the rectangle's raw width, 32): each repeat shows the whole page
+    // across, from the rectangle's left edge at texel 16.
+    let band = ShotSprite::resolve(&table, "band", None).unwrap();
+    assert!(band.tile_u);
+    let mut tiled = Geo::default();
+    tiled.ribbon(eye, Vec3::new(-60.0, -44.0, 0.0), Vec3::new(4.0, -44.0, 0.0), 16.0, 64.0 / band.rect_width, Vec3::ONE);
+    let tiled = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, tiled.pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; 4])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, tiled.uv)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, tiled.col)
+        .with_inserted_indices(Indices::U32(tiled.idx));
+    let tiled = app.world_mut().resource_mut::<Assets<Mesh>>().add(tiled);
+    let params = ShotParams { rect: Vec4::from(band.rect_at(0.0)), flags: Vec4::new(1.0, 0.0, 0.0, 0.0), tint: Vec4::ONE };
+    let tiled_material = app.world_mut().resource_mut::<Assets<StockShotMaterial>>().add(StockShotMaterial { params, texture: material_texture.clone() });
+    app.world_mut().spawn((Mesh3d(tiled), MeshMaterial3d(tiled_material), Transform::IDENTITY));
     let mut target = Image::new_target_texture(128, 128, TextureFormat::Rgba8UnormSrgb, None);
     target.asset_usage = RenderAssetUsages::RENDER_WORLD;
     let target = app.world_mut().resource_mut::<Assets<Image>>().add(target);
@@ -2499,6 +2539,10 @@ fn gpu_the_atlas_is_drawn_in_its_cell_the_right_way_round_and_in_frame_order() {
         check("beyond the ribbon's muzzle end", 1, 84, black);
         check("beyond the ribbon's far end", 68, 84, black);
         // Streak, x 79..119 with its head at the right, rows 12..36, its + side above: the marker at the head's top.
+        let (red, green) = ([255u8, 0, 0], [0u8, 255, 0]);
+        for (x, colour) in [(8, red), (24, green), (32, red), (56, green)] {
+            check("tiled ribbon: the whole page across, from the rectangle's left edge", x, 104, colour);
+        }
         check("streak marker (head, + side)", 115, 14, white);
         check("streak, head, - side", 115, 30, want);
         check("streak, tail, + side", 85, 14, want);

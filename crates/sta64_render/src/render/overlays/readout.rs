@@ -150,6 +150,18 @@ pub struct RowArt {
     pub image: Handle<Image>,
     pub rect: Rect,
     pub size: UVec2,
+    /// `@snap_to_pixel`: the bar's left and top edge start on a whole pixel.
+    pub snap: bool,
+}
+
+/// `rect`, in the camera's logical pixels, with the left and top edge of a `@snap_to_pixel` sprite floored onto a
+/// whole pixel of the window (`pixels` of them to a logical one) and the size as it was. The original floors the
+/// two edges after it has scaled them and rounds no size (read from the executables, static). It adds a quarter
+/// pixel to the floored edges, and draws without correcting for the pixel centre; STA64 centres its interface art
+/// (`texture.filter.point-interface`) and so starts on the whole pixel, as a text does.
+pub fn snapped(rect: Rect, pixels: f32) -> Rect {
+    let at = ((rect.min * pixels) + Vec2::splat(1e-3)).floor() / pixels;
+    Rect { min: at, max: at + rect.size() }
 }
 
 /// The bars' art, per row, when the Armada II look is on and the install defines the sprites.
@@ -196,7 +208,7 @@ pub(super) fn load_art(
         let sprite = table.sprite(name)?;
         let (image, size) = gui_sprites::page(sprite, GuiImageSampling::Linear, &mounted.0, &mut cache, &mut images, bevy::image::CompressedImageFormats::empty())?;
         let rect = gui_sprites::crop(sprite, size)?;
-        Some(RowArt { image, rect, size })
+        Some(RowArt { image, rect, size, snap: sprite.snap_to_pixel })
     });
 }
 
@@ -291,6 +303,15 @@ mod tests {
     }
 
     #[test]
+    fn a_snapped_bar_starts_on_a_whole_pixel_and_keeps_its_size() {
+        let r = Rect::new(10.0, 7.0, 31.0, 9.0);
+        assert_eq!(snapped(r, 1.0), r, "already on a pixel");
+        let half = snapped(r, 1.25);
+        assert_eq!(half.min * 1.25, Vec2::new(12.0, 8.0), "12.5 and 8.75, floored");
+        assert!((half.size() - r.size()).length() < 1e-5);
+    }
+
+    #[test]
     fn colour_formulas_at_the_corners() {
         // f = 0.5 (bars just appeared): the lifted terms vanish.
         assert_eq!(shield_colour(1.0, 0.5), [0.0, 0.0, 0.0]);
@@ -375,7 +396,7 @@ mod tests {
         fs::create_dir_all(data.join("sprites")).unwrap();
         fs::create_dir_all(data.join("textures/rgb")).unwrap();
         fs::write(data.join("sprites/gui_global.spr"), b"select_hull_bar bars 0 0 8 2\nselect_energy_bar bars 0 2 8 2\n").unwrap();
-        fs::write(data.join("sprites/gui_race.spr"), b"select_hull_bar bars 4 0 4 2\n").unwrap();
+        fs::write(data.join("sprites/gui_race.spr"), b"select_hull_bar bars 4 0 4 2 @snap_to_pixel\n").unwrap();
         let mut tga = vec![0u8; 18];
         (tga[2], tga[12], tga[14], tga[16]) = (2, 8, 4, 24);
         tga.extend([255u8; 96]);
@@ -391,6 +412,7 @@ mod tests {
         app.update();
         let rects = |app: &App| app.world().resource::<BarArt>().rows.clone().map(|row| row.map(|art| art.rect));
         assert_eq!(rects(&app), [None, Some(Rect::new(4.0, 0.0, 8.0, 2.0)), Some(Rect::new(0.0, 2.0, 8.0, 4.0))], "the race's hull bar, the common energy bar");
+        assert_eq!(app.world().resource::<BarArt>().rows.clone().map(|row| row.is_some_and(|art| art.snap)), [false, true, false], "only the sprite with the option");
         app.world_mut().resource_mut::<gui_sprites::GuiSkin>().table = None;
         app.update();
         assert_eq!(rects(&app)[1], Some(Rect::new(0.0, 0.0, 8.0, 2.0)), "another race: read again");

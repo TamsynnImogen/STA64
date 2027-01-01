@@ -138,7 +138,8 @@ pub struct ShotSprite {
     anims: Vec<Animation>,
     /// The sprite repeats along a beam, once per rectangle width.
     pub tile_u: bool,
-    /// The rectangle's width in the table's texel space (the length of one repeat).
+    /// The rectangle's width in the table's texel space (the length of one repeat, which shows the whole page
+    /// from the rectangle's left edge).
     pub rect_width: f32,
     /// How the sprite's material blends. Only a shot that draws with its own blend ([`StockShot::own_blend`]) uses
     /// it; every other drawing of the sprite adds.
@@ -1444,12 +1445,14 @@ fn draw_shots(
             if g.idx.is_empty() {
                 continue;
             }
-            let Some(texture) = loader.loader().sprite(&sprite.texture, blend) else {
+            // Without its picture the shot is still drawn, in its plain colour: the original binds no texture, which
+            // reads white (all five games; read from the executables, static). The default handle is white.
+            let texture = loader.loader().sprite(&sprite.texture, blend).unwrap_or_else(|| {
                 if missing.insert(key.clone()) {
-                    warn!("stock shot sprite {key}: its texture is not in the mounted files");
+                    warn!("stock shot sprite {key}: its texture is not in the mounted files; drawn in its plain colour");
                 }
-                continue;
-            };
+                Handle::default()
+            });
             let material = mats.add(StockShotMaterial { params: ShotParams::default(), texture });
             let mesh = meshes.add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));
             let entity = cmds

@@ -14,7 +14,7 @@
 - [ ] Level files beyond `_9`: the Armada II family counts nine at most (read from the executable, static); STA64 reads on while files follow.
 - [ ] A sky model's textures repeat at the edge, where the Armada II family clamps them: a seam line is possible (`texture.address.clamp-sky`). Check first that no installed sky model maps beyond the picture's edge.
 - [x] The `@skip` colour of a sprite table makes a DDS transparent in Fleet Operations 4 and Roots; STA64 applies it to interface art and cursors only, not to sprites in the world (`texture.dds.colour-key`). (done in `fix/asset-round-2b`)
-- [ ] A shot without its picture draws nothing in STA64; the originals show a square or streak in its colour (read from the executable, static; not seen). Armada I: check that a sprite node without its picture shows the node's colour, as in Armada II and STA64 (`texture.search.missing`).
+- [ ] Armada I: check that a sprite node without its picture shows the node's colour, as in Armada II and STA64 (`texture.search.missing`).
 - [x] A picture larger than the graphics card allows is not tested; drop the largest levels instead of failing (`texture.size.limits`). (fix: the largest levels are dropped, a picture of one level is halved; unit tests with an invented limit) (done in fix-textures-at-a-distance)
 - [ ] Menu pictures under a standalone mod: the hooks still find the pictures of the game below (read from the hooks, static). Check what STA64's menu does there (`texture.shell.bmp`).
 - [ ] A texture name with a folder that exists only as a DDS: what the Fleet Operations hooks then draw was not followed; STA64 shows the DDS (`texture.search.subfolder-name`).

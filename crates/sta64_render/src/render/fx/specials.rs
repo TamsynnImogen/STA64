@@ -1100,15 +1100,15 @@ fn attach_visuals(
             .as_ref()
             .map(|d| CompressedImageFormats::from_features(d.features()))
             .unwrap_or(CompressedImageFormats::BC);
-        let Some(texture) = (Loader {
+        // A missing picture leaves the sprite white, as the originals draw it (static).
+        let texture = (Loader {
             vfs: &mounted.0,
             cache,
             images,
             formats,
         })
-        .sprite(&sprite.texture, blend) else {
-            continue;
-        };
+        .sprite(&sprite.texture, blend)
+        .unwrap_or_default();
         let material = standards.add(StandardMaterial {
             base_color: Color::WHITE,
             base_color_texture: Some(texture),

@@ -26,6 +26,7 @@ use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, Mater
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError};
 use bevy::shader::ShaderRef;
+use bevy::transform::TransformSystems;
 
 /// Where the materials ask for the vertex stage (registered by [`FacingPlugin`]).
 pub const SHADER: &str = "embedded://sta64_render/render/sprites/facing.wesl";
@@ -80,7 +81,10 @@ pub struct FacingPlugin;
 impl Plugin for FacingPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "facing.wesl");
-        app.add_plugins(MaterialPlugin::<FacingMaterial>::default());
+        app.add_plugins(MaterialPlugin::<FacingMaterial>::default()).add_systems(
+            PostUpdate,
+            super::keep_own_size.after(TransformSystems::Propagate).before(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
+        );
     }
 }
 

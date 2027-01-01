@@ -1,9 +1,9 @@
 feature = "sprite.option.snap-to-pixel"
 what = "`@snap_to_pixel`: bars start on whole pixels"
-code = ["crates/a2fmt/src/spr.rs"]
+code = ["crates/a2fmt/src/spr.rs", "crates/sta64_render/src/render/overlays.rs", "crates/sta64_render/src/render/overlays/readout.rs"]
 
 [support]
-status = "parsed"
-note = "The option is read and not used. The original moves the left and top edge of such a sprite onto a whole pixel when it draws it in the interface and leaves its size as it is. STA64's HUD pictures are laid out on whole pixels as a whole, edges and size, whether the sprite has the option or not; bars over ships are not snapped."
+status = "yes"
+note = "The bars over ships start on a whole pixel of the window at their left and top edge and keep their size, when their sprite has the option. STA64's other HUD pictures are laid out on whole pixels as a whole. The original's quarter pixel and its uncorrected pixel centre are the interface-art matter (texture.filter.point-interface)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

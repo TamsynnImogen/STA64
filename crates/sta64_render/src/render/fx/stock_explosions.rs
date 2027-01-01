@@ -625,7 +625,8 @@ fn node_scale(n: &ClusterNode) -> Vec3 {
 /// Spawn the cluster's sprite quads under `parent`. Each quad plays its own flipbook (`animate_sprites`).
 pub(super) fn spawn_cluster(cmds: &mut Commands, parent: Entity, nodes: &[ClusterNode], quad: &ClusterQuads, mats: &mut Assets<StockShotMaterial>) {
     for n in nodes {
-        let Some(texture) = n.texture.clone() else { continue };
+        // A missing picture leaves the node in its plain colour, as the originals draw it (static).
+        let texture = n.texture.clone().unwrap_or_default();
         let params = ShotParams { rect: Vec4::ZERO, flags: Vec4::ZERO, tint: n.colour.extend(1.0) };
         let mut c = cmds.spawn((
             ExplosionSprite { sprite: n.sprite.clone(), colour: n.colour, animation: n.animation.clone() },
@@ -689,10 +690,10 @@ fn attach_visuals(
         }
         ring.visuals = true;
         let name = ring.wave.texture_name().to_owned();
-        let Some(texture) = texture(&mut assets, &mut loader, &name) else {
-            warn!("stock explosions: the shockwave texture {name} is not in the mounted files; the ring is not drawn");
-            continue;
-        };
+        let texture = texture(&mut assets, &mut loader, &name).unwrap_or_else(|| {
+            warn!("stock explosions: the shockwave texture {name} is not in the mounted files; the ring is drawn in its plain colour");
+            Handle::default()
+        });
         if ring.wave.ray_count() == 0 {
             continue;
         }

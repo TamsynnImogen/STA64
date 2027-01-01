@@ -590,12 +590,12 @@ fn spawn_batches(
 ) -> usize {
     let mut drawn_stars = 0;
     for ((texture, blend), b) in batches {
-        // A texture that cannot be found or decoded is not drawn: the material of an
-        // untextured quad is an opaque white square, never a star.
-        let Some(tex) = loader.sprite(&texture, blend) else {
-            warn!("starfield: texture {texture:?} not found or not readable; its {} stars are not drawn", b.pos.len() / 4);
-            continue;
-        };
+        // Without its picture a star is still drawn, as a plain square: the original binds no texture, which reads
+        // white (read from the executables, static). The default handle is white.
+        let tex = loader.sprite(&texture, blend).unwrap_or_else(|| {
+            warn!("starfield: texture {texture:?} not found or not readable; its {} stars are plain squares", b.pos.len() / 4);
+            Handle::default()
+        });
         drawn_stars += b.pos.len() / 4;
         let n = b.pos.len();
         let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
