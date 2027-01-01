@@ -1550,6 +1550,22 @@ pub const FO_HOOK_FREIGHTER_SIZE: i64 = 1;
 /// from the executable, static; the same in every Armada II family engine).
 pub const DEFAULT_STATION_PLACEMENT_GRID_SIZE: f64 = 50.0;
 
+/// The Fleet Operations hooks' `beneficialBuildRadius` when a class chain does not set it (read from the hooks, static).
+pub const DEFAULT_BENEFICIAL_BUILD_RADIUS: f64 = 300.0;
+
+/// The objects a station's site is good beside, and what comes of it ([`UnitDef::beneficial_build`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BeneficialBuild {
+    /// `beneficialBuild`: class names, lower case. A name that is no class counts for nothing.
+    pub classes: Vec<String>,
+    /// `beneficialBuildRadius`: how near such an object has to stand, its middle to the site's.
+    pub radius: Fixed,
+    /// `beneficialBuildForce`: a site that is not good is refused. Else the good site only looks different.
+    pub force: bool,
+    /// `beneficialBuildInvert`: the site is good where no such object is near.
+    pub invert: bool,
+}
+
 /// The share of a cell the Fleet Operations 4 and Roots hooks add after cutting a `footprintAligned` site down to
 /// whole cells, putting it on the cell's centre (read from the hooks, static).
 pub const ALIGNED_CELL_OFFSET: f64 = 0.5;
@@ -1685,6 +1701,33 @@ impl UnitDef {
             (Fixed::from_bits(cells * Fixed::ONE.to_bits()) + offset) * cell
         };
         Some((snap(x), snap(z)))
+    }
+
+    /// The class's `beneficialBuild` keys, or `None` without a named class. Every Fleet Operations hook reads them
+    /// (inherited), but only the Fleet Operations 4 and Roots ones `beneficialBuildInvert`; no other game has them (read
+    /// from the hooks, static).
+    pub fn beneficial_build(&self, profile: crate::Profile) -> Option<BeneficialBuild> {
+        let reads_invert = match profile {
+            crate::Profile::Sta1Classic | crate::Profile::Sta2Classic | crate::Profile::Native => return None,
+            crate::Profile::Fo3 => false,
+            crate::Profile::FleetOps4 | crate::Profile::Fo4 => true,
+        };
+        let classes: Vec<String> = self.raw.str("beneficialBuild")?
+            .split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '"'))
+            .filter(|name| !name.is_empty())
+            .map(|name| name.to_ascii_lowercase())
+            .map(|name| name.strip_suffix(".odf").map(str::to_owned).unwrap_or(name))
+            .collect();
+        if classes.is_empty() {
+            return None;
+        }
+        let flag = |key: &str| self.raw.bool(key) == Some(true);
+        Some(BeneficialBuild {
+            classes,
+            radius: Fixed::from_f64(self.raw.f32("beneficialBuildRadius").filter(|v| v.is_finite()).map_or(DEFAULT_BENEFICIAL_BUILD_RADIUS, f64::from)),
+            force: flag("beneficialBuildForce"),
+            invert: reads_invert && flag("beneficialBuildInvert"),
+        })
     }
 
     /// `footprintBuffer`: the clearance a station keeps from the map edge and

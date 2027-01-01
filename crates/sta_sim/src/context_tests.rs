@@ -65,6 +65,16 @@ fn nobody_votes_gives_a_plain_move() {
 }
 
 #[test]
+fn an_enemy_site_under_construction_votes_no_attack() {
+    let mut s = scene();
+    let order = |s: &Scene| context_order(Some(&s.db), &s.sim.view(), PlayerId(0), &[s.cruiser], s.enemy);
+    s.sim.units.get_mut(s.enemy).unwrap().progress = Some(Fixed::ZERO);
+    assert_eq!(order(&s), None);
+    s.sim.units.get_mut(s.enemy).unwrap().progress = None;
+    assert_eq!(order(&s), Some(Order::Attack { units: vec![s.cruiser], target: s.enemy }));
+}
+
+#[test]
 fn attack_outvotes_mine_and_goes_to_unarmed_units_too() {
     let s = scene();
     let v = s.sim.view();

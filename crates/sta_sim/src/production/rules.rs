@@ -223,10 +223,10 @@ pub(super) enum SiteRule {
     OverlapOnly,
     /// The map edge, the station grid and other objects, each with its own box (see [`super::site`]):
     /// - the footprint is the model box with the class's side margins: S;
-    /// - `footprintBuffer`, the edge margin and the grid's whole cells: S; without `MAP_EDGE_BUFFER` interim;
+    /// - `footprintBuffer`, the edge margin and the grid's whole cells: S;
     /// - the deep map depth compares heights: S;
     /// - below the deep map depth a starbase blocks through the grid only: S;
-    /// - a nebula blocks as its class says, up to its class radius: S.
+    /// - a nebula blocks as its class says, up to its `effectRadius` or its class radius: S.
     ThreeLayers,
 }
 
@@ -237,6 +237,27 @@ impl SiteRule {
             Profile::Sta1Classic => SiteRule::OverlapOnly,
             Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => SiteRule::ThreeLayers,
             Profile::Native => SiteRule::OverlapOnly, // ours
+        }
+    }
+}
+
+/// Whose objects count beside a site for `beneficialBuild`, as seen by the player who builds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BeneficialOwners {
+    Own,
+    /// The player's own and those of confirmed allies.
+    Allied,
+}
+
+impl BeneficialOwners {
+    /// `None`: the game has no such rule.
+    pub fn of(profile: Profile) -> Option<BeneficialOwners> {
+        match profile {
+            Profile::Sta1Classic | Profile::Sta2Classic => None, // S
+            // S, but the hooks compare with the player at the screen, whoever builds (docs/DIFFERENCES.md).
+            Profile::Fo3 | Profile::FleetOps4 => Some(BeneficialOwners::Own),
+            Profile::Fo4 => Some(BeneficialOwners::Allied),
+            Profile::Native => None, // ours
         }
     }
 }

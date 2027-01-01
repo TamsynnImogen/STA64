@@ -259,7 +259,8 @@ impl Sim {
         self.dying.ends(id)
     }
 
-    /// Dying units, ships awaiting priority repair, ships stuffed in a gate and, in a classic
+    /// Dying units, ships awaiting priority repair, ships stuffed in a gate, colony ships
+    /// descending to the planet they settled (read from the executable, static) and, in a classic
     /// profile, units without a behaviour controller take no new orders.
     ///
     /// No controller ([`sta_content::UnitDef::orders_refused`]): the classic engines store the
@@ -282,7 +283,7 @@ impl Sim {
         let controlled = refuses
             && !matches!(order, Order::GiftUnits { .. } | Order::Build { .. } | Order::BuildFacing { .. }
                 | Order::CancelBuild { .. } | Order::Rally { .. });
-        if !controlled && self.dying.is_empty() && !self.repairs.has_priority() && self.wormhole_transit.stuffed.is_empty() {
+        if !controlled && self.dying.is_empty() && !self.repairs.has_priority() && self.wormhole_transit.stuffed.is_empty() && !self.colonies.any_landing() {
             return Living::All;
         }
         let no_controller = |id| controlled && db.is_some_and(|db| {
@@ -290,7 +291,7 @@ impl Sim {
         });
         let cancel_repair = matches!(order, Order::Stop { .. })
             && db.is_some_and(|db| crate::repair::rules::stop_ends_a_priority_repair(db.profile()));
-        let busy = |id| self.dying.contains(id) || self.wormhole_transit.is_stuffed(id)
+        let busy = |id| self.dying.contains(id) || self.wormhole_transit.is_stuffed(id) || self.colonies.is_landing(id)
             || (!cancel_repair && self.repairs.is_priority(id)) || no_controller(id);
         let mut order = order.clone();
         match actors(&mut order) {

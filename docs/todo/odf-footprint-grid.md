@@ -2,5 +2,4 @@
 
 ## Follow-ups
 
-- [ ] [A2 FO Roots] The placement ghost's cell overlay is centred on the ghost; it does not show the station grid's cells, which run from the map's corner (`crates/sta64_ui/src/ui/hud/ghost.rs`).
-- [ ] [A2 FO Roots] Orbital sites (a planet's orbit) keep exact rectangles in STA64's grid layer; the engine's orbital placement test does not consult the station grid at all.
+- [ ] [FO4 Roots] The footprint under a `footprintAligned` ghost shows the station-grid cells it covers in one colour. The original colours each cell by its own state: a blocked cell as blocked, the others as clear, or as good for the class (`beneficialBuild`); in Roots a clear cell of a site that is not good is blocked where the class sets `beneficialBuildForce` (read from the hooks, static).

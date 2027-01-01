@@ -219,6 +219,9 @@ pub enum SimEvent {
     /// system that aims the craft again by itself. It is what the client tells the player. Not hashed. Appended to
     /// preserve every existing postcard event tag.
     OrderFellShort { id: EntityId },
+    /// Right after a [`SimEvent::Hit`] on a planet with a population that reached its surface: the people it cost. The
+    /// hit itself reports no hull. Not hashed. Appended to preserve every existing postcard event tag.
+    PeopleLost { planet: EntityId, by: EntityId, people: Fixed },
 }
 
 impl SimEvent {

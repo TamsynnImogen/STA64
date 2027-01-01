@@ -16,7 +16,8 @@
 //! The Armada II family (neither Armada I nor STA64's Native) tests a station's site in
 //! three layers (read from the executable, static):
 //! - the map edge: the footprint grown by the station's `footprintBuffer`
-//!   lies strictly inside the map shrunk by `RTS_CFG.h`'s `MAP_EDGE_BUFFER`;
+//!   lies strictly inside the map shrunk by `RTS_CFG.h`'s `MAP_EDGE_BUFFER` (else the
+//!   engine's own margin);
 //! - the station grid: that grown footprint does not overlap another
 //!   station's footprint grown by its own `footprintBuffer`, for stations
 //!   whose buffer is above 0 and that `addToPlanner` does not leave out.
@@ -29,6 +30,8 @@
 //!
 //! The Fleet Operations games pass over some objects there, ships with engines among them ([`SiteObjects`]).
 //!
+//! Their `beneficialBuild` keys can tie a class to the neighbourhood of others ([`suits`]).
+//!
 //! The deep map depth (`GameOptions::map_depth`; the Armada II family) changes the object layer
 //! (read from the executable, static; the Fleet Operations hooks keep this part of the engine's test):
 //! an object blocks only within the vertical band of the site ([`Candidate::band`]), a starbase
@@ -38,7 +41,7 @@
 use sta_content::{ContentDb, MapDepth};
 use sta_core::{ContentKey, Fixed, Vec3};
 
-use super::rules::{SiteObjects, SiteRule};
+use super::rules::{BeneficialOwners, SiteObjects, SiteRule};
 use crate::spatial::{Shape, push_from_shape};
 
 /// Shared XZ bounds for build admission and the displayed footprint.
@@ -81,6 +84,8 @@ pub enum SiteError {
     OffMap,
     /// Another object stands under the footprint.
     Blocked,
+    /// The class may be built only near certain objects, or only away from them, and the site is not ([`suits`]).
+    Unsuited,
 }
 
 /// Footprint radius of `def`, units.
@@ -249,11 +254,14 @@ pub struct Obstacle {
     pub height: Option<(Fixed, Fixed)>,
     /// What craft steer round, tested against the room of a craft that turns into the station ([`Candidate::room`]).
     pub solid: Option<Shape>,
+    /// The point a craft on its way comes to before it turns into its station, and the room it needs there: tested
+    /// against what craft steer round of the new station ([`Candidate::solid`]).
+    pub room: Option<(Vec3, Fixed)>,
 }
 
 impl From<Bounds> for Obstacle {
     fn from(body: Bounds) -> Self {
-        Self { body: Some(body), grid: None, height: None, solid: None }
+        Self { body: Some(body), grid: None, height: None, solid: None, room: None }
     }
 }
 
@@ -311,6 +319,17 @@ pub fn reserved(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixe
     }
 }
 
+/// [`reserved`] for a site `builder` is on its way to. STA64's own: a craft that turns into the station also needs the
+/// room to come to its middle, as when it was sent there ([`Candidate::for_builder`]).
+pub fn reserved_by(db: &ContentDb, builder: ContentKey, def: ContentKey, at: Vec3, heading: (Fixed, Fixed), depth: MapDepth) -> Obstacle {
+    Obstacle { room: evolver_room(db, builder, at), ..reserved(db, def, at, heading, depth) }
+}
+
+/// The room round `at` a craft of `builder` needs to turn into its station there. `None`: another builder.
+fn evolver_room(db: &ContentDb, builder: ContentKey, at: Vec3) -> Option<(Vec3, Fixed)> {
+    db.unit(builder).filter(|d| d.is_evolver()).map(|d| (at, crate::avoid::goal_room(d)))
+}
+
 /// [`obstacle`] where `objects` count, whatever the game's sites pass over.
 pub(crate) fn obstacle_among(
     db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixed), depth: MapDepth, objects: SiteObjects,
@@ -321,7 +340,7 @@ pub(crate) fn obstacle_among(
     }
     let solid = crate::avoid::solid_shape(db, unit, at, heading);
     let Some(footprint) = oriented_obstacle_bounds(db, def, at, heading) else {
-        return solid.is_some().then_some(Obstacle { body: None, grid: None, height: None, solid });
+        return solid.is_some().then_some(Obstacle { body: None, grid: None, height: None, solid, room: None });
     };
     let body = object_square(db, unit, at, heading).unwrap_or(footprint);
     let buffer = footprint_buffer(db, def);
@@ -334,7 +353,7 @@ pub(crate) fn obstacle_among(
     let skipped = rule == SiteRule::ThreeLayers && unit.is_starbase && !deep;
     let skipped = skipped || objects.passes_over(unit);
     let radius = if rule == SiteRule::ThreeLayers && unit.class_radius() > Fixed::ZERO { unit.class_radius() } else { obstacle_radius(db, def) };
-    Some(Obstacle { body: (!skipped).then_some(body), grid, height: Some((at.y, radius)), solid })
+    Some(Obstacle { body: (!skipped).then_some(body), grid, height: Some((at.y, radius)), solid, room: None })
 }
 
 /// Where a station of `what` ordered at `at` is built: a `footprintAligned` class (Fleet Operations 4 and Roots)
@@ -347,8 +366,77 @@ pub fn aligned(db: &ContentDb, what: ContentKey, at: Vec3) -> Vec3 {
         .map_or(at, |(x, z)| Vec3 { x, z, ..at })
 }
 
+/// The objects that make a site good for a class ([`sta_content::UnitDef::beneficial_build`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Beneficial {
+    classes: Vec<ContentKey>,
+    radius: Fixed,
+    owners: BeneficialOwners,
+    /// A site that is not good is refused.
+    pub force: bool,
+    invert: bool,
+}
+
+impl Beneficial {
+    /// The rule of `what`; `None` when no listed name is a class. An orbital station has none: its placement test is
+    /// its own (read from the hooks, static).
+    pub fn of(db: &ContentDb, what: ContentKey) -> Option<Self> {
+        let unit = db.unit(what).filter(|unit| !super::orbit::is_orbital(unit))?;
+        let owners = BeneficialOwners::of(db.profile())?;
+        let rule = unit.beneficial_build(db.profile())?;
+        let classes: Vec<ContentKey> = rule.classes.iter().filter_map(|name| db.key(name)).collect();
+        (!classes.is_empty()).then_some(Self { classes, radius: rule.radius, owners, force: rule.force, invert: rule.invert })
+    }
+
+    /// [`Self::of`] where it refuses sites (`beneficialBuildForce`).
+    pub fn forced(db: &ContentDb, what: ContentKey) -> Option<Self> {
+        Self::of(db, what).filter(|rule| rule.force)
+    }
+
+    /// Whether an object of `def` counts, by its owner's side.
+    fn counts(&self, def: ContentKey, own: bool, allied: bool) -> bool {
+        self.classes.contains(&def)
+            && match self.owners {
+                BeneficialOwners::Own => own,
+                BeneficialOwners::Allied => own || allied,
+            }
+    }
+
+    /// Whether any site at all can be good: some object that counts stands, or none may be near.
+    pub fn has_a_place(&self, objects: impl IntoIterator<Item = (ContentKey, Vec3, bool, bool)>) -> bool {
+        self.invert || objects.into_iter().any(|(def, _, own, allied)| self.counts(def, own, allied))
+    }
+
+    /// Whether a site at `at` is good, with the live finished `objects` as `(class, position, own, allied)` for the
+    /// player who builds. The distance is from middle to middle, height included, and may be exactly the radius.
+    pub fn good(&self, at: Vec3, objects: impl IntoIterator<Item = (ContentKey, Vec3, bool, bool)>) -> bool {
+        let reach = self.radius.max(Fixed::ZERO).to_bits().unsigned_abs() as u128;
+        let near = objects.into_iter().any(|(def, pos, own, allied)| {
+            self.counts(def, own, allied)
+                && crate::combat::fire_node::distance_sq(at, pos) <= reach * reach
+        });
+        near != self.invert
+    }
+}
+
+/// The live finished objects of `view`, as [`Beneficial::good`] takes them for a building of `owner`. An ally is one both
+/// sides call so, as in the sim.
+pub fn beneficial_objects(view: &crate::view::WorldView, owner: sta_core::PlayerId) -> impl Iterator<Item = (ContentKey, Vec3, bool, bool)> + '_ {
+    use crate::context::is_friend;
+    view.units.iter()
+        .filter(|unit| unit.progress.is_none() && !unit.flags.contains(crate::view::UnitFlags::DYING))
+        .map(move |unit| (unit.def, unit.pos, unit.owner == owner,
+            is_friend(view, owner, unit.owner) && is_friend(view, unit.owner, owner)))
+}
+
+/// Whether the `beneficialBuildForce` rule of `what` allows a site at `at` (read from the Fleet Operations hooks,
+/// static); `objects` as for [`Beneficial::good`].
+pub fn suits(db: &ContentDb, what: ContentKey, at: Vec3, objects: impl IntoIterator<Item = (ContentKey, Vec3, bool, bool)>) -> bool {
+    Beneficial::forced(db, what).is_none_or(|rule| rule.good(at, objects))
+}
+
 /// A new site's footprints and the map-edge margin it keeps.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Candidate {
     /// The footprint the object layer tests.
     pub body: Bounds,
@@ -368,19 +456,20 @@ pub struct Candidate {
     /// `Some`: a craft that turns into the station comes to this point and needs this room round it
     /// ([`Candidate::for_builder`]).
     pub room: Option<(Vec3, Fixed)>,
+    /// What craft will steer round once the station stands, against [`Obstacle::room`].
+    pub solid: Option<Shape>,
 }
 
 impl Candidate {
     /// A plain footprint under STA64's own edge rule.
     pub fn plain(body: Bounds) -> Self {
-        Self { body, clearance: body, edge_margin: None, grid_cell: None, band: None, room: None }
+        Self { body, clearance: body, edge_margin: None, grid_cell: None, band: None, room: None, solid: None }
     }
 
     /// The site at `at` where `builder` builds it. STA64's own: a craft that turns into the station has to come to its
     /// middle, so a place steering keeps it out of is not free. Any other builder stops beside its site.
     pub fn for_builder(self, db: &ContentDb, builder: ContentKey, at: Vec3) -> Self {
-        let room = db.unit(builder).filter(|d| d.is_evolver()).map(|d| (at, crate::avoid::goal_room(d)));
-        Self { room, ..self }
+        Self { room: evolver_room(db, builder, at), ..self }
     }
 }
 
@@ -426,6 +515,16 @@ impl StationGrid {
         ((x(b.min.0), x(b.max.0)), (z(b.min.1), z(b.max.1)))
     }
 
+    /// The rectangle of the cells `b` covers.
+    pub fn covered(&self, b: Bounds) -> Bounds {
+        let ((x0, x1), (z0, z1)) = self.cells(b);
+        let edge = |origin: Fixed, i: i64| add(origin, Fixed::from_bits(self.cell.to_bits().saturating_mul(i)));
+        Bounds {
+            min: (edge(self.origin.0, x0), edge(self.origin.1, z0)),
+            max: (edge(self.origin.0, x1 + 1), edge(self.origin.1, z1 + 1)),
+        }
+    }
+
     /// Whether `a` and `b` cover a common cell.
     pub fn shares_cell(&self, a: Bounds, b: Bounds) -> bool {
         let (ax, az) = self.cells(a);
@@ -444,13 +543,14 @@ pub fn candidate(db: &ContentDb, what: ContentKey, at: Vec3, heading: (Fixed, Fi
         body: placement_bounds(db, what, at, heading),
         clearance: station_clearance(db, what, at, heading),
         edge_margin: three_layers
-            .then(|| db.rules().cfg.map_edge_buffer.unwrap_or(Fixed::ZERO).max(Fixed::ZERO)),
+            .then(|| db.rules().cfg.map_edge_margin().max(Fixed::ZERO)),
         grid_cell: three_layers.then(|| {
             Some(db.rules().cfg.station_grid_size())
                 .filter(|cell| *cell > Fixed::ZERO)
                 .unwrap_or_else(|| Fixed::from_f64(sta_content::def::DEFAULT_STATION_PLACEMENT_GRID_SIZE))
         }),
         room: None,
+        solid: db.unit(what).and_then(|unit| crate::avoid::solid_shape(db, unit, at, heading)),
     }
 }
 
@@ -497,19 +597,16 @@ pub fn region_bounds(region: &sta_content::Region) -> Option<Bounds> {
     }
 }
 
-/// Half side of the square a nebula registers in the planners, in `effectRadius` (read from
-/// the executable, static; every Armada II engine).
-const NEBULA_SQUARE_HALF_SIDE: Fixed = Fixed::from_bits(3 << 31);
-
 /// `region` as an obstacle to a new site, or `None` when it blocks none.
 ///
 /// The Armada II family (read from the executable, static): a nebula blocks building
 /// through the station grid when its class registers it in the planners (`addToPathPlanner`,
-/// default 1) without `canWeBuildInHere`, blocking a square of half side 1.5 × `effectRadius`
-/// padded by another `effectRadius`. The object layer passes over nebulae unless
-/// `nebulaType == 6`: such a nebula blocks, even where the grid allows building, when its
-/// centre lies strictly inside the station box grown by its class radius. The Fleet Operations games ask a nebula
-/// only when its class sets `avoidMe` ([`SiteObjects`]).
+/// default 1) without `canWeBuildInHere`, blocking the square that reaches its `effectRadius` to each
+/// side of its centre. The wider square its pathing cost takes is the route planner's own. The object layer
+/// passes over nebulae unless `nebulaType == 6`: such a nebula blocks, even where the grid allows building,
+/// when its centre lies strictly inside the station box grown by its class radius, on the deep map depth only
+/// within the vertical band. The Fleet Operations games ask a nebula only when its class sets `avoidMe`
+/// ([`SiteObjects`]).
 /// Armada I (not measured) and Native keep STA64's rule: the region's bounding square blocks
 /// like an object.
 ///
@@ -529,17 +626,17 @@ pub fn region_obstacle(db: &ContentDb, region: &sta_content::Region) -> Option<O
             let half = Some(d.class_radius()).filter(|&r| r > Fixed::ZERO).unwrap_or(radius);
             Bounds::centered(centre, half, half)
         });
+    let reach = body.map_or(radius, |b: Bounds| subtract(b.max.0, centre.x));
     let pathing = def.and_then(|d| d.nebula_pathing);
     let grid = if pathing.is_some_and(|p| !p.planned || p.build_inside) {
         None
     } else {
-        let half = radius * NEBULA_SQUARE_HALF_SIDE + radius;
-        Some(Bounds::centered(centre, half, half))
+        Some(Bounds::centered(centre, radius, radius))
     };
     if body.is_none() && grid.is_none() {
         return None;
     }
-    Some(Obstacle { body, grid, height: None, solid: None })
+    Some(Obstacle { body, grid, height: Some((centre.y, reach)), solid: None, room: None })
 }
 
 /// A straight deployment leg intersects a station's navigation body. A rig
@@ -566,9 +663,9 @@ pub fn check_bounds(
 
 /// The three placement layers: the map edge, the station grid and other objects.
 /// The grid layer counts whole cells when the candidate has a grid cell and the
-/// map is bounded (its minimum corner is the grid's origin); without a map (an
-/// orbital site, which the engine does not test against the grid) it compares
-/// exact rectangles.
+/// map is bounded (its minimum corner is the grid's origin); without a map it
+/// compares exact rectangles. An orbital station never comes here: its orbit asks
+/// for nothing but a free slot.
 pub fn check_candidate(
     bounds: Option<&(Vec3, Vec3)>,
     candidate: Candidate,
@@ -595,10 +692,11 @@ pub fn check_candidate(
         (Some((y0, y1)), Some((y, r))) => subtract(y0, r) < y && y < add(y1, r),
         _ => true,
     };
-    let keeps_off = |shape: Shape| candidate.room.is_some_and(|(at, room)| push_from_shape(at, room, &shape) != (Fixed::ZERO, Fixed::ZERO));
+    let keeps_off = |room: Option<(Vec3, Fixed)>, shape: Option<Shape>| room.zip(shape)
+        .is_some_and(|((at, room), shape)| push_from_shape(at, room, &shape) != (Fixed::ZERO, Fixed::ZERO));
     if others.into_iter().any(|other| {
         other.body.is_some_and(|b| candidate.body.overlaps(b) && in_band(&other)) || other.grid.is_some_and(grid_blocks)
-            || other.solid.is_some_and(keeps_off)
+            || keeps_off(candidate.room, other.solid) || keeps_off(other.room, candidate.solid)
     }) {
         return Err(SiteError::Blocked);
     }
@@ -642,4 +740,16 @@ pub fn view_obstacles(
                 (r.max.0 - r.min.0) / two)
         }))
         .collect()
+}
+
+impl crate::Sim {
+    /// [`suits`] for `what` ordered from `builder` at `at`, by the side of the builder's owner.
+    pub(crate) fn site_suits(&self, db: &ContentDb, builder: sta_core::EntityId, what: ContentKey, at: Vec3) -> bool {
+        let Some(owner) = self.units.get(builder).map(|unit| unit.owner) else { return true };
+        let sides = crate::relations::Diplomacy::new(&self.players, &self.relations);
+        let objects = self.units.iter()
+            .filter(|unit| !unit.is_unfinished() && !unit.flags.contains(crate::view::UnitFlags::DYING))
+            .map(|unit| (unit.def, unit.pos, unit.owner == owner, sides.confirmed_ally(owner, unit.owner)));
+        suits(db, what, aligned(db, what, at), objects)
+    }
 }

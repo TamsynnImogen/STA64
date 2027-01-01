@@ -60,8 +60,7 @@ fn new_selection_disarms(profile: sta_content::Profile) -> bool {
     }
 }
 
-/// The click that places an armed build: the point on the ground under the
-/// pointer, at the builder's height.
+/// The click that places an armed build at the order point.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn place_on_click(
     mut state: ResMut<HudState>,
@@ -173,10 +172,7 @@ pub(super) fn place_on_click(
     if !buttons.just_pressed(MouseButton::Left) || pointer.0 {
         return;
     }
-    let (Some(a), Some(b)) = (aim.0, feed.view.unit(armed.builder)) else {
-        return;
-    };
-    let Some(at) = ground_point(a.ray, b.pos.y.to_f32()) else { return };
+    let Some(at) = aim.0.and_then(|a| placement.point(&feed, &armed, a)) else { return };
     place_build(&mut state, &feed, &armed, at, &bounds, &placement, &mut queue, &mut issued, &mut targets, &mut notices, profile.as_deref(), strings.as_deref());
 }
 
@@ -195,7 +191,7 @@ fn issue_armed(state: &mut HudState, queue: &mut CommandQueue, issued: &mut Mess
     state.targeting = None;
 }
 
-/// The armed build placed at `at` (the point on the ground at the builder's height): refused with a notice when it
+/// The armed build placed at `at` (the order point): refused with a notice when it
 /// is not affordable or the site is refused (the placement stays armed), else sent. The one path of the main view's
 /// click and the minimap's.
 #[allow(clippy::too_many_arguments)]
@@ -286,7 +282,7 @@ fn minimap_aims(feed: &HudFeed) -> bool {
 
 /// A right-click on the minimap's map (the command button there) with an armed pick or placement: the armed
 /// command is aimed at the map point through [`minimap_target_order`] (or, for a build, the placement rule at the
-/// point on the ground at the builder's height: ground only, read from the executable, static). A refused click
+/// point at the minimap's height: ground only, read from the executable, static). A refused click
 /// keeps the command armed and does nothing: STA64's own rule, taken from the main view (what the original does
 /// with an invalid action from the minimap is not in the evidence). Only where [`minimap_aims`] says so.
 #[allow(clippy::too_many_arguments)]
@@ -334,8 +330,8 @@ pub(super) fn armed_from_minimap(
                 state.placing = None;
                 return;
             }
-            let Some(b) = feed.view.unit(armed.builder) else { return };
-            let ground = SimVec3::from_f32([at.x, b.pos.y.to_f32(), at.y]);
+            let rule = crate::input::where_point::WhereRule::of(feed.content.as_deref(), feed.view.attrs.map_depth);
+            let ground = SimVec3::from_f32([at.x, rule.minimap_height(0.0, false), at.y]);
             place_build(&mut state, &feed, &armed, ground, &bounds, &placement, &mut queue, &mut issued, &mut targets, &mut notices, profile.as_deref(), strings.as_deref());
         }
     }
@@ -454,8 +450,7 @@ pub(super) fn armed_cursor(
             _ => armed_cursor_name(crate::ui::cursor::has_a2_table(feed.content.as_deref()), mode, given.is_some()),
         };
     } else if let Some(armed) = state.placing.as_ref() {
-        let valid = feed.view.unit(armed.builder)
-            .and_then(|b| ground_point(a.ray, b.pos.y.to_f32()))
+        let valid = placement.point(&feed, armed, a)
             .is_some_and(|at| ghost::affordable(&feed, armed)
                 && placement.order(&feed, bounds.0.as_ref(), armed, at).is_ok());
         wanted.0 = if valid { "c_build" } else { "c_nobuild" };
@@ -554,7 +549,7 @@ pub(super) fn target_order(
             && !feed.content.as_deref().is_some_and(|db| sta_sim::context::armed_attack_takes_the_place(db, &feed.view, &ids, id))) {
             Some(id) => {
                 let u = feed.view.unit(id)?;
-                if u.flags.contains(UnitFlags::DYING) || u.hull[1] <= sta_sim::Fixed::ZERO { return None; }
+                if u.flags.contains(UnitFlags::DYING) || u.hull[1] <= sta_sim::Fixed::ZERO || sta_sim::context::under_construction(u) { return None; }
                 let any_owner = feed.content.as_deref().filter(|db| sta_sim::context::armed_attack_takes_any_owner(db.profile()));
                 let refused = match any_owner {
                     Some(db) => sta_sim::context::attack_refuses_planet(db, &feed.view, &ids, id),
@@ -593,13 +588,9 @@ pub(super) fn target_order(
         TargetMode::Colonize => {
             let planet = target?;
             if !colonizable_by(feed, planet) { return None; }
+            let db = feed.content.as_deref()?;
             let mut ships = commands::colony_ships(feed, &ids);
-            let target = feed.view.unit(planet)?;
-            if target.owner != sta_sim::world::NEUTRAL && target.owner != feed.player {
-                let db = feed.content.as_deref()?;
-                ships.retain(|&ship| feed.view.unit(ship).and_then(|u| db.unit(u.def))
-                    .is_some_and(|def| sta_sim::colony::can_cleanse(db, def)));
-            }
+            ships.retain(|&ship| sta_sim::context::may_colonize(db, &feed.view, ship, planet));
             if ships.is_empty() { return None; }
             // Only the colony ships take part, as with Mine.
             ids = ships.clone();
@@ -814,15 +805,14 @@ fn transport_target(feed: &HudFeed, target: EntityId) -> bool {
 }
 
 /// The sim's `Order::Colonize` gate on the planet, read from the view: a live
-/// colonizable Producer planet with no colonizer yet. Ship eligibility for
-/// colonizing a foreign planet is checked separately.
+/// colonizable Producer planet. Which ship may take it, by the planet's owner and
+/// colonizer and the ship's own state, is `sta_sim::context::may_colonize`.
 /// Evidence: the sim's gate (SIM-30), unchanged and shared with the HUD; read from the sim's stated rule.
 fn colonizable_by(feed: &HudFeed, planet: EntityId) -> bool {
     let (Some(db), Some(p)) = (feed.content.as_deref(), feed.view.unit(planet)) else { return false };
     !p.flags.contains(UnitFlags::DYING)
         && p.hull[0] > sta_sim::Fixed::ZERO
         && db.unit(p.def).is_some_and(|d| sta_sim::colony::is_colonizable_planet(db, d))
-        && !feed.view.colonies.iter().any(|c| c.id == planet && c.colonizer.is_some())
 }
 
 pub(super) fn enemy_target(feed: &HudFeed, owner: sta_sim::PlayerId) -> bool {

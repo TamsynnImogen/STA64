@@ -19,7 +19,9 @@
 //!     [`SimEvent::BuildStarted`]) and welds for `build.ticks`, `progress`
 //!     rising each tick; on the last one `progress` becomes `None` (finished,
 //!     revealed) and [`SimEvent::Built`] is emitted. The rig is held in place
-//!     until the weld completes or is explicitly cancelled.
+//!     until the weld completes or is explicitly cancelled. Until then the station sees nothing, fires
+//!     nothing, recharges nothing, can be neither attacked nor hurt and keeps no seat alive
+//!     ([`Entity::is_unfinished`]).
 //!   - Timing: an item queued (or a rig deployed) in the step of tick `t`
 //!     starts in that step and completes in the step of tick `t + ticks`.
 //! - Payment: with the builder's resolved `Features::pay_on_queue` the cost leaves the player's stock
@@ -33,7 +35,7 @@
 //!   full (items that have started included). A yard or rig destroyed before
 //!   its item or deploy completes refunds the same way. A weld in progress is
 //!   not refundable. Stop cancels an active weld and removes its unfinished
-//!   station; Move is refused while welding, including queued movement.
+//!   station, and so does the loss of the rig; Move is refused while welding, including queued movement.
 //!   `CancelBuild` removes one station queue job and refunds its payment,
 //!   leaving the builder and the other jobs alone.
 //! - Accepted: any def the content db has, if the builder's `build.list` is
@@ -759,9 +761,10 @@ impl Production {
             .iter()
             .filter(|u| !skipped(u.id) && u.kind != EntityKind::Projectile)
             .filter_map(|u| site::obstacle(db, u.def, u.pos, u.heading, depth));
-        let reserved = self.deploys.iter().filter(|(id, _)| !skipped(*id)).map(|(_, d)| {
+        let reserved = self.deploys.iter().filter(|(id, _)| !skipped(*id)).map(|(id, d)| {
             let heading = site::cardinal_heading(d.turns);
-            site::reserved(db, d.def, d.at, heading, depth)
+            let builder = units.get(id).map_or(ContentKey::NONE, |unit| unit.def);
+            site::reserved_by(db, builder, d.def, d.at, heading, depth)
         });
         let cocoons = self.stationary_evolvers(db, units).filter_map(|id| {
             let (unit, job) = (units.get(id)?, self.queues.get(id)?.first()?);
@@ -796,11 +799,7 @@ impl Production {
         sites
     }
 
-    pub(crate) fn remove_weld_site(&mut self, site: EntityId) {
-        self.welds.remove(site);
-    }
-
-    /// `Order::Build`; `Err` when rejected, with what the team lacked if that was the payment.
+    /// `Order::Build`; `Err` when rejected, with what the team lacked if that was the payment. `suits`: the [`site::suits`] answer for the site.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn order_build(
         &mut self,
@@ -816,6 +815,7 @@ impl Production {
         regions: &[sta_content::Region],
         retained: &[site::Bounds],
         depth: sta_content::MapDepth,
+        suits: bool,
     ) -> Result<(), Refusal> {
         let Some(b) = units.get(builder) else {
             return Err(None);
@@ -883,6 +883,9 @@ impl Production {
                     site::aligned(db, what, at)
                 };
                 // The orbit asks for nothing but a free slot: no object, region or map edge refuses it.
+                if outward.is_none() && !suits {
+                    return Err(None);
+                }
                 if outward.is_none()
                     && site::check_candidate(
                         bounds,
