@@ -416,7 +416,7 @@ pub(super) fn draw(commands: &mut Commands, report: &Report, dialog: &Dialog, cl
             }
             if let Some(status) = &dialog.status {
                 let r = l.dialog_rect;
-                w.spawn((Node { position_type: PositionType::Absolute, left: px(r.x as f32 * k), top: px((r.y + r.h) as f32 * k), width: px(r.w as f32 * k), ..default() }, Pickable::IGNORE))
+                w.spawn((Node { position_type: PositionType::Absolute, left: px(r.x as f32 * k), top: px(r.y.saturating_add(r.h) as f32 * k), width: px(r.w as f32 * k), ..default() }, Pickable::IGNORE))
                     .with_children(|s| { s.spawn(text(f, status.clone(), LINE * k, button_colour, false)); });
             }
         });
