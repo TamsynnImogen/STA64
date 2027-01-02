@@ -1,0 +1,6 @@
+file = "string table"
+entry = "menus.LFR"
+status = "no"
+note = "Reasons a lobby refuses a start. The original takes the words from the table; STA64 shows its own."
+ignored = ["A1"]
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

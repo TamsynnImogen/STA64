@@ -1,0 +1,5 @@
+file = "objectives"
+entry = "missions.script_texts"
+status = { A1 = "yes", A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "partial" }
+note = "Messages and captions a mission script shows, as a key or as plain text; not checked mission by mission."
+verified = { A1 = "data" }

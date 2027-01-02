@@ -1,0 +1,6 @@
+file = "string table"
+entry = "match.GAME_RESOURCES"
+status = "no"
+note = "Shortage messages keyed by resource. Neither the program, the hooks nor an installed ODF names these keys."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { FO3 = "exe", FO4 = "exe", Roots = "exe" }

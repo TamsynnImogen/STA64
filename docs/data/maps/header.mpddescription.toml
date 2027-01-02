@@ -1,0 +1,6 @@
+file = ".bzn"
+entry = "header.MPDDescription"
+status = "yes"
+note = "Map title in the map lists; a non-key text is read as UTF-8 only (docs/todo)."
+ignored = ["A1"]
+verified = { A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

@@ -1,0 +1,6 @@
+file = ".bzn"
+entry = "team.name"
+status = "no"
+note = "The team table of the Armada II line holds no name; the name of a computer team is the SLTName of its start place."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

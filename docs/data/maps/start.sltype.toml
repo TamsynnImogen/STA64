@@ -1,0 +1,6 @@
+file = ".bzn"
+entry = "start.SLType"
+status = "yes"
+note = "Player, computer level or empty; a fixed computer level applies to its seat."
+ignored = ["A1"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

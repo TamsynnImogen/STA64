@@ -1,0 +1,6 @@
+file = "sound files"
+entry = "lookup.addon"
+status = "yes"
+note = "Armada I also takes sounds from the top of the add-on folder."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "data" }

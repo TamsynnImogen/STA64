@@ -1,0 +1,4 @@
+file = "audio.odf"
+entry = "audio.minimum3DSounds"
+status = "no"
+note = "Number of positional sounds the sound system keeps; not read."

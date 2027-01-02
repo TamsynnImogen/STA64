@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "object.PrjID"
+status = "yes"
+note = "Class of a placed object. Units, nebulae, asteroid fields, planets, lights and wormholes are placed."
+verified = { A1 = "data", A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

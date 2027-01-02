@@ -14,6 +14,7 @@ Game files are scanned for key names only; no counts or sample values are record
 | [assets/](assets/) | one file per feature of the model, material, texture and sprite formats: STA64's graded support | hand |
 | [odf_scan.csv](odf_scan.csv) | per ODF key, which game's data sets it and the value kind seen there | `tools/data_inventory.py`, from the installs |
 | `generated/` (not committed) | `odf_keys.csv` and `odf_keys.md`, the joined key table; `progress.md`, the counts below; `asset_features.csv` and `asset_features.md` | `tools/odf_data.py render`, `tools/asset_data.py render` |
+| [maps/](maps/), [sounds/](sounds/), [texts/](texts/) | one file per record or field group of the map files, per rule of the sound files and of the text files, and per text family: STA64's graded support | hand |
 
 One file per key means two pull requests that change different keys never touch the same file,
 so they never conflict. Nothing generated from those files is committed: the key table and the
@@ -167,6 +168,13 @@ How often installed files use a feature is not recorded here (ADR 0003).
 profile is in `ignored`), *verified* (it has a grade there), *not in game* (the data scan of that
 game does not know the key), *unverified*. A second table counts, per profile, the keys that
 game knows by their status in that game (`yes`, `partial`, `parsed`, `no`, or *ignored*).
+
+## Map, sound and text records (`maps/`, `sounds/`, `texts/`)
+
+Same fields and grades as the statement files. `file` is `.bzn`, `.mdf`, `preview picture`,
+`sound files`, `audio.odf`, `string table`, `label.map` or `objectives`. A map record stands for a
+field or group of fields of a map, a sound record for one rule, and a text record for a rule of a
+text file or a family of texts, never for a single file or text.
 
 ## Line endings and encoding
 

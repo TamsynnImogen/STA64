@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "object.transform"
+status = "partial"
+note = "Position and heading are taken; tilt and roll of a placed unit are dropped."
+verified = { A1 = "data", A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

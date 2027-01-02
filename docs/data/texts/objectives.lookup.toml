@@ -1,0 +1,5 @@
+file = "objectives"
+entry = "objectives.lookup"
+status = "yes"
+note = "Looked up in the objectives folder (Armada I: in its archive)."
+verified = { A1 = "data", A2 = "exe", FO3 = "data", FO4 = "data", Roots = "data" }

@@ -1,0 +1,5 @@
+file = "string table"
+entry = "table.syntax"
+status = "yes"
+note = "Dynamic_Localized_Strings.h: key and text pairs, comments, texts over several lines, C escapes."
+verified = { A1 = "data", A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

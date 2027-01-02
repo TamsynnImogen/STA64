@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "team.TeamColor"
+status = "yes"
+note = "Colour of a mission team."
+verified = { A1 = "data", A2 = "exe", FO3 = "data", FO4 = "data", Roots = "data" }

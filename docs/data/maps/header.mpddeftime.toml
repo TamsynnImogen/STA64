@@ -1,0 +1,6 @@
+file = ".bzn"
+entry = "header.MPDDefTime"
+status = { A2 = "yes", FO3 = "no", FO4 = "no", Roots = "no" }
+note = "Time the defenders hold out in Assault. Applied for stock Armada II only; the hooks leave that code alone, so the Fleet Operations line should follow it too."
+ignored = ["A1"]
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

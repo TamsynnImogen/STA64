@@ -1,0 +1,5 @@
+file = "string table"
+entry = "log.ADM"
+status = "partial"
+note = "Words of the events listed in the Admiral's log: part of the family is used."
+ignored = ["A1"]

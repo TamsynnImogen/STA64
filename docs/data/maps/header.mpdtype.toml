@@ -1,0 +1,6 @@
+file = ".bzn"
+entry = "header.MPDType"
+status = "yes"
+note = "Map type: picks the victory rule (capture, colonize, defend, collect, assault) and what counts as a multiplayer map. The hooks leave the code that picks the rule alone."
+ignored = ["A1"]
+verified = { A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "derived" }

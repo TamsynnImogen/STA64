@@ -1,0 +1,5 @@
+file = "label.map"
+entry = "labelmap.campaign_names"
+status = { A1 = "yes", A2 = "yes", FO3 = "partial", FO4 = "partial", Roots = "partial" }
+note = "Campaign and locked-campaign texts of the single player menu."
+verified = { A1 = "data", A2 = "exe" }

@@ -1,0 +1,6 @@
+file = ".bzn"
+entry = "header.MPDRuleFile"
+status = "yes"
+note = "Mission rules file the map names."
+ignored = ["A1"]
+verified = { A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

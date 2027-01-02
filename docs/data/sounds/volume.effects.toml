@@ -1,0 +1,5 @@
+file = "sound files"
+entry = "volume.effects"
+status = "partial"
+note = "Effects volume setting. The level is the setting for the kind of sound times the mute factor, in code the hooks leave alone. Which sounds count as effects was not compared one by one."
+verified = { A2 = "data" }

@@ -1,0 +1,5 @@
+file = "label.map"
+entry = "labelmap.syntax"
+status = "yes"
+note = "label.map: sections of key and text entries."
+verified = { A1 = "data", A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

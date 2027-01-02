@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "header.raceName"
+status = "partial"
+note = "Race of the mission. The Armada II line takes the interface, the music and the event voices of a mission from it; STA64 uses it only where a seat has no race of its own."
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

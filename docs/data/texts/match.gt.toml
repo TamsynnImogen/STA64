@@ -1,0 +1,6 @@
+file = "string table"
+entry = "match.GT"
+status = "partial"
+note = "Objective, timer and end-of-match messages of the victory rules."
+ignored = ["A1"]
+verified = { A2 = "exe", FO3 = "data", FO4 = "data", Roots = "data" }

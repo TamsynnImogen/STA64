@@ -1,0 +1,6 @@
+file = "sound files"
+entry = "format.mp3"
+status = "yes"
+note = "MP3."
+ignored = ["A1"]
+verified = { A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

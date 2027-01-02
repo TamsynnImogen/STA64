@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "path.m_nebula_type"
+status = "parsed"
+note = "Nebula type of a path; read and not used."
+ignored = ["A1"]

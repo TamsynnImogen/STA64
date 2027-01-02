@@ -1,0 +1,6 @@
+file = ".bzn"
+entry = "start.SLPos"
+status = "yes"
+note = "Start position. The map stores no heading: STA64 faces the map centre."
+ignored = ["A1"]
+verified = { A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

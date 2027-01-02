@@ -1,0 +1,6 @@
+file = "audio.odf"
+entry = "audio.streamBufferLength"
+status = "no"
+note = "Buffer sizes of streamed music; STA64 decodes whole files."
+ignored = ["FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe" }

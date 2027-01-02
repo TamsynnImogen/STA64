@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "team.maxOfficers"
+status = "yes"
+note = "Officer limit of a mission team."
+verified = { A1 = "data", A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

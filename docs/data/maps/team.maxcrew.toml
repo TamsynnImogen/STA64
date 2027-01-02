@@ -1,0 +1,6 @@
+file = ".bzn"
+entry = "team.maxCrew"
+status = "partial"
+note = "Largest stock of crew and of each resource. Armada I crew maximum is applied, its others are not read. The Armada II line reads these values and drops them; it raises the crew maximum by the separate starting crew capacity, which STA64 does not read."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "data", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

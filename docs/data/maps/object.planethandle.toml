@@ -1,0 +1,6 @@
+file = ".bzn"
+entry = "object.planetHandle"
+status = "yes"
+note = "Planet an orbital station circles. The hooks leave the code that loads it alone."
+ignored = ["A1"]
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

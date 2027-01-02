@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "object.raceString"
+status = "no"
+note = "Race stored with a placed object. The Armada II line gives the object this race; STA64 takes the race of its class."
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -1,0 +1,4 @@
+file = ".bzn"
+entry = "aoi.AOIs"
+status = { A1 = "parsed", A2 = "no", FO3 = "no", FO4 = "no", Roots = "no" }
+note = "Areas of interest. Every original loads them; what its computer player does with them was not read. STA64 reads them for Armada I and uses them nowhere."

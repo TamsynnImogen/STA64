@@ -1,0 +1,6 @@
+file = "sound files"
+entry = "music.track_list"
+status = "partial"
+note = "Armada I races name three tracks; STA64 plays them in turn. What picks a track in the original is not known."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "data" }

@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "file.text_body"
+status = "partial"
+note = "Named-field body. STA64 reads header, start places and objects, but no paths, no team table and no object names from it. Armada I text bodies are refused."
+verified = { A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

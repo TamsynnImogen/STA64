@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "object.label"
+status = "yes"
+note = "Name by which a mission script finds the object."
+verified = { A1 = "data", A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "a2fo.craft_overrides"
+status = "partial"
+note = "Per-craft records the map editor extension appends: shields are applied to placed craft, the rest is kept for the editor."
+ignored = ["A1"]

@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "object.team"
+status = "yes"
+note = "Owner of a placed object; 0 is neutral."
+verified = { A1 = "data", A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

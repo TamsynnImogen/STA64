@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "mission.scriptName"
+status = "yes"
+note = "Mission script and rules named in the mission block."
+verified = { A1 = "data", A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

@@ -1,0 +1,6 @@
+file = ".bzn"
+entry = "file.binary_body"
+status = "yes"
+note = "Binary body of the Armada II line: unnamed typed records, found by their structure (sta_bzn lib.rs)."
+ignored = ["A1"]
+verified = { A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }
