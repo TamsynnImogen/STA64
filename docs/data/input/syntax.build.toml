@@ -1,0 +1,5 @@
+file = "Input.map"
+entry = "syntax.build"
+status = { A1 = "no", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "A word made of a second fixed prefix and an item's ODF name is that item's build key (rules read from the executables and hooks, static; not seen in a running game)."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

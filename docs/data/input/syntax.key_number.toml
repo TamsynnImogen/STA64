@@ -1,0 +1,5 @@
+file = "Input.map"
+entry = "syntax.key_number"
+status = "partial"
+note = "A key written as a number is a place in the device's key table. A place past the end is no key in STA64; the original reads past its table. Armada I's reader was not read; STA64 uses the same one there."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

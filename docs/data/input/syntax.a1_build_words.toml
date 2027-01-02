@@ -1,0 +1,6 @@
+file = "Input.map"
+entry = "syntax.a1_build_words"
+status = "partial"
+note = "Armada I: a build word of the map builds the first class of the producer's list whose keymapLabel is that word. The original takes a fixed list of words; STA64 takes any word a class names (read from the executable, static; not seen in a running game)."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

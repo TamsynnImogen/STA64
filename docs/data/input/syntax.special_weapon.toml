@@ -1,0 +1,5 @@
+file = "Input.map"
+entry = "syntax.special_weapon"
+status = { A1 = "no", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "A word made of a fixed prefix and a weapon file name is that weapon's hotkey."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

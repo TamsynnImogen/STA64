@@ -1,0 +1,6 @@
+file = "Input.map"
+entry = "objectives_toggle"
+status = "no"
+note = "Command word, mostly developer or display switches. STA64 does not read it from the map."
+ignored = ["A1"]
+verified = { A1 = "exe" }

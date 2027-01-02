@@ -1,0 +1,5 @@
+file = "Input.map"
+entry = "syntax.keyboard_device"
+status = "partial"
+note = "Keyboard lines with the key names of the program. A key name STA64 has no input for never counts as down; the full name table was not compared key by key."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,5 @@
+file = "Input.map"
+entry = "scout"
+status = { A1 = "no", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Command word. Armada II family: STA64 gives the paired command through the install's command hotkey table (rules read from the executable, static). Armada I has no such table and STA64 does not read the word there."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

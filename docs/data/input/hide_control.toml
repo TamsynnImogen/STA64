@@ -1,0 +1,6 @@
+file = "Input.map"
+entry = "hide_control"
+status = "no"
+note = "Command word. STA64 does not read it from the map; where it has the function, its own key bindings give it."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

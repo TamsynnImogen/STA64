@@ -1,0 +1,6 @@
+file = "Input.map"
+entry = "cursor_dy"
+status = "no"
+note = "Command word. STA64 does not read it from the map; where it has the function, its own key bindings give it."
+ignored = ["A1"]
+verified = { A1 = "exe" }

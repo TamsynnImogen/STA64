@@ -1,0 +1,4 @@
+file = "Input.map"
+entry = "vtune_toggle"
+status = "no"
+note = "Command word, mostly developer or display switches. STA64 does not read it from the map."

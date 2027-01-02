@@ -1,0 +1,4 @@
+file = "Input.map"
+entry = "scroll_up"
+status = "no"
+note = "Held control word of the program (camera, scroll, modifier, mouse hold or save). STA64 takes this control from its own key bindings, not from the map."

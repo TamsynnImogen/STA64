@@ -1,0 +1,4 @@
+file = "Input.map"
+entry = "cursor_y"
+status = "no"
+note = "Command word. STA64 does not read it from the map; where it has the function, its own key bindings give it."

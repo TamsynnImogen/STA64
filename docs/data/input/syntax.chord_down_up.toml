@@ -1,0 +1,5 @@
+file = "Input.map"
+entry = "syntax.chord_down_up"
+status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "A plus line must be down and a minus line up for the chord to hold. Armada I's reader was not read; STA64 uses the same one there."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
