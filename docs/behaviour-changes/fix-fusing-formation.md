@@ -9,8 +9,8 @@ Evidence grade: read from the executable, static; the Fleet Operations hooks and
 | Who takes part | the same | The ship pressed and the nearest others | The selected ships, in as many groups as they make; the button is off while they are too few. An order that names one ship, as computer players and scripts give it, still takes the nearest others | The groups are made from the selection |
 | `disbandTime` | the same | Not read | The fusion is called off when the ships have not gathered by then | |
 | Another order to one of the ships | the same | The halves drifted on and nothing happened until the time was over | Called off for all ships at once | |
-| `fusingMetalCost` | the same | Paid by a cube only | Paid by every fusing weapon at the start, given back when it is called off | |
-| Hull, shields, crew and systems of the fused ship | the same | A cube came out new; a pair had the average of both shares | Crews added up; the rest at the share the ships had together, by points | |
+| `fusingMetalCost` | the same | Paid only by a weapon without `saucerFormation` | Paid by every fusing weapon at the start, given back when it is called off | |
+| Hull, shields, crew and systems of the fused ship | the same | Full without `saucerFormation`; with it the average of both shares | Crews added up; the rest at the share the ships had together, by points | |
 | Alert and autonomy of the fused ship | the same | Those of the ship pressed | Those most of its ships had; a ship that can separate takes them from its first part | |
 | `eventFire`, `eventCancel` | Sta2Classic, Fo3, FleetOps4, Fo4 | Silent | The leader's captain says the first at the start; the computer the second when it is called off | |
 | `fireSound` of a fusing weapon | the same | At the press, at one ship | As the ships close in, at each | |
