@@ -326,6 +326,9 @@ pub struct HullMaterial {
     /// material names its slot in `params.uv.w`.
     #[storage(11, read_only)]
     pub fades: Handle<ShaderBuffer>,
+    /// The hull scars' spots (trial, `scars.rs`): one buffer every hull material binds.
+    #[storage(12, read_only)]
+    pub scars: Handle<ShaderBuffer>,
     pub double_sided: bool,
 }
 
@@ -350,11 +353,12 @@ impl HullMaterial {
 #[derive(Eq, PartialEq, Hash, Copy, Clone)]
 pub struct HullKey {
     double_sided: bool,
+    bitten: bool,
 }
 
 impl From<&HullMaterial> for HullKey {
     fn from(m: &HullMaterial) -> Self {
-        HullKey { double_sided: m.double_sided }
+        HullKey { double_sided: m.double_sided, bitten: m.params.map.z > 0.5 }
     }
 }
 
@@ -381,7 +385,7 @@ impl Material for HullMaterial {
             AlphaMode::Add
         } else if self.params.nmod.y >= HullBlend::Alpha.code() || fade::blended(&self.params) {
             AlphaMode::Blend
-        } else if self.params.cut.x > 0.5 {
+        } else if self.params.cut.x > 0.5 || self.params.map.z > 0.5 {
             AlphaMode::Mask(0.5)
         } else {
             AlphaMode::Opaque
@@ -398,6 +402,9 @@ impl Material for HullMaterial {
         _: &MeshVertexBufferLayoutRef,
         key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
+        if key.bind_group_data.bitten && let Some(fragment) = descriptor.fragment.as_mut() {
+            fragment.shader_defs.push("SCAR_BITE".into());
+        }
         // Forward defaults to Back, but Bevy's depth prepass defaults to None.
         // Match both passes: reflected hulls otherwise write occluding depth
         // for faces that their color pass culls.
@@ -455,6 +462,8 @@ pub struct HullView {
     pub(crate) nebula_buffer: Handle<ShaderBuffer>,
     /// The shared buffer of unit fades every hull material binds ([`fade`]).
     pub(crate) fade_buffer: Handle<ShaderBuffer>,
+    /// The hull scars' buffer (trial).
+    pub(crate) scar_buffer: Handle<ShaderBuffer>,
 }
 
 impl HullView {
@@ -529,7 +538,7 @@ impl HullView {
 #[derive(Component)]
 pub struct HullSource {
     pub source: Handle<StandardMaterial>,
-    hull: Handle<HullMaterial>,
+    pub(crate) hull: Handle<HullMaterial>,
     shown: bool,
 }
 
@@ -553,6 +562,7 @@ impl Plugin for HullPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "hulls.wesl");
         embedded_asset!(app, "hulls_prepass.wesl");
+        app.add_plugins(crate::render::scars::ScarsPlugin);
         app.add_plugins(MaterialPlugin::<HullMaterial>::default())
             .init_resource::<HullLighting>()
             .init_resource::<HullView>()
@@ -590,9 +600,12 @@ impl Plugin for HullPlugin {
         let Some(mut buffers) = app.world_mut().get_resource_mut::<Assets<ShaderBuffer>>() else { return };
         let handle = crate::render::stock::nebula_light::new_buffer(&mut buffers, &lights);
         let fades = fade::new_buffer(&mut buffers);
+        let scars = crate::render::scars::new_buffer(&mut buffers);
         let mut view = app.world_mut().resource_mut::<HullView>();
         view.nebula_buffer = handle;
         view.fade_buffer = fades;
+        view.scar_buffer = scars.clone();
+        app.world_mut().resource_mut::<crate::render::scars::Scars>().buffer = scars;
     }
 }
 
@@ -805,6 +818,7 @@ pub fn hull_material(m: &StandardMaterial, part: &HullPart, view: &HullView) -> 
         emissive_map: None,
         nebula: view.nebula_buffer.clone(),
         fades: view.fade_buffer.clone(),
+        scars: view.scar_buffer.clone(),
         double_sided: m.double_sided || m.cull_mode.is_none(),
     }
 }

@@ -88,7 +88,7 @@ struct ShadowProxy;
 
 /// On a hull mesh that has its proxy.
 #[derive(Component)]
-struct Proxied(Entity);
+pub(crate) struct Proxied(pub(crate) Entity);
 
 /// The fit, after transform propagation.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -96,7 +96,11 @@ pub struct ShadowSet;
 
 /// Draws a hull's depth along the Key (`shadows.wesl`).
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug, Default)]
-pub struct ShadowCasterMaterial {}
+pub struct ShadowCasterMaterial {
+    /// The hull scars' buffer (trial): a bite lets the light in.
+    #[storage(12, read_only)]
+    pub scars: Handle<bevy::render::storage::ShaderBuffer>,
+}
 
 impl Material for ShadowCasterMaterial {
     fn fragment_shader() -> ShaderRef {
@@ -218,11 +222,11 @@ impl Plugin for ShadowPlugin {
     }
 }
 
-fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, mut materials: ResMut<Assets<ShadowCasterMaterial>>) {
+fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, mut materials: ResMut<Assets<ShadowCasterMaterial>>, view: Option<Res<HullView>>) {
     let mut img = Image::new_target_texture(SIZE, SIZE, TextureFormat::Rgba16Float, None);
     img.asset_usage = RenderAssetUsages::RENDER_WORLD;
     let image = images.add(img);
-    commands.insert_resource(CasterMaterial(materials.add(ShadowCasterMaterial {})));
+    commands.insert_resource(CasterMaterial(materials.add(ShadowCasterMaterial { scars: view.map(|v| v.scar_buffer.clone()).unwrap_or_default() })));
     commands.insert_resource(KeyShadow::off(image.clone()));
     commands.spawn((
         Name::new("shadow camera"),

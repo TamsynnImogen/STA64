@@ -341,6 +341,11 @@ fn bench_frame(
             }
             match ch.0.get().try_recv() {
                 Ok(line) => {
+                    // Trial: the hull scars' own lines (`render/scars.rs`).
+                    if let Some(scar) = line.strip_prefix("scar ") {
+                        crate::render::scars::command(scar);
+                        continue;
+                    }
                     if let Ok(Some(c)) = parse_command(&line)
                         && let BenchCommand::Frame(name) = &c.command
                     {

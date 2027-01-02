@@ -824,7 +824,8 @@ fn spawn_mesh(
         let usage = if construction.is_some() {
             RenderAssetUsages::default()
         } else {
-            RenderAssetUsages::RENDER_WORLD
+            // Trial: kept on the CPU too, for tracing shots to the hull (`scars.rs`).
+            RenderAssetUsages::default()
         };
         let mut bevy_mesh = Mesh::new(PrimitiveTopology::TriangleList, usage)
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)

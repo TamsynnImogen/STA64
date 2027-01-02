@@ -15,6 +15,7 @@ pub mod fog_objects;
 pub mod fog_pattern;
 pub mod fx;
 pub mod safe_mode;
+pub mod scars;
 pub mod seat_colours;
 pub mod ghost;
 pub mod gui_sprites;

@@ -20,6 +20,8 @@
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_tag;
 import bevy_pbr::render::mesh_functions::get_local_from_world;
+import bevy_pbr::render::mesh_functions::get_world_from_local;
+import sta64_render::render::scars::{Burnt, is_scar, scars_on, burn, bitten, bite_wall, wall_look, lining};
 
 struct HullParams {
     amb: vec4<f32>,   // ambient rgb; a: self-illumination (0: none; above 1 brighter than the texture)
@@ -37,7 +39,7 @@ struct HullParams {
     mdif: vec4<f32>,  // diffuse colour; a: 1 on a team face, whose diffuse colour is the team colour (tint)
     mspc: vec4<f32>,  // specular colour; a: its exponent
     // Specular and emissive maps (RND-38, mapped.rs; ported from the A2FOExtensions project).
-    map: vec4<f32>,   // x: 1 with a specular map; y: 1 with an emissive map
+    map: vec4<f32>,   // x: 1 with a specular map; y: 1 with an emissive map; z: 1 on a bitten hull's copy
     mhl: vec4<f32>,   // the highlight of a part with a specular map: colour and exponent (zero: none)
     emission_a: vec4<f32>,
     emission_b: vec4<f32>, // xy: sensors and weapons; zw: warp and impulse bloom boost
@@ -146,6 +148,9 @@ fn shimmer(rule: f32, a: f32, phase: f32, n: vec3<f32>, size: vec3<f32>) -> f32 
 // direction (mid grey) is unlit.
 var<private> relief: f32 = 1.0;
 
+// What a scar leaves of the highlight at this fragment.
+var<private> gloss_here: f32 = 1.0;
+
 // The unit's opacity at mesh-space point `local` of this part: with a ripple running, the cloak's (rippled) times the
 // construction's; otherwise the slot's opacity.
 fn unit_fade_at(local: vec3<f32>) -> f32 {
@@ -193,7 +198,7 @@ var<private> ghost_mat: bool = false;
 // negative tag asks for the ghost lighting material, its size is the factor where there is none.
 fn ghost_light(instance_index: u32) -> f32 {
     let tag = get_tag(instance_index);
-    return select(1.0, abs(bitcast<f32>(tag)), tag != 0u && !ghost_mat);
+    return select(1.0, abs(bitcast<f32>(tag)), tag > 65535u && !ghost_mat);
 }
 
 // The lighting material's colours: the part's own, or on a copy out of sight the ghost material in their place (the
@@ -418,7 +423,7 @@ fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec
     // executable, static: Armada I's vertex lighting, and Armada II's software vertex lighting for every model;
     // the fixed-function path clamps its lit vertex colour too). Map lights and nebula lights above 1 saturate.
     let sum = clamp(base + dif, vec3<f32>(0.0), vec3<f32>(1.0));
-    var highlight = spec * mat_spc() * k.misc.y;
+    var highlight = spec * mat_spc() * k.misc.y * gloss_here;
     // A copy's highlight is the ghost material's, not a specular map's.
     if k.map.x > 0.5 && !ghost_mat {
         highlight = mapped_highlight(n, wp, sm);
@@ -445,7 +450,7 @@ fn shade(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec3<f32>
     }
     sum += k.rim.rgb * pow(1.0 - saturate(dot(n, v)), k.rim.a);
     let gloss = dot(t.rgb, vec3<f32>(0.299, 0.587, 0.114));
-    var highlight = spec * k.misc.y * gloss;
+    var highlight = spec * k.misc.y * gloss * gloss_here;
     if k.map.x > 0.5 {
         highlight = mapped_highlight(n, wp, sm);
     }
@@ -492,8 +497,28 @@ fn emissive_mask(i: FragIn) -> @location(0) vec4<f32> {
     return vec4<f32>(mapped_emission(uv, dx, dy, true) / 3.0 * unit_fade(), 1.0);
 }
 
+// The depth a bitten hull's fragment is at: the crater wall's where it shows one.
+var<private> depth_here: f32 = 0.0;
+
+struct BittenOut {
+    @location(0) colour: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
+};
+
+@if(SCAR_BITE)
+@fragment
+fn fragment(i: FragInInstance) -> BittenOut {
+    let c = hull_colour(i);
+    return BittenOut(c, depth_here);
+}
+
+@if(!SCAR_BITE)
 @fragment
 fn fragment(i: FragInInstance) -> @location(0) vec4<f32> {
+    return hull_colour(i);
+}
+
+fn hull_colour(i: FragInInstance) -> vec4<f32> {
     let uv = i.uv + k.uv.xy;
     let wp = i.world_position.xyz;
     var nn = normalize(i.world_normal);
@@ -501,9 +526,9 @@ fn fragment(i: FragInInstance) -> @location(0) vec4<f32> {
         nn = -nn;
     }
     // All lookups and derivatives up front (uniform control flow).
-    let t = textureSampleBias(tex, tex_sampler, uv, k.nmod.w);
+    var t = textureSampleBias(tex, tex_sampler, uv, k.nmod.w);
     let m0 = textureSample(nmap, nmap_sampler, uv).rgb * 2.0 - vec3<f32>(1.0);
-    let sm = textureSample(spec_map, map_sampler, uv).rgb;
+    var sm = textureSample(spec_map, map_sampler, uv).rgb;
     let dp1 = dpdx(wp);
     let dp2 = dpdy(wp);
     let du1 = dpdx(uv);
@@ -539,8 +564,8 @@ fn fragment(i: FragInInstance) -> @location(0) vec4<f32> {
         }
     }
     let tag = get_tag(i.instance_index);
-    team_scale = select(1.0, k.uv.z, tag != 0u && k.tint.w > 0.5);
-    ghost_mat = tag != 0u && bitcast<f32>(tag) < 0.0 && k.gamb.w > 0.5 && k.mamb.a > 0.5;
+    team_scale = select(1.0, k.uv.z, tag > 65535u && k.tint.w > 0.5);
+    ghost_mat = tag > 65535u && bitcast<f32>(tag) < 0.0 && k.gamb.w > 0.5 && k.mamb.a > 0.5;
     if abs(k.uv.w) > 0.5 {
         let local = (get_local_from_world(i.instance_index) * vec4<f32>(wp, 1.0)).xyz;
         // A copy runs nothing: no wave lights on it.
@@ -549,7 +574,53 @@ fn fragment(i: FragInInstance) -> @location(0) vec4<f32> {
         }
         fade_here = unit_fade_at(local);
     }
-    let c = shade(n, wp, t, sm, em);
+    var glow = vec3<f32>(0.0);
+    var at = wp;
+    depth_here = i.position.z;
+    if is_scar(tag) && scars_on() && k.nmod.y < 0.5 {
+        let to_local = get_local_from_world(i.instance_index);
+        let to_world = get_world_from_local(i.instance_index);
+        let scale = length(to_local[0].xyz);
+        let local = (to_local * vec4<f32>(wp, 1.0)).xyz;
+        let eye = (to_local * vec4<f32>(view.world_position, 1.0)).xyz;
+        let px = max(length(dp1), length(dp2)) * scale;
+        let turn = mat3x3<f32>(to_world[0].xyz, to_world[1].xyz, to_world[2].xyz);
+        var b: Burnt;
+        if k.map.z > 0.5 && bitten(tag, local) {
+            discard;
+        }
+        if k.map.z > 0.5 && !i.front {
+            // The hull's inner side: seen only through a bite, whose wall stands before it.
+            let wall = bite_wall(tag, local, eye);
+            if wall.spot == -1 {
+                discard;
+            }
+            if wall.spot >= 0 {
+                b = wall_look(tag, wall.spot, wall.at, px);
+                at = (to_world * vec4<f32>(wall.at, 1.0)).xyz;
+                let clip = view.clip_from_world * vec4<f32>(at, 1.0);
+                depth_here = clip.z / clip.w;
+            } else {
+                b = lining(tag, local, normalize(n * turn), px);
+            }
+            t = vec4<f32>(b.albedo, 0.0);
+            relief = 1.0;
+        } else {
+            // The side seen, also where a model's normals point away from the faces it draws.
+            let skin = normalize(n * turn);
+            let face = cross(dp1, dp2) * turn;
+            let toward = sign(dot(face, eye - local)) * sign(dot(face, skin));
+            b = burn(tag, local, skin, skin * toward, eye, px, t.rgb);
+            t = vec4<f32>(b.albedo, t.a * b.night);
+        }
+        n = normalize(turn * b.normal);
+        sm *= b.gloss;
+        em *= b.night;
+        glow = b.glow;
+        gloss_here = b.gloss;
+    }
+    var c = shade(n, at, t, sm, em);
+    c = vec4<f32>(c.rgb + glow, c.a);
     let out = vec4<f32>(c.rgb * ghost_light(i.instance_index), c.a);
     // An additive group adds its lit colour whatever the texture's alpha holds (zero alpha: the premultiplied blend
     // then only adds); a blended one covers by the texture's alpha, a `translucent` one by one half of it and a

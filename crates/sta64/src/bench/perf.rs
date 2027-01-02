@@ -61,6 +61,11 @@ pub const TOGGLES: &[(&str, &str)] = &[
     ("action-sky", "only the action view's sky camera on"),
     ("action-scene", "only the action view's scene and under-scene cameras on"),
     ("action-msaa4", "with `action`: the action cameras multisampled 4x, as before the fix (default now: off)"),
+    ("scars-0", "hull scars (trial) not drawn"),
+    ("scars-1", "hull scars: soot"),
+    ("scars-2", "hull scars: soot and cooling glow"),
+    ("scars-3", "hull scars: torn plating"),
+    ("scars-4", "hull scars: bites"),
     ("freeze-rocks", "rock materials not rewritten when the camera moves (lighting goes stale: measurement only)"),
     ("freeze-hulls", "hull materials not rewritten when the camera moves (measurement only)"),
 ];
@@ -387,6 +392,11 @@ fn apply_variant(
         let want = crate::render::quality::PerfSwitches { freeze_rock_materials: on("freeze-rocks"), freeze_hull_materials: on("freeze-hulls") };
         if *w != want {
             *w = want;
+        }
+    }
+    for (n, name) in ["scars-0", "scars-1", "scars-2", "scars-3", "scars-4"].into_iter().enumerate() {
+        if on(name) && run.applied != want {
+            crate::render::scars::command(&format!("variant {n}"));
         }
     }
     let size = std::env::var("STA64_PERF_ACTION_SIZE")
