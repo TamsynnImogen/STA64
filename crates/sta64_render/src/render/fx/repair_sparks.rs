@@ -19,14 +19,17 @@
 //!   hull hit's spark), living
 //!   [`stock_flares::SPARK_LIFE`] seconds. It takes a slot of the shared cap of [`NodeParticles`] like every other
 //!   node particle, and is drawn only while its unit is. No sound.
+//! - **A yard's pace.** A yard's repair hands the same routine its own step, 100 times game time, and a repair ship's
+//!   beam 100 times `repairRate`; the timer runs by those too, so a served craft sparks at most once a system each
+//!   simulation tick (`AttrsView::service_pace`).
 //! - **Play.** None: the timer feeds nothing else in the original, so STA64 keeps it on the client.
 //!
 //! STA64's own choices, marked INTERIM where the original differs:
 //! - A period at or below zero draws no spark. The original never leaves its remainder loop then (it hangs); no shipped
 //!   ODF sets one.
 //! - Native's crew repairs nothing, so there a system sparks only at a yard or in a repair ship's beam.
-//! - INTERIM: a yard's or a repair ship's repair advances the original's timer by its own step (faster or slower than
-//!   game time); STA64 runs the timer on game time.
+//! - INTERIM: a served craft's timer steps once a simulation tick; how often the original's yard step runs is not
+//!   measured.
 //! - INTERIM: the random pick is a hash of the unit, the tick and the system, not the original's random stream.
 
 use std::collections::BTreeMap;
@@ -74,6 +77,7 @@ pub fn advance(timer: &mut f32, dt: f32, period: f32) -> bool {
 pub struct RepairSparkTimers {
     timers: BTreeMap<(EntityId, u8), f32>,
     last: Option<f64>,
+    last_tick: u64,
 }
 
 /// A match or mission starting or ending: the next sim's ids begin again.
@@ -114,9 +118,13 @@ fn emit_repair_sparks(
     let db: &ContentDb = &content.0;
     let (Some(sprites), Some(mut store)) = (sprites, store) else { return };
     let tick = (now * f64::from(TICK_HZ)) as u64;
+    let ticks = tick.saturating_sub(std::mem::replace(&mut timers.last_tick, tick));
     for &(id, mending) in &view.attrs.mending_systems {
         let Some(unit) = view.unit(id) else { continue };
         let Some(def) = db.unit(unit.def) else { continue };
+        let pace = view.attrs.service_pace.iter().find(|row| row.0 == id).map(|row| row.1.to_f32());
+        // A yard's or repair ship's step, whole ticks at a time; with the crew's own game time.
+        let dt = pace.map_or(dt, |pace| ticks as f32 / TICK_HZ as f32 * (1.0 + pace));
         for n in (0..def.system_hit_points.len()).filter(|&n| mending & (1u8 << n) != 0) {
             let Some(period) = spark_period(def, n) else { continue };
             let timer = timers.timers.entry((id, n as u8)).or_insert(0.0);
