@@ -1723,7 +1723,7 @@ fn a_named_cap_or_texture_that_does_not_load_is_reported_once() {
             "bare" => vec![part(Some("gone"))],
             _ => return None,
         };
-        let drawn = textured(parts, |texture| (texture == "there").then_some(()), problems).len();
+        let drawn = textured(parts, |texture| (texture == "there").then_some(()), None, problems).len();
         (drawn > 0).then_some(drawn)
     };
     let names = ["whole", "partly", "bare", "absent"].map(str::to_owned).into();
@@ -1732,6 +1732,20 @@ fn a_named_cap_or_texture_that_does_not_load_is_reported_once() {
     let naming = |name: &str| problems.iter().filter(|p| p.contains(&format!(" {name} "))).count();
     assert_eq!((naming("gone"), naming("bare"), naming("absent"), problems.len()), (1, 1, 1, 3), "{problems:?}");
     assert!(problems.iter().filter(|p| p.contains("the model")).all(|p| p.ends_with("plain")), "{problems:?}");
+}
+
+/// The original games draw a part whose named texture is missing in its colour alone; one that names none is no part.
+#[test]
+fn a_part_without_its_texture_is_drawn_plain_where_the_game_does() {
+    let part = |texture: Option<&str>| {
+        let mut part = cap_geometry(&authored_model()).unwrap();
+        part.texture = texture.map(Into::into);
+        part
+    };
+    let mut problems = BTreeSet::new();
+    let drawn = textured(vec![part(Some("gone")), part(None), part(Some("there"))], |t| (t == "there").then_some(1), Some(&0), &mut problems);
+    assert_eq!(drawn.iter().map(|(_, texture)| *texture).collect::<Vec<_>>(), [0, 1]);
+    assert!(problems.len() == 1 && problems.iter().all(|p| p.ends_with("drawn plain")), "{problems:?}");
 }
 
 /// The cap's mesh carries the attributes the stock shot material reads (#1418).

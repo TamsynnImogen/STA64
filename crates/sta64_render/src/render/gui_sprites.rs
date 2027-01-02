@@ -384,6 +384,35 @@ impl Face {
     }
 }
 
+/// The part `rect` of the page of `sprite` drawn at `size` pixels and cut out at half alpha, each pixel whole or clear:
+/// sampled between the texels, never beyond `rect`. `None` where the picture cannot be read on the CPU.
+pub fn cut_to_size(sprite: &Sprite, rect: Rect, size: UVec2, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> Option<Image> {
+    if size.min_element() == 0 || size.max_element() > 1024 {
+        return None;
+    }
+    let face = Face::cut(&*cpu_page(sprite, AlphaRule::Blended, vfs, cache)?, rect)?;
+    let texel = |x: u32, y: u32| {
+        let at = ((y * face.w + x) * 4) as usize;
+        Vec4::from_array(std::array::from_fn(|c| f32::from(face.pixels[at + c])))
+    };
+    // The two texels a pixel's centre lies between and how far it is from the first.
+    let between = |pixel: u32, pixels: u32, texels: u32| {
+        let at = ((pixel as f32 + 0.5) * texels as f32 / pixels as f32 - 0.5).clamp(0.0, (texels - 1) as f32);
+        (at as u32, (at as u32 + 1).min(texels - 1), at.fract())
+    };
+    let mut pixels = Vec::with_capacity((size.x * size.y * 4) as usize);
+    for y in 0..size.y {
+        let (top, bottom, down) = between(y, size.y, face.h);
+        for x in 0..size.x {
+            let (left, right, along) = between(x, size.x, face.w);
+            let colour = texel(left, top).lerp(texel(right, top), along).lerp(texel(left, bottom).lerp(texel(right, bottom), along), down);
+            let whole = colour.w >= 127.5;
+            pixels.extend(if whole { [colour.x, colour.y, colour.z, 255.0].map(|c| c.round() as u8) } else { [0; 4] });
+        }
+    }
+    Some(face_image(pixels, size.x, size.y, GuiImageSampling::Nearest))
+}
+
 /// A picture of its own from a face's pixels.
 pub(crate) fn face_image(pixels: Vec<u8>, w: u32, h: u32, sampling: GuiImageSampling) -> Image {
     let size = Extent3d { width: w, height: h, depth_or_array_layers: 1 };
@@ -417,7 +446,7 @@ fn recharge_art(
     })?;
     sweep_composite(&mut pixels, w, h, k, f);
     let sampling = sampling_of(sprite, GuiImageSampling::Nearest, vfs, cache);
-    let handle = images.add(face_image(pixels, w, h, sampling));
+    let handle = images.add(sprite_face_image(sprite, pixels, w, h, sampling, vfs, cache));
     let rect = Rect::new(0.0, 0.0, w as f32, h as f32);
     commands.entity(entity).insert(RechargeArt { handle: handle.clone(), rect, key, moved });
     Some((handle, rect))
@@ -497,6 +526,24 @@ pub(crate) fn sampling_of(sprite: &Sprite, asked: GuiImageSampling, vfs: &sta_vf
     } else {
         asked
     }
+}
+
+/// Whether the picture of `sprite` in the file `format` is sampled from its smaller levels where it is drawn smaller than
+/// its texels. A DDS of the Fleet Operations family has levels under every material, and the hooks filter `interface`
+/// between them; a TGA there has its one size (read from the executable and the hooks, static).
+fn has_levels(sprite: &Sprite, format: sta_assets::TextureFormat, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> bool {
+    format == sta_assets::TextureFormat::Dds && sta_assets::dds_levels_completed(vfs) && smoothed(sprite, vfs, cache)
+}
+
+/// [`face_image`] of a cell of `sprite`, with smaller levels where its page has them ([`has_levels`]).
+pub(crate) fn sprite_face_image(sprite: &Sprite, pixels: Vec<u8>, w: u32, h: u32, sampling: GuiImageSampling, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> Image {
+    if sta_assets::find_texture(vfs, &sprite.texture).is_some_and(|(_, format)| has_levels(sprite, format, vfs, cache)) {
+        let face = sta_assets::Rgba { width: w, height: h, pixels, has_alpha: true };
+        let mut image = super::textures::upload(&sta_assets::pixels::generate_mips(&face), true);
+        image.sampler = sampling.sampler();
+        return image;
+    }
+    face_image(pixels, w, h, sampling)
 }
 
 /// A static SPR picture. `names` are ordered prefix candidates; `frame` selects
@@ -658,22 +705,19 @@ fn page_tinted(
     }
     let result = (|| {
         let (path, format) = sta_assets::find_texture(vfs, &sprite.texture)?;
-        let mut image = if let Ok(mut rgba) = sta_assets::decode_rgba(vfs, &path, format) {
-            settle_alpha(&mut rgba.pixels, key_colour, rule);
-            if let Some(k) = tint {
-                display_multiply(&mut rgba.pixels, k);
+        let decoded = if has_levels(sprite, format, vfs, cache) {
+            sta_assets::read(vfs, &path).ok().and_then(|data| sta_assets::dds::complete_levels(&data).ok())
+        } else {
+            sta_assets::decode_rgba(vfs, &path, format).ok().map(|page| vec![page])
+        };
+        let mut image = if let Some(mut levels) = decoded {
+            for level in &mut levels {
+                settle_alpha(&mut level.pixels, key_colour, rule);
+                if let Some(k) = tint {
+                    display_multiply(&mut level.pixels, k);
+                }
             }
-            Image::new(
-                Extent3d {
-                    width: rgba.width,
-                    height: rgba.height,
-                    depth_or_array_layers: 1,
-                },
-                TextureDimension::D2,
-                rgba.pixels,
-                TextureFormat::Rgba8UnormSrgb,
-                RenderAssetUsages::RENDER_WORLD,
-            )
+            super::textures::upload(&levels, true)
         } else {
             // Bevy handles PNG/KTX2. Colour-keyed pages need CPU pixels, so
             // unsupported keyed formats deliberately fall back to the label.
@@ -1585,6 +1629,81 @@ plain ramp 0 0 5 1
                 assert_eq!(linear(entity), smoothed, "{profile}: {what}");
             }
             assert!(!linear(letters) && !linear(hard), "{profile}: `font` and `nofilter`");
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A white cell with a black key beside a red one: cut at its own size it is the picture, drawn larger every pixel
+    /// is whole or clear, and nothing of the neighbour shows.
+    #[test]
+    fn a_cursor_is_cut_out_at_half_alpha_at_the_size_it_is_drawn() {
+        let root = std::env::temp_dir().join(format!("sta64-cut-cursor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Data/textures/rgb")).unwrap();
+        // Rows of 8 from the bottom up, blue first: two clear, two white, then the red cell.
+        let mut tga = vec![0u8; 18];
+        (tga[2], tga[12], tga[14], tga[16]) = (2, 8, 4, 24);
+        for _ in 0..4 {
+            tga.extend([[0u8; 3], [0; 3], [255; 3], [255; 3], [0, 0, 255], [0, 0, 255], [0, 0, 255], [0, 0, 255]].concat());
+        }
+        std::fs::write(root.join("Data/textures/pointers.tga"), &tga).unwrap();
+        std::fs::write(root.join("Data/textures/rgb/pointers.tga"), &tga).unwrap();
+        let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
+        let table = SpriteTable::parse(b"@reference=4\n@skip=(0,0,0)\narrow pointers 0 0 4 4\n");
+        let sprite = table.sprite("arrow").unwrap();
+        let mut cache = GuiSprites::default();
+        let mut cut = |width: u32| {
+            let image = cut_to_size(sprite, Rect::new(0.0, 0.0, 4.0, 4.0), UVec2::new(width, 4), &vfs, &mut cache).unwrap();
+            image.data.unwrap()[..width as usize * 4].chunks_exact(4).map(|p| (p[0], p[1], p[3])).collect::<Vec<_>>()
+        };
+        let (clear, white) = ((0, 0, 0), (255, 255, 255));
+        assert_eq!(cut(4), [clear, clear, white, white]);
+        let larger = cut(7);
+        assert!(larger.iter().all(|p| p.2 == 0 || p.2 == 255), "whole or clear: {larger:?}");
+        assert_eq!((larger[0], larger[6]), (clear, white), "no neighbour at the edge");
+        assert!(cut_to_size(sprite, Rect::new(0.0, 0.0, 4.0, 4.0), UVec2::ZERO, &vfs, &mut cache).is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A DDS page of the Fleet Operations family under `interface` keeps the levels its file holds and gets the missing
+    /// ones, so a picture drawn small does not flicker; a TGA page has one size, as every page of the Armada games.
+    #[test]
+    fn a_dds_page_has_its_smaller_levels_in_the_fleet_operations_family_only() {
+        use super::super::textures::dds_file;
+        let root = std::env::temp_dir().join(format!("sta64-levelled-art-{}", std::process::id()));
+        // Blue, green, red, alpha: a dark base of 8 by 8 and a bright second level.
+        let page = dds_file(None, 8, 2, &[[10u8, 10, 10, 255].repeat(64), [200u8, 200, 200, 255].repeat(16)].concat());
+        for (profile, levels) in [("fo3", 4), ("fleetops4", 4), ("fo4", 4), ("sta2-classic", 1), ("native", 1)] {
+            let _ = fs::remove_dir_all(&root);
+            let data = root.join("Data");
+            fs::create_dir_all(data.join("sprites")).unwrap();
+            fs::create_dir_all(data.join("textures/rgb")).unwrap();
+            fs::write(data.join("manifest.toml"), format!("[mod]\nid = \"art\"\nname = \"Art\"\nversion = \"1.0.0\"\nprofile = \"{profile}\"\n")).unwrap();
+            fs::write(data.join("sprites/gui_global.spr"), b"sprite_table\n@reference=8\n@tmaterial=interface\nsoft page 0 0 4 4\nold sheet 0 0 4 4\n").unwrap();
+            fs::write(data.join("textures/page.dds"), &page).unwrap();
+            fs::write(data.join("textures/rgb/page.dds"), &page).unwrap();
+            let mut tga = vec![0u8; 18];
+            (tga[2], tga[12], tga[14], tga[16]) = (2, 8, 8, 24);
+            tga.extend([90u8; 192]);
+            fs::write(data.join("textures/sheet.tga"), &tga).unwrap();
+            fs::write(data.join("textures/rgb/sheet.tga"), &tga).unwrap();
+            let content = sta_content::Profile::from_name(profile).unwrap();
+            let (vfs, _) = sta_content::profile::mount_install(&root, None).unwrap();
+            assert_eq!(sta_content::Profile::detect(&vfs), content);
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins).init_resource::<Assets<Image>>().init_resource::<GuiSprites>().init_resource::<GuiSkin>()
+                .insert_resource(Mounted(vfs)).add_systems(Update, paint);
+            let filling = app.world_mut().spawn((UiButton, WidgetState::Normal, GuiButton { names: vec!["soft".into()], keep_label: false }, Node::default(),
+                DisplayTint { normal: [1.0; 3], hovered: [1.0; 3], pressed: [1.0; 3], active: [1.0; 3], disabled: [1.0; 3] }, RechargeFill(Some(0.5)))).id();
+            let [soft, old] = ["soft", "old"].map(|name| app.world_mut().spawn((GuiImage::new(name), Node::default())).id());
+            app.update();
+            let image = |entity| app.world().resource::<Assets<Image>>().get(&app.world().get::<ImageNode>(entity).unwrap().image).unwrap();
+            assert_eq!(image(soft).texture_descriptor.mip_level_count, levels, "{profile}");
+            assert_eq!(image(filling).texture_descriptor.mip_level_count, if levels > 1 { 3 } else { 1 }, "{profile}: the cell under a recharge");
+            assert_eq!(image(old).texture_descriptor.mip_level_count, 1, "{profile}: a TGA");
+            if levels > 1 {
+                assert_eq!(image(soft).data.as_ref().unwrap()[64 * 4], 200, "{profile}: the file's own second level");
+            }
         }
         fs::remove_dir_all(&root).unwrap();
     }

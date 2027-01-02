@@ -478,11 +478,17 @@ pub(super) fn animate(
     }
 }
 
-/// The band assets built from `geo` with `texture_of` giving each band's texture.
+/// The band assets built from `geo` with `texture_of` giving each band's texture. `None`: a band without one is not drawn
+/// in this profile ([`crate::render::textures::rules::plain_bands`]).
 pub fn build_assets(profile: sta_content::Profile, geo: BandsGeometry, texture_of: &mut dyn FnMut(&str) -> Option<Handle<Image>>, meshes: &mut Assets<Mesh>, mats: &mut Assets<StockShotMaterial>) -> Option<ShieldsDownAssets> {
+    let plain = crate::render::textures::rules::plain_bands(profile);
     let mut bands = Vec::new();
     for b in geo.bands {
-        let texture = texture_of(b.texture.as_deref()?)?;
+        let picture = b.texture.as_deref().and_then(&mut *texture_of);
+        if picture.is_none() && plain {
+            warn!("the picture {} of the shield model part {} is not in the mounted files; the part is drawn plain", b.texture.as_deref().unwrap_or("(none)"), b.name);
+        }
+        let texture = picture.or_else(|| plain.then(Handle::default))?;
         let params = ShotParams { rect: Vec4::new(0.0, 0.0, 1.0, 1.0), flags: Vec4::Y * shield_tint_style(profile), tint: Vec4::new(GAIN, GAIN, GAIN, 1.0) };
         bands.push(BandAsset { mesh: meshes.add(b.mesh), material: mats.add(StockShotMaterial { params, texture }), parent: b.parent, local: b.local, keys: b.keys, flipbook: b.flipbook });
     }

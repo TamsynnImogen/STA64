@@ -20,7 +20,10 @@ pub(crate) fn note_card_limit(device: Option<Res<RenderDevice>>) {
 
 impl Loader<'_> {
     /// Hand a picture to the card: in a size it takes, or not at all, with a warning.
-    pub(crate) fn keep(&mut self, image: Image) -> Option<Handle<Image>> {
+    pub(crate) fn keep(&mut self, mut image: Image) -> Option<Handle<Image>> {
+        if self.cache.clamping {
+            clamp_edges(&mut image.sampler);
+        }
         fit_to_card(image, CARD_LIMIT.load(Ordering::Relaxed)).map_err(|e| warn!("{e}")).ok().map(|image| self.images.add(image))
     }
 
@@ -121,12 +124,12 @@ fn texels(format: TextureFormat) -> Option<Texels> {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
     use sta_vfs::{PictureSearch, Vfs};
 
     /// A DDS: `code` names a compressed format, without one the texels are 32 bits, blue first.
-    pub(in crate::render::textures) fn dds_file(code: Option<&[u8; 4]>, side: u32, levels: u32, data: &[u8]) -> Vec<u8> {
+    pub(crate) fn dds_file(code: Option<&[u8; 4]>, side: u32, levels: u32, data: &[u8]) -> Vec<u8> {
         let mut words = vec![124, 0x2_1007, side, side, 0, 0, levels];
         words.extend([0; 11]);
         words.extend(match code {
@@ -245,6 +248,31 @@ pub(super) mod tests {
         assert_eq!(last(load(&vfs, |l| l.normal_from_height("hull")))[..3], [128, 55, 255], "green turned in every level");
         for search in OTHERS {
             assert_eq!(last(load(&pictures.mount(search), |l| l.colour("hull", false))), [200, 128, 255, 255], "{search:?}");
+        }
+    }
+
+    #[test]
+    fn a_sky_model_gets_pictures_of_its_own_held_at_their_edges_in_the_armada_ii_family() {
+        use bevy::image::{ImageAddressMode, ImageSampler};
+        use sta_content::Profile::*;
+        let pictures = Pictures::new("sky-edge", &[("clouds.tga", grey_tga(4, &[10, 20, 30, 40]))]);
+        let vfs = pictures.mount(PictureSearch::ArmadaTwo);
+        for (profile, held) in [(Sta2Classic, true), (Fo3, true), (FleetOps4, true), (Fo4, true), (Sta1Classic, false), (Native, false)] {
+            let mut cache = TextureCache { profile: Some((mount_key(&vfs), profile)), ..default() };
+            let mut images = Assets::<Image>::default();
+            let mut loader = Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::NONE };
+            let hull = loader.colour("clouds", false).unwrap();
+            loader.clamp_sky(true);
+            let sky = loader.colour("clouds", false).unwrap();
+            loader.clamp_sky(false);
+            assert_eq!(loader.colour("clouds", false), Some(hull.clone()), "{profile:?}: a hull keeps its own");
+            assert_eq!(sky != hull, held, "{profile:?}");
+            let edge = |picture: &Handle<Image>| match &images.get(picture).unwrap().sampler {
+                ImageSampler::Descriptor(d) => d.address_mode_u,
+                ImageSampler::Default => panic!("a sampler of its own"),
+            };
+            assert_eq!(edge(&hull), ImageAddressMode::Repeat, "{profile:?}");
+            assert_eq!(edge(&sky), if held { ImageAddressMode::ClampToEdge } else { ImageAddressMode::Repeat }, "{profile:?}");
         }
     }
 

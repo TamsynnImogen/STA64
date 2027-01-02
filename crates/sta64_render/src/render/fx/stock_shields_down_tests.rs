@@ -693,6 +693,24 @@ fn an_effect_draws_its_crafts_loaded_model_else_the_default() {
     assert_eq!(r(None, Some(&models), None), None);
 }
 
+/// A band without its picture is drawn plain, as any mesh of an original game is; STA64's own profile draws none.
+#[test]
+fn a_band_without_its_picture_is_plain_in_the_original_games() {
+    for profile in sta_content::Profile::ALL {
+        let geo = band_geometry(&authored_model()).unwrap();
+        let count = geo.bands.len();
+        let (mut meshes, mut mats) = (Assets::<Mesh>::default(), Assets::<StockShotMaterial>::default());
+        let built = build_assets(profile, geo, &mut |_| None, &mut meshes, &mut mats);
+        if profile == sta_content::Profile::Native {
+            assert!(built.is_none());
+            continue;
+        }
+        let built = built.unwrap_or_else(|| panic!("{profile:?}"));
+        assert_eq!(built.bands.len(), count, "{profile:?}");
+        assert!(built.bands.iter().all(|b| mats.get(&b.material).unwrap().texture == Handle::default()), "{profile:?}: white times the colour");
+    }
+}
+
 /// A mount that lacks the default model but holds a craft's own (Fleet Operations 4): the craft's effect gets its
 /// own model's bands; a craft without its own model gets none.
 #[test]

@@ -19,6 +19,8 @@ use std::collections::HashMap;
 
 mod distance;
 #[cfg(test)]
+pub(crate) use distance::tests::dds_file;
+#[cfg(test)]
 mod distance_gpu;
 mod pbr;
 pub mod rules;
@@ -40,6 +42,9 @@ pub struct TextureCache {
     pub skip_keys: Option<(String, rules::SkipKeys)>,
     /// The mounted game, by mount.
     pub profile: Option<(String, sta_content::Profile)>,
+    /// What [`Loader::clamp_sky`] loads: the same keys as in `map`, other samplers.
+    clamped: HashMap<String, Option<Handle<Image>>>,
+    clamping: bool,
 }
 
 /// What names a mount: a cache entry read for another one is read again.
@@ -55,6 +60,13 @@ pub fn repeat_sampler() -> ImageSampler {
         anisotropy_clamp: 8,
         ..ImageSamplerDescriptor::linear()
     })
+}
+
+/// `sampler` with the picture's edge texels drawn on beyond its edges.
+pub(crate) fn clamp_edges(sampler: &mut ImageSampler) {
+    let sampler = sampler.get_or_init_descriptor();
+    sampler.address_mode_u = ImageAddressMode::ClampToEdge;
+    sampler.address_mode_v = ImageAddressMode::ClampToEdge;
 }
 
 pub struct Loader<'a> {
@@ -156,6 +168,17 @@ impl Loader<'_> {
         };
         self.cache.map.insert(key, handle.clone());
         handle
+    }
+
+    /// Starts (`true`) or ends the loading of a sky model: where the game clamps its pictures at their edges
+    /// ([`rules::sky_model_is_clamped`]) they are textures of their own, so a hull that uses one still repeats it.
+    pub fn clamp_sky(&mut self, on: bool) {
+        let on = on && rules::sky_model_is_clamped(self.profile());
+        if self.cache.clamping != on {
+            self.cache.clamping = on;
+            let cache = &mut *self.cache;
+            std::mem::swap(&mut cache.map, &mut cache.clamped);
+        }
     }
 
     /// The mounted game, asked once per mount.

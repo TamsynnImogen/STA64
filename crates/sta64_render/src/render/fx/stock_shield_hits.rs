@@ -716,15 +716,17 @@ pub(super) fn reset_on_remount(mut cmds: Commands, mut state: ResMut<CapLoadStat
     cmds.remove_resource::<ShieldCapModels>();
 }
 
-/// The parts whose texture `find` gives; one that is named but not found goes into `problems`.
-fn textured<T>(parts: Vec<CapGeometry>, mut find: impl FnMut(&str) -> Option<T>, problems: &mut BTreeSet<String>) -> Vec<(CapGeometry, T)> {
+/// The parts whose texture `find` gives; one that is named but not found goes into `problems` and has the texture
+/// `plain`, where there is one (the original games bind none: the part shows its colour alone).
+fn textured<T: Clone>(parts: Vec<CapGeometry>, mut find: impl FnMut(&str) -> Option<T>, plain: Option<&T>, problems: &mut BTreeSet<String>) -> Vec<(CapGeometry, T)> {
     let mut found = Vec::new();
     for part in parts {
         let Some(name) = part.texture.clone() else { continue };
         match find(&name) {
             Some(texture) => found.push((part, texture)),
             None => {
-                problems.insert(format!("the texture {} is missing or unreadable; the part of a shield hit model that names it is not drawn", name.to_ascii_lowercase()));
+                problems.insert(format!("the texture {} is missing or unreadable; the part of a shield hit model that names it is {}", name.to_ascii_lowercase(), if plain.is_some() { "drawn plain" } else { "not drawn" }));
+                found.extend(plain.map(|plain| (part, plain.clone())));
             }
         }
     }
@@ -770,9 +772,10 @@ pub(super) fn load_assets(
     let mut quad = None;
     // One message for each name, however many crafts use it.
     let mut problems = BTreeSet::new();
+    let plain = crate::render::textures::rules::plain_bands(profile).then(Handle::default);
     let mut load = |name: &str, problems: &mut BTreeSet<String>| {
         let (_, model) = super::mining_beam::load_named_model(&vfs.0, name, "shield hit model")?;
-        let mut parts = textured(cap_parts(&model, profile), |texture| loader.loader().colour(texture, false), problems).into_iter();
+        let mut parts = textured(cap_parts(&model, profile), |texture| loader.loader().colour(texture, false), plain.as_ref(), problems).into_iter();
         let (geo, texture) = parts.next()?;
         let layers = parts.map(|(g, t)| (meshes.add(g.mesh), t, g.flipbook)).collect();
         let sprites = tables.as_ref().filter(|_| ShieldDrawing::of(profile).cap_sprites()).map_or_else(Vec::new, |tables| {

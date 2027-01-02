@@ -3,11 +3,11 @@
 //! A SOD animation channel is a step flipbook of evenly spaced keys over a period, and the file says nothing about when
 //! it should run: node names are the modeller's (`Box01`, `Door03`) and the ODFs name no tracks.
 //!
-//! **Units, map objects and pictures of a class in an original game** move as one (`motion`): every event of a unit
+//! **Every model in a match of an original game** moves as one (`motion`): every event of a unit
 //! sets one way of playing for all tracks of its model (loop, forward and hold the last key, back and hold the first)
-//! and starts it anew. Which event plays what in which game is `rules`.
+//! and starts it anew, and an effect loops. Which event plays what in which game is `rules`.
 //!
-//! **Everything else** (STA64's own profile, the model viewer, effects) plays its tracks one by one, by a rule of
+//! **Everything else** (STA64's own profile, the model viewer) plays its tracks one by one, by a rule of
 //! STA64's own. What the file does say is whether a track is a *cycle*. A rotating dish, a pulsing light or a drifting
 //! field ends one step short of where it began, so looping it is seamless; a bay door or a build arm ends far from its
 //! first key (open, extended) and looping it snaps it shut and open again nonstop. So a channel whose last key is far

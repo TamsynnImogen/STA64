@@ -37,6 +37,16 @@ impl WorldSkip {
     }
 }
 
+/// Whether the pictures of a sky model end at their edges; else they repeat, and a face that shows a whole picture takes
+/// in some of the opposite edge.
+pub(crate) fn sky_model_is_clamped(profile: Profile) -> bool {
+    match profile {
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true, // S
+        Profile::Sta1Classic => false, // S
+        Profile::Native => false, // Ours: a mod's sky may tile its pictures.
+    }
+}
+
 /// Whether a shockwave ring or a star whose picture is missing is drawn in its plain colour, as a draw with no picture
 /// bound is; else it is not drawn.
 pub(crate) fn plain_rings_and_stars(profile: Profile) -> bool {
@@ -51,10 +61,20 @@ pub(crate) fn plain_rings_and_stars(profile: Profile) -> bool {
 /// The same for the transporter's and the chant's glow.
 pub(crate) fn plain_transport_glow(profile: Profile) -> bool {
     match profile {
-        // S: as any draw of Armada II. Roots: measured for the transporter; the chant's glow fills the same slot.
-        Profile::Sta2Classic | Profile::Fo4 => true,
-        // The glow under the hooks of Fleet Operations 3 and 4 and Armada I's were not followed; Native is ours.
-        Profile::Sta1Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Native => false,
+        // S: as any draw of Armada II; no hook of Fleet Operations touches this one. Roots: measured for the
+        // transporter; the chant's glow fills the same slot.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Armada I's was not followed; Native is ours.
+        Profile::Sta1Classic | Profile::Native => false,
+    }
+}
+
+/// The same for the bands of a special weapon's bubble, of the model for shields that are lost and of a shield hit's.
+pub(crate) fn plain_bands(profile: Profile) -> bool {
+    match profile {
+        // S: they are meshes, and a mesh without its picture shows its colour (Armada II and Roots: measured on a hull).
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        Profile::Native => false, // Ours.
     }
 }
 
@@ -139,12 +159,14 @@ mod tests {
     use sta_vfs::PictureSearch;
 
     #[test]
-    fn a_draw_without_its_picture_is_plain_only_where_that_was_read() {
+    fn each_game_draws_missing_pictures_skies_and_sprite_nodes_its_own_way() {
         use Profile::*;
         let by = |rule: fn(Profile) -> bool| Profile::ALL.into_iter().filter(|&p| rule(p)).collect::<Vec<_>>();
         assert_eq!(by(plain_rings_and_stars).len(), 4);
         assert!(!plain_rings_and_stars(Sta1Classic));
-        assert_eq!(by(plain_transport_glow), [Fo4, Sta2Classic]);
+        assert_eq!(by(plain_transport_glow), [Fo4, FleetOps4, Fo3, Sta2Classic]);
+        assert_eq!(by(plain_bands), [Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
+        assert_eq!(by(sky_model_is_clamped), [Fo4, FleetOps4, Fo3, Sta2Classic]);
         assert_eq!(by(node_default_is_solid).len(), 4);
         assert!(!node_default_is_solid(Sta1Classic) && !node_default_is_solid(Native));
     }

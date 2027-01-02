@@ -157,6 +157,22 @@ fn a_yard_with_the_key_moves_by_its_building_in_each_games_way() {
     }
 }
 
+/// The owner of a wormhole generator: its model loops while the wormholes are open and plays once when they close.
+#[test]
+fn a_generator_moves_its_owner_while_its_wormholes_are_open() {
+    for profile in ORIGINALS {
+        let mut unit = made(profile, &class("sensor", ""), 0.0);
+        let open = |wormholes| Doing { wormholes, ..default() };
+        unit.follow(open(false), LATER);
+        assert_eq!(shown(&unit, LATER + 9.0), FIRST, "{profile:?}");
+        unit.follow(open(true), LATER);
+        unit.follow(open(true), LATER + 1.0);
+        assert_eq!(shown(&unit, LATER + 4.5), (2.0, 3.0), "{profile:?}: it loops from the opening on");
+        unit.follow(open(false), LATER + 5.0);
+        assert_eq!([shown(&unit, LATER + 5.0), shown(&unit, LATER + 9.0)], [FIRST, LAST], "{profile:?}");
+    }
+}
+
 fn docked(docked: bool) -> Doing {
     Doing { docked, ..default() }
 }
@@ -290,8 +306,7 @@ fn in_a_match_the_models_move_as_wholes() {
     let hull = app.world_mut().spawn((SceneryTracks::of(&moving), crate::render::construction::ConstructionPreview(0.5))).id();
     let scenery = app.world_mut().spawn(SceneryTracks::of(&class("nebula_obj", ""))).id();
     let effect = app.world_mut().spawn_empty().id();
-    let [unit, pivot, ghost, hull, scenery] = [unit, pivot, ghost, hull, scenery].map(|root| model(&mut app, root));
-    let effect = app.world_mut().spawn((light(), node(effect), Transform::IDENTITY)).id();
+    let [unit, pivot, ghost, hull, scenery, effect] = [unit, pivot, ghost, hull, scenery, effect].map(|root| model(&mut app, root));
     let shows = |app: &App, [door, light]: [Entity; 2]| {
         let at = |e| *app.world().get::<Transform>(e).unwrap();
         (at(door).translation.x, at(light).scale.x)
@@ -306,14 +321,16 @@ fn in_a_match_the_models_move_as_wholes() {
     let mut looped = Vec::new();
     for _ in 0..360 {
         app.update();
-        looped.push(app.world().get::<Transform>(effect).unwrap().scale.x);
+        looped.push(shows(&app, effect));
         assert_eq!(shows(&app, ghost), FIRST);
     }
     assert_eq!(shows(&app, unit), LAST, "both tracks of the shooter hold their last key");
     assert_eq!(shows(&app, pivot), LAST, "a model on a pivot moves with its unit");
     assert_eq!(shows(&app, hull), LAST);
     assert_eq!(shows(&app, scenery), FIRST);
-    assert!(looped.windows(2).filter(|w| w[1] < w[0] && w[1] == 1.0).count() >= 4, "the effect loops");
+    // Six seconds: three periods of the door, which snaps shut at the end of each, and six of the light.
+    assert!(looped.windows(2).filter(|w| w[0].0 == 9.0 && w[1].0 == 0.0).count() >= 2, "an effect's open-ended track loops");
+    assert!(looped.windows(2).filter(|w| w[1].1 < w[0].1 && w[1].1 == 1.0).count() >= 4, "its repeating one too");
 }
 
 /// A client that only follows the units of a match.
@@ -410,6 +427,19 @@ fn a_match_moves_its_docks_yards_and_construction_ships_and_forgets_a_removed_un
         game.0.world_mut().resource_mut::<ConstructionBays>().open.clear();
         game.then(5.0, false, |_| {});
         assert_eq!([game.shows(RIG, 0.0), game.shows(RIG, 9.0)], [Some(LAST), Some(FIRST)], "{profile:?}");
+
+        let generate = |game: &mut Follower, on: bool| {
+            let mut link = game.0.world_mut().resource_mut::<SimLink>();
+            let mut view = (**link.curr()).clone();
+            view.tick += 1;
+            view.a1_specials.transwarp_entries = if on { vec![(MINING, EntityId(77))] } else { Vec::new() };
+            link.feed_with_production(Arc::new(view), Vec::new());
+            game.0.update();
+        };
+        generate(&mut game, true);
+        assert_eq!(game.shows(MINING, 4.5), Some((2.0, 3.0)), "{profile:?}: the wormholes of its generator are open");
+        generate(&mut game, false);
+        assert_eq!([game.shows(MINING, 0.0), game.shows(MINING, 9.0)], [Some(FIRST), Some(LAST)], "{profile:?}");
 
         game.then(5.0, false, |units| units.retain(|u| u.id != RIG));
         assert_eq!(game.shows(RIG, 0.0), None, "{profile:?}");
