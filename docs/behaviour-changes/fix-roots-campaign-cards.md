@@ -1,4 +1,4 @@
-# PR #0: Roots draws the campaign cards
+# PR #3046: Roots draws the campaign cards
 
 Evidence grade: rectangles and rules are Armada II's (read from the executable,
 static); the 1200x900 sizes are read from data; that the installed Roots game
