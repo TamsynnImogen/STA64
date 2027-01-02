@@ -43,7 +43,33 @@ fn live(units: &Entities, id: EntityId, owner: PlayerId) -> bool {
         .is_some_and(|u| u.owner == owner && u.hull[0] > Fixed::ZERO && !u.flags.contains(UnitFlags::DYING))
 }
 
+/// A surviving member can have advanced along its configured slot's rank chain.
+fn matches_member(db: &ContentDb, name: &str, actual: ContentKey) -> bool {
+    let Some(mut key) = db.key(name) else { return false };
+    while key != actual {
+        let Some(rank) = db.unit(key).and_then(|d| d.rank.as_ref()) else { return false };
+        let Some(next) = rank.promotion.as_ref().and_then(|p| db.key(&p.odf)) else { return false };
+        if !db.unit(next).and_then(|d| d.rank.as_ref()).is_some_and(|r| r.level > rank.level) {
+            return false;
+        }
+        key = next;
+    }
+    true
+}
+
 impl Production {
+    pub(crate) fn promote_squad_member(&mut self, old: EntityId, new: EntityId) {
+        for squad in self.squads.values_mut() {
+            if let Some(slot) = squad.view.slots.iter_mut().find(|slot| **slot == Some(old)) {
+                *slot = Some(new);
+                if let Some(visit) = &mut squad.visit && visit.serviced.remove(&old) {
+                    visit.serviced.insert(new);
+                }
+                return;
+            }
+        }
+    }
+
     pub(crate) fn squad_views(&self, units: &Entities) -> Vec<SquadView> {
         self.squads
             .values()
@@ -109,7 +135,7 @@ impl Production {
                         !members.insert(ship)
                             || units
                                 .get(ship)
-                                .is_none_or(|u| u.owner != v.owner || Some(u.def) != db.key(name))
+                                .is_none_or(|u| u.owner != v.owner || !matches_member(db, name, u.def))
                     })
                 })
             {
