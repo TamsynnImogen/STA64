@@ -100,7 +100,7 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [x] [A2] score screen (7): `betweenPlayerSpace`, `economyHeaderRect`, `gamePtsHeaderRect`, `militaryHeaderRect`, `scienceHeaderRect`, `totalScoreHeaderRect`, `player1ScoreData` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [A1 A2] Armada I: trace how last-seen copies are lit; STA64 draws them as the Armada II family does.
 - [x] [A1 A2] quantum effect (1): `wormholeID` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A2] Quantum singularity: the ship should come out of the new gate, not appear beside it; the clearance test is STA64's own.
+- [x] [A2] Quantum singularity: the ship should come out of the new gate, not appear beside it; the clearance test is STA64's own. (done: fix/singularity-and-commando)
 - [x] [FO] repair weapon (1): `standbyTime` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [FO] sleeper agent (1): `ownerGainsXP` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [FO] module conf (1): `numberOfModules` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)

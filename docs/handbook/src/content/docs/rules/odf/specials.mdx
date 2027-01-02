@@ -270,9 +270,18 @@ craft held while it is dying goes that much later.
   ring is `minRadius` plus a random part of half `deltaRadius`, each next one
   `deltaRadius` further out while the radius stays below `maxRadius`, and each
   ring is tried at `numSections` even steps of a full turn from a random start
-  angle (a fraction counts; below 1, one try per ring). A spot must lie at
-  least 100 inside the map. Set all four keys: the original games leave them
-  unset when absent, STA64 reads 0.
+  angle (a fraction counts; below 1, one try per ring). A spot must lie inside
+  the map's edge buffer (`MAP_EDGE_BUFFER`), and the gate's model box, grown by
+  its side buffers and `footprintBuffer`, must be clear of every object, the
+  caster included: leave room between `minRadius` and `maxRadius` for a large
+  gate. With no such spot nothing opens, but the energy and the reload are spent
+  (in Roots they are not). An absent key reads 0. The gate (`wormholeID`) opens,
+  the ship (`shipID`) flies out of it and the gate closes; set `expireOnClose = 1`
+  on the gate, or it stays on the map. The ship belongs to nobody. It stays by
+  the gate, fires at every craft and station of another class that comes into its
+  reach, whoever owns it, and then goes after it, as after one that hits it (in Roots it
+  only fires);
+  they fight it too.
 
 ## Weapons that join ships into one
 

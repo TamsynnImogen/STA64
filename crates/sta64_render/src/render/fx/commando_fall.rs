@@ -2,23 +2,27 @@
 //!
 //! The rules and their grades (read from the executables, static; Armada I and the Armada II family alike):
 //!
-//! - **What.** When a commando team (ordnance class `klingoncommandoteam`) hits, its `shotGeometry` model stays on the
-//!   target, moved with it, for `stayDuration` seconds, then falls away for `fallDuration` seconds and is gone
-//!   ([`sta_content::CommandoFall`]). A team whose two times are 0, or that names no model, draws nothing after the hit.
-//!   Fleet Operations data sets none of the four keys: its teams draw nothing (INTERIM, bench question on #1772).
-//! - **The fall.** Straight down in world space, `fallRate` units a second; the pitch turns by `rotationRate` once per
-//!   game update, not scaled by the time step. STA64 takes its sim tick as the update (INTERIM, bench question).
-//! - **Where.** The original keeps the place and facing the team had relative to the target when it hit. The sim's
-//!   team hits the target's centre, so STA64 puts it on the target's selection sphere on the side of the shooter,
-//!   facing the target (INTERIM). It follows the target and is drawn while the target is; a target that goes during
-//!   the stay takes the team with it, a team already falling falls on.
-//! - **In flight** the team is still the generic bolt (`weapons.rs`), not its model.
+//! - **What.** When a commando team (ordnance class `klingoncommandoteam`) hits, its `shotGeometry` model rests for
+//!   `stayDuration` seconds, then falls away for `fallDuration` seconds and is gone
+//!   ([`sta_content::CommandoFall`]). A team whose two times are 0, or that names no model, draws nothing after the hit;
+//!   Fleet Operations data sets none of the four keys, so its teams draw nothing.
+//! - **Where.** It rests in space where the hit took it, whatever the target does meanwhile. As the fall begins it is set
+//!   to the place and facing it had relative to the target at the hit, on the target as it lies then, and falls from
+//!   there, no longer moved with the target. With the target gone it falls from where it rests. The place of the hit is
+//!   the end of the team's flight as it was drawn ([`super::stock_shots::ShotEnds`]): the raised shield, else the node
+//!   it was aimed at. A team whose flight was not drawn as its model takes the target's selection sphere on the side of
+//!   the shooter.
+//! - **The fall.** Straight down in world space, `fallRate` units a second. Each game update turns it by `rotationRate`
+//!   more than the last one did. The original's update is a drawn frame, so its tumble follows the frame rate; STA64
+//!   takes its sim tick, so that it is the same on every machine (docs/DIFFERENCES.md).
+//! - **Shown** while the target is, and on when the target is gone (STA64's own).
 
 use bevy::prelude::*;
 use sta_content::{CommandoFall, CommandoPhase, WeaponDef};
-use sta_sim::{SimEvent, TICK_HZ};
+use sta_sim::{EntityId, SimEvent, TICK_HZ};
 
 use super::a1::OrdnanceModel;
+use super::stock_shots::ShotEnds;
 use super::weapons::point;
 use crate::app::GameSet;
 use crate::clock::AnimClock;
@@ -29,9 +33,12 @@ use crate::sim_link::{ContentRes, SimEntities, SimLink, SimMsg};
 #[derive(Component, Debug, Clone, Copy)]
 pub struct CommandoFx {
     pub fall: CommandoFall,
+    pub target: EntityId,
+    /// Its place and facing at the hit, in the target root's own space.
+    pub on_target: Transform,
     /// Game time of the hit, seconds.
     pub born: f64,
-    /// Where it left the target (world), once falling.
+    /// Where its fall began (world), once falling.
     pub left: Option<Transform>,
 }
 
@@ -56,14 +63,30 @@ pub fn falling(left: Transform, drop: f32, pitch: f32) -> Transform {
     }
 }
 
-/// The team's place on its target, in the target root's own space: on the selection sphere toward `shooter` (else
-/// ahead of the target), facing the target's centre, at world size whatever the root's scale.
-pub fn on_target(root: &Transform, radius: f32, shooter: Option<Vec3>) -> Transform {
+/// Where a team whose flight was not drawn as its model rests (world): on the target's selection sphere toward `shooter`
+/// (else ahead of the target), facing the target's centre.
+pub fn on_sphere(root: &Transform, radius: f32, shooter: Option<Vec3>) -> Transform {
     let dir = shooter.and_then(|s| (s - root.translation).try_normalize()).unwrap_or(root.rotation * Vec3::NEG_Z);
-    let up = if dir.dot(Vec3::Y).abs() > 0.999 { Vec3::X } else { Vec3::Y };
-    let world = Transform::from_translation(root.translation + dir * radius).looking_to(-dir, up);
+    facing(root.translation + dir * radius, -dir)
+}
+
+/// A team at `at` with its front along `course`.
+fn facing(at: Vec3, course: Vec3) -> Transform {
+    Transform { translation: at, rotation: super::stock_shots::model_facing(course, Quat::IDENTITY), scale: Vec3::ONE }
+}
+
+/// `world` in the space of `root`.
+fn relative(root: &Transform, world: &Transform) -> Transform {
     Transform::from_matrix((root.compute_affine().inverse() * world.compute_affine()).into())
 }
+
+/// Shown while the target's root is, and when there is none.
+fn shown(root: Option<&Visibility>) -> Visibility {
+    if root == Some(&Visibility::Hidden) { Visibility::Hidden } else { Visibility::Inherited }
+}
+
+/// The drawn roots of the units.
+type Roots<'w, 's> = Query<'w, 's, (&'static Transform, &'static Visibility, Option<&'static SelectRadius>), Without<CommandoFx>>;
 
 #[allow(clippy::too_many_arguments)]
 fn spawn(
@@ -73,22 +96,23 @@ fn spawn(
     content: Res<ContentRes>,
     clock: Res<AnimClock>,
     ents: Option<Res<SimEntities>>,
-    roots: Query<(&Transform, Option<&SelectRadius>), Without<CommandoFx>>,
+    ends: Option<Res<ShotEnds>>,
+    roots: Roots,
 ) {
     for SimMsg(ev) in msgs.read() {
         let SimEvent::Hit { target, by, weapon, .. } = ev else { continue };
         let Some((name, fall)) = content.0.weapon(*weapon).and_then(team_model) else { continue };
         let Some(&root) = ents.as_deref().and_then(|e| e.0.get(target)) else { continue };
-        let Ok((tf, radius)) = roots.get(root) else { continue };
-        let local = on_target(tf, radius.map_or(0.0, |r| r.0), point(&link, *by, clock.alpha()));
+        let Ok((tf, vis, radius)) = roots.get(root) else { continue };
+        let end = ends.as_deref().and_then(|e| e.of(*by, *weapon, *target)).and_then(|end| Some(facing(end.at?, end.course)));
+        let at = end.unwrap_or_else(|| on_sphere(tf, radius.map_or(0.0, |r| r.0), point(&link, *by, clock.alpha())));
         commands.spawn((
             Name::new("commando team"),
             crate::shared::match_markers::MatchEntity,
-            CommandoFx { fall, born: clock.now(), left: None },
+            CommandoFx { fall, target: *target, on_target: relative(tf, &at), born: clock.now(), left: None },
             OrdnanceModel { name, field: None },
-            local,
-            Visibility::Inherited,
-            ChildOf(root),
+            at,
+            shown(Some(vis)),
         ));
     }
 }
@@ -96,29 +120,20 @@ fn spawn(
 fn update(
     mut commands: Commands,
     clock: Res<AnimClock>,
-    parents: Query<&GlobalTransform, Without<CommandoFx>>,
-    mut q: Query<(Entity, &mut CommandoFx, &mut Transform, Option<&ChildOf>)>,
+    ents: Option<Res<SimEntities>>,
+    roots: Roots,
+    mut q: Query<(Entity, &mut CommandoFx, &mut Transform, &mut Visibility)>,
 ) {
     let now = clock.now();
-    for (e, mut fx, mut tf, parent) in &mut q {
+    for (e, mut fx, mut tf, mut vis) in &mut q {
+        let root = ents.as_deref().and_then(|e| e.0.get(&fx.target)).and_then(|&root| roots.get(root).ok());
+        vis.set_if_neq(shown(root.map(|r| r.1)));
         match fx.fall.phase((now - fx.born).max(0.0) as f32, TICK_HZ as f32) {
             CommandoPhase::Stay => {}
             CommandoPhase::Fall { drop, pitch } => {
-                let left = match fx.left {
-                    Some(left) => left,
-                    None => {
-                        // Leaves the target where it is now, in world space.
-                        let world = parent.and_then(|p| parents.get(p.parent()).ok()).map_or(*tf, |g| g.mul_transform(*tf).compute_transform());
-                        // The target may be gone in the same frame, and this with it.
-                        commands.entity(e).try_remove::<ChildOf>();
-                        fx.left = Some(world);
-                        world
-                    }
-                };
-                let next = falling(left, drop, pitch);
-                if *tf != next {
-                    *tf = next;
-                }
+                let from = fx.left.unwrap_or_else(|| root.map_or(*tf, |(root, ..)| root.mul_transform(fx.on_target)));
+                fx.left = Some(from);
+                tf.set_if_neq(falling(from, drop, pitch));
             }
             CommandoPhase::Done => commands.entity(e).try_despawn(),
         }
@@ -134,6 +149,7 @@ impl Plugin for CommandoFallPlugin {
             Update,
             (spawn, update)
                 .chain()
+                .after(super::stock_shots::update_shots)
                 .in_set(GameSet::Interpolate)
                 .distributive_run_if(resource_exists::<SimLink>)
                 .distributive_run_if(resource_exists::<ContentRes>),
@@ -174,14 +190,57 @@ mod tests {
         assert!(((left.rotation * Vec3::NEG_Z).angle_between(f.rotation * Vec3::NEG_Z) - 0.5).abs() < 1e-4);
     }
 
-    /// Sweep M3: the team sits on the selection sphere toward the shooter, at world size on a scaled root.
+    /// A team whose flight was not drawn rests on the selection sphere toward the shooter, and its place on a scaled
+    /// root comes back at world size.
     #[test]
-    fn a_team_sits_on_the_target_toward_the_shooter() {
+    fn a_team_rests_on_the_target_toward_the_shooter() {
         let root = Transform::from_xyz(100.0, 0.0, 0.0).with_scale(Vec3::splat(2.0));
-        let local = on_target(&root, 30.0, Some(Vec3::new(100.0, 0.0, 500.0)));
-        let world = root.mul_transform(local);
-        assert!((world.translation - Vec3::new(100.0, 0.0, 30.0)).length() < 1e-3, "{world:?}");
-        assert!(world.scale.abs_diff_eq(Vec3::ONE, 1e-4));
-        assert!((world.rotation * Vec3::NEG_Z).abs_diff_eq(Vec3::NEG_Z, 1e-4));
+        let at = on_sphere(&root, 30.0, Some(Vec3::new(100.0, 0.0, 500.0)));
+        let world = root.mul_transform(relative(&root, &at));
+        for world in [at, world] {
+            assert!((world.translation - Vec3::new(100.0, 0.0, 30.0)).length() < 1e-3, "{world:?}");
+            assert!(world.scale.abs_diff_eq(Vec3::ONE, 1e-4));
+            assert!((world.rotation * Vec3::NEG_Z).abs_diff_eq(Vec3::NEG_Z, 1e-4));
+        }
+    }
+
+    /// The team rests in space while its target flies on, then falls from its place on the target; with the target gone
+    /// it falls from where it rests.
+    #[test]
+    fn a_team_rests_where_it_hit_and_falls_from_its_target() {
+        for gone in [false, true] {
+            let mut app = App::new();
+            app.init_resource::<AnimClock>().init_resource::<SimEntities>().add_systems(Update, update);
+            let target = EntityId(7);
+            let root = app.world_mut().spawn((Transform::from_xyz(0.0, 0.0, 0.0), Visibility::Inherited)).id();
+            app.world_mut().resource_mut::<SimEntities>().0.insert(target, root);
+            let at = facing(Vec3::new(0.0, 0.0, 20.0), Vec3::NEG_Z);
+            let born = app.world().resource::<AnimClock>().now();
+            let fall = |stay| CommandoFall { stay, fall: 1000.0, fall_rate: 10.0, rotation_rate: 0.0 };
+            let fx = CommandoFx { fall: fall(1000.0), target, on_target: relative(&Transform::IDENTITY, &at), born, left: None };
+            let team = app.world_mut().spawn((fx, at, Visibility::Inherited)).id();
+            let place = |app: &App| app.world().get::<Transform>(team).unwrap().translation;
+            app.world_mut().get_mut::<Transform>(root).unwrap().translation = Vec3::new(300.0, 0.0, 0.0);
+            app.update();
+            assert_eq!(place(&app), at.translation, "left behind by its target");
+            *app.world_mut().get_mut::<Visibility>(root).unwrap() = Visibility::Hidden;
+            app.update();
+            assert_eq!(app.world().get::<Visibility>(team), Some(&Visibility::Hidden), "hidden with its target");
+            *app.world_mut().get_mut::<Visibility>(root).unwrap() = Visibility::Inherited;
+            if gone {
+                app.world_mut().despawn(root);
+            }
+            app.world_mut().get_mut::<CommandoFx>(team).unwrap().fall = fall(0.0);
+            app.update();
+            let from = if gone { at.translation } else { at.translation + Vec3::X * 300.0 };
+            assert!((place(&app) - from).length() < 1e-3, "{gone}: {:?}", place(&app));
+            assert_eq!(app.world().get::<Visibility>(team), Some(&Visibility::Inherited));
+            // Once it falls, the target no longer moves it.
+            if let Some(mut tf) = app.world_mut().get_mut::<Transform>(root) {
+                tf.translation.x = 900.0;
+            }
+            app.update();
+            assert!((place(&app) - from).length() < 1e-3);
+        }
     }
 }

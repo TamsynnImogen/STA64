@@ -2401,8 +2401,8 @@ impl Sim {
         }
         let invalid_targets = crate::combat::invalid_target::InvalidTargets::from_rows(invalid_target_rows, |id| units.contains(id), |p| b.players.iter().any(|(q, _)| *q == p))
             .ok_or_else(|| corrupt("invalid-target marks out of order, empty, of an unknown entity or of no seat"))?;
-        if !enemy_of_all_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().has_fo_hook()) {
-            return Err(corrupt("enemy-of-all flags outside the Fleet Operations profiles"));
+        if !enemy_of_all_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+            return Err(corrupt("enemy-of-all flags outside the Armada II family"));
         }
         let enemy_of_all = crate::relations::EnemyOfAll::from_rows(enemy_of_all_rows, |id| units.contains(id))
             .ok_or_else(|| corrupt("enemy-of-all flags out of order, repeated or of an unknown entity"))?;

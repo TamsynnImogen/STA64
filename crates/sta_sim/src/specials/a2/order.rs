@@ -328,6 +328,7 @@ impl Sim {
             // Refused below: a kept order would draw a number on every try.
             && !caster.flags.contains(UnitFlags::IMMORTAL)
             && self.special_misses(db, &caster, w, target);
+        let inside = self.wormhole_transit.stuffed.len();
         if matches!(rule.effect, A2Effect::Stock(_))
             && let Some(accepted) = self.cast_stock(db, &caster, w, rule, slot,
                 nodes::Line { from: start.at(&caster), to: if missed_hole { Target::None } else { target } })
@@ -336,6 +337,9 @@ impl Sim {
                 if self.units.contains(id) {
                     self.charge_a2_special(db, &caster, def, w, slot, cooldown);
                 }
+                // A quantum singularity launches its ordnance at the gate it has just opened round its ship (read from
+                // the executable, static).
+                let target = self.wormhole_transit.stuffed.get(inside).map_or(target, |row| Target::Entity(row.gate));
                 self.events.push(SimEvent::Fired { shooter: id, weapon: w.key, hardpoint: mount as u8, target });
                 self.events.extend(node_of(target, start.node()));
             }

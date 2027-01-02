@@ -2641,10 +2641,10 @@ pub struct ShotLook {
 }
 
 /// A commando team after its hit (read from the executables, static; Armada I and the Armada II family alike): it
-/// stays on the target, moved with it, for `stayDuration` seconds, then falls for `fallDuration` seconds, `fallRate`
-/// world units per second straight down, its pitch turned by `rotationRate` radians once per game update (the
-/// original does not scale this step by the frame time), and is gone. A key the ordnance does not set is 0 here
-/// (INTERIM: the class takes its parent's value and the root value is not traced; Fleet Operations data sets none).
+/// rests where it hit for `stayDuration` seconds, then falls from its place on the target for `fallDuration` seconds,
+/// `fallRate` world units per second straight down, and is gone. While it falls, each game update adds `rotationRate`
+/// radians to its turn and pitches it by the whole turn so far, so it tumbles faster and faster; neither is scaled by
+/// the time step. A key the ordnance does not set is 0: the class it is built from is zeroed memory.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct CommandoFall {
     /// `stayDuration`, seconds.
@@ -2660,7 +2660,7 @@ pub struct CommandoFall {
 /// Where a commando team is a time after its hit.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CommandoPhase {
-    /// On its target, moved with it.
+    /// Where it hit.
     Stay,
     /// Falling: this far below where it left the target, its pitch turned this many radians.
     Fall { drop: f32, pitch: f32 },
@@ -2681,7 +2681,8 @@ impl CommandoFall {
             return CommandoPhase::Done;
         }
         let updates = (t * updates_per_second).floor();
-        CommandoPhase::Fall { drop: self.fall_rate * t, pitch: -self.rotation_rate * updates }
+        // The sum of every update's whole turn: 1 + 2 + ... + updates.
+        CommandoPhase::Fall { drop: self.fall_rate * t, pitch: -self.rotation_rate * updates * (updates + 1.0) / 2.0 }
     }
 }
 

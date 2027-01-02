@@ -18,6 +18,14 @@ pub(super) fn special_classes_have_looks(profile: Profile) -> bool {
     }
 }
 
+/// Whether a commando team in flight is its own model ([`super::COMMANDO_CLASS`]), not STA64's bolt.
+pub(super) fn a_commando_team_flies_as_its_model(profile: Profile) -> bool {
+    match profile {
+        Profile::Native => false, // ours
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true, // S
+    }
+}
+
 /// Whether `ignoreShield` keeps the energy-shield converter from raising its shield effect, and damage on shield
 /// inversion's ordnance makes the effect at its target the plain shield hit ([`super::ShieldBeam`]). Else the converter
 /// does not read the key and the damage plays no part.

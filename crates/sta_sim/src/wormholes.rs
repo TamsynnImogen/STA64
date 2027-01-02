@@ -11,7 +11,8 @@
 //! - **Partners (Armada II family).** A gate uses the partner pointer saved in
 //!   the map. With no pointers, exactly two labelled map gates pair in file
 //!   order. A gate with an explicit null or destroyed partner cannot transport
-//!   craft. A gate a script adds joins no pair.
+//!   craft. A gate a script adds joins no pair; a quantum singularity's is its own partner
+//!   ([`Sim::open_singularity`]).
 //! - **Partners (Armada I).** Each gate names the gate a craft entering it comes out of, kept in
 //!   [`links::WormholeLinks`] (#1480): a new gate pairs with the one left waiting (creation
 //!   order), a map file's partners are written over that, one way, and a script's
@@ -235,11 +236,28 @@ impl Sim {
     fn stuff_a2_wormhole(&mut self, gate: EntityId, craft: EntityId) -> bool {
         use crate::command::{Command, CommandKind, Order};
         if !self.is_live_a2_gate(gate) || self.wormhole_transit.in_transit(craft) { return false; }
-        let Some(ship) = self.units.get(craft).filter(|u| u.kind == crate::world::EntityKind::Craft
-            && !u.flags.contains(UnitFlags::DYING)) else { return false };
-        let origin = ship.pos;
+        if !self.units.get(craft).is_some_and(|u| u.kind == crate::world::EntityKind::Craft && !u.flags.contains(UnitFlags::DYING)) {
+            return false;
+        }
         self.apply(&Command { player: sta_core::PlayerId::SCRIPT, seq: 0, kind: CommandKind::Order(Order::Stop { units: vec![craft] }) });
+        self.stuff(gate, craft)
+    }
+
+    /// A quantum singularity's gate (read from the executable, static; the Armada II family): its own partner, open to
+    /// craft of no team only, with `craft` inside it on its way out. It closes behind the craft and goes then if its
+    /// class says so (`expireOnClose`), as every gate does.
+    pub(crate) fn open_singularity(&mut self, gate: EntityId, craft: EntityId) {
+        self.seed_a2_gate_links();
+        self.wormhole_links.track(gate);
+        self.wormhole_links.set_partner(gate, Some(gate));
+        self.wormhole_links.set_owner(gate, Some(crate::world::NEUTRAL));
+        self.stuff(gate, craft);
+    }
+
+    /// Takes `craft` off the map until `gate` is open and lets it out.
+    fn stuff(&mut self, gate: EntityId, craft: EntityId) -> bool {
         let Some(ship) = self.units.get_mut(craft) else { return false };
+        let origin = ship.pos;
         let off_map = Fixed::from_int(-10000);
         ship.pos = Vec3 { x: off_map, y: Fixed::ZERO, z: off_map };
         ship.target = None;

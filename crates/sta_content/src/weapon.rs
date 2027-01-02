@@ -2020,15 +2020,16 @@ mod look_tests {
         assert_eq!(look("photontorpedo", "stayDuration = 4\n").commando_fall, None);
     }
 
-    /// Sweep M3: the team stays, falls with its pitch stepped once per update, then is gone.
+    /// Sweep M3: the team stays, falls with its pitch stepped faster each update, then is gone.
     #[test]
     fn a_commando_team_stays_then_falls_then_is_gone() {
         use crate::def::{CommandoFall, CommandoPhase};
         let f = CommandoFall { stay: 2.0, fall: 3.0, fall_rate: 10.0, rotation_rate: 0.25 };
         assert_eq!(f.phase(1.9, 10.0), CommandoPhase::Stay);
-        assert_eq!(f.phase(3.0, 10.0), CommandoPhase::Fall { drop: 10.0, pitch: -2.5 });
-        // The pitch steps per update whatever the rate (no frame-time factor): twice the updates, twice the turn.
-        assert_eq!(f.phase(3.0, 20.0), CommandoPhase::Fall { drop: 10.0, pitch: -5.0 });
+        // Each update pitches it by the whole turn so far: 1 + 2 + ... + 10 steps in the first second of the fall.
+        assert_eq!(f.phase(3.0, 10.0), CommandoPhase::Fall { drop: 10.0, pitch: -0.25 * 55.0 });
+        // No frame-time factor: more updates a second turn it further.
+        assert_eq!(f.phase(3.0, 20.0), CommandoPhase::Fall { drop: 10.0, pitch: -0.25 * 210.0 });
         assert_eq!(f.phase(5.0, 10.0), CommandoPhase::Done);
         assert_eq!(CommandoFall::default().phase(0.0, 10.0), CommandoPhase::Done);
     }
