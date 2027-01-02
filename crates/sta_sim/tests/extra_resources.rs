@@ -44,7 +44,9 @@ fn setup(db: Arc<ContentDb>, mode: StartingResources) -> GameSetup {
     let mut map = MapDef::empty();
     map.objects.push(MapObject { odf: "yard".into(), owner: Some(0), pos: Vec3::ZERO,
         heading: (Fixed::ZERO, Fixed::ONE), label: None, initial: None });
-    GameSetup { content: db, seed: 13, map: Arc::new(map), options: GameOptions { starting_resources: mode, ..Default::default() },
+    let mut options = GameOptions::default();
+    options.starting_resources = mode;
+    GameSetup { content: db, seed: 13, map: Arc::new(map), options,
         players: vec![PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "pilot".into(), control: Control::Human }] }
 }
 
