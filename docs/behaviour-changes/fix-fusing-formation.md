@@ -1,4 +1,4 @@
-# PR #0000: Ships of a fusing weapon gather, close in and become one
+# PR #3056: Ships of a fusing weapon gather, close in and become one
 
 Evidence grade: read from the executable, static; the Fleet Operations hooks and Roots change none of it. Not measured in a running game. Armada I has no fusing weapon; Native follows the same rule.
 
