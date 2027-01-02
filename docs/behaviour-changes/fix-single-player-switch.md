@@ -1,4 +1,4 @@
-# PR #0: Main menu follows the Single Player switch
+# PR #3048: Main menu follows the Single Player switch
 
 Evidence grade: read from the executable, static (the hooks); the kept button places measured.
 
