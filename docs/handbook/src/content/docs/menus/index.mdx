@@ -76,6 +76,17 @@ panel where that game's form puts the column. Button art in your mod replaces
 the stock pills at those places. Which form you get follows your mod's
 profile (see [Profiles](../start/profiles/)).
 
+A Fleet Operations or Roots mod without single player missions can leave the
+Single Player button out. The other buttons keep their places under the stock
+look:
+
+```c title="RTS_CFG.h"
+int cfgSINGLE_PLAYER_ENABLED = 0;   // default 1: the button shows
+```
+
+Loading a saved game is then only offered by the in-match menu. Armada I and
+stock Armada II ignore the entry.
+
 Stock Armada I has no Instant Action on its main menu: as in the original it is
 the lowest big button of the Multiplayer screen, and Previous Menu of the game
 set-up leads back there.

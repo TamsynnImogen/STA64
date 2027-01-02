@@ -692,6 +692,47 @@ fn the_hook_switch_controls_visibility_and_the_selected_value_reaches_the_match(
     }
 }
 
+/// `cfgSINGLE_PLAYER_ENABLED = 0` leaves Single Player out of the main menu in the Fleet Operations profiles, with no
+/// button or focus stop left behind; the other buttons stay where they are.
+#[test]
+fn the_hook_switch_leaves_single_player_out_of_the_main_menu() {
+    use sta_assets::cfg_h::CfgH;
+    use sta_content::Profile::*;
+
+    for profile in [Sta1Classic, Sta2Classic, Fo3, FleetOps4, Fo4, Native] {
+        for layout in [ScreenLayout::Stock, ScreenLayout::Plain] {
+            // How many Single Player buttons the front page has, and where that slot and the next one stand.
+            let shown = |value: Option<i32>| {
+                let cfg = value.map(|v| CfgH::parse(&format!("int cfgSINGLE_PLAYER_ENABLED = {v};\n")));
+                let mut data = four_races();
+                data.content = warp_content(profile, None);
+                data.single_player = ScreenData::single_player_control(profile, cfg.as_ref());
+                let mut app = app_with(data, None, 1.0);
+                app.world_mut().resource_mut::<ScreensConfig>().layout = layout;
+                go(&mut app, Screen::Main);
+                let world = app.world_mut();
+                let single = world.query::<&Act>().iter(world).filter(|a| **a == Act::Goto(Screen::SinglePlayer)).count();
+                let slots: Vec<_> = placed(&mut app).into_iter()
+                    .filter(|(s, _)| matches!(s, Slot::MainSinglePlayer | Slot::MainInstantAction))
+                    .map(|(s, e)| (s, node_rect(&app, e)))
+                    .collect();
+                (single, slots)
+            };
+            let (on, slots_on) = shown(Some(1));
+            assert!(on > 0, "{profile:?} {layout:?}");
+            assert_eq!(shown(None), (on, slots_on.clone()), "{profile:?} {layout:?} absent");
+            let (off, slots_off) = shown(Some(0));
+            if matches!(profile, Fo3 | FleetOps4 | Fo4) {
+                assert_eq!(off, 0, "{profile:?} {layout:?}");
+                let kept: Vec<_> = slots_on.into_iter().filter(|(s, _)| *s != Slot::MainSinglePlayer).collect();
+                assert_eq!(slots_off, kept, "{profile:?} {layout:?} keeps the other places");
+            } else {
+                assert_eq!((off, slots_off), (on, slots_on), "{profile:?} {layout:?} ignores the entry");
+            }
+        }
+    }
+}
+
 /// Steps the map depth as the drawn control does: the button, or the slider one step to the right and
 /// from its right end to its left.
 fn next_depth(app: &mut App) {

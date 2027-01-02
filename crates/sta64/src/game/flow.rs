@@ -637,7 +637,8 @@ pub(crate) fn front_end_data(vfs: &sta_vfs::Vfs, catalogue: &mut Catalogue, inst
     let show_warp = ScreenData::warp_control(db.profile(), cfg.as_ref());
     let show_map_depth = ScreenData::map_depth_control(db.profile(), cfg.as_ref());
     let cinematic_window = crate::ui::hud::stock::has_cinematic_switch(vfs, db.profile(), &races);
-    Ok(FrontEndData { screens: ScreenData { content: db, races, colours, show_officer_limit, show_warp, show_map_depth, cinematic_window, maps, mods, base_name: install_root.and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned()), base_version }, scene, menu_music })
+    let single_player = ScreenData::single_player_control(db.profile(), cfg.as_ref());
+    Ok(FrontEndData { screens: ScreenData { content: db, races, colours, show_officer_limit, show_warp, show_map_depth, cinematic_window, single_player, maps, mods, base_name: install_root.and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned()), base_version }, scene, menu_music })
 }
 
 /// What a remount reads and writes beside the lists: the intro's switch and queue, and the diagnostics file.

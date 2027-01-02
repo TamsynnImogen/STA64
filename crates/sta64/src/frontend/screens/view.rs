@@ -225,8 +225,11 @@ fn content(theme: &Theme, fill: impl FnOnce(&mut ChildSpawner) + Send + Sync + '
 fn main_menu(ctx: &Ctx) -> impl Bundle {
     let t = ctx.theme.clone();
     let w = 440.0;
+    let single_player = ctx.data.single_player;
     content(ctx.theme, move |p| {
-        p.spawn((button(&t, &tr("Single player"), w), Act::Goto(Screen::SinglePlayer)));
+        if single_player {
+            p.spawn((button(&t, &tr("Single player"), w), Act::Goto(Screen::SinglePlayer)));
+        }
         p.spawn((button(&t, &tr("Instant action"), w), Act::Goto(Screen::Setup)));
         p.spawn((button(&t, &tr("Multiplayer"), w), Act::Goto(Screen::Multiplayer)));
         p.spawn((button(&t, &tr("Map editor"), w), Act::PickEditorMap));

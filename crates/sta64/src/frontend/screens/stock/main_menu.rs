@@ -606,6 +606,9 @@ pub(super) fn spawn(p: &mut Box_<'_>, ctx: &Ctx, b: Vec2) {
         if !ctx.stock_look() {
             rows.push((Slot::MainMods, label(ctx, cap(ctx, "mod_manager", "Mod manager")), Some(Act::PickMod)));
         }
+        if !ctx.data.single_player {
+            rows.retain(|(slot, ..)| *slot != Slot::MainSinglePlayer);
+        }
         for (slot, text, act) in rows {
             button(p, 26.0 * scale, slot, region(slot).px(b), text, act, ctx.theme.scalable_text, ShellButton::Main);
         }
@@ -614,6 +617,10 @@ pub(super) fn spawn(p: &mut Box_<'_>, ctx: &Ctx, b: Vec2) {
     form_order(&mut rows);
     let size = form.cap * pic.height() / CAP_PER_EM;
     for ((slot, text, act), r) in rows.into_iter().zip(form_rows(&form, pic)) {
+        // The other buttons keep their places; the top one stays empty (evidence: measured).
+        if slot == Slot::MainSinglePlayer && !ctx.data.single_player {
+            continue;
+        }
         button(p, size, slot, r, text, act, ctx.theme.scalable_text, form.art);
     }
 

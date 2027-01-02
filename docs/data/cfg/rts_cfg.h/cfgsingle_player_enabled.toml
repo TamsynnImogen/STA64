@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "cfgSINGLE_PLAYER_ENABLED"
+status = "yes"
+note = "Fleet Operations hook switch: 0 leaves the Single Player button out of the main menu, the other buttons keep their places; any other value or no entry keeps it (read from the hooks, static; places measured)."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
