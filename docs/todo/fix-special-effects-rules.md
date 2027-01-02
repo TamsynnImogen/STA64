@@ -9,3 +9,4 @@ Left over from the change of the same name.
 - [?] [A2] Repulsion wave: does the caster go with its usual dying phase and death ring, or at once?
 - [?] [A2] Flux wave with a `spinRate`: does a craft start a new spin each time its systems return under the wave?
 - [?] [A2] Flux wave with an enemy station in reach: does it end at once?
+- [?] Flux wave: in STA64's headless frames the growing wave itself is hard to see, only a red glow round the ship that fired it. Compare with the original on a bench (seen in frames; the original not measured).
