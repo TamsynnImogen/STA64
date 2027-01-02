@@ -3,8 +3,8 @@
 //! Armada I has no such weapon class; Native follows the same rule).
 //!
 //! - **Who.** An order's ships are split into groups that each satisfy the weapon's `multiReqClass#` rows
-//!   ([`groups`]). Each group is one fusion. STA64: a computer player's or a script's order to too few ships
-//!   takes the nearest others that are free ([`Sim::fuse_with_nearest`]).
+//!   ([`groups`]). Each group is one fusion. STA64: an order that names a single ship, as those
+//!   of computer players and scripts do, takes the nearest others that are free ([`Sim::fuse_with_nearest`]).
 //! - **Start.** The metal is paid, or the fusion is called off at once. [`SimEvent::FusionStarted`].
 //! - **Gathering**, for at most `disbandTime`. The ship on the formation's first place leads: it stays where it is
 //!   and faces as it does, the others fly to their places round it ([`offset`]). One is in place within its class's
@@ -328,7 +328,7 @@ impl Sim {
         let first = ready[0].id;
         let made = groups(db, rule.rows, ready);
         if made.is_empty() {
-            return Some((!player.is_player() || self.script_order || self.ai_seats.contains(&player)) && self.fuse_with_nearest(db, first, weapon));
+            return Some(units.len() == 1 && self.fuse_with_nearest(db, first, weapon));
         }
         let mut began = false;
         for group in made {
@@ -349,8 +349,8 @@ impl Sim {
             && self.a2_weapon_ready(db, u, def, weapon, cooldown, dip)
     }
 
-    /// STA64's: `id` fuses with the nearest free ships of its team that the rows still ask for. For computer
-    /// players and scripts, whose orders name one ship.
+    /// STA64's: `id` fuses with the nearest free ships of its team that the rows still ask for. For orders
+    /// that name one ship, as those of computer players and scripts do.
     pub(super) fn fuse_with_nearest(&mut self, db: &ContentDb, id: EntityId, weapon: &WeaponDef) -> bool {
         let Some(rule) = Rule::of(db, weapon) else { return false };
         let Some(caster) = self.units.get(id).filter(|u| self.free_to_fuse(u)) else { return false };

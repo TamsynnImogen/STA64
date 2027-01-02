@@ -6,7 +6,7 @@ Evidence grade: read from the executable, static; the Fleet Operations hooks and
 |---|---|---|---|---|
 | A fusing weapon without `saucerFormation` | Sta2Classic, Fo3, FleetOps4, Fo4, Native | The ships in reach became one at once | They gather at the corners of a cube `initialDistance` wide, close in to `finalDistance` at a fixed speed, then the ship is built | The original's fusing fleet |
 | A fusing weapon with `saucerFormation` | the same | The halves flew at each other and joined on contact; the weapon worked only with two classes of one ship each | The same gathering with one place ahead and above and one behind and below, for any rows | The key picks the formation only |
-| Who takes part | the same | The ship pressed and the nearest others | The selected ships, in as many groups as they make; the button is off while they are too few. An order of a computer player or a script to one ship still takes the nearest others | The groups are made from the selection |
+| Who takes part | the same | The ship pressed and the nearest others | The selected ships, in as many groups as they make; the button is off while they are too few. An order that names one ship, as computer players and scripts give it, still takes the nearest others | The groups are made from the selection |
 | `disbandTime` | the same | Not read | The fusion is called off when the ships have not gathered by then | |
 | Another order to one of the ships | the same | The halves drifted on and nothing happened until the time was over | Called off for all ships at once | |
 | `fusingMetalCost` | the same | Paid by a cube only | Paid by every fusing weapon at the start, given back when it is called off | |

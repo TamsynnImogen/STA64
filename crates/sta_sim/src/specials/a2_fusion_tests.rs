@@ -335,9 +335,9 @@ fn too_little_metal_or_too_few_ships_start_nothing() {
     assert_eq!(metal(&sim), n(50), "nothing is paid and nothing comes back");
 }
 
-/// A computer player's and a script's order names one ship; the nearest others that are free join it.
+/// An order of a computer player, a script or a bench scene names one ship; the nearest others that are free join it.
 #[test]
-fn a_computer_player_and_a_script_fuse_with_one_ship_named() {
+fn an_order_to_one_ship_takes_the_nearest_others() {
     let order_by = |sim: &mut Sim, player, ship| {
         sim.step(&[Command { player, seq: 0, kind: CommandKind::Order(Order::Special { units: vec![ship], slot: 0, target: Target::None }) }]);
     };
