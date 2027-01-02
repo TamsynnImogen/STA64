@@ -122,6 +122,29 @@ impl Sim {
         accepted
     }
 
+    fn available_mother(&self, db: &ContentDb, owner: PlayerId, id: EntityId) -> bool {
+        self.units.get(id).is_some_and(|u| {
+            u.hull[0] > Fixed::ZERO
+                && !self.dying.contains(id)
+                && self.infestation_same_team(owner, u.owner)
+                && db.unit(u.def).is_some_and(|d| d.breeder_mother)
+        })
+    }
+
+    fn nearest_mother(
+        &self,
+        db: &ContentDb,
+        owner: PlayerId,
+        at: Vec3,
+        exclude: EntityId,
+    ) -> Option<EntityId> {
+        self.units
+            .iter()
+            .filter(|u| u.id != exclude && self.available_mother(db, owner, u.id))
+            .min_by_key(|u| (distance(at, u.pos), u.id))
+            .map(|u| u.id)
+    }
+
     pub(crate) fn step_infestations(
         &mut self,
         db: &ContentDb,
@@ -182,6 +205,21 @@ impl Sim {
                 });
             }
             let Some(kind) = rule.larva else { continue };
+            let mother = self.nearest_mother(db, infection.owner, at, victim);
+            let right = crate::kinematics::attitude::body_offset(
+                unit,
+                Vec3 {
+                    x: rule.radius,
+                    ..Vec3::ZERO
+                },
+            );
+            let forward = crate::kinematics::attitude::body_offset(
+                unit,
+                Vec3 {
+                    z: rule.radius,
+                    ..Vec3::ZERO
+                },
+            );
             for n in 0..rule.count {
                 let mut pos = at;
                 if rule.count > 1 {
@@ -189,8 +227,9 @@ impl Sim {
                         * Fixed::from_int(i32::from(n))
                         / Fixed::from_int(i32::from(rule.count));
                     let (x, z) = crate::kinematics::attitude::cos_sin(angle);
-                    pos.x = pos.x + rule.radius * x;
-                    pos.z = pos.z + rule.radius * z;
+                    pos.x = at.x + right.x * x + forward.x * z;
+                    pos.y = at.y + right.y * x + forward.y * z;
+                    pos.z = at.z + right.z * x + forward.z * z;
                 }
                 if let Some(id) = self.spawn_def(kind, infection.owner, pos, heading) {
                     self.infestations.larvae.insert(
@@ -198,7 +237,7 @@ impl Sim {
                         Route {
                             owner: infection.owner,
                             next: self.clock,
-                            mother: None,
+                            mother,
                         },
                     );
                 }
@@ -211,32 +250,22 @@ impl Sim {
                 continue;
             };
             if route.next <= self.clock {
-                let mom = self
-                    .units
-                    .iter()
-                    .filter(|u| {
-                        u.id != larva
-                            && u.hull[0] > Fixed::ZERO
-                            && !self.dying.contains(u.id)
-                            && self.infestation_same_team(route.owner, u.owner)
-                            && db.unit(u.def).is_some_and(|d| d.breeder_mother)
-                    })
-                    .min_by_key(|u| (distance(unit.pos, u.pos), u.id))
-                    .map(|u| (u.id, u.pos));
-                if let Some((_, at)) = mom {
+                route.mother = route
+                    .mother
+                    .filter(|&id| self.available_mother(db, route.owner, id))
+                    .or_else(|| self.nearest_mother(db, route.owner, unit.pos, larva));
+                if let Some(mother) = route.mother.and_then(|id| self.units.get(id)) {
+                    let at = mother.pos;
+                    let arrival = Fixed::from_int(40).to_bits() as u128;
+                    if distance(unit.pos, at) <= arrival * arrival {
+                        continue;
+                    }
                     self.apply_command(&Command {
                         player: route.owner,
                         seq: 0,
                         kind: CommandKind::Order(Order::move_to(vec![larva], at, false)),
                     });
-                } else if route.mother.is_some() {
-                    self.apply_command(&Command {
-                        player: route.owner,
-                        seq: 0,
-                        kind: CommandKind::Order(Order::Stop { units: vec![larva] }),
-                    });
                 }
-                route.mother = mom.map(|m| m.0);
                 route.next = self.clock.saturating_add(u64::from(TICK_HZ));
             }
             self.infestations.larvae.insert(larva, route);
