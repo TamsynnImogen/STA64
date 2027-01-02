@@ -1349,9 +1349,9 @@ fn roots_campaign_cards_are_clear_whole_picture_click_areas_with_the_name_centre
         assert_eq!(cards.len(), 4, "{name}");
         for (slot, rect, text, clickable, background, _centred) in cards {
             let Slot::Card(i) = slot else { unreachable!() };
-            let local = stock_region(slot).px(pic.size());
-            let want = Rect::from_corners(pic.min + local.min, pic.min + local.max);
-            assert!((rect.min - want.min).length() < 0.01 && (rect.max - want.max).length() < 0.01, "{name}: card {i} covers its 4:3 tile");
+            let game = crate::frontend::screens::stock::campaign_art::CardGame::Roots;
+            let want = game.place(pic, game.card(i));
+            assert!((rect.min - want.min).length() < 0.01 && (rect.max - want.max).length() < 0.01, "{name}: card {i} covers the engine's card rectangle");
             assert_eq!(background, Color::NONE, "{name}: card {i} draws no button");
             assert!(text.is_empty(), "{name}: card {i} draws no text over its tile artwork");
             assert_eq!(clickable, i < 2, "{name}: card {i}: open cards click, locked ones stay off");
@@ -1387,6 +1387,46 @@ fn roots_campaign_cards_are_clear_whole_picture_click_areas_with_the_name_centre
 }
 
 #[test]
+fn roots_draws_the_campaign_cards_over_its_picture_and_keeps_them_behind_its_own_list() {
+    use crate::frontend::screens::stock::campaign_art::{CampaignCardArt, CardGame};
+    use crate::frontend::shell_art::{A2SingleOverlay, A2_SP_CARD2_LOCKED, A2_SP_CARD3_LOCKED};
+    let dir = authored_mount_for("roots-cards", true, "fleetops");
+    // Invented gray pictures for the two campaigns that can be locked, smaller than a card.
+    for stem in [A2_SP_CARD2_LOCKED, A2_SP_CARD3_LOCKED] {
+        let file = dir.join(format!("{stem}.png"));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        image::RgbaImage::from_pixel(48, 32, image::Rgba([90, 90, 90, 255])).save(file).unwrap();
+    }
+    let mut cs = fixture(true, None);
+    cs.campaign = Some("federation".into());
+    let mut app = art_app(&dir, false, cs, (1600, 1200));
+    let mut data = ScreenData::fake();
+    data.content = Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Fo4).build().unwrap());
+    app.insert_resource(data);
+    for screen in [Screen::SinglePlayer, Screen::Missions] {
+        go(&mut app, screen);
+        app.update();
+        let mut cards: Vec<(usize, &'static str, bool, Val)> = app
+            .world_mut()
+            .query::<(&CampaignCardArt, &A2SingleOverlay, Has<ImageNode>, &Node)>()
+            .iter(app.world())
+            .map(|(c, o, drawn, n)| (c.0, o.0, drawn, n.width))
+            .collect();
+        cards.sort_unstable_by_key(|c| c.0);
+        assert_eq!(cards.len(), 4, "{screen:?}: {cards:?}");
+        let pic = crate::frontend::screens::stock::layout::art_box(fit_box(Vec2::new(1600.0, 1200.0)));
+        let width = Val::Px(48.0 * (pic.x / CardGame::Roots.canvas().x));
+        for (i, stem) in [(2, A2_SP_CARD2_LOCKED), (3, A2_SP_CARD3_LOCKED)] {
+            assert_eq!(cards[i], (i, stem, true, width), "{screen:?}: the locked card's picture, at its own size");
+        }
+    }
+    let fo = layout::FO_MISSION_PANEL.px(crate::frontend::screens::stock::layout::art_box(fit_box(Vec2::new(1600.0, 1200.0))));
+    let node = app.world_mut().query_filtered::<&Node, With<crate::frontend::shell_art::MissionSelectBackdrop>>().single(app.world()).unwrap().clone();
+    assert_eq!((node.left, node.top), (Val::Px(fo.min.x), Val::Px(fo.min.y)), "the list window stays Roots' own");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn the_stock_armada_ii_mission_list_keeps_every_campaign_card_behind_it_and_stands_where_the_original_puts_it() {
     use crate::frontend::screens::stock::campaign_art::{CampaignCardArt, CardGame};
     use crate::frontend::shell_art::{A2SingleOverlay, MissionSelectBackdrop, ShellIdleBik};
@@ -1403,7 +1443,7 @@ fn the_stock_armada_ii_mission_list_keeps_every_campaign_card_behind_it_and_stan
         d.content = Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap());
         d
     };
-    app.insert_resource(of(sta_content::Profile::Fo4));
+    app.insert_resource(of(sta_content::Profile::Fo3));
     go(&mut app, Screen::Missions);
     assert_eq!(app.world_mut().query::<&CampaignCardArt>().iter(app.world()).count(), 0, "a Fleet Operations game draws no stock cards");
     let fo = layout::FO_MISSION_PANEL.px(crate::frontend::screens::stock::layout::art_box(fit_box(Vec2::new(1600.0, 1200.0))));

@@ -99,8 +99,20 @@ mod of one of these games that replaces them gets its own:
 - Armada II's main menu plays the flare movie across the logo now and then; a
   mod without that movie gets none.
 
-Mods of Fleet Operations and Roots keep their own Single Player screen and
-list, also when they choose the Armada II look.
+Roots draws the same layer as Armada II, from the same paths, on a screen of
+1200x900: a card is 480x330, and the gray pictures are for the locked third and
+fourth campaign. Its own backdrop paints all four cards and its own movies are
+blank, so the layer shows what your mod brings; ship all the pictures of
+a card you change. The mission list stays Roots' own window. A campaign past the
+fourth has no card: it takes the pointer in the middle of the screen, where the
+centre picture is drawn.
+
+The installed Roots game puts a campaign list window (`mission_selector.ini`)
+over this screen. STA64 reads that file's campaigns and missions and does not
+have the window.
+
+Mods of Fleet Operations 3 and 4 keep their own Single Player screen and list,
+also when they choose the Armada II look.
 
 STA64 draws the mod's name as a title only when the mount has no main menu
 picture, or under the native (LCARS-style) look, which has no picture.

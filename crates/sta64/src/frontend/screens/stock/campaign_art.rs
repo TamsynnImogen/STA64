@@ -1,4 +1,4 @@
-//! The pictures of the stock Single Player screen's campaign cards, for the two games whose
+//! The pictures of the stock Single Player screen's campaign cards, for the games whose
 //! executable draws them from separate files over the backdrop.
 //!
 //! Both originals keep this screen on the display while the mission list is open: the list is a
@@ -25,6 +25,10 @@ pub(crate) enum CardGame {
     /// Four campaigns on an 800x600 canvas; a normal and a glow movie each, and a gray picture
     /// for each of the two that can be locked.
     Armada2,
+    /// Roots: Armada II's four cards, files and rules, on a canvas one and a half times the
+    /// size (the sizes of its own files; read from data). Its stock backdrop paints all four
+    /// cards and its stock movies are blank placeholders, so the layer shows what a mod brings.
+    Roots,
 }
 
 /// What a card shows.
@@ -47,9 +51,10 @@ impl CardGame {
             // Armada I's shell is drawn under every look.
             Profile::Sta1Classic => Some(CardGame::Armada1),
             Profile::Sta2Classic => stock_look.then_some(CardGame::Armada2),
-            // Their Single Player pictures carry the cards, or the game has none: a mod of
+            Profile::Fo4 => stock_look.then_some(CardGame::Roots),
+            // Fleet Operations 3 and 4: not looked at. Native has no stock screen. A mod of
             // theirs that chooses the Armada II look keeps its own screen.
-            Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 | Profile::Native => None,
+            Profile::Fo3 | Profile::FleetOps4 | Profile::Native => None,
         }
     }
 
@@ -58,13 +63,14 @@ impl CardGame {
         match self {
             CardGame::Armada1 => Vec2::new(640.0, 480.0),
             CardGame::Armada2 => Vec2::new(800.0, 600.0),
+            CardGame::Roots => Vec2::new(1200.0, 900.0),
         }
     }
 
     pub(crate) fn cards(self) -> usize {
         match self {
             CardGame::Armada1 => 5,
-            CardGame::Armada2 => 4,
+            CardGame::Armada2 | CardGame::Roots => 4,
         }
     }
 
@@ -79,19 +85,34 @@ impl CardGame {
                 3 => (360.0, 250.0, 280.0, 190.0),
                 _ => (280.0, 130.0, 80.0, 220.0),
             },
-            CardGame::Armada2 => {
+            CardGame::Armada2 | CardGame::Roots => {
                 let r = super::layout::A2_CARDS[i.min(3)];
                 (r.x, r.y, r.w, r.h)
             }
         };
-        Rect::new(x, y, x + w, y + h)
+        let s = if self == CardGame::Roots { 1.5 } else { 1.0 };
+        Rect::new(x * s, y * s, (x + w) * s, (y + h) * s)
+    }
+
+    /// Where campaign `i` of `n` takes the pointer: its card. Roots has no card for a campaign
+    /// past the fourth; those share the centre panel between the cards, so that a catalogue
+    /// with more campaigns can still reach them (STA64's choice; the installed game lists them
+    /// in a window STA64 does not have).
+    pub(crate) fn spot(self, i: usize, n: usize) -> Rect {
+        if self != CardGame::Roots || i < 4 {
+            return self.card(i);
+        }
+        // The panel, less the sliver that would reach into the lower cards.
+        let h = 163.5 / n.saturating_sub(4).max(1) as f32;
+        let y = 361.5 + h * (i - 4) as f32;
+        Rect::new(484.5, y, 709.5, y + h)
     }
 
     /// The movie a card plays while nothing points at it.
     fn idle(self, i: usize) -> &'static str {
         match self {
             CardGame::Armada1 => [art::A1_SP_FED_IDLE, art::A1_SP_KLING_IDLE, art::A1_SP_ROM_IDLE, art::A1_SP_BORG_IDLE, art::A1_SP_OMEGA_IDLE][i.min(4)],
-            CardGame::Armada2 => [art::A2_SP_CARD0_OPEN, art::A2_SP_CARD1_OPEN, art::A2_SP_CARD2_OPEN, art::A2_SP_CARD3_OPEN][i.min(3)],
+            CardGame::Armada2 | CardGame::Roots => [art::A2_SP_CARD0_OPEN, art::A2_SP_CARD1_OPEN, art::A2_SP_CARD2_OPEN, art::A2_SP_CARD3_OPEN][i.min(3)],
         }
     }
 
@@ -99,7 +120,7 @@ impl CardGame {
     pub(crate) fn hover(self, i: usize) -> &'static str {
         match self {
             CardGame::Armada1 => [art::A1_SP_FED_HOVER, art::A1_SP_KLING_HOVER, art::A1_SP_ROM_HOVER, art::A1_SP_BORG_HOVER, art::A1_SP_OMEGA_HOVER][i.min(4)],
-            CardGame::Armada2 => [art::A2_SP_CARD0_HOVER_BIK, art::A2_SP_CARD1_HOVER_BIK, art::A2_SP_CARD2_HOVER_BIK, art::A2_SP_CARD3_HOVER_BIK][i.min(3)],
+            CardGame::Armada2 | CardGame::Roots => [art::A2_SP_CARD0_HOVER_BIK, art::A2_SP_CARD1_HOVER_BIK, art::A2_SP_CARD2_HOVER_BIK, art::A2_SP_CARD3_HOVER_BIK][i.min(3)],
         }
     }
 
@@ -109,11 +130,13 @@ impl CardGame {
     ///   open, and draws nothing for the fifth until it is. Executable, static.
     /// - Armada II plays the movie of an open campaign and draws the gray picture of a locked
     ///   third or fourth one; it has no locked state for the first two. Executable, static.
+    /// - Roots keeps that screen of Armada II's (the same files at its own sizes). Read from
+    ///   data, not seen: the installed game puts a campaign list over it.
     pub(crate) fn picture(self, i: usize, open: bool) -> CardPicture {
         match self {
             CardGame::Armada1 if i < 4 || open => CardPicture::Movie(self.idle(i)),
             CardGame::Armada1 => CardPicture::None,
-            CardGame::Armada2 => match (i, open) {
+            CardGame::Armada2 | CardGame::Roots => match (i, open) {
                 (2, false) => CardPicture::Still(art::A2_SP_CARD2_LOCKED),
                 (3, false) => CardPicture::Still(art::A2_SP_CARD3_LOCKED),
                 _ => CardPicture::Movie(self.idle(i)),
@@ -208,20 +231,40 @@ mod tests {
     }
 
     #[test]
-    fn only_the_two_stock_games_draw_cards_and_armada_two_only_under_the_stock_look() {
+    fn cards_are_drawn_for_both_stock_games_and_roots_and_the_latter_two_only_under_the_stock_look() {
         use sta_content::Profile::*;
         assert_eq!(CardGame::of(Sta1Classic, true), Some(CardGame::Armada1));
         assert_eq!(CardGame::of(Sta1Classic, false), Some(CardGame::Armada1));
         assert_eq!(CardGame::of(Sta2Classic, true), Some(CardGame::Armada2));
         assert_eq!(CardGame::of(Sta2Classic, false), None);
-        for profile in [Fo3, FleetOps4, Fo4, Native] {
+        assert_eq!(CardGame::of(Fo4, true), Some(CardGame::Roots));
+        assert_eq!(CardGame::of(Fo4, false), None);
+        for profile in [Fo3, FleetOps4, Native] {
             assert_eq!(CardGame::of(profile, true), None, "{profile:?}: also when its mod chooses the Armada II look");
         }
     }
 
     #[test]
+    fn roots_cards_are_armada_twos_at_one_and_a_half_times_the_size_and_extra_campaigns_overlap_none() {
+        let (a2, roots) = (CardGame::Armada2, CardGame::Roots);
+        for i in 0..4 {
+            assert_eq!(roots.card(i).size(), a2.card(i).size() * 1.5);
+            assert_eq!(roots.card(i).min / roots.canvas(), a2.card(i).min / a2.canvas());
+        }
+        for n in [5, 7] {
+            let spots: Vec<Rect> = (0..n).map(|i| roots.spot(i, n)).collect();
+            for (i, a) in spots.iter().enumerate() {
+                for b in &spots[..i] {
+                    let both = a.intersect(*b);
+                    assert!(both.width() <= 0.0 || both.height() <= 0.0, "{n} campaigns: {a:?} {b:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn cards_scale_with_the_picture_and_stay_inside_it() {
-        for g in [CardGame::Armada1, CardGame::Armada2] {
+        for g in [CardGame::Armada1, CardGame::Armada2, CardGame::Roots] {
             let pic = Rect::new(240.0, 0.0, 1680.0, 1080.0);
             for i in 0..g.cards() {
                 let r = g.place(pic, g.card(i));
