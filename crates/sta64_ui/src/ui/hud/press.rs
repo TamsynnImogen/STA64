@@ -54,33 +54,6 @@ fn build_hotkey_act(
         .flatten()
 }
 
-/// The palette's menus whose controls of the input map were pressed (Armada II family, `toggle_<menu>`; lookup names,
-/// read from the executable, static): the same key opens the menu and goes back. Only a menu whose button the
-/// palette's first page shows opens.
-fn menu_keys<'a>(
-    stock: Option<&'a stock::StockState>,
-    feed: &'a HudFeed,
-    page: Page,
-    bindings: &'a crate::shared::keys::KeyBindings,
-    keys: &'a ButtonInput<KeyCode>,
-    mouse: &'a ButtonInput<MouseButton>,
-    doubles: &'a crate::input::input_map::DoubleClicks,
-) -> impl Iterator<Item = Act> + 'a {
-    let map = stock.zip(stock::toggles::input_map(stock));
-    map.into_iter().flat_map(move |(stock, map)| {
-        let profile = crate::input::rules::profile_of(feed.content.as_deref());
-        let pressed = move |label: &str| map.control(label).is_some_and(|control| control.pressed_chords(keys, mouse, doubles)
-            .any(|chord| !crate::input::input_map::plain_keys(chord).any(|key| bindings.player_gave(key, profile, keys))));
-        let menus = ["orders", "ai", "trade"].into_iter().filter(move |name| pressed(&format!("toggle_{name}")))
-            .filter_map(|name| stock.native.menu_id(name)).map(|id| (Act::OpenNativeMenu(id), Page::Native(id)));
-        let formations = pressed("toggle_formations").then_some((Act::OpenFormations, Page::Formations));
-        menus.chain(formations).filter_map(move |(open, to)| {
-            if page == to { return Some(Act::Back); }
-            stock::palette::buttons(feed, Page::Top, &stock.native).iter().any(|b| b.act == open && b.look == model::Look::Ready).then_some(open)
-        })
-    })
-}
-
 /// Presses: grid cells and group tiles.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)] // group related resources within Bevy's parameter limit
 pub(super) fn press(
@@ -329,7 +302,7 @@ pub(super) fn press(
             let given = stock::a1::keys::given(pressed.iter().map(|(_, act, _)| act), stop, shown);
             pressed.retain(|(_, act, _)| given.contains(act));
         }
-        pressed.extend(menu_keys(stock.as_deref(), &feed, state.page, bindings, keys, mouse.as_deref().unwrap_or(&no_mouse), doubles)
+        pressed.extend(stock::toggles::menu_keys(stock.as_deref(), &feed, state.page, bindings, keys, mouse.as_deref().unwrap_or(&no_mouse), doubles)
             .map(|act| (None, act, stock::toggles::Fire::Press)));
         // Every command the key names is tried, as a press of its button; the selection decides which take.
         let mut gave = false;

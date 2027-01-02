@@ -76,6 +76,7 @@ pub(super) fn controls_of(map: &InputMap) -> SpecialControls {
 
 /// Keep [`SpecialControls`] to the loaded palette's input map: its special-weapon controls in the Armada II family,
 /// none elsewhere; the map's layer of the key bindings (`input::map_keys`) in every game; [`StopControls`] and [`OrderControls`] to the controls of its stop and other order commands.
+#[allow(clippy::type_complexity)] // the parameters of a system
 pub(super) fn sync_controls(
     stock: Option<Res<super::stock::StockState>>,
     controls: Option<ResMut<SpecialControls>>,

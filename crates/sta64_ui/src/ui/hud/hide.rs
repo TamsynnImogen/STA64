@@ -49,11 +49,13 @@ pub(super) fn apply(
 mod tests {
     use super::*;
 
+    type Panels = Or<(With<HudRoot>, With<RadarRoot>)>;
+
     #[test]
     fn each_step_takes_its_parts_and_a_picture_takes_all_for_one_frame() {
         let mut app = App::new();
         app.init_resource::<HudHidden>().init_resource::<HideForPicture>()
-            .add_systems(Update, |mut q: Query<&mut Visibility, Or<(With<HudRoot>, With<RadarRoot>)>>| q.iter_mut().for_each(|mut v| *v = Visibility::Inherited))
+            .add_systems(Update, |mut q: Query<&mut Visibility, Panels>| q.iter_mut().for_each(|mut v| *v = Visibility::Inherited))
             .add_systems(PostUpdate, apply);
         let over = RelativeCursorPosition { cursor_over: true, normalized: Some(Vec2::ZERO) };
         let hud = app.world_mut().spawn((HudRoot, Visibility::Inherited)).id();

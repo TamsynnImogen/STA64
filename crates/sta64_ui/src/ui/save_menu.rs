@@ -840,7 +840,7 @@ fn clicks(
 /// The quick-save key: a new save of the running match under the name of the day's time, without the screen. What
 /// may be saved is the save path's own rule (no online match, no replay), and its answer becomes a line on screen
 /// (Armada II family; read from the executable, static).
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn quick_save(
     keys: Option<Res<ButtonInput<KeyCode>>>,
     bindings: Option<Res<crate::shared::keys::KeyBindings>>,

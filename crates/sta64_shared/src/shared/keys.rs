@@ -233,7 +233,7 @@ impl KeyBindings {
         !blocked_by_modifier
             && keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) == needs_shift(action, profile)
             && !keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::AltLeft, KeyCode::AltRight, KeyCode::SuperLeft, KeyCode::SuperRight])
-            && self.game_keys(action, profile).iter().any(|key| keys.just_pressed(*key))
+            && self.game_keys(action, profile).iter().any(|key| keys.just_pressed(*key) && (self.rebound(action) || !self.file_gives(*key)))
     }
 
     /// Check the effective bindings in each profile because settings are shared across installs.

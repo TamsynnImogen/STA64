@@ -169,6 +169,33 @@ pub(in crate::ui::hud) fn hotkey_acts<'a>(state: Option<&'a StockState>, binding
     }).collect())
 }
 
+/// The palette's menus whose controls of the input map were pressed (Armada II family, `toggle_<menu>`; lookup names,
+/// read from the executable, static): the same key opens the menu and goes back. Only a menu whose button the
+/// palette's first page shows opens.
+pub(in crate::ui::hud) fn menu_keys<'a>(
+    stock: Option<&'a StockState>,
+    feed: &'a HudFeed,
+    page: Page,
+    bindings: &'a KeyBindings,
+    keys: &'a ButtonInput<KeyCode>,
+    mouse: &'a ButtonInput<MouseButton>,
+    doubles: &'a DoubleClicks,
+) -> impl Iterator<Item = Act> + 'a {
+    let map = stock.zip(input_map(stock));
+    map.into_iter().flat_map(move |(stock, map)| {
+        let profile = crate::input::rules::profile_of(feed.content.as_deref());
+        let pressed = move |label: &str| map.control(label).is_some_and(|control| control.pressed_chords(keys, mouse, doubles)
+            .any(|chord| !crate::input::input_map::plain_keys(chord).any(|key| bindings.player_gave(key, profile, keys))));
+        let menus = ["orders", "ai", "trade"].into_iter().filter(move |name| pressed(&format!("toggle_{name}")))
+            .filter_map(|name| stock.native.menu_id(name)).map(|id| (Act::OpenNativeMenu(id), Page::Native(id)));
+        let formations = pressed("toggle_formations").then_some((Act::OpenFormations, Page::Formations));
+        menus.chain(formations).filter_map(move |(open, to)| {
+            if page == to { return Some(Act::Back); }
+            super::palette::buttons(feed, Page::Top, &stock.native).iter().any(|b| b.act == open && b.look == crate::ui::hud::model::Look::Ready).then_some(open)
+        })
+    })
+}
+
 /// Whether `page` is a menu of the palette, which a command can close. STA64's own pages (diplomacy, the vessel log, a
 /// yard's modules) are none.
 pub(in crate::ui::hud) fn palette_menu(page: Page) -> bool {

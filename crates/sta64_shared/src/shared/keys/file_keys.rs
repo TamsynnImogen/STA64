@@ -160,6 +160,12 @@ impl KeyBindings {
         Some(self.chords(action)?.any(|chord| chord.holds(keys)))
     }
 
+    /// Whether the map gives `key` alone to an action: a default key of an action the map does not name gives way.
+    pub(super) fn file_gives(&self, key: KeyCode) -> bool {
+        self.file.as_ref().is_some_and(|file| file.actions.keys()
+            .any(|&action| self.chords(action).is_some_and(|mut chords| chords.any(|chord| chord.kind() == 1 && chord.plain().any(|k| k == key)))))
+    }
+
     /// The keys that give `action` in a match, without their modifiers: the map's, else [`Self::game_keys`].
     pub fn effective_keys(&self, action: Action, profile: Profile) -> Vec<KeyCode> {
         self.chords(action).map_or_else(|| self.game_keys(action, profile).to_vec(), |chords| chords.flat_map(KeyChord::plain).collect())
@@ -237,6 +243,20 @@ mod tests {
         bindings.set_file_keys(None);
         bindings.reset(Action::SelectType);
         assert!(fires(&bindings, KeyY));
+    }
+
+    /// A default key the map gives to something else is the map's, unless the player chose that key.
+    #[test]
+    fn a_default_gives_way_to_the_maps_use_of_its_key() {
+        let mut bindings = with(|f| {
+            f.give(Action::SelectAll, vec![chord(&[&[KeyY]], &[])]);
+            f.give(Action::QuickSave, vec![chord(&[&[BracketLeft], &CONTROL], &[])]);
+        });
+        let fires = |b: &KeyBindings, action, key| b.game_just_pressed(action, Profile::Fo4, &held(&[key]));
+        assert!(fires(&bindings, Action::SelectAll, KeyY) && !fires(&bindings, Action::SelectType, KeyY));
+        assert!(fires(&bindings, Action::SelectNextShip, BracketLeft), "the map's chord there needs Control");
+        bindings.rebind(Action::SelectAll, KeyL);
+        assert!(fires(&bindings, Action::SelectType, KeyY));
     }
 
     #[test]

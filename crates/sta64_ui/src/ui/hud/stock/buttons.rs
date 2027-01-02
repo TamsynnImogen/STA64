@@ -31,7 +31,6 @@
 //! ([`solid`]). A group at the window's edge is a declared anchor (ADR 0008 H5), not built.
 
 use bevy::prelude::*;
-use sta_sim::view::UnitFlags;
 
 use super::layout::StockLayout;
 use crate::ui::hud::layout::R;
