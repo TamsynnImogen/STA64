@@ -3084,8 +3084,9 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
         denied.list("races", db.gift_denied.iter().map(|(race, mask)| format!("{}:{mask}", quoted(race))));
         out.push(DigestEntry::new("race:fleet-ops-gifts", denied.finish()));
     }
-    if era == ContentEra::Current { out.extend(db.owner_variants.digest()); }
     if era == ContentEra::Current {
+        out.extend(db.owner_variants.digest());
+        out.extend(db.infestation_digest());
         for (&key, chain) in &db.rank_families {
             let mut family = Canon::new();
             family.list("levels", chain.iter().map(|&level| quoted(db.name(level).expect("validated rank"))));

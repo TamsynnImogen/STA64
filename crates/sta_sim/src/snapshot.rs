@@ -2108,6 +2108,10 @@ impl Sim {
             }
             None => (Vec::new(), rest),
         };
+        let (infestations, rest): (crate::infestation::Infestations, _) = match rest.strip_prefix(b"INFS").filter(|_| format > PRE_DEV_FORMAT) {
+            Some(bytes) => postcard::take_from_bytes(bytes).map_err(corrupt_postcard)?,
+            None => (Default::default(), rest),
+        };
         let tumbles: Vec<(EntityId, crate::kinematics::tumble::Tumble)> = if let Some(data) = rest.strip_prefix(b"SPIN").filter(|_| format > PRE_DEV_FORMAT) {
             let (rows, tail): (Vec<(EntityId, crate::kinematics::tumble::Tumble)>, _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
             if !tail.is_empty() || rows.is_empty() || rows.windows(2).any(|r| r[0].0 >= r[1].0) || rows.iter().any(|r| !r.1.valid()) {
@@ -2504,6 +2508,7 @@ impl Sim {
             units.get(id).is_some_and(|u| u.kind == crate::world::EntityKind::Craft)
                 && b.players.iter().any(|(p, _)| *p == flight.owner)
         }).ok_or_else(|| corrupt("replacement results warping in out of order, repeated, of an unknown craft or of no seat"))?;
+        if !infestations.valid(&units, content.as_deref()) { return Err(corrupt("infestation state")); }
         let mut ranks = crate::ranks::RankProgress::restore(rank_rows, &units, content.as_deref())
             .ok_or_else(|| corrupt("Fleet Operations experience"))?;
         ranks.collective.extend(collective);
