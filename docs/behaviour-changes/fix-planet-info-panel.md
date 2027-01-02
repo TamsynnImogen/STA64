@@ -1,4 +1,4 @@
-# PR #0: Only shipyards and starbases use the builder info panel
+# PR #3051: Only shipyards and starbases use the builder info panel
 
 Evidence grade: read from the executable and the hooks, static; also measured with the Roots rules for the objects that keep the single places (planet, research station, trading station, construction ship). The yards' builder places are read, not measured.
 
