@@ -47,6 +47,9 @@ RULE_KINDS = {"aip": (".aip",), "techtree": (".tt", ".xml"), "events": ("events.
               "input": ("Input.map",), "gui": ("gui_*.cfg",)}
 SCAN = DATA / "odf_scan.csv"
 GENERATED = DATA / "generated"
+# Map, sound and text records (docs/data/README.md), same shape as the statements above.
+RULE_KINDS.update({"maps": (".bzn", ".mdf", "preview picture"), "sounds": ("sound files", "audio.odf"),
+                   "texts": ("string table", "label.map", "objectives")})
 
 PROFILES = ("A1", "A2", "FO3", "FO4", "Roots")
 FO_BUILDS = ("FO3", "FO4", "Roots")

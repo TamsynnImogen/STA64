@@ -1,0 +1,6 @@
+file = ".bzn"
+entry = "header.MPDMinExtent"
+status = "yes"
+note = "With MPDSize: the playable volume."
+ignored = ["A1"]
+verified = { A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

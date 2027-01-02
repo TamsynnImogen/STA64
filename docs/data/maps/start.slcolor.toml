@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "start.SLColor"
+status = "no"
+note = "Team colour of a start place; not read."
+ignored = ["A1"]

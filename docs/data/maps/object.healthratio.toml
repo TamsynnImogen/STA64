@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "object.healthRatio"
+status = { A1 = "yes", A2 = "no", FO3 = "no", FO4 = "no", Roots = "no" }
+note = "Health a placed craft or station starts with (with maxHealth): applied for Armada I only. Whether installed Armada II line maps differ from full health was not checked."
+verified = { A1 = "bench" }

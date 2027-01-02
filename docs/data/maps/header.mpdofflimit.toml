@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "header.MPDOffLimit"
+status = "no"
+note = "Officer limit setting of the map; not read."
+ignored = ["A1"]

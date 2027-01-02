@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "path.pathType"
+status = "yes"
+note = "Whether a path loops or marks an asteroid belt."
+verified = { A1 = "exe", A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

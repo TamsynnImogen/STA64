@@ -1,0 +1,4 @@
+file = "string table"
+entry = "table.duplicate_key"
+status = "partial"
+note = "The first text of a repeated key wins; not checked against the originals."

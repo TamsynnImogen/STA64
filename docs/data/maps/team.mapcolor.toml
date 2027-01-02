@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "team.MapColor"
+status = { A1 = "yes", A2 = "no", FO3 = "no", FO4 = "no", Roots = "no" }
+note = "Minimap colour of a team: read for Armada I only."
+verified = { A1 = "data" }

@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "path.points"
+status = "yes"
+note = "Named paths (label and points) that mission scripts use."
+verified = { A1 = "data", A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

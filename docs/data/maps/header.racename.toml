@@ -1,0 +1,4 @@
+file = ".bzn"
+entry = "header.raceName"
+status = "partial"
+note = "Race of the map; STA64 falls back to it for a seat and the HUD. What the originals do with it was not read."

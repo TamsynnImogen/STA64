@@ -1,0 +1,4 @@
+file = ".bzn"
+entry = "object.m_curShieldDelay"
+status = "no"
+note = "Shield recharge delay of a placed craft; not read."

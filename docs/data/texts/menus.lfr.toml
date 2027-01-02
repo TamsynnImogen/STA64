@@ -1,0 +1,5 @@
+file = "string table"
+entry = "menus.LFR"
+status = "no"
+note = "Reasons a lobby refuses a start: STA64 shows its own texts."
+ignored = ["A1"]

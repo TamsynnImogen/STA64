@@ -1,0 +1,4 @@
+file = "sound files"
+entry = "space.fog"
+status = "partial"
+note = "Only what the local player can see makes a sound; the rule was not read for every sound of every game."

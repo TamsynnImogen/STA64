@@ -1,0 +1,5 @@
+file = "string table"
+entry = "names.GAME_HOTKEY"
+status = "no"
+note = "Key names of the Fleet Operations hooks; not read."
+ignored = ["A1", "A2"]

@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "start.SLTName"
+status = "no"
+note = "Team name of a start place; not read."
+ignored = ["A1"]

@@ -1,0 +1,6 @@
+file = ".bzn"
+entry = "header.MPDType"
+status = { A2 = "yes", FO3 = "partial", FO4 = "yes", Roots = "partial" }
+note = "Map type: picks the victory rule (capture, colonize, defend, collect, assault) and what counts as a multiplayer map. Fleet Operations 3.x is graded partial: its hook was not checked for every type."
+ignored = ["A1"]
+verified = { A2 = "exe", FO4 = "exe" }

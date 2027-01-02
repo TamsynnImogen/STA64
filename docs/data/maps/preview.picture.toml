@@ -1,0 +1,5 @@
+file = "preview picture"
+entry = "preview.picture"
+status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Map picture of the setup screen (.png or .bmp beside the map)."
+verified = { A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

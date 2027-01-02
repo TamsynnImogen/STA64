@@ -1,0 +1,4 @@
+file = ".bzn"
+entry = "object.Invincible"
+status = "no"
+note = "Invincibility flag of a placed object; not read."

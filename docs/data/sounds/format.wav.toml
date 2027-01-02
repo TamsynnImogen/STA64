@@ -1,0 +1,5 @@
+file = "sound files"
+entry = "format.wav"
+status = "yes"
+note = "PCM and float WAV, and MP3 inside WAV."
+verified = { A1 = "data", A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

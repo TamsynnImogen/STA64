@@ -1,0 +1,5 @@
+file = "string table"
+entry = "table.layers"
+status = "yes"
+note = "The files of all mod layers are merged, a higher layer winning."
+verified = { A1 = "data", A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

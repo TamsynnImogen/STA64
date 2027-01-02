@@ -1,0 +1,5 @@
+file = "string table"
+entry = "match.MULTIPLAYER"
+status = "no"
+note = "Messages about sync errors and multiplayer saves; not read from the table."
+ignored = ["A1"]

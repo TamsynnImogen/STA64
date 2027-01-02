@@ -1,0 +1,5 @@
+file = "sound files"
+entry = "music.menu"
+status = "partial"
+note = "Menu music and its fade into a match; not compared for every game."
+verified = { A1 = "data", A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

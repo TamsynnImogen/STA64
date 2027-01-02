@@ -1,0 +1,4 @@
+file = "string table"
+entry = "table.missing_key"
+status = "partial"
+note = "A key without a text is shown as written; what each original shows was not read."

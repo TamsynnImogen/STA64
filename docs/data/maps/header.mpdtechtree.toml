@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "header.MPDTechTree"
+status = "parsed"
+note = "Read and kept; the match takes the tree from techTreeFilename. Whether the original uses this one was not read."
+ignored = ["A1"]

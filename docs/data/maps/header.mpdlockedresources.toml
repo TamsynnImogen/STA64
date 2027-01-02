@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "header.MPDLockedResources"
+status = "no"
+note = "Whether the map fixes the starting resources; the lobby does not lock them from it."
+ignored = ["A1"]

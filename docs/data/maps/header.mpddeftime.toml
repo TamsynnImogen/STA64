@@ -1,0 +1,6 @@
+file = ".bzn"
+entry = "header.MPDDefTime"
+status = { A2 = "yes", FO3 = "no", FO4 = "no", Roots = "no" }
+note = "Time the defenders hold out in Assault; applied for stock Armada II only."
+ignored = ["A1"]
+verified = { A2 = "exe" }

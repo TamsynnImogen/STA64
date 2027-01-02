@@ -1,0 +1,4 @@
+file = ".bzn"
+entry = "object.seen"
+status = "no"
+note = "Visibility flags of a placed object (seen, isVisible); not read."

@@ -1,0 +1,4 @@
+file = ".bzn"
+entry = "object.perceivedTeam"
+status = "no"
+note = "Team a placed object looks like; not read."

@@ -1,0 +1,5 @@
+file = "string table"
+entry = "match.GAME_RESOURCES"
+status = "no"
+note = "Shortage messages of the Fleet Operations hooks keyed by resource; not read by those keys."
+ignored = ["A1", "A2"]

@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "start.SLDil"
+status = "no"
+note = "Resources and crew of a start place (SLDil, SLMetal, SLCrew, SLLat): not read; the shipped campaign maps checked leave them unset."
+ignored = ["A1"]

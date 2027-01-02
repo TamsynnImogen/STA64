@@ -1,0 +1,6 @@
+file = ".bzn"
+entry = "object.planetHandle"
+status = { A2 = "yes", FO3 = "partial", FO4 = "partial", Roots = "partial" }
+note = "Planet an orbital station circles. The rule was read for Armada II; applied to the Fleet Operations maps without a check there."
+ignored = ["A1"]
+verified = { A2 = "exe" }

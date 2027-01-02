@@ -1,0 +1,4 @@
+file = ".bzn"
+entry = "object.m_nameIndex"
+status = "no"
+note = "Which entry of the class name list a placed craft takes; not read, so such a craft has no name (docs/todo)."

@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "object.lightColorRed"
+status = { A1 = "yes", A2 = "no", FO3 = "no", FO4 = "no", Roots = "no" }
+note = "Colour of a map light (lightColorRed, lightColorGreen, lightColorBlue). Read from Armada I and text maps. The binary maps of the Armada II line store a colour too (read from data), which STA64 does not read: their map lights are white."
+verified = { A1 = "data", A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

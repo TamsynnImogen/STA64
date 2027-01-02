@@ -1,0 +1,5 @@
+file = ".mdf"
+entry = "mdf.Start"
+status = "no"
+note = "Armada I: preview marker positions of the start places; not read."
+ignored = ["A2", "FO3", "FO4", "Roots"]

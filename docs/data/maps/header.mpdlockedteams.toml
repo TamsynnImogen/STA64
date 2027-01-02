@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "header.MPDLockedTeams"
+status = "no"
+note = "Whether the map fixes the teams; the lobby does not lock them from it."
+ignored = ["A1"]

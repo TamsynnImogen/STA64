@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "header.MPDMapUnits"
+status = "no"
+note = "Map units setting of a multiplayer map; not read (Armada I takes its own from the team table)."
+ignored = ["A1"]

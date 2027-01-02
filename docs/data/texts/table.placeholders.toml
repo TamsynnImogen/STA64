@@ -1,0 +1,4 @@
+file = "string table"
+entry = "table.placeholders"
+status = "partial"
+note = "%d and %s in a text are filled where STA64 builds the line; not checked text by text."

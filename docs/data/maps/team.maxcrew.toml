@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "team.maxCrew"
+status = { A1 = "partial", A2 = "no", FO3 = "no", FO4 = "no", Roots = "no" }
+note = "Capacities (crew and resources): Armada I crew maximum is applied, the others are not read."
+verified = { A1 = "data" }

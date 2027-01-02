@@ -1,0 +1,6 @@
+file = ".bzn"
+entry = "header.MPDLatCollect"
+status = "yes"
+note = "Latinum to collect for that victory rule."
+ignored = ["A1"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "team.curDilithium"
+status = "yes"
+note = "Start resources of a mission team (dilithium, latinum, metal, biomatter or supply), taken over by missions only."
+verified = { A1 = "data", A2 = "bench", FO3 = "exe", FO4 = "exe", Roots = "exe" }

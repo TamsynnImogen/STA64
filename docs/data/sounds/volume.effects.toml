@@ -1,0 +1,5 @@
+file = "sound files"
+entry = "volume.effects"
+status = "partial"
+note = "Effects volume setting."
+verified = { A2 = "data" }

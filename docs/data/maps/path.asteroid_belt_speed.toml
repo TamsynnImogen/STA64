@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "path.asteroid_belt_speed"
+status = { A1 = "yes", A2 = "parsed", FO3 = "parsed", FO4 = "parsed", Roots = "parsed" }
+note = "Speed of a moving asteroid belt: applied for Armada I only."
+verified = { A1 = "exe" }

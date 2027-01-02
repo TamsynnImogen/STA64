@@ -1,0 +1,6 @@
+file = ".bzn"
+entry = "start.SLLkTeam"
+status = "partial"
+note = "Fixed team of a start place: used by Assault only."
+ignored = ["A1"]
+verified = { A2 = "exe" }

@@ -1,0 +1,5 @@
+file = "string table"
+entry = "tooltips.AUTOTOOLTIP"
+status = "no"
+note = "Tooltip texts keyed by the ODF name in the Fleet Operations family; not read by that name."
+ignored = ["A1", "A2"]

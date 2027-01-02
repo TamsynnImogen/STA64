@@ -1,0 +1,6 @@
+file = ".bzn"
+entry = "header.StarfieldOdf"
+status = "yes"
+note = "Starfield of this map, in place of the one the art config names."
+ignored = ["A1"]
+verified = { A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

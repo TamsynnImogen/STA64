@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "object.have_belt"
+status = { A1 = "yes", A2 = "no", FO3 = "no", FO4 = "no", Roots = "no" }
+note = "Binding of an asteroid field to a belt path, so that it moves: Armada I only."
+verified = { A1 = "exe" }

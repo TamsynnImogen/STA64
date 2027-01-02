@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "team.name"
+status = "no"
+note = "Team name from the map; not read."
+ignored = ["A1"]

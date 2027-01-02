@@ -1,0 +1,5 @@
+file = "sound files"
+entry = "ambient.shared_loop"
+status = "yes"
+note = "One looping positional sound per ambientSound file, shared by all objects that name it."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "bench" }

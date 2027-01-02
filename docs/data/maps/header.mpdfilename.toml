@@ -1,0 +1,6 @@
+file = ".bzn"
+entry = "header.MPDFilename"
+status = "yes"
+note = "Map name when the host passes no file name."
+ignored = ["A1"]
+verified = { A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

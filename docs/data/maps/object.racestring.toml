@@ -1,0 +1,4 @@
+file = ".bzn"
+entry = "object.raceString"
+status = "no"
+note = "Race stored with a placed object; not read."

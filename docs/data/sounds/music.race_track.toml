@@ -1,0 +1,6 @@
+file = "sound files"
+entry = "music.race_track"
+status = "yes"
+note = "Each race names one track for single player and one for multiplayer."
+ignored = ["A1"]
+verified = { A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

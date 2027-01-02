@@ -1,0 +1,6 @@
+file = "string table"
+entry = "menus.ADLOG"
+status = { A2 = "yes", FO3 = "partial", FO4 = "partial", Roots = "partial" }
+note = "Admiral's log captions."
+ignored = ["A1"]
+verified = { A2 = "exe" }

@@ -1,0 +1,5 @@
+file = "string table"
+entry = "match.DEPARTURE"
+status = "no"
+note = "Why a player left and what happens to their side; not read from the table."
+ignored = ["A1"]

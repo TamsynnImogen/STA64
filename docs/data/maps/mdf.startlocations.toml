@@ -1,0 +1,6 @@
+file = ".mdf"
+entry = "mdf.StartLocations"
+status = "yes"
+note = "Armada I: number of multiplayer start places; their positions come from the camera paths."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe" }

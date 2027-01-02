@@ -1,0 +1,6 @@
+file = ".bzn"
+entry = "start.SLLkRace"
+status = "partial"
+note = "Fixed race of a start place: used by Assault only."
+ignored = ["A1"]
+verified = { A2 = "exe" }

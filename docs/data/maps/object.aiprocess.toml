@@ -1,0 +1,4 @@
+file = ".bzn"
+entry = "object.aiProcess"
+status = "no"
+note = "Whether the computer drives the object, and editor state (isSelected, velocity); not read."

@@ -1,0 +1,5 @@
+file = "audio.odf"
+entry = "audio.maximumDistance3D"
+status = "yes"
+note = "Distance end of positional sounds."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

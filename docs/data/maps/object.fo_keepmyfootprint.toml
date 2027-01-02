@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "object.fo_keepmyfootprint"
+status = "no"
+note = "Other per-object state of the Fleet Operations hooks (footprint, expiry, origin ids, strategic map flags); not read."
+ignored = ["A1", "A2"]

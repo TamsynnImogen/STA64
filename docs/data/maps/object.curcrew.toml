@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "object.curCrew"
+status = { A1 = "yes", A2 = "no", FO3 = "no", FO4 = "no", Roots = "no" }
+note = "Crew a placed craft starts with: applied for Armada I only."
+verified = { A1 = "bench" }

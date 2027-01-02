@@ -1,0 +1,4 @@
+file = "sound files"
+entry = "ambient.attached"
+status = "no"
+note = "Sounds the originals attach to a working repair yard or transporter are missing (docs/todo)."

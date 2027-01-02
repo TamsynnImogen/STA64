@@ -1,0 +1,4 @@
+file = ".bzn"
+entry = "object.curSpecialEnergy"
+status = "no"
+note = "Special energy a placed craft starts with; not read."
