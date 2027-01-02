@@ -235,3 +235,19 @@ fn installed_content_obeys_the_key_rules() {
     assert!(t.range >= Fixed::ZERO && t.delay >= Fixed::ZERO && t.action_delay >= Fixed::ZERO && t.max >= 0);
     eprintln!("{c:?} rules {t:?}");
 }
+
+/// `healthBeamRatio` counts in Fleet Operations 4 and Roots only, and moves the digest there.
+#[test]
+fn the_beam_ratio_is_read_where_the_hooks_know_it() {
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let load = |line: &str| {
+            let text = format!("unitName = \"x\"\nclassLabel = \"wingman\"\n{line}");
+            load_with(profile, &Overrides::default(), &["u_a".to_owned()], &mut |name, version| (name == "u_a.odf" && version == 0).then(|| text.clone())).unwrap().0
+        };
+        let (plain, set) = (load(""), load("healthBeamRatio = 0.25\n"));
+        let reads = matches!(profile, Profile::FleetOps4 | Profile::Fo4);
+        assert_eq!(def(&plain, "u_a").transport.health_beam_ratio, Fixed::ONE, "{profile:?}");
+        assert_eq!(def(&set, "u_a").transport.health_beam_ratio, if reads { Fixed::from_f64(0.25) } else { Fixed::ONE }, "{profile:?}");
+        assert_eq!(plain.hash() != set.hash(), reads, "{profile:?}");
+    }
+}

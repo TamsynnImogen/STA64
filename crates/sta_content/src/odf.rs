@@ -646,7 +646,9 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
             };
             let file = format!("{name}.odf");
             let mut reader = wave.as_ref().map(|odf| Reader { odf, file: &file, warnings: &mut warnings });
-            let (effect, disable) = crate::stock_special::repulsion_wave(reader.as_mut(), profile.is_armada2());
+            let (effect, disable) = crate::stock_special::repulsion_wave(
+                reader.as_mut(), def.special_wave.as_ref().map_or(Fixed::ZERO, |w| w.radius), profile != Profile::Native,
+            );
             if let Some(special) = &mut def.a2_special {
                 special.effect = crate::A2Effect::Stock(effect);
                 special.duration = disable;
@@ -1198,14 +1200,19 @@ mod tests {
 
     #[test]
     fn repulsion_wave_takes_force_arc_and_engine_hold_from_its_explosion() {
-        use crate::stock_special::{REPULSION_WAVE_EXPLOSION, StockSpecial};
+        use crate::stock_special::{PushWave, REPULSION_WAVE_EXPLOSION, StockSpecial};
         let launcher = ("pusher.odf", "classLabel = \"cannon\"\nspecial = 1\nordName = \"pushround\"\n");
-        let ordnance = ("pushround.odf", "classLabel = \"repulsionwave\"\nrepulsionForce = 7\nwaveArc = 300\nspecialValue = 3\nsegments = 4\n");
+        let ordnance = ("pushround.odf", "classLabel = \"repulsionwave\"\nrepulsionForce = 7\nwaveArc = 300\nspecialValue = 3\nsegments = 4\nexplosionRadius = 300\ndamageBase = 9\n");
         let wave_file = format!("{REPULSION_WAVE_EXPLOSION}.odf");
-        let wave = "classLabel = \"shockwavecannon\"\nrepulsionForce = 12\nwaveArc = 60\ndisableTime = 5\n";
-        let wave_effect = |force: f64, half: f64| StockSpecial::Repulsion {
+        let wave = "classLabel = \"shockwavecannon\"\nrepulsionForce = 12\nwaveArc = 60\ndisableTime = 5\nradiusFactor = 2\nrate = 25\ndamageBase = 40\n";
+        let wave_effect = |force: f64, half: f64, [end, rate, damage]: [i32; 3]| StockSpecial::Repulsion {
             force: Fixed::from_f64(force),
-            cone_cos: Some(crate::weapon::fire_arc(half.to_radians()).min_dot),
+            wave: Some(PushWave {
+                cone_cos: crate::weapon::fire_arc(half.to_radians()).min_dot,
+                end: Fixed::from_int(end),
+                rate: Fixed::from_int(rate),
+                damage: Fixed::from_int(damage),
+            }),
         };
         // Native has no stock special weapons.
         for profile in Profile::ALL.into_iter().filter(|p| *p != Profile::Native) {
@@ -1218,10 +1225,13 @@ mod tests {
                 }).unwrap();
                 let special = db.weapon(db.key("pusher").unwrap()).unwrap().a2_special.unwrap();
                 // Before: the ordnance's force, arc and `specialValue` drove the wave.
-                // The Armada II family's wedge ends at the last ray of the ray table (60 degrees and the
-                // default 10 rays: 28 degrees); Armada I keeps half the arc.
-                let half = if profile.is_armada2() { 28.0 } else { 30.0 };
-                let (effect, hold) = if with_wave { (wave_effect(12.0, half), 5.0) } else { (wave_effect(50.0, 45.0), 10.0) };
+                // The wedge ends at the last ray of the ray table (60 degrees and the default 10 rays: 28 degrees).
+                // Without the explosion its class's defaults count, and it has no damage.
+                let (effect, hold) = if with_wave {
+                    (wave_effect(12.0, 28.0, [600, 25, 40]), 5.0)
+                } else {
+                    (wave_effect(50.0, 45.0, [1200, 10, 0]), 10.0)
+                };
                 assert_eq!(special.effect, crate::A2Effect::Stock(effect), "{profile:?} {with_wave}");
                 assert_eq!(special.duration, sta_core::seconds_to_ticks(hold), "{profile:?} {with_wave}");
                 assert_eq!(warnings.is_empty(), with_wave, "{profile:?}: {warnings:?}");

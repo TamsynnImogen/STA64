@@ -97,13 +97,27 @@ and their timers, nebula effects and shots in flight run on. Other timed effects
 on the held craft, such as a chant or a disabled system, stand still too, and a
 craft held while it is dying goes that much later.
 
+## Specials at planets
+
+In Armada II and Fleet Operations a special ordered at an enemy planet asks the
+ship for `canAttackPlanets = 1`, and the weapon must not have
+`targetEnemyCraft = 0`. `targetEnemyPlanets = 1` (or `targetEnemyPlanetsOnly = 1`)
+is for the targets a ship picks by itself: without it, it never picks a planet.
+
 ## Special weapons that move ships
 
 - **Repulsion wave** (`repulsionwave` ordnance). When it fires, the wave builds
   a fixed explosion ODF of class `shockwavecannon`: that file's `waveArc` (the
   arc in front of the caster, in degrees), `repulsionForce` (how fast a hit
-  craft is pushed away) and `disableTime` (seconds its engines stay off) are
-  the ones that count. The ordnance's own `repulsionForce` and `waveArc` are
+  craft is pushed away), `disableTime` (seconds its engines stay off after the
+  last hit), `damageBase` (damage per second), `rate` and `radiusFactor` are
+  the ones that count. The arc starts at the caster, grows by twice `rate` a
+  second and ends at the ordnance's `explosionRadius` (1000 when absent) times
+  `radiusFactor`. From the moment it reaches a craft or station until it ends,
+  it hurts it on every tick, whoever owns it, and sets a craft's speed straight
+  away from the middle. The craft then slows down by itself until its engines
+  return. Without a `damageBase` above 0.1 the wave is only drawn and pushes
+  nothing. Firing it destroys the caster. The ordnance's own `repulsionForce` and `waveArc` are
   read by the original games and never used, so STA64 ignores them too. To
   change the wave, override that explosion ODF in your mod. Stations are not
   pushed. STA64 warns when the explosion has no class or a different class
@@ -112,7 +126,7 @@ craft held while it is dying goes that much later.
   The ordnance also needs `segments` (a whole number, not zero) and `rays`
   other than 1: the original games divide by them as the carrier is built and
   stop without them. STA64 plays on and warns at load.
-  In Armada II and every Fleet Operations build the explosion's `rays` and
+  The explosion's `rays` and
   `waveArc` lay out the arc's rays: whole degrees, a step of
   `waveArc / (rays - 1)` apart, starting at minus half the arc. The last ray
   marks the edge of the wedge the wave hits, so it can fall a little short of
@@ -124,8 +138,8 @@ craft held while it is dying goes that much later.
   `waveArc`): the original games never finish loading such a wave, and STA64
   warns and uses half of `waveArc`.
 - **Repulsion field** (`rfield` ordnance, every game). A craft it hits is
-  pushed away from the shooter by the ordnance's `repulsionForce`; stations are
-  not pushed, and in the Armada II family take no damage from it either. The
+  pushed away from the shooter by the ordnance's `repulsionForce`, a speed that
+  wears off by itself until the craft's engines return; stations are not pushed, and in the Armada II family take no damage from it either. The
   push belongs to the ordnance, so any launcher class that fires it pushes: a
   `cannon` hits at once, a `launcher` (and in Fleet Operations 4 and Roots a
   `cannonimp`) flies the ordnance to its target first.
@@ -233,7 +247,14 @@ craft held while it is dying goes that much later.
   built-in growth and shrink times (not zero). A black hole creator with `centerEffectOnTarget = 1` opens on its
   target, except on an object of class `planet`, where it opens at the shooter;
   every other class, moons and background planets included, takes the target's
-  position.
+  position. A flux wave catches each enemy craft in its reach whose engines run:
+  its engines and weapons go off for `duration` seconds, and it tumbles about
+  its own axes at a random share of `spinRate` until they return. If the wave
+  is still there then, it catches the craft again. `spinRate` is three numbers
+  with commas between them, the most it turns nose up or down, left or right
+  and about its length, in radians per second (`spinRate = 0.5, 1.5, 0.5`). An
+  enemy station in reach ends the wave at once, and so does any enemy it would
+  catch after its caster is gone.
 - **Colonizing beam** (`colonybm` ordnance, Armada II family, the Fleet
   Operations builds included). A colony ship of class `colony` reads
   `cleansingWeaponIndex` (the zero-based weapon slot that first cleanses a
@@ -999,6 +1020,8 @@ The capture command orders it. A plain attack becomes one as well:
 - Under Fleet Operations and Roots a computer's craft boards only a target with less crew than half its own maximum,
   and a human's craft that picked the target itself only one with less crew than its own maximum. A player's order
   is not weighed.
+- In Fleet Operations 4 and Roots `healthBeamRatio` in the target's own ODF keeps enemy parties off until its hull is
+  down to that share of `maxHealth` (`healthBeamRatio = 0.5`: half or less). Without the key, or at 1.0, there is no limit.
 - The palette offers the capture command for `assault = 1`, and in Roots for now also for a craft with
   `weldingAnimSpeed = 0`. In Roots any craft with `combat = 1` carries out the order, and the plain transport order
   of a craft with `weldingAnimSpeed = 0` becomes a transport attack when it cannot start, for example because the

@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Distance the wave travels before fading out and ceasing to act"
 
 [support]
-status = "partial"
-note = "Repulsion wave ordnance: the radius of the wave arc it builds when fired (default 1000), drawn turned toward the aim. Not applied to the push yet: the simulation still pushes craft within the weapon range at once (see the PR todo)."
+status = "yes"
+note = "Repulsion wave ordnance: the radius of the wave arc it builds when fired (default 1000), drawn turned toward the aim. Times the explosion's `radiusFactor` it is how far the growing arc hurts craft and stations and pushes craft."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

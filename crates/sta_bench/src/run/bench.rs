@@ -851,6 +851,15 @@ impl Bench {
                             .position(|(_, w)| w.odf.eq_ignore_ascii_case(weapon))
                     })
                     .ok_or_else(|| format!("`{name}` has no special `{weapon}`"))?;
+                // A special that is aimed at a place goes to where the named target is.
+                let at_a_place = def.and_then(|d| sta_sim::specials::specials_of(content, d).nth(slot))
+                    .and_then(|(_, w)| w.a2_special).is_some_and(|s| s.target == sta_content::A2Target::Point);
+                let at = match at {
+                    sta_sim::command::Target::Entity(t) if at_a_place => {
+                        self.sim.unit(t).map_or(at, |t| sta_sim::command::Target::Point(t.pos))
+                    }
+                    _ => at,
+                };
                 self.order(
                     &[id],
                     Order::Special {

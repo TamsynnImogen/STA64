@@ -17,4 +17,4 @@ From #1772, closed on 2026-12-31. They stood nowhere else.
 - [?] Fleet Operations 3.x: does a change of alliance refresh a build page that is already open? (#2948)
 - [?] Fleet Operations 3.x and 4: how many team colours does the lobby offer? (#1752, #2948)
 - [?] Fleet Operations 3.x and 4: one scene of ordnance that drains or disables a system, and the officer texts in the HUD. (#1355, #1761, #2948)
-- [ ] `[A1 A2 FO3 FO4 Roots]` `clearEffects`: a nebula with this key removes every special-weapon effect from the craft inside it, on every tick of its effect (read from the executable, static; `docs/data/odf/cleareffects.toml`). STA64 does not read the key. First list which of its effects the rule covers.
+- [x] `[A1 A2 FO3 FO4 Roots]` `clearEffects`: a nebula with this key removes every special-weapon effect from the craft inside it, on every tick of its effect (read from the executable, static; `docs/data/odf/cleareffects.toml`). STA64 does not read the key. First list which of its effects the rule covers. (done in fix/special-effects-rules: the list is in `crates/sta_sim/src/specials/a2/clear.rs`)

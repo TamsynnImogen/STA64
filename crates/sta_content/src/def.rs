@@ -1508,6 +1508,8 @@ pub struct NebulaEffects {
     pub disable_cloak: bool,
     /// `hideContents`: craft inside are hidden (read, not applied yet).
     pub hide_contents: bool,
+    /// `clearEffects`: takes the special-weapon effects off the craft inside, on every tick.
+    pub clear_effects: bool,
     /// `damageValue`: damage per second.
     pub damage: Fixed,
     /// `damageVariance` (default 2.0): each tick's damage is `damageValue` plus this times a
@@ -3164,6 +3166,9 @@ pub struct TransportDef {
     /// `shieldDelay`, seconds: how long a unit's shields stay down after a
     /// hit; `None` when absent.
     pub shield_delay: Option<Fixed>,
+    /// `healthBeamRatio` (Fleet Operations 4, Roots): an enemy beams onto this unit only while its hull is at most this
+    /// share of the whole; 1.0, the value when absent, is no limit.
+    pub health_beam_ratio: Fixed,
     /// `eventTransport`: the event a transport plays (presentation).
     pub event_transport: Option<String>,
 }
@@ -3177,6 +3182,7 @@ impl Default for TransportDef {
             disable_shields_on_transport: true,
             welding_anim_speed: None,
             shield_delay: None,
+            health_beam_ratio: Fixed::ONE,
             event_transport: None,
         }
     }

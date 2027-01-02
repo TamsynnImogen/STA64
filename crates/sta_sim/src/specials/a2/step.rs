@@ -114,6 +114,8 @@ impl Sim {
                 _ => {}
             }
         }
+        self.step_pushes(db, &paused);
+        lost.extend(self.step_push_waves(db));
         self.step_a2_blasts(db);
         self.step_bio_pulses(db);
         for mut channel in std::mem::take(&mut self.specials.a2.channels) {
@@ -215,7 +217,7 @@ impl Sim {
             // whether it is in stasis (read from the executable, static).
             let mine = matches!(rule.effect, A2Effect::Stock(StockSpecial::GravityMine { .. }))
                 && super::rules::mine_picks_enemies(db.profile());
-            if mine || (area_shot || db.unit(t.def).is_some_and(|def| allowed(w, rule, def, relation, condition)))
+            if mine || (area_shot || db.unit(t.def).is_some_and(|def| allowed(db, w, rule, self.units.get(shot.source).and_then(|u| db.unit(u.def)), def, relation, condition)))
                 && !self.specials.stasis(t.id, self.clock)
             {
                 self.a2_impact(db, w, rule, shot);
@@ -285,7 +287,7 @@ impl Sim {
 
     fn a2_impact(&mut self, db: &ContentDb, w: &WeaponDef, rule: A2SpecialDef, shot: Shot) {
         let id = shot.target;
-        if matches!(rule.effect, A2Effect::Stock(StockSpecial::Repulsion { cone_cos: None, .. }))
+        if matches!(rule.effect, A2Effect::Stock(StockSpecial::Repulsion { wave: None, .. }))
             && !crate::specials::rules::repulsion_field_damages_stations(db.profile())
             && self.units.get(id).is_some_and(|u| u.kind == EntityKind::Station)
         {

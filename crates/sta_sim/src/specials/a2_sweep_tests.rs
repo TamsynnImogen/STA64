@@ -549,8 +549,10 @@ fn a_centred_black_hole_tests_the_planet_type_not_the_planet_role() {
         for (class, opens_at_target) in [("moon", true), ("planet", false)] {
             let mut weapon = special(A2Effect::Stock(hole), A2Target::Entity);
             weapon.base.targets.enemy_planets = Some(true);
-            let mut sim = sim(profile, weapon, vec![body("body", class)]);
-            let caster = spawn(&mut sim, "caster", 0, 0);
+            let mut bomber = ship("bomber", &["fixture_special"]);
+            bomber.stats.can_attack_planets = Some(true);
+            let mut sim = sim(profile, weapon, vec![body("body", class), bomber]);
+            let caster = spawn(&mut sim, "bomber", 0, 0);
             let target = spawn(&mut sim, "body", 1, 200);
             sim.step(&[cast(caster, Target::Entity(target))]);
             let at = sim.specials.a2.shots.iter().find(|s| s.source == caster).map(|s| s.at.x);

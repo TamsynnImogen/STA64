@@ -589,6 +589,12 @@ pub(crate) fn unit_def_as(
         disable_shields_on_transport: r.flag("disableShieldsOnTransport").unwrap_or(true),
         welding_anim_speed: r.num("weldingAnimSpeed").map(|v| Fixed::from_f64(v.max(0.0))),
         shield_delay: r.num("shieldDelay").map(|v| Fixed::from_f64(v.max(0.0))),
+        // Only the hooks of these two read it (static); the games before have no such key.
+        health_beam_ratio: if matches!(profile, crate::Profile::FleetOps4 | crate::Profile::Fo4) {
+            r.num("healthBeamRatio").map_or(Fixed::ONE, Fixed::from_f64)
+        } else {
+            Fixed::ONE
+        },
         event_transport: r.text("eventTransport"),
     };
     // Every game reads a system's hit points as a whole number: fractions truncate, zero or less
@@ -1241,13 +1247,18 @@ fn nebula_effects(r: &mut Reader) -> crate::NebulaEffects {
     let whole = |r: &mut Reader, key: &str| Fixed::from_f64(r.num(key).unwrap_or(0.0).trunc().max(0.0));
     let limit = real(r, "craft_speed_limit", -1.0);
     let fraction = real(r, "craft_max_speed_fraction", 0.0);
+    // The nebula's own holds and its screen are effects it puts on the craft just before it clears them all, so none of
+    // these five ever acts beside `clearEffects` (read from the executables, static).
+    let clear_effects = on(r, "clearEffects");
+    let effect = |r: &mut Reader, key: &str| on(r, key) && !clear_effects;
     crate::NebulaEffects {
-        disable_weapons: on(r, "disableWeapons"),
-        disable_shields: on(r, "disableShields"),
-        disable_crew: on(r, "disableCrew"),
-        disable_sensors: on(r, "disableSensors"),
+        disable_weapons: effect(r, "disableWeapons"),
+        disable_shields: effect(r, "disableShields"),
+        disable_crew: effect(r, "disableCrew"),
+        disable_sensors: effect(r, "disableSensors"),
         disable_cloak: on(r, "disableCloak"),
-        hide_contents: on(r, "hideContents"),
+        hide_contents: effect(r, "hideContents"),
+        clear_effects,
         // Not clamped: the engine deals any non-zero value (read from the executable, static).
         damage: real(r, "damageValue", 0.0),
         // A negative variance draws the same spread (`variance x U[-1, 1]`).
@@ -1947,6 +1958,18 @@ maxRotationSpeed = 0.5
         let (d, w) = unit("classLabel = \"craft\"\nmaxHealth = 100\n");
         assert_eq!(d.stats, crate::def::UnitStatsDef::default());
         assert!(w.is_empty(), "{w:?}");
+    }
+
+    /// A nebula with `clearEffects` cancels the holds and the screen it puts on a craft itself.
+    #[test]
+    fn a_clearing_nebula_keeps_none_of_its_own_holds() {
+        let keys = "classLabel = \"nebula_obj\"\ndisableWeapons = 1\ndisableShields = 1\ndisableCrew = 1\ndisableSensors = 1\ndisableCloak = 1\nhideContents = 1\n";
+        for (clear, holds) in [("", true), ("clearEffects = 0\n", true), ("clearEffects = 3\n", false)] {
+            let n = unit(&format!("{keys}{clear}")).0.nebula_effects.unwrap();
+            assert_eq!(n.clear_effects, !holds);
+            assert!([n.disable_weapons, n.disable_shields, n.disable_crew, n.disable_sensors, n.hide_contents].iter().all(|on| *on == holds), "{clear}");
+            assert!(n.disable_cloak, "the cloak is no effect");
+        }
     }
 
     #[test]
