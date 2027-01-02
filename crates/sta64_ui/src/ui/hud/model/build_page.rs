@@ -46,6 +46,9 @@ pub(in crate::ui::hud) fn build_holes(feed: &HudFeed, builder: &UnitView) -> Vec
 fn build_layout(feed: &HudFeed, builder: &UnitView) -> (Vec<BuildItem>, usize) {
     let Some(db) = feed.content.as_deref() else { return (Vec::new(), 0) };
     let Some(def) = db.unit(builder.def) else { return (Vec::new(), 0) };
+    let breeder = def.breeder.as_ref().filter(|r| r.producer);
+    if breeder.is_some_and(|r| r.produces.is_some()) { return (Vec::new(), 0); }
+    let awaiting_seed = feed.view.breeder_waiting.binary_search(&builder.id).is_ok();
     let research = feed.production.iter().find(|row| row.builder == builder.id).and_then(|row| row.research.as_ref());
     let flagged = db.tech_tree().filter(|_| super::super::commands::rules::any_flagged_requirement_hides(db.profile()))
         .map(|tree| (tree, producer_tech_state(feed, db, def)));
@@ -55,8 +58,10 @@ fn build_layout(feed: &HudFeed, builder: &UnitView) -> (Vec<BuildItem>, usize) {
             return None;
         }
         // What the player pays, as the sim charges it.
-        let cost: Vec<f32> = feed.view.build_cost(feed.player, &u.build.cost).iter().map(|c| c.to_f32()).collect();
-        let poor = sta_sim::production::afford::resource_short(db, &feed.view, feed.player, u).is_some();
+        let cost: Vec<f32> = if breeder.is_some() { Vec::new() } else {
+            feed.view.build_cost(feed.player, &u.build.cost).iter().map(|c| c.to_f32()).collect()
+        };
+        let poor = breeder.is_none() && sta_sim::production::afford::resource_short(db, &feed.view, feed.player, u).is_some();
         let (mut look, mut why) = match avail {
             None | Some(Availability::Available) => (if poor { Look::Poor } else { Look::Ready }, None),
             // No button, not a greyed one: what the tree withholds or does not list, and what an unmet requirement hides
@@ -82,6 +87,10 @@ fn build_layout(feed: &HudFeed, builder: &UnitView) -> (Vec<BuildItem>, usize) {
         if !sta_sim::tech::build_races_in_view(&feed.view, builder.owner, u) {
             look = Look::Locked;
             why.get_or_insert_with(|| "Owner or allied race requirement unmet".into());
+        }
+        if awaiting_seed {
+            look = Look::Locked;
+            why = Some("Awaiting seed".into());
         }
         Some(BuildItem { odf: odf.to_owned(), key, look, cost, why, requirements, slot })
     };
@@ -221,7 +230,8 @@ pub(in crate::ui::hud) fn build_item_buttons(feed: &HudFeed, b: &UnitView) -> Ve
         .map(|it| {
             let definition = feed.content.as_deref().and_then(|db| db.unit(it.key));
             let site = needs_site(feed, b, &it.odf);
-            let (crew, officers) = definition.map_or((0.0, 0.0), |d| (paid_crew(feed, d), d.build.officers.to_f32()));
+            let genetic_choice = builder.is_some_and(|d| d.breeder.as_ref().is_some_and(|r| r.producer));
+            let (crew, officers) = definition.filter(|_| !genetic_choice).map_or((0.0, 0.0), |d| (paid_crew(feed, d), d.build.officers.to_f32()));
             let cost = build_cost_text(&it.cost, &names, crew, officers);
             let verbose = match &it.why {
                 Some(w) => format!("{}. Cost: {cost}", w),

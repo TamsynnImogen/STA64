@@ -1,0 +1,10 @@
+key = "breederClass"
+
+[manual]
+engine = "EXT"
+kind = "bool"
+purpose = "Enables the breeder producer on this class"
+
+[support]
+status = { A1 = "no", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "A2FOBreeders defaults this flag on for its breeder alias of shipyard."

@@ -1490,6 +1490,29 @@ fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::Unit
     }
 }
 
+/// Shared marker read from an inherited unit ODF by the selected A2FO module.
+pub(crate) fn breeder_mother(odf: &Odf) -> bool {
+    odf.str("breederMother").is_some_and(|s| matches!(s.trim().trim_matches(['\'', '"']).to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+}
+
+/// The module attaches recipes to ordinary units as well as breeder shipyards.
+pub(crate) fn resolve_breeder(def: &mut UnitDef, odf: &Odf, alias: bool) {
+    let producer = odf.str("breederClass").map_or(alias, |s|
+        matches!(s.trim().trim_matches(['\'', '"']).to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"));
+    if alias && def.transport.transporter.is_none() { def.transport.transporter = Some(true); }
+    def.breeder_mother = breeder_mother(odf);
+    let reference = |key| odf.str(key).map(|s| crate::odf::stem(s.trim_matches('\'')))
+        .filter(|s| !s.is_empty()).map(crate::DefRef::new);
+    let (seed, result, produces) = (reference("breederSeed"), reference("breederResult"), reference("breederProduces"));
+    if producer || def.breeder_mother || seed.is_some() || result.is_some() || produces.is_some() {
+        let radius = |key, default| odf.str(key).and_then(|s| s.trim().trim_matches(['\'', '"']).parse::<f32>().ok())
+            .filter(|r| r.is_finite() && *r > 0.0)
+            .map(|r| Fixed::from_f64(f64::from(r))).unwrap_or_else(|| Fixed::from_int(default));
+        def.breeder = Some(crate::def::BreederDef { producer, mother_radius: radius("breederRadius", 600),
+            consume_radius: radius("breederConsumeRadius", 40), seed, result, produces });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -387,3 +387,22 @@ In Fleet Operations 4 and Roots a class with `renderIgnoreCameraDistance = 1` ke
 model at any distance from the camera: the culling distance (`cfgOBJECT_CULLING_DISTANCE`
 in `ART_CFG.h`) does not apply to it, and STA64 does not replace it with its map symbol
 while zoomed out. Objects the player cannot see stay hidden.
+
+## Breeder production
+
+Mods that select `A2FOBreeders` can declare a shipyard with `classLabel = "breeder"`.
+Its ordinary `buildItem` entries are genetic choices. Each destination needs a
+`breederSeed` and a `breederResult`. The result is itself a breeder whose
+`breederProduces` names the chosen destination.
+
+A choice costs nothing. The nearest living `breederMother` belonging to the
+breeder's owner supplies a seed if its own `breederRadius` reaches the breeder
+(default 600). Equal distances use the lower object ID. While the seed moves,
+the breeder waits. Losing the seed reopens the choices. Within
+`breederConsumeRadius` (default 40), the seed is consumed and a committed
+breeder replaces the original under its current owner.
+
+The committed breeder repeats ordinary paid production one unit at a time.
+The owner's build price, construction time, crew, officers and production caps
+apply. A refused attempt waits half a second before it tries again. Saving a
+match preserves the moving seed and outstanding retry.

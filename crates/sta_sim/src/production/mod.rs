@@ -73,6 +73,9 @@ mod free_unit;
 mod afford_tests;
 mod launch;
 pub(crate) mod memory;
+pub(crate) mod breeder;
+#[cfg(test)]
+mod breeder_tests;
 pub(crate) mod rules;
 pub(crate) mod officers;
 pub mod orbit;
@@ -237,6 +240,7 @@ struct Weld {
 /// Build queues, pending rig deploys and stations being welded.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Production {
+    pub(crate) breeders: breeder::State,
     /// Per-builder destinations (SIM-17), independent of a build queue.
     rallies: rally::Rallies,
     /// By yard.
@@ -648,7 +652,7 @@ impl Production {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.queues.is_empty() && self.deploys.is_empty() && self.welds.is_empty()
+        self.breeders.is_empty() && self.queues.is_empty() && self.deploys.is_empty() && self.welds.is_empty()
             && self.rallies.is_empty() && self.research.is_empty()
             && self.officer_upgrades.is_empty()
     }
@@ -1462,6 +1466,7 @@ impl Production {
     }
 
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
+        self.breeders.hash(h);
         h.u64(self.queues.len() as u64);
         for (id, q) in self.queues.iter() {
             h.u64(id.0 as u64);
@@ -1528,6 +1533,7 @@ impl Production {
             ai_build_time: _,
             memory: _,
             kept_rallies: _,
+            breeders: _,
         } = self;
         ProductionRec {
             rallies: rallies.to_rec(),

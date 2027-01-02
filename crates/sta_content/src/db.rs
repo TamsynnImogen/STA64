@@ -75,6 +75,8 @@ pub struct ContentDb {
     /// only when the file is there and usable.
     a1_play: Option<crate::A1Dynamics>,
     a1_officer_policy: bool,
+    /// Allows the simulation to skip the breeder step on ordinary mounts.
+    pub has_breeder_producers: bool,
     xp_denied: Arc<[String]>,
     collective_xp: Arc<[(String, Fixed)]>,
     rank_families: BTreeMap<ContentKey, Arc<[ContentKey]>>,
@@ -111,6 +113,16 @@ pub struct ContentDb {
 }
 
 impl ContentDb {
+    /// The physical seed and committed producer of a genetic choice, after resolving its entire chain.
+    pub fn breeder_recipe(&self, target: ContentKey) -> Option<(ContentKey, ContentKey)> {
+        let recipe = self.unit(target)?.breeder.as_ref()?;
+        let seed = recipe.seed.as_ref()?.key;
+        let result = recipe.result.as_ref()?.key;
+        self.unit(seed)?;
+        let committed = self.unit(result)?.breeder.as_ref()?;
+        (committed.producer && committed.produces.as_ref()?.key == target).then_some((seed, result))
+    }
+
     pub fn rules(&self) -> &crate::Rules { &self.rules }
 
     pub fn nebula_sensor_holds(&self) -> bool {
@@ -1587,6 +1599,12 @@ impl ContentBuilder {
                     if let Some(rule) = &mut u.wreckage {
                         resolve(name, &mut rule.target)?;
                     }
+                    if let Some(recipe) = &mut u.breeder {
+                        for r in [&mut recipe.seed, &mut recipe.result, &mut recipe.produces].into_iter().flatten() {
+                            // Missing recipe parts invalidate only that choice; the mod still loads.
+                            let _ = resolve(name, r);
+                        }
+                    }
                     for b in &mut u.build.list {
                         resolve(name, b)?;
                     }
@@ -1636,7 +1654,9 @@ impl ContentBuilder {
                 _ => None,
             }
         }).collect();
+        let has_breeder_producers = defs.iter().any(|(_, d)| matches!(d, Def::Unit(u) if u.breeder.as_ref().is_some_and(|r| r.producer)));
         let mut db = ContentDb {
+            has_breeder_producers,
             defs, profile: self.profile, features: self.features, resources,
             tech: self.tech.map(Arc::new), instant_action: Arc::default(), base_plan: None, plan_files: Arc::default(), map_confinement, construction_confinement, has_map_confinement,
             map_confinement_warnings, rules: crate::Rules::default(), formations: Arc::default(), strategic_map: crate::StrategicMap::default(), team_palette: Arc::default(),
@@ -1702,7 +1722,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     // `holds` is not digested on its own: it follows from the profile and the digested
     // `max_dilithium` and `max_<slot>` fields.
     let UnitDef {
-        key: _, odf: _, class: _, ammunition: _, rank: _, modules: _, fighter: _, clears_fog: _, display: _, yard_vanish: _, yard_research: _, original_class: _, next_rank_class: _, fleet_policy: _, overlay_model: _, mount_nodes: _, is_starbase: _, planet_role: _, planet_crew_gain: _, planet_crew_modifier: _,
+        key: _, odf: _, class: _, ammunition: _, rank: _, modules: _, fighter: _, clears_fog: _, display: _, yard_vanish: _, breeder_mother: _, yard_research: _, breeder: _, original_class: _, next_rank_class: _, fleet_policy: _, overlay_model: _, mount_nodes: _, is_starbase: _, planet_role: _, planet_crew_gain: _, planet_crew_modifier: _,
         a1_base_officers: _, a1_officer_upgrade_gain: _, trade_station: _, trade_cargo_capacity: _, ferengi_role: _, attack_modes_off: _, combat_orders_refused: _, controller: _, orders_refused: _,
         planet_colonizable: _, planet_civilian_population_modifier: _, planet_max_population: _, cleansing_weapon: _, weapon_for_ships: _, can_have_orbital_station: _, fleet_cap: _, required_allied_race: _, buildable_by_owner_race_only: _, orbit_time: _, a1_borg: _, a1_combat_dynamics: _, a1_attack_paths: _, station_mining: _, node_income: _, race: _,
         model: _, scale: _, movement: _, movement_control: _, hull: _, self_destruct_blast: _, wreckage: _, shields: _, shield_facings: _, shields_as_armour: _, initial_hull: _, initial_shields: _,
@@ -2361,6 +2381,16 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
 
         ] {
             if enabled { c.flag(key, true); }
+        }
+    }
+    if era == ContentEra::Current {
+        if u.breeder_mother { c.flag("breeder_mother", true); }
+        if let Some(rule) = &u.breeder {
+            c.flag("breeder_class", rule.producer).fixed("breeder_radius", rule.mother_radius)
+                .fixed("breeder_consume_radius", rule.consume_radius);
+            for (key, reference) in [("breeder_seed", &rule.seed), ("breeder_result", &rule.result), ("breeder_produces", &rule.produces)] {
+                if let Some(reference) = reference { c.text(key, &reference.odf); }
+            }
         }
     }
     // Read by the Fleet Operations hooks and Native (`unit.rs`); absent everywhere else.

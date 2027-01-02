@@ -1116,6 +1116,10 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.script_fields_rec()).expect("snapshot serialises"));
         // Appended in the development format: the repulsion waves under way.
         out.extend(postcard::to_allocvec(specials.a2.push_waves()).expect("snapshot serialises"));
+        if !production.breeders.is_empty() {
+            out.extend_from_slice(b"BRDR");
+            out.extend(postcard::to_allocvec(&production.breeders).expect("breeder state serialises"));
+        }
         let quad_overrides: Vec<_> = entities.iter().filter_map(|unit|
             Some((unit.id, unit.shields.instance_template()?))).collect();
         if !quad_overrides.is_empty() {
@@ -2089,6 +2093,10 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        let (breeders, rest): (crate::production::breeder::State, _) = match rest.strip_prefix(b"BRDR").filter(|_| format > PRE_DEV_FORMAT) {
+            Some(data) => postcard::take_from_bytes(data).map_err(corrupt_postcard)?,
+            None => (Default::default(), rest),
+        };
         let (quad_overrides, rest): (Vec<(EntityId, [Fixed; 4])>, &[u8]) = match rest.strip_prefix(b"QCAP").filter(|_| format > PRE_DEV_FORMAT) {
             Some(data) => {
                 let (rows, tail): (Vec<(EntityId, [Fixed; 4])>, _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
@@ -2516,6 +2524,8 @@ impl Sim {
         let zero_shield_holds = crate::combat::damage::ZeroShieldHolds::from_rows(zero_shield_holds_rec.rows, clock, &units, content.as_deref())
             .ok_or_else(|| corrupt("shield zero holds"))?;
         let mut production = crate::production::Production::from_rec(&b.production).ok_or_else(|| corrupt("production"))?;
+        if !breeders.valid(&units, content.as_deref()) { return Err(corrupt("breeder state")); }
+        production.breeders = breeders;
         economy.set_ai_cost(ai_cost_rows);
         economy.set_unit_cost(unit_cost);
         production.set_ai_build_time(ai_build_time_rows);

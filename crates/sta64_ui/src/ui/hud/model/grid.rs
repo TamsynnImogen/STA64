@@ -218,7 +218,7 @@ fn build_page(feed: &HudFeed, b: &UnitView, capacity: usize) -> Vec<Button> {
 fn menu_opener(feed: &HudFeed, builder: &UnitView, stock: bool) -> (Option<Button>, bool) {
     // A class with the research key gets the Research menu button, while its
     // contents still use the build page.
-    let key = |k: &str| feed.def(builder).is_some_and(|def| def.raw.bool(k) == Some(true));
+    let key = |k: &str| feed.def(builder).is_some_and(|def| def.raw.bool(k).unwrap_or_else(|| def.breeder_default_flag(k)));
     let embryo = feed.def(builder).is_some_and(UnitDef::is_evolver);
     let research = !embryo && key("research");
     // The evolve key gives an Evolve button by the same mechanism (own sprite name and

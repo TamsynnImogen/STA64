@@ -212,6 +212,9 @@ pub struct WorldView {
     /// of them (the Roots loader's producer, station and repair ship fields).
     #[serde(default)]
     pub producer_rows: Vec<ProducerRow>,
+    /// Virgin breeder stations awaiting their moving seed, ordered by id.
+    #[serde(default)]
+    pub breeder_waiting: Vec<EntityId>,
     /// What mission scripts read back of simulation state no other row shows: turn rates, hidden
     /// units, wormhole links, travel switches and trade tallies (#2028 batch S1).
     #[serde(default)]
