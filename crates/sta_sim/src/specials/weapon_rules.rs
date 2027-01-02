@@ -273,6 +273,20 @@ pub(crate) fn a_script_may_place_a_gate_off_the_map(profile: Profile) -> bool {
     }
 }
 
+/// A quantum singularity that finds no spot for its gate still costs its energy and its reload time.
+pub(crate) fn a_singularity_without_a_spot_is_spent(profile: Profile) -> bool {
+    match profile {
+        // No such weapon.
+        Profile::Sta1Classic => false, // S
+        Profile::Sta2Classic => true, // S
+        // Taken from stock Armada II.
+        Profile::Fo3 | Profile::FleetOps4 => true, // ?
+        // Its engine stops before it pays, and the weapon tries again.
+        Profile::Fo4 => false, // S
+        Profile::Native => true, // ours
+    }
+}
+
 #[cfg(test)]
 #[path = "weapon_rules_tests.rs"]
 mod tests;

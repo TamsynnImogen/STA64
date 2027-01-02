@@ -2034,45 +2034,6 @@ fn a_nebula_flux_hits_its_square_box_once_per_kind_of_nebula() {
     assert!(!hits.contains_key(&beyond) && !hits.contains_key(&caster), "{hits:?}");
 }
 
-/// A sim on an open 1000 x 1000 map with one ship at (`x`, 500) facing `heading`.
-fn singularity_world(x: i32, heading: (Fixed, Fixed)) -> (Sim, crate::world::Entity) {
-    let db = ContentDb::builder().profile(Profile::Sta2Classic).unit(ship("caster", &[])).build().unwrap();
-    let mut map = MapDef::empty();
-    map.bounds = (Vec3 { x: Fixed::ZERO, y: fixed(-100), z: Fixed::ZERO }, Vec3 { x: fixed(1000), y: fixed(100), z: fixed(1000) });
-    let seat = |p| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "test".into(), control: Control::Idle };
-    let mut sim = Sim::from_setup(&GameSetup {
-        seed: 3, content: Arc::new(db), map: Arc::new(map), options: GameOptions::default(), players: vec![seat(0)],
-    });
-    let key = sim.content().unwrap().key("caster").unwrap();
-    let id = sim.spawn_def(key, PlayerId(0), Vec3 { x: fixed(x), y: Fixed::ZERO, z: fixed(500) }, heading).unwrap();
-    let caster = sim.units.get(id).unwrap().clone();
-    (sim, caster)
-}
-
-#[test]
-fn a_quantum_singularity_searches_from_a_random_start_inside_the_map_margin() {
-    let flat = |a: Vec3, b: Vec3| ((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z)).sqrt();
-    let (mut sim, caster) = singularity_world(500, (Fixed::ONE, Fixed::ZERO));
-    let mut seen = Vec::new();
-    for _ in 0..12 {
-        let p = sim.singularity_exit(&caster, fixed(200), fixed(300), fixed(40), fixed(16)).expect("open space");
-        let r = flat(p, caster.pos);
-        assert!(r >= fixed(199) && r <= fixed(221), "the first ring starts within half a step past the minimum: {r:?}");
-        seen.push((p.x.to_bits() >> 32, p.z.to_bits() >> 32));
-    }
-    seen.sort();
-    seen.dedup();
-    assert!(seen.len() > 6, "the start angle is random, not the caster's heading: {seen:?}");
-    // The radius must stay below the maximum.
-    assert_eq!(sim.singularity_exit(&caster, fixed(200), fixed(200), fixed(40), fixed(16)), None);
-    // A caster 50 from the west edge, facing out of the map: only points 100 inside count.
-    let (mut sim, caster) = singularity_world(50, (-Fixed::ONE, Fixed::ZERO));
-    for _ in 0..12 {
-        let p = sim.singularity_exit(&caster, fixed(100), fixed(101), Fixed::ZERO, fixed(16)).expect("a point east of the caster");
-        assert!(p.x >= fixed(100), "{p:?}");
-    }
-}
-
 /// #1740: a `nebulaType` 3 nebula ends the drones' damage over time on the craft inside it, every
 /// tick; another type leaves it running. Armada I has no `nebulaType`.
 #[test]

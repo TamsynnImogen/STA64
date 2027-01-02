@@ -49,7 +49,7 @@ pub(super) enum Status {
     Drones,
     Aura(u8),
     Assimilated(sta_core::ContentKey),
-    Portal,
+    /// A quantum singularity's craft in Native, which goes after the nearest unit.
     Rogue,
 }
 
@@ -85,10 +85,7 @@ impl Status {
                         ..
                     } | StockSpecial::ShareTechnology
                 )
-                | (
-                    Self::Portal | Self::Rogue,
-                    StockSpecial::QuantumSingularity { .. }
-                )
+                | (Self::Rogue, StockSpecial::QuantumSingularity { .. })
         )
     }
 
@@ -881,59 +878,59 @@ impl Sim {
                 {
                     return Some(false);
                 }
-                let Some(point) = self.singularity_exit(caster, min, max, step, sectors) else {
+                let Some(point) = self.singularity_exit(db, caster, portal.key, [min, max, step, sectors]) else {
+                    return Some(weapon_rules::a_singularity_without_a_spot_is_spent(db.profile()));
+                };
+                // Both are built for no team facing north, whatever the caster's heading, so the ship leaves the gate
+                // northward (read from the executable, static).
+                let north = crate::production::site::FORWARD;
+                let Some(gate) = self.spawn_unqueued_def(portal.key, NEUTRAL, point, north) else {
                     return Some(false);
                 };
-                let Some(gate) =
-                    self.spawn_unqueued_def(portal.key, NEUTRAL, point, caster.heading)
-                else {
-                    return Some(false);
-                };
-                let Some(ship) =
-                    self.spawn_unqueued_def(vessel.key, NEUTRAL, point, caster.heading)
-                else {
+                let Some(ship) = self.spawn_unqueued_def(vessel.key, NEUTRAL, point, north) else {
                     self.retire(gate);
                     return Some(false);
                 };
-                for (id, status, until) in [
-                    (
-                        gate,
-                        Status::Portal,
-                        self.clock.saturating_add(rule.duration.max(1)),
-                    ),
-                    (ship, Status::Rogue, Tick::MAX),
-                ] {
-                    self.specials.a2.record_effect(Effect {
-                        target: id,
-                        source: caster.id,
-                        weapon: weapon.key,
-                        status: super::Status::Stock(status),
-                        until,
-                    });
+                if self.a2_gate_transit() {
+                    // It gets no order: once out it stays by the gate, fires at what it is hostile to within its reach
+                    // and answers who hits it, by the rules of an idle craft (read from the executable, static).
+                    self.enemy_of_all.insert(ship);
+                    self.open_singularity(gate, ship);
+                    return Some(true);
                 }
+                // Native has no gate queues: the ship stands at the spot, and hunts.
+                self.retire(gate);
+                self.specials.a2.record_effect(Effect {
+                    target: ship,
+                    source: caster.id,
+                    weapon: weapon.key,
+                    status: super::Status::Stock(Status::Rogue),
+                    until: Tick::MAX,
+                });
             }
             _ => return None,
         }
         Some(true)
     }
 
-    /// Where a quantum singularity opens (read from the executable, static; Armada II family,
-    /// Roots' search unchanged): rings round the caster from `min` plus a uniform part of half
-    /// `step`, out while the radius stays below `max`, `step` apart; on each ring `sectors`
-    /// even steps of a full turn from a random start angle, both ends included (one try more than
-    /// the whole part of `sectors`, one for `sectors` below 1), at the caster's height. The first point at least
-    /// [`SINGULARITY_MAP_MARGIN`] inside the map and clear of other bodies is taken.
-    /// **Interim:** the clearance is STA64's (body radius + 30), not the gate class's own
-    /// placement test; a `step` of 0 or less tries one ring where the original never ends, and
-    /// rings and tries are capped.
+    /// Where a quantum singularity of the gate class `gate` opens, by its `[minRadius, maxRadius, deltaRadius,
+    /// numSections]` (read from the executable, static; Armada II family, Roots' search unchanged): rings round the
+    /// caster from the minimum plus a uniform part of half the step, out while the radius stays below the maximum, a
+    /// step apart; on each ring even steps of a full turn from a random start angle, both ends included (one try more
+    /// than the whole part of `numSections`, one where that is below 1), at the caster's height. The first point
+    /// strictly inside the map shrunk by `MAP_EDGE_BUFFER` that passes the gate class's own placement test
+    /// ([`site::object_candidate`](crate::production::site::object_candidate)) is taken; the caster is an obstacle like
+    /// any other.
+    /// STA64's own bounds: a step of 0 or less tries one ring where the original never ends, and rings and tries are
+    /// capped.
     pub(in crate::specials) fn singularity_exit(
         &mut self,
+        db: &ContentDb,
         caster: &Entity,
-        min: Fixed,
-        max: Fixed,
-        step: Fixed,
-        sectors: Fixed,
+        gate: ContentKey,
+        [min, max, step, sectors]: [Fixed; 4],
     ) -> Option<Vec3> {
+        use crate::production::site;
         const MAX_RINGS: u32 = 128;
         const MAX_TRIES: i64 = 360;
         let tau = Fixed::from_bits(26_986_075_409);
@@ -945,7 +942,8 @@ impl Sim {
         } else {
             (1, Fixed::ZERO)
         };
-        let margin = Fixed::from_int(SINGULARITY_MAP_MARGIN);
+        let margin = db.rules().cfg.map_edge_margin();
+        let obstacles = self.site_obstacles_but(db, EntityId::NONE);
         let mut rings = 0;
         while radius < max && rings < MAX_RINGS {
             for k in 0..tries {
@@ -956,10 +954,12 @@ impl Sim {
                     ..caster.pos
                 };
                 if self.bounds.is_none_or(|(lo, hi)| {
-                    point.x >= lo.x + margin && point.x <= hi.x - margin && point.z >= lo.z + margin && point.z <= hi.z - margin
-                }) && self.units.iter().all(|u| {
-                    !a1::in_range(point, u.pos, self.body_radius(u.def) + Fixed::from_int(30))
-                }) {
+                    point.x > lo.x + margin && point.x < hi.x - margin && point.z > lo.z + margin && point.z < hi.z - margin
+                }) && site::check_candidate(
+                    self.bounds.as_ref(),
+                    site::object_candidate(db, gate, point, self.map_depth),
+                    obstacles.iter().copied(),
+                ).is_ok() {
                     return Some(point);
                 }
             }
@@ -1506,7 +1506,7 @@ impl Sim {
             {
                 self.set_perceived_owner(effect.target, previous);
             }
-            Status::Field { .. } | Status::Portal => {
+            Status::Field { .. } => {
                 self.retire(effect.target);
             }
             _ => {}
@@ -1546,9 +1546,6 @@ fn point_travel(from: Vec3, to: Vec3, speed: Fixed) -> Tick {
     (u128::from(distance.to_bits().max(0) as u64) * u128::from(TICK_HZ))
         .div_ceil(u128::from(speed.to_bits() as u64)) as Tick
 }
-
-/// How far inside the map a quantum singularity must open (read from the executable, static).
-const SINGULARITY_MAP_MARGIN: i32 = 100;
 
 /// Roots: seconds without an attack on the affector's owner or on an ally in its scanner range after
 /// which that affector switches itself off (read from the executable, static).

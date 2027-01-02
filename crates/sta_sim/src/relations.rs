@@ -19,11 +19,12 @@
 //! so a game no mission touches has an empty table, an unchanged digest and
 //! an unchanged snapshot body apart from the empty record.
 //!
-//! Unit level (Fleet Operations hooks, `replacementEnemyOfAll`; read from the
-//! executables and the hooks, static): the engine also keeps a per-object
-//! "enemy of all unlike" flag, which a replacement with that key sets on each
-//! new object. Its object-to-object tests read the flag before the team
-//! relation: when either object carries it and the other's real owner is a
+//! Unit level (Armada II family; read from the executables and the hooks,
+//! static): the engine also keeps a per-object "enemy of all unlike" flag. A
+//! quantum singularity sets it on the ship it builds, and under the Fleet
+//! Operations hooks a replacement with `replacementEnemyOfAll` on each new
+//! object. Nothing takes it off again. The engine's object-to-object tests
+//! read the flag before the team relation: when either object carries it and the other's real owner is a
 //! seat, the two are enemies exactly when their classes differ, whoever owns
 //! them; and an object of a seat is the flagged object's ally exactly when it
 //! is of the same class (asked of the flagged object only). The seat-to-seat
@@ -177,8 +178,8 @@ fn rank(r: Relation) -> u8 {
     code(r)
 }
 
-/// The units a replacement marked hostile to every other class (`replacementEnemyOfAll`, Fleet
-/// Operations hooks; see the module docs). Saved in one record appended in the development format,
+/// The units marked hostile to every other class: a quantum singularity's ships (Armada II family) and what a
+/// replacement built (`replacementEnemyOfAll`, Fleet Operations hooks); see the module docs. Saved in one record appended in the development format,
 /// in the digest once any exists.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct EnemyOfAll(BTreeSet<EntityId>);
@@ -273,6 +274,13 @@ impl<'a> Diplomacy<'a> {
 
     pub fn is_seat(&self, p: PlayerId) -> bool {
         team_of(self.players, p).is_some()
+    }
+
+    /// May `u` look for enemies of its own: a seat's unit, and one that is hostile to every other class whoever owns it.
+    /// Such a unit of no team picks its targets as an idle craft of a player does (read from the executable, static;
+    /// Armada II family).
+    pub(crate) fn fights_for_itself(&self, u: &crate::world::Entity) -> bool {
+        self.is_seat(u.owner) || self.unlike.contains(u.id)
     }
 
     /// `a`'s own view of `b` (unconfirmed).
