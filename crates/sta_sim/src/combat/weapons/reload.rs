@@ -70,6 +70,16 @@ pub(crate) fn reload_delay(delay: u64, jitter: bool, factor: Fixed, rng: &mut Rn
     }
 }
 
+/// A mount of a cannon that banks shots ([`sta_content::def::ShotBank`]). The bank itself is how far the mount's
+/// ready tick lies in the past.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct BankMount {
+    /// The target the weapon was last set on; the bank stands while it exists.
+    pub(in crate::combat) target: EntityId,
+    /// No shot before this tick (`minimumShotInterval` after the last one).
+    pub(in crate::combat) not_before: u64,
+}
+
 /// CannonImp and numbered point defence state. The idle timer starts when the
 /// reload reaches zero (read from the executable, static).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -191,7 +201,8 @@ impl Weapons {
     pub(crate) fn waits(&mut self) -> impl Iterator<Item = (EntityId, &mut u64)> {
         let reloads = self.mounts.iter_mut().flat_map(|(id, mounts)| mounts.iter_mut().map(move |m| (id, &mut m.ready)));
         let cycles = self.cannon_cycles.iter_mut().filter_map(|(&(id, _), cycle)| Some((id, cycle.reset_at.as_mut()?)));
-        reloads.chain(cycles).chain(self.pd.waits())
+        let gaps = self.banks.iter_mut().map(|(&(id, _), bank)| (id, &mut bank.not_before));
+        reloads.chain(cycles).chain(gaps).chain(self.pd.waits())
     }
 
     /// The weapons that wait before their next shot, by unit and hardpoint ([`WeaponWait`]).
@@ -275,6 +286,34 @@ impl Weapons {
         if let Some(mount) = self.mounts.get_mut(id).and_then(|m| m.get_mut(index)) {
             mount.ready = ready;
         }
+    }
+
+    /// The cannon at hardpoint `index` of `id` keeps its bank on `tick`, up to `cap` ticks below zero, while the target
+    /// it is set on exists: `target`, or without one the last it had, even out of reach. Else its timer stops at zero,
+    /// as it did before its first target. `false`: the shot before is too recent.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::combat) fn keep_bank(&mut self, tick: u64, id: EntityId, count: usize, index: usize, target: Option<EntityId>, exists: &dyn Fn(EntityId) -> bool, cap: u64) -> bool {
+        let key = (id, index as u8);
+        let before = self.banks.get(&key).copied();
+        let bank = match (target, before) {
+            (Some(target), before) => BankMount { target, not_before: before.map_or(0, |bank| bank.not_before) },
+            (None, Some(bank)) => bank,
+            (None, None) => return true,
+        };
+        self.banks.insert(key, bank);
+        let floor = if before.is_some() && exists(bank.target) { tick.saturating_sub(cap) } else { tick };
+        if self.mounts.get(id).and_then(|m| m.get(index)).is_none_or(|m| m.ready < floor) {
+            self.set_mount_ready(id, count, index, floor);
+        }
+        tick >= bank.not_before
+    }
+
+    /// The cannon at hardpoint `index` of `id` has fired after [`Weapons::keep_bank`]: the tick its next reload
+    /// counts from (the banked one), and no shot for `gap` ticks. A cannon without a bank counts from `tick`.
+    pub(in crate::combat) fn spend_banked_shot(&mut self, tick: u64, id: EntityId, index: usize, gap: u64) -> u64 {
+        let Some(bank) = self.banks.get_mut(&(id, index as u8)) else { return tick };
+        bank.not_before = tick.saturating_add(gap);
+        self.mounts.get(id).and_then(|m| m.get(index)).map_or(tick, |m| m.ready.min(tick))
     }
 
     /// The weapon `w` at hardpoint `index` of the effect object `id` has fired: its next shot waits its `shotDelay`, or

@@ -2205,6 +2205,31 @@ impl EffectIconDef {
     }
 }
 
+/// A cannon that banks shots (`saveFire`; read from the executables, static). While the target it was last fired at
+/// exists, in reach or not, its reload timer runs on below zero, by up to `shots` shot delays, and each shot puts one
+/// delay back. A shot also waits `interval` after the one before. Once that target is gone and there is no other, it
+/// reloads as any weapon does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShotBank {
+    /// `maxShots` (absent 1).
+    pub shots: u32,
+    /// `minimumShotInterval` in ticks (absent half a second).
+    pub interval: u64,
+}
+
+impl ShotBank {
+    /// The interval of an absent `minimumShotInterval`, in seconds.
+    pub const DEFAULT_INTERVAL: f64 = 0.5;
+
+    /// How many ticks below zero the reload timer of a weapon reloading in `refire` ticks may run. With
+    /// `whole_seconds` the delay is cut to whole seconds first, so one below a second banks nothing.
+    pub fn cap(self, refire: u64, whole_seconds: bool) -> u64 {
+        let second = u64::from(sta_core::TICK_HZ);
+        let delay = if whole_seconds { refire / second * second } else { refire };
+        u64::from(self.shots).saturating_mul(delay)
+    }
+}
+
 /// Authored Fleet Operations overrides. Disabled flags preserve stock behavior.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FleetWeaponPolicy {
@@ -2416,9 +2441,14 @@ pub struct WeaponDef {
     pub starts_toggled_on: bool,
     /// `alwaysDeductValues` (the Fleet Operations hooks' cannon class, absent: off): a fire cycle
     /// that made no shot still charges the weapon's energy and resource costs, plays the fire
-    /// voice and resets the cooldown (read from the hooks, static). Read, not applied yet: no
-    /// STA64 rule acts on it.
+    /// voice and resets the cooldown (read from the hooks, static). STA64 applies the energy and the cooldown.
     pub always_deduct_values: bool,
+    /// `saveFire` with its `maxShots` and `minimumShotInterval`, on the `cannon` class; `None`: the weapon banks
+    /// no shots.
+    pub shot_bank: Option<ShotBank>,
+    /// `forceAudioVisual` (the Fleet Operations hooks' cannon class, absent: off): a fire cycle that made no shot
+    /// still plays the fire sound and the owner's fire animation (read from the hooks, static).
+    pub force_audio_visual: bool,
     /// The weapon names a `multiReqClass0` (the Armada II family's weapon class counts its
     /// `multiReqClass#` keys as it is built): a multi-ship weapon, whose targeted commanded
     /// order the engine hands to the team-mates and never stores as the craft's order (read
@@ -3250,6 +3280,8 @@ impl WeaponDef {
             toggle: false,
             starts_toggled_on: false,
             always_deduct_values: false,
+            shot_bank: None,
+            force_audio_visual: false,
             multi_ship: false,
             crew_loss: None,
             damage_variance: Fixed::ZERO,

@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Radius of each visual segment of the shot"
 
 [support]
-note = "Original rule (executable, static; STA64 differs): Target-override shots: `segmentRadius` is the drawn thickness of each segment. Render only; all five games. STA64 does not read it."
+note = "Original rule (executables, static; the same in every game; STA64 does not read it): a shot of ordnance class `targetov` is drawn as a chain of straight segments from where it was launched to where it is now. `segmentRadius` (default 0.1) is half the width: each segment is two crossed quads, reaching that far to both sides of its line along the shot's right and up axes."
 status = "no"
-verified = { A1 = "exe", A2 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

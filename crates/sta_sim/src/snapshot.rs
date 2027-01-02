@@ -1106,6 +1106,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&last_races.rows()).expect("snapshot serialises"));
         // Appended in the development format: the campaign level's factors on damage (`combat::difficulty`).
         out.extend(postcard::to_allocvec(subsystems.difficulty_rows()).expect("snapshot serialises"));
+        // Appended in the development format: the banks of cannons that bank shots.
+        out.extend(postcard::to_allocvec(&weapons.banks_rec()).expect("snapshot serialises"));
         let quad_overrides: Vec<_> = entities.iter().filter_map(|unit|
             Some((unit.id, unit.shields.instance_template()?))).collect();
         if !quad_overrides.is_empty() {
@@ -2051,6 +2053,12 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the banks of cannons that bank shots.
+        let (shot_banks, rest): (crate::combat::weapons::BanksRec, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         let (quad_overrides, rest): (Vec<(EntityId, [Fixed; 4])>, &[u8]) = match rest.strip_prefix(b"QCAP").filter(|_| format > PRE_DEV_FORMAT) {
             Some(data) => {
                 let (rows, tail): (Vec<(EntityId, [Fixed; 4])>, _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
@@ -2261,6 +2269,7 @@ impl Sim {
         weapons.restore_cannon_progress(cannon_progress, &units, content.as_deref()).ok_or_else(|| corrupt("CannonImp cycle"))?;
         weapons.restore_cannon_history(cannon_history, &units, content.as_deref()).ok_or_else(|| corrupt("CannonImp target history"))?;
         weapons.restore_shift_nodes(shift_node_rows, &units).ok_or_else(|| corrupt("HardpointShift nodes"))?;
+        weapons.restore_banks(shot_banks, &units).ok_or_else(|| corrupt("shot banks"))?;
         if content.as_ref().is_some_and(|db| db.profile().is_armada2()) {
             weapons.restore_legacy_damage(legacy_damage_through).ok_or_else(|| corrupt("legacy weapon damage"))?;
         } else if legacy_damage_through.is_some_and(|through| through != 0) {

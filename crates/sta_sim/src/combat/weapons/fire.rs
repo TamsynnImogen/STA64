@@ -448,10 +448,26 @@ impl Weapons {
                 } else {
                     None
                 };
+                // The target the unit sets its weapons on, in reach of this one or not (the trigger of the originals is
+                // the craft's; read from the executable, static).
+                let set_on = (w.shot_bank.is_some() || w.force_audio_visual).then(|| target.map(|t| t.id).or_else(|| {
+                    self.ordered_target(u.id, opportunity).filter(|&id| trigger && units.get(id).is_some_and(|t| guns_reach(db, u, t)))
+                        .or_else(|| scored.and_then(|(_, best)| best)).or_else(|| alerts.aim_of(u.id))
+                })).flatten();
+                // Asked before anything silences the weapon. Not for a granted weapon, which has no mount.
+                let spaced = match w.shot_bank.filter(|_| !temporary) {
+                    Some(bank) => {
+                        let whole_seconds = rules::a_bank_counts_whole_seconds(db.profile());
+                        // The team's upgrade counts where the cut is made, never the crew (read from the executables, static).
+                        let delay = if whole_seconds && !w.ignore_shot_delay_effects { scaled(w.refire, upgrades.multiplier(u.owner, Effect::WeaponReload)) } else { w.refire };
+                        self.keep_bank(tick, u.id, def.hardpoints.len(), i, set_on, &|id| units.contains(id), bank.cap(delay, whole_seconds))
+                    }
+                    None => true,
+                };
                 if let Some(mount) = turret && !self.aim_turret(u, mount, target) {
                     continue;
                 }
-                if cooling {
+                if cooling || !spaced {
                     continue;
                 }
                 // Short of the shot's special energy the mount stays silent and its order stands, before any search
@@ -499,6 +515,14 @@ impl Weapons {
                 // `alwaysDeductValues`: a volley that finds nobody still pays its energy and reloads. The weapon goes
                 // off only with a target in hand, as an idle ship does not trigger it (the key read from the hooks, static).
                 let empty_volley = cannon_search && w.always_deduct_values && target.is_some();
+                // `forceAudioVisual`: a fire cycle that makes no shot is heard and seen all the same, on every update, for
+                // nothing makes it reload. One whose own target no node can fire at is broken off in silence (read from the
+                // hooks, static).
+                if w.force_audio_visual && cannon_search && first.is_none()
+                    && if w.cannon_targets.is_some_and(|rule| rule.primary) { target.is_some() } else { set_on.is_some() }
+                {
+                    events.push(SimEvent::EmptyFireCycle { shooter: u.id, weapon: w.key });
+                }
                 if impact.is_none() && (artillery || first.is_none() && a1_area.is_none() && !empty_volley) {
                     continue;
                 }
@@ -616,7 +640,20 @@ impl Weapons {
         {
             reload = scaled(reload, Fixed::ONE / fire).max(1);
         }
-        let ready = tick.saturating_add(reload);
+        let from = match w.shot_bank.filter(|_| !granted) {
+            Some(bank) => {
+                // The interval runs on the owner's timed effect, as the reload does.
+                let gap = match chant {
+                    Some(sta_content::A2Effect::DeathChant { fire, .. }) if !w.ignore_shot_delay_effects && fire > Fixed::ZERO => {
+                        scaled(bank.interval, Fixed::ONE / fire)
+                    }
+                    _ => bank.interval,
+                };
+                self.spend_banked_shot(tick, u.id, i, gap)
+            }
+            None => tick,
+        };
+        let ready = from.saturating_add(reload);
         if let Some(cycle) = cannon {
             progress.reset_at = (cycle.ready_idle_reset > 0).then(|| ready.saturating_add(cycle.ready_idle_reset - 1));
         }

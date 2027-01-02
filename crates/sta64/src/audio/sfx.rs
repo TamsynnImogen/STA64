@@ -422,7 +422,9 @@ fn run_sfx(
                 // The clean Fleet Ops hook plays its promotion cue for the local team (static).
                 out.write(PlaySound { name: "rankup.wav".to_owned(), at: None, bus: Bus::Ui, source: None, impact: None, race: None });
             }
-            SimEvent::Fired { shooter, weapon, .. } | SimEvent::WeaponFireSound { shooter, weapon } => {
+            SimEvent::Fired { shooter, weapon, .. }
+            | SimEvent::WeaponFireSound { shooter, weapon }
+            | SimEvent::EmptyFireCycle { shooter, weapon } => {
                 let (Some(&(pos, _, owner)), Some(name)) = (st.seen.get(shooter), db.weapon(*weapon).and_then(|w| w.fire_sound.clone())) else {
                     continue;
                 };

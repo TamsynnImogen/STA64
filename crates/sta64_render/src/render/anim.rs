@@ -276,7 +276,7 @@ pub fn triggers(event: &SimEvent) -> Option<(sta_sim::EntityId, Trigger)> {
         // The finished ship leaves: bay doors.
         SimEvent::Built { builder, .. } => Some((*builder, Trigger::Build)),
         // A weapon fires: turrets and the like.
-        SimEvent::Fired { shooter, .. } => Some((*shooter, Trigger::Fire)),
+        SimEvent::Fired { shooter, .. } | SimEvent::EmptyFireCycle { shooter, .. } => Some((*shooter, Trigger::Fire)),
         _ => None,
     }
 }
@@ -347,7 +347,7 @@ pub fn start_events(
     let mut roots = std::collections::HashSet::new();
     for SimMsg(ev) in msgs.read() {
         // A shot animates its owner only if the weapon's ODF says so.
-        if let SimEvent::Fired { weapon, .. } = ev
+        if let SimEvent::Fired { weapon, .. } | SimEvent::EmptyFireCycle { weapon, .. } = ev
             && let Some(db) = content.as_deref().map(|c| &c.0)
             && let Some(w) = db.weapon(*weapon)
             && !owner_animates(w, db.profile())
@@ -1018,6 +1018,8 @@ mod tests {
     fn an_armed_units_track_plays_on_its_own_shot() {
         assert!(peak_after("fx_cruiser", FIRED) > 10.0);
         assert_eq!(peak_after("fx_cruiser", BUILT), 0.0);
+        // `forceAudioVisual`: a volley that made no shot plays them too.
+        assert!(peak_after("fx_cruiser", "{ EmptyFireCycle: { shooter: 1, weapon: 0 } }") > 10.0);
     }
 
     /// A builder's tracks play on a build or launch, not on its guns.
