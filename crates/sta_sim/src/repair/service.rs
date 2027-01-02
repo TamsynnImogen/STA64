@@ -608,7 +608,7 @@ impl Sim {
             && alive(u)
             && u.mobile()
             && db.unit(u.def).is_some_and(|def| def.repair.can_shipyard_repair != Some(false))
-            && (self.needs_repair(db, u.id) || self.production.depleted(db, u.id))
+            && (self.needs_repair(db, u.id) || self.production.depleted(db, u.id).is_some())
     }
 
     /// The craft an order to a yard would be taken for, ascending id ([`crate::view::WorldView::yard_takes`]).
@@ -652,9 +652,11 @@ impl Sim {
                 kept = true;
                 continue;
             }
+            let needs_health = self.needs_repair(&db, id);
+            let compatible = |y| needs_health || self.production.squad_yard(&db, &self.units, id, y);
             let chosen = match yard {
-                Some(y) => self.repair_yard_ok(&db, y, u.owner).then_some(y),
-                None => self.choose_yard(&db, u, |_| true),
+                Some(y) => (self.repair_yard_ok(&db, y, u.owner) && compatible(y)).then_some(y),
+                None => self.choose_yard(&db, u, compatible),
             };
             let Some(y) = chosen else { continue };
             self.repairs.push(y, id);

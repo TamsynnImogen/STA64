@@ -166,42 +166,40 @@ impl Production {
             })
     }
 
-    pub(crate) fn depleted(&self, db: &ContentDb, ship: EntityId) -> bool {
-        self.squads.values().any(|s| {
-            s.launch.is_none()
-                && s.view.slots.contains(&Some(ship))
-                && s.view.slots.contains(&None)
-                && db
-                    .unit(s.view.descriptor)
-                    .and_then(|d| d.squadron.as_ref())
-                    .is_some_and(|d| d.reinforce)
-        })
+    pub(crate) fn depleted(&self, db: &ContentDb, ship: EntityId) -> Option<ContentKey> {
+        self.squads
+            .values()
+            .find(|s| {
+                s.launch.is_none()
+                    && s.view.slots.contains(&Some(ship))
+                    && s.view.slots.contains(&None)
+                    && db
+                        .unit(s.view.descriptor)
+                        .and_then(|d| d.squadron.as_ref())
+                        .is_some_and(|d| d.reinforce)
+            })
+            .map(|s| s.view.descriptor)
+    }
+
+    pub(crate) fn squad_yard(&self, db: &ContentDb, units: &Entities, ship: EntityId, yard: EntityId) -> bool {
+        let Some(descriptor) = self.depleted(db, ship) else {
+            return false;
+        };
+        let Some(ship) = units.get(ship) else { return false };
+        units
+            .get(yard)
+            .filter(|u| u.owner == ship.owner)
+            .and_then(|u| db.unit(u.def))
+            .is_some_and(|bay| bay.build.list.iter().any(|item| item.key == descriptor))
     }
 
     pub(crate) fn squad_arrival(&mut self, db: &ContentDb, units: &Entities, ship: EntityId, yard: EntityId) {
-        let Some(s) = self
-            .squads
-            .values_mut()
-            .find(|s| s.view.slots.contains(&Some(ship)) && s.view.slots.contains(&None))
-        else {
-            return;
-        };
-        let Some(bay) = units
-            .get(yard)
-            .filter(|u| u.owner == s.view.owner)
-            .and_then(|u| db.unit(u.def))
-        else {
-            return;
-        };
-        if s.launch.is_some()
-            || !bay.build.list.iter().any(|item| item.key == s.view.descriptor)
-            || !db
-                .unit(s.view.descriptor)
-                .and_then(|d| d.squadron.as_ref())
-                .is_some_and(|d| d.reinforce)
-        {
+        if !self.squad_yard(db, units, ship, yard) {
             return;
         }
+        let Some(s) = self.squads.values_mut().find(|s| s.view.slots.contains(&Some(ship))) else {
+            return;
+        };
         if s.visit.as_ref().is_none_or(|v| v.yard != yard) {
             s.visit = Some(Visit {
                 yard,
@@ -368,6 +366,9 @@ impl Production {
         newly_finished: &mut Vec<EntityId>,
         paused: &impl Fn(EntityId) -> bool,
     ) {
+        if self.squads.is_empty() {
+            return;
+        }
         let mut busy: BTreeSet<_> = repairs
             .launching_yards()
             .into_iter()
