@@ -1083,7 +1083,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
                     crate::Profile::Sta1Classic | crate::Profile::Sta2Classic | crate::Profile::Native => false,
                 };
                 if let Some(rule) = d.a2_special.as_mut().filter(|rule| field_flies && own == "cannonimp"
-                    && matches!(rule.effect, A2Effect::Stock(StockSpecial::Repulsion { cone_cos: None, .. })))
+                    && matches!(rule.effect, A2Effect::Stock(StockSpecial::Repulsion { wave: None, .. })))
                 {
                     rule.projectile = true;
                 }
@@ -1159,7 +1159,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             Some(A2Effect::Stock(StockSpecial::TransientRift)) => ordnance
                 .and_then(|o| o.str("objectName"))
                 .map(|portal| crate::def::FederationWeaponDef::Gate { portal: stem(portal), drain: Fixed::ZERO }),
-            Some(A2Effect::TractorBeam(_)) if ordnance.and_then(|o| o.i64("omegaType")) == Some(1) => {
+            Some(A2Effect::TractorBeam(_)) if ordnance.and_then(|o| o.i64("omegaType")).is_some_and(|v| v != 0) => {
                 Some(crate::def::FederationWeaponDef::OmegaTractor)
             }
             Some(A2Effect::Fuse { .. }) => Some(crate::def::FederationWeaponDef::Fuse {
@@ -2879,6 +2879,19 @@ mod look_tests {
         }
     }
 
+    /// Any `omegaType` but zero makes the tractor one for the omega object (read from the executables, static). Before:
+    /// only 1 did.
+    #[test]
+    fn any_omega_type_but_zero_makes_an_omega_tractor() {
+        let launcher = "classLabel = \"toggleweapon\"\nspecial = 1\nneedTarget = 1\nordName = \"o\"\n";
+        for profile in [crate::Profile::Sta1Classic, crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            for (keys, omega) in [("", false), ("omegaType = 0\n", false), ("omegaType = 1\n", true), ("omegaType = 2\n", true), ("omegaType = -1\n", true)] {
+                let federation = special_for(profile, launcher, &format!("classLabel = \"tractor_bm\"\n{keys}")).0.federation;
+                assert_eq!(federation == Some(crate::def::FederationWeaponDef::OmegaTractor), omega, "{profile:?} {keys}");
+            }
+        }
+    }
+
     /// Absent, `targetRange` is the tractor class's tow distance, not one (dormant in shipped data).
     #[test]
     fn a_tractor_without_target_range_tows_at_the_class_distance() {
@@ -3065,7 +3078,7 @@ mod look_tests {
             for &profile in profiles {
                 let special = weapon_def_for_profile("w", &launch, Some(&ordnance), profile, false, &mut Vec::new())
                     .0.a2_special.unwrap_or_else(|| panic!("{class} {profile:?}"));
-                assert_eq!(special.effect, A2Effect::Stock(StockSpecial::Repulsion { force: Fixed::from_int(7), cone_cos: None }), "{class} {profile:?}");
+                assert_eq!(special.effect, A2Effect::Stock(StockSpecial::Repulsion { force: Fixed::from_int(7), wave: None }), "{class} {profile:?}");
                 assert_eq!(special.projectile, flies.contains(&profile), "{class} {profile:?}");
             }
         }

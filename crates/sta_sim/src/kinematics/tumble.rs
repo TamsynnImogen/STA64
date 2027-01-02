@@ -1,4 +1,4 @@
-//! The spin a mission script gives a craft that is not under power (`SetAngularVelocity`), about
+//! The spin a mission script (`SetAngularVelocity`) or a flux wave gives a craft that is not under power, about
 //! all three axes.
 //!
 //! Rules (stock Armada II; read from the executable, static; the Fleet Operations hooks and Roots
@@ -95,6 +95,18 @@ impl Sim {
         let now = Tumble { pitch_rate, yaw_rate: if engines_off { Fixed::ZERO } else { yaw_rate }, roll_rate, ..was };
         u.tumble = (now != Tumble::default()).then_some(now);
         true
+    }
+
+    /// Sets the craft `id`, whose engines just went off, tumbling at `rates` (pitch, yaw and roll), as a flux wave does
+    /// with what it catches: the same three rates a script sets, and they end the same way.
+    pub(crate) fn set_tumbling(&mut self, id: EntityId, rates: [Fixed; 3]) {
+        let cap = Fixed::from_int(MAX_SCRIPT_OMEGA);
+        let [pitch_rate, yaw_rate, roll_rate] = rates.map(|r| r.max(-cap).min(cap));
+        let Some(u) = self.units.get_mut(id).filter(|u| u.kind == EntityKind::Craft) else { return };
+        u.omega = yaw_rate;
+        let was = u.tumble.unwrap_or_default();
+        let now = Tumble { pitch_rate, yaw_rate: Fixed::ZERO, roll_rate, ..was };
+        u.tumble = (now != Tumble::default()).then_some(now);
     }
 
     /// One tick of every scripted spin; a craft under power again leaves it.

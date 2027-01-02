@@ -290,3 +290,19 @@ fn an_attack_key_over_an_object_with_hitpoints_attacks_at_once_else_waits_for_a_
     assert!(app.world().resource::<CommandQueue>().0.is_empty());
     assert_eq!(app.world().resource::<HudState>().targeting, Some(TargetMode::Attack));
 }
+
+/// A command's `sourceNot` keeps it from a unit with the mine flag, and a `source` of the self-destruct flag asks for
+/// that flag, which is off unless the unit's ODF sets it (read from the executable, static).
+#[test]
+fn a_command_list_asks_for_the_self_destruct_and_mine_flags() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let f = feed(profile, vec![
+            legacy("pf_plain", "craft", "ship = 1\n"),
+            legacy("pf_fuse", "craft", "ship = 1\nSELF_DESTRUCT = 1\n"),
+            legacy("pf_mine", "craft", "ship = 1\nSPECIES_MINE = 1\n"),
+        ], &[(1, "pf_plain", ME), (2, "pf_fuse", ME), (3, "pf_mine", ME)], &[1, 2, 3]);
+        let takes = |record: NativeCommand| [1, 2, 3].map(|id| orders::source_allowed(&f, &record, unit(&f, id)));
+        assert_eq!(takes(record(&["self_destruct"], &[], &[], false)), [false, true, false], "{profile:?}");
+        assert_eq!(takes(record(&["ship"], &["species_mine"], &[], false)), [true, true, false], "{profile:?}");
+    }
+}

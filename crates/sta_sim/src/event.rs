@@ -9,10 +9,8 @@
 
 use serde::{Deserialize, Serialize};
 use sta_content::ContentDb;
-use sta_content::stock_special::is_repulsion_wave;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Tick, Vec3};
 
-use crate::specials::rules::repulsion_wave_registers;
 
 pub use crate::command::Target;
 
@@ -271,8 +269,8 @@ impl SimEvent {
     /// attacker, under-attack voice, distress call and fleet timing follow such hits only. Not registered:
     ///
     /// - a shot of ordnance with `registerTargetHit = 0` ([`ContentDb::registers_target_hit`]);
-    /// - a hit that names no attacker: the ring of a self-destruct, a latinum load or a mine array, and what drones do;
-    /// - a repulsion wave's, but in Armada I ([`repulsion_wave_registers`]).
+    /// - a hit that names no attacker: the ring of a self-destruct, a latinum load or a mine array, a repulsion
+    ///   wave, and what drones do.
     ///
     /// An artillery round's ring names its shooter and no weapon, so it registers whatever its launcher's
     /// `registerTargetHit` says (Armada II family: read from the executable and the hooks, static;
@@ -280,11 +278,7 @@ impl SimEvent {
     pub fn registered_hit(&self, db: Option<&ContentDb>) -> Option<(EntityId, EntityId)> {
         match *self {
             SimEvent::Hit { target, by, weapon, .. }
-                if by != EntityId::NONE
-                    && db.is_none_or(|db| {
-                        db.registers_target_hit(weapon)
-                            && (repulsion_wave_registers(db.profile()) || !db.weapon(weapon).is_some_and(is_repulsion_wave))
-                    }) => Some((target, by)),
+                if by != EntityId::NONE && db.is_none_or(|db| db.registers_target_hit(weapon)) => Some((target, by)),
             _ => None,
         }
     }

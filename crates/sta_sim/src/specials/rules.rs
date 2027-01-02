@@ -39,15 +39,33 @@ pub(crate) fn repulsion_field_damages_stations(profile: Profile) -> bool {
     }
 }
 
-/// A repulsion wave's hit registers its caster as the attacker of the craft it reaches.
-pub(crate) fn repulsion_wave_registers(profile: Profile) -> bool {
+/// How a craft without engines loses the speed a repulsion wave gave it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Coasting {
+    /// The same amount every second.
+    FixedAmount,
+    /// A share of what it has.
+    Share,
+}
+
+pub(crate) fn coasting(profile: Profile) -> Coasting {
     match profile {
-        // The wave is an explosion that never gets a team: read from the executable, static; the hooks leave it alone.
-        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,
-        // Not read; STA64's rule for every other weapon.
-        Profile::Sta1Classic => true,
+        // Both read from the executables, static; the hooks leave it alone.
+        Profile::Sta1Classic => Coasting::FixedAmount,
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Coasting::Share,
         // Ours: as Armada II.
-        Profile::Native => false,
+        Profile::Native => Coasting::Share,
+    }
+}
+
+/// Whether an order to use a special on an enemy planet asks the craft (`canAttackPlanets`) and the weapon's
+/// `targetEnemyCraft`, and leaves `targetEnemyPlanets` to the automatic choice of a target.
+pub(crate) fn planet_order_asks_the_craft(profile: Profile) -> bool {
+    match profile {
+        // Read from the executables, static; the hooks leave it alone.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Armada I has no such key; ours: the key counts for both.
+        Profile::Sta1Classic | Profile::Native => false,
     }
 }
 

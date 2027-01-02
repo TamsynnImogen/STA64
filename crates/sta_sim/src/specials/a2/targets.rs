@@ -17,7 +17,11 @@ pub fn a2_special_can_snap_to_entity(view: &WorldView, db: &ContentDb, unit: Ent
 
 /// Whether the special takes a target of `def` seen as `relation`, after an area launcher's `hitCondition` said
 /// `condition` of it (`None` for any other weapon, and for the unit clicked to start one).
-pub(super) fn allowed(w: &WeaponDef, rule: A2SpecialDef, def: &UnitDef, relation: Relation, condition: Option<Condition>) -> bool {
+/// `caster` is the class of the craft that uses it, `None` once that is gone.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn allowed(
+    db: &ContentDb, w: &WeaponDef, rule: A2SpecialDef, caster: Option<&UnitDef>, def: &UnitDef, relation: Relation, condition: Option<Condition>,
+) -> bool {
     use sta_content::stock_special::Beam;
     if let A2Effect::Stock(StockSpecial::Beam { effect, .. }) = rule.effect {
         match effect {
@@ -61,7 +65,11 @@ pub(super) fn allowed(w: &WeaponDef, rule: A2SpecialDef, def: &UnitDef, relation
             return mask.enemy_planets == Some(true) && mask.enemy_planets_only == Some(true);
         }
         return relation == Relation::Enemy
-            && (mask.enemy_planets == Some(true) || mask.enemy_planets_only == Some(true));
+            && if rules::planet_order_asks_the_craft(db.profile()) {
+                caster.is_none_or(|caster| caster.stats.can_attack_planets == Some(true)) && mask.enemy_craft.unwrap_or(!defaults_ally)
+            } else {
+                picks_planets(w)
+            };
     }
     if mask.enemy_planets_only == Some(true) && !(decided && !cannon) {
         return false;
@@ -78,6 +86,11 @@ pub(super) fn allowed(w: &WeaponDef, rule: A2SpecialDef, def: &UnitDef, relation
         (Relation::Neutral, EntityKind::Craft | EntityKind::Station) => condition.is_some(),
         _ => false,
     }
+}
+
+/// Whether the automatic choice of a target takes planets for `w` (`targetEnemyPlanets`, `targetEnemyPlanetsOnly`).
+pub(in crate::specials) fn picks_planets(w: &WeaponDef) -> bool {
+    w.base.targets.enemy_planets == Some(true) || w.base.targets.enemy_planets_only == Some(true)
 }
 
 /// A converted Mine attack's special (`economy::ships`) also takes a neutral craft or station:
@@ -123,7 +136,7 @@ pub(super) fn judged(
     target.hull[0] > Fixed::ZERO
         && !target.is_unfinished()
         && db.unit(target.def).is_some_and(|def| {
-            valid_def(w, def) && (allowed(w, rule, def, relation, condition) || mine && neutral_passes(def, relation)
+            valid_def(w, def) && (allowed(db, w, rule, db.unit(caster.def), def, relation, condition) || mine && neutral_passes(def, relation)
                 || (matches!(rule.effect, A2Effect::TractorBeam(_)) && target.kind == EntityKind::Craft
                     && crate::ferengi::has_role(db, caster, sta_content::def::FerengiRole::Scavenger)))
         })
@@ -220,7 +233,7 @@ pub fn a2_special_target_ok(
                         .is_ok_and(|i| view.visibility[i].1.binary_search(&id).is_ok()))
                 && db
                     .unit(t.def)
-                    .is_some_and(|def| valid_def(w, def) && allowed(w, rule, def, relation, None))
+                    .is_some_and(|def| valid_def(w, def) && allowed(db, w, rule, db.unit(u.def), def, relation, None))
                 && (rule.effect.is_ram() || closes_in || reaches(t.pos, &|| view_in_reach(db, u, t, w.range)))
         }),
         _ => false,
