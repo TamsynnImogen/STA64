@@ -182,6 +182,9 @@ pub struct MissionObjectsView {
     /// one's people leave. A planet nobody ever held has no row.
     #[serde(default)]
     pub last_races: Vec<(EntityId, String)>,
+    /// Fields scripts wrote that nothing else holds (`script_fields`).
+    #[serde(default)]
+    pub script: crate::script_fields::ScriptFieldsView,
 }
 
 /// A mining freighter's hold and job (`Freighter`).
@@ -299,6 +302,7 @@ impl Sim {
             gate_names: self.script_objects.gate_names.iter().map(|(&id, n)| (id, n.clone())).collect(),
             nebula_build: self.script_objects.nebula_build.iter().map(|(&id, &on)| (id, on)).collect(),
             last_races: self.last_races.races(),
+            script: self.script_fields_view(),
         }
     }
 

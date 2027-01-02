@@ -574,6 +574,7 @@ impl Sim {
         self.economy.forget_infinite(id);
         self.economy.forget_removed(id);
         self.script_objects.forget(id);
+        self.script_fields.forget(id);
         self.craft_systems.forget(id);
         self.script_draw.forget(id);
         self.last_races.forget(id);
@@ -696,12 +697,12 @@ impl Sim {
                 live && self.specials.set_max_energy(&self.units, &db, id, max)
             }
             Edit::NodeAmount(id, slot, amount) => self.edit_node_amount(id, slot, amount),
-            Edit::ColonyShip(id, counter, value) => self.colonies.edit_ship(id, counter, value),
+            Edit::ColonyShip(id, counter, value) => self.edit_colony_counter(id, counter, value),
             Edit::FreighterHold(id, hold) => self.edit_freighter_hold(id, hold),
             Edit::NodeInfinite(id, on) => self.edit_node_infinite(id, on),
             Edit::FieldTimeLeft(id, seconds) => self.edit_field_time_left(id, seconds),
             Edit::OrbitBearing(id, bearing) => self.edit_orbit_bearing(id, bearing),
-            Edit::ScriptObject(id, ref write) => self.edit_script_object(id, write),
+            Edit::ScriptObject(id, ref write) => self.edit_script_object(id, write) || self.edit_script_field(id, write),
             Edit::ScriptReplace { request, old, odf } => from == PlayerId::SCRIPT && self.script_replace(request, old, odf),
             Edit::CraftSystem(id, sub, field) => self.edit_craft_system(id, sub, field),
             Edit::EntityScale(id, scale) => self.edit_entity_scale(id, scale),

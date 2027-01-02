@@ -177,7 +177,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 126 appends `Edit::Spin`, tag 83, the three turn rates a mission script gives a craft.
 /// 127 appends `Order::Follow`, tag 41, a mission script's go command toward an object, and the match
 /// option `GameOptions::all_nodes_seen`.
-pub const PROTOCOL_VERSION: u16 = 127;
+/// 128 appends `ScriptObjectWrite::NodeStaff`, a mission script's write of a resource node's crew or officers.
+pub const PROTOCOL_VERSION: u16 = 128;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -2534,7 +2535,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 127);
+        assert_eq!(PROTOCOL_VERSION, 128);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2544,7 +2545,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0xf5e0_75cc_dc85_96a6;
+    const GOLDEN: u64 = 0xc1ab_a8b3_8d0f_3506;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.

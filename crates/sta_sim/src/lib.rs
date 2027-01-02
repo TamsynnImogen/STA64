@@ -60,6 +60,7 @@ mod craft_names_handover_tests;
 #[cfg(test)]
 mod alert_tests;
 pub mod mission_objects;
+pub mod script_fields;
 pub mod mission_switches;
 pub mod match_switches;
 mod script_pause;
@@ -413,6 +414,8 @@ pub struct Sim {
     script_draw: script_draw::ScriptDraw,
     /// The race each planet last lived under (`colony::last_race`); saved, and in the digest once a planet has one.
     last_races: colony::last_race::LastRaces,
+    /// Fields mission scripts wrote that nothing else holds (`script_fields`); saved, and in the digest once any is written.
+    script_fields: script_fields::ScriptFields,
 }
 
 impl Sim {
@@ -520,6 +523,7 @@ impl Sim {
             mine_arrays: Default::default(),
             script_objects: Default::default(),
             last_races: Default::default(),
+            script_fields: Default::default(),
             craft_systems: Default::default(),
             script_draw: Default::default(),
         }
@@ -1566,6 +1570,7 @@ impl Sim {
         // Script-written fields of units that are dying or gone go with them.
         self.script_objects.retain_live(&self.units);
         self.script_draw.retain_live(&self.units);
+        self.settle_script_fields();
         self.forget_effect_objects();
         self.free_protected_engines();
         self.assign_craft_names();
@@ -1933,6 +1938,7 @@ impl Sim {
         self.craft_systems.hash_into(&mut h);
         self.script_draw.hash_into(&mut h);
         self.last_races.hash_into(&mut h);
+        self.hash_script_fields(&mut h);
         // The script's game-speed setting (nothing is hashed before a script sets one).
         if let Some(setting) = self.game_speed_setting {
             h.str("script-game-speed-v1");

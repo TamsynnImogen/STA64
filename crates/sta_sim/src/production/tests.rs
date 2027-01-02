@@ -1471,6 +1471,8 @@ fn released_from_outline_yard(class_radius: i32) -> (Sim, EntityId) {
     let mut sim = game_with_content(db);
     let yard = spawn(&mut sim, "fx_yard", Vec3::ZERO);
     sim.units.get_mut(yard).unwrap().heading = (Fixed::ONE, Fixed::ZERO);
+    // The test turns the yard after it appeared: it takes its rally point anew.
+    sim.production.restore_kept_rallies(Vec::new());
     fund(&mut sim, 5000);
     let ship = sim.units.next_id();
     assert!(build(&mut sim, yard, "fx_frigate", None));

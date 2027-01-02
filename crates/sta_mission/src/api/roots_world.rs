@@ -220,7 +220,8 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
             None => Ok(Value::Nil),
         }
     });
-    // Set only when a planet-shield build item finishes, which STA64 does not model yet.
+    // Read only in the loader, and set only when a planet-shield build item finishes, which STA64
+    // does not model yet.
     getter(f, "hasShields", planets, |_, _, _, _, _| Ok(Value::Boolean(false)));
 
     getter(f, "orbitalOmega", |c, id, _| is_orbital(c, id), |_, _, c, id, _| {

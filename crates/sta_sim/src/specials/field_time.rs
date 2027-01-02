@@ -12,7 +12,7 @@
 //! its life leaves after growing and shrinking ([`storm_hold`]), so a write moves the end tick
 //! and needs no state of its own. A ball no special weapon made lives by the expiry its class gives it
 //! ([`crate::start_effects`]); reads and writes go there. A storm no special weapon made lives by its
-//! pending expiry too ([`super::storms`]) but has no row yet (interim): a script reads it open and cannot write it.
+//! pending expiry too ([`super::storms`]), and a write moves that and keeps the hold it was given.
 
 use sta_content::stock_special::{FieldKind, StockSpecial, StormGrowth};
 use sta_content::{A2Effect, ContentDb};
@@ -134,6 +134,7 @@ impl Sim {
             time_left: seconds(left),
             owner: None,
         }));
+        rows.extend(self.placed_storm_counts(db).map(|(id, state, held)| FieldRow { id, kind: RowKind::IonStorm, state, time_left: seconds(held), owner: None }));
         rows.sort_by_key(|r| r.id);
         rows.dedup_by_key(|r| r.id);
         rows
@@ -151,7 +152,8 @@ impl Sim {
         let now = self.clock;
         let storm = self.units.get(id).and_then(|u| db.unit(u.def)).and_then(|d| d.special_hazard).and_then(|h| h.storm);
         let Some(effect) = self.specials.a2.effects.iter_mut().find(|e| e.target == id && field(&db, e).is_some()) else {
-            return self.time_ball(&db, id, steps(seconds));
+            let count = steps(seconds);
+            return self.time_placed_storm(&db, id, Tick::try_from(count.max(0)).unwrap_or(0)) || self.time_ball(&db, id, count);
         };
         let Some((kind, started)) = field(&db, effect) else { return false };
         let left = steps(seconds);

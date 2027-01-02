@@ -1251,7 +1251,7 @@ fn a_script_colonists_write_changes_what_the_pods_take() {
     let s = spawn(&mut sim, "fx_colony", PlayerId(0), at(300, 0));
     let idle = spawn(&mut sim, "fx_colony", PlayerId(0), at(600, 0));
     let edit = |id, c, v| CommandKind::Edit(Edit::ColonyShip(id, c, n(v)));
-    assert!(!run_cmd(&mut sim, PlayerId::SCRIPT, edit(idle, ColonyCounter::Colonists, 5)), "a ship with no order");
+    assert!(run_cmd(&mut sim, PlayerId::SCRIPT, edit(idle, ColonyCounter::Colonists, 5)), "a ship with no order keeps its own counter");
     assert!(colonize(&mut sim, 0, s, planet));
     let row = sim.step(&[]).view.mission_cargo.colony_ship(s).copied().unwrap();
     assert_eq!((row.planet, row.colonists, row.initial_colonists, row.initial_population), (planet, n(900), n(1000), Fixed::ZERO));

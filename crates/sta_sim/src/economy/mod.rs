@@ -480,6 +480,8 @@ pub struct Economy {
     /// ascending seat. Saved, and hashed once any exists.
     plans: BTreeMap<PlayerId, crate::command::ResourcePlan>,
     traders: Table<trade::Merchant>,
+    /// The key of the goods each freighter took aboard, for mission scripts (`script_fields`).
+    hauled: BTreeMap<EntityId, String>,
     /// The trade visits that ended in the last step, `(station, trader)`: what a mission script
     /// reads as the station's Exit state ([`trade`]). Saved, and hashed while there are any.
     trade_exits: Vec<(EntityId, EntityId)>,
@@ -1772,6 +1774,7 @@ impl Economy {
             ship_attacks: _,
             plans: _,
             traders: _,
+            hauled: _,
             trade_exits: _,
             latinum_traded: _,
             other_traded: _,

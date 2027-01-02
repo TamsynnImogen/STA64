@@ -9,25 +9,25 @@
 //!   answers nil and counts the call. The container reads and writes what is left of each
 //!   resource by its name (`dilithium`, `latinum`, `metal`, `biomatter`, with the loader's
 //!   aliases `tritanium` for latinum, `collectiveConnections` for metal and `supply` for
-//!   biomatter); a write is a sim edit. `crew` and `officers` read 0 (STA64's nodes hold neither)
-//!   and a write to them is counted;
+//!   biomatter); a write is a sim edit. `crew` and `officers` start at 0 and hold what a script
+//!   writes (nothing mines them);
 //! - cargo ships: `cargoAmount` and `cargoName` (the goods' description key, "" for a resource or
-//!   with an empty hold), `currentCargo` (the resource held, as a `Container.Type` number; `Crew`,
-//!   0, with goods or an empty hold), `full`, `maxCargo`, `nextCargo` (the resource its route
-//!   loads or ships, 0 with none), `startStation` and `destinationStation` (the stations of its
+//!   with an empty hold), `currentCargo` (the resource held, as a `Container.Type` number; 6, one
+//!   past the last of them, with goods, and `Crew`, 0, with an empty hold), `full`, `maxCargo`,
+//!   `nextCargo` (the resource its route loads or ships, 6 with goods or no route), `startStation` and `destinationStation` (the stations of its
 //!   route, nil with none) and `trading` (on a goods route);
 //! - planets: `colonyShip` (the ship colonizing it), `maxPopulation` (its level's cap),
 //!   `population` (a write is `SetPlanetCivPop`'s edit), `populationLevel` (its class level, a
 //!   `Planet.PopulationLevel` number);
 //! - colony ships: `planet` (the planet of its order), `colonists` and `initialColonists`
 //!   (whole numbers), `initialPopulation`. These are the counters of a colonize order; a ship
-//!   with none reads nil and 0, and a write to it is counted (STA64 keeps them with the order).
+//!   with none reads nil for the planet and keeps what is written until an order takes over.
 //!
 //! A write reads back at once (as the sim will keep it), before the sim's view shows it.
 
 use mlua::{AnyUserData, Lua, UserDataFields, Value};
 use sta_core::{EntityId, Fixed};
-use sta_sim::command::{ColonyCounter, Edit, TradeResource};
+use sta_sim::command::{ColonyCounter, Edit, ScriptObjectWrite, TradeResource};
 use sta_sim::view::CargoShipRow;
 use sta_sim::world::EntityKind;
 
@@ -41,6 +41,10 @@ use super::{Ctx, Shared};
 fn num(x: Fixed) -> f64 {
     f64::from(x.to_f32())
 }
+
+/// What the engine's cargo ships carry or load in place of a resource number when it is goods: the
+/// number of resources (read from the executable, static).
+const GOODS: i64 = 6;
 
 /// The loader's resource number (`Container.Type`) of a traded resource.
 fn native(r: TradeResource) -> i64 {
@@ -110,12 +114,14 @@ fn counter_label(counter: ColonyCounter) -> &'static str {
     }
 }
 
-/// A colony counter write: the order's counter, counted for a ship with no order.
+/// A colony counter: the order's, or the ship's own field while it has none.
+fn counter(c: &Ctx, id: EntityId, slot: usize, of: fn(&sta_sim::view::ColonyShipRow) -> Fixed) -> f64 {
+    let own = || c.view.mission_objects.script.colony(id).map(|v| v[slot]);
+    c.view.mission_cargo.colony_ship(id).map(of).or_else(own).map_or(0.0, num)
+}
+
+/// A colony counter write.
 fn colony(c: &mut Ctx, id: EntityId, counter: ColonyCounter, v: f64) {
-    if c.view.mission_cargo.colony_ship(id).is_none() {
-        c.unsupported("Colony counters on a colony ship with no colonize order");
-        return;
-    }
     let kept = match counter {
         ColonyCounter::InitialPopulation => v.clamp(-LIMIT, LIMIT),
         _ => v.clamp(0.0, LIMIT),
@@ -142,15 +148,12 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
     let ship = |_: &Ctx, _: EntityId, l: &str| l == "cargo_ship";
     getter(f, "cargoAmount", ship, |_, _, c, id, _| Ok(Value::Number(cargo(c, id).and_then(|r| r.hold).map_or(0.0, |h| num(h.amount)))));
     getter(f, "cargoName", ship, |lua, _, c, id, _| {
-        let goods = cargo(c, id).and_then(|r| r.hold).and_then(|h| h.goods);
-        let key = goods.and_then(|(station, value)| {
-            let def = c.alive(station).and_then(|u| c.def(u))?;
-            def.trade_station.as_ref()?.goods.iter().find(|g| g.value == value).map(|g| g.key.clone())
-        });
-        Ok(Value::String(lua.create_string(key.unwrap_or_default())?))
+        // The goods the hold was filled with, which outlive the station that sold them.
+        let key = c.view.mission_objects.script.goods(id).unwrap_or_default();
+        Ok(Value::String(lua.create_string(key)?))
     });
     getter(f, "currentCargo", ship, |_, _, c, id, _| {
-        Ok(Value::Integer(cargo(c, id).and_then(|r| r.hold).and_then(|h| h.resource).map_or(0, native)))
+        Ok(Value::Integer(cargo(c, id).and_then(|r| r.hold).map_or(0, |h| h.resource.map_or(GOODS, native))))
     });
     getter(f, "full", ship, |_, _, c, id, _| {
         let max = c.alive(id).and_then(|u| c.def(u)).and_then(|d| d.trade_cargo_capacity).unwrap_or(Fixed::ZERO);
@@ -159,7 +162,7 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
     getter(f, "maxCargo", ship, |_, _, c, id, _| {
         Ok(Value::Number(c.alive(id).and_then(|u| c.def(u)).and_then(|d| d.trade_cargo_capacity).map_or(0.0, num)))
     });
-    getter(f, "nextCargo", ship, |_, _, c, id, _| Ok(Value::Integer(cargo(c, id).and_then(|r| r.next).map_or(0, native))));
+    getter(f, "nextCargo", ship, |_, _, c, id, _| Ok(Value::Integer(cargo(c, id).and_then(|r| r.next).map_or(GOODS, native))));
     getter(f, "startStation", ship, |lua, e, c, id, _| entity_or_nil(lua, e, c, cargo(c, id).and_then(|r| r.start)));
     getter(f, "destinationStation", ship, |lua, e, c, id, _| entity_or_nil(lua, e, c, cargo(c, id).and_then(|r| r.goal)));
     getter(f, "trading", ship, |_, _, c, id, _| Ok(Value::Boolean(cargo(c, id).is_some_and(|r| r.trading))));
@@ -188,21 +191,26 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
     let colony_ship = |_: &Ctx, _: EntityId, l: &str| l == "colony";
     getter(f, "planet", colony_ship, |lua, e, c, id, _| entity_or_nil(lua, e, c, c.view.mission_cargo.colony_ship(id).map(|r| r.planet)));
     getter(f, "colonists", colony_ship, |_, _, c, id, _| {
-        let view = c.view.mission_cargo.colony_ship(id).map_or(0.0, |r| num(r.colonists));
+        let view = counter(c, id, 0, |r| r.colonists);
         Ok(Value::Integer(held(c, id, "Colony.colonists", view).trunc() as i64))
     });
     getter(f, "initialColonists", colony_ship, |_, _, c, id, _| {
-        let view = c.view.mission_cargo.colony_ship(id).map_or(0.0, |r| num(r.initial_colonists));
+        let view = counter(c, id, 1, |r| r.initial_colonists);
         Ok(Value::Integer(held(c, id, "Colony.initialColonists", view).trunc() as i64))
     });
     getter(f, "initialPopulation", colony_ship, |_, _, c, id, _| {
-        let view = c.view.mission_cargo.colony_ship(id).map_or(0.0, |r| num(r.initial_population));
+        let view = counter(c, id, 2, |r| r.initial_population);
         Ok(Value::Number(held(c, id, "Colony.initialPopulation", view)))
     });
     // The loader's binding takes an int for the two colonist counts.
     setter(f, "colonists", "colony", |c, id, v| colony(c, id, ColonyCounter::Colonists, v.trunc()));
     setter(f, "initialColonists", "colony", |c, id, v| colony(c, id, ColonyCounter::InitialColonists, v.trunc()));
     setter(f, "initialPopulation", "colony", |c, id, v| colony(c, id, ColonyCounter::InitialPopulation, v));
+}
+
+/// The slot and read-back label of a node's `crew` or `officers`.
+fn staff_slot(name: &str) -> (usize, &'static str) {
+    if name == "officers" { (1, "ResourceInterface.resources.officers") } else { (0, "ResourceInterface.resources.crew") }
 }
 
 /// A node's resource container: read and written by resource name.
@@ -217,7 +225,12 @@ fn resources(lua: &Lua, ctx: &Shared, id: EntityId) -> mlua::Result<Value> {
                 let view = c.view.mission_cargo.node(id).map_or(0.0, |a| num(a[usize::from(*slot)]));
                 Ok(Value::Number(held(&c, id, SLOT_LABELS[usize::from(*slot)], view)))
             }
-            None if k == "crew" || k == "officers" => Ok(Value::Number(0.0)),
+            None if k == "crew" || k == "officers" => {
+                let (slot, label) = staff_slot(&k);
+                let c = read.borrow();
+                let view = c.view.mission_objects.script.staff(id).map_or(0.0, |v| num(v[slot]));
+                Ok(Value::Number(held(&c, id, label, view)))
+            }
             None => super::stub_member(lua, "Container", Value::String(lua.create_string(&k)?)),
         }
     })?)?;
@@ -230,7 +243,12 @@ fn resources(lua: &Lua, ctx: &Shared, id: EntityId) -> mlua::Result<Value> {
                 hold(&mut c, id, SLOT_LABELS[usize::from(*slot)], amount.clamp(0.0, LIMIT));
                 c.edit(Edit::NodeAmount(id, *slot, fixed(amount)));
             }
-            None => c.unsupported(&format!("ResourceInterface.resources.{k} = x (STA64's nodes hold no {k})")),
+            None if k == "crew" || k == "officers" => {
+                let (slot, label) = staff_slot(&k);
+                hold(&mut c, id, label, amount.clamp(0.0, LIMIT));
+                c.edit(Edit::ScriptObject(id, ScriptObjectWrite::NodeStaff { officers: slot == 1, amount: fixed(amount) }));
+            }
+            None => c.unsupported(&format!("ResourceInterface.resources.{k} = x (no such resource)")),
         }
         Ok(())
     })?)?;

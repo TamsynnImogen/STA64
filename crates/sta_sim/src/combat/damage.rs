@@ -1051,14 +1051,13 @@ impl Sim {
         ids.dedup();
         ids.into_iter()
             .filter_map(|id| {
-                let def = db.unit(self.units.get(id)?.def)?;
+                db.unit(self.units.get(id)?.def)?;
                 let mut out = SystemView { entity: id, health: [Fixed::ONE; 5], on: [true; 5] };
                 for (n, sub) in [Subsystem::Engines, Subsystem::Weapons, Subsystem::Shields, Subsystem::LifeSupport, Subsystem::Sensors].into_iter().enumerate() {
                     let (on, _) = self.subsystem_state(id, sub)?;
                     out.on[n] = on;
                     // Of the craft's own maximum, where a script wrote one.
-                    if def.system_hit_points[n] > Fixed::ZERO
-                        && let Some([now, max, _]) = self.system_points(id, n)
+                    if let Some([now, max, _]) = self.system_points(id, n)
                         && max > Fixed::ZERO
                     {
                         out.health[n] = (now / max).min(Fixed::ONE);

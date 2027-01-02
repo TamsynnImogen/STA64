@@ -839,6 +839,14 @@ impl SkirmishController {
                         }
                     }
                 }
+                // A mission script took a job out of the queue: it is no longer under way.
+                SimEvent::ScriptDequeued { builder, what } => {
+                    if let Some(q) = self.queued.get_mut(builder)
+                        && let Some(at) = q.iter().rposition(|(_, def)| def == what)
+                    {
+                        q.remove(at);
+                    }
+                }
                 SimEvent::Built { builder, .. } => {
                     if let Some(q) = self.queued.get_mut(builder).filter(|q| !q.is_empty()) {
                         q.remove(0);

@@ -1622,6 +1622,7 @@ mod world_names;
 mod sim_reads;
 mod draw_calls;
 mod map_nebulae;
+mod save_data;
 
 /// A unit the script did not make (a yard's product, a bench spawn) joins the label table with its
 /// class `label`, so `findOne` finds it; map units keep their own labels (read from the

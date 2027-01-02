@@ -85,7 +85,8 @@ impl Sim {
         let Some(def) = db.unit(u.def) else { return 0 };
         let mends = |n: usize| {
             let hp = def.system_hit_points[n];
-            if hp <= Fixed::ZERO || !self.unmended(id, n, row) {
+            // A maximum of zero leaves nothing to mend, whatever the class's points.
+            if !self.unmended(id, n, row) {
                 return false;
             }
             let on = match n {
