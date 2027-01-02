@@ -55,9 +55,7 @@ fn feed_and_sim(vfs: &sta_vfs::Vfs, options: GameOptions, group: usize) -> (HudF
     let (index, _) = sta_content::OdfIndex::build(vfs);
     let (db, _) = ContentDb::load(vfs, &index).expect("installed content");
     let (races, _) = sta_content::Races::load(vfs, &index);
-    let race = races.get_playable("federation")
-        .or_else(|| races.get_playable("unitedfederation"))
-        .or_else(|| races.playable().first().copied()).expect("playable capture faction");
+    let race = crate::ui::hud::gui_sheet::capture_race(&races);
     let mut map = sta_content::fake::two_bases();
     map.objects.clear();
     let db = Arc::new(db);
@@ -100,6 +98,28 @@ fn feed_and_sim(vfs: &sta_vfs::Vfs, options: GameOptions, group: usize) -> (HudF
     }).expect("selectable authored start unit").id;
     let feed = HudFeed { view, player: PlayerId(0), selected: vec![selected], content: Some(db), production: sim.production_view(), ..Default::default() };
     (feed, sim)
+}
+
+/// Place and select the actual mounted unit whose systems art the capture checks.
+fn selected_unit_feed(vfs: &sta_vfs::Vfs, name: &str) -> HudFeed {
+    let (mut feed, mut sim) = feed_and_sim(vfs, GameOptions::default(), 0);
+    let key = feed.content.as_ref().unwrap().key(name).unwrap_or_else(|| panic!("missing installed {name}"));
+    sim.step(&[sta_sim::command::Command {
+        player: PlayerId::SCRIPT,
+        seq: 1,
+        kind: sta_sim::command::CommandKind::Edit(sta_sim::command::Edit::Spawn {
+            odf: key,
+            player: feed.player,
+            pos: sta_sim::Vec3::from_f32([500.0, 0.0, 500.0]),
+            heading: (Fixed::ONE, Fixed::ZERO),
+        }),
+    }]);
+    feed.view = sim.view();
+    let unit = feed.view.units.iter().find(|u| u.owner == feed.player && u.def == key)
+        .unwrap_or_else(|| panic!("failed to place installed {name}"));
+    feed.selected = vec![unit.id];
+    feed.production = sim.production_view();
+    feed
 }
 
 fn classic_start_feed(vfs: &sta_vfs::Vfs, map_name: &str, selected_odf: &str) -> HudFeed {
@@ -211,20 +231,20 @@ fn resolved_pieces(app: &mut App, pieces: &[super::layout::Piece]) -> usize {
         .count()
 }
 
-/// The stock HUD of an install: the profile the game itself would draw, its Federation sheet and a label for frames.
-fn installed_sheet(found: &sta_testkit::Found) -> (UiProfile, &'static str, &'static str) {
+/// The stock HUD of an install: the profile the game itself would draw, and a label for frames.
+fn installed_sheet(found: &sta_testkit::Found) -> (UiProfile, &'static str) {
     let vfs = found.mount().expect("the install mounts");
     match crate::ui::profile::resolve_profile(Some(&vfs), Default::default(), &Default::default()) {
-        UiProfile::Armada1 => (UiProfile::Armada1, "gui_fed.cfg", "a1"),
-        UiProfile::Armada2 => (UiProfile::Armada2, "gui_fed.cfg", "a2"),
-        UiProfile::FleetOps => (UiProfile::FleetOps, "gui_federation16x9.cfg", "fo4"),
+        UiProfile::Armada1 => (UiProfile::Armada1, "a1"),
+        UiProfile::Armada2 => (UiProfile::Armada2, "a2"),
+        UiProfile::FleetOps => (UiProfile::FleetOps, "fo4"),
         UiProfile::Lcars => panic!("the install resolves to no stock HUD"),
     }
 }
 
 /// [`installed_sheet`] for the tests of the HUD the Armada II family shares; `None`, after the skip line, for
 /// Armada I, whose HUD has its own tests.
-fn stock_sheet(found: &sta_testkit::Found) -> Option<(UiProfile, &'static str, &'static str)> {
+fn stock_sheet(found: &sta_testkit::Found) -> Option<(UiProfile, &'static str)> {
     let sheet = installed_sheet(found);
     if sheet.0 == UiProfile::Armada1 {
         sta_testkit::skip("not for Armada I: its HUD has its own tests (installed_armada1_*)");
@@ -283,6 +303,11 @@ fn env_fit() -> crate::shared::settings::HudFit {
     std::env::var("STA64_HUD_FIT").ok().and_then(|v| crate::shared::settings::HudFit::from_key(&v)).unwrap_or_default()
 }
 
+fn capture_authored(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, label: &str, options: GameOptions, hover: HoverCapture) {
+    let cfg = crate::ui::hud::gui_sheet::capture_sheet(&vfs, size);
+    capture_one(vfs, profile, size, &cfg, label, options, hover);
+}
+
 fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, label: &str, options: GameOptions, hover_mode: HoverCapture) {
     // Some standalone FO mods supply just the race sheet, and some keep Armada II's shorter names. Keep a
     // missing base sheet fatal, but allow the same unsuffixed candidate as the game.
@@ -305,6 +330,8 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
     let mut hud_feed = match hover_mode {
         HoverCapture::ClassicStart(map, odf) => classic_start_feed(&vfs, map, odf),
         HoverCapture::ActiveConstruction(product, _) => active_fconst_feed(&vfs, product),
+        HoverCapture::Outpost => selected_unit_feed(&vfs, "fed_outposty"),
+        HoverCapture::WeaponIcons => selected_unit_feed(&vfs, "fed_intrepidy"),
         _ => feed(&vfs, options, group_count),
     };
     // ExternalFeed bypasses the live HUD system which supplies this table.
@@ -546,10 +573,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         return;
     }
 
-    if profile == UiProfile::FleetOps
-        && sta_testkit::find(sta_testkit::Kind::ModFamily).and_then(|f| f.active_mod).as_deref() == Some("FO4")
-        && matches!(hover_mode, HoverCapture::Selected | HoverCapture::SelectedHover)
-    {
+    if matches!(hover_mode, HoverCapture::Outpost) {
         let count = app.world_mut().query::<(&GuiImage, &ImageNode)>().iter(app.world())
             .filter(|(sprite, image)| sprite.names.iter().any(|name| name == "fed_outpost_si") && image.rect.is_some())
             .count();
@@ -1064,25 +1088,23 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         assert!(app.world_mut().query::<&crate::render::sprite_font::SpriteText>().iter(app.world())
             .any(|words| words.text.contains(&cost.to_string())), "{label}: price text reached the rendered tooltip");
     }
-    let frames = Arc::new(Mutex::new(Vec::<Image>::new()));
-    let output = Arc::clone(&frames);
+    // Readback is asynchronous. An unloaded CPU can issue dozens of updates before
+    // the GPU has delivered one image, especially after several mounted captures.
+    let (send, receive) = std::sync::mpsc::channel();
     app.world_mut()
         .spawn(Screenshot::image(target))
         .observe(move |shot: On<ScreenshotCaptured>| {
-            output.lock().unwrap().push(shot.image.clone());
+            send.send(shot.image.clone()).expect("HUD capture receiver");
         });
-    for _ in 0..60 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let shot = loop {
         app.update();
-        if !frames.lock().unwrap().is_empty() {
-            break;
+        if let Ok(image) = receive.try_recv() {
+            break image;
         }
-    }
-    let shot = frames
-        .lock()
-        .unwrap()
-        .first()
-        .cloned()
-        .unwrap_or_else(|| panic!("{label}: no GPU capture"));
+        assert!(std::time::Instant::now() < deadline, "{label}: no GPU capture within five seconds");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    };
     let dynamic = shot.try_into_dynamic().expect("GPU image conversion");
     let rgba = dynamic.to_rgba8();
     if has_info_bar && hover.is_some() && crew_tint == Some(Color::srgb(1.0, 0.0, 0.0)) {
@@ -1107,6 +1129,46 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
             .save(std::path::Path::new(&dir).join(format!("stock-{label}{}.png", if env_fit() == crate::shared::settings::HudFit::Stretched { "-stretched" } else { "" })))
             .unwrap();
     }
+    // Keep the actual frame when an installed mod fails a group-caption assertion.
+    if let HoverCapture::Group(count) = hover_mode {
+        let ids = app.world().resource::<HudFeed>().selected.clone();
+        let rendered: Vec<_> = app.world_mut().query::<(Entity, &super::super::panels::GroupTile)>()
+            .iter(app.world()).map(|(entity,tile)| (entity,tile.0)).collect();
+        let (compact, slot_limit) = stock.info_group_slots(bar_variant);
+        let visible_count = count.min(slot_limit);
+        assert_eq!(rendered.len(), visible_count, "{label}: active sheet's group slots render");
+        if profile == UiProfile::Armada2 {
+            let bars = app.world_mut().query::<&super::info::StockBar>().iter(app.world())
+                .filter(|bar| matches!(bar, super::info::StockBar::GroupNativeHealth(..))).count();
+            assert_eq!(bars, visible_count, "{label}: tiles use the stock health gauge");
+        }
+        let origin = stock.info_origin(bar_variant);
+        for (index, id) in ids.iter().take(visible_count).enumerate() {
+            let entity = rendered.iter().find(|(_, tile_id)| tile_id == id).unwrap().0;
+            let name = app.world().resource::<HudFeed>().name(app.world().resource::<HudFeed>().view.unit(*id).unwrap());
+            let mut texts = app.world_mut().query::<(&crate::render::sprite_font::SpriteText, &Node, &crate::render::sprite_font::SpriteTextStyle, &ChildOf)>();
+            let labels: Vec<_> = texts.iter(app.world()).filter(|(_,_,_,parent)|
+                app.world().get::<ChildOf>(parent.parent()).is_some_and(|p| p.parent() == entity)).collect();
+            let rect = stock.at(origin, &format!("infoMultiShipName_{index}"));
+            if compact || (profile == UiProfile::Armada2 && rect.is_none()) {
+                assert!(labels.is_empty(), "{label}: compact tile {index} must not show its ship name");
+                assert_eq!(app.world().get::<crate::ui::notices::Tooltip>(entity).unwrap().short, name);
+                continue;
+            }
+            assert_eq!(labels.len(), 1, "{label}: one normal caption in slot {index}");
+            let (text,node,style,_) = labels[0];
+            assert_eq!(text.text,name);
+            let rect = rect.expect("installed group name area");
+            let hull = stock.at(origin, &format!("infoMultiShipHull_{index}")).expect("installed hull bar");
+            let (Val::Px(width), Val::Px(height)) = (node.width, node.height) else { panic!("unresolved group caption") };
+            assert!(!style.native && !style.min_size && style.scaled, "name must use compact sprite-font sizing");
+            if count == 2 { assert!(height <= crate::ui::theme::Theme::from(profile).micro_size + 1.0, "{label}: name {name:?} wraps or exceeds its compact size: {height}"); }
+            assert!(width <= rect.w + 1.0, "{label}: name {name:?} wider than CFG area: {width} > {}", rect.w);
+            assert!(height <= hull.y - rect.y + 1.0, "{label}: name {name:?} reaches hull: {height} > {}", hull.y - rect.y);
+            eprintln!("{label}: {name:?} resolved {width}x{height}; name width {}, space to hull {}", rect.w, hull.y - rect.y);
+        }
+    }
+
     // Classic has no colour overrides. Guard the visible green/cyan/yellow
     // numerals in the real framebuffer, rather than just checking ECS state.
     if profile == UiProfile::Armada2 {
@@ -1177,7 +1239,7 @@ fn installed_stock_hud_renders_on_gpu() {
     let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
-    let Some((profile, _, _)) = stock_sheet(&found) else { return };
+    let Some((profile, _)) = stock_sheet(&found) else { return };
     // 21:9 and 32:9 windows (UI-37): the sheet is scaled by one factor and centred.
     let mut list = vec![
         (UVec2::new(1024, 768), "4x3".to_owned()),
@@ -1187,54 +1249,40 @@ fn installed_stock_hud_renders_on_gpu() {
         (UVec2::new(3840, 1080), "32x9".to_owned()),
         (UVec2::new(2752, 1152), "2752x1152".to_owned()),
     ];
-    // `STA64_HUD_SIZES` replaces the list (the wide windows take the 16:9 sheet for Fleet Operations).
+    // `STA64_HUD_SIZES` replaces the list. Each size uses the mounted race's nearest sheet.
     if std::env::var("STA64_HUD_SIZES").is_ok() {
         list = sizes(&[]).into_iter().map(|s| (s, format!("{}x{}", s.x, s.y))).collect();
     }
     for (size, ratio) in list {
-        let wide = size.x * 9 >= size.y * 16;
-        let cfg = match (profile, ratio.as_str()) {
-            (UiProfile::Armada2, _) => "gui_fed.cfg",
-            (UiProfile::FleetOps, _) if std::env::var("STA64_HUD_SIZES").is_ok() => if wide { "gui_federation16x9.cfg" } else { "gui_federation.cfg" },
-            (UiProfile::FleetOps, "16x9" | "16x9-1080" | "21x9" | "32x9" | "2752x1152") => "gui_federation16x9.cfg",
-            (UiProfile::FleetOps, _) => "gui_federation.cfg",
-            _ => unreachable!(),
-        };
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref())
             .expect("installed stock VFS");
         let mode = if profile == UiProfile::FleetOps { "fo4" } else { "a2" };
-        capture_one(vfs, profile, size, cfg, &format!("{mode}-{ratio}"), GameOptions::default(), HoverCapture::Selected);
+        capture_authored(vfs, profile, size, &format!("{mode}-{ratio}"), GameOptions::default(), HoverCapture::Selected);
     }
     {
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref()).unwrap();
-        let (cfg, mode) = if profile == UiProfile::FleetOps { ("gui_federation16x9.cfg", "fo4") } else { ("gui_fed.cfg", "a2") };
-        capture_one(vfs, profile, UVec2::new(1920, 1080), cfg, &format!("{mode}-build-page-1080"), GameOptions::default(), HoverCapture::BuildPage);
+        let mode = if profile == UiProfile::FleetOps { "fo4" } else { "a2" };
+        capture_authored(vfs, profile, UVec2::new(1920, 1080), &format!("{mode}-build-page-1080"), GameOptions::default(), HoverCapture::BuildPage);
     }
     if profile == UiProfile::Armada2 {
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref()).unwrap();
         let mut options = GameOptions::default();
         options.starting_resources = sta_content::StartingResources::Lots;
         options.officer_limit = 1;
-        capture_one(vfs, profile, UVec2::new(1280,720), "gui_fed.cfg", "a2-lots-restricted-16x9", options, HoverCapture::Selected);
+        capture_authored(vfs, profile, UVec2::new(1280,720), "a2-lots-restricted-16x9", options, HoverCapture::Selected);
         // UI-38: a colony ship selected (the stock command palette shows COLONIZE).
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref()).unwrap();
-        capture_one(vfs, profile, UVec2::new(1024, 768), "gui_fed.cfg", "a2-colony-ship-4x3", GameOptions::default(), HoverCapture::ColonyShip);
+        capture_authored(vfs, profile, UVec2::new(1024, 768), "a2-colony-ship-4x3", GameOptions::default(), HoverCapture::ColonyShip);
         for (mode,label) in [(HoverCapture::Low,"a2-hover-low-16x9"),(HoverCapture::Other,"a2-hover-other-16x9")] {
             let vfs=sta_vfs::Vfs::mount_install(std::path::Path::new(&install),active_mod.as_deref()).unwrap();
-            capture_one(vfs,profile,UVec2::new(1280,720),"gui_fed.cfg",label,GameOptions::default(),mode);
+            capture_authored(vfs,profile,UVec2::new(1280,720),label,GameOptions::default(),mode);
         }
     } else {
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref()).unwrap();
-        capture_one(
-            vfs, profile, UVec2::new(1280, 720), "gui_federation16x9.cfg",
+        capture_authored(
+            vfs, profile, UVec2::new(1280, 720),
             "fo4-hover-selected-16x9", GameOptions::default(), HoverCapture::SelectedHover,
         );
-        if active_mod.as_deref() == Some("FO4") {
-            for (mode, label) in [(HoverCapture::Avatar, "fo4-start-avatar"), (HoverCapture::WeaponIcons, "fo4-intrepid-system-icons")] {
-                let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref()).unwrap();
-                capture_one(vfs, profile, UVec2::new(1920, 1080), "gui_federation16x9.cfg", label, GameOptions::default(), mode);
-            }
-        }
     }
 }
 
@@ -1551,7 +1599,7 @@ fn installed_group_names_render_on_gpu() {
     let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let root = found.root_string();
     let mod_name = found.active_mod.clone();
-    let Some((profile, cfg, tag)) = stock_sheet(&found) else { return };
+    let Some((profile, tag)) = stock_sheet(&found) else { return };
     let prefix = format!("{tag}-group");
     let mut cases = vec![
         (UVec2::new(1920, 1080), 2, format!("{prefix}-1080")),
@@ -1565,7 +1613,7 @@ fn installed_group_names_render_on_gpu() {
     }
     for (size, count, label) in cases {
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), mod_name.as_deref()).unwrap();
-        capture_one(vfs, profile, size, cfg, &label, GameOptions::default(), HoverCapture::Group(count));
+        capture_authored(vfs, profile, size, &label, GameOptions::default(), HoverCapture::Group(count));
     }
 }
 
@@ -2073,10 +2121,10 @@ fn installed_stock_hud_font_edges_on_gpu() {
     let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
-    let Some((profile, cfg, tag)) = stock_sheet(&found) else { return };
+    let Some((profile, tag)) = stock_sheet(&found) else { return };
     for size in sizes(&[UVec2::new(3440, 1440), UVec2::new(2752, 1152)]) {
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref()).expect("installed stock VFS");
-        capture_one(vfs, profile, size, cfg, &format!("{tag}-edges-{}x{}", size.x, size.y), GameOptions::default(), HoverCapture::Selected);
+        capture_authored(vfs, profile, size, &format!("{tag}-edges-{}x{}", size.x, size.y), GameOptions::default(), HoverCapture::Selected);
     }
 }
 
@@ -2093,7 +2141,7 @@ fn installed_titles_render_on_gpu() {
     let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
     let install = found.root_string();
     let active_mod = found.active_mod.clone();
-    let (profile, _, tag) = installed_sheet(&found);
+    let (profile, tag) = installed_sheet(&found);
     for size in sizes(&[UVec2::new(3440, 1440), UVec2::new(2752, 1152)]) {
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref()).expect("installed VFS");
         let theme = crate::ui::theme::Theme::from(profile);
