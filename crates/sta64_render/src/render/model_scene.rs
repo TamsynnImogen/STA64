@@ -561,15 +561,16 @@ fn spawn_sprite_node(ctx: &mut SpawnCtx, id: &str, parent: Entity, quad: &Sprite
         stats.unknown_sprite_nodes.push(format!("{id} (sprite {})", sta_assets::a2fmt::spr::written_name(&def.sprite)));
         return None;
     };
-    let blend = ctx.textures.node_blend(&sprite.material, &sprite.texture);
+    let blend = sta_assets::spr_anim::sprite_blend(&sprite.material);
     let texture = ctx.textures.sprite(&sprite.texture, blend);
+    let alpha_mode = ctx.textures.sprite_alpha(blend);
     if texture.is_none() {
         stats.missing_textures.push(sprite.texture.clone());
     }
     let material = ctx.materials.add(StandardMaterial {
         base_color: Color::srgb(def.colour[0], def.colour[1], def.colour[2]),
         base_color_texture: texture,
-        alpha_mode: sprites::alpha_mode(blend),
+        alpha_mode,
         unlit: true,
         double_sided: true,
         cull_mode: None,
@@ -733,9 +734,13 @@ fn spawn_mesh(
         let first = |ctx: &mut SpawnCtx, name: &str| {
             if unlit_add { ctx.textures.sprite(name, sta_assets::spr_anim::SpriteBlend::Add) } else { ctx.textures.colour(name, false) }
         };
+        let converts = rules.converts_second_of_bumped && maps.height.is_some();
+        let second = |ctx: &mut SpawnCtx, name: &str, suffixed: bool| {
+            if converts { ctx.textures.second_as_heights(name, suffixed) } else { ctx.textures.colour(name, suffixed) }
+        };
         let diffuse = maps.diffuse.as_deref().and_then(|n| match rules.second_picture(maps.alternate.as_deref(), ctx.borg) {
-            rules::SecondPicture::Named(own) => ctx.textures.colour(own, false).or_else(|| ctx.textures.colour(n, false)),
-            rules::SecondPicture::Suffixed => ctx.textures.colour(n, true),
+            rules::SecondPicture::Named(own) => second(ctx, own, false).or_else(|| ctx.textures.colour(n, false)),
+            rules::SecondPicture::Suffixed => second(ctx, n, true),
             rules::SecondPicture::None => first(ctx, n),
         });
         let texture = want(&maps.diffuse, diffuse, stats);
@@ -786,6 +791,7 @@ fn spawn_mesh(
         let cut = sod_group
             && !model.mesh_glows(mesh)
             && maps.diffuse.as_deref().is_some_and(|n| crate::render::materials::default_cut(&group.blend, model.version, ctx.textures.file_alpha(n)));
+        let cut = cut || (sod_group && rules.cuts_interface && group.blend.eq_ignore_ascii_case("interface"));
         let alpha_mode = if cut { AlphaMode::Mask(0.5) } else { mspec.alpha_mode };
         let additive = mspec.unlit;
 
@@ -939,7 +945,6 @@ fn spawn_mesh(
             mapped_bump,
             bump_flag: sod_group && mesh.flags & sta_assets::model::Mesh::BUMP != 0,
             stock: lm.map(crate::render::stock::hulls::StockLight::from_material),
-            team_face: team && !crate::render::stock::hulls::is_borg_glow(&group.material),
             team,
             blend,
             effect: false,
@@ -1532,14 +1537,24 @@ mod tests {
         ];
         let older = vec![(mesh("before 1.7", "default", "alpha32", 0), false)];
         let other = vec![(mesh("M3D", "default", "alpha32", 0), false)];
+        // A name of the interface on a model: cut out in Armada I, blended in Armada II.
+        let rare = |cut| vec![(mesh("rare", "Interface", "alpha32", 0), cut)];
+        use sta_content::Profile::{Sta1Classic, Sta2Classic};
         // An assimilated craft draws the second picture, whose file decides nothing.
-        for (format, version, cases, borg) in [(SourceFormat::Sod, 1.93, newest.clone(), false), (SourceFormat::Sod, 1.93, newest, true), (SourceFormat::Sod, 1.6, older, false), (SourceFormat::M3d, 1.93, other, false)] {
+        for (game, format, version, cases, borg) in [
+            (Sta2Classic, SourceFormat::Sod, 1.93, newest.clone(), false),
+            (Sta2Classic, SourceFormat::Sod, 1.93, newest, true),
+            (Sta2Classic, SourceFormat::Sod, 1.6, older, false),
+            (Sta2Classic, SourceFormat::M3d, 1.93, other, false),
+            (Sta2Classic, SourceFormat::Sod, 1.93, rare(false), false),
+            (Sta1Classic, SourceFormat::Sod, 1.93, rare(true), false),
+        ] {
             let (nodes, want): (Vec<Node>, Vec<bool>) = cases.into_iter().unzip();
             let model = Model { format, version, materials: vec![], nodes, channels: vec![], flipbooks: vec![], warnings: vec![], pbr: None };
             let (mut meshes, mut materials, mut images) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default(), Assets::<Image>::default());
             let mut cache = crate::render::textures::TextureCache::default();
             let mut shared = PartCache::default();
-            shared.set_game(sta_content::Profile::Sta2Classic);
+            shared.set_game(game);
             let mut world = World::new();
             let root = world.spawn((Transform::IDENTITY, Visibility::default())).id();
             let mut queue = CommandQueue::default();
@@ -2055,8 +2070,8 @@ mod tests {
         }
     }
 
-    /// A sprite node under `default` is solid in the Armada II family and cut at half alpha elsewhere; a DDS under
-    /// `@skip` keeps its keyed texels clear where the game takes the colour.
+    /// A sprite node under `default` is solid in the Armada II family, under `@skip` or not. Elsewhere it is cut at half
+    /// alpha: in Armada I of a picture that is full everywhere but in its keyed texels (`textures/rules.rs`).
     #[test]
     fn a_default_sprite_node_is_solid_in_the_armada_two_family() {
         use bevy::ecs::world::CommandQueue;
@@ -2067,7 +2082,7 @@ mod tests {
         let cut = AlphaMode::Mask(0.5);
         for (profile, bare, keyed) in [
             ("sta2-classic", AlphaMode::Opaque, AlphaMode::Opaque), ("fo3", AlphaMode::Opaque, AlphaMode::Opaque),
-            ("fleetops4", AlphaMode::Opaque, cut), ("fo4", AlphaMode::Opaque, cut), ("sta1-classic", cut, cut), ("native", cut, cut),
+            ("fleetops4", AlphaMode::Opaque, AlphaMode::Opaque), ("fo4", AlphaMode::Opaque, AlphaMode::Opaque), ("sta1-classic", cut, cut), ("native", cut, cut),
         ] {
             let root_dir = std::env::temp_dir().join(format!("sta64-node-default-{profile}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root_dir);

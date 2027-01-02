@@ -219,7 +219,7 @@ fn series(path: Path, camera: Camera, drawing: Drawing) -> Option<Vec<Vec<u8>>> 
             })
             .collect()
     };
-    let unit = app.world_mut().spawn((UnitFade { cloak: 1.0, build: 1.0 }, Transform::from_xyz(-20.0, 20.0, 5.0), Visibility::default())).id();
+    let unit = app.world_mut().spawn((UnitFade::new(1.0, 1.0), Transform::from_xyz(-20.0, 20.0, 5.0), Visibility::default())).id();
     let unit_nodes = family(&mut app, unit, &[0, 1, 2, 3]);
     let ghost = app.world_mut().spawn((Ghost::pinned(ContentKey::NONE), Transform::from_xyz(18.0, -18.0, 5.0), Visibility::default())).id();
     let ghost_nodes = family(&mut app, ghost, &[0, 1, 2, 3]);
@@ -290,7 +290,7 @@ fn series(path: Path, camera: Camera, drawing: Drawing) -> Option<Vec<Vec<u8>>> 
     for step in 0..12usize {
         // The unit cloaks and decloaks, then builds up: its fade changes at every step.
         let k = UNIT_FADE[step];
-        *app.world_mut().get_mut::<UnitFade>(unit).unwrap() = if step % 2 == 0 { UnitFade { cloak: k, build: 1.0 } } else { UnitFade { cloak: 1.0, build: k } };
+        *app.world_mut().get_mut::<UnitFade>(unit).unwrap() = if step % 2 == 0 { UnitFade::new(k, 1.0) } else { UnitFade::new(1.0, k) };
         if step == 4 {
             spawn(&mut app, NODES[1], Vec3::new(36.0, -4.0, 2.0), 14.0, true, None);
         }

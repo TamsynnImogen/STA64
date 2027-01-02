@@ -155,35 +155,55 @@ pub enum SpriteBlend {
     Cut,
     /// Blended by the picture's alpha.
     Alpha,
-    /// Blended at a fixed half; the picture's alpha changes nothing.
+    /// Blended by half the picture's alpha.
     Half,
     /// Covers what is behind; the picture's alpha changes nothing.
     Solid,
+    /// `default`, and a sprite that names no material: covers what is behind as [`Self::Solid`] does, but texels the
+    /// table's `@skip` takes out of the picture stay out. Outside the original games the picture's alpha cuts it at half.
+    Default,
 }
 
-impl SpriteBlend {
-    /// The alpha a blend draws every texel with, whatever the picture holds; `None` where the picture's own counts
-    /// (`additive` and `translucent` measured on Armada I, Armada II and the Roots engine, the solid ones on the last two).
-    pub fn fixed_alpha(self) -> Option<u8> {
+/// What a sprite draws its picture's alpha as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TexelAlpha {
+    Kept,
+    Full,
+    Halved,
+}
+
+impl TexelAlpha {
+    pub fn of(self, picture: u8) -> u8 {
         match self {
-            SpriteBlend::Add | SpriteBlend::Solid => Some(255),
-            SpriteBlend::Half => Some(128),
-            SpriteBlend::Cut | SpriteBlend::Alpha => None,
+            TexelAlpha::Kept => picture,
+            TexelAlpha::Full => 255,
+            TexelAlpha::Halved => (u16::from(picture) * 128).div_ceil(255) as u8,
         }
     }
 }
 
-/// The blend of a `@tmaterial` name. The names that blend by the picture's alpha are the engines' own. `default` is cut
-/// out at half alpha, which on a picture without an alpha channel covers what is behind; `opaque` and a name the
-/// engines do not know are solid whatever the picture holds (measured, Armada II and Roots; the others read from the
-/// executables, static). INTERIM: under `default` the originals do not cut a block-compressed picture (measured,
-/// Roots), and Armada I draws the solid names without their picture; see the TODO file. No name at all: additive,
-/// STA64's own rule. The interface's names (`interface`, `font`, `cursor`, `nofilter`) keep the alpha: the drawing of
-/// the interface's art asks for no blend here.
+impl SpriteBlend {
+    /// What a blend makes of its picture's alpha (`additive` and `translucent` measured on Armada I, Armada II and the
+    /// Roots engine, `default` on the last two; that `translucent` also counts the picture's alpha measured on the last two
+    /// for model parts, and read from the executables for sprites, static).
+    pub fn texel_alpha(self) -> TexelAlpha {
+        match self {
+            SpriteBlend::Add | SpriteBlend::Solid | SpriteBlend::Default => TexelAlpha::Full,
+            SpriteBlend::Half => TexelAlpha::Halved,
+            SpriteBlend::Cut | SpriteBlend::Alpha => TexelAlpha::Kept,
+        }
+    }
+}
+
+/// The blend of a `@tmaterial` name. The names that blend by the picture's alpha are the engines' own. A sprite without a
+/// name is drawn under `default` (read from the executables, static); `opaque` and a name the engines do not know are
+/// solid whatever the picture holds (measured, Armada II and Roots). The interface's names (`interface`, `font`,
+/// `cursor`, `nofilter`) keep the alpha: the drawing of the interface's art asks for no blend here.
 pub fn sprite_blend(material: &str) -> SpriteBlend {
     match material.to_ascii_lowercase().as_str() {
-        "additive" | "add_nomipf" | "" => SpriteBlend::Add,
-        "alphathreshold" | "default" => SpriteBlend::Cut,
+        "additive" | "add_nomipf" => SpriteBlend::Add,
+        "alphathreshold" => SpriteBlend::Cut,
+        "default" | "" => SpriteBlend::Default,
         "translucent" => SpriteBlend::Half,
         "alpha" | "alpha_nof" | "wormhole" | "atmosphere" | "interface" | "font" | "cursor" | "nofilter" => SpriteBlend::Alpha,
         _ => SpriteBlend::Solid,
@@ -195,19 +215,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_blend_name_the_engines_do_not_blend_is_solid_and_default_is_cut_out() {
+    fn a_blend_name_the_engines_do_not_blend_is_solid_and_no_name_is_default() {
         for name in ["opaque", "Opaque", "my_own_name"] {
             assert_eq!(sprite_blend(name), SpriteBlend::Solid, "{name}");
         }
-        assert_eq!(SpriteBlend::Solid.fixed_alpha(), Some(255), "whatever the picture's alpha");
-        // `default` keeps the picture's alpha and cuts at one half, like `alphathreshold`: no square round a shape.
-        for name in ["default", "Default"] {
-            assert_eq!(sprite_blend(name), SpriteBlend::Cut, "{name}");
+        for name in ["default", "Default", ""] {
+            assert_eq!(sprite_blend(name), SpriteBlend::Default, "{name:?}");
         }
-        assert_eq!(SpriteBlend::Cut.fixed_alpha(), None);
+        let alpha = |blend: SpriteBlend| [0, 100, 255].map(|a| blend.texel_alpha().of(a));
+        assert_eq!([alpha(SpriteBlend::Solid), alpha(SpriteBlend::Default), alpha(SpriteBlend::Add)], [[255; 3]; 3], "whatever the picture's alpha");
+        assert_eq!([alpha(SpriteBlend::Cut), alpha(SpriteBlend::Alpha)], [[0, 100, 255]; 2]);
+        assert_eq!(alpha(SpriteBlend::Half), [0, 51, 128]);
         for name in ["alpha", "alpha_nof", "wormhole", "Atmosphere", "interface", "font"] {
             assert_eq!(sprite_blend(name), SpriteBlend::Alpha, "{name}");
         }
-        assert_eq!(["additive", "", "alphathreshold", "translucent"].map(sprite_blend), [SpriteBlend::Add, SpriteBlend::Add, SpriteBlend::Cut, SpriteBlend::Half]);
+        assert_eq!(["additive", "alphathreshold", "translucent"].map(sprite_blend), [SpriteBlend::Add, SpriteBlend::Cut, SpriteBlend::Half]);
     }
 }

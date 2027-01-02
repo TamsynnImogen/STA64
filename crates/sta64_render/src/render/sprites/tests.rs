@@ -263,7 +263,7 @@ fn the_invented_table_has_nodes_of_every_blend_mode() {
 #[test]
 fn a_fading_units_additive_sprite_stays_additive() {
     let mut app = game_app(true);
-    let unit = app.world_mut().spawn((UnitFade { cloak: 0.5, build: 1.0 }, Visibility::default())).id();
+    let unit = app.world_mut().spawn((UnitFade::new(0.5, 1.0), Visibility::default())).id();
     let nodes = ["adA", "blA", "cutA"].map(|n| spawn_node(&mut app, n, Some(unit)));
     app.update();
     let drawn = nodes.map(|e| {
@@ -465,7 +465,7 @@ fn in_steady_state_sprite_nodes_modify_no_standard_material_and_each_look_at_mos
 fn fade_and_ghost_copies_of_adopted_nodes_equal_mains_field_by_field() {
     let (mut old, mut new) = (game_app(false), game_app(true));
     let family = |app: &mut App| {
-        let unit = app.world_mut().spawn((UnitFade { cloak: 1.0, build: 1.0 }, Visibility::default())).id();
+        let unit = app.world_mut().spawn((UnitFade::new(1.0, 1.0), Visibility::default())).id();
         let unit_nodes: Vec<Entity> = NODES.iter().map(|n| spawn_node(app, n, Some(unit))).collect();
         let ghost = app.world_mut().spawn((Ghost::pinned(sta_sim::ContentKey::NONE), Visibility::default())).id();
         let ghost_nodes: Vec<Entity> = NODES.iter().map(|n| spawn_node(app, n, Some(ghost))).collect();
@@ -895,7 +895,7 @@ struct Scene1236 {
 fn scene_1236(app: &mut App) -> Scene1236 {
     let parent = app.world_mut().spawn(Visibility::default()).id();
     app.insert_resource(LateParent(parent));
-    let unit = app.world_mut().spawn((UnitFade { cloak: 1.0, build: 1.0 }, Visibility::default())).id();
+    let unit = app.world_mut().spawn((UnitFade::new(1.0, 1.0), Visibility::default())).id();
     let ghost = app.world_mut().spawn((Ghost::pinned(sta_sim::ContentKey::NONE), Visibility::default())).id();
     const KINDS: [&str; 12] = ["still", "puffA", "puffB", "blink", "blinkGlow", "stillGlow", "blA", "blB", "adA", "adB", "cutA", "cutB"];
     let mut fixed = Vec::new();

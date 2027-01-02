@@ -682,3 +682,24 @@ fn the_goods_aboard_keep_their_key_for_scripts() {
     assert_eq!(back.digest(), sim.digest());
     assert_eq!(back.economy.hauled_rows(), sim.economy.hauled_rows());
 }
+
+/// The view names the trader at a station's berth while it loads or unloads, and not on its way.
+#[test]
+fn the_view_names_a_trader_at_its_berth() {
+    let (mut sim, _, home, away) = game_with(sta_content::Profile::Fo4);
+    let ship = spawn(&mut sim, "merchant", HOME, 100);
+    assert!(command(&mut sim, ship, TradeAction::Auto(home)));
+    assert!(command(&mut sim, ship, TradeAction::Auto(away)));
+    let mut stations = std::collections::BTreeSet::new();
+    let mut empty = 0;
+    for _ in 0..1800 {
+        sim.step(&[]);
+        let rows = sim.view().docked_craft.clone();
+        empty += usize::from(rows.is_empty());
+        for row in rows {
+            assert_eq!((row.craft, row.for_repairs), (ship, false));
+            stations.insert(row.station);
+        }
+    }
+    assert!(empty > 0 && !stations.is_empty(), "{empty} ticks without, at {stations:?}");
+}

@@ -14,9 +14,9 @@
 //!   own scale per axis against the 1600x1200 space and `i` the font's index in the loaded
 //!   list (not the index among all four tiers: a missing size shifts the later ones down).
 //!   Measured on two frames of different aspect; the index rule measured on one frame.
-//! - The pen advances by the scaled glyph width as it is ([`Pen::Float`]): the sum over a line is not rounded.
+//! - The pen advances by the scaled glyph width as it is : the sum over a line is not rounded.
 //!   Measured on Armada II at two widths between the tiers; at a tier's own width, and in Roots, every advance is
-//!   whole by itself. Armada I: STA64 rounds each advance up ([`Pen::RoundedUp`]); not measured.
+//!   whole by itself. Armada I: the same (read from the executable, static).
 //! - Glyph texels are sampled nearest only when the chosen size equals the target, linear
 //!   otherwise (clamp to edge). Measured in one frame, matching the executable (static).
 //! - No drop shadow on HUD readouts. Measured on two frames.
@@ -24,6 +24,8 @@
 //!   reference size its table counts in, the glyphs are larger than the table's numbers by as much
 //!   ([`picture_space`](crate::render::sprite_font::picture_space), also for where they are on the picture). Measured
 //!   in Roots at three window sizes; for Armada II, which has the same text routine (static), no installed font shows it.
+//!   Armada I draws by the picture's size too, and samples the share of it the table names
+//!   ([`FontRule::samples_by_powers_of_two`]; read from the executable, static).
 //!
 //! The Fleet Operations engines (profiles `Fo3`, `FleetOps4` and `Fo4`) have their own rule beside it
 //! ([`FontRule::Roots`]), the engine's font setup replaced by the install's hook, the same in all three.
@@ -68,15 +70,13 @@ pub const ARMADA1_TITLE_FONT: &str = "title";
 /// The width of Armada I's base screen, which its glyph scale is counted from. Same grade.
 pub const ARMADA1_BASE_WIDTH: f32 = 640.0;
 
-/// How a line of sprite text advances from glyph to glyph, and where its lines start.
+/// Where the lines of a sprite text start. Every line advances by the exact scaled width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pen {
-    /// Text without a stock rule: by the exact scaled width, lines wherever their alignment puts them.
+    /// Text without a stock rule: lines wherever their alignment puts them.
     Plain,
-    /// Stock HUD text: by the exact scaled width, each line starting on a whole pixel.
+    /// Stock HUD text: each line starts on a whole pixel.
     Float,
-    /// As [`Float`](Self::Float), with each glyph's advance rounded up to a whole pixel.
-    RoundedUp,
 }
 
 /// Which engine's font setup a mounted install runs on.
@@ -120,14 +120,6 @@ impl FontRule {
         }
     }
 
-    /// How this rule's texts advance (see the module doc).
-    pub const fn pen(self) -> Pen {
-        match self {
-            FontRule::Stock | FontRule::Roots => Pen::Float,
-            FontRule::Armada1 => Pen::RoundedUp,
-        }
-    }
-
     /// Armada I's font files for `role`, the first that is there counts: a mission's typed title has a
     /// font of its own (read from the executable, static), every other text the text font. The fallback
     /// to the text font where an install lacks the title font is STA64's own.
@@ -168,9 +160,9 @@ impl FontRule {
         }
     }
 
-    /// Whether the engine draws a font by the size of its picture rather than by its table's numbers, which differ
-    /// where a mod ships a finer picture (see the module doc). Not measured for Armada I, which keeps the numbers.
-    pub const fn draws_picture_texels(self) -> bool {
+    /// Whether the engine samples a picture as the corner of one with power-of-two sides
+    /// ([`picture_space`](crate::render::sprite_font::picture_space)).
+    pub const fn samples_by_powers_of_two(self) -> bool {
         match self {
             Self::Stock | Self::Roots => true,
             Self::Armada1 => false,

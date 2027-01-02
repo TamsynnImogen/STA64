@@ -1005,7 +1005,7 @@ pub fn attach_models(
                 let cocoon = crate::render::overlays::ModelBounds::from_legacy(lo, hi, 1.0);
                 commands.entity(e).insert((
                     crate::render::build_visuals::CocoonFit { cocoon, evolver, product },
-                    crate::render::fx::specials::UnitFade { cloak: 1.0, build: 0.0 },
+                    crate::render::fx::specials::UnitFade::new(1.0, 0.0),
                 ));
             }
             continue;

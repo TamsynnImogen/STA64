@@ -243,7 +243,7 @@ pub(crate) fn fade_units(
         }
         match fade {
             None => {
-                cmds.entity(e).try_insert(UnitFade { cloak: a, build: 1.0 });
+                cmds.entity(e).try_insert(UnitFade::new(a, 1.0));
             }
             Some(mut f) => {
                 if f.cloak != a {

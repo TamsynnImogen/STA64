@@ -370,8 +370,8 @@ mod tests {
         *app.world_mut().get_mut::<UnitFade>(unit).unwrap() = fade;
     }
 
-    const CLOAKED: UnitFade = UnitFade { cloak: 0.2, build: 1.0 };
-    const OPAQUE: UnitFade = UnitFade { cloak: 1.0, build: 1.0 };
+    const CLOAKED: UnitFade = UnitFade::new(0.2, 1.0);
+    const OPAQUE: UnitFade = UnitFade::new(1.0, 1.0);
 
     #[test]
     fn a_cloaked_units_hull_parts_draw_translucent_under_the_hull_look() {
@@ -396,7 +396,7 @@ mod tests {
 
         // A new value rewrites the shared buffer, not the unit's material.
         let copy = app.world().get::<MeshMaterial3d<HullMaterial>>(p).unwrap().0.clone();
-        set(&mut app, cloaker, UnitFade { cloak: 0.45, build: 1.0 });
+        set(&mut app, cloaker, UnitFade::new(0.45, 1.0));
         app.update();
         assert_eq!(app.world().get::<MeshMaterial3d<HullMaterial>>(p).unwrap().0, copy);
         assert!((opacity(&app, &drawn(&app, p).unwrap()) - 0.45).abs() < 1e-6);
@@ -449,13 +449,13 @@ mod tests {
         let building = unit(&mut app, OPAQUE);
         let p = part(&mut app, building, &mat);
         app.update();
-        set(&mut app, building, UnitFade { cloak: 1.0, build: 0.5 });
+        set(&mut app, building, UnitFade::new(1.0, 0.5));
         app.update();
         let m = drawn(&app, p).unwrap();
         assert_eq!(m.alpha_mode(), AlphaMode::Blend);
         assert!((opacity(&app, &m) - 0.5).abs() < 1e-6);
         // Cloak and build multiply.
-        set(&mut app, building, UnitFade { cloak: 0.2, build: 0.5 });
+        set(&mut app, building, UnitFade::new(0.2, 0.5));
         app.update();
         assert!((opacity(&app, &drawn(&app, p).unwrap()) - 0.1).abs() < 1e-6);
     }
@@ -691,7 +691,7 @@ mod tests {
         use crate::render::fx::stock_cloak::ShimmerRule;
         let mut app = app();
         let mat = hull_std(&mut app);
-        let cloaker = unit(&mut app, UnitFade { cloak: 0.5, build: 1.0 });
+        let cloaker = unit(&mut app, UnitFade::new(0.5, 1.0));
         let (p, q) = (part(&mut app, cloaker, &mat), part(&mut app, cloaker, &mat));
         app.world_mut().entity_mut(p).insert(Aabb::from_min_max(Vec3::new(-1.0, 0.0, -2.0), Vec3::new(3.0, 1.0, 2.0)));
         app.world_mut().entity_mut(cloaker).insert(CloakShimmer { phase: -1.5, rule: ShimmerRule::Roots });

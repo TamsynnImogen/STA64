@@ -1,8 +1,8 @@
 feature = "sprite.blend.translucent"
-what = "Blends with a fixed share"
+what = "Blends with half the alpha of the picture"
 code = ["crates/sta_assets/src/spr_anim.rs", "crates/sta64_render/src/render/textures.rs"]
 
 [support]
 status = "partial"
-note = "Laid over at a fixed half, whatever the alpha of the picture. On a model part the originals multiply the alpha of the picture in as well (measured, Armada II and Roots); whether their sprites do the same was not measured (todo). A block-compressed KTX2 picture, a format of STA64's own, is still blended by its alpha."
+note = "Laid over at half the alpha of the picture (read from the executables, static; measured on model parts in Armada II and Roots). A block-compressed KTX2 picture, a format of STA64's own, is still blended by its alpha. What is missing is the blending of stored colour numbers, as for the other blends (sprite.blend.space)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

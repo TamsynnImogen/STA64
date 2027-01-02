@@ -49,10 +49,10 @@ impl Loader<'_> {
         self.formats.contains(CompressedImageFormats::BC) && dds::kind(data) == Ok(DdsKind::Bc1)
     }
 
-    /// A BC1 file with `alpha` in every texel, which that format cannot hold.
-    pub(super) fn bc1_with_alpha(&self, path: &str, data: &[u8], alpha: u8) -> Option<Image> {
-        let mut levels = self.dds_texels(data).map_err(|e| warn!("{path}: a sprite that ignores its picture's alpha is drawn with it: {e}")).ok()?;
-        levels.iter_mut().for_each(|level| level.pixels.chunks_exact_mut(4).for_each(|px| px[3] = alpha));
+    /// A BC1 file with its alpha changed, which that format cannot hold.
+    pub(super) fn bc1_with_alpha(&self, path: &str, data: &[u8], alpha: sta_assets::spr_anim::TexelAlpha) -> Option<Image> {
+        let mut levels = self.dds_texels(data).map_err(|e| warn!("{path}: a sprite whose blend changes its picture's alpha is drawn with the picture's own: {e}")).ok()?;
+        levels.iter_mut().for_each(|level| level.pixels.chunks_exact_mut(4).for_each(|px| px[3] = alpha.of(px[3])));
         Some(upload(&levels, true))
     }
 
@@ -296,7 +296,7 @@ pub(crate) mod tests {
         assert!(fit_to_card(by_level, 4).is_err());
     }
 
-    /// A sprite that adds its colour shares a BC1 picture; one at a fixed half gets its texels, in every level.
+    /// A sprite that adds its colour shares a BC1 picture; one at half its alpha gets its texels, in every level.
     #[test]
     fn a_sprites_alpha_over_a_bc1_picture() {
         let block = [0x1f, 0xf8, 0, 0, 0, 0, 0, 0];

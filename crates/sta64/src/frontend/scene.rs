@@ -1443,7 +1443,7 @@ fn pose(
             *vis = want;
         }
         // The cloak is the scene's own: the sim never cloaks these ships.
-        let fade = UnitFade { cloak: a.clamp(0.0, 1.0), build: 1.0 };
+        let fade = UnitFade::new(a.clamp(0.0, 1.0), 1.0);
         if fades.get(e).map_or(true, |f| *f != fade) {
             commands.entity(e).insert((ManualFade, fade));
         }

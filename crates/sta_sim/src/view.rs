@@ -192,6 +192,10 @@ pub struct WorldView {
     /// its own.
     #[serde(default)]
     pub launching_yards: Vec<EntityId>,
+    /// Craft on a station's dock, ascending by station, a freighter before a craft in for repairs. Derived; no state
+    /// of its own.
+    #[serde(default)]
+    pub docked_craft: Vec<DockedCraft>,
     /// Craft a yard is taking apart, from the moment the yard starts, ascending id. Derived; no state of its own.
     #[serde(default)]
     pub recycled_at_yard: Vec<EntityId>,
@@ -826,6 +830,15 @@ pub struct AuraRow {
     pub unit: EntityId,
     pub kind: AuraKind,
     pub weapon: ContentKey,
+}
+
+/// A craft on a station's dock ([`WorldView::docked_craft`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct DockedCraft {
+    pub station: EntityId,
+    /// In for repairs; else a freighter or a trader that loads or unloads.
+    pub for_repairs: bool,
+    pub craft: EntityId,
 }
 
 /// Unit state bits.

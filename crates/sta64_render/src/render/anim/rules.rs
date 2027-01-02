@@ -140,23 +140,44 @@ pub(super) fn yard_asks(profile: Profile) -> Option<YardAsks> {
     }
 }
 
-/// Whose docking moves a unit's model.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Dock {
-    Freighter,
-    Craft,
+/// Whose docking moves a unit's model. A starbase of the Armada II family takes both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) struct Docks {
+    /// A freighter or trader that loads or unloads.
+    pub freighter: bool,
+    /// A craft in for repairs.
+    pub craft: bool,
 }
 
-/// Whose docking moves a unit of this definition. The view says that something is docked, not what, so a starbase of
-/// the Armada II family, which takes both, is taken to have a freighter.
-pub(super) fn dock(profile: Profile, def: &UnitDef) -> Option<Dock> {
-    let freighter = || def.receives_freight_in(profile).then_some(Dock::Freighter);
+/// Whose docking moves a unit of this definition.
+pub(super) fn docks(profile: Profile, def: &UnitDef) -> Docks {
     match profile {
-        Profile::Native => None, // ours
-        // S: every yard, without a key.
-        Profile::Sta1Classic => freighter().or_else(|| matches!(def.class.0.as_str(), "shipyard" | "starbase").then_some(Dock::Craft)),
-        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
-            freighter().or_else(|| def.animates_repair(profile).then_some(Dock::Craft)) // S
+        Profile::Native => Docks::default(), // ours
+        // S: every yard, without a key. A starbase's freighters move nothing: only a mining station's berth does.
+        Profile::Sta1Classic => {
+            Docks { freighter: def.receives_freight_in(profile), craft: matches!(def.class.0.as_str(), "shipyard" | "starbase") }
         }
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
+            Docks { freighter: def.receives_freight_in(profile), craft: def.animates_repair(profile) } // S
+        }
+    }
+}
+
+/// Whether the end of an officer upgrade leaves the model of a yard with `buildAnimation` as its start moved it, shut;
+/// a cancelled one opens it as any build does.
+pub(super) fn upgrade_leaves_yard_shut(profile: Profile) -> bool {
+    match profile {
+        Profile::Sta1Classic => true, // S
+        // No such upgrade.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 | Profile::Native => false,
+    }
+}
+
+/// Whether a construction ship sends its workers out only as it starts a build, so that a site that was being built when a
+/// save was loaded has none.
+pub(crate) fn workers_leave_only_at_the_start(profile: Profile) -> bool {
+    match profile {
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true, // S
+        Profile::Native => false, // Ours.
     }
 }

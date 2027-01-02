@@ -330,6 +330,8 @@ fn a_station_is_docked_while_a_freighter_unloads_at_it() {
             _ => None,
         });
         seen.push((phase, docked(&sim, near)));
+        let row = crate::view::DockedCraft { station: near, for_repairs: false, craft: m };
+        assert_eq!(sim.view().docked_craft, if docked(&sim, near) { vec![row] } else { Vec::new() });
         // Only the station the freighter unloads at; never the freighter or a far station.
         assert!(!docked(&sim, far) && !docked(&sim, m));
     }

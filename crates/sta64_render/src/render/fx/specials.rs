@@ -152,16 +152,22 @@ pub struct SpecialFx {
     textured: bool,
 }
 
-/// Opacity of a unit's hull: cloak and construction multiply.
+/// Opacity of a unit's hull: cloak, construction and the camera's nearness multiply.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct UnitFade {
     pub cloak: f32,
     pub build: f32,
+    /// Below 1 close to the camera (`render/near_fade.rs`).
+    pub near: f32,
 }
 
 impl UnitFade {
+    pub const fn new(cloak: f32, build: f32) -> UnitFade {
+        UnitFade { cloak, build, near: 1.0 }
+    }
+
     pub fn alpha(&self) -> f32 {
-        self.cloak * self.build
+        self.cloak * self.build * self.near
     }
 }
 
@@ -205,6 +211,8 @@ struct Construction {
     bindings: BTreeMap<EntityId, EntityId>,
     /// Station to its effect entities.
     active: BTreeMap<EntityId, Site>,
+    /// [`SimLink::game`] of the above.
+    game: Option<u64>,
 }
 
 struct Site {
@@ -267,6 +275,18 @@ impl Plugin for SpecialsFxPlugin {
             // look runs after `appearance::sync`, which runs after `Interpolate`, so a fade inside it would close
             // an ordering cycle and the schedule would not build. Before the placement ghost's tint, which takes
             // its material copies from this frame's fade.
+            .init_resource::<crate::render::near_fade::NearFade>()
+            .add_systems(
+                Update,
+                (crate::render::near_fade::load, crate::render::near_fade::fade_units)
+                    .chain()
+                    .after(ConstructionSet)
+                    .before(crate::render::hulls::fade::apply)
+                    .before(apply_fade)
+                    .distributive_run_if(resource_exists::<SimLink>)
+                    .distributive_run_if(resource_exists::<ContentRes>)
+                    .distributive_run_if(resource_exists::<Mounted>),
+            )
             .add_systems(
                 Update,
                 (apply_fade, crate::render::hulls::fade::apply)
@@ -522,6 +542,11 @@ fn sync_construction(
     mut fxs: Query<&mut SpecialFx>,
 ) {
     let curr = link.curr().clone();
+    if cons.game.replace(link.game()).is_some_and(|game| game != link.game()) {
+        for entity in std::mem::take(&mut cons.active).into_values().flat_map(|site| site.effects) {
+            cmds.entity(entity).try_despawn();
+        }
+    }
     cons.pending.retain(|(builder, _)| curr.units.iter().any(|u| u.id == *builder));
     let building: BTreeMap<EntityId, (ContentKey, sta_sim::PlayerId)> = curr
         .units
@@ -544,6 +569,7 @@ fn sync_construction(
             }
         }
     }
+    let only_at_start = content.as_ref().is_some_and(|c| crate::render::anim::rules::workers_leave_only_at_the_start(c.0.profile()));
     for (&id, &(def, owner)) in &building {
         if cons.active.contains_key(&id) {
             continue;
@@ -651,7 +677,7 @@ fn sync_construction(
                     .id(),
                 );
             }
-        } else if spec.is_none() {
+        } else if spec.is_none() && (builder.is_some() || !only_at_start) {
             for kind in [SpecialKind::Weld, SpecialKind::Arc, SpecialKind::Hot] {
                 spawned.push(
                     cmds.spawn(fx(
@@ -1026,7 +1052,7 @@ fn fade_units(
             match fade {
                 Some(mut f) => f.cloak = target,
                 None => {
-                    cmds.entity(e).try_insert(UnitFade { cloak: target, build: 1.0 });
+                    cmds.entity(e).try_insert(UnitFade::new(target, 1.0));
                 }
             }
             continue;
@@ -1034,7 +1060,7 @@ fn fade_units(
         match fade {
             // A unit seen already cloaked starts cloaked.
             None => {
-                cmds.entity(e).try_insert(UnitFade { cloak: target, build: 1.0 });
+                cmds.entity(e).try_insert(UnitFade::new(target, 1.0));
             }
             Some(mut f) => {
                 let next = if f.cloak < target { (f.cloak + step).min(target) } else { (f.cloak - step).max(target) };
@@ -1100,22 +1126,18 @@ fn attach_visuals(
             .as_ref()
             .map(|d| CompressedImageFormats::from_features(d.features()))
             .unwrap_or(CompressedImageFormats::BC);
-        let Some(texture) = (Loader {
-            vfs: &mounted.0,
-            cache,
-            images,
-            formats,
-        })
-        .sprite(&sprite.texture, blend) else {
+        let mut loader = Loader { vfs: &mounted.0, cache, images, formats };
+        let Some(texture) = loader.sprite(&sprite.texture, blend) else {
             continue;
         };
+        let alpha_mode = loader.sprite_alpha(blend);
         let material = standards.add(StandardMaterial {
             base_color: Color::WHITE,
             base_color_texture: Some(texture),
             uv_transform: sprites::uv_affine(sta_assets::spr_anim::sprite_uv(
                 &table.0, sprite, 0.0,
             )),
-            alpha_mode: sprites::alpha_mode(blend),
+            alpha_mode,
             unlit: true,
             double_sided: true,
             cull_mode: None::<Face>,
@@ -1472,11 +1494,15 @@ mod tests {
     }
 
     fn bee_app() -> App {
+        bee_app_of(sta_content::Profile::Native, true)
+    }
+
+    fn bee_app_of(profile: sta_content::Profile, starts_seen: bool) -> App {
         let mut constructor = sta_content::UnitDef::new("test_constructor", "constructor");
         let raw = "numberOfWorkerBees = 1\nworkerBeeName = \"empty\"\nworkerBeeHardpoints = \"bot1\"\nweldingBeamSprite = \"weldbeam\"\ntimeUntilTakeoff = 1\ntimeWelding = 0.5\ntimeUntilClosure = 2\n";
         constructor.raw = Arc::new(sta_odf::resolve("test_constructor", &mut |_| Some(raw.into())).unwrap());
         let station = sta_content::UnitDef::new("test_station", "starbase");
-        let db = sta_content::ContentDb::builder().unit(constructor).unit(station).build().unwrap();
+        let db = sta_content::ContentDb::builder().profile(profile).unit(constructor).unit(station).build().unwrap();
         let what = db.key("test_station").unwrap().0;
         let script = format!("{{ units: [
             {{ id: 1, def: 'test_constructor', owner: 0, hull: 100, rails: [{{at:0,pos:{{x:0,y:0,z:0}}}}] }},
@@ -1489,6 +1515,7 @@ mod tests {
             {{at:29,event:{{BuildStarted:{{builder:2,what:{what}}}}}}}, {{at:29,event:{{Spawned:{{id:4}}}}}},
             {{at:110,event:{{BuildStarted:{{builder:1,what:{what}}}}}}}, {{at:110,event:{{Spawned:{{id:5}}}}}}
         ] }}");
+        let script = if starts_seen { script } else { script[..script.find(", events:").unwrap()].to_owned() + " }" };
         let source = BeeSource(ScriptedSource::from_json5(&script, &db).unwrap());
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, bevy::transform::TransformPlugin))
@@ -1518,6 +1545,18 @@ mod tests {
             app.update();
         }
         panic!("script did not reach tick {tick}");
+    }
+
+    /// A construction that was under way when the client came to the match, as after a load.
+    #[test]
+    fn a_site_whose_start_was_not_seen_has_no_workers_in_the_original_games() {
+        for (profile, works) in [(sta_content::Profile::Native, true), (sta_content::Profile::Sta1Classic, false), (sta_content::Profile::Fo4, false)] {
+            let mut app = bee_app_of(profile, false);
+            to_tick(&mut app, 40);
+            let site = &app.world().resource::<Construction>().active[&EntityId(3)];
+            assert_eq!((site.builder, !site.effects.is_empty()), (None, works), "{profile:?}");
+            assert!(app.world().resource::<ConstructionBays>().open.is_empty(), "{profile:?}");
+        }
     }
 
     #[test]

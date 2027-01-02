@@ -9,7 +9,7 @@
 //! Rule, every game: a team group (a `team*` material) with team colours on uses none of its material's colours. It
 //! starts from the scene's ambient light alone and its diffuse colour is the team colour, so the team colour lies on the
 //! light and not on the ambient (same grades). With team colours off it is an ordinary group (`HullPart::without_team`).
-//! The Borg glow family ([`is_borg_glow`]) is left out: interim, see there.
+//! A glowing team material (`team_Bglow*`) is no exception (measured on Armada II).
 //!
 //! Rule: the Stock look draws no specular term on a SOD material, in any install (stated by the repo owner,
 //! grade: stated, not measured). Read from the executable, static: a highlight needs a lighting material of
@@ -49,13 +49,6 @@ impl StockLight {
     pub fn from_material(m: &sta_assets::model::LightingMaterial) -> StockLight {
         StockLight { ambient: m.ambient, diffuse: m.diffuse, specular: m.specular, power: m.power, model: m.model }
     }
-}
-
-/// The Borg glow material family (`team_Bglow`, `team_Bglow_1`): STA64 keeps its materials' own ambient and diffuse
-/// colours under the team colour. The original has no such exception (read from the executables, static); how these
-/// glows look under a player's colour has not been compared with it (interim, #2218).
-pub(crate) fn is_borg_glow(name: &str) -> bool {
-    name.get(..10).is_some_and(|p| p.eq_ignore_ascii_case("team_bglow"))
 }
 
 /// Registers the stock hull look: `Effect::Hulls` has a stock implementation, which
@@ -106,7 +99,7 @@ pub fn apply_material(p: &mut crate::render::hulls::HullParams, part: &crate::re
     p.nmod.z = f32::from(u8::from(relief));
     p.mamb = Vec3::from(l.ambient).extend(1.0);
     p.mdif = Vec3::from(l.diffuse).extend(0.0);
-    if part.team_face {
+    if part.team {
         // No colour of the material: the ambient is the scene's alone, the diffuse colour is the team colour, which the
         // shader lays on the lights (`mdif.w` 1).
         p.mamb = Vec3::ZERO.extend(1.0);
@@ -231,7 +224,7 @@ mod tests {
                 let part = HullPart { stock: Some(lit()), blend, ..default() };
                 let p = hull_material(&std, &part, &view(armada_one)).params;
                 assert_eq!((p.mamb, p.mdif), (Vec4::new(0.5, 0.5, 0.5, 1.0), Vec4::new(0.9, 0.8, 0.7, 0.0)), "{blend:?}");
-                let team = HullPart { team_face: true, team: true, ..part };
+                let team = HullPart { team: true, ..part };
                 let p = hull_material(&std, &team, &view(armada_one)).params;
                 assert_eq!((p.mamb, p.mdif), (Vec4::new(0.0, 0.0, 0.0, 1.0), Vec4::ONE), "{blend:?}");
                 // Team colours off: an ordinary group in its own material.
@@ -258,15 +251,15 @@ mod tests {
     #[test]
     fn a_part_with_relief_takes_the_lights_alone_in_the_armada_two_family() {
         let bumped = StandardMaterial { normal_map_texture: Some(Handle::default()), ..default() };
-        for (team_face, model) in [(false, 0), (false, 1), (true, 0), (true, 2)] {
-            let part = HullPart { stock: Some(StockLight { model, ..lit() }), mapped_bump: true, team: team_face, team_face, ..default() };
+        for (team, model) in [(false, 0), (false, 1), (true, 0), (true, 2)] {
+            let part = HullPart { stock: Some(StockLight { model, ..lit() }), mapped_bump: true, team, ..default() };
             let relief = hull_material(&bumped, &part, &view(false)).params;
             assert_eq!((relief.cut.y > 0.0, relief.nmod.z, relief.cut.w), (true, 1.0, 0.0), "model {model}");
             assert_eq!((relief.mdif, relief.tint.w), (Vec4::new(0.9, 0.8, 0.7, 0.0), 0.0), "its own diffuse colour, no team group");
             assert_eq!(relief.nmod.x, 2.0, "the point lights reach every model alike");
             let one = hull_material(&bumped, &part, &view(true)).params;
-            assert_eq!((one.cut.y, one.nmod.z, one.cut.w > 0.0, one.mdif.w > 0.0), (0.0, 0.0, model == 0, team_face), "Armada I");
-            assert_eq!(hull_material(&bumped, &part, &HullView::default()).params.tint.w > 0.0, team_face, "the Refit look keeps the team colour");
+            assert_eq!((one.cut.y, one.nmod.z, one.cut.w > 0.0, one.mdif.w > 0.0), (0.0, 0.0, model == 0, team), "Armada I");
+            assert_eq!(hull_material(&bumped, &part, &HullView::default()).params.tint.w > 0.0, team, "the Refit look keeps the team colour");
             let undeclared = hull_material(&bumped, &HullPart { mapped_bump: false, ..part }, &view(false)).params;
             assert_eq!((undeclared.cut.y, undeclared.nmod.z), (0.0, 0.0), "no relief, an ordinary hull");
             assert_eq!(hull_material(&StandardMaterial::default(), &part, &view(false)).params.nmod.z, 0.0, "no usable map");
@@ -284,7 +277,7 @@ mod tests {
                 let p = hull_material(&bumped, &part, &view(false)).params;
                 assert_eq!((p.cut.y, p.nmod.z, p.cut.w > 0.0, p.nmod.x), (0.0, 0.0, model == 0, f32::from(model)), "{blend:?} model {model}");
                 assert_eq!(p.mamb, Vec4::new(0.5, 0.5, 0.5, 1.0), "{blend:?}: its own ambient colour");
-                let team = hull_material(&bumped, &HullPart { team: true, team_face: true, ..part }, &view(false)).params;
+                let team = hull_material(&bumped, &HullPart { team: true, ..part }, &view(false)).params;
                 assert!(team.mdif.w > 0.0 && team.tint.w > 0.0, "{blend:?}: the team colour");
             }
             let solid = StandardMaterial { alpha_mode: AlphaMode::Opaque, ..bumped };
@@ -330,24 +323,13 @@ mod tests {
         }
     }
 
-    /// The Borg glow family keeps its own colours in the model (interim); every other `team*` name is a team face.
-    #[test]
-    fn only_the_borg_glow_family_is_left_out_of_the_team_faces() {
-        for name in ["team_Bglow", "TEAM_BGLOW_1", "team_bglow"] {
-            assert!(is_borg_glow(name), "{name}");
-        }
-        for name in ["team_fed", "team", "team_glow", "é"] {
-            assert!(!is_borg_glow(name), "{name}");
-        }
-    }
-
     /// A team group's owner colour reaches the shader as the tint, its material's own colours stay in the part for the
     /// time team colours are off.
     #[test]
     fn a_team_group_is_drawn_in_the_team_colour() {
         let stock = StockLight::from_material(&material("team_fed", [1.0, 0.0, 0.0]));
         assert_eq!((stock.diffuse, stock.ambient), ([1.0, 0.0, 0.0], [0.5; 3]));
-        let part = HullPart { stock: Some(stock), team: true, team_face: true, ..default() };
+        let part = HullPart { stock: Some(stock), team: true, ..default() };
         let std = StandardMaterial { base_color: Color::srgb(0.2, 0.4, 0.9), ..default() };
         let p = hull_material(&std, &part, &view(false)).params;
         let tint = Color::srgb(0.2, 0.4, 0.9).to_linear();

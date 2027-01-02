@@ -385,8 +385,8 @@ impl Face {
 }
 
 /// The part `rect` of the page of `sprite` drawn at `size` pixels and cut out at half alpha, each pixel whole or clear:
-/// sampled between the texels, never beyond `rect`. `None` where the picture cannot be read on the CPU.
-pub fn cut_to_size(sprite: &Sprite, rect: Rect, size: UVec2, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> Option<Image> {
+/// with `smooth` sampled between the texels, never beyond `rect`, else the texel it lies in. `None` where the picture cannot be read on the CPU.
+pub fn cut_to_size(sprite: &Sprite, rect: Rect, size: UVec2, smooth: bool, vfs: &sta_vfs::Vfs, cache: &mut GuiSprites) -> Option<Image> {
     if size.min_element() == 0 || size.max_element() > 1024 {
         return None;
     }
@@ -397,6 +397,10 @@ pub fn cut_to_size(sprite: &Sprite, rect: Rect, size: UVec2, vfs: &sta_vfs::Vfs,
     };
     // The two texels a pixel's centre lies between and how far it is from the first.
     let between = |pixel: u32, pixels: u32, texels: u32| {
+        if !smooth {
+            let at = (2 * pixel + 1) * texels / (2 * pixels);
+            return (at, at, 0.0);
+        }
         let at = ((pixel as f32 + 0.5) * texels as f32 / pixels as f32 - 0.5).clamp(0.0, (texels - 1) as f32);
         (at as u32, (at as u32 + 1).min(texels - 1), at.fract())
     };
@@ -1652,16 +1656,17 @@ plain ramp 0 0 5 1
         let table = SpriteTable::parse(b"@reference=4\n@skip=(0,0,0)\narrow pointers 0 0 4 4\n");
         let sprite = table.sprite("arrow").unwrap();
         let mut cache = GuiSprites::default();
-        let mut cut = |width: u32| {
-            let image = cut_to_size(sprite, Rect::new(0.0, 0.0, 4.0, 4.0), UVec2::new(width, 4), &vfs, &mut cache).unwrap();
+        let mut cut = |width: u32, smooth: bool| {
+            let image = cut_to_size(sprite, Rect::new(0.0, 0.0, 4.0, 4.0), UVec2::new(width, 4), smooth, &vfs, &mut cache).unwrap();
             image.data.unwrap()[..width as usize * 4].chunks_exact(4).map(|p| (p[0], p[1], p[3])).collect::<Vec<_>>()
         };
         let (clear, white) = ((0, 0, 0), (255, 255, 255));
-        assert_eq!(cut(4), [clear, clear, white, white]);
-        let larger = cut(7);
+        assert_eq!(cut(4, true), [clear, clear, white, white]);
+        let larger = cut(7, true);
         assert!(larger.iter().all(|p| p.2 == 0 || p.2 == 255), "whole or clear: {larger:?}");
         assert_eq!((larger[0], larger[6]), (clear, white), "no neighbour at the edge");
-        assert!(cut_to_size(sprite, Rect::new(0.0, 0.0, 4.0, 4.0), UVec2::ZERO, &vfs, &mut cache).is_none());
+        assert_eq!(cut(8, false), [[clear; 4], [white; 4]].concat(), "texel by texel");
+        assert!(cut_to_size(sprite, Rect::new(0.0, 0.0, 4.0, 4.0), UVec2::ZERO, true, &vfs, &mut cache).is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
 

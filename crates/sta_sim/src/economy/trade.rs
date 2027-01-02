@@ -739,6 +739,14 @@ impl Economy {
         self.traders.get(id)?.dock.map(|dock| dock.station)
     }
 
+    /// Each trader that loads or unloads at its berth, with the station.
+    pub(super) fn loading_traders(&self) -> impl Iterator<Item = (EntityId, EntityId)> + '_ {
+        self.traders.iter().filter_map(|(id, trader)| {
+            let dock = trader.dock?;
+            matches!(dock.phase, Some(Phase::Unload | Phase::Load)).then_some((id, dock.station))
+        })
+    }
+
     pub(super) fn trade_berths(&self) -> impl Iterator<Item = EntityId> + '_ {
         self.traders.iter().filter_map(|(_, trader)| {
             let dock = trader.dock?;

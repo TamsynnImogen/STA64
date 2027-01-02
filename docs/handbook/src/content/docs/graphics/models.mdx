@@ -23,6 +23,7 @@ sources:
   - crates/a2fmt/src/sod.rs
   - crates/sta64_render/src/render/model_scene/rules.rs
   - crates/sta64_render/src/render/units/assimilated.rs
+  - crates/sta64_render/src/render/near_fade.rs
   - crates/sta64_ui/src/input/select.rs
   - crates/sta_content/src/rules.rs
   - docs/ARCHITECTURE.md
@@ -201,8 +202,8 @@ cut off at 1 per channel. Three things follow for a modder:
 - A team group (`team*` material) shown in the team colour uses neither the
   `ambient` nor the `diffuse` of its material: its far side shows the map's
   ambient light alone, and the team colour colours the light. With team colours
-  off it is an ordinary group. The `team_Bglow*` materials are an exception
-  STA64 makes: they keep their own colours under the team colour.
+  off it is an ordinary group. Glowing team materials (`team_Bglow*`) are no
+  exception.
 - A lighting material of model 0 (constant) draws the texture times `diffuse`
   from every side, with no light and no ambient; a team group of model 0 is flat
   in the team colour.
@@ -232,17 +233,18 @@ rest, Fleet Operations 3 included, is read from the executables.
 A sprite node or particle emitter blends by the `@tmaterial` its sprite has in the
 sprite table, the same way in every game and look:
 
-- `additive`, or no name: adds the picture's whole colour. The picture's alpha
+- `additive`: adds the picture's whole colour. The picture's alpha
   changes nothing; to dim a glow, darken its picture or the `@sprite_node` colour.
   The same holds for an additive part of a model, on a sky model as well.
 - `alpha`, `wormhole`, `atmosphere`: laid over what is behind by the picture's alpha.
-- `translucent`: laid over at a fixed half, whatever the picture's alpha.
+- `translucent`: laid over by half the picture's alpha.
 - `alphathreshold`: cut out at half alpha. A picture without an alpha channel
   covers what is behind.
-- `default` on a sprite node of a model: in the Armada II, Fleet Operations and
-  Roots profiles solid, the picture's alpha changes nothing (in
-  Fleet Operations 4 and Roots a DDS under `@skip` still loses its keyed
-  pixels). In Armada I, a mod on STA64's own (native) profile, and on particles and shots it is cut out like `alphathreshold`.
+- `default`, or no name: solid in the original games, the picture's alpha changes
+  nothing. Name a blend for every glow: without one its black corners cover what
+  is behind. Under `@skip` Armada I leaves the keyed pixels out, and Fleet
+  Operations 4 and Roots draw those of a DDS black. In a mod on STA64's own
+  (native) profile `default` is cut out like `alphathreshold`.
 - `opaque` and any other name: solid. It covers what is behind, and the
   picture's alpha changes nothing.
 
@@ -356,6 +358,15 @@ the mixed order, a `crewYellowStatus` of 0 and the two exceptions are read from 
 Armada II executable. The rest, and Fleet Operations 3, is read from the executables or
 inferred from the shared engine.
 
+### Close to the camera
+
+In the Armada II, Fleet Operations and Roots profiles a ship or station close to
+the camera turns see-through. Four entries of `RTS_CFG.h` say how:
+`cfgFADE_OUT_ENABLED` switches it on, the fade runs from `cfgFADE_OUT_MIN_FOV` to
+`cfgFADE_OUT_MAX_FOV` (the class radius divided by the distance from the camera),
+and `cfgFADE_OUT_MAX` is the share of its opacity the object loses. All four are
+needed. It does not run in a cineractive.
+
 ### The assimilated look
 
 A ship or station is drawn assimilated while its own race is the one named
@@ -369,7 +380,9 @@ gives it. The player who owns it does not matter. The ships and stations of the
   the one the SOD file names for it (version 1.92 and later), and only when the
   file names none, the picture called like the first with `_b` at the end. A
   mesh whose second picture does not exist keeps the first. Armada I has no
-  second pictures.
+  second pictures. In Fleet Operations 3 a mesh with a bump map takes a TGA for
+  its second picture as a height map, as the original does: give it a DDS, or
+  no second picture.
 
 The look follows the race: a ship taken back by another race loses it, and what
 a yard, a construction ship or a station builds takes the race of its builder;

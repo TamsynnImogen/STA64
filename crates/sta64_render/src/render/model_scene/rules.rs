@@ -12,21 +12,30 @@ pub struct MeshRules {
     /// An assimilated craft's meshes take their second picture: the one the file names, else the first picture's
     /// name with `_b`. Without it only the `borg` node changes.
     pub swaps_assimilated_textures: bool,
+    /// On a mesh with a bump map a second picture that is a TGA is taken for a height map: the mesh shows the normal map
+    /// made from it.
+    pub converts_second_of_bumped: bool,
+    /// A group under the blend name `interface` is solid and cut out at half alpha; else it is blended.
+    pub cuts_interface: bool,
 }
 
 impl Default for MeshRules {
     fn default() -> Self {
-        MeshRules { clamps_texture_coordinates: false, swaps_assimilated_textures: true }
+        MeshRules { clamps_texture_coordinates: false, swaps_assimilated_textures: true, converts_second_of_bumped: false, cuts_interface: false }
     }
 }
 
 impl MeshRules {
     pub fn of(profile: Profile) -> Self {
         match profile {
-            // S: its reader cuts both coordinates of every mesh, and it has no second picture.
-            Profile::Sta1Classic => MeshRules { clamps_texture_coordinates: true, swaps_assimilated_textures: false },
-            // S for the Armada II family; ours for Native.
-            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 | Profile::Native => MeshRules::default(),
+            // S: its reader cuts both coordinates of every mesh, it has no second picture, and it builds `interface` with
+            // an alpha test and no blending.
+            Profile::Sta1Classic => MeshRules { clamps_texture_coordinates: true, swaps_assimilated_textures: false, cuts_interface: true, ..MeshRules::default() },
+            // S: the second picture is loaded with the flags of the mesh's last texture, the height map.
+            Profile::Fo3 => MeshRules { converts_second_of_bumped: true, ..MeshRules::default() },
+            // S for the Armada II family; ours for Native. Armada II and Fleet Operations 4 convert too, which no
+            // installed file shows: an accepted difference (docs/DIFFERENCES.md). Roots does not (measured).
+            Profile::Sta2Classic | Profile::FleetOps4 | Profile::Fo4 | Profile::Native => MeshRules::default(),
         }
     }
 }
@@ -81,5 +90,7 @@ mod tests {
         let games = |ask: fn(MeshRules) -> bool| Profile::ALL.into_iter().filter(|&p| ask(MeshRules::of(p))).collect::<Vec<_>>();
         assert_eq!(games(|r| r.clamps_texture_coordinates), [Profile::Sta1Classic]);
         assert_eq!(games(|r| !r.swaps_assimilated_textures), [Profile::Sta1Classic]);
+        assert_eq!(games(|r| r.cuts_interface), [Profile::Sta1Classic]);
+        assert_eq!(games(|r| r.converts_second_of_bumped), [Profile::Fo3]);
     }
 }

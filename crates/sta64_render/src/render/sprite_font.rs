@@ -308,12 +308,11 @@ impl SpriteFont {
     /// A character the font cannot draw is drawn as `?`, then skipped when that is
     /// missing too. A control code (a tab) is skipped, with no advance.
     pub fn layout(&self, text: &str, scale: f32) -> Layout {
-        self.layout_xy(text, Vec2::splat(scale), Pen::Plain)
+        self.layout_xy(text, Vec2::splat(scale))
     }
 
-    /// [`layout`](Self::layout) with a scale per axis and the advance of `pen` (a rounded pen takes a
-    /// hair under a whole number as whole, against float noise).
-    pub fn layout_xy(&self, text: &str, scale: Vec2, pen: Pen) -> Layout {
+    /// [`layout`](Self::layout) with a scale per axis.
+    pub fn layout_xy(&self, text: &str, scale: Vec2) -> Layout {
         let h = self.height();
         let (mut x, mut y, mut width) = (0.0f32, 0.0f32, 0.0f32);
         let mut quads = Vec::new();
@@ -343,8 +342,7 @@ impl SpriteFont {
                 rect: [x, y, g.w * scale.x, h * scale.y],
                 src: [g.x, g.y, g.w, h],
             });
-            let advance = (g.w + self.spacing) * scale.x;
-            x += if pen == Pen::RoundedUp { (advance - 1e-3).ceil() } else { advance };
+            x += (g.w + self.spacing) * scale.x;
         }
         let lines = text.split('\n').count().max(1);
         Layout {
@@ -451,11 +449,11 @@ impl SpriteFont {
     /// ([`layout_xy`](Self::layout_xy)).
     pub fn layout_block_xy(&self, text: &str, scale: Vec2, pen: Pen, max_width: Option<f32>, align: Align) -> Layout {
         let lines = match max_width {
-            Some(w) => wrap_lines(text, w, &|s| self.layout_xy(s, scale, pen).width),
+            Some(w) => wrap_lines(text, w, &|s| self.layout_xy(s, scale).width),
             None => text.split('\n').map(str::to_owned).collect(),
         };
         let h = self.height() * scale.y;
-        let laid: Vec<Layout> = lines.iter().map(|l| self.layout_xy(l, scale, pen)).collect();
+        let laid: Vec<Layout> = lines.iter().map(|l| self.layout_xy(l, scale)).collect();
         let widest = laid.iter().fold(0.0f32, |m, l| m.max(l.width));
         // Left aligned text takes the width it needs; centred and right aligned text is
         // aligned inside the whole box.
@@ -487,13 +485,13 @@ impl SpriteFont {
     /// scales is interim (one texel).
     pub fn underline_rects(&self, text: &str, marks: &[usize], scale: Vec2, pen: Pen, max_width: Option<f32>, align: Align) -> Vec<[f32; 4]> {
         let lines = match max_width {
-            Some(w) => wrap_lines(text, w, &|s| self.layout_xy(s, scale, pen).width),
+            Some(w) => wrap_lines(text, w, &|s| self.layout_xy(s, scale).width),
             None => text.split('\n').map(str::to_owned).collect(),
         };
         let block = self.layout_block_xy(text, scale, pen, max_width, align).width;
         let h = self.height() * scale.y;
         let thick = scale.y.round().max(1.0);
-        let width = |chars: &[char]| self.layout_xy(&chars.iter().collect::<String>(), scale, pen).width;
+        let width = |chars: &[char]| self.layout_xy(&chars.iter().collect::<String>(), scale).width;
         let mut out = Vec::new();
         for (row, (start, line)) in line_starts(text, &lines).into_iter().zip(&lines).enumerate() {
             let chars: Vec<char> = line.chars().collect();
@@ -876,7 +874,7 @@ impl SpriteFonts {
             let font = FontRule::armada1_fonts(role).iter().find_map(|stem| self.named(stem).filter(|f| f.font.height() > 0.0))?;
             let size = font.font.height() as u32;
             let choice = StockChoice { size, tier: STOCK_TIERS[0], target: size, filter: font.declared_filter(0) };
-            return Some((font, choice, glyph_scale(rule, choice.tier, canvas.physical(px), canvas.sheet)));
+            return Some((font, choice, glyph_scale(rule, choice.tier, canvas.physical(px), canvas.sheet) * font.unit));
         }
         let prefix = rule.prefix(role);
         let name = |n: u32| format!("{prefix}{n}");
@@ -1142,10 +1140,12 @@ fn load_fonts(
             continue;
         }
         let mut unit = Vec2::ONE;
-        if rule.is_some_and(FontRule::draws_picture_texels) {
+        if let Some(rule) = rule {
             for (i, (page, (_, size))) in font.pages.iter_mut().zip(&decoded).enumerate() {
                 let Some((drawn, sampled)) = picture_space(page.reference, *size) else { continue };
-                page.reference = Some(sampled);
+                if rule.samples_by_powers_of_two() {
+                    page.reference = Some(sampled);
+                }
                 if i == 0 {
                     unit = drawn;
                 }
@@ -1373,16 +1373,22 @@ impl StockRoleMark {
     }
 }
 
-/// The one condition for the stock tooltip box and the role-marked texts: the Armada II look with the stock
-/// font rule, or the Fleet Operations look with the Fleet Operations engines' rule, and a stock HUD on screen.
-/// Everything else (STA64's own HUD, Armada I, a look on another engine's install, no HUD) keeps the plain box.
-pub fn stock_tip(profile: Option<&crate::shared::ui_profile::UiProfile>, fonts: Option<&SpriteFonts>, canvas: Option<&StockTextCanvas>) -> bool {
+/// Whether every text of the interface is drawn in the game's own font at its own size: a stock look on an install with
+/// its own engine's font rule, and a stock HUD on screen. STA64's own HUD, a look on another engine's install and a
+/// screen without a HUD keep the plain text.
+pub fn stock_texts(profile: Option<&crate::shared::ui_profile::UiProfile>, fonts: Option<&SpriteFonts>, canvas: Option<&StockTextCanvas>) -> bool {
     use crate::shared::ui_profile::UiProfile;
     let own_rule = matches!(
         (profile, fonts.and_then(|f| f.rule)),
-        (Some(UiProfile::Armada2), Some(FontRule::Stock)) | (Some(UiProfile::FleetOps), Some(FontRule::Roots))
+        (Some(UiProfile::Armada2), Some(FontRule::Stock)) | (Some(UiProfile::FleetOps), Some(FontRule::Roots)) | (Some(UiProfile::Armada1), Some(FontRule::Armada1))
     );
     own_rule && canvas.is_some_and(|c| c.0.is_some())
+}
+
+/// Whether the stock tooltip box is drawn: [`stock_texts`] in the Armada II family, whose box was measured. Armada I keeps
+/// the plain box around its own text.
+pub fn stock_tip(profile: Option<&crate::shared::ui_profile::UiProfile>, fonts: Option<&SpriteFonts>, canvas: Option<&StockTextCanvas>) -> bool {
+    profile != Some(&crate::shared::ui_profile::UiProfile::Armada1) && stock_texts(profile, fonts, canvas)
 }
 
 /// Switch every [`StockRoleMark`] text to the stock rule while the gate holds, and back when not.
@@ -1392,7 +1398,7 @@ pub(crate) fn apply_stock_roles(
     canvas: Option<Res<StockTextCanvas>>,
     mut texts: Query<(&StockRoleMark, &mut SpriteTextStyle)>,
 ) {
-    let on = stock_tip(profile.as_deref(), Some(&fonts), canvas.as_deref());
+    let on = stock_texts(profile.as_deref(), Some(&fonts), canvas.as_deref());
     let hud = canvas.as_deref().and_then(|c| c.0).map(|c| c.hud);
     for (mark, mut style) in &mut texts {
         let role = on.then_some(mark.role).flatten();
@@ -1900,7 +1906,7 @@ fn resolve_text(
             continue;
         }
         // `inv` turns the layout's units into logical px (physical for crisp text).
-        let stock_pen = fonts.rule.map_or(Pen::Float, FontRule::pen);
+        let stock_pen = Pen::Float;
         let (lay, inv) = if let Some((_, _, k)) = stock {
             (f.font.layout_block_xy(&t.text, k, stock_pen, style.wrap.map(|w| w * px), style.align), 1.0 / px)
         } else if let Some((_, k)) = crisp {
@@ -3590,7 +3596,7 @@ mod tests {
     fn centred_stock_lines_start_on_whole_pixels() {
         let font = SpriteFont::parse("F", SAMPLE).unwrap();
         let first = |pen, wrap: Option<f32>, align| font.layout_block_xy("#", Vec2::ONE, pen, wrap, align).quads[0].rect[0];
-        let (left, line) = (first(Pen::Float, None, Align::Left), font.layout_xy("#", Vec2::ONE, Pen::Float).width);
+        let (left, line) = (first(Pen::Float, None, Align::Left), font.layout_xy("#", Vec2::ONE).width);
         for spare in [4.0, 5.0, 5.5] {
             let wrap = Some(line + spare);
             assert_eq!(first(Pen::Float, wrap, Align::Center) - left, 2.0, "{spare}");
@@ -3920,7 +3926,7 @@ mod tests {
         let sq = Vec2::new(1600.0, 1200.0);
         let (f, choice, k) = fonts.stock_choice(StockRole::Default, &canvas(sq, sq, Centred), 1.0).unwrap();
         assert_eq!((choice.size, k), (18, Vec2::splat(3.0)), "the finer font is loaded, at its picture's size");
-        let lay = f.font.layout_xy("a b", k, Pen::Float);
+        let lay = f.font.layout_xy("a b", k);
         assert_eq!((lay.width, lay.height), (36.0, 18.0), "a space is four units wide, not 4.9");
         let b = lay.quads[2];
         assert_eq!(b.rect, [24.0, 0.0, 12.0, 18.0]);
@@ -3931,23 +3937,17 @@ mod tests {
         assert_eq!(fonts.crisp(Some(FontRole::Medium), 20.0).unwrap().0.font.name, "fontfinal4_9");
     }
 
-    /// Armada II's pen adds the scaled width as it is, so a line does not drift; Armada I's rounds each up.
+    /// The advance is the scaled width as it is, so a line does not drift.
     #[test]
-    fn each_rules_pen_advances_by_the_scaled_width() {
+    fn the_pen_advances_by_the_scaled_width() {
         let f = authored("f", 10.0, 5.5, None);
-        let xs = |pen| f.layout_xy("abc", Vec2::new(1.2, 0.75), pen).quads.iter().map(|q| q.rect[0]).collect::<Vec<f32>>();
-        for (x, want) in xs(FontRule::Stock.pen()).into_iter().zip([0.0, 6.6, 13.2]) {
+        let xs: Vec<f32> = f.layout_xy("abc", Vec2::new(1.2, 0.75)).quads.iter().map(|q| q.rect[0]).collect();
+        for (x, want) in xs.into_iter().zip([0.0, 6.6, 13.2]) {
             assert!((x - want).abs() < 1e-5, "{x} {want}");
         }
-        assert_eq!(xs(FontRule::Roots.pen()), xs(Pen::Float));
-        assert_eq!(xs(Pen::Plain), xs(Pen::Float));
-        assert_eq!(xs(FontRule::Armada1.pen()), [0.0, 7.0, 14.0], "5.5 * 1.2 = 6.6 advances 7");
-        let lay = f.layout_xy("abc", Vec2::new(1.2, 0.75), Pen::Float);
+        let lay = f.layout_xy("abc", Vec2::new(1.2, 0.75));
         assert!((lay.quads[0].rect[2] - 6.6).abs() < 1e-5 && (lay.quads[0].rect[3] - 7.5).abs() < 1e-5);
         assert!((lay.width - 19.8).abs() < 1e-4, "{}", lay.width);
-        // A whole advance does not round up past itself.
-        let w = authored("w", 10.0, 17.0, None).layout_xy("ab", Vec2::ONE, Pen::RoundedUp);
-        assert_eq!(w.quads[1].rect[0], 17.0);
     }
 
     #[test]
@@ -3957,14 +3957,12 @@ mod tests {
         for text in ["a\tb", "\tab", "\t\ta\tb\t\tc", "a\u{1}b\u{1f}", "a\r"] {
             let plain = text.chars().filter(|c| (*c as u32) >= 0x20).collect::<String>();
             // The stock HUD's text and every other sprite text (tooltips, menus) alike.
-            for pen in [Pen::Plain, Pen::Float, Pen::RoundedUp] {
-                let (got, want) = (f.layout_xy(text, scale, pen), f.layout_xy(&plain, scale, pen));
-                assert_eq!(got.quads.iter().map(|q| q.rect).collect::<Vec<_>>(), want.quads.iter().map(|q| q.rect).collect::<Vec<_>>(), "{text:?}");
-                assert_eq!(got.width, want.width, "{text:?}");
-            }
+            let (got, want) = (f.layout_xy(text, scale), f.layout_xy(&plain, scale));
+            assert_eq!(got.quads.iter().map(|q| q.rect).collect::<Vec<_>>(), want.quads.iter().map(|q| q.rect).collect::<Vec<_>>(), "{text:?}");
+            assert_eq!(got.width, want.width, "{text:?}");
         }
         // A line break stays a line break.
-        assert_eq!(f.layout_xy("a\nb", scale, Pen::Float).quads.len(), 2);
+        assert_eq!(f.layout_xy("a\nb", scale).quads.len(), 2);
         assert!(f.layout("a\nb", 1.0).quads[1].rect[1] > 0.0);
     }
 
@@ -4370,9 +4368,9 @@ mod tests {
         }
     }
 
-    /// The Fleet Operations engines' rule reaches marked texts under the Fleet Operations look only.
+    /// The Fleet Operations engines' rule, and Armada I's, reach marked texts under their own look only.
     #[test]
-    fn marked_texts_take_the_fleet_operations_rule_under_its_look() {
+    fn marked_texts_take_an_engines_rule_under_its_own_look() {
         use crate::shared::settings::HudFit::Centred;
         use crate::shared::ui_profile::UiProfile;
         let sq = Vec2::new(1600.0, 1200.0);
@@ -4381,7 +4379,8 @@ mod tests {
             (None, UiProfile::FleetOps, None),
             (Some(FontRule::Roots), UiProfile::Lcars, None),
             (Some(FontRule::Roots), UiProfile::Armada2, None),
-            (Some(FontRule::Armada1), UiProfile::Armada1, None),
+            (Some(FontRule::Armada1), UiProfile::Armada1, Some(StockRole::Default)),
+            (Some(FontRule::Armada1), UiProfile::Armada2, None),
         ] {
             let mut images = Assets::<Image>::default();
             let mut fonts = authored_family(&mut images);

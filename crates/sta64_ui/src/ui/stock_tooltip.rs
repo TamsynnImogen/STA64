@@ -76,7 +76,7 @@ use bevy::window::PrimaryWindow;
 
 use super::notices::{TipBox, TipText, tip_style};
 use crate::shared::ui_profile::UiProfile;
-use crate::render::sprite_font::{Align, SpriteFonts, SpriteText, SpriteTextStyle, stock_tip};
+use crate::render::sprite_font::{Align, SpriteFonts, SpriteText, SpriteTextStyle, stock_texts, stock_tip};
 use crate::render::stock_font::{FontRule, Pen, STOCK_SPACE, StockRole, StockTextCanvas};
 use super::theme::Theme;
 use crate::shared::mounted::Mounted;
@@ -182,7 +182,7 @@ pub fn measure_wrapped(fonts: &SpriteFonts, canvas: &StockTextCanvas, px: f32, t
         return None;
     }
     let hud = canvas.0?.hud;
-    let lay = font.font.layout_block_xy(text, scale, fonts.rule.map_or(Pen::Float, FontRule::pen), Some(wrap_units * hud.x / STOCK_SPACE.x * px), Align::Left);
+    let lay = font.font.layout_block_xy(text, scale, Pen::Float, Some(wrap_units * hud.x / STOCK_SPACE.x * px), Align::Left);
     Some(Vec2::new(lay.width, lay.height))
 }
 
@@ -336,6 +336,7 @@ pub(crate) fn stock_tip_box(
     let scale_factor = window.map_or(1.0, |w| w.scale_factor());
     let px = (ui_scale.map_or(1.0, |u| u.0) * scale_factor).max(0.1);
     let stock = stock_tip(profile.as_deref(), fonts.as_deref(), canvas.as_deref());
+    let own_text = stock_texts(profile.as_deref(), fonts.as_deref(), canvas.as_deref());
     let canvas = canvas.as_deref().filter(|_| stock);
     let block = canvas.zip(fonts.as_deref()).and_then(|(c, f)| measure(f, c, px, &words.0.text));
     let canvas = canvas.and_then(|c| c.0);
@@ -353,6 +354,7 @@ pub(crate) fn stock_tip_box(
         // A text with a letter the stock font lacks is placed plainly, but is still the stock look's: it keeps its marks.
         let plain = match canvas {
             Some(_) => SpriteTextStyle { underline: marks.0.clone(), ..tip_style(&theme).stock_role(StockRole::Default) },
+            None if own_text => tip_style(&theme).stock_role(StockRole::Default),
             None => tip_style(&theme),
         };
         set(&mut words.1, plain);

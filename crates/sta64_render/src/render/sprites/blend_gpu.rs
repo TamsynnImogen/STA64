@@ -70,7 +70,7 @@ fn spawn(
     for (x, y, what) in SCENE {
         let mut root = commands.spawn((Transform::from_xyz(x, y, 0.0), Visibility::default()));
         if matches!(what, What::Cloaking(_)) {
-            root.insert(UnitFade { cloak: 0.5, build: 1.0 });
+            root.insert(UnitFade::new(0.5, 1.0));
         }
         let root = root.id();
         let (name, kind) = match what {

@@ -186,9 +186,10 @@ fn load_bracket(
     Some(Art { material, bracket: Some(bracket) })
 }
 
-/// Give a marker's own page the alpha its blend draws it with, where the page's does not count.
+/// Give a marker's own page the alpha its blend draws it with, where the page's is not that.
 fn fix_alpha(images: &mut Assets<Image>, page: &Handle<Image>, blend: SpriteBlend) {
-    if let Some(alpha) = blend.fixed_alpha()
+    let alpha = blend.texel_alpha();
+    if alpha != sta_assets::spr_anim::TexelAlpha::Kept
         && let Some(mut picture) = images.get_mut(page)
     {
         crate::render::textures::set_alpha(&mut picture, alpha);

@@ -72,7 +72,7 @@ fn tiles(profile: Profile, highlight: Option<Vec3>) -> Option<Vec<[u8; 3]>> {
     let flat_map = Image::new(Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, TextureDimension::D2, vec![128, 128, 255, 255], TextureFormat::Rgba8Unorm, RenderAssetUsages::RENDER_WORLD);
     let flat_map = app.world_mut().resource_mut::<Assets<Image>>().add(flat_map);
     let light = |model| Some(StockLight { ambient: AMBIENT.to_array(), diffuse: DIFFUSE.to_array(), specular: [0.0; 3], power: 1.0, model });
-    let team = HullPart { stock: light(1), team: true, team_face: true, ..default() };
+    let team = HullPart { stock: light(1), team: true, ..default() };
     let parts = [
         HullPart { stock: light(1), ..default() },
         team,

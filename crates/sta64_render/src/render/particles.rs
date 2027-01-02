@@ -449,6 +449,7 @@ pub fn draw(
             Some((h, _)) => h.clone(),
             None => {
                 let texture = loader.loader().sprite(&key.0, key.1);
+                let alpha_mode = loader.loader().sprite_alpha(key.1);
                 // The standard material, with the vertex stage that lays a particle out for the view that draws it.
                 let material = materials.add(FacingMaterial {
                     base: StandardMaterial {
@@ -457,7 +458,7 @@ pub fn draw(
                         unlit: true,
                         double_sided: true,
                         cull_mode: None,
-                        alpha_mode: crate::render::sprites::alpha_mode(key.1),
+                        alpha_mode,
                         ..default()
                     },
                     extension: facing::ViewFacing {},
