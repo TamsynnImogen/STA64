@@ -18,6 +18,7 @@ pub mod safe_mode;
 pub mod seat_colours;
 pub mod ghost;
 pub mod gui_sprites;
+pub mod hull_damage;
 pub mod hulls;
 pub mod lod_switch;
 pub mod map_grid;

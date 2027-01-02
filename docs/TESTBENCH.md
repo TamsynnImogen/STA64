@@ -175,6 +175,11 @@ They split into three kinds, by how they reach the sim:
   touch sim state. Moving the camera while paused costs nothing: Refit's
   "a camera move while paused runs 3 ticks" does not exist here.
 
+A headless run has no settings file, so the player's "Hull damage" option is
+off; set `STA64_BENCH_HULL_DAMAGE=1` to draw frames with it on (a performance
+run has the variant `hull-damage`). A `damage` edit that takes a tenth of the
+hull or more at once shows as cold marks, a shot as a fresh one.
+
 Dropped: `windowed`, `waypoint-key` (workarounds for the old engine and
 Xwayland).
 

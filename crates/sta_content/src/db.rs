@@ -87,6 +87,8 @@ pub struct ContentDb {
     race_officer_events: Arc<[(String, String)]>,
     /// The races that call biomatter by its other name, by key and ODF stem (presentation only: never in the digest).
     race_alternative_biomatter: Arc<[String]>,
+    /// Keys of the races with living hulls ([`crate::RaceDef::living_hulls`]).
+    living_hull_races: Arc<[String]>,
     /// Each race key with the team colour table entry its race is drawn in in a scripted mission
     /// ([`crate::Races::mission_colour_entries`]; presentation only: never in the digest).
     race_colour_entries: Arc<[(String, u32)]>,
@@ -282,6 +284,18 @@ impl ContentDb {
     /// name: Roots, for a race whose `planetCrewAccumulationModifier` is zero (read from the executable, static).
     pub fn race_alternative_biomatter(&self, race: &str) -> bool {
         self.race_alternative_biomatter.iter().any(|key| key.eq_ignore_ascii_case(race.trim()))
+    }
+
+    /// Whether the hulls of `race` (a unit's race key, any case) are grown, not built ([`crate::RaceDef::living_hulls`]).
+    /// Only STA64's hull damage marks ask. An unknown race: no.
+    pub fn living_hulls(&self, race: &str) -> bool {
+        self.living_hull_races.iter().any(|key| key.eq_ignore_ascii_case(race.trim()))
+    }
+
+    /// This database with these races' hulls living ([`Self::living_hulls`]).
+    pub fn with_living_hulls(mut self, races: Vec<String>) -> Self {
+        self.living_hull_races = Arc::from(races);
+        self
     }
 
     /// The colour a scripted mission draws an object of race `race` in: `race` is a unit's `race` value, which finds
@@ -502,6 +516,7 @@ impl ContentDb {
         db.race_script = Arc::from(races.script_values());
         db.race_officer_events = Arc::from(races.officer_event_table());
         db.race_alternative_biomatter = Arc::from(races.alternative_biomatter());
+        db.living_hull_races = races.iter().filter(|r| r.living_hulls()).map(|r| r.name.clone()).collect();
         db.race_colour_entries = Arc::from(races.mission_colour_entries(profile));
         db.set_game_events(sta_assets::audio::Events::load(vfs).block_names().iter().cloned().collect());
         if profile.has_fo_hook() {
@@ -1645,6 +1660,7 @@ impl ContentBuilder {
             race_script: Arc::default(),
             race_officer_events: Arc::default(),
             race_alternative_biomatter: Arc::default(),
+            living_hull_races: Arc::default(),
             race_colour_entries: Arc::default(),
             game_events: Arc::default(),
             gift_denied: Arc::default(),

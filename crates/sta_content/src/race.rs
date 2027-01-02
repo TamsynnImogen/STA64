@@ -162,6 +162,15 @@ pub struct RaceDef {
 }
 
 impl RaceDef {
+    /// Whether the race's ships and stations are grown, not built: it starts a match with biomatter and with neither
+    /// dilithium nor metal. STA64's own reading of the start stock, for the look of hull damage only: the games have
+    /// no key that says so. A race that gets biomatter next to the others uses it as one more supply. Armada I has no
+    /// biomatter.
+    pub fn living_hulls(&self) -> bool {
+        let [dilithium, _, metal, biomatter] = self.stock;
+        biomatter > 0 && dilithium <= 0 && metal <= 0
+    }
+
     /// Which ODF family supplies a newly placed fleet. Map's own objects
     /// are handled by the simulation before it requests a replacement.
     pub fn start_units(&self, mode: StartingUnits) -> (&'static str, &[String]) {
@@ -2017,6 +2026,23 @@ mod tests {
                 assert_eq!(db.race_alternative_biomatter(race), alternative && profile == Profile::Fo4, "{profile:?} {race}");
             }
         }
+    }
+
+    /// Only a race that starts with biomatter and with neither dilithium nor metal has living hulls.
+    #[test]
+    fn a_race_that_starts_with_biomatter_alone_has_living_hulls() {
+        let files = [
+            ("races", "numberOfRaces=4\nrace0=grown\nrace1=supplied\nrace2=metal\nrace3=silent"),
+            ("grown", "name=Grown_Ones\ninstantActionSlot=0\nnormalBiomatter=900\nnormalLatinum=5"),
+            ("supplied", "name=supplied\ninstantActionSlot=1\nnormalBiomatter=900\nnormalMetal=40"),
+            ("metal", "name=metal\ninstantActionSlot=2\nnormalDilithium=40"),
+            ("silent", "name=silent\ninstantActionSlot=3"),
+        ];
+        let (races, _) = Races::load_with_profile(Profile::Sta2Classic, &mut loader(&files));
+        let living: Vec<&str> = races.iter().filter(|r| r.living_hulls()).map(|r| r.name.as_str()).collect();
+        assert_eq!(living, ["grown_ones"]);
+        let db = crate::fake::db().with_living_hulls(vec!["grown_ones".into()]);
+        assert!(db.living_hulls("Grown_Ones ") && !db.living_hulls("metal"));
     }
 
     /// B12: a race keeps the table entry named exactly like it (case counts), else the first entry; the table is

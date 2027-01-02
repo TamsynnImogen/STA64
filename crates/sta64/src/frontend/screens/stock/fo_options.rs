@@ -317,6 +317,14 @@ fn graphics_page(p: &mut Box_<'_>, ctx: &Ctx, scale: Vec2) {
         (checkbox(&compact, &tr("LCARS UI"), s.lcars_ui), SettingToggle(LcarsUi)),
     );
 
+    // STA64's own, below the form's boxes.
+    at(
+        p,
+        scale,
+        [660.0, 468.0, 300.0, 24.0],
+        (checkbox(&compact, &tr("Hull Damage"), s.hull_damage), SettingToggle(HullDamage)),
+    );
+
     // Bottom slider matching TGraphicOptionsForm (y = 504 label, y = 540 track, w = 225).
     at(p, scale, [372.0, 504.0, 225.0, 22.0], label(&compact, &tr("Graphics Detail")));
     slider(p, ctx, scale, [360.0, 540.0, 225.0, 28.0], GraphicsDetail);

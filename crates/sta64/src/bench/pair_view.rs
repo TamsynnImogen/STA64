@@ -122,6 +122,11 @@ pub(super) fn add(app: &mut App, cfg: &LaunchConfig, scene_camera: Option<BenchC
         eprintln!("action window: its picture is written beside every frame ({ACTION_VIEW}={radius})");
     }
 
+    // A performance run switches it per variant (`hull-damage`, `perf.rs`).
+    if std::env::var_os(HULL_DAMAGE).is_some() {
+        app.insert_resource(crate::render::hull_damage::HullDamage(true));
+    }
+
     app.add_systems(Update, (adopt_views, aim_orbit).chain().in_set(GameSet::Bench).after(bench_frame))
         .add_systems(Update, (retarget, hide_text))
         .add_systems(PostUpdate, place_camera.before(TransformSystems::Propagate));
@@ -197,6 +202,9 @@ pub const SPRITE_REFERENCE: &str = "STA64_SPRITE_REFERENCE";
 fn sprite_reference() -> bool {
     std::env::var(SPRITE_REFERENCE).as_deref() == Ok("1")
 }
+
+/// Set: the run draws with the "Hull damage" option on (a headless run has no settings file).
+pub const HULL_DAMAGE: &str = "STA64_BENCH_HULL_DAMAGE";
 
 /// The switch for the action window's picture: set to a radius in world units, and every frame gets a second file
 /// `<frame>-action.png`, the window's view of the ground point the scene's camera looks at, framed as a unit of that

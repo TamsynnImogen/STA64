@@ -61,6 +61,7 @@ pub const TOGGLES: &[(&str, &str)] = &[
     ("action-sky", "only the action view's sky camera on"),
     ("action-scene", "only the action view's scene and under-scene cameras on"),
     ("action-msaa4", "with `action`: the action cameras multisampled 4x, as before the fix (default now: off)"),
+    ("hull-damage", "the \"Hull damage\" option on (a scene without damaged units: its standing cost)"),
     ("freeze-rocks", "rock materials not rewritten when the camera moves (lighting goes stale: measurement only)"),
     ("freeze-hulls", "hull materials not rewritten when the camera moves (measurement only)"),
 ];
@@ -325,6 +326,7 @@ fn apply_variant(
     quality: Option<ResMut<crate::render::quality::RenderQuality>>,
     switches: Option<ResMut<crate::render::quality::PerfSwitches>>,
     render_scale: Option<ResMut<crate::shared::settings::RenderScale>>,
+    hull_damage: Option<ResMut<crate::render::hull_damage::HullDamage>>,
     mut commands: Commands,
     action: Option<Res<crate::render::action_camera::ActionBench>>,
     mut action_cams: Query<&mut Msaa, Or<(With<crate::shared::camera::ActionCamera>, With<crate::render::action_camera::ActionSky>)>>,
@@ -382,6 +384,9 @@ fn apply_variant(
         if *s != want {
             *s = want;
         }
+    }
+    if let Some(mut h) = hull_damage {
+        h.set_if_neq(crate::render::hull_damage::HullDamage(on("hull-damage")));
     }
     if let Some(mut w) = switches {
         let want = crate::render::quality::PerfSwitches { freeze_rock_materials: on("freeze-rocks"), freeze_hull_materials: on("freeze-hulls") };

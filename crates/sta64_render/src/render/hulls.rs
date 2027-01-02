@@ -326,6 +326,9 @@ pub struct HullMaterial {
     /// material names its slot in `params.uv.w`.
     #[storage(11, read_only)]
     pub fades: Handle<ShaderBuffer>,
+    /// The marks on damaged hulls (`hull_damage`): one buffer every hull material binds; a part's mesh tag names its slot.
+    #[storage(12, read_only)]
+    pub damage: Handle<ShaderBuffer>,
     pub double_sided: bool,
 }
 
@@ -455,6 +458,8 @@ pub struct HullView {
     pub(crate) nebula_buffer: Handle<ShaderBuffer>,
     /// The shared buffer of unit fades every hull material binds ([`fade`]).
     pub(crate) fade_buffer: Handle<ShaderBuffer>,
+    /// The shared buffer of hull damage marks every hull material binds (`hull_damage`).
+    pub(crate) damage_buffer: Handle<ShaderBuffer>,
 }
 
 impl HullView {
@@ -553,6 +558,7 @@ impl Plugin for HullPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "hulls.wesl");
         embedded_asset!(app, "hulls_prepass.wesl");
+        app.add_plugins(crate::render::hull_damage::HullDamagePlugin);
         app.add_plugins(MaterialPlugin::<HullMaterial>::default())
             .init_resource::<HullLighting>()
             .init_resource::<HullView>()
@@ -592,9 +598,11 @@ impl Plugin for HullPlugin {
         let Some(mut buffers) = app.world_mut().get_resource_mut::<Assets<ShaderBuffer>>() else { return };
         let handle = crate::render::stock::nebula_light::new_buffer(&mut buffers, &lights);
         let fades = fade::new_buffer(&mut buffers);
+        let damage = crate::render::hull_damage::new_buffer(&mut buffers);
         let mut view = app.world_mut().resource_mut::<HullView>();
         view.nebula_buffer = handle;
         view.fade_buffer = fades;
+        view.damage_buffer = damage;
     }
 }
 
@@ -807,6 +815,7 @@ pub fn hull_material(m: &StandardMaterial, part: &HullPart, view: &HullView) -> 
         emissive_map: None,
         nebula: view.nebula_buffer.clone(),
         fades: view.fade_buffer.clone(),
+        damage: view.damage_buffer.clone(),
         double_sided: m.double_sided || m.cull_mode.is_none(),
     }
 }

@@ -384,7 +384,7 @@ pub fn tag_ghost_meshes(
     ghosts: Query<(Entity, &GhostLight, Ref<GhostLight>)>,
     mut removed: RemovedComponents<GhostLight>,
     children: Query<&Children>,
-    parts: Query<Has<bevy::mesh::MeshTag>, (Or<(With<MeshMaterial3d<crate::render::hulls::HullMaterial>>, With<MeshMaterial3d<crate::render::rock::RockMaterial>>)>, Without<crate::render::sprites::SpriteFx>)>,
+    parts: Query<Option<&bevy::mesh::MeshTag>, (Or<(With<MeshMaterial3d<crate::render::hulls::HullMaterial>>, With<MeshMaterial3d<crate::render::rock::RockMaterial>>)>, Without<crate::render::sprites::SpriteFx>)>,
     // A tagged mesh that is no hull or rock part and no sprite node any more: its part changed material while out
     // of sight (a look switch), so the tag is stale and nothing else reads it.
     stale: Query<(), (With<bevy::mesh::MeshTag>, Without<MeshMaterial3d<crate::render::hulls::HullMaterial>>, Without<MeshMaterial3d<crate::render::rock::RockMaterial>>, Without<crate::render::sprites::SpriteFx>)>,
@@ -399,7 +399,8 @@ pub fn tag_ghost_meshes(
             continue;
         }
         for d in children.iter_descendants(gate) {
-            if parts.get(d).is_ok_and(|tagged| !tagged) {
+            // The ghost's light comes before the marks of hull damage.
+            if parts.get(d).is_ok_and(|tag| tag.is_none_or(|t| crate::render::hull_damage::is_mark_tag(t.value))) {
                 commands.entity(d).try_insert(bevy::mesh::MeshTag::new(g.0.to_bits()));
             } else if stale.contains(d) {
                 commands.entity(d).try_remove::<bevy::mesh::MeshTag>();
@@ -408,7 +409,7 @@ pub fn tag_ghost_meshes(
     }
     for gate in removed.read() {
         for d in children.iter_descendants(gate) {
-            if parts.contains(d) {
+            if parts.get(d).is_ok_and(|tag| tag.is_some_and(|t| !crate::render::hull_damage::is_mark_tag(t.value))) {
                 commands.entity(d).try_remove::<bevy::mesh::MeshTag>();
             }
         }

@@ -13,6 +13,7 @@
 //! - `strategic_icons = true | false`, ships and stations as map icons when zoomed far out (default off);
 //! - `team_colors = true | false`, the Team Colors option of Fleet Operations 3 and 4 and Roots (default off; no other game
 //!   reads it; `roots_team_colors`, its first name, is still read);
+//! - `hull_damage = true | false`, marks on the hulls where shots struck, in every game (default off);
 //! - optional graphics choices (`msaa`, `graphics_detail`, `shadows`, `bloom`);
 //! - `render_scale = auto | 100 | 75 | 50`, the resolution of the 3D view ([`crate::shared::settings::RenderScale`]);
 //! - `cursor_scale = 0.5 ..= 3` (UI-45), the mouse cursor's size factor; out-of-range values clamp;
@@ -76,7 +77,7 @@ pub struct Stored {
 }
 
 const NUMBERS: [&str; 7] = ["master", "music", "effects", "voice", "button_volume", "scroll_speed", "keyboard_scroll_speed"];
-const FLAGS: [&str; 7] = ["fullscreen", "vsync", "show_fps", "cinematic_window", "strategic_icons", "team_colors", "intro"];
+const FLAGS: [&str; 8] = ["fullscreen", "vsync", "show_fps", "cinematic_window", "strategic_icons", "team_colors", "hull_damage", "intro"];
 
 fn parse_bool(v: &str) -> Option<bool> {
     match v.trim().to_ascii_lowercase().as_str() {
@@ -243,7 +244,7 @@ impl Stored {
         if let Some(speed) = st.keyboard_scroll_speed {
             let _ = writeln!(t, "keyboard_scroll_speed = {speed}");
         }
-        for (name, v) in [("fullscreen", st.fullscreen), ("vsync", st.vsync), ("show_fps", st.show_fps), ("cinematic_window", st.cinematic_window), ("strategic_icons", st.strategic_icons), ("team_colors", st.team_colors)] {
+        for (name, v) in [("fullscreen", st.fullscreen), ("vsync", st.vsync), ("show_fps", st.show_fps), ("cinematic_window", st.cinematic_window), ("strategic_icons", st.strategic_icons), ("team_colors", st.team_colors), ("hull_damage", st.hull_damage)] {
             let _ = writeln!(t, "{name} = {v}");
         }
         let _ = writeln!(t, "deployment_cinematics = {}", st.deployment.cinematics);
@@ -296,6 +297,7 @@ fn flag_key(name: &str) -> crate::shared::settings::SettingKey {
         "cinematic_window" => K::CinematicWindow,
         "strategic_icons" => K::StrategicIcons,
         "team_colors" => K::TeamColors,
+        "hull_damage" => K::HullDamage,
         "intro" => K::Intro,
         _ => K::ShowFps,
     }
@@ -598,6 +600,15 @@ mod tests {
             .add_plugins(SettingsPlugin { path: Some(path.to_path_buf()), install_root: None, lcars_forced, intro_forced });
         app.world_mut().resource_mut::<SettingsStore>().delay = 0.0;
         app
+    }
+
+    #[test]
+    fn hull_damage_defaults_off_and_round_trips() {
+        assert!(!Stored::default().settings.hull_damage);
+        assert!(!Stored::parse("vsync = true\n").0.settings.hull_damage, "a file of an older version");
+        let (on, warnings) = Stored::parse("hull_damage = on\n");
+        assert!(on.settings.hull_damage && warnings.is_empty(), "{warnings:?}");
+        assert!(Stored::parse(&on.to_text()).0.settings.hull_damage);
     }
 
     #[test]

@@ -253,7 +253,7 @@ fn capture_with_data(
         let controls: Vec<_> = app.world_mut().query::<&crate::ui::options::SettingToggle>()
             .iter(app.world()).map(|toggle| toggle.0).collect();
         let expected = [SettingKey::Vsync, SettingKey::ShowFps, SettingKey::Shadows, SettingKey::Bloom,
-            SettingKey::LcarsUi, SettingKey::CinematicWindow, SettingKey::StrategicIcons];
+            SettingKey::LcarsUi, SettingKey::CinematicWindow, SettingKey::StrategicIcons, SettingKey::HullDamage];
         // The in-game panel builds all its pages, so the Game page's box is there too.
         let expected: Vec<SettingKey> = expected.into_iter().chain(ingame.then_some(SettingKey::Intro)).collect();
         for &key in &expected {

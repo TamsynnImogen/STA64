@@ -323,6 +323,10 @@ pub fn body(c: &mut Box_, t: &Theme, s: &Settings, info: &GraphicsInfo, width: f
                     checkbox(t, &tr("Bloom"), bloom(s, info)),
                     SettingToggle(SettingKey::Bloom),
                 ));
+                col.spawn((
+                    checkbox(t, &tr("Hull damage"), s.hull_damage),
+                    SettingToggle(SettingKey::HullDamage),
+                ));
             });
             r.spawn(column(if wide { t.gap } else { 0.0 })).with_children(|col| {
                 col.spawn((

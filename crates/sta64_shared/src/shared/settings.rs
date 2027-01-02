@@ -27,6 +27,8 @@ pub enum SettingKey {
     StrategicIcons,
     /// Fleet Operations 4's and Roots' team colours on ships and stations (off by default).
     TeamColors,
+    /// Marks on damaged hulls where shots struck (off by default).
+    HullDamage,
     /// The movies a game plays when it starts (on by default).
     Intro,
 }
@@ -140,6 +142,9 @@ pub struct Settings {
     /// Fleet Operations 3 and 4 and Roots only: models show their player's (in scripted missions their race's) colour. Off by default, as in the
     /// originals; the other games have no such option and keep their colours (`render::team_colour_option`).
     pub team_colors: bool,
+    /// Hits leave marks on the hulls of ships and stations, in every game (STA64's own addition; off by default, the
+    /// originals have none; `render::hull_damage`).
+    pub hull_damage: bool,
     /// The intro movies play at the start and when a mod is loaded; `--nointro` clears it for one run.
     pub intro: bool,
     /// The level a single-player campaign mission starts on (`GameOptions::campaign_difficulty`;
@@ -150,7 +155,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { master: 80.0, music: 60.0, effects: 80.0, voice: 80.0, button_volume: 100.0, scroll_speed: 50.0, keyboard_scroll_speed: None, window_size: WindowSize::Automatic, fullscreen: false, display: None, vsync: true, show_fps: false, msaa: None, graphics_detail: None, shadows: None, bloom: None, render_scale: RenderScale::Automatic, lcars_ui: false, hud_fit: HudFit::Centred, player_name: String::new(), relay: String::new(), stock_folder: String::new(), cursor_scale: 1.0, cinematic_window: true, strategic_icons: false, team_colors: false, intro: true, campaign_difficulty: sta_content::Difficulty::Normal, deployment: Default::default() }
+        Settings { master: 80.0, music: 60.0, effects: 80.0, voice: 80.0, button_volume: 100.0, scroll_speed: 50.0, keyboard_scroll_speed: None, window_size: WindowSize::Automatic, fullscreen: false, display: None, vsync: true, show_fps: false, msaa: None, graphics_detail: None, shadows: None, bloom: None, render_scale: RenderScale::Automatic, lcars_ui: false, hud_fit: HudFit::Centred, player_name: String::new(), relay: String::new(), stock_folder: String::new(), cursor_scale: 1.0, cinematic_window: true, strategic_icons: false, team_colors: false, hull_damage: false, intro: true, campaign_difficulty: sta_content::Difficulty::Normal, deployment: Default::default() }
     }
 }
 
@@ -179,6 +184,7 @@ impl Settings {
             SettingKey::CinematicWindow => self.cinematic_window,
             SettingKey::StrategicIcons => self.strategic_icons,
             SettingKey::TeamColors => self.team_colors,
+            SettingKey::HullDamage => self.hull_damage,
             SettingKey::Intro => self.intro,
             SettingKey::Shadows => return self.shadows,
             SettingKey::Bloom => return self.bloom,
@@ -218,6 +224,7 @@ impl Settings {
             SettingKey::CinematicWindow => self.cinematic_window = on,
             SettingKey::StrategicIcons => self.strategic_icons = on,
             SettingKey::TeamColors => self.team_colors = on,
+            SettingKey::HullDamage => self.hull_damage = on,
             SettingKey::Intro => self.intro = on,
             SettingKey::Shadows => self.shadows = Some(on),
             SettingKey::Bloom => self.bloom = Some(on),
