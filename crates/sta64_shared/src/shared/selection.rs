@@ -12,6 +12,11 @@ pub use crate::engine::actions::{GROUPS, group_digit};
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HoveredUnit(pub Option<EntityId>);
 
+/// The nebula under the pointer while no object is, as the entity that draws it. Written by `input::hover`, read by
+/// the tooltip alone: a nebula is no target, so no click, order or ring asks for it.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HoveredNebula(pub Option<Entity>);
+
 /// The control groups, in the order of the digit keys from 1 to 9 and 0 ([`group_digit`]), and the last recall, for
 /// the double tap. Written by `input::select`, by `sim_link` (a
 /// replaced or dying unit) and by `save` (a load).

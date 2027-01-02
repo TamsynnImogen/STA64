@@ -34,3 +34,13 @@ pub(super) fn palette_commands(profile: Profile) -> bool {
         Profile::Sta1Classic | Profile::Native => false,
     }
 }
+
+/// Whether the pointer resting on a nebula shows its tooltip. Armada II and the engines built on it pick a nebula for
+/// the tooltip alone; Armada I leaves it out of the pick altogether (read from the executables, static). Native takes
+/// the later games' rule.
+pub(super) fn nebula_tooltips(profile: Profile) -> bool {
+    match profile {
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 | Profile::Native => true,
+        Profile::Sta1Classic => false,
+    }
+}

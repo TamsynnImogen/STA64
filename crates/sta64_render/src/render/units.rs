@@ -841,6 +841,13 @@ pub fn attach_models(
         if let Some((lo, hi)) = bounds {
             commands.entity(e).insert(crate::render::overlays::ModelBounds::from_legacy(lo, hi, model_scale));
         }
+        if def.class.0.eq_ignore_ascii_case("nebula_obj") {
+            let shape = bounds.map_or_else(
+                || crate::render::overlays::ModelBounds::fallback(sta_content::nebula_draw_radius(&def.raw)),
+                |(lo, hi)| crate::render::overlays::ModelBounds::from_legacy(lo, hi, model_scale),
+            );
+            commands.entity(e).insert(crate::render::stock::nebula::NebulaPick::new(def, shape));
+        }
         if override_model.is_none() && let Some(drawn) = DrawnScale::for_unit(&content.0, def, &model, model_scale) {
             commands.entity(e).insert(drawn);
         }

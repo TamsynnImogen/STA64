@@ -11,6 +11,7 @@ sources:
   - crates/sta64_render/src/render/space.rs
   - crates/sta64_render/src/render/spin.rs
   - crates/sta64_render/src/render/units.rs
+  - crates/sta64_ui/src/input/hover.rs
   - crates/sta64_render/src/render/moons.rs
   - crates/sta_content/src/lifecycle.rs
   - crates/sta_content/src/unit.rs
@@ -52,6 +53,11 @@ Part of [ODF files](../). The key table is on that page.
 
 ## Nebulae and other map objects
 
+- **Nebula tooltip.** In the Armada II family a nebula in sight shows a tooltip
+  while the pointer rests near its middle: its `tooltip` text (its `unitName`
+  without one), and after the longer delay the `verboseTooltip` text below it.
+  It cannot be selected or ordered, and a ship under the pointer comes first.
+  Armada I nebulae, and asteroid fields in any game, have no tooltip.
 - **Nebula damage.** Each tick a craft inside a nebula with `damageValue`
   takes `damageValue` plus `damageVariance` times a random number between -1
   and 1 (2 when `damageVariance` is absent), per second, in every game.

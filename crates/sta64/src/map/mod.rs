@@ -1795,6 +1795,13 @@ fn rebuild(
             root
         };
         let entity = commands.spawn((tf, if has_gas && gas_volumes { Visibility::Hidden } else { Visibility::Inherited }, ChildOf(parent))).id();
+        if nebula {
+            let shape = model.bounds().map_or_else(
+                || crate::render::overlays::ModelBounds::fallback(crate::ui::radar_layers::nebula_draw_radius(odf)),
+                |(lo, hi)| crate::render::overlays::ModelBounds::from_legacy(lo, hi, scale),
+            );
+            commands.entity(entity).insert(crate::render::stock::nebula::NebulaPick::new(def, shape));
+        }
         if has_gas { stock_nebulae.push(entity); }
         if background_obj || odf.class_label().is_some_and(|c| planet_under_the_layers(content.profile(), c)) {
             commands.entity(entity).insert(BackgroundObject);
