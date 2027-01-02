@@ -1,0 +1,5 @@
+file = "gui_*.cfg"
+entry = "officerVerboseTooltip"
+status = "partial"
+note = "One key of the HUD layout files. STA64 reads it."
+ignored = ["A2", "FO3", "FO4", "Roots"]

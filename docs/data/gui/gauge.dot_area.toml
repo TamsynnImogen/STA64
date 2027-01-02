@@ -1,0 +1,5 @@
+file = "gui_*.cfg"
+entry = "gauge.dot_area"
+status = "partial"
+note = "Family, counted once: the rectangle of the dots of a gauge (<name>DotArea); keys differing only by panel, button, field name or number. STA64 reads every member."
+ignored = ["A2", "FO3", "FO4", "Roots"]

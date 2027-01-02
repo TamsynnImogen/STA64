@@ -1,0 +1,6 @@
+file = "gui_*.cfg"
+entry = "build.slot"
+status = { A2 = "yes", FO3 = "partial", FO4 = "partial", Roots = "partial" }
+note = "Family, counted once: the numbered build queue and system fields of a producer; keys differing only by panel, button, field name or number. STA64 reads every member. Fleet Operations and Roots: the rule was not checked against their own engine."
+ignored = ["A1"]
+verified = { A2 = "exe" }

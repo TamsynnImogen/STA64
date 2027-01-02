@@ -1,0 +1,4 @@
+file = "gui_*.cfg"
+entry = "panel.background_panel_area"
+status = "partial"
+note = "Family, counted once: the rectangle of a panel's background (<panel>BackgroundPanelArea); keys differing only by panel, button, field name or number. STA64 reads only the members of the panels it draws or names: the communications menu's, among others, are not read. Fleet Operations and Roots: the rule was not checked against their own engine."

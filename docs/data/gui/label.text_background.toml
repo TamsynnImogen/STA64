@@ -1,0 +1,4 @@
+file = "gui_*.cfg"
+entry = "label.text_background"
+status = { A1 = "partial", A2 = "no", FO3 = "no", FO4 = "no", Roots = "no" }
+note = "Family, counted once: the picture behind a text (<field>TextBackground); keys differing only by panel, button, field name or number. STA64 reads only the members of the panels it draws or names: the communications menu's, among others, are not read."

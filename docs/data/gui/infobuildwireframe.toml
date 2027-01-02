@@ -1,0 +1,5 @@
+file = "gui_*.cfg"
+entry = "infoBuildWireframe"
+status = "partial"
+note = "One key of the HUD layout files. STA64 reads it. Fleet Operations and Roots: the rule was not checked against their own engine."
+ignored = ["A1"]

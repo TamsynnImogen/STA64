@@ -1,0 +1,5 @@
+file = "gui_*.cfg"
+entry = "panel.bridge"
+status = { A1 = "partial", A2 = "yes", FO3 = "partial", FO4 = "partial", Roots = "partial" }
+note = "Family, counted once: the pieces, rectangles and light layers of Armada I's bridge scene, one set per race letter; keys differing only by panel, button, field name or number. STA64 reads every member. Fleet Operations and Roots: the rule was not checked against their own engine."
+verified = { A2 = "exe" }

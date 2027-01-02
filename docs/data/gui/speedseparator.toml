@@ -1,0 +1,6 @@
+file = "gui_*.cfg"
+entry = "speedSeparator"
+status = "yes"
+note = "One key of the HUD layout files. STA64 reads it."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe" }

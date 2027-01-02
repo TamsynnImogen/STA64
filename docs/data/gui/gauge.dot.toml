@@ -1,0 +1,6 @@
+file = "gui_*.cfg"
+entry = "gauge.dot"
+status = "yes"
+note = "Family, counted once: the picture of a gauge dot (<name>Dot); keys differing only by panel, button, field name or number. STA64 reads every member."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe" }

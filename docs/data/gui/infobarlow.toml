@@ -1,0 +1,5 @@
+file = "gui_*.cfg"
+entry = "infoBarLow"
+status = "no"
+note = "One key of the HUD layout files. Not read by STA64."
+ignored = ["A1", "FO3", "FO4", "Roots"]

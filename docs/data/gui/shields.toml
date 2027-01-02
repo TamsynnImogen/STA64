@@ -1,0 +1,6 @@
+file = "gui_*.cfg"
+entry = "shields"
+status = { A2 = "yes", FO3 = "partial", FO4 = "partial", Roots = "partial" }
+note = "One key of the HUD layout files. STA64 reads it. Fleet Operations and Roots: the rule was not checked against their own engine."
+ignored = ["A1"]
+verified = { A2 = "exe" }

@@ -1,0 +1,4 @@
+file = "gui_*.cfg"
+entry = "panel.default_cursor"
+status = "no"
+note = "Family, counted once: the pointer over a panel (<panel>DefaultCursor); keys differing only by panel, button, field name or number. Not read by STA64."

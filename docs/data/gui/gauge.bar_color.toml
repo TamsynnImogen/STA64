@@ -1,0 +1,4 @@
+file = "gui_*.cfg"
+entry = "gauge.bar_color"
+status = "partial"
+note = "Family, counted once: a gauge's colour (<name>BarColor); keys differing only by panel, button, field name or number. STA64 reads only the members of the panels it draws or names: the communications menu's, among others, are not read. Fleet Operations and Roots: the rule was not checked against their own engine."

@@ -1,0 +1,5 @@
+file = "gui_*.cfg"
+entry = "SelectionRectangleColor"
+status = "no"
+note = "One key of the HUD layout files. Not read by STA64."
+ignored = ["A1", "A2"]
