@@ -1,4 +1,4 @@
-# PR #0: Damage sparks at a yard's pace, mod picture and icon in the mod list
+# PR #3066: Damage sparks at a yard's pace, mod picture and icon in the mod list
 
 Evidence grade: read from the executables, static.
 
