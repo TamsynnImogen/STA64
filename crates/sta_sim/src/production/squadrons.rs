@@ -159,7 +159,7 @@ impl Production {
                     db.unit(s.view.descriptor)?.squadron.as_ref()?,
                 ))
             })
-            .flat_map(|(owner, next, def)| {
+            .flat_map(move |(owner, next, def)| {
                 def.members()
                     .skip(next)
                     .filter_map(move |name| Some((owner, db.key(name)?)))
