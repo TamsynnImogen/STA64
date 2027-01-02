@@ -76,7 +76,7 @@ pub(super) fn picture_card_with_bik(
     r: Rect,
     text: String,
     act: Option<crate::frontend::campaign::CampaignAct>,
-    hover_bik: Option<crate::frontend::shell_art::A2HoverBik>,
+    hover_bik: Option<(crate::frontend::shell_art::A2HoverBik, Option<crate::frontend::shell_art::NativeArtSize>)>,
 ) {
     let on = act.is_some();
     let mut entity = p.spawn((
@@ -97,7 +97,10 @@ pub(super) fn picture_card_with_bik(
     if let Some(act) = act {
         entity.insert((act, Focusable));
     }
-    if let Some(bik) = hover_bik {
+    if let Some((bik, native)) = hover_bik {
+        if let Some(native) = native {
+            entity.insert(native);
+        }
         entity.insert(bik).with_child((
             crate::frontend::shell_art::A2HoverBikOverlay,
             Pickable::IGNORE,

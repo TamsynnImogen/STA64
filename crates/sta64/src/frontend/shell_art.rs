@@ -209,7 +209,8 @@ pub(crate) struct A2ClusterHot(pub &'static str);
 pub(crate) struct A2SingleOverlay(pub &'static str);
 
 /// Stock Armada II button that plays a looping Bink clip over its own rectangle when hovered or
-/// focused, and optionally a faction emblem Bink into [`A2SingleEmblemOverlay`] (static).
+/// focused, and optionally a faction emblem Bink into [`A2SingleEmblemOverlay`] (static). With a
+/// [`NativeArtSize`] beside it the clip keeps its own size (Roots' cards), else it fills the button.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct A2HoverBik {
     pub path: &'static str,
@@ -585,7 +586,9 @@ pub(crate) fn load_art(
             art.extras.entry(stem).or_insert_with(|| load_extra(&mounted.0, stem, &mut images));
         }
     }
-    if matches!(screen, Screen::SinglePlayer | Screen::Missions) && style == ShellStyle::Armada2 {
+    let roots_cards = crate::frontend::screens::stock::campaign_art::CardGame::of(data.content.profile(), true)
+        == Some(crate::frontend::screens::stock::campaign_art::CardGame::Roots);
+    if matches!(screen, Screen::SinglePlayer | Screen::Missions) && (style == ShellStyle::Armada2 || roots_cards) {
         // The mission list keeps the Single Player screen's pictures behind it, the chosen
         // campaign's card in its glow state.
         let glow: &[&str] = if screen == Screen::Missions {
@@ -949,8 +952,8 @@ pub(crate) fn sync_a2_hover_biks(
     art: Res<ShellArt>,
     focus: Res<crate::ui::theme::KitFocus>,
     mut state: ResMut<A2HoverBikState>,
-    buttons: Query<(Entity, &WidgetState, &A2HoverBik, Option<&Children>)>,
-    mut overlays: Query<(Entity, &mut Visibility, Option<&mut ImageNode>), (With<A2HoverBikOverlay>, Without<A2SingleEmblemOverlay>)>,
+    buttons: Query<(Entity, &WidgetState, &A2HoverBik, Option<&Children>, Option<&NativeArtSize>)>,
+    mut overlays: Query<(Entity, &mut Visibility, Option<&mut ImageNode>, Option<&mut Node>), (With<A2HoverBikOverlay>, Without<A2SingleEmblemOverlay>)>,
     mut emblems: Query<(Entity, &mut Visibility, Option<&mut ImageNode>), (With<A2SingleEmblemOverlay>, Without<A2HoverBikOverlay>)>,
     (mut images, mut ids, mut play, mut stop, mut movies): (
         Option<ResMut<Assets<Image>>>,
@@ -960,8 +963,9 @@ pub(crate) fn sync_a2_hover_biks(
         Option<ResMut<crate::media::Movies>>,
     ),
 ) {
-    let active = if art.enabled && !art.overlay_mount {
-        buttons.iter().find_map(|(entity, ws, bik, _)| {
+    // Under the Fleet Operations shell only the cards that carry their own size play a clip.
+    let active = if art.enabled {
+        buttons.iter().filter(|b| !art.overlay_mount || b.4.is_some()).find_map(|(entity, ws, bik, ..)| {
             let hot = (*ws != WidgetState::Disabled)
                 && (matches!(ws, WidgetState::Hovered | WidgetState::Pressed) || focus.0 == Some(entity));
             hot.then_some((entity, *bik))
@@ -1000,14 +1004,21 @@ pub(crate) fn sync_a2_hover_biks(
 
     // Show the active primary overlay and hide all others.
     let active_overlay_child = state.primary.as_ref().and_then(|(btn, _, _, h)| {
-        let (_, _, _, children) = buttons.get(*btn).ok()?;
+        let (_, _, _, children, native) = buttons.get(*btn).ok()?;
         let child = children?.iter().find(|c| overlays.contains(*c))?;
-        Some((child, h.clone()))
+        Some((child, h.clone(), native.copied()))
     });
-    for (ov_entity, mut vis, current) in &mut overlays {
-        if let Some((want_entity, ref handle)) = active_overlay_child
+    for (ov_entity, mut vis, current, node) in &mut overlays {
+        if let Some((want_entity, ref handle, native)) = active_overlay_child
             && ov_entity == want_entity
         {
+            if let (Some(native), Some(mut node), Some(image)) = (native, node, images.as_deref().and_then(|i| i.get(handle))) {
+                let size = native.drawn(image.size_f32());
+                let (width, height) = (Val::Px(size.x), Val::Px(size.y));
+                if node.width != width || node.height != height {
+                    (node.width, node.height) = (width, height);
+                }
+            }
             vis.set_if_neq(Visibility::Inherited);
             match current {
                 Some(mut node) if node.image != *handle => node.image = handle.clone(),
@@ -1509,6 +1520,43 @@ mod tests {
                 assert_eq!(order, [list]);
             }
         }
+    }
+
+    #[test]
+    fn under_the_fleet_operations_shell_only_a_card_with_its_own_size_plays_and_the_clip_keeps_it() {
+        use bevy::prelude::*;
+        use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+        use crate::media::{MovieIds, MovieTarget, PlayMovie, StopMovie};
+        use crate::ui::theme::KitFocus;
+        use crate::shared::widgets::WidgetState;
+        use super::{A2HoverBik, A2HoverBikOverlay, A2HoverBikState, NativeArtSize, sync_a2_hover_biks};
+        use crate::ui::shell_art::ShellArt;
+
+        let mut app = App::new();
+        app.insert_resource(ShellArt { enabled: true, overlay_mount: true, ..default() })
+            .init_resource::<A2HoverBikState>()
+            .init_resource::<KitFocus>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<MovieIds>()
+            .add_message::<PlayMovie>()
+            .add_message::<StopMovie>()
+            .add_systems(Update, sync_a2_hover_biks);
+        let full = Node { width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() };
+        let overlay = app.world_mut().spawn((A2HoverBikOverlay, Visibility::Hidden, full)).id();
+        let button = app.world_mut().spawn((WidgetState::Hovered, A2HoverBik { path: "clip_a.bik", emblem: None })).add_child(overlay).id();
+        app.update();
+        assert!(app.world().resource::<Messages<PlayMovie>>().is_empty(), "no size of its own: nothing plays");
+
+        app.world_mut().entity_mut(button).insert(NativeArtSize { scale: Vec2::splat(2.0), within: Vec2::new(400.0, 300.0) });
+        app.update();
+        let played: Vec<_> = app.world_mut().resource_mut::<Messages<PlayMovie>>().drain().collect();
+        let MovieTarget::Panel(handle) = &played[0].target else { panic!("a panel movie") };
+        // The decoder gives the picture the clip's size.
+        let clip = Image::new_fill(Extent3d { width: 60, height: 40, depth_or_array_layers: 1 }, TextureDimension::D2, &[0, 0, 0, 255], TextureFormat::Rgba8UnormSrgb, default());
+        app.world_mut().resource_mut::<Assets<Image>>().insert(handle.id(), clip).unwrap();
+        app.update();
+        let node = app.world().get::<Node>(overlay).unwrap();
+        assert_eq!((node.width, node.height), (Val::Px(120.0), Val::Px(80.0)));
     }
 
     #[test]

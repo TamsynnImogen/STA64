@@ -295,7 +295,8 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     let a1_picture = super::main_menu::on_a1_picture(ctx);
     let picture = roots_picture || a2_picture || a1_picture;
     let pic = super::main_menu::picture_rect(b);
-    if a2_picture {
+    let card_game = CardGame::of(ctx.data.content.profile(), ctx.stock_look());
+    if a2_picture || card_game == Some(CardGame::Roots) {
         // Centre emblem panel (150x110 at 323,241) and faction emblem Bink slot (84x84 at 358,244; SingleDlgProc, static).
         let sx = pic.width() / 800.0;
         let sy = pic.height() / 600.0;
@@ -325,7 +326,6 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
             },
         ));
     }
-    let card_game = CardGame::of(ctx.data.content.profile(), ctx.stock_look());
     let opens = |i: usize| crate::frontend::campaign::card(ctx.campaigns, i).is_some_and(|(_, open)| open);
     if let Some(game) = card_game {
         super::campaign_art::spawn(p, game, pic, opens, None, true);
@@ -333,7 +333,7 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     for i in 0..n {
         if picture {
             let r = match card_game {
-                Some(game) => game.place(pic, game.card(i)),
+                Some(game) => game.place(pic, game.spot(i, n)),
                 None => {
                     let local = crate::frontend::campaign::layout::card_region(i, n).px(pic.size());
                     Rect::from_corners(pic.min + local.min, pic.min + local.max)
@@ -346,15 +346,19 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
             });
             // An open card swaps to its hover movie under the pointer; Armada II also plays the
             // campaign's symbol in the centre (executable, static).
-            let hover_bik = card_game.filter(|_| act.is_some()).map(|game| {
+            let hover_bik = card_game.filter(|game| act.is_some() && i < game.cards()).map(|game| {
                 use crate::frontend::shell_art::{A2_SP_EMBLEM0_BIK, A2_SP_EMBLEM1_BIK, A2_SP_EMBLEM2_BIK, A2_SP_EMBLEM3_BIK, A2HoverBik};
                 let emblem = match game {
                     CardGame::Armada1 => None,
-                    CardGame::Armada2 => [A2_SP_EMBLEM0_BIK, A2_SP_EMBLEM1_BIK, A2_SP_EMBLEM2_BIK, A2_SP_EMBLEM3_BIK].get(i).copied(),
+                    CardGame::Armada2 | CardGame::Roots => [A2_SP_EMBLEM0_BIK, A2_SP_EMBLEM1_BIK, A2_SP_EMBLEM2_BIK, A2_SP_EMBLEM3_BIK].get(i).copied(),
                 };
                 A2HoverBik { path: game.hover(i), emblem }
             });
-            super::main_menu::picture_card_with_bik(p, Slot::Card(i), r, ctx.theme.caps(&text, ctx.theme.caps_buttons), act, hover_bik);
+            // Roots' stock glow movies are blank placeholders: drawn at their own size, not over the card.
+            let native = card_game
+                .filter(|game| *game == CardGame::Roots)
+                .map(|game| crate::frontend::shell_art::NativeArtSize { scale: pic.size() / game.canvas(), within: r.size() });
+            super::main_menu::picture_card_with_bik(p, Slot::Card(i), r, ctx.theme.caps(&text, ctx.theme.caps_buttons), act, hover_bik.map(|bik| (bik, native)));
             continue;
         }
         let r = crate::frontend::campaign::layout::card_region(i, n).px(b);
