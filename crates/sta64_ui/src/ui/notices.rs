@@ -1152,6 +1152,7 @@ fn position_tip(
     window: Option<Single<&Window, With<PrimaryWindow>>>,
     ui_scale: Option<Res<UiScale>>,
     stock: Option<Res<TipStock>>,
+    profile: Option<Res<crate::shared::ui_profile::UiProfile>>,
     mut boxed: Query<(Entity, &ComputedNode, &mut Node, &mut UiGlobalTransform), With<TipBox>>,
     children: Query<&Children>,
     mut descendants: Query<&mut UiGlobalTransform, Without<TipBox>>,
@@ -1168,7 +1169,8 @@ fn position_tip(
     let k = ui_scale.map_or(1.0, |s| s.0).max(1e-3);
     let logical_per_physical = measured.inverse_scale_factor() * k;
     if !logical_per_physical.is_finite() || logical_per_physical <= 0.0 { return; }
-    let at = place_tip(pointer, tip_size(measured, k), Vec2::new(w.width(), w.height()), k);
+    let (size, window) = (tip_size(measured, k), Vec2::new(w.width(), w.height()));
+    let at = if profile.as_deref() == Some(&crate::shared::ui_profile::UiProfile::Armada1) { place_armada1_tip(pointer, size, window) } else { place_tip(pointer, size, window, k) };
     let (left, top) = (Val::Px(at.x / k), Val::Px(at.y / k));
     if node.left != left || node.top != top || node.right != Val::Auto {
         node.left = left;
@@ -1198,6 +1200,15 @@ fn position_tip(
 /// physical x inverse is in UI units, and `UiScale` (`k`) takes it to window pixels.
 pub(crate) fn tip_size(node: &ComputedNode, k: f32) -> Vec2 {
     node.size() * node.inverse_scale_factor() * k
+}
+
+/// The same for Armada I, by its rule (read from the executable, static), in units of its base screen of 480 lines: the
+/// box starts at the pointer's column, 26 units below the pointer, so that the cursor never covers it; above the pointer
+/// where there is no such room; shifted left at the right edge. The box itself is STA64's.
+pub(crate) fn place_armada1_tip(cursor: Vec2, size: Vec2, window: Vec2) -> Vec2 {
+    let unit = window.y / 480.0;
+    let y = if cursor.y + size.y + 28.0 * unit < window.y { cursor.y + 26.0 * unit } else { cursor.y - size.y - 2.0 * unit };
+    Vec2::new(cursor.x.min(window.x - size.x - unit).max(0.0), y.max(0.0))
 }
 
 /// Where the tooltip's top-left corner goes, in logical window pixels. STA64's rule (quality of life;
@@ -1714,6 +1725,14 @@ mod tests {
         // The unchanged case, the stock Armada II one: window 1440x1080 (4:3, UI scale 1).
         let at = place_tip(Vec2::new(400.0, 300.0), Vec2::new(300.0, 60.0), Vec2::new(1440.0, 1080.0), 1.0);
         assert_eq!(at, Vec2::new(416.0, 320.0));
+    }
+
+    #[test]
+    fn armada_ones_tooltip_starts_under_the_cursor() {
+        let (size, window) = (Vec2::new(300.0, 60.0), Vec2::new(1280.0, 960.0));
+        for (cursor, want) in [((400.0, 300.0), (400.0, 352.0)), ((400.0, 900.0), (400.0, 836.0)), ((1200.0, 300.0), (978.0, 352.0))] {
+            assert_eq!(place_armada1_tip(cursor.into(), size, window), want.into(), "{cursor:?}");
+        }
     }
 
     #[test]

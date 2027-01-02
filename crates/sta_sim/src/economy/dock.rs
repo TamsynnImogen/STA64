@@ -325,6 +325,16 @@ impl Economy {
     }
 
     pub(crate) fn docked_stations(&self, units: &Entities) -> BTreeSet<EntityId> {
+        self.unloading(units).map(|(_, station)| station).collect()
+    }
+
+    /// Each freighter or trader that loads or unloads at a station, with the station.
+    pub(crate) fn craft_at_berths<'a>(&'a self, units: &'a Entities) -> impl Iterator<Item = (EntityId, EntityId)> + 'a {
+        self.unloading(units).chain(self.loading_traders().filter(|&(craft, station)| units.contains(craft) && units.contains(station)))
+    }
+
+    /// Each freighter that unloads, with its station.
+    fn unloading<'a>(&'a self, units: &'a Entities) -> impl Iterator<Item = (EntityId, EntityId)> + 'a {
         self.docks
             .iter()
             .filter(|&(id, ticket)| {
@@ -334,8 +344,7 @@ impl Economy {
                     && units.contains(id)
                     && units.contains(ticket.station)
             })
-            .map(|(_, ticket)| ticket.station)
-            .collect()
+            .map(|(id, ticket)| (id, ticket.station))
     }
 
     pub(crate) fn remove_docks(&mut self, entity: EntityId) {

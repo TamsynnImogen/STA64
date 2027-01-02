@@ -190,7 +190,7 @@ pub fn uv_affine(uv: [f32; 4]) -> Affine2 {
 pub fn alpha_mode(blend: SpriteBlend) -> AlphaMode {
     match blend {
         SpriteBlend::Add => AlphaMode::Add,
-        SpriteBlend::Cut => AlphaMode::Mask(0.5),
+        SpriteBlend::Cut | SpriteBlend::Default => AlphaMode::Mask(0.5),
         SpriteBlend::Alpha | SpriteBlend::Half => AlphaMode::Blend,
         SpriteBlend::Solid => AlphaMode::Opaque,
     }

@@ -104,12 +104,12 @@ fn a_construction_ship_opens_for_its_workers_and_shuts_after_the_last() {
     for profile in ORIGINALS {
         let mut rig = made(profile, &class("constructionrig", ""), 0.0);
         let work = |at_work| Doing { at_work, ..default() };
-        rig.follow(work(false), 1.0);
+        rig.follow(work(false), |_| false, 1.0);
         assert_eq!(shown(&rig, 5.0), FIRST);
-        rig.follow(work(true), 5.0);
-        rig.follow(work(true), 6.0);
+        rig.follow(work(true), |_| false, 5.0);
+        rig.follow(work(true), |_| false, 6.0);
         assert_eq!([shown(&rig, 5.5), shown(&rig, 9.0)], [(2.0, 3.0), LAST], "{profile:?}");
-        rig.follow(work(false), 20.0);
+        rig.follow(work(false), |_| false, 20.0);
         assert_eq!([shown(&rig, 20.0), shown(&rig, 30.0)], [LAST, FIRST], "{profile:?}");
     }
 }
@@ -120,28 +120,28 @@ fn a_yard_with_the_key_moves_by_its_building_in_each_games_way() {
     for of in ["shipyard", "starbase"] {
         for profile in ARMADA_TWO {
             let mut yard = made(profile, &class(of, "buildAnimation = 1"), 0.0);
-            yard.follow(build(false, true), 0.0);
+            yard.follow(build(false, true), |_| false, 0.0);
             assert_eq!(shown(&yard, 1.0), FIRST, "{profile:?} {of}: nothing asked yet");
-            yard.follow(build(false, false), 1.0);
+            yard.follow(build(false, false), |_| false, 1.0);
             assert_eq!([shown(&yard, 1.0), shown(&yard, 3.0)], [FIRST, LAST], "{profile:?} {of}: idle, it stands open");
-            yard.follow(build(true, false), 10.0);
+            yard.follow(build(true, false), |_| false, 10.0);
             assert_eq!([shown(&yard, 10.0), shown(&yard, 12.0)], [LAST, FIRST], "{profile:?} {of}");
-            yard.follow(build(false, true), 20.0);
+            yard.follow(build(false, true), |_| false, 20.0);
             assert_eq!(shown(&yard, 25.0), FIRST, "{profile:?} {of}: shut while the craft is on its way out");
-            yard.follow(build(false, false), 30.0);
+            yard.follow(build(false, false), |_| false, 30.0);
             assert_eq!(shown(&yard, 32.0), LAST, "{profile:?} {of}");
             // Turned round half way, it starts from the end.
-            yard.follow(build(true, false), 40.0);
-            yard.follow(build(false, false), 41.0);
+            yard.follow(build(true, false), |_| false, 40.0);
+            yard.follow(build(false, false), |_| false, 41.0);
             assert_eq!(shown(&yard, 41.0), FIRST, "{profile:?} {of}");
         }
         let mut yard = made(Sta1Classic, &class(of, "buildAnimation = 1"), 0.0);
-        yard.follow(build(false, false), 1.0);
+        yard.follow(build(false, false), |_| false, 1.0);
         assert_eq!(shown(&yard, 9.0), FIRST, "{of}: shut until its first build ends");
         yard.build_started(10.0);
-        yard.follow(build(true, false), 10.5);
+        yard.follow(build(true, false), |_| false, 10.5);
         assert_eq!([shown(&yard, 10.0), shown(&yard, 12.0)], [LAST, FIRST], "{of}");
-        yard.follow(build(false, true), 20.0);
+        yard.follow(build(false, true), |_| false, 20.0);
         assert_eq!(shown(&yard, 22.0), LAST, "{of}: open though the craft is on its way out");
         // The next build in the list starts as the one before ends.
         yard.build_started(30.0);
@@ -151,8 +151,8 @@ fn a_yard_with_the_key_moves_by_its_building_in_each_games_way() {
     for profile in ORIGINALS {
         let mut yard = made(profile, &class("shipyard", ""), 0.0);
         yard.build_started(5.0);
-        yard.follow(build(true, false), 5.0);
-        yard.follow(build(false, false), 15.0);
+        yard.follow(build(true, false), |_| false, 5.0);
+        yard.follow(build(false, false), |_| false, 15.0);
         assert_eq!(shown(&yard, 16.0), FIRST, "{profile:?}: without the key it never moves with its building");
     }
 }
@@ -163,27 +163,33 @@ fn a_generator_moves_its_owner_while_its_wormholes_are_open() {
     for profile in ORIGINALS {
         let mut unit = made(profile, &class("sensor", ""), 0.0);
         let open = |wormholes| Doing { wormholes, ..default() };
-        unit.follow(open(false), LATER);
+        unit.follow(open(false), |_| false, LATER);
         assert_eq!(shown(&unit, LATER + 9.0), FIRST, "{profile:?}");
-        unit.follow(open(true), LATER);
-        unit.follow(open(true), LATER + 1.0);
+        unit.follow(open(true), |_| false, LATER);
+        unit.follow(open(true), |_| false, LATER + 1.0);
         assert_eq!(shown(&unit, LATER + 4.5), (2.0, 3.0), "{profile:?}: it loops from the opening on");
-        unit.follow(open(false), LATER + 5.0);
+        unit.follow(open(false), |_| false, LATER + 5.0);
         assert_eq!([shown(&unit, LATER + 5.0), shown(&unit, LATER + 9.0)], [FIRST, LAST], "{profile:?}");
     }
 }
 
-fn docked(docked: bool) -> Doing {
-    Doing { docked, ..default() }
+const CRAFT: EntityId = EntityId(50);
+
+fn in_repair(on: bool) -> Doing {
+    Doing { in_repair: on.then_some(CRAFT), ..default() }
+}
+
+fn freighter(on: bool) -> Doing {
+    Doing { freighter: on.then_some(CRAFT), ..default() }
 }
 
 #[test]
 fn a_craft_docking_opens_the_yard_and_its_leaving_shuts_it() {
     let moves = |profile, keys: &str| {
         let mut yard = made(profile, &class("shipyard", keys), 0.0);
-        yard.follow(docked(true), 10.0);
+        yard.follow(in_repair(true), |_| false, 10.0);
         let open = [shown(&yard, 10.0), shown(&yard, 15.0)];
-        yard.follow(docked(false), 20.0);
+        yard.follow(in_repair(false), |_| false, 20.0);
         (open, [shown(&yard, 20.0), shown(&yard, 25.0)])
     };
     for profile in ORIGINALS {
@@ -200,9 +206,9 @@ fn a_craft_docking_opens_the_yard_and_its_leaving_shuts_it() {
 fn an_idle_build_animation_yard_opens_again_after_a_dock() {
     for profile in ARMADA_TWO {
         let mut yard = made(profile, &class("shipyard", "buildAnimation = 1\nrepairAnimation = 1"), 0.0);
-        yard.follow(docked(false), 0.0);
-        yard.follow(docked(true), 10.0);
-        yard.follow(docked(false), 20.0);
+        yard.follow(in_repair(false), |_| false, 0.0);
+        yard.follow(in_repair(true), |_| false, 10.0);
+        yard.follow(in_repair(false), |_| false, 20.0);
         assert_eq!([shown(&yard, 20.0), shown(&yard, 22.0)], [FIRST, LAST], "{profile:?}");
     }
 }
@@ -211,9 +217,9 @@ fn an_idle_build_animation_yard_opens_again_after_a_dock() {
 fn a_freighter_docking_loops_the_station_and_its_leaving_ends_it_in_each_games_way() {
     let leaves = |profile, of: &str| {
         let mut station = made(profile, &class(of, ""), 0.0);
-        station.follow(docked(true), 10.0);
+        station.follow(freighter(true), |_| false, 10.0);
         assert_eq!([shown(&station, 10.0), shown(&station, 14.5)], [FIRST, (2.0, 3.0)], "{profile:?} {of}: round and round");
-        station.follow(docked(false), 20.5);
+        station.follow(freighter(false), |_| false, 20.5);
         [shown(&station, 20.5), shown(&station, 30.0)]
     };
     assert_eq!(leaves(Sta1Classic, "mining"), [FIRST, LAST], "Armada I plays it to the end and holds");
@@ -225,6 +231,60 @@ fn a_freighter_docking_loops_the_station_and_its_leaving_ends_it_in_each_games_w
 }
 
 /// A sensor station of Armada I is told to play once after its key was read.
+/// A starbase of the Armada II family takes both, and each moves it in its own way. In Armada I only craft in for
+/// repairs move it.
+#[test]
+fn a_starbase_tells_a_freighter_from_a_craft_in_for_repairs() {
+    let base = class("starbase", "");
+    let base = UnitDef { repair: sta_content::RepairDef { repair_facility: Some(true), ..base.repair.clone() }, ..base };
+    for profile in ORIGINALS {
+        let mut station = made(profile, &base, 0.0);
+        station.follow(in_repair(true), |_| false, 10.0);
+        assert_eq!([shown(&station, 10.0), shown(&station, 14.5)], [FIRST, LAST], "{profile:?}: a craft opens it");
+        station.follow(in_repair(false), |_| false, 20.0);
+        assert_eq!([shown(&station, 20.0), shown(&station, 25.0)], [LAST, FIRST], "{profile:?}");
+        station.follow(freighter(true), |_| false, 30.0);
+        let expected = if profile == Sta1Classic { [LAST, FIRST] } else { [FIRST, (2.0, 3.0)] };
+        assert_eq!([shown(&station, if profile == Sta1Classic { 20.0 } else { 30.0 }), shown(&station, 34.5)], expected, "{profile:?}: a freighter");
+    }
+}
+
+/// A craft destroyed on the dock does not say that it left; the next one that does ends the movement.
+#[test]
+fn a_craft_destroyed_on_the_dock_leaves_the_station_moving() {
+    for profile in ORIGINALS {
+        let mut station = made(profile, &class("mining", ""), 0.0);
+        station.follow(freighter(true), |_| false, 10.0);
+        station.follow(freighter(false), |craft| craft == CRAFT, 20.0);
+        assert_eq!(shown(&station, 24.5), (2.0, 3.0), "{profile:?}: it loops on");
+        station.follow(freighter(true), |_| false, 30.0);
+        station.follow(freighter(false), |_| false, 40.0);
+        assert_ne!(shown(&station, 44.5), (2.0, 3.0), "{profile:?}");
+    }
+}
+
+/// Armada I: an officer upgrade shuts a starbase with `buildAnimation`, and only the end of a real build or a cancelled
+/// upgrade opens it.
+#[test]
+fn an_officer_upgrade_leaves_an_armada_one_starbase_shut() {
+    let upgrade = |on| Doing { building: on, upgrading: on, ..default() };
+    let mut base = made(Sta1Classic, &class("starbase", "animation = 1\nbuildAnimation = 1"), 0.0);
+    base.build_started(10.0);
+    base.follow(upgrade(true), |_| false, 10.0);
+    assert_eq!([shown(&base, 10.0), shown(&base, 15.0)], [LAST, FIRST], "its start shuts it");
+    base.follow(upgrade(false), |_| false, 20.0);
+    assert_eq!(shown(&base, 25.0), FIRST, "its end does not open it");
+    base.build_started(30.0);
+    base.follow(Doing { building: true, ..default() }, |_| false, 30.0);
+    base.follow(Doing::default(), |_| false, 40.0);
+    assert_eq!(shown(&base, 45.0), LAST, "the end of a ship's build does");
+    base.build_started(50.0);
+    base.follow(upgrade(true), |_| false, 50.0);
+    base.build_cancelled();
+    base.follow(upgrade(false), |_| false, 60.0);
+    assert_eq!([shown(&base, 60.0), shown(&base, 65.0)], [FIRST, LAST], "a cancelled one does too");
+}
+
 #[test]
 fn only_armada_ones_sensor_station_never_loops() {
     for profile in ORIGINALS {
@@ -373,23 +433,21 @@ impl Follower {
     }
 
     /// Lets `seconds` go by, then gives the view `change` makes of the last one, in which the yard builds or not.
-    fn then(&mut self, seconds: f64, building: bool, change: impl FnOnce(&mut Vec<sta_sim::UnitView>)) {
+    fn then(&mut self, seconds: f64, building: bool, change: impl FnOnce(&mut sta_sim::WorldView)) {
         self.0.world_mut().resource_mut::<AnimClock>().advance_idle(seconds);
         let job = sta_sim::production::view::ProductionJobView { queue_id: None, def: ContentKey(0), progress: sta_sim::Fixed::ZERO, paid: true, started: true };
         let row = sta_sim::production::view::ProductionView { builder: YARD, jobs: vec![job], site: None, portal: None, research: None, officer_upgrades: None };
         let mut link = self.0.world_mut().resource_mut::<SimLink>();
         let mut view = (**link.curr()).clone();
         view.tick += 1;
-        change(&mut view.units);
+        change(&mut view);
         link.feed_with_production(Arc::new(view), if building { vec![row] } else { Vec::new() });
         self.0.update();
     }
 
     fn dock(&mut self, at: EntityId, docked: bool) {
-        self.then(5.0, false, |units| {
-            let unit = units.iter_mut().find(|u| u.id == at).unwrap();
-            unit.flags = if docked { sta_sim::view::UnitFlags::DOCKED } else { sta_sim::view::UnitFlags::default() };
-        });
+        let row = sta_sim::view::DockedCraft { station: at, for_repairs: at == YARD, craft: RIG };
+        self.then(5.0, false, |view| view.docked_craft = if docked { vec![row] } else { Vec::new() });
     }
 
     /// What `unit` shows `seconds` from now.
@@ -441,15 +499,16 @@ fn a_match_moves_its_docks_yards_and_construction_ships_and_forgets_a_removed_un
         generate(&mut game, false);
         assert_eq!([game.shows(MINING, 0.0), game.shows(MINING, 9.0)], [Some(FIRST), Some(LAST)], "{profile:?}");
 
-        game.then(5.0, false, |units| units.retain(|u| u.id != RIG));
+        game.then(5.0, false, |view| view.units.retain(|u| u.id != RIG));
         assert_eq!(game.shows(RIG, 0.0), None, "{profile:?}");
         assert!(game.shows(YARD, 0.0).is_some(), "{profile:?}");
     }
 }
 
-/// A load puts the saved match into the link of a freshly built one, and the client's clock stands near 0.
+/// A load puts the saved match into the link of a freshly built one, and the client's clock stands near 0. Nothing of
+/// what moved a model is in a save, in the originals as here: each unit starts as its class and key make it.
 #[test]
-fn a_loaded_save_shows_its_units_settled_and_forgets_the_match_it_replaces() {
+fn a_loaded_save_starts_its_units_anew_and_forgets_the_match_it_replaces() {
     let mut game = Follower::new(Sta2Classic);
     assert_eq!(game.shows(YARD, 0.0), Some(FIRST), "a new match's idle yard opens");
     let db = game.0.world().resource::<crate::sim_link::ContentRes>().0.clone();
@@ -473,7 +532,8 @@ fn a_loaded_save_shows_its_units_settled_and_forgets_the_match_it_replaces() {
     game.0.world_mut().resource_mut::<SimLink>().restore(restored);
     game.0.update();
     assert!(game.0.world().resource::<AnimClock>().game_time() < 1.0);
-    assert_eq!([yard, once].map(|u| game.shows(u, 0.0)), [Some(LAST); 2]);
+    assert_eq!([game.shows(yard, 0.0), game.shows(yard, 9.0)], [Some(FIRST), Some(LAST)], "the idle yard is asked as at the start of a match");
+    assert_eq!(game.shows(once, 0.0), Some(LAST), "a single play runs on the match's clock");
     assert_eq!(game.shows(RIG, 0.0), None, "no unit of the save has this id");
     // From here on it moves as in any match.
     game.then(5.0, true, |_| {});
@@ -512,7 +572,7 @@ fn install_lists_how_each_animated_unit_starts() {
         let Ok(model) = sta_assets::load_model(&vfs, &path, format) else { continue };
         if model.channels.iter().any(|c| c.period > 0.0) {
             let way = rules::at_creation(db.profile(), &u.class.0, u.raw.i64("animation"));
-            ways.entry(format!("{way:?}, docks {:?}, builds {}", rules::dock(db.profile(), u), u.animates_builds(db.profile()))).or_default().push(&u.odf);
+            ways.entry(format!("{way:?}, docks {:?}, builds {}", rules::docks(db.profile(), u), u.animates_builds(db.profile()))).or_default().push(&u.odf);
         }
     }
     for (way, units) in &ways {

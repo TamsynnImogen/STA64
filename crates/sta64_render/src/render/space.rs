@@ -596,6 +596,7 @@ fn spawn_batches(
             warn!("starfield: texture {texture:?} not found or not readable; its {} stars are not drawn", b.pos.len() / 4);
             continue;
         };
+        let alpha = loader.sprite_alpha(blend);
         drawn_stars += b.pos.len() / 4;
         let n = b.pos.len();
         let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
@@ -605,7 +606,7 @@ fn spawn_batches(
             .with_inserted_indices(Indices::U32(b.idx));
         commands.spawn((
             Mesh3d(meshes.add(mesh)),
-            MeshMaterial3d(materials.add(unlit(Some(tex), crate::render::sprites::alpha_mode(blend)))),
+            MeshMaterial3d(materials.add(unlit(Some(tex), alpha))),
             Transform::IDENTITY,
             ChildOf(parent),
             bevy::camera::visibility::NoFrustumCulling,
@@ -674,7 +675,7 @@ mod tests {
             .to_vec()
     }
 
-    /// A star sprite whose texture is nowhere in the mount: plain squares in the Armada II family, nothing in Armada I.
+    /// A star sprite whose texture is nowhere in the mount: plain squares in the original games, nothing in STA64's own profile.
     #[test]
     fn stars_without_a_texture_follow_the_game() {
         use bevy::image::CompressedImageFormats;
@@ -683,7 +684,7 @@ mod tests {
         assert!(table.sprite("bstar.0").is_some());
         let entries = [("bstar.0".to_owned(), 50, 1.0)];
         assert_eq!(star_quads(&entries, &StarSizing::default(), 1).len(), 50, "stars are generated; only the texture is missing");
-        for (profile, stars, quads) in [(Profile::Sta2Classic, 50, 1), (Profile::Sta1Classic, 0, 0)] {
+        for (profile, stars, quads) in [(Profile::Sta2Classic, 50, 1), (Profile::Sta1Classic, 50, 1), (Profile::Native, 0, 0)] {
             let mut world = World::new();
             let (mut meshes, mut materials, mut images) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default(), Assets::<Image>::default());
             let mut cache = crate::render::textures::TextureCache::default();

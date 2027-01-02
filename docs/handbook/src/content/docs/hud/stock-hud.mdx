@@ -457,7 +457,8 @@ shorter verbose default). STA64's own look and Native content keep STA64's
 delays.
 
 Fleet Operations 3.x, 4 and Roots use Armada II's tooltip box, only partly
-transparent, with their own text font.
+transparent, with their own text font. Armada I's tooltips, chat lines and
+captions are drawn in its one text font, which grows with the window.
 
 Over a unit the short text is the unit's own name, the string table's class
 separator and the class's `unitName`. Fleet Operations 4 and Roots show the
@@ -631,7 +632,9 @@ in its own table. Earlier STA64 versions took the global table's art and had a
 race key, `interfaceSpritesOverrideGlobal = 1`, to turn that round: the key is
 still accepted without a warning and has no effect, and it can be deleted.
 STA64 never scans other races' tables and never derives
-a file name from the race or config name. A layout without a
+a file name from the race or config name. A race ODF without the key gets the
+original engines' default table, in Armada I as in the Armada II family; an empty
+value means none. A layout without a
 `resourcePanelArea` has separate resource readouts, as Armada I's own layouts
 do. Their icons (`<name>Icon` in the layout file) are drawn in the player's map
 colour: the picture is multiplied by it, so a white or grey icon shows the
@@ -1042,9 +1045,10 @@ font today.
 Cursors are sprites in the mod's cursor sprite table (the table the original
 game uses; found through the layers). A sprite's `@origin` is the hotspot in
 texture pixels and its `@anim` names a flipbook, which stands while the match is
-paused (in the original games). In Armada I and II content a cell is drawn at its texture
-size times the HUD scale; Armada II also cuts it out: a pixel under half alpha is
-left out, every other is solid. In Fleet Operations 3.x, 4 and Roots a cell is drawn
+paused (in the original games). In Armada II content a cell is drawn at its texture
+size times the window over 800x600, smoothed and cut out: a pixel under half alpha is
+left out, every other is solid. In Armada I content it is the window over 640x480,
+with hard pixels, and the table's `@skip` colour is left out. In Fleet Operations 3.x, 4 and Roots a cell is drawn
 one texel to a pixel of the window at every window size, with soft alpha. In all
 of them a mod that ships a larger texture under the same
 sprite names gets a larger cursor. In Fleet Operations 3.x, 4 and Roots and in

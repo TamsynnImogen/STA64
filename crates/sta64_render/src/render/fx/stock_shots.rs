@@ -1168,12 +1168,12 @@ pub fn additive_state(d: &mut RenderPipelineDescriptor) {
 }
 
 /// The shader's blend code (`flags.w` of [`ShotParams`]) for a sprite of `blend`: 0 additive, 1 blended by its picture's
-/// alpha (a fixed half, or a solid one's full alpha, is in the picture, `Loader::sprite`), 2 cut out at half alpha.
+/// alpha (the half, or a solid one's full alpha, is in the picture, `Loader::sprite`), 2 cut out at half alpha.
 pub fn blend_code(blend: SpriteBlend) -> f32 {
     match blend {
         SpriteBlend::Add => 0.0,
         SpriteBlend::Alpha | SpriteBlend::Half | SpriteBlend::Solid => 1.0,
-        SpriteBlend::Cut => 2.0,
+        SpriteBlend::Cut | SpriteBlend::Default => 2.0,
     }
 }
 
@@ -1281,6 +1281,7 @@ fn blend_key(sprite: &str, blend: SpriteBlend) -> String {
         SpriteBlend::Cut => format!("{sprite}{CUT_OUT}"),
         SpriteBlend::Half => format!("{sprite}{HALF}"),
         SpriteBlend::Solid => format!("{sprite}{SOLID}"),
+        SpriteBlend::Default => format!("{sprite}{DEFAULT}"),
     }
 }
 
@@ -1294,6 +1295,8 @@ fn split_blend_key(key: &str) -> (&str, SpriteBlend) {
         (name, SpriteBlend::Half)
     } else if let Some(name) = key.strip_suffix(SOLID) {
         (name, SpriteBlend::Solid)
+    } else if let Some(name) = key.strip_suffix(DEFAULT) {
+        (name, SpriteBlend::Default)
     } else {
         (key, SpriteBlend::Add)
     }
@@ -1303,6 +1306,7 @@ const BLENDED: char = '\u{2}';
 const CUT_OUT: char = '\u{3}';
 const HALF: char = '\u{4}';
 const SOLID: char = '\u{5}';
+const DEFAULT: char = '\u{6}';
 
 /// One batch per sprite: all its live shots in one mesh, rebuilt every frame.
 #[derive(Resource, Default)]

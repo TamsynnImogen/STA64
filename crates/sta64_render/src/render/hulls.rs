@@ -198,11 +198,9 @@ pub struct HullPart {
     pub mesh_glow: bool,
     /// The group's SOD lighting material, for the Stock profile (`render/stock/hulls.rs`).
     pub stock: Option<crate::render::stock::hulls::StockLight>,
-    /// The Stock look draws the group in the team colour and in none of its material's own colours
-    /// (`render/stock/hulls.rs`): a `team*` material, the Borg glow family left out.
-    pub team_face: bool,
-    /// The group takes the owner's team colour (a `team*` material, the self-lit glow family included): out of sight
-    /// its team colour is scaled by the ghost team factor ([`HullView::ghost_team`]).
+    /// The group takes the owner's team colour (a `team*` material). The Stock look draws it in none of its material's own
+    /// colours (`render/stock/hulls.rs`); out of sight its team colour is scaled by the ghost team factor
+    /// ([`HullView::ghost_team`]).
     pub team: bool,
     /// The blend the group names; [`Self::drawn_blend`] says whether a material still draws it.
     pub blend: HullBlend,
@@ -231,7 +229,7 @@ impl HullPart {
 impl HullPart {
     /// The part with team colours off: its team group is a plain group in its own material.
     fn without_team(self) -> HullPart {
-        HullPart { team_face: false, team: false, ..self }
+        HullPart { team: false, ..self }
     }
 }
 

@@ -440,7 +440,7 @@ fn sync_build_visuals(
         if let Some(fit) = fit {
             let (place, opacity) = fit.at(next.progress);
             *transform = next.transform() * place;
-            commands.entity(entity).insert(UnitFade { cloak: 1.0, build: opacity });
+            commands.entity(entity).insert(UnitFade::new(1.0, opacity));
         }
         if let Some(mut preview) = preview {
             preview.0 = next.progress;

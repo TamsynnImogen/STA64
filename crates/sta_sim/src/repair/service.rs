@@ -180,9 +180,13 @@ impl Repairs {
         self.motions.iter().any(|&(_, dock, motion)| dock == yard && motion == DockMotion::Leaving)
     }
 
+    /// Each craft in a yard's dock for repairs, with the yard.
+    pub(crate) fn docked(&self) -> impl Iterator<Item = (EntityId, EntityId)> + '_ {
+        self.motions.iter().filter_map(|&(ship, yard, motion)| (motion == DockMotion::Docked).then_some((ship, yard)))
+    }
+
     pub(crate) fn docked_yards(&self) -> Vec<EntityId> {
-        let mut yards: Vec<_> = self.motions.iter()
-            .filter_map(|&(_, yard, motion)| (motion == DockMotion::Docked).then_some(yard)).collect();
+        let mut yards: Vec<_> = self.docked().map(|(_, yard)| yard).collect();
         yards.sort_unstable();
         yards
     }

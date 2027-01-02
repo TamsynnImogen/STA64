@@ -441,18 +441,13 @@ fn attach(
                 CompressedImageFormats::from_features(device.features())
             });
         // A missing picture leaves the flash white, as the originals draw it (static).
-        let texture = (Loader {
-            vfs: &mounted.0,
-            cache: &mut cache,
-            images: &mut images,
-            formats,
-        })
-        .sprite(&sprite.texture, blend)
-        .unwrap_or_default();
+        let mut loader = Loader { vfs: &mounted.0, cache: &mut cache, images: &mut images, formats };
+        let texture = loader.sprite(&sprite.texture, blend).unwrap_or_default();
+        let alpha_mode = loader.sprite_alpha(blend);
         art.material = Some(materials.add(StandardMaterial {
             base_color_texture: Some(texture),
             uv_transform: sprites::uv_affine(spr_anim::sprite_uv(&tables.0, sprite, 0.0)),
-            alpha_mode: sprites::alpha_mode(blend),
+            alpha_mode,
             unlit: true,
             cull_mode: None,
             ..default()

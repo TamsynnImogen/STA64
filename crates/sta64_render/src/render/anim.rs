@@ -36,7 +36,7 @@
 //!
 //! The choice is read from the unit's content, never from a model or track name.
 mod motion;
-mod rules;
+pub(crate) mod rules;
 
 pub use self::motion::{ModelMotions, Motion, WithModel};
 use crate::clock::AnimClock;
@@ -447,10 +447,6 @@ impl YardPlayback {
 /// Whether a craft `id` built is still leaving through its build output.
 fn unit_launching(link: &crate::sim_link::SimLink, id: sta_sim::EntityId) -> bool {
     link.curr().launching_yards.binary_search(&id).is_ok()
-}
-
-fn unit_docked(link: &crate::sim_link::SimLink, id: sta_sim::EntityId) -> bool {
-    link.curr().unit(id).is_some_and(|u| u.flags.contains(sta_sim::view::UnitFlags::DOCKED))
 }
 
 /// Marks an ambient track as looked at, so it is gated once.

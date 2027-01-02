@@ -2,7 +2,7 @@
 
 use sta_content::Profile::{self, *};
 
-use super::rules::{Cue, Dock, Play, YardAsks, at_creation, dock, moves_whole_models, of_effects, play, yard_asks};
+use super::rules::{Cue, Docks, Play, YardAsks, at_creation, docks, moves_whole_models, of_effects, play, upgrade_leaves_yard_shut, workers_leave_only_at_the_start, yard_asks};
 
 const ARMADA_TWO: [Profile; 4] = [Fo4, FleetOps4, Fo3, Sta2Classic];
 
@@ -55,14 +55,29 @@ fn idle_tracks_rest_except_on_asteroid_fields() {
     assert_eq!(games(way("AsteroidField"), Some(Play::Loop)), [Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
 }
 
-/// A starbase takes freighters in the Armada II family and craft for repairs in Armada I.
+/// A starbase takes freighters and craft for repairs in the Armada II family; in Armada I only the craft move it.
 #[test]
 fn whose_docking_moves_a_station() {
-    let of = |class: &'static str| move |p| dock(p, &sta_content::UnitDef::new("fx_station", class));
-    assert_eq!(games(of("mining"), Some(Dock::Freighter)), [Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
-    assert_eq!(games(of("starbase"), Some(Dock::Freighter)), ARMADA_TWO);
-    assert_eq!(games(of("starbase"), Some(Dock::Craft)), [Sta1Classic]);
-    assert_eq!(games(of("trading_station"), Some(Dock::Freighter)), ARMADA_TWO);
-    assert_eq!(games(of("shipyard"), Some(Dock::Craft)), [Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
-    assert_eq!(games(of("research"), None), Profile::ALL);
+    let of = |class: &'static str| {
+        move |p| {
+            let mut def = sta_content::UnitDef::new("fx_station", class);
+            def.repair.repair_facility = Some(true);
+            docks(p, &def)
+        }
+    };
+    let originals = [Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic];
+    let freight = Docks { freighter: true, craft: false };
+    let craft = Docks { freighter: false, craft: true };
+    assert_eq!(games(of("mining"), freight), originals);
+    assert_eq!(games(of("starbase"), Docks { freighter: true, craft: true }), ARMADA_TWO);
+    assert_eq!(games(of("starbase"), craft), [Sta1Classic]);
+    assert_eq!(games(of("trading_station"), freight), ARMADA_TWO);
+    assert_eq!(games(of("shipyard"), craft), originals);
+    assert_eq!(games(of("mining"), Docks::default()), [Native]);
+}
+
+#[test]
+fn only_armada_one_has_upgrades_whose_end_moves_nothing() {
+    assert_eq!(games(upgrade_leaves_yard_shut, true), [Sta1Classic]);
+    assert_eq!(games(workers_leave_only_at_the_start, false), [Native]);
 }

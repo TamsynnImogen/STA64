@@ -389,8 +389,8 @@ impl Default for SeatRaceRule {
 const LATINUM_FREE_RACE: &str = "borg";
 
 // Fixed fallback lookup names in the Armada II race loader (static).
-const A2_DEFAULT_LAYOUT: &str = "gui_fed.cfg";
-const A2_DEFAULT_SPRITES: &str = "gui_federation.spr";
+const DEFAULT_LAYOUT: &str = "gui_fed.cfg";
+const DEFAULT_SPRITES: &str = "gui_federation.spr";
 
 /// The race keys that allow resource gifts, by gift slot (the four stock slots, then crew), with the
 /// value a race without the key gets. The Dominion War hook (Fo3) reads its own spellings for the
@@ -695,7 +695,7 @@ impl Races {
                     // Slot inference above uses authored presence, before the engine
                     // supplies any missing interface paths (including in A1 compatibility mods).
                     let interface_file = |key: &str, default: &str| {
-                        text(key).or_else(|| (profile.is_armada2() && o.raw(key).is_none()).then(|| default.to_owned()))
+                        text(key).or_else(|| (profile.is_original_game() && o.raw(key).is_none()).then(|| default.to_owned()))
                     };
                     // Both stock loaders supply three crew per second (static).
                     // Preserve the existing handling of malformed explicit rates.
@@ -896,8 +896,8 @@ impl Races {
                             text("displaykey").or_else(|| if a1_menu { text("displayname") } else { None })
                         },
                         slot,
-                        interface: interface_file("interfaceconfiguration", A2_DEFAULT_LAYOUT),
-                        interface_sprites: interface_file("interfacesprites", A2_DEFAULT_SPRITES),
+                        interface: interface_file("interfaceconfiguration", DEFAULT_LAYOUT),
+                        interface_sprites: interface_file("interfacesprites", DEFAULT_SPRITES),
                         interface_sprites_override_global: o.bool("interfacespritesoverrideglobal").unwrap_or(false),
                         single_player_music: if a1 { None } else { text("singleplayermusic") },
                         multiplayer_music: if a1 { None } else { text("multiplayermusic") },
@@ -1545,8 +1545,8 @@ mod tests {
             let (races, warnings) = Races::load_with_profile(profile, &mut loader(FILES));
             assert!(warnings.is_empty(), "{profile:?}: {warnings:?}");
             let bare = races.get("bare").unwrap();
-            assert_eq!(bare.interface.as_deref(), profile.is_armada2().then_some(A2_DEFAULT_LAYOUT));
-            assert_eq!(bare.interface_sprites.as_deref(), profile.is_armada2().then_some(A2_DEFAULT_SPRITES));
+            assert_eq!(bare.interface.as_deref(), profile.is_original_game().then_some(DEFAULT_LAYOUT));
+            assert_eq!(bare.interface_sprites.as_deref(), profile.is_original_game().then_some(DEFAULT_SPRITES));
             assert_eq!(races.crew("bare").map(|r| r.accumulation_rate),
                 (profile != Profile::Native).then_some(Fixed::from_int(3)));
             let child = races.get("child").unwrap();

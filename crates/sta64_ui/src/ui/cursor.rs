@@ -178,8 +178,8 @@ struct CursorSprites {
 }
 
 impl CursorSprites {
-    /// `frame` of `art` cut out at half alpha at `size` pixels of the screen.
-    fn cut(&mut self, art: &CursorArt, frame: Rect, size: UVec2, vfs: &sta_vfs::Vfs, images: &mut Assets<Image>) -> Option<Handle<Image>> {
+    /// `frame` of `art` cut out at half alpha at `size` pixels of the screen, smoothed first or texel by texel.
+    fn cut(&mut self, art: &CursorArt, frame: Rect, size: UVec2, smooth: bool, vfs: &sta_vfs::Vfs, images: &mut Assets<Image>) -> Option<Handle<Image>> {
         if self.cut_size != size {
             self.cut.clear();
             self.cut_size = size;
@@ -188,7 +188,7 @@ impl CursorSprites {
         if let Some(found) = self.cut.get(&key) {
             return found.clone();
         }
-        let found = cut_to_size(&art.sprite, frame, size, vfs, &mut self.cache).map(|image| images.add(image));
+        let found = cut_to_size(&art.sprite, frame, size, smooth, vfs, &mut self.cache).map(|image| images.add(image));
         self.cut.insert(key, found.clone());
         found
     }
@@ -286,6 +286,8 @@ pub(crate) fn inset_node(frame: Rect, pos: Vec2, k: Vec2) -> (Vec2, Vec2) {
 /// from the executable, static; measured at two window sizes for Armada II. It is not the HUD's
 /// canvas.
 const STOCK_CURSOR_REFERENCE: Vec2 = Vec2::new(800.0, 600.0);
+/// The same of Armada I (read from the executable, static).
+const ARMADA1_CURSOR_REFERENCE: Vec2 = Vec2::new(640.0, 480.0);
 
 /// How a game puts the cursor on the screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -293,6 +295,9 @@ pub(crate) enum Look {
     /// It grows with the window and is cut out: smoothed first, then every pixel under half alpha is left out and the
     /// others are whole.
     Cut,
+    /// It grows with the window, texel by texel, and the colour its table takes out of the picture is left out. The
+    /// original does not move the hotspot with the size; here it stays on its place in the picture.
+    Keyed,
     /// One texel to a pixel of the window at every window size. Blended by its alpha; the original cuts it out as
     /// [`Look::Cut`] does when it is started as usual, which looks the same where the alpha is whole or nothing.
     Texels,
@@ -303,14 +308,25 @@ pub(crate) enum Look {
 /// Armada II: its size measured, the cut read from the executable, static. The hooks of Fleet
 /// Operations and Roots take out the engine's step that scales the cursor with the window, and the drawing of their own
 /// that an optional start switch turns on never scales it either (read from the hooks of 3, 4 and Roots, static; measured
-/// in Roots at two window sizes). Armada I's was not followed.
+/// in Roots at two window sizes). Armada I: read from the executable, static.
 pub(crate) fn look(profile: crate::shared::ui_profile::UiProfile) -> Look {
     use crate::shared::ui_profile::UiProfile;
     match profile {
         UiProfile::FleetOps => Look::Texels,
-        UiProfile::Armada1 => Look::Smooth,
+        UiProfile::Armada1 => Look::Keyed,
         p if p.is_stock() => Look::Cut,
         _ => Look::Smooth,
+    }
+}
+
+impl Look {
+    /// The window size at which a texel covers a pixel, where the cursor grows with the window.
+    fn reference(self) -> Option<Vec2> {
+        match self {
+            Look::Cut => Some(STOCK_CURSOR_REFERENCE),
+            Look::Keyed => Some(ARMADA1_CURSOR_REFERENCE),
+            Look::Texels | Look::Smooth => None,
+        }
     }
 }
 
@@ -318,22 +334,21 @@ pub(crate) fn look(profile: crate::shared::ui_profile::UiProfile) -> Look {
 /// `stock` is the HUD fit with the window and the HUD area's height in the HUD's theme units
 /// (`StockLayout::extent_for_aspect`), or `None` for the Remaster look.
 ///
-/// - Remaster look (LCARS, and Armada I's HUD, whose cursor scaling is not measured): the texel
-///   covers one unit, times the player's `cursor_scale`.
+/// - Remaster look: the texel covers one unit, times the player's `cursor_scale`.
 /// - Stock look, Stretched HUD fit: the original's rule, the window over
-///   [`STOCK_CURSOR_REFERENCE`] per axis, so the cursor is wider than tall on a wide window. Grade:
-///   read from the executable, static, and measured for Armada II. The Fleet Operations and Roots
+///   `reference` ([`Look::reference`]) per axis, so the cursor is wider than tall on a wide window. Grade:
+///   read from the executables, static, and measured for Armada II. The Fleet Operations and Roots
 ///   profile does not take it ([`look`]).
 /// - Stock look, Centred HUD fit: the centred HUD area's height over the reference height on both
 ///   axes. STA64's own choice (D-06): it equals the original at the sheet's own aspect and keeps
 ///   the cursor's size relative to the panels on any other.
 ///
 /// Under the Stock look `cursor_scale` multiplies the result.
-pub(crate) fn size_factors(stock: Option<(HudFit, Vec2, f32)>, cursor_scale: f32) -> Vec2 {
+pub(crate) fn size_factors(stock: Option<(HudFit, Vec2, f32)>, reference: Vec2, cursor_scale: f32) -> Vec2 {
     let base = match stock {
         None => Vec2::ONE,
-        Some((HudFit::Stretched, window, _)) => window / STOCK_CURSOR_REFERENCE,
-        Some((HudFit::Centred, _, hud_height)) => Vec2::splat(hud_height / STOCK_CURSOR_REFERENCE.y),
+        Some((HudFit::Stretched, window, _)) => window / reference,
+        Some((HudFit::Centred, _, hud_height)) => Vec2::splat(hud_height / reference.y),
     };
     base * cursor_scale
 }
@@ -479,7 +494,8 @@ fn place(
     let frame = frame_at(art.frames.len(), art.period, seconds);
     let rect = art.frames[frame];
     let ui_scale = ui_scale.map_or(1.0, |s| s.0).max(f32::EPSILON);
-    let stock = (look == Look::Cut)
+    let reference = look.reference();
+    let stock = reference.is_some()
         .then(|| hud.as_deref().and_then(|h| h.gui.as_ref().map(|gui| (h, gui))))
         .flatten()
         .map(|(h, gui)| {
@@ -488,13 +504,13 @@ fn place(
         });
     let size = match look {
         Look::Texels => Vec2::splat(player / ui_scale),
-        Look::Cut | Look::Smooth => size_factors(stock, player),
+        Look::Cut | Look::Keyed | Look::Smooth => size_factors(stock, reference.unwrap_or(STOCK_CURSOR_REFERENCE), player),
     };
     let pos = node_pos(pointer, art.origin * size, ui_scale);
     // How many pixels of the screen a unit of the interface covers.
     let pixels = ui_scale * scale_factor;
     let drawn = (rect.size() * size * pixels).round().as_uvec2();
-    let cut = (look == Look::Cut).then(|| mounted.as_ref().and_then(|m| sprites.cut(&art, rect, drawn, &m.0, &mut images))).flatten();
+    let cut = reference.and_then(|_| sprites.cut(&art, rect, drawn, look == Look::Cut, &mounted.as_ref()?.0, &mut images));
     let (image, rect, pos, node_size) = match cut {
         Some(cut) => (cut, None, pos, drawn.as_vec2() / pixels),
         None if whole_texels => (art.image.clone(), Some(rect), pos, rect.size() * size),
@@ -624,7 +640,7 @@ mod tests {
         let gui = sta_content::GuiLayout::default();
         let factors = |aspect: f32, fit: HudFit, player: f32| {
             let (window, hud_height) = StockLayout::extent_for_aspect(&gui, aspect, fit);
-            size_factors(Some((fit, window, hud_height)), player)
+            size_factors(Some((fit, window, hud_height)), STOCK_CURSOR_REFERENCE, player)
         };
         let near = |a: Vec2, b: Vec2| assert!((a - b).abs().max_element() < 1e-3, "{a:?} vs {b:?}");
         // The HUD's theme units: a window is 1080 high.
@@ -646,8 +662,8 @@ mod tests {
         near(factors(16.0 / 9.0, crate::shared::settings::HudFit::Stretched, 2.0), 2.0 * window(16.0 / 9.0) / reference);
         near(factors(16.0 / 9.0, crate::shared::settings::HudFit::Centred, 0.5), Vec2::splat(0.5 * 1080.0 / reference.y));
         // The Remaster look draws the texture size times the player's factor, whatever the window.
-        assert_eq!(size_factors(None, 1.0), Vec2::ONE);
-        assert_eq!(size_factors(None, 1.5), Vec2::splat(1.5));
+        assert_eq!(size_factors(None, STOCK_CURSOR_REFERENCE, 1.0), Vec2::ONE);
+        assert_eq!(size_factors(None, STOCK_CURSOR_REFERENCE, 1.5), Vec2::splat(1.5));
         // The drawn cell of 32 x 32 texels on the stretched 16:9 window (half a texel inset each side).
         let (_, node) = inset_node(Rect::new(0.0, 0.0, 32.0, 32.0), Vec2::ZERO, wide);
         near(node, 31.0 * wide);
@@ -657,7 +673,7 @@ mod tests {
     fn each_game_puts_its_cursor_on_the_screen_its_own_way() {
         use crate::shared::ui_profile::UiProfile;
         let looks = [UiProfile::Armada2, UiProfile::FleetOps, UiProfile::Armada1, UiProfile::Lcars].map(look);
-        assert_eq!(looks, [Look::Cut, Look::Texels, Look::Smooth, Look::Smooth]);
+        assert_eq!(looks, [Look::Cut, Look::Texels, Look::Keyed, Look::Smooth]);
     }
 
     #[test]

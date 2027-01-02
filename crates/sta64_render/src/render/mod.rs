@@ -29,6 +29,7 @@ pub mod orbital_beam;
 pub mod model_scene;
 pub mod moons;
 pub mod named_node;
+pub mod near_fade;
 pub mod nebula;
 pub mod nebula_lowres;
 pub mod overlays;

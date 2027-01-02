@@ -62,7 +62,7 @@ const TABLE: &[(&str, MaterialSpec)] = &[
     ("add_nomipf", GLOW),
     ("cloaked", GLOW),
     ("alpha_nof", BLEND),
-    // Armada I builds `interface` solid and alpha-tested instead (read from its executable, static): not told apart.
+    // Armada I cuts it out instead (`model_scene::rules::MeshRules::cuts_interface`).
     ("interface", BLEND),
     ("bink", OPAQUE),
     ("font", BLEND),

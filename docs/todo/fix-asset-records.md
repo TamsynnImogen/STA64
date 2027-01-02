@@ -26,4 +26,4 @@
 
 ### Second readings asked for
 
-- [ ] Still waiting for a second reader: `texture.size.limits` (its line is in `fix-textures-at-a-distance.md`), and Armada I's own drawing of a table entry's transparency (`sod.table.transparency`; the Armada II reading is confirmed).
+- [ ] Still waiting for a second reader: Armada I's own drawing of a table entry's transparency (`sod.table.transparency`; the Armada II reading is confirmed).

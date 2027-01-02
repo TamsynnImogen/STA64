@@ -8,10 +8,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::prelude::*;
 use sta_content::{Profile, UnitDef};
+use sta_sim::view::UnitFlags;
 use sta_sim::{ContentKey, EntityId, Fixed, SimEvent, TICK_HZ};
 
-use super::rules::{self, Cue, Dock, Play, Since, YardAsks};
-use super::{EventAnim, PlayOnArrival, SceneryTracks, owner_animates, unit_docked, unit_launching};
+use super::rules::{self, Cue, Docks, Play, Since, YardAsks};
+use super::{EventAnim, PlayOnArrival, SceneryTracks, owner_animates, unit_launching};
 use crate::clock::AnimClock;
 use crate::render::appearance::ModelNode;
 use crate::render::construction::ConstructionPreview;
@@ -66,12 +67,11 @@ pub(super) struct UnitMotion {
     unfinished: Option<(String, Option<i64>)>,
     rig: bool,
     yard: Option<YardAsks>,
-    dock: Option<Dock>,
+    docks: Docks,
     motion: Motion,
-    at_work: bool,
-    docked: bool,
-    building: bool,
-    wormholes: bool,
+    was: Doing,
+    /// The build that runs, or ran last, was an officer upgrade whose end moves nothing.
+    shut_by_upgrade: bool,
 }
 
 /// What a unit does at this moment.
@@ -79,8 +79,13 @@ pub(super) struct UnitMotion {
 pub(super) struct Doing {
     /// A construction ship whose workers are out.
     pub at_work: bool,
-    pub docked: bool,
+    /// The freighter or trader that loads or unloads at it.
+    pub freighter: Option<EntityId>,
+    /// The craft it repairs on its dock.
+    pub in_repair: Option<EntityId>,
     pub building: bool,
+    /// What it builds is an officer upgrade.
+    pub upgrading: bool,
     /// A craft it built is leaving through its build output.
     pub launching: bool,
     /// Its wormhole generator holds its wormholes open.
@@ -98,12 +103,10 @@ impl UnitMotion {
             unfinished: unfinished.then(|| (def.class.0.clone(), key)),
             rig: def.class.0.eq_ignore_ascii_case("constructionrig"),
             yard: rules::yard_asks(profile).filter(|_| def.animates_builds(profile)),
-            dock: rules::dock(profile, def),
+            docks: rules::docks(profile, def),
             motion: if unfinished { Motion::under_construction(profile)? } else { made },
-            at_work: false,
-            docked: false,
-            building: false,
-            wormholes: false,
+            was: Doing::default(),
+            shut_by_upgrade: false,
         })
     }
 
@@ -121,9 +124,20 @@ impl UnitMotion {
     /// A build starts at a yard that is told so.
     pub(super) fn build_started(&mut self, now: f64) {
         if self.yard == Some(YardAsks::AtEachBuild) {
-            self.building = true;
+            self.was.building = true;
             self.cue(Cue::YardBuilds, now);
         }
+    }
+
+    /// A build of its queue is cancelled, which ends it as any build ends.
+    pub(super) fn build_cancelled(&mut self) {
+        self.shut_by_upgrade = false;
+    }
+
+    /// Takes what it does for granted, moving nothing: no original's save holds what moved a model, so a loaded unit
+    /// stands as a new one until something happens to it (read from the executables, static).
+    pub(super) fn adopt(&mut self, doing: Doing) {
+        self.was = doing;
     }
 
     /// The finished object takes the place of the model under construction.
@@ -133,33 +147,34 @@ impl UnitMotion {
         }
     }
 
-    pub(super) fn follow(&mut self, doing: Doing, now: f64) {
+    /// Moves as what it does now differs from what it did. `gone`: a craft that is no more. One that is destroyed on
+    /// the dock does not tell the station that it left (read from the executables, static).
+    pub(super) fn follow(&mut self, doing: Doing, gone: impl Fn(EntityId) -> bool, now: f64) {
         if self.unfinished.is_some() {
             return;
         }
-        if self.rig && doing.at_work != self.at_work {
+        let was = std::mem::replace(&mut self.was, doing);
+        if self.rig && doing.at_work != was.at_work {
             self.cue(if doing.at_work { Cue::RigStarts } else { Cue::RigDone }, now);
         }
-        self.at_work = doing.at_work;
-        if doing.docked != self.docked && let Some(dock) = self.dock {
-            self.cue(
-                match (dock, doing.docked) {
-                    (Dock::Craft, true) => Cue::CraftDocks,
-                    (Dock::Craft, false) => Cue::CraftLeaves,
-                    (Dock::Freighter, true) => Cue::FreighterDocks,
-                    (Dock::Freighter, false) => Cue::FreighterLeaves,
-                },
-                now,
-            );
-        }
-        self.docked = doing.docked;
-        if doing.wormholes != self.wormholes {
+        let docks = self.docks;
+        let mut berth = |moves: bool, was: Option<EntityId>, is: Option<EntityId>, docks: Cue, leaves: Cue| match (was, is) {
+            _ if !moves || was == is => {}
+            (_, Some(_)) => self.cue(docks, now),
+            (Some(craft), None) if !gone(craft) => self.cue(leaves, now),
+            _ => {}
+        };
+        berth(docks.freighter, was.freighter, doing.freighter, Cue::FreighterDocks, Cue::FreighterLeaves);
+        berth(docks.craft, was.in_repair, doing.in_repair, Cue::CraftDocks, Cue::CraftLeaves);
+        if doing.wormholes != was.wormholes {
             self.cue(if doing.wormholes { Cue::WormholesOpen } else { Cue::WormholesClose }, now);
         }
-        self.wormholes = doing.wormholes;
+        if doing.building {
+            self.shut_by_upgrade = doing.upgrading && rules::upgrade_leaves_yard_shut(self.profile);
+        }
         let cue = if doing.building { Cue::YardBuilds } else { Cue::YardDone };
         match self.yard {
-            Some(YardAsks::AtEachBuild) if doing.building != self.building => self.cue(cue, now),
+            Some(YardAsks::AtEachBuild) if doing.building != was.building && (doing.building || !self.shut_by_upgrade) => self.cue(cue, now),
             Some(YardAsks::Always)
                 if (doing.building || !doing.launching) && rules::play(self.profile, cue) != Some(self.motion.play) =>
             {
@@ -167,7 +182,6 @@ impl UnitMotion {
             }
             _ => {}
         }
-        self.building = doing.building;
     }
 }
 
@@ -201,9 +215,6 @@ pub(super) fn follow_units(
         motions.units.clear();
         motions.match_start = now - view.tick as f64 / TICK_HZ as f64;
     }
-    // What the client finds in a match that is already on (a loaded save, a late join) is taken to have been so since
-    // the match began: nothing opens or shuts again at its first frame.
-    let seen_since = if new_game { motions.match_start } else { now };
 
     motions.units.retain(|id, _| view.unit(*id).is_some());
     for u in &view.units {
@@ -211,11 +222,11 @@ pub(super) fn follow_units(
         match motions.units.get_mut(&u.id) {
             Some(unit) if unit.def == u.def => {
                 if !unfinished {
-                    unit.finished(seen_since);
+                    unit.finished(now);
                 }
             }
             _ => {
-                if let Some(unit) = db.unit(u.def).and_then(|def| UnitMotion::new(db.profile(), u.def, def, unfinished, seen_since)) {
+                if let Some(unit) = db.unit(u.def).and_then(|def| UnitMotion::new(db.profile(), u.def, def, unfinished, now)) {
                     motions.units.insert(u.id, unit);
                 }
             }
@@ -234,6 +245,11 @@ pub(super) fn follow_units(
                     unit.build_started(now);
                 }
             }
+            SimEvent::BuildCancelled { builder, .. } => {
+                if let Some(unit) = motions.units.get_mut(builder) {
+                    unit.build_cancelled();
+                }
+            }
             _ => {}
         }
     }
@@ -245,19 +261,30 @@ pub(super) fn follow_units(
         }
     }
 
-    let building: BTreeSet<EntityId> = link.production().iter().filter(|row| row.jobs.first().is_some_and(|job| job.started)).map(|row| row.builder).collect();
+    // Each builder at work, and whether on an officer upgrade.
+    let building: BTreeMap<EntityId, bool> = link
+        .production()
+        .iter()
+        .filter_map(|row| Some((row.builder, row.jobs.first().filter(|job| job.started)?.def)))
+        .map(|(builder, def)| (builder, db.unit(def).is_some_and(|d| d.a1_officer_upgrade_gain.is_some())))
+        .collect();
     let generators: BTreeSet<EntityId> = view.a1_specials.transwarp_entries.iter().map(|&(generator, _)| generator).collect();
+    let on_dock: BTreeMap<(EntityId, bool), EntityId> = view.docked_craft.iter().map(|d| ((d.station, d.for_repairs), d.craft)).collect();
+    let gone = |craft| view.unit(craft).is_none_or(|u| u.flags.contains(UnitFlags::DYING));
     for (&id, unit) in &mut motions.units {
-        unit.follow(
-            Doing {
-                at_work: unit.rig && bays.as_ref().is_some_and(|b| b.open.contains(&id)),
-                docked: unit.dock.is_some() && unit_docked(&link, id),
-                building: building.contains(&id),
-                launching: unit_launching(&link, id),
-                wormholes: generators.contains(&id),
-            },
-            seen_since,
-        );
+        let doing = Doing {
+            at_work: unit.rig && bays.as_ref().is_some_and(|b| b.open.contains(&id)),
+            freighter: on_dock.get(&(id, false)).copied(),
+            in_repair: on_dock.get(&(id, true)).copied(),
+            building: building.contains_key(&id),
+            upgrading: building.get(&id) == Some(&true),
+            launching: unit_launching(&link, id),
+            wormholes: generators.contains(&id),
+        };
+        if new_game {
+            unit.adopt(doing);
+        }
+        unit.follow(doing, gone, now);
     }
 }
 

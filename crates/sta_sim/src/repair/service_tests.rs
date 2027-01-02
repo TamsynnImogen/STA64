@@ -669,7 +669,10 @@ fn a_ship_docks_where_the_yards_shield_outline_reaches_past_the_old_entry() {
     let mut docked = false;
     for _ in 0..60 * TICK_HZ {
         w.sim.step(&[]);
-        docked |= w.sim.repairs().docked_yards().contains(&yard);
+        let on_dock = w.sim.repairs().docked_yards().contains(&yard);
+        docked |= on_dock;
+        let row = crate::view::DockedCraft { station: yard, for_repairs: true, craft: ship };
+        assert_eq!(w.sim.view().docked_craft, if on_dock { vec![row] } else { Vec::new() });
         if w.whole(ship) && w.sim.repairs().yard_of(ship).is_none() {
             break;
         }

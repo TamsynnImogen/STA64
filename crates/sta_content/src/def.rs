@@ -1786,9 +1786,9 @@ impl UnitDef {
         self.stats.avoidance_class.is_none_or(|v| v != 0)
     }
 
-    /// Armada II's yard model animates on dock/undock unless the ODF opts out.
+    /// Armada II's yard model, a starbase's too, animates on dock/undock of a craft in for repairs unless the ODF opts out.
     pub fn animates_repair(&self, profile: crate::Profile) -> bool {
-        profile.is_armada2() && self.is_repair_facility(profile) && !self.receives_freight()
+        profile.is_armada2() && self.is_repair_facility(profile) && !matches!(self.class.0.as_str(), "mining" | "trading_station")
             && self.raw.bool("repairAnimation") != Some(false)
     }
 

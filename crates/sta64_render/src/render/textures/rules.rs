@@ -35,6 +35,12 @@ impl WorldSkip {
             Profile::Native => WorldSkip::Never,
         }
     }
+
+    /// Whether texels of the colour stay open under `default`. Armada I keys them in the draw; the Fleet Operations loader
+    /// makes them clear and black, and `default` draws without a look at the alpha: they are black (S).
+    pub(super) fn default_keeps_the_hole(self) -> bool {
+        self == WorldSkip::Every
+    }
 }
 
 /// Whether the pictures of a sky model end at their edges; else they repeat, and a face that shows a whole picture takes
@@ -52,9 +58,8 @@ pub(crate) fn sky_model_is_clamped(profile: Profile) -> bool {
 pub(crate) fn plain_rings_and_stars(profile: Profile) -> bool {
     match profile {
         // S: the device binds no picture and draws.
-        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
-        // Armada I's ring and star draws were not followed; Native is ours.
-        Profile::Sta1Classic | Profile::Native => false,
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        Profile::Native => false, // Ours.
     }
 }
 
@@ -78,14 +83,14 @@ pub(crate) fn plain_bands(profile: Profile) -> bool {
     }
 }
 
-/// Whether a model's sprite node under the material `default` is drawn solid, the alpha of its picture ignored,
-/// and not cut at half alpha. Shots, particles and model parts have rules of their own.
-pub(crate) fn node_default_is_solid(profile: Profile) -> bool {
+/// Whether a sprite under the material `default`, or under none, is drawn solid, the alpha of its picture ignored, and
+/// not cut at half alpha. Model parts have rules of their own.
+pub(crate) fn default_is_solid(profile: Profile) -> bool {
     match profile {
-        // Measured in Armada II and Roots; Fleet Operations 3 and 4 run the same draw (read, static).
-        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
-        // Armada I's was not seen; Native is ours.
-        Profile::Sta1Classic | Profile::Native => false,
+        // Measured in Armada II and Roots; Fleet Operations 3 and 4 run the same draw (S). Armada I: S.
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Ours: a mod's picture with an alpha shows its shape.
+        Profile::Native => false,
     }
 }
 
@@ -162,13 +167,11 @@ mod tests {
     fn each_game_draws_missing_pictures_skies_and_sprite_nodes_its_own_way() {
         use Profile::*;
         let by = |rule: fn(Profile) -> bool| Profile::ALL.into_iter().filter(|&p| rule(p)).collect::<Vec<_>>();
-        assert_eq!(by(plain_rings_and_stars).len(), 4);
-        assert!(!plain_rings_and_stars(Sta1Classic));
+        assert_eq!(by(plain_rings_and_stars), [Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
         assert_eq!(by(plain_transport_glow), [Fo4, FleetOps4, Fo3, Sta2Classic]);
         assert_eq!(by(plain_bands), [Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
         assert_eq!(by(sky_model_is_clamped), [Fo4, FleetOps4, Fo3, Sta2Classic]);
-        assert_eq!(by(node_default_is_solid).len(), 4);
-        assert!(!node_default_is_solid(Sta1Classic) && !node_default_is_solid(Native));
+        assert_eq!(by(default_is_solid), [Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
     }
 
     #[test]
@@ -243,6 +246,31 @@ mod tests {
         // A sprite that adds its light draws every texel at full alpha: a cleared one is black and adds nothing.
         let added = first(WorldSkip::Every, "flare", SpriteBlend::Add).0;
         assert_eq!(added, sorted(vec![[0, 0, 0, 255], [0, 0, 0, 255], [10, 20, 30, 255], [1, 2, 3, 255]]));
+        let halved = first(WorldSkip::Every, "flare", SpriteBlend::Half).0;
+        assert_eq!(halved, sorted(vec![[0; 4], [0; 4], [10, 20, 30, 128], [1, 2, 3, 21]]));
+    }
+
+    /// `default` covers what is behind in the original games: Armada I still leaves the keyed texels out, the Fleet
+    /// Operations games draw them black.
+    #[test]
+    fn a_solid_sprite_keeps_its_hole_only_in_armada_one() {
+        let texels = [[200, 100, 50, 255], [200, 100, 50, 128], [10, 20, 30, 255], [1, 2, 3, 40]];
+        let blue_first: Vec<u8> = texels.iter().flat_map(|&[r, g, b, a]| [b, g, r, a]).collect();
+        let pictures = Pictures::new("solid", &[("beam.dds", dds_file(None, 2, 1, &blue_first))]);
+        let vfs = pictures.mount(PictureSearch::Own);
+        let drawn = |rule: WorldSkip, profile: Profile| {
+            let (mut cache, mut images) = (TextureCache::default(), Assets::<Image>::default());
+            let key = crate::render::textures::mount_key(&vfs);
+            cache.skip_keys = Some((key.clone(), SkipKeys { rule, colours: [("beam".to_owned(), [200, 100, 50])].into_iter().collect() }));
+            cache.profile = Some((key, profile));
+            let mut loader = Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::NONE };
+            let handle = loader.sprite("beam", SpriteBlend::Default).expect("a picture");
+            images.get(&handle).unwrap().data.as_ref().unwrap()[..16].chunks_exact(4).map(|px| [px[0], px[1], px[2], px[3]]).collect::<Vec<_>>()
+        };
+        let rest = [[10, 20, 30, 255], [1, 2, 3, 255]];
+        assert_eq!(drawn(WorldSkip::Every, Profile::Sta1Classic), [&[[0; 4], [0; 4]][..], &rest].concat());
+        assert_eq!(drawn(WorldSkip::Dds, Profile::Fo4), [&[[0, 0, 0, 255], [200, 100, 50, 255]][..], &rest].concat());
+        assert_eq!(drawn(WorldSkip::Never, Profile::Sta2Classic), [&[[200, 100, 50, 255]; 2][..], &rest].concat());
     }
 
     /// The mount's own tables and profile give the keys, once.

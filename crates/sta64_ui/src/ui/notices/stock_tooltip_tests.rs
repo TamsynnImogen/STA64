@@ -184,8 +184,9 @@ fn other_looks_and_profiles_keep_the_plain_box() {
         assert!(!app.world().resource::<TipStock>().0, "{profile:?}");
         assert_eq!(n.border, UiRect::left(Val::Px(4.0)), "{profile:?}");
         assert_eq!(n.width, Val::Auto);
-        // The plain rule: 16 and 20 UI units off the pointer.
-        assert_eq!((px(n.left), px(n.top)), (266.0, 200.0), "{profile:?}");
+        // The plain rule: 16 and 20 UI units off the pointer. Armada I's: under it, 26 of 480 lines down.
+        let want = if profile == UiProfile::Armada1 { (250.0, 212.5) } else { (266.0, 200.0) };
+        assert_eq!((px(n.left), px(n.top)), want, "{profile:?}");
     }
     // The Armada II look without a HUD canvas keeps it too.
     let mut app = rig(UiProfile::Armada2, StockTextCanvas::default(), size, Vec2::new(250.0, 180.0));

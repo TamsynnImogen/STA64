@@ -131,7 +131,7 @@ fn additive_parts_ignore_the_textures_alpha_and_take_the_light() {
     part(3.0, Y[1], 2, 2, HullBlend::Alpha, 0);
     // Two additive parts of a unit at half opacity, the textures' alpha 0 and 255.
     let fading = [part(3.0, Y[2], 0, 0, HullBlend::Add, 1), part(3.0, Y[3], 2, 0, HullBlend::Add, 1)];
-    let unit = app.world_mut().spawn((crate::render::fx::specials::UnitFade { cloak: 0.5, build: 1.0 }, Transform::default(), Visibility::default())).id();
+    let unit = app.world_mut().spawn((crate::render::fx::specials::UnitFade::new(0.5, 1.0), Transform::default(), Visibility::default())).id();
     for p in fading {
         app.world_mut().entity_mut(p).insert(ChildOf(unit));
     }
