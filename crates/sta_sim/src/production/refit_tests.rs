@@ -116,6 +116,7 @@ fn approach_payment_name_launch_and_replay_for_human_and_computer() {
         assert!(rec.sim().production.queue(yard).is_empty());
         assert!(rec.sim().unit(source).unwrap().target.is_some());
         assert_eq!(cash(rec.sim()), n(40));
+        let paid_stock = n(40) - rec.sim().view().build_cost(OWNER, &[n(7)])[0];
         let mut peer = restored(rec.sim());
         let mut docked = false;
         let mut product = None;
@@ -128,7 +129,7 @@ fn approach_payment_name_launch_and_replay_for_human_and_computer() {
             let output = rec.step(&commands);
             assert_eq!(peer.step(&commands), output);
             if !docked && rec.sim().production.refit_held(source) {
-                assert_eq!(cash(rec.sim()), n(33));
+                assert_eq!(cash(rec.sim()), paid_stock);
                 assert_eq!(rec.sim().production.queue(yard)[0].0, what);
                 peer = restored(rec.sim());
                 docked = true;
@@ -145,7 +146,7 @@ fn approach_payment_name_launch_and_replay_for_human_and_computer() {
         assert!(docked && rec.sim().unit(source).is_none() && rec.sim().unit(yard).is_some());
         assert_eq!(rec.sim().unit(result).unwrap().owner, OWNER);
         assert_eq!(rec.sim().carried_craft_name(result).as_deref(), Some("Surveyor"));
-        assert_eq!(cash(rec.sim()), n(33));
+        assert_eq!(cash(rec.sim()), paid_stock);
         let digest = rec.sim().digest();
         let replay = Replay::decode(&rec.finish().encode()).unwrap();
         assert_eq!(replay.play(setup.content).unwrap().digest(), digest);

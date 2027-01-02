@@ -221,6 +221,11 @@ fn refit_policy_follows_mounted_class_inheritance_and_selected_modules() {
     ] { fs::write(root.join("odf").join(format!("{name}.odf")), text).unwrap(); }
     fs::write(root.join("sod/dockmodel.sod"), sod(&[("berth", 22.0)])).unwrap();
     let load = |profile, info: &str| {
+        // The Armada I class table uses wingman for a ship.
+        if profile == Profile::Sta1Classic {
+            let frame = root.join("odf/frame.odf");
+            fs::write(&frame, fs::read_to_string(&frame).unwrap().replace("craft", "wingman")).unwrap();
+        }
         fs::write(root.join("info.ini"), info).unwrap();
         let vfs = Vfs::mount_install(&dir, None).unwrap();
         let (index, _) = OdfIndex::build(&vfs);

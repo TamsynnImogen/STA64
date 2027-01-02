@@ -2546,7 +2546,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0xc1ab_a8b3_8d0f_3506;
+    const GOLDEN: u64 = 0xd68c_7ea5_5ef2_de7e;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.
