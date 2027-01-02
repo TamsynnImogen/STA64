@@ -1,4 +1,4 @@
-# PR #0: Hover bracket, unit tooltips and panel bars as in Fleet Operations and Roots
+# PR #3052: Hover bracket, unit tooltips and panel bars as in Fleet Operations and Roots
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
