@@ -22,4 +22,4 @@
 - [ ] Fleet Operations: which buttons of the build-time setting are enabled for the host, a guest and a single player is not read (`crates/sta64/src/frontend/build_time.rs`); the ranges and steps are.
 - [ ] `reserveItem#` and `secondaryBuildItem#` are marked partial without a reason on record; no difference was found in what was read. Compare `slot_accepts` in `production/research.rs` with the station's slot search and regrade both.
 - [ ] Fleet Operations: when a pod stays with its old owner after a capture, STA64 frees its slot for the captor. What the original does with the slot is not read.
-- [ ] One test per profile that the build page leaves out an item the tech tree does not list.
+- [x] One test per profile that the build page leaves out an item the tech tree does not list. (done in fix-roots-tech-tree)

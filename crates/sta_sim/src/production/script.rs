@@ -203,6 +203,7 @@ impl crate::Sim {
             self.attrs.set_race(id, &race);
         }
         self.cloak_spawned_unit(id);
+        self.register_lifecycle(id);
         self.events.push(crate::SimEvent::ScriptSpawned { request, id });
         true
     }

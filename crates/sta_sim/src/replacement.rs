@@ -2050,6 +2050,50 @@ CrewCost = -30
         }
     }
 
+    /// An instant replacement weapon runs on an object however it was made: from a yard, by a construction rig (from
+    /// the end of its weld) and as a research pod, whose result can be what the next upgrade requires.
+    #[test]
+    fn a_built_objects_instant_replacement_fires() {
+        use crate::command::Edit;
+        for profile in [sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+            for (maker_class, class, at) in [("shipyard", "craft", None), ("shipyard", "pod", None),
+                ("constructionrig", "station", Some(Vec3 { x: Fixed::from_int(300), ..Vec3::ZERO }))]
+            {
+                let (mut sim, db, old, new) = fixture_built(Some(profile), class, "replacementInstantPlayer = 1\nreplacementInstantDelay = 0.1\n",
+                    |def| def.build.ticks = 30,
+                    |builder| {
+                        let mut maker = UnitDef::new("maker", maker_class);
+                        maker.hull = Fixed::from_int(100);
+                        if at.is_some() {
+                            maker.movement = sta_content::MoveStats::from_f32(140.0, 1.0, 1.0, 1.0, 0.2);
+                        }
+                        maker.build.list = vec![DefRef::new("replace_base")];
+                        builder.unit(maker)
+                    });
+                let maker = sim.spawn_def(db.key("maker").unwrap(), OWNER, Vec3::ZERO, HEADING).unwrap();
+                sim.step(&[Command { player: PlayerId::BENCH, seq: 0, kind: CommandKind::Edit(Edit::Cargo(OWNER, 0, Fixed::from_int(100))) }]);
+                sim.step(&[Command { player: OWNER, seq: 1, kind: CommandKind::Order(Order::Build { builder: maker, what: old, at }) }]);
+                let (mut built, mut replaced) = (None, None);
+                for tick in 0..2_000 {
+                    for event in &sim.step(&[]).events {
+                        match *event {
+                            SimEvent::Built { builder, .. } if builder == maker => built = Some(tick),
+                            SimEvent::Replaced { new: id, .. } => {
+                                assert_eq!(sim.units.get(id).map(|u| u.def), Some(new));
+                                replaced = Some(tick);
+                            }
+                            _ => {}
+                        }
+                    }
+                    if replaced.is_some() { break }
+                }
+                let built = built.unwrap_or_else(|| panic!("{profile:?} {class}: never built"));
+                let replaced = replaced.unwrap_or_else(|| panic!("{profile:?} {class}: built, but its weapon never fired"));
+                assert!((1..=10).contains(&(replaced - built)), "{profile:?} {class}: {} ticks after it was built", replaced - built);
+            }
+        }
+    }
+
     /// Without `replacementKeepOwner` the 3.x hook retries a failed instant replacement every tick;
     /// the 4.x and Roots hooks wait for the next cycle (none here).
     #[test]
