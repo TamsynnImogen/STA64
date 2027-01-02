@@ -250,6 +250,12 @@ pub(crate) fn planet_radius(odf: &sta_odf::Odf, bounds: Option<([f32; 3], [f32; 
 }
 
 
+/// A planet's `overlaySod` model on its body: under the body, so it is shown, hidden and removed with it.
+fn spawn_planet_overlay(ctx: &mut SpawnCtx, model: &Model, path: String, body: Entity, odf: &sta_odf::Odf) {
+    let pivot = ctx.commands.spawn((crate::render::fog_objects::DimWithPlanet, Transform::IDENTITY, Visibility::default(), ChildOf(body))).id();
+    model_scene::spawn_overlay(ctx, model, path, body, pivot, odf);
+}
+
 fn linked_planet_pick_radius(def: &sta_content::UnitDef, displayed_radius: f32) -> Option<f32> {
     matches!(def.planet_role, Some(sta_content::PlanetRole::Producer))
         .then_some(displayed_radius.max(5.0))
@@ -1744,6 +1750,8 @@ fn rebuild(
             // gives the radius.
             let bounds = catalogue.model(&vfs.0, &def.model).and_then(|(_, m)| m.bounds());
             let radius = planet_radius(odf, bounds);
+            // The sim's class names the overlay: the map view's own definitions (`def`) do not carry the key.
+            let overlay = sim_key.and_then(|k| content.unit(k)?.overlay_model.as_deref()).and_then(|name| catalogue.model(&vfs.0, name));
             let keys = crate::render::planet_rules::PlanetKeys::from_odf(odf);
             let planet_tf = to_bevy(&Matrix34 { m: o.transform });
             let gate = sight_gate(&mut commands, root, &mut fog_regions, None, o, radius, gates_start_hidden);
@@ -1769,6 +1777,27 @@ fn rebuild(
                 formats,
             };
             missing.extend(crate::render::planet::spawn(&mut commands, &mut meshes, &mut planet_materials, &mut loader, &keys, radius, ground_turn.map(|rate| crate::render::planet::GroundTurn { rate, key: planet_key }), entity));
+            // The class's `overlaySod` model (a planet's glow): the unit models' pass leaves planets to this view.
+            if let Some((path, model)) = overlay {
+                let mut ctx = SpawnCtx {
+                    commands: &mut commands,
+                    meshes: &mut meshes,
+                    materials: &mut materials,
+                    textures: Loader { vfs: &vfs.0, cache: &mut cache, images: &mut images, formats },
+                    team: neutral,
+                    borg: false,
+                    sprites: &tables.0,
+                    damage: crate::render::model_scene::DamageNodes::LeftOut,
+                    normal_maps: true,
+                    parts: Some(&mut parts),
+                    model_key: String::new(),
+                    unlit: false,
+                    // `ScaleSOD` places the model's nodes and leaves a sprite's size, as for any other object.
+                    scale: odf.f32("ScaleSOD").filter(|s| *s > 0.0).unwrap_or(1.0),
+                    diffuse_tint: false,
+                };
+                spawn_planet_overlay(&mut ctx, &model, path, entity, odf);
+            }
             planets += 1;
             drawn += 1;
             continue;
@@ -2446,6 +2475,62 @@ mod tests {
 
     use super::*;
     use sta_sim::Vec3 as SimVec3;
+
+    /// A planet's `overlaySod` model hangs on the planet's body, so the sight gate's hiding and the body's removal
+    /// reach it. Its sprite keeps the table's size whatever `ScaleSOD` says, and it adds nothing to click on.
+    #[test]
+    fn a_planets_overlay_model_hangs_on_its_body() {
+        use bevy::ecs::world::CommandQueue;
+        use sta_assets::a2fmt::Matrix34;
+        use sta_assets::model::{Node, NodeKind, SourceFormat};
+        let table = sta_assets::a2fmt::spr::SpriteTable::parse(
+            b"sprite_table\n@reference=64\n@tmaterial=additive\nglow tex 0 0 64 64\n@sprite_node halo glow const (100,80) (0,0.5,1) billboard\n",
+        );
+        let node = Node { name: "halo".into(), parent: None, children: vec![], transform: Matrix34::IDENTITY, kind: NodeKind::Sprite };
+        let model = Model { format: SourceFormat::Sod, version: 1.93, materials: vec![], nodes: vec![node], channels: vec![], flipbooks: vec![], warnings: vec![], pbr: None };
+        let odf = sta_odf::resolve("p.odf", &mut |_| Some("classLabel = \"planet\"\nScaleSOD = 3\n".into())).unwrap();
+        let vfs = sta_vfs::Vfs::default();
+        let (mut meshes, mut materials, mut images) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default(), Assets::<Image>::default());
+        let mut cache = TextureCache::default();
+        let mut world = World::new();
+        let body = world.spawn((Transform::IDENTITY, Visibility::default())).id();
+        let mut queue = CommandQueue::default();
+        {
+            let mut commands = Commands::new(&mut queue, &world);
+            let mut ctx = SpawnCtx {
+                commands: &mut commands,
+                meshes: &mut meshes,
+                materials: &mut materials,
+                textures: Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::NONE },
+                team: Color::WHITE,
+                borg: false,
+                sprites: &table,
+                damage: crate::render::model_scene::DamageNodes::LeftOut,
+                normal_maps: false,
+                parts: None,
+                model_key: String::new(),
+                unlit: false,
+                scale: 3.0,
+                diffuse_tint: false,
+            };
+            spawn_planet_overlay(&mut ctx, &model, "halo.sod".into(), body, &odf);
+        }
+        queue.apply(&mut world);
+        let mut sprites = world.query_filtered::<(Entity, &Transform), With<crate::render::sprites::SpriteFx>>();
+        let (sprite, pose) = sprites.single(&world).expect("the glow's sprite");
+        assert_eq!(pose.scale, Vec3::new(200.0, 160.0, 1.0));
+        let mut up = sprite;
+        let mut dimmed = false;
+        while let Some(parent) = world.get::<ChildOf>(up).map(ChildOf::parent) {
+            up = parent;
+            dimmed |= world.get::<crate::render::fog_objects::DimWithPlanet>(up).is_some();
+        }
+        assert!(dimmed && up == body);
+        assert!(world.query::<&SelectRadius>().iter(&world).next().is_none());
+        assert!(world.query::<&crate::render::overlays::ModelBounds>().iter(&world).next().is_none());
+        world.despawn(body);
+        assert!(world.get_entity(sprite).is_err());
+    }
 
     /// A match starts without the debug overlay; F11 switches it on and off.
     #[test]

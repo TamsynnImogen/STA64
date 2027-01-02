@@ -3,7 +3,7 @@ key = "overlaySod"
 [manual]
 engine = "FO"
 kind = "string"
-purpose = "Extra model drawn around the craft (e.g. shuttle traffic around buildings)"
+purpose = "Extra model drawn around the object (e.g. shuttle traffic around buildings, a glow around a planet)"
 
 [support]
 status = "yes"

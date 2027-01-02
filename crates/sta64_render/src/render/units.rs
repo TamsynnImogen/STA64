@@ -1012,8 +1012,6 @@ pub fn attach_models(
         if (!partial || sim.is_some()) && let Some(overlay) = def.overlay_model.as_deref()
             && let Some(CachedUnitModel { model, path, .. }) = models.get(&vfs.0, overlay)
         {
-            ctx.model_key = path;
-            ctx.damage = model_scene::DamageNodes::LeftOut;
             // NeedsModel is consumed once. A station first seen unfinished
             // keeps this tree when its progress clears. Reveal the overlay
             // as a whole with the other decorations, outside the face budget.
@@ -1026,7 +1024,7 @@ pub fn attach_models(
             } else {
                 e
             };
-            model_scene::spawn_attached(&mut ctx, &model, e, parent, None, &def.raw);
+            model_scene::spawn_overlay(&mut ctx, &model, path, e, parent, &def.raw);
         }
         if crate::shared::map_objects::planet_under_the_layers(content.0.profile(), &def.class.0) {
             ctx.commands.entity(e).insert(crate::shared::match_markers::BackgroundObject);

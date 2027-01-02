@@ -415,6 +415,37 @@ pub fn tag_ghost_meshes(
     }
 }
 
+/// Sprite nodes under this entity are drawn as dim as the planet they belong to while it is out of sight (its
+/// `overlaySod` glow): the ghost light reaches hull and rock meshes only.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct DimWithPlanet;
+
+/// Dims or restores the sprite nodes of every [`DimWithPlanet`] as an ancestor gains or loses [`OutOfSight`].
+/// Asked every frame, as a model's parts appear after its entity; there is one such entity a planet at most.
+pub fn dim_with_planet(
+    mut commands: Commands,
+    marked: Query<Entity, With<DimWithPlanet>>,
+    parents: Query<&ChildOf>,
+    out_of_sight: Query<(), With<OutOfSight>>,
+    children: Query<&Children>,
+    nodes: Query<Has<crate::render::sprites::SpriteFade>, With<crate::render::sprites::SpriteFx>>,
+) {
+    for root in &marked {
+        let unseen = parents.iter_ancestors(root).any(|a| out_of_sight.contains(a));
+        for d in children.iter_descendants(root) {
+            match nodes.get(d) {
+                Ok(false) if unseen => {
+                    commands.entity(d).try_insert(crate::render::sprites::SpriteFade(ghost::PLANET));
+                }
+                Ok(true) if !unseen => {
+                    commands.entity(d).try_remove::<crate::render::sprites::SpriteFade>();
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 /// The sprite nodes under a gate that is out of sight stand still: each carries [`SpriteStill`] with the gate's
 /// [`StillSince`] while it is, and loses it when the gate is in sight again. A model's parts appear after the
 /// marker, so the walk repeats a few times a second; a new marker walks at once. Writes only to nodes that lack
@@ -527,6 +558,7 @@ impl Plugin for FogObjectsPlugin {
                 apply_gates.in_set(GameSet::Render).after(update_region_sights).run_if(resource_exists::<LocalPlayer>),
                 tag_ghost_meshes.after(apply_gates),
                 still_sprites.after(apply_gates),
+                dim_with_planet.after(apply_gates),
                 sync_ghost_team.after(apply_gates),
             ),
         );
@@ -1043,6 +1075,28 @@ mod tests {
             set_fog(&mut app, grid_with(&[(3000.0, 3000.0, 40.0, true), (1000.0, -2000.0, 40.0, true)]));
             assert_eq!((sights(&app)[0], vis(&app, planet)), (Sight::Visible, Visibility::Inherited), "{profile:?}: middles");
         }
+    }
+
+    /// A planet's glow is drawn as dim as the planet while the planet is out of sight, and full again after.
+    #[test]
+    fn a_planets_glow_is_dimmed_with_it() {
+        use crate::render::sprites::{SpriteFade, SpriteFx};
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).add_systems(Update, dim_with_planet);
+        let gate = app.world_mut().spawn_empty().id();
+        let pivot = app.world_mut().spawn((DimWithPlanet, ChildOf(gate))).id();
+        let fx = || SpriteFx { node_anim: None, sprite: "glow".into(), colour: [1.0; 3], material: default() };
+        let glow = app.world_mut().spawn((fx(), ChildOf(pivot))).id();
+        let other = app.world_mut().spawn((fx(), ChildOf(gate))).id();
+        app.update();
+        assert!(app.world().get::<SpriteFade>(glow).is_none());
+        app.world_mut().entity_mut(gate).insert(OutOfSight);
+        app.update();
+        assert_eq!(app.world().get::<SpriteFade>(glow).map(|f| f.0), Some(ghost::PLANET));
+        assert!(app.world().get::<SpriteFade>(other).is_none(), "only the glow's own nodes");
+        app.world_mut().entity_mut(gate).remove::<OutOfSight>();
+        app.update();
+        assert!(app.world().get::<SpriteFade>(glow).is_none());
     }
 
     /// Measurement, not a pass/fail check: the cost of one sweep of `still_sprites` over many sprite nodes under
