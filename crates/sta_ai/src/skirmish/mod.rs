@@ -808,7 +808,8 @@ impl SkirmishController {
     }
 
     /// Learn from the last tick's events (every call, whatever the period).
-    fn absorb(&mut self, tick: Tick, events: &[SimEvent]) {
+    fn absorb(&mut self, view: &WorldView, events: &[SimEvent]) {
+        let tick = view.tick;
         let me = self.cfg.player;
         for e in events {
             match e {
@@ -847,8 +848,16 @@ impl SkirmishController {
                         q.remove(at);
                     }
                 }
-                SimEvent::Built { builder, .. } => {
-                    if let Some(q) = self.queued.get_mut(builder).filter(|q| !q.is_empty()) {
+                SimEvent::Built { builder, id } => {
+                    if let Some(q) = self.queued.get_mut(builder)
+                        && let Some(&(_, head)) = q.first()
+                        // Only the first physical launch completes an AI squadron job.
+                        // Later members and paid reinforcements belong to an existing group.
+                        && view.squad_of(*id).is_none_or(|s| {
+                            s.descriptor == head
+                                && s.slots.first() == Some(&Some(*id))
+                                && s.slots.iter().flatten().count() == 1
+                        }) {
                         q.remove(0);
                     }
                     self.rig_jobs.remove(builder);
@@ -1042,6 +1051,10 @@ impl SkirmishController {
             if o.finished {
                 *done.entry(o.def).or_default() += 1;
             }
+        }
+        // An AIP lists the producer descriptor, while the military controls the physical ships.
+        for squad in view.squads.iter().filter(|s| s.owner == me.id) {
+            *total.entry(squad.descriptor).or_default() += 1;
         }
         for &(k, finished) in flagged {
             if finished {
@@ -1845,7 +1858,7 @@ impl SkirmishController {
     /// [`Controller::think`] with the mode a mission script chose for the seat.
     pub fn think_as(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>, mode: Think) {
         self.note_attacks(view, events);
-        self.absorb(view.tick, events);
+        self.absorb(view, events);
         // The engines choose the skirmish plans before any team's pass of the step.
         self.posture_step(view, out);
         self.report_plan_tech(true, out);

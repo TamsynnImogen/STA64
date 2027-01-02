@@ -115,7 +115,7 @@ fn view(db: &ContentDb, clock: Tick, units: &[Placed]) -> WorldView {
 fn fleet_step(ai: &mut SkirmishController, db: &ContentDb, clock: Tick, units: &[Placed], events: &[SimEvent]) -> Vec<Order> {
     let v = view(db, clock, units);
     let mut out = Vec::new();
-    ai.absorb(v.tick, events);
+    ai.absorb(&v, events);
     ai.observe_fleets(&v, events, &mut out);
     ai.run_fleets(&v, &mut out);
     out.into_iter().filter_map(|c| match c.kind {
