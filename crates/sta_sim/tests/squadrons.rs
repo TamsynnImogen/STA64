@@ -34,7 +34,10 @@ impl Fixture {
                 "wing",
                 "classLabel=craft\naiName=\"CraftProcess\"\nunitName=Scout\nphysicsFile=wingmove.odf\nmaxHealth=125\ncreditsCost=2\nmetalCost=1\nbuildTime=0.2",
             ),
-            ("wingmove", "impulseSpeed=100\ncombatSpeed=100\nforwardAccel=100\nturnRate=2"),
+            (
+                "wingmove",
+                "impulseSpeed=100\ncombatSpeed=100\nforwardAccel=100\nturnRate=2",
+            ),
             (
                 "heavy",
                 "#include \"wing.odf\"\nunitName=Heavy\ncreditsCost=5\nmetalCost=3\nbuildTime=0.3",
@@ -227,7 +230,14 @@ fn squadrons_validate_and_launch_sparse_slots_across_recovery() {
     assert!(!repair.view().player(PlayerId(0)).unwrap().eliminated);
     assert_eq!(repair.view().squads[0].slots, [None, None, Some(survivor)]);
     let arrival = repair.step(&[at_yard(8)]);
-    assert!(!arrival.events.iter().any(|e| matches!(e, sta_sim::SimEvent::Rejected { .. })), "{:?}", arrival.events);
+    assert!(
+        !arrival
+            .events
+            .iter()
+            .any(|e| matches!(e, sta_sim::SimEvent::Rejected { .. })),
+        "{:?}",
+        arrival.events
+    );
     for _ in 0..240 {
         if repair
             .production_view()
@@ -306,21 +316,42 @@ fn a_squadron_needs_capacity_for_every_member_before_payment() {
     let fixture = Fixture(std::env::temp_dir().join(format!("sta64-squad-cap-{}", std::process::id())));
     let db = fixture.load("");
     for (limit, admitted) in [(1, false), (2, true)] {
-        let xml = format!(r#"<techtree>
+        let xml = format!(
+            r#"<techtree>
             <capacitylist name="wings" maxCapValue="{limit}"><obj>wing</obj></capacitylist>
             <object ODF="wing"><requirement><capList>wings</capList></requirement></object>
             <object ODF="heavy"/><object ODF="flight"/><object ODF="yard"/>
-        </techtree>"#);
+        </techtree>"#
+        );
         let (tree, warnings) = sta_content::TechTree::parse("limit.xml", &xml);
         assert!(warnings.is_empty(), "{warnings:?}");
         let limited = Arc::new((*db).clone().with_tech_tree(tree));
         let what = limited.key("flight").unwrap();
         let mut sim = Sim::from_setup(&setup(limited));
         let yard = sim.view().units[0].id;
-        sim.step(&[Command { player: PlayerId::SCRIPT, seq: 1,
-            kind: CommandKind::Edit(Edit::Cargo(PlayerId(0), 2, Fixed::from_int(15))) }]);
-        let output = sim.step(&[order(2, Order::Build { builder: yard, what, at: None })]);
-        assert_eq!(output.events.iter().any(|e| matches!(e, sta_sim::SimEvent::Rejected { .. })), !admitted);
-        assert_eq!(output.view.player(PlayerId(0)).unwrap().resources[6], Fixed::from_int(if admitted { 41 } else { 50 }));
+        sim.step(&[Command {
+            player: PlayerId::SCRIPT,
+            seq: 1,
+            kind: CommandKind::Edit(Edit::Cargo(PlayerId(0), 2, Fixed::from_int(15))),
+        }]);
+        let output = sim.step(&[order(
+            2,
+            Order::Build {
+                builder: yard,
+                what,
+                at: None,
+            },
+        )]);
+        assert_eq!(
+            output
+                .events
+                .iter()
+                .any(|e| matches!(e, sta_sim::SimEvent::Rejected { .. })),
+            !admitted
+        );
+        assert_eq!(
+            output.view.player(PlayerId(0)).unwrap().resources[6],
+            Fixed::from_int(if admitted { 41 } else { 50 })
+        );
     }
 }
