@@ -769,13 +769,19 @@ impl Sim {
 
     /// The craft and stations a yard or a repair ship's beam repairs now, ascending.
     pub(super) fn craft_served(&self, db: &ContentDb) -> Vec<EntityId> {
-        let in_yard = self.repairs.queues.iter().filter_map(|(yard, line)| {
+        let mut served: Vec<EntityId> = self.service_scales(db).map(|(id, _)| id).collect();
+        served.sort_unstable();
+        served
+    }
+
+    /// Each yard and beam at work on a craft now, with its repair scale (1 at a yard, the repair ship's
+    /// `repairRate` for a beam).
+    pub(super) fn service_scales<'a>(&'a self, db: &'a ContentDb) -> impl Iterator<Item = (EntityId, Fixed)> + 'a {
+        let in_yard = self.repairs.queues.iter().filter_map(move |(yard, line)| {
             let yard = self.units.get(*yard)?;
             line.iter().copied().find(|&ship| self.units.contains(ship)).filter(|&head| self.at_berth(db, yard, head))
         });
-        let mut served: Vec<EntityId> = in_yard.chain(self.beamed(db)).collect();
-        served.sort_unstable();
-        served
+        in_yard.map(|id| (id, Fixed::ONE)).chain(self.beamed(db))
     }
 
     /// One tick of every yard queue (after combat, so a hit this tick counts).

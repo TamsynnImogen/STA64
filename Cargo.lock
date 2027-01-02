@@ -6307,6 +6307,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "getrandom 0.4.3",
+ "ico",
  "image",
  "kira",
  "mlua",

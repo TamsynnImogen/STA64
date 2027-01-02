@@ -59,7 +59,7 @@ pub(crate) struct BuildContext<'a> {
 }
 
 impl<'a> BuildContext<'a> {
-    fn seat_race(self, player: PlayerId) -> Option<&'a str> {
+    pub(crate) fn seat_race(self, player: PlayerId) -> Option<&'a str> {
         crate::team_pool::seat_race(self.attrs, self.factions, player)
     }
 
