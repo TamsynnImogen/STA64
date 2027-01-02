@@ -28,6 +28,11 @@ pub(super) fn probe_launchers_fire(profile: Profile) -> bool {
     }
 }
 
+/// Whether `w` is a probe launcher that fires on its timer; a special one waits for its order.
+pub(super) fn fires_by_itself(w: &sta_content::WeaponDef) -> bool {
+    w.probe.is_some() && w.a2_special.is_none()
+}
+
 impl Weapons {
     /// The probe launchers of `u` ([`probe_launchers_fire`]; [`crate::specials::probe`]): each ready one hits every craft
     /// and station in its reach but `u` itself, up to its `maxTargets` and past its `hitCondition` and `validTargets`, and puts a probe
@@ -37,7 +42,7 @@ impl Weapons {
     /// static; the Fleet Operations hooks leave the reach and the probe alone).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn fire_probes(&mut self, tick: u64, db: &ContentDb, units: &Entities, u: &Entity, def: &sta_content::UnitDef,
-        teams: crate::relations::Diplomacy<'_>, specials: &mut Specials, rng: &mut Rng)
+        teams: crate::relations::Diplomacy<'_>, specials: &mut Specials, rng: &mut Rng, events: &mut Vec<SimEvent>)
     {
         if u.flags.contains(UnitFlags::WEAPONS_OFF) || u.flags.contains(UnitFlags::DYING) || u.is_unfinished()
             || self.held.binary_search(&u.id).is_ok() || specials.stasis(u.id, tick)
@@ -46,7 +51,7 @@ impl Weapons {
         }
         self.init_mounts(tick, db, u.id, def, rng);
         for (i, hp) in def.hardpoints.iter().enumerate() {
-            let Some(w) = db.weapon(hp.weapon.key) else { continue };
+            let Some(w) = db.weapon(hp.weapon.key).filter(|w| fires_by_itself(w)) else { continue };
             let Some(probe) = w.probe else { continue };
             if self.mounts.get(u.id).is_some_and(|m| m[i].ready > tick) {
                 continue;
@@ -59,6 +64,8 @@ impl Weapons {
             for (goal, target) in aims {
                 specials.launch_probe(db, tick, u.owner, w.key, u.pos, goal, target);
             }
+            // One sound for the volley.
+            events.push(SimEvent::WeaponFireSound { shooter: u.id, weapon: w.key });
             if let Some(m) = self.mounts.get_mut(u.id) {
                 m[i].ready = tick.saturating_add(shot_reload(true, w, Fixed::ONE, rng));
             }

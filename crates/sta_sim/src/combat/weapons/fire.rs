@@ -228,8 +228,8 @@ impl Weapons {
             // #2400: a unit without a behaviour controller, or one whose controller never fights
             // (trader, mine), fires nothing on its own (`controller`).
             let passive = !crate::controller::fights_on_its_own(db, def);
-            if probes::probe_launchers_fire(db.profile()) && !passive && def.hardpoints.iter().any(|hp| db.weapon(hp.weapon.key).is_some_and(|w| w.probe.is_some())) {
-                self.fire_probes(tick, db, units, u, def, teams, specials, rng);
+            if probes::probe_launchers_fire(db.profile()) && !passive && def.hardpoints.iter().any(|hp| db.weapon(hp.weapon.key).is_some_and(probes::fires_by_itself)) {
+                self.fire_probes(tick, db, units, u, def, teams, specials, rng, events);
             }
             if super::effect_objects::is_effect_object(db.profile(), def) {
                 let seen = (!teams.players.is_empty() && self.object_asks_sight(tick, db, u, def)).then(|| {

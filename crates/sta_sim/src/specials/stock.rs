@@ -691,6 +691,9 @@ impl Sim {
                     launch(&mut self.specials.a2.shots, caster.pos, EntityId(0), rule.flight.max(1));
                 }
             }
+            StockSpecial::Probe => {
+                self.specials.release_probe(db, self.clock, caster, weapon.key, from);
+            }
             StockSpecial::SpeedBoost { .. } | StockSpecial::Aura { .. } => {
                 let station_boost = matches!(effect, StockSpecial::SpeedBoost { .. })
                     && caster.kind == EntityKind::Station
@@ -731,7 +734,9 @@ impl Sim {
                 else {
                     return Some(false);
                 };
-                if field.special_hazard.is_none() {
+                // The ion storm's torpedo builds an object of any class its ordnance names (read from the executable,
+                // static).
+                if field.special_hazard.is_none() && kind != FieldKind::IonStorm {
                     return Some(false);
                 }
                 let point = match (kind, target) {
@@ -971,8 +976,13 @@ impl Sim {
                     .as_deref()
                     .and_then(|name| db.key(name))
                     .and_then(|key| db.unit(key))
-                    && let Some(hazard) = def.special_hazard
                 {
+                    let Some(hazard) = def.special_hazard else {
+                        // Not a field: nobody's object at the point, which lives as its own class says. What its
+                        // weapons then do is theirs (read from the executable, static).
+                        self.spawn_unqueued_def(def.key, NEUTRAL, shot.at, (Fixed::ZERO, Fixed::ONE));
+                        return true;
+                    };
                     let owner = if kind == FieldKind::Ultritium {
                         shot.owner
                     } else {

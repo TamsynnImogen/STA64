@@ -239,7 +239,8 @@ impl Sim {
             _ => return Some(false),
         };
         let shots = self.weapons.ammunition.affordable(&caster, def, w.ammunition_cost);
-        if shots == 0 || db.rules().custom_fire_arcs()
+        // A shot at nobody has nothing its arc could leave out.
+        if shots == 0 || target != Target::None && db.rules().custom_fire_arcs()
             && w.custom_arc.is_some_and(|arc| !arc.allows(caster.heading, caster.pos, at))
         {
             return Some(false);

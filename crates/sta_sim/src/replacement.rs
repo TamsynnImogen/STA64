@@ -649,9 +649,7 @@ impl Sim {
         let new = self.spawn_unqueued_def(key, source.owner, source.pos, source.heading)?;
         self.copy_preserved_weapons(db, &source, new);
         self.copy_replacement_stats(db, &source, new, Some([energy, capacity]));
-        if let Some(race) = self.attrs.race(id).map(str::to_owned) {
-            self.attrs.set_race(new, &race);
-        }
+        self.hand_on_race(db, id, new);
         if let Some(name) = self.handed_on_craft_name(id) {
             self.set_craft_name(new, &name);
             self.events.push(SimEvent::NameHandedOn { old: id, new });
@@ -687,6 +685,26 @@ impl Sim {
         self.events.push(SimEvent::Replaced { old: id, new, select: true });
         self.push_build_items(new);
         Some(new)
+    }
+
+    /// The race a replacement gives `new`, which takes the place of `old`.
+    ///
+    /// Every Fleet Operations hook hands on the race the old object has at that moment, whatever the new one's class
+    /// says, and to every new object, hidden helpers included: what a chain of replacements ends in has the race of the
+    /// object it began with. Only an old object without a race leaves the new one its own (read from the hooks, static).
+    /// Native hands on a race a capture or a script gave, and to vessels alone. No Armada game replaces.
+    fn hand_on_race(&mut self, db: &ContentDb, old: EntityId, new: EntityId) {
+        use sta_content::Profile;
+        let race = match db.profile() {
+            Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => self.unit_race(old).map(str::trim).filter(|race| !race.is_empty()),
+            Profile::Native | Profile::Sta1Classic | Profile::Sta2Classic => self.attrs.race(old)
+                .filter(|_| self.units.get(new).is_some_and(|unit| matches!(unit.kind, EntityKind::Craft | EntityKind::Station))),
+        };
+        let Some(race) = race.map(str::to_owned) else { return };
+        // Spelled as a class spells its own it is no override.
+        if self.attrs.race(new).is_some() || self.unit_race(new).is_none_or(|own| !own.trim().eq_ignore_ascii_case(&race)) {
+            self.attrs.set_race(new, &race);
+        }
     }
 
     fn carry_capture_state(&mut self, db: &ContentDb, source: &Entity, new: EntityId, next: &sta_content::UnitDef) {
@@ -743,9 +761,7 @@ impl Sim {
         let Some(next) = db.unit(odf) else { return false };
         let craft = EntityKind::of_def(next) == EntityKind::Craft;
         let Some(new) = self.spawn_def(odf, source.owner, source.pos, source.heading) else { return false };
-        if let Some(race) = self.attrs.race(old).map(str::to_owned) {
-            self.attrs.set_race(new, &race);
-        }
+        self.hand_on_race(&db, old, new);
         if let Some(label) = self.labels.get(old).cloned() {
             self.labels.insert(new, label);
         }
@@ -1089,7 +1105,6 @@ impl Sim {
         // The first ship or station that takes the name.
         let mut named = None;
         let original = self.replacements.actors.get(id).and_then(|actor| actor.original).unwrap_or(source.def);
-        let race_override = self.attrs.race(id).map(str::to_owned);
         // Fleet Operations `warpIn` (`crate::warp_in`): one start off the map for the activation;
         // the destination is the target object when it is an enemy of the source, else the
         // weapon's last point other than the zero vector (an order at an object leaves the point
@@ -1156,9 +1171,7 @@ impl Sim {
             let new_vessel = self.units.get(new).is_some_and(|unit| {
                 matches!(unit.kind, EntityKind::Craft | EntityKind::Station)
             });
-            if new_vessel && let Some(race) = &race_override {
-                self.attrs.set_race(new, race);
-            }
+            self.hand_on_race(db, id, new);
             if options.transfer_stats {
                 self.copy_replacement_stats(db, &source, new, (!options.reset_energy).then_some([energy, energy_capacity]));
                 self.copy_replacement_systems(db, &source, new);
@@ -3476,3 +3489,7 @@ mod preserve_status_tests;
 #[cfg(test)]
 #[path = "replace_carry_tests.rs"]
 mod replace_carry_tests;
+
+#[cfg(test)]
+#[path = "replace_race_tests.rs"]
+mod replace_race_tests;

@@ -60,7 +60,7 @@ pub(super) struct RestingLight {
 /// that is not where the ordnance is. A gravity mine without a row (`a1::tracked_kind`) has neither model nor light yet.
 fn lit_from_the_view(def: &WeaponDef) -> bool {
     matches!(def.a2_special.map(|s| s.effect), Some(A2Effect::Stock(
-        StockSpecial::Singularity { .. } | StockSpecial::FluxWave { .. } | StockSpecial::GravityMine { .. }
+        StockSpecial::Singularity { .. } | StockSpecial::FluxWave { .. } | StockSpecial::Probe | StockSpecial::GravityMine { .. }
         | StockSpecial::Field { kind: FieldKind::Nebula, .. })))
 }
 
@@ -136,6 +136,12 @@ fn collect(
                 && (!fx.hidden_shooter() || ctx.ground_in_sight(at))
             {
                 now.push(StockPointLight::new(at, light));
+            }
+        }
+        let alpha = clock.as_deref().map_or(1.0, AnimClock::alpha);
+        for probe in super::probes::seen(&link.curr().appearance.probes, alpha, local.as_ref().and_then(|l| l.0), |at| ctx.ground_in_sight(at)) {
+            if let Some(light) = content.0.weapon(probe.weapon).and_then(|w| w.look.light.as_ref()) {
+                now.push(StockPointLight::new(probe.head, light));
             }
         }
         for row in &link.curr().appearance.nebula_creators {

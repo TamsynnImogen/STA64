@@ -849,8 +849,10 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     }
     // The probe torpedo is an engine class in every Armada II family game: a non-special area launcher fires one
     // at each target it hits; it scans `rangeScan` around it for `lifeSpan`. Only Roots copies `detectCloak`
-    // into its scanner (read from the executables, static).
-    if profile.is_armada2() && own == "areacannon" && d.base.special != Some(true)
+    // into its scanner (read from the executables, static). The special weapon of class `minelayer` releases one free
+    // probe instead (`stock_special::StockSpecial::Probe`).
+    let releases = own == "minelayer" && d.base.special == Some(true);
+    if profile.is_armada2() && (own == "areacannon" && d.base.special != Some(true) || releases)
         && ord_class.as_deref() == Some(PROBE_CLASS)
         && let Some(ord) = ordnance
     {
@@ -864,8 +866,9 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         };
         d.probe = Some(crate::def::ProbeDef {
             scan, life, sees_cloaked,
-            max_targets: max_targets(&mut r),
-            hit_condition: hit_condition(&mut r, &own),
+            // A released probe has no target.
+            max_targets: if releases { 0 } else { max_targets(&mut r) },
+            hit_condition: if releases { 0 } else { hit_condition(&mut r, &own) },
         });
     } else if profile.is_armada2() && d.area_launcher {
         d.area_volley = Some(crate::def::AreaVolley { max_targets: max_targets(&mut r), hit_condition: hit_condition(&mut r, &own) });
@@ -3131,6 +3134,27 @@ mod look_tests {
         let w = sta_odf::resolve("w", &mut |_| Some("classLabel = \"cannon\"\nordName = \"o\"\n".to_owned())).unwrap();
         let o = sta_odf::resolve("o", &mut |_| Some("classLabel = \"probetorpedo\"\n".to_owned())).unwrap();
         assert_eq!(weapon_def_for_profile("w", &w, Some(&o), crate::Profile::Fo4, false, &mut Vec::new()).0.probe, None);
+    }
+
+    /// A special `minelayer` with a probe releases one at the press, in every Armada II family game: it has the probe's
+    /// keys and its cost, and no target.
+    #[test]
+    fn a_special_minelayer_releases_a_probe_in_the_armada_two_family() {
+        use crate::stock_special::StockSpecial;
+        let w = sta_odf::resolve("w", &mut |_| Some("classLabel = \"minelayer\"\nspecial = 1\nneedTarget = 0\nmaxTargets = 3\nordName = \"o\"\n".to_owned())).unwrap();
+        let o = sta_odf::resolve("o", &mut |_| Some("classLabel = \"probetorpedo\"\nrangeScan = 650\nlifeSpan = 3\nshotSpeed = 50\nspecialEnergyCost = 7\n".to_owned())).unwrap();
+        for profile in crate::Profile::ALL {
+            let d = weapon_def_for_profile("w", &w, Some(&o), profile, false, &mut Vec::new()).0;
+            if !profile.is_armada2() {
+                assert_eq!((d.probe, d.a2_special), (None, None), "{profile:?}");
+                continue;
+            }
+            let special = d.a2_special.expect("a special");
+            assert_eq!((special.effect, special.target), (A2Effect::Stock(StockSpecial::Probe), A2Target::Immediate), "{profile:?}");
+            let probe = d.probe.expect("its probe");
+            assert_eq!((probe.scan, probe.life, probe.max_targets), (Fixed::from_int(650), Some(sta_core::seconds_to_ticks(3.0)), 0), "{profile:?}");
+            assert_eq!((d.energy_cost, d.shot_speed), (Fixed::from_int(7), Fixed::from_int(50)), "{profile:?}");
+        }
     }
 
     /// The hooks' torpedo class runs the stock missile routine: its `lifeSpan` is read for the flight

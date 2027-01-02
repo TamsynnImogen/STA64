@@ -65,6 +65,13 @@ impl Start {
 /// The node `weapon` at mount `mount` of `caster` (of definition `def`) goes off from at `target`, which stands at
 /// `at` if it is a unit.
 pub(in crate::specials) fn start(db: &ContentDb, caster: &Entity, def: &UnitDef, mount: usize, weapon: &WeaponDef, target: Target, at: Vec3) -> Start {
+    let behind = || fire_node::on_unit(caster, Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::from_int(-BEHIND) });
+    if weapon.a2_special.is_some_and(|s| s.effect == sta_content::A2Effect::Stock(sta_content::stock_special::StockSpecial::Probe)) {
+        // A probe is let go at the listed node nearest its target, or nearest a point just behind the unit, whatever the
+        // distance; without a node nothing is (read from the executable, static).
+        let near = if target == Target::None { behind() } else { at };
+        return fire_node::choose_for_point(db, def, mount, caster, near, weapon.range).map_or(Start::Refused, Start::From);
+    }
     if !fire_node::nodes_ask_the_reach(db, def) {
         return Start::From(Muzzle::Centre);
     }
@@ -75,8 +82,7 @@ pub(in crate::specials) fn start(db: &ContentDb, caster: &Entity, def: &UnitDef,
         (Target::None, LaunchNode::NotAsked | LaunchNode::PerTarget) => Start::From(Muzzle::Centre),
         (Target::None, LaunchNode::ForItsObject) => nearest(caster.pos).unwrap_or(Start::Nothing),
         (Target::None, LaunchNode::Needed) => {
-            let behind = Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::from_int(-BEHIND) };
-            nearest(fire_node::on_unit(caster, behind)).unwrap_or(Start::Refused)
+            nearest(behind()).unwrap_or(Start::Refused)
         }
     }
 }
