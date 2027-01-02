@@ -329,7 +329,8 @@ Stock wireframes opt into linear texture filtering when resized. The sampler
 is isolated in page and resolved-art caches; other GUI pictures and sprite
 fonts retain their existing sampling. CFG rectangles and SPR crops are unchanged.
 World selection gauges use projected model bounds with two-pixel height and
-gap defaults. Optional `selectionGaugeHeight` and `selectionGaugeGap` in the
+gap defaults; the Fleet Operations look has them six canvas units high, a
+little above the box. Optional `selectionGaugeHeight` and `selectionGaugeGap` in the
 resolved race GUI CFG are STA64-only pixel overrides (zero height disables
 gauges); these are not claimed as original-A2 commands. See [display evidence](DISPLAY_FIDELITY.md).
 

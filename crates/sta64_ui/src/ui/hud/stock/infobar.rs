@@ -375,12 +375,13 @@ fn special_energy_text(mode: i64, energy: SpecialEnergy, local: &dyn Fn(&str) ->
     }
 }
 
-/// The info bar's special-energy text for a unit under the active profile's display mode.
-fn energy_text(profile: Profile, unit: &UnitView, def: &UnitDef) -> Option<String> {
+/// The special-energy text of the info bar and the unit panel for a unit under the active profile's display mode,
+/// its words from the mounted game's string table.
+pub(super) fn energy_text(profile: Profile, texts: &sta_content::strings::StringTable, unit: &UnitView, def: &UnitDef) -> Option<String> {
     let [now, max] = unit.energy?;
     percent(i128::from(now.to_bits()), i128::from(max.to_bits()))?;
     let energy = SpecialEnergy { now, max, class_max: def.special_energy_max, rate: def.special_energy_rate };
-    special_energy_text(special_energy_display_mode(profile, def), energy, &|key: &str| crate::shared::i18n::tr(key), percent_sign(Some(profile)))
+    special_energy_text(special_energy_display_mode(profile, def), energy, &|key: &str| texts.get_or_key(key).to_owned(), percent_sign(Some(profile)))
 }
 
 // A2FOCraftIdentity's existing palette applies to percentage-based hull,
@@ -482,7 +483,7 @@ pub(in crate::ui::hud) fn update(
             let shown = value(unit, *field, sign);
             match (field, shown, feed.content.as_deref().zip(feed.def(unit))) {
                 (InfoBarField::Energy, Some((_, status)), Some((db, def))) => {
-                    energy_text(db.profile(), unit, def).map(|text| (text, status))
+                    energy_text(db.profile(), &feed.texts, unit, def).map(|text| (text, status))
                 }
                 (_, shown, _) => shown,
             }
@@ -798,14 +799,14 @@ mod tests {
             assert_eq!(special_energy_display_mode(profile, &one), if fo { 1 } else { 0 }, "{profile:?}");
             assert_eq!(special_energy_display_mode(profile, &two), if fo { 2 } else { 0 }, "{profile:?}");
             assert_eq!(special_energy_display_mode(profile, &absent), 0, "{profile:?}");
-            assert_eq!(energy_text(profile, &actor, &one).as_deref(), Some(if fo { "17 / 600" } else if profile == Profile::Sta1Classic { "3" } else { "3%" }), "{profile:?}");
-            assert_eq!(energy_text(profile, &actor, &two).as_deref(), Some(if fo { "291.5s" } else if profile == Profile::Sta1Classic { "3" } else { "3%" }), "{profile:?}");
-            assert_eq!(energy_text(profile, &actor, &absent).as_deref(), Some(if profile == Profile::Sta1Classic { "3" } else { "3%" }), "{profile:?}");
+            assert_eq!(energy_text(profile, &Default::default(), &actor, &one).as_deref(), Some(if fo { "17 / 600" } else if profile == Profile::Sta1Classic { "3" } else { "3%" }), "{profile:?}");
+            assert_eq!(energy_text(profile, &Default::default(), &actor, &two).as_deref(), Some(if fo { "291.5s" } else if profile == Profile::Sta1Classic { "3" } else { "3%" }), "{profile:?}");
+            assert_eq!(energy_text(profile, &Default::default(), &actor, &absent).as_deref(), Some(if profile == Profile::Sta1Classic { "3" } else { "3%" }), "{profile:?}");
         }
         actor.energy = None;
-        assert_eq!(energy_text(Profile::Fo4, &actor, &one), None, "no special energy: no text");
+        assert_eq!(energy_text(Profile::Fo4, &Default::default(), &actor, &one), None, "no special energy: no text");
         actor.energy = Some([Fixed::ZERO; 2]);
-        assert_eq!(energy_text(Profile::Fo4, &actor, &one), None, "no maximum: no text, as before");
+        assert_eq!(energy_text(Profile::Fo4, &Default::default(), &actor, &one), None, "no maximum: no text, as before");
     }
 
     /// The info panel's crew value and icon take the sheet's tier colours; no key keeps the faction palette.
