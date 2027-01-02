@@ -17,7 +17,7 @@ impl Fixture {
         let root = dir.join("Data");
         fs::create_dir_all(root.join("odf")).unwrap();
         fs::create_dir_all(root.join("Mods/Pilot")).unwrap();
-        fs::write(root.join("info.ini"), "[modules]\nactive0=A2FOResources\nactive1=A2FOFeaturePack\n").unwrap();
+        fs::write(root.join("info.ini"), "[modules]\nrequired0=A2FOResources\nrequired1=A2FOFeaturePack\n").unwrap();
         for (name, text) in [
             ("races", "numberOfRaces=1\nrace0=pilot"),
             ("pilot", "#include \"parent.odf\"\nname=pilot\nnormalCredits=7"),
@@ -70,7 +70,7 @@ fn extra_resources_are_independent_through_a_paid_queue_save_and_replay() {
     for reject in ["reject2=A2FOResources", "reject2=A2FOFeaturePack"] {
         let off = fixture.load(reject);
         assert!(off.extra_resources().is_none());
-        assert_eq!(off.unit(off.key("launch").unwrap()).unwrap().build.cost.len(), 4);
+        assert_eq!(off.unit(off.key("launch").unwrap()).unwrap().build.cost, [0, 3, 4].map(Fixed::from_int));
         assert_ne!(db.hash(), off.hash());
         assert_eq!(db.resources(), off.resources());
     }

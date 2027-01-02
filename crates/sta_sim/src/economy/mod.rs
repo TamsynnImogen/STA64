@@ -688,7 +688,7 @@ impl Economy {
         if slot < RESOURCES {
             self.credit_stock(Some(db), player, slot as u8, amount);
         } else if let Some(balance) = self.extra.get_mut(&player).and_then(|row| row.get_mut(slot - RESOURCES)) {
-            *balance = Fixed::from_bits(balance.to_bits().saturating_add(amount.to_bits()));
+            *balance = Fixed::from_bits(balance.to_bits().saturating_add(amount.to_bits())).min(Fixed::from_int(i32::MAX));
         }
     }
 
