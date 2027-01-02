@@ -1120,6 +1120,10 @@ impl Sim {
             out.extend_from_slice(b"QCAP");
             out.extend(postcard::to_allocvec(&quad_overrides).expect("snapshot serialises"));
         }
+        if !self.ranks.collective.is_empty() {
+            out.extend_from_slice(b"CEXP");
+            out.extend(postcard::to_allocvec(&self.ranks.collective).expect("snapshot serialises"));
+        }
         // Appended in the development format, after the shield block: scripted spins (`kinematics::tumble`).
         if !infestations.is_empty() {
             out.extend_from_slice(b"INFS");
@@ -2091,9 +2095,18 @@ impl Sim {
             }
             None => (Vec::new(), rest),
         };
-        let (infestations, rest): (crate::infestation::Infestations, _) = match rest.strip_prefix(b"INFS").filter(|_| format > PRE_DEV_FORMAT) {
-            Some(bytes) => postcard::take_from_bytes(bytes).map_err(corrupt_postcard)?,
-            None => (Default::default(), rest),
+        let (collective, rest) = match rest.strip_prefix(b"CEXP").filter(|_| format > PRE_DEV_FORMAT) {
+            Some(data) => {
+                let (rows, tail): (Vec<(PlayerId, crate::ranks::CollectiveRank)>, _) =
+                    postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
+                if content.as_deref().is_none_or(|db| !db.has_collective_xp())
+                    || rows.is_empty() || rows.windows(2).any(|w| w[0].0 >= w[1].0)
+                    || rows.iter().any(|(id, row)| !(1..=64).contains(&row.level) || row.pool < Fixed::ZERO
+                        || !b.players.iter().any(|(seat, _)| seat == id))
+                { return Err(corrupt("collective experience")); }
+                (rows, tail)
+            }
+            None => (Vec::new(), rest),
         };
         let tumbles: Vec<(EntityId, crate::kinematics::tumble::Tumble)> = if let Some(data) = rest.strip_prefix(b"SPIN").filter(|_| format > PRE_DEV_FORMAT) {
             let (rows, tail): (Vec<(EntityId, crate::kinematics::tumble::Tumble)>, _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
@@ -2491,9 +2504,9 @@ impl Sim {
             units.get(id).is_some_and(|u| u.kind == crate::world::EntityKind::Craft)
                 && b.players.iter().any(|(p, _)| *p == flight.owner)
         }).ok_or_else(|| corrupt("replacement results warping in out of order, repeated, of an unknown craft or of no seat"))?;
-        if !infestations.valid(&units, content.as_deref()) { return Err(corrupt("infestation state")); }
-        let ranks = crate::ranks::RankProgress::restore(rank_rows, &units, content.as_deref())
+        let mut ranks = crate::ranks::RankProgress::restore(rank_rows, &units, content.as_deref())
             .ok_or_else(|| corrupt("Fleet Operations experience"))?;
+        ranks.collective.extend(collective);
         let mut fleet_ops4 = crate::fleet_ops4::State::restore(fleet_ops_rows, content.as_deref(), &units, clock)
             .ok_or_else(|| corrupt("Fleet Operations fighters or shipyard upgrades"))?;
         let zero_shield_holds = crate::combat::damage::ZeroShieldHolds::from_rows(zero_shield_holds_rec.rows, clock, &units, content.as_deref())

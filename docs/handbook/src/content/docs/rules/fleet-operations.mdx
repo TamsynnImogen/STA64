@@ -153,3 +153,25 @@ drainSpecialEnergyRate = 40
 ```
 
 This hit takes 40 special energy in total, 20 per second for 2 seconds.
+
+## Collective faction experience
+
+Select `A2FOCollectiveXP` in the active mod's module list and set
+`collectiveXP = 1` in the race ODF. Native uses the `collective_xp` feature
+switch. Each player of an opted-in race has a separate level and XP pool.
+`collectiveXPModifier` defaults to 1 and must be finite and positive.
+
+A credited enemy kill deposits the victim's `worthXP` into the player's pool.
+A Sleeper or Saboteur special that awards XP uses the same pool. Each living,
+finished vessel in a valid family contributes the next rank's `nextrankXP`,
+taken at the higher of its own rank and its owner's level. The race modifier
+scales that total. A player keeps surplus XP, including while the fleet has
+no available promotion.
+
+Start a family at `XPlevel = 1`, link consecutive levels with
+`nextrankClass`, and point higher ranks' `originalClass` to the base ODF. Without an explicit
+origin, each link back to level 1 must have one predecessor.
+A vessel catches up by one replacement each simulation tick. A captured
+veteran retains its rank. A yard checks both the ordered and the resolved
+class before admitting an order, then builds the admitted class at its own
+price and duration. Its owner can keep earning XP while the job waits.
