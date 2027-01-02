@@ -878,10 +878,11 @@ impl Sim {
                 if self.specials.is_gemini(*builder) || !tech::build_allowed(&db, self, *builder, *what) {
                     return false;
                 }
+                let Some(resolved) = self.collective_product(&db, *builder, *what) else { return false };
                 // A nebula a mission removed no longer blocks a site (STA64's choice; not measured).
                 let regions: Vec<Region> = self.regions.iter().enumerate().filter(|(i, _)| !self.region_states.is_removed(*i as u32)).map(|(_, r)| r.clone()).collect();
-                let suits = at.is_none_or(|at| self.site_suits(&db, *builder, *what, at));
-                let asked = self.production.order_build(&db, &mut self.units, &mut self.economy, c.player, *builder, *what, at, turns, self.bounds.as_ref(), &regions, &self.fleet_ops4.rules.retained_footprints, self.map_depth, suits);
+                let suits = at.is_none_or(|at| self.site_suits(&db, *builder, resolved, at));
+                let asked = self.production.order_build(&db, &mut self.units, &mut self.economy, c.player, *builder, *what, resolved, at, turns, self.bounds.as_ref(), &regions, &self.fleet_ops4.rules.retained_footprints, self.map_depth, suits);
                 if let Err(Some(shortage)) = asked
                     && production::says_unpaid_order(db.profile())
                 {
@@ -1489,7 +1490,7 @@ impl Sim {
             };
             let combat_band = self.combat_band();
             let completed = self.production.step(
-                &mut self.units, db, &mut self.economy, &mut self.events, &mut self.confinement, self.bounds, tech,
+                &mut self.units, db, &mut self.economy, &mut self.events, &mut self.confinement, self.bounds, tech, &self.ranks,
                 |id| self.specials.stasis(id, self.clock) || self.dying.contains(id),
                 |id| self.specials.repeat_build_active(db, id),
                 |id| self.specials.build_boost(db, id, self.clock),
