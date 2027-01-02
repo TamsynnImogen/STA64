@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "DRAW_PIZZA_BOX"
+status = "no"
+note = "Developer switch. Not read by STA64."
+ignored = ["A1"]
+verified = { A1 = "exe" }

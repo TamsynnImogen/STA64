@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "SELECTION_RECTANGLE_COMMIT_AREA"
+status = "no"
+note = "Not read by STA64. Concerns how a selection is made or marked."

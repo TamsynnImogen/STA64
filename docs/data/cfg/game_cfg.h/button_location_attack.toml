@@ -1,0 +1,6 @@
+file = "game_cfg.h"
+entry = "BUTTON_LOCATION_ATTACK"
+status = "yes"
+note = "Armada I: the control panel slot of this command (read from data); STA64's Armada I panel places it there."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "data", A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

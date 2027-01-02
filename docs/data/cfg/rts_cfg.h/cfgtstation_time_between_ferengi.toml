@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "cfgTSTATION_TIME_BETWEEN_FERENGI"
+status = "yes"
+note = "Time between the visits of the trade controller to an unowned craft (read from the executables, static)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

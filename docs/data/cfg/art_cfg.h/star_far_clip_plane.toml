@@ -1,0 +1,4 @@
+file = "ART_CFG.h"
+entry = "STAR_FAR_CLIP_PLANE"
+status = "no"
+note = "Not read by STA64. Concerns drawing."

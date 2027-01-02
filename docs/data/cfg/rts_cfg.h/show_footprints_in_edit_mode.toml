@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "SHOW_FOOTPRINTS_IN_EDIT_MODE"
+status = "no"
+note = "Developer switch. Not read by STA64."

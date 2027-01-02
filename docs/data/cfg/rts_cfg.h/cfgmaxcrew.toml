@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "cfgMaxCrew"
+status = "yes"
+note = "Armada I: a team's crew capacity until a map's team table gives its own (read from the executable, static; measured)."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "bench", A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

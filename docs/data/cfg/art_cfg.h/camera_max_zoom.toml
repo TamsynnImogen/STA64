@@ -1,0 +1,6 @@
+file = "ART_CFG.h"
+entry = "CAMERA_MAX_ZOOM"
+status = "no"
+note = "Not read by STA64. Concerns the camera."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

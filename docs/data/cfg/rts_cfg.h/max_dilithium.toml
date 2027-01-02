@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "MAX_DILITHIUM"
+status = "yes"
+note = "The team resource maximum: incomes, mission writes and queries and the unlimited setup start use it (read from the executable, static)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

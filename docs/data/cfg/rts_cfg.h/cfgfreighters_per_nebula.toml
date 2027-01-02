@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "cfgFREIGHTERS_PER_NEBULA"
+status = "parsed"
+note = "Freighters a computer player puts on a nebula. Carried with the rules, but nothing in the simulation uses it yet."
+ignored = ["A1", "Roots"]
+verified = { A1 = "exe", Roots = "exe" }

@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "cfgLATINUM_COLLECT"
+status = "partial"
+note = "Latinum goal of a collection game where the map states none. Applied when a map is converted; the original's rule was not read."
+ignored = ["A1"]
+verified = { A1 = "exe" }

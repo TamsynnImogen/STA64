@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "ST3D_PRELOAD_TEXTURES"
+status = "no"
+note = "Not read by STA64. Concerns drawing."

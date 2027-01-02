@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "cfgMOUSE_HOLD_LEVEL"
+status = "no"
+note = "Not read by STA64."
+ignored = ["A1"]
+verified = { A1 = "exe" }

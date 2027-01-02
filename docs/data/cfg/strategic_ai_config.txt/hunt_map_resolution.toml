@@ -1,0 +1,6 @@
+file = "strategic_AI_config.txt"
+entry = "hunt_map_resolution"
+status = "no"
+note = "Not read by STA64. Concerns the computer player's map grid."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

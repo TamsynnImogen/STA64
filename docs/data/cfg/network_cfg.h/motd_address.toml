@@ -1,0 +1,6 @@
+file = "Network_CFG.h"
+entry = "MOTD_ADDRESS"
+status = "no"
+note = "Not read by STA64. Concerns an online service that no longer exists."
+ignored = ["A1"]
+verified = { A1 = "exe" }

@@ -1,0 +1,6 @@
+file = "ART_CFG.h"
+entry = "cfgOBJECT_CULLING_DISTANCE"
+status = "no"
+note = "Not read by STA64."
+ignored = ["A1"]
+verified = { A1 = "exe" }

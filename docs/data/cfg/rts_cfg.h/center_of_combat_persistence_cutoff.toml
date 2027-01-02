@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "CENTER_OF_COMBAT_PERSISTENCE_CUTOFF"
+status = "no"
+note = "Not read by STA64. Concerns how ships move and fight."

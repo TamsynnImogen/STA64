@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "cfg_ALMOST_INTRAVERSIBLE"
+status = "no"
+note = "Not read by STA64."
+ignored = ["A1"]
+verified = { A1 = "exe" }

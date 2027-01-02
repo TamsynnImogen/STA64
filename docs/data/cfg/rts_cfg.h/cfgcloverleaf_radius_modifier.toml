@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "cfgCLOVERLEAF_RADIUS_MODIFIER"
+status = "yes"
+note = "Radius of the cloverleaf attack pattern (read from the executables, static; not measured)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "cfgFREIGHTERS_PER_PLANET"
+status = "no"
+note = "Not read by STA64. Concerns resources."
+ignored = ["A1", "Roots"]
+verified = { A1 = "exe", Roots = "exe" }

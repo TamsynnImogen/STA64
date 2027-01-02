@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "RESOURCE_PANEL_PRIORITY"
+status = "no"
+note = "Not read by STA64. Concerns the update order of the interface."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,6 @@
+file = "ART_CFG.h"
+entry = "DETAIL_2_LOD_0_DISTANCE"
+status = "partial"
+note = "Distances of the model detail levels. STA64 reads the row of one detail level and does not follow the player's graphics detail setting."
+ignored = ["A1"]
+verified = { A1 = "exe" }

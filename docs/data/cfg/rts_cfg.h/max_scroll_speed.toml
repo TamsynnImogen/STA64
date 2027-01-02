@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "MAX_SCROLL_SPEED"
+status = "no"
+note = "Not read by STA64. Concerns camera scrolling or time speed."

@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "DEBUG_SHOW_AI_PATHS_RUNNING"
+status = "no"
+note = "Developer switch. Not read by STA64."

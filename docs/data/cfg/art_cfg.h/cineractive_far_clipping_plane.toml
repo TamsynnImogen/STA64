@@ -1,0 +1,6 @@
+file = "ART_CFG.h"
+entry = "CINERACTIVE_FAR_CLIPPING_PLANE"
+status = "no"
+note = "Has no effect in the games: the far plane of a cineractive is a value of the program (read from the executable, static)."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }
