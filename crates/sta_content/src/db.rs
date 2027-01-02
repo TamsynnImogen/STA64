@@ -2329,6 +2329,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
             c.raw("modules", &modules.rules_text());
         }
     }
+    if era == ContentEra::Current && u.breeder_mother { c.flag("breeder_mother", true); }
     if era >= ContentEra::PreStockArtillery && db.profile().has_fo_hook() {
         if let Some(fighter) = &u.fighter {
             c.raw("fighter", &group(Canon::new().fixed("range", fighter.operation_range).flag("fog", u.clears_fog)
@@ -2338,7 +2339,6 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         // A fighter carries it in its own row above.
         if u.fighter.is_none() && !u.clears_fog { c.flag("clears_fog", false); }
         if u.yard_research { c.flag("yard_research", true); }
-        if u.breeder_mother { c.flag("breeder_mother", true); }
         if let Some(allowed) = u.fleet_policy.gift_allowed { c.flag("gift_allowed", allowed); }
         let policy = u.fleet_policy;
         for (key, enabled) in [
