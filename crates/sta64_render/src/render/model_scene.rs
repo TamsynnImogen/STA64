@@ -345,6 +345,14 @@ pub(super) fn spawn_attached(
     spawn_impl(ctx, model, root, visual_parent, construction, Some(odf))
 }
 
+/// A class's `overlaySod` model under `parent`, drawn for the object `root`: the whole model, with no damage
+/// or construction state of its own.
+pub fn spawn_overlay(ctx: &mut SpawnCtx, model: &Model, path: String, root: Entity, parent: Entity, odf: &sta_odf::Odf) {
+    ctx.model_key = path;
+    ctx.damage = DamageNodes::LeftOut;
+    spawn_attached(ctx, model, root, parent, None, odf);
+}
+
 fn spawn_impl(
     ctx: &mut SpawnCtx,
     model: &Model,

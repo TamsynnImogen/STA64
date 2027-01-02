@@ -226,6 +226,14 @@ fn colony_lights_frames_on_a_stock_map() {
             break;
         }
     }
+    // Every planet whose class names an `overlaySod` model got it on its body.
+    let content = app.world().resource::<crate::sim_link::ContentRes>().0.clone();
+    let view = app.world().resource::<crate::sim_link::SimLink>().curr().clone();
+    let named = app.world_mut().query::<&PlanetColony>().iter(app.world())
+        .filter(|c| view.unit(c.0).and_then(|u| content.unit(u.def)).is_some_and(|d| d.overlay_model.is_some()))
+        .count();
+    let hung = app.world_mut().query::<&crate::render::fog_objects::DimWithPlanet>().iter(app.world()).count();
+    assert_eq!(hung, named, "planets with an overlay model");
     let Some(planet) = app.world().resource::<Scenario>().planet else {
         assert!(!stock || sta_testkit::var("STA64_TEST_MAP").is_some(), "no planet with two ground hemispheres on {map_name}");
         sta_testkit::skip(&format!("{map_name} has no planet with two ground hemispheres (STA64_TEST_MAP names another map)"));
