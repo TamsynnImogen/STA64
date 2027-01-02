@@ -127,13 +127,14 @@ impl State {
         &self.pulses
     }
 
-    /// Takes the saved pulses: each of a bio pulse weapon, no ship in two places.
-    pub(crate) fn restore_pulses(&mut self, pulses: Vec<BioPulse>, db: Option<&ContentDb>, units: &Entities) -> Option<()> {
+    /// Takes the saved pulses: each of a bio pulse weapon, no ship in two places. A ship may be gone: it was lost after
+    /// the pulse's step of the saved tick, and the next step takes it out.
+    pub(crate) fn restore_pulses(&mut self, pulses: Vec<BioPulse>, db: Option<&ContentDb>) -> Option<()> {
         let mut seen = std::collections::BTreeSet::new();
         let good = pulses.iter().all(|pulse| {
             db.and_then(|db| db.weapon(pulse.weapon)).is_some_and(|w| w.bio_pulse.is_some())
                 && !pulse.ships.is_empty()
-                && pulse.ships.iter().all(|ship| units.contains(ship.id) && seen.insert(ship.id) && ship.autonomy.iter().all(|&level| level <= 2))
+                && pulse.ships.iter().all(|ship| seen.insert(ship.id) && ship.autonomy.iter().all(|&level| level <= 2))
         });
         good.then(|| self.pulses = pulses)
     }
@@ -195,6 +196,7 @@ impl Sim {
             }
             Target::Point(_) => return false,
         };
+        units.iter().for_each(|&id| self.make_first_waits(db, id));
         let mut groups: Vec<(EntityId, u8, Vec<EntityId>)> = Vec::new();
         let mut mains: Vec<EntityId> = units.iter().copied().filter(|&id| self.may_lead_bio_pulse(db, id, slot, target, research)).collect();
         let Some(w) = mains.first().and_then(|&id| self.ordered_special(db, id, slot)).map(|(_, _, w)| w) else { return false };
@@ -254,6 +256,7 @@ impl Sim {
             && (!research || self.a2_researched(db, caster, w, dip))
             && self.a2_weapon_ready(db, caster, def, w, cooldown, dip)
             && target_ok(db, w, rule, caster, t, dip, None, None)
+            && !self.a2_special_refuses(db, id, slot, Target::Entity(target))
     }
 
     fn start_bio_pulse(&mut self, db: &ContentDb, w: &WeaponDef, main: EntityId, team: &[EntityId], target: EntityId) {
@@ -347,6 +350,10 @@ impl Sim {
         if !lost.is_empty() {
             // STA64's own: the beams of the ships left end too, until they fire again.
             pulse.ships.iter().for_each(|ship| self.weapons.end_pulse_beams(db, ship.id));
+            // On the way they stop: the places are around a main unit that stands.
+            let ids: Vec<EntityId> = pulse.ships.iter().map(|ship| ship.id).collect();
+            self.leave_groups(&ids);
+            ids.iter().for_each(|&id| self.set_target(id, None));
             pulse.enter(Stage::Gather, now);
         }
         let (Some(unit), Some(target)) = (self.units.get(main).cloned(), self.units.get(pulse.target).filter(|t| alive(t)).cloned()) else { return false };

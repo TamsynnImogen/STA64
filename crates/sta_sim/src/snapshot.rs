@@ -2619,7 +2619,7 @@ impl Sim {
         let (weapons, now) = (&sim.weapons, sim.clock);
         sim.specials.a2.restore_rounds(artillery_rounds, sim.content.as_deref(), now, weapons.last_shot(), |id| weapons.has_shot(id))
             .ok_or_else(|| corrupt("artillery rounds"))?;
-        sim.specials.a2.restore_pulses(bio_pulses, sim.content.as_deref(), &sim.units).ok_or_else(|| corrupt("bio pulses"))?;
+        sim.specials.a2.restore_pulses(bio_pulses, sim.content.as_deref()).ok_or_else(|| corrupt("bio pulses"))?;
         sim.restore_weapons_dropped(weapons_dropped).ok_or_else(|| corrupt("craft with weapons gone down"))?;
         sim.gone_objects = crate::combat::effect_objects::GoneObjects::from_rows(gone_objects, &sim.units)
             .ok_or_else(|| corrupt("gone effect objects"))?;

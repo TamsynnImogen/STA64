@@ -326,3 +326,62 @@ fn a_save_at_any_stage_goes_on_alike() {
     }
     assert_eq!(seen.len(), 5);
 }
+
+/// A ship lost on the way: the others stop, leave their formation move and take new places around the standing main unit.
+#[test]
+fn a_ship_lost_on_the_way_stops_the_group_to_form_again() {
+    let (mut sim, lead, team, prey) = scene(Profile::Sta2Classic, 4, 4000);
+    give(&mut sim, order(&[&[lead], &team[..]].concat(), prey));
+    run_to(&mut sim, 1500, Stage::Close);
+    for _ in 0..30 {
+        sim.step(&[]);
+    }
+    sim.despawn(team[1], None);
+    sim.step(&[]);
+    assert_eq!(stage(&sim), Some(Stage::Gather));
+    assert!(sim.unit(lead).unwrap().target.is_none() && sim.group_of(lead).is_none(), "the main unit stands while the others gather");
+    run_to(&mut sim, 6000, Stage::Fire);
+}
+
+/// A save between a ship's or the target's loss and the next step loads.
+#[test]
+fn a_save_right_after_a_loss_loads() {
+    for lose in 0..3 {
+        let (mut sim, lead, team, prey) = scene(Profile::Sta2Classic, 4, 1500);
+        give(&mut sim, order(&[&[lead], &team[..]].concat(), prey));
+        sim.despawn([lead, team[0], prey][lose], None);
+        let mut loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        for _ in 0..20 {
+            sim.step(&[]);
+            loaded.step(&[]);
+            assert_eq!(loaded.specials.a2.pulses, sim.specials.a2.pulses, "{lose}");
+        }
+        assert_eq!(sim.specials.a2.pulses.len(), usize::from(lose == 1));
+    }
+}
+
+/// The main unit's weapon keeps the rules of any special's order: its first wait, and the targets it may fire at.
+#[test]
+fn a_new_ships_wait_and_a_refused_target_hold_the_order_back() {
+    let change = |edit: &dyn Fn(&mut WeaponDef)| {
+        let base = content(Profile::Sta2Classic);
+        let mut pulse = base.weapon(base.key("pulse").unwrap()).unwrap().clone();
+        edit(&mut pulse);
+        let mut db = ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features()).weapon(pulse);
+        for name in ["other", "charge", "ray"] {
+            db = db.weapon(base.weapon(base.key(name).unwrap()).unwrap().clone());
+        }
+        for name in ["lead", "mate", "prey"] {
+            db = db.unit(base.unit(base.key(name).unwrap()).unwrap().clone());
+        }
+        let mut sim = approach_tests::sim(db.build().unwrap());
+        let lead = put(&mut sim, "lead", P1, v(0, 0));
+        let team: Vec<EntityId> = (0..3).map(|i| put(&mut sim, "mate", P1, v(120 * (i + 1), -60))).collect();
+        let prey = put(&mut sim, "prey", P2, v(0, 800));
+        give(&mut sim, order(&[&[lead], &team[..]].concat(), prey));
+        sim.specials.a2.pulses.len()
+    };
+    assert_eq!(change(&|_| {}), 1);
+    assert_eq!(change(&|w| (w.refire, w.initial_shot_delay_modifier) = (300, Some(Fixed::ONE))), 0, "not yet ready");
+    assert_eq!(change(&|w| w.valid_targets = Some(sta_content::def::Lookup { base: Fixed::ZERO, ..Default::default() })), 0, "no valid target");
+}

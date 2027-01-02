@@ -14,3 +14,4 @@ Armada II, Fleet Operations 3.x and 4, Roots). Armada I has no such weapon.
 | aiming a bio pulse with several ships selected | Armada II family | one order for each slot the ships have the weapon in | one order to all of them | the group is made from the whole selection |
 | bio pulse, several main units ordered | Armada II family | every one fired with the same supporters | the ships are divided into groups, each supporter in one | the same |
 | ships at a bio pulse | Armada II family | kept their alert and autonomy | do not move or use specials of their own accord; red alert once near enough; both come back at the end | the same |
+| bio pulse, what stops it under way | Armada II family | the main unit's weapons going down, a stasis on it or the target, and a target that cloaks or changes sides ended it | none of these does; the target's loss, a lost or captured main unit, and a cloak that switches specials off do | the same |
