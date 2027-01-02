@@ -1910,7 +1910,7 @@ fn rebuild(
             team,
             borg: false,
             sprites: &tables.0,
-            // A unit of the sim keeps its state nodes in the tree: `render::units::show_damage`
+            // A unit of the sim keeps its state parts in the tree: `render::units::show_damage`
             // switches them by the unit's systems and crew, as for a unit drawn by `attach_models`.
             damage,
             normal_maps: true,

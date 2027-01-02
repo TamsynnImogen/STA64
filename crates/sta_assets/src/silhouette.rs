@@ -3,8 +3,8 @@
 //! The same look as the strategic sprite sets baked for FO4 / STA1 / STA2 Classic
 //! (`<model>_sv`): orthographic top view, model `+X` image-right, model `+Z`
 //! (the front) image-up, centred, the larger extent filling the sprite less its
-//! padding. Only what a healthy craft shows counts: the most detailed LOD, no
-//! system, crew or Borg nodes, no meshes under `hardpoints`, no additive glows, shields or sprites.
+//! padding. Only what a healthy craft shows counts: the most detailed LOD, nothing below
+//! a system node or `crew`, no Borg nodes, no meshes under `hardpoints`, no additive glows, shields or sprites.
 
 use crate::model::{Model, NodeKind};
 
@@ -18,7 +18,7 @@ pub struct Silhouette {
 /// Bake `model`'s top view; `None` when it has no solid geometry.
 pub fn bake(model: &Model, size: u32, pad: u32) -> Option<Silhouette> {
     let mut hidden = vec![false; model.nodes.len()];
-    for i in model.coarse_lods().into_iter().chain(model.state_nodes()).chain(model.borg_node()) {
+    for i in model.coarse_lods().into_iter().chain(model.state_parts()).chain(model.borg_node()) {
         hidden[i] = true;
     }
     let shown = |mut i: usize| loop {
@@ -165,16 +165,18 @@ mod tests {
     }
 
     #[test]
-    fn system_crew_borg_and_hardpoint_nodes_do_not_count() {
+    fn what_hangs_below_system_crew_borg_and_hardpoint_nodes_does_not_count() {
         let m = model(vec![
             node("root", None, vec![1, 2, 3, 6], NodeKind::Null),
             node("hull", Some(0), vec![], quad(-1.0, -1.0, 1.0, 1.0, "default")),
             node("damage", Some(0), vec![4, 5], NodeKind::Null),
             node("borg", Some(0), vec![], quad(-50.0, -50.0, 50.0, 50.0, "default")),
-            node("engines", Some(2), vec![], quad(-50.0, -50.0, 50.0, 50.0, "default")),
-            node("crew", Some(2), vec![], quad(-50.0, -50.0, 50.0, 50.0, "default")),
+            node("engines", Some(2), vec![8], NodeKind::Null),
+            node("crew", Some(2), vec![9], NodeKind::Null),
             node("hardpoints", Some(0), vec![7], NodeKind::Null),
             node("hp01", Some(6), vec![], quad(-50.0, -50.0, 50.0, 50.0, "default")),
+            node("flame", Some(4), vec![], quad(-50.0, -50.0, 50.0, 50.0, "default")),
+            node("fire", Some(5), vec![], quad(-50.0, -50.0, 50.0, 50.0, "default")),
         ]);
         let s = bake(&m, 16, 1).unwrap();
         // Only the 2x2 hull: it fills the sprite, so the bounds ignored the big nodes.
@@ -192,6 +194,19 @@ mod tests {
         ]);
         let s = bake(&m, 32, 2).unwrap();
         assert!(at(&s, 16, 6) > 200, "the bow is in the picture");
+    }
+
+    /// A hull part that is itself named after a system is in the picture.
+    #[test]
+    fn a_mesh_named_after_a_system_counts() {
+        for name in ["engines", "target", "shields", "life", "sensors", "crew"] {
+            let m = model(vec![
+                node("root", None, vec![1, 2], NodeKind::Null),
+                node("hull", Some(0), vec![], quad(-10.0, -10.0, 10.0, 0.0, "default")),
+                node(name, Some(0), vec![], quad(-2.0, 0.0, 2.0, 10.0, "default")),
+            ]);
+            assert!(at(&bake(&m, 32, 2).unwrap(), 16, 6) > 200, "{name}");
+        }
     }
 
     #[test]

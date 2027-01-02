@@ -1,4 +1,4 @@
-//! The nodes of a craft's model that follow its state: the system nodes, the parts under `crew`, and `lights`.
+//! The nodes of a craft's model that follow its state: the parts under the system nodes and `crew`, and `lights`.
 //!
 //! [`mark`] finds them once, when the model is built, and leaves a [`StateNode`] on each; [`show_damage`] sets their
 //! visibility when the unit's [`SystemsOff`] or [`CrewState`] changes. Rules and grades: [`StateNode`].
@@ -14,12 +14,13 @@ use crate::render::model_scene::SpawnStats;
 
 /// What a node of a craft's model shows by. A node with a hidden node above it is hidden with it.
 ///
-/// The `damage` node the system nodes and `crew` usually sit in is none: what hangs directly under it is
+/// The `damage` node that the system nodes and `crew` usually sit in is none: what hangs directly under it is
 /// always drawn (measured in Armada II, Fleet Operations 4 and Roots; Armada I read from the executable, static).
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StateNode {
-    /// A system node (`engines`, `target` for weapons, `shields`, `life`, `sensors`), by its bit in [`SystemsOff`]:
-    /// shows its children while that system is offline, whatever the hull. Grade: measured on a ship for all five in
+    /// A part directly below a system node (`engines`, `target` for weapons, `shields`, `life`, `sensors`), by the
+    /// system's bit in [`SystemsOff`]: shows while that system is offline, whatever the hull. The system node itself has
+    /// no switch ([`Model::system_nodes`]): a hull part of that name is always drawn. Grade: measured on a ship for all five in
     /// Armada II, for engines and weapons in Fleet Operations 4 and for engines in Roots, all five on a derelict in
     /// Armada I and Fleet Operations 4; the rest read from the executables, static.
     System(u8),
@@ -133,11 +134,11 @@ fn crew_parts(profile: Profile, model: &Model) -> Vec<(usize, u8)> {
 /// building's reveal; `lights` starts shown and does.
 pub fn mark(commands: &mut Commands, profile: Profile, model: &Model, spawned: &SpawnStats) {
     let entity = |node: usize| spawned.nodes.get(node).copied().flatten();
-    for (e, bit) in model.state_nodes().into_iter().filter_map(|n| Some((entity(n)?, node_system(&model.nodes[n].name)?))) {
-        commands.entity(e).insert(StateNode::System(bit));
-    }
-    if let Some(crew) = model.crew_node().and_then(entity) {
-        commands.entity(crew).insert(Visibility::Inherited);
+    for node in model.system_nodes() {
+        let Some(bit) = node_system(&model.nodes[node].name) else { continue };
+        for part in model.nodes[node].children.iter().filter_map(|&n| entity(n)) {
+            commands.entity(part).insert(StateNode::System(bit));
+        }
     }
     for (e, part) in crew_parts(profile, model).into_iter().filter_map(|(n, part)| Some((entity(n)?, part))) {
         commands.entity(e).insert((StateNode::CrewPart(part), Visibility::Hidden)).remove::<ConstructionDecor>();

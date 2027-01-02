@@ -284,16 +284,16 @@ pub struct SpawnCtx<'a, 'w, 's> {
     pub diffuse_tint: bool,
 }
 
-/// What a spawned SOD model does with its `damage` group and with the nodes a craft's state switches
-/// ([`Model::state_nodes`]). Nothing under a `hardpoints` node is ever drawn.
+/// What a spawned SOD model does with its `damage` group and with the parts a craft's state switches
+/// ([`Model::state_parts`]). Nothing under a `hardpoints` node is ever drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DamageNodes {
     /// Not a craft (an effect, a rock, a placement ghost, another craft's picture on a projection):
-    /// the group and the state nodes are left out. Read from the executables, static.
+    /// the group and the state parts are left out. Read from the executables, static.
     LeftOut,
-    /// A picture of a healthy craft: what hangs directly under `damage` is drawn, the state nodes are left out.
+    /// A picture of a healthy craft: what hangs directly under `damage` is drawn, the state parts are left out.
     Whole,
-    /// A craft of the sim: as `Whole`, with the state nodes in the tree, hidden until
+    /// A craft of the sim: as `Whole`, with the state parts in the tree, hidden until
     /// `units::show_damage` shows the ones its state calls for.
     Live,
     /// Everything shown at once (the viewer's damage switch).
@@ -367,7 +367,7 @@ fn spawn_impl(
     let legacy = model.format != sta_assets::model::SourceFormat::Gltf;
     let mut hidden: HashSet<usize> = if legacy { model.coarse_lods().into_iter().collect() } else { HashSet::new() };
     if matches!(ctx.damage, DamageNodes::LeftOut | DamageNodes::Whole) {
-        hidden.extend(model.state_nodes());
+        hidden.extend(model.state_parts());
     }
     if ctx.damage == DamageNodes::LeftOut {
         hidden.extend(model.damage_group());
@@ -375,9 +375,9 @@ fn spawn_impl(
     if legacy && !ctx.borg {
         hidden.extend(model.borg_node());
     }
-    // State nodes kept in the tree start hidden: `units::show_damage` shows the ones the unit's
+    // State parts kept in the tree start hidden: `units::show_damage` shows the ones the unit's
     // systems call for, so none (nor its emitters) shows for a frame before the state arrives.
-    let start_hidden: HashSet<usize> = if ctx.damage == DamageNodes::Live { model.state_nodes().into_iter().collect() } else { HashSet::new() };
+    let start_hidden: HashSet<usize> = if ctx.damage == DamageNodes::Live { model.state_parts().into_iter().collect() } else { HashSet::new() };
     let mut visible_nodes = HashSet::new();
     let mut visible_stack: Vec<usize> = model.roots().collect();
     while let Some(index) = visible_stack.pop() {
@@ -387,9 +387,9 @@ fn spawn_impl(
         visible_nodes.insert(index);
         visible_stack.extend(model.nodes[index].children.iter().copied());
     }
-    // The state nodes stay hidden through construction and are not part of the reveal; what hangs
-    // directly under `damage` is. Nothing under `hardpoints` is drawn.
-    let mut state_stack = model.state_nodes();
+    // The state parts stay hidden through construction and are not part of the reveal; what hangs
+    // directly under `damage`, and a system node that is itself a mesh, is. Nothing under `hardpoints` is drawn.
+    let mut state_stack = model.state_parts();
     while let Some(index) = state_stack.pop() {
         visible_nodes.remove(&index);
         state_stack.extend(model.nodes[index].children.iter().copied());
@@ -1981,11 +1981,11 @@ mod tests {
         assert!(!nimbus.on, "hidden until the Stock look turns it on");
     }
 
-    /// A live craft's model keeps its state nodes in the tree hidden, so none shows (nor its emitters)
+    /// A live craft's model keeps its state parts in the tree hidden, so none shows (nor its emitters)
     /// before `units::show_damage` has the unit's state; a picture of a craft leaves them out, and what is
-    /// no craft the `damage` group too. Authored data, no install.
+    /// no craft the `damage` group too. The system node itself is drawn in every case. Authored data, no install.
     #[test]
-    fn state_nodes_start_hidden_on_a_live_craft_and_are_left_out_of_a_picture() {
+    fn state_parts_start_hidden_on_a_live_craft_and_are_left_out_of_a_picture() {
         use bevy::ecs::world::CommandQueue;
         use bevy::image::CompressedImageFormats;
         let node = |name: &str| sta_assets::model::Node {
@@ -2001,11 +2001,16 @@ mod tests {
                 flags: 0,
             }),
         };
+        let mut nodes: Vec<_> = ["hull", "damage", "engines", "life", "flame", "vent"].map(node).into();
+        for (child, parent) in [(4, 2), (5, 3)] {
+            nodes[child].parent = Some(parent);
+            nodes[parent].children.push(child);
+        }
         let model = Model {
             format: sta_assets::model::SourceFormat::Sod,
             version: 1.8,
             materials: vec![sta_assets::model::LightingMaterial { name: "plain".into(), ambient: [0.5; 3], diffuse: [0.3; 3], specular: [0.0; 3], power: 1.0, model: 1, self_illuminating: false }],
-            nodes: vec![node("hull"), node("damage"), node("engines"), node("life")],
+            nodes,
             channels: vec![],
             flipbooks: vec![],
             warnings: vec![],
@@ -2050,6 +2055,9 @@ mod tests {
                 DamageNodes::All => Some(&Visibility::Inherited),
             };
             for n in ["engines", "life"] {
+                assert_eq!(seen.get(n), Some(&Visibility::Inherited), "{damage:?}: {n} itself");
+            }
+            for n in ["flame", "vent"] {
                 assert_eq!(seen.get(n), state, "{damage:?}: {n}");
             }
         }

@@ -205,27 +205,30 @@ impl Model {
         own + self.nodes[node].children.iter().map(|&c| self.face_count(c)).sum::<usize>()
     }
 
-    /// The last node of that name in the file: the one the original games find for the nodes a craft's state
-    /// switches. `lights` and `damage` are looked up in the model's node list, which is searched newest first
-    /// (read from the executables, static); for `crew`, `borg` and the system nodes the games search from the
-    /// root, newest child first, which is the same node unless a model has two of the name (an accepted
-    /// difference, docs/DIFFERENCES.md).
+    /// The last node of that name in the file, wherever it hangs and whether or not it draws something: the one the
+    /// original games find for the nodes a craft's state switches. They look each name up in the model's node list,
+    /// newest first (`sensors` measured in Roots; the other names and games read from the executables, static).
     fn last_named(&self, name: &str) -> Option<usize> {
         self.nodes.iter().rposition(|n| n.name.eq_ignore_ascii_case(name))
     }
 
-    /// The nodes a craft's state switches, all hidden on a healthy one: the last node
-    /// named after each system (`shields`, `engines`, `target` for weapons, `sensors`,
-    /// `life`) and `crew`. The group they usually sit in is [`Self::damage_group`].
-    pub fn state_nodes(&self) -> Vec<usize> {
+    /// The last node named after each system: `shields`, `engines`, `target` (weapons), `sensors` and `life`. The
+    /// node itself is an ordinary part of the craft, drawn at all times if it is a mesh; only what hangs below it
+    /// follows the system (measured in Roots for `engines` and `shields` under the root and under `damage`, and for
+    /// `sensors`; the other systems and games read from the executables, static). Usually they sit in [`Self::damage_group`].
+    pub fn system_nodes(&self) -> Vec<usize> {
         if self.format == SourceFormat::Gltf { return Vec::new(); }
-        ["shields", "engines", "target", "sensors", "life", "crew"]
-            .iter()
-            .filter_map(|want| self.last_named(want))
-            .collect()
+        ["shields", "engines", "target", "sensors", "life"].iter().filter_map(|want| self.last_named(want)).collect()
     }
 
-    /// The `crew` node: the parts under it show one by one as the craft loses crew.
+    /// The parts a craft's state switches, all hidden with everything below them on a healthy craft: the children of
+    /// each of the [`Self::system_nodes`] and of [`Self::crew_node`].
+    pub fn state_parts(&self) -> Vec<usize> {
+        self.system_nodes().into_iter().chain(self.crew_node()).flat_map(|n| self.nodes[n].children.iter().copied()).collect()
+    }
+
+    /// The `crew` node: the parts under it show one by one as the craft loses crew. The node itself is drawn at all
+    /// times, except in Armada I, which counts it as the first part.
     pub fn crew_node(&self) -> Option<usize> {
         if self.format == SourceFormat::Gltf { return None; }
         self.last_named("crew")
@@ -260,7 +263,7 @@ impl Model {
     }
 
     /// The node of the craft's running lights, hidden with all below it on a derelict: `lights`, or `light` in a file
-    /// without one. Not among the [`Self::state_nodes`]: a healthy craft shows it, as do its pictures and its build-up.
+    /// without one. Not among the [`Self::state_parts`]: a healthy craft shows it, as do its pictures and its build-up.
     pub fn lights_node(&self) -> Option<usize> {
         if self.format == SourceFormat::Gltf { return None; }
         ["lights", "light"].iter().find_map(|want| self.last_named(want))
@@ -268,7 +271,7 @@ impl Model {
 
     /// The `damage` node. What hangs directly under it is always drawn on a craft, whatever its
     /// hull and systems (measured in Armada II, Fleet Operations 4 and Roots); only the
-    /// [`Self::state_nodes`] and the `borg` node inside it have a switch of their own.
+    /// [`Self::state_parts`] and the `borg` node inside it have a switch of their own.
     pub fn damage_group(&self) -> Option<usize> {
         if self.format == SourceFormat::Gltf { return None; }
         self.last_named("damage")
@@ -555,7 +558,22 @@ mod tests {
         assert_eq!(model.damage_group(), Some(11));
         assert_eq!(model.borg_node(), Some(12));
         assert_eq!(model.crew_node(), Some(13));
-        assert_eq!(model.state_nodes(), [14, 15, 16, 17, 18, 13]);
+        assert_eq!(model.system_nodes(), [14, 15, 16, 17, 18]);
+        assert!(model.state_parts().is_empty(), "nothing hangs below them");
+    }
+
+    /// What follows a craft's state hangs below a system node or `crew`; the node itself does not. Invented model.
+    #[test]
+    fn the_state_parts_are_the_children_of_the_switched_nodes() {
+        let tree = [("root", None), ("engines", Some(0)), ("flame", Some(1)), ("spark", Some(2)), ("damage", Some(0)), ("life", Some(4)), ("crew", Some(4)), ("fire", Some(6)), ("vent", Some(5)), ("lights", Some(0)), ("lamp", Some(9))];
+        let mut nodes: Vec<Node> = tree.iter().map(|&(name, parent)| Node { name: name.into(), parent, children: vec![], transform: Matrix34::IDENTITY, kind: NodeKind::Null }).collect();
+        for (i, &(_, parent)) in tree.iter().enumerate() {
+            if let Some(p) = parent { nodes[p].children.push(i); }
+        }
+        let sod = Model { format: SourceFormat::Sod, version: 1.93, materials: vec![], nodes, channels: vec![], flipbooks: vec![], warnings: vec![], pbr: None };
+        assert_eq!(sod.state_parts().into_iter().map(|n| sod.nodes[n].name.as_str()).collect::<Vec<_>>(), ["flame", "vent", "fire"]);
+        let gltf = Model { format: SourceFormat::Gltf, ..sod };
+        assert!(gltf.state_parts().is_empty());
     }
 
     fn glow_model(format: SourceFormat, flags: u32, lit: &[bool]) -> (Model, Mesh) {

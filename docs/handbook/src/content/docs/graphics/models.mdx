@@ -302,6 +302,14 @@ root
     hp01            a position; a mesh under it is not drawn
 ```
 
+These names switch what hangs **below** the node, not the node itself. A mesh that
+is itself called `engines`, `target`, `shields`, `life` or `sensors` is a part of the
+hull like any other, under `damage` or anywhere else in the model, and is always
+drawn. The same goes for a mesh called `crew`, except in Armada I, where it counts
+as the first part (see below). Still, give hull parts other names: what hangs below
+such a mesh follows the system, and it takes the place of an earlier node of that
+name in the file.
+
 So use `damage` only as the group for the system nodes, and do not expect a part
 placed directly under it to wait for damage: put it under a system node for that.
 
@@ -342,15 +350,18 @@ Leave such a node out of the model, or give the system hit points, if you do not
 want that. In Armada I and STA64's own profile such a system does not count as off.
 
 While a ship or station is being built, parts directly under `damage` appear with
-the rest of the hull, and so do meshes under `lights`; its sprites come with the
-finished building. The system nodes and crew parts stay hidden. A placement ghost and a
+the rest of the hull, and so do meshes under `lights` and a mesh that is itself a
+system node; its sprites come with the finished building. The parts below system nodes
+and the crew parts stay hidden. A placement ghost and a
 holographic disguise leave the whole `damage` group out.
 
 How sure this is: the `damage` and `hardpoints` rows and a station without engine
 and weapon hit points were measured in Armada II, Fleet Operations 4 and Roots. The
 system nodes were measured on a ship for all five systems in Armada II, for engines
 and weapons in Fleet Operations 4 and for engines in Roots, and for all five on a
-derelict in Armada I and Fleet Operations 4. `lights` and the crew parts, side by
+derelict in Armada I and Fleet Operations 4. That a mesh of such a name is always
+drawn was measured in Roots for `engines`, `shields`, `sensors` and `crew`, for `engines`
+with the engines off too. `lights` and the crew parts, side by
 side and in a chain, were measured in Fleet Operations 4, a chain also in Armada I;
 the mixed order, a `crewYellowStatus` of 0 and the two exceptions are read from the
 Armada II executable. The rest, and Fleet Operations 3, is read from the executables or
