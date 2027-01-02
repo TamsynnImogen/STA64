@@ -259,6 +259,7 @@ impl Plugin for HudPlugin {
             .init_resource::<crate::shared::selection::HoveredUnit>()
             .init_resource::<crate::shared::selection::HoveredNebula>()
             .init_resource::<stock::StockState>()
+            .init_resource::<stock::avatar_box::Avatar>()
             .init_resource::<crate::input::input_map::SpecialControls>()
             .init_resource::<crate::input::input_map::OrderControls>()
             .init_resource::<crate::input::input_map::StopControls>()
@@ -313,7 +314,7 @@ impl Plugin for HudPlugin {
                     refresh,
                     (
                         status::sync,
-                        stock::refresh,
+                        (stock::refresh, stock::avatar_box::update).chain(),
                         stock::update_values,
                         stock::update_selection_readouts,
                         stock::update_race_icon,

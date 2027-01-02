@@ -3,6 +3,8 @@ title: Units, overrides and craft names
 description: Base definitions, one-value overrides and craft names.
 status: works
 sources:
+  - crates/sta64_render/src/render/stock/select_highlight.rs
+  - crates/sta64_render/src/render/cull.rs
   - crates/sta64_render/src/render/units/swarm.rs
   - crates/sta64_render/src/render/units/swarm/motion.rs
   - crates/sta_odf/src/lib.rs
@@ -371,3 +373,17 @@ the same `southBuffer` rule. No other game reads `southBuffer` for this; on a
 station it still widens the placement box (see
 [map objects](../map-objects/)).
 
+## Lighting up a selected unit
+
+In the Fleet Operations profiles and Roots a class with `selectHighlight = 1` lights up
+while one of the local player's own units of it is selected or under the pointer. The
+owner's team colour stands in for the map's ambient light on the model, stronger when the
+unit is selected. Parts that take no ambient light, such as unlit and bump-mapped ones, do
+not change. The key is off by default.
+
+## Drawn at any distance
+
+In Fleet Operations 4 and Roots a class with `renderIgnoreCameraDistance = 1` keeps its
+model at any distance from the camera: the culling distance (`cfgOBJECT_CULLING_DISTANCE`
+in `ART_CFG.h`) does not apply to it, and STA64 does not replace it with its map symbol
+while zoomed out. Objects the player cannot see stay hidden.

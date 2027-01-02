@@ -32,8 +32,8 @@ fn level_grey(level: f32) -> f32 {
 
 /// The tiles' colours: columns ordinary, team, flat, flat team, bump-mapped, bump-mapped
 /// team, bump-mapped flat and the levels; the upper row faces the light, the lower
-/// one faces away. `None` without a hardware adapter.
-fn tiles(profile: Profile) -> Option<Vec<[u8; 3]>> {
+/// one faces away. All belong to one unit, with `highlight` if it has one. `None` without a hardware adapter.
+fn tiles(profile: Profile, highlight: Option<Vec3>) -> Option<Vec<[u8; 3]>> {
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -43,6 +43,7 @@ fn tiles(profile: Profile) -> Option<Vec<[u8; 3]>> {
             .disable::<bevy::log::LogPlugin>(),
     );
     app.add_plugins(HullPlugin);
+    app.add_systems(Update, fade::apply.after(HullApply));
     app.finish();
     app.cleanup();
     app.insert_resource(crate::render::profile::RenderProfile::Stock);
@@ -90,6 +91,10 @@ fn tiles(profile: Profile) -> Option<Vec<[u8; 3]>> {
         })
         .collect();
     let levels = app.world_mut().resource_mut::<Assets<Image>>().add(crate::render::textures::upload(&levels, false));
+    let unit = app.world_mut().spawn((Transform::default(), Visibility::default())).id();
+    if let Some(colour) = highlight {
+        app.world_mut().entity_mut(unit).insert(crate::render::stock::select_highlight::HullHighlight(colour));
+    }
     for (row, normal) in [Vec3::Z, Vec3::NEG_Z].into_iter().enumerate() {
         let mesh = Mesh::from(Rectangle::new(1.0, 1.0)).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![normal.to_array(); 4]);
         let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh);
@@ -102,7 +107,7 @@ fn tiles(profile: Profile) -> Option<Vec<[u8; 3]>> {
             };
             let source = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(source);
             let at = Transform::from_xyz(column as f32 + 0.5 - TILES as f32 / 2.0, 0.5 - row as f32, 0.0);
-            app.world_mut().spawn((Mesh3d(mesh.clone()), MeshMaterial3d(source), part, at));
+            app.world_mut().spawn((Mesh3d(mesh.clone()), MeshMaterial3d(source), part, at, ChildOf(unit)));
         }
     }
     for _ in 0..12 {
@@ -130,7 +135,7 @@ fn tiles(profile: Profile) -> Option<Vec<[u8; 3]>> {
     let frame = out.lock().unwrap().clone().expect("a capture").try_into_dynamic().unwrap().to_rgb8();
     if let Ok(dir) = std::env::var("STA64_GPU_OUT") {
         let _ = std::fs::create_dir_all(&dir);
-        let _ = frame.save(format!("{dir}/ambient-{profile:?}.png"));
+        let _ = frame.save(format!("{dir}/ambient-{profile:?}{}.png", if highlight.is_some() { "-highlight" } else { "" }));
     }
     let centre = |i: u32| i * TILE + TILE / 2;
     Some((0..2).flat_map(|row| (0..TILES).map(move |column| (column, row))).map(|(x, y)| frame.get_pixel(centre(x), centre(y)).0).collect())
@@ -143,24 +148,27 @@ fn hulls_add_the_ambient_colours_and_a_team_face_takes_the_scenes_alone() {
         return;
     }
     let _serial = sta_testkit::gpu_serial();
-    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::FleetOps4] {
-        let Some(got) = tiles(profile) else {
+    // A selection highlight stands in for the scene's ambient colour, and for nothing else.
+    let highlight = Vec3::new(0.05, 0.25, 0.3);
+    for (profile, highlight) in [(Profile::Sta1Classic, None), (Profile::Sta2Classic, None), (Profile::FleetOps4, None), (Profile::Fo4, Some(highlight))] {
+        let scene = highlight.unwrap_or(SCENE);
+        let Some(got) = tiles(profile, highlight) else {
             eprintln!("SKIP: no hardware render adapter available");
             return;
         };
-        let ordinary = SCENE + AMBIENT;
+        let ordinary = scene + AMBIENT;
         // Armada I has no bump-map rules: its bump-mapped tiles are ordinary, team and flat ones.
         let (lit, unlit) = if profile == Profile::Sta1Classic {
-            ([ordinary + DIFFUSE * LIGHT, SCENE + TEAM * LIGHT, DIFFUSE], [ordinary, SCENE, DIFFUSE])
+            ([ordinary + DIFFUSE * LIGHT, scene + TEAM * LIGHT, DIFFUSE], [ordinary, scene, DIFFUSE])
         } else {
             ([DIFFUSE * LIGHT; 3], [Vec3::ZERO; 3])
         };
         // The Fleet Operations hook reads the texture 1.1 levels sharper. The texture's numbers are linear light.
-        let level = if profile == Profile::FleetOps4 { 0.9 } else { 2.0 };
+        let level = if matches!(profile, Profile::FleetOps4 | Profile::Fo4) { 0.9 } else { 2.0 };
         let grey = Vec3::splat(Color::linear_rgb(level_grey(level), 0.0, 0.0).to_srgba().red);
         let want = [
-            ordinary + DIFFUSE * LIGHT, SCENE + TEAM * LIGHT, DIFFUSE, TEAM, lit[0], lit[1], lit[2], grey,
-            ordinary, SCENE, DIFFUSE, TEAM, unlit[0], unlit[1], unlit[2], grey,
+            ordinary + DIFFUSE * LIGHT, scene + TEAM * LIGHT, DIFFUSE, TEAM, lit[0], lit[1], lit[2], grey,
+            ordinary, scene, DIFFUSE, TEAM, unlit[0], unlit[1], unlit[2], grey,
         ];
         let names = ["ordinary", "team", "flat", "flat team", "bump-mapped", "bump-mapped team", "bump-mapped flat", "levels"];
         for (i, (got, want)) in got.iter().zip(want).enumerate() {

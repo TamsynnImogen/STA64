@@ -6,7 +6,7 @@ kind = "sprite"
 purpose = "Sprite shown in the avatar box GUI once the craft has appeared"
 
 [support]
-status = "no"
-note = "Read by the Fleet Operations hooks only. Not read by STA64."
+status = "yes"
+note = "The Fleet Operations hooks (static): the first craft or station of the local player whose class has an `avatarBoxIcon` (inherited) sets the player's avatar for the match; later ones do not replace it and it stays when the craft is lost. The box draws that sprite at the layout's `avatarBoxIconArea` within `avatarBoxPanelArea`; a sprite no table defines draws nothing. STA64 does the same (ui/hud/stock/avatar_box.rs). A loaded match chooses the avatar again from the craft still there, where the original saves it (docs/todo/fix-roots-interface-keys.md)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

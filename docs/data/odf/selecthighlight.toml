@@ -6,7 +6,7 @@ kind = "bool"
 purpose = "Selection highlight flag (description absent in the guide)"
 
 [support]
-status = "no"
-note = "Read by the Fleet Operations hooks only. Not read by STA64."
+status = "yes"
+note = "The Fleet Operations hooks (static): while the local player has an own object of such a class selected, or only under the pointer, its team colour (a stronger share when selected) stands in for the scene's ambient light on its model; default off. Unlit and bump-mapped parts take no ambient light, so they do not change. STA64 does the same (render/stock/select_highlight.rs). Fleet Operations 3.x does not take the parent class's value, 4 and Roots do; STA64 has no parent class apart from `#include`, so it reads the same. How the hooks' picture looks is not measured."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -6,5 +6,7 @@ kind = "string"
 purpose = "Per-resource verbose tooltip (key or literal), ten resource prefixes"
 
 [support]
-status = "partial"
+status = "no"
+note = "A2FOExtensions resource extension: a race ODF's own verbose tooltip for a resource (prefixes such as crew, dilithium, latinum, metal, biomatter). None of the games reads it: the executables and the hooks have no such names (static). Only the officer readout has such keys of the games' own (`officerRes`, `officerTooltip`, `officerVerboseTooltip`), with entries of their own. STA64 does not read it."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -18,6 +18,7 @@ pub(super) use info::update_backdrop_fallback;
 pub(super) use info::tint_ammunition;
 pub(super) use info::{magazine_caption, NO_RESOURCE, resource_colour, text as info_text};
 mod weapon_icons;
+pub(super) mod avatar_box;
 mod effect_bar;
 pub(super) use effect_bar::update as update_effect_bar;
 pub(super) use effect_bar::update_visibility as update_effect_bar_visibility;
