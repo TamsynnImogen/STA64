@@ -21,11 +21,12 @@
 //!   [`RegionKind::Nebula`] region (sphere of `effectRadius`), `background_obj`
 //!   named `map_planet*` a [`SceneryPlanet`] (its `radius` is the ODF's
 //!   `ScaleSOD`, a factor the renderer multiplies by the model's own radius),
-//!   a hidden `background_obj` named `*light*` a [`SceneryLight`]
+//!   the hidden `background_obj` named `dlight` a [`SceneryLight`]
 //!   (directional: `pos` is 30000 units back along the marker's front axis).
 //!   Other `background_obj` props (ice dust, wrecks) and unknown ODFs are
-//!   counted in [`Counts`] and named in the warnings, not carried:
-//!   [`Scenery`] has no place for props yet. A wormhole (`wormhole_obj`) whose
+//!   counted in [`Counts`] and named in the warnings, not carried: the
+//!   simulation has no use for props, and the client's map view draws them
+//!   from the BZN's own objects (`sta64::map`). A wormhole (`wormhole_obj`) whose
 //!   ODF the database defines (an ODF with a `unitName`) is a [`MapObject`] (LUA-24),
 //!   always neutral; its name buffer, when the map gives one, is a [`WormholeName`].
 //! - **Starts.** A multiplayer map (`mission_type` starting `mp`) has its
@@ -412,6 +413,12 @@ pub struct SceneryPlanet {
     pub radius: f32,
 }
 
+/// Whether an object of this ODF name is a light of the map: the engines make one for this name only (read from the
+/// Armada II executable, static; the only such object the Armada I maps hold, read from data).
+pub fn is_map_light(odf: &str) -> bool {
+    odf.eq_ignore_ascii_case("dlight")
+}
+
 /// A map light.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SceneryLight {
@@ -438,7 +445,7 @@ pub struct Counts {
     pub planets: usize,
     /// Became a [`SceneryLight`].
     pub lights: usize,
-    /// Background props: not carried (see the module docs).
+    /// Background props: not carried, drawn from the BZN (see the module docs).
     pub props: usize,
     /// Not carried: ODF unknown, or a class with no place in [`MapDef`].
     pub skipped: usize,
@@ -726,12 +733,12 @@ impl MapDef {
                         let radius = odf.f32("ScaleSOD").filter(|s| *s > 0.0).unwrap_or(1.0);
                         map.scenery.planets.push(SceneryPlanet { odf: o.odf.clone(), pos: [t[9], t[10], t[11]], radius });
                         counts.planets += 1;
-                    } else if name.contains("light") && odf.i64("hidden").unwrap_or(0) != 0 {
+                    } else if is_map_light(&name) && odf.i64("hidden").unwrap_or(0) != 0 {
                         let back = |v: f32| if v.is_finite() { -v * 30000.0 } else { 0.0 };
                         map.scenery.lights.push(SceneryLight { pos: [back(t[6]), back(t[7]), back(t[8])], colour: o.light_colour.unwrap_or([1.0; 3]) });
                         counts.lights += 1;
                     } else {
-                        skip("background prop; not carried (Scenery has no props)", &mut counts.props);
+                        skip("background prop; only the map view draws it, the simulation does not carry it", &mut counts.props);
                     }
                 }
                 _ if key.is_some() => {
@@ -1388,6 +1395,11 @@ mod tests {
         assert_eq!(m.scenery.ambient, [0.25, 0.5, 1.0]);
         assert_eq!(m.scenery.planets, [SceneryPlanet { odf: "map_planet_x".into(), pos: [20000.0, -3000.0, 15000.0], radius: 0.6 }]);
         assert_eq!(m.scenery.lights, [SceneryLight { pos: [0.0, 30000.0, 0.0], colour: [1.0; 3] }]);
+        // A stored colour is the light's.
+        let mut bzn = sample();
+        bzn.objects.iter_mut().find(|o| o.odf == "dlight").unwrap().light_colour = Some([0.5, 0.25, 0.0]);
+        assert_eq!(MapDef::convert_bzn(&bzn, &db, &mut lookup(ODFS)).map.scenery.lights[0].colour, [0.5, 0.25, 0.0]);
+        assert!(is_map_light("DLight") && !is_map_light("zz_lightship"));
         // The props, the wormhole and the unknown ODF are named.
         let notes: Vec<String> = c.warnings.iter().map(|w| w.to_string()).collect();
         assert_eq!(notes.len(), 3, "{notes:?}");

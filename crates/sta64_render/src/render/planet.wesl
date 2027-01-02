@@ -29,13 +29,14 @@ struct PlanetParams {
     surf_cloud: vec4<f32>,    // rgb: the clouds' colour; a: their opacity
     surf_drift: vec4<f32>,    // cos, sin of the drift; the shadow's strength; its reach
     surf_misc: vec4<f32>,     // x: the relief's strength; y: 1 with clouds
-    tint_shift: vec4<f32>,    // Stock: the cloud shell's light times (1 + rgb), the race tint less white
+    tint_shift: vec4<f32>,    // Stock: the cloud shell's material colour is (1 + rgb), the race tint less white
     ground_maps: vec4<f32>,   // bump, light, emission, specular
     ground_glow: vec4<f32>,   // x: 1 when the ground texture's alpha is self-lit (STA64_groundAlphaGlow)
     rot0: vec4<f32>,          // the body's rotation: columns taking its own frame to the world (all zero: none)
     rot1: vec4<f32>,
     rot2: vec4<f32>,
-    extra_dvec: array<vec4<f32>, 14>, // the rest of the Armada I Stock map lights
+    stock: vec4<f32>,         // Stock: rgb the map's ambient; w the material's share of the lights
+    extra_dvec: array<vec4<f32>, 14>, // the rest of the map's lights (Stock look)
     extra_dcol: array<vec4<f32>, 14>,
 };
 
@@ -374,33 +375,29 @@ fn city(i: FragIn) -> vec4<f32> {
     return vec4<f32>(max(c, vec3<f32>(0.0)) * p.shine.w, a);
 }
 
-fn stock_light(n: vec3<f32>) -> vec3<f32> {
-    return min(stock_light_sum(n), vec3<f32>(1.0));
-}
-
-// The sum of the lights before the clamp: the engine scales a material's colours (the cloud shell's tint) before the
-// lit colour is clamped.
-fn stock_light_sum(n: vec3<f32>) -> vec3<f32> {
-    var l = vec3<f32>(p.base.w) + p.dcol0.rgb * max(dot(n, p.dvec0.xyz), 0.0) + p.dcol1.rgb * max(dot(n, p.dvec1.xyz), 0.0);
+// The lit colour of a layer: the map's ambient, and the layer's material (`tint` times its shares) under the lights,
+// clamped as the last step.
+fn stock_light(n: vec3<f32>, tint: vec3<f32>) -> vec3<f32> {
+    var l = p.dcol0.rgb * max(dot(n, p.dvec0.xyz), 0.0) + p.dcol1.rgb * max(dot(n, p.dvec1.xyz), 0.0);
     let count = i32(p.dvec1.w);
     for (var j = 0; j < count; j++) {
         l += p.extra_dcol[j].rgb * max(dot(n, p.extra_dvec[j].xyz), 0.0);
     }
-    return l;
+    return min(p.stock.rgb + tint * (vec3<f32>(p.base.w) + p.stock.w * l), vec3<f32>(1.0));
 }
 
 // The cities under the Stock look: the development texture times the alloc picture (colour and
 // alpha, the engine's stage 1 MODULATE), lit as the ground is and blended over it.
 fn stock_city(i: FragIn) -> vec4<f32> {
     let n = normalize(i.world_position.xyz - p.centre.xyz);
-    let l = stock_light(n);
+    let l = stock_light(n, vec3<f32>(1.0));
     let t = textureSample(tex, tex_sampler, i.uv) * textureSample(city_alloc, city_alloc_sampler, i.uv);
     let shown = pow(max(t.rgb, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2)) * l;
     return vec4<f32>(pow(shown, vec3<f32>(2.2)) * p.shine.w, t.a);
 }
 
-// The Stock look: the engine's fixed pipeline. The texel times the sum of the lights (each at
-// its colour, equal weight, plus the constant term), both in display space, clamped to 1.
+// The Stock look: the engine's fixed pipeline. The texel times the lit colour of the layer's
+// material (`stock_light`), both in display space, clamped to 1.
 // mode.z says which mesh this is: 0 ground, 1 cloud shell, 2 halo (nothing drawn).
 fn stock(i: FragIn) -> vec4<f32> {
     if p.mode.z > 2.5 {
@@ -414,7 +411,7 @@ fn stock(i: FragIn) -> vec4<f32> {
         discard;
     }
     let n = ground_normal(i);
-    let l = min(stock_light_sum(n) * (vec3<f32>(1.0) + p.tint_shift.rgb), vec3<f32>(1.0));
+    let l = stock_light(n, vec3<f32>(1.0) + p.tint_shift.rgb);
     let t = textureSample(tex, tex_sampler, i.uv);
     let shown = pow(max(t.rgb, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2)) * l;
     if p.mode.z < 0.5 && (any(p.ground_maps > vec4<f32>(0.5)) || p.ground_glow.x > 0.5) {

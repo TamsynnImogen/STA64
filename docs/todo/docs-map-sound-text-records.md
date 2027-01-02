@@ -9,7 +9,6 @@ In the order a player notices them.
 - [ ] [A2 FO3 FO4 Roots] The reasons a lobby refuses a start (`LFR`), why a player left (`DEPARTURE`) and the sync and multiplayer save messages (`MULTIPLAYER`) are STA64's own texts instead of those of the string table; of the `MP` family only a part is used.
 - [ ] [A2 FO3 FO4 Roots] The minimap colour of a team (`MapColor`), the starting crew capacity, the map's officer limit (missions only) and the name and race of a computer team in a mission are not read.
 - [ ] [FO3 FO4 Roots] The time the defenders hold out in Assault (`MPDDefTime`) is applied for stock Armada II only.
-- [ ] [A2 FO3 FO4 Roots] Map lights of binary maps are white: the maps store a light colour after the light's transform, and `parse_binary` in `crates/sta_bzn/src/lib.rs` does not read it (`docs/data/maps/object.lightcolorred.toml`).
 - [ ] [FO3 FO4] The few maps saved as text load without their paths, team table and object names (`parse_text`).
 - [ ] [A1 FO3 FO4 Roots] STA64 shows tooltips on the resource readouts in every game. Compare them with the originals; the Fleet Operations hooks change them.
 - [ ] Compare on the originals: which volume setting the button sounds and the effects follow, the limit on simultaneous sounds, the distance fade of the Fleet Operations sound system, and what Armada I does with a missing or repeated text key.

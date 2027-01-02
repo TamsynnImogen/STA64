@@ -198,7 +198,9 @@ fn placement(recs: &[Rec<'_>]) -> bool {
 }
 
 /// The per-object colour of a light (class `DLight`): the three floats the native
-/// class payload opens with, right after the placement prefix (CON-41).
+/// class payload opens with, right after the placement prefix (CON-41). The binary maps of the
+/// Armada II line store the same records after the transform, in every format version
+/// (read from data; that the class loads the colour first, read from the executable, static).
 ///
 /// The payload is the class's own serialization, which is not otherwise imported
 /// (CON-40). Its order is the one the A2 text maps name: `lightColorRed`,
@@ -207,7 +209,7 @@ fn placement(recs: &[Rec<'_>]) -> bool {
 /// record shape (three floats, a vector, two floats, three vectors, a 32-byte
 /// text); in the stock install all 106 lights have it and no other object does.
 /// `None` for anything else, and for a colour that is not finite.
-fn light_colour(recs: &[Rec<'_>], from: usize) -> Option<[f32; 3]> {
+pub(crate) fn light_colour(recs: &[Rec<'_>], from: usize) -> Option<[f32; 3]> {
     let p = recs.get(from..from + 10)?;
     let shape = is(&p[0], 5, 4)
         && is(&p[1], 5, 4)

@@ -1,4 +1,4 @@
 file = ".bzn"
 entry = "object.background_props"
-status = "no"
-note = "Background decoration objects other than planets and lights (such as dust and wrecks) are counted and not drawn."
+status = "yes"
+note = "Background decoration objects (such as suns, dust and wrecks) are drawn from their ODF's model where the map puts them, behind the scene. The simulation does not carry them."

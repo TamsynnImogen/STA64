@@ -654,7 +654,7 @@ pub enum Edit {
     ShowTradesTo(Option<PlayerId>),
     /// Replace a stock Armada I object and return the new ID via a script spawn receipt.
     A1ReplaceRequest { request: u64, old: EntityId, odf: ContentKey },
-    /// Set whether a labelled stock Armada I map light contributes to lighting.
+    /// Set whether a labelled map light contributes to lighting (every game's mission call does).
     A1MapLight { label: String, enabled: bool },
     /// Change when a stock team's craft may automatically fire specials.
     SpecialWeaponPolicy(PlayerId, SpecialWeaponPolicy),

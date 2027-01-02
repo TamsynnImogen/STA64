@@ -19,9 +19,7 @@
 //! parts of a file (records the reader skips, formatting, the spare strings)
 //! are written in a canonical form, so [`write`] of a map read from an install
 //! is not byte-equal to its file. Armada 1 bodies ([`Map::a1`]) are written by
-//! [`crate::a1`] (CON-38, light colours CON-41). Light colours cannot be written
-//! in A2/FO binary maps (the reader takes none from them) and text maps hold
-//! two scripts.
+//! [`crate::a1`] (CON-38, light colours CON-41). Text maps hold two scripts.
 //!
 //! The native save format for editor-made maps is `MapDef` as JSON5
 //! (`sta_content::json5::save_map`).
@@ -126,6 +124,9 @@ fn check(map: &Map) -> Result<(), WriteError> {
             .all(|f| f.is_finite())
         {
             return Err(WriteError::NotFinite("object transform"));
+        }
+        if !o.light_colour.iter().flatten().all(|f| f.is_finite()) {
+            return Err(WriteError::NotFinite("light colour"));
         }
     }
     Ok(())
@@ -270,6 +271,8 @@ fn binary(map: &Map) -> Result<Vec<u8>, WriteError> {
             r.rec(8, &partner.to_le_bytes());
         } else if let Some(handle) = o.a2_class_handle {
             r.i32(handle);
+        } else if let Some(colour) = o.light_colour {
+            light(&mut r, colour, o.transform);
         }
         if let Some(value) = map.craft_overrides.get(&o.entity_id) {
             r.rec(0, &value.encoded().ok_or(WriteError::ObjectEditor(o.entity_id))?);
@@ -293,6 +296,24 @@ fn binary(map: &Map) -> Result<Vec<u8>, WriteError> {
         r.i32(p.nebula_type);
     }
     Ok(r.0)
+}
+
+/// A light's class data in the records the reader knows it by ([`crate::a1::light_colour`]): the colour, the
+/// position, a speed and its inverse, three vectors and the 32-byte name.
+fn light(r: &mut Records, colour: [f32; 3], transform: [f32; 12]) {
+    for c in colour {
+        r.f32(c);
+    }
+    r.vec3([transform[9], transform[10], transform[11]]);
+    // A light at rest: no speed, the "infinite" inverse the games store for it, no motion.
+    r.f32(0.0);
+    r.f32(f32::from_bits(0x7149_F2CA));
+    for _ in 0..3 {
+        r.vec3([0.0; 3]);
+    }
+    let mut name = b"Directional light".to_vec();
+    name.resize(32, 0);
+    r.rec(2, &name);
 }
 
 // ---------------------------------------------------------------- text
@@ -676,6 +697,28 @@ mod tests {
         assert_eq!(crate::parse(&bytes).unwrap(), m);
         // Writing is deterministic and a fixed point.
         assert_eq!(write(&crate::parse(&bytes).unwrap()).unwrap(), bytes);
+    }
+
+    /// A binary map keeps each light's colour and the objects beside it; an object whose class data only begins like
+    /// a light's is none.
+    #[test]
+    fn light_colours_survive_in_a_binary_map() {
+        let mut m = sample(true);
+        m.objects[1].odf = "dlight".into();
+        m.objects[1].light_colour = Some([1.0, 0.5, 0.25]);
+        m.objects.push(MapObject { odf: "zz_backdrop".into(), ..m.objects[0].clone() });
+        let bytes = write(&m).unwrap();
+        assert_eq!(crate::parse(&bytes).unwrap(), m);
+        assert_eq!(write(&crate::parse(&bytes).unwrap()).unwrap(), bytes);
+
+        let name = bytes.windows(17).position(|w| w == b"Directional light").unwrap();
+        let mut broken = bytes;
+        broken[name - 4..name].copy_from_slice(&31u32.to_le_bytes());
+        broken.remove(name + 31);
+        assert_eq!(crate::parse(&broken).unwrap().objects[1].light_colour, None);
+
+        m.objects[1].light_colour = Some([f32::NAN, 0.0, 0.0]);
+        assert!(matches!(write(&m), Err(WriteError::NotFinite("light colour"))));
     }
 
     /// The handle that opens an object's class data (an orbital station's planet) survives; a plain number there is
