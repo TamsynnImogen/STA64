@@ -4,6 +4,7 @@ description: Special weapons, cloaking devices and their effect on orders.
 status: works
 sources:
   - crates/sta_content/src/special_wave.rs
+  - crates/sta_content/src/bio_pulse.rs
   - crates/sta64_render/src/render/replaced.rs
   - crates/sta64_render/src/render/fx/held_models.rs
   - crates/sta_sim/src/kinematics/attitude.rs
@@ -898,6 +899,56 @@ A shield inversion (`drainRate` on its ordnance, shield points a second) takes
 shields from its target only while the target's remaining shields cover the
 whole tick's amount; a tick the target cannot cover drains nothing and ends the
 beam (all four Armada II family profiles).
+
+## The bio pulse: several ships charge one
+
+`classLabel = "biopulse"`, Armada II family. The `multiReq` rows name the ships
+it takes, read as a fusing weapon's. The main unit is of the row with the
+smallest `multiReqMin#` above 0 (the first of equals); all others support it.
+Every row's minimum has to be met. Without any minimum the weapon does nothing.
+Select the ships together and aim the special.
+
+1. The supporters take their places around the main unit: evenly on an upright
+   circle of `formationRadius`, `formationBehind` behind it, seen along its
+   line to the target. Both are decimals and default to 400.
+2. The group flies in formation into `range` of the target.
+3. When every supporter is in its place again, each fires `battleOrdnance` at
+   the main unit.
+4. `mainDelay` seconds later the main unit fires `frigateOrdnance` at the target.
+5. From then on the main unit loses `specialEnergyLossRate` a second, and the
+   target takes `damageRate` a second for every ship of the group, the main
+   unit included, at any distance. It ends when the energy is gone.
+
+Nothing is spent before the last step. From the order on the ships stay with
+the group and do not move of their own accord. When one is lost, the others
+form up again from the first step; below the least number, or without the target, the
+pulse ends. A move, an attack or a stop given to one of the ships ends it too.
+
+`battleOrdnance` and `frigateOrdnance` name ordnance files. They fire as any
+weapon's ordnance does, with its looks and its own damage, and never miss at the launch. A beam with a
+long `lifeSpan` stands until the pulse ends. A missing name fires nothing.
+
+A place a ship cannot reach (in a planet, over the map's edge) does not hold
+the pulse up: the ship takes part from as near as it gets, if that is within
+`range` of the main unit.
+
+```ini title="my_pulse.odf"
+classLabel = "biopulse"
+special = 1
+range = 700
+multiReqClass0 = "my_lance"
+multiReqMin0 = 1
+multiReqClass1 = "my_charger"
+multiReqMin1 = 2
+multiReqMax1 = 6
+formationBehind = 90
+formationRadius = 120
+mainDelay = 1.5
+damageRate = 25
+specialEnergyLossRate = 40
+battleOrdnance = "my_charge_beam"
+frigateOrdnance = "my_lance_beam"
+```
 
 ## Shield remodulation and the engineering team
 

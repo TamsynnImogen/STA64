@@ -100,8 +100,10 @@ fn the_installed_a2_specials_resolve_their_launcher_and_ordnance_keys() {
         ))
     );
     use sta_content::stock_special::{Beam, StockSpecial};
-    assert!(matches!(weapon("gbiopulse").a2_special.unwrap().effect,
-        A2Effect::Stock(StockSpecial::Beam { effect: Beam::BioPulse { min: 4, max: 8, .. }, .. })));
+    let pulse = weapon("gbiopulse");
+    assert!(matches!(pulse.a2_special.unwrap().effect, A2Effect::Stock(StockSpecial::Beam { effect: Beam::BioPulse { .. }, .. })));
+    let pulse = pulse.bio_pulse.as_ref().unwrap();
+    assert!(pulse.rows.len() > 1 && pulse.rows.iter().all(|row| row.min > 0 && db.key(&row.class).is_some()));
     let collector = db.unit(db.key("8472_collector").unwrap()).unwrap();
     assert!(collector.mines());
     assert_eq!(collector.max_biomatter, Some(Fixed::from_int(150)));

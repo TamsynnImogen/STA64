@@ -139,6 +139,22 @@ pub(in crate::ui::hud) fn special_orders(members: &[(EntityId, u8)], target: sta
     by_slot.into_iter().map(|(slot, units)| Order::Special { units, slot, target }).collect()
 }
 
+/// [`special_orders`] of a special aimed at `target`. A bio pulse is one order to all its ships, at the slot the main
+/// unit has it in: the sim makes the groups from one order (`sta_sim`'s bio pulse).
+pub(in crate::ui::hud) fn aimed_special_orders(feed: &HudFeed, members: &[(EntityId, u8)], target: sta_sim::command::Target) -> Vec<Order> {
+    let leads = |id: EntityId, slot: u8| {
+        let (db, unit) = (feed.content.as_deref()?, feed.view.unit(id)?);
+        let (_, _, weapon) = sta_sim::specials::specials_indexed_in_view(db, db.unit(unit.def)?, &feed.view, id).nth(usize::from(slot))?;
+        Some(weapon.bio_pulse.as_ref()?.main_class().and_then(|name| db.key(name)) == Some(unit.def))
+    };
+    if members.iter().all(|&(id, slot)| leads(id, slot).is_some())
+        && let Some(&(_, slot)) = members.iter().find(|&&(id, slot)| leads(id, slot) == Some(true))
+    {
+        return vec![Order::Special { units: members.iter().map(|member| member.0).collect(), slot, target }];
+    }
+    special_orders(members, target)
+}
+
 /// Every command a button's press puts in the queue: [`command`]'s one, or for
 /// [`Act::SelfDestruct`] one `Order::Special` per distinct slot among the own selected units
 /// that mount a self-destruct and may toggle it now (the sim toggles each unit on its own).

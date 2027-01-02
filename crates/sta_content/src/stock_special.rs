@@ -77,8 +77,6 @@ pub enum Beam {
     BioPulse {
         charge: Tick,
         rate: Fixed,
-        min: u8,
-        max: u8,
     },
     ResourceExtraction {
         rate: Fixed,
@@ -319,13 +317,8 @@ impl StockSpecial {
                     Beam::BioPulse {
                         charge,
                         rate,
-                        min,
-                        max,
                     } => {
-                        c.int("charge", charge)
-                            .fixed("rate", rate)
-                            .int("min", min)
-                            .int("max", max);
+                        c.int("charge", charge).fixed("rate", rate);
                         "bio_pulse"
                     }
                     Beam::ResourceExtraction {
@@ -553,11 +546,8 @@ pub(crate) fn parse(
                 ));
             }
             "biopulse"
-                if launcher.odf.str("multiReqClass0").is_some()
-                    && launcher.odf.str("multiReqClass1").is_some() =>
+                if crate::weapon::specials::multi_ship_rows(launcher.odf).iter().any(|row| row.min > 0) =>
             {
-                let min = launcher.odf.i64("multiReqMin1").unwrap_or(4).clamp(1, 32);
-                let max = launcher.odf.i64("multiReqMax1").unwrap_or(8).clamp(min, 32);
                 // `chargeDelay` is read by the constructor only and has no effect.
                 let value = |r: &mut Reader<'_>, key, default: f64| r.num(key).unwrap_or(default).max(0.0);
                 let charge = sta_core::seconds_to_ticks(value(launcher, "mainDelay", BIO_PULSE_MAIN_DELAY_SECONDS));
@@ -567,8 +557,6 @@ pub(crate) fn parse(
                         effect: Beam::BioPulse {
                             charge,
                             rate: Fixed::from_f64(value(launcher, "damageRate", BIO_PULSE_RATE_DEFAULT)),
-                            min: min as u8,
-                            max: max as u8,
                         },
                         drain,
                         reach: launcher.fixed("range"),

@@ -543,6 +543,7 @@ impl Sim {
         self.recycles_after_order(player, order);
         self.groups_after_order(player, order);
         self.fusions_after_order(player, order);
+        self.bio_pulses_after_order(player, order);
         self.wormholes_after_order(player, order);
     }
 
@@ -643,6 +644,7 @@ impl Sim {
             self.recycles_after_order(c.player, o);
             self.groups_after_order(c.player, o);
             self.fusions_after_order(c.player, o);
+            self.bio_pulses_after_order(c.player, o);
             self.computer_cloaks_after_order(o);
             self.wormholes_after_order(c.player, o);
             self.report_fleet_order(c, o, by_script);
@@ -960,7 +962,15 @@ impl Sim {
                 let mut held = Vec::new();
                 let cease_fire = self.fleet_cease_fire();
                 let mut seen = std::collections::BTreeSet::new();
-                for &id in units.iter().filter(|&&id| seen.insert(id)) {
+                // A bio pulse is one order to the whole selection (`specials::a2::bio_pulse`).
+                let pulsing = self.at_bio_pulse_order(&db, units, *slot);
+                if !pulsing.is_empty() && !(cease_fire && pulsing.iter().all(|&id| !self.ordered_special(&db, id, *slot)
+                    .is_some_and(|(_, _, weapon)| weapon.fleet_policy.override_cease_fire)))
+                {
+                    let research = c.player.is_player() || specials::rules::a_commanded_special_asks_research(db.profile());
+                    accepted |= self.order_bio_pulse(&db, c.player, &pulsing, *slot, *target, research);
+                }
+                for &id in units.iter().filter(|&&id| seen.insert(id) && !pulsing.contains(&id)) {
                     // A new special order ends a converted Mine attack (`economy::ships`).
                     if self.units.get(id).is_some_and(|u| !c.player.is_player() || u.owner == c.player) {
                         self.economy.end_ship_attacks(&[id]);

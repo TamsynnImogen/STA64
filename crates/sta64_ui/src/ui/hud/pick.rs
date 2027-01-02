@@ -873,7 +873,7 @@ pub(super) fn special_target_orders(
             sta_sim::specials::a2_special_target_ok(&feed.view, db, id, slot, at))) {
         return None;
     }
-    Some((model::special_orders(&members, at), members.iter().map(|&(id, _)| id).collect()))
+    Some((model::aimed_special_orders(feed, &members, at), members.iter().map(|&(id, _)| id).collect()))
 }
 
 /// A yard the HUD may name in `Order::Decommission`: a live, finished station of the player's own that

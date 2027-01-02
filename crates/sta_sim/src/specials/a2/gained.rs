@@ -33,6 +33,7 @@ impl State {
     fn vacate_slot(&mut self, id: EntityId, gone: u8, now: Tick) {
         self.cooling.retain_mut(|r| r.0 != id || close_gap(&mut r.1, gone));
         self.channels.retain_mut(|c| c.source != id || close_gap(&mut c.slot, gone));
+        self.pulses.iter_mut().for_each(|pulse| pulse.vacate_slot(id, gone));
         self.effects.retain_mut(|e| {
             if e.target != id || e.until <= now || e.committed_destruct() {
                 return true;

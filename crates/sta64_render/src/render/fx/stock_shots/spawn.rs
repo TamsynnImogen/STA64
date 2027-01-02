@@ -561,7 +561,7 @@ impl StockShots<'_, '_> {
             fixed_end,
             shield_beam: special.and_then(|s| s.shield_beam),
             standing_raised: false,
-            sustained_slot: sustained_slot.filter(|_| ribbon && !phaser_timeline),
+            sustained_slot: sustained_slot.filter(|_| ribbon && (!phaser_timeline || def.bio_pulse_shot)),
             model_flight,
             geom: Geom::None,
             hidden_shooter: !self.client_draws(shooter),

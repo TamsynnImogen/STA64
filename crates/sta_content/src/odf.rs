@@ -649,6 +649,10 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
                 special.duration = disable;
             }
         }
+        for shot in crate::bio_pulse::shots(s, odf, &mut def, profile, &mut |name| get(name, &mut warnings, loader)) {
+            weapon_explosions.extend([shot.hull_impact.clone(), shot.shield_impact.clone()].into_iter().flatten());
+            builder = builder.weapon(shot);
+        }
         if let Some(ground) = &mut def.ground_ordnance {
             // The engines' artillery class takes the explosion itself when it is a shockwave; the
             // Fleet Operations terrain-only cannon goes through the explosion's `shockwave` key.

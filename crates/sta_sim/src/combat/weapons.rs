@@ -77,6 +77,7 @@ use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
 mod arcs;
 mod beams;
 mod fire;
+pub(crate) use fire::PulseShot;
 mod pick;
 mod probes;
 mod reach;
@@ -247,6 +248,8 @@ pub struct Weapons {
     /// The mounts of cannons that bank shots ([`BankMount`]).
     banks: BTreeMap<(EntityId, u8), BankMount>,
     shots: Vec<Shot>,
+    /// The shots of bio pulses to fire in this tick's step; empty between ticks.
+    pulse_shots: Vec<PulseShot>,
     /// Beams whose life has not ended (`beam_damage_at_end`), in the order they fired.
     beams: Vec<Beam>,
     next_shot: u32,
@@ -419,6 +422,7 @@ impl Weapons {
             beams: _,
             legacy_damage_through: _,
             // Set anew by every tick before it reads them.
+            pulse_shots: _,
             held: _,
             quiet: _,
             unordered: _,

@@ -1532,6 +1532,37 @@ impl Sim {
         targets
     }
 
+    /// `leader` flies to `destination` with every craft of `places` in its place beside it (relative to the leader,
+    /// [`Member::offset`]'s axes), as one formation move. Craft in another group leave it.
+    pub(crate) fn fly_in_places(&mut self, leader: EntityId, places: &[(EntityId, Vec3)], destination: Vec3) {
+        let mut offsets = vec![(leader, Vec3::ZERO)];
+        offsets.extend_from_slice(places);
+        let ids: Vec<EntityId> = offsets.iter().map(|o| o.0).collect();
+        self.leave_groups(&ids);
+        let mut members: Vec<Member> = offsets.into_iter().enumerate()
+            .map(|(i, (entity, offset))| Member { entity, slot: i as u16, rank: i as i32, offset, state: FollowerState::default() })
+            .collect();
+        members.sort_unstable_by_key(|m| m.entity);
+        let mut group = Group {
+            id: self.groups.alloc_id(),
+            formation: GroupFormation::Fallback(FORM_NONE),
+            leader,
+            members,
+            destination,
+            mode: MoveMode::Formation,
+            min_cruise_speed: Fixed::ZERO,
+            min_warp_speed: Fixed::ZERO,
+            script_fleet: false,
+            files: Vec::new(),
+        };
+        group.recompute_pace(&self.units);
+        for member in &group.members {
+            self.groups.membership.insert(member.entity, group.id);
+        }
+        self.groups.groups.push(group);
+        self.set_target(leader, Some(destination));
+    }
+
     /// A member given another order leaves its group (ADR 0011 G1, G10).
     /// Called after any accepted order in `Sim::apply`. Exhaustive over `Order`
     /// so every new order variant must explicitly decide whether it leaves or

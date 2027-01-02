@@ -2202,6 +2202,12 @@ pub struct MultiShipRow {
     pub max: usize,
 }
 
+/// The row whose ship a group is made around: the first with the smallest minimum, of those that need a ship (Armada II
+/// family; read from the executable, static).
+pub fn first_row(rows: &[MultiShipRow]) -> Option<usize> {
+    (0..rows.len()).filter(|&i| rows[i].min > 0).min_by_key(|&i| rows[i].min)
+}
+
 /// What a weapon class says about its icon in the single-unit display's effect bar, all three keys read by the three
 /// Fleet Operations hooks only (read from the hooks, static). Every field is stored inverted or off so that
 /// `Default` is the keys' own defaults: `showEffectIcon` true, `hasNegativeEffectOnOwner` false, `showAsEffectIcon`
@@ -2510,6 +2516,11 @@ pub struct WeaponDef {
     /// order the engine hands to the team-mates and never stores as the craft's order (read
     /// from the executable, static).
     pub multi_ship: bool,
+    /// The formation and the two shots of a bio pulse (Armada II family); `None` for every other weapon.
+    pub bio_pulse: Option<crate::bio_pulse::BioPulseDef>,
+    /// One of the two shots of a bio pulse ([`crate::bio_pulse`]): no craft mounts it. It leaves the mount of the
+    /// pulse's weapon without a hit roll and is gone when the pulse ends.
+    pub bio_pulse_shot: bool,
     /// The ordnance's crew-loss keys (SIM-39); `None` when it has none of them.
     pub crew_loss: Option<OrdnanceCrewLoss>,
     /// `damageVariance` of the ordnance (SIM-39): each hit does `damageBase`
@@ -3339,6 +3350,8 @@ impl WeaponDef {
             shot_bank: None,
             force_audio_visual: false,
             multi_ship: false,
+            bio_pulse: None,
+            bio_pulse_shot: false,
             crew_loss: None,
             damage_variance: Fixed::ZERO,
             features: None,

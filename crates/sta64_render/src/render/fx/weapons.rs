@@ -266,9 +266,10 @@ fn load_recipes(vfs: Res<crate::shared::mounted::Mounted>, mut recipes: ResMut<O
 }
 
 /// The special slot of a sustained special beam of `def` fired from mount `hardpoint`: the beam lasts while the
-/// special in that slot runs (`sta_sim::specials::a1_special_active`). `None` for every other weapon.
+/// special in that slot runs (`sta_sim::specials::a1_special_active`). So does a shot of a bio pulse, which ends with
+/// the pulse (read from the executable, static). `None` for every other weapon.
 pub(super) fn sustained_slot(db: &sta_content::ContentDb, link: &SimLink, def: &sta_content::WeaponDef, shooter: EntityId, hardpoint: u8) -> Option<u8> {
-    def.a2_special.filter(|s| s.effect.sustained_beam()).and_then(|_| {
+    (def.bio_pulse_shot || def.a2_special.is_some_and(|s| s.effect.sustained_beam())).then_some(()).and_then(|()| {
         let unit = link.curr().unit(shooter)?;
         let craft = db.unit(unit.def)?;
         sta_sim::specials::specials_indexed_in_view(db, craft, link.curr(), shooter)

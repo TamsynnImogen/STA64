@@ -2458,7 +2458,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
         endless_mining_beam: _, // Below, only when set (the sim reads it), as `cloak_keeps_shields`.
         mining_lump: _, // The same.
         key: _, odf: _, class: _, launcher: _, kind: _, range: _, damage: _, refire: _, shot_speed: _, ammunition_cost: _, resupply_filter: _, custom_arc: _, damage_controls: _,
-        duration: _, fire_sound: _, fx: _, shot_scale: _, look: _, effect_ticks: _, energy_drain: _, energy_cost: _, shot_energy: _, recharge_need: _, a1_special: _, a2_special: _, ordnance_effect: _, federation: _, stock_object: _, stock_secondary: _, assimilatable: _,
+        duration: _, fire_sound: _, fx: _, shot_scale: _, look: _, effect_ticks: _, energy_drain: _, energy_cost: _, shot_energy: _, recharge_need: _, a1_special: _, a2_special: _, ordnance_effect: _, federation: _, stock_object: _, stock_secondary: _, bio_pulse: _, bio_pulse_shot: _, assimilatable: _,
         disable_weapons: _, decloak_on_hit: _, cloak_when_built: _, cloak_keeps_shields: _, initial_shot_delay_modifier: _, a1_utritium_scale: _, special_wave: _, // Presentation only (#1989).
         ignore_shot_delay_effects: _, ordnance_defence: _, ordnance_name: _, valid_targets: _, cannon_cycle: _, cannon_targets: _, a1_area_cannon: _, area_launcher: _, area_volley: _, probe: _, fleet_policy: _, ground_ordnance: _, replacement_keeps_log: _, replacement_log_creation: _, hull_impact: _, shield_impact: _, uni_ordnance: _, drones: _, unordered_regeneration: _, fleet_cloak: _, effect_icon: _, preserve_status: _, status_match: _, activate_on_team_change: _, toggle: _, starts_toggled_on: _, always_deduct_values: _, shot_bank: _, force_audio_visual: _, multi_ship: _, crew_loss: _, damage_variance: _, resource: _, replace: _, colonize: _, colonize_beam: _, base: _, sounds: _, features: _, raw: _,
     } = w;
@@ -2520,6 +2520,9 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     // Only when set, so other content keeps its digest: the Armada II family's commanded-special
     // rules read both (`multi_ship`: no stored order; `beneficial` on a special that is not a
     // projectile: the commanded-target test and the last-special flag).
+    if w.bio_pulse_shot {
+        c.flag("bio_pulse_shot", true);
+    }
     if w.multi_ship {
         c.flag("multi_ship", true);
     }
@@ -2736,6 +2739,15 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
         }
         if let Some(secondary) = &w.stock_secondary {
             special.text("secondary_object", secondary);
+        }
+        if let Some(pulse) = &w.bio_pulse {
+            special.list("ships", pulse.rows.iter().map(|row| format!("{}:{}:{}", row.class, row.min, row.max)));
+            special.fixed("formation_behind", pulse.behind).fixed("formation_radius", pulse.radius);
+            for (key, shot) in [("support_shot", &pulse.support_shot), ("main_shot", &pulse.main_shot)] {
+                if let Some(shot) = shot {
+                    special.text(key, shot);
+                }
+            }
         }
         c.raw("a2_special", &group(&mut special));
     }

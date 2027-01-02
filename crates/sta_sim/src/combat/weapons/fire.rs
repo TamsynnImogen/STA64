@@ -88,6 +88,8 @@ impl Weapons {
         self.cannon_cycles.retain(|&(id, _), _| units.contains(id));
         self.shift_nodes.retain(|&(id, _), _| units.contains(id));
 
+        self.fire_pulse_shots(tick, units, db, teams, shields, subsystems, &upgrades, specials, rng, events, &mut impact_rules);
+
         self.pd
             .step(tick, units, db, teams, &mut self.shots, specials, subsystems, &mut self.ammunition, &mut self.cannon_cycles, bounds, rng, events);
 
@@ -181,6 +183,10 @@ impl Weapons {
             }
             if b.ends > tick {
                 lasting.push(b);
+                continue;
+            }
+            // A bio pulse's beam that only shows ends without a hit.
+            if db.weapon(b.weapon).is_some_and(|w| w.bio_pulse_shot && !super::effect_objects::ordnance_acts(w)) {
                 continue;
             }
             let (start, end) = b.endpoints(s, t);
@@ -601,7 +607,45 @@ pub(super) struct Launch<'a> {
     pub chant: Option<sta_content::A2Effect>,
 }
 
+/// One of the two shots of a bio pulse ([`sta_content::bio_pulse`]), to fire in this tick's weapon step.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PulseShot {
+    pub shooter: EntityId,
+    pub target: EntityId,
+    pub weapon: ContentKey,
+    /// The mount of the shooter it leaves from.
+    pub mount: usize,
+}
+
 impl Weapons {
+    /// Fires `shot` in this tick's [`Weapons::step`]: nothing waits for the next tick.
+    pub(crate) fn queue_pulse_shot(&mut self, shot: PulseShot) {
+        self.pulse_shots.push(shot);
+    }
+
+    /// The beams `shooter` fired for a bio pulse end, without their hit.
+    pub(crate) fn end_pulse_beams(&mut self, db: &ContentDb, shooter: EntityId) {
+        self.beams.retain(|b| b.shooter != shooter || !db.weapon(b.weapon).is_some_and(|w| w.bio_pulse_shot));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fire_pulse_shots(&mut self, tick: u64, units: &Entities, db: &ContentDb, teams: crate::relations::Diplomacy<'_>, shields: &crate::nebula::NebulaShields,
+        subsystems: &Subsystems, upgrades: &ShipUpgrades, specials: &Specials, rng: &mut Rng, events: &mut Vec<SimEvent>,
+        impact_rules: &mut Vec<(usize, super::damage::ImpactRule)>)
+    {
+        for shot in std::mem::take(&mut self.pulse_shots) {
+            let (Some(u), Some(t), Some(w)) = (units.get(shot.shooter), units.get(shot.target), db.weapon(shot.weapon)) else { continue };
+            let Some(def) = db.unit(u.def) else { continue };
+            let planets = super::fire_node::Planets::of(db, units);
+            let asks = super::fire_node::Asks { planets: &planets, skip: None, range: w.range };
+            let muzzle = super::fire_node::choose(db, def, shot.mount, u, t, asks).unwrap_or(super::fire_node::Muzzle::Centre);
+            let launch = Launch { tick, db, units, teams, shields, subsystems, upgrades, u, def, w, i: shot.mount, turret: None,
+                damage_factor: Fixed::ONE, enhancer: Fixed::ONE, chant: None };
+            // Also one that does nothing flies, and a beam stands for its time.
+            self.launch(&launch, t, muzzle, specials, rng, events, impact_rules);
+        }
+    }
+
     /// The weapon of `volley` has gone off: it waits its `shotDelay`, or the next delay of its numbered cycle, by the
     /// crew's and the upgrades' factors. `progress`: its place in that cycle before.
     #[allow(clippy::too_many_arguments)]
@@ -759,8 +803,9 @@ impl Weapons {
         let shot_nodes = |aim: Option<u16>| (muzzle.index().is_some() || aim.is_some()).then_some(SimEvent::ShotNodes {
             shooter: u.id, weapon: w.key, hardpoint: i as u8, target: t.id, firing: muzzle.index(), aim,
         });
-        // An area launcher's update asks no hit roll, whatever ordnance it fires (read from the executables, static).
-        if !w.area_launcher && misses(rng) {
+        // An area launcher's update asks no hit roll, whatever ordnance it fires, nor does a bio pulse for its two shots
+        // (read from the executables, static).
+        if !w.area_launcher && !w.bio_pulse_shot && misses(rng) {
             // A miss fires and does no damage: no shot is flown and no `Hit` is sent. The drawing is told, so the shot
             // flies past its target and not into it.
             events.extend(shot_nodes(None));

@@ -118,6 +118,9 @@ impl Sim {
             return Some(false);
         }
         self.make_first_waits(db, id);
+        if w.bio_pulse.is_some() {
+            return Some(self.order_bio_pulse(db, player, &[id], slot, target, asks.research));
+        }
         if self.a2_special_refuses(db, id, slot, target) {
             return Some(false);
         }
@@ -472,7 +475,6 @@ impl Sim {
             if rule.effect.sustained_beam() {
                 let delay = match rule.effect {
                     A2Effect::HoldingBeam { delay, .. } => delay,
-                    A2Effect::Stock(StockSpecial::Beam { effect: sta_content::stock_special::Beam::BioPulse { charge, .. }, .. }) => charge,
                     A2Effect::Stock(StockSpecial::Beam { effect: sta_content::stock_special::Beam::TechAssimilation { time }, .. }) => time,
                     _ => 0,
                 };

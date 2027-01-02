@@ -70,6 +70,6 @@ impl Sim {
             && self.repairs.yard_of(u.id).is_none()
             && self.repairs.beam_of(u.id).is_none()
             && !self.production.is_turning(db, &self.units, u.id)
-            && !self.specials.a2.federation.fusing(u.id)
+            && !self.specials.a2.in_formation(u.id)
     }
 }
