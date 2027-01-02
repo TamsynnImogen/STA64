@@ -1,0 +1,5 @@
+file = ".xml"
+entry = "xml.requirement.numSatisfied"
+status = "partial"
+note = "How many conditions are enough; the race must hold in any case. From the modding guide and installed trees; the reader of the games was not compared."
+ignored = ["A1", "A2", "FO3"]

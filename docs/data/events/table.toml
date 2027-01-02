@@ -1,0 +1,5 @@
+file = "events.dat"
+entry = "Table"
+status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "One line of the speaking race is drawn by lot; a race without lines is silent (sta_assets audio.rs). Armada I (`events.odf`) has the same word; its rule was not compared."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,5 @@
+file = ".xml"
+entry = "xml.requirement.cap"
+status = "yes"
+note = "A limit on the class itself (sta_content techtree.rs)."
+ignored = ["A1", "A2", "FO3"]

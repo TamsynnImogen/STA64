@@ -1,0 +1,4 @@
+file = "events.dat"
+entry = "CinematicPriority"
+status = "no"
+note = "Known to the executables (static); what it does in play was not read. STA64 does not read the word."

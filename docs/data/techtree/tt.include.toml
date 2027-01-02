@@ -1,0 +1,4 @@
+file = ".tt"
+entry = "tt.include"
+status = "yes"
+note = "`#include`: another tree first, the own rows over it (sta_content techtree.rs)."

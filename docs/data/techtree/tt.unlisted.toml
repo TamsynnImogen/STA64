@@ -1,0 +1,5 @@
+file = ".tt"
+entry = "tt.unlisted"
+status = "yes"
+note = "A class no row names cannot be built; a computer player's plan may skip the test (`checkTechnologyAvailable`) (sta_content techtree.rs)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

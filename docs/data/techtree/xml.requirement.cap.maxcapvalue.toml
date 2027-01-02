@@ -1,0 +1,5 @@
+file = ".xml"
+entry = "xml.requirement.cap.maxCapValue"
+status = "yes"
+note = "The limit; 1 when absent (sta_content techtree.rs)."
+ignored = ["A1", "A2", "FO3"]

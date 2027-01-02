@@ -1,0 +1,5 @@
+file = ".aip"
+entry = "max_matching_force_ratio"
+status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Armada II family: strength a goal needs: the cell's spread threat times this. Applied by the strategic planner (sta_ai skirmish/goals.rs). Armada I: read by STA64's own approximation of that planner (sta_ai skirmish/a1_goals.rs); the engine's formulas were not compared."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

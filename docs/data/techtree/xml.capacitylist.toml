@@ -1,0 +1,5 @@
+file = ".xml"
+entry = "xml.capacitylist"
+status = "yes"
+note = "A named limit shared by several classes; the last list of a name counts (sta_content techtree.rs)."
+ignored = ["A1", "A2", "FO3"]

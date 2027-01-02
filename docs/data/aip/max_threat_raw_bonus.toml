@@ -1,0 +1,6 @@
+file = ".aip"
+entry = "max_threat_raw_bonus"
+status = "no"
+note = "The Armada II family never looks for the key (static). Armada I: its executable knows the key; how its planner uses it was not read, and STA64 does not apply it."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

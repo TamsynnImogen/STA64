@@ -1,0 +1,4 @@
+file = ".aip"
+entry = "the_build_list.unit_type_name"
+status = "yes"
+note = "The class a row builds, with or without the file ending."

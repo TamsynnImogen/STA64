@@ -1,0 +1,5 @@
+file = ".frm"
+entry = "formationName"
+status = "yes"
+note = "Name of the formation (sta_content formation.rs). Armada I has no formation files."
+ignored = ["A1"]

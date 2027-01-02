@@ -1,0 +1,6 @@
+file = ".frm"
+entry = "formationSpec"
+status = "yes"
+note = "The places of the formation; a value that cannot be read drops the whole file (sta_content formation.rs)."
+ignored = ["A1"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

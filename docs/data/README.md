@@ -9,6 +9,7 @@ Game files are scanned for key names only; no counts or sample values are record
 |---|---|---|
 | [odf/](odf/) | one file per ODF key: its attribution (engine, value kind, purpose) and STA64's graded support | hand |
 | [cfg/](cfg/) | one file per config-header entry (`RTS_CFG.h`, `ART_CFG.h`, ...) that ODF keys depend on: STA64's graded support | hand |
+| [aip/](aip/), [techtree/](techtree/), [events/](events/), [formations/](formations/) | one file per statement of the computer player's plan files, tech trees, the event table and formation files: STA64's graded support | hand |
 | [assets/](assets/) | one file per feature of the model, material, texture and sprite formats: STA64's graded support | hand |
 | [odf_scan.csv](odf_scan.csv) | per ODF key, which game's data sets it and the value kind seen there | `tools/data_inventory.py`, from the installs |
 | `generated/` (not committed) | `odf_keys.csv` and `odf_keys.md`, the joined key table; `progress.md`, the counts below; `asset_features.csv` and `asset_features.md` | `tools/odf_data.py render`, `tools/asset_data.py render` |
@@ -104,6 +105,27 @@ verified = { A2 = "exe" }
 ```
 
 The fields mean what they mean in a key file's `[support]` table.
+
+## Statement files (`aip/`, `techtree/`, `events/`, `formations/`)
+
+One file per thing a game file of that kind can say: a key of a plan file, a row form or attribute
+of a tech tree, a word of an event, a value of a formation. The statement `the_build_list.m_base_num`
+is `aip/the_build_list.m_base_num.toml` (lower case):
+
+```toml
+file = ".aip"                 # the file kind: .aip, .tt, .xml, events.dat or .frm
+entry = "the_build_list.m_base_num"
+status = { A1 = "parsed", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "What the statement does, where STA64 does it, and the limit"
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
+```
+
+The fields mean what they mean in a key file's `[support]` table; `note` is required. Grades are
+cautious: where the rule of a game was not read or measured, the word is `partial` at most and the
+note says so. `ignored` also covers a file kind a game does not have. A part of a statement is joined
+with a dot (`Sound.race`). `events.dat` stands for Armada I's `events.odf` as well. `tools/odf_data.py
+check` validates the files. They hold names of statements only: no names, values or counts from game
+files.
 
 ## Asset format files (`assets/<family>/<name>.toml`)
 

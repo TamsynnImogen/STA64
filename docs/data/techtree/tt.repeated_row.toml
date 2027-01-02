@@ -1,0 +1,5 @@
+file = ".tt"
+entry = "tt.repeated_row"
+status = "partial"
+note = "A class with several rows. Armada I and II: STA64 lets the last row count; their readers were not compared. Fleet Operations 4: earlier groups stay as alternatives; the order of a withholding row among them was not measured. Fleet Operations 3: whether it shares that rule was not measured. Roots reads rows as Fleet Operations 4 does (static), STA64 still lets the last row win there (sta_content techtree.rs)."
+verified = { FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,5 @@
+file = "events.dat"
+entry = "SaveLocation"
+status = "no"
+note = "Keeps the place of the event among the last places the player can jump to. STA64 does not read the word."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

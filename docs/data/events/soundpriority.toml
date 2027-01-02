@@ -1,0 +1,5 @@
+file = "events.dat"
+entry = "SoundPriority"
+status = "partial"
+note = "Order of the voice queue: wait at the back, at the front, or be dropped (sta64 audio/event_gate.rs). How long a line may wait in the original was not read; STA64's limit is interim. Armada I (`events.odf`) has the same word; its rule was not compared."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
