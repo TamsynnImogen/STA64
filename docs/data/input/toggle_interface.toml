@@ -1,6 +1,6 @@
 file = "Input.map"
 entry = "toggle_interface"
-status = "no"
-note = "Steps the HUD through its hidden states. STA64 has no key for it."
+status = "partial"
+note = "Hides the HUD in steps: the cinematic window, then the panels, then the minimap, then all is back. Follows the map's keys; STA64 has no key for it of its own, the player can set one. The original keeps the step between matches; STA64 does not, and its game-menu key brings the HUD back (docs/DIFFERENCES.md)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

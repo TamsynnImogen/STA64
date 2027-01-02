@@ -64,13 +64,18 @@ impl ControlsDraft {
         let mut candidate = bindings.clone();
         candidate.shift_queues = self.shift_queues;
         for (&action, value) in Action::ALL.iter().zip(&self.text) {
-            if !value.split(',').any(|key| !key.trim().is_empty()) {
-                self.error = Some(format!("{}: no key given", action.name()));
-                return None;
-            }
             // Left as shown: the binding stays as it is.
             if value.trim() == self.shown_keys(action, bindings) {
                 continue;
+            }
+            if !value.split(',').any(|key| !key.trim().is_empty()) {
+                // An action without a default key may be left without one.
+                if KeyBindings::default().keys(action).is_empty() {
+                    candidate.reset(action);
+                    continue;
+                }
+                self.error = Some(format!("{}: no key given", action.name()));
+                return None;
             }
             // The input map's own keys, typed back, are no rebinding.
             if self.map.text(action).is_some_and(|text| text == value.trim()) {
@@ -139,6 +144,19 @@ fn action_label(action: Action) -> String {
         Action::Recrew => tr("Recrew (Q on Roots)"),
         Action::EnterWaypoint => tr("Lay waypoints (hold)"),
         Action::HeightModifier => tr("Order height (when Shift queues orders)"),
+        Action::SelectAll => tr("Select all on screen"),
+        Action::NextCombatShip => tr("Next idle combat ship"),
+        Action::NextNonCombatShip => tr("Next idle support ship"),
+        Action::NextConstructionShip => tr("Next idle construction ship"),
+        Action::NextTradeStation => tr("Next trading station"),
+        Action::FocusNext => tr("Show next selected unit"),
+        Action::LeaveGroups => tr("Leave control groups"),
+        Action::HideHud => tr("Hide interface"),
+        Action::ResetView => tr("Reset view"),
+        Action::CentreStart => tr("Show start position"),
+        Action::Screenshot => tr("Screenshot"),
+        Action::CleanScreenshot => tr("Screenshot without interface"),
+        Action::QuickSave => tr("Quick save"),
     }
 }
 
@@ -169,7 +187,7 @@ pub fn update(
     mut draft: ResMut<ControlsDraft>,
     mut render: ResMut<ControlsRender>,
     mut bindings: ResMut<KeyBindings>,
-    (hud_stop, hud_orders, hud_specials): (Option<Res<StopControls>>, Option<Res<OrderControls>>, Option<Res<SpecialControls>>),
+    (hud_stop, hud_orders, hud_specials, hud_file): (Option<Res<StopControls>>, Option<Res<OrderControls>>, Option<Res<SpecialControls>>, Option<Res<crate::input::map_keys::FileControls>>),
     mounted: Option<Res<crate::shared::mounted::Mounted>>,
     profile: Option<Res<crate::shared::ui_profile::UiProfile>>,
 ) {
@@ -193,6 +211,7 @@ pub fn update(
                 stop: hud_stop.as_deref().cloned().unwrap_or_default(),
                 orders: hud_orders.as_deref().cloned().unwrap_or_default(),
                 specials: hud_specials.as_deref().cloned().unwrap_or_default(),
+                file: hud_file.as_deref().cloned().unwrap_or_default(),
             },
         };
         draft.reload(&bindings);

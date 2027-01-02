@@ -1,5 +1,5 @@
 //! CFG/SPR presentation of the shared HUD actions. No simulation policy lives here.
-pub(in crate::ui::hud) mod a1;
+pub(crate) mod a1;
 pub mod buttons;
 pub(in crate::ui::hud) mod commands;
 pub(in crate::ui::hud) mod drift;
@@ -25,7 +25,7 @@ pub(super) use effect_bar::update_visibility as update_effect_bar_visibility;
 pub(super) use weapon_icons::update_visibility as update_weapon_icon_visibility;
 pub(super) use weapon_icons::update_tint as update_weapon_icon_tint;
 mod orders;
-mod palette;
+pub(in crate::ui::hud) mod palette;
 pub(super) mod infobar;
 pub mod layout;
 pub(in crate::ui) mod tooltip_text;
@@ -86,7 +86,7 @@ pub(super) struct StockState {
     loaded: bool,
     /// The mounted rules switch the cinematic window off ([`window::allowed`]).
     window_off: bool,
-    /// The body was built with the Armada II window left out for that reason.
+    /// The body was built with the Armada II window left out, for that reason or by the interface key.
     window_hidden: bool,
 }
 
@@ -355,11 +355,12 @@ pub(super) fn refresh(
     mut hud: ResMut<HudState>,
     mounted: Option<Res<Mounted>>,
     strings: Option<Res<crate::shared::i18n::Strings>>,
-    (action, more, net, networked): (
+    (action, more, net, networked, hidden): (
         Option<Res<crate::render::action_camera::ActionView>>,
         Res<buttons::ShowMore>,
         Option<Res<crate::shared::run::NetGameRunning>>,
         Option<Res<crate::ui::ingame_menu::NetworkedMatch>>,
+        Option<Res<crate::input::view_keys::HudHidden>>,
     ),
     roots: Query<Entity, With<HudRoot>>,
     bodies: Query<Entity, With<StockBody>>,
@@ -431,7 +432,7 @@ pub(super) fn refresh(
         hud.page = Page::Top;
     }
     let fo_hook = feed.content.as_deref().is_some_and(|db| db.profile().has_fo_hook());
-    let window_hidden = fo_hook && state.window_off;
+    let window_hidden = fo_hook && state.window_off || hidden.is_some_and(|hidden| hidden.window());
     let changed = (config.is_changed() && state.cfg.as_ref() != config.gui.as_ref())
         || state.profile != profile.as_deref().copied()
         || state.a1_networked != a1_networked

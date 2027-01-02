@@ -13,6 +13,7 @@ use bevy::prelude::*;
 use bevy::render::renderer::RenderDevice;
 
 use crate::shared::camera::{Orbit, OrbitButtons};
+use crate::input::camera_tactical::{KEY_TURN, KEY_ZOOM, camera_moves};
 use crate::shared::mounted::Mounted;
 use crate::shared::team_colours::TeamColours;
 
@@ -326,6 +327,7 @@ pub fn orbit_camera(
     config: Option<Res<OrbitButtons>>,
     limits: Option<Res<crate::map::CameraLimits>>,
     cine: Option<Res<crate::shared::run::CineractiveState>>,
+    (keys, bindings, time): (Option<Res<ButtonInput<KeyCode>>>, Option<Res<crate::shared::keys::KeyBindings>>, Option<Res<Time>>),
     mut q: Query<(&mut Orbit, &mut Transform)>,
 ) {
     // In a match the zoom is limited here, before the camera is placed: limiting it a frame
@@ -335,7 +337,20 @@ pub fn orbit_camera(
         rotate: MouseButton::Left,
         pan: Some(MouseButton::Right),
     });
+    // The turn and zoom keys of a match, as in the tactical view; the model browser has none.
+    let [turn, near] = match (&limits, keys, bindings, time) {
+        (Some(_), Some(keys), Some(bindings), Some(time)) => {
+            let [_, _, turn, near] = camera_moves(&bindings, &keys);
+            let dt = time.delta_secs().min(0.1);
+            [turn * dt * KEY_TURN, near * dt * KEY_ZOOM]
+        }
+        _ => [0.0; 2],
+    };
     for (mut o, mut tf) in &mut q {
+        if turn != 0.0 || near != 0.0 {
+            o.yaw -= turn;
+            o.dist *= (-near).exp();
+        }
         let d = motion.delta;
         if buttons.pressed(cfg.rotate) {
             o.yaw -= d.x * 0.008;

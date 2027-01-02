@@ -24,6 +24,7 @@ pub(in crate::ui::hud) mod action;
 pub(in crate::ui::hud) mod control;
 pub(in crate::ui::hud) mod costs;
 pub(super) mod info;
+pub(crate) mod keys;
 pub(in crate::ui::hud) mod speed;
 
 use bevy::{picking::Pickable, prelude::*};

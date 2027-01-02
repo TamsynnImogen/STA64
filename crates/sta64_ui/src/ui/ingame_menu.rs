@@ -735,9 +735,13 @@ fn rebuild(
 
 /// Whether the game menu's key, Esc unless rebound, went down this frame.
 pub fn menu_key_pressed(keys: &ButtonInput<KeyCode>, bindings: Option<&KeyBindings>) -> bool {
+    // Escape stays the way out where the input map names another key; only the player's own choice replaces it.
+    if bindings.is_none_or(|b| !b.rebound(Action::GameMenu)) && crate::shared::keys::plain_modifiers(keys) && keys.just_pressed(KeyCode::Escape) {
+        return true;
+    }
     match bindings {
         Some(b) => b.game_just_pressed(Action::GameMenu, sta_content::Profile::Native, keys),
-        None => crate::shared::keys::plain_modifiers(keys) && keys.just_pressed(KeyCode::Escape),
+        None => false,
     }
 }
 
@@ -753,7 +757,7 @@ fn keys_and_requests(
     screen: Option<Res<crate::ui::save_menu::SaveScreen>>,
     cine: Option<Res<crate::shared::run::CineractiveState>>,
     admirals_log: Option<Res<crate::ui::admirals_log::AdmiralsLog>>,
-    (mut lists, focus): (Query<&mut Dropdown>, Option<ResMut<KitFocus>>),
+    (mut lists, focus, hidden): (Query<&mut Dropdown>, Option<ResMut<KitFocus>>, Option<ResMut<crate::input::view_keys::HudHidden>>),
 ) {
     let asked = requests.read().count() > 0;
     // Esc belongs to the Save or Load screen while it is over the menu (UI-56).
@@ -788,6 +792,10 @@ fn keys_and_requests(
                 menu.page = MenuPage::Main;
             }
         }
+        return;
+    }
+    // A hidden HUD comes back first.
+    if pressed && let Some(mut hidden) = hidden && hidden.set_if_neq(crate::input::view_keys::HudHidden::default()) {
         return;
     }
     // A decided match ends on this key or Enter (`flow::leave_keys`), not in a menu.

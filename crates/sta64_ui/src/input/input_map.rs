@@ -268,6 +268,8 @@ pub struct MapControls {
     pub stop: StopControls,
     pub orders: OrderControls,
     pub specials: SpecialControls,
+    /// The controls of STA64's other actions (`input::map_keys`).
+    pub file: super::map_keys::FileControls,
 }
 
 impl MapControls {
@@ -277,7 +279,8 @@ impl MapControls {
 
     /// The map's chords for `action` as the Controls page writes keys, `None` where the map gives it none.
     pub fn text(&self, action: Action) -> Option<String> {
-        self.orders().find(|&(a, _)| a == action).and_then(|(_, controls)| chords_text(controls))
+        self.orders().chain(self.file.0.iter().map(|(a, controls)| (*a, &controls[..])))
+            .find(|&(a, controls)| a == action && !controls.is_empty()).and_then(|(_, controls)| chords_text(controls))
     }
 
     /// A key the player gave another action that the map gives an order the player has not rebound. The map's own

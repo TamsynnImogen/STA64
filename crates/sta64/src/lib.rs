@@ -17,6 +17,7 @@ mod platform;
 
 mod audio;
 mod capture;
+mod screenshot;
 mod save;
 mod command_errors;
 mod crash_report;

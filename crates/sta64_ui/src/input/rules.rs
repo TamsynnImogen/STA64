@@ -44,3 +44,24 @@ pub(super) fn nebula_tooltips(profile: Profile) -> bool {
         Profile::Sta1Classic => false,
     }
 }
+/// The running game's profile; STA64's own before content is there.
+pub fn profile_of(content: Option<&sta_content::ContentDb>) -> Profile {
+    content.map_or(Profile::Native, |db| db.profile())
+}
+
+/// Whether a drag box, and the key for all ships on screen, takes yards too and prefers warships.
+pub fn box_takes_producers(profile: Profile) -> bool {
+    match profile {
+        Profile::Fo4 => true,
+        Profile::Native | Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => false,
+    }
+}
+
+/// Whether the input map's order words press the buttons of the control panel's page (`ui::hud::stock::a1::keys`).
+pub fn page_words(profile: Profile) -> bool {
+    match profile {
+        Profile::Sta1Classic => true,
+        Profile::Native | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,
+    }
+}
+

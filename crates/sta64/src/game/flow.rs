@@ -472,7 +472,11 @@ fn reset_input(
     aim: Option<ResMut<crate::input::orders::Aim>>,
     hud: Option<ResMut<crate::ui::hud::HudState>>,
     clock: Option<ResMut<crate::clock::AnimClock>>,
+    hidden: Option<ResMut<crate::input::view_keys::HudHidden>>,
 ) {
+    if let Some(mut hidden) = hidden {
+        *hidden = default();
+    }
     if let Some(mut g) = groups {
         *g = default();
     }

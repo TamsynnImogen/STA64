@@ -72,6 +72,30 @@ pub enum Action {
     /// it. Only while "Shift queues orders (legacy)" is on (`KeyBindings::shift_queues`); otherwise Shift
     /// ([`Action::AddModifier`]) lifts the point, as in Armada II. STA64's own binding: the backquote key.
     HeightModifier,
+    // The actions below have no default key: the install's input map gives one, or the player.
+    /// Select the own units on screen.
+    SelectAll,
+    /// Select the next idle own combat ship, and likewise for the three below.
+    NextCombatShip,
+    NextNonCombatShip,
+    NextConstructionShip,
+    NextTradeStation,
+    /// Show the next unit of the selection.
+    FocusNext,
+    /// Take the selected units out of every control group.
+    LeaveGroups,
+    /// Step the HUD through its hidden states.
+    HideHud,
+    /// Put the camera's angle and distance back.
+    ResetView,
+    /// Show the player's start with the view reset.
+    CentreStart,
+    /// Write a picture of the screen.
+    Screenshot,
+    /// Write a picture of the screen without the HUD.
+    CleanScreenshot,
+    /// Save the running match at once.
+    QuickSave,
 }
 
 /// The control groups there are: one per digit key.
@@ -84,7 +108,7 @@ pub fn group_digit(place: u8) -> u8 {
 }
 
 impl Action {
-    pub const ALL: [Action; 47] = [
+    pub const ALL: [Action; 60] = [
         Action::AddModifier,
         Action::GroupModifier,
         Action::CentreModifier,
@@ -132,6 +156,19 @@ impl Action {
         Action::Recrew,
         Action::EnterWaypoint,
         Action::HeightModifier,
+        Action::SelectAll,
+        Action::NextCombatShip,
+        Action::NextNonCombatShip,
+        Action::NextConstructionShip,
+        Action::NextTradeStation,
+        Action::FocusNext,
+        Action::LeaveGroups,
+        Action::HideHud,
+        Action::ResetView,
+        Action::CentreStart,
+        Action::Screenshot,
+        Action::CleanScreenshot,
+        Action::QuickSave,
     ];
 
     pub fn name(self) -> String {
@@ -174,6 +211,19 @@ impl Action {
             Action::Recrew => "recrew".into(),
             Action::EnterWaypoint => "enter_waypoint".into(),
             Action::HeightModifier => "height_modifier".into(),
+            Action::SelectAll => "select_all".into(),
+            Action::NextCombatShip => "next_combat_ship".into(),
+            Action::NextNonCombatShip => "next_non_combat_ship".into(),
+            Action::NextConstructionShip => "next_construction_ship".into(),
+            Action::NextTradeStation => "next_trade_station".into(),
+            Action::FocusNext => "focus_next".into(),
+            Action::LeaveGroups => "leave_groups".into(),
+            Action::HideHud => "hide_hud".into(),
+            Action::ResetView => "reset_view".into(),
+            Action::CentreStart => "centre_start".into(),
+            Action::Screenshot => "screenshot".into(),
+            Action::CleanScreenshot => "clean_screenshot".into(),
+            Action::QuickSave => "quick_save".into(),
         }
     }
 

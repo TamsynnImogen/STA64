@@ -54,6 +54,33 @@ fn build_hotkey_act(
         .flatten()
 }
 
+/// The palette's menus whose controls of the input map were pressed (Armada II family, `toggle_<menu>`; lookup names,
+/// read from the executable, static): the same key opens the menu and goes back. Only a menu whose button the
+/// palette's first page shows opens.
+fn menu_keys<'a>(
+    stock: Option<&'a stock::StockState>,
+    feed: &'a HudFeed,
+    page: Page,
+    bindings: &'a crate::shared::keys::KeyBindings,
+    keys: &'a ButtonInput<KeyCode>,
+    mouse: &'a ButtonInput<MouseButton>,
+    doubles: &'a crate::input::input_map::DoubleClicks,
+) -> impl Iterator<Item = Act> + 'a {
+    let map = stock.zip(stock::toggles::input_map(stock));
+    map.into_iter().flat_map(move |(stock, map)| {
+        let profile = crate::input::rules::profile_of(feed.content.as_deref());
+        let pressed = move |label: &str| map.control(label).is_some_and(|control| control.pressed_chords(keys, mouse, doubles)
+            .any(|chord| !crate::input::input_map::plain_keys(chord).any(|key| bindings.player_gave(key, profile, keys))));
+        let menus = ["orders", "ai", "trade"].into_iter().filter(move |name| pressed(&format!("toggle_{name}")))
+            .filter_map(|name| stock.native.menu_id(name)).map(|id| (Act::OpenNativeMenu(id), Page::Native(id)));
+        let formations = pressed("toggle_formations").then_some((Act::OpenFormations, Page::Formations));
+        menus.chain(formations).filter_map(move |(open, to)| {
+            if page == to { return Some(Act::Back); }
+            stock::palette::buttons(feed, Page::Top, &stock.native).iter().any(|b| b.act == open && b.look == model::Look::Ready).then_some(open)
+        })
+    })
+}
+
 /// Presses: grid cells and group tiles.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)] // group related resources within Bevy's parameter limit
 pub(super) fn press(
@@ -115,6 +142,18 @@ pub(super) fn press(
     });
     // A build hotkey is pressed through the path a click on that button takes.
     let key_act = hotkeys.filter(|_| !rotated).and_then(|(keys, bindings)| build_hotkey_act(&feed, stock.as_deref(), &state, keys, bindings, build_keys.as_deref()));
+    let no_mouse = ButtonInput::<MouseButton>::default();
+    let no_doubles = crate::input::input_map::DoubleClicks::default();
+    let doubles = doubles.as_deref().unwrap_or(&no_doubles);
+    // Armada I's input map: the orders its words name this frame, and the buttons on the page the player sees.
+    let a1_map = stock::toggles::a1_input_map(stock.as_deref()).filter(|_| crate::input::rules::page_words(command_profile));
+    let a1_keys = hotkeys.zip(a1_map).zip(stock.as_deref()).map(|(((keys, bindings), map), stock)| {
+        let input = stock::a1::keys::Input { keys, mouse: mouse.as_deref().unwrap_or(&no_mouse), doubles, bindings, profile: command_profile };
+        (stock::a1::keys::presses(map, &input), stock::a1::keys::shown(stock, &feed, state.page))
+    });
+    // The build key goes to the page's own way back where the two share it.
+    let key_act = key_act.filter(|act| *act != Act::OpenBuild
+        || !a1_keys.as_ref().is_some_and(|(words, shown)| words.contains(&Act::Back) && shown.contains(&Act::Back)));
     // A key that gives a command clicks as its button does (read from the executable, static).
     let mut keyed = key_act.is_some();
     let presses: Vec<Option<Entity>> = clicks.read().map(|ButtonClicked(e)| Some(*e)).chain(key_act.is_some().then_some(None)).collect();
@@ -264,9 +303,6 @@ pub(super) fn press(
         // HUD's own list keeps the rest.
         let table = stock::toggles::hotkey_acts(stock.as_deref(), bindings);
         let has_table = table.is_some();
-        let no_mouse = ButtonInput::<MouseButton>::default();
-        let no_doubles = crate::input::input_map::DoubleClicks::default();
-        let doubles = doubles.as_deref().unwrap_or(&no_doubles);
         // The stop key of the Armada II family gives the palette's stop command, whether the map or the player names it
         // (`cancel::stop`); elsewhere the orders system gives a plain stop.
         let own_stop = cancel::one_at_a_time(&feed) && !table.iter().flatten().any(|key| key.act == Act::Stop);
@@ -283,6 +319,18 @@ pub(super) fn press(
                 pressed.push((action, act, fire));
             }
         }
+        if let Some((words, shown)) = &a1_keys {
+            for act in words {
+                if !pressed.iter().any(|(_, seen, _)| seen == act) {
+                    pressed.push((None, act.clone(), stock::toggles::Fire::Press));
+                }
+            }
+            let stop = bindings.game_just_pressed(Action::Stop, command_profile, keys);
+            let given = stock::a1::keys::given(pressed.iter().map(|(_, act, _)| act), stop, shown);
+            pressed.retain(|(_, act, _)| given.contains(act));
+        }
+        pressed.extend(menu_keys(stock.as_deref(), &feed, state.page, bindings, keys, mouse.as_deref().unwrap_or(&no_mouse), doubles)
+            .map(|act| (None, act, stock::toggles::Fire::Press)));
         // Every command the key names is tried, as a press of its button; the selection decides which take.
         let mut gave = false;
         // Whether a stop of this frame's keys was answered already.
@@ -301,6 +349,20 @@ pub(super) fn press(
             match act {
                 Act::OpenOrders => {
                     state.page = Page::Orders;
+                    gave = true;
+                }
+                Act::Back => {
+                    state.page = Page::Top;
+                    state.placing = None;
+                    state.targeting = None;
+                    gave = true;
+                }
+                Act::OpenNativeMenu(id) => {
+                    state.page = Page::Native(id);
+                    gave = true;
+                }
+                Act::OpenFormations => {
+                    state.page = Page::Formations;
                     gave = true;
                 }
                 act if !repeat && let Some(order) = stock::toggles::toggle_off(stock.as_deref(), &feed, &act) => {
@@ -430,7 +492,10 @@ pub(super) fn press(
     {
         let hotkeys = [KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4, KeyCode::F5];
         for (index, key) in hotkeys.into_iter().enumerate() {
-            if !crate::shared::keys::plain_modifiers(keys) || !keys.just_pressed(key) || build_keys.as_deref().is_some_and(|build| build.0.contains(&key)) { continue; }
+            let mapped = a1_map.zip(bindings.as_deref()).and_then(|(map, bindings)| stock::a1::keys::pressed(map, &format!("fire_special_{}", index + 1),
+                &stock::a1::keys::Input { keys, mouse: mouse.as_deref().unwrap_or(&no_mouse), doubles, bindings, profile: command_profile }));
+            let own = || crate::shared::keys::plain_modifiers(keys) && keys.just_pressed(key) && !build_keys.as_deref().is_some_and(|build| build.0.contains(&key));
+            if !mapped.unwrap_or_else(own) { continue; }
             let Some(button) = stock::a1::speed::buttons(&feed, None).into_iter()
                 .find(|b| b.cell == stock::a1::speed::RAIL_BASE + index && b.look == model::Look::Ready) else { continue };
             let position = match button.act {

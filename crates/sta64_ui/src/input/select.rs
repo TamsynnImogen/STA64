@@ -55,6 +55,7 @@ use sta_sim::event::SimEvent;
 use sta_sim::world::EntityKind;
 use sta_sim::{ContentKey, EntityId};
 
+use super::more_picks;
 use super::orders::Aim;
 use super::rules::SelectRules;
 use crate::shared::keys::{Action, KeyBindings};
@@ -491,6 +492,34 @@ fn next_own_ship(link: &SimLink, content: Option<&ContentRes>, current: &[Entity
     ships.iter().copied().find(|&id| after.is_none_or(|a| id > a)).or_else(|| ships.first().copied())
 }
 
+/// Whether a box, or the key for all own units on screen, catches the own unit `id`: a ship, and in Roots a yard it
+/// classes as one.
+fn boxable(link: &SimLink, content: Option<&ContentRes>, id: EntityId) -> bool {
+    is_own(link, id) && (is_ship(link, content, id)
+        || content.filter(|c| super::rules::box_takes_producers(c.0.profile())).is_some_and(|c| roots_box_producer(link, c, id)))
+}
+
+/// Add what a box caught to `sel` by the game's rules.
+fn join_boxed(link: &SimLink, content: Option<&ContentRes>, candidates: Vec<EntityId>, sel: &mut Vec<EntityId>) {
+    let roots = content.filter(|c| super::rules::box_takes_producers(c.0.profile()));
+    let prefer_combat = roots.is_some_and(|c| candidates.iter().any(|&id| roots_preferred_combat(link, c, id)));
+    let prefers = content.filter(|c| SelectRules::of(c.0.profile()).box_prefers);
+    for id in candidates {
+        if prefer_combat && roots.is_some_and(|c| roots_box_producer(link, c, id)) {
+            continue;
+        }
+        // Once a preferred unit is in, no other joins; the first one to come in sends the others away.
+        if let (Some(c), Some(&first)) = (prefers, sel.first()) {
+            match (preferred(link, c, first), preferred(link, c, id)) {
+                (true, false) => continue,
+                (false, true) => sel.clear(),
+                _ => {}
+            }
+        }
+        push_unique(sel, id);
+    }
+}
+
 /// Keys: select-by-type and control groups.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn select_keys(
@@ -507,12 +536,15 @@ pub(crate) fn select_keys(
     units: DrawnUnits,
     content: Option<Res<ContentRes>>,
     build_keys: Option<Res<crate::shared::keys::BuildKeys>>,
+    // The last unit each next-ship key picked.
+    mut picked: Local<Vec<(more_picks::Kind, EntityId)>>,
 ) {
     let now = time.elapsed_secs_f64();
     let before = selection.0.clone();
     let profile = content.as_deref().map_or(sta_content::Profile::Native, |c| c.0.profile());
     // A key that presses an item of the selected producers gives only that.
     let builds = |a: Action| build_keys.as_deref().is_some_and(|build| build.take(a, &bindings, profile));
+    let fires = |a: Action| !builds(a) && bindings.game_just_pressed(a, profile, &keys);
     if !builds(Action::SelectNextShip) && bindings.game_just_pressed(Action::SelectNextShip, profile, &keys) {
         let content = content.as_deref();
         // Only the Roots executable is patched; Fleet Operations 4 runs the stock cycle (read from the executable, static).
@@ -527,6 +559,37 @@ pub(crate) fn select_keys(
             selection.0 = next;
             cap(&mut selection.0, *max);
         }
+    }
+    if fires(Action::SelectAll) && let Some(aim) = aim.as_deref().and_then(|a| a.0) {
+        let content = content.as_deref();
+        let on_screen = units.iter()
+            .filter(|(u, _, gt, strategic, _)| boxable(&link, content, u.0) && aim.project(visual_centre(gt, *strategic))
+                .is_some_and(|p| p.cmpge(Vec2::ZERO).all() && p.cmple(aim.size).all()))
+            .map(|(u, ..)| u.0).collect();
+        selection.0.clear();
+        join_boxed(&link, content, on_screen, &mut selection.0);
+        cap(&mut selection.0, *max);
+    }
+    if let Some((_, kind)) = more_picks::KEYS.into_iter().find(|&(action, _)| fires(action))
+        && let Some(db) = content.as_deref()
+    {
+        let of_kind = |id: EntityId| def_of(&link, id).and_then(|def| db.0.unit(def)).is_some_and(|def| kind.has(def));
+        let mut ids: Vec<EntityId> = link.curr().units.iter()
+            .filter(|u| is_own_seen(&link, Some(db), u.id) && of_kind(u.id) && (!kind.idle_only() || more_picks::idle(u)))
+            .map(|u| u.id).collect();
+        ids.sort();
+        // From the selected one of that kind, else from the last one this key picked.
+        let last = picked.iter().find(|(k, _)| *k == kind).map(|&(_, id)| id);
+        let after = selection.0.first().copied().filter(|&id| of_kind(id)).or(last);
+        if let Some(id) = more_picks::next(&ids, after) {
+            picked.retain(|(k, _)| *k != kind);
+            picked.push((kind, id));
+            selection.0 = vec![id];
+        }
+    }
+    if fires(Action::LeaveGroups) {
+        let selected = own_selection(&selection, &link);
+        groups.groups.iter_mut().for_each(|group| group.retain(|id| !selected.contains(id)));
     }
     if !builds(Action::SelectType) && bindings.game_just_pressed(Action::SelectType, profile, &keys) {
         let defs: Vec<ContentKey> = own_selection(&selection, &link).into_iter().filter_map(|id| def_of(&link, id)).collect();
@@ -750,8 +813,7 @@ pub fn select(
         let (lo, hi) = (start.min(cursor), start.max(cursor));
         let mut candidates = Vec::new();
         for (u, _, gt, strategic, _) in units {
-            if is_own(&link, u.0)
-                && (ship(u.0) || roots.is_some_and(|c| roots_box_producer(&link, c, u.0)))
+            if boxable(&link, content, u.0)
                 && let Some(p) = aim.project(visual_centre(gt, strategic))
                 && p.cmpge(lo).all()
                 && p.cmple(hi).all()
@@ -759,22 +821,7 @@ pub fn select(
                 candidates.push(u.0);
             }
         }
-        let prefer_combat = roots.is_some_and(|c| candidates.iter().any(|&id| roots_preferred_combat(&link, c, id)));
-        let prefers = content.filter(|c| SelectRules::of(c.0.profile()).box_prefers);
-        for id in candidates {
-            if prefer_combat && roots.is_some_and(|c| roots_box_producer(&link, c, id)) {
-                continue;
-            }
-            // Once a preferred unit is in, no other joins; the first one to come in sends the others away.
-            if let (Some(c), Some(&first)) = (prefers, sel.first()) {
-                match (preferred(&link, c, first), preferred(&link, c, id)) {
-                    (true, false) => continue,
-                    (false, true) => sel.clear(),
-                    _ => {}
-                }
-            }
-            push_unique(&mut sel, id);
-        }
+        join_boxed(&link, content, candidates, &mut sel);
     } else if let Some(id) = pointed.unit(content.map(|c| &*c.0), aim, |id| pickable(link.curr(), local.as_deref().and_then(|l| l.0), id)) {
         // (With a local player only what its team sees is clickable: kept-drawn scenery outside the sensors is no fog leak; without one, everything drawn is.)
         let double = drag.last_click.is_some_and(|(t, last)| last == id && now - t <= DOUBLE);
@@ -1133,6 +1180,89 @@ mod tests {
     fn sorted(mut v: Vec<EntityId>) -> Vec<EntityId> {
         v.sort();
         v
+    }
+
+    fn bind(app: &mut App, action: Action, key: KeyCode) {
+        app.world_mut().resource_mut::<KeyBindings>().rebind(action, key);
+    }
+
+    #[test]
+    fn the_key_for_all_takes_the_own_ships_on_screen() {
+        let mut app = real_app();
+        bind(&mut app, Action::SelectAll, KeyCode::KeyJ);
+        aim_at(&mut app, 400.0, 400.0);
+        app.world_mut().resource_mut::<Selection>().0 = vec![Y1];
+        tap(&mut app, KeyCode::KeyJ);
+        assert_eq!(sorted(app.world().resource::<Selection>().0.clone()), [A, B, C, D], "not F, which is off screen, nor E and the yards");
+    }
+
+    /// The next idle one after the selected one or the last pick; the camera stays.
+    #[test]
+    fn the_next_ship_keys_go_through_the_idle_ships_of_a_kind() {
+        let mut app = build_with_defs(true, sta_content::Profile::Sta2Classic, |def| if def.odf.starts_with("cls2") { def.class.0 = "constructionrig".into(); });
+        bind(&mut app, Action::NextCombatShip, KeyCode::KeyJ);
+        bind(&mut app, Action::NextConstructionShip, KeyCode::KeyL);
+        bind(&mut app, Action::NextNonCombatShip, KeyCode::KeyI);
+        let mut view = (**app.world().resource::<SimLink>().curr()).clone();
+        view.units.iter_mut().find(|u| u.id == B).unwrap().speed = Fixed::ONE;
+        app.insert_resource(SimLink::new(Box::new(Frozen(Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(0)));
+        let mut next = |key| {
+            tap(&mut app, key);
+            app.world().resource::<Selection>().0.clone()
+        };
+        assert_eq!(next(KeyCode::KeyJ), [A]);
+        assert_eq!(next(KeyCode::KeyJ), [F], "B is under way; off screen counts");
+        assert_eq!(next(KeyCode::KeyL), [C]);
+        assert_eq!(next(KeyCode::KeyJ), [D], "after the last one this key picked");
+        assert_eq!(next(KeyCode::KeyJ), [A]);
+        assert_eq!(next(KeyCode::KeyI), [C]);
+        assert!(app.world_mut().resource_mut::<Messages<CameraFocus>>().drain().next().is_none());
+    }
+
+    #[test]
+    fn the_leave_key_takes_the_selected_out_of_every_group() {
+        let mut app = real_app();
+        bind(&mut app, Action::LeaveGroups, KeyCode::KeyJ);
+        let mut groups = ControlGroups::default();
+        groups.groups[1] = vec![A, B];
+        groups.groups[2] = vec![B, C];
+        app.insert_resource(groups);
+        app.world_mut().resource_mut::<Selection>().0 = vec![B];
+        tap(&mut app, KeyCode::KeyJ);
+        let groups = app.world().resource::<ControlGroups>();
+        assert_eq!((&groups.groups[1][..], &groups.groups[2][..]), (&[A][..], &[C][..]));
+        assert_eq!(app.world().resource::<Selection>().0, [B]);
+    }
+
+    /// The view keys: the next selected unit, the start of the view, the HUD's steps; nothing while the chat is typed.
+    #[test]
+    fn the_view_keys_act_on_the_camera_and_the_hud_and_rest_while_a_text_is_typed() {
+        use crate::input::view_keys::HudHidden;
+        use crate::shared::camera::Orbit;
+        let mut app = real_app();
+        for (action, key) in [(Action::FocusNext, KeyCode::KeyJ), (Action::ResetView, KeyCode::KeyL), (Action::CentreStart, KeyCode::KeyI), (Action::HideHud, KeyCode::KeyU)] {
+            bind(&mut app, action, key);
+        }
+        let home = (Vec3::new(50.0, 0.0, 60.0), 900.0);
+        let cam = app.world_mut().spawn((Camera3d::default(), Orbit { focus: Vec3::ZERO, yaw: 0.5, pitch: 0.7, dist: 400.0, home })).id();
+        step(&mut app);
+        app.world_mut().get_mut::<Orbit>(cam).unwrap().yaw = 2.0;
+        app.world_mut().resource_mut::<Selection>().0 = vec![B, A];
+        let x = |app: &App| app.world().get::<Orbit>(cam).unwrap().focus.x;
+        tap(&mut app, KeyCode::KeyJ);
+        assert_eq!(x(&app), 300.0);
+        tap(&mut app, KeyCode::KeyJ);
+        assert_eq!(x(&app), 100.0);
+        tap(&mut app, KeyCode::KeyL);
+        let orbit = app.world().get::<Orbit>(cam).unwrap();
+        assert_eq!((orbit.yaw, orbit.pitch, orbit.dist, orbit.focus.x), (0.5, 0.7, 900.0, 100.0), "the place stays");
+        tap(&mut app, KeyCode::KeyI);
+        assert_eq!(x(&app), 50.0);
+        tap(&mut app, KeyCode::KeyU);
+        assert_eq!(*app.world().resource::<HudHidden>(), HudHidden(1));
+        app.insert_resource(crate::shared::text_entry::CheatInput { open: true, ..default() });
+        tap(&mut app, KeyCode::KeyU);
+        assert_eq!(*app.world().resource::<HudHidden>(), HudHidden(1));
     }
 
     #[test]

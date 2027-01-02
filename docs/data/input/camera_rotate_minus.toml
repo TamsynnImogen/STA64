@@ -1,5 +1,5 @@
 file = "Input.map"
 entry = "camera_rotate_minus"
-status = "no"
-note = "STA64 has the control on keys of its own that are not rebindable and does not follow the map: Ctrl with the left and right arrow keys turns the camera."
+status = "yes"
+note = "Turns the camera; STA64's own keys are Ctrl with the left and right arrow. The map's keys are added to STA64's own; one that is another camera move of STA64 is left out (docs/DIFFERENCES.md)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

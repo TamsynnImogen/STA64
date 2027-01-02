@@ -17,10 +17,9 @@
 //!
 //! **Subject and framing** are the action camera's: the shot director's for the Armada II family, the Armada I
 //! window's for Armada I (`render::action_camera`). The double click on the picture swaps the views (`buttons.rs`); the
-//! "Cinematic window" setting ([`CinematicSwitch`]) shows the live picture or only the still. The interface-mode
-//! rule (shown only in one interface mode) is not built: STA64 has no such mode (INTERIM, read from the executable,
-//! static; not measured). In that other mode the Fleet Operations hooks let the
-//! same switch hide the avatar box ([`super::avatar_box`]) too; in the normal mode the box shows whatever the switch says.
+//! "Cinematic window" setting ([`CinematicSwitch`]) shows the live picture or only the still. The interface key
+//! hides the whole window in every step but the first (`input::view_keys`; read from the executable, static). In those steps the Fleet Operations hooks let the
+//! switch hide the avatar box ([`super::avatar_box`]) too; in the normal mode the box shows whatever the switch says.
 //!
 //! **Fits.** The panel, its frame pieces, the still and the picture are placed through the one
 //! [`StockLayout`] the rest of the HUD uses, so they move as a whole with the sheet: `Centred`

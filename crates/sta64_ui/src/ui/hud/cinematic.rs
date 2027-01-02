@@ -203,10 +203,11 @@ pub(super) fn show(
     movies: Option<Res<MoviesPlaying>>,
     images: Option<Res<Assets<Image>>>,
     screen: Option<Res<PanelScreen>>,
+    hidden: Option<Res<crate::input::view_keys::HudHidden>>,
     mut panels: Query<&mut Node, With<CinematicPanel>>,
     mut pictures: Query<(&CinematicPicture, &mut Node), Without<CinematicPanel>>,
 ) {
-    let on = movies.zip(screen.as_ref()).is_some_and(|(m, s)| m.panel_busy_for(&s.image));
+    let on = !hidden.is_some_and(|hidden| hidden.window()) && movies.zip(screen.as_ref()).is_some_and(|(m, s)| m.panel_busy_for(&s.image));
     let display = if on { Display::Flex } else { Display::None };
     for mut node in &mut panels {
         if node.display != display {

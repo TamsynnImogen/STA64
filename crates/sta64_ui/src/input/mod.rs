@@ -10,10 +10,13 @@ pub mod context;
 pub mod hover;
 pub mod hover_pick;
 pub mod input_map;
+pub mod map_keys;
 pub mod orders;
 pub mod right_drag;
+pub mod more_picks;
 pub mod rules;
 pub mod select;
+pub mod view_keys;
 pub mod where_point;
 
 use bevy::prelude::*;
@@ -72,6 +75,7 @@ impl Plugin for InputPlugin {
             .init_resource::<crate::shared::selection::WaypointPath>()
             .init_resource::<right_drag::OverviewDrag>()
             .init_resource::<input_map::DoubleClicks>()
+            .init_resource::<view_keys::HudHidden>()
             // The input map's double-click channels follow the mouse buttons as the input systems left them.
             .add_systems(PreUpdate, input_map::track_double_clicks.after(bevy::input::InputSystems))
             .add_systems(Update, (right_drag::load, right_drag::collect).chain()
@@ -97,6 +101,7 @@ impl Plugin for InputPlugin {
                     // Not while a cutscene runs: nothing is selected, ordered or acknowledged
                     // (an existing selection is kept, inert, and works again afterwards).
                     select::select_keys.run_if(not(crate::shared::run::cutscene_running)),
+                    view_keys::view_keys.run_if(not(crate::shared::run::cutscene_running)),
                     // Selection decides ownership on press so a map-origin drag can finish over the HUD.
                     select::select.run_if(not(crate::shared::run::cutscene_running)),
                     // The order point after the selection (a new selection resets its kept height) and

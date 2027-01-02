@@ -1,5 +1,5 @@
 file = "Input.map"
 entry = "center_player"
-status = "no"
-note = "Centres the camera. STA64 has no key of its own for it; a group key with the centre modifier centres on a group."
+status = "yes"
+note = "Resets the view and goes to the player's start. Follows the map's keys; STA64 has no key for it of its own, the player can set one."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

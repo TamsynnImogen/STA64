@@ -209,11 +209,7 @@ pub(in crate::ui::hud) fn apply_more(more: Res<ShowMore>, mut rows: Query<&mut N
 /// An own craft that can move and stands still, not building, docked or dying (ours).
 fn idle(feed: &HudFeed, u: &sta_sim::view::UnitView) -> bool {
     u.owner == feed.player
-        && u.speed == sta_sim::Fixed::ZERO
-        && !u.flags.contains(UnitFlags::BUILDING)
-        && !u.flags.contains(UnitFlags::DOCKED)
-        && !u.flags.contains(UnitFlags::DYING)
-        && u.progress.is_none()
+        && crate::input::more_picks::idle(u)
         && feed.content.as_ref().and_then(|db| db.unit(u.def)).is_some_and(|d| sta_sim::world::EntityKind::of_def(d) == sta_sim::world::EntityKind::Craft && d.movement.max_speed > sta_sim::Fixed::ZERO)
 }
 

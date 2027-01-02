@@ -29,6 +29,7 @@ use sta_sim::command::{CommandKind, Order};
 use super::commands::{CommandHotkey, NativeCommands};
 use super::{StockState, UiProfile, metadata, orders};
 use crate::input::input_map::{Control, DoubleClicks, InputMap, MapControls, OrderControls, StopControls};
+use crate::input::map_keys::FileControls;
 use crate::shared::keys::{Action, KeyBindings};
 use crate::ui::hud::model::{Act, Page, TargetMode, UnitOrder};
 use crate::ui::hud::{HudFeed, commands};
@@ -232,12 +233,14 @@ pub(in crate::ui::hud) fn order_controls(state: Option<&StockState>) -> OrderCon
 
 /// The controls a match on `vfs` would have, for the front end's Controls page (no HUD is loaded there yet).
 pub(crate) fn installed_map_controls(vfs: &sta_vfs::Vfs, profile: Option<UiProfile>) -> MapControls {
-    if !profile.is_some_and(|profile| profile.is_stock() && profile != UiProfile::Armada1) {
-        return MapControls::default();
-    }
+    let Some(profile) = profile.filter(|profile| profile.is_stock()) else { return MapControls::default() };
     let native = NativeCommands::load(vfs);
+    let file = native.input_map.as_ref().map(|map| FileControls::of(map, sta_content::Profile::detect(vfs))).unwrap_or_default();
+    if profile == UiProfile::Armada1 {
+        return MapControls { file, ..MapControls::default() };
+    }
     let specials = native.input_map.as_ref().map(super::super::special_hotkeys::controls_of).unwrap_or_default();
-    MapControls { stop: StopControls(native_stop_controls(&native)), orders: native_order_controls(&native), specials }
+    MapControls { stop: StopControls(native_stop_controls(&native)), orders: native_order_controls(&native), specials, file }
 }
 
 /// The own selected units that are transporting.

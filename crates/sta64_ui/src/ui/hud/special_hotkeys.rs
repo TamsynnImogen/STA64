@@ -40,8 +40,11 @@ use sta_sim::world::EntityKind;
 use super::HudFeed;
 use super::commands::{self, PaletteSpecial, SpecialPress};
 use super::model::{self, TargetMode};
-use bevy::prelude::{DetectChanges, DetectChangesMut, Res, ResMut};
+use bevy::prelude::{DetectChanges, DetectChangesMut, Local, Res, ResMut};
 
+use crate::input::map_keys::{self, FileControls};
+use crate::shared::keys::{FileKeys, KeyBindings};
+use crate::sim_link::{ContentRes, SimLink};
 use crate::input::input_map::{Control, InputMap, OrderControls, SpecialControls, StopControls};
 
 /// The label prefix of a special-weapon control in the input map; the rest of the label is the weapon's file name
@@ -72,8 +75,30 @@ pub(super) fn controls_of(map: &InputMap) -> SpecialControls {
 }
 
 /// Keep [`SpecialControls`] to the loaded palette's input map: its special-weapon controls in the Armada II family,
-/// none elsewhere; [`StopControls`] and [`OrderControls`] to the controls of its stop and other order commands.
-pub(super) fn sync_controls(stock: Option<Res<super::stock::StockState>>, controls: Option<ResMut<SpecialControls>>, stop: Option<ResMut<StopControls>>, orders: Option<ResMut<OrderControls>>) {
+/// none elsewhere; the map's layer of the key bindings (`input::map_keys`) in every game; [`StopControls`] and [`OrderControls`] to the controls of its stop and other order commands.
+pub(super) fn sync_controls(
+    stock: Option<Res<super::stock::StockState>>,
+    controls: Option<ResMut<SpecialControls>>,
+    stop: Option<ResMut<StopControls>>,
+    orders: Option<ResMut<OrderControls>>,
+    (content, link, file, bindings): (Option<Res<ContentRes>>, Option<Res<SimLink>>, Option<ResMut<FileControls>>, Option<ResMut<KeyBindings>>),
+    mut layer: Local<Option<(FileKeys, FileControls)>>,
+) {
+    let changed = stock.as_ref().is_some_and(|stock| stock.is_changed()) || content.as_ref().is_some_and(|content| content.is_changed());
+    if changed || link.is_none() {
+        let map = super::stock::toggles::input_map(stock.as_deref()).or_else(|| super::stock::toggles::a1_input_map(stock.as_deref()));
+        *layer = link.and(map).zip(content.as_deref()).map(|(map, content)| {
+            let profile = content.0.profile();
+            (map_keys::file_keys(map, profile), FileControls::of(map, profile))
+        });
+    }
+    if let Some(mut file) = file {
+        file.set_if_neq(layer.as_ref().map(|(_, controls)| controls.clone()).unwrap_or_default());
+    }
+    // Every frame: settings read from the disk or applied under Controls come without the layer.
+    if let Some(mut bindings) = bindings {
+        map_keys::put(&mut bindings, layer.as_ref().map(|(keys, _)| keys.clone()));
+    }
     let Some(mut controls) = controls else { return };
     if stock.as_ref().is_some_and(|stock| !stock.is_changed()) {
         return;

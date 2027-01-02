@@ -1,5 +1,5 @@
 file = "Input.map"
 entry = "syntax.mouse_buttons"
-status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
-note = "A mouse button line is tested like a key line. Armada I's reader was not read; STA64 uses the same one there."
+status = "partial"
+note = "A mouse button line is tested like a key line for the commands, special weapons and build words. For the words that stand for STA64's other actions (selection, groups, menus, camera, pictures, saving) only chords of keys count. Armada I's reader was not read; STA64 uses the same one there."
 verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

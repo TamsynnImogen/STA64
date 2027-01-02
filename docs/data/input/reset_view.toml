@@ -1,6 +1,6 @@
 file = "Input.map"
 entry = "reset_view"
-status = "no"
-note = "Puts the camera back to its start angle and zoom. STA64 has no key for it."
+status = "yes"
+note = "Puts the camera back to its start angle and distance, in the tactical view behind its subject. Follows the map's keys; STA64 has no key for it of its own, the player can set one."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

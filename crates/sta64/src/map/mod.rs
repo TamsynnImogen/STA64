@@ -37,6 +37,8 @@ use sta_sim::{EntityId, Fixed, PlayerId, Sim, TeamId};
 
 use crate::shared::camera::{BACKDROP_LAYER, BACKGROUND_LAYER, BackgroundCamera, MainCamera, SCENE_FAR};
 use crate::shared::match_markers::{MapLightSource, BackgroundObject, MatchEntity};
+use crate::shared::keys::KeyBindings;
+use crate::input::camera_tactical::camera_moves;
 use crate::shared::run::DebugOverlay;
 use crate::shared::map_objects::{
     FIELD_RADIUS, PLANET_FALLBACK_RADIUS, ghost_pick_radius, planet_under_the_layers, resource_pick_radius,
@@ -1137,7 +1139,7 @@ fn pan_keys(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
     (limits, bounds): (Res<CameraLimits>, Res<FocusBounds>),
-    settings: Option<Res<crate::shared::settings::Settings>>,
+    (settings, bindings): (Option<Res<crate::shared::settings::Settings>>, Option<Res<KeyBindings>>),
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
     cine: Option<Res<crate::shared::run::CineractiveState>>,
     right_drag: Option<Res<crate::input::right_drag::OverviewDrag>>,
@@ -1154,25 +1156,22 @@ fn pan_keys(
             if c.y <= b { 1.0 } else if c.y >= ht - b { -1.0 } else { 0.0 },
         ))
     });
-    let pan = if instant.is_some() || editor.is_some() || seat.is_some_and(|seat| seat.0.is_some()) {
-        [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowRight, KeyCode::ArrowLeft]
+    let [side, fore] = if instant.is_some() || editor.is_some() || seat.is_some_and(|seat| seat.0.is_some()) {
+        let [side, fore, ..] = bindings.map_or_else(|| camera_moves(&KeyBindings::default(), &keys), |bindings| camera_moves(&bindings, &keys));
+        [side, fore]
+    } else if crate::shared::keys::plain_modifiers(&keys) {
+        [(KeyCode::KeyD, KeyCode::KeyA), (KeyCode::KeyW, KeyCode::KeyS)].map(|(plus, minus)| f32::from(keys.pressed(plus)) - f32::from(keys.pressed(minus)))
     } else {
-        [KeyCode::KeyW, KeyCode::KeyS, KeyCode::KeyD, KeyCode::KeyA]
+        [0.0; 2]
     };
     // Keep the existing camera rate at the default slider value of 50.
     let rate = |percent: f32| 0.4 + 0.008 * percent.clamp(0.0, 100.0);
     let mouse_rate = settings.as_ref().map_or(0.8, |s| rate(s.scroll_speed));
     let keyboard_rate = settings.as_ref().map_or(0.8, |s| rate(s.keyboard_scroll_speed.unwrap_or(s.scroll_speed)));
-    let keyboard_pan = crate::shared::keys::plain_modifiers(&keys);
     for (mut o, tf) in &mut q {
         let fwd = Vec3::new(tf.forward().x, 0.0, tf.forward().z).normalize_or_zero();
         let right = Vec3::new(tf.right().x, 0.0, tf.right().z).normalize_or_zero();
-        let mut d = Vec3::ZERO;
-        for (k, v) in pan.into_iter().zip([fwd, -fwd, right, -right]) {
-            if keyboard_pan && keys.pressed(k) {
-                d += v * keyboard_rate;
-            }
-        }
+        let mut d = (right * side + fwd * fore) * keyboard_rate;
         if let Some(e) = edge {
             d += (right * e.x + fwd * e.y) * mouse_rate;
         }

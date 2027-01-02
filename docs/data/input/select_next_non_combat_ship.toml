@@ -1,6 +1,6 @@
 file = "Input.map"
 entry = "select_next_non_combat_ship"
-status = "no"
-note = "Selects the next own object of that kind. STA64 has no key for it."
+status = "partial"
+note = "Selects the next idle own construction, mining, cargo or repair ship, after the selected one or the one this key picked last; the camera stays. Follows the map's keys; STA64 has no key for it of its own, the player can set one. Idle is STA64's reading (stands still, builds nothing, not docked); the original asks the ship's command."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

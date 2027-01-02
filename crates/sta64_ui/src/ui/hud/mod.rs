@@ -33,6 +33,7 @@ pub(crate) mod cancel;
 mod yard_routing;
 mod cinematic;
 mod footprint;
+pub mod hide;
 pub mod object_footprints;
 pub mod frame;
 pub mod instance_names;
@@ -263,7 +264,11 @@ impl Plugin for HudPlugin {
             .init_resource::<crate::input::input_map::SpecialControls>()
             .init_resource::<crate::input::input_map::OrderControls>()
             .init_resource::<crate::input::input_map::StopControls>()
+            .init_resource::<crate::input::map_keys::FileControls>()
             .init_resource::<crate::shared::keys::BuildKeys>()
+            .init_resource::<crate::input::view_keys::HudHidden>()
+            .init_resource::<hide::HideForPicture>()
+            .add_systems(PostUpdate, hide::apply.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
             .init_resource::<stock::buttons::ShowMore>()
             .init_resource::<stock::drift::DriftState>()
             .init_resource::<status::StatusFeed>()
@@ -562,6 +567,7 @@ fn pointer(
     stock: Res<stock::StockState>,
     status: Res<status_gpu::StatusUiState>,
     avatar: Res<avatar::ChoiceState>,
+    hidden: Option<Res<crate::input::view_keys::HudHidden>>,
     mut out: ResMut<HudPointer>,
 ) {
     if editing.is_some() {
@@ -571,6 +577,8 @@ fn pointer(
     }
     let over = avatar.is_open() || window.and_then(|w| w.cursor_position()).is_some_and(|c| {
         let p = c / scale.0.max(1e-3);
+        // Hidden panels take no clicks; the minimap may still be there (a hidden one is under no pointer, `hide`).
+        if hidden.as_deref().is_some_and(|hidden| hidden.panels()) { return radar.iter().any(|r| r.cursor_over()); }
         if status.fallback_card().is_some_and(|r| r.contains(p)) { true }
         else if stock.layout.is_some() { stock.solid.iter().any(|r| r.contains(p)) }
         else { layout.0.solid(state.height).iter().any(|r| r.contains(p)) }

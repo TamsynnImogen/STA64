@@ -14,6 +14,7 @@
 //! Orders read Stop and Formation from here too. In the Armada II family the install's input map gives the stop key
 //! (`input::input_map::StopControls`) until the player rebinds it.
 
+mod file_keys;
 mod rules;
 
 use std::collections::BTreeMap;
@@ -23,15 +24,25 @@ use sta_content::Profile;
 use sta_sim::movement::{FORM_COLUMN, FORM_LINE, FORM_WEDGE};
 
 pub use crate::engine::actions::Action;
+pub use file_keys::{CameraMove, FileKeys, KeyChord};
 
-/// Action to keys. An action fires on any of its keys.
-#[derive(Resource, Debug, Clone, PartialEq)]
+/// The one table from action to keys. An action fires on any of its keys: STA64's defaults, over them the install's
+/// input map ([`FileKeys`]), over that the player's own.
+#[derive(Resource, Debug, Clone)]
 pub struct KeyBindings {
     keys: BTreeMap<Action, Vec<KeyCode>>,
     /// "Shift queues orders (legacy)": the add modifier (Shift) queues a move, as STA64 did before, and the
     /// order point's height gesture moves to [`Action::HeightModifier`]. Off by default: in Armada II Shift lifts
     /// the order point and moves are queued with [`Action::EnterWaypoint`] (read from the executable, static).
     pub shift_queues: bool,
+    /// What the running match's input map gives. No setting: it is neither saved nor compared.
+    file: Option<FileKeys>,
+}
+
+impl PartialEq for KeyBindings {
+    fn eq(&self, other: &Self) -> bool {
+        self.keys == other.keys && self.shift_queues == other.shift_queues
+    }
 }
 
 /// The settings line of [`KeyBindings::shift_queues`].
@@ -126,7 +137,7 @@ impl Default for KeyBindings {
         for (n, k) in DIGITS.into_iter().enumerate() {
             m.insert(Action::Group(n as u8), vec![k]);
         }
-        KeyBindings { keys: m, shift_queues: false }
+        KeyBindings { keys: m, shift_queues: false, file: None }
     }
 }
 
@@ -148,7 +159,10 @@ impl KeyBindings {
 
     /// Give `a` its default keys back.
     pub fn reset(&mut self, a: Action) {
-        self.keys.insert(a, Self::default().keys(a).to_vec());
+        match Self::default().keys(a) {
+            [] => drop(self.keys.remove(&a)),
+            keys => drop(self.keys.insert(a, keys.to_vec())),
+        }
     }
 
     /// The action whose key, held without a mouse button, lifts the order point: Shift (the add modifier), as
@@ -158,11 +172,11 @@ impl KeyBindings {
     }
 
     pub fn pressed(&self, a: Action, keys: &ButtonInput<KeyCode>) -> bool {
-        self.keys(a).iter().any(|k| keys.pressed(*k))
+        self.file_pressed(a, keys).unwrap_or_else(|| self.keys(a).iter().any(|k| keys.pressed(*k)))
     }
 
     pub fn just_pressed(&self, a: Action, keys: &ButtonInput<KeyCode>) -> bool {
-        self.keys(a).iter().any(|k| keys.just_pressed(*k))
+        self.file_just_pressed(a, keys).unwrap_or_else(|| self.keys(a).iter().any(|k| keys.just_pressed(*k)))
     }
 
     /// Effective match defaults follow the mounted behaviour profile. User keys take precedence.
@@ -211,6 +225,9 @@ impl KeyBindings {
     }
 
     pub fn game_just_pressed(&self, action: Action, profile: Profile, keys: &ButtonInput<KeyCode>) -> bool {
+        if let Some(pressed) = self.file_just_pressed(action, keys) {
+            return pressed;
+        }
         let blocked_by_modifier = [Action::GroupModifier, Action::CentreModifier, Action::RevealModifier, Action::MoveModeModifier]
             .into_iter().any(|modifier| self.pressed(modifier, keys));
         !blocked_by_modifier
@@ -293,7 +310,7 @@ impl KeyBindings {
     /// `action = Key, Key` lines.
     pub fn to_text(&self) -> String {
         let mut s = String::new();
-        for (a, ks) in &self.keys {
+        for (a, ks) in self.keys.iter().filter(|(_, ks)| !ks.is_empty()) {
             let ks: Vec<String> = ks.iter().map(|k| format!("{k:?}")).collect();
             s += &format!("{} = {}\n", a.name(), ks.join(", "));
         }
@@ -377,7 +394,7 @@ pub struct BuildKeys(pub Vec<KeyCode>);
 impl BuildKeys {
     /// Whether one of `action`'s keys presses an item this frame.
     pub fn take(&self, action: Action, bindings: &KeyBindings, profile: sta_content::Profile) -> bool {
-        !self.0.is_empty() && bindings.game_keys(action, profile).iter().any(|key| self.0.contains(key))
+        !self.0.is_empty() && bindings.effective_keys(action, profile).iter().any(|key| self.0.contains(key))
     }
 }
 

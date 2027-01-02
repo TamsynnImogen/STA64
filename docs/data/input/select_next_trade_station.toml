@@ -1,6 +1,6 @@
 file = "Input.map"
 entry = "select_next_trade_station"
-status = "no"
-note = "Selects the next own object of that kind. STA64 has no key for it."
+status = "yes"
+note = "Selects the next own trading or recycling station, busy or not; the camera stays. Follows the map's keys; STA64 has no key for it of its own, the player can set one."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

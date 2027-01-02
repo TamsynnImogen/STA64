@@ -1,6 +1,6 @@
 file = "Input.map"
 entry = "mainmenu"
-status = "no"
-note = "STA64 has the function on a rebindable key of its own and does not follow the map's chord: the game-menu key."
+status = "yes"
+note = "The game-menu key. Follows the map's keys; a key the player set wins, and without the word STA64's default key stays. Escape opens the menu beside it."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

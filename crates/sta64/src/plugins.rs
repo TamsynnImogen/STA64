@@ -75,6 +75,7 @@ pub fn add_plugins(app: &mut App, cfg: &LaunchConfig) {
     // TOOL-14 playtest capture (Ctrl+F12 in a match)
     if map_view {
         app.add_plugins(crate::capture::CapturePlugin);
+        app.add_plugins(crate::screenshot::ScreenshotPlugin);
         // UI-55 save and load path
         app.add_plugins(crate::save::SavePlugin);
     }

@@ -102,6 +102,16 @@ fn behind(u: &UnitView) -> f32 {
     (-u.heading.0.to_f32()).atan2(u.heading.1.to_f32())
 }
 
+/// How far a held key turns the camera in a second, in radians, and how much closer it brings it (a power of e).
+pub const KEY_TURN: f32 = 1.5;
+pub const KEY_ZOOM: f32 = 1.5;
+
+/// The camera keys held, each as 1, 0 or -1: to the right, forward, turning and closer.
+pub fn camera_moves(bindings: &KeyBindings, keys: &ButtonInput<KeyCode>) -> [f32; 4] {
+    use crate::shared::keys::CameraMove::{Down, Left, Right, RotateMinus, RotatePlus, Up, ZoomIn, ZoomOut};
+    [(Right, Left), (Up, Down), (RotatePlus, RotateMinus), (ZoomIn, ZoomOut)].map(|(plus, minus)| bindings.camera_axis(plus, minus, keys))
+}
+
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct TacticalInput<'w> {
     keys: Option<Res<'w, ButtonInput<KeyCode>>>,
@@ -133,10 +143,18 @@ impl TacticalInput<'_> {
         self.modifier([KeyCode::ControlLeft, KeyCode::ControlRight])
     }
 
-    fn plain(&self) -> bool {
-        !self.control()
-            && !self.modifier([KeyCode::ShiftLeft, KeyCode::ShiftRight])
-            && !self.modifier([KeyCode::AltLeft, KeyCode::AltRight])
+    /// The camera keys held: to the right, forward, turning and closer.
+    fn moves(&self) -> [f32; 4] {
+        let Some(keys) = self.keys.as_deref() else { return [0.0; 4] };
+        match self.bindings.as_deref() {
+            Some(bindings) => camera_moves(bindings, keys),
+            None => camera_moves(&KeyBindings::default(), keys),
+        }
+    }
+
+    fn reset(&self, profile: sta_content::Profile) -> bool {
+        self.keys.as_deref().zip(self.bindings.as_deref()).is_some_and(|(keys, bindings)| bindings.game_just_pressed(Action::ResetView, profile, keys)
+            && !self.build.as_ref().is_some_and(|build| build.take(Action::ResetView, bindings, profile)))
     }
 
     fn toggle(&self, profile: sta_content::Profile) -> bool {
@@ -154,14 +172,10 @@ impl TacticalInput<'_> {
 
     fn place(&self, shot: &mut Shot, transform: &mut Transform, bounds: &FocusBounds) {
         let dt = self.time.delta_secs().min(0.1);
-        let side =
-            f32::from(self.held(KeyCode::ArrowRight)) - f32::from(self.held(KeyCode::ArrowLeft));
-        let fore =
-            f32::from(self.held(KeyCode::ArrowUp)) - f32::from(self.held(KeyCode::ArrowDown));
-        if self.control() {
-            shot.framing.yaw -= side * dt * 1.5;
-            shot.framing.zoom *= (-fore * dt * 1.5).exp();
-        } else if self.plain() && (side != 0.0 || fore != 0.0) {
+        let [side, fore, turn, near] = self.moves();
+        shot.framing.yaw -= turn * dt * KEY_TURN;
+        shot.framing.zoom *= (-near * dt * KEY_ZOOM).exp();
+        if side != 0.0 || fore != 0.0 {
             shot.subject = None;
             let yaw = Quat::from_rotation_y(shot.framing.yaw);
             let movement = yaw * Vec3::new(side, 0.0, -fore);
@@ -277,7 +291,8 @@ pub fn update(
             shot.subject = None;
         }
     }
-    if input.control()
+    if input.reset(db.0.profile())
+        || input.control()
         && !input.modifier([KeyCode::ShiftLeft, KeyCode::ShiftRight])
         && !input.modifier([KeyCode::AltLeft, KeyCode::AltRight])
         && input.pressed(KeyCode::KeyV)

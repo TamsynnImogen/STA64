@@ -4,8 +4,6 @@
 - [ ] [FO3 FO4 Roots] The colours `SelectionRectangleColor` and `groupTextColor` of the layout are not used.
 - [ ] [A1] Information card: the subsystem icons (`infoSystem`) and the officer line are not drawn; the cinematic window has no small form and no button frames.
 - [ ] [A1 A2 FO3 FO4 Roots] The communications menu is not built from the layout; Armada II's button is greyed.
-- [ ] [A1 A2 FO3 FO4 Roots] Camera, zoom, scroll, selection, group and menu controls come from STA64's own keys, several of them fixed, not from the input map. Armada I's order words are not read either.
-- [ ] [A2 FO3 FO4 Roots] Controls without any key in STA64: select all, next ship by kind, focus on the next selected, hide the HUD, reset the view, screen picture, quick save.
 - [ ] [A1 A2 FO3 FO4 Roots] `minimapFogSprite`, `minimapShroudSprite` and `<panel>DefaultCursor` are not read: a mod that names another picture or pointer is not followed.
 - [ ] [A1 A2 FO3 FO4 Roots] The box about a player who stopped answering and the box for a player who still loads are not built.
 - [ ] [A2 FO3 FO4 Roots] The popup command palette and the second palette place are not built; in the Fleet Operations line the place of the palette on the narrow screen layouts was not compared.

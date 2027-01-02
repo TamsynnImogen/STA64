@@ -52,7 +52,7 @@ type OrderPath<'w> = (
 /// of an old path and not switch the icons.
 fn laid_flag_falls(bindings: &KeyBindings, keys: &ButtonInput<KeyCode>) -> bool {
     let key = Action::EnterWaypoint;
-    bindings.just_pressed(key, keys) || (!bindings.pressed(key, keys) && !bindings.keys(key).iter().any(|&k| keys.just_released(k)))
+    bindings.just_pressed(key, keys) || (!bindings.pressed(key, keys) && !bindings.held_keys(key).iter().any(|&k| keys.just_released(k)))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -91,7 +91,10 @@ pub(crate) fn order(
     let builds = |a: Action| build_keys.as_deref().is_some_and(|build| build.take(a, &bindings, profile));
     // In the Armada II family the HUD gives the palette's stop command for this key (`ui::hud::press`).
     let hud_stops = hud.is_some() && super::rules::palette_commands(profile);
-    if !hud_stops && !builds(Action::Stop) && bindings.game_just_pressed(Action::Stop, profile, &keys) {
+    // Armada I: on the Orders page a key shared with one of its buttons presses that button (`stock::a1::keys`).
+    let page_has_key = hud.as_deref().is_some_and(|hud| hud.page == crate::ui::hud::Page::Orders)
+        && crate::ui::hud::stock::a1::keys::orders_page_key(&bindings, profile, &keys);
+    if !hud_stops && !page_has_key && !builds(Action::Stop) && bindings.game_just_pressed(Action::Stop, profile, &keys) {
         for id in &own {
             targets.0.remove(id);
         }

@@ -1,5 +1,5 @@
 file = "Input.map"
 entry = "group_select.n"
-status = "no"
-note = "Selects a control group. STA64 has the function on a rebindable key of its own and does not follow the map's chord: the group keys 1 to 9 and 0. Armada I and the Armada II family both build the word from a number."
+status = "yes"
+note = "Selects a control group. Follows the map's keys; a key the player set wins, and without the word STA64's default key stays. Armada I and the Armada II family both build the word from a number."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

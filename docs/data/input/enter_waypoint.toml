@@ -1,5 +1,5 @@
 file = "Input.map"
 entry = "enter_waypoint"
-status = "no"
-note = "STA64 has the function on a rebindable key of its own and does not follow the map's chord: the waypoint key."
+status = "yes"
+note = "The waypoint key. Follows the map's keys; a key the player set wins, and without the word STA64's default key stays. Lines of the chord that ask for a key to be up are not followed: Shift lifts the order point while the key is held."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

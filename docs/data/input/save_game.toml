@@ -1,6 +1,6 @@
 file = "Input.map"
 entry = "save_game"
-status = "no"
-note = "Saves the running match at once. STA64 has no quick-save key; saving is in its game menu."
+status = "yes"
+note = "Saves the running match at once into a new save and says so on screen; not in an online match or a replay. Follows the map's keys; STA64 has no key for it of its own, the player can set one."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

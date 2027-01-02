@@ -54,6 +54,8 @@ use bevy::prelude::*;
 use crate::app::{AppState, GameSet};
 use crate::ui::shell_layout::{Grade, Region, ScreensCamera, StockBox, page_surround};
 use crate::ui::shell_art::{A1_CONFIRM_PICTURE, A1_LOAD_PICTURE, A2_LOAD_SAVE_PICTURE, FO_LOAD_PICTURE, FO_SAVE_PICTURE, FO_WARNING_PICTURE, OverlayShellButton, ShellArt, ShellButton};
+use crate::shared::keys::Action;
+use crate::shared::notices::{LineOf, Notice, Severity};
 use crate::shared::run::MatchMap;
 use crate::shared::saves::{ListSaves, ListedSave, LoadMatch, LoadOutcome, LoadPending, SaveAvailability, SaveMatch, SaveOutcome, SavesListed, SavesRead};
 use crate::sim_link::SimLink;
@@ -835,6 +837,45 @@ fn clicks(
     }
 }
 
+/// The quick-save key: a new save of the running match under the name of the day's time, without the screen. What
+/// may be saved is the save path's own rule (no online match, no replay), and its answer becomes a line on screen
+/// (Armada II family; read from the executable, static).
+#[allow(clippy::too_many_arguments)]
+fn quick_save(
+    keys: Option<Res<ButtonInput<KeyCode>>>,
+    bindings: Option<Res<crate::shared::keys::KeyBindings>>,
+    build: Option<Res<crate::shared::keys::BuildKeys>>,
+    content: Option<Res<crate::sim_link::ContentRes>>,
+    (menu, window, chat): (Option<Res<crate::shared::run::InGameMenu>>, Option<Res<crate::shared::run::MissionWindow>>, Option<Res<crate::shared::text_entry::CheatInput>>),
+    strings: Option<Res<Strings>>,
+    mut saves: MessageReader<SaveOutcome>,
+    mut save: MessageWriter<SaveMatch>,
+    mut notices: MessageWriter<Notice>,
+    mut asked: Local<bool>,
+) {
+    for outcome in saves.read() {
+        if !std::mem::take(&mut *asked) {
+            continue;
+        }
+        let strings = strings.as_deref();
+        let (severity, text) = match outcome {
+            SaveOutcome::Saved { .. } => (Severity::Good, tr("Game saved")),
+            SaveOutcome::NotAllowed(why) => (Severity::Warn, led(&caption(strings, "save_game_disallowed", "Save not allowed"), &why.to_string())),
+            SaveOutcome::Refused(e) => (Severity::Bad, led(&caption(strings, "save_game_failure", "The save failed"), &e.to_string())),
+        };
+        notices.write(Notice::new(severity, text).in_match(LineOf::Game));
+    }
+    let (Some(keys), Some(bindings), Some(content)) = (keys, bindings, content) else { return };
+    let profile = content.0.profile();
+    if crate::shared::run::menu_closed(menu, window) && crate::shared::text_entry::game_input_free(chat)
+        && bindings.game_just_pressed(Action::QuickSave, profile, &keys)
+        && !build.is_some_and(|build| build.take(Action::QuickSave, &bindings, profile))
+    {
+        save.write(SaveMatch { description: tr("Quick save"), overwrite: None });
+        *asked = true;
+    }
+}
+
 /// UI-55's answers: a save closes the screen, a refusal is shown, a load that took ends the screen and one
 /// that was refused frees Load again.
 fn outcomes(
@@ -954,13 +995,14 @@ impl Plugin for SaveMenuPlugin {
             .add_message::<SaveMatch>()
             .add_message::<LoadMatch>()
             .add_message::<SaveOutcome>()
+            .add_message::<Notice>()
             .add_message::<LoadOutcome>()
             .add_message::<ListSaves>()
             .add_message::<SavesListed>()
             // Asked, answered, drawn in one frame: `save` answers in `SavesRead`, wherever its plugin was added.
             // Before a save is written: both use the folder, which the scheduler does not see (a weak order would be dropped).
             .configure_sets(Update, SavesRead.in_set(GameSet::Ui).after(crate::app::UiStep::SaveMenu).before(crate::app::UiStep::SavePath))
-            .add_systems(Update, ((track_pending, clicks, keys, open_requests, outcomes, close_on_leave).chain().in_set(crate::app::UiStep::SaveMenu), take_list.after(SavesRead), rebuild.before(crate::ui::theme::KitSet), crate::ui::shell_art::paint_overlay_buttons.after(crate::ui::theme::KitSet)).chain().in_set(GameSet::Ui));
+            .add_systems(Update, ((track_pending, clicks, keys, open_requests, outcomes, quick_save, close_on_leave).chain().in_set(crate::app::UiStep::SaveMenu), take_list.after(SavesRead), rebuild.before(crate::ui::theme::KitSet), crate::ui::shell_art::paint_overlay_buttons.after(crate::ui::theme::KitSet)).chain().in_set(GameSet::Ui));
     }
 }
 

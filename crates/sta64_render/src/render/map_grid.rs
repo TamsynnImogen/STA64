@@ -248,7 +248,7 @@ fn toggle(
     content: Option<Res<crate::sim_link::ContentRes>>,
 ) {
     let Some(keys) = keys else { return };
-    if bindings.pressed(Action::RevealModifier, &keys) && bindings.just_pressed(Action::GridToggle, &keys) {
+    if bindings.just_pressed_with(Action::RevealModifier, Action::GridToggle, &keys) {
         if content.is_some_and(|c| one_switch(c.0.profile())) {
             let shown = modes.rts.shown();
             modes.set_shown(!shown);

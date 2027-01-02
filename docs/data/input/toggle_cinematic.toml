@@ -1,6 +1,6 @@
 file = "Input.map"
 entry = "toggle_cinematic"
-status = "no"
-note = "Switches between the tactical and the cinematic view. STA64 has the function on a rebindable key of its own and does not follow the map's chord: the cinematic key."
+status = "yes"
+note = "Switches between the overview and the tactical view. Follows the map's keys; a key the player set wins, and without the word STA64's default key stays."
 ignored = ["A2", "FO3", "FO4", "Roots"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

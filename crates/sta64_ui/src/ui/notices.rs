@@ -1095,7 +1095,10 @@ fn draw_tip(
                         match map_stop.as_deref().filter(|stop| a == crate::shared::keys::Action::Stop && stop.give_stop(bindings)) {
                             Some(stop) => stop.plain_key(),
                             None if a == crate::shared::keys::Action::Stop => bindings.own_stop_keys().first().copied(),
-                            None => bindings.keys(a).first().copied(),
+                            None => match bindings.file_keys() {
+                                Some(file) => bindings.shown_key(a, file.profile),
+                                None => bindings.keys(a).first().copied(),
+                            },
                         }
                     }).and_then(key_char);
                     let (text, marked) = super::hud::stock::tooltip_text::hotkey_text(&t.stock_text_at(hover.rest, delays, &look)?, bound);

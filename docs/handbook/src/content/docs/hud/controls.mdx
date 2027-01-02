@@ -1,0 +1,94 @@
+---
+title: Controls and Input.map
+description: Which words of Input.map STA64 follows, and what wins when two places name a key.
+status: works
+sidebar:
+  order: 4
+sources:
+  - crates/sta64_ui/src/input/map_keys.rs
+  - crates/sta64_ui/src/input/more_picks.rs
+  - crates/sta64_ui/src/input/view_keys.rs
+  - crates/sta64_shared/src/shared/keys/file_keys.rs
+  - crates/sta64_ui/src/ui/hud/stock/a1/keys.rs
+  - crates/sta64/src/screenshot.rs
+---
+
+`Input.map` in the data directory says which key does what. A mod can ship its
+own copy; it replaces the whole file. The file's form is described under
+[the input map](/hud/stock-hud/#the-input-map).
+
+## Who wins
+
+1. A key the player set under **Options > Controls**.
+2. The chord `Input.map` gives the word.
+3. STA64's default key, when the map has no such word.
+
+The camera is the exception: STA64's own camera keys always work, and the map's
+keys are **added** to them. A map chord that is already another camera move of
+STA64 is left out.
+
+A key name means the key's **place** on the keyboard, not the letter printed on
+it. On a French or German keyboard the same place is pressed as on an American
+one, as in the original games.
+
+For the words on this page only chords of keys count. A chord with a mouse
+button is followed for palette commands, special weapons and build words, not
+here.
+
+## Words of every game
+
+| Word | What it does |
+|---|---|
+| `shift`, `control`, `alt` | the add, group and centre modifiers |
+| `enter_waypoint` | lay waypoints while held |
+| `select_all` | select the own ships on screen |
+| `select_next_ship` | select the next ship (Roots: the damaged ships on screen) |
+| `group_select_0` to `group_select_9` | select a control group |
+| `center_player` | reset the view and go to the start position |
+| `grid_toggle` | change the map grid |
+| `snapshot` | write a picture of the game window |
+| `scroll_up`, `scroll_down`, `scroll_left`, `scroll_right` | scroll |
+| `camera_rotate_plus`, `camera_rotate_minus` | turn the camera |
+| `zoom_factor_plus`, `zoom_factor_minus` | zoom |
+
+## Armada II, Fleet Operations and Roots
+
+| Word | What it does |
+|---|---|
+| `select_next_combat_ship`, `select_next_non_combat_ship`, `select_next_construction_ship` | select the next idle ship of the kind |
+| `select_next_trade_station` | select the next trading or recycling station |
+| `focus_next_selected` | look at the next selected unit |
+| `group_deselect`, `other_group_deselect` | take the selected units out of their groups |
+| `toggle_interface` | hide the HUD in steps: cinematic window, panels, minimap |
+| `reset_view` | put the camera back to its start angle and distance |
+| `toggle_tactical` | switch between overview and tactical view |
+| `toggle_build`, `toggle_orders`, `toggle_ai`, `toggle_trade`, `toggle_formations` | open a page of the command palette, or go back |
+| `save_game` | save the match at once |
+| `pauseGame`, `mainMenu` | pause, open the game menu |
+| `cleanshot` | a picture without the HUD (Fleet Operations and Roots only) |
+
+The palette's commands have a table of their own, see
+[command hotkeys](/hud/stock-hud/#the-input-map).
+
+A hidden HUD comes back with the next presses of its key, with Escape, and with
+the end of the match.
+
+## Armada I
+
+| Word | What it does |
+|---|---|
+| `toggle_cinematic` | switch between overview and tactical view |
+| `build`, `orders`, `back` | pages of the control panel |
+| `stop`, `stand`, `move`, `attack`, `guard`, `patrol`, `scout`, `search`, `repair`, `transport`, `special`, `decomm` | orders |
+| `harvest`, `rally`, `recrew`, `green`, `yellow`, `red` | orders |
+| `fire_special_1` to `fire_special_5` | the special weapons of the speed rail |
+
+One key can name several orders. The one whose button is on the page shown is
+given.
+
+## Where pictures and saves go
+
+Pictures go to `screenshots` in STA64's user folder (Linux:
+`~/.local/share/sta64/screenshots`), never into the game's folder. A quick save
+is a new save in the list of saves. It is refused where saving is: in an online
+match and in a replay.

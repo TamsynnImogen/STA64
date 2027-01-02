@@ -256,3 +256,42 @@ fn the_stop_keys_name_and_plain_key_follow_the_map() {
     assert_eq!(shown("stop {\n+ keyboard Shift\n+ keyboard N\n}\nstop {\n+ mouse MiddleBtn\n}\n"), (Some("Shift+KeyN, MouseMiddle".into()), None));
     assert_eq!(shown(""), (None, None));
 }
+
+/// Armada I: the map gives one key to an order of each page; the one on the page shown is given, and nothing else.
+#[test]
+fn armada_1_gives_a_shared_key_to_the_button_shown() {
+    const HEADER: &str = "int BUTTON_LOCATION_STOP = 1;\nint BUTTON_LOCATION_ORDERS = 2;\nint BUTTON_LOCATION_BACK = 5;\nint BUTTON_LOCATION_ORDER_SCOUT = 3;\n";
+    let map = "stop {\n+ keyboard N\n}\nscout {\n+ keyboard N\n}\norders {\n+ keyboard L\n}\nback {\n+ keyboard L\n}\n";
+    let mut app = game(Profile::Sta1Classic, native(Some(map)), &[6], &[]);
+    app.world_mut().resource_mut::<StockState>().slots = Some(sta_content::ButtonSlots::from_header(HEADER).0);
+    let page = |app: &App| app.world().resource::<crate::ui::hud::HudState>().page;
+    assert!(press(&mut app, &[], KeyCode::KeyS).is_empty(), "STA64's own key gives way to the map's");
+    assert_eq!(press(&mut app, &[], KeyCode::KeyN), [stop(&[6])]);
+    press(&mut app, &[], KeyCode::KeyL);
+    assert_eq!(page(&app), Page::Orders);
+    let given = press(&mut app, &[], KeyCode::KeyN);
+    assert!(!given.is_empty() && !given.contains(&stop(&[6])), "{given:?}");
+    press(&mut app, &[], KeyCode::KeyL);
+    assert_eq!(page(&app), Page::Top);
+    // The player's key wins over the map's.
+    app.world_mut().resource_mut::<KeyBindings>().rebind(Action::Stop, KeyCode::KeyK);
+    assert_eq!(press(&mut app, &[], KeyCode::KeyK), [stop(&[6])]);
+    assert!(!press(&mut app, &[], KeyCode::KeyN).contains(&stop(&[6])));
+}
+
+/// The palette's page keys open a page whose button is there and go back.
+#[test]
+fn a_page_key_of_the_map_opens_the_page_and_goes_back() {
+    let map = "toggle_formations {\n+ keyboard J\n}\n";
+    for profile in FAMILY {
+        let page = |app: &App| app.world().resource::<crate::ui::hud::HudState>().page;
+        let mut ship = game(profile, native(Some(map)), &[6], &[]);
+        press(&mut ship, &[], KeyCode::KeyJ);
+        assert_eq!(page(&ship), Page::Formations, "{profile:?}");
+        press(&mut ship, &[], KeyCode::KeyJ);
+        assert_eq!(page(&ship), Page::Top, "{profile:?}");
+        let mut yard = game(profile, native(Some(map)), &[1], &[]);
+        press(&mut yard, &[], KeyCode::KeyJ);
+        assert_eq!(page(&yard), Page::Top, "{profile:?}: no such button");
+    }
+}
