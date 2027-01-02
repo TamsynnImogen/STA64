@@ -166,6 +166,8 @@ fn use_installed_preview_fixture(
     }
     data.colours = crate::shared::team_colours::TeamColours::load(&mounted.0);
     data.base_version = ScreenData::version_in(&mounted.0);
+    let cfg = sta_content::layered::cfg_h(&mounted.0, "RTS_CFG.h");
+    data.single_player = ScreenData::single_player_control(game, cfg.as_ref());
     if matches!(std::env::var("STA64_UI_SCREEN").ok().as_deref(), Some("missions" | "single"))
         && let Some(install) = install.as_deref()
         && let Some((mut cs, _)) = crate::game::mission_host::load_campaigns_in(
