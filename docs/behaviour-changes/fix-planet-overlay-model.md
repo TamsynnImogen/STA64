@@ -1,4 +1,4 @@
-# PR #0: Planets show their overlaySod model
+# PR #3050: Planets show their overlaySod model
 
 Evidence grade: the key's rule is the existing one (static reading of the executables); that a planet shows it is seen on one frame of the original. Not measured: size against the original by pixels, and the glow of a planet out of sight.
 
