@@ -197,6 +197,37 @@ fn plays_a_movie_into_a_panel_in_step_with_its_sound_and_reports_done() {
 }
 
 #[test]
+fn vp9_replacements_play_in_the_panel_and_accept_fullscreen_skip() {
+    let (mut app, log) = app();
+    app.insert_resource(MovieOpener(Box::new(|name: &str| {
+        let bytes: &[u8] = match name {
+            "panel.webm" => include_bytes!("../../../sta_media/tests/fixtures/vp9_vorbis.webm"),
+            "full.mkv" => include_bytes!("../../../sta_media/tests/fixtures/vp9_opus.mkv"),
+            _ => return Err(format!("unexpected movie {name}")),
+        };
+        let movie = Movie::open_bytes(bytes.to_vec()).map_err(|error| error.to_string())?;
+        Ok(Opened { movie, path: name.into(), sidecar: None })
+    }) as Box<OpenFn>));
+    let h = panel(&mut app);
+    let embedded = play(&mut app, "panel.webm", MovieTarget::Panel(h.clone()), false);
+    run_until(&mut app, "decoded blue frame appears in the panel", |app| {
+        let images = app.world().resource::<Assets<Image>>();
+        let image = images.get(&h).unwrap();
+        image.width() == 32 && image.data.as_ref().is_some_and(|rgba| rgba[2] > 235)
+    });
+    run_until(&mut app, "embedded clip ends", |app| !finished(app).is_empty());
+    assert_eq!(finished(&app), [(embedded, "panel.webm".into(), MovieOutcome::Completed)]);
+    assert!(log.calls().contains(&Call::PlayStream { sample_rate: 22_050, bus: MOVIE_BUS }));
+    let fullscreen = play(&mut app, "full.mkv", MovieTarget::Fullscreen, true);
+    run_until(&mut app, "fullscreen picture appears", |app| {
+        app.world().resource::<Movies>().fullscreen.as_ref().is_some_and(|p| p.shown > 0)
+    });
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+    run_until(&mut app, "fullscreen clip skips", |app| finished(app).len() == 2);
+    assert_eq!(finished(&app)[1], (fullscreen, "full.mkv".into(), MovieOutcome::Skipped));
+}
+
+#[test]
 fn a_silent_movie_runs_on_the_wall_clock() {
     let (mut app, log) = app();
     let h = panel(&mut app);

@@ -5,6 +5,8 @@ status: partial
 sidebar:
   order: 1
 sources:
+  - crates/sta64/src/media/locate.rs
+  - crates/sta_media/src/matroska.rs
   - crates/sta64/src/frontend/shell_art.rs
   - crates/sta64_ui/src/ui/shell_art.rs
   - crates/sta64/src/frontend/screens/mod.rs
@@ -129,6 +131,13 @@ STA64 draws the mod's name as a title only when the mount has no main menu
 picture, or under the native (LCARS-style) look, which has no picture.
 
 If the picture shows a magenta box, see "Transparency" below.
+
+### Replacing a movie
+
+Put a movie of the same base name in the mod’s animation directory. STA64 tries
+MP4, WebM and MKV in that order before the original Bink file. WebM and MKV
+can carry 8-bit VP9 pictures and mono or stereo Opus or Vorbis sound. A silent
+movie can use the existing same-name WAV soundtrack.
 
 ## Going further
 

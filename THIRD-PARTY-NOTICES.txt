@@ -868,8 +868,18 @@ oxideav-core 0.1.43: MIT
     https://github.com/OxideAV/oxideav-core
 oxideav-h264 0.1.12: MIT
     https://github.com/OxideAV/oxideav-h264
+oxideav-mkv 0.0.11: MIT
+    https://github.com/OxideAV/oxideav-mkv
 oxideav-mp4 0.0.11: MIT
     https://github.com/OxideAV/oxideav-mp4
+oxideav-ogg 0.1.9: MIT
+    https://github.com/OxideAV/oxideav-ogg
+oxideav-opus 0.0.14: MIT
+    https://github.com/OxideAV/oxideav-opus
+oxideav-vorbis 0.0.12: MIT
+    https://github.com/OxideAV/oxideav-vorbis
+oxideav-vp9 0.0.14: MIT
+    https://github.com/OxideAV/oxideav-vp9
 parking 2.2.1: Apache-2.0 OR MIT
     https://github.com/smol-rs/parking
 parking_lot 0.12.5: MIT OR Apache-2.0
@@ -16330,7 +16340,12 @@ Licence text of:
   oxideav-aac 0.1.7 (LICENSE)
   oxideav-core 0.1.43 (LICENSE)
   oxideav-h264 0.1.12 (LICENSE)
+  oxideav-mkv 0.0.11 (LICENSE)
   oxideav-mp4 0.0.11 (LICENSE)
+  oxideav-ogg 0.1.9 (LICENSE)
+  oxideav-opus 0.0.14 (LICENSE)
+  oxideav-vorbis 0.0.12 (LICENSE)
+  oxideav-vp9 0.0.14 (LICENSE)
 ==============================================================================
 
 MIT License

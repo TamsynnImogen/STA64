@@ -28,85 +28,16 @@ use crate::{
     Picture, Plane, Rational, ReadSeek, Result, StreamInfo, VideoFrame, VideoInfo,
 };
 use oxideav_core as core;
-use oxideav_core::{Decoder, Demuxer, Frame, MediaType, PixelFormat, RuntimeContext, SampleFormat};
+use oxideav_core::{Decoder, Demuxer, Frame, MediaType, PixelFormat, RuntimeContext};
 use oxideav_mp4::demux::{GaplessTiming, Mp4Demuxer};
 use std::collections::VecDeque;
-use std::io::{Read, Seek, SeekFrom};
-use std::sync::{Arc, Mutex};
+use super::decode::{SharedReader, corrupt, to_interleaved_f32};
+
 use std::time::Duration;
 
 /// AAC frame length in samples; seeks back this many packets of preroll.
 const AAC_FRAME: u64 = 1024;
 const AAC_PREROLL_PACKETS: i64 = 2;
-
-/// One file, many independent read positions: each demuxer gets its own
-/// [`SharedReader`] so they can interleave reads without disturbing each
-/// other.
-struct SharedReader {
-    inner: Arc<Mutex<Shared>>,
-    pos: u64,
-}
-
-/// The one underlying reader and where it currently is, so reads that
-/// continue where the previous one stopped need no seek (keeps a buffered
-/// reader's buffer).
-struct Shared {
-    reader: Box<dyn ReadSeek>,
-    pos: Option<u64>,
-}
-
-impl Read for SharedReader {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let mut g = self
-            .inner
-            .lock()
-            .map_err(|_| std::io::Error::other("reader poisoned"))?;
-        if g.pos != Some(self.pos) {
-            g.pos = None;
-            g.reader.seek(SeekFrom::Start(self.pos))?;
-        }
-        let n = g.reader.read(buf)?;
-        self.pos += n as u64;
-        g.pos = Some(self.pos);
-        Ok(n)
-    }
-}
-
-impl Seek for SharedReader {
-    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
-        let new = match to {
-            SeekFrom::Start(p) => Some(p),
-            SeekFrom::Current(d) => self.pos.checked_add_signed(d),
-            SeekFrom::End(d) => {
-                let mut g = self
-                    .inner
-                    .lock()
-                    .map_err(|_| std::io::Error::other("reader poisoned"))?;
-                g.pos = None;
-                let end = g.reader.seek(SeekFrom::End(0))?;
-                end.checked_add_signed(d)
-            }
-        };
-        match new {
-            Some(p) => {
-                self.pos = p;
-                Ok(p)
-            }
-            None => Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "seek before start",
-            )),
-        }
-    }
-}
-
-fn corrupt(e: core::Error) -> MediaError {
-    match e {
-        core::Error::Io(e) => MediaError::Io(e),
-        core::Error::Unsupported(m) | core::Error::CodecNotFound(m) => MediaError::Unsupported(m),
-        other => MediaError::Corrupt(other.to_string()),
-    }
-}
 
 fn registry() -> RuntimeContext {
     let mut ctx = RuntimeContext::new();
@@ -115,11 +46,8 @@ fn registry() -> RuntimeContext {
     ctx
 }
 
-fn open_demuxer(shared: &Arc<Mutex<Shared>>, ctx: &RuntimeContext) -> Result<Mp4Demuxer> {
-    let r = SharedReader {
-        inner: shared.clone(),
-        pos: 0,
-    };
+fn open_demuxer(shared: &SharedReader, ctx: &RuntimeContext) -> Result<Mp4Demuxer> {
+    let r = shared.rewinded();
     oxideav_mp4::demux::open_typed(Box::new(r), &ctx.codecs).map_err(corrupt)
 }
 
@@ -539,61 +467,6 @@ impl AudioPipe {
     }
 }
 
-fn to_interleaved_f32(
-    a: &core::AudioFrame,
-    fmt: Option<SampleFormat>,
-    ch: usize,
-    n: usize,
-) -> Result<Vec<f32>> {
-    let fmt = fmt.unwrap_or(SampleFormat::S16);
-    let bad = || MediaError::Corrupt("decoded audio buffer is too short".into());
-    let mut out = vec![0f32; n * ch];
-    match fmt {
-        SampleFormat::S16 => {
-            let d = a.data.first().ok_or_else(bad)?;
-            if d.len() < n * ch * 2 {
-                return Err(bad());
-            }
-            for (o, b) in out.iter_mut().zip(d.chunks_exact(2)) {
-                *o = i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0;
-            }
-        }
-        SampleFormat::F32 => {
-            let d = a.data.first().ok_or_else(bad)?;
-            if d.len() < n * ch * 4 {
-                return Err(bad());
-            }
-            for (o, b) in out.iter_mut().zip(d.chunks_exact(4)) {
-                *o = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
-            }
-        }
-        SampleFormat::F32P | SampleFormat::S16P => {
-            if a.data.len() < ch {
-                return Err(bad());
-            }
-            let w = if fmt == SampleFormat::F32P { 4 } else { 2 };
-            for (c, plane) in a.data.iter().take(ch).enumerate() {
-                if plane.len() < n * w {
-                    return Err(bad());
-                }
-                for (i, b) in plane.chunks_exact(w).take(n).enumerate() {
-                    out[i * ch + c] = if w == 4 {
-                        f32::from_le_bytes([b[0], b[1], b[2], b[3]])
-                    } else {
-                        i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0
-                    };
-                }
-            }
-        }
-        other => {
-            return Err(MediaError::Unsupported(format!(
-                "aac output sample format {other:?}"
-            )));
-        }
-    }
-    Ok(out)
-}
-
 // --------------------------------------------------------------- source
 
 /// An MP4 movie being decoded.
@@ -609,7 +482,7 @@ pub struct Mp4Source {
 impl Mp4Source {
     /// Read the container header from `reader`.
     pub fn open(reader: Box<dyn ReadSeek>) -> Result<Self> {
-        let shared = Arc::new(Mutex::new(Shared { reader, pos: None }));
+        let shared = SharedReader::new(reader);
         let ctx = registry();
         let probe = open_demuxer(&shared, &ctx)?;
         let streams: Vec<core::StreamInfo> = probe.streams().to_vec();
@@ -695,7 +568,7 @@ impl Mp4Source {
     }
 
     fn open_video(
-        shared: &Arc<Mutex<Shared>>,
+        shared: &SharedReader,
         ctx: &RuntimeContext,
         s: &core::StreamInfo,
     ) -> Result<VideoPipe> {
@@ -762,7 +635,7 @@ impl Mp4Source {
     }
 
     fn open_audio(
-        shared: &Arc<Mutex<Shared>>,
+        shared: &SharedReader,
         ctx: &RuntimeContext,
         s: &core::StreamInfo,
     ) -> Result<AudioPipe> {
