@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "SYSTEM_REPAIR_SPARK_SPRITE"
+status = "no"
+note = "Sprite of the sparks on a system under repair, added by the Fleet Operations line. STA64 does not read it."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe" }

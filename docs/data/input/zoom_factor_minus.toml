@@ -1,0 +1,5 @@
+file = "Input.map"
+entry = "zoom_factor_minus"
+status = "no"
+note = "STA64 has the control on keys of its own that are not rebindable and does not follow the map: the mouse wheel and Ctrl with the up and down arrow keys zoom."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

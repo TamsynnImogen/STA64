@@ -1,0 +1,5 @@
+file = "gui_*.cfg"
+entry = "minimapShroudSprite"
+status = "partial"
+note = "The picture laid over unexplored ground on the minimap. STA64 takes the standard picture whatever the key names, and only its mean colour, with an opacity of its own."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

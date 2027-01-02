@@ -1,0 +1,5 @@
+file = "gui_*.cfg"
+entry = "panel.default_cursor"
+status = "partial"
+note = "The pointer a panel shows under the mouse. STA64 always shows the standard pointer, which every layout of the five games names; a mod that names another is not followed."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

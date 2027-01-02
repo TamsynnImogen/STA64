@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "ROTATION_SCROLL_COEFFICIENT"
+status = "no"
+note = "How far a drag with both mouse buttons turns or zooms the camera. STA64 uses a rate of its own."

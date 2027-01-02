@@ -1,0 +1,5 @@
+file = "gui_*.cfg"
+entry = "comm.panel"
+status = "no"
+note = "Frame of the communications menu. STA64 does not build that menu: Armada II's button is greyed, the Fleet Operations line opens STA64's own page in the command palette, Armada I's button opens it in network games only. The family also has names no program reads (commBlackArea_n)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -1,0 +1,5 @@
+file = "RTS_CFG.h"
+entry = "DEBUG_SHOW_CURVES"
+status = "no"
+note = "Developer switch: the original draws this over paths or objects, mainly in its edit mode (static). STA64 has no such display."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -1,0 +1,6 @@
+file = "ART_CFG.h"
+entry = "ST3D_CHUNK_LIFETIME_DEVIATION"
+status = "yes"
+note = "Hull pieces flying off a removed craft (meaning read from the executable, static)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived" }

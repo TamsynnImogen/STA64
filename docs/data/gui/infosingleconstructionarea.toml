@@ -1,0 +1,6 @@
+file = "gui_*.cfg"
+entry = "infoSingleConstructionArea"
+status = { A2 = "no", FO3 = "partial", FO4 = "partial", Roots = "partial" }
+note = "Place of the construction bar on the card of one ship or station. Armada II and its descendants read this key. STA64 places the bar from a longer-named key none of them reads, so Armada II's bar stands in the wrong place; the Fleet Operations line gives both keys the same place."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

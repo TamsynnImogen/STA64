@@ -1,0 +1,6 @@
+file = "Input.map"
+entry = "toggle_build"
+status = "no"
+note = "STA64 has the function on a rebindable key of its own and does not follow the map's chord: the build-page key."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

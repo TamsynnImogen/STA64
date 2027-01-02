@@ -1,0 +1,6 @@
+file = "game_cfg.h"
+entry = "BUTTON_LOCATION_TRANSPORT"
+status = "no"
+note = "Armada I loads this slot and never places a button by it (static)."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "data", A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,5 @@
+file = "ART_CFG.h"
+entry = "GIVE_ALL_MISSIONS"
+status = { A1 = "no", A2 = "yes", FO3 = "partial", FO4 = "yes", Roots = "yes" }
+note = "Opens every campaign mission (measured on Armada II)."
+verified = { A2 = "bench" }

@@ -1,0 +1,6 @@
+file = "Input.map"
+entry = "togglenebulaselect"
+status = "no"
+note = "Switches whether nebulae can be picked. STA64 has no such switch."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

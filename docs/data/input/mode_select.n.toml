@@ -1,0 +1,5 @@
+file = "Input.map"
+entry = "mode_select.n"
+status = "no"
+note = "Editor menu entry by number, in the original's edit mode only. STA64's editor has keys of its own."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

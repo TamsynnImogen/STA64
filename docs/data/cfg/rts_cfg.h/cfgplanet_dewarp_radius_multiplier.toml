@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "cfgPLANET_DEWARP_RADIUS_MULTIPLIER"
+status = "yes"
+note = "Size of the warp suppression field of a planet or black hole, used by the no-warp rule and the minimap (read from the executable, static)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived" }

@@ -1,0 +1,5 @@
+file = "Input.map"
+entry = "syntax.press_edge"
+status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "A control added by the map fires once, on the frame its chord becomes true. Armada I's reader was not read; STA64 uses the same one there."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

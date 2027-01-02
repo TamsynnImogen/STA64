@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "cfgINITIAL_STARDATE"
+status = "no"
+note = "Stardate at the start of a match and how fast it runs. STA64 keeps no running stardate."
+ignored = ["A1"]
+verified = { A1 = "exe" }

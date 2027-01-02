@@ -1,0 +1,6 @@
+file = "ART_CFG.h"
+entry = "cfgSTARFIELD_NUM_CSTAR"
+status = "yes"
+note = "How many star entries a layer of the starfield may read (read from the executable, static; the same in every Armada II family engine)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,5 @@
+file = "Input.map"
+entry = "snapshot"
+status = "no"
+note = "Writes a picture of the screen (the second word, added by the Fleet Operations hooks, without the HUD). STA64 has no key for a plain picture; its capture key writes a playtest folder."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "CANNOT_PATH_INTO_COST"
+status = "no"
+note = "Path cost of ground a ship should not enter. STA64's path planner has costs of its own (ADR 0011)."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

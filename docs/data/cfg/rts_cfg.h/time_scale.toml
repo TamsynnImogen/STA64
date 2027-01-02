@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "TIME_SCALE"
+status = "no"
+note = "Armada I: speed of the match clock. STA64 runs at its own speed setting."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

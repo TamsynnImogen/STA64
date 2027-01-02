@@ -1,0 +1,6 @@
+file = "gui_*.cfg"
+entry = "SelectionRectangleColor"
+status = "no"
+note = "Colour of the selection frame dragged with the mouse, added by the Fleet Operations hooks. STA64 draws a green of its own."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,5 @@
+file = "gui_*.cfg"
+entry = "drop_player.button"
+status = "no"
+note = "Buttons of the box that asks about a player who stopped answering. STA64 does not build the box."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

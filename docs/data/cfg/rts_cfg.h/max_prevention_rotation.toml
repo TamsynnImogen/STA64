@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "MAX_PREVENTION_ROTATION"
+status = "no"
+note = "How far a ship may turn after a collision. STA64's ships avoid each other by rules of their own."

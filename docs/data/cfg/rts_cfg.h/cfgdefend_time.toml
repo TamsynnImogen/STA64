@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "cfgDEFEND_TIME"
+status = "partial"
+note = "Duration of an assault game where the map states none. Applied when a map is converted; the original's rule was not read."
+ignored = ["A1"]
+verified = { A1 = "exe" }

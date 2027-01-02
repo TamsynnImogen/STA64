@@ -1,0 +1,5 @@
+file = "gui_*.cfg"
+entry = "panel.background_panel"
+status = "yes"
+note = "Name of a panel's background picture."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

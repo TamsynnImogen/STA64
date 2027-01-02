@@ -1,0 +1,6 @@
+file = "gui_*.cfg"
+entry = "build_box.panel"
+status = "no"
+note = "The box with a building's price beside the palette, added by the Fleet Operations hooks. STA64 does not build it."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

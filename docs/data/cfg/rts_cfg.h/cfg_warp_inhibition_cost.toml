@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "cfg_WARP_INHIBITION_COST"
+status = "yes"
+note = "The warp planner avoids warp suppression fields by this margin and cost (read from the executable, static; the detour measured). Without the entry STA64 uses interim values of its own."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "bench", FO3 = "derived" }

@@ -11,7 +11,8 @@ Layout (docs/data/README.md has the full description):
 - `docs/data/cfg/<file>/<entry>.toml`: one entry of a config header (`RTS_CFG.h`, ...): `file`,
   `entry`, `status`, `note`, `ignored`, `verified`. Directory and file names are lower case.
 - `docs/data/aip/`, `techtree/`, `events/`, `formations/`: one file per statement of the plan files, tech
-  trees, event table and formation files, with the fields of a config entry (`RULE_KINDS`).
+  trees, event table, formation files, input map and HUD layout files, with the fields of a config entry
+  (`RULE_KINDS`).
 - `docs/data/odf_scan.csv`: which game's data knows each key and the value kind seen there, written
   by `tools/data_inventory.py` from the installs (never by hand).
 
@@ -42,7 +43,8 @@ DATA = ROOT / "docs" / "data"
 ODF_DIR = DATA / "odf"
 CFG_DIR = DATA / "cfg"
 # Statements of other game files, one record each: {folder: the `file` names its records may carry}.
-RULE_KINDS = {"aip": (".aip",), "techtree": (".tt", ".xml"), "events": ("events.dat",), "formations": (".frm",)}
+RULE_KINDS = {"aip": (".aip",), "techtree": (".tt", ".xml"), "events": ("events.dat",), "formations": (".frm",),
+              "input": ("Input.map",), "gui": ("gui_*.cfg",)}
 SCAN = DATA / "odf_scan.csv"
 GENERATED = DATA / "generated"
 

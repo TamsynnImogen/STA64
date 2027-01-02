@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "cfg_MIN_MOVE_WARP_DISTANCE"
+status = "yes"
+note = "Above this distance an attack approach may warp (read from the executable, static; data; stock behaviour measured)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "bench", FO3 = "data", FO4 = "data", Roots = "data" }

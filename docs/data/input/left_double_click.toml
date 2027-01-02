@@ -1,0 +1,5 @@
+file = "Input.map"
+entry = "left_double_click"
+status = "no"
+note = "The mouse button a mouse rule listens to. STA64 uses the buttons themselves, so a map that swaps them has no effect."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

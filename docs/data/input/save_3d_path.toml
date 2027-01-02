@@ -1,0 +1,6 @@
+file = "Input.map"
+entry = "save_3d_path"
+status = "no"
+note = "Armada II family: works only in the original's own edit mode; Armada I never tests it (static). STA64's editor does not read the map."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

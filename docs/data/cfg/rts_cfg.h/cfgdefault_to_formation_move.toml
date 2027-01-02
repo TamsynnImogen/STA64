@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "cfgDEFAULT_TO_FORMATION_MOVE"
+status = "yes"
+note = "Whether a group move is a formation move by default (read from the executable, static)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

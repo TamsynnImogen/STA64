@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "MAP_EDGE_EPSILON"
+status = "no"
+note = "Margin that keeps objects inside the map. STA64 uses a margin of its own."

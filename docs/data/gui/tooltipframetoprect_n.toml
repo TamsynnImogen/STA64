@@ -1,0 +1,6 @@
+file = "gui_*.cfg"
+entry = "tooltipFrameTopRect_n"
+status = "yes"
+note = "Frame of the tooltip box. STA64 takes the value from the layout."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

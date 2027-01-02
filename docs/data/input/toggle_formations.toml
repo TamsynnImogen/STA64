@@ -1,0 +1,6 @@
+file = "Input.map"
+entry = "toggle_formations"
+status = "no"
+note = "Opens that page of the command palette. STA64 opens the page by its button; the word is not read."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

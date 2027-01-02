@@ -1,0 +1,6 @@
+file = "Input.map"
+entry = "focus_next_selected"
+status = "no"
+note = "Moves the camera to the next object of the selection. STA64 has no key for it."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

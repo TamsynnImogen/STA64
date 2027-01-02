@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "cfgFACING_CONSTANT"
+status = "yes"
+note = "How the side a hit comes from weighs in what it damages (read from the executables and the hook, static)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

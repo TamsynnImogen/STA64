@@ -1,0 +1,6 @@
+file = "ART_CFG.h"
+entry = "LOAD_DELAY"
+status = "yes"
+note = "Time the full loading bar stays up (read from the executable, static; data)."
+ignored = ["A1", "A2", "FO3", "FO4"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "cfg_DEFAULT_TACTICAL_ZOOM"
+status = "yes"
+note = "Viewing distance of the tactical view (read from the executable, static)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived" }

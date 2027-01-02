@@ -1,0 +1,5 @@
+file = "Input.map"
+entry = "syntax.hotkey_table"
+status = { A1 = "no", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "A word paired with a command in the command hotkey table gives that command; a word the map lacks is never pressed."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

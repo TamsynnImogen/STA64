@@ -1,0 +1,6 @@
+file = "Input.map"
+entry = "left_double_hold"
+status = "no"
+note = "A mouse channel of the program's built-in list; no rule that listens to it was found. STA64 uses the buttons themselves."
+ignored = ["A1"]
+verified = { A1 = "exe" }

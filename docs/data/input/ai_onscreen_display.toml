@@ -1,0 +1,6 @@
+file = "Input.map"
+entry = "ai_onscreen_display"
+status = "no"
+note = "A developer display the original shows only in its edit mode. STA64 has no such display on a key."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

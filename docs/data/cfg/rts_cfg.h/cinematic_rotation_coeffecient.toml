@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "CINEMATIC_ROTATION_COEFFECIENT"
+status = "no"
+note = "How fast the tactical camera turns while it scrolls. STA64 uses a rate of its own."
