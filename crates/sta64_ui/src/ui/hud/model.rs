@@ -249,6 +249,30 @@ impl Info {
 
 pub fn info(feed: &HudFeed) -> Info {
     let sel = feed.selected_units();
+    if !feed.view.squads.is_empty() && sel.iter().any(|u| feed.view.squad_of(u.id).is_some()) {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut tiles = Vec::new();
+        for unit in &sel {
+            if let Some(squad) = feed.view.squad_of(unit.id) {
+                if !seen.insert(squad.id) { continue; }
+                let members: Vec<_> = squad.slots.iter().flatten().filter_map(|&id| feed.view.unit(id)).collect();
+                let Some(first) = members.first() else { continue };
+                let (mut hull, mut hull_max, mut shield, mut shield_max) = (0.0, 0.0, 0.0, 0.0);
+                for u in &members {
+                    hull += u.hull[0].to_f32();
+                    hull_max += u.hull[1].to_f32();
+                    for face in &u.shields { shield += face[0].to_f32(); shield_max += face[1].to_f32(); }
+                }
+                let name = feed.content.as_ref().and_then(|db| db.unit(squad.descriptor)).map_or("Squadron", |d| feed.texts.get_or_key(d.raw.str("unitName").unwrap_or(&d.odf)));
+                tiles.push(Tile { id: first.id, name: format!("{name} {}/{}", members.len(), squad.slots.len()),
+                    hull: if hull_max > 0.0 { (hull / hull_max).clamp(0.0, 1.0) } else { 0.0 },
+                    shield: (shield_max > 0.0).then(|| (shield / shield_max).clamp(0.0, 1.0)) });
+            } else {
+                tiles.push(Tile { id: unit.id, name: feed.name(unit), hull: frac(unit.hull), shield: shield_frac(unit) });
+            }
+        }
+        return Info::Group(tiles);
+    }
     match sel.as_slice() {
         [] => Info::None,
         [u] => {
@@ -689,6 +713,27 @@ mod tests {
             ..Default::default()
         };
         HudFeed { view: Arc::new(view), player: ME, selected: selected.iter().map(|&i| EntityId(i)).collect(), content: Some(Arc::new(db)), ..Default::default() }
+    }
+
+    #[test]
+    fn squadrons_group_tile_sums_physical_health_and_keeps_ordinary_ships_separate() {
+        let db = sta_content::fake::db();
+        let descriptor = db.key("fx_cruiser").unwrap();
+        let mut units = (1..=3).map(|id| unit(&db, id, "fx_cruiser", 1, 100.0, None)).collect::<Vec<_>>();
+        units[0].hull = [Fixed::from_int(10), Fixed::from_int(50)];
+        units[1].hull = [Fixed::from_int(90), Fixed::from_int(150)];
+        units[0].shields = [[Fixed::ZERO, Fixed::from_int(25)]; 4];
+        units[1].shields = [[Fixed::from_int(75), Fixed::from_int(75)]; 4];
+        let mut hud = feed(db, units, &[1, 2, 3]);
+        Arc::make_mut(&mut hud.view).squads.push(sta_sim::production::squadrons::SquadView {
+            id: 7, descriptor, owner: ME, slots: vec![None, Some(EntityId(1)), Some(EntityId(2))],
+        });
+        let Info::Group(tiles) = info(&hud) else { panic!("expected a group") };
+        assert_eq!(tiles.len(), 2);
+        assert_eq!(tiles[0].id, EntityId(1));
+        assert!(tiles[0].name.ends_with("2/3"));
+        assert_eq!((tiles[0].hull, tiles[0].shield), (0.5, Some(0.75)));
+        assert_eq!(tiles[1].id, EntityId(3));
     }
 
     /// `fake::db()` with a tech tree.

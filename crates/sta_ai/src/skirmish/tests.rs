@@ -1631,17 +1631,17 @@ fn an_order_the_sim_could_not_serve_is_sent_again() {
     ai.go(0, &mut out, unit, to);
     ai.go(1, &mut out, unit, to);
     assert_eq!(out.len(), 1, "the same order is not repeated while it is live");
-    ai.absorb(2, &[SimEvent::OrderBlocked { id: unit }]);
+    ai.absorb(&WorldView { tick: 2, ..WorldView::default() }, &[SimEvent::OrderBlocked { id: unit }]);
     ai.go(3, &mut out, unit, to);
     assert_eq!(out.len(), 1, "a hold keeps the order: not sent again");
-    ai.absorb(4, &[SimEvent::OrderAbandoned { id: unit }]);
+    ai.absorb(&WorldView { tick: 4, ..WorldView::default() }, &[SimEvent::OrderAbandoned { id: unit }]);
     ai.go(5, &mut out, unit, to);
     assert_eq!(out.len(), 2, "after OrderAbandoned the AI sends it again");
     // A builder that could not get to its site is free for the next station.
     ai.deploy_station(6, &mut out, unit, s.content.key("fx_station").unwrap(), to);
-    ai.absorb(7, &[SimEvent::OrderBlocked { id: unit }]);
+    ai.absorb(&WorldView { tick: 7, ..WorldView::default() }, &[SimEvent::OrderBlocked { id: unit }]);
     assert!(ai.rig_jobs.contains_key(&unit));
-    ai.absorb(8, &[SimEvent::OrderAbandoned { id: unit }]);
+    ai.absorb(&WorldView { tick: 8, ..WorldView::default() }, &[SimEvent::OrderAbandoned { id: unit }]);
     assert!(ai.rig_jobs.is_empty());
 }
 
@@ -1653,11 +1653,11 @@ fn a_job_a_script_took_out_of_the_queue_is_not_under_way() {
     let yard = EntityId(7);
     let [ship, other] = ["fx_cruiser", "fx_miner"].map(|odf| s.content.key(odf).unwrap());
     ai.queued.insert(yard, vec![(1, ship), (2, other), (3, ship)]);
-    ai.absorb(1, &[SimEvent::ScriptDequeued { builder: EntityId(8), what: ship }]);
+    ai.absorb(&WorldView { tick: 1, ..WorldView::default() }, &[SimEvent::ScriptDequeued { builder: EntityId(8), what: ship }]);
     assert_eq!(ai.queued[&yard].len(), 3, "another yard's");
-    ai.absorb(2, &[SimEvent::ScriptDequeued { builder: yard, what: ship }]);
+    ai.absorb(&WorldView { tick: 2, ..WorldView::default() }, &[SimEvent::ScriptDequeued { builder: yard, what: ship }]);
     assert_eq!(ai.queued[&yard], [(1, ship), (2, other)], "the later of two alike goes");
-    ai.absorb(3, &[SimEvent::ScriptDequeued { builder: yard, what: other }, SimEvent::ScriptDequeued { builder: yard, what: other }]);
+    ai.absorb(&WorldView { tick: 3, ..WorldView::default() }, &[SimEvent::ScriptDequeued { builder: yard, what: other }, SimEvent::ScriptDequeued { builder: yard, what: other }]);
     assert_eq!(ai.queued[&yard], [(1, ship)], "one it did not order changes nothing");
 }
 
@@ -1697,10 +1697,10 @@ fn a_site_out_of_reach_takes_its_neighbours_out_of_the_search() {
     let next_to_it = station_sites::cells().position(|cell| cell == (4, 1)).unwrap();
     let rig = EntityId(7);
     let event = SimEvent::SiteOutOfReach { builder: rig, site, from };
-    ai.absorb(1, std::slice::from_ref(&event));
+    ai.absorb(&WorldView { tick: 1, ..WorldView::default() }, std::slice::from_ref(&event));
     assert!(!ai.base_sites.rests(0, next_to_it), "not its builder");
     ai.deploy_station(2, &mut Vec::new(), rig, s.content.key("fx_station").unwrap(), site);
-    ai.absorb(3, &[event, SimEvent::OrderAbandoned { id: rig }]);
+    ai.absorb(&WorldView { tick: 3, ..WorldView::default() }, &[event, SimEvent::OrderAbandoned { id: rig }]);
     assert!(ai.base_sites.rests(0, next_to_it));
     assert!(ai.rig_jobs.is_empty(), "the builder is free");
 }
@@ -2492,4 +2492,24 @@ fn two_armada_two_seats_switch_plans_and_answer_distress_calls() {
         assert!(answers.iter().sum::<usize>() + strike_answers.iter().sum::<usize>() > 0, "{profile:?}: calls are answered");
         assert_eq!(rejected, 0, "{profile:?}: every order is accepted");
     }
+}
+
+#[test]
+fn squadron_launches_complete_one_ai_queue_entry() {
+    let s = setup(1, sta_content::fake::db());
+    let mut ai = SkirmishController::new(SkirmishConfig::from_setup(&s, P0).unwrap());
+    let yard = EntityId(20);
+    let first = EntityId(21);
+    let second = EntityId(22);
+    let descriptor = s.content.key("fx_frigate").unwrap();
+    let squad = sta_sim::production::squadrons::SquadView {
+        id: 1, descriptor, owner: P0, slots: vec![Some(first), None],
+    };
+    let mut view = WorldView { squads: vec![squad], ..WorldView::default() };
+    ai.queued.insert(yard, vec![(1, descriptor), (2, descriptor)]);
+    ai.absorb(&view, &[SimEvent::Built { builder: yard, id: first }]);
+    assert_eq!(ai.queued[&yard], [(2, descriptor)]);
+    view.squads[0].slots[1] = Some(second);
+    ai.absorb(&view, &[SimEvent::Built { builder: yard, id: second }]);
+    assert_eq!(ai.queued[&yard], [(2, descriptor)]);
 }

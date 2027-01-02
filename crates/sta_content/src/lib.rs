@@ -57,6 +57,7 @@ pub mod race;
 pub mod random_map;
 pub mod repair_geometry;
 pub mod resources;
+pub mod squadron;
 pub mod rules;
 pub mod techtree;
 pub mod tech_level;

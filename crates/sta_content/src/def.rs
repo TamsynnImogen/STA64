@@ -1166,6 +1166,7 @@ pub struct UnitDef {
     /// (Armada I and stock Armada II), and Armada II family stations collide by its outline.
     pub shield_geometry: Option<ShieldGeometry>,
     pub build: BuildDef,
+    pub squadron: Option<crate::squadron::Squadron>,
     /// Where finished units leave this builder; `None`: not read (the unit
     /// appears at the builder's centre, as before SIM-16).
     pub launch: Option<LaunchPoint>,
@@ -1974,6 +1975,7 @@ impl UnitDef {
             a1_beam_hardpoints: A1BeamHardpoints::default(),
             shield_geometry: None,
             build: BuildDef::default(),
+            squadron: None,
             launch: None,
             launch_rise: Fixed::ZERO,
             dock_rise: Fixed::ZERO,

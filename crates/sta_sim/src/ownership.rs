@@ -202,6 +202,7 @@ impl Sim {
         let unit = self.units.get_mut(id).expect("validated live unit");
         unit.target = None;
         unit.owner = to;
+        self.production.remove_squad_entity(id);
         self.ferengi.remove(id);
         if let Some(db) = self.content.as_deref() {
             self.ferengi.register(db, unit);

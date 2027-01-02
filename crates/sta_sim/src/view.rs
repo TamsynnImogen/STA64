@@ -33,6 +33,8 @@ pub struct WorldView {
     /// Ascending id.
     pub units: Vec<UnitView>,
     #[serde(default)]
+    pub squads: Vec<crate::production::squadrons::SquadView>,
+    #[serde(default)]
     pub ammunition: AmmunitionView,
     #[serde(default)]
     pub mission_cargo: MissionCargoView,
@@ -745,6 +747,10 @@ impl WorldView {
     /// [`Economy::uses_crew`](crate::economy::Economy::uses_crew) as the view carries it.
     pub fn uses_crew(&self, player: PlayerId) -> bool {
         !self.cost_rules.binary_search_by_key(&player, |r| r.player).is_ok_and(|i| self.cost_rules[i].crew_free)
+    }
+
+    pub fn squad_of(&self, id: EntityId) -> Option<&crate::production::squadrons::SquadView> {
+        self.squads.iter().find(|squad| squad.slots.contains(&Some(id)))
     }
 
     pub fn player(&self, id: PlayerId) -> Option<&PlayerView> {

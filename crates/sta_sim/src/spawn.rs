@@ -96,7 +96,7 @@ impl Sim {
             let Some(key) = s
                 .content
                 .key(&o.odf)
-                .filter(|&k| s.content.unit(k).is_some_and(|d| d.a1_officer_upgrade_gain.is_none()))
+                .filter(|&k| s.content.unit(k).is_some_and(|d| d.a1_officer_upgrade_gain.is_none() && d.squadron.is_none()))
             else {
                 warnings.push(Warning::new(
                     &o.odf,
@@ -229,7 +229,7 @@ impl Sim {
         heading: (Fixed, Fixed),
     ) -> Option<EntityId> {
         let content = self.content.as_ref()?;
-        let def = content.unit(key).filter(|d| d.a1_officer_upgrade_gain.is_none())?;
+        let def = content.unit(key).filter(|d| d.a1_officer_upgrade_gain.is_none() && d.squadron.is_none())?;
         // The Armada II family places a flagged class at `y = -distanceBelowGrid`, whatever height it is given
         // (read from the executable, static). Only the flag sinks: Roots' positive `distanceBelowGrid` on craft
         // and stations is an AI tag.
@@ -597,6 +597,7 @@ impl Sim {
         self.production.clear_officer_upgrades(id);
         // After its welds: a stopped one is remembered by its rig.
         self.production.forget_memory(id);
+        self.production.remove_squad_entity(id);
         // A pod that loses its station explodes (read from the executable, static), whatever
         // took the station.
         for pod in self.production.remove_research_entity(id) {

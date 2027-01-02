@@ -59,7 +59,8 @@ impl Production {
         let queued = self.queues.iter().flat_map(|(_, q)| q.iter()).filter(|i| i.paid && i.owner == player);
         let deploys = self.deploys.iter().map(|(_, d)| d).filter(|d| d.paid && d.owner == player);
         let items = queued.map(|i| i.def).chain(deploys.map(|d| d.def));
-        items.fold(Fixed::ZERO, |sum, def| add(sum, cost_of(db, def)))
+        let reserved = items.chain(self.unlaunched(db).filter(|(p, _)| *p == player).map(|(_, key)| key));
+        reserved.fold(Fixed::ZERO, |sum, def| add(sum, cost_of(db, def)))
     }
 
     /// The census the HUD shows and admission tests: live plus reserved.

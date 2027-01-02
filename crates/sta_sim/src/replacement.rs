@@ -681,6 +681,8 @@ impl Sim {
         self.fleet_ops4.replace_carrier(id, new);
         if capture {
             self.carry_capture_state(db, &source, new, next);
+        } else {
+            self.production.promote_squad_member(id, new);
         }
         self.log_successor(db, &source, new, LogEntry::GoesOn);
         self.retire(id);

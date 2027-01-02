@@ -608,7 +608,7 @@ impl Sim {
             && alive(u)
             && u.mobile()
             && db.unit(u.def).is_some_and(|def| def.repair.can_shipyard_repair != Some(false))
-            && self.needs_repair(db, u.id)
+            && (self.needs_repair(db, u.id) || self.production.depleted(db, u.id).is_some())
     }
 
     /// The craft an order to a yard would be taken for, ascending id ([`crate::view::WorldView::yard_takes`]).
@@ -652,12 +652,15 @@ impl Sim {
                 kept = true;
                 continue;
             }
+            let needs_health = self.needs_repair(&db, id);
+            let compatible = |y| needs_health || self.production.squad_yard(&db, &self.units, id, y);
             let chosen = match yard {
-                Some(y) => self.repair_yard_ok(&db, y, u.owner).then_some(y),
-                None => self.choose_yard(&db, u, |_| true),
+                Some(y) => (self.repair_yard_ok(&db, y, u.owner) && compatible(y)).then_some(y),
+                None => self.choose_yard(&db, u, compatible),
             };
             let Some(y) = chosen else { continue };
             self.repairs.push(y, id);
+            self.production.squad_arrival(&db, &self.units, id, y);
             if priority { self.repairs.prioritize(id); }
             taken.push(id);
         }
@@ -686,9 +689,6 @@ impl Sim {
     /// What other orders do to a ship in a repair queue: they take it out.
     pub(crate) fn repairs_after_order(&mut self, player: PlayerId, order: &crate::command::Order) {
         use crate::command::Order;
-        if self.repairs.is_empty() {
-            return;
-        }
         let units: &[EntityId] = match order {
             Order::Repair { .. } | Order::PriorityRepair { .. } => return,
             Order::Stop { units }
@@ -715,6 +715,9 @@ impl Sim {
         };
         for &id in units {
             if self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
+                if !matches!(order, Order::Stop { .. } | Order::StandDown { .. } | Order::StopKeepingQueue { .. }) {
+                    self.production.end_squad_visits(&[id]);
+                }
                 self.leave_yard_line(id);
             }
         }
@@ -808,7 +811,10 @@ impl Sim {
                 let stranded = motion != Some(DockMotion::Docked) && self.is_derelict(ship) == Some(true);
                 let valid = !stranded && owner.is_some_and(|o| self.repair_yard_ok(&db, yard, o))
                     && self.units.get(ship).is_some_and(|u| alive(u) && u.kind == EntityKind::Craft);
-                if !valid || !self.needs_repair(&db, ship) {
+                let visiting = self.production.squad_needs_berth(ship, yard);
+                let arrived = visiting && valid && head && self.units.get(yard).is_some_and(|y| self.at_berth(&db, y, ship));
+                if arrived { self.production.squad_serviced(ship, yard); }
+                if !valid || !self.needs_repair(&db, ship) && (!visiting || arrived) {
                     // The ship the yard just finished is the docked head of its queue.
                     if valid && head && YardRules::of(db.profile()).refills_special_energy {
                         self.specials.set_energy(&self.units, &db, ship, Fixed::from_int(i32::MAX));
