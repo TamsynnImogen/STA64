@@ -959,7 +959,10 @@ impl Sim {
                 self.production.recompute_rally(db, &self.units, yard);
             }
             let rally = frame.and_then(|_| self.production.repair_rally(db, &self.units, yard, self.bounds));
-            self.set_target(ship, rally);
+            // An order given while it was leaving goes before the yard's rally point.
+            if self.units.get(ship).is_some_and(|u| u.target.is_none()) {
+                self.set_target(ship, rally);
+            }
         }
     }
 

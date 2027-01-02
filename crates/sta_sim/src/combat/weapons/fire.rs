@@ -425,7 +425,10 @@ impl Weapons {
                 let cannon_search = !resupply && trigger && w.cannon_targets.is_some();
                 let point_aim = point_order.filter(|_| artillery);
                 let needs_sight = point_aim.is_some() || !resupply && trigger && (!rogue || cannon_search);
-                let seen = (needs_sight && !teams.players.is_empty()).then(|| {
+                // No fog for a craft of no team that fights: it sees what anybody sees (read from the executable,
+                // static; Armada II family).
+                let fogged = teams.is_seat(u.owner) || !teams.fights_for_itself(u);
+                let seen = (needs_sight && fogged && !teams.players.is_empty()).then(|| {
                     let visibility = visibility.get_or_insert_with(|| {
                         crate::sensors::compute_memo(sight, units, Some(db), teams, specials, subsystems, tick, bounds).shared
                     });

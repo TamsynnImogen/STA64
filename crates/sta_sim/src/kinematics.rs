@@ -686,6 +686,18 @@ pub(crate) fn drift(u: &mut Unit) {
     borg::hold_facing(u);
 }
 
+/// What is left of the speed `speed` of a craft without power after one tick ([`drift`]; Armada I's loses a fixed
+/// amount instead, [`crate::movement::gravity::BlackHoleDrift::coast_a1`]).
+pub(crate) fn coasting_share(loses: crate::specials::rules::Coasting, speed: Fixed) -> Fixed {
+    use crate::specials::rules::Coasting;
+    let hz = Fixed::from_int(TICK_HZ as i32);
+    match loses {
+        Coasting::FixedAmount if speed < Fixed::from_f64(0.1) => Fixed::ONE,
+        Coasting::FixedAmount => (Fixed::ONE - Fixed::from_int(2) / hz / speed).max(Fixed::ZERO),
+        Coasting::Share => Fixed::ONE - DRIFT_DECAY / hz,
+    }
+}
+
 impl Sim {
     /// Step every mobile unit under the content's movement model; units
     /// with an approach plan (ascending id) step under it.

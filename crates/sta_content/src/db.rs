@@ -2042,6 +2042,9 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         if n.kind != 0 {
             canon.int("nebula_type", n.kind);
         }
+        if n.clear_effects {
+            canon.flag("clear_effects", true);
+        }
         // Likewise only for a nebula that runs out.
         if let Some(expiry) = n.expiry {
             canon.int("expiry", expiry);
@@ -2151,6 +2154,9 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
                     .raw("shield_delay", &opt(t.shield_delay)),
             ));
         }
+    }
+    if u.transport.health_beam_ratio != Fixed::ONE {
+        c.fixed("health_beam_ratio", u.transport.health_beam_ratio);
     }
     // `warpSpeed` (SIM-36 seam), only when set: the sim reads it from the
     // definition, so it is a sim-visible rule; content without it keeps its text.

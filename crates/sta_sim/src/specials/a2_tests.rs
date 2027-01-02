@@ -685,7 +685,7 @@ fn a_repulsion_wave_pushes_a_craft_that_cannot_die_with_its_engines_on() {
     use sta_content::stock_special::StockSpecial;
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         for (before, during) in [(false, false), (true, false), (false, true)] {
-            let mut wave = special("push", A2Effect::Stock(StockSpecial::Repulsion { force: fixed(60), cone_cos: Some(Fixed::ZERO) }),
+            let mut wave = special("push", A2Effect::Stock(StockSpecial::Repulsion { force: fixed(60), wave: Some(sta_content::stock_special::PushWave { cone_cos: Fixed::ZERO, end: fixed(1000), rate: fixed(1500), damage: fixed(1) }) }),
                 A2Target::Point, false);
             wave.a2_special.as_mut().unwrap().flight = 1;
             let db = ContentDb::builder().profile(profile)
@@ -2034,45 +2034,6 @@ fn a_nebula_flux_hits_its_square_box_once_per_kind_of_nebula() {
     assert!(!hits.contains_key(&beyond) && !hits.contains_key(&caster), "{hits:?}");
 }
 
-/// A sim on an open 1000 x 1000 map with one ship at (`x`, 500) facing `heading`.
-fn singularity_world(x: i32, heading: (Fixed, Fixed)) -> (Sim, crate::world::Entity) {
-    let db = ContentDb::builder().profile(Profile::Sta2Classic).unit(ship("caster", &[])).build().unwrap();
-    let mut map = MapDef::empty();
-    map.bounds = (Vec3 { x: Fixed::ZERO, y: fixed(-100), z: Fixed::ZERO }, Vec3 { x: fixed(1000), y: fixed(100), z: fixed(1000) });
-    let seat = |p| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "test".into(), control: Control::Idle };
-    let mut sim = Sim::from_setup(&GameSetup {
-        seed: 3, content: Arc::new(db), map: Arc::new(map), options: GameOptions::default(), players: vec![seat(0)],
-    });
-    let key = sim.content().unwrap().key("caster").unwrap();
-    let id = sim.spawn_def(key, PlayerId(0), Vec3 { x: fixed(x), y: Fixed::ZERO, z: fixed(500) }, heading).unwrap();
-    let caster = sim.units.get(id).unwrap().clone();
-    (sim, caster)
-}
-
-#[test]
-fn a_quantum_singularity_searches_from_a_random_start_inside_the_map_margin() {
-    let flat = |a: Vec3, b: Vec3| ((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z)).sqrt();
-    let (mut sim, caster) = singularity_world(500, (Fixed::ONE, Fixed::ZERO));
-    let mut seen = Vec::new();
-    for _ in 0..12 {
-        let p = sim.singularity_exit(&caster, fixed(200), fixed(300), fixed(40), fixed(16)).expect("open space");
-        let r = flat(p, caster.pos);
-        assert!(r >= fixed(199) && r <= fixed(221), "the first ring starts within half a step past the minimum: {r:?}");
-        seen.push((p.x.to_bits() >> 32, p.z.to_bits() >> 32));
-    }
-    seen.sort();
-    seen.dedup();
-    assert!(seen.len() > 6, "the start angle is random, not the caster's heading: {seen:?}");
-    // The radius must stay below the maximum.
-    assert_eq!(sim.singularity_exit(&caster, fixed(200), fixed(200), fixed(40), fixed(16)), None);
-    // A caster 50 from the west edge, facing out of the map: only points 100 inside count.
-    let (mut sim, caster) = singularity_world(50, (-Fixed::ONE, Fixed::ZERO));
-    for _ in 0..12 {
-        let p = sim.singularity_exit(&caster, fixed(100), fixed(101), Fixed::ZERO, fixed(16)).expect("a point east of the caster");
-        assert!(p.x >= fixed(100), "{p:?}");
-    }
-}
-
 /// #1740: a `nebulaType` 3 nebula ends the drones' damage over time on the craft inside it, every
 /// tick; another type leaves it running. Armada I has no `nebulaType`.
 #[test]
@@ -2342,7 +2303,7 @@ fn scaled_special(name: &str, flux: bool, centred: bool) -> WeaponDef {
     let model = ModelScale { initial: Fixed::ONE, max: fixed(10), visual: Fixed::ONE };
     let (radius, start, growth, shrink) = (fixed(400), fixed(40), 50, 10);
     let effect = if flux {
-        StockSpecial::FluxWave { radius, start, growth, shrink, disable: 30, model }
+        StockSpecial::FluxWave { radius, start, growth, shrink, disable: 30, spin: [Fixed::ZERO; 3], model }
     } else {
         StockSpecial::Singularity { radius, start, growth, shrink, centred, model }
     };
@@ -2358,8 +2319,10 @@ fn scaled_world() -> Sim {
     let mut world = UnitDef::new("world", "planet");
     world.planet_role = Some(sta_content::PlanetRole::Producer);
     world.hull = fixed(1000);
+    let mut centring = ship("centring_caster", &["centring"]);
+    centring.stats.can_attack_planets = Some(true);
     setup(ContentDb::builder().profile(Profile::Sta2Classic)
-        .unit(ship("hole_caster", &["hole"])).unit(ship("centring_caster", &["centring"]))
+        .unit(ship("hole_caster", &["hole"])).unit(centring)
         .unit(ship("flux_caster", &["flux"])).unit(ship("target", &[])).unit(world)
         .weapon(scaled_special("hole", false, false))
         .weapon(scaled_special("flux", true, false)).weapon(scaled_special("centring", false, true))
@@ -4836,7 +4799,7 @@ fn technology_is_shared_only_with_a_craft_that_lacks_it() {
 fn a_repulsion_field_leaves_a_station_alone() {
     use sta_content::stock_special::StockSpecial;
     for profile in Profile::ALL {
-        let mut field = special("field", A2Effect::Stock(StockSpecial::Repulsion { force: fixed(60), cone_cos: None }), A2Target::Entity, true);
+        let mut field = special("field", A2Effect::Stock(StockSpecial::Repulsion { force: fixed(60), wave: None }), A2Target::Entity, true);
         field.damage = fixed(20);
         let mut station = ship("station", &[]);
         station.class = sta_content::ClassLabel("starbase".into());

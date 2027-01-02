@@ -1083,7 +1083,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
                     crate::Profile::Sta1Classic | crate::Profile::Sta2Classic | crate::Profile::Native => false,
                 };
                 if let Some(rule) = d.a2_special.as_mut().filter(|rule| field_flies && own == "cannonimp"
-                    && matches!(rule.effect, A2Effect::Stock(StockSpecial::Repulsion { cone_cos: None, .. })))
+                    && matches!(rule.effect, A2Effect::Stock(StockSpecial::Repulsion { wave: None, .. })))
                 {
                     rule.projectile = true;
                 }
@@ -1159,7 +1159,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             Some(A2Effect::Stock(StockSpecial::TransientRift)) => ordnance
                 .and_then(|o| o.str("objectName"))
                 .map(|portal| crate::def::FederationWeaponDef::Gate { portal: stem(portal), drain: Fixed::ZERO }),
-            Some(A2Effect::TractorBeam(_)) if ordnance.and_then(|o| o.i64("omegaType")) == Some(1) => {
+            Some(A2Effect::TractorBeam(_)) if ordnance.and_then(|o| o.i64("omegaType")).is_some_and(|v| v != 0) => {
                 Some(crate::def::FederationWeaponDef::OmegaTractor)
             }
             Some(A2Effect::Fuse { .. }) => Some(crate::def::FederationWeaponDef::Fuse {
@@ -2020,15 +2020,16 @@ mod look_tests {
         assert_eq!(look("photontorpedo", "stayDuration = 4\n").commando_fall, None);
     }
 
-    /// Sweep M3: the team stays, falls with its pitch stepped once per update, then is gone.
+    /// Sweep M3: the team stays, falls with its pitch stepped faster each update, then is gone.
     #[test]
     fn a_commando_team_stays_then_falls_then_is_gone() {
         use crate::def::{CommandoFall, CommandoPhase};
         let f = CommandoFall { stay: 2.0, fall: 3.0, fall_rate: 10.0, rotation_rate: 0.25 };
         assert_eq!(f.phase(1.9, 10.0), CommandoPhase::Stay);
-        assert_eq!(f.phase(3.0, 10.0), CommandoPhase::Fall { drop: 10.0, pitch: -2.5 });
-        // The pitch steps per update whatever the rate (no frame-time factor): twice the updates, twice the turn.
-        assert_eq!(f.phase(3.0, 20.0), CommandoPhase::Fall { drop: 10.0, pitch: -5.0 });
+        // Each update pitches it by the whole turn so far: 1 + 2 + ... + 10 steps in the first second of the fall.
+        assert_eq!(f.phase(3.0, 10.0), CommandoPhase::Fall { drop: 10.0, pitch: -0.25 * 55.0 });
+        // No frame-time factor: more updates a second turn it further.
+        assert_eq!(f.phase(3.0, 20.0), CommandoPhase::Fall { drop: 10.0, pitch: -0.25 * 210.0 });
         assert_eq!(f.phase(5.0, 10.0), CommandoPhase::Done);
         assert_eq!(CommandoFall::default().phase(0.0, 10.0), CommandoPhase::Done);
     }
@@ -2879,6 +2880,19 @@ mod look_tests {
         }
     }
 
+    /// Any `omegaType` but zero makes the tractor one for the omega object (read from the executables, static). Before:
+    /// only 1 did.
+    #[test]
+    fn any_omega_type_but_zero_makes_an_omega_tractor() {
+        let launcher = "classLabel = \"toggleweapon\"\nspecial = 1\nneedTarget = 1\nordName = \"o\"\n";
+        for profile in [crate::Profile::Sta1Classic, crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            for (keys, omega) in [("", false), ("omegaType = 0\n", false), ("omegaType = 1\n", true), ("omegaType = 2\n", true), ("omegaType = -1\n", true)] {
+                let federation = special_for(profile, launcher, &format!("classLabel = \"tractor_bm\"\n{keys}")).0.federation;
+                assert_eq!(federation == Some(crate::def::FederationWeaponDef::OmegaTractor), omega, "{profile:?} {keys}");
+            }
+        }
+    }
+
     /// Absent, `targetRange` is the tractor class's tow distance, not one (dormant in shipped data).
     #[test]
     fn a_tractor_without_target_range_tows_at_the_class_distance() {
@@ -3065,7 +3079,7 @@ mod look_tests {
             for &profile in profiles {
                 let special = weapon_def_for_profile("w", &launch, Some(&ordnance), profile, false, &mut Vec::new())
                     .0.a2_special.unwrap_or_else(|| panic!("{class} {profile:?}"));
-                assert_eq!(special.effect, A2Effect::Stock(StockSpecial::Repulsion { force: Fixed::from_int(7), cone_cos: None }), "{class} {profile:?}");
+                assert_eq!(special.effect, A2Effect::Stock(StockSpecial::Repulsion { force: Fixed::from_int(7), wave: None }), "{class} {profile:?}");
                 assert_eq!(special.projectile, flies.contains(&profile), "{class} {profile:?}");
             }
         }

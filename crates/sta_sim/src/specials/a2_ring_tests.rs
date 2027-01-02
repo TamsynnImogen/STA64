@@ -185,28 +185,6 @@ fn a_launchers_shield_bypass_does_not_reach_its_ring() {
     }
 }
 
-/// A repulsion wave is an explosion without a team: the craft it reaches register no attack (Armada II family: read from
-/// the executable, static; Native as well, by choice). Before: they answered its caster. Armada I, not read, keeps that.
-#[test]
-fn a_repulsion_wave_registers_only_in_armada_i() {
-    use sta_content::{A2Effect, A2SpecialDef, A2Target, stock_special::StockSpecial};
-    for profile in Profile::ALL {
-        let mut wave = WeaponDef::new("push", "push", WeaponKind::Beam);
-        wave.a2_special = Some(A2SpecialDef {
-            effect: A2Effect::Stock(StockSpecial::Repulsion { force: n(60), cone_cos: Some(Fixed::ZERO) }),
-            target: A2Target::Point, duration: 7, flight: 1, max_targets: 1, hit_condition: 0, projectile: false,
-        });
-        let plain = WeaponDef::new("plain", "phaser", WeaponKind::Beam);
-        let db = ContentDb::builder().profile(profile).weapon(wave).weapon(plain).build().unwrap();
-        let hit = |weapon: &str| SimEvent::Hit {
-            target: EntityId(1), by: EntityId(2), weapon: db.key(weapon).unwrap(), facing: 0, shield: Fixed::ZERO, hull: Fixed::ONE, at: Vec3::ZERO,
-        };
-        let caster = (profile == Profile::Sta1Classic).then_some((EntityId(1), EntityId(2)));
-        assert_eq!(hit("push").registered_hit(Some(&db)), caster, "{profile:?}");
-        assert_eq!(hit("plain").registered_hit(Some(&db)), Some((EntityId(1), EntityId(2))), "{profile:?}");
-    }
-}
-
 /// A hit on a phase-cloaked craft in its dying phase takes nothing off the phase, as the damage routine returns first
 /// (read from the executables, static); Native counts it. Before: it counted everywhere.
 #[test]

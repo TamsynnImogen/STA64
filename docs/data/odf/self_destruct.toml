@@ -6,7 +6,7 @@ kind = "bool"
 purpose = "Commands-config relay: self-destruct command requirement flag (no stock command uses it)"
 
 [support]
-status = "no"
-note = "Has effect: a generic command-requirement flag in Armada II and Fleet Operations (no stock command uses it). Not read yet."
+status = "yes"
+note = "A generic command-requirement flag in Armada II and Fleet Operations (no stock command uses it)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

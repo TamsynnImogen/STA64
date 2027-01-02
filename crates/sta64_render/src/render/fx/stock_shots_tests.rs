@@ -3751,9 +3751,9 @@ fn micro_drain_flight_leads_stops_on_its_target_and_stays_lost() {
     assert!((at - Vec3::new(0.0, 0.0, 30.0)).length() < 1e-4, "{at}");
 }
 
-/// #2333 (B10a): in the Armada II family the commando team in flight is its `shotGeometry` model at unit scale (no
+/// #2333 (B10a): in Armada I and the Armada II family the commando team in flight is its `shotGeometry` model at unit scale (no
 /// bolt), stepping at its target's aim point at `shotSpeed` with its front along each step, until the hit; without a
-/// model, or outside the Armada II family, it keeps today's drawing.
+/// model, or in Native, it keeps today's drawing. Its hit says where it was drawn last and on which course.
 #[test]
 fn commando_team_flies_as_its_model_facing_its_flight() {
     use sta_content::Profile;
@@ -3765,14 +3765,12 @@ fn commando_team_flies_as_its_model_facing_its_flight() {
     });
     team.shot_speed = Fixed::from_int(300);
     let per_tick = 300.0 / TICK_HZ as f32;
-    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let spec = stock_spec_in(RenderProfile::Stock, profile, &team, &t).unwrap_or_else(|| panic!("{profile:?}"));
         assert_eq!((spec.path, spec.model.as_deref(), spec.life), (ShotPath::Model, Some("xcrew"), 5.0), "{profile:?}");
         assert_eq!(stock_spec_in(RenderProfile::Refit, profile, &team, &t), None, "{profile:?}");
     }
-    for profile in [Profile::Sta1Classic, Profile::Native] {
-        assert_eq!(stock_spec_in(RenderProfile::Stock, profile, &team, &t), None, "{profile:?}");
-    }
+    assert_eq!(stock_spec_in(RenderProfile::Stock, Profile::Native, &team, &t), None);
     let mut bare = team.clone();
     bare.look.geometry = None;
     assert_eq!(stock_spec_in(RenderProfile::Stock, Profile::Sta2Classic, &bare, &t), None);
@@ -3795,6 +3793,20 @@ fn commando_team_flies_as_its_model_facing_its_flight() {
     }
     let (first, last) = (samples.first().unwrap().2, samples.last().unwrap().2);
     assert!(last.x > first.x + 0.05, "turned after the target: {first} -> {last}");
+
+    let mut app = Setup { db, events: vec![(4, "w_team", 0, 2)], hits: vec![(40, "w_team")], ..Setup::new(ShotCfg::default()) }.app(Some(RenderProfile::Stock));
+    let (mut drawn, mut end) = (None, None);
+    for _ in 0..60 {
+        app.update();
+        end = end.or(app.world().resource::<ShotEnds>().0.first().copied());
+        let mut q = app.world_mut().query::<&StockShot>();
+        if let Some(Geom::Model { c, dir }) = q.iter(app.world()).next().map(|s| s.geom) {
+            drawn = Some((c, dir));
+        }
+    }
+    let (Some(end), Some((_, dir))) = (end, drawn) else { panic!("{end:?} {drawn:?}") };
+    assert!(end.at.is_some(), "the team rests where its flight ended");
+    assert!(end.course.distance(dir) < 0.05, "{} facing its course {dir}", end.course);
 }
 
 /// What a batch says about its corners is what `sprites/facing.wesl` lays them out from: from the point and kind of a

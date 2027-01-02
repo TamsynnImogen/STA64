@@ -7,7 +7,7 @@ use sta_assets::spr_anim::{self, SpriteBlend};
 use sta_content::WeaponDef;
 use sta_sim::{TICK_HZ, Tick};
 
-use super::rules::special_classes_have_looks;
+use super::rules::{a_commando_team_flies_as_its_model, special_classes_have_looks};
 use super::ShieldBeam;
 use crate::render::profile::RenderProfile;
 
@@ -287,7 +287,8 @@ pub const TRANSWARP_DRIVE_CLASS: &str = "transwarpdrive";
 pub const COMMANDO_CLASS: &str = "klingoncommandoteam";
 
 /// How the Armada II family draws its model-only special-weapon ordnance ([`MICRO_CLASS`], [`TRANSWARP_DRIVE_CLASS`]
-/// and [`COMMANDO_CLASS`]), or `None` for any other class, a game outside the Armada II family, or an ordnance without
+/// and [`COMMANDO_CLASS`]), or `None` for any other class, a game outside the Armada II family (Armada I draws the
+/// commando team the same way; read from the executable, static), or an ordnance without
 /// `shotGeometry` (or, for the transwarp drive, without a positive `lifeSpan`):
 ///
 /// - **Micro drain** (`micro`): its `shotGeometry` model at unit scale, leaving the firing hardpoint at `shotSpeed`,
@@ -298,18 +299,21 @@ pub const COMMANDO_CLASS: &str = "klingoncommandoteam";
 ///   that gives no tick expires the shot before it is drawn: nothing, model or not (read from the executable,
 ///   static). Its `life` is then [`f32::INFINITY`] and zero.
 /// - **Commando team** (`klingoncommandoteam`) in flight: its `shotGeometry` model at unit scale, front along its
-///   flight, heading at its target's aim point each step at `shotSpeed`, until `lifeSpan` or the hit (read from the
+///   flight, heading at its target's aim point each step at `shotSpeed` and stopped by a raised shield on the way, until
+///   `lifeSpan` or the hit (read from the
 ///   executable, static); after the hit `commando_fall` draws it.
 /// - **Transwarp drive** (`transwarpdrive`): its `shotGeometry` model at unit scale, `initialDistance` ahead of the
 ///   shooter, facing the destination, for `lifeSpan`. Under the Fleet Operations hooks the destination is the target
 ///   object's place when there is one, else the target point; stock Armada II faces the world origin for an object
 ///   launch (read from the executable and the hooks, static).
 pub fn model_spec(profile: sta_content::Profile, def: &WeaponDef) -> Option<ShotSpec> {
-    if !special_classes_have_looks(profile) {
-        return None;
-    }
     let class = drawing_class(def);
-    if class != MICRO_CLASS && class != TRANSWARP_DRIVE_CLASS && class != COMMANDO_CLASS {
+    let drawn = match class {
+        COMMANDO_CLASS => a_commando_team_flies_as_its_model(profile),
+        MICRO_CLASS | TRANSWARP_DRIVE_CLASS => special_classes_have_looks(profile),
+        _ => false,
+    };
+    if !drawn {
         return None;
     }
     if class == MICRO_CLASS {

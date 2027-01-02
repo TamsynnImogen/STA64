@@ -567,13 +567,25 @@ pub fn candidate(db: &ContentDb, what: ContentKey, at: Vec3, heading: (Fixed, Fi
 pub fn spot_candidate(db: &ContentDb, what: ContentKey, at: Vec3, depth: MapDepth) -> Candidate {
     let site = candidate(db, what, at, FORWARD, depth);
     let craft = db.unit(what).filter(|unit| crate::world::EntityKind::of_def(unit) == crate::world::EntityKind::Craft);
-    match craft.and_then(|unit| Some((unit, model_box(db, unit, 0)?))) {
-        Some((unit, (min, max))) => {
-            let body = Bounds { min: (add(at.x, min.0), add(at.z, min.1)), max: (add(at.x, max.0), add(at.z, max.1)) };
-            Candidate { body, clearance: grow(body, unit.footprint_buffer()), ..site }
-        }
-        None => site,
-    }
+    craft.map_or(site, |unit| on_model_box(db, unit, at, site))
+}
+
+/// The spot an object that is neither craft nor station is tested for at `at`, by the placement test every class starts
+/// from: its model box as a craft's ([`spot_candidate`]), and on the deep map depth its class radius above and below
+/// `at` (read from the executable, static; Armada II family).
+pub fn object_candidate(db: &ContentDb, what: ContentKey, at: Vec3, depth: MapDepth) -> Candidate {
+    let site = candidate(db, what, at, FORWARD, depth);
+    let Some(unit) = db.unit(what) else { return site };
+    let radius = unit.class_radius();
+    Candidate { band: site.band.map(|_| (subtract(at.y, radius), add(at.y, radius))), ..on_model_box(db, unit, at, site) }
+}
+
+/// `site` on the model box of `unit` unturned, grown by its side buffers, and by its `footprintBuffer` against the map
+/// edge and the station grid. Without a readable box it stays as it is.
+fn on_model_box(db: &ContentDb, unit: &UnitDef, at: Vec3, site: Candidate) -> Candidate {
+    let Some((min, max)) = model_box(db, unit, 0) else { return site };
+    let body = Bounds { min: (add(at.x, min.0), add(at.z, min.1)), max: (add(at.x, max.0), add(at.z, max.1)) };
+    Candidate { body, clearance: grow(body, unit.footprint_buffer()), ..site }
 }
 
 /// The deep map depth's vertical band of a site of `what` at `at`: the model box's lowest and highest
