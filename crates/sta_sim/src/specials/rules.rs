@@ -39,7 +39,7 @@ pub(crate) fn repulsion_field_damages_stations(profile: Profile) -> bool {
     }
 }
 
-/// How a craft without engines loses the speed a repulsion wave gave it.
+/// How a craft without engines loses the speed a repulsion wave or field gave it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Coasting {
     /// The same amount every second.

@@ -202,6 +202,45 @@ fn a_pushed_craft_coasts_to_its_engines_return_and_obeys_again() {
     }
 }
 
+/// A repulsion field sets the speed once, and it wears off in the same way (read from the executables, static). Before:
+/// the craft slid at full speed until its engines returned.
+#[test]
+fn a_repulsion_fields_push_wears_off() {
+    for profile in ORIGINALS {
+        let field = special(StockSpecial::Repulsion { force: n(60), wave: None }, A2Target::Entity, HOLD);
+        let mut sim = sim(profile, field, |_| {});
+        let caster = spawn(&mut sim, "caster", 0, at(0, 0));
+        let craft = spawn(&mut sim, "target", 1, at(150, 0));
+        sim.step(&[cast(caster, Target::Entity(craft))]);
+        let mut steps = Vec::new();
+        for _ in 0..30 {
+            let before = sim.unit(craft).unwrap().pos.x;
+            sim.step(&[]);
+            steps.push(sim.unit(craft).unwrap().pos.x - before);
+        }
+        let steps: Vec<Fixed> = steps.into_iter().skip_while(|s| *s == Fixed::ZERO).collect();
+        assert!(steps.len() > 20 && steps.windows(2).all(|w| w[1] < w[0]), "{profile:?}: {steps:?}");
+        assert!(steps[0] > Fixed::from_f64(1.9) && *steps.last().unwrap() > Fixed::ONE, "{profile:?}: {steps:?}");
+    }
+}
+
+/// A craft has one velocity: a wave that reaches a craft still pushed by another weapon takes that push's place.
+#[test]
+fn a_wave_takes_the_place_of_another_weapons_push() {
+    let mut sim = sim(Profile::Sta2Classic, pusher(wave()), |_| {});
+    let caster = spawn(&mut sim, "caster", 0, at(0, 0));
+    let craft = spawn(&mut sim, "target", 1, at(15, 0));
+    let old = super::stock::Status::Drift { dx: Fixed::ZERO, dz: n(60), holds: true };
+    let until = sim.clock + 200;
+    sim.specials.a2.effects.push(super::Effect { target: craft, source: caster, weapon: sta_core::ContentKey::NONE, status: super::Status::Stock(old), until });
+    hit_ticks(&mut sim, caster, &[], 6);
+    let before = sim.unit(craft).unwrap().pos;
+    sim.step(&[]);
+    let after = sim.unit(craft).unwrap().pos;
+    assert!(after.x > before.x && (after.z - before.z) < (after.x - before.x), "{before:?} {after:?}");
+    assert!(sim.specials.engines_held(craft, sim.clock + 150), "the older hold runs on");
+}
+
 /// Pushed at the edge of the map, a craft stays on the map and flies away from there afterwards.
 #[test]
 fn a_craft_pushed_at_the_maps_edge_is_not_stuck() {

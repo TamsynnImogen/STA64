@@ -100,6 +100,7 @@ impl Sim {
     fn reached_by(&self, db: &ContentDb, wave: &WaveRow, cone_cos: Fixed) -> Vec<(EntityId, (Fixed, Fixed))> {
         self.units.iter().filter(|u| {
             matches!(u.kind, EntityKind::Craft | EntityKind::Station) && u.hull[0] > Fixed::ZERO && !u.flags.contains(UnitFlags::DYING)
+                && !self.wormhole_transit.is_stuffed(u.id)
         }).filter_map(|u| {
             let out = Vec3 { x: u.pos.x - wave.at.x, y: u.pos.y - wave.at.y, z: u.pos.z - wave.at.z };
             if !a1::in_range(wave.at, u.pos, wave.reached) || out.y.abs() > wave.reached {
@@ -148,6 +149,12 @@ impl Sim {
         } else {
             self.specials.a2.effects.push(Effect { target: id, source: wave.source, weapon: wave.weapon, status, until });
         }
+        // It has one velocity, so that of another weapon's push is gone; its hold on the engines runs on.
+        for effect in self.specials.a2.effects.iter_mut().filter(|e| e.target == id && e.weapon != wave.weapon) {
+            if let Status::Stock(stock::Status::Drift { dx, dz, .. }) = &mut effect.status {
+                (*dx, *dz) = (Fixed::ZERO, Fixed::ZERO);
+            }
+        }
     }
 
     /// The wave takes its caster along, unless that cannot die or is dying already. Returns its owner when it is gone
@@ -161,12 +168,13 @@ impl Sim {
     }
 
     /// One tick of every push of a repulsion wave or field: the craft moves with it, held by the map's edge and by what
-    /// is solid as a craft under power is. A wave's push wears off as the speed of a craft without power does; a field's
-    /// stays as it is.
+    /// is solid as a craft under power is. The push wears off as the speed of a craft without power does (wave and field
+    /// alike: read from the executables, static). A craft that something else leads, through a gate, in from warp, into a fusion or down to a planet,
+    /// stays on that way.
     pub(super) fn step_pushes(&mut self, db: &ContentDb, paused: &[EntityId]) {
-        let pushes: Vec<(usize, EntityId, (Fixed, Fixed), bool)> = self.specials.a2.effects.iter().enumerate().filter_map(|(i, e)| match e.status {
+        let pushes: Vec<(usize, EntityId, (Fixed, Fixed))> = self.specials.a2.effects.iter().enumerate().filter_map(|(i, e)| match e.status {
             Status::Stock(stock::Status::Drift { dx, dz, .. }) if e.until > self.clock && paused.binary_search(&e.target).is_err()
-                && !self.specials.stasis(e.target, self.clock) => Some((i, e.target, (dx, dz), wave_of(db, e.weapon).is_some())),
+                && !self.specials.stasis(e.target, self.clock) => Some((i, e.target, (dx, dz))),
             _ => None,
         }).collect();
         if pushes.is_empty() {
@@ -174,18 +182,19 @@ impl Sim {
         }
         let obstacles = self.obstacles();
         let hz = Fixed::from_int(TICK_HZ as i32);
-        for (i, id, (dx, dz), wears_off) in pushes {
+        for (i, id, (dx, dz)) in pushes {
+            if self.wormhole_transit.in_transit(id) || self.warp_ins.contains(id) || self.specials.fusion_guides(id) || self.colonies.is_landing(id) {
+                continue;
+            }
             let Some(u) = self.units.get_mut(id).filter(|u| !u.flags.contains(UnitFlags::DYING) && u.progress.is_none()) else { continue };
             let previous = u.pos;
             u.pos = Vec3 { x: previous.x + dx / hz, z: previous.z + dz / hz, ..previous };
             u.speed = Fixed::ZERO;
             self.black_hole_drift.remove(id);
             crate::avoid::finish_motion(&mut self.confinement, u, previous, Some(db), &obstacles, &self.economy);
-            if wears_off {
-                let kept = crate::kinematics::coasting_share(rules::coasting(db.profile()), (dx * dx + dz * dz).sqrt());
-                if let Status::Stock(stock::Status::Drift { dx, dz, .. }) = &mut self.specials.a2.effects[i].status {
-                    (*dx, *dz) = (*dx * kept, *dz * kept);
-                }
+            let kept = crate::kinematics::coasting_share(rules::coasting(db.profile()), (dx * dx + dz * dz).sqrt());
+            if let Status::Stock(stock::Status::Drift { dx, dz, .. }) = &mut self.specials.a2.effects[i].status {
+                (*dx, *dz) = (*dx * kept, *dz * kept);
             }
         }
     }

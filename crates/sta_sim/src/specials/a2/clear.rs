@@ -12,14 +12,10 @@ fn is_an_effect(db: &ContentDb, effect: &Effect) -> bool {
             .is_some_and(|special| matches!(special.effect, A2Effect::Stock(StockSpecial::FluxWave { .. }))),
         Status::Remodulate | Status::Drain | Status::Chant | Status::Boarding { .. } | Status::GiveView { .. } => true,
         Status::Destruct(_) | Status::Regenerate(_) => false,
-        Status::Stock(status) => match status {
-            stock::Status::Intel { .. } | stock::Status::Override { .. } | stock::Status::Drift { .. }
-            | stock::Status::Disguise { .. } | stock::Status::Drones => true,
-            // A scrambled HUD passes on to another craft of the same player when its craft loses it, so it goes on.
-            stock::Status::Nanites(_) => false,
-            stock::Status::Slow(_) | stock::Status::Boost(_) | stock::Status::Aura(_) | stock::Status::Field { .. }
-            | stock::Status::Assimilated(_) | stock::Status::Portal | stock::Status::Rogue => false,
-        },
+        // Not among them: a scrambled HUD passes on to another craft of the same player when its craft loses it, so it
+        // goes on.
+        Status::Stock(status) => matches!(status, stock::Status::Intel { .. } | stock::Status::Override { .. }
+            | stock::Status::Drift { .. } | stock::Status::Disguise { .. } | stock::Status::Drones),
         Status::Fleet(status) => matches!(status, fleet_ops4::Status::Drain { .. } | fleet_ops4::Status::Boarding { .. }),
     }
 }
