@@ -1278,13 +1278,13 @@ weaponIndexForShips = 1
 When a mod selects `A2FOInfestation`, an entity-targeted special weapon can set
 `noxterInfestation = 1`. A successful trigger marks one enemy craft. The same
 craft cannot carry a second infection. The weapon still uses its normal cost,
-range and cooldown. A friendly yard cures the infection when the victim reaches
-its repair berth.
+range and cooldown. The victim’s own yard cures the infection when it admits the ship
+to its repair berth.
 
 Set `infestationDelay` in seconds and `infestationDamage` for one damage pulse.
 Set `infestationBypassShields = 0` to send that pulse through shields first.
 The optional `infestationExplosion` names the mounted hatch effect.
 `infestationLarva`, `infestationLarvaCount` and `infestationSpawnRadius` configure
-the released craft. They belong to the original attacker’s side and rally to
-a live same-team object marked `breederMother = 1`. STA64 saves pending
+the released craft. They remain under the original attacker’s ownership and rally to
+that player’s nearest live object marked `breederMother = 1`. STA64 saves pending
 hatches and rally timers.
