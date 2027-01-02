@@ -1,4 +1,4 @@
-# PR #NNNN: The last small rules for models, textures and sprites
+# PR #3054: The last small rules for models, textures and sprites
 
 Presentation only; simulation behaviour and replay digests are unchanged.
 

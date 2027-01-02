@@ -1,4 +1,4 @@
-# The last small rules for models, textures and sprites (PR #NNNN)
+# The last small rules for models, textures and sprites (PR #3054)
 
 - [?] [FO3 FO4 Roots] The mouse cursor in a window larger than the interface was drawn for: it should stay one texel to a pixel, where Armada II's grows (read from the hooks, static; `ui/cursor.rs` `look`). One frame decides.
 - [?] [Roots] A building's placement ghost with the assimilated look: the executable asks for one race for all ghosts, taken to be that of the player who places it (`units/assimilated.rs` `picture_has_look`). Place one building as the assimilating race and as another.
