@@ -651,7 +651,7 @@ impl Production {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.queues.is_empty() && self.deploys.is_empty() && self.welds.is_empty()
+        self.breeders.is_empty() && self.queues.is_empty() && self.deploys.is_empty() && self.welds.is_empty()
             && self.rallies.is_empty() && self.research.is_empty()
             && self.officer_upgrades.is_empty()
     }

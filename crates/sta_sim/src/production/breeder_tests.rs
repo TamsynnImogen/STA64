@@ -19,6 +19,10 @@ fn pos(z: i32) -> Vec3 {
 }
 
 fn setup(control: Control) -> GameSetup {
+    fixture(control, false)
+}
+
+fn fixture(control: Control, capped: bool) -> GameSetup {
     let policy = BreederDef {
         producer: false,
         mother_radius: n(500),
@@ -48,6 +52,15 @@ fn setup(control: Control) -> GameSetup {
     product.odf = "fixture_product".into();
     product.build.cost = vec![n(9)];
     product.build.ticks = 17;
+    if capped {
+        product.fleet_cap = Some(Arc::new(sta_content::CapacityList {
+            name: "fixture_limit".into(),
+            max: 1,
+            count_constructions: true,
+            members: vec![("fixture_product".into(), 1)],
+            ..Default::default()
+        }));
+    }
     product.breeder = Some(BreederDef {
         seed: Some(DefRef::new("fixture_seed")),
         result: Some(DefRef::new("fixture_committed")),
@@ -74,6 +87,14 @@ fn setup(control: Control) -> GameSetup {
         .unit(committed)
         .build()
         .unwrap();
+    let content = if capped {
+        content.with_tech_tree(
+            sta_content::TechTree::parse("fixture.tt", "fixture_product 0\nfixture_committed 0\n")
+                .0,
+        )
+    } else {
+        content
+    };
     let seat = |id: PlayerId, control| PlayerSetup {
         id,
         team: TeamId(id.0),
@@ -167,6 +188,13 @@ fn selecting_uses_nearest_eligible_mother_and_loses_or_consumes_one_seed() {
     assert!(rec.sim().production.breeders.waiting_ids().is_empty());
     rec.step(&[choose(virgin, what)]);
     rec.step(&[edit(0, Edit::Team(virgin, OTHER))]);
+    let mut altered = restore(rec.sim());
+    altered.production.breeders = Default::default();
+    assert_ne!(
+        rec.sim().digest(),
+        altered.digest(),
+        "waiting seed identity is authoritative"
+    );
     let mut peer = restore(rec.sim());
     let mut committed = None;
     for _ in 0..1100 {
@@ -242,4 +270,28 @@ fn idle_committed_yards_retry_unpaid_jobs_then_charge_once_per_product() {
             digest
         );
     }
+}
+
+#[test]
+fn the_fleet_cap_stops_a_committed_producer_without_debit_and_releases_it_again() {
+    let setup = fixture(Control::Human, true);
+    let mut sim = Sim::from_setup(&setup);
+    sim.step(&[
+        spawn(&setup, 0, "fixture_product", OWNER, 700),
+        spawn(&setup, 1, "fixture_committed", OWNER, 0),
+        edit(2, Edit::Cargo(OWNER, 0, n(25))),
+    ]);
+    let occupied = sim.units.iter().next().unwrap().id;
+    for _ in 0..60 {
+        sim.step(&[]);
+    }
+    assert_eq!(sim.economy.stock_of(OWNER)[0], n(25));
+    let what = setup.content.key("fixture_product").unwrap();
+    assert_eq!(sim.units.iter().filter(|u| u.def == what).count(), 1);
+    sim.step(&[edit(0, Edit::Kill(occupied))]);
+    for _ in 0..100 {
+        sim.step(&[]);
+    }
+    assert_eq!(sim.units.iter().filter(|u| u.def == what).count(), 1);
+    assert_eq!(sim.economy.stock_of(OWNER)[0], n(16));
 }
