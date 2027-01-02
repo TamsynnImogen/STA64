@@ -253,15 +253,27 @@ impl Sim {
             return;
         }
         let owner = self.units.get(id).unwrap().owner;
-        if !(crate::tech::build_allowed(db, self, id, target)
-            && super::can_pay(&self.economy, db, owner, target)
+        let admitted = crate::tech::build_allowed(db, self, id, target)
             && self
-                .production
-                .officers_admit(&self.units, db, &self.economy, owner, target)
-            && self
-                .production
-                .push_build_item(db, &self.units, &mut self.economy, id, target))
-        {
+                .collective_product(db, id, target)
+                .is_some_and(|resolved| {
+                    super::can_pay(&self.economy, db, owner, resolved)
+                        && self.production.officers_admit(
+                            &self.units,
+                            db,
+                            &self.economy,
+                            owner,
+                            resolved,
+                        )
+                        && self.production.push_build_item(
+                            db,
+                            &self.units,
+                            &mut self.economy,
+                            id,
+                            resolved,
+                        )
+                });
+        if !admitted {
             self.production.breeders.retry.insert(id, RETRY - 1);
         }
     }
