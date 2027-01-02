@@ -795,10 +795,22 @@ fn native_hover_readouts_update_values_and_colours() {
 }
 
 #[test]
+fn the_fleet_operations_look_scales_its_bars_with_the_sheet() {
+    use crate::render::overlays::GaugeStyle;
+    for (profile, fo) in [(UiProfile::FleetOps, true), (UiProfile::Armada2, false)] {
+        let app = app_with_content_and_config(content(), inherited_config("", ""), profile);
+        let state = app.world().resource::<StockState>();
+        let scale = state.layout.as_ref().unwrap().screen.y / state.cfg.as_ref().unwrap().canvas.1 as f32;
+        let want = if fo { GaugeStyle::fleet_ops(scale) } else { GaugeStyle::default() };
+        assert_eq!(*app.world().resource::<GaugeStyle>(), want, "{profile:?}");
+    }
+}
+
+#[test]
 fn resolved_cfg_supplies_optional_selection_gauge_dimensions() {
     let mut app = populated_info_bar(false, "selectionGaugeHeight=3\nselectionGaugeGap=5\n");
     assert_eq!(*app.world().resource::<crate::render::overlays::GaugeStyle>(),
-        crate::render::overlays::GaugeStyle { height: 3.0, gap: 5.0 });
+        crate::render::overlays::GaugeStyle { height: 3.0, gap: 5.0, lift: 0.0 });
     *app.world_mut().resource_mut::<UiProfile>() = crate::shared::ui_profile::UiProfile::Lcars;
     app.update();
     assert_eq!(*app.world().resource::<crate::render::overlays::GaugeStyle>(),
@@ -3402,6 +3414,78 @@ infoBuildWireframe = 30 60 90 90
                 assert!(places.contains(&(Val::Px(name_at.x), Val::Px(name_at.y))), "{case}: name at {places:?}");
                 assert_eq!(info::wireframe_rect(&layout, origin, layout.info_uses_builder(single)), layout.at(origin, picture_key), "{case}: picture");
             }
+        }
+    }
+}
+
+/// The unit panel under every profile with the Fleet Operations look: the two bars' colours and values, at spawn
+/// and live, and the special-energy text of the unit's display mode. Every hook has the same bars (read from the
+/// hooks, static; Roots measured); another game's content keeps its own.
+#[test]
+fn the_fleet_operations_panel_has_its_own_bar_colours_and_the_energy_display_mode() {
+    use sta_content::Profile;
+    let base = content();
+    let extra = "\
+infoSingleShieldBarArea = 10 200 200 8
+infoEnergy = 37 95 57 24
+";
+    for (profile, fo) in [(Profile::Fo3, true), (Profile::FleetOps4, true), (Profile::Fo4, true), (Profile::Sta2Classic, false)] {
+        let mut db = ContentDb::builder().profile(profile).features(base.features().clone());
+        for weapon in base.weapons() {
+            db = db.weapon(weapon.clone());
+        }
+        for def in base.units() {
+            let mut def = def.clone();
+            if def.odf == "fx_cruiser" {
+                def.build.list.clear();
+                def.special_energy_max = Fixed::from_int(600);
+                def.raw = Arc::new(sta_odf::resolve("fx_cruiser.odf", &mut |_| Some("specialEnergyDisplayMode = 2\n".to_owned())).unwrap());
+            }
+            db = db.unit(def);
+        }
+        let db = Arc::new(db.build().unwrap());
+        let mut app = app_with_content_and_config(db, inherited_config("", extra), UiProfile::FleetOps);
+        // The unit with these shares of hull and shields; `None`: a unit without shields.
+        let mut show = |hull: i32, shield: Option<i32>| {
+            let mut feed = app.world().resource::<HudFeed>().clone();
+            feed.texts = Arc::new(sta_content::strings::StringTable::parse("\"GUI_SD_SPE_READY\", \"Charged\""));
+            let unit = &mut Arc::make_mut(&mut feed.view).units[0];
+            unit.energy = Some([Fixed::from_int(600); 2]);
+            unit.hull = [Fixed::from_int(hull), Fixed::from_int(4)];
+            unit.shields = [shield.map_or([Fixed::ZERO; 2], |s| [Fixed::from_int(s), Fixed::from_int(4)]); 4];
+            *app.world_mut().resource_mut::<HudFeed>() = feed;
+            app.update();
+            app.update();
+            let origin = {
+                let layout = app.world().resource::<StockState>().layout.as_ref().unwrap();
+                layout.info_origin(layout.info_variant(&model::info(app.world().resource::<HudFeed>())))
+            };
+            let mut at = |key: &str| {
+                let top = app.world().resource::<StockState>().layout.as_ref().unwrap().at(origin, key).unwrap().y;
+                app.world_mut().query::<(&info::StockBar, &Node, &BackgroundColor, &ChildOf)>().iter(app.world())
+                    .find(|(.., parent)| app.world().get::<Node>(parent.parent()).is_some_and(|n| n.top == Val::Px(top)))
+                    .map(|(_, node, colour, _)| (node.width, colour.0))
+            };
+            let bars = (at("infoSingleShieldBarArea"), at("infoSingleHullBarArea"));
+            let energy = app.world_mut().query_filtered::<&SpriteText, With<selection_readouts::SelectionReadout>>().iter(app.world())
+                .map(|t| t.text.clone()).find(|t| !t.is_empty() && !t.chars().all(|c| c.is_ascii_digit()));
+            (bars, energy)
+        };
+        let (green, blue) = (Color::srgb(0.0, 1.0, 0.0), Color::srgb(0.0, 0.0, 1.0));
+        // 200 canvas units of a 1200 line sheet on 1080 lines.
+        let wide = |share: f32| Val::Px(180.0 * share);
+        let (bars, energy) = show(4, Some(4));
+        if fo {
+            assert_eq!(bars, (Some((wide(1.0), green)), Some((wide(1.0), blue))), "{profile:?}");
+            assert_eq!(energy.as_deref(), Some("Charged"), "{profile:?}: the word of the game's string table");
+            let low = (Some((wide(0.25), Color::srgb(0.75, 0.25, 0.0))), Some((wide(0.5), Color::srgb(0.5, 0.5, 0.5))));
+            assert_eq!(show(2, Some(1)).0, low, "{profile:?}");
+            let bare = Some((wide(0.75), Color::srgb(0.25, 0.25, 0.75)));
+            assert_eq!(show(3, None).0, (bare, bare), "{profile:?}: without shields both places show the hull");
+        } else {
+            assert_eq!(bars, (Some((wide(1.0), blue)), Some((wide(1.0), green))), "{profile:?}");
+            assert_eq!(energy.as_deref(), Some("100%"), "{profile:?}");
+            assert_eq!(show(3, None).0.0, None, "{profile:?}");
         }
     }
 }

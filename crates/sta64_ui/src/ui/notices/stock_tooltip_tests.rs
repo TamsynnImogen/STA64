@@ -195,7 +195,7 @@ fn other_looks_and_profiles_keep_the_plain_box() {
 }
 
 /// The Fleet Operations look on its own engine's font rule takes the stock box, partly transparent, with the
-/// hotkey markers consumed and the framed mode; a unit keeps its plain name, at once.
+/// hotkey markers consumed and the framed mode; a unit's texts follow the delays as Armada II's do.
 #[test]
 fn the_fleet_operations_look_takes_the_stock_box() {
     use crate::ui::tooltip_frame::TooltipMode;
@@ -219,8 +219,11 @@ fn the_fleet_operations_look_takes_the_stock_box() {
     app.insert_resource(TooltipMode::Pointer);
     *app.world_mut().resource_mut::<TipHover>() = TipHover::default();
     app.world_mut().insert_resource(UnitTip { target: Some(sta_sim::EntityId(1).into()), plain: "Plain".into(), parts: parts(), rest: 0.0 });
-    app.update();
-    assert_eq!((words(&mut app), node(&mut app).display), ("Plain".to_owned(), Display::Flex));
+    for (rest, shown) in [(0.0, None), (TipDelays::STOCK.short, Some("N - C")), (TipDelays::STOCK.verbose, Some("N - T:\nVT"))] {
+        app.world_mut().resource_mut::<UnitTip>().rest = rest;
+        app.update();
+        assert_eq!((node(&mut app).display == Display::Flex).then(|| words(&mut app)).as_deref(), shown, "{rest}");
+    }
     // Without a stock HUD on screen the plain box shows, opaque.
     app.world_mut().resource_mut::<StockTextCanvas>().0 = None;
     app.update();
@@ -349,7 +352,7 @@ fn the_two_steps_count_from_the_start_of_the_hover_and_the_verbose_replaces_the_
 }
 
 fn parts() -> WorldTipParts {
-    WorldTipParts { craft: true, name: Some("N".into()), class_name: "C".into(), tooltip: Some("T".into()), verbose: Some("VT".into()) }
+    WorldTipParts { craft: true, short_tooltip: false, name: Some("N".into()), class_name: "C".into(), tooltip: Some("T".into()), verbose: Some("VT".into()) }
 }
 
 #[test]
@@ -723,7 +726,7 @@ fn installed_delays_and_world_tooltip_strings_resolve() {
         if let (Some(class_name), Some(tooltip), Some(verbose)) = (key("unitName"), key("tooltip"), key("verboseTooltip"))
             && [&tooltip, &verbose].iter().all(|k| look(k) != **k)
         {
-            found = Some(WorldTipParts { craft: true, name: Some("Authored Name".into()), class_name, tooltip: Some(tooltip), verbose: Some(verbose) });
+            found = Some(WorldTipParts { craft: true, short_tooltip: false, name: Some("Authored Name".into()), class_name, tooltip: Some(tooltip), verbose: Some(verbose) });
             break;
         }
     }
@@ -1137,7 +1140,7 @@ fn a_hovered_nebula_follows_the_delays_and_keys_in_both_stock_looks() {
         app.update();
         assert_eq!(node(&mut app).display, Display::None);
     }
-    // The Fleet Operations look too, whose units keep their plain name.
+    // The Fleet Operations look too.
     let mut app = frame_rig(UiProfile::FleetOps, crate::ui::tooltip_frame::TooltipMode::Pointer);
     {
         let mut fonts = app.world_mut().resource_mut::<SpriteFonts>();

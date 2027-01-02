@@ -461,10 +461,14 @@ pub(super) fn refresh(
             sheet: state.cfg.as_ref().map_or(crate::render::stock_font::STOCK_SPACE, |cfg| Vec2::new(cfg.canvas.0.max(1) as f32, cfg.canvas.1.max(1) as f32)),
             fit: l.fit,
         })));
-        commands.insert_resource(crate::render::overlays::GaugeStyle::from_cfg(
-            state.layout.as_ref().and_then(|layout| layout.number("selectionGaugeHeight")),
-            state.layout.as_ref().and_then(|layout| layout.number("selectionGaugeGap")),
-        ));
+        let gauge = |key| state.layout.as_ref().and_then(|layout| layout.number(key));
+        let authored = (gauge("selectionGaugeHeight"), gauge("selectionGaugeGap"));
+        commands.insert_resource(match (authored, state.layout.as_ref(), state.cfg.as_ref()) {
+            ((None, None), Some(layout), Some(cfg)) if profile.as_deref() == Some(&UiProfile::FleetOps) => {
+                crate::render::overlays::GaugeStyle::fleet_ops(layout.screen.y / cfg.canvas.1.max(1) as f32)
+            }
+            ((height, gap), ..) => crate::render::overlays::GaugeStyle::from_cfg(height, gap),
+        });
         let icon_rect = |n: usize| state.layout.as_ref()?.raw_rect(&format!("selectSystem_{n}"))
             .map(|r| Rect::new(r.x as f32, r.y as f32, (r.x + r.w) as f32, (r.y + r.h) as f32));
         let icon_colour = |key| state.layout.as_ref()?.colour(key);

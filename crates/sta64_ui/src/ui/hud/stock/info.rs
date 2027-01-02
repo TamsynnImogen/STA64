@@ -422,6 +422,32 @@ fn native_hull_tint(health: f32) -> Color {
 
 const STOCK_SHIELD_TINT: Color = Color::srgb(0.0, 0.0, 1.0);
 
+/// Whether the shield bar runs green to red by the shields and the hull bar blue to yellow by the hull, and a
+/// unit without shields shows its hull in the shield bar's place: the bar every Fleet Operations hook puts in
+/// (read from the hooks, static; the colours measured in Roots, on the single panel and the group's tiles).
+fn fo_bars(feed: &HudFeed) -> bool {
+    use sta_content::Profile;
+    feed.content.as_deref().is_some_and(|db| match db.profile() {
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Native => false,
+    })
+}
+
+/// The hull bar's colour at this share of the hull, where the sheet names none.
+fn hull_bar_tint(fo: bool, hull: f32) -> Color {
+    if fo {
+        let hull = hull.clamp(0.0, 1.0);
+        Color::srgb(1.0 - hull, 1.0 - hull, hull)
+    } else {
+        native_hull_tint(hull)
+    }
+}
+
+/// The shield bar's colour at this share of the shields, where the sheet names none.
+fn shield_bar_tint(fo: bool, shield: f32) -> Color {
+    if fo { native_hull_tint(shield) } else { STOCK_SHIELD_TINT }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn cfg_bar(commands: &mut Commands, root: Entity, layout: &StockLayout, r: R, value: f32, (tracks, fills, fallback): (&[&str], &[&str], Color), kind: StockBar, sprite_key: &str) {
     let (track, fill) = bar_colours(layout, tracks, fills, fallback);
@@ -429,7 +455,7 @@ pub(super) fn cfg_bar(commands: &mut Commands, root: Entity, layout: &StockLayou
         Some(sprite) => sprite_bar(commands, root, r, value, (track, fill), kind, sprite),
         None => bar(commands, root, r, value, (track, fill), kind),
     };
-    if matches!(kind, StockBar::Hull(_) | StockBar::NativeHealth(_) | StockBar::Group(..) | StockBar::GroupNativeHealth(..))
+    if matches!(kind, StockBar::Hull(_) | StockBar::Shield(_) | StockBar::NativeHealth(_) | StockBar::Group(..) | StockBar::GroupShield(..) | StockBar::GroupNativeHealth(..))
         && fills.iter().all(|key| layout.colour(key).is_none())
     {
         commands.entity(fill_entity).insert(FallbackHullTint(kind));
@@ -466,10 +492,11 @@ pub(in crate::ui::hud) fn update_hull_tints(
         return;
     }
     let selected = feed.selected_units();
+    let fo = fo_bars(&feed);
     for (kind, bg, image) in &mut fills {
         let unit = match kind.0 {
-            StockBar::Hull(_) | StockBar::NativeHealth(_) => selected.first().copied(),
-            StockBar::Group(id, _) | StockBar::GroupNativeHealth(id, _) => feed.view.unit(id),
+            StockBar::Hull(_) | StockBar::Shield(_) | StockBar::NativeHealth(_) => selected.first().copied(),
+            StockBar::Group(id, _) | StockBar::GroupShield(id, _) | StockBar::GroupNativeHealth(id, _) => feed.view.unit(id),
             _ => None,
         };
         let Some(unit) = unit else { continue };
@@ -483,8 +510,10 @@ pub(in crate::ui::hud) fn update_hull_tints(
             } else {
                 STOCK_SHIELD_TINT
             }
+        } else if matches!(kind.0, StockBar::Shield(_) | StockBar::GroupShield(..)) {
+            shield_bar_tint(fo, model::shield_frac(unit).unwrap_or(0.0))
         } else {
-            native_hull_tint(model::frac(unit.hull))
+            hull_bar_tint(fo, model::frac(unit.hull))
         };
         if let Some(mut image) = image {
             if image.color != tint {
@@ -983,13 +1012,16 @@ fn spawn_single(
         "infoBuildHullBar",
         "infoSingleHullBarArea",
     );
+    let fo = fo_bars(feed);
     if !is_node && let Some(r) = hull_rect {
         let fills: &[&str] = if builder { &["infoBuildHullBarColor", "infoSingleHullBarColor"] } else { &["infoSingleHullBarColor"] };
-        cfg_bar(commands, root, layout, r, single.hull, (&["infoSingleHullBarDisableColor", "infoSingleShieldBarDisableColor"], fills, native_hull_tint(single.hull)), StockBar::Hull(r.w), "infoSingleHullBar");
+        cfg_bar(commands, root, layout, r, single.hull, (&["infoSingleHullBarDisableColor", "infoSingleShieldBarDisableColor"], fills, hull_bar_tint(fo, single.hull)), StockBar::Hull(r.w), "infoSingleHullBar");
         readouts::at(commands, root, r, single.id, Readout::Hull);
     }
     let native_health = layout.has_a2_info() && !is_node;
-    let health = if native_health { Some(single.hull) } else { single.shield };
+    let hull_for_shield = fo && !is_node && single.shield.is_none()
+        && def.is_some_and(|d| matches!(EntityKind::of_def(d), EntityKind::Craft | EntityKind::Station));
+    let health = if native_health || hull_for_shield { Some(single.hull) } else { single.shield };
     if let Some(value) = health
         && let Some(r) = chosen_rect(
             layout,
@@ -1001,12 +1033,14 @@ fn spawn_single(
     {
         let fills: &[&str] = if builder { &["infoBuildShieldBarColor", "infoSingleShieldBarColor"] } else { &["infoSingleShieldBarColor"] };
         // The stock health bar uses hull for width and shields for tint.
-        let (kind, tip) = if native_health {
-            (StockBar::NativeHealth(r.w), Readout::Hull)
+        let (kind, tip, tint) = if native_health {
+            (StockBar::NativeHealth(r.w), Readout::Hull, STOCK_SHIELD_TINT)
+        } else if hull_for_shield {
+            (StockBar::Hull(r.w), Readout::Hull, hull_bar_tint(fo, value))
         } else {
-            (StockBar::Shield(r.w), Readout::Shields)
+            (StockBar::Shield(r.w), Readout::Shields, shield_bar_tint(fo, value))
         };
-        cfg_bar(commands, root, layout, r, value, (&["infoSingleShieldBarDisableColor"], fills, STOCK_SHIELD_TINT), kind, "infoSingleShieldBar");
+        cfg_bar(commands, root, layout, r, value, (&["infoSingleShieldBarDisableColor"], fills, tint), kind, "infoSingleShieldBar");
         readouts::at(commands, root, r, single.id, tip);
     }
     if let Some(progress) = single.progress
@@ -1080,6 +1114,7 @@ fn spawn_group(
 ) {
     let (small, limit) = layout.info_group_slots(variant);
     let own_labels = feed.content.as_deref().and_then(|db| small_ship_labels(db.profile()));
+    let fo = fo_bars(feed);
     for (i, tile) in tiles.iter().take(limit).enumerate() {
         let key = if small {
             format!("infoMultiShipIconSm_{i}")
@@ -1137,19 +1172,21 @@ fn spawn_group(
             format!("infoMultiShipHull_{i}")
         };
         if let Some(hull) = layout.at(origin, &hull_key) {
-            cfg_bar(commands, root, layout, hull, tile.hull, (&["infoMultiHullBarDisableColor", "infoMultiShieldBarDisableColor"], &["infoMultiHullBarColor"], native_hull_tint(tile.hull)), StockBar::Group(tile.id, hull.w), "infoMultiHullBar");
+            cfg_bar(commands, root, layout, hull, tile.hull, (&["infoMultiHullBarDisableColor", "infoMultiShieldBarDisableColor"], &["infoMultiHullBarColor"], hull_bar_tint(fo, tile.hull)), StockBar::Group(tile.id, hull.w), "infoMultiHullBar");
         }
         let shield_key = if small { format!("infoMultiShipShieldSm_{i}") } else { format!("infoMultiShipShield_{i}") };
         if let Some(r) = layout.at(origin, &shield_key) {
             let native_craft = layout.has_a2_info() && feed.view.unit(tile.id).and_then(|unit| feed.def(unit))
                 .is_some_and(|def| matches!(EntityKind::of_def(def), EntityKind::Craft | EntityKind::Station));
             let display = if native_craft {
-                Some((tile.hull, StockBar::GroupNativeHealth(tile.id, r.w)))
+                Some((tile.hull, StockBar::GroupNativeHealth(tile.id, r.w), STOCK_SHIELD_TINT))
+            } else if let Some(shield) = tile.shield {
+                Some((shield, StockBar::GroupShield(tile.id, r.w), shield_bar_tint(fo, shield)))
             } else {
-                tile.shield.map(|shield| (shield, StockBar::GroupShield(tile.id, r.w)))
+                fo.then(|| (tile.hull, StockBar::Group(tile.id, r.w), hull_bar_tint(fo, tile.hull)))
             };
-            if let Some((value, kind)) = display {
-                cfg_bar(commands, root, layout, r, value, (&["infoMultiShieldBarDisableColor"], &["infoMultiShieldBarColor"], STOCK_SHIELD_TINT), kind, "infoMultiShieldBar");
+            if let Some((value, kind, tint)) = display {
+                cfg_bar(commands, root, layout, r, value, (&["infoMultiShieldBarDisableColor"], &["infoMultiShieldBarColor"], tint), kind, "infoMultiShieldBar");
             }
         }
     }
@@ -2515,5 +2552,36 @@ mod tests {
         queue.apply(&mut world);
         let shields: Vec<(EntityId, Val)> = world.query::<(&StockBar, &Node)>().iter(&world).filter_map(|(k, n)| match k { StockBar::GroupShield(id, _) => Some((*id, n.width)), _ => None }).collect();
         assert_eq!(shields, [(EntityId(1), Val::Px(36.0))], "half of 72 for the first tile; none without the key or shields");
+    }
+
+    /// The tiles of a group have the same bars as the single panel: under a Fleet Operations profile the shields
+    /// green over the hull in blue, and the hull in both places on a unit without shields.
+    #[test]
+    fn group_tiles_take_the_fleet_operations_bar_colours() {
+        use sta_content::Profile;
+        let mut cfg = GuiLayout { canvas: (1600, 1200), ..Default::default() };
+        for i in 0..2 {
+            cfg.rects.insert(format!("infoMultiShipIcon_{i}"), Rect { x: 10 + 80 * i, y: 30, w: 72, h: 40 });
+            cfg.rects.insert(format!("infoMultiShipShield_{i}"), Rect { x: 10 + 80 * i, y: 72, w: 72, h: 7 });
+            cfg.rects.insert(format!("infoMultiShipHull_{i}"), Rect { x: 10 + 80 * i, y: 80, w: 72, h: 7 });
+        }
+        let layout = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0));
+        let tiles = [(1, Some(1.0)), (2, None)].map(|(id, shield)| model::Tile { id: EntityId(id), name: String::new(), hull: 1.0, shield });
+        let (green, blue) = (Color::srgb(0.0, 1.0, 0.0), Color::srgb(0.0, 0.0, 1.0));
+        for (profile, want) in [(Profile::Fo4, vec![green, blue, blue, blue]), (Profile::Sta2Classic, vec![blue, green, green])] {
+            let feed = HudFeed { content: Some(Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap())), ..Default::default() };
+            let mut world = World::new();
+            let root = world.spawn_empty().id();
+            let mut queue = CommandQueue::default();
+            spawn_group(&mut Commands::new(&mut queue, &world), root, &layout, &feed, &Theme::default(), Vec2::ZERO, 1, &tiles);
+            queue.apply(&mut world);
+            // By tile, the shield place over the hull place.
+            let mut bars: Vec<(f32, f32, Color)> = world.query::<(&StockBar, &BackgroundColor, &ChildOf)>().iter(&world).map(|(_, c, track)| {
+                let (Val::Px(x), Val::Px(y)) = world.get::<Node>(track.parent()).map(|n| (n.left, n.top)).unwrap() else { panic!("a placed bar") };
+                (x, y, c.0)
+            }).collect();
+            bars.sort_by(|a, b| (a.0, a.1).partial_cmp(&(b.0, b.1)).unwrap());
+            assert_eq!(bars.into_iter().map(|b| b.2).collect::<Vec<_>>(), want, "{profile:?}");
+        }
     }
 }

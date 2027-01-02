@@ -11,6 +11,10 @@
 //! - Verbose: `[craft name + separator] + (the class's `tooltip` key text, else the class name)`;
 //!   when the class has a `verboseTooltip` key, then the colon string, a line break and that key's
 //!   text. Structure read from the executable, static; measured on five frames.
+//! - Fleet Operations: the verbose form is the same (read from the hooks, static; measured in Roots on an own
+//!   station and another player's ship). In 4 and Roots a craft's short form takes the `tooltip` text too, as the
+//!   verbose one does ([`craft_short_takes_tooltip`]). Not followed: there the short form over another player's
+//!   unit is that player's name alone, and the verbose form over an own unit adds what its capacity asks for.
 //! - The class name is the class's `unitName`; `unitName`, `tooltip`, `verboseTooltip` and the two
 //!   separators (`GUI_CP_CLASS_SEPARATE`, `GUI_CP_TOOLTIP_SEPARATE`) are string-table keys,
 //!   resolved when the tooltip is shown. Read from data; the lookup order from the executable, static.
@@ -50,8 +54,10 @@ pub(crate) const TOOLTIP_SEPARATOR_FALLBACK: &str = ":";
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorldTipParts {
     /// The object is a craft (the name part applies; a `tooltip` key does not replace the class
-    /// name in the short form).
+    /// name in the short form, unless `short_tooltip` is set).
     pub craft: bool,
+    /// A craft's short form takes the `tooltip` text in place of the class name ([`craft_short_takes_tooltip`]).
+    pub short_tooltip: bool,
     /// The craft's name, when it has one.
     pub name: Option<String>,
     /// The class's `unitName` (a key or a literal), else STA64's fallback caption.
@@ -64,6 +70,17 @@ pub struct WorldTipParts {
 
 /// A string-table lookup: the text of a key, the key itself when the table has none.
 pub(crate) type Lookup<'a> = &'a dyn Fn(&str) -> String;
+
+/// Whether a craft's short tooltip names its class by the `tooltip` text, as the verbose one does: Fleet
+/// Operations 4 and Roots (read from the hooks, static). Fleet Operations 3.x leaves the short form to
+/// Armada II's own routine (read from the hook, static).
+pub(crate) fn craft_short_takes_tooltip(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        Profile::FleetOps4 | Profile::Fo4 => true,
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::Native => false,
+    }
+}
 
 fn separator(look: Lookup, key: &str, fallback: &str) -> String {
     let text = look(key);
@@ -84,7 +101,7 @@ fn key(k: &Option<String>) -> Option<&str> {
 /// The short composition.
 pub(crate) fn world_short(p: &WorldTipParts, look: Lookup) -> String {
     let mut out = name_part(p, look);
-    match key(&p.tooltip).filter(|_| !p.craft) {
+    match key(&p.tooltip).filter(|_| !p.craft || p.short_tooltip) {
         Some(k) => out.push_str(&look(k)),
         None => out.push_str(&look(&p.class_name)),
     }
@@ -440,12 +457,24 @@ mod tests {
     }
 
     fn parts() -> WorldTipParts {
-        WorldTipParts { craft: true, name: Some("Hull 7".into()), class_name: "K_CLASS".into(), tooltip: Some("K_TIP".into()), verbose: Some("K_VERB".into()) }
+        WorldTipParts { craft: true, short_tooltip: false, name: Some("Hull 7".into()), class_name: "K_CLASS".into(), tooltip: Some("K_TIP".into()), verbose: Some("K_VERB".into()) }
     }
 
     #[test]
     fn a_named_craft_gives_name_separator_class_in_the_short_form() {
         assert_eq!(world_short(&parts(), &table), "Hull 7 ~ Alpha Class");
+    }
+
+    #[test]
+    fn fleet_operations_4_and_roots_take_the_tooltip_text_in_a_craft_s_short_form() {
+        use sta_content::Profile;
+        for profile in Profile::ALL {
+            let p = WorldTipParts { short_tooltip: craft_short_takes_tooltip(profile), ..parts() };
+            let fo4 = matches!(profile, Profile::FleetOps4 | Profile::Fo4);
+            assert_eq!(world_short(&p, &table), if fo4 { "Hull 7 ~ Alpha Class Mk II" } else { "Hull 7 ~ Alpha Class" }, "{profile:?}");
+            let bare = WorldTipParts { tooltip: None, ..p };
+            assert_eq!(world_short(&bare, &table), "Hull 7 ~ Alpha Class", "{profile:?}");
+        }
     }
 
     #[test]

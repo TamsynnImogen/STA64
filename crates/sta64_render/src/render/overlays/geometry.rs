@@ -33,10 +33,12 @@ impl ModelBounds {
 pub struct GaugeStyle {
     pub height: f32,
     pub gap: f32,
+    /// How far the hull row starts above the top of the unit's box.
+    pub lift: f32,
 }
 
 impl Default for GaugeStyle {
-    fn default() -> Self { Self { height: 2.0, gap: 2.0 } }
+    fn default() -> Self { Self { height: 2.0, gap: 2.0, lift: 0.0 } }
 }
 
 impl GaugeStyle {
@@ -45,7 +47,14 @@ impl GaugeStyle {
             value.filter(|v| v.is_finite() && *v >= 0.0 && *v <= 128.0)
                 .map_or(fallback, |v| v as f32)
         };
-        Self { height: valid(height, 2.0), gap: valid(gap, 2.0) }
+        Self { height: valid(height, 2.0), gap: valid(gap, 2.0), lift: 0.0 }
+    }
+
+    /// The Fleet Operations games' bars, 6 units high with the hull row 4 and the shield row 12 above the box: every
+    /// hook raises Armada II's height and the shield row's offset (read from the hooks, static). `scale` is the
+    /// screen's pixels to one unit of the HUD sheet's canvas (inferred from Roots frames at one window size).
+    pub fn fleet_ops(scale: f32) -> Self {
+        Self { height: 6.0 * scale, gap: 2.0 * scale, lift: 4.0 * scale }
     }
 }
 
@@ -88,7 +97,7 @@ pub(super) fn bar_rect(bounds: Rect, shield: bool, style: GaugeStyle) -> Option<
 /// bar height plus gap apart. The Armada II readout has all three [static]; the other looks two.
 pub(super) fn bar_row_rect(bounds: Rect, row: i32, style: GaugeStyle) -> Option<Rect> {
     if style.height <= 0.0 { return None; }
-    let top = bounds.min.y + row as f32 * (style.height + style.gap);
+    let top = bounds.min.y - style.lift + row as f32 * (style.height + style.gap);
     Some(Rect::from_corners(Vec2::new(bounds.min.x, top), Vec2::new(bounds.max.x + 1.0, top + style.height)))
 }
 
@@ -124,7 +133,17 @@ mod tests {
         assert_eq!(energy.size(), hull.size());
         assert!(bar_rect(bounds, false, GaugeStyle::from_cfg(Some(0.0), None)).is_none());
         assert_eq!(GaugeStyle::from_cfg(Some(f64::NAN), Some(-1.0)), GaugeStyle::default());
-        assert_eq!(GaugeStyle::from_cfg(Some(3.0), Some(4.0)), GaugeStyle { height: 3.0, gap: 4.0 });
+        assert_eq!(GaugeStyle::from_cfg(Some(3.0), Some(4.0)), GaugeStyle { height: 3.0, gap: 4.0, lift: 0.0 });
+    }
+
+    #[test]
+    fn the_fleet_operations_bars_are_six_units_high_above_the_box() {
+        let bounds = Rect::from_corners(Vec2::new(10.0, 50.0), Vec2::new(110.0, 160.0));
+        for scale in [1.0, 0.5] {
+            let style = GaugeStyle::fleet_ops(scale);
+            let rows = [true, false].map(|shield| bar_rect(bounds, shield, style).unwrap()).map(|r| (r.min.y, r.max.y));
+            assert_eq!(rows, [(50.0 - 12.0 * scale, 50.0 - 6.0 * scale), (50.0 - 4.0 * scale, 50.0 + 2.0 * scale)]);
+        }
     }
 
     #[test]

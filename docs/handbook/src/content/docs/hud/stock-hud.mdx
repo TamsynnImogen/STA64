@@ -182,7 +182,7 @@ int cfgCINEMATIC_WINDOW_ENABLED = 0;   // default 1: the layout decides
 Armada I and stock Armada II do not read that entry. With the player's "Cinematic
 window" setting off, the window shows its still picture instead of the live one.
 
-### Info bar: special-energy text
+### Info bar and unit panel: special-energy text
 
 The info bar shows the unit under the pointer. In the Armada II family (stock
 Armada II and the Fleet Operations profiles) its hull, shields and
@@ -197,7 +197,8 @@ choose another form with `specialEnergyDisplayMode` (default 0):
 | 1 | current / maximum, each rounded to a whole number (halves to even) |
 | 2 | the install's localized "ready" string at exactly `maxSpecialEnergy` (taken as a whole number), its "empty" string at zero, otherwise the seconds until full, `(maxSpecialEnergy − current) / specialEnergyRate`, with one decimal and an `s` |
 
-Only the text changes; the bar and its colour stay as they are. Armada I and
+The selected unit's panel shows the same text at `infoEnergy` (`infoBuildEnergy` for a builder). Only the text
+changes; the bar and its colour stay as they are. Armada I and
 stock Armada II have no reader for the key and keep the percentage. If the
 install has no string for the ready or empty text, mode 2 shows its key, and
 a unit without a `specialEnergyRate` shows no time (STA64's own rule). Modes 1 and
@@ -206,6 +207,13 @@ a unit without a `specialEnergyRate` shows no time (STA64's own rule). Modes 1 a
 ```ini title="ship ODF"
 specialEnergyDisplayMode = 2
 ```
+
+### Hull and shield bars of the unit panel
+
+In the Fleet Operations profiles (3.x, 4 and Roots) the bar at `infoSingleShieldBarArea` shows the shields, green when
+full and turning red, and the bar at `infoSingleHullBarArea` the hull, blue when full and turning yellow. A unit
+without shields shows its hull in both places. A builder's `infoBuildShieldBar` and `infoBuildHullBar` and the tiles of
+a group (`infoMultiShipShield_<n>`, `infoMultiShipHull_<n>`) work the same way. Stock Armada II keeps its one bar.
 
 ### Name, class and status colours
 
@@ -431,6 +439,11 @@ delays.
 
 Fleet Operations 3.x, 4 and Roots use Armada II's tooltip box, only partly
 transparent, with their own text font.
+
+Over a unit the short text is the unit's own name, the string table's class
+separator and the class's `unitName`. Fleet Operations 4 and Roots show the
+`tooltip` text in place of `unitName`. The verbose text is the name, the
+separator and the `tooltip` text, and below it the `verboseTooltip` text.
 
 Under Fleet Operations 4 (Evolution and Roots) a unit ODF's `hullTooltip`
 replaces the unit's name in the tooltip of the selected unit's hull picture,

@@ -964,6 +964,7 @@ fn world_parts(feed: &crate::ui::hud::model::HudFeed, u: &UnitView) -> super::hu
     let key = |k: &str| def.and_then(|d| d.raw.quoted(k)).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
     super::hud::stock::tooltip_text::WorldTipParts {
         craft: true,
+        short_tooltip: feed.content.as_deref().is_some_and(|c| super::hud::stock::tooltip_text::craft_short_takes_tooltip(c.profile())),
         name: feed.given_name(u).map(str::to_owned).or_else(|| def.and_then(|d| craft_names::pool_name(d, feed.view.craft_name(u.id)))),
         class_name: def.map_or_else(String::new, |d| craft_names::unit_name(d).unwrap_or(&d.class.0).to_owned()),
         tooltip: key("tooltip"),
@@ -1004,6 +1005,7 @@ fn unit_tip(
         let n = nebulae.get(entity).ok()?;
         let parts = super::hud::stock::tooltip_text::WorldTipParts {
             craft: false,
+            short_tooltip: false,
             name: None,
             class_name: n.class_name.clone(),
             tooltip: n.tooltip.clone(),
@@ -1060,9 +1062,6 @@ fn draw_tip(
     }
     let delays = delays.map_or_else(TipDelays::default, |d| *d);
     let stock = crate::render::sprite_font::stock_tip(profile.as_deref(), fonts.as_deref(), canvas.as_deref());
-    // The unit texts are Armada II's own; under the Fleet Operations look the box is the stock one but its
-    // hooks replace those texts (not read), so the plain name stays.
-    let unit_texts = stock && profile.as_deref() == Some(&crate::shared::ui_profile::UiProfile::Armada2);
     // The framed mode, where the frame can be drawn: the short text stays at the pointer and the verbose
     // one goes to the frame. Elsewhere it shows at the pointer, as the pointer mode does (interim).
     let framed = mode == TooltipMode::Framed && stock && hud.as_deref().and_then(|h| h.gui.as_ref()).and_then(super::tooltip_frame::FrameKeys::from_layout).is_some();
@@ -1104,8 +1103,7 @@ fn draw_tip(
                     Some(text)
                 })
                 .filter(|text| !text.is_empty()),
-            // A nebula's texts are the same in every game that shows them, the Fleet Operations ones included.
-            None => unit.as_deref().and_then(|u| u.text(unit_texts || stock && matches!(u.target, Some(TipTarget::Nebula(_))), delays, &look)),
+            None => unit.as_deref().and_then(|u| u.text(stock, delays, &look)),
         };
         (shown, underline)
     };

@@ -26,6 +26,7 @@
 //! The Fleet Operations games (3.x, 4 and Roots, [`fleet_ops_look`]) draw the same bars by another rule, [`FleetOpsUnit`]
 //! [measured in Fleet Operations 4 and Roots; the three games' code agrees, static; 3.x not measured]:
 //! - A selected unit and the hovered one show bars, whoever owns them; so does a damaged unit of the local player.
+//! - The bars are 6 units high, the hull row 4 and the shield row 12 above the box ([`super::GaugeStyle::fleet_ops`]).
 //! - No delay and no fade; no special-energy bar; stations are treated like ships.
 //! - Terrain (moons, asteroids, background planets and the like) shows no bars [static, all three] ([`terrain`]).
 //! - A planet shows neither bars nor a marker in Fleet Operations 4 and Roots ([`plain_planet`]).
