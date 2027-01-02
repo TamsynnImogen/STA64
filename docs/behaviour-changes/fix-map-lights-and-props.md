@@ -1,4 +1,4 @@
-# PR #0000: Map lights shine in the colour the map gives them
+# PR #3091: Map lights shine in the colour the map gives them
 
 Evidence grade for every row: read from the executable, static (Armada II; the Fleet Operations builds and Roots run
 the same routines unchanged), and read from data. Measured in Armada II: a ship between a white and a strongly coloured
