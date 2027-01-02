@@ -3334,3 +3334,74 @@ fn installed_palette_buttons_without_art_are_blank_or_labelled() {
         eprintln!("SKIP: set STA64_TEST_ROOTS_INSTALL or another Armada II family install (docs/GATED_TESTS.md)");
     }
 }
+
+/// The Armada II family gives the builder card to shipyards and starbases only. A planet, a research station or a
+/// module yard that builds keeps the single card, and every part of the card follows the same choice.
+#[test]
+fn only_yards_and_starbases_take_the_builder_card() {
+    use crate::shared::ui_profile::UiProfile;
+    use sta_sim::production::view::{ProductionJobView, ProductionView};
+
+    let base = content();
+    let cases = [("planet", 1), ("research", 1), ("buildyard", 1), ("shipyard", 2), ("starbase", 2)];
+    let mut db = ContentDb::builder().profile(sta_content::Profile::Fo4).features(base.features().clone());
+    for weapon in base.weapons() {
+        db = db.weapon(weapon.clone());
+    }
+    for def in base.units() {
+        db = db.unit(def.clone());
+    }
+    for (class, _) in cases {
+        let mut def = base.units().find(|d| d.odf == "fx_yard").unwrap().clone();
+        def.odf = format!("fx_card_{class}");
+        def.class = sta_content::ClassLabel(class.into());
+        def.build.list = vec![DefRef::new("fx_cruiser")];
+        if class == "planet" {
+            def.planet_role = Some(sta_content::PlanetRole::Producer);
+            def.resource = Some(2);
+        }
+        db = db.unit(def);
+    }
+    let db = Arc::new(db.build().unwrap());
+    let config = || inherited_config("", "\
+infoSingleWireframeIconArea = 300 60 90 90
+infoBuildWireframe = 30 60 90 90
+");
+    for profile in [UiProfile::Armada2, UiProfile::FleetOps] {
+        for (class, variant) in cases {
+            for (owner, producing) in [(0, false), (1, false), (1, true)] {
+                let mut app = app_with_content_and_config(db.clone(), config(), profile);
+                let mut feed = app.world().resource::<HudFeed>().clone();
+                let unit = &mut Arc::make_mut(&mut feed.view).units[0];
+                unit.def = db.key(&format!("fx_card_{class}")).unwrap();
+                unit.owner = PlayerId(owner);
+                if producing {
+                    feed.production = vec![ProductionView {
+                        portal: None, research: None, officer_upgrades: None, builder: EntityId(1), site: None,
+                        jobs: vec![ProductionJobView {
+                            queue_id: Some(sta_sim::command::BuildQueueId(1)), def: db.key("fx_cruiser").unwrap(),
+                            progress: Fixed::ZERO, paid: true, started: true,
+                        }],
+                    }];
+                }
+                let info = super::super::model::info(&feed);
+                let super::super::model::Info::Single(single) = &info else { panic!("single selection") };
+                let name = single.name.clone();
+                *app.world_mut().resource_mut::<HudFeed>() = feed;
+                app.update();
+                let case = format!("{profile:?} {class} owner {owner} producing {producing}");
+                let layout = app.world().resource::<StockState>().layout.clone().unwrap();
+                assert_eq!(layout.info_variant(&info), variant, "{case}: panel height");
+                let (name_key, picture_key) = if variant == 2 { ("infoBuildName", "infoBuildWireframe") } else { ("infoSingleNameTextArea", "infoSingleWireframeIconArea") };
+                let origin = layout.info_origin(variant);
+                let name_at = layout.at(origin, name_key).unwrap();
+                let places: Vec<_> = app.world_mut().query::<(&SpriteText, &ChildOf)>().iter(app.world())
+                    .filter(|(text, _)| text.text == name)
+                    .filter_map(|(_, parent)| app.world().get::<Node>(parent.parent()).map(|n| (n.left, n.top)))
+                    .collect();
+                assert!(places.contains(&(Val::Px(name_at.x), Val::Px(name_at.y))), "{case}: name at {places:?}");
+                assert_eq!(info::wireframe_rect(&layout, origin, layout.info_uses_builder(single)), layout.at(origin, picture_key), "{case}: picture");
+            }
+        }
+    }
+}

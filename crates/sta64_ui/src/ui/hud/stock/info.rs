@@ -1640,7 +1640,7 @@ mod tests {
             progress: None,
             builder: false,
             has_build_queue: false,
-            a2_yard: false,
+            yard: false,
         };
         let tile = model::Tile { id: EntityId(1), name: long, hull: 1.0, shield: None };
         let short = model::Tile { id: EntityId(2), name: "Short".into(), hull: 1.0, shield: None };
