@@ -943,6 +943,7 @@ impl Sim {
         self.with_infestation(db, id, target, weapon.key, |sim| sim.use_a1_special_native(db, player, id, slot, target, reach, asks_research))
     }
 
+    #[allow(clippy::too_many_arguments)] // Mirrors the native cast parameters of use_a1_special.
     fn use_a1_special_native(
         &mut self,
         db: &ContentDb,
