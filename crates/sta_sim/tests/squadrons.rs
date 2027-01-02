@@ -25,14 +25,14 @@ impl Fixture {
         .unwrap();
         for (name, val) in [
             ("races", "numberOfRaces=1\nrace0=pilot"),
-            ("pilot", "name=pilot\nnormalCredits=50"),
+            ("pilot", "name=pilot\nnormalTritanium=50\nnormalSupply=50\nnormalCredits=50\nnormalCollectiveConnections=50"),
             (
                 "yard",
                 "classLabel=shipyard\nunitName=Dock\nqueueInstantDeduct=1\nrepairFacility=1\nmaxHealth=1000\nbuildItem1=flight\nbuildItem2=disabled_repair",
             ),
             (
                 "wing",
-                "classLabel=craft\naiName=\"CraftProcess\"\nunitName=Scout\nphysicsFile=wingmove.odf\nmaxHealth=125\ncreditsCost=2\nmetalCost=1\nbuildTime=0.2",
+                "classLabel=craft\naiName=\"CraftProcess\"\nunitName=Scout\nphysicsFile=wingmove.odf\nmaxHealth=125\ntritaniumCost=1\nsupplyCost=2\ncreditsCost=2\ncollectiveConnectionsCost=3\nmetalCost=1\nbuildTime=0.2",
             ),
             (
                 "wingmove",
@@ -40,7 +40,7 @@ impl Fixture {
             ),
             (
                 "heavy",
-                "#include \"wing.odf\"\nunitName=Heavy\ncreditsCost=5\nmetalCost=3\nbuildTime=0.3",
+                "#include \"wing.odf\"\nunitName=Heavy\ntritaniumCost=4\nsupplyCost=3\ncreditsCost=5\ncollectiveConnectionsCost=6\nmetalCost=3\nbuildTime=0.3",
             ),
             (
                 "flight",
@@ -136,7 +136,7 @@ fn squadrons_validate_and_launch_sparse_slots_across_recovery() {
             .reinforce
     );
     assert_eq!(d.build.cost[2], Fixed::from_int(5));
-    assert_eq!(d.build.cost[6], Fixed::from_int(9));
+    assert_eq!(d.build.cost[4..], [6, 7, 9, 12].map(Fixed::from_int));
     assert_eq!(d.build.ticks, 21);
     let game = setup(db.clone());
     let mut r = Recorder::with_interval(&game, 1);
@@ -177,8 +177,8 @@ fn squadrons_validate_and_launch_sparse_slots_across_recovery() {
         },
     )]);
     assert_eq!(
-        r.sim().view().player(PlayerId(0)).unwrap().resources[6],
-        Fixed::from_int(50)
+        r.sim().view().player(PlayerId(0)).unwrap().resources[4..],
+        [50, 50, 50, 50].map(Fixed::from_int)
     );
     r.step(&[build(3)]);
     for _ in 0..60 {
@@ -286,8 +286,8 @@ fn squadrons_validate_and_launch_sparse_slots_across_recovery() {
     assert!(paid.view().squads[0].slots.iter().all(Option::is_some));
     assert_eq!(paid.view().squads[0].slots[2], Some(survivor));
     assert_eq!(
-        paid.view().player(PlayerId(0)).unwrap().resources[6],
-        Fixed::from_int(37)
+        paid.view().player(PlayerId(0)).unwrap().resources[4..],
+        [42, 39, 37, 32].map(Fixed::from_int)
     );
 
     assert!(restored.despawn(slots[0], None));
