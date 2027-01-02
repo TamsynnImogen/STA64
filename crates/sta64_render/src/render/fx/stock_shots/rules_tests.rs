@@ -31,10 +31,12 @@ fn only_the_armada_two_family_has_looks_for_its_special_weapons() {
         assert_eq!(games(|p| special_look(p, class).is_some()), family, "{class}");
         assert_eq!(games(|p| class_path_in(p, class).is_some()), family, "{class}");
     }
-    for class in [MICRO_CLASS, TRANSWARP_DRIVE_CLASS, COMMANDO_CLASS] {
-        let shot = model_shot(class);
-        assert_eq!(games(|p| model_spec(p, &shot).is_some_and(|s| s.model.as_deref() == Some("shape"))), family, "{class}");
+    let as_model = |class| games(|p| model_spec(p, &model_shot(class)).is_some_and(|s| s.model.as_deref() == Some("shape")));
+    for class in [MICRO_CLASS, TRANSWARP_DRIVE_CLASS] {
+        assert_eq!(as_model(class), family, "{class}");
     }
+    // Armada I's commando team is its model too.
+    assert_eq!(as_model(COMMANDO_CLASS), [Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
 }
 
 /// The classes every game draws are nobody's special ones.

@@ -440,7 +440,7 @@ pub(crate) fn unit_def_as(
     // reference in each; the Roots rank-up routine is byte-identical to Evolution's, the 3.x one
     // was not compared: read from the hooks, static).
     if profile.has_fo_hook() {
-        use crate::def::{FleetUnitPolicy, PromotionDef, RankDef};
+        use crate::def::FleetUnitPolicy;
         let create_footprint = r.flag("createFootprint");
         d.fleet_policy = FleetUnitPolicy {
             ignore_interface: r.flag("ignoreInterface") == Some(true),
@@ -461,22 +461,7 @@ pub(crate) fn unit_def_as(
             ..FleetUnitPolicy::default()
         };
         d.overlay_model = r.text("overlaySod").filter(|model| !model.is_empty() && !model.eq_ignore_ascii_case("null"));
-        let level = odf.i64("XPLevel").and_then(|n| i32::try_from(n).ok()).unwrap_or(0);
-        let worth_xp = r.fixed("worthXP").max(Fixed::ZERO);
-        let required_xp = r.fixed("nextRankXP");
-        d.next_rank_class = r.text("nextRankClass").map(|name| stem(&name))
-            .filter(|name| !name.is_empty() && name != "null");
-        let promotion = r.text("nextRankClass").map(|name| stem(&name))
-            .filter(|name| level > 0 && required_xp > Fixed::ZERO && !name.is_empty() && name != "null")
-            .map(|odf| PromotionDef {
-                odf,
-                required_xp,
-                stock: crate::resources::KEYS.map(|resource| r.fixed(&format!("rankUp{resource}"))),
-                crew: r.fixed("rankUpCrew"),
-            });
-        if level > 0 || worth_xp > Fixed::ZERO {
-            d.rank = Some(RankDef { level, worth_xp, promotion });
-        }
+        read_rank(&mut d, &mut r);
     }
     // The colony ship reader is the same in the whole Armada II family (read from the executables, static).
     if profile.is_armada2() && d.class.0 == "colony" {
@@ -1334,6 +1319,26 @@ fn absent_systems(profile: crate::Profile, class: &str, hit_points: &[Fixed; 5])
         return 0;
     }
     (0..5).filter(|&n| hit_points[n] <= Fixed::ZERO).fold(0, |bits, n| bits | 1 << n)
+}
+
+pub(crate) fn read_rank(d: &mut UnitDef, r: &mut Reader<'_>) {
+    use crate::def::{PromotionDef, RankDef};
+    let level = r.odf.i64("XPLevel").and_then(|n| i32::try_from(n).ok()).unwrap_or(0);
+    let worth_xp = r.fixed("worthXP").max(Fixed::ZERO);
+    let required_xp = r.fixed("nextRankXP");
+    d.next_rank_class = r.text("nextRankClass").map(|name| stem(&name))
+        .filter(|name| !name.is_empty() && name != "null");
+    let promotion = r.text("nextRankClass").map(|name| stem(&name))
+        .filter(|name| level > 0 && required_xp > Fixed::ZERO && !name.is_empty() && name != "null")
+        .map(|odf| PromotionDef {
+            odf,
+            required_xp,
+            stock: crate::resources::KEYS.map(|resource| r.fixed(&format!("rankUp{resource}"))),
+            crew: r.fixed("rankUpCrew"),
+        });
+    if level > 0 || worth_xp > Fixed::ZERO {
+        d.rank = Some(RankDef { level, worth_xp, promotion });
+    }
 }
 
 /// A list of quoted names as written; an empty `""` keeps its place. Text
