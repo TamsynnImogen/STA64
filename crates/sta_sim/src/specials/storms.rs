@@ -61,9 +61,44 @@ impl Sim {
         let live = rules::every_storm_runs_its_life(db.profile());
         self.start_effects.expiries().filter(move |_| live).filter_map(move |(id, at)| {
             let unit = self.units.get(id)?;
-            let (hazard, storm) = storm_of(db, unit)?;
+            let (mut hazard, storm) = storm_of(db, unit)?;
+            // A script's write of the storm's counter replaces its class's hold.
+            hazard.lifetime = self.script_fields.storm_holds.get(&id).copied().unwrap_or(hazard.lifetime);
             Some((unit, hazard, storm, at.saturating_sub(self.clock)))
         })
+    }
+
+    /// Each storm no weapon made with its phase as the loader numbers it and the steps it still holds.
+    pub(super) fn placed_storm_counts<'a>(&'a self, db: &'a ContentDb) -> impl Iterator<Item = (EntityId, u8, Tick)> + 'a {
+        self.placed_storms(db).map(|(unit, hazard, storm, left)| {
+            let (grow, hold) = (Tick::from(storm.steps), hazard.lifetime);
+            let age = storm.life(hold).saturating_sub(left);
+            let (state, held) = if left <= grow {
+                (1, 0)
+            } else if age <= grow {
+                (3, hold)
+            } else {
+                (2, grow.saturating_add(hold).saturating_sub(age))
+            };
+            (unit.id, state, held)
+        })
+    }
+
+    /// A script writes the counter of a storm no weapon made: it holds `steps` more (from the end
+    /// of its growth while it grows). False for a shrinking one and for anything else.
+    pub(super) fn time_placed_storm(&mut self, db: &ContentDb, id: EntityId, steps: Tick) -> bool {
+        let found = self.placed_storms(db).find(|(unit, ..)| unit.id == id).map(|(_, hazard, storm, left)| (hazard.lifetime, storm, left));
+        let Some((hold, storm, left)) = found else { return false };
+        let grow = Tick::from(storm.steps);
+        if left <= grow {
+            return false;
+        }
+        let age = storm.life(hold).saturating_sub(left);
+        let new = if age <= grow { steps } else { (age - grow).saturating_add(steps) };
+        // The storm appeared `storm.life(hold)` steps before it goes; only the hold moves its end.
+        let end = self.clock.saturating_add(left).saturating_add(new).saturating_sub(hold);
+        self.script_fields.storm_holds.insert(id, new);
+        self.start_effects.move_expiry(id, end)
     }
 
     /// The model scale of every field that has one of its own, by unit.

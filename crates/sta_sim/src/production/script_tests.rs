@@ -333,3 +333,41 @@ fn a_yard_without_a_rally_point_tells_its_default() {
         }
     }
 }
+
+/// A yard keeps the default rally point it took when it was placed, wherever it turns or moves.
+#[test]
+fn a_yard_that_moves_keeps_the_default_rally_point_it_took() {
+    let (mut sim, yard, _) = game();
+    // The default point lies three class radii off the yard.
+    let db = content().units().fold(ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features()), |b, u| {
+        let mut u = u.clone();
+        if u.odf == "q_yard" {
+            u.radius = Fixed::from_int(50);
+        }
+        b.unit(u)
+    }).build().unwrap();
+    sim.content = Some(Arc::new(db));
+    sim.step(&[]);
+    let taken = row(&sim, yard).unwrap().default_rally;
+    assert!(taken.is_some());
+    let before = sim.digest();
+    sim.units.get_mut(yard).unwrap().pos = Vec3::from_f32([900.0, 0.0, 0.0]);
+    sim.step(&[]);
+    assert_eq!(row(&sim, yard).unwrap().default_rally, taken);
+    assert_ne!(sim.digest(), before);
+    let back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    assert_eq!(back.digest(), sim.digest());
+    assert_eq!(row(&back, yard).unwrap().default_rally, taken);
+}
+
+#[test]
+fn a_scripts_pop_and_clear_tell_which_jobs_left_the_queue() {
+    let (mut sim, yard, boat) = game();
+    let skiff = key(&sim, "q_skiff");
+    step(&mut sim, [boat, skiff, boat].map(|k| Edit::BuildQueue(yard, BuildQueueEdit::Push(k))).to_vec());
+    let gone = |events: Vec<SimEvent>| -> Vec<sta_core::ContentKey> {
+        events.into_iter().filter_map(|e| match e { SimEvent::ScriptDequeued { builder, what } if builder == yard => Some(what), _ => None }).collect()
+    };
+    assert_eq!(gone(step(&mut sim, vec![Edit::BuildQueue(yard, BuildQueueEdit::Pop)])), [skiff]);
+    assert_eq!(gone(step(&mut sim, vec![Edit::BuildQueue(yard, BuildQueueEdit::Clear)])), [boat]);
+}

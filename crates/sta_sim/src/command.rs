@@ -798,6 +798,10 @@ pub enum ScriptObjectWrite {
     HoldingBeams(i64),
     /// A nebula's building switch.
     AllowConstruction(bool),
+    /// A resource node's crew, or its officers.
+    NodeStaff { officers: bool, amount: Fixed },
+    /// A planet's shield flag.
+    PlanetShields(bool),
 }
 
 /// Which counter an [`Edit::ColonyShip`] writes (appended variants only).
@@ -1318,6 +1322,8 @@ mod tests {
             (Edit::OrbitBearing(EntityId(3), -Fixed::ONE), 74),
             (Edit::ScriptObject(EntityId(3), ScriptObjectWrite::GateName(b"Far".to_vec())), 75),
             (Edit::ScriptObject(EntityId(3), ScriptObjectWrite::HoldingBeams(-2)), 75),
+            (Edit::ScriptObject(EntityId(3), ScriptObjectWrite::NodeStaff { officers: true, amount: Fixed::ONE }), 75),
+            (Edit::ScriptObject(EntityId(3), ScriptObjectWrite::PlanetShields(true)), 75),
             (Edit::ScriptReplace { request: 9, old: EntityId(3), odf: ContentKey(4) }, 76),
             (Edit::CraftSystem(EntityId(3), Subsystem::Sensors, SystemField::Active(false)), 77),
             (Edit::CraftSystem(EntityId(3), Subsystem::Engines, SystemField::PermanentDisable(true)), 77),

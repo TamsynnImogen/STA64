@@ -83,6 +83,7 @@ mod roots_objects;
 mod roots_production;
 mod roots_world;
 mod script_draw;
+mod save_data;
 mod script_sight;
 mod script_text;
 mod search;
@@ -1263,6 +1264,9 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     roots_docks::install(lua)?;
     roots_economy::install(lua)?;
     roots_objects::install(lua, ctx)?;
+    if ctx.borrow().has_loader_hook() {
+        save_data::install(lua)?;
+    }
     shots::install(lua, ctx)?;
     monitor::install(lua, ctx)?;
     text_input::install(lua, ctx)?;

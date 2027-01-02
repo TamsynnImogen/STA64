@@ -190,6 +190,8 @@ fn built_cargo_ship_shuttles_and_pays_both_owners_after_reload() {
     until(&mut sim, |sim| {
         hold(sim, ship).is_some_and(|h| h.amount < n(40))
     });
+    // Only a loader that can ask for it keeps the goods' key.
+    assert!(sim.economy.hauled_rows().is_empty());
     let mut loaded = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
     assert_eq!(sim.digest(), loaded.digest());
     for _ in 0..1800 {
@@ -665,4 +667,18 @@ fn a_trading_ship_or_its_station_changes_sides() {
     assert!(command(&mut sim, ship, TradeAction::Auto(away)));
     let docked = |s: &Sim| s.economy.traders.get(ship).is_some_and(|t| t.dock.is_some_and(|d| d.phase.is_some()));
     crate::snapshot::hand_over::Scene { what: "trade", units: &[ship, home, away], state: &docked, ticks: [1800, 60], after: 3 }.hand_over(sim);
+}
+
+/// A Roots match keeps the key of the goods a freighter took aboard, over a save.
+#[test]
+fn the_goods_aboard_keep_their_key_for_scripts() {
+    let (mut sim, db, home, away) = game_with(sta_content::Profile::Fo4);
+    let ship = spawn(&mut sim, "merchant", HOME, 10);
+    assert!(command(&mut sim, ship, TradeAction::Auto(home)));
+    assert!(command(&mut sim, ship, TradeAction::Auto(away)));
+    until(&mut sim, |sim| hold(sim, ship).is_some_and(|h| h.amount > Fixed::ZERO));
+    assert_eq!(sim.view().mission_objects.script.goods(ship), Some("goods"));
+    let back = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    assert_eq!(back.digest(), sim.digest());
+    assert_eq!(back.economy.hauled_rows(), sim.economy.hauled_rows());
 }

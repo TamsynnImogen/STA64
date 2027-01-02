@@ -85,7 +85,7 @@ impl Production {
             }
         }
         for station in units.iter().filter(|u| u.kind == EntityKind::Station) {
-            if let Some(at) = Self::unset_rally(db, station, bounds) {
+            if let Some(at) = self.kept_rally(db, station).or_else(|| Self::unset_rally(db, station, bounds)) {
                 Row::entry(rows, station.id).default_rally = Some(at);
             }
         }
@@ -113,7 +113,7 @@ impl Production {
         }
     }
 
-    fn script_edit(&mut self, db: &ContentDb, units: &Entities, eco: &mut Economy, id: EntityId, edit: BuildQueueEdit) -> bool {
+    fn script_edit(&mut self, db: &ContentDb, units: &Entities, eco: &mut Economy, id: EntityId, edit: BuildQueueEdit, dequeued: &mut Vec<ContentKey>) -> bool {
         let Some(builder) = units.get(id) else { return false };
         // The loader gives every producer class a build queue: stations, planets that produce,
         // evolvers (their one-item queue) and construction rigs, welding or not.
@@ -132,17 +132,18 @@ impl Production {
                 let keep = usize::from(queue.first().is_some_and(|job| job.started));
                 if edit == BuildQueueEdit::Pop {
                     if queue.len() > keep {
-                        queue.remove(keep);
+                        dequeued.push(queue.remove(keep).def);
                     }
                 } else {
-                    queue.truncate(keep);
+                    dequeued.extend(queue.drain(keep.min(queue.len())..).map(|job| job.def));
                 }
                 if queue.is_empty() {
                     self.queues.remove(id);
                 }
             }
             BuildQueueEdit::Remove(slot) => {
-                if let Some(job) = self.queues.get(id).and_then(|q| q.get(slot as usize)).map(|job| job.id) {
+                if let Some((job, what)) = self.queues.get(id).and_then(|q| q.get(slot as usize)).map(|job| (job.id, job.def)) {
+                    dequeued.push(what);
                     // A mission's queue edit is not announced: its engine path is not compared. The
                     // refusal of `allowBuildQueuePop` is the player's cancel alone, as at a script's stop.
                     self.remove_build(db, units, eco, builder, slot, job);
@@ -211,7 +212,10 @@ impl crate::Sim {
     /// [`crate::command::Edit::BuildQueue`].
     pub(crate) fn edit_build_queue(&mut self, id: EntityId, edit: BuildQueueEdit) -> bool {
         let Some(db) = self.content.as_deref() else { return false };
-        self.production.script_edit(db, &self.units, &mut self.economy, id, edit)
+        let mut dequeued = Vec::new();
+        let done = self.production.script_edit(db, &self.units, &mut self.economy, id, edit, &mut dequeued);
+        self.events.extend(dequeued.into_iter().map(|what| crate::SimEvent::ScriptDequeued { builder: id, what }));
+        done
     }
 }
 

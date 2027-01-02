@@ -281,6 +281,7 @@ What this page is not:
 
 | The original | Games | STA64 | Why | Accepted |
 |---|---|---|---|---|
+| A script gets handles to shots, mines among them, and reads and writes their members, a shot's colour and `Mine.state` included. | Roots | No handles to shots in the first version of the Lua API: the members read nil and writes are ignored. | Shots are not objects in STA64. Read-only handles may follow after the alpha (#2124). | Cedric, 2026-12-15 |
 | `Camera:project` answers where a point is on the local player's screen. | Roots | Always answers the zero vector, the original's answer when there is no camera. | A script runs on every machine and in replays, so nothing that differs per player may reach it. | Cedric, 2026-12-15 |
 | `MonitorInputControls` and `GetInputControlPointer` pass the local player's controls to a script. | Armada II family | The callback is never called and every control reads 0. | As above. | Cedric, 2026-12-15 |
 | `station:buildFreighter()` hands over the new freighter at once. | Roots | The freighter can be used from the script's next update. | New objects enter the game between updates, as with every other script call that creates one. | Cedric, 2026-12-24 |

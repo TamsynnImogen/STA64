@@ -246,6 +246,10 @@ pub enum SimEvent {
     /// A fusion of `owner`'s was called off before its ship was built. Not hashed. Appended to preserve
     /// every existing postcard event tag.
     FusionCancelled { owner: PlayerId, weapon: ContentKey },
+    /// A mission script took the queued `what` out of `builder`'s build queue (`pop`, `clear`,
+    /// `remove`), so a computer player stops counting it. Nothing is announced. Not hashed.
+    /// Appended to preserve event tags.
+    ScriptDequeued { builder: EntityId, what: ContentKey },
 }
 
 /// How a unit went that nobody destroyed ([`SimEvent::Departed`]).

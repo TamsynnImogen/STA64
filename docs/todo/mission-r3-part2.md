@@ -10,5 +10,5 @@
 
 ## Follow-ups
 
-- [ ] A planet-shield build item and `Planet.hasShields` reading it (always false until then).
+- [ ] A planet-shield build item, which sets `Planet.hasShields` when it finishes (today only a script sets it).
 - [ ] The wormhole name overlay shows `Wormhole.name`.

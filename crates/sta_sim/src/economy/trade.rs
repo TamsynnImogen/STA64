@@ -590,6 +590,28 @@ impl Economy {
         self.traders.get(id).is_some_and(|trader| trader.route.is_some() || trader.dock.is_some())
     }
 
+    /// The key of the goods in each freighter's hold, ascending id (see `script_fields`).
+    pub(crate) fn hauled_rows(&self) -> Vec<(EntityId, String)> {
+        self.hauled.iter().filter(|(id, _)| self.holds_goods(**id)).map(|(&id, key)| (id, key.clone())).collect()
+    }
+
+    fn holds_goods(&self, id: EntityId) -> bool {
+        self.traders.get(id).and_then(|t| t.hold).is_some_and(|h| matches!(h.cargo, Cargo::Goods { .. }))
+    }
+
+    /// Goods keys of holds that are empty of goods, or of ships that are gone, go.
+    pub(crate) fn retain_hauled(&mut self, units: &Entities) {
+        if self.hauled.is_empty() {
+            return;
+        }
+        let keep: Vec<EntityId> = self.hauled.keys().copied().filter(|&id| units.contains(id) && self.holds_goods(id)).collect();
+        self.hauled.retain(|id, _| keep.contains(id));
+    }
+
+    pub(crate) fn restore_hauled(&mut self, rows: Vec<(EntityId, String)>) {
+        self.hauled = rows.into_iter().collect();
+    }
+
     /// Every cargo ship's route and hold, ascending id (mission scripts).
     pub(crate) fn cargo_ship_rows(&self, db: &ContentDb, units: &Entities) -> Vec<crate::view::CargoShipRow> {
         units.iter().filter(|u| db.unit(u.def).is_some_and(|d| d.class.0 == "cargo_ship")).map(|u| {
@@ -626,6 +648,7 @@ impl Economy {
     pub(crate) fn dispatch_ferengi(&mut self, db: &ContentDb, units: &Entities, id: EntityId, station: EntityId, home: Vec3) -> bool {
         let Some(ship) = units.get(id) else { return false };
         let Some(amount) = capacity(db, ship).filter(|&amount| amount > Fixed::ZERO) else { return false };
+        self.hauled.remove(&id);
         self.traders.insert(id, Merchant {
             destination: Some(station),
             route: Some(Route::Visiting),
@@ -904,11 +927,12 @@ impl Economy {
             Phase::Load => match route {
                 Route::Goods => {
                     let mut hold = trader.hold.unwrap_or_else(|| {
-                        let value = if def.goods.is_empty() {
-                            Fixed::ONE
-                        } else {
-                            def.goods[(rng.next_u64() % def.goods.len() as u64) as usize].value
+                        let good = (!def.goods.is_empty()).then(|| &def.goods[(rng.next_u64() % def.goods.len() as u64) as usize]);
+                        match good.filter(|_| crate::script_fields::keeps_goods_keys(db.profile())) {
+                            Some(good) => self.hauled.insert(id, good.key.clone()),
+                            None => self.hauled.remove(&id),
                         };
+                        let value = good.map_or(Fixed::ONE, |g| g.value);
                         Hold {
                             cargo: Cargo::Goods {
                                 station: station_id,

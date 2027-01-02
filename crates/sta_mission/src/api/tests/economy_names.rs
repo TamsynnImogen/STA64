@@ -5,7 +5,7 @@
 
 use sta_content::{ContentDb, MapDef, PlanetRole, PopulationRules, Profile, Rules, TradeGood, TradeStationDef, UnitDef};
 use sta_sim::colony::ColonyView;
-use sta_sim::command::{ColonyCounter, TradeResource};
+use sta_sim::command::{ColonyCounter, ScriptObjectWrite, TradeResource};
 use sta_sim::view::{CargoHoldRow, CargoShipRow, ColonyShipRow};
 
 use super::*;
@@ -83,6 +83,8 @@ fn scene() -> Scene {
         initial_colonists: n(400),
         initial_population: Fixed::from_f64(1000.5),
     }];
+    view.mission_objects.script.goods = vec![(hauler, "q_silk".into())];
+    view.mission_objects.script.goods = vec![(hauler, "q_silk".into())];
     for u in view.units.iter_mut().filter(|u| u.id == skiff) {
         u.energy = Some([n(30), n(80)]);
     }
@@ -112,11 +114,20 @@ fn a_node_reads_and_writes_its_resources_by_name_and_alias() {
         "local r = U('q_rock').resources
          return r.dilithium, r.metal, r.collectiveConnections, r.supply, r.crew, r.officers",
     ).unwrap();
-    assert_eq!(read, (700.0, 40.0, 40.0, 5.0, 0.0, 0.0), "aliases share a slot; a node holds no crew or officers");
+    assert_eq!(read, (700.0, 40.0, 40.0, 5.0, 0.0, 0.0), "aliases share a slot; a node starts without crew or officers");
     assert!(s.rt.unsupported().is_empty(), "{:?}", s.rt.unsupported());
     s.rt.eval::<()>("local r = U('q_rock').resources; r.dilithium = 12.5; r.tritanium = 3; r.officers = 2").unwrap();
-    assert_eq!(edits(&mut s.rt), [Edit::NodeAmount(rock, 0, Fixed::from_f64(12.5)), Edit::NodeAmount(rock, 1, n(3))]);
-    assert!(s.rt.unsupported().iter().any(|(k, _)| k.contains("officers")), "a write STA64's nodes cannot hold is counted");
+    assert_eq!(edits(&mut s.rt), [
+        Edit::NodeAmount(rock, 0, Fixed::from_f64(12.5)),
+        Edit::NodeAmount(rock, 1, n(3)),
+        Edit::ScriptObject(rock, ScriptObjectWrite::NodeStaff { officers: true, amount: n(2) }),
+    ]);
+    assert_eq!(s.rt.eval::<(f64, f64)>("local r = U('q_rock').resources; return r.officers, r.crew").unwrap(), (2.0, 0.0), "read back at once");
+    s.view.mission_objects.script.staff = vec![(rock, [n(7), n(2)])];
+    s.view.tick += 1;
+    s.rt.think(&s.view, &[], &mut Vec::new());
+    assert_eq!(s.rt.eval::<f64>("return U('q_rock').resources.crew").unwrap(), 7.0, "as the sim keeps it");
+    assert!(s.rt.unsupported().is_empty(), "{:?}", s.rt.unsupported());
 }
 
 #[test]
@@ -132,7 +143,7 @@ fn a_cargo_ship_reads_its_route_and_goods() {
     let [_, _, bazaar, _, _, skiff] = s.ids;
     let hold: (f64, String, i64, bool, f64) =
         s.rt.eval("local h = U('q_hauler'); return h.cargoAmount, h.cargoName, h.currentCargo, h.full, h.maxCargo").unwrap();
-    assert_eq!(hold, (500.0, "q_silk".into(), 0, true, 500.0), "the goods of value 2 at that station");
+    assert_eq!(hold, (500.0, "q_silk".into(), 0, true, 500.0), "the goods the hold was filled with");
     let route: (i64, u32, u32, bool) =
         s.rt.eval("local h = U('q_hauler'); return h.nextCargo, h.startStation.id, h.destinationStation.id, h.trading").unwrap();
     assert_eq!(route, (0, bazaar.0, skiff.0, true));
@@ -196,15 +207,21 @@ fn a_colony_ship_reads_and_writes_its_order_counters() {
 }
 
 #[test]
-fn a_colony_ship_with_no_order_reads_nothing_and_counts_a_write() {
+fn a_colony_ship_with_no_order_keeps_its_own_counters() {
     let mut s = scene();
     s.view.mission_cargo.colony_ships.clear();
     s.rt.think(&s.view, &[], &mut Vec::new());
     let read: (bool, i64) = s.rt.eval("local c = U('q_seeder'); return c.planet == nil, c.colonists").unwrap();
     assert_eq!(read, (true, 0));
     s.rt.eval::<()>("U('q_seeder').colonists = 5").unwrap();
-    assert!(edits(&mut s.rt).is_empty());
-    assert!(s.rt.unsupported().iter().any(|(k, _)| k.contains("no colonize order")), "{:?}", s.rt.unsupported());
+    assert_eq!(edits(&mut s.rt), [Edit::ColonyShip(s.ids[4], ColonyCounter::Colonists, n(5))]);
+    assert_eq!(s.rt.eval::<i64>("return U('q_seeder').colonists").unwrap(), 5, "read back at once");
+    s.view.mission_objects.script.colony = vec![(s.ids[4], [n(5), n(6), n(7)])];
+    s.view.tick += 1;
+    s.rt.think(&s.view, &[], &mut Vec::new());
+    let kept: (i64, i64, f64) = s.rt.eval("local c = U('q_seeder'); return c.colonists, c.initialColonists, c.initialPopulation").unwrap();
+    assert_eq!(kept, (5, 6, 7.0), "as the sim keeps them");
+    assert!(s.rt.unsupported().is_empty(), "{:?}", s.rt.unsupported());
 }
 
 #[test]

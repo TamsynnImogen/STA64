@@ -616,3 +616,25 @@ fn a_maximum_written_down_to_the_points_left_brings_a_destroyed_system_back() {
         assert_eq!(sim.subsystems.get(ship).unwrap().damage[4], Fixed::from_int(30).to_bits(), "maximum {max}: keeps its points");
     }
 }
+
+/// A system the class gives no points gets them from a written maximum: repairs mend it and it comes online.
+#[test]
+fn a_maximum_written_on_a_system_without_class_points_is_mended_up_to() {
+    let mut ship = UnitDef::new("t_bare", "craft");
+    ship.hull = Fixed::from_int(100);
+    ship.system_hit_points = [50, 50, 50, 50, 0].map(Fixed::from_int);
+    ship.systems_absent = 1 << 4;
+    let db = Arc::new(ContentDb::builder().profile(Profile::Fo4).unit(ship).build().unwrap());
+    let seat = PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "t".into(), control: Control::Idle };
+    let mut sim = Sim::from_setup(&GameSetup { seed: 1, map: Arc::new(MapDef::empty()), content: db.clone(), players: vec![seat], options: GameOptions::default() });
+    let ship = sim.spawn_def(db.key("t_bare").unwrap(), PlayerId(0), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
+    assert!(sim.system_switched_off(ship, 4));
+    sim.step(&[write(Subsystem::Sensors, SystemField::MaxHitpoints(5))(ship)]);
+    let mut steps = 0;
+    while sim.system_switched_off(ship, 4) {
+        sim.step(&[]);
+        steps += 1;
+        assert!(steps < 20_000, "never mended");
+    }
+    assert_eq!(sim.system_points(ship, 4).map(|p| p[0]), Some(Fixed::from_int(5)));
+}

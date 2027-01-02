@@ -22,8 +22,8 @@
 //! The maximum is the one the engine's repairs mend to: a system goes up to the written maximum, above its
 //! class's points or short of them, and counts as whole there (read from the executable, static). STA64 counts
 //! a system's damage from the class's points, so one mended past them has damage below zero
-//! ([`Sim::whole_at`]). A system whose class gives it no points stays without any, whatever maximum is
-//! written (interim: the engine's repair would give it points).
+//! ([`Sim::whole_at`]). A system whose class gives it no points gets them from repairs up to a written
+//! maximum and then comes online, as any system below its maximum does.
 //!
 //! Saved, and hashed once any row exists.
 
@@ -185,7 +185,18 @@ impl Sim {
                     }
                 });
             }
-            SystemField::MaxHitpoints(max) => self.craft_systems.edit(id, |r| r.max[n] = Some(max)),
+            SystemField::MaxHitpoints(max) => {
+                // A system the class gives no points started offline; the engine's repairs mend it
+                // to the written maximum and its step rule then brings it online.
+                let absent = self.system_points(id, n).is_some_and(|[_, _, full]| full <= Fixed::ZERO);
+                let returns = absent && max > 0 && self.system_switched_off(id, n);
+                self.craft_systems.edit(id, |r| {
+                    r.max[n] = Some(max);
+                    if returns {
+                        r.returning |= bit;
+                    }
+                });
+            }
         }
         true
     }

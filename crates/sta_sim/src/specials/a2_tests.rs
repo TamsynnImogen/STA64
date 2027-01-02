@@ -4857,3 +4857,23 @@ fn a_repulsion_field_leaves_a_station_alone() {
         }
     }
 }
+
+/// A script writes the counter of a storm no weapon made: it holds that long from now, then shrinks and goes.
+#[test]
+fn a_script_writes_the_hold_of_a_placed_ion_storm() {
+    let mut sim = setup(storm_db(Profile::Fo4, 5));
+    let storm = spawn(&mut sim, "storm_fixture", 0, 100);
+    let row = |sim: &Sim| sim.view().mission_objects.field(storm).map(|r| (r.state, r.time_left));
+    let seconds = |ticks: i32| Fixed::from_int(ticks) / Fixed::from_int(30);
+    sim.step(&[]);
+    assert_eq!(row(&sim).map(|r| r.0), Some(3), "growing");
+    assert!(sim.apply_edit(PlayerId::SCRIPT, &crate::command::Edit::FieldTimeLeft(storm, Fixed::from_int(2))));
+    assert_eq!(row(&sim), Some((3, seconds(60))));
+    for _ in 0..20 { sim.step(&[]); }
+    let (state, left) = row(&sim).unwrap();
+    assert!(state == 2 && left < seconds(60) && left > seconds(30), "{state} {left:?}");
+    let content = sim.content.clone();
+    let mut sim = Sim::from_snapshot(&sim.snapshot(), content).unwrap();
+    for _ in 0..80 { sim.step(&[]); }
+    assert!(sim.unit(storm).is_none(), "gone when the written hold and the shrinking are over");
+}

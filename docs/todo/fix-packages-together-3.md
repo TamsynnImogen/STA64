@@ -16,7 +16,6 @@
 - [ ] A system flagged as permanently disabled that is online and undamaged comes back after a nebula's timer (`nebula.rs`); by the rule the flag follows it would not.
 - [ ] The transport attack asks no sight of its target: a cloaked enemy with shields down in transporter range can be boarded (`combat/boarding.rs`, `can_board`). Not read what the originals do.
 - [ ] A computer player's seat without income whose stock is below the held-back price of a first freighter it could pay one day still waits (`sta_ai` `skirmish/mod.rs`); a price above the store maximum is passed over now.
-- [ ] A script that pops or clears a computer player's yard queue leaves the planner counting those jobs as under way (`sta_ai` `skirmish/mod.rs`, `queued`); so on `main`.
 - [ ] The test of a second desync's report (`sta64` `game/net_match_tests.rs`) injects the same fault twice into one guest; if the second is not taken as a new desync there, the test's set-up needs another fault, not the rule.
 - [x] The full digest that lockstep compares (`Sim::digest`) held neither the watch's own picks and answers nor the repair trips given up; only the combat section digest did. (done: it hashes all that the sections hash; the digest tests fail when a section moves without it)
 - [ ] View shapes changed without a view-log revision of their own: the producer rows, the planets' last races, the damage a script reads, the crew-free cost rule and the drones' status. The combined branch's one revision covers them; each needs its own if the packages land on `main` apart.

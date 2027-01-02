@@ -57,6 +57,7 @@
 //!   must include it. It is in the digest once any exists.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use sta_content::{ContentDb, Profile};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3};
 
@@ -257,6 +258,8 @@ pub struct Production {
     ai_build_time: crate::ai_handicap::TimeRows,
     /// What producers keep of builds that are over, for mission scripts.
     memory: memory::Memory,
+    /// The default rally point each yard took, with the owner it took it under.
+    kept_rallies: BTreeMap<EntityId, (PlayerId, Vec3)>,
 }
 
 /// The match's build-time modifier: the percent as it counts for the content, and the factor
@@ -692,9 +695,56 @@ impl Production {
         let station = units.get(yard)?;
         self.rallies.destination(yard, station.owner, units).or_else(|| {
             let def = db.unit(station.def).filter(|_| DefaultRallyRules::of(db.profile()).repaired_ship)?;
+            if let Some(at) = self.kept_rally(db, station) {
+                return Some(at);
+            }
             let out = launch::place(def, station.pos, station.heading);
             launch::default_rally(def, station.pos, out.heading, bounds)
         })
+    }
+
+    /// The default rally point `yard` took when it was placed, or when it last changed hands. A
+    /// yard without `alwaysRecomputeRallyPoint` keeps it wherever it moves or turns (read from the
+    /// executable, static); `None` for one with the key and for one that has none yet.
+    fn kept_rally(&self, db: &ContentDb, yard: &Entity) -> Option<Vec3> {
+        db.unit(yard.def).filter(|def| !def.always_recompute_rally)?;
+        self.kept_rallies.get(&yard.id).filter(|kept| kept.0 == yard.owner).map(|kept| kept.1)
+    }
+
+    /// What a yard's default rally point would be taken as now.
+    fn fresh_rally(db: &ContentDb, yard: &Entity, bounds: Option<(Vec3, Vec3)>) -> Option<Vec3> {
+        db.unit(yard.def).filter(|def| !def.always_recompute_rally && matches!(def.class.0.as_str(), "shipyard" | "buildyard" | "starbase"))?;
+        Self::unset_rally(db, yard, bounds)
+    }
+
+    /// Every finished yard without a kept rally point of its owner's takes one.
+    pub(crate) fn keep_rallies(&mut self, db: &ContentDb, units: &Entities, bounds: Option<(Vec3, Vec3)>) {
+        self.kept_rallies.retain(|id, _| units.contains(*id));
+        for yard in units.iter().filter(|u| u.kind == EntityKind::Station) {
+            if self.kept_rallies.get(&yard.id).is_none_or(|kept| kept.0 != yard.owner)
+                && let Some(at) = Self::fresh_rally(db, yard, bounds)
+            {
+                self.kept_rallies.insert(yard.id, (yard.owner, at));
+            }
+        }
+    }
+
+    /// The kept rally points a yard would no longer take now, ascending id: those a move or a turn
+    /// left behind.
+    pub(crate) fn moved_rallies(&self, db: &ContentDb, units: &Entities, bounds: Option<(Vec3, Vec3)>) -> Vec<(EntityId, PlayerId, Vec3)> {
+        self.kept_rallies
+            .iter()
+            .filter(|(id, kept)| units.get(**id).is_some_and(|u| u.owner == kept.0 && Self::fresh_rally(db, u, bounds).is_some_and(|at| at != kept.1)))
+            .map(|(&id, &(owner, at))| (id, owner, at))
+            .collect()
+    }
+
+    pub(crate) fn kept_rally_rows(&self) -> Vec<(EntityId, PlayerId, Vec3)> {
+        self.kept_rallies.iter().map(|(&id, &(owner, at))| (id, owner, at)).collect()
+    }
+
+    pub(crate) fn restore_kept_rallies(&mut self, rows: Vec<(EntityId, PlayerId, Vec3)>) {
+        self.kept_rallies = rows.into_iter().map(|(id, owner, at)| (id, (owner, at))).collect();
     }
 
     /// A yard whose class sets `alwaysRecomputeRallyPoint` works its rally point out again at each
@@ -1232,10 +1282,14 @@ impl Production {
                         if unit.orderable() && !evolves {
                             self.recompute_rally(db, units, yard);
                             let rally = self.rallies.destination(yard, owner, units).or_else(|| {
-                                builder.filter(|_| default_rally.new_ship)
-                                    .and_then(|b| launch::default_rally(b, pos, out.heading, bounds))
+                                builder.filter(|_| default_rally.new_ship).and_then(|b| {
+                                    // The yard's kept point, else the one it would take now.
+                                    self.kept_rallies.get(&yard).filter(|kept| !b.always_recompute_rally && units.get(yard).is_some_and(|y| y.owner == kept.0))
+                                        .map(|kept| kept.1)
+                                        .or_else(|| launch::default_rally(b, pos, out.heading, bounds))
+                                })
                             }).map(|p| clamp_combat_y(combat_band, p));
-                            let exit = out.exit.map(|p| clamp_combat_y(combat_band, p));
+let exit = out.exit.map(|p| clamp_combat_y(combat_band, p));
                             if let Some(exit) = exit.filter(|_| portal.is_some()) {
                                 unit.target = Some(exit);
                                 follow = rally.filter(|&rally| rally != exit);
@@ -1460,6 +1514,7 @@ impl Production {
             setup_build_time: _,
             ai_build_time: _,
             memory: _,
+            kept_rallies: _,
         } = self;
         ProductionRec {
             rallies: rallies.to_rec(),
