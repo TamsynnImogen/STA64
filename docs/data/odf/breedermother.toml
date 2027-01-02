@@ -7,6 +7,6 @@ purpose = "Marks an object as a Mother that spawns Seeds for Breeders (also used
 
 [support]
 status = "yes"
-note = "Marks a same-team destination for larvae when A2FOInfestation is selected. Routes refresh once per second."
+note = "Marks a destination for larvae belonging to the same player when A2FOInfestation is selected. Routes refresh once per second."
 ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

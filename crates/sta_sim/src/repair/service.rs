@@ -756,7 +756,7 @@ impl Sim {
     pub(crate) fn infestation_at_repair_yard(&self, db: &ContentDb, ship: EntityId) -> bool {
         let Some(yard) = self.repairs.yard_of(ship) else { return false };
         self.repairs.queue(yard).first() == Some(&ship) && self.units.get(yard).zip(self.units.get(ship)).is_some_and(|(y, s)|
-            self.infestation_same_team(y.owner, s.owner) && self.at_berth(db, y, ship))
+            y.owner == s.owner && self.at_berth(db, y, ship))
     }
 
     /// Whether `head`, first in the repair line of `yard`, is where the yard repairs it.

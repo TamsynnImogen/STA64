@@ -62,19 +62,6 @@ fn distance(a: Vec3, b: Vec3) -> u128 {
 }
 
 impl Sim {
-    pub(crate) fn infestation_same_team(&self, a: PlayerId, b: PlayerId) -> bool {
-        a == b
-            || self
-                .players
-                .iter()
-                .find(|(p, _)| *p == a)
-                .is_some_and(|(_, team)| {
-                    self.players
-                        .iter()
-                        .any(|&(p, other)| p == b && *team == other)
-                })
-    }
-
     pub(crate) fn can_infest(&self, owner: PlayerId, target: Target) -> bool {
         let Target::Entity(victim) = target else {
             return false;
@@ -132,7 +119,7 @@ impl Sim {
         self.units.get(id).is_some_and(|u| {
             u.hull[0] > Fixed::ZERO
                 && !self.dying.contains(id)
-                && self.infestation_same_team(owner, u.owner)
+                && u.owner == owner
                 && db.unit(u.def).is_some_and(|d| d.breeder_mother)
         })
     }
@@ -191,7 +178,7 @@ impl Sim {
                     .filter(|u| {
                         u.hull[0] > Fixed::ZERO
                             && !self.dying.contains(u.id)
-                            && self.infestation_same_team(u.owner, infection.owner)
+                            && u.owner == infection.owner
                     })
                     .map_or(EntityId::NONE, |u| u.id);
                 rules.push((
