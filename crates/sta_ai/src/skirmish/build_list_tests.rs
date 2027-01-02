@@ -69,6 +69,7 @@ impl Look {
                     seed: None, result: None, produces: None };
                 match unit.odf.as_str() {
                     "fx_station" => rule.producer = true,
+                    "fx_miner" => unit.breeder_mother = true,
                     "fx_cruiser" => { rule.seed = Some(DefRef::new("fx_miner")); rule.result = Some(DefRef::new("fx_yard")); }
                     "fx_yard" => { rule.producer = true; rule.produces = Some(DefRef::new("fx_cruiser")); }
                     _ => {}
@@ -279,4 +280,5 @@ fn breeder_selects_a_valid_build_list_recipe_before_it_can_pay_for_a_product() {
     assert!(look.orders().is_empty());
     look.breeder = true;
     assert_eq!(look.orders(), ["fx_cruiser"]);
+    assert!(look.miners(0).orders().is_empty(), "no mother to supply a seed");
 }

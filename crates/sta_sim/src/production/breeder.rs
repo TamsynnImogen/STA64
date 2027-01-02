@@ -90,6 +90,31 @@ fn within(a: Vec3, b: Vec3, radius: Fixed) -> bool {
     distance_squared(a, b) <= u128::from(radius.to_bits().unsigned_abs()).pow(2)
 }
 
+fn mother_reaches(db: &ContentDb, mother: ContentKey, from: Vec3, breeder: Vec3) -> bool {
+    db.unit(mother).is_some_and(|def| {
+        def.breeder_mother
+            && def
+                .breeder
+                .as_ref()
+                .is_some_and(|r| within(from, breeder, r.mother_radius))
+    })
+}
+
+impl crate::WorldView {
+    /// Allows an AI planner to skip choices that cannot receive an owned seed.
+    pub fn breeder_has_mother(&self, db: &ContentDb, id: EntityId) -> bool {
+        let Some(breeder) = self.unit(id) else {
+            return false;
+        };
+        self.units.iter().any(|u| {
+            u.id != id
+                && u.owner == breeder.owner
+                && !u.flags.contains(crate::view::UnitFlags::DYING)
+                && mother_reaches(db, u.def, u.pos, breeder.pos)
+        })
+    }
+}
+
 impl Sim {
     /// None leaves the ordinary producer order in charge. A breeder always claims its own choice.
     pub(crate) fn order_breeder_choice(
@@ -124,14 +149,7 @@ impl Sim {
             .units
             .iter()
             .filter(|u| u.id != breeder && u.owner == owner && !self.dying.contains(u.id))
-            .filter(|u| {
-                db.unit(u.def).is_some_and(|d| {
-                    d.breeder_mother
-                        && d.breeder
-                            .as_ref()
-                            .is_some_and(|p| within(pos, u.pos, p.mother_radius))
-                })
-            })
+            .filter(|u| mother_reaches(db, u.def, u.pos, pos))
             .min_by_key(|u| (distance_squared(pos, u.pos), u.id))?;
         let seed = self.spawn_def(seed_class, owner, mother.pos, mother.heading)?;
         self.production.breeders.waiting.insert(
