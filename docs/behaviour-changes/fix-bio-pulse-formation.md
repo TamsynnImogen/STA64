@@ -1,4 +1,4 @@
-# PR #0: The bio pulse forms up, charges its main unit and then fires
+# PR #3057: The bio pulse forms up, charges its main unit and then fires
 
 Evidence grade: read from the executables, static, except where a row says it is STA64's own. Armada II family (stock
 Armada II, Fleet Operations 3.x and 4, Roots). Armada I has no such weapon.
