@@ -144,7 +144,8 @@ pub fn add_plugins(app: &mut App, cfg: &LaunchConfig) {
         // MED-03 movie playback; MED-05 the intro movies before the front end.
         app.add_plugins(crate::media::MediaPlugin);
         if front_end {
-            app.insert_resource(crate::shared::movies::IntroSettings { enabled: !cfg.nointro }).add_plugins(crate::media::IntroPlugin);
+            app.world_mut().resource_mut::<crate::shared::settings::Settings>().intro = !cfg.nointro;
+            app.add_plugins(crate::media::IntroPlugin);
         }
         // UI-29: the player's saved settings, over the resources above (after them).
         app.add_plugins(crate::ui::settings::SettingsPlugin::from_cfg(cfg));

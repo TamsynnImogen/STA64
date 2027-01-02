@@ -1,0 +1,6 @@
+file = ".bzn"
+entry = "file.a1_resize"
+status = "yes"
+note = "Armada I maps can carry resized bounds; positions are converted to them."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "data" }

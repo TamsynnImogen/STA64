@@ -77,11 +77,14 @@ impl Autonomy {
     }
 
     pub(crate) fn copy_to(&mut self, from: EntityId, to: EntityId) {
-        let levels = self.levels(from);
+        self.give(to, self.levels(from));
+    }
+
+    pub(crate) fn give(&mut self, id: EntityId, levels: [u8; 2]) {
         if levels == ENGINE_DEFAULT {
-            self.set.remove(to);
+            self.set.remove(id);
         } else {
-            self.set.insert(to, levels);
+            self.set.insert(id, levels);
         }
     }
 

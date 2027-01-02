@@ -6,7 +6,7 @@ kind = "string"
 purpose = "Overrides unit name in the single-select unit display"
 
 [support]
-status = "partial"
-note = "Fleet Operations 4 (Evolution, Roots): when the class sets it, the tooltip of the single selection's hull picture shows it, looked up in the string table, instead of the unit's name. Which tooltip of that display the original feeds is not traced yet."
+status = "yes"
+note = "Fleet Operations 4 (Evolution, Roots; hooks, static): the tooltip of the systems picture of the single selection shows it, looked up in the string table, in place of the class's `unitName`; the same text at both tooltip delays. Fleet Operations 3.x always shows the `unitName` there. STA64 does the same. A class without a systems picture shows its wireframe, which has the stock tooltip."
 ignored = ["A1", "A2", "FO3"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

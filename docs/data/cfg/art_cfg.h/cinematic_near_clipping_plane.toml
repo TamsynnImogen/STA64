@@ -1,0 +1,5 @@
+file = "ART_CFG.h"
+entry = "CINEMATIC_NEAR_CLIPPING_PLANE"
+status = { A1 = "no", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Armada II family: the near plane of the cinematic window's own camera (read from the executable, static); absent, STA64 takes the map camera's. Not applied to Armada I's window: what that game does with it was not read."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

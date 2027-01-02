@@ -1,0 +1,5 @@
+file = ".xml"
+entry = "xml.capacitylist.tooltipOver"
+status = "parsed"
+note = "Text of the build tooltip above the limit. Read; the tooltip names the limit without it (sta64_ui hud/model/build_page.rs)."
+ignored = ["A1", "A2", "FO3"]

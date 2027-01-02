@@ -229,6 +229,101 @@ fn exploded(at: u32) -> String {
     destroyed(at, "Exploded")
 }
 
+/// A model under construction that is taken away leaves only the faces revealed so far, and its private mesh goes.
+#[test]
+fn a_construction_effect_breaks_up_into_its_revealed_faces() {
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::mesh::{Indices, PrimitiveTopology};
+    let mut app = Scene::new(String::new()).build();
+    app.update();
+    let world = app.world_mut();
+    let partial = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 1.0, 0.0], [0.0, 1.0, 0.0]])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; 4])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0]; 4])
+        .with_inserted_indices(Indices::U32(vec![0, 1, 2]));
+    let partial = world.resource_mut::<Assets<Mesh>>().add(partial);
+    let material = world.resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
+    let root = world.spawn(Transform::default()).id();
+    let source = Arc::new(crate::render::construction::ConstructionSource { stage_indices: vec![], stage_edges: vec![], stage_segments: vec![], faces: None });
+    world.spawn((
+        HullPart::default(),
+        HullTriangles(grid(8, 10.0).into()),
+        ConstructionPart { owner: root, original: Handle::default(), partial: partial.clone(), source, completed: 1, build_seconds: None },
+        GlobalTransform::default(),
+        MeshMaterial3d(material),
+        ChildOf(root),
+    ));
+    world.run_system_once(move |mut cmds: Commands, mut shatter: Shatter| shatter.shatter(&mut cmds, root)).unwrap();
+    world.flush();
+    assert_eq!((pieces(&mut app).len(), faces(&mut app)), (1, 1));
+    assert!(app.world().resource::<Assets<Mesh>>().get(&partial).is_none());
+}
+
+/// The pieces are cut out by the picture's alpha exactly where the ship was: a part the hull look draws whole although
+/// its material would cut it (a bump-flagged mesh in the games that never cut one, a part drawn with relief) is whole in
+/// the pieces too, in an explosion and when a model breaks up.
+#[test]
+fn the_pieces_of_a_cut_out_part_are_cut_where_the_hull_was() {
+    use bevy::ecs::system::RunSystemOnce;
+    let flagged = HullPart { bump_flag: true, ..default() };
+    let relief = HullPart { bump_flag: true, mapped_bump: true, ..default() };
+    for (case, part, never_cut, cut) in [
+        ("a plain part", HullPart::default(), true, true),
+        ("a bump-flagged mesh where the game never cuts one", flagged, true, false),
+        ("a bump-flagged mesh without relief elsewhere", flagged, false, true),
+        ("a part drawn with relief", relief, false, false),
+    ] {
+        for explosion in [true, false] {
+            let mut app = Scene::new(if explosion { exploded(5) } else { String::new() }).build();
+            let mut view = HullView::default();
+            view.set_stock(true);
+            view.set_bump_uncut(never_cut);
+            let world = app.world_mut();
+            world.insert_resource(view.clone());
+            let own = StandardMaterial { alpha_mode: AlphaMode::Mask(0.5), normal_map_texture: part.mapped_bump.then(Handle::default), ..default() };
+            assert_eq!(crate::render::hulls::hull_material(&own, &part, &view).params.cut.x > 0.5, cut, "{case}: on the ship");
+            let own = world.resource_mut::<Assets<StandardMaterial>>().add(own);
+            let (entity, root) = world.query_filtered::<(Entity, &ChildOf), With<HullPart>>().single(world).map(|(e, c)| (e, c.parent())).unwrap();
+            world.entity_mut(entity).insert((part, MeshMaterial3d(own.clone())));
+            if explosion {
+                run_until_pieces(&mut app);
+            } else {
+                app.world_mut().run_system_once(move |mut cmds: Commands, mut shatter: Shatter| shatter.shatter(&mut cmds, root)).unwrap();
+            }
+            let world = app.world_mut();
+            let thrown: Vec<_> = world.query_filtered::<&MeshMaterial3d<StandardMaterial>, With<HullPiece>>().iter(world).map(|m| m.0.clone()).collect();
+            assert!(!thrown.is_empty(), "{case}");
+            let materials = world.resource::<Assets<StandardMaterial>>();
+            for piece in thrown {
+                assert_eq!(matches!(materials.get(&piece).unwrap().alpha_mode, AlphaMode::Mask(_)), cut, "{case}: in the pieces");
+                assert_eq!(piece == own, cut, "{case}: the part's own material serves where nothing differs");
+            }
+            assert!(matches!(materials.get(&own).unwrap().alpha_mode, AlphaMode::Mask(_)), "{case}: the shared material is left as it is");
+        }
+    }
+}
+
+/// A hull that is hidden (a unit being recycled) and one still under construction throw no pieces of the whole model.
+#[test]
+fn a_hidden_or_unfinished_hull_throws_none() {
+    for case in ["plain", "hidden", "unfinished"] {
+        let mut app = Scene::new(exploded(5)).build();
+        let part = app.world_mut().query_filtered::<Entity, With<HullPart>>().single(app.world()).unwrap();
+        match case {
+            "hidden" => {
+                app.world_mut().entity_mut(part).insert(InheritedVisibility::HIDDEN);
+            }
+            "unfinished" => {
+                let source = Arc::new(crate::render::construction::ConstructionSource { stage_indices: vec![], stage_edges: vec![], stage_segments: vec![], faces: None });
+                app.world_mut().entity_mut(part).insert(ConstructionPart { owner: part, original: Handle::default(), partial: Handle::default(), source, completed: 1, build_seconds: None });
+            }
+            _ => {}
+        }
+        assert_eq!(most_pieces(&mut app, 20) > 0, case == "plain", "{case}");
+    }
+}
+
 /// Every mesh made for the renderer alone, as the engine's extraction leaves it.
 fn take_meshes(app: &mut App) {
     let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();

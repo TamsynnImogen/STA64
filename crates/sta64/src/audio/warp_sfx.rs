@@ -6,8 +6,8 @@
 //!   entering and from at warp to leaving). An entry aborted into a leave plays no exit sound: not established (INTERIM,
 //!   pinned). Not measured: the exact tick (the sound starts on the view that shows the new phase: INTERIM, up to one
 //!   view tick later than the original).
-//! - STA64's own choice, not part of the reading: the sounds are positional, at the craft, and only for craft the local
-//!   player can see (the unit drawing's visibility), as its other unit sounds are.
+//! - The sounds belong to the craft: they move with it, end with it, are heard as its other sounds are, and carry
+//!   [`RANGE`] times as far (read from the executable, static).
 //! - Under the Stock look only; the Remaster look plays none (it did not before). Armada I plays none (it has no
 //!   warp effect). The mod-family profiles (Fleet Operations) are not read for these sounds: they follow the stock
 //!   reading (INTERIM, not read for the profile); a pin test names that.
@@ -29,6 +29,18 @@ pub const STOCK_A2_WARP_ENTRY: &str = "warp_speed_in.wav";
 /// mount order.
 pub const STOCK_A2_WARP_EXIT: &str = "warp_speed_out.wav";
 
+/// How many times `audio.odf`'s distances the sounds carry (read from the executable, static).
+pub const RANGE: u8 = 2;
+
+/// A sound a craft's warp asks for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WarpSound {
+    pub name: &'static str,
+    pub craft: EntityId,
+    pub owner: PlayerId,
+    pub at: Vec3,
+}
+
 /// Whether the content's profile plays the sounds: stock Armada II, and the mod family by the stock reading (INTERIM).
 pub fn profile_plays(profile: sta_content::Profile) -> bool {
     profile.is_armada2()
@@ -42,10 +54,9 @@ pub struct WarpWatch {
 }
 
 impl WarpWatch {
-    /// The sounds the view `view` asks for, with their places: a craft whose row turned to `Entering` or `Leaving`
-    /// since the view before. `play` is false where the look or the profile plays none (the phases are still followed);
-    /// `sees` says whether the local player sees the craft.
-    pub fn wanted(&mut self, view: &WorldView, play: bool, sees: &dyn Fn(EntityId, PlayerId) -> bool) -> Vec<(String, Vec3)> {
+    /// The sounds the view `view` asks for: a craft whose row turned to `Entering` or `Leaving`
+    /// since the view before. `play` is false where the look or the profile plays none (the phases are still followed).
+    pub fn wanted(&mut self, view: &WorldView, play: bool) -> Vec<WarpSound> {
         if self.tick == Some(view.tick) {
             return Vec::new();
         }
@@ -60,13 +71,13 @@ impl WarpWatch {
             if play
                 && let Some(&before) = self.phases.get(&u.id)
                 && before != now
-                && sees(u.id, u.owner)
             {
-                match now {
-                    Some(WarpPhase::Entering) => out.push((STOCK_A2_WARP_ENTRY.to_owned(), u.pos)),
-                    Some(WarpPhase::Leaving) if before == Some(WarpPhase::AtWarp) => out.push((STOCK_A2_WARP_EXIT.to_owned(), u.pos)),
-                    _ => {}
-                }
+                let name = match now {
+                    Some(WarpPhase::Entering) => Some(STOCK_A2_WARP_ENTRY),
+                    Some(WarpPhase::Leaving) if before == Some(WarpPhase::AtWarp) => Some(STOCK_A2_WARP_EXIT),
+                    _ => None,
+                };
+                out.extend(name.map(|name| WarpSound { name, craft: u.id, owner: u.owner, at: u.pos }));
             }
             next.insert(u.id, now);
         }
@@ -104,48 +115,42 @@ mod tests {
         }
     }
 
-    const SEEN: &dyn Fn(EntityId, PlayerId) -> bool = &|_, _| true;
-
     #[test]
     fn the_entry_sound_plays_when_a_craft_starts_to_enter_and_the_exit_sound_when_it_starts_to_leave_and_none_in_between() {
         let mut w = WarpWatch::default();
-        assert!(w.wanted(&view(0, &[], &[1]), true, SEEN).is_empty());
-        let got = w.wanted(&view(1, &[(1, WarpPhase::Entering)], &[1]), true, SEEN);
-        assert_eq!(got.iter().map(|g| g.0.as_str()).collect::<Vec<_>>(), [STOCK_A2_WARP_ENTRY]);
-        assert!(w.wanted(&view(2, &[(1, WarpPhase::Entering)], &[1]), true, SEEN).is_empty(), "the ramp running on: no sound");
-        assert!(w.wanted(&view(3, &[(1, WarpPhase::AtWarp)], &[1]), true, SEEN).is_empty(), "at warp: none");
-        let got = w.wanted(&view(4, &[(1, WarpPhase::Leaving)], &[1]), true, SEEN);
-        assert_eq!(got.iter().map(|g| g.0.as_str()).collect::<Vec<_>>(), [STOCK_A2_WARP_EXIT]);
-        assert!(w.wanted(&view(5, &[], &[1]), true, SEEN).is_empty(), "the ramp's end: none");
+        assert!(w.wanted(&view(0, &[], &[1]), true).is_empty());
+        let got = w.wanted(&view(1, &[(1, WarpPhase::Entering)], &[1]), true);
+        assert_eq!(got.iter().map(|g| g.name).collect::<Vec<_>>(), [STOCK_A2_WARP_ENTRY]);
+        assert!(w.wanted(&view(2, &[(1, WarpPhase::Entering)], &[1]), true).is_empty(), "the ramp running on: no sound");
+        assert!(w.wanted(&view(3, &[(1, WarpPhase::AtWarp)], &[1]), true).is_empty(), "at warp: none");
+        let got = w.wanted(&view(4, &[(1, WarpPhase::Leaving)], &[1]), true);
+        assert_eq!(got.iter().map(|g| g.name).collect::<Vec<_>>(), [STOCK_A2_WARP_EXIT]);
+        assert!(w.wanted(&view(5, &[], &[1]), true).is_empty(), "the ramp's end: none");
     }
 
     #[test]
     fn an_entry_aborted_into_a_leave_plays_no_exit_sound_not_established_interim() {
         let mut w = WarpWatch::default();
-        w.wanted(&view(0, &[], &[1]), true, SEEN);
-        assert_eq!(w.wanted(&view(1, &[(1, WarpPhase::Entering)], &[1]), true, SEEN).len(), 1, "the entry sound");
-        assert!(w.wanted(&view(2, &[(1, WarpPhase::Leaving)], &[1]), true, SEEN).is_empty(), "the aborted entry: none");
+        w.wanted(&view(0, &[], &[1]), true);
+        assert_eq!(w.wanted(&view(1, &[(1, WarpPhase::Entering)], &[1]), true).len(), 1, "the entry sound");
+        assert!(w.wanted(&view(2, &[(1, WarpPhase::Leaving)], &[1]), true).is_empty(), "the aborted entry: none");
     }
 
     #[test]
     fn a_ramp_already_running_when_the_craft_first_comes_into_view_plays_none() {
         let mut w = WarpWatch::default();
-        assert!(w.wanted(&view(0, &[], &[2]), true, SEEN).is_empty());
+        assert!(w.wanted(&view(0, &[], &[2]), true).is_empty());
         // Craft 1 appears (it came into view) with its ramp already running.
-        assert!(w.wanted(&view(1, &[(1, WarpPhase::Entering)], &[1, 2]), true, SEEN).is_empty());
+        assert!(w.wanted(&view(1, &[(1, WarpPhase::Entering)], &[1, 2]), true).is_empty());
     }
 
     #[test]
-    fn a_craft_the_player_does_not_see_and_a_look_that_plays_none_make_no_sound() {
-        let mut w = WarpWatch::default();
-        w.wanted(&view(0, &[], &[1]), true, SEEN);
-        let unseen: &dyn Fn(EntityId, PlayerId) -> bool = &|_, _| false;
-        assert!(w.wanted(&view(1, &[(1, WarpPhase::Entering)], &[1]), true, unseen).is_empty());
+    fn a_look_that_plays_none_makes_no_sound() {
         // The phases are followed while none plays: leaving the quiet look does not make a late sound.
         let mut w = WarpWatch::default();
-        w.wanted(&view(0, &[], &[1]), false, SEEN);
-        assert!(w.wanted(&view(1, &[(1, WarpPhase::Entering)], &[1]), false, SEEN).is_empty());
-        assert!(w.wanted(&view(2, &[(1, WarpPhase::Entering)], &[1]), true, SEEN).is_empty(), "no new transition");
+        w.wanted(&view(0, &[], &[1]), false);
+        assert!(w.wanted(&view(1, &[(1, WarpPhase::Entering)], &[1]), false).is_empty());
+        assert!(w.wanted(&view(2, &[(1, WarpPhase::Entering)], &[1]), true).is_empty(), "no new transition");
     }
 
     #[test]

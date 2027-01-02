@@ -1,0 +1,5 @@
+file = "sound files"
+entry = "lookup.folders"
+status = "yes"
+note = "A sound is named bare and looked up in the sound folders in a fixed order."
+verified = { A1 = "data", A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

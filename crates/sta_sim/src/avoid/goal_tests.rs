@@ -446,6 +446,21 @@ fn a_craft_sent_onto_a_parked_one_has_arrived_when_it_touches_it() {
     }
 }
 
+/// A goal inside a parked craft is moved to its edge on a warp move as on a plain one.
+#[test]
+fn a_warp_goal_inside_a_parked_craft_is_displaced_too() {
+    for profile in DISPLACING {
+        let mut sim = sim(profile);
+        let m = put(&mut sim, "tq_cutter", p3(0, 0, 0));
+        let goal = p3(300, 0, 15);
+        put(&mut sim, "tq_cutter", p3(300, 0, 0));
+        sim.unit_mut(m).unwrap().target = Some(goal);
+        sim.scripted = crate::orders::Scripted::from_rows(vec![(m, crate::orders::Job::Warp)]).unwrap();
+        sim.displace_move_goals();
+        assert_ne!(target(&sim, m), Some(goal), "{profile:?}");
+    }
+}
+
 /// Whether the craft `m` rests by the rule after `idle` ticks without headway.
 fn rests(sim: &mut Sim, m: EntityId, idle: u64) -> bool {
     sim.watch_orders();
@@ -491,6 +506,8 @@ fn a_craft_with_more_to_do_does_not_rest_at_a_taken_goal() {
     };
     let scene = |parked: &str, change: &dyn Fn(&mut Sim, EntityId)| on(sta_content::MapDef::empty(), parked, change);
     assert!(scene("tq_cutter", &|_, _| {}), "a plain move");
+    let warp = |sim: &mut Sim, m| sim.scripted = crate::orders::Scripted::from_rows(vec![(m, crate::orders::Job::Warp)]).unwrap();
+    assert!(scene("tq_cutter", &warp), "a warp move");
     assert!(!scene("tq_ghost", &|_, _| {}), "a craft that holds nobody off");
     assert!(!scene("tq_cutter", &|sim, m| sim.movement.push_waypoint(m, p3(900, 0, 0))), "more legs");
     let job = |sim: &mut Sim, m| sim.scripted = crate::orders::Scripted::from_rows(vec![(m, crate::orders::Job::Guard { ward: m, offset: Vec3::ZERO })]).unwrap();

@@ -1,0 +1,5 @@
+file = "sound files"
+entry = "lookup.format_preference"
+status = "partial"
+note = "One name in two formats in one layer: STA64 takes OGG, then WAV, then MP3. The order of the original was not read."
+ignored = ["A1", "A2"]

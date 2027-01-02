@@ -1,10 +1,11 @@
 //! An Armada II family shot leaves from its weapon's usable node nearest the target; a planet
 //! across a node's line of fire makes that node unusable; a weapon with no usable node does not
-//! fire and keeps its reload (read from the executable, static). Armada I and Native keep the
-//! unit's centre.
+//! fire and keeps its reload (read from the executable, static). Armada I's choice is in
+//! `a1_fire_node_tests`; Native keeps the unit's centre.
 
 use super::*;
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+use crate::combat::fire_node::Asks;
 use crate::{Sim, WorldSource};
 use sta_content::{DefRef, Hardpoint, MapDef, Profile, UnitDef};
 use std::sync::Arc;
@@ -170,25 +171,24 @@ fn a_planet_on_the_line_stops_a_shot_that_needs_a_clear_node_and_no_other() {
         duel.planet(v3(0, 100));
         let sim = &duel.sim;
         let (u, t) = (sim.unit(duel.shooter).unwrap(), sim.unit(duel.target).unwrap());
-        let shot = choose(&duel.db, duel.db.unit(u.def).unwrap(), 0, u, t, &Planets::of(&duel.db, &sim.units), None);
+        let shot = choose(&duel.db, duel.db.unit(u.def).unwrap(), 0, u, t, Asks { planets: &Planets::of(&duel.db, &sim.units), skip: None, range: Fixed::from_int(1000) });
         let expected = match ShotOrigin::of(profile) {
             ShotOrigin::Centre => Some(Muzzle::Centre),
             ShotOrigin::ClearNode => None,
+            ShotOrigin::NodeInReach => Some(Muzzle::Node { index: 0, at: Vec3::ZERO }),
         };
         assert_eq!(shot, expected, "{profile:?}");
     }
 }
 
 #[test]
-fn armada_one_and_native_choose_no_node() {
-    for profile in [Profile::Sta1Classic, Profile::Native] {
-        let duel = duel(profile, vec![FAR, NEAR], true);
-        let sim = &duel.sim;
-        let (u, t) = (sim.unit(duel.shooter).unwrap(), sim.unit(duel.target).unwrap());
-        let def = duel.db.unit(u.def).unwrap();
-        let planets = crate::combat::fire_node::Planets::of(&duel.db, &sim.units);
-        assert_eq!(crate::combat::fire_node::choose(&duel.db, def, 0, u, t, &planets, None), Some(crate::combat::fire_node::Muzzle::Centre), "{profile:?}");
-    }
+fn native_chooses_no_node() {
+    let duel = duel(Profile::Native, vec![FAR, NEAR], true);
+    let sim = &duel.sim;
+    let (u, t) = (sim.unit(duel.shooter).unwrap(), sim.unit(duel.target).unwrap());
+    let planets = crate::combat::fire_node::Planets::of(&duel.db, &sim.units);
+    let asks = Asks { planets: &planets, skip: None, range: Fixed::from_int(1000) };
+    assert_eq!(crate::combat::fire_node::choose(&duel.db, duel.db.unit(u.def).unwrap(), 0, u, t, asks), Some(crate::combat::fire_node::Muzzle::Centre));
 }
 
 #[test]
@@ -229,10 +229,74 @@ fn a_hardpoint_shift_cannon_reuses_its_last_node_when_no_other_is_usable() {
     let (u, t) = (duel.sim.unit(duel.shooter).unwrap().clone(), duel.sim.unit(duel.target).unwrap().clone());
     let def = duel.db.unit(u.def).unwrap().clone();
     let db = Arc::clone(&duel.db);
-    let pick = |skip, planets: &crate::combat::fire_node::Planets| crate::combat::fire_node::choose(&db, &def, 0, &u, &t, planets, skip).and_then(|m| m.index());
+    let pick = |skip, planets: &crate::combat::fire_node::Planets| crate::combat::fire_node::choose(&db, &def, 0, &u, &t, Asks { planets, skip, range: Fixed::from_int(1000) }).and_then(|m| m.index());
     assert_eq!(pick(Some(1), &crate::combat::fire_node::Planets::of(&db, &duel.sim.units)), Some(0), "the last node is passed over");
     duel.planet(v3(30, 100)); // across the far node's line only
     assert_eq!(pick(Some(1), &crate::combat::fire_node::Planets::of(&db, &duel.sim.units)), Some(1), "no other usable node: the last one fires again");
+}
+
+/// An artillery round starts at the listed node nearest the point it is aimed at in the original games, planet or not,
+/// so it lands sooner than from the craft's centre; without a node the weapon does not fire. Native keeps the centre.
+#[test]
+fn an_artillery_round_leaves_from_the_node_nearest_its_point() {
+    let near = v3(0, 150);
+    for profile in Profile::ALL {
+        // `None`: nothing fired; else the ticks from the shot to its landing.
+        let flight = |nodes: Vec<Vec3>, at_unit: bool, planet: bool| -> Option<u64> {
+            let duel = duel(profile, nodes, true);
+            let mut shell = WeaponDef::new("bolt", "artillery", WeaponKind::Projectile);
+            shell.base.targets.location = Some(true);
+            (shell.range, shell.shot_speed, shell.refire) = (Fixed::from_int(1000), Fixed::from_int(300), 90);
+            shell.initial_shot_delay_modifier = Some(Fixed::ZERO);
+            shell.ground_ordnance = Some(sta_content::def::GroundOrdnance { explosion: "blast".into(), radius: Fixed::from_int(10), life: 180, blast: None });
+            let mut db = rebuild(&duel.db, shell);
+            if planet {
+                // Only a craft that can move takes the order at the point; the others fire at the enemy they pick,
+                // and a planet across that line holds the shot.
+                let mut builder = ContentDb::builder().profile(db.profile()).features(db.features().clone());
+                for def in db.units() {
+                    let mut def = def.clone();
+                    if def.odf == "ship" {
+                        def.movement.max_speed = Fixed::ONE;
+                    }
+                    builder = builder.unit(def);
+                }
+                for def in db.weapons() {
+                    builder = builder.weapon(def.clone());
+                }
+                db = Arc::new(builder.build().unwrap());
+            }
+            let mut duel = Duel { sim: duel_sim(&db), db, ..duel };
+            if planet {
+                duel.planet(v3(0, 170));
+            }
+            use crate::command::{Command, CommandKind, Order};
+            let units = vec![duel.shooter];
+            let order = if at_unit { Order::Attack { units, target: duel.target } } else { Order::AttackPoint { units, at: v3(0, 200) } };
+            let order = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(order) };
+            let mut fired = None;
+            for tick in 0..300 {
+                let events = duel.sim.step(if tick == 0 { std::slice::from_ref(&order) } else { &[] }).events;
+                if fired.is_none() && events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == duel.shooter)) {
+                    fired = Some(tick);
+                }
+                if let Some(at) = fired.filter(|_| events.iter().any(|e| matches!(e, SimEvent::GroundImpact { .. }))) {
+                    return Some(tick - at);
+                }
+            }
+            assert!(fired.is_none(), "{profile:?}: the round never landed");
+            None
+        };
+        let node = profile != Profile::Native;
+        for at_unit in [false, true] {
+            let (from_node, from_centre) = (flight(vec![FAR, near], at_unit, false), flight(vec![Vec3::ZERO], at_unit, false));
+            let saved = from_centre.unwrap() - from_node.unwrap();
+            // 150 of the 200 units at ten a tick.
+            assert_eq!(saved, if node { 15 } else { 0 }, "{profile:?}, at a unit: {at_unit}");
+        }
+        assert_eq!(flight(Vec::new(), false, false).is_none(), node, "{profile:?}: no node, no shot");
+        assert!(flight(vec![near], false, true).is_some(), "{profile:?}: a planet stops no fire at a point");
+    }
 }
 
 /// `db` with `weapon` in place of its weapon of the same name.

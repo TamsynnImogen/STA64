@@ -13,6 +13,7 @@ struct Stages(Vec<Entity>);
 struct Frozen(std::sync::Arc<sta_sim::WorldView>);
 
 impl sta_sim::WorldSource for Frozen {
+    sta_sim::stateless_source!();
     fn view(&self) -> std::sync::Arc<sta_sim::WorldView> {
         self.0.clone()
     }

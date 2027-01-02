@@ -170,6 +170,32 @@ fn a_looping_path_makes_goto_a_patrol_and_patrol_marks_the_path_for_everyone() {
     assert!(matches!(kinds(&mut rt).as_slice(), [CommandKind::ScriptOrder(Order::Patrol { .. })]));
 }
 
+/// A path the map marks as a loop is one from the start, for both games' calls, until the script
+/// sets another type.
+#[test]
+fn a_path_the_map_marks_as_a_loop_makes_goto_a_patrol() {
+    let s = scene();
+    let cfg = MissionConfig {
+        content: Some(s.db.clone()),
+        view: Some(s.view.clone()),
+        paths: ["Ring", "Way"].map(|label| (label.to_owned(), vec![[10.0, 0.0, 0.0], [20.0, 0.0, 0.0]])).to_vec(),
+        looped_paths: vec!["Ring".into()],
+        ..MissionConfig::default()
+    };
+    let mut rt = MissionRuntime::from_source_with("loop.lua", "", 3, cfg);
+    rt.eval::<()>(&format!("a = {}", s.ids[0].0)).unwrap();
+    for (call, patrols) in [
+        ("A2.Goto(a, 'Ring', false, 1)", true),
+        ("A1.Goto(a, 'Ring', 0)", true),
+        ("A2.Goto(a, 'Way', false, 1)", false),
+        ("A2.SetPathType('Ring', 0); A2.Goto(a, 'Ring', false, 1)", false),
+    ] {
+        rt.eval::<()>(call).unwrap();
+        let sent = kinds(&mut rt);
+        assert_eq!(sent.iter().any(|k| matches!(k.order(), Some(Order::Patrol { .. }))), patrols, "{call}: {sent:?}");
+    }
+}
+
 #[test]
 fn special_flags_follow_the_armada_one_model() {
     let mut s = scene();

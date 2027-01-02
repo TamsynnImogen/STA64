@@ -12,7 +12,7 @@
 //! - A Mine order without a node, and a stop while the freighter is mining, make it forget. Moves,
 //!   attacks and a Mine order aimed at a node do not. Docking does not set it.
 //! - It is used where the freighter chooses where to unload: when the station is still valid
-//!   (its own, alive, finished, takes the cargo at a rate above zero, and the hold is not empty)
+//!   (its own, alive, finished, not closed to freight, takes the cargo at a rate above zero, and the hold is not empty)
 //!   the freighter goes there whatever the nearest station is; when it is not, the freighter
 //!   forgets it and takes the nearest. An empty freighter with no node forgets it at once, so a
 //!   freighter without a node forgets it after unloading there, as does a computer player's
@@ -51,7 +51,7 @@ pub(super) enum Memory {
     Valid,
     /// It is still there but dying: the engine's liveness test fails before any other.
     Dying,
-    /// Alive, but it does not take the load (another owner, unfinished, no rate, empty hold).
+    /// Alive, but it does not take the load (another owner, unfinished, closed, no rate, empty hold).
     Invalid,
 }
 
@@ -114,13 +114,13 @@ impl Economy {
     }
 
     /// The remembered station of `id` at a use, for a load of `cargo` of `res`.
-    pub(super) fn memory(&self, db: &ContentDb, units: &Entities, id: EntityId, res: u8, cargo: Fixed, fallback: Fixed) -> Memory {
+    pub(super) fn memory(&self, db: &ContentDb, units: &Entities, id: EntityId, res: u8, cargo: Fixed, drop_offs: dock::DropOffs<'_>) -> Memory {
         let (Some(station), Some(miner)) = (self.remembered_of(id).and_then(|s| units.get(s)), units.get(id)) else {
             return Memory::None;
         };
         if station.flags.contains(UnitFlags::DYING) || station.hull[0] <= Fixed::ZERO {
             Memory::Dying
-        } else if cargo > Fixed::ZERO && dock::rate(db, station, miner, res, fallback).is_some() {
+        } else if cargo > Fixed::ZERO && drop_offs.takes(db, station, miner, res) {
             Memory::Valid
         } else {
             Memory::Invalid
@@ -129,9 +129,10 @@ impl Economy {
 
     /// Whether a freighter with no node and the load `m` heads for a station now (its mining step
     /// with no node). An invalid remembered station is forgotten.
-    pub(super) fn no_node_drop_off(&mut self, db: &ContentDb, units: &Entities, id: EntityId, m: &Miner, def: sta_core::ContentKey) -> bool {
+    pub(super) fn no_node_drop_off(&mut self, db: &ContentDb, units: &Entities, id: EntityId, m: &Miner, def: sta_core::ContentKey, closed: &[EntityId]) -> bool {
         let Some(cfg) = cfg_of(db, def) else { return false };
-        let memory = self.memory(db, units, id, m.res, m.cargo, cfg.unload);
+        let drop_offs = dock::DropOffs { fallback: cfg.unload, closed };
+        let memory = self.memory(db, units, id, m.res, m.cargo, drop_offs);
         if memory == Memory::Invalid {
             self.forget_station(id);
         }
@@ -141,14 +142,14 @@ impl Economy {
         let loaded_full = full(capacity_for(db, def, m.res, cfg.capacity), m.cargo);
         if !FreighterRules::of(db.profile()).keeps_load_without_node {
             // Stock, Fleet Operations 3.x and Evolution: the remembered station, else the nearest.
-            memory == Memory::Valid || self.has_drop_off(db, units, id, m.res, cfg.unload)
+            memory == Memory::Valid || self.has_drop_off(db, units, id, m.res, drop_offs)
         } else {
             // Roots: the remembered one whatever the load; a dying one, or the nearest after an
             // invalid one, only with a full hold; none remembered, no search at all.
             match memory {
                 Memory::Valid => true,
                 Memory::Dying => loaded_full,
-                Memory::Invalid => loaded_full && self.has_drop_off(db, units, id, m.res, cfg.unload),
+                Memory::Invalid => loaded_full && self.has_drop_off(db, units, id, m.res, drop_offs),
                 Memory::None => false,
             }
         }

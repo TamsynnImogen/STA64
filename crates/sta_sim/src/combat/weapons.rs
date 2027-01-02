@@ -77,6 +77,7 @@ use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
 mod arcs;
 mod beams;
 mod fire;
+pub(crate) use fire::PulseShot;
 mod pick;
 mod probes;
 mod reach;
@@ -91,11 +92,12 @@ pub use arcs::{facing, in_arc, in_cone, in_hull_cone, in_pitched_cone};
 pub use beams::{BEAM_BREAK_RANGE_FACTOR, lands_at_end};
 pub(crate) use arcs::shield_facing;
 pub(crate) use beams::Beam;
+use pick::guns_reach;
 pub(super) use probes::random_point;
 pub(crate) use reach::{flat, in_fire_reach, in_radii_reach, sphere_gap, squared_3d, within_3d};
 pub use reload::WeaponWait;
-pub(crate) use reload::{CannonProgress, first_reload, reload_delay, shot_reload};
-pub(crate) use save::{CannonProgressRec, HitLocationsRec, LastTargets, ShiftNodesRec, WeaponsRec};
+pub(crate) use reload::{BankMount, CannonProgress, first_reload, reload_delay, shot_reload};
+pub(crate) use save::{BanksRec, CannonProgressRec, HitLocationsRec, LastTargets, ShiftNodesRec, WeaponsRec};
 pub(super) use arcs::ArcGate;
 pub(super) use reload::draw;
 #[cfg(test)]
@@ -124,6 +126,12 @@ pub(crate) fn fires_ordnance(w: &sta_content::WeaponDef) -> bool {
 
 pub(crate) fn regular_artillery(weapon: &sta_content::WeaponDef) -> bool {
     weapon.ground_ordnance.is_some() && !weapon.fleet_policy.terrain_only && attacks_units(weapon)
+}
+
+/// May an attack order name `target` at all: an object with a hull that is not dying and not a station under
+/// construction, which is no target in the originals until it is finished (read from the executables, static).
+pub(crate) fn attackable(target: &Entity) -> bool {
+    target.hull[1] > Fixed::ZERO && !target.flags.contains(UnitFlags::DYING) && !target.is_unfinished()
 }
 
 /// Does `id` take an `Attack` order on `target` from `player` (any unit, for
@@ -237,7 +245,11 @@ pub struct Weapons {
     /// its next shot passes over unless no other node is usable (`fire_node`). A mount whose
     /// weapon is now another (gained in play, replaced) has its entry dropped before it fires.
     shift_nodes: BTreeMap<(EntityId, u8), (ContentKey, u16)>,
+    /// The mounts of cannons that bank shots ([`BankMount`]).
+    banks: BTreeMap<(EntityId, u8), BankMount>,
     shots: Vec<Shot>,
+    /// The shots of bio pulses to fire in this tick's step; empty between ticks.
+    pulse_shots: Vec<PulseShot>,
     /// Beams whose life has not ended (`beam_damage_at_end`), in the order they fired.
     beams: Vec<Beam>,
     next_shot: u32,
@@ -305,6 +317,7 @@ impl Weapons {
         self.turret_angles.retain(|&(unit, _), _| unit != id);
         self.cannon_cycles.retain(|&(shooter, _), _| shooter != id);
         self.shift_nodes.retain(|&(shooter, _), _| shooter != id);
+        self.banks.retain(|&(shooter, _), _| shooter != id);
         self.cannon_history.retain(|&(shooter, _), targets| {
             targets.retain(|&target| target != id);
             shooter != id && !targets.is_empty()
@@ -342,10 +355,16 @@ impl Weapons {
         self.attack.insert(unit, target);
     }
 
-    pub(crate) fn retarget_replacement_shots(&mut self, old: EntityId, new: EntityId) {
+    /// The shots and beams on their way to `old` go on to `new`. A shot that rolled its hit location picks its node
+    /// again, on the new unit's own list: the one nearest where the shot is.
+    pub(crate) fn retarget_replacement_shots(&mut self, db: &ContentDb, units: &Entities, old: EntityId, new: EntityId) {
+        let unit = units.get(new);
+        let class = unit.and_then(|unit| db.unit(unit.def));
         for shot in &mut self.shots {
             if shot.target == old {
                 shot.target = new;
+                shot.aim_node = shot.location.zip(unit.zip(class))
+                    .and_then(|(location, (unit, class))| super::casualty::aim_node(class, location, unit, shot.pos));
             }
         }
         self.beams.retain(|b| b.target != old || b.a1_aim.is_none());
@@ -356,7 +375,7 @@ impl Weapons {
         }
     }
 
-    pub(crate) fn promote_attacker(&mut self, old: EntityId, new: EntityId, keep_attack: bool) {
+    pub(crate) fn promote_attacker(&mut self, db: &ContentDb, units: &Entities, old: EntityId, new: EntityId, keep_attack: bool) {
         let attack = self.attack.remove(old);
         for (_, target) in self.attack.iter_mut() {
             if *target == old { *target = new; }
@@ -364,7 +383,7 @@ impl Weapons {
         if keep_attack && let Some(target) = attack.filter(|&target| target != old) {
             self.attack.insert(new, target);
         }
-        self.retarget_replacement_shots(old, new);
+        self.retarget_replacement_shots(db, units, old, new);
         for shot in &mut self.shots {
             if shot.shooter == old { shot.shooter = new; }
         }
@@ -399,9 +418,11 @@ impl Weapons {
             cannon_cycles: _,
             cannon_history: _,
             shift_nodes: _,
+            banks: _,
             beams: _,
             legacy_damage_through: _,
             // Set anew by every tick before it reads them.
+            pulse_shots: _,
             held: _,
             quiet: _,
             unordered: _,
@@ -545,6 +566,12 @@ impl Weapons {
         self.shots.len()
     }
 
+    /// Whether a projectile in flight is aimed at `target`.
+    #[cfg(test)]
+    pub(crate) fn flies_at(&self, target: EntityId) -> bool {
+        self.shots.iter().any(|shot| shot.target == target)
+    }
+
     /// An `Order::Special` (SIM-34, SIM-35): `slot` counts the unit's
     /// specials in hardpoint order. A point-defence slot is toggled here; any
     /// other goes to `specials`. Neither waits for the weapon's shot timer: a
@@ -576,10 +603,9 @@ impl Weapons {
             any |= match kind {
                 specials::SpecialKind::PointDefence => {
                     specials.ensure_pool(id, def);
-                    // Armada II family: from a full cloak only a `cloakEnable` weapon may be
-                    // switched on, unless a cloak enhancer covers the craft (read from the
-                    // executable, static).
-                    let barred = db.profile().is_armada2() && !self.pd.is_on(id, i)
+                    // Where it asks the gate, only a `cloakEnable` one goes on from a full cloak, unless a
+                    // cloak enhancer covers the craft.
+                    let barred = specials::cloak_rules::UnderCloak::of(db.profile()).point_defence_asks_the_gate && !self.pd.is_on(id, i)
                         && !specials::cloak_lets_special(u.flags, w, || specials.cloak_gate_open_to_orders(db, u));
                     let took = !barred && self.pd.toggle(db, specials, id, def, i);
                     if took {
@@ -640,7 +666,7 @@ impl Weapons {
     /// Apply an `Attack` order: every listed unit of `player` (any, for
     /// scripts and the bench) that [`can_attack`] is set on `target`; the
     /// others keep what they were doing. False when
-    /// the target is not a valid one or no unit took the order.
+    /// the target is not a valid one ([`attackable`]) or no unit took the order.
     pub(crate) fn order_attack(
         &mut self,
         db: &ContentDb,
@@ -649,7 +675,7 @@ impl Weapons {
         ids: &[EntityId],
         target: EntityId,
     ) -> bool {
-        if !units.get(target).is_some_and(|t| t.hull[1] > Fixed::ZERO && !t.flags.contains(UnitFlags::DYING)) {
+        if !units.get(target).is_some_and(attackable) {
             return false;
         }
         let mut any = false;

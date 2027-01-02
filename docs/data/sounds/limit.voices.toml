@@ -1,0 +1,4 @@
+file = "sound files"
+entry = "limit.voices"
+status = "partial"
+note = "Limit on sounds started at once: STA64 has its own caps per name and in all; the limit of the originals was not read."

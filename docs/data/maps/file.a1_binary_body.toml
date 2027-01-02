@@ -1,0 +1,6 @@
+file = ".bzn"
+entry = "file.a1_binary_body"
+status = "yes"
+note = "Armada I body: its own record order, read strictly by position (sta_bzn a1)."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "data" }

@@ -1,0 +1,5 @@
+file = "objectives"
+entry = "objectives.completion"
+status = { A1 = "yes", A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "partial" }
+note = "A script loads a new file or marks goals done; how completed goals look was not compared for the Armada II line."
+verified = { A1 = "data" }

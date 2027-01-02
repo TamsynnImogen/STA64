@@ -1,0 +1,6 @@
+file = "Input.map"
+entry = "toggle_fullscreen"
+status = "no"
+note = "Switches between window and full screen. STA64 has this in its options only."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

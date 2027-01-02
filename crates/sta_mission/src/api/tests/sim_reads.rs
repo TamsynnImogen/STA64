@@ -83,9 +83,9 @@ fn hide_reads_the_sim_flag_whoever_set_it() {
 fn wormhole_fields_read_the_gate_the_sim_keeps() {
     let mut s = scene(|v, [_, a, b, lone, ..]| {
         v.script_reads.gates = vec![
-            GateLinkRow { id: a, partner: Some(b), owner: Some(PlayerId(2)), delete_on_transport: true, expire_on_close: false },
-            GateLinkRow { id: b, partner: Some(a), owner: None, delete_on_transport: false, expire_on_close: true },
-            GateLinkRow { id: lone, partner: None, owner: None, delete_on_transport: false, expire_on_close: false },
+            GateLinkRow { id: a, partner: Some(b), exit: true, owner: Some(PlayerId(2)), delete_on_transport: true, expire_on_close: false },
+            GateLinkRow { id: b, partner: Some(a), exit: true, owner: None, delete_on_transport: false, expire_on_close: true },
+            GateLinkRow { id: lone, partner: None, exit: false, owner: None, delete_on_transport: false, expire_on_close: false },
         ];
     });
     let [_, a, b, lone, ..] = s.ids;

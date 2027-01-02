@@ -9,8 +9,10 @@
 //! What is implemented here, and its grade:
 //! - A second camera pair renders the scene into [`ActionView::image`]; the HUD shows it inside
 //!   `cinematicDisplayArea` (`ui::hud::stock::a1::action`). The pair is a sky camera (the sky is a
-//!   direction-only picture, so it sits at the main camera's place with the action camera's
-//!   orientation) and a scene camera. Neither is the map's [`crate::shared::camera::MainCamera`].
+//!   direction-only picture, kept centred on the map camera, so this camera sits at that place with the action
+//!   camera's orientation) and a scene camera. What is behind the scene but stands in the world (the star shell,
+//!   the background objects) is drawn from the scene camera's place, by the ground camera below. None of them is
+//!   the map's [`crate::shared::camera::MainCamera`].
 //! - What the window shows (a player of the originals says: the original games choose it this way;
 //!   **stated by a player of the originals, not measured**): a fight the local player's ships are
 //!   in, else a local construction ship that is building, else the local player's idle ships one
@@ -25,18 +27,22 @@
 //!   **not measured** either, and so is how the original moves the camera.
 //! - **Armada II's window does not use these rules** (they were taken for Armada I's): with content of the Armada II
 //!   family (Armada II, Fleet Operations, Roots) its subject choice and framing are the shot director's ([`a2`],
-//!   `render::shot_director`, read from the executable, static, nothing measured). Everything else here (the camera pair, the picture, the layers, the gates) is shared.
+//!   `render::shot_director`, read from the executable, static, nothing measured). Everything else here (the camera pair, the picture, the layers, the gates) is shared,
+//!   but for the scene camera's clip planes ([`window_projection`]).
 //! - Selection rings, hull and shield bars (the [`Overlay`] pieces), the strategic view's height bars (gizmos)
 //!   and the map grid (`render::map_grid`) are on [`OVERLAY_LAYER`], which only the main camera draws: seen in
 //!   one frame that the original's window has none of them.
 //! - Not drawn in the window: nebulae (their march belongs to the main camera) and, while the
 //!   main view shows a ship as a symbol (zoomed far out), its model, because the model is hidden
-//!   by that handoff for every camera. Billboarded effects face the main camera. All **not
-//!   measured** against the original.
+//!   by that handoff for every camera. Both **not measured** against the original.
+//! - What faces the camera faces the window's camera in the window (`render::sprites::facing`): the sprite
+//!   nodes' boards (a stock nebula's puffs, lights, glows), the fireballs' boards and the stock shots. Still turned
+//!   to the map camera: particles, the Refit look's quad effects, and a sprite node while it fades (see the TODO
+//!   file). A stock nebula's puffs keep the fade the map camera's eye gives them.
 //! - The fog and shroud layers ([`GROUND_LAYER`]) are drawn under the scene, as in the map view
 //!   (#1145). The window keeps showing them as it did before that change, by a ground camera of its
 //!   own at the scene camera's place (the sky camera sits at the map camera's, so it must not draw
-//!   them). What the original's window does with the shroud and fog is **not established**; this
+//!   them; the same camera draws [`BACKDROP_LAYER`]). What the original's window does with the shroud and fog is **not established**; this
 //!   keeps today's picture (grade: not measured).
 
 pub mod a2;
@@ -49,7 +55,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
 use sta_sim::EntityId;
 
-use crate::shared::camera::BackgroundCamera;
+use crate::shared::camera::{BACKDROP_LAYER, BackgroundCamera};
 use crate::shared::match_markers::MatchEntity;
 use crate::clock::AnimClock;
 use crate::render::overlays::Overlay;
@@ -198,8 +204,9 @@ pub fn picture_size(size: Vec2) -> UVec2 {
 #[derive(Component)]
 pub struct ActionSky;
 
-/// The action view's camera for [`GROUND_LAYER`]: placed and switched like [`ActionCamera`] (it has that
-/// marker too), drawn between the sky and the scene.
+/// The action view's camera for what lies under the scene and stands in the world ([`BACKDROP_LAYER`] and
+/// [`GROUND_LAYER`]): placed and switched like [`ActionCamera`] (it has that marker too), drawn between the sky
+/// and the scene.
 #[derive(Component)]
 pub struct ActionGround;
 
@@ -210,6 +217,14 @@ pub struct ActionBench {
     pub size: Vec2,
     pub sky: bool,
     pub scene: bool,
+    /// With no subject, the window frames the ground point the map camera looks at as it frames a unit of this
+    /// selection radius.
+    pub radius: f32,
+}
+
+impl ActionBench {
+    /// The radius of the performance runs.
+    pub const RADIUS: f32 = 30.0;
 }
 
 pub struct ActionCameraPlugin;
@@ -351,6 +366,15 @@ fn subject(candidates: Res<ActionCandidates>, entities: Option<Res<SimEntities>>
     }
 }
 
+/// The projection of the window's scene camera under the shot director: `base` with the far plane the engine sets on the
+/// window's camera and the near plane of `ART_CFG.h`, when it has one (read from the executable, static). The sky and the
+/// fog layers keep `base`: the window's own cameras draw them apart.
+fn window_projection(base: &Projection, far: f32, near: Option<f32>) -> Projection {
+    let Projection::Perspective(base) = base else { return base.clone() };
+    let near = near.unwrap_or(base.near);
+    Projection::Perspective(PerspectiveProjection { far, near, near_clip_plane: Vec4::new(0.0, 0.0, -1.0, -near), ..base.clone() })
+}
+
 /// Keep the camera pair while the match runs, switched on only while the HUD shows the picture, and aim it at the subject.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn sync_cameras(
@@ -367,7 +391,7 @@ fn sync_cameras(
     bench: Option<Res<ActionBench>>,
     menu: Option<Res<crate::shared::run::InGameMenu>>,
     movie: Option<Res<crate::shared::run::PanelMovie>>,
-    (content, a2_state): (Option<Res<ContentRes>>, Option<Res<a2::A2State>>),
+    (content, a2_state, limits): (Option<Res<ContentRes>>, Option<Res<a2::A2State>>, Option<Res<crate::render::cull::CullParams>>),
 ) {
     // Only while the picture can be seen: a hidden match UI (loading, a cineractive) costs no passes.
     // Not drawn while the in-game menu is over it or a mission clip plays in the panel: nobody sees it.
@@ -405,8 +429,8 @@ fn sync_cameras(
     let target = subject.0.and_then(|id| entities.as_ref()?.0.get(&id)).and_then(|&e| bodies.get(e).ok());
     // Armada II family: the shot director's pose (none until it has a shot: the camera keeps its last one);
     // otherwise the Armada I window's fixed oblique frame.
-    let a2_on = content.is_some_and(|c| rules::runs_the_shot_director(c.0.profile()));
-    let mut pose = if a2_on {
+    let director = content.and_then(|c| rules::shot_director(c.0.profile()));
+    let mut pose = if director.is_some() {
         a2_state.and_then(|s| s.pose)
     } else {
         target.map(|(gt, radius)| frame(gt.translation(), radius.map_or(20.0, |r| r.0)))
@@ -415,7 +439,7 @@ fn sync_cameras(
         // Measurement only: look at the ground point the map camera looks at.
         let f = main_tf.forward().as_vec3();
         if f.y < -0.01 {
-            pose = Some(frame(main_tf.translation() + f * (-main_tf.translation().y / f.y), 30.0));
+            pose = Some(frame(main_tf.translation() + f * (-main_tf.translation().y / f.y), bench.as_ref().map_or(ActionBench::RADIUS, |b| b.radius)));
         }
     }
     if scene.is_empty() {
@@ -423,6 +447,8 @@ fn sync_cameras(
             Projection::Perspective(p) => Projection::Perspective(PerspectiveProjection { fov: FOV, ..p.clone() }),
             other => other.clone(),
         };
+        let near = limits.and_then(|l| l.cinematic_near);
+        let scene_projection = director.map_or_else(|| projection.clone(), |rules| window_projection(&projection, rules.far_plane, near));
         let eye = pose.unwrap_or_else(|| Transform::from_translation(main_tf.translation()));
         commands.spawn((
             MatchEntity,
@@ -435,11 +461,12 @@ fn sync_cameras(
             bevy::core_pipeline::tonemapping::DebandDither::Disabled,
             Camera { order: -8, clear_color: ClearColorConfig::None, ..default() },
             RenderTarget::from(view.image.clone()),
-            projection.clone(),
+            scene_projection,
             eye,
             GlobalTransform::from(eye),
         ));
-        // The fog and shroud layers, under the scene, from the scene camera's own place.
+        // The stars, the background objects and the fog and shroud layers, under the scene, from the scene
+        // camera's own place.
         commands.spawn((
             MatchEntity,
             ActionCamera,
@@ -449,7 +476,7 @@ fn sync_cameras(
             bevy::core_pipeline::tonemapping::DebandDither::Disabled,
             Camera { order: -9, clear_color: ClearColorConfig::None, ..default() },
             RenderTarget::from(view.image.clone()),
-            RenderLayers::layer(GROUND_LAYER),
+            RenderLayers::from_layers(&[BACKDROP_LAYER, GROUND_LAYER]),
             projection.clone(),
             eye,
             GlobalTransform::from(eye),
@@ -477,7 +504,7 @@ fn sync_cameras(
             *t = pose;
             *g = GlobalTransform::from(pose);
         }
-        // The sky is a direction-only picture drawn from the map camera's place.
+        // The sky is a direction-only picture centred on the map camera, so it is drawn from that place.
         for (mut t, mut g, _) in &mut sky {
             *t = Transform { translation: main_tf.translation(), ..pose };
             *g = GlobalTransform::from(*t);
@@ -620,7 +647,7 @@ mod tests {
         cams.sort_by_key(|c| c.0);
         assert_eq!(cams.iter().map(|c| c.0).collect::<Vec<_>>(), [-10, -9, -8]);
         assert_eq!((cams[0].2, cams[0].1.clone()), (true, Some(RenderLayers::layer(crate::shared::camera::BACKGROUND_LAYER))), "the sky camera draws the background layer only");
-        assert_eq!((cams[1].3, cams[1].1.clone()), (true, Some(RenderLayers::layer(GROUND_LAYER))), "the ground camera draws the fog and shroud layers only (no grid)");
+        assert_eq!((cams[1].3, cams[1].1.clone()), (true, Some(RenderLayers::from_layers(&[BACKDROP_LAYER, GROUND_LAYER]))), "the ground camera draws the backdrop and the fog and shroud layers (no grid)");
         assert_eq!(cams[2].1, None, "the scene camera draws the default layer: never the ground layers");
         app.insert_resource(PanelMovie(true));
         app.update();
@@ -628,6 +655,39 @@ mod tests {
         app.insert_resource(PanelMovie(false));
         app.update();
         assert_eq!(active(&mut app), [true, true, true], "the clip is over: the picture runs again");
+    }
+
+    /// Armada II's window sees no farther than the engine's far plane for it, whatever the map camera sees; its sky and
+    /// ground cameras, and the whole of Armada I's window, keep the map camera's planes.
+    #[test]
+    fn the_shot_directors_scene_camera_has_the_windows_own_clip_planes() {
+        use crate::render::cull::CullParams;
+        use sta_content::{ContentBuilder, Profile};
+        let far = crate::shared::camera::SCENE_FAR;
+        for (profile, want) in [(Profile::Sta2Classic, (10.0, 1000.0)), (Profile::Fo4, (10.0, 1000.0)), (Profile::Sta1Classic, (1.0, far))] {
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins)
+                .init_resource::<Assets<Image>>()
+                .init_resource::<ActionSubject>()
+                .insert_resource(CullParams { cinematic_near: Some(10.0), ..Default::default() })
+                .insert_resource(ContentRes(std::sync::Arc::new(ContentBuilder::default().profile(profile).build().unwrap())))
+                .insert_resource(ActionView { image: Handle::default() })
+                .add_systems(Update, sync_cameras);
+            let map = Projection::Perspective(PerspectiveProjection { near: 1.0, far, ..default() });
+            app.world_mut().spawn((Camera3d::default(), Transform::default(), GlobalTransform::default(), map));
+            app.world_mut().spawn((ActionPicture, ComputedNode { size: Vec2::new(200.0, 100.0), ..default() }, InheritedVisibility::VISIBLE));
+            app.update();
+            let mut cams = app.world_mut().query_filtered::<(&Camera, &Projection), Or<(With<ActionCamera>, With<ActionSky>)>>();
+            let mut planes: Vec<(isize, (f32, f32))> = cams
+                .iter(app.world())
+                .map(|(c, p)| match p {
+                    Projection::Perspective(p) => (c.order, (p.near, p.far)),
+                    _ => panic!("a perspective camera"),
+                })
+                .collect();
+            planes.sort_by_key(|p| p.0);
+            assert_eq!(planes, vec![(-10, (1.0, far)), (-9, (1.0, far)), (-8, want)], "{profile:?}");
+        }
     }
 
     #[test]

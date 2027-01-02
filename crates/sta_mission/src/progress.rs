@@ -42,7 +42,7 @@ pub struct ProgressProbe {
     pub problems: Vec<(String, String, f64, String)>,
     pub missing: Vec<(String, u32)>,
     pub failed: Vec<(String, u32)>,
-    /// Calls answered 0 because a handle was negative (no object).
+    /// Calls answered 0 because a handle was negative or nil (no object).
     pub invalid: Vec<(String, u32)>,
     /// `GetHandle` labels that named no object (answered 0), and how many `GetHandle` calls resolved.
     pub unresolved: Vec<String>,

@@ -29,6 +29,9 @@
 //!    `info.ini`) selects [`Profile::Fo3`] (CON-44, D5); the Roots install's
 //!    own file says 4.0.0 and selects nothing by itself; it only identifies a
 //!    Roots host for step 1.
+//!    An early 3.0/3.1 host without either base INI can identify itself by matching
+//!    release and credits titles before the generic layout heuristics.
+//!
 //! 5. **Fleet Operations heuristics.** Any layer whose `info.ini` `Name`
 //!    contains `fleet op`/`fleetop`/`fo4`/`fo 4`, including `Data`; a non-Data
 //!    layer's folder name with that signature; or the existing
@@ -365,13 +368,12 @@ impl Profile {
             //   shield's hold and the engines-off coast. FO's own `unibeam` and
             //   `unitorpedo` classes keep the stock beam and missile routines; STA64 flies
             //   `unitorpedo` by the torpedo flight and lands `unibeam` at the end of its life.
-            // - `pd_energy` stays off (not implemented yet): the stock laser's routine is unchanged, but
-            //   the 3.x data's PD weapons are mostly the hook's own ordnance-defence class,
-            //   which `sta_sim` would then run through the stock toggle; its own path is for
-            //   FO 4 and Roots only.
+            // - `pd_energy`: the stock laser's routine is unchanged, and the hook's own
+            //   ordnance-defence class is the one of FO 4 (read from the hooks, static).
             Profile::Fo3 => Features {
                 turrets: true,
                 point_defense_cycles: true,
+                pd_energy: true,
                 weapon_shot_timing: true,
                 start_fire_hold: true,
                 crew_loss_on_hit: true,
@@ -578,6 +580,10 @@ impl Profile {
         {
             return (Profile::Fo3, DetectStep::PackagesIni, Some(p), format!("[FleetOps] Version = {v}"));
         }
+        if let Some((file, version)) = host_data.and_then(early_fo3_host) {
+            return (Profile::Fo3, DetectStep::HostReleaseTitle, Some(file),
+                format!("host release title {version} and Fleet Operations title in Data/Credits.txt"));
+        }
         // Fleet Operations heuristics, then stock Armada II or Native.
         let mut has_data = false;
         for (l, info) in layers.iter().zip(infos) {
@@ -629,6 +635,8 @@ pub enum DetectStep {
     HostBaseInfo,
     /// `[FleetOps] Version=3.x` in the host `Data/packages.ini`.
     PackagesIni,
+    /// Matching early Fleet Operations release and base credits titles.
+    HostReleaseTitle,
     /// The existing layout, name and folder heuristics, and the fallbacks.
     Heuristic,
 }
@@ -669,6 +677,43 @@ impl std::fmt::Display for Detection {
 fn read_fleetops_version(data: &Path) -> Option<String> {
     let ini = read_ini_named(data, "packages.ini")?;
     ini.get("fleetops", "version").filter(|v| v.starts_with(|c: char| c.is_ascii_digit())).map(str::to_owned)
+}
+
+/// The early retail releases have neither host INI. Read only the headers:
+/// later references to a game in release notes and acknowledgements are common.
+fn early_fo3_host(data: &Path) -> Option<(PathBuf, String)> {
+    use std::io::Read;
+    fn header(path: &Path) -> Option<String> {
+        if !path.is_file() {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::open(path).ok()?.take(1024).read_to_end(&mut bytes).ok()?;
+        Some(crate::strings::decode_text(&bytes))
+    }
+
+    let root = data.parent()?;
+    if find_ci(data, "packages.ini").is_some() || find_ci(data, "info.ini").is_some()
+        || host_explicit_profile(data).is_some() || has_child(root, "mmm_loader.dll", false)
+    {
+        return None;
+    }
+    let file = find_ci(root, "FOreadme.txt")?;
+    let readme = header(&file)?;
+    let title = readme.trim_start_matches('\u{feff}').lines().map(str::trim)
+        .find(|line| !line.is_empty() && !line.bytes().all(|b| b == b'_'))?;
+    let version = title.strip_prefix("Fleet Operations Version ")?.split_once(" - ")?.0;
+    let mut numbers = version.split('.');
+    if numbers.next() != Some("3") || !matches!(numbers.next(), Some("0" | "1"))
+        || numbers.next().is_some_and(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()))
+        || numbers.next().is_some()
+    {
+        return None;
+    }
+    let credits = header(&find_ci(data, "Credits.txt")?)?;
+    let game = credits.trim_start_matches('\u{feff}').lines().map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with('@'))?;
+    game.eq_ignore_ascii_case("Fleet Operations").then(|| (file, version.to_owned()))
 }
 
 /// The major number of a `[FleetOps] Version=` text (`3.2.7` gives 3).
@@ -835,7 +880,20 @@ pub fn mount_install(root: &Path, active_mod: Option<&str>) -> Result<(Vfs, Prof
     if profile == Profile::Fo4 {
         vfs.mount_roots_app_copies()?;
     }
+    vfs.set_picture_search(picture_search(profile));
     Ok((vfs, profile))
+}
+
+/// Whose rules find a picture's files in a mount of `profile` ([`sta_vfs::PictureSearch`]). Fleet Operations 4
+/// and Roots share the file system of their hooks, and Fleet Operations 3's has the same order (read from the
+/// hooks, static; measured in Roots and Fleet Operations 4).
+pub fn picture_search(profile: Profile) -> sta_vfs::PictureSearch {
+    match profile {
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => sta_vfs::PictureSearch::FleetOperations,
+        Profile::Sta2Classic => sta_vfs::PictureSearch::ArmadaTwo,
+        Profile::Sta1Classic => sta_vfs::PictureSearch::ArmadaOne,
+        Profile::Native => sta_vfs::PictureSearch::Own,
+    }
 }
 
 fn looks_like_fo(s: &str) -> bool {
@@ -1175,6 +1233,25 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// The profile decides which of two files of one name a mount shows: the Fleet Operations family asks every
+    /// layer for the DDS before the TGA, Armada II takes the nearest layer.
+    #[test]
+    fn the_mount_asks_for_pictures_as_the_profiles_engine_does() {
+        let shown = |version: u32| {
+            let game = Tmp::new();
+            game.file("Data/Textures/hull.dds", "x").file("Data/Mods/M/Textures/hull.tga", "x");
+            game.file("Data/Mods/M/info.ini", &format!("[Mod]\nAssetVersion={version}\n"));
+            let (vfs, profile) = mount_install(&game.0, Some("M")).unwrap();
+            (profile, sta_assets::find_texture(&vfs, "hull").unwrap().0)
+        };
+        assert_eq!(shown(40000), (Profile::FleetOps4, "textures/hull.dds".to_owned()));
+        assert_eq!(shown(30207), (Profile::Fo3, "textures/hull.dds".to_owned()));
+        assert_eq!(shown(20101), (Profile::Sta2Classic, "textures/hull.tga".to_owned()));
+        assert_eq!(shown(60000), (Profile::Native, "textures/hull.tga".to_owned()));
+        assert_eq!(picture_search(Profile::Fo4), sta_vfs::PictureSearch::FleetOperations);
+        assert_eq!(picture_search(Profile::Sta1Classic), sta_vfs::PictureSearch::ArmadaOne);
     }
 
     fn on(f: &Features) -> Vec<&'static str> {
@@ -1518,6 +1595,7 @@ mod tests {
                 "turrets",
                 "extra_resources",
                 "multi_yard_builds",
+                "pd_energy",
                 "weapon_shot_timing",
                 "start_fire_hold",
                 "crew_loss_on_hit",
@@ -1546,7 +1624,7 @@ mod tests {
         );
         let f = Profile::Fo3.features();
         assert!(!f.weapon_cloak_fire, "no original asks `cloakEnable` for regular fire");
-        assert!(!f.weapon_damage_controls && !f.pd_energy && !f.pd_debt_timer && !f.pay_on_queue, "no Roots rule is assumed for 3.2.7");
+        assert!(!f.weapon_damage_controls && !f.pd_debt_timer && !f.pay_on_queue, "no Roots rule is assumed for 3.2.7");
         assert_eq!(Profile::from_name("FO 3.2.7"), None, "only the listed names parse");
         assert_eq!([Profile::from_name("fo3"), Profile::from_name("FO327"), Profile::from_name("fleetops-3")], [Some(Profile::Fo3); 3]);
     }

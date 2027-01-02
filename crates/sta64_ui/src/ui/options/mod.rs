@@ -10,8 +10,8 @@ use bevy::window::PrimaryWindow;
 use crate::app::{AppState, GameSet};
 use crate::shared::settings::{SettingKey, Settings, WindowSize};
 use crate::ui::graphics::GraphicsEdited;
-use crate::shared::i18n::tr;
-use crate::ui::theme::{CheckboxChanged, DropdownChanged, SliderChanged, Theme, ToggleChanged, label, slider_focusable, tab_bar, tab_panel};
+use crate::shared::i18n::{tr, trf};
+use crate::ui::theme::{CheckboxChanged, DropdownChanged, SliderChanged, Theme, ToggleChanged, dropdown, label, slider_focusable, tab_bar, tab_panel};
 
 pub mod controls;
 pub mod graphics;
@@ -70,6 +70,10 @@ pub struct RenderScaleSelect;
 #[derive(Component, Debug, Clone, Copy)]
 pub struct HudFitSelect;
 
+/// The Game page's choice of the level the next campaign mission starts on.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct CampaignLevelSelect;
+
 /// Windowed mode is the inverse of the stored fullscreen preference.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct WindowedMode;
@@ -82,6 +86,33 @@ const SOUND_SLIDERS: [(&str, SettingKey); 4] = [
 ];
 
 const GAME_SLIDER: (&str, SettingKey) = ("Scroll speed", SettingKey::ScrollSpeed);
+
+/// STA64's own check box: the movies a game plays when it starts. The originals have a command-line argument for it.
+pub fn intro_switch<'a>(t: &'a Theme, s: &Settings) -> impl Bundle + use<'a> {
+    (crate::ui::theme::checkbox(t, &tr("Play the intro movies"), s.intro), SettingToggle(SettingKey::Intro))
+}
+
+/// The level a campaign mission starts on, one of `profile`'s; a stored level the game does not have shows as its
+/// highest. Only the front end's Game pages have it: a running mission keeps its level.
+pub fn campaign_level<'a>(t: &'a Theme, s: &Settings, profile: sta_content::Profile, width: f32) -> impl Bundle + use<'a> {
+    use sta_content::Difficulty;
+    let offered = Difficulty::offered(profile);
+    let names: Vec<String> = offered
+        .iter()
+        .map(|level| {
+            let name = match level {
+                Difficulty::Easy => "Easy",
+                Difficulty::Normal => "Normal",
+                Difficulty::Hard => "Hard",
+                Difficulty::Hardcore => "Hardcore",
+            };
+            trf("Campaign difficulty: {0}", &[&tr(name)])
+        })
+        .collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let picked = offered.iter().position(|&level| level == s.campaign_difficulty).unwrap_or(offered.len() - 1);
+    (dropdown(t, &refs, picked, width), CampaignLevelSelect)
+}
 
 pub fn options_node(theme: &Theme, body: Rect) -> Node {
     Node {
@@ -115,7 +146,10 @@ pub fn options_page(
                 slider(name, key);
             }
         }
-        OptionsPage::Game => slider(GAME_SLIDER.0, GAME_SLIDER.1),
+        OptionsPage::Game => {
+            slider(GAME_SLIDER.0, GAME_SLIDER.1);
+            p.spawn(intro_switch(t, s));
+        }
         OptionsPage::Graphics => graphics::body(p, t, s, &info.cloned().unwrap_or_default(), width),
         OptionsPage::Controls => controls::body(p, t, controls, width),
     }
@@ -151,7 +185,7 @@ pub(crate) fn track_tab(mut changes: MessageReader<crate::ui::theme::TabChanged>
 }
 
 /// Live display information. Device and backend selection belongs to renderer startup.
-/// `team_colors` is the front end's to set, which knows the mounted game.
+/// `team_colors` and `cinematic_window` are the front end's to set, which knows the mounted game.
 #[allow(clippy::too_many_arguments)]
 pub fn read_graphics_info(
     adapter: Option<Res<bevy::render::renderer::RenderAdapterInfo>>,
@@ -161,7 +195,7 @@ pub fn read_graphics_info(
     post: Option<Res<crate::render::post::PostFx>>,
     mut info: ResMut<GraphicsInfo>,
 ) {
-    let mut next = GraphicsInfo { team_colors: info.team_colors, ..default() };
+    let mut next = GraphicsInfo { team_colors: info.team_colors, cinematic_window: info.cinematic_window, ..default() };
     if let Some(adapter) = adapter {
         next.adapter = adapter.name.clone();
         next.renderer = format!("{:?}", adapter.backend);
@@ -233,6 +267,7 @@ pub fn on_settings(
     window_size_fields: Query<(), With<WindowSizeSelect>>,
     msaa_fields: Query<(), With<MsaaSelect>>,
     hud_fit_fields: Query<(), With<HudFitSelect>>,
+    campaign_level_fields: Query<(), With<CampaignLevelSelect>>,
     render_scale_fields: Query<(), With<RenderScaleSelect>>,
     windowed_fields: Query<(), With<WindowedMode>>,
     mut settings: ResMut<Settings>,
@@ -269,6 +304,10 @@ pub fn on_settings(
         }
         if hud_fit_fields.contains(c.entity) && let Some(&fit) = crate::shared::settings::HudFit::ALL.get(c.index) {
             settings.hud_fit = fit;
+        }
+        // Every game's levels are the first ones of `ALL`.
+        if campaign_level_fields.contains(c.entity) && let Some(&level) = sta_content::Difficulty::ALL.get(c.index) {
+            settings.campaign_difficulty = level;
         }
         if render_scale_fields.contains(c.entity) && let Some(&scale) = crate::shared::settings::RenderScale::ALL.get(c.index) {
             settings.render_scale = scale;

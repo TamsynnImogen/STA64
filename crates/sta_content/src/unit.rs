@@ -377,6 +377,25 @@ const CRAFT_SENSOR_RANGE_DEFAULT: i32 = 200;
 /// starbase class's built-in default (read from the executable, static).
 const STARBASE_CREW_GAIN_DEFAULT: i32 = 3000;
 
+/// The keys that steer how the client shows an object of the class ([`crate::DisplayDef`]).
+fn display(odf: &sta_odf::Odf, class: &ClassLabel, profile: crate::Profile) -> crate::DisplayDef {
+    use crate::{AvatarDef, DisplayDef, SystemsTip};
+    if !profile.has_fo_hook() {
+        return DisplayDef::default();
+    }
+    let text = |key| odf.quoted(key).map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned);
+    let fleet_ops4 = profile.is_fleet_ops4_family();
+    DisplayDef {
+        select_highlight: odf.bool("selectHighlight") == Some(true),
+        any_distance: fleet_ops4 && odf.bool("renderIgnoreCameraDistance") == Some(true),
+        systems_tip: text("hullTooltip").filter(|_| fleet_ops4).map_or(SystemsTip::Class, SystemsTip::Text),
+        avatar: (class.is_craft() || class.is_station())
+            .then(|| text("avatarBoxIcon"))
+            .flatten()
+            .map(|icon| AvatarDef { icon, tooltip: text("avatarBoxTooltip") }),
+    }
+}
+
 pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, combat: Option<&Odf>, profile: crate::Profile, a1_compat: bool, warnings: &mut Vec<Warning>) -> UnitDef {
     unit_def_as(name, odf, odf.class_label().unwrap_or(""), (phys, combat), profile, a1_compat, warnings)
 }
@@ -411,6 +430,7 @@ pub(crate) fn unit_def_as(
         crate::lifecycle::life_ticks(odf, &d.class.0, hooked)
     };
     d.scout = odf.bool("scout") == Some(true);
+    d.display = display(odf, &d.class, profile);
     d.confinement = crate::confinement::from_odf(odf, &file, warnings);
     let mut r = Reader { odf, file: &file, warnings };
 
@@ -420,7 +440,7 @@ pub(crate) fn unit_def_as(
     // reference in each; the Roots rank-up routine is byte-identical to Evolution's, the 3.x one
     // was not compared: read from the hooks, static).
     if profile.has_fo_hook() {
-        use crate::def::{FleetUnitPolicy, PromotionDef, RankDef};
+        use crate::def::FleetUnitPolicy;
         let create_footprint = r.flag("createFootprint");
         d.fleet_policy = FleetUnitPolicy {
             ignore_interface: r.flag("ignoreInterface") == Some(true),
@@ -441,22 +461,7 @@ pub(crate) fn unit_def_as(
             ..FleetUnitPolicy::default()
         };
         d.overlay_model = r.text("overlaySod").filter(|model| !model.is_empty() && !model.eq_ignore_ascii_case("null"));
-        let level = odf.i64("XPLevel").and_then(|n| i32::try_from(n).ok()).unwrap_or(0);
-        let worth_xp = r.fixed("worthXP").max(Fixed::ZERO);
-        let required_xp = r.fixed("nextRankXP");
-        d.next_rank_class = r.text("nextRankClass").map(|name| stem(&name))
-            .filter(|name| !name.is_empty() && name != "null");
-        let promotion = r.text("nextRankClass").map(|name| stem(&name))
-            .filter(|name| level > 0 && required_xp > Fixed::ZERO && !name.is_empty() && name != "null")
-            .map(|odf| PromotionDef {
-                odf,
-                required_xp,
-                stock: crate::resources::KEYS.map(|resource| r.fixed(&format!("rankUp{resource}"))),
-                crew: r.fixed("rankUpCrew"),
-            });
-        if level > 0 || worth_xp > Fixed::ZERO {
-            d.rank = Some(RankDef { level, worth_xp, promotion });
-        }
+        read_rank(&mut d, &mut r);
     }
     // The colony ship reader is the same in the whole Armada II family (read from the executables, static).
     if profile.is_armada2() && d.class.0 == "colony" {
@@ -688,6 +693,10 @@ pub(crate) fn unit_def_as(
     if profile != crate::Profile::Sta1Classic {
         d.repair.recycles_in_place = r.flag("recyclesInPlace");
     }
+    // Read by the yard loader alone (read from the executable, static); Armada I has no such key.
+    d.always_recompute_rally = profile.is_armada2()
+        && (matches!(d.class.0.as_str(), "shipyard" | "starbase") || d.class.0 == "buildyard" && profile.has_fo_hook())
+        && r.flag("alwaysRecomputeRallyPoint") == Some(true);
     d.repair.decommission_facility = decommission_facility(profile, &d.class.0, r.flag("decommissionFacility"));
     // A negative fraction is the engine's "unset": the yard's race fraction applies
     // (stock Armada II yard loader, root -1; read from the executable, static).
@@ -749,10 +758,10 @@ pub(crate) fn unit_def_as(
         let nodes = odf.raw(&format!("weaponHardPoints{n}")).map(words).unwrap_or_default();
         let node = nodes.first().cloned().unwrap_or_else(|| "root".to_owned());
         // Every game keeps a slot's whole list: each shot leaves from one of its nodes (read
-        // from the executable, static; `target_hardpoints::weapon_nodes`). The Armada II family
-        // has no fallback to the model root: a slot without names keeps its empty list and
-        // never fires (read from the executable, static).
-        if nodes.len() > 1 || nodes.is_empty() && profile.is_armada2() {
+        // from the executable, static; `target_hardpoints::weapon_nodes`). The original games
+        // have no fallback to the model root: a slot without names keeps its empty list and
+        // never fires (read from the executables, static).
+        if nodes.len() > 1 || nodes.is_empty() && crate::target_hardpoints::fires_from_listed_nodes(profile) {
             d.mount_nodes.push((n, nodes));
         }
         // `STA64_fireArc<N>`: this slot's own half-width (radians), where stock ODFs
@@ -1312,6 +1321,26 @@ fn absent_systems(profile: crate::Profile, class: &str, hit_points: &[Fixed; 5])
     (0..5).filter(|&n| hit_points[n] <= Fixed::ZERO).fold(0, |bits, n| bits | 1 << n)
 }
 
+pub(crate) fn read_rank(d: &mut UnitDef, r: &mut Reader<'_>) {
+    use crate::def::{PromotionDef, RankDef};
+    let level = r.odf.i64("XPLevel").and_then(|n| i32::try_from(n).ok()).unwrap_or(0);
+    let worth_xp = r.fixed("worthXP").max(Fixed::ZERO);
+    let required_xp = r.fixed("nextRankXP");
+    d.next_rank_class = r.text("nextRankClass").map(|name| stem(&name))
+        .filter(|name| !name.is_empty() && name != "null");
+    let promotion = r.text("nextRankClass").map(|name| stem(&name))
+        .filter(|name| level > 0 && required_xp > Fixed::ZERO && !name.is_empty() && name != "null")
+        .map(|odf| PromotionDef {
+            odf,
+            required_xp,
+            stock: crate::resources::KEYS.map(|resource| r.fixed(&format!("rankUp{resource}"))),
+            crew: r.fixed("rankUpCrew"),
+        });
+    if level > 0 || worth_xp > Fixed::ZERO {
+        d.rank = Some(RankDef { level, worth_xp, promotion });
+    }
+}
+
 /// A list of quoted names as written; an empty `""` keeps its place. Text
 /// outside quotes (a bare word) is taken as one name.
 fn names(raw: &str) -> Vec<String> {
@@ -1493,6 +1522,26 @@ mod tests {
         }
     }
 
+    /// The `beneficialBuild` keys are read by the Fleet Operations hooks only, `beneficialBuildInvert` not by the 3.x
+    /// one. A radius that is not set takes the hooks' own, a list without a name switches the rule off. Invented values.
+    #[test]
+    fn the_beneficial_build_keys_are_read_by_the_fleet_operations_hooks_only() {
+        for profile in crate::Profile::ALL {
+            let def = |text: &str| unit_def_for_profile("u", &odf(&format!("classLabel = \"starbase\"\n{text}")), None, None, profile, false, &mut Vec::new())
+                .beneficial_build(profile);
+            let full = def("beneficialBuild = \"Depot relay.odf\"\nbeneficialBuildRadius = 40\nbeneficialBuildForce = 1\nbeneficialBuildInvert = 1\n");
+            assert_eq!(full.is_some(), profile.has_fo_hook(), "{profile:?}");
+            if let Some(rule) = full {
+                assert_eq!((rule.classes, rule.radius, rule.force), (vec!["depot".to_owned(), "relay".to_owned()], Fixed::from_int(40), true), "{profile:?}");
+                assert_eq!(rule.invert, profile != crate::Profile::Fo3, "{profile:?}");
+                let bare = def("beneficialBuild = \"depot\"\n").unwrap();
+                assert_eq!((bare.radius, bare.force, bare.invert), (Fixed::from_f64(crate::def::DEFAULT_BENEFICIAL_BUILD_RADIUS), false, false), "{profile:?}");
+            }
+            assert_eq!(def("beneficialBuildForce = 1\n"), None, "{profile:?}");
+            assert_eq!(def("beneficialBuild = \"\"\nbeneficialBuildForce = 1\n"), None, "{profile:?}");
+        }
+    }
+
     /// Every game's engine runs black holes with the same keys, the Fleet Operations engines included;
     /// Native has none. Invented values.
     #[test]
@@ -1652,6 +1701,29 @@ maxRotationSpeed = 0.5
             let d = unit_def_for_profile("ship", &ship, None, None, profile, false, &mut Vec::new());
             assert_eq!(d.invalid_as_target, reads, "{profile:?}");
             assert_eq!(d.repair.recycle_time, reads.then(|| Fixed::from_int(12)), "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn the_display_keys_belong_to_the_fleet_operations_hooks() {
+        use crate::{AvatarDef, DisplayDef, Profile, SystemsTip};
+        let keys = "selectHighlight = 1\nrenderIgnoreCameraDistance = 1\nhullTooltip = \"TIP\"\navatarBoxIcon = \"b_me\"\navatarBoxTooltip = \"ME\"\n";
+        let read = |class: &str, keys: &str, profile| {
+            let text = format!("classLabel = \"{class}\"\n{keys}");
+            let odf = sta_odf::resolve("ship.odf", &mut |_| Some(text.clone())).unwrap();
+            unit_def_for_profile("ship", &odf, None, None, profile, false, &mut Vec::new()).display
+        };
+        for profile in [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic] {
+            assert_eq!(read("craft", keys, profile), DisplayDef::default(), "{profile:?}: no such keys");
+        }
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let four = profile != Profile::Fo3;
+            let avatar = Some(AvatarDef { icon: "b_me".into(), tooltip: Some("ME".into()) });
+            let tip = if four { SystemsTip::Text("TIP".into()) } else { SystemsTip::Class };
+            assert_eq!(read("craft", keys, profile), DisplayDef { select_highlight: true, any_distance: four, systems_tip: tip, avatar }, "{profile:?}");
+            let unset = DisplayDef { systems_tip: SystemsTip::Class, ..Default::default() };
+            assert_eq!(read("craft", "", profile), unset, "{profile:?}: unset");
+            assert_eq!(read("planet", keys, profile).avatar, None, "{profile:?}: craft and stations only");
         }
     }
 

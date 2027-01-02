@@ -6,16 +6,17 @@
 //! and can name what is short. The officer test is the admission rule of [`super::officers`] over
 //! the view's `[census, limit]`. Armada I's officer-quarters crew is not tested here.
 
+use sta_content::resources::DILITHIUM;
 use sta_content::{ContentDb, UnitDef};
 use sta_core::{ContentKey, Fixed, PlayerId};
 
-use super::rules::{BuildCrewRules, CrewCharge};
+use super::rules::{BuildCrewRules, CrewCharge, PriceTest};
 use crate::view::WorldView;
 
 /// What is missing for a build; also what a refused start lacked first ([`crate::SimEvent::StartRefused`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Shortfall {
-    /// The stock of this resource id is below the cost.
+    /// The stock of this resource id does not cover the cost.
     Resource(usize),
     /// The officer census plus the build's officers would pass the limit.
     Officers,
@@ -23,19 +24,21 @@ pub enum Shortfall {
     Crew,
 }
 
-/// The first resource id whose positive `cost` is above what `have` holds.
-pub(super) fn first_short(have: &[Fixed], cost: &[Fixed]) -> Option<usize> {
-    cost.iter().enumerate().find(|&(i, &c)| c > Fixed::ZERO && have.get(i).is_none_or(|&h| h < c)).map(|(i, _)| i)
+/// The first resource id of which `have` does not cover a positive `cost`.
+pub(crate) fn first_short(price: PriceTest, have: &[Fixed], cost: &[Fixed]) -> Option<usize> {
+    (0..cost.len()).find(|&i| cost[i] > Fixed::ZERO && have.get(i).is_none_or(|&h| price.lacks(i, h, cost[i])))
 }
 
 /// What a start lacks first in the order the Armada II family engines test it at the start (the producer's build start, and
 /// the Fleet Operations 4 and Roots hooks' replacement activation): dilithium, officers, crew, then latinum, metal and
 /// biomatter (read from the executable and the hooks, static). `stock` and `cost` are by resource id, cost already
 /// scaled; the officer and crew answers come from [`super::Production::officers_admit`] and [`crew_short`].
-pub(crate) fn start_shortfall(stock: &[Fixed], cost: &[Fixed], officers_short: bool, crew_short: bool) -> Option<Shortfall> {
-    let (dilithium, rest) = (cost.get(..1).unwrap_or_default(), cost.get(1..).unwrap_or_default());
-    if first_short(stock, dilithium).is_some() {
-        return Some(Shortfall::Resource(0));
+pub(crate) fn start_shortfall(
+    price: PriceTest, stock: &[Fixed], cost: &[Fixed], officers_short: bool, crew_short: bool,
+) -> Option<Shortfall> {
+    let resource = first_short(price, stock, cost);
+    if resource == Some(DILITHIUM) {
+        return Some(Shortfall::Resource(DILITHIUM));
     }
     if officers_short {
         return Some(Shortfall::Officers);
@@ -43,22 +46,23 @@ pub(crate) fn start_shortfall(stock: &[Fixed], cost: &[Fixed], officers_short: b
     if crew_short {
         return Some(Shortfall::Crew);
     }
-    first_short(stock.get(1..).unwrap_or_default(), rest).map(|i| Shortfall::Resource(i + 1))
+    resource.map(Shortfall::Resource)
 }
 
 /// Whether a team holding `crew` (`None`: no crew pool, not tested) cannot start a build of `d`:
 /// in the Armada II family a build starts only when the built class's `crewCost` is at most the
 /// team crew, with no exception for a cost of 0 (read from the executables and hooks, static).
-pub fn crew_short(db: &ContentDb, d: &UnitDef, crew: Option<Fixed>) -> bool {
+/// `uses_crew`: whether the team's race pays crew ([`WorldView::uses_crew`]).
+pub fn crew_short(db: &ContentDb, d: &UnitDef, uses_crew: bool, crew: Option<Fixed>) -> bool {
     let charge = BuildCrewRules::of(db.profile()).charge;
-    charge == CrewCharge::WholeCrewCost && !charge.admits(d, crew)
+    charge == CrewCharge::WholeCrewCost && !charge.admits(d, uses_crew, crew)
 }
 
 /// The first resource id `player`'s stock lacks for the cost they pay for `d`; a player the view
 /// does not hold has no stock.
-pub fn resource_short(view: &WorldView, player: PlayerId, d: &UnitDef) -> Option<usize> {
+pub fn resource_short(db: &ContentDb, view: &WorldView, player: PlayerId, d: &UnitDef) -> Option<usize> {
     let have = view.player(player).map_or(&[][..], |p| p.resources.as_slice());
-    first_short(have, &view.build_cost(player, &d.build.cost))
+    first_short(PriceTest::of_build(db.profile()), have, &view.build_cost(player, &d.build.cost))
 }
 
 /// Why `player` cannot start building `def` now, `None` when they can (or the view does not hold
@@ -73,11 +77,12 @@ pub fn build_shortfall(db: &ContentDb, view: &WorldView, player: PlayerId, def: 
     match db.profile() {
         // The order of the start itself (read from the executable and the hooks, static).
         Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
-            start_shortfall(&p.resources, &view.build_cost(player, &d.build.cost), officers_short, crew_short(db, d, p.crew))
+            let crew_short = crew_short(db, d, view.uses_crew(player), p.crew);
+            start_shortfall(PriceTest::of_build(db.profile()), &p.resources, &view.build_cost(player, &d.build.cost), officers_short, crew_short)
         }
         // Every resource, then officers. Armada I: its order is not established; Native: ours, not chosen.
         Profile::Sta1Classic | Profile::Native => {
-            resource_short(view, player, d).map(Shortfall::Resource).or(officers_short.then_some(Shortfall::Officers))
+            resource_short(db, view, player, d).map(Shortfall::Resource).or(officers_short.then_some(Shortfall::Officers))
         }
     }
 }

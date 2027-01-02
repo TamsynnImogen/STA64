@@ -6,7 +6,7 @@ kind = "bool;pair-array"
 purpose = "Objects near which the build placement indicator turns blue (visual only)"
 
 [support]
-status = "no"
-note = "Read by every Fleet Operations hook; the placement rule (Force refusal, ghost tiles) is not implemented."
+status = "yes"
+note = "Read by every Fleet Operations hook; class names, a name that is no class is dropped. While such an object of the player (Roots: or an ally) is within beneficialBuildRadius the ghost's footprint takes its own colour; 4.0 colours it only without beneficialBuildForce, 3.x and Roots also with it. Orbital stations have no such rule. Hooks, static."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

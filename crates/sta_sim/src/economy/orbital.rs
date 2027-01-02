@@ -115,7 +115,7 @@ impl Economy {
                 OrbitalYield::FirstHandledAsMetalPerShot => METAL,
             };
             if amount > Fixed::ZERO {
-                self.slot(e.owner)[bank] = self.slot(e.owner)[bank] + amount;
+                self.credit_stock(Some(db), e.owner, bank as u8, amount);
             }
         }
     }

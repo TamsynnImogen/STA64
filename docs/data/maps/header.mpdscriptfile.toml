@@ -1,0 +1,6 @@
+file = ".bzn"
+entry = "header.MPDScriptFile"
+status = "yes"
+note = "Mission script the map names."
+ignored = ["A1"]
+verified = { A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

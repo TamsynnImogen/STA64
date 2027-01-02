@@ -7,6 +7,6 @@ purpose = "Number of effect rolls per hit; in Roots 99 applies every effect with
 
 [support]
 status = "yes"
-note = "Fleet Operations 3.x and 4.0 roll 99 times for 99."
+note = "How many times a hit of the Fleet Operations ordnance classes rolls for one of its effects. Second function, Roots: 99 rolls nothing and applies every effect whose percent is not zero once; Fleet Operations 3.x and 4.0 roll 99 times for 99 (read from the hooks, static). STA64 does both (sta_sim specials/fleet_ops4.rs)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

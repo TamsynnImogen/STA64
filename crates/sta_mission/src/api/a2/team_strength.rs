@@ -11,6 +11,10 @@
 //! STA64's is 1/30 s, so the 20 s period is derived from game seconds with the sim's tick rate,
 //! not from a step count.
 //!
+//! `moons_team_1..8` (Armada II family; read from the executable, static) is the number of resource
+//! objects the team owns, recounted on the same cycle. The engine recounts one of its steps after the
+//! strengths; STA64 does both at once. `tried_warp_team_N` is not fed (docs/todo/fix-a2-missions.md).
+//!
 //! Armada I (read from the executable, static): the same variables and the same 200-step
 //! recompute, but the sum is of the maximum of the craft's single damage pool (which STA64 holds
 //! as the hull maximum, SIM-68), and a dying craft still counts. That Armada I's AI step is also
@@ -57,6 +61,17 @@ pub(crate) fn sums(c: &Ctx, armada1: bool) -> [Option<f64>; TEAMS] {
     out
 }
 
+/// The resource objects each team 1..=8 owns (index 0 is team 1).
+fn moons(c: &Ctx) -> [u32; TEAMS] {
+    let mut out = [0; TEAMS];
+    for u in c.view.units.iter().filter(|u| c.alive(u.id).is_some() && c.def(u).is_some_and(|d| d.resource.is_some())) {
+        if let Some(n) = c.player_numbering.encode(u.owner).filter(|n| (1..=TEAMS as u8).contains(n)) {
+            out[usize::from(n) - 1] += 1;
+        }
+    }
+    out
+}
+
 /// Whether a recompute is due at `tick` given the tick of the last one.
 pub(crate) fn due(last: Option<u64>, tick: u64) -> bool {
     last.is_none_or(|l| tick.saturating_sub(l) >= period_ticks())
@@ -66,7 +81,7 @@ pub(crate) fn due(last: Option<u64>, tick: u64) -> bool {
 /// `Mission.setEngineValue`) when a recompute is due at the view's tick: per team 1..=8 set the
 /// variable to 0 and then to the sum, as the engine's one call does, so the variable is marked
 /// dirty (its dependent rules re-run) exactly when the engine would mark it: every recompute for a
-/// team with a craft of positive hull, and when the value moved. Objects without those fields
+/// team with a craft of positive hull, and when the value moved. The moon counts go with them. Objects without those fields
 /// (anything but a converted mission) are left alone and do not use up the due time.
 pub(crate) fn engine_update(object: &Table, ctx: &Shared, last: &mut Option<u64>) -> mlua::Result<()> {
     let armada1 = object.raw_get::<Option<String>>("game")?.as_deref() == Some("a1");
@@ -92,6 +107,14 @@ pub(crate) fn engine_update(object: &Table, ctx: &Shared, last: &mut Option<u64>
             set.call::<()>((var.clone(), 0.0))?;
             if let Some(sum) = sum {
                 set.call::<()>((var, *sum))?;
+            }
+        }
+    }
+    if !armada1 {
+        let moons = moons(&ctx.borrow());
+        for (i, count) in moons.into_iter().enumerate() {
+            if let Value::Table(var) = vars.raw_get::<Value>(format!("moons_team_{}", i + 1))? {
+                set.call::<()>((var, count))?;
             }
         }
     }

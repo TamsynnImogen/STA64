@@ -1,0 +1,5 @@
+file = "RTS_CFG.h"
+entry = "DEBUG_SHOW_OBJECT_BOUNDING_BOX"
+status = "no"
+note = "Developer switch: the released program still draws this over the map when it is set (static). STA64 has no such display."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -120,6 +120,16 @@ pub fn content_formation_kind(id: i32) -> Option<u8> {
         .map(|v| FORM_CONTENT_BASE + v)
 }
 
+/// The formation kind of the engine's formation number `id` in `db`: the content's formation file of that number,
+/// else the built-in X formation for 2 (read from the executable, static), else none. Content without any formation
+/// file has no built-in ones either ([`Sim::formation_kind_valid`]).
+pub fn engine_formation_kind(db: &sta_content::ContentDb, id: i32) -> Option<u8> {
+    if db.formations().by_id(id).is_some() {
+        return content_formation_kind(id);
+    }
+    (id == 2 && !db.formations().is_empty()).then_some(FORM_BUILTIN_X)
+}
+
 /// Decode a content formation `m_formationID` from `Order::Formation::kind`;
 /// returns `None` for SIM-02 kinds (`0..=3`), built-ins (`4..=6`), and
 /// unassigned values (`7..128`).
@@ -249,6 +259,14 @@ impl Group {
     /// The leader's own [`Member`] entry.
     pub fn leader_member(&self) -> &Member {
         self.member(self.leader).expect("group leader is always a member")
+    }
+
+    /// Whether `at`, a point on the course of the member `id`, lies as near the destination as its place there
+    /// can: the places are turned with the last leg, so only their distance is known.
+    pub(crate) fn has_its_place_at(&self, id: EntityId, at: Vec3) -> bool {
+        let reach = |offset: Vec3| formation_move::flat_dist_xz(offset, Vec3::ZERO);
+        let own = self.offset_from_leader(id).map_or(Fixed::ZERO, reach);
+        formation_move::within_xz(at, self.destination, own + reach(self.leader_member().offset) + Fixed::ONE)
     }
 
     /// `id`'s slot offset relative to the current leader's slot offset, in
@@ -862,7 +880,7 @@ fn ceil_sqrt(n: usize) -> i32 {
     if r * r == n { r as i32 } else { (r + 1) as i32 }
 }
 
-fn ship_type_char(db: Option<&ContentDb>, def: ContentKey) -> Option<char> {
+pub(crate) fn ship_type_char(db: Option<&ContentDb>, def: ContentKey) -> Option<char> {
     db?.unit(def)?
         .stats
         .ship_type
@@ -1246,10 +1264,11 @@ impl Sim {
         }
 
         // No group onto a gate: each craft flies to the gate itself (G1). A gate closed to their
-        // owner is an ordinary point.
+        // owner, or beyond the map's edge and out of reach of them all, is an ordinary point.
         let gates = self.paired_gates();
         let onto_gate = |sim: &Sim, dest: Vec3| {
             ids.iter().all(|&id| sim.units.get(id).is_some_and(|u| crate::wormholes::enters_gate_at(&gates, dest, u.owner)))
+                && ids.iter().any(|&id| sim.units.get(id).is_some_and(|u| sim.gate_takes_from_the_map(&gates, u, dest)))
         };
         if onto_gate(self, to) {
             return ids.iter().map(|&id| (id, vec![to])).collect();
@@ -1447,8 +1466,8 @@ impl Sim {
                     .iter()
                     .map(|m| (place(m.offset), self.unit(m.entity).map_or(Fixed::ZERO, |u| self.body_radius(u.def))))
                     .collect();
-                let cloaked = self.any_cloaked(members.iter().map(|m| m.entity));
-                given.settle(self, cluster_dest, to, (bearing.1, -bearing.0), &places, cloaked)
+                let keeps = self.keeps_among(members.iter().map(|m| m.entity));
+                given.settle(self, cluster_dest, to, (bearing.1, -bearing.0), &places, keeps)
             } else {
                 cluster_dest
             };
@@ -1513,6 +1532,37 @@ impl Sim {
         targets
     }
 
+    /// `leader` flies to `destination` with every craft of `places` in its place beside it (relative to the leader,
+    /// [`Member::offset`]'s axes), as one formation move. Craft in another group leave it.
+    pub(crate) fn fly_in_places(&mut self, leader: EntityId, places: &[(EntityId, Vec3)], destination: Vec3) {
+        let mut offsets = vec![(leader, Vec3::ZERO)];
+        offsets.extend_from_slice(places);
+        let ids: Vec<EntityId> = offsets.iter().map(|o| o.0).collect();
+        self.leave_groups(&ids);
+        let mut members: Vec<Member> = offsets.into_iter().enumerate()
+            .map(|(i, (entity, offset))| Member { entity, slot: i as u16, rank: i as i32, offset, state: FollowerState::default() })
+            .collect();
+        members.sort_unstable_by_key(|m| m.entity);
+        let mut group = Group {
+            id: self.groups.alloc_id(),
+            formation: GroupFormation::Fallback(FORM_NONE),
+            leader,
+            members,
+            destination,
+            mode: MoveMode::Formation,
+            min_cruise_speed: Fixed::ZERO,
+            min_warp_speed: Fixed::ZERO,
+            script_fleet: false,
+            files: Vec::new(),
+        };
+        group.recompute_pace(&self.units);
+        for member in &group.members {
+            self.groups.membership.insert(member.entity, group.id);
+        }
+        self.groups.groups.push(group);
+        self.set_target(leader, Some(destination));
+    }
+
     /// A member given another order leaves its group (ADR 0011 G1, G10).
     /// Called after any accepted order in `Sim::apply`. Exhaustive over `Order`
     /// so every new order variant must explicitly decide whether it leaves or
@@ -1544,6 +1594,7 @@ impl Sim {
             // Movement-replacing orders: the ordered craft leave their group.
             Order::Stop { units }
             | Order::StandDown { units }
+            | Order::StopKeepingQueue { units }
             | Order::Attack { units, .. }
             | Order::TacticalAttack { units, .. }
             | Order::Mine { units, .. }
@@ -1553,13 +1604,22 @@ impl Sim {
             | Order::AttackAny { units }
             | Order::AttackPoint { units, .. }
             | Order::TacticalAttackPoint { units, .. }
+            | Order::Follow { units, .. }
             | Order::Guard { units, .. }
             | Order::Colonize { units, .. }
             | Order::Transport { units, .. }
-            | Order::Repair { units, .. }
-            | Order::PriorityRepair { units, .. }
             | Order::Decommission { units, .. }
             | Order::Trade { units, .. } => units,
+            // Only the craft the order took: those bound for a yard (which `apply_repair` took out already) and the
+            // repair ships sent to a target. A craft of the selection that needs no repair goes on with its group.
+            Order::Repair { units, .. } | Order::PriorityRepair { units, .. } => {
+                let taken: Vec<EntityId> = units.iter().copied()
+                    .filter(|&id| self.repairs.yard_of(id).is_some() || self.repairs.beam_of(id).is_some())
+                    .filter(|&id| self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player))
+                    .collect();
+                self.leave_groups(&taken);
+                return;
+            }
             Order::Build { builder, .. } | Order::BuildFacing { builder, .. } => std::slice::from_ref(builder),
         };
         let leaving: Vec<EntityId> = units.iter().copied()
@@ -1591,12 +1651,24 @@ impl Sim {
         rows
     }
 
+    /// The rows of [`crate::attrs::AttrsView::under_way`].
+    pub(crate) fn under_way(&self) -> Vec<EntityId> {
+        self.units.iter().filter(|u| u.kind == crate::world::EntityKind::Craft && u.target.is_some()).map(|u| u.id).collect()
+    }
+
     /// Raise [`SimEvent::Ordered`](crate::SimEvent) for an accepted order a mission's script
-    /// fleets react to (B1b): a move or warp move of one unit, and the build, mine, colonize,
+    /// fleets react to (B1b): a move or warp move of one unit or onto a wormhole gate, and the build, mine, colonize,
     /// repair, search-and-destroy and scout orders. The mission host applies each game's rule.
     /// `by_script`: a mission script gave it in the seat's name.
     pub(crate) fn report_fleet_order(&mut self, c: &crate::command::Command, order: &Order, by_script: bool) {
         use crate::event::OrderedKind as K;
+        // The engines' own order for it; a script sends its craft to a point, which takes none out.
+        if let Order::Move { units, to, .. } | Order::MoveWarp { units, to, .. } = order
+            && !by_script
+            && self.is_gate_destination(*to)
+        {
+            self.events.push(crate::SimEvent::Ordered { units: units.to_vec(), player: c.player, seq: c.seq, kind: K::Wormhole, by_script });
+        }
         let (units, kind): (&[EntityId], K) = match order {
             Order::Move { units, .. } if units.len() == 1 => (units, K::Move),
             Order::MoveWarp { units, .. } if units.len() == 1 => (units, K::MoveWarp),
@@ -1615,7 +1687,7 @@ impl Sim {
     /// from the destination, flies on to its own place there, beside the leader. Until now it steered at a
     /// point that moved with the group, at a point of the leader's track, or at the solo point of its way
     /// back into the formation (ADR 0011 G6); kept as its order, one of those would end its move early.
-    /// `constrain_targets` then keeps the place on the map.
+    /// `constrain_targets` then keeps the place on the map. The same on a warp move.
     ///
     /// The original's ships stay in their fleet when the move ends, and its followers hold a command to
     /// follow the leader at their offset, not a point (read from the executable, static, in part,
@@ -1632,9 +1704,9 @@ impl Sim {
             .units
             .get(g.leader)
             .and_then(|l| l.target)
-            .filter(|_| leader.is_none() && !self.has_own_job(g.leader));
+            .filter(|_| leader.is_none() && !self.has_own_job_beyond_a_move(g.leader));
         for m in g.members.iter().filter(|m| m.entity != g.leader) {
-            if self.has_own_job(m.entity) {
+            if self.has_own_job_beyond_a_move(m.entity) {
                 continue;
             }
             let Some(u) = self.units.get(m.entity) else { continue };

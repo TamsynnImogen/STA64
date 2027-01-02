@@ -11,20 +11,29 @@ pub enum Bus {
     Sfx,
     Voice,
     Ui,
+    /// A mission script's messages, at the voice volume; a script's mute passes them by
+    /// ([`crate::shared::sound::SoundMute`]), as it does the two below.
+    ScriptVoice,
+    /// A mission script's own music tracks, at the music volume.
+    ScriptMusic,
+    /// A movie's sound.
+    Movie,
 }
 
 /// A request to play a sound by bare name, positioned in map space or not.
 #[derive(Debug, Clone)]
 pub struct PlaySound {
     pub name: String,
-    /// On [`Bus::Voice`]: the event's place, which has its text and its mark on the minimap shown ([`EventShown`]). The
-    /// line itself is heard without a position.
+    /// On [`Bus::Voice`]: the event's place, where its mark is drawn on the minimap ([`EventShown`]). The line itself is
+    /// heard without a position.
     pub at: Option<SimVec3>,
     pub bus: Bus,
     /// The object a positioned sound comes from and moves with; `None` for one that stays where it starts.
     pub source: Option<SoundSource>,
     /// The hit that selected this cue, retained through voice admission for asset diagnostics.
     pub impact: Option<ImpactCue>,
+    /// The race whose lines an entry of the events table plays; `None`: the local player's.
+    pub race: Option<String>,
 }
 
 /// Identifiers from the hit event. Keeping keys here avoids copying definition names for every shot.
@@ -59,10 +68,11 @@ pub struct EventMarker {
     pub color: [f32; 3],
 }
 
-/// An event with a place was admitted (its `TriggerInterval` has passed).
+/// An event was admitted (its `TriggerInterval` has passed).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EventShown {
-    pub at: SimVec3,
+    /// Where it was raised; `None` for one raised at nothing, whose text is shown and whose mark is not.
+    pub at: Option<SimVec3>,
     pub show: EventShow,
 }
 
@@ -72,15 +82,26 @@ pub struct SoundSource {
     pub id: sta_sim::EntityId,
     /// Whether the player hears it as it starts; one that is not heard plays on muted.
     pub heard: bool,
+    /// How many times `audio.odf`'s distances it carries.
+    pub range: u8,
 }
 
 /// A mission script's sound (`AudioMessage`, `PlayMusic`): its own stream, mixed with whatever else
-/// plays and stopped by its `id` alone ([`StopScriptSound`]), on the UI bus. The ids come from one
+/// plays and stopped by its `id` alone ([`StopScriptSound`]). The ids come from one
 /// counter for voice lines and music tracks.
 #[derive(Debug, Clone)]
 pub struct PlayScriptSound {
     pub id: u32,
     pub name: String,
+    /// A music track, which follows the music slider; a message follows the voice slider (Armada II family; read from
+    /// the executable, static; applied to Armada I as well, where it was not read).
+    pub music: bool,
+}
+
+impl PlayScriptSound {
+    pub fn bus(&self) -> Bus {
+        if self.music { Bus::ScriptMusic } else { Bus::ScriptVoice }
+    }
 }
 
 /// Stops the script stream `id` and nothing else (`StopAudioMessage`); a finished or unknown id is

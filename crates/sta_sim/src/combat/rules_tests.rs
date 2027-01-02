@@ -20,6 +20,7 @@ fn every_original_flies_its_torpedoes_by_the_missile_routine() {
 #[test]
 fn each_game_gets_its_shot_origin() {
     assert_eq!(games(|p| ShotOrigin::of(p) == ShotOrigin::ClearNode), ARMADA_2_FAMILY);
+    assert_eq!(games(|p| ShotOrigin::of(p) == ShotOrigin::NodeInReach), [Sta1Classic]);
 }
 
 #[test]
@@ -69,6 +70,7 @@ fn each_game_gets_its_beams() {
 fn each_game_gets_its_shots_and_its_idle_fire() {
     assert_eq!(games(|p| ShotDamage::of(p) == ShotDamage::UpgradedAtHit), ARMADA_2_FAMILY);
     assert_eq!(games(|p| IdleFire::of(p) == IdleFire::WithinScanRadius), ARMADA_2_FAMILY);
+    assert_eq!(games(closing_in_for_a_special_fires_at_the_own_pick), [Fo4]);
     assert_eq!(games(a_unit_remembers_its_fire_target), [Sta1Classic]);
     assert_eq!(games(a_point_order_silences_other_weapons), [Native, Fo4, FleetOps4, Fo3, Sta2Classic]);
 }
@@ -84,7 +86,6 @@ fn each_game_gets_its_target_choice() {
 
 #[test]
 fn each_game_gets_its_point_defence() {
-    assert_eq!(games(point_defence_covers_allies), ARMADA_2_FAMILY);
-    assert_eq!(games(|p| OrdnanceDefence::of(p) == OrdnanceDefence::OwnScan), [FleetOps4]);
+    assert_eq!(games(|p| OrdnanceDefence::of(p) == OrdnanceDefence::OwnScan), [FleetOps4, Fo3]);
     assert_eq!(games(|p| OrdnanceDefence::of(p) == OrdnanceDefence::OwnScanWithATimer), [Fo4]);
 }

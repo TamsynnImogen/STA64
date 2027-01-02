@@ -411,6 +411,21 @@ fn destroy_critical_explode_and_switches_queue_typed_edits() {
 }
 
 #[test]
+fn a_scripts_system_damage_takes_the_campaign_levels_factor_of_its_owner() {
+    let mut s = scene();
+    s.view.script_reads.damage_taken = vec![(PlayerId(0), Fixed::from_int(3))];
+    let mut rt = runtime(&s);
+    rt.eval::<()>("A2.DamageEngines(a, 10); A2.DamageWeapons(b, 10); A2.DamageShieldGenerator(a, -10)").unwrap();
+    let kinds: Vec<_> = rt.take_commands().into_iter().map(|c| c.kind).collect();
+    let damage = |id, system, points| CommandKind::Edit(Edit::SubsystemDamage(id, system, Fixed::from_int(points)));
+    assert_eq!(kinds, vec![
+        damage(s.ids[0], Subsystem::Engines, 30),
+        damage(s.ids[1], Subsystem::Weapons, 10),
+        damage(s.ids[0], Subsystem::Shields, -10),
+    ]);
+}
+
+#[test]
 fn explode_now_ends_a_dying_craft_and_does_nothing_on_a_gone_handle() {
     // Measured on the original: a dying craft is gone within a frame; a removed handle does nothing.
     let mut s = scene();
@@ -732,12 +747,35 @@ fn an_order_given_to_a_handle_built_this_tick_is_held_and_replayed_after_the_rec
     rt.think(&out.view, &out.events, &mut resumed);
     let kinds: Vec<_> = resumed.into_iter().map(|c| c.kind).collect();
     assert!(matches!(kinds[0], CommandKind::Edit(Edit::Heading(i, _)) if i == id), "{kinds:?}");
-    assert!(matches!(kinds[1], CommandKind::Edit(Edit::AngularVelocity(i, _)) if i == id), "{kinds:?}");
+    assert!(matches!(kinds[1], CommandKind::Edit(Edit::Spin(i, _)) if i == id), "{kinds:?}");
     assert!(matches!(kinds[2], CommandKind::Edit(Edit::MaxSpeed(i, Some(_))) if i == id), "{kinds:?}");
     assert_eq!(kinds.len(), 3);
     // Nothing is replayed twice.
     assert!(rt.eval::<bool>("return A2.Exists(h)").unwrap());
     assert!(rt.take_commands().is_empty());
+}
+
+/// A ship built and taken out of the Admiral's Log in the same step: the call waits for the
+/// receipt and names the ship, not its pending handle (which would leave the ship in the log).
+#[test]
+fn a_log_removal_of_a_handle_built_this_tick_names_the_ship_after_the_receipt() {
+    use sta_sim::present::{Arg, Presentation};
+    let s = scene();
+    let mut sim = Sim::from_setup(&game(&s.db));
+    let cfg = MissionConfig { content: Some(s.db.clone()), view: Some((*sim.view()).clone()), ..MissionConfig::default() };
+    let src = "A2.paths.Q = { {x=40,y=0,z=0}, {x=50,y=0,z=0} }; h = A2.BuildObject('fx_cruiser', 1, 'Q', 1); A2.RemoveFromAdLog(h)";
+    let mut rt = MissionRuntime::from_source_with("held_log.lua", src, 3, cfg);
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    let commands = rt.take_commands();
+    assert_eq!(commands.len(), 1, "only the spawn request is queued: {commands:?}");
+    let out = sim.step(&commands);
+    let id = out.events.iter().find_map(|e| match e { SimEvent::ScriptSpawned { id, .. } => Some(*id), _ => None }).unwrap();
+    let mut resumed = Vec::new();
+    rt.think(&out.view, &out.events, &mut resumed);
+    let kinds: Vec<_> = resumed.into_iter().map(|c| c.kind).collect();
+    let [CommandKind::Edit(Edit::Present(Presentation::Call { name, args }))] = kinds.as_slice() else { panic!("{kinds:?}") };
+    assert_eq!(name.as_str(), "A2.RemoveFromAdLog");
+    assert_eq!(args.as_slice(), [Arg::Int(i64::from(id.0))]);
 }
 
 #[test]

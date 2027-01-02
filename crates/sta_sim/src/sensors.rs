@@ -25,9 +25,13 @@
 //! - A live probe torpedo's scanner sees for its owner as a craft's sensors do
 //!   ([`crate::specials::probe`]).
 //! - Cloaked entities require a researched Armada I tachyon detector, a Roots probe that detects
-//!   cloaks, or shared allied sight.
+//!   cloaks, or shared allied sight. A Fleet Operations cloak detector (`cloakdetector`) marks its target for a
+//!   while: its team's own sensors then see it cloaked too (read from the hooks, static).
 //! - An object with `clearsFog = 0` (Fleet Operations hooks) sees nothing, but uncovers explored ground
 //!   ([`SightMap::explored`]).
+//! - A station under construction sees and explores nothing: until it is finished the originals keep a
+//!   placeholder object in its place, which has no scanner (read from the executables, static). Its owner
+//!   sees it.
 //! - An effect object sees nothing in Roots, and explores nothing ([`effect_object_is_blind`]).
 //! - Neutral entities (owner not seated) see nothing and are seen like any
 //!   other non-allied entity.
@@ -69,9 +73,9 @@ pub fn edge_radius(db: &ContentDb, def: &sta_content::UnitDef, bounds: (Vec3, Ve
     Some(def.class_radius()).filter(|&r| large_objects_are_seen_by_their_edge(db.profile()) && r > edge_limit(bounds))
 }
 
-/// Sensor range of `e`.
+/// Sensor range of `e`: none for a projectile or a station under construction.
 pub fn range(e: &Entity, content: Option<&ContentDb>) -> Fixed {
-    if e.kind == EntityKind::Projectile {
+    if e.kind == EntityKind::Projectile || e.is_unfinished() {
         return Fixed::ZERO;
     }
     match content.and_then(|c| c.unit(e.def)) {
@@ -87,7 +91,7 @@ fn effect_object_is_blind(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
 }
 
 /// Stock craft fall back to `damagedScan` when their sensors fail. Armada II
-/// also uses it during timed disables such as the Positronic Jammer.
+/// also uses it during timed disables such as the Positronic Jammer. A station under construction has none.
 pub(crate) fn range_override(
     e: &Entity,
     content: Option<&ContentDb>,
@@ -95,6 +99,9 @@ pub(crate) fn range_override(
     specials: &Specials,
     tick: Tick,
 ) -> Option<Fixed> {
+    if e.is_unfinished() {
+        return Some(Fixed::ZERO);
+    }
     let held = specials.a2_held(e.id, Subsystem::Sensors, tick);
     let Some(def) = content.filter(|db| db.profile().is_original_game()).and_then(|db| db.unit(e.def)) else {
         return held.then_some(Fixed::ZERO);
@@ -236,7 +243,7 @@ struct Seer {
 /// the default without one), the [`range_override`] of its sensor system (failed, switched off
 /// or held on this tick), its owner's sensor upgrades, its class radius against the map's size, and for one that sees at all the
 /// detector test (hull, construction state, its weapons' definitions and research). Of the
-/// seats: their order, who is a confirmed ally of whom (teams and mission relations), whose sight
+/// running marks of cloak detectors: the craft and the team. Of the seats: their order, who is a confirmed ally of whom (teams and mission relations), whose sight
 /// each seat shares through a running starbase capture view, and the entities whose sight each
 /// seat borrows through a stock intel effect on this tick.
 /// Nothing else is read: not the fog a client draws, no nebula, no mission switch, no dying or
@@ -252,6 +259,9 @@ pub(crate) struct Inputs {
     /// `intel[p]`: the ids, ascending, of the entities whose sensors seat `p` uses as its own
     /// through a stock intel effect (on one target, or on the target's whole fleet).
     intel: Vec<Vec<EntityId>>,
+    /// The entities cloak detectors have marked and the teams that did ([`Specials::fleet_cloak_reveals`]), ascending.
+    /// Only the marking team's own sensors see through the cloak.
+    revealed: Vec<(EntityId, PlayerId)>,
     /// The live probe torpedoes' scanners, in launch order ([`crate::specials::probe`]): each sees for
     /// its owner as a craft's sensors do.
     eyes: Vec<crate::specials::probe::Eye>,
@@ -262,6 +272,7 @@ impl Inputs {
         let upgrades = content.map(|db| crate::ship_upgrades::ShipUpgrades::collect(db, units));
         let mut revealed: Vec<_> = specials.fleet_cloak_reveals(tick).collect();
         revealed.sort_unstable();
+        revealed.dedup();
         let seers = units
             .iter()
             .map(|e| {
@@ -277,7 +288,7 @@ impl Inputs {
                 };
                 let shown_to_owner = def.is_none_or(|(_, def)| def.clears_fog);
                 let detector = range > Fixed::ZERO && content.is_some_and(|db| crate::specials::Specials::a1_detector(db, units, dip, e));
-                let cloaked = e.flags.contains(UnitFlags::CLOAKED) && revealed.binary_search(&e.id).is_err();
+                let cloaked = e.flags.contains(UnitFlags::CLOAKED);
                 // A cloaked one goes by its middle, also while something reveals it.
                 let edge = if e.flags.contains(UnitFlags::CLOAKED) { None } else { content.zip(bounds).and_then(|(db, bounds)| edge_radius(db, db.unit(e.def)?, bounds)) };
                 Seer { id: e.id, owner: e.owner, pos: e.pos, cloaked, range, explores, shown_to_owner, edge: edge.unwrap_or(Fixed::ZERO), detector }
@@ -311,7 +322,7 @@ impl Inputs {
                 ids
             })
             .collect();
-        Inputs { seers, players, allies, intel, eyes: specials.probe_eyes(content) }
+        Inputs { seers, players, allies, intel, revealed, eyes: specials.probe_eyes(content) }
     }
 
     /// The discs of seat `q` that explore without clearing ([`SightMap::explored`]).
@@ -364,17 +375,18 @@ fn sight(inputs: &Inputs) -> Passes {
         .zip(&inputs.intel)
         .map(|(&owner, borrowed)| {
             let mut seen = vec![false; inputs.seers.len()];
+            let plain = |j: usize| !inputs.seers[j].cloaked || inputs.revealed.binary_search(&(inputs.seers[j].id, owner)).is_ok();
             for (i, e) in inputs.seers.iter().enumerate().filter(|(_, e)| e.owner == owner || borrowed.binary_search(&e.id).is_ok()) {
                 seen[i] |= e.shown_to_owner;
                 if e.range > Fixed::ZERO {
                     for j in in_reach(e.pos, e.range) {
-                        seen[j] |= e.detector || !inputs.seers[j].cloaked;
+                        seen[j] |= e.detector || plain(j);
                     }
                 }
             }
             for eye in inputs.eyes.iter().filter(|eye| eye.owner == owner && eye.range > Fixed::ZERO) {
                 for j in in_reach(eye.pos, eye.range) {
-                    seen[j] |= eye.sees_cloaked || !inputs.seers[j].cloaked;
+                    seen[j] |= eye.sees_cloaked || plain(j);
                 }
             }
             seen
@@ -739,7 +751,7 @@ mod tests {
                 let mut sim = Sim::from_setup(&GameSetup { seed: 3, content: Arc::clone(&db), map: Arc::new(MapDef::empty()),
                     players: vec![seat(0, 0)], options: GameOptions::default() });
                 sim.spawn_def(db.key("fx_seer").unwrap(), PlayerId(0), at(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
-                let inputs = Inputs::read(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick, sim.bounds);
+                let inputs = Inputs::read(&sim.units, sim.content.as_deref(), sim.diplomacy(), &sim.specials, &sim.subsystems, sim.tick, sim.bounds);
                 assert_eq!(inputs.seers.len(), 1);
                 let sees = clears && (class == "craft" || profile != Profile::Fo4);
                 assert_eq!(inputs.seers[0].range > Fixed::ZERO, sees, "{profile:?} {class} {clears}");
@@ -758,9 +770,9 @@ mod tests {
         let db = Arc::clone(sim.content.as_ref().unwrap());
         let a = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(0), at(0, 8000), (Fixed::ZERO, Fixed::ONE)).unwrap();
         sim.spawn_def(db.key("fx_frigate").unwrap(), PlayerId(2), at(300, 8000), (Fixed::ZERO, Fixed::ONE)).unwrap();
-        let read = |sim: &Sim| Inputs::read(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick, sim.bounds);
+        let read = |sim: &Sim| Inputs::read(&sim.units, sim.content.as_deref(), sim.diplomacy(), &sim.specials, &sim.subsystems, sim.tick, sim.bounds);
         let base = read(&sim);
-        assert_eq!(sight(&base), compute(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick, sim.bounds));
+        assert_eq!(sight(&base), compute(&sim.units, sim.content.as_deref(), sim.diplomacy(), &sim.specials, &sim.subsystems, sim.tick, sim.bounds));
         // not read: equal inputs
         let mut other = sim.clone();
         let u = other.units.get_mut(a).unwrap();

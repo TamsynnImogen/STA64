@@ -113,6 +113,49 @@ fn a_zero_chance_never_hits_a_craft_that_can_move() {
     assert_eq!(hits, 0);
 }
 
+/// Every shot that misses is told as missed right after its `Fired`, in the same tick and for the same mount and
+/// target, so the drawing can fly it past; a shot that hits is not.
+#[test]
+fn a_miss_is_told_after_its_fired_and_a_hit_is_not() {
+    let told = |chance: f64| {
+        let db = db(true, false, |w| w.base.hit_chance = Some(table(chance, &[])));
+        let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
+        let (cruiser, frigate) = (db.key("fx_cruiser").unwrap(), db.key("fx_frigate").unwrap());
+        let setup = GameSetup { seed: 7, map: Arc::new(sta_content::MapDef::empty()), content: Arc::new(db), players: vec![seat(1), seat(2)], options: GameOptions::default() };
+        let mut sim = Sim::from_setup(&setup);
+        let shooter: EntityId = sim.spawn_def(cruiser, PlayerId(1), v(2000, 2000), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let target: EntityId = sim.spawn_def(frigate, PlayerId(2), v(2000, 2300), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let order = Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![shooter], target }) };
+        let (mut fired, mut missed) = (0, 0);
+        for t in 0..TICKS {
+            let cmds = if t == 0 { vec![order.clone()] } else { Vec::new() };
+            // The mount and weapon of the cruiser's last `Fired` at the target that no `ShotMissed` has answered yet.
+            let mut open = None;
+            for e in sim.step(&cmds).events {
+                match e {
+                    SimEvent::Fired { shooter: s, weapon, hardpoint, target: crate::command::Target::Entity(at) } if s == shooter && at == target => {
+                        fired += 1;
+                        open = Some((weapon, hardpoint));
+                    }
+                    SimEvent::ShotMissed { shooter: s, weapon, hardpoint, target: at } => {
+                        assert_eq!((s, at), (shooter, target));
+                        assert_eq!(open.take(), Some((weapon, hardpoint)), "tick {t}: a miss follows its own `Fired`");
+                        missed += 1;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        (fired, missed)
+    };
+    let (fired, missed) = told(0.0);
+    assert!(fired > 3, "{fired} shots");
+    assert_eq!(missed, fired, "every shot at a craft that can move misses and says so");
+    let (fired, missed) = told(2.0);
+    assert!(fired > 3, "{fired} shots");
+    assert_eq!(missed, 0, "a shot that hits is not told as missed");
+}
+
 #[test]
 fn the_row_for_the_target_replaces_the_base_chance() {
     let patch = |w: &mut WeaponDef| w.base.hit_chance = Some(table(0.0, &[("other.odf", 0.0), ("FX_Frigate.odf", 2.0)]));
@@ -188,10 +231,10 @@ fn the_keys_are_digested_only_under_their_switch() {
 fn the_mask_switch_off_changes_nothing() {
     let plain = fight(masks(false, |_| {}, |_| {}), "fx_frigate", TICKS);
     let keyed = fight(masks(false, |w| w.base.targets.enemy_craft = Some(false), |u| u.stats.can_only_attack_planets = Some(true)), "fx_frigate", TICKS);
-    assert_eq!(plain, keyed);
-    // On, with no key set: the defaults allow enemy craft and stations, as before.
-    // (The digest differs: the switch is part of the content's feature set.)
+    // (The digests differ: the switch and a weapon's masks are part of the content.)
     let events = |r: (usize, usize, Option<Fixed>, u64)| (r.0, r.1, r.2);
+    assert_eq!(events(plain), events(keyed));
+    // On, with no key set: the defaults allow enemy craft and stations, as before.
     assert_eq!(events(fight(masks(true, |_| {}, |_| {}), "fx_frigate", TICKS)), events(plain));
     assert_eq!(events(fight(masks(true, |_| {}, |_| {}), "fx_station", TICKS)), events(fight(masks(false, |_| {}, |_| {}), "fx_station", TICKS)));
 }
@@ -226,10 +269,11 @@ fn a_shooter_that_only_attacks_planets_fires_at_nothing_else() {
 }
 
 #[test]
-fn the_mask_keys_are_digested_only_under_their_switch() {
+fn the_units_mask_keys_are_digested_under_their_switch_and_a_weapons_always() {
     let weapon = |w: &mut WeaponDef| w.base.targets.enemy_buildings = Some(false);
     let unit = |u: &mut sta_content::UnitDef| u.stats.can_attack_planets = Some(true);
-    assert_eq!(masks(false, weapon, unit).hash(), sta_content::fake::db().hash());
+    assert_eq!(masks(false, |_| {}, unit).hash(), sta_content::fake::db().hash());
+    assert_ne!(masks(false, weapon, |_| {}).hash(), sta_content::fake::db().hash(), "the specials ask a weapon's masks without it");
     assert_ne!(masks(true, weapon, |_| {}).hash(), masks(true, |_| {}, |_| {}).hash());
     assert_ne!(masks(true, |_| {}, unit).hash(), masks(true, |_| {}, |_| {}).hash());
 }
@@ -285,13 +329,13 @@ fn a_variance_row_for_the_target_replaces_the_plain_spread() {
 }
 
 #[test]
-fn variance_rows_and_cloak_enable_are_digested_only_under_their_switch() {
+fn variance_rows_are_digested_only_under_their_switch_and_cloak_enable_always() {
     let rows = |w: &mut WeaponDef| w.base.damage_variance = Some(table(1.0, &[("fx_frigate", 3.0)]));
     let cloak = |w: &mut WeaponDef| w.base.cloak_enable = Some(true);
     assert_eq!(db(false, false, rows).hash(), sta_content::fake::db().hash());
     assert_ne!(db(false, true, rows).hash(), db(false, true, |_| {}).hash());
     let cloak_db = |on: bool, patch: &dyn Fn(&mut WeaponDef)| db_with(|f| f.weapon_cloak_fire = on, patch, |_| {});
-    assert_eq!(cloak_db(false, &cloak).hash(), sta_content::fake::db().hash());
+    assert_ne!(cloak_db(false, &cloak).hash(), sta_content::fake::db().hash(), "the specials ask for it without the switch");
     assert_ne!(cloak_db(true, &cloak).hash(), cloak_db(true, &|_| {}).hash());
 }
 
@@ -978,4 +1022,17 @@ fn a_hit_chance_mod_that_counts_rolls_a_target_with_its_engines_offline() {
         chance_by(&HitRollRules { speed: SpeedShare::OfImpulse, reads_hit_chance_mod, special_launchers: &[] }, &db, w, &unit, &unit, offline).is_some()
     };
     assert_eq!([false, true].map(rolled), [false, true]);
+}
+
+/// Armada II family: a miss leaves the ship only from a cannon or a launcher, under the hooks from their own cannon
+/// too; every other weapon class fires nothing. Armada I and STA64's own content name no class.
+#[test]
+fn only_a_cannon_or_a_launcher_fires_on_a_miss() {
+    use sta_content::{Profile, WeaponKind};
+    for profile in Profile::ALL {
+        let db = ContentDb::builder().profile(profile).unit(sta_content::UnitDef::new("u", "craft")).build().unwrap();
+        let leaves = |class: &str| super::hit_roll::miss_leaves_the_ship(&db, &WeaponDef::new("w", class, WeaponKind::Projectile));
+        let (family, hooks) = (profile.is_armada2(), profile.has_fo_hook());
+        assert_eq!([leaves("cannon"), leaves("launcher"), leaves("cannonimp"), leaves("tractorbeam")], [family, family, hooks, false], "{profile:?}");
+    }
 }

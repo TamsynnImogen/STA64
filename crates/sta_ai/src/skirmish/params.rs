@@ -7,7 +7,7 @@
 //!
 //! | AIP key | Used as |
 //! |---|---|
-//! | `min_resource_force` | miners to keep |
+//! | `min_resource_force` | miners to keep, where the build list does not say (Armada I missions, Native, and any plan without a list) |
 //! | `min_defense_force` | warships held back at home |
 //! | `min_attack_force` | size of the first wave |
 //! | `max_attack_force` | ceiling of the wave size (waves are drawn between the minimum and it) |
@@ -46,12 +46,13 @@ pub const ARMY_CAP: usize = 60;
 /// One `scout` craft in this many scouts when the plans set no usable `patrol_one_in_n` (none,
 /// or below one: the engines divide by it). STA64's value.
 pub const DEFAULT_SCOUT_ONE_IN: u32 = 2;
-/// Most miners any AIP can ask for.
-const MINERS_MAX: i64 = 12;
+/// Most miners any AIP can ask for, by `min_resource_force` or by the rows of its build list. STA64's own.
+pub const MINERS_MAX: usize = 12;
 
 /// Tuning for one controller.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Params {
+    /// Miners to keep where the plan's build list does not ask for them.
     pub miners: usize,
     pub defence: usize,
     pub min_attack: usize,
@@ -130,7 +131,7 @@ impl Params {
     /// build list is replaced only when the file has `the_build_list`.
     pub fn overlay(&mut self, aip: &Aip) {
         let count = |key: &str, lo: i64, hi: i64| aip.int(key).filter(|v| (lo..=hi).contains(v)).map(|v| v as usize);
-        if let Some(v) = count("min_resource_force", 1, MINERS_MAX) {
+        if let Some(v) = count("min_resource_force", 1, MINERS_MAX as i64) {
             self.miners = v;
         }
         if let Some(v) = count("min_defense_force", 0, 64) {

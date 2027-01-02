@@ -6307,6 +6307,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "getrandom 0.4.3",
+ "ico",
  "image",
  "kira",
  "mlua",
@@ -6400,6 +6401,8 @@ dependencies = [
  "image",
  "objc2 0.5.3",
  "objc2-app-kit 0.2.2",
+ "serde",
+ "serde_json",
  "sta64_render",
  "sta64_shared",
  "sta_assets",
@@ -6414,6 +6417,7 @@ dependencies = [
  "sta_vfs",
  "windows-sys 0.61.2",
  "winit",
+ "x11-dl",
  "x11rb",
 ]
 

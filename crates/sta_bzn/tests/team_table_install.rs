@@ -22,7 +22,7 @@ fn find_ci(dir: &Path, name: &str) -> Option<PathBuf> {
 fn every_listed_mission_map_has_a_team_table_for_the_human_seat() {
     let roots: Vec<PathBuf> = ["STA64_TEST_A2_STOCK_INSTALL", "STA64_TEST_ROOTS_INSTALL"].iter().filter_map(std::env::var_os).map(PathBuf::from).collect();
     if roots.is_empty() {
-        eprintln!("skipped: set STA64_TEST_A2_STOCK_INSTALL / STA64_TEST_ROOTS_INSTALL");
+        eprintln!("SKIP: set STA64_TEST_A2_STOCK_INSTALL / STA64_TEST_ROOTS_INSTALL");
         return;
     }
     let mut problems = Vec::new();

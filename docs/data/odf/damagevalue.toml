@@ -7,5 +7,5 @@ purpose = "Damage per second dealt to affected objects"
 
 [support]
 status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
-note = "Ion storm damage: a whole number in the Armada II engine (stock and every Fleet Operations engine; the fraction is dropped toward zero). Nebula damage: a float, any non-zero value deals damage, a negative one too (the drawn amount is floored at zero). On the utritium ball it has no effect in any game (the ball fires its own weapons); STA64 ignores it there in the Armada II family."
+note = "Ion storm damage: a whole number in the Armada II engine (stock and every Fleet Operations engine; the fraction is dropped toward zero). Nebula damage: a float, any non-zero value deals damage, a negative one too (the drawn amount is floored at zero). On the utritium ball it has no effect in any game (the ball fires its own weapons); STA64 ignores it there in the Armada II family. Armada I reads an ion storm's as an on/off switch (read from the executable, static); STA64 still takes it as an amount there."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

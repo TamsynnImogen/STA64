@@ -1,6 +1,6 @@
 //! What an ordnance with an effect of its own does when it lands, whatever launched it
-//! ([`sta_content::weapon::OrdnanceEffect`]): the chant, the shield charge, the pause and the made object. The same in
-//! every Armada II family game (read from the executables, static).
+//! ([`sta_content::weapon::OrdnanceEffect`]): the chant, the shield charge, the pause and the made object, the same in
+//! every Armada II family game (read from the executables, static), and the Fleet Operations hooks' cloak detector.
 //!
 //! The running shield charges are sim state: hashed, and saved as a record of their own.
 
@@ -12,7 +12,6 @@ use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Vec3};
 use super::a2::{give_shields, shield_room};
 use crate::{Sim, SimEvent};
 use crate::combat::weapons::sphere_gap;
-use crate::relations::Diplomacy;
 use crate::view::{Relation, UnitFlags};
 use crate::world::{Entity, EntityKind, Fnv};
 
@@ -144,6 +143,12 @@ impl Sim {
                 self.specials.disable_weapons_by(target, shooter.id, weapon, until);
                 true
             }
+            // It marks any craft, and the mark counts only while that is fully cloaked.
+            OrdnanceEffect::RevealCloak { duration } => {
+                let Some(target) = target.filter(|t| craft(t)).map(|t| t.id).filter(|_| shooter.owner.is_player()) else { return false };
+                self.specials.reveal_cloak(target, shooter.id, shooter.owner, weapon, self.clock.saturating_add(*duration));
+                true
+            }
             OrdnanceEffect::MakeObject { object } => {
                 place.zip(db.key(object)).is_some_and(|(place, class)| self.make_object(class, shooter.owner, place).is_some())
             }
@@ -172,7 +177,7 @@ impl Sim {
     /// ally, cloaked or without a crew too. The computer warns of it, whoever is there.
     pub(super) fn pause_craft_around(&mut self, shooter: Shooter, weapon: ContentKey, place: Vec3, radius: Fixed, until: sta_core::Tick) {
         self.events.push(SimEvent::PauseLanded { owner: shooter.owner, weapon, at: place });
-        let teams = Diplomacy::new(&self.players, &self.relations);
+        let teams = self.diplomacy();
         let paused: Vec<_> = self.units.iter()
             .filter(|t| t.id != shooter.id && craft(t) && !t.is_unfinished()
                 && teams.view(shooter.owner, t.owner) != Relation::Ally && super::a1::in_range(place, t.pos, radius))

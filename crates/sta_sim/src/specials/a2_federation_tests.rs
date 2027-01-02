@@ -91,17 +91,20 @@ fn world_with_fuse_switch(
     });
     let mut fuse = special(
         "fuse",
-        A2Effect::GalaxyIntegrate {
+        A2Effect::Fuse {
             initial: fixed(40),
             final_distance: fixed(10),
+            gather: 1800,
+            saucer: true,
+            metal: Fixed::ZERO,
         },
         A2Target::Immediate,
     );
     // As the stock data: the fusion does not turn into an attack.
     fuse.base.switch_to_attack = fuse_switch_to_attack;
-    fuse.federation = Some(FederationWeaponDef::Integrate {
+    fuse.federation = Some(FederationWeaponDef::Fuse {
         combined: "fgalaxy".into(),
-        parts: ["fsaucer".into(), "fbbridge".into()],
+        rows: ["fsaucer", "fbbridge"].map(|class| sta_content::def::MultiShipRow { class: class.into(), min: 1, max: 1 }).into(),
     });
     let mut split = special("split", A2Effect::GalaxySeparate, A2Target::Immediate);
     split.base.switch_to_attack = Some(false);
@@ -170,6 +173,11 @@ fn spawn(sim: &mut Sim, name: &str, owner: u8, x: i32) -> EntityId {
     let key = sim.content.as_ref().unwrap().key(name).unwrap();
     sim.spawn_def(key, PlayerId(owner), at(x), (Fixed::ONE, Fixed::ZERO))
         .unwrap()
+}
+
+/// The press of the fusing weapon with both halves selected.
+fn fuse(units: [EntityId; 2]) -> Command {
+    Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Special { units: units.into(), slot: 0, target: Target::None }) }
 }
 
 fn cast(owner: u8, unit: EntityId, slot: u8, target: Target) -> Command {
@@ -436,13 +444,8 @@ fn galaxy_rendezvous_from(separation: i32) {
         unit.stats.too_close_to_turn = fixed(50);
         unit.pos = at(x);
     }
-    let started = sim.step(&[cast(0, saucer, 0, Target::None)]);
-    assert!(
-        started
-            .events
-            .iter()
-            .any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == saucer))
-    );
+    let started = sim.step(&[fuse([saucer, bridge])]);
+    assert!(started.events.iter().any(|e| matches!(e, SimEvent::FusionStarted { .. })));
     assert!(super::a1::a1_special_active(&started.view, saucer, 0));
     let mut joined = false;
     for _ in 0..600 {
@@ -496,7 +499,7 @@ fn halves_that_meet_at_the_edge_of_a_field_join() {
             sim.units.get_mut(id).unwrap().stats.too_close_to_turn = fixed(50);
         }
         assert!(!sim.obstacles().is_empty());
-        sim.step(&[cast(0, saucer, 0, Target::None)]);
+        sim.step(&[fuse([saucer, bridge])]);
         let joined = (0..1200).any(|_| sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::Transformed { .. })));
         assert!(joined, "from {start}: {:?} {:?}", sim.unit(saucer).map(|u| u.pos.to_f32()), sim.unit(bridge).map(|u| u.pos.to_f32()));
     }
@@ -527,46 +530,26 @@ fn halves_that_switch_to_attack() -> (Sim, EntityId, EntityId) {
 /// fusion in an attack (read from the executable, static).
 #[test]
 fn a_fusion_special_that_switches_to_attack_still_fuses() {
-    let (mut sim, saucer, _) = halves_that_switch_to_attack();
-    assert!(sim.apply_command(&cast(0, saucer, 0, Target::None)));
+    let (mut sim, saucer, bridge) = halves_that_switch_to_attack();
+    assert!(sim.apply_command(&fuse([saucer, bridge])));
     assert!(!matches!(sim.scripted.job(saucer), Some(crate::orders::Job::AttackAny)), "no attack follows the press");
     let joined = (0..60 * TICK_HZ).any(|_| sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::Transformed { .. })));
     assert!(joined, "the halves fuse");
 }
 
-/// An attack without a target ordered after the fusion special is the saucer's new order: the
-/// fusion is cancelled and neither half is replaced. The saucer has the COMBAT bit and only a
-/// special, which the engine counts as a weapon list (read from the executable, static).
+/// An attack without a target is another order: the fusion is called off for both halves at once (read from the
+/// executable, static).
 #[test]
-fn an_attack_ordered_during_a_fusion_lets_it_lapse_without_replacement() {
+fn an_attack_ordered_during_a_fusion_calls_it_off() {
     let (mut sim, saucer, bridge) = halves_that_switch_to_attack();
-    assert!(sim.apply_command(&cast(0, saucer, 0, Target::None)));
+    sim.step(&[fuse([saucer, bridge])]);
+    assert!(sim.specials.a2.federation.fusing(bridge));
     let attack = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::AttackAny { units: vec![saucer] }) };
-    // Looked at before the tick: an attack without a target ends by itself when no enemy is seen.
-    assert!(sim.apply_command(&attack));
-    assert!(
-        matches!(sim.scripted.job(saucer), Some(crate::orders::Job::AttackAny)),
-        "the saucer takes the attack without a target"
-    );
-    for _ in 0..600 {
-        let out = sim.step(&[]);
-        assert!(
-            !out.events.iter().any(|e| matches!(e, SimEvent::Replaced { old, .. } if *old == saucer || *old == bridge)),
-            "neither half is replaced"
-        );
-    }
-    assert!(sim.view().unit(saucer).is_some() && sim.view().unit(bridge).is_some());
-    // The saucer's travel is gone with the attack, so the halves never meet: the fusion record
-    // stays until its duration runs out (STA64 does not cancel it at the order), and no half is
-    // replaced even then.
-    for _ in 0..(120 * u64::from(TICK_HZ)) {
-        let out = sim.step(&[]);
-        assert!(
-            !out.events.iter().any(|e| matches!(e, SimEvent::Replaced { old, .. } if *old == saucer || *old == bridge)),
-            "neither half is replaced"
-        );
-    }
-    assert!(sim.specials.a2.federation.is_empty(), "the fusion lapses at its duration");
+    let out = sim.step(&[attack]);
+    assert!(out.events.iter().any(|e| matches!(e, SimEvent::FusionCancelled { .. })));
+    assert!(!sim.specials.a2.federation.fusing(bridge) && !sim.specials.a2.federation.fusing(saucer));
+    assert_eq!(sim.unit(bridge).unwrap().target, None, "the other half is free as well");
+    assert!(!(0..600).any(|_| sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::Replaced { .. }))), "neither half is replaced");
 }
 
 #[test]
@@ -755,11 +738,104 @@ fn separated_halves_and_the_rejoined_ship_keep_the_name() {
         for (id, x) in [(saucer, -40), (bridge, 40)] {
             sim.units.get_mut(id).unwrap().pos = at(x);
         }
-        sim.step(&[cast(0, saucer, 0, Target::None)]);
+        sim.step(&[fuse([saucer, bridge])]);
         let joined = (0..600).find_map(|_| {
             sim.step(&[]);
             part(&sim, "fgalaxy")
         }).expect("the halves rejoin");
         assert_eq!((shown(&sim, joined).as_str(), row(&sim, joined)), ("Larkspur", None), "{profile:?}");
+    }
+}
+
+/// A guard sent to a temporary gate keeps what it carries there while it flies. Before: its order was given back and
+/// taken again every tick, so nothing that watches an order ever saw it last.
+#[test]
+fn a_guard_on_its_way_to_a_transwarp_gate_is_sent_once() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, _) = open_gate(profile, None);
+        let (entry, _) = sim.specials.a2.federation.gate_pairs(sim.tick).next().expect("open");
+        let (gate, entry) = (entry, sim.units.get(entry).unwrap().pos);
+        let guard = spawn(&mut sim, "target", 0, -600);
+        let ward = spawn(&mut sim, "target", 0, -900);
+        let order = |seq, order| Command { player: PlayerId(0), seq, kind: CommandKind::Order(order) };
+        sim.step(&[
+            order(1, Order::Guard { units: vec![guard], ward }),
+            order(2, Order::Move { units: vec![ward], to: entry, queue: false, mode: None }),
+        ]);
+        let mut on_its_way = 0;
+        for _ in 0..90 * TICK_HZ {
+            sim.step(&[]);
+            if sim.wormhole_transit.going_into(guard) == Some(gate) {
+                assert!(sim.scripted.job(guard).is_none(), "{profile:?}: the order is carried, not running");
+                on_its_way += 1;
+            }
+        }
+        assert!(on_its_way > 1, "{profile:?}: {on_its_way} ticks on its way");
+        assert!(matches!(sim.scripted.job(guard), Some(crate::orders::Job::Guard { ward: of, .. }) if *of == ward), "{profile:?}");
+    }
+}
+
+/// A guard that comes to a temporary gate after its ward still goes through: what it carries there is kept while it
+/// flies, also once the ward is on the far side. Before: the carried order was dropped every tick, and with the ward
+/// through nothing sent the guard into the gate again, so it flew the long way round.
+#[test]
+fn a_guard_behind_its_ward_follows_it_through_a_transwarp_gate() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, _) = open_gate(profile, None);
+        let (entry, _) = sim.specials.a2.federation.gate_pairs(sim.tick).next().expect("open");
+        let entry = sim.units.get(entry).unwrap().pos;
+        let ward = spawn(&mut sim, "target", 0, -600);
+        let guard = spawn(&mut sim, "target", 0, -1000);
+        let order = |seq, order| Command { player: PlayerId(0), seq, kind: CommandKind::Order(order) };
+        sim.step(&[
+            order(1, Order::Guard { units: vec![guard], ward }),
+            order(2, Order::Move { units: vec![ward], to: entry, queue: false, mode: None }),
+        ]);
+        // A gate takes a craft over in one tick; none flies that far in one.
+        let mut jumps = Vec::new();
+        for _ in 0..90 * TICK_HZ {
+            let before = [guard, ward].map(|id| sim.units.get(id).unwrap().pos);
+            sim.step(&[]);
+            for (id, was) in [guard, ward].into_iter().zip(before) {
+                let now = sim.units.get(id).unwrap().pos;
+                if (now.x - was.x).abs() + (now.z - was.z).abs() > fixed(50) {
+                    jumps.push(id);
+                }
+            }
+        }
+        assert_eq!(jumps, [ward, guard], "{profile:?}: the ward, then its guard, each once");
+        assert!(matches!(sim.scripted.job(guard), Some(crate::orders::Job::Guard { ward: of, .. }) if *of == ward), "{profile:?}");
+    }
+}
+
+/// A temporary gate has no queues. A guard nearer to it than its ward still goes through once and waits on the far
+/// side. Before the note was taken there it flew back to the near end.
+#[test]
+fn a_guard_goes_through_a_transwarp_gate_once() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, _) = open_gate(profile, None);
+        let (entry, _) = sim.specials.a2.federation.gate_pairs(sim.tick).next().expect("open");
+        let entry = sim.units.get(entry).unwrap().pos;
+        let guard = spawn(&mut sim, "target", 0, -150);
+        let ward = spawn(&mut sim, "target", 0, -900);
+        let order = |seq, order| Command { player: PlayerId(0), seq, kind: CommandKind::Order(order) };
+        sim.step(&[
+            order(1, Order::Guard { units: vec![guard], ward }),
+            order(2, Order::Move { units: vec![ward], to: entry, queue: false, mode: None }),
+        ]);
+        // A gate takes a craft over in one tick; none flies that far in one.
+        let mut jumps = Vec::new();
+        for _ in 0..90 * TICK_HZ {
+            let before = [guard, ward].map(|id| sim.units.get(id).unwrap().pos);
+            sim.step(&[]);
+            for (id, was) in [guard, ward].into_iter().zip(before) {
+                let now = sim.units.get(id).unwrap().pos;
+                if (now.x - was.x).abs() + (now.z - was.z).abs() > fixed(50) {
+                    jumps.push(id);
+                }
+            }
+        }
+        assert_eq!(jumps, [guard, ward], "{profile:?}: each once");
+        assert!(matches!(sim.scripted.job(guard), Some(crate::orders::Job::Guard { ward: of, .. }) if *of == ward), "{profile:?}");
     }
 }

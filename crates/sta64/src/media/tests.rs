@@ -470,7 +470,7 @@ fn intro_app(enabled: bool, files: &[(&str, &[u8])]) -> (App, std::path::PathBuf
     app.add_plugins((MinimalPlugins, AssetPlugin::default()))
         .init_asset::<Image>()
         .insert_resource(Mounted(vfs))
-        .insert_resource(IntroSettings { enabled })
+        .insert_resource(crate::shared::settings::Settings { intro: enabled, ..default() })
         .init_resource::<Finished>()
         .add_plugins((MediaPlugin, IntroPlugin))
         .add_systems(Last, collect);

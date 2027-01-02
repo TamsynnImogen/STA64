@@ -8,13 +8,18 @@
 //! - STA64 native: static glTF/GLB models with PNG/JPEG material images.
 //!
 //! Lookup by bare name searches the known folders. A file in a higher-priority
-//! mod layer always wins. Within one layer the newest format wins:
+//! mod layer wins. Within one layer the newest format wins:
 //! KTX2 > DDS > TGA > PNG, and GLB > glTF > SOD > M3D. Lookup ranking does
 //! not imply every texture format has a CPU decoder.
+//!
+//! A texture is first asked for the way the mounted game's engine asks
+//! ([`PictureSearch`]), so that the file the original shows is the file
+//! shown here; the wider search above answers only where that finds nothing,
+//! or where a nearer layer holds the name in one of STA64's own formats.
 
 extern crate alloc;
 
-use sta_vfs::Vfs;
+use sta_vfs::{PictureSearch, Vfs};
 
 pub use a2fmt;
 
@@ -22,6 +27,7 @@ pub mod audio;
 pub mod bmp;
 pub mod cfg_h;
 pub mod dds;
+pub mod fit;
 pub mod gltf;
 pub mod m3d;
 pub mod model;
@@ -86,7 +92,7 @@ const MODEL_DIRS: [&str; 1] = ["sod"];
 /// Strip a file extension a reference carries; SODs and ODFs name textures by stem.
 /// Only a known file extension is stripped: the sky domes' textures are named
 /// `MbgDom1.3` (the dot is part of the name; `MbgDom1.3.tga` is the file).
-fn stem(name: &str) -> &str {
+pub fn stem(name: &str) -> &str {
     const EXTS: [&str; 16] = ["ktx2", "tga", "bmp", "dds", "png", "jpg", "jpeg", "sod", "m3d", "glb", "gltf", "odf", "spr", "wav", "ogg", "mp3"];
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
     match base.rfind('.') {
@@ -98,7 +104,11 @@ fn stem(name: &str) -> &str {
 /// Find the best file for `name` over `dirs` x `exts`: the lowest layer index
 /// wins, then the earliest extension in `exts`.
 fn find_best<F: Copy>(vfs: &Vfs, name: &str, dirs: &[&str], formats: &[(F, &str)]) -> Option<(String, F)> {
-    let stem = stem(name);
+    find_ranked(vfs, stem(name), dirs, formats).map(|(_, p, f)| (p, f))
+}
+
+/// As [`find_best`] for a name already without its extension, with the layer the file is in.
+fn find_ranked<F: Copy>(vfs: &Vfs, stem: &str, dirs: &[&str], formats: &[(F, &str)]) -> Option<(usize, String, F)> {
     let mut best: Option<(usize, usize, String, F)> = None;
     for dir in dirs {
         for (rank, (fmt, ext)) in formats.iter().enumerate() {
@@ -114,18 +124,68 @@ fn find_best<F: Copy>(vfs: &Vfs, name: &str, dirs: &[&str], formats: &[(F, &str)
             }
         }
     }
-    best.map(|(_, _, p, f)| (p, f))
+    best.map(|(layer, _, p, f)| (layer, p, f))
 }
 
+/// A texture name that carries a folder, as the engines use it: written out below the texture folder, the
+/// extension left off (`sub\name.tga` is `sub/name`). `None` for a bare name, and for one that would leave the
+/// folder. The originals paste the name between folder and extension as it is written (read from the
+/// executables, static).
+fn with_folder(name: &str) -> Option<String> {
+    let path = name.replace('\\', "/");
+    let (folder, _) = path.rsplit_once('/')?;
+    let folder = folder.trim_matches('/');
+    let plain = !folder.is_empty() && folder.split('/').all(|part| !part.is_empty() && part != "." && part != "..");
+    plain.then(|| format!("{folder}/{}", stem(name)))
+}
+
+const LEGACY_FORMATS: [(TextureFormat, &str); 2] = [(TextureFormat::Dds, "dds"), (TextureFormat::Tga, "tga")];
+
+/// The file the Fleet Operations hooks open for `stem`: `textures/<stem>.dds` in the nearest layer that has
+/// it, else `textures/<stem>.tga` likewise. No other folder and no other format, and loose files only: the
+/// hooks open no archive for a picture (read from the hooks, static).
+fn find_dds_before_tga(vfs: &Vfs, stem: &str) -> Option<(usize, String, TextureFormat)> {
+    LEGACY_FORMATS.iter().find_map(|(format, ext)| {
+        let path = format!("{}/{stem}.{ext}", TEXTURE_DIRS[0]).to_ascii_lowercase();
+        vfs.resolve_loose(&path).map(|(layer, _)| (layer, path, *format))
+    })
+}
+
+/// One spelling of a texture name over `formats`: the engine's own question first, then every texture folder.
+fn find_texture_spelt(vfs: &Vfs, stem: &str, formats: &[(TextureFormat, &str)]) -> Option<(String, TextureFormat)> {
+    let wide = find_ranked(vfs, stem, &TEXTURE_DIRS, formats);
+    // The Armada games read one format from one folder, so nothing in them ranks files of one name.
+    let engine = match vfs.picture_search() {
+        PictureSearch::Own | PictureSearch::ArmadaOne | PictureSearch::ArmadaTwo => None,
+        PictureSearch::FleetOperations => find_dds_before_tga(vfs, stem),
+    };
+    let chosen = match (engine, wide) {
+        // A format the engine does not know is STA64's own. One in a nearer layer replaces the picture; in the
+        // engine's own layer only a KTX2 does, the newest format there (a PNG ranks below DDS and TGA).
+        (Some(engine), Some(wide)) if !LEGACY_FORMATS.iter().any(|(format, _)| *format == wide.2) && wide.0 <= engine.0 => wide,
+        (Some(engine), _) => engine,
+        (None, wide) => wide?,
+    };
+    Some((chosen.1, chosen.2))
+}
+
+fn find_texture_in(vfs: &Vfs, name: &str, formats: &[(TextureFormat, &str)]) -> Option<(String, TextureFormat)> {
+    with_folder(name)
+        .and_then(|written| find_texture_spelt(vfs, &written, formats))
+        .or_else(|| find_texture_spelt(vfs, stem(name), formats))
+}
+
+/// The file that shows the texture `name`. A name with a folder is looked up as written below each texture
+/// folder first, as the originals do, and by its bare name where that finds nothing.
 pub fn find_texture(vfs: &Vfs, name: &str) -> Option<(String, TextureFormat)> {
     let formats = TextureFormat::PREFERENCE.map(|f| (f, f.extension()));
-    find_best(vfs, name, &TEXTURE_DIRS, &formats)
+    find_texture_in(vfs, name, &formats)
 }
 
 /// Native Storm3D texture lookup for extension-derived bump maps. Limit the
 /// candidates before ranking layers so an unrelated PNG cannot hide a DDS/TGA.
 pub fn find_legacy_texture(vfs: &Vfs, name: &str) -> Option<(String, TextureFormat)> {
-    find_best(vfs, name, &TEXTURE_DIRS, &[(TextureFormat::Dds, "dds"), (TextureFormat::Tga, "tga")])
+    find_texture_in(vfs, name, &LEGACY_FORMATS)
 }
 
 pub fn find_model(vfs: &Vfs, name: &str) -> Option<(String, ModelFormat)> {
@@ -215,7 +275,7 @@ pub fn load_model(vfs: &Vfs, path: &str, format: ModelFormat) -> Result<model::M
 }
 
 /// An image decoded to RGBA8, rows top-down.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rgba {
     pub width: u32,
     pub height: u32,
@@ -236,6 +296,24 @@ pub fn decode_tga(path: &str, data: &[u8]) -> Result<Rgba, AssetError> {
         has_alpha,
         pixels,
     })
+}
+
+/// Whether a texture file is one "with alpha" for the engine, which decides it when it reads the file's header and
+/// never looks at the picture: a 32-bit TGA, a 16-bit TGA whose header names alpha bits, an uncompressed DDS with an
+/// alpha mask. The 32-bit TGA is measured on Armada I, Armada II and Roots, the DDS on Fleet Operations 4 and Roots: a
+/// block-compressed one is none, whatever its blocks hold (the Armada games load no DDS). The 16-bit TGA is the Fleet
+/// Operations reader's rule (read from the hook, static); Armada II reads no such file, and STA64, which shows one in
+/// every game, takes the same rule there. Of STA64's own formats a PNG with an alpha channel is one, as the
+/// TGA it replaces would be, and a KTX2 is none, like the compressed DDS.
+pub fn file_has_alpha(data: &[u8], fmt: TextureFormat) -> bool {
+    match fmt {
+        TextureFormat::Tga => a2fmt::tga::Header::parse(data)
+            .is_ok_and(|h| h.bits_per_pixel == 32 || (h.bits_per_pixel == 16 && h.alpha_bits() > 0)),
+        TextureFormat::Dds => dds::uncompressed_alpha(data),
+        // The colour type byte of the header chunk: 4 grey with alpha, 6 colour with alpha.
+        TextureFormat::Png => data.starts_with(b"\x89PNG\r\n\x1a\n") && matches!(data.get(25), Some(4 | 6)),
+        TextureFormat::Ktx2 => false,
+    }
 }
 
 /// The engine's sprite tables: `sprites/sprites.spr` and everything it
@@ -266,12 +344,59 @@ pub fn decode_rgba(vfs: &Vfs, path: &str, fmt: TextureFormat) -> Result<Rgba, As
     }
 }
 
-/// The full mip chain of a TGA: the base, then hand-authored levels named
-/// `<base>_<n>` or `<base><n>` beside it (accepted only at exactly half size per
-/// level, as the engine does), then box-filtered levels down to 1x1.
+/// How a game spells the file of level `n` of a TGA, and whether it takes one that is not half the size of the
+/// level before. Armada I reads `<base>.<n>` and refuses a texture with a level of another size; the Armada II
+/// family reads `<base>_<n>` (read from the executables, static; the Fleet Operations hooks leave that reader as
+/// it is) and draws a level of another size (measured in Armada II). STA64's own mods use the underscore.
+/// Where the size must fit, a file of another size is no level and the authored levels end before it: so two
+/// pictures that merely share a name up to `_1` stay apart, and Armada I's texture is shown, which the original
+/// would refuse.
+fn level_spelling(search: PictureSearch) -> (char, bool) {
+    match search {
+        PictureSearch::ArmadaOne => ('.', false),
+        PictureSearch::ArmadaTwo | PictureSearch::FleetOperations => ('_', true),
+        PictureSearch::Own => ('_', false),
+    }
+}
+
+/// Whether the smaller levels of a DDS are the file's own, as far as it holds them, and made below those: the loader
+/// of the Fleet Operations hooks and of Roots does both, for block-compressed and uncompressed files alike (read from
+/// the hooks, static). The Armada games read no DDS. There and in STA64's own mods a block-compressed file is shown
+/// with just the levels it holds, and an uncompressed one with levels made from its largest.
+pub fn dds_levels_completed(vfs: &Vfs) -> bool {
+    match vfs.picture_search() {
+        PictureSearch::FleetOperations => true,
+        PictureSearch::ArmadaOne | PictureSearch::ArmadaTwo | PictureSearch::Own => false,
+    }
+}
+
+/// Whether a TGA with `levels` (its base and the level files beside it) has further levels made below them. A
+/// picture with level files ends at its last one in the Armada II family (measured in Armada II and Roots, colour
+/// and height maps alike). A picture without any gets a whole chain of STA64's own (docs/DIFFERENCES.md), as do
+/// the pictures of Armada I, which was not looked at, and of STA64's own mods.
+pub fn tga_levels_completed(vfs: &Vfs, levels: usize) -> bool {
+    match vfs.picture_search() {
+        PictureSearch::ArmadaTwo | PictureSearch::FleetOperations => levels <= 1,
+        PictureSearch::ArmadaOne | PictureSearch::Own => true,
+    }
+}
+
+/// The mip chain of a TGA: the base, then the hand-authored levels beside it ([`level_spelling`]), counted until
+/// the first one that is missing, then, where [`tga_levels_completed`], box-filtered levels down to 1x1. Each level
+/// is found through the layers on its own, so a mod's picture can take the levels of the game below it, as in the
+/// originals. A level of another size, where the game takes it, is stretched to its place.
 pub fn tga_mip_chain(vfs: &Vfs, path: &str, base: Rgba) -> Vec<Rgba> {
+    let levels = tga_authored_levels(vfs, path, base);
+    if tga_levels_completed(vfs, levels.len()) { pixels::complete_mips(levels) } else { levels }
+}
+
+/// The base of a TGA and the hand-authored levels beside it, as [`tga_mip_chain`] finds them, and nothing made
+/// below them. A bump map's levels are read this way too: the Armada II family converts each level file of a height
+/// map on its own (read from the executable, static).
+pub fn tga_authored_levels(vfs: &Vfs, path: &str, base: Rgba) -> Vec<Rgba> {
     let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
     let stem = file.strip_suffix(".tga").unwrap_or(file);
+    let (mark, any_size) = level_spelling(vfs.picture_search());
     let mut levels = vec![base];
     for level in 1u32.. {
         let last = levels.last().unwrap();
@@ -279,18 +404,16 @@ pub fn tga_mip_chain(vfs: &Vfs, path: &str, base: Rgba) -> Vec<Rgba> {
         if last.width == 1 && last.height == 1 {
             break;
         }
-        let found = [format!("{stem}_{level}"), format!("{stem}{level}")].into_iter().find_map(|n| {
-            let p = if dir.is_empty() { format!("{n}.tga") } else { format!("{dir}/{n}.tga") };
-            vfs.resolve(&p)?;
-            let img = decode_tga(&p, &read(vfs, &p).ok()?).ok()?;
-            (img.width == want_w && img.height == want_h).then_some(img)
+        let p = if dir.is_empty() { format!("{stem}{mark}{level}.tga") } else { format!("{dir}/{stem}{mark}{level}.tga") };
+        let found = vfs.resolve(&p).and_then(|_| decode_tga(&p, &read(vfs, &p).ok()?).ok()).filter(|img| {
+            (img.width, img.height) == (want_w, want_h) || (any_size && img.width > 0 && img.height > 0)
         });
         match found {
-            Some(img) => levels.push(img),
+            Some(img) => levels.push(pixels::stretch(img, want_w, want_h)),
             None => break,
         }
     }
-    pixels::complete_mips(levels)
+    levels
 }
 
 #[cfg(test)]
@@ -305,6 +428,47 @@ mod tests {
         assert_eq!(stem(".hidden"), ".hidden");
         assert_eq!(stem("MbgDom1.3"), "MbgDom1.3");
         assert_eq!(stem("MbgDom1.3.TGA"), "MbgDom1.3");
+    }
+
+    /// The file's header says whether a texture is one "with alpha"; the picture is never asked.
+    #[test]
+    fn the_header_alone_says_whether_a_texture_has_alpha() {
+        let tga = |bits: u8, descriptor: u8| {
+            let mut file = vec![0u8; 18];
+            (file[2], file[12], file[14], file[16], file[17]) = (2, 1, 1, bits, descriptor);
+            file.extend(vec![255u8; usize::from(bits) / 8]);
+            file
+        };
+        for (bits, descriptor, alpha) in [(32, 8, true), (32, 0, true), (24, 0, false), (16, 1, true), (16, 0, false)] {
+            assert_eq!(file_has_alpha(&tga(bits, descriptor), TextureFormat::Tga), alpha, "{bits} bit, descriptor {descriptor}");
+        }
+        // A 1x1 DDS: uncompressed with and without an alpha mask, then compressed with alpha in its blocks.
+        let dds = |flags: u32, fourcc: &[u8; 4], bits: u32, alpha: u32| {
+            let mut words = vec![124, 0x100f, 1, 1, 4, 0, 0];
+            words.extend([0; 11]);
+            words.extend([32, flags, u32::from_le_bytes(*fourcc), bits, 0xff0000, 0xff00, 0xff, alpha, 0x1000, 0, 0, 0, 0]);
+            let mut file = b"DDS ".to_vec();
+            file.extend(words.iter().flat_map(|w: &u32| w.to_le_bytes()));
+            file.extend([0u8; 16]);
+            file
+        };
+        assert!(file_has_alpha(&dds(0x41, &[0; 4], 32, 0xff00_0000), TextureFormat::Dds));
+        assert!(!file_has_alpha(&dds(0x40, &[0; 4], 32, 0), TextureFormat::Dds), "32 bits without an alpha mask");
+        assert!(!file_has_alpha(&dds(0x40, &[0; 4], 24, 0), TextureFormat::Dds));
+        assert!(file_has_alpha(&dds(0x41, &[0; 4], 16, 0xf000), TextureFormat::Dds), "16 bits with an alpha mask count as 32 do");
+        assert!(!file_has_alpha(&dds(0x2, &[0; 4], 8, 0xff), TextureFormat::Dds), "alpha alone, no colour");
+        for fourcc in [b"DXT1", b"DXT3", b"DXT5"] {
+            assert!(!file_has_alpha(&dds(0x4, fourcc, 0, 0), TextureFormat::Dds), "block-compressed files never count");
+        }
+        let png = |colour_type: u8| {
+            let mut file = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x01\x08".to_vec();
+            file.push(colour_type);
+            file
+        };
+        assert!(file_has_alpha(&png(6), TextureFormat::Png) && file_has_alpha(&png(4), TextureFormat::Png));
+        assert!(!file_has_alpha(&png(2), TextureFormat::Png));
+        assert!(!file_has_alpha(&png(6), TextureFormat::Ktx2));
+        assert!(!file_has_alpha(b"", TextureFormat::Tga) && !file_has_alpha(b"", TextureFormat::Dds));
     }
 
     #[test]

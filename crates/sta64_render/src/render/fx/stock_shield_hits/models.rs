@@ -6,11 +6,16 @@ use std::collections::BTreeSet;
 use sta_content::{ContentDb, Profile, UnitDef, WeaponDef};
 
 use super::rules::ShieldDrawing;
-use crate::render::fx::stock_shields_down;
+use crate::render::fx::{stock_shields_down, stock_shots};
 
 /// The shield-hit model STA64 looks up when an ordnance names no other type (no data key names this one; read from
 /// the executable, static). A mod's mounted files may replace it.
 pub const DEFAULT_MODEL: &str = "xshldx01";
+/// The shield-effect types the engine raises by number for the shield beams (`stock_shots::ShieldBeam`), as indices into
+/// [`shield_types`] (read from the executables, static).
+pub(in crate::render::fx) const PLAIN_HIT: usize = 0;
+pub(in crate::render::fx) const SHIELD_ADD: usize = 2;
+pub(in crate::render::fx) const SHIELD_SUB: usize = 3;
 pub(super) const FLEET_OPS_HIT_KEYS: [&str; 2] = ["ShieldHit", "ShieldHitCritical"];
 
 /// Every FO hook build picks a craft's `ShieldHit` / `ShieldHitCritical` model by the shield level
@@ -118,11 +123,14 @@ pub(in crate::render::fx) fn special_type_model(profile: Profile, def: Option<&U
 }
 
 /// Every model a type other than the plain hit may draw, for the ordnance in `db`: the stock model of each type the
-/// ordnance name, and under a Fleet Operations hook every craft's key for those types.
+/// ordnance name or a shield beam raises, and under a Fleet Operations hook every craft's key for those types.
 pub(super) fn type_models(db: &ContentDb) -> BTreeSet<String> {
     let profile = db.profile();
     let named: Vec<Option<usize>> = db.weapons().filter(|w| w.look.shield_geometry.is_some()).map(|w| shield_type(profile, w)).collect();
-    let types: BTreeSet<usize> = named.iter().flatten().copied().filter(|t| *t > 0).collect();
+    let beams = db.weapons()
+        .filter_map(|w| stock_shots::special_look(profile, stock_shots::drawing_class(w))?.shield_beam)
+        .flat_map(|beam| beam.types().iter().copied());
+    let types: BTreeSet<usize> = named.iter().flatten().copied().filter(|t| *t > 0).chain(beams).collect();
     let mut names: BTreeSet<String> = types.iter().map(|t| shield_types(profile)[*t].to_ascii_lowercase()).collect();
     if reads_cap_keys(profile) {
         names.extend(db.units().flat_map(|unit| types.iter().filter_map(|t| cap_model_name(unit, FLEET_OPS_TYPE_KEYS[t - 1]))));

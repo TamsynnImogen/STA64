@@ -1,0 +1,11 @@
+# Banked cannon shots and segmented override shots
+
+- [ ] [all] `saveFire` / `maxShots` / `minimumShotInterval` bank for regular weapons only. In the originals a special weapon of class `cannon` (and the Armada II family's `TargNeb` and `transRiftWeapon`, built on it), a weapon granted by an effect and a weapon of an effect object bank as well (read from the executables, static). STA64 keeps their timers elsewhere.
+- [ ] [all] `minimumShotInterval`: the gap stands still while the weapon has no target that exists; STA64 lets it run on. A bank is not carried to a replacement craft; whether the originals do is not read.
+- [ ] [FO Roots] `forceAudioVisual` for a special `cannonimp` (once per order, not on every update) and for one on an effect object (on every update without anybody in reach): not done.
+- [ ] [all] Ordnance class `targetov` and its `segmentLength`, `segmentRadius`, `segmentTexture`, `segmentVariance`. STA64 does not know the class. The rule is read in full (executables, static, the same in every game):
+  - It flies as a bullet does and is drawn on every frame of its flight, its model and sprite not at all. The chain starts at the point of launch, which stays fixed, and goes along the shot's present forward axis, as far as the shot has come along that axis.
+  - Each segment is `segmentLength` long (2), the last one the rest. The joints lie on that line; each but the last is moved by two normally distributed numbers (mean 0, spread about 0.27, never beyond about 0.8) times `segmentVariance` (0.5), one along the shot's right axis and one along its up axis, drawn anew for every frame. The next segment starts at the moved joint; the offsets do not add up.
+  - A segment is two flat quads that cross on its line, one along the right axis, one along the up axis, each reaching `segmentRadius` (0.1) to both sides. `segmentTexture` (a sprite table entry, no default, not inherited) lies once on each: left edge at the start, right edge at the end, top edge on the positive side; a tiled sprite repeats along the segment. Its own blend and colour.
+  - Its other defaults: speed 200, life 1 second, special energy 10. Its hit disables one system of a craft for a time besides doing its damage.
+- [ ] [FO Roots] `missLifeTime`: its consumer is not traced.

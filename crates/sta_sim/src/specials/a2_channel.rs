@@ -2,21 +2,15 @@
 //! visual event; this path advances only the live transfer/boarding effect.
 
 use serde::{Deserialize, Serialize};
-use sta_content::{A2Effect, ContentDb, Profile};
+use sta_content::{A2Effect, ContentDb};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick};
 
 use super::{add_capped, target_ok, weapon_at_with};
 use crate::Sim;
 use crate::combat::boarding::{Party, race_strength};
 use crate::command::Subsystem;
-use crate::relations::Diplomacy;
 use crate::view::UnitFlags;
 use crate::world::Shields;
-
-/// Roots: seconds a holding beam's boarding party travels before it reaches its target. The
-/// holding beam hit hands this fixed value to the boarding party in the parameter the transporter
-/// fills with its action delay; the other games hand it zero (read from the executables, static).
-pub(crate) const ROOTS_HOLDING_BEAM_PARTY_FLIGHT_SECONDS: f64 = 1.0;
 
 /// The borg bore's beam length: three-dimensional, start to end.
 fn bore_length(from: sta_core::Vec3, to: sta_core::Vec3) -> Fixed {
@@ -61,10 +55,9 @@ impl Sim {
             A2Effect::TractorBeam(tow) if self.is_match_flag(channel.target) => Some(tow * Fixed::from_int(TRACTOR_BREAK_RANGES.0) / Fixed::from_int(TRACTOR_BREAK_RANGES.1)),
             // A tractor beam ends on its own three-dimensional break below, not on the weapon range.
             A2Effect::TractorBeam(_) => None,
-            // The stock beams other than the bio pulse end on their own per-class distance rule
+            // The stock beams end on their own per-class distance rule
             // ([`Sim::step_stock_beam`]), not on the weapon range centre to centre.
-            A2Effect::Stock(sta_content::stock_special::StockSpecial::Beam { effect, .. })
-                if !matches!(effect, sta_content::stock_special::Beam::BioPulse { .. }) => None,
+            A2Effect::Stock(sta_content::stock_special::StockSpecial::Beam { .. }) => None,
             _ => Some(w.range),
         };
         if w.key != channel.weapon
@@ -84,7 +77,7 @@ impl Sim {
                 rule,
                 &source,
                 &target,
-                Diplomacy::new(&self.players, &self.relations),
+                self.diplomacy(),
                 reach,
                 channel.mine.then(|| self.perceived_owner(target.id)).flatten(),
             )
@@ -120,12 +113,7 @@ impl Sim {
                         self.a2_lose_crew(channel.source, size);
                         // The holding beam delivers boarders directly. The
                         // normal transport shield gate is intentionally skipped.
-                        // Roots gives the party a fixed flight; the other games none.
-                        let flight = if db.profile() == Profile::Fo4 {
-                            sta_core::seconds_to_ticks(ROOTS_HOLDING_BEAM_PARTY_FLIGHT_SECONDS)
-                        } else {
-                            0
-                        };
+                        let flight = super::weapon_rules::holding_beam_party_flight(db.profile());
                         let party = Party {
                             arrive: self.clock.saturating_add(flight),
                             seq: 0,
@@ -226,14 +214,13 @@ impl Sim {
                 // distance beyond targetRange per second (read from the executables, static; the
                 // routine is unchanged in Roots and the hooks).
                 use crate::combat::ordnance_motion::{difference, length, travel};
-                if db.profile() != Profile::Sta1Classic {
-                    // The towed craft drops its own move (STA64: the tow is its only motion).
+                let takes_motion = super::weapon_rules::a_tow_takes_the_crafts_motion(db.profile());
+                if takes_motion {
                     self.set_target(target.id, None);
                     self.movement.clear(target.id);
                 }
                 let toward = difference(source.pos, target.pos);
                 let distance = length(toward);
-                let armada1 = db.profile() == Profile::Sta1Classic;
                 if let Some(u) = self.units.get_mut(target.id) {
                     let pulled = distance > tow_distance;
                     if pulled {
@@ -244,21 +231,21 @@ impl Sim {
                     }
                     // The tow now supplies the motion. The scalar impulse speed cannot
                     // represent its direction, and would otherwise add a second coast.
-                    if pulled || !armada1 {
+                    if pulled || takes_motion {
                         u.speed = Fixed::ZERO;
-                        if armada1 {
+                        if !takes_motion {
                             // A1 stores the difference between the drift vector and
                             // forward velocity. Reset both parts when the tow takes over.
                             self.black_hole_drift.remove(target.id);
                         }
                     }
-                    if !armada1 {
+                    if takes_motion {
                         u.omega = Fixed::ZERO;
                     }
                 }
             }
-            A2Effect::Stock(sta_content::stock_special::StockSpecial::Beam { effect, drain, reach }) => {
-                return self.step_stock_beam(db, w, channel, &source, &target, (effect, drain, reach));
+            A2Effect::Stock(sta_content::stock_special::StockSpecial::Beam { effect, drain, .. }) => {
+                return self.step_stock_beam(db, w, channel, &source, &target, (effect, drain));
             }
             _ => return false,
         }

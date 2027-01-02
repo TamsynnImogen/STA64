@@ -51,7 +51,7 @@ fn the_craft_at_the_berth_comes_first_then_the_line_by_the_tick_it_joined() {
 #[test]
 fn a_trade_berth_reports_its_phase_and_the_ferengi_it_awaits() {
     let (units, [station, trader, ferengi]) = units();
-    for (phase, state) in [(Phase::Load, 1), (Phase::Unload, 2), (Phase::Depart(Vec3::ZERO), 3)] {
+    for (phase, state) in [(Phase::Load, 1), (Phase::Unload, 2)] {
         let mut eco = Economy::default();
         eco.traders.insert(trader, Merchant { route: Some(Route::Goods), dock: Some(Dock { station, joined: Some(1), phase: Some(phase) }), ..Merchant::default() });
         eco.traders.insert(ferengi, Merchant { destination: Some(station), route: Some(Route::Visiting), ..Merchant::default() });
@@ -59,4 +59,20 @@ fn a_trade_berth_reports_its_phase_and_the_ferengi_it_awaits() {
         let row = &rows[&station];
         assert_eq!((row.docked, row.docking_state, row.ferengi), (Some(trader), state, Some(ferengi)), "{phase:?}");
     }
+}
+
+/// The visit's end shows for one update; then the berth reads empty while the trader still drives
+/// clear of it.
+#[test]
+fn a_finished_trade_visit_reads_exit_once_and_then_an_empty_berth() {
+    let (units, [station, trader]) = units();
+    let mut eco = Economy::default();
+    let leaving = Dock { station, joined: Some(1), phase: Some(Phase::Depart(Vec3::ZERO)) };
+    eco.traders.insert(trader, Merchant { dock: Some(leaving), ..Merchant::default() });
+    eco.trade_exits = vec![(station, trader)];
+    let ended = rows(&eco, &units);
+    let row = &ended[&station];
+    assert_eq!((row.docked, row.docking_state, &row.dock_line[..]), (Some(trader), 3, &[trader][..]));
+    eco.trade_exits.clear();
+    assert!(rows(&eco, &units).get(&station).is_none_or(|row| row.docked.is_none() && row.docking_state == 0 && row.dock_line.is_empty()));
 }

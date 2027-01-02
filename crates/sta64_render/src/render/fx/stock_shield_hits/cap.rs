@@ -19,16 +19,12 @@ use super::DEFAULT_MODEL;
 /// ([`shield_draw_scale`]). No other game reads the key:
 /// 1 there.
 ///
-/// A zero or negative value counts as absent (STA64's rule, #2490 review): the engine only skips an exact zero, so a
-/// negative value would turn its ellipsoid and the caps inside out; no shipped data sets one.
+/// The rule itself is the simulation's, [`UnitDef::shield_contact_scale`], so a shot meets the shield where it is
+/// drawn: a zero or negative value counts as absent (STA64's rule, #2490 review: the engine only skips an exact zero,
+/// so a negative value would turn its ellipsoid and the caps inside out; no shipped data sets one), and so does a
+/// positive value too small for the simulation's numbers to hold.
 pub fn shield_collision_scale(profile: Profile, def: Option<&UnitDef>) -> f32 {
-    if profile != Profile::Fo4 {
-        return 1.0;
-    }
-    match def.and_then(|d| d.raw.f32("shieldScale")) {
-        Some(s) if s > 0.0 && s.is_finite() => s,
-        _ => 1.0,
-    }
+    def.and_then(|d| d.shield_contact_scale(profile)).map_or(1.0, |s| s.to_f32())
 }
 
 /// The factor the shield draw puts on a craft's caps, its shields-down drawing and its special bubbles beyond the
@@ -50,11 +46,10 @@ pub fn shield_draw_scale(profile: Profile, def: Option<&UnitDef>, drawn: Option<
 
 /// The one factor the shield draw puts on every shield-hit drawing of a craft (caps, shields-down bands, special
 /// bubbles): the hook's doubling ([`cap_scale`]) times [`shield_draw_scale`]. Read from the hook and executable,
-/// static: they all go through the same draw. FO 3.x has its own patch of that draw, not measured for the other
-/// drawings, so there only the caps double (docs/todo/odf-roots-shield-draw.md); Roots and FO 4 share it.
+/// static: they all go through the same draw. The FO 3.x hook doubles inside that one draw routine too, whatever the
+/// shield effect's type (read from the hook, static), so the bands and the bubbles double there as the caps do.
 pub fn shield_shell_scale(profile: Profile, shots: &sta_content::rules::ShotCfg, def: Option<&UnitDef>, drawn: Option<Vec3>) -> Vec3 {
-    let doubling = if profile.is_fleet_ops4_family() { cap_scale(profile, shots) } else { 1.0 };
-    doubling * shield_draw_scale(profile, def, drawn)
+    cap_scale(profile, shots) * shield_draw_scale(profile, def, drawn)
 }
 
 /// Everything a cap's frame is multiplied by after the ellipsoid fit: the Fleet Operations hooks' doubling

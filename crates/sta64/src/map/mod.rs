@@ -8,7 +8,9 @@
 //! Controls: left click/drag select, right click move, Space stop, Left/Right
 //! map, PgUp/PgDn x10, WASD pan, middle-drag orbit, wheel zoom, R reset view.
 
+mod rules;
 mod sky;
+mod stars;
 
 use crate::clock::AnimClock;
 use crate::game::flow::ActiveMatch;
@@ -31,9 +33,9 @@ use std::sync::Arc;
 use sta_content::{ContentDb, MapDef, OdfIndex};
 use sta_sim::command::LocalRouter;
 use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
-use sta_sim::{ContentKey, EntityId, Fixed, PlayerId, Sim, TeamId, Vec3 as SimVec3};
+use sta_sim::{EntityId, Fixed, PlayerId, Sim, TeamId};
 
-use crate::shared::camera::{BACKGROUND_LAYER, BackgroundCamera, MainCamera, SCENE_FAR};
+use crate::shared::camera::{BACKDROP_LAYER, BACKGROUND_LAYER, BackgroundCamera, MainCamera, SCENE_FAR};
 use crate::shared::match_markers::{MapLightSource, BackgroundObject, MatchEntity};
 use crate::shared::run::DebugOverlay;
 use crate::shared::map_objects::{
@@ -175,52 +177,69 @@ impl Catalogue {
     }
 }
 
-/// The sim entities a map's objects became, found again by what they were placed
-/// as: `from_setup` spawns the `MapDef`'s objects, the view lists them back, and
-/// each BZN object takes the next entity of its definition, place and owner.
-struct Placed(HashMap<(ContentKey, [Fixed; 3], PlayerId), std::collections::VecDeque<EntityId>>);
+/// The sim entities a map file's objects became, by the object's index in the file: the
+/// conversion says which map object each became ([`sta_content::map::Conversion::placed`]), the sim
+/// which entity it made of that ([`Sim::map_objects`]). Not by place, definition or owner, which the
+/// conversion and the sim may change.
+struct Placed {
+    objects: Vec<Option<EntityId>>,
+    /// Whether the conversion made a map object of it.
+    map_object: Vec<bool>,
+    /// The entities no object took yet, with their owners.
+    left: std::collections::BTreeMap<EntityId, PlayerId>,
+}
 
 impl Placed {
-    fn of(sim: &Sim) -> Placed {
+    fn of(sim: &Sim, converted: &[Option<usize>]) -> Placed {
         use sta_sim::WorldSource;
-        let mut by: HashMap<_, std::collections::VecDeque<EntityId>> = HashMap::new();
-        for u in &sim.view().units {
-            by.entry((u.def, [u.pos.x, u.pos.y, u.pos.z], u.owner)).or_default().push_back(u.id);
+        Placed {
+            objects: converted.iter().map(|at| sim.map_objects().get((*at)?).copied().flatten()).collect(),
+            map_object: converted.iter().map(Option::is_some).collect(),
+            left: sim.view().units.iter().map(|u| (u.id, u.owner)).collect(),
         }
-        Placed(by)
     }
 
-    fn take(&mut self, key: ContentKey, o: &sta_bzn::MapObject) -> Option<EntityId> {
-        let p = SimVec3::from_f32([o.transform[9], o.transform[10], o.transform[11]]);
-        let owner = if o.team > 0 { PlayerId((o.team - 1).min(255) as u8) } else { sta_sim::world::NEUTRAL };
-        // Resources are neutral in the sim whoever the BZN gave them to (SIM-18).
-        let mut pop = |o| self.0.get_mut(&(key, [p.x, p.y, p.z], o)).and_then(|q| q.pop_front());
-        pop(owner).or_else(|| pop(sta_sim::world::NEUTRAL))
+    /// The entity of the file's object `index`, once.
+    fn take(&mut self, index: usize) -> Option<EntityId> {
+        let id = self.peek(index)?;
+        self.left.remove(&id);
+        Some(id)
     }
 
     /// The entity [`Placed::take`] would take, left in place.
-    fn peek(&self, key: ContentKey, o: &sta_bzn::MapObject) -> Option<EntityId> {
-        let p = SimVec3::from_f32([o.transform[9], o.transform[10], o.transform[11]]);
-        let owner = if o.team > 0 { PlayerId((o.team - 1).min(255) as u8) } else { sta_sim::world::NEUTRAL };
-        let first = |o| self.0.get(&(key, [p.x, p.y, p.z], o)).and_then(|q| q.front().copied());
-        first(owner).or_else(|| first(sta_sim::world::NEUTRAL))
+    fn peek(&self, index: usize) -> Option<EntityId> {
+        self.objects.get(index).copied().flatten().filter(|id| self.left.contains_key(id))
     }
 
-    /// Entities no BZN object took (`from_setup` made them from something the
+    /// Whether the file's object `index` became a map object the sim made nothing of: the fleet of
+    /// a seat that got its race's start instead (Armada I).
+    fn left_out(&self, index: usize) -> bool {
+        self.map_object.get(index) == Some(&true) && self.objects[index].is_none()
+    }
+
+    /// Entities no object of the file took (`from_setup` made them from something the
     /// renderer does not draw as a ship).
     #[cfg(test)]
     fn rest(self) -> Vec<EntityId> {
         self.rest_where(|_| true)
     }
 
-    /// As [`Placed::rest`], keeping only the entities `keep` says yes to, by owner.
+    /// As [`Placed::rest`], keeping only the entities `keep` says yes to, by owner; ascending.
     fn rest_where(self, keep: impl Fn(PlayerId) -> bool) -> Vec<EntityId> {
-        let mut ids: Vec<EntityId> = self.0.into_iter().filter(|((_, _, owner), _)| keep(*owner)).flat_map(|(_, v)| v).collect();
-        ids.sort();
-        ids
+        self.left.into_iter().filter(|(_, owner)| keep(*owner)).map(|(id, _)| id).collect()
     }
 }
 
+/// The classes the sim gave the file's objects in place of the ones the map names, by the object's index in the
+/// file: a mod's ship whose class goes with its owner (`Sim::owner_class`). The loader draws these.
+fn owner_classes(sim: &Sim, map: &MapDef, content: &ContentDb, converted: &[Option<usize>]) -> HashMap<usize, String> {
+    let view = sta_sim::WorldSource::view(sim);
+    converted.iter().enumerate().filter_map(|(index, at)| {
+        let at = (*at)?;
+        let class = view.unit(sim.map_objects().get(at).copied().flatten()?)?.def;
+        (content.key(&map.objects[at].odf) != Some(class)).then(|| content.name(class).map(|name| (index, name.to_owned())))?
+    }).collect()
+}
 
 /// Both the map loader and the live editor size the procedural sphere
 /// from the source model, never from its gameplay collision radius.
@@ -230,6 +249,12 @@ pub(crate) fn planet_radius(odf: &sta_odf::Odf, bounds: Option<([f32; 3], [f32; 
         .unwrap_or(PLANET_FALLBACK_RADIUS) * scale
 }
 
+
+/// A planet's `overlaySod` model on its body: under the body, so it is shown, hidden and removed with it.
+fn spawn_planet_overlay(ctx: &mut SpawnCtx, model: &Model, path: String, body: Entity, odf: &sta_odf::Odf) {
+    let pivot = ctx.commands.spawn((crate::render::fog_objects::DimWithPlanet, Transform::IDENTITY, Visibility::default(), ChildOf(body))).id();
+    model_scene::spawn_overlay(ctx, model, path, body, pivot, odf);
+}
 
 fn linked_planet_pick_radius(def: &sta_content::UnitDef, displayed_radius: f32) -> Option<f32> {
     matches!(def.planet_role, Some(sta_content::PlanetRole::Producer))
@@ -268,6 +293,8 @@ pub(crate) struct SimSide {
     pub(crate) skirmish: Option<Result<crate::game::Seats, String>>,
     /// A campaign mission's script and race, or why its script could not load (INT-M6).
     pub(crate) mission: Option<Result<MissionSide, String>>,
+    /// The map object each object of the file became ([`Placed`]).
+    pub(crate) placed: Vec<Option<usize>>,
 }
 
 /// What a campaign mission adds to the sim: its script and the seat's race.
@@ -350,7 +377,7 @@ pub(crate) fn build_mission_sim(
     let mission = launch.attach(&setup, &sim).map(|handle| MissionSide { local: launch.local_race(&setup, races), handle });
     let controllers = mission.as_ref().map(|m| vec![m.handle.controller()]).unwrap_or_default();
     let warnings = converted.warnings.into_iter().chain(spawn_warnings).collect();
-    SimSide { warnings, setup, sim, controllers, skirmish: None, mission: Some(mission) }
+    SimSide { warnings, setup, sim, controllers, skirmish: None, mission: Some(mission), placed: converted.placed }
 }
 
 /// The sim of a map: the map view's (`skirmish: None`: one idle seat per owner or
@@ -394,7 +421,7 @@ pub(crate) fn build_sim(
         debug!("{}: {}", w.file, w.message);
     }
     let warnings = converted.warnings.into_iter().chain(spawn_warnings).collect();
-    SimSide { warnings, setup, sim, controllers, skirmish: plan, mission: None }
+    SimSide { warnings, setup, sim, controllers, skirmish: plan, mission: None, placed: converted.placed }
 }
 
 fn instant_action_side(
@@ -403,6 +430,7 @@ fn instant_action_side(
 ) -> SimSide {
     let converted = MapDef::convert_bzn_named_in(map, name, &content, vfs, index);
     let mut side = build_instant_action(converted.map, content, races, active);
+    side.placed = converted.placed;
     side.warnings.extend(converted.warnings);
     side
 }
@@ -420,7 +448,7 @@ fn build_instant_action(map: MapDef, content: Arc<ContentDb>, races: &sta_conten
         local: crate::game::local_race(races, race),
         summary: format!("instant action: {} map seats, {}", setup.players.len(), selected.local.map_or_else(|| "observing".into(), |id| format!("playing seat {}", id.0))),
     }));
-    SimSide { setup, sim, warnings, controllers, skirmish, mission: None }
+    SimSide { setup, sim, warnings, controllers, skirmish, mission: None, placed: Vec::new() }
 }
 
 /// The sim of a windowed `--scene` match (docs/TESTBENCH.md "Scenes"): one idle seat per
@@ -459,7 +487,7 @@ fn build_scene_sim(map: MapDef, content: Arc<ContentDb>, races: &sta_content::Ra
         local: crate::game::local_race(races, race),
         summary: format!("scene: {} seats over {}, playing seat {local_team}", setup.players.len(), launch.map_name),
     }));
-    Ok(SimSide { setup, sim: bench.sim, warnings, controllers: Vec::new(), skirmish, mission: None })
+    Ok(SimSide { setup, sim: bench.sim, warnings, controllers: Vec::new(), skirmish, mission: None, placed: Vec::new() })
 }
 
 /// The seats of a map: every owner and start slot, and the one the client plays.
@@ -601,7 +629,7 @@ impl ArmadaOneLights {
             let mut light = DirectionalLight::default();
             aim_map_light(slot, true, Some(authored), &mut source, &mut transform, &mut light);
             commands.spawn((MapLight(slot), source, light, transform, ChildOf(root),
-                RenderLayers::from_layers(&[0, BACKGROUND_LAYER])));
+                RenderLayers::from_layers(&[0, BACKGROUND_LAYER, BACKDROP_LAYER])));
         }
     }
 }
@@ -799,7 +827,7 @@ impl Plugin for MapPlugin {
                     input.after_weak(crate::input::camera_cinematic::consume).run_if(crate::shared::run::menu_closed)
                         .run_if(crate::shared::text_entry::game_input_free)
                         .run_if(not(crate::shared::run::cutscene_running)),
-                    rebuild.in_set(MapRebuild).after_weak(crate::input::camera_cinematic::consume),
+                    (rebuild.in_set(MapRebuild).after_weak(crate::input::camera_cinematic::consume), stars::follow_detail, stars::apply_script_stars).chain(),
                     (crate::render::stock::nebula::follow_regions, crate::render::stock::nebula::switch).chain(),
                     radar_click.run_if(crate::shared::run::menu_closed).run_if(crate::shared::text_entry::game_input_free),
                     // Under the in-game menu (UI-34) the camera stands still.
@@ -819,7 +847,7 @@ impl Plugin for MapPlugin {
                     radar_camera,
                     pause_spin,
                     move_rocks.after(pause_spin),
-                    (crate::render::spin::spin_mesh_nodes, crate::render::spin::turn, crate::render::spin::up_spin),
+                    crate::render::spin::turn_systems(),
                     (sky::apply_script_background, sky_follows_camera
                         // The sky is centred on where a scripted shot puts the camera in this frame.
                         .after_weak(crate::input::camera_cinematic::hold)).chain(),
@@ -869,6 +897,24 @@ pub(crate) fn clear_match(
     for e in &q {
         commands.entity(e).despawn();
     }
+}
+
+/// What a map object's model needs besides its place, whoever draws it later: the class rule for its repeating tracks
+/// where the model's root (`under`) is no unit of the sim, and for a unit whether its race asked for the assimilated look
+/// (`units::sync_units` draws it anew once that changes). Returns whether to build it with that look: by its class's
+/// race, which a unit has at the start. A planet never has the look, whoever holds it (read from the executables,
+/// static), so it keeps the drawing the map made.
+fn dress_object(commands: &mut Commands, entity: Entity, under: Entity, is_unit: bool, def: &sta_content::UnitDef) -> bool {
+    use crate::render::units::assimilated::{Assimilated, race_is_assimilated};
+    let craft = !crate::render::units::is_scenery_class(&def.class.0);
+    let assimilated = craft && race_is_assimilated(&def.race);
+    if is_unit && craft {
+        commands.entity(entity).insert(Assimilated(assimilated));
+    }
+    if under != entity || !is_unit {
+        commands.entity(under).insert(crate::render::anim::SceneryTracks::of(def));
+    }
+    assimilated
 }
 
 /// The gate under `root` that hides a nebula, asteroid field or planet while the local player's side
@@ -943,13 +989,13 @@ fn setup(mut commands: Commands) {
             Camera { order: 0, ..default() },
             crate::render::render_scale::SceneScaled::default(),
             projection,
-            RenderLayers::from_layers(&[BACKGROUND_LAYER, crate::render::action_camera::GROUND_LAYER, crate::render::action_camera::GRID_LAYER]),
+            RenderLayers::from_layers(&[BACKGROUND_LAYER, BACKDROP_LAYER, crate::render::action_camera::GROUND_LAYER, crate::render::action_camera::GRID_LAYER]),
         ));
     commands.spawn((
         MatchEntity,
         MapLight(0),
         MapLightSource(false),
-        RenderLayers::from_layers(&[0, BACKGROUND_LAYER]),
+        RenderLayers::from_layers(&[0, BACKGROUND_LAYER, BACKDROP_LAYER]),
         DirectionalLight {
             illuminance: 6000.0,
             ..default()
@@ -960,7 +1006,7 @@ fn setup(mut commands: Commands) {
         MatchEntity,
         MapLight(1),
         MapLightSource(false),
-        RenderLayers::from_layers(&[0, BACKGROUND_LAYER]),
+        RenderLayers::from_layers(&[0, BACKGROUND_LAYER, BACKDROP_LAYER]),
         DirectionalLight {
             illuminance: 1500.0,
             ..default()
@@ -982,6 +1028,10 @@ fn setup(mut commands: Commands) {
             right: Val::Px(12.0),
             ..default()
         },
+        // Over the pages that cover the match (the menu, the save and load screens, the log), under notices: the
+        // counter is the player's own setting and stays readable on their black.
+        GlobalZIndex(990),
+        bevy::picking::Pickable::IGNORE,
     ));
     commands.spawn((
         MatchEntity,
@@ -1004,7 +1054,8 @@ fn setup(mut commands: Commands) {
 /// Camera distance a skirmish opens at, over the player's start.
 const START_DIST: f32 = 2500.0;
 
-pub(crate) fn input(keys: Res<ButtonInput<KeyCode>>, mut browser: ResMut<MapBrowser>, mut orbit: Query<&mut Orbit>, skirmish: Option<Res<crate::game::SkirmishCfg>>, instant: Option<Res<ActiveMatch>>, editor_map: Option<Res<crate::shared::run::AuthoringRun>>, seat: Option<Res<MapSeat>>) {
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn input(keys: Res<ButtonInput<KeyCode>>, fixed: crate::shared::keys::FunctionKeys, mut browser: ResMut<MapBrowser>, mut orbit: Query<&mut Orbit>, skirmish: Option<Res<crate::game::SkirmishCfg>>, instant: Option<Res<ActiveMatch>>, editor_map: Option<Res<crate::shared::run::AuthoringRun>>, seat: Option<Res<MapSeat>>) {
     let n = browser.maps.len() as isize;
     if n == 0 {
         return;
@@ -1026,7 +1077,7 @@ pub(crate) fn input(keys: Res<ButtonInput<KeyCode>>, mut browser: ResMut<MapBrow
         browser.dirty = true;
     }
     let reset = if browsing { KeyCode::KeyR } else { KeyCode::Home };
-    if crate::shared::keys::plain_modifiers(&keys) && keys.just_pressed(reset) {
+    if crate::shared::keys::plain_modifiers(&keys) && fixed.just_pressed(reset) {
         for mut o in &mut orbit {
             (o.focus, o.dist) = o.home;
         }
@@ -1050,13 +1101,22 @@ fn radar_click(
 }
 
 /// The camera's view on the map plane for the radar: where its four screen corners
-/// look at ground level (sim x, z). A corner above the horizon goes far along its ray.
+/// look at ground level (sim x, z). A corner above the horizon goes far along its ray. The tactical camera is told by
+/// its point and its place instead.
 fn radar_camera(
     camera: Query<(&Camera, &GlobalTransform), MainCamera>,
     limits: Res<CameraLimits>,
+    tactical: Option<Res<crate::shared::camera::TacticalView>>,
+    script: Option<Res<crate::shared::camera::CinematicCamera>>,
     feed: Option<ResMut<crate::ui::radar::RadarFeed>>,
 ) {
     let (Some(mut feed), Ok((cam, gt))) = (feed, camera.single()) else { return };
+    let flat = |p: Vec3| Vec2::new(p.x, -p.z);
+    let scripted = script.is_some_and(|c| c.locked);
+    if let Some(shot) = tactical.as_ref().filter(|_| !scripted).and_then(|t| t.shot.as_ref()) {
+        feed.camera = Some(crate::ui::radar::CameraOutline::Tactical { pivot: flat(shot.focus), eye: flat(gt.translation()) });
+        return;
+    }
     let Some(size) = cam.logical_viewport_size() else { return };
     let far = limits.max_dist.min(1e6) * 3.0;
     let corners = [Vec2::ZERO, Vec2::new(size.x, 0.0), size, Vec2::new(0.0, size.y)];
@@ -1065,10 +1125,9 @@ fn radar_camera(
         let Ok(ray) = cam.viewport_to_world(gt, c) else { return };
         let (p, d) = (ray.origin, *ray.direction);
         let t = if d.y < -1e-3 { (-p.y / d.y).min(far) } else { far };
-        let hit = p + d * t;
-        *o = Vec2::new(hit.x, -hit.z);
+        *o = flat(p + d * t);
     }
-    feed.camera = Some(out);
+    feed.camera = Some(crate::ui::radar::CameraOutline::Footprint(out));
 }
 
 /// The window edges and camera keys move the focus over the map plane.
@@ -1162,14 +1221,14 @@ fn pause_spin(
     for gate in &added {
         for d in children.iter_descendants(gate) {
             if spinning.contains(d) {
-                commands.entity(d).insert(crate::render::spin::SpinPaused);
+                commands.entity(d).try_insert(crate::render::spin::SpinPaused);
             }
         }
     }
     for gate in removed.read() {
         for d in children.iter_descendants(gate) {
             if spinning.contains(d) {
-                commands.entity(d).remove::<crate::render::spin::SpinPaused>();
+                commands.entity(d).try_remove::<crate::render::spin::SpinPaused>();
             }
         }
     }
@@ -1295,13 +1354,15 @@ fn rebuild(
         };
         with_match_tech_tree(content, &vfs.0, &index, tree, &name)
     };
+    // The map's own models are built by the game's mesh rules, as the units' are.
+    parts.set_game(content.profile());
     let side = match net_match.take() {
         Some(nm) => {
             let converted = MapDef::convert_bzn_named_in(&map, &name, &content, &vfs.0, &index);
             match crate::game::net_match::build_side(&nm, converted.map, content.clone(), &races) {
                 Ok(n) => {
                     net_match = Some(nm);
-                    Some(SimSide { warnings: converted.warnings, setup: n.setup, sim: n.sim, controllers: n.controllers, skirmish: Some(Ok(n.seats)), mission: None })
+                    Some(SimSide { warnings: converted.warnings, setup: n.setup, sim: n.sim, controllers: n.controllers, skirmish: Some(Ok(n.seats)), mission: None, placed: converted.placed })
                 }
                 Err(why) => {
                     warn!("net match refused: {why}");
@@ -1313,7 +1374,7 @@ fn rebuild(
         }
         None => None,
     };
-    let SimSide { setup, mut sim, warnings: sim_warnings, controllers, skirmish, mission } =
+    let SimSide { setup, mut sim, warnings: sim_warnings, controllers, skirmish, mission, placed: converted } =
         match (side.or(prepared_side), mission_launch.as_deref(), instant.as_deref(), scene_launch.as_deref()) {
             (Some(side), _, _, _) => side,
             (None, Some(launch), _, _) => build_mission_sim(&map, &name, &content, &index, &vfs.0, &races, launch),
@@ -1325,6 +1386,7 @@ fn rebuild(
                 let converted = MapDef::convert_bzn_named_in(&map, &name, &content, &vfs.0, &index);
                 match build_scene_sim(converted.map, content.clone(), &races, launch) {
                     Ok(mut side) => {
+                        side.placed = converted.placed;
                         side.warnings.extend(converted.warnings);
                         side
                     }
@@ -1378,16 +1440,12 @@ fn rebuild(
     // The names this map gives its objects other than craft and stations, joined to the sim's ids by label (host-only; the
     // HUD reads them). A map without names gives an empty table.
     let mut instance_names = crate::ui::hud::instance_names::names_of_map(&map, &sim);
-    let mut placed = Placed::of(&sim);
+    let mut placed = Placed::of(&sim, &converted);
     if let Some(bytes) = source_bytes
         && (authoring || (net_match.is_none() && (instant.is_some() || is_mission || is_match)))
     {
-        let mut source_placements = Placed::of(&sim);
-        let ids = map.objects.iter().enumerate().filter_map(|(index, object)| {
-            let key = content.key(&object.odf)?;
-            let id = source_placements.take(key, object)?;
-            Some((id, index))
-        }).collect();
+        let mut source_placements = Placed::of(&sim, &converted);
+        let ids = map.objects.iter().enumerate().filter_map(|(index, _)| Some((source_placements.take(index)?, index))).collect();
         match crate::editor::Document::new(path, bytes, map.clone()) {
             Ok(document) => {
                 if authoring && let Err(e) = document.restore_properties(&mut sim, &ids, &mut instance_names) {
@@ -1435,7 +1493,7 @@ fn rebuild(
         commands.insert_resource(crate::ui::hud::ghost::PlacementBounds(Some((lo, hi))));
         // The map grid's first mode per view, from the mounted `RTS_CFG.h` (a new match starts from it again).
         let rts = sta_content::layered::cfg_h(&vfs.0, "RTS_CFG.h");
-        commands.insert_resource(crate::render::map_grid::GridModes::from_cfg(rts.as_ref()));
+        commands.insert_resource(crate::render::map_grid::GridModes::from_cfg(content.profile(), rts.as_ref()));
         commands.insert_resource(crate::input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()));
         commands.insert_resource(crate::render::fog::FogBounds {
             min: Vec2::new(lo.x.to_f32(), lo.z.to_f32()),
@@ -1444,8 +1502,9 @@ fn rebuild(
     }
     // Every ODF the map names, its ships' physics ODFs come with them, and the starfield:
     // what the renderer reads that the sim's database does not carry.
+    let owner_classes = owner_classes(&sim, &map_def, &content, &converted);
     let star_odf = map.starfield_odf.trim_end_matches(".odf").trim_end_matches(".ODF").to_owned();
-    let db = Arc::new(catalogue.legacy.db(&vfs.0, map.objects.iter().map(|o| o.odf.as_str()).chain([star_odf.as_str()])));
+    let db = Arc::new(catalogue.legacy.db(&vfs.0, map.objects.iter().map(|o| o.odf.as_str()).chain(owner_classes.values().map(String::as_str)).chain([star_odf.as_str()])));
     // The minimap's regions and scenery. Prefer definitions with SOD geometry attached.
     let armada1_radar = content.profile() == sta_content::Profile::Sta1Classic || sta_content::profile::a1_compat(&vfs.0);
     commands.queue(move |w: &mut World| {
@@ -1491,9 +1550,14 @@ fn rebuild(
     // Armada I's nebula light switch (`render/stock/nebula_light.rs`, `a1_sheds_light`): one read per map.
     let a1_light_switch = (content.profile() == sta_content::Profile::Sta1Classic)
         .then(|| sta_content::layered::cfg_h(&vfs.0, "RTS_CFG.h").and_then(|c| c.i64("ST3D_SHOW_LIGHT_SOURCE_INFO")));
-    for o in &map.objects {
-        let sim_key = content.key(&o.odf).filter(|&k| content.unit(k).is_some());
-        let Some(def) = db.key(&o.odf).and_then(|k| db.unit(k)) else {
+    for (index, o) in map.objects.iter().enumerate() {
+        let class = owner_classes.get(&index).map_or(o.odf.as_str(), String::as_str);
+        let sim_key = content.key(class).filter(|&k| content.unit(k).is_some());
+        // An Armada I officer upgrade is no unit of the sim, but is drawn.
+        if placed.left_out(index) && sim_key.and_then(|k| content.unit(k)).is_some_and(|d| d.a1_officer_upgrade_gain.is_none()) {
+            continue;
+        }
+        let Some(def) = db.key(class).and_then(|k| db.unit(k)) else {
             no_odf += 1;
             missing.push(o.odf.clone());
             continue;
@@ -1525,6 +1589,23 @@ fn rebuild(
         } else {
             None
         };
+        // The object's ambient sound; the simulation's units bring their own (`audio::ambient`).
+        let ambient = placed.peek(index).is_none().then(|| crate::audio::AmbientSound::of(def)).flatten().map(|sound| {
+            let label = |class: &str| odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case(class));
+            let (kind, radius) = if label("nebula_obj") {
+                (Some(sta_content::RegionKind::Nebula), crate::ui::radar_layers::nebula_draw_radius(odf))
+            } else if label("asteroidfield") {
+                (Some(sta_content::RegionKind::AsteroidField), crate::ui::radar_layers::field_radius(odf, content.profile()))
+            } else {
+                (None, def.radius.to_f32())
+            };
+            let gate = sight_gate(&mut commands, root, &mut fog_regions, kind, o, radius, gates_start_hidden);
+            let entity = commands.spawn((sound, to_bevy(&Matrix34 { m: o.transform }), Visibility::default(), ChildOf(gate))).id();
+            if let Some(r) = region {
+                commands.entity(entity).insert(crate::render::stock::nebula::MapRegion(r));
+            }
+            entity
+        });
         // Gather each class's recipe once, independent of the current render profile.
         let gas_class = odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("nebula_obj") || c.eq_ignore_ascii_case("latinum"));
         let has_gas = if gas_class {
@@ -1609,7 +1690,9 @@ fn rebuild(
                 ))
                 .id();
             if let Some(region) = belt {
-                commands.entity(field).insert(crate::render::belts::BeltField(region));
+                for entity in std::iter::once(field).chain(ambient) {
+                    commands.entity(entity).insert(crate::render::belts::BeltField(region));
+                }
             }
             // Each rock's reach from its model's origin: the bounding sphere's centre distance plus its radius.
             let picks: Vec<_> = (0..count)
@@ -1667,6 +1750,8 @@ fn rebuild(
             // gives the radius.
             let bounds = catalogue.model(&vfs.0, &def.model).and_then(|(_, m)| m.bounds());
             let radius = planet_radius(odf, bounds);
+            // The sim's class names the overlay: the map view's own definitions (`def`) do not carry the key.
+            let overlay = sim_key.and_then(|k| content.unit(k)?.overlay_model.as_deref()).and_then(|name| catalogue.model(&vfs.0, name));
             let keys = crate::render::planet_rules::PlanetKeys::from_odf(odf);
             let planet_tf = to_bevy(&Matrix34 { m: o.transform });
             let gate = sight_gate(&mut commands, root, &mut fog_regions, None, o, radius, gates_start_hidden);
@@ -1679,7 +1764,7 @@ fn rebuild(
             }
             // The sim's planet at this place gives the body its cities (RND-12); the ghost entity that stands for
             // it (below) stays, as nothing here takes it.
-            if let Some(id) = sim_key.and_then(|k| placed.peek(k, o)) {
+            if let Some(id) = placed.peek(index) {
                 commands.entity(entity).insert(crate::render::planet::PlanetColony(id));
                 if let Some(pick) = sim_key.and_then(|k| content.unit(k)).and_then(|d| linked_planet_pick_radius(d, radius)) {
                     planet_pick_radii.insert(id, pick);
@@ -1692,6 +1777,27 @@ fn rebuild(
                 formats,
             };
             missing.extend(crate::render::planet::spawn(&mut commands, &mut meshes, &mut planet_materials, &mut loader, &keys, radius, ground_turn.map(|rate| crate::render::planet::GroundTurn { rate, key: planet_key }), entity));
+            // The class's `overlaySod` model (a planet's glow): the unit models' pass leaves planets to this view.
+            if let Some((path, model)) = overlay {
+                let mut ctx = SpawnCtx {
+                    commands: &mut commands,
+                    meshes: &mut meshes,
+                    materials: &mut materials,
+                    textures: Loader { vfs: &vfs.0, cache: &mut cache, images: &mut images, formats },
+                    team: neutral,
+                    borg: false,
+                    sprites: &tables.0,
+                    damage: crate::render::model_scene::DamageNodes::LeftOut,
+                    normal_maps: true,
+                    parts: Some(&mut parts),
+                    model_key: String::new(),
+                    unlit: false,
+                    // `ScaleSOD` places the model's nodes and leaves a sprite's size, as for any other object.
+                    scale: odf.f32("ScaleSOD").filter(|s| *s > 0.0).unwrap_or(1.0),
+                    diffuse_tint: false,
+                };
+                spawn_planet_overlay(&mut ctx, &model, path, entity, odf);
+            }
             planets += 1;
             drawn += 1;
             continue;
@@ -1705,7 +1811,7 @@ fn rebuild(
             if has_gas && gas_volumes { drawn += 1; } else { no_model += 1; }
             continue;
         };
-        let scale = odf.f32("ScaleSOD").filter(|s| *s > 0.0).unwrap_or(1.0);
+        let scale = odf.f32("ScaleSOD").filter(|s| *s > 0.0).unwrap_or(1.0) * crate::render::units::own_model_scale(content.profile(), odf);
         // ScaleSOD goes to the model's positions, not to the object's transform.
         let tf = to_bevy(&Matrix34 { m: o.transform });
         // Background objects (suns, background planets, wrecks, gates) stay where the
@@ -1718,6 +1824,13 @@ fn rebuild(
             root
         };
         let entity = commands.spawn((tf, if has_gas && gas_volumes { Visibility::Hidden } else { Visibility::Inherited }, ChildOf(parent))).id();
+        if nebula {
+            let shape = model.bounds().map_or_else(
+                || crate::render::overlays::ModelBounds::fallback(crate::ui::radar_layers::nebula_draw_radius(odf)),
+                |(lo, hi)| crate::render::overlays::ModelBounds::from_legacy(lo, hi, scale),
+            );
+            commands.entity(entity).insert(crate::render::stock::nebula::NebulaPick::new(def, shape));
+        }
         if has_gas { stock_nebulae.push(entity); }
         if background_obj || odf.class_label().is_some_and(|c| planet_under_the_layers(content.profile(), c)) {
             commands.entity(entity).insert(BackgroundObject);
@@ -1741,7 +1854,7 @@ fn rebuild(
         // What the sim made of the object (a unit of the content database) is drawn
         // by this entity: the ship moves with it and takes orders as one.
         // (The sim placed the moon in the marker's place: the same pick, see `MapDef::convert_bzn`.)
-        if let Some(id) = moon.map(|m| m.key).or(sim_key).and_then(|k| placed.take(k, o)) {
+        if let Some(id) = placed.take(index) {
             commands.entity(entity).insert(SimEntity(id));
             is_sim_object = true;
             // A resource (a moon) is neutral and never moves but is clicked for its info and
@@ -1810,6 +1923,7 @@ fn rebuild(
         // A resource rock's model turns on a pivot below the object, which `render::units::place` leaves alone. The
         // map's own orientation of the object (under the untilted map root) sets a background planet's spin axis.
         let under = crate::render::spin::scenery_pivot(ctx.commands, entity, &class, odf, crate::render::spin::object_key(o.entity_id, [o.transform[9], o.transform[10], o.transform[11]]), content.profile().is_armada2(), tf.rotation);
+        ctx.borg = dress_object(ctx.commands, entity, under, is_sim_object, def);
         let stats = model_scene::spawn(&mut ctx, &model, under);
         if damage == model_scene::DamageNodes::Live {
             crate::render::units::state_nodes::mark(ctx.commands, content.profile(), &model, &stats);
@@ -1852,7 +1966,7 @@ fn rebuild(
     if let Some(entries) = crate::render::space::star_entries(content.profile(), star_def, art_cfg.as_ref()) {
         use crate::render::space as space;
         let remaster = matches!(profile.as_deref(), Some(crate::render::profile::RenderProfile::Refit));
-        let stars = if remaster {
+        let root = if remaster {
             commands.spawn((Sky, Transform::IDENTITY, Visibility::default())).id()
         } else {
             // The engine's stars stand in a shell about the map centre and do not follow the camera.
@@ -1868,18 +1982,14 @@ fn rebuild(
         };
         let n = if remaster {
             let sizing = space::StarSizing::from_cfg(art_cfg.as_ref());
-            space::starfield(&mut commands, &mut meshes, &mut materials, &mut loader, &tables.0, &entries, &sizing, sky::STARFIELD_RADIUS, stars)
+            space::starfield(&mut commands, &mut meshes, &mut materials, &mut loader, content.profile(), &tables.0, &entries, &sizing, sky::STARFIELD_RADIUS, root)
         } else {
-            let detail_row = if content.profile().is_armada2() {
-                space::star_detail_level(settings.as_deref().and_then(|s| s.graphics_detail))
-            } else {
-                space::STAR_DETAIL_LEVEL
-            };
-            let entries = space::stock_counts(content.profile(), entries, art_cfg.as_ref(), detail_row);
-            let layers = space::layer_sizings(art_cfg.as_ref(), detail_row);
             // Render-only random numbers, seeded off the match seed the clock carries (no sim state).
             let seed = crate::clock::splitmix64(clock.seed() ^ 0x5741_3634);
-            space::starfield_shell(&mut commands, &mut meshes, &mut materials, &mut loader, &tables.0, &entries, &layers, seed, stars)
+            let shell = stars::StarShell::new(content.profile(), entries, seed, settings.as_deref());
+            let n = shell.draw(&mut commands, &mut meshes, &mut materials, &mut loader, &tables, root);
+            commands.entity(root).insert(shell);
+            n
         };
         star_note = format!("{} ({n} stars)", map.starfield_odf);
     }
@@ -1995,6 +2105,9 @@ fn rebuild(
         },
         None => {
             let link = SimLink::new(Box::new(sim), Box::new(LocalRouter::new()), seat_player.unwrap_or(PlayerId::BENCH)).with_controllers(controllers)
+                // The Fleet Operations engines preload a race's units with its default start units, which a campaign
+                // mission has none of (read from the hooks and the executable, static).
+                .with_seat_races(setup.players.iter().filter(|_| !is_mission).map(|p| p.race.clone()).collect())
                 .with_mission_journal(is_mission)
                 .with_match_fog_lifted(instant.as_ref().is_some_and(|active| active.fog.lifted().0));
             let link = if instant.as_ref().is_some_and(|active| active.local.is_none()) { link.with_observer() } else { link };
@@ -2012,7 +2125,7 @@ fn rebuild(
             if authoring {
                 commands.insert_resource(link);
             } else {
-                crate::capture::arm(&mut commands, link, &setup, is_match, &vfs.0);
+                crate::capture::arm(&mut commands, link, &setup, is_match.then_some(&*races), &vfs.0);
             }
         }
     }
@@ -2169,6 +2282,33 @@ mod unit_model_install_tests;
 
 #[cfg(test)]
 mod tests {
+    /// A map's own ship of the Borg race is built with the assimilated look and remembers it, so a later change of its
+    /// race is seen; a model whose root is no unit has its class's rule for its tracks.
+    #[test]
+    fn a_map_object_is_dressed_by_its_class() {
+        use super::*;
+        use crate::render::anim::SceneryTracks;
+        use crate::render::units::assimilated::Assimilated;
+        let mut world = World::new();
+        let class = |class: &str, race: &str| {
+            let mut def = sta_content::UnitDef::new("t_object", class);
+            def.race = race.into();
+            def
+        };
+        let mut dress = |of: &str, race: &str, pivot: bool, is_unit: bool| {
+            let entity = world.spawn_empty().id();
+            let under = if pivot { world.spawn_empty().id() } else { entity };
+            let look = dress_object(&mut world.commands(), entity, under, is_unit, &class(of, race));
+            world.flush();
+            (look, world.get::<Assimilated>(entity).copied(), world.get::<SceneryTracks>(under).is_some())
+        };
+        assert_eq!(dress("craft", "borg", false, true), (true, Some(Assimilated(true)), false));
+        assert_eq!(dress("craft", "other", false, true), (false, Some(Assimilated(false)), false));
+        assert_eq!(dress("craft", "other", true, true), (false, Some(Assimilated(false)), true), "a unit on a pivot");
+        assert_eq!(dress("planet", "borg", true, true), (false, None, true), "a planet has no such look and is never drawn anew for it");
+        assert_eq!(dress("nebula", "", false, false), (false, None, true), "a nebula the sim does not hold");
+    }
+
     /// The camera's sky follows it; the star shell stays where the map put it (parallax).
     #[test]
     fn the_sky_follows_the_camera_but_the_star_shell_does_not() {
@@ -2334,6 +2474,63 @@ mod tests {
     }
 
     use super::*;
+    use sta_sim::Vec3 as SimVec3;
+
+    /// A planet's `overlaySod` model hangs on the planet's body, so the sight gate's hiding and the body's removal
+    /// reach it. Its sprite keeps the table's size whatever `ScaleSOD` says, and it adds nothing to click on.
+    #[test]
+    fn a_planets_overlay_model_hangs_on_its_body() {
+        use bevy::ecs::world::CommandQueue;
+        use sta_assets::a2fmt::Matrix34;
+        use sta_assets::model::{Node, NodeKind, SourceFormat};
+        let table = sta_assets::a2fmt::spr::SpriteTable::parse(
+            b"sprite_table\n@reference=64\n@tmaterial=additive\nglow tex 0 0 64 64\n@sprite_node halo glow const (100,80) (0,0.5,1) billboard\n",
+        );
+        let node = Node { name: "halo".into(), parent: None, children: vec![], transform: Matrix34::IDENTITY, kind: NodeKind::Sprite };
+        let model = Model { format: SourceFormat::Sod, version: 1.93, materials: vec![], nodes: vec![node], channels: vec![], flipbooks: vec![], warnings: vec![], pbr: None };
+        let odf = sta_odf::resolve("p.odf", &mut |_| Some("classLabel = \"planet\"\nScaleSOD = 3\n".into())).unwrap();
+        let vfs = sta_vfs::Vfs::default();
+        let (mut meshes, mut materials, mut images) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default(), Assets::<Image>::default());
+        let mut cache = TextureCache::default();
+        let mut world = World::new();
+        let body = world.spawn((Transform::IDENTITY, Visibility::default())).id();
+        let mut queue = CommandQueue::default();
+        {
+            let mut commands = Commands::new(&mut queue, &world);
+            let mut ctx = SpawnCtx {
+                commands: &mut commands,
+                meshes: &mut meshes,
+                materials: &mut materials,
+                textures: Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::NONE },
+                team: Color::WHITE,
+                borg: false,
+                sprites: &table,
+                damage: crate::render::model_scene::DamageNodes::LeftOut,
+                normal_maps: false,
+                parts: None,
+                model_key: String::new(),
+                unlit: false,
+                scale: 3.0,
+                diffuse_tint: false,
+            };
+            spawn_planet_overlay(&mut ctx, &model, "halo.sod".into(), body, &odf);
+        }
+        queue.apply(&mut world);
+        let mut sprites = world.query_filtered::<(Entity, &Transform), With<crate::render::sprites::SpriteFx>>();
+        let (sprite, pose) = sprites.single(&world).expect("the glow's sprite");
+        assert_eq!(pose.scale, Vec3::new(200.0, 160.0, 1.0));
+        let mut up = sprite;
+        let mut dimmed = false;
+        while let Some(parent) = world.get::<ChildOf>(up).map(ChildOf::parent) {
+            up = parent;
+            dimmed |= world.get::<crate::render::fog_objects::DimWithPlanet>(up).is_some();
+        }
+        assert!(dimmed && up == body);
+        assert!(world.query::<&SelectRadius>().iter(&world).next().is_none());
+        assert!(world.query::<&crate::render::overlays::ModelBounds>().iter(&world).next().is_none());
+        world.despawn(body);
+        assert!(world.get_entity(sprite).is_err());
+    }
 
     /// A match starts without the debug overlay; F11 switches it on and off.
     #[test]
@@ -2568,32 +2765,80 @@ mod tests {
     /// view must draw and pick them; neutral leftovers (planets, nebulae) stay ghosts.
     #[test]
     fn a_matchs_start_units_are_not_ghosted() {
-        let z = Fixed::from_int(0);
-        let at = [z, z, z];
-        let mut m = HashMap::new();
-        m.insert((ContentKey::NONE, at, PlayerId(0)), std::collections::VecDeque::from([EntityId(1)]));
-        m.insert((ContentKey::NONE, at, sta_sim::world::NEUTRAL), std::collections::VecDeque::from([EntityId(2)]));
-        let keep_neutral = |o: PlayerId| o == sta_sim::world::NEUTRAL;
-        assert_eq!(Placed(m.clone()).rest_where(keep_neutral), vec![EntityId(2)]);
-        assert_eq!(Placed(m).rest(), vec![EntityId(1), EntityId(2)]);
+        let placed = || Placed { objects: Vec::new(), map_object: Vec::new(), left: [(EntityId(2), sta_sim::world::NEUTRAL), (EntityId(1), PlayerId(0))].into() };
+        assert_eq!(placed().rest_where(|o| o == sta_sim::world::NEUTRAL), vec![EntityId(2)]);
+        assert_eq!(placed().rest(), vec![EntityId(1), EntityId(2)]);
     }
-    /// The planet's tag is the entity `take` would take, left in place: by definition, place and owner, a neutral
-    /// entity standing in for an owned object, and nothing for another place (RND-12).
+
+    /// Each object of a map file finds the entity the sim made of it, wherever the conversion put it: an orbital
+    /// station stands on its planet's ring, not where the file has it. One that missed its entity was drawn at the
+    /// file's place as well, with nothing behind it. Peeking leaves the entity (RND-12), taking takes it once.
     #[test]
-    fn peek_finds_the_entity_take_would_take_and_leaves_it() {
-        let key = ContentKey::NONE;
-        let at = |x: f32| sta_bzn::MapObject { team: 0, transform: { let mut t = [0.0; 12]; t[9] = x; t }, ..Default::default() };
-        let place = [SimVec3::from_f32([3.0, 0.0, 0.0]).x, Fixed::ZERO, Fixed::ZERO];
-        let mut m = HashMap::new();
-        m.insert((key, place, sta_sim::world::NEUTRAL), std::collections::VecDeque::from([EntityId(7), EntityId(8)]));
-        let mut placed = Placed(m);
-        assert_eq!(placed.peek(key, &at(3.0)), Some(EntityId(7)));
-        assert_eq!(placed.peek(key, &at(3.0)), Some(EntityId(7)), "peeking takes nothing");
-        assert_eq!(placed.peek(key, &at(4.0)), None);
-        let owned = sta_bzn::MapObject { team: 2, ..at(3.0) };
-        assert_eq!(placed.peek(key, &owned), Some(EntityId(7)), "the neutral entity stands in for an owned object");
-        assert_eq!(placed.take(key, &at(3.0)), Some(EntityId(7)));
-        assert_eq!(placed.peek(key, &at(3.0)), Some(EntityId(8)), "after take the next one");
+    fn a_station_moved_onto_its_ring_finds_its_entity() {
+        let mut planet = sta_content::UnitDef::new("fx_world", "planet");
+        (planet.radius, planet.build_radius, planet.can_have_orbital_station) = (Fixed::from_int(90), Fixed::from_int(125), true);
+        let mut station = sta_content::UnitDef::new("fx_orbital", "p_mining");
+        station.orbit_time = Some(Fixed::from_int(100));
+        let content = Arc::new(ContentDb::builder().profile(sta_content::Profile::Sta2Classic).unit(planet).unit(station).build().unwrap());
+        let handle = |n: i32| i32::MIN + n;
+        let thing = |odf: &str, id: i32, names: Option<i32>, team: i32, x: f32| sta_bzn::MapObject {
+            odf: odf.into(), entity_id: handle(id), a2_class_handle: names.map(handle), team,
+            transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, x, 0.0, 1000.0],
+            ..Default::default()
+        };
+        let map = sta_bzn::Map {
+            version: u32::MAX,
+            size: [10000.0, 1000.0, 10000.0],
+            objects: vec![
+                thing("fx_unknown", 1, None, 0, 500.0),
+                thing("fx_orbital", 2, Some(4), 1, 1900.0),
+                thing("fx_orbital", 3, Some(5), 1, 4700.0),
+                thing("fx_world", 4, None, 0, 1000.0),
+                thing("fx_world", 5, None, 0, 5000.0),
+            ],
+            ..Default::default()
+        };
+        let converted = MapDef::convert_bzn(&map, &content, &mut |_| None);
+        let players = seats(&converted.map, Some(0), "fx");
+        let setup = GameSetup { seed: 1, players, map: Arc::new(converted.map), content, options: GameOptions::default() };
+        let sim = Sim::from_setup(&setup);
+        let mut placed = Placed::of(&sim, &converted.placed);
+        let view = sim.view();
+        assert_eq!(placed.peek(0), None, "no unit definition");
+        for (index, x) in [(1, 1200), (2, 4800), (3, 1000), (4, 5000)] {
+            let id = placed.peek(index).unwrap_or_else(|| panic!("object {index} finds its entity"));
+            assert_eq!(view.unit(id).unwrap().pos.x, Fixed::from_int(x), "object {index}");
+            assert_eq!(placed.take(index), Some(id), "peeking takes nothing");
+            assert_eq!(placed.take(index), None, "taken once");
+        }
+        assert_eq!(placed.rest(), vec![], "nothing is left to draw a second time");
+    }
+
+    /// The loader draws the class the sim gave a ship by its owner, not the one the map names.
+    #[test]
+    fn a_ship_whose_class_goes_with_its_owner_is_drawn_as_the_sim_has_it() {
+        let ship = |odf: &str| sta_content::UnitDef::new(odf, "craft");
+        let content = ContentDb::builder().profile(sta_content::Profile::Fo4).unit(ship("fx_probe")).unit(ship("fx_probe_b")).build().unwrap()
+            .with_owner_suffixes(&[("fy".into(), "_b".into())]);
+        let content = Arc::new(content);
+        let thing = |odf: &str, team: i32| sta_bzn::MapObject { odf: odf.into(), team, ..Default::default() };
+        let map = sta_bzn::Map { objects: vec![thing("fx_unknown", 2), thing("fx_probe", 1), thing("fx_probe", 2)], ..Default::default() };
+        let converted = MapDef::convert_bzn(&map, &content, &mut |_| None);
+        let mut players = seats(&converted.map, Some(0), "fx");
+        players[1].race = "fy".into();
+        let setup = GameSetup { seed: 1, players, map: Arc::new(converted.map), content: content.clone(), options: GameOptions::default() };
+        let sim = Sim::from_setup(&setup);
+        assert_eq!(owner_classes(&sim, &setup.map, &content, &converted.placed), HashMap::from([(2, "fx_probe_b".to_owned())]));
+        let placed = Placed::of(&sim, &converted.placed);
+        assert!(placed.peek(1).is_some() && placed.peek(2).is_some(), "both find their entity");
+    }
+
+    /// A map object the sim made nothing of is told from one that never was a map object: the first is not drawn,
+    /// the second is scenery.
+    #[test]
+    fn an_object_the_sim_left_out_is_told_from_scenery() {
+        let placed = Placed { objects: vec![None, None, Some(EntityId(4))], map_object: vec![false, true, true], left: [(EntityId(4), PlayerId(0))].into() };
+        assert_eq!([0, 1, 2].map(|index| placed.left_out(index)), [false, true, false]);
     }
 
     use sta_sim::command::{Command, CommandKind, Edit, Order};
@@ -2654,7 +2899,9 @@ mod tests {
         let (db, index) = (Arc::new(db), Arc::new(index));
         let mut names: Vec<String> = vfs.list("bzn").into_iter().filter(|p| p.ends_with(".bzn")).collect();
         names.sort();
-        let mut maps = 0;
+        let (mut maps, mut linked, mut moved) = (0, 0, 0);
+        // Every map is tried; what failed is listed at the end.
+        let mut failed: Vec<String> = Vec::new();
         for path in names.iter().step_by((names.len() / 8).max(1)) {
             let Some(Ok(data)) = vfs.read(path) else { continue };
             let Ok(bzn) = sta_bzn::parse(&data) else { continue };
@@ -2662,33 +2909,23 @@ mod tests {
                 continue;
             }
             let name = path.trim_start_matches("bzn/").trim_end_matches(".bzn");
-            let SimSide { setup, mut sim, warnings, .. } = build_sim(&bzn, name, &db, &index, &vfs, Some(0), None);
-            let mut placed = Placed::of(&sim);
-            let (mut wanted, mut found, mut companions) = (0, 0, 0);
-            for o in &bzn.objects {
-                if let Some(k) = db.key(&o.odf).filter(|&k| db.unit(k).is_some()) {
-                    wanted += 1;
-                    // A resource marker is placed as its moon (`MapDef::convert_bzn`).
-                    let mut odfs = |n: &str| {
-                        sta_content::odf::resolve_exact_for_profile(n, db.profile(), &mut |n, v| index.load(&vfs, n, v)).ok().map(Arc::new)
-                    };
-                    let moons = sta_content::map::moon_variants(&db, db.unit(k).unwrap(), &mut odfs);
-                    if !moons.is_empty() {
-                        companions += sta_content::map::marker_companions(&db, db.unit(k).unwrap(), o.entity_id as u64, &mut odfs).len();
-                    }
-                    let k = moons.get(o.entity_id as u64 as usize % moons.len().max(1)).copied().unwrap_or(k);
-                    found += usize::from(placed.take(k, o).is_some());
-                }
-            }
+            let SimSide { setup, mut sim, warnings, placed: converted, .. } = build_sim(&bzn, name, &db, &index, &vfs, Some(0), None);
+            let mut placed = Placed::of(&sim, &converted);
+            let wanted = converted.iter().flatten().count();
+            let missed: Vec<&str> = (0..bzn.objects.len()).filter(|&i| converted[i].is_some() && placed.take(i).is_none()).map(|i| bzn.objects[i].odf.as_str()).collect();
             let units = sim.view().units.len();
-            println!("{path}: {units} sim units, {found}/{wanted} objects linked, {} unlinked, {} seats, {} warnings", placed.rest().len(), setup.players.len(), warnings.len());
-            assert_eq!(found + companions, setup.map.objects.len(), "{path}: every placed object finds its entity ({wanted} had a unit definition, the rest became regions or scenery)");
+            println!("{path}: {units} sim units, {}/{wanted} objects linked, {} unlinked, {} seats, {} warnings", wanted - missed.len(), placed.rest().len(), setup.players.len(), warnings.len());
+            linked += wanted;
+            if !missed.is_empty() {
+                failed.push(format!("{path}: placed objects without an entity: {missed:?}"));
+            }
             maps += 1;
 
-            // A ship moves when told to (the bench speaks for any seat).
+            // A seat's ship moves when told to (the bench speaks for any seat). Not an unowned one: a match takes the
+            // traders of a map without a trading station out of play (`sta_sim::ferengi`).
             let view = sim.view();
             let ship = view.units.iter().find(|u| {
-                u.hull[0] > Fixed::ZERO && u.crew.is_none_or(|crew| crew[0] >= Fixed::ONE)
+                u.owner.is_player() && u.hull[0] > Fixed::ZERO && u.crew.is_none_or(|crew| crew[0] >= Fixed::ONE)
                     && db.unit(u.def).is_some_and(sta_sim::world::EntityKind::orderable_def)
             });
             if let Some(ship) = ship {
@@ -2699,16 +2936,21 @@ mod tests {
                 let cmd = Command { player: PlayerId::BENCH, seq: 0, kind: CommandKind::Order(Order::Move { units: vec![ship.id], to, queue: false, mode: None }) };
                 let start = ship.pos;
                 let out = sim.step(&[cmd]);
-                assert!(!out.events.iter().any(|event| matches!(event, sta_sim::SimEvent::Rejected{..})), "{path}: accepted move for {:?}", ship.id);
+                if out.events.iter().any(|event| matches!(event, sta_sim::SimEvent::Rejected { .. })) {
+                    failed.push(format!("{path}: the move of {:?} was rejected", db.name(ship.def)));
+                    continue;
+                }
                 let mut v = out.view;
                 for _ in 0..300 {
                     v = sim.step(&[]).view;
                 }
-                let now = v.unit(ship.id).expect("ship still there").pos;
-                assert!(now != start, "{path}: the ship moved");
+                match v.unit(ship.id).map(|now| now.pos) {
+                    None => failed.push(format!("{path}: {:?} is gone after its move order", db.name(ship.def))),
+                    Some(now) if now == start => failed.push(format!("{path}: {:?} did not move", db.name(ship.def))),
+                    Some(_) => moved += 1,
+                }
             }
         }
-        assert!(maps > 0, "no map to test on");
 
         // Two armed ships of different seats, in range, shoot.
         // "Armed" means a weapon that can hurt at a distance and fires within the window: mods
@@ -2752,7 +2994,16 @@ mod tests {
             v = out.view;
         }
         println!("{}: {hits} hits in 30 s, units left {}", a.odf, v.units.len());
-        assert!(hits > 0, "{}: armed ships in range hit each other", a.odf);
+        if hits == 0 {
+            failed.push(format!("{}: armed ships in range do not hit each other", a.odf));
+        }
+        assert!(failed.is_empty(), "{} failed:\n{}", failed.len(), failed.join("\n"));
+        println!("{maps} maps, a ship moved on {moved}");
+        assert!(maps > 0 && linked > 0, "no map with units to test on");
+        if moved == 0 {
+            // A mod with multiplayer maps alone may place no seat's ship.
+            println!("SKIP: no sampled map has a seat's ship to move (the links and the fight were checked)");
+        }
     }
 
     /// With an install variable (docs/GATED_TESTS.md): every mobile builder in the
@@ -2857,7 +3108,7 @@ mod sight_gate_tests {
         assert_eq!(scene_layers, RenderLayers::from_layers(&[0, OVERLAY_LAYER]));
         assert!(!scene_layers.intersects(&RenderLayers::from_layers(&[GROUND_LAYER, GRID_LAYER])), "the scene camera never draws the ground layers");
         assert_eq!(bg_order, 0, "the background camera is drawn first");
-        assert_eq!(bg_layers, RenderLayers::from_layers(&[BACKGROUND_LAYER, GROUND_LAYER, GRID_LAYER]));
+        assert_eq!(bg_layers, RenderLayers::from_layers(&[BACKGROUND_LAYER, BACKDROP_LAYER, GROUND_LAYER, GRID_LAYER]));
         assert_eq!(bg_parent, scene_e, "it follows the main camera");
     }
 

@@ -4,7 +4,8 @@
 //!   `StandardMaterial` extended with [`SpriteTint`], which binds the colour buffer in Bevy's bindless
 //!   mode where the device supports it and as a plain storage buffer where not (S2 as amended
 //!   2026-11-23). Its fragment shader is `sprite.wesl`, Bevy's forward fragment shader with one added
-//!   multiply (S3); the prepass keeps Bevy's own.
+//!   multiply (S3); the prepass keeps Bevy's own. Its vertex stage is `facing.wesl` ([`super::facing`]),
+//!   which turns a board to the view that draws it and is Bevy's own for a flat node.
 //! - [`SpriteSlots`]: one `[f32; 4]` linear colour per sprite node in one `ShaderBuffer`, at the slot
 //!   its `MeshTag` names. Slots come from a free list and never move, so a live node's tag never
 //!   changes; the buffer grows by doubling.
@@ -45,10 +46,10 @@ use bevy::asset::{embedded_asset, AssetPath, RenderAssetUsages};
 use bevy::core_pipeline::core_3d::Transparent3d;
 use bevy::ecs::system::SystemParam;
 use bevy::math::Affine2;
-use bevy::mesh::MeshTag;
-use bevy::pbr::{ExtendedMaterial, MaterialExtension};
+use bevy::mesh::{MeshTag, MeshVertexBufferLayoutRef};
+use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline};
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, BufferUsages};
+use bevy::render::render_resource::{AsBindGroup, BufferUsages, RenderPipelineDescriptor, SpecializedMeshPipelineError};
 use bevy::render::storage::ShaderBuffer;
 use bevy::render::sync_world::{MainEntity, MainEntityHashSet};
 use bevy::shader::ShaderRef;
@@ -83,6 +84,17 @@ pub struct SpriteTint {
 impl MaterialExtension for SpriteTint {
     fn fragment_shader() -> ShaderRef {
         ShaderRef::Path(AssetPath::parse(SHADER).into_owned())
+    }
+
+    /// A board is turned to the view that draws it ([`super::facing`]); a flat node's mesh goes through
+    /// Bevy's own statements there.
+    fn vertex_shader() -> ShaderRef {
+        super::facing::vertex_shader()
+    }
+
+    fn specialize(_pipeline: &MaterialExtensionPipeline, descriptor: &mut RenderPipelineDescriptor, _layout: &MeshVertexBufferLayoutRef, _key: MaterialExtensionKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+        super::facing::keep_cpu_under_a_prepass(descriptor);
+        Ok(())
     }
 }
 
@@ -755,6 +767,7 @@ pub struct SpriteMaterialPlugin;
 impl Plugin for SpriteMaterialPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "sprite.wesl");
+        super::facing::register(app);
         app.add_plugins(MaterialPlugin::<SpriteMaterial>::default());
         adoption(app);
         if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {

@@ -34,9 +34,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
                     "A2.ObjectivesDisplay_Set_Visibility requires exactly one boolean",
                 ));
             };
-            let mut c = c.borrow_mut();
-            c.objectives_visible = *visible;
-            c.objectives_attention += u64::from(*visible);
+            c.borrow_mut().show_objectives(*visible);
             Ok(())
         })?,
     )?;
@@ -144,24 +142,24 @@ mod tests {
     }
 
     #[test]
-    fn attention_grows_for_new_objectives_and_show_requests_only() {
+    fn only_the_scripts_show_and_hide_calls_are_requests_to_the_display() {
         let rt = MissionRuntime::load("missions/T.lua", 1, |path| match path {
             "missions/T.lua" => Some(b"-- synthetic fixture\n".to_vec()),
             "objectives/tiny.txt" => Some(b"Tiny mission\nBriefing text.\n*Keep this goal\nNotes.\n".to_vec()),
             _ => None,
         });
-        let at = |rt: &MissionRuntime| rt.objectives_attention();
-        let start = at(&rt);
+        let request = |rt: &MissionRuntime| (rt.objectives_request().calls, rt.objectives_request().show);
+        assert_eq!(request(&rt), (0, false));
         rt.eval::<()>("Objectives.objectives:add('New goal')").unwrap();
-        let added = at(&rt);
-        assert!(added > start, "an added objective");
         rt.eval::<()>("Objectives:load('tiny.txt')").unwrap();
-        let loaded = at(&rt);
-        assert!(loaded > added, "loaded objective text");
-        rt.eval::<()>("Objectives.objectives[1].state = true; A2.ObjectivesDisplay_Set_Visibility(false)").unwrap();
-        assert_eq!(at(&rt), loaded, "a completion and a hide are no update");
+        rt.eval::<()>("Objectives.objectives[1].state = true").unwrap();
+        assert_eq!(request(&rt), (0, false), "new goals, text and a completion ask for nothing");
         rt.eval::<()>("A2.ObjectivesDisplay_Set_Visibility(true)").unwrap();
-        assert!(at(&rt) > loaded, "a show request");
+        assert_eq!(request(&rt), (1, true));
+        rt.eval::<()>("A2.ObjectivesDisplay_Set_Visibility(false)").unwrap();
+        assert_eq!(request(&rt), (2, false));
+        rt.eval::<()>("Objectives.visible = true").unwrap();
+        assert_eq!(request(&rt), (3, true), "the property is the same request");
     }
 
     #[test]

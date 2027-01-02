@@ -234,7 +234,7 @@ fn group_tile(
     let def = feed.content.as_deref().and_then(|db| db.unit(unit.def));
     let extra = extra_of(feed, unit);
     let mut tip = Tooltip::new(tile.name.clone());
-    if let Some(details) = def.and_then(|d| d.raw.str("verboseTooltip")) {
+    if let Some(details) = def.and_then(|d| d.raw.quoted("verboseTooltip")) {
         tip = tip.verbose(details).stock_class_details();
     }
     let hit = commands.spawn((GroupTile(tile.id), UiButton, WidgetState::Normal, tip, node(cell), ChildOf(root))).id();
@@ -330,7 +330,7 @@ fn single_card(
         && let Some(unit) = feed.view.unit(single.id)
         && let Some(def) = feed.content.as_deref().and_then(|db| db.unit(unit.def))
     {
-        wireframe_layers_of(commands, root, r, &def.model, Some(unit.id), None, Some((&single.name, def.raw.str("verboseTooltip"))));
+        wireframe_layers_of(commands, root, r, &def.model, Some(unit.id), None, Some((&single.name, def.raw.quoted("verboseTooltip"))));
     }
     // Bars. The shield bar shows the hull fraction when the unit has no shields.
     let def = feed.view.unit(single.id).and_then(|u| feed.content.as_deref().and_then(|db| db.unit(u.def)));

@@ -57,6 +57,8 @@ pub struct StockLayout {
     /// The scaled canvas (whole units): centred in the screen, or the whole screen.
     pub hud: R,
     a2_info: bool,
+    /// The mounted game chooses the single object's card by its class ([`Self::info_uses_builder`]).
+    yard_card: bool,
 }
 
 /// The sheet canvas scaled by one factor (window height over sheet height, or window width
@@ -100,7 +102,7 @@ impl StockLayout {
     pub fn with_fit(cfg: &GuiLayout, screen: Vec2, fit: HudFit) -> Self {
         let canvas = canvas_of(cfg);
         let (scale, scale_x, hud) = fit_scales(canvas, screen, fit);
-        Self { cfg: cfg.clone(), screen, canvas, fit, scale, scale_x, hud, a2_info: false }
+        Self { cfg: cfg.clone(), screen, canvas, fit, scale, scale_x, hud, a2_info: false, yard_card: false }
     }
 
     /// `(screen, hud height)` of the layout [`for_aspect_fit`](Self::for_aspect_fit) would build,
@@ -125,11 +127,14 @@ impl StockLayout {
 
     pub(in crate::ui::hud) fn with_info_profile(mut self, profile: UiProfile) -> Self {
         self.a2_info = profile == UiProfile::Armada2;
+        self.yard_card = match profile {
+            UiProfile::Armada2 | UiProfile::FleetOps => true,
+            UiProfile::Armada1 | UiProfile::Lcars => false,
+        };
         self
     }
 
-    /// The native info panel uses the yard flag to select the stock Armada II builder
-    /// card. The group thresholds are separate from single-object mode.
+    /// The panel height: [`Self::info_uses_builder`] for a single object, the group's size for a group.
     pub(in crate::ui::hud) fn info_variant(&self, info: &Info) -> usize {
         match info {
             Info::None => 0,
@@ -138,8 +143,15 @@ impl StockLayout {
         }
     }
 
+    /// Whether the single object's card takes the builder places (`infoBuild...`) and the builder panel height.
+    ///
+    /// The Armada II family asks only for the object's class: shipyards and starbases have the builder card,
+    /// whoever owns them and whether or not they build. Every other object has the single card (`infoSingle...`,
+    /// `infoSystem...`), also with `buildItem` keys or a running job: planets, research stations, module yards
+    /// (read from the executable and the hooks, static). Elsewhere a card with a build queue is the builder card
+    /// (not measured).
     pub(super) fn info_uses_builder(&self, single: &Single) -> bool {
-        if self.a2_info { single.a2_yard } else { single.has_build_queue }
+        if self.yard_card { single.yard } else { single.has_build_queue }
     }
 
     /// The two Armada II group heights share the same sixteen authored slots.
@@ -857,7 +869,7 @@ mod tests {
             progress: None,
             builder: false,
             has_build_queue: false,
-            a2_yard: false,
+            yard: false,
         };
         assert_eq!(layout.info_variant(&Info::Single(single.clone())), 1);
         assert_eq!(

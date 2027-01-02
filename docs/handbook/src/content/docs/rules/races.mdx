@@ -81,17 +81,19 @@ campaigns and scripts).
 | `displayKey` | caption: looked up in the mount's string table, else shown as written; falls back to the race key if absent or blank. Armada I uses `displayName` outside its original setup controls |
 | `instantActionSlot` | zero or more: playable in skirmish, in this order. Missing or invalid: not playable. A malformed value produces a warning |
 | `interfaceConfiguration`, `interfaceSprites` | the GUI layout file and the sprite table for the race |
-| `interfaceSpritesOverrideGlobal` | STA64 extension, not read by the original engines. `1`: this race's sprite table wins over the global GUI sprite table for names both define. Default `0`: the global table wins, as in the original (see [Stock HUD](../../hud/stock-hud/)) |
+| `interfaceSpritesOverrideGlobal` | Key of earlier STA64 versions, not read by the original engines. Accepted without a warning, no effect: the race's sprite table always wins over the global GUI sprite table for names both define, as in the original (see [Stock HUD](../../hud/stock-hud/)) |
 | `singlePlayerMusic`, `multiPlayerMusic` | one music file each; see [Music](../../audio/music/) |
 | `track0`, `track1`, ... | music list up to the first missing number: always in Armada I, in place of a missing file in Native, after the file (Fleet Operations 4.0, Roots), never read (stock Armada II, Fleet Operations 3.x); see [Music](../../audio/music/) |
 | `transportSprite` | Armada II and Fleet Operations: the sprite that glows on a transporting carrier and its target while a transport runs, the carrier's race's on both ends (Stock look), sized by the model's bounding sphere (mesh vertices, sprite nodes and cloud emitters) and centred at the object's place plus the unrotated sphere centre. Absent: the engine's default transport sprite. Armada I has no such key and draws its own fixed sprite |
 | `canPlayCaptureTheFlag`, `canPlayCollectLatinum`, `canPlayColonizePlanets` | In Armada II and Fleet Operations, set a flag to 0 to exclude the race from the corresponding multiplayer map type. The last flag covers Colonize Planets and Defend Planet. The Fleet Operations profiles use these restrictions during setup only. The side stays in the setup and lobby lists; the game cannot be launched while a seat has it chosen, and Random does not draw it. Stock Armada I ignores them. |
 | `ctfUnits1`, ... | parsed as metadata only. These entries never replace the starting force |
 | `standardUnits1`, ... | starting force, including Capture the Flag. Duplicates are kept and unknown entries are skipped |
+| `preloadUnits0`, `preloadUnits1`, ... | Fleet Operations 3.x, 4 and Roots: unit files a skirmish or network match loads before it starts, from 0 up to the first missing number; not in campaign missions. STA64 loads every file anyway. The list only adds these units, and what they can build, to those whose weapons may change the [pace of a sprite animation](../../graphics/formats/#sprite-tables). List what a start unit turns into if the start unit itself builds nothing |
 | `minimalUnits1`, ... | starting fleet for Minimal Units in Armada I |
 | `superUnits1`, ... | starting fleet for Super Side in Armada I. You can mix units from different factions |
-| start stock | normal and "lots" starting resources per resource (`normalDilithium`, `lotsLatinum`, ...), and crew (`normalCrew`, `lotsCrew`). Armada II family: a race without the key starts a skirmish with none of that resource, crew included; the game config header's start values are not a fallback. Mission maps place no race start: each team starts with the map's team table |
-| `usesDilithium`, `usesLatinum`, `usesMetal`, `usesBiomatter` | Fleet Operations 4 and Roots only, default 1. `0`: the race's teams pay none of that resource's build cost. Promotion payouts are not affected. Other games have no such keys. `usesCrew` is not read yet |
+| start stock | normal and "lots" starting resources per resource (`normalDilithium`, `lotsLatinum`, ...), and crew (`normalCrew`, `lotsCrew`). The Armada II family's setup has a third level, "unlimited": every resource and the crew start at the team's maximum from `RTS_CFG.h` (`MAX_DILITHIUM`, `MAX_METAL`, `MAX_LATINUM`, `MAX_BIOMATTER`, `MAX_CREW`); a maximum the header leaves out keeps the "lots" amount. Armada II family: a race without the key starts a skirmish with none of that resource, crew included; the game config header's start values are not a fallback. Mission maps place no race start: each team starts with the map's team table |
+| `usesDilithium`, `usesLatinum`, `usesMetal`, `usesBiomatter` | Fleet Operations 4 and Roots only, default 1. `0`: the race's teams pay none of that resource's build cost. Promotion payouts are not affected. Other games have no such keys |
+| `usesCrew` | Fleet Operations 4 and Roots only, default 1. `0`: the race's builds take no crew from the team, need none, and the tooltip leaves the crew cost out. The built ship still has its class's `crew`. A replacement weapon's own `CrewCost` is still paid |
 | `latinumCostModifier` | STA64 extension, not read by the original engines: a factor on the latinum part of the race's build costs. Without it, stock Armada II's rule applies under that profile only: the engine charges the Borg race no latinum. The Fleet Operations hooks drop that rule (3.x: every race pays; Fleet Operations 4 and Roots: `usesLatinum` decides) |
 | per-race rules | `canTrade`, `miningRateModifier` (not read in Armada I), repair, boarding and crew keys, `allowGive` for each resource (spellings and defaults per Fleet Operations build: [Fleet Operations rules](../fleet-operations/)) |
 | `affectedByPsionicInsanity` | 1 (default) or 0: whether the psionic insanity weapon can take the race's units. It takes a unit only with at least one crew aboard; `canBeCommandeered` does not matter for it (that key gates the computer override and boarding). Armada II and Fleet Operations profiles; Armada I has no such weapon or key |
@@ -196,7 +198,8 @@ point) times the race's `repairStrength` times the crew-status factor
 (`repairYellow` at yellow crew, `repairRed` at red), divided by the repair factor of
 the ship's timed hyper effect while one runs (the same at yards and repair ships). A system a script switched
 off, or one a special weapon holds off for a while, waits. A destroyed system
-mends too and comes back on once whole. A system without a `<system>RepairTime`
+mends too, and comes back on once whole; so does one that is off for any other
+reason once nothing holds it. A system without a `<system>RepairTime`
 takes one second a point, here and at yards and repair ships; STA64's own
 profile repairs it at once at a yard and not passively.
 
@@ -213,5 +216,8 @@ profile repairs it at once at a yard and not passively.
   times the race's `repairStrength` times the crew-status factor
   (`repairYellow` at yellow crew, `repairRed` at red), whatever its hit
   points.
+- At a repair yard a craft regains its one pool at 15 times its `shieldRate`,
+  with or without a working shield generator; `healthRate` does nothing. An
+  empty pool waits out `shieldDelay` first, which runs 15 times as fast there.
 - A recrewing starbase keeps recrewing when it is hit. The Armada II family
   pauses a recrew for a while after each hit.

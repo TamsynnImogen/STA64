@@ -375,6 +375,11 @@ fn stop_clears_the_attack_order() {
     assert_eq!(sim.weapons.attack_of(s), Some(t));
     sim.step(&[stop(1)]);
     assert_eq!(sim.weapons.attack_of(s), None);
+    // So does the stop that leaves a producer its builds.
+    sim.step(&[attack(1, s, t)]);
+    assert_eq!(sim.weapons.attack_of(s), Some(t));
+    sim.step(&[Command { kind: CommandKind::Order(Order::StopKeepingQueue { units: vec![s] }), ..stop(1) }]);
+    assert_eq!(sim.weapons.attack_of(s), None);
 }
 
 #[test]

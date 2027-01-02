@@ -128,6 +128,11 @@ fn safety_radius(event_radius: Fixed, safety: Fixed) -> Fixed {
 pub(crate) struct GravityWells(Vec<(Vec3, Fixed)>, Vec<(Vec3, Fixed)>);
 
 impl GravityWells {
+    /// No fields at all.
+    pub(crate) fn none() -> GravityWells {
+        GravityWells(Vec::new(), Vec::new())
+    }
+
     /// The fields of planets among the wells, centre and radius, in entity order: what the warp
     /// planner routes round (#1148). The other wells only stop warp.
     pub(crate) fn planet_fields(&self) -> &[(Vec3, Fixed)] {
@@ -186,7 +191,7 @@ impl Sim {
             || !armada_one && unit.kind == EntityKind::Station)
         {
             let id = unit.id;
-            if self.wormhole_transit.is_stuffed(id) || self.wormhole_transit.in_transit(id) {
+            if self.wormhole_transit.is_stuffed(id) || self.wormhole_transit.in_transit(id) || self.specials.fusion_guides(id) {
                 self.black_hole_drift.remove(id);
                 continue;
             }
@@ -195,6 +200,10 @@ impl Sim {
             let dying = unit.flags.contains(UnitFlags::DYING);
             let unpowered_a1_craft = engines_out || unit.is_unfinished();
             let powered_a1_craft = armada_one && !unpowered_a1_craft && !derelict && !dying;
+            // The original asks a craft that cannot die to be destroyed at every update inside the event
+            // horizon and is refused each time; nothing else happens to it (Armada II family, read from the
+            // executable, static). So it is never taken, and the pull below stays the one of any craft:
+            // without engines it drifts to the centre and hangs there, with them it flies out as ordered.
             let can_fall = !dying && !unit.flags.contains(UnitFlags::IMMORTAL)
                 && (!armada_one || !unit.is_unfinished() && unit.hull[0] > Fixed::ZERO);
             let pulled = unit.stats.max_speed > Fixed::ZERO && if armada_one {
@@ -310,7 +319,7 @@ impl Sim {
     /// Live fields, in entity order, sampled once before steering this tick.
     pub(crate) fn gravity_wells(&self) -> GravityWells {
         let Some(db) = self.content.as_deref().filter(|_| self.warp_allowed()) else {
-            return GravityWells(Vec::new(), Vec::new());
+            return GravityWells::none();
         };
         let fields = db.rules().fields();
         if [fields.planet_dewarp_radius_multiplier, fields.black_hole_dewarp_radius_multiplier]
@@ -318,7 +327,7 @@ impl Sim {
             .flatten()
             .all(|multiplier| multiplier <= Fixed::ZERO)
         {
-            return GravityWells(Vec::new(), Vec::new());
+            return GravityWells::none();
         }
         let (mut wells, mut planets) = (Vec::new(), Vec::new());
         for unit in self.units.iter().filter(|unit| matches!(unit.kind, EntityKind::Resource | EntityKind::Prop) && !unit.flags.contains(UnitFlags::DYING)) {

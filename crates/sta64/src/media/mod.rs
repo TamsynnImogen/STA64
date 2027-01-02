@@ -65,16 +65,14 @@ use crate::sim_link::Bus;
 use crate::shared::mounted::Mounted;
 use decoder::{Decoder, Frame, Msg};
 pub use intro::IntroPlugin;
-#[cfg(test)]
-use crate::shared::movies::IntroSettings;
 pub use pcm::PcmStream;
 
-/// The bus movie sound plays on: the UI bus, which a script's `MuteSounds` does not scale (a script
+/// The bus movie sound plays on, which a script's `MuteSounds` does not scale (a script
 /// mutes the game so that speech and movies are heard). Whether the original's movie player goes
 /// through the muted sound classes is not established; STA64 exempts movie sound. Known gap: there
 /// is no UI or movie volume slider (the settings set master, music, effects and voice), so a
 /// movie's sound follows the master volume only; it used to follow the voice slider too.
-pub const MOVIE_BUS: Bus = Bus::Ui;
+pub const MOVIE_BUS: Bus = Bus::Movie;
 /// Frames decoded before playback starts (a smooth start without a long wait).
 const START_FRAMES: usize = 6;
 /// Audio queued before playback starts, seconds.
@@ -416,7 +414,7 @@ fn finish(p: Player, commands: &mut Commands) -> (MovieId, String) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn drive(
+pub(crate) fn drive(
     time: Res<Time<Real>>,
     mut movies: ResMut<Movies>,
     vfs: Option<Res<Mounted>>,

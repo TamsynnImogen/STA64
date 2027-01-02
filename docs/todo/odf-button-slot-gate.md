@@ -3,7 +3,6 @@
 ## Needs your check
 
 - [x] Fleet Operations 4 and Roots: the hook's lookup of a special whose tech item the tree does not list. Answered (hooks, static): no item, no button; done in the Roots small batch PR (`odf/roots-small-batch`). Its own check line is in `docs/todo/odf-roots-small-batch.md`.
-- [?] The Armada II engine's tech tree is one per team; STA64 has a single tree for the match. A mission that gives teams different trees would gate specials per team only once the tree is per team.
 
 ## Follow-ups
 

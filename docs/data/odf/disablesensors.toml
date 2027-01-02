@@ -7,5 +7,5 @@ purpose = "Disables sensors of units inside"
 
 [support]
 status = "yes"
-note = "Nebula switches off the sensors of craft inside it, held by a short timer. Read by every game (read from the executable, static)."
+note = "Nebula switches off the sensors of craft inside it, held by a one-second timer. Read by every game (read from the executable, static). In the Armada II engine damaged sensors stay off until they are whole."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

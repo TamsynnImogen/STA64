@@ -182,6 +182,8 @@ struct Art {
 pub struct BridgeArt {
     by_prefix: HashMap<&'static str, Option<Arc<Art>>>,
     cache: GuiSprites,
+    /// The race's table the art was read with: another one reads again.
+    race: Option<String>,
 }
 
 /// Why art could not be had: a transient cause (no cfg or install yet) is retried, one from the data is kept.
@@ -200,11 +202,14 @@ impl ArtError {
 impl BridgeArt {
     /// The art of `prefix`, loaded on first use. A failure from the data is remembered and logged once;
     /// a transient one is retried at the next call.
-    fn get(&mut self, prefix: &'static str, gui: Option<&sta_content::GuiLayout>, vfs: Option<&sta_vfs::Vfs>, images: &mut Assets<Image>) -> Option<Arc<Art>> {
+    fn get(&mut self, prefix: &'static str, gui: Option<&sta_content::GuiLayout>, vfs: Option<&sta_vfs::Vfs>, race: Option<&str>, images: &mut Assets<Image>) -> Option<Arc<Art>> {
+        if self.race.as_deref() != race {
+            *self = BridgeArt { race: race.map(str::to_owned), ..default() };
+        }
         if !self.by_prefix.contains_key(prefix) {
             let loaded = match vfs {
                 None => Err(ArtError { transient: true, why: "no install is mounted".to_owned() }),
-                Some(v) => load_art(prefix, gui, v, images, &mut self.cache),
+                Some(v) => load_art(prefix, gui, v, race, images, &mut self.cache),
             };
             match loaded {
                 Ok(art) => {
@@ -309,12 +314,15 @@ pub fn provide_screen(
 }
 
 /// The art of one bridge type: every `<p>bridgeBackground_<n>` piece of the cfg cropped from its
-/// sprite `<name>.<n>` of `gui_global.spr`, with the window colour keyed out. `None` (and a log
-/// line) when the cfg has no pieces, the table lacks a sprite or a texture is missing.
+/// sprite `<name>.<n>` of the interface's list (the table `race`, the local race's, then `gui_global.spr`), with the
+/// window colour keyed out and its alpha as its material takes it in the mounted game
+/// ([`gui_sprites::interface_alpha`]). `None` (and a log line) when the cfg has no pieces, the tables lack a sprite
+/// or a texture is missing.
 fn load_art(
     prefix: &str,
     gui: Option<&sta_content::GuiLayout>,
     vfs: &sta_vfs::Vfs,
+    race: Option<&str>,
     images: &mut Assets<Image>,
     cache: &mut GuiSprites,
 ) -> Result<Art, ArtError> {
@@ -324,14 +332,14 @@ fn load_art(
     if pieces.is_empty() {
         return Err(ArtError::data(format!("the gui cfg has no `{prefix}bridgeBackground` pieces")));
     }
-    let table = gui_sprites::read_table(vfs, "sprites/gui_global.spr");
+    let table = gui_sprites::InterfaceTables::read(vfs, race);
     let mut frame = Vec::new();
     for piece in pieces {
         let name = format!("{}.{}", piece.name, piece.frame);
         let sprite = table.sprite(&name).ok_or_else(|| ArtError::data(format!("sprite `{name}` is not in gui_global.spr")))?;
         let mut keyed = sprite.clone();
         keyed.skip = Skip::Colour(WINDOW_KEY);
-        let (handle, size) = gui_sprites::page(&keyed, GuiImageSampling::Nearest, vfs, cache, images, CompressedImageFormats::empty())
+        let (handle, size) = gui_sprites::interface_page(&keyed, GuiImageSampling::Nearest, vfs, cache, images, CompressedImageFormats::empty())
             .ok_or_else(|| ArtError::data(format!("texture of `{name}` is missing")))?;
         let crop = gui_sprites::crop(&keyed, size).ok_or_else(|| ArtError::data(format!("sprite `{name}` has no usable rectangle")))?;
         frame.push((piece.frame, handle, crop));
@@ -372,7 +380,7 @@ pub fn drive(
     mounted: Option<Res<Mounted>>,
     mut images: Option<ResMut<Assets<Image>>>,
     mut materials: Option<ResMut<Assets<AdditiveImage>>>,
-    mut art: ResMut<BridgeArt>,
+    (mut art, skin): (ResMut<BridgeArt>, Option<Res<gui_sprites::GuiSkin>>),
     mut overlay: ResMut<BridgeOverlay>,
     mut live: ResMut<BridgeLive>,
 ) {
@@ -380,9 +388,11 @@ pub fn drive(
     // The bridge is an Armada I picture: there is a screen only then.
     let gui = hud.as_ref().and_then(|h| h.gui.as_ref());
     let vfs = mounted.as_ref().map(|m| &m.0);
+    let table = gui_sprites::skin_path(skin.as_deref());
+    let table = table.as_deref();
     let preload = state.preloaded.filter(|_| screen.is_some());
     if let (Some(race), Some(images)) = (preload, images.as_deref_mut()) {
-        art.get(prefix(Some(race)), gui, vfs, images);
+        art.get(prefix(Some(race)), gui, vfs, table, images);
     }
     let wanted = screen.as_ref().and(picture(&state, cutscene_running(cine), busy));
     let Some(mut wanted) = wanted else {
@@ -402,7 +412,7 @@ pub fn drive(
     }
     let race = state.race;
     let key = prefix(race);
-    let bridge_art = if state.shown { art.get(key, gui, vfs, &mut images) } else { None };
+    let bridge_art = if state.shown { art.get(key, gui, vfs, table, &mut images) } else { None };
     let mode = mode(state.shown, bridge_art.is_some());
     if mode == Mode::Fullscreen {
         // Without the frame only a clip has something to show.
@@ -721,6 +731,55 @@ f_bridgeBackground_1 = 320 0 320 480
         bytes
     }
 
+    /// A 3x1 picture of 32 bits: the window colour, then grey with the alphas 100 and 200.
+    fn faint() -> Vec<u8> {
+        let mut bytes = vec![0u8; 18];
+        (bytes[2], bytes[12], bytes[14], bytes[16], bytes[17]) = (2, 3, 1, 32, 0x28);
+        bytes.extend_from_slice(&[255, 0, 255, 255, 90, 90, 90, 100, 90, 90, 90, 200]);
+        bytes
+    }
+
+    /// The frame takes its alpha as its material does in the mounted game, the window keyed out in each: cut at
+    /// half in Armada I's `interface`, solid under `default`, blended elsewhere.
+    #[test]
+    fn the_frame_follows_its_material_in_the_mounted_game() {
+        for (profile, material, alphas) in [
+            ("sta1-classic", "interface", [0, 0, 255]), ("sta1-classic", "default", [0, 255, 255]),
+            ("sta2-classic", "interface", [0, 100, 200]), ("native", "default", [0, 100, 200]),
+        ] {
+            let manifest = format!("[mod]\nid = \"art\"\nname = \"Art\"\nversion = \"1.0.0\"\nprofile = \"{profile}\"\n");
+            let spr = format!("@tmaterial={material}\nf_bridge_panel.0 tile 0 0 1 1\nf_bridge_panel.1 tile 1 0 1 1\nbridge_layer_0 tile 0 0 3 1\n");
+            let (vfs, _tmp) = mount(&[("manifest.toml", manifest.into_bytes()), ("sprites/gui_global.spr", spr.into_bytes()), ("textures/rgb/tile.tga", faint())]);
+            assert_eq!(sta_content::Profile::detect(&vfs), sta_content::Profile::from_name(profile).unwrap());
+            let mut images = Assets::<Image>::default();
+            let mut cache = crate::render::gui_sprites::GuiSprites::default();
+            let layout = gui(&format!("{CFG}f_bridgeLayer0Rect = 0 0 30 10\n"));
+            let art = load_art("f_", Some(&layout), &vfs, None, &mut images, &mut cache).expect("art");
+            let alpha_of = |handle: &Handle<Image>| images.get(handle).unwrap().data.as_ref().unwrap().chunks_exact(4).map(|px| px[3]).collect::<Vec<_>>();
+            assert_eq!(alpha_of(&art.frame[0].1), alphas, "{profile}, {material}: the frame");
+            assert_eq!(art.layers.len(), 1, "{profile}, {material}");
+            assert_eq!(alpha_of(&art.layers[0].image), alphas, "{profile}, {material}: a layer that is not added");
+        }
+    }
+
+    /// The race's table defines a frame piece before the common one, and another race reads the art again.
+    #[test]
+    fn the_races_table_defines_a_frame_piece_before_the_common_one() {
+        let (vfs, _tmp) = mount(&[
+            ("sprites/gui_global.spr", b"f_bridge_panel.0 tile 0 0 1 1\nf_bridge_panel.1 tile 1 0 1 1\n".to_vec()),
+            ("sprites/gui_race.spr", b"f_bridge_panel.1 own 0 0 1 1\n".to_vec()),
+            ("textures/rgb/tile.tga", tga()), ("textures/rgb/own.tga", faint()),
+        ]);
+        let mut images = Assets::<Image>::default();
+        let layout = gui(CFG);
+        let mut art = BridgeArt::default();
+        let with_race = art.get("f_", Some(&layout), Some(&vfs), Some("sprites/gui_race.spr"), &mut images).expect("loads");
+        assert_ne!(with_race.frame[0].1, with_race.frame[1].1, "piece 1 is the race's picture");
+        assert_eq!(with_race.frame[1].2, Rect::new(0.0, 0.0, 1.0, 1.0));
+        let common = art.get("f_", Some(&layout), Some(&vfs), None, &mut images).expect("another race reads again");
+        assert_eq!(common.frame[0].1, common.frame[1].1, "both pieces from the common table's page");
+    }
+
     #[test]
     fn the_frame_art_is_the_cfg_pieces_cropped_from_the_table_with_the_window_keyed_out() {
         let spr = b"f_bridge_panel.0 tile 0 0 1 1\nf_bridge_panel.1 tile 1 0 1 1\n".to_vec();
@@ -728,7 +787,7 @@ f_bridgeBackground_1 = 320 0 320 480
         let mut images = Assets::<Image>::default();
         let mut cache = crate::render::gui_sprites::GuiSprites::default();
         let layout = gui(CFG);
-        let art = load_art("f_", Some(&layout), &vfs, &mut images, &mut cache).expect("art");
+        let art = load_art("f_", Some(&layout), &vfs, None, &mut images, &mut cache).expect("art");
         assert_eq!(art.frame.iter().map(|a| a.0).collect::<Vec<_>>(), [0, 1]);
         let (_, handle, _) = &art.frame[0];
         let img = images.get(handle).unwrap();
@@ -743,14 +802,14 @@ f_bridgeBackground_1 = 320 0 320 480
         let mut images = Assets::<Image>::default();
         let mut cache = crate::render::gui_sprites::GuiSprites::default();
         let (no_table, _t1) = mount(&[]);
-        let why = load_art("f_", Some(&layout), &no_table, &mut images, &mut cache).unwrap_err().why;
+        let why = load_art("f_", Some(&layout), &no_table, None, &mut images, &mut cache).unwrap_err().why;
         assert!(why.contains("f_bridge_panel.0"), "{why}");
         let (no_texture, _t2) = mount(&[("sprites/gui_global.spr", b"f_bridge_panel.0 tile 0 0 1 1\nf_bridge_panel.1 tile 1 0 1 1\n".to_vec())]);
-        let why = load_art("f_", Some(&layout), &no_texture, &mut images, &mut cache).unwrap_err().why;
+        let why = load_art("f_", Some(&layout), &no_texture, None, &mut images, &mut cache).unwrap_err().why;
         assert!(why.contains("texture"), "{why}");
         // Another bridge type's keys are not in the cfg; no cfg at all.
-        assert!(load_art("k_", Some(&layout), &no_table, &mut images, &mut cache).unwrap_err().why.contains("no `k_bridgeBackground`"));
-        assert!(load_art("f_", None, &no_table, &mut images, &mut cache).is_err());
+        assert!(load_art("k_", Some(&layout), &no_table, None, &mut images, &mut cache).unwrap_err().why.contains("no `k_bridgeBackground`"));
+        assert!(load_art("f_", None, &no_table, None, &mut images, &mut cache).is_err());
     }
 
     fn app(shown: bool, race: Option<i32>) -> (App, Handle<Image>) {
@@ -1040,13 +1099,13 @@ f_bridgeBackground_2 = 213 240 427 240
         let mut images = Assets::<Image>::default();
         let mut art = BridgeArt::default();
         // No cfg yet, no install yet: nothing is remembered.
-        assert!(art.get("f_", None, Some(&vfs), &mut images).is_none());
-        assert!(art.get("f_", Some(&layout), None, &mut images).is_none());
+        assert!(art.get("f_", None, Some(&vfs), None, &mut images).is_none());
+        assert!(art.get("f_", Some(&layout), None, None, &mut images).is_none());
         assert!(art.by_prefix.is_empty());
         // Now it loads.
-        assert!(art.get("f_", Some(&layout), Some(&vfs), &mut images).is_some());
+        assert!(art.get("f_", Some(&layout), Some(&vfs), None, &mut images).is_some());
         // A prefix the cfg lacks is a data failure: remembered.
-        assert!(art.get("k_", Some(&layout), Some(&vfs), &mut images).is_none());
+        assert!(art.get("k_", Some(&layout), Some(&vfs), None, &mut images).is_none());
         assert!(art.by_prefix.contains_key("k_"));
     }
 }

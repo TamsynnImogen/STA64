@@ -1,0 +1,4 @@
+file = ".bzn"
+entry = "header.editor_data"
+status = "no"
+note = "Creator, full path, GUID, map version, star date, load bar and the object class list. Not read; no effect in a match is known, none is ruled out."

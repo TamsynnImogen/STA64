@@ -1,0 +1,5 @@
+file = ".aip"
+entry = "MAX_EXEC_ATTACK"
+status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Armada II family: how many attack goals are carried out per period (sta_ai skirmish/plan.rs, goals.rs). Armada I: a limit in STA64's own approximation of that planner; the engine's use was not compared."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -28,7 +28,6 @@ use sta_content::{ContentDb, MineArray};
 use sta_core::{EntityId, Fixed, TICK_HZ, Vec3};
 
 use crate::avoid::object_centre;
-use crate::relations::Diplomacy;
 use crate::view::{Relation, UnitFlags};
 use crate::world::{EntityKind, Fnv};
 use crate::Sim;
@@ -222,13 +221,13 @@ impl Sim {
         for (id, at, radius) in hits {
             self.queue_mine_blast(&db, id, at, radius);
             self.build_mine_explosion_object(id, at);
-            self.despawn_removed(id);
+            self.despawn_detonated(id, at, radius);
         }
     }
 
     /// The first enemy craft or station a mine at `pos` notices ([`notices`]).
     fn prey(&self, db: &ContentDb, mine: EntityId, pos: Vec3, owner: sta_core::PlayerId, detect: Fixed) -> Option<EntityId> {
-        let dip = Diplomacy::new(&self.players, &self.relations);
+        let dip = self.diplomacy();
         let radius = |def| db.unit(def).map_or(Fixed::ZERO, sta_content::UnitDef::class_radius);
         let own = self.units.get(mine).map_or(Fixed::ZERO, |m| radius(m.def));
         self.units

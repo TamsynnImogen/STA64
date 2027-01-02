@@ -1,0 +1,5 @@
+file = ".xml"
+entry = "xml.object.ODF"
+status = "yes"
+note = "The class an entry is about; repeated entries keep the earlier requirement groups (sta_content techtree.rs)."
+ignored = ["A1", "A2", "FO3"]

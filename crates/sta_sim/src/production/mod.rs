@@ -14,12 +14,14 @@
 //!     A yard with a resolved `wormhole` opens that aperture after the build
 //!     timer and releases the ship at its build hardpoint after opening.
 //!   - A **craft** (construction rig) needs `at: Some(site)`. It steers there;
-//!     within [`deploy_reach`] of the site (the rig's slow-turn orbit plus a margin, from its ODF movement stats) it deploys: the
+//!     near enough to where it stands beside the site (`rules::BuildReach`, per game) it deploys: the
 //!     station entity appears at the site (`progress` 0,
 //!     [`SimEvent::BuildStarted`]) and welds for `build.ticks`, `progress`
 //!     rising each tick; on the last one `progress` becomes `None` (finished,
 //!     revealed) and [`SimEvent::Built`] is emitted. The rig is held in place
-//!     until the weld completes or is explicitly cancelled.
+//!     until the weld completes or is explicitly cancelled. Until then the station sees nothing, fires
+//!     nothing, recharges nothing, can be neither attacked nor hurt and keeps no seat alive
+//!     ([`Entity::is_unfinished`]).
 //!   - Timing: an item queued (or a rig deployed) in the step of tick `t`
 //!     starts in that step and completes in the step of tick `t + ticks`.
 //! - Payment: with the builder's resolved `Features::pay_on_queue` the cost leaves the player's stock
@@ -33,7 +35,7 @@
 //!   full (items that have started included). A yard or rig destroyed before
 //!   its item or deploy completes refunds the same way. A weld in progress is
 //!   not refundable. Stop cancels an active weld and removes its unfinished
-//!   station; Move is refused while welding, including queued movement.
+//!   station, and so does the loss of the rig; Move is refused while welding, including queued movement.
 //!   `CancelBuild` removes one station queue job and refunds its payment,
 //!   leaving the builder and the other jobs alone.
 //! - Accepted: any def the content db has, if the builder's `build.list` is
@@ -55,11 +57,12 @@
 //!   must include it. It is in the digest once any exists.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use sta_content::{ContentDb, Profile};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3};
 
-use self::rules::{BuildCrewRules, CrewCharge, DefaultRallyRules, LaunchRules};
-use crate::command::BuildQueueId;
+use self::rules::{BuildCrewRules, BuildReach, CrewCharge, DefaultRallyRules, LaunchRules, PriceTest};
+use crate::command::{BuildQueueId, TeamOp};
 use crate::economy::Economy;
 use crate::event::SimEvent;
 use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
@@ -69,6 +72,7 @@ mod free_unit;
 #[cfg(test)]
 mod afford_tests;
 mod launch;
+pub(crate) mod memory;
 pub(crate) mod rules;
 pub(crate) mod officers;
 pub mod orbit;
@@ -85,17 +89,18 @@ mod transfer;
 #[deprecated(note = "Use ContentDb::build_queue_limit for the producer's resolved capacity")]
 pub const QUEUE_MAX: usize = 5;
 
-/// How close a rig must come to deploy, from its own movement data and the movement `model`
+/// How close a craft can count on coming to a point, from its own movement data and the movement `model`
 /// it flies by. A craft that is not facing its target slows to
 /// [`MIN_ALIGN`](crate::MIN_ALIGN) of cruise and turns at the rate that speed allows, so one
 /// that keeps missing a point settles into an orbit of radius `speed / omega` at that speed.
 /// Reach is that orbit plus a quarter as a margin and the kinematics' own arrival distance: a
-/// nimble rig must nearly arrive, a sluggish one deploys from further out, and none can circle
-/// its site for ever. The turn rate at that speed follows the model's own rule: the native
+/// nimble craft must nearly arrive, a sluggish one stops further out, and none can circle
+/// its point for ever. The turn rate at that speed follows the model's own rule: the native
 /// model blends `turnOmegaFractionAtRest` toward the full rate with speed (STA64's own); the
 /// Armada II engine's smooth model and Armada I's keep the full rate at or below impulse speed
 /// (the smooth rule `f + (1 - f) max(1, s)`: read from the executable, static). The orbit and
-/// its margin are STA64's heuristic (the originals have no deploy reach). Pure movement data
+/// its margin are STA64's own: the Armada II family begins a building at a set distance instead
+/// (`rules::BuildReach`). Pure movement data
 /// (`impulseSpeed`, `turnOmega`, `turnOmegaFractionAtRest`), so it holds for any game or mod.
 pub fn deploy_reach(stats: &crate::MoveStats, model: crate::kinematics::Model) -> Fixed {
     let a = Fixed::from_f64(crate::MIN_ALIGN);
@@ -133,6 +138,53 @@ pub fn stand_ring(db: &ContentDb, units: &Entities, what: ContentKey, rig: Entit
     let body = |def: ContentKey| db.unit(def).map_or(Fixed::ZERO, |d| d.radius * Fixed::from_int(3) / Fixed::from_int(4));
     let rig_body = units.get(rig).map_or(Fixed::ZERO, |r| body(r.def));
     site::footprint(db, what).max(body(what)) + rig_body + Fixed::from_int(STAND_GAP)
+}
+
+/// How near a builder that does not come nearer begins all the same. A rig: [`deploy_reach`], or where the models
+/// that end a move within `tooCloseToTurn` of its point stop it. A craft that turns into its station: the latter,
+/// for it is put on its site; Native's flight can circle a point farther out, so there both count.
+fn steered_reach(db: &ContentDb, r: &Entity, evolves: bool) -> Fixed {
+    use crate::kinematics::Model;
+    let stopped = r.stats.too_close_to_turn + crate::arrive_distance();
+    let model = Model::for_content(db);
+    match model {
+        Model::Native if evolves => deploy_reach(&r.stats, model).max(stopped),
+        _ if evolves => stopped,
+        Model::Smooth | Model::A1 => deploy_reach(&r.stats, model).max(stopped),
+        Model::Native => deploy_reach(&r.stats, model),
+    }
+}
+
+/// The speed up to which a builder within its `tooCloseToTurn` begins (Armada II family; read from the executable,
+/// static). The original counts the climb in it, STA64 the speed along the nose.
+const NEARLY_STOPPED: i32 = 2;
+
+/// Whether `builder` is near enough to begin `d`.
+fn within_build_reach(db: &ContentDb, units: &Entities, builder: EntityId, d: &Deploy) -> bool {
+    let Some((r, def)) = units.get(builder).and_then(|r| Some((r, db.unit(r.def)?))) else { return false };
+    let evolves = def.is_evolver();
+    // The rig stops beside the structure's footprint (SIM-21).
+    let ring = if evolves { Fixed::ZERO } else { stand_ring(db, units, d.def, builder) };
+    let (dx, dy, dz) = (d.at.x - r.pos.x, d.at.y - r.pos.y, d.at.z - r.pos.z);
+    let flat = (dx * dx + dz * dz).sqrt();
+    let as_steered = || flat <= ring + steered_reach(db, r, evolves);
+    match BuildReach::of(db.profile()) {
+        BuildReach::Steered => as_steered(),
+        BuildReach::Fixed(reach) => {
+            // To the place beside the site, with the height, unlike the place itself (read from the executable, static).
+            // From inside, too: the original begins at once from anywhere nearer the site when the site is clear, the
+            // rig itself included. Where the footprint sets the ring, a rig clear of it stands within `STAND_GAP` of its
+            // place; where the product's body sets it, such a rig may fly out a little first.
+            let left = ((flat - ring) * (flat - ring) + dy * dy).sqrt();
+            left <= reach.of_builder(def)
+                || r.speed <= Fixed::from_int(NEARLY_STOPPED) && left <= r.stats.too_close_to_turn
+                // STA64's own, so that no builder stands for good: one that comes no nearer begins from where it is.
+                // Its steering has ended its way (at any speed, for the planner ends the order of one that still rolls
+                // out: `Sim::end_orders_out_of_reach`, after this step), or it stands still. One that can set off has
+                // speed by now, for the units have moved in this tick.
+                || (r.target.is_none() || r.speed == Fixed::ZERO) && as_steered()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -204,6 +256,10 @@ pub struct Production {
     /// The computer seats' build-time handicaps ([`crate::ai_handicap`]): set at the start, never
     /// changed.
     ai_build_time: crate::ai_handicap::TimeRows,
+    /// What producers keep of builds that are over, for mission scripts.
+    memory: memory::Memory,
+    /// The default rally point each yard or trading station took, with the owner it took it under.
+    kept_rallies: BTreeMap<EntityId, (PlayerId, Vec3)>,
 }
 
 /// The match's build-time modifier: the percent as it counts for the content, and the factor
@@ -281,10 +337,11 @@ impl crate::Sim {
     /// Enqueue an already finished producer's ODF push-build items once.
     /// Call on creation or replacement, never on routine per-tick updates.
     pub(crate) fn push_build_items(&mut self, id: EntityId) -> usize {
-        let Some(db) = self.content.as_deref() else { return 0 };
-        let defs = push_build_defs(db, &self.units, id);
+        let Some(db) = self.content.clone() else { return 0 };
+        let defs = push_build_defs(&db, &self.units, id);
         defs.into_iter().filter(|&what| {
-            self.production.push_build_item(db, &self.units, &mut self.economy, id, what)
+            let Some(resolved) = self.collective_product(&db, id, what) else { return false };
+            self.production.push_build_item(&db, &self.units, &mut self.economy, id, resolved)
         }).count()
     }
 }
@@ -334,8 +391,8 @@ fn job_ticks(db: &ContentDb, job: &Item, times: &BuildTimes) -> u64 {
 /// only its officer quarters' crew ([`officer_upgrades::crew_cost`]); Native none.
 fn can_pay(eco: &Economy, db: &ContentDb, p: PlayerId, def: ContentKey) -> bool {
     let Some(d) = db.unit(def) else { return false };
-    let crew_ok = BuildCrewRules::of(db.profile()).charge.admits(d, eco.crew_of(p));
-    afford::first_short(&eco.stock_of(p), &eco.build_cost(p, &d.build.cost)).is_none() && crew_ok
+    let crew_ok = BuildCrewRules::of(db.profile()).charge.admits(d, eco.uses_crew(p), eco.crew_of(p));
+    afford::first_short(PriceTest::of_build(db.profile()), &eco.stock_of(p), &eco.build_cost(p, &d.build.cost)).is_none() && crew_ok
 }
 
 /// Take the whole cost of `def` from `p`, or nothing.
@@ -344,16 +401,17 @@ fn pay(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, def: Co
     if !can_pay(eco, db, p, def) {
         return false;
     }
+    let stock = eco.stock_of(p);
     for (i, c) in eco.build_cost(p, &d.build.cost).into_iter().enumerate() {
         if c > Fixed::ZERO {
-            let ok = eco.spend(p, i as u8, c);
+            let ok = eco.spend(p, i as u8, self::rules::taken(stock[i], c));
             debug_assert!(ok);
         }
     }
     let charge = BuildCrewRules::of(db.profile()).charge;
-    let crew = charge.of_build(d);
+    let crew = charge.of_build(d, eco.uses_crew(p));
     match charge {
-        CrewCharge::WholeCrewCost => add_build_crew(eco, db, units, p, Fixed::from_bits(crew.to_bits().saturating_neg())),
+        CrewCharge::WholeCrewCost => add_build_crew(eco, db, units, p, Fixed::from_bits(crew.to_bits().saturating_neg()), TeamOp::CrewAddA2),
         CrewCharge::OfficerQuartersOnly => {
             let paid = eco.withdraw_crew(p, crew);
             debug_assert_eq!(paid, crew);
@@ -368,11 +426,36 @@ impl Production {
     pub(crate) fn start_shortfall(&self, units: &Entities, db: &ContentDb, eco: &Economy, p: PlayerId, def: ContentKey) -> Option<afford::Shortfall> {
         let d = db.unit(def)?;
         afford::start_shortfall(
+            PriceTest::of_build(db.profile()),
             &eco.stock_of(p),
             &eco.build_cost(p, &d.build.cost),
             !self.officers_admit(units, db, eco, p, def),
-            afford::crew_short(db, d, eco.crew_of(p)),
+            afford::crew_short(db, d, eco.uses_crew(p), eco.crew_of(p)),
         )
+    }
+}
+
+/// Why a build order was refused: what the team lacked first when it could not be paid, `None` for any other reason.
+pub(crate) type Refusal = Option<afford::Shortfall>;
+
+/// Whether an order that is paid as it is given (`Features::pay_on_queue`) and refused for want of it says so
+/// ([`crate::SimEvent::StartRefused`]): Fleet Operations 4 and Roots, whose hooks charge at the order and say the line of
+/// the first lack there (read from the hooks, static). The other games charge at the start.
+pub(crate) fn says_unpaid_order(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        Profile::FleetOps4 | Profile::Fo4 => true,
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::Native => false,
+    }
+}
+
+/// A player's stop of a rig that builds: what the unfinished station `what` cost its owner comes back in full, as for any
+/// other running build that is cancelled. A rig that is destroyed or captured gives nothing back.
+pub(crate) fn refund_stopped_site(eco: &mut Economy, db: &ContentDb, units: &Entities, owner: PlayerId, what: ContentKey) {
+    match db.profile() {
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => refund(eco, db, units, owner, what), // read from the executable, static
+        Profile::Sta1Classic => {} // not read
+        Profile::Native => {} // ours
     }
 }
 
@@ -384,31 +467,29 @@ fn refund(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, def:
         }
     }
     let rules = BuildCrewRules::of(db.profile());
-    let crew = rules.charge.of_build(d);
-    if rules.refund_stops_at_capacity {
-        add_build_crew(eco, db, units, p, crew);
-    } else {
-        officer_upgrades::credit_crew(eco, p, crew);
+    let crew = rules.charge.of_build(d, eco.uses_crew(p));
+    match rules.refund.op() {
+        Some(op) => add_build_crew(eco, db, units, p, crew, op),
+        None => officer_upgrades::credit_crew(eco, p, crew),
     }
 }
 
-/// The Armada II family's team crew add for a build's `crewCost`: the start takes it, a cancel
-/// gives it back (read from the executables and hooks, static). The add clamps to the team's crew
-/// capacity, drops a positive add while the crew is above it, and has no floor (see
+/// The game's own team crew add (`op`) for a build's crew: the start of an Armada II family build takes it, a cancel
+/// gives it back in both games (read from the executables and hooks, static). The add clamps to the team's crew
+/// capacity and has no floor; the Armada II family drops a positive add while the crew is above the capacity (see
 /// [`crate::team_pool::crew_pool_after`]). Content without crew rules has no capacity to clamp to.
-fn add_build_crew(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, x: Fixed) {
+fn add_build_crew(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, x: Fixed, op: TeamOp) {
     if x != Fixed::ZERO {
         let capacity = eco.crew_capacity(units, db, p);
-        apply_build_crew(eco, p, x, capacity);
+        apply_build_crew(eco, p, x, capacity, op);
     }
 }
 
 /// [`add_build_crew`] with the capacity worked out beforehand.
-fn apply_build_crew(eco: &mut Economy, p: PlayerId, x: Fixed, capacity: Option<Fixed>) {
+fn apply_build_crew(eco: &mut Economy, p: PlayerId, x: Fixed, capacity: Option<Fixed>, op: TeamOp) {
     let Some(pool) = eco.crew_of(p) else { return };
     let to = match capacity {
-        Some(capacity) => crate::team_pool::crew_pool_after(crate::command::TeamOp::CrewAddA2, pool, x, capacity)
-            .expect("a crew op"),
+        Some(capacity) => crate::team_pool::crew_pool_after(op, pool, x, capacity).expect("a crew op"),
         None => Fixed::from_bits(pool.to_bits().saturating_add(x.to_bits())),
     };
     let limit = eco.officer_base(p);
@@ -435,7 +516,7 @@ impl Production {
         if self.research_block(db, units, yard, bd, product, false).is_some() {
             return false;
         }
-        self.queue_build(db, units, eco, y, bd, what)
+        self.queue_build(db, units, eco, y, bd, what).is_ok()
     }
 
     fn queue_build(
@@ -446,10 +527,10 @@ impl Production {
         builder: &Entity,
         builder_def: &sta_content::UnitDef,
         what: ContentKey,
-    ) -> bool {
+    ) -> Result<(), Refusal> {
         let limit = db.build_queue_limit(builder_def) as usize;
         let queued = self.queues.get(builder.id).map_or(0, Vec::len);
-        let Some(id) = self.last_job_id.checked_add(1) else { return false; };
+        let Some(id) = self.last_job_id.checked_add(1) else { return Err(None); };
         let priority = db.unit(what).is_some_and(|product| product.fleet_policy.priority_build);
         // `priorityBuild` under the Fleet Operations hooks: with two or more jobs queued the hook
         // takes the jobs behind the one in progress out, queues the new one and queues them again
@@ -462,12 +543,12 @@ impl Production {
         };
         let bumps = priority && queued >= 2 && priority_bumps_last;
         if queued >= limit && !bumps {
-            return false;
+            return Err(None);
         }
         let owner = builder.owner;
         let paid = db.unit_features(builder_def).pay_on_queue;
         if paid && !(self.officers_admit(units, db, eco, owner, what) && pay(eco, db, units, owner, what)) {
-            return false;
+            return Err(self.start_shortfall(units, db, eco, owner, what));
         }
         self.last_job_id = id;
         let item = Item { id: BuildQueueId(id), def: what, owner, done: 0, started: false, paid, ticks: None };
@@ -486,7 +567,7 @@ impl Production {
             Some(q) => q.push(item),
             None => { self.queues.insert(builder.id, vec![item]); }
         }
-        true
+        Ok(())
     }
 
     /// Sets the match's build-time modifier, at the start or from a snapshot: `percent` as it
@@ -543,6 +624,25 @@ impl Production {
         crate::ai_handicap::hash(&self.ai_build_time, "ai-build-time", h);
     }
 
+    /// What producers keep of builds that are over; nothing before the first.
+    pub(crate) fn hash_memory(&self, h: &mut Fnv) {
+        self.memory.hash_into(h);
+    }
+
+    pub(crate) fn memory_rec(&self) -> memory::MemoryRec {
+        self.memory.rec()
+    }
+
+    pub(crate) fn restore_memory(&mut self, rec: memory::MemoryRec, units: &Entities) -> Option<()> {
+        self.memory = memory::Memory::from_rec(rec, units)?;
+        Some(())
+    }
+
+    /// `id` left the match: no producer remembers it, nor it a build.
+    pub(crate) fn forget_memory(&mut self, id: EntityId) {
+        self.memory.forget(id);
+    }
+
     pub(crate) fn has_digest_state(&self) -> bool {
         self.last_job_id != 0 || !self.is_empty()
     }
@@ -596,16 +696,85 @@ impl Production {
         let station = units.get(yard)?;
         self.rallies.destination(yard, station.owner, units).or_else(|| {
             let def = db.unit(station.def).filter(|_| DefaultRallyRules::of(db.profile()).repaired_ship)?;
+            if let Some(at) = self.kept_rally(db, station) {
+                return Some(at);
+            }
             let out = launch::place(def, station.pos, station.heading);
             launch::default_rally(def, station.pos, out.heading, bounds)
         })
+    }
+
+    /// The default rally point `yard` took when it was placed, or when it last changed hands. A
+    /// yard without `alwaysRecomputeRallyPoint` keeps it wherever it moves or turns (read from the
+    /// executable, static); `None` for one with the key and for one that has none yet.
+    fn kept_rally(&self, db: &ContentDb, yard: &Entity) -> Option<Vec3> {
+        db.unit(yard.def).filter(|def| !def.always_recompute_rally)?;
+        self.kept_rallies.get(&yard.id).filter(|kept| kept.0 == yard.owner).map(|kept| kept.1)
+    }
+
+    /// What a yard's default rally point would be taken as now.
+    fn fresh_rally(db: &ContentDb, yard: &Entity, bounds: Option<(Vec3, Vec3)>) -> Option<Vec3> {
+        db.unit(yard.def).filter(|def| !def.always_recompute_rally)?;
+        Self::unset_rally(db, yard, bounds)
+    }
+
+    /// Every finished yard or trading station without a kept rally point of its owner's takes one.
+    pub(crate) fn keep_rallies(&mut self, db: &ContentDb, units: &Entities, bounds: Option<(Vec3, Vec3)>) {
+        self.kept_rallies.retain(|id, _| units.contains(*id));
+        for yard in units.iter().filter(|u| u.kind == EntityKind::Station) {
+            if self.kept_rallies.get(&yard.id).is_none_or(|kept| kept.0 != yard.owner)
+                && let Some(at) = Self::fresh_rally(db, yard, bounds)
+            {
+                self.kept_rallies.insert(yard.id, (yard.owner, at));
+            }
+        }
+    }
+
+    /// The kept rally points a yard would no longer take now, ascending id: those a move or a turn
+    /// left behind.
+    pub(crate) fn moved_rallies(&self, db: &ContentDb, units: &Entities, bounds: Option<(Vec3, Vec3)>) -> Vec<(EntityId, PlayerId, Vec3)> {
+        self.kept_rallies
+            .iter()
+            .filter(|(id, kept)| units.get(**id).is_some_and(|u| u.owner == kept.0 && Self::fresh_rally(db, u, bounds).is_some_and(|at| at != kept.1)))
+            .map(|(&id, &(owner, at))| (id, owner, at))
+            .collect()
+    }
+
+    pub(crate) fn kept_rally_rows(&self) -> Vec<(EntityId, PlayerId, Vec3)> {
+        self.kept_rallies.iter().map(|(&id, &(owner, at))| (id, owner, at)).collect()
+    }
+
+    pub(crate) fn restore_kept_rallies(&mut self, rows: Vec<(EntityId, PlayerId, Vec3)>) {
+        self.kept_rallies = rows.into_iter().map(|(id, owner, at)| (id, (owner, at))).collect();
+    }
+
+    /// A yard whose class sets `alwaysRecomputeRallyPoint` works its rally point out again at each
+    /// use, a new or a repaired ship leaving it, so one that was set is gone from then on (read
+    /// from the executable, static). Call before the rally is read.
+    pub(crate) fn recompute_rally(&mut self, db: &ContentDb, units: &Entities, yard: EntityId) {
+        if units.get(yard).and_then(|u| db.unit(u.def)).is_some_and(|def| def.always_recompute_rally) {
+            self.rallies.remove_builder(yard);
+        }
+    }
+
+    /// Where a yard or trading station sends its craft while no rally point is set on it: what a
+    /// mission script reads there. `None` for a class or a game without that rule.
+    fn unset_rally(db: &ContentDb, station: &Entity, bounds: Option<(Vec3, Vec3)>) -> Option<Vec3> {
+        let def = db.unit(station.def).filter(|_| finished(station))?;
+        let rules = DefaultRallyRules::of(db.profile());
+        let heading = match def.class.0.as_str() {
+            "shipyard" | "buildyard" | "starbase" if rules.new_ship => launch::place(def, station.pos, station.heading).heading,
+            "trading_station" if rules.loaded_cargo_ship => crate::economy::dock::Berth::of(db, station).heading,
+            _ => return None,
+        };
+        launch::default_rally(def, station.pos, heading, bounds)
     }
 
     pub(crate) fn trade_rally(
         &self, db: &ContentDb, units: &Entities, station: &Entity,
         berth_heading: (Fixed, Fixed), bounds: Option<(Vec3, Vec3)>,
     ) -> Option<Vec3> {
-        self.rallies.destination(station.id, station.owner, units).or_else(|| {
+        self.rallies.destination(station.id, station.owner, units).or_else(|| self.kept_rally(db, station)).or_else(|| {
             let heading = DefaultRallyRules::of(db.profile()).loaded_cargo_ship.then_some(berth_heading)?;
             launch::default_rally(db.unit(station.def)?, station.pos, heading, bounds)
         })
@@ -697,9 +866,10 @@ impl Production {
             .iter()
             .filter(|u| !skipped(u.id) && u.kind != EntityKind::Projectile)
             .filter_map(|u| site::obstacle(db, u.def, u.pos, u.heading, depth));
-        let reserved = self.deploys.iter().filter(|(id, _)| !skipped(*id)).map(|(_, d)| {
+        let reserved = self.deploys.iter().filter(|(id, _)| !skipped(*id)).map(|(id, d)| {
             let heading = site::cardinal_heading(d.turns);
-            site::reserved(db, d.def, d.at, heading, depth)
+            let builder = units.get(id).map_or(ContentKey::NONE, |unit| unit.def);
+            site::reserved_by(db, builder, d.def, d.at, heading, depth)
         });
         let cocoons = self.stationary_evolvers(db, units).filter_map(|id| {
             let (unit, job) = (units.get(id)?, self.queues.get(id)?.first()?);
@@ -723,22 +893,22 @@ impl Production {
         ids
     }
 
-    /// Explicit Stop preserves the existing non-refundable active-weld rule.
-    /// The caller removes these unfinished actors through ordinary despawn.
+    /// Take the unfinished stations of the rigs in `ids`, or in `ids` themselves, off the building list, without a
+    /// refund ([`refund_stopped_site`]). The caller removes these unfinished actors through ordinary despawn.
     /// Returns `(site, builder)` per cancelled weld.
     pub(crate) fn cancel_welds(&mut self, ids: &[EntityId]) -> Vec<(EntityId, EntityId)> {
         let sites: Vec<_> = self.welds.iter()
             .filter(|(site, weld)| ids.contains(site) || ids.contains(&weld.builder))
             .map(|(site, weld)| (site, weld.builder)).collect();
-        for &(site, _) in &sites { self.welds.remove(site); }
+        for &(site, builder) in &sites {
+            if let Some(weld) = self.welds.remove(site) {
+                self.memory.stopped(builder, weld.ticks.saturating_sub(weld.done));
+            }
+        }
         sites
     }
 
-    pub(crate) fn remove_weld_site(&mut self, site: EntityId) {
-        self.welds.remove(site);
-    }
-
-    /// `Order::Build`; false when rejected.
+    /// `Order::Build`; `Err` when rejected, with what the team lacked if that was the payment. `suits`: the [`site::suits`] answer for the site.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn order_build(
         &mut self,
@@ -747,6 +917,7 @@ impl Production {
         eco: &mut Economy,
         player: PlayerId,
         builder: EntityId,
+        requested: ContentKey,
         what: ContentKey,
         at: Option<Vec3>,
         turns: u8,
@@ -754,33 +925,34 @@ impl Production {
         regions: &[sta_content::Region],
         retained: &[site::Bounds],
         depth: sta_content::MapDepth,
-    ) -> bool {
+        suits: bool,
+    ) -> Result<(), Refusal> {
         let Some(b) = units.get(builder) else {
-            return false;
+            return Err(None);
         };
         if (player.is_player() && b.owner != player) || !finished(b) || self.is_welding(builder) {
-            return false;
+            return Err(None);
         }
         let (kind, owner, bdef) = (b.kind, b.owner, b.def);
         let (Some(bd), Some(product)) = (db.unit(bdef), db.unit(what)) else {
-            return false;
+            return Err(None);
         };
         if bd.research_build.is_empty() && (bd.build.has_submenus || !bd.build.list.is_empty())
-            && !bd.build.list.iter().any(|r| r.key == what)
+            && !bd.build.list.iter().any(|r| r.key == requested)
         {
-            return false;
+            return Err(None);
         }
         if !self.admits_officer_upgrade(b, bd, product)
             || self.research_block(db, units, builder, bd, product, true).is_some()
         {
-            return false;
+            return Err(None);
         }
         if turns > 3 || (turns != 0 && !site::can_rotate(db, bdef, what)) {
-            return false;
+            return Err(None);
         }
         let evolves = bd.is_evolver();
         if evolves && (bd.build.list.is_empty() || self.queues.get(builder).is_some() || self.is_deploying(builder)) {
-            return false;
+            return Err(None);
         }
         let kind = if EntityKind::producer_def(bd) || (evolves && !EntityKind::build_requires_site(bd, product)) {
             EntityKind::Station
@@ -791,7 +963,7 @@ impl Production {
         match kind {
             EntityKind::Station => self.queue_build(db, units, eco, b, bd, what),
             EntityKind::Craft => {
-                let Some(at) = at else { return false };
+                let Some(at) = at else { return Err(None) };
                 // The same rule the placement ghost shows (see [`site`], [`orbit`]).
                 // An orbital station replaces the site rule with the orbit's:
                 // the sim snaps the cursor point to the planet's slot.
@@ -815,12 +987,15 @@ impl Production {
                             outward = Some(slot.heading);
                             slot.at
                         }
-                        Err(_) => return false,
+                        Err(_) => return Err(None),
                     }
                 } else {
                     site::aligned(db, what, at)
                 };
                 // The orbit asks for nothing but a free slot: no object, region or map edge refuses it.
+                if outward.is_none() && !suits {
+                    return Err(None);
+                }
                 if outward.is_none()
                     && site::check_candidate(
                         bounds,
@@ -829,7 +1004,7 @@ impl Production {
                     )
                     .is_err()
                 {
-                    return false;
+                    return Err(None);
                 }
                 // Invalid geometry leaves an existing reservation untouched.
                 self.drop_deploy(db, units, eco, builder);
@@ -837,7 +1012,7 @@ impl Production {
                     && !(self.officers_admit(units, db, eco, owner, what)
                         && pay(eco, db, units, owner, what))
                 {
-                    return false;
+                    return Err(self.start_shortfall(units, db, eco, owner, what));
                 }
                 self.deploys.insert(
                     builder,
@@ -865,9 +1040,9 @@ impl Production {
                     }
                     r.target = Some(Vec3 { x: at.x + dx / d * ring, y: at.y, z: at.z + dz / d * ring });
                 }
-                true
+                Ok(())
             }
-            _ => false,
+            _ => Err(None),
         }
     }
 
@@ -889,6 +1064,7 @@ impl Production {
     fn drop_queue_except(&mut self, db: &ContentDb, units: &Entities, eco: &mut Economy, yard: EntityId, stays: impl Fn(ContentKey) -> bool) {
         let (kept, dropped): (Vec<Item>, Vec<Item>) = self.queues.remove(yard).unwrap_or_default().into_iter().partition(|i| stays(i.def));
         for i in dropped {
+            self.memory.dropped(yard, &i);
             if i.paid {
                 refund(eco, db, units, i.owner, i.def);
             }
@@ -941,6 +1117,7 @@ impl Production {
         if queue.is_empty() {
             self.queues.remove(builder.id);
         }
+        self.memory.dropped(builder.id, &item);
         if item.paid {
             refund(eco, db, units, item.owner, item.def);
         }
@@ -991,6 +1168,7 @@ impl Production {
         confinement: &mut crate::boundary::state::Confinement,
         bounds: Option<(sta_core::Vec3, sta_core::Vec3)>,
         tech: crate::tech::BuildContext<'_>,
+        ranks: &crate::ranks::RankProgress,
         paused: impl Fn(EntityId) -> bool,
         repeat_active: impl Fn(EntityId) -> bool,
         boost: impl Fn(EntityId) -> Option<Fixed>,
@@ -1002,6 +1180,12 @@ impl Production {
             return completed;
         }
         self.rallies.prune(units);
+        let queue_class = |production: &Production, units: &Entities, yard, owner, what| {
+            if tech.seat_race(owner).and_then(|race| db.collective_xp_modifier(race)).is_none() {
+                return Some(what);
+            }
+            ranks.queue_class(db, owner, what, |key| crate::tech::head_allowed(db, units, production, tech, yard, key))
+        };
         let mut newly_finished = Vec::new();
         let welds: Vec<EntityId> = self.welds.iter().map(|(id, _)| id).collect();
         for id in welds {
@@ -1023,6 +1207,7 @@ impl Production {
                     let target = self.rallies.destination(builder, owner, units).map(|p| clamp_combat_y(combat_band, p));
                     units.get_mut(id).expect("completed weld").target = target;
                 }
+                self.memory.built(builder, id);
                 events.push(SimEvent::Built { builder, id });
                 completed.welds_done.push(id);
                 if let Some(free) = free_unit::spawn(units, db, eco, id, confinement, events) {
@@ -1041,6 +1226,7 @@ impl Production {
             if paused(yard) { continue; }
             let Some(y) = units.get(yard) else {
                 self.drop_queue(db, units, eco, yard);
+                self.memory.forget(yard);
                 continue;
             };
             let (pos, heading, yard_def) = (y.pos, y.heading, y.def);
@@ -1103,9 +1289,14 @@ impl Production {
                             unit.stats.max_speed = Fixed::ZERO;
                         }
                         if unit.orderable() && !evolves {
+                            self.recompute_rally(db, units, yard);
                             let rally = self.rallies.destination(yard, owner, units).or_else(|| {
-                                builder.filter(|_| default_rally.new_ship)
-                                    .and_then(|b| launch::default_rally(b, pos, out.heading, bounds))
+                                builder.filter(|_| default_rally.new_ship).and_then(|b| {
+                                    // The yard's kept point, else the one it would take now.
+                                    self.kept_rallies.get(&yard).filter(|kept| !b.always_recompute_rally && units.get(yard).is_some_and(|y| y.owner == kept.0))
+                                        .map(|kept| kept.1)
+                                        .or_else(|| launch::default_rally(b, pos, out.heading, bounds))
+                                })
                             }).map(|p| clamp_combat_y(combat_band, p));
                             let exit = out.exit.map(|p| clamp_combat_y(combat_band, p));
                             if let Some(exit) = exit.filter(|_| portal.is_some()) {
@@ -1129,10 +1320,12 @@ impl Production {
                             completed.gate_rallies.push((id, rally));
                         }
                         confinement.initialize(units.get_mut(id).expect("spawned"));
+                        self.memory.built(yard, id);
                         events.push(SimEvent::Built { builder: yard, id });
                         events.push(SimEvent::Spawned { id });
                         newly_finished.push(id);
-                        if repeat && let Some(job) = self.last_job_id.checked_add(1) {
+                        if repeat && let Some(def) = queue_class(self, units, yard, owner, def)
+                            && let Some(job) = self.last_job_id.checked_add(1) {
                             self.last_job_id = job;
                             self.queues.get_mut(yard).expect("listed").push(Item {
                                 id: BuildQueueId(job), def, owner, done: 0, started: false, paid: false, ticks: None,
@@ -1173,6 +1366,7 @@ impl Production {
                 head.started = true;
                 head.done = 0;
                 head.ticks = Some(ticks_of(db, head.def, &times, head.owner));
+                self.memory.started(yard);
                 events.push(SimEvent::BuildStarted {
                     builder: yard,
                     what: head.def,
@@ -1188,7 +1382,10 @@ impl Production {
         for id in newly_finished {
             self.grant_provided_research(db, units, events, confinement, id, tech.ai_seats);
             for what in push_build_defs(db, units, id) {
-                self.push_build_item(db, units, eco, id, what);
+                let owner = units.get(id).expect("finished producer").owner;
+                if let Some(resolved) = queue_class(self, units, id, owner, what) {
+                    self.push_build_item(db, units, eco, id, resolved);
+                }
             }
         }
 
@@ -1200,21 +1397,7 @@ impl Production {
                 continue;
             };
             let evolves = db.unit(r.def).is_some_and(sta_content::UnitDef::is_evolver);
-            let (dx, dz) = (d.at.x - r.pos.x, d.at.z - r.pos.z);
-            // The smooth model (SIM-15) stops a craft anywhere within
-            // `tooCloseToTurn` of its point, so a rig there must be in reach.
-            let model = crate::kinematics::Model::for_content(db);
-            let reach = match model {
-                crate::kinematics::Model::Smooth | crate::kinematics::Model::A1 => deploy_reach(&r.stats, model).max(r.stats.too_close_to_turn + crate::arrive_distance()),
-                crate::kinematics::Model::Native => deploy_reach(&r.stats, model),
-            };
-            // The rig stops beside the structure's footprint (SIM-21).
-            let reach = if evolves {
-                r.stats.too_close_to_turn + crate::arrive_distance()
-            } else {
-                reach + stand_ring(db, units, d.def, rig)
-            };
-            if (dx * dx + dz * dz).sqrt() > reach {
+            if !within_build_reach(db, units, rig, &d) {
                 continue;
             }
             let next_job = self.last_job_id.checked_add(1).map(BuildQueueId);
@@ -1243,6 +1426,7 @@ impl Production {
                 // Starting the build turns the embryo at the site into a
                 // cocoon (read from the executable, static). The product is constructed only when the build finishes.
                 self.last_job_id = id.0;
+                self.memory.started(rig);
                 self.queues.insert(rig, vec![Item { id, def: d.def, owner: d.owner, done: 0, started: true, paid: true, ticks: Some(ticks_of(db, d.def, &self.build_times(), d.owner)) }]);
                 events.push(SimEvent::BuildStarted { builder: rig, what: d.def });
                 continue;
@@ -1258,6 +1442,7 @@ impl Production {
             s.progress = Some(Fixed::ZERO);
             let id = units.spawn(s);
             confinement.initialize(units.get_mut(id).expect("spawned"));
+            self.memory.started(rig);
             self.welds.insert(
                 id,
                 Weld {
@@ -1341,6 +1526,8 @@ impl Production {
             officer_upgrades: _,
             setup_build_time: _,
             ai_build_time: _,
+            memory: _,
+            kept_rallies: _,
         } = self;
         ProductionRec {
             rallies: rallies.to_rec(),
@@ -1489,3 +1676,5 @@ mod orbit_tests;
 mod evolution_site_tests;
 #[cfg(test)]
 mod site_out_of_reach_tests;
+#[cfg(test)]
+mod build_reach_tests;

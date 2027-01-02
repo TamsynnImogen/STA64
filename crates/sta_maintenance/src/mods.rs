@@ -85,7 +85,7 @@ fn verified(path: &Path, id: &str, key: &str) -> Result<Verified> {
     if manifest.id != id || archive.find("info.ini").is_none() {
         return Err("Wrong package identity".into());
     }
-    let ini = Ini::parse(&String::from_utf8_lossy(&read("info.ini")?));
+    let ini = Ini::parse(&sta_vfs::text::decode_text(&read("info.ini")?));
     Ok(Verified {
         manifest,
         ini,

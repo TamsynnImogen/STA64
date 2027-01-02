@@ -7,6 +7,7 @@ mod build_time;
 pub mod campaign;
 pub(crate) mod deployment;
 pub mod loading;
+pub(crate) mod match_options;
 pub(crate) mod loading_stock;
 pub mod lobby;
 pub mod scene;

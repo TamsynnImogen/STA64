@@ -372,3 +372,52 @@ fn an_attack_without_a_target_picks_an_own_side_unit_of_another_class_from_the_f
         assert_eq!(f.sim.weapons.attack_of(own), flagged.then_some(f.a), "flagged {flagged}");
     }
 }
+
+/// The answers of the seat lookup itself, on two seats of one team, one seat of another and an owner that is no seat.
+#[test]
+fn the_seat_lookup_answers_ally_enemy_self_and_no_seat() {
+    use crate::relations::{Diplomacy, Relations};
+    let seats = [(PlayerId(1), TeamId(1)), (PlayerId(2), TeamId(1)), (PlayerId(3), TeamId(2))];
+    let (mate, foe, none) = (PlayerId(2), PlayerId(3), PlayerId(9));
+    let rel = Relations::new();
+    let d = Diplomacy::new(&seats, &rel);
+    let me = PlayerId(1);
+    assert_eq!((d.view(me, mate), d.confirmed(me, mate)), (Relation::Ally, Relation::Ally));
+    assert!(d.confirmed_ally(me, mate) && !d.is_enemy(me, mate), "a seat of the same team");
+    assert_eq!((d.view(me, foe), d.confirmed(me, foe)), (Relation::Enemy, Relation::Enemy));
+    assert!(d.is_enemy(me, foe) && d.is_enemy(foe, me) && !d.confirmed_ally(me, foe), "a seat of another team");
+    assert_eq!(d.view(me, me), Relation::Ally);
+    assert!(d.confirmed_ally(me, me) && !d.is_enemy(me, me), "a seat is its own ally and never its own enemy");
+    assert!(d.is_seat(me) && !d.is_seat(none));
+    assert_eq!((d.view(me, none), d.view(none, me), d.confirmed(me, none)), (Relation::Neutral, Relation::Neutral, Relation::Neutral));
+    assert!(!d.is_enemy(me, none) && !d.is_enemy(none, me) && !d.confirmed_ally(me, none), "an owner that is no seat is neither");
+}
+
+/// A relation set in one direction changes that seat's own view; the confirmed reading is the worse of the two views.
+#[test]
+fn the_seat_lookup_keeps_a_one_sided_relation_one_sided() {
+    use crate::relations::{Diplomacy, Relations, default_view};
+    let seats = [(PlayerId(1), TeamId(1)), (PlayerId(2), TeamId(1)), (PlayerId(3), TeamId(2))];
+    let (a, mate, foe) = (PlayerId(1), PlayerId(2), PlayerId(3));
+    let mut rel = Relations::new();
+    rel.set(a, foe, Relation::Ally, default_view(&seats, a, foe));
+    rel.set(mate, a, Relation::Neutral, default_view(&seats, mate, a));
+    let d = Diplomacy::new(&seats, &rel);
+    assert_eq!((d.view(a, foe), d.view(foe, a), d.confirmed(a, foe)), (Relation::Ally, Relation::Enemy, Relation::Enemy));
+    assert!(!d.is_enemy(a, foe) && d.is_enemy(foe, a) && !d.confirmed_ally(a, foe), "only the other side still picks targets");
+    assert_eq!((d.view(mate, a), d.view(a, mate), d.confirmed(a, mate)), (Relation::Neutral, Relation::Ally, Relation::Neutral));
+    assert!(!d.is_enemy(mate, a) && !d.confirmed_ally(a, mate) && !d.confirmed_ally(mate, a), "neutral is no enemy and no confirmed ally");
+    assert_eq!(Diplomacy::plain(&seats).view(a, foe), Relation::Enemy, "without the relations the teams decide");
+}
+
+/// `Sim::diplomacy` reads the match's own seats and relations.
+#[test]
+fn a_match_lends_its_seats_and_relations_as_one_lookup() {
+    let mut sim = Sim::new(1);
+    assert!(!sim.diplomacy().is_seat(PlayerId(1)), "no seats yet");
+    sim.players = vec![(PlayerId(1), TeamId(1)), (PlayerId(2), TeamId(2))];
+    assert!(sim.diplomacy().is_enemy(PlayerId(1), PlayerId(2)));
+    assert!(sim.set_relation(PlayerId(1), PlayerId(2), Relation::Neutral));
+    let d = sim.diplomacy();
+    assert_eq!((d.view(PlayerId(1), PlayerId(2)), d.view(PlayerId(2), PlayerId(1))), (Relation::Neutral, Relation::Enemy));
+}

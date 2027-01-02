@@ -1,0 +1,5 @@
+file = "label.map"
+entry = "labelmap.options"
+status = "partial"
+note = "Captions of setup choices such as resources and officer limit; not checked choice by choice."
+verified = { A1 = "data", A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

@@ -41,7 +41,7 @@ struct HullParams {
     mhl: vec4<f32>,   // the highlight of a part with a specular map: colour and exponent (zero: none)
     emission_a: vec4<f32>,
     emission_b: vec4<f32>, // xy: sensors and weapons; zw: warp and impulse bloom boost
-    nmod: vec4<f32>,  // x: the part's SOD lighting model (Stock), which picks how the nebula lights reach it; y: 1 the group adds its colour to the frame, 2 blends it by the texture's alpha (0: solid); z: 1 a part drawn with relief that takes the lights alone, no ambient
+    nmod: vec4<f32>,  // x: the part's SOD lighting model (Stock), which picks how the nebula lights reach it; y: 1 the group adds its colour to the frame, 2 blends it by the texture's alpha, 3 by one half of it, 4 by three tenths of it (0: solid); z: 1 a part drawn with relief: the lights alone, no ambient, no team colour, 2 the same with the even light of a scene without a map (amb.rgb); w: the level-of-detail bias of the texture
     bmin: vec4<f32>,  // a faded unit's part (hulls/fade.rs): its bounding box's lowest corner in its own space; w: 1 when known
     bsize: vec4<f32>, // the box's size
     // The game's ghost lighting material (#2244, `light.odf`), for a copy out of sight: in place of mamb, mdif, mspc.
@@ -51,12 +51,20 @@ struct HullParams {
 };
 
 // The Stock look's point lights, nebulae, shots and objects (render/stock/nebula_light.rs): one buffer every hull
-// material binds. The array length is nebula_light.rs's MAX_LIGHTS.
+// material binds. The lengths are nebula_light.rs's MAX_LIGHTS and GRID_CELLS (a side) squared. The grid lies over the map
+// plane: each cell holds one bit per light whose reach covers any of it, so a point walks only the lights near it.
 struct NebulaLights {
-    pos: array<vec4<f32>, 16>, // each light's world position; w its falloff start
-    col: array<vec4<f32>, 16>, // its colour (the light's own numbers); w its falloff range
-    count: vec4<f32>,         // x: how many
+    head: vec4<f32>,             // x: how many lights; y: how many words of a cell's bits are in use
+    grid: vec4<f32>,             // xy: the grid's lowest corner (world x and z); zw: cells per world unit
+    pos: array<vec4<f32>, 512>,  // each light's world position; w its falloff start
+    col: array<vec4<f32>, 512>,  // its colour (the light's own numbers); w its falloff range
+    cells: array<array<vec4<u32>, 4>, 1024>,
 };
+const LIGHT_GRID: i32 = 32;
+// Words of bits in a cell, and the most lights a pixel walks (nebula_light.rs's CELL_WORDS and MAX_CELL_LIGHTS, which
+// names no more in a cell): the walk is bounded whatever the buffer holds.
+const LIGHT_CELL_WORDS: u32 = 16u;
+const LIGHT_CELL_MAX: i32 = 32;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> k: HullParams;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var tex: texture_2d<f32>;
@@ -73,11 +81,12 @@ struct NebulaLights {
 @group(constants::MATERIAL_BIND_GROUP) @binding(10) var<storage, read> nebula: NebulaLights;
 // The units' fades and wave lights (hulls/fade.rs): one buffer every hull material binds, so a fade rewrites no
 // material. Each slot is `SLOT_VEC4S` lanes: [opacity, wave count, wave clock, 0], then per wave its colour with its
-// angular speed, and its direction (engine axes) times the wave number, then the cloak ripple's lane: the cloak's and
+// angular speed, and its direction (engine axes) times the wave number, then the selection highlight's lane (its colour,
+// w 1 while it is on), then the cloak ripple's lane: the cloak's and
 // the construction's opacity, the ripple's phase and its rule (0 none, 1 the engine's, 2 Roots').
 @group(constants::MATERIAL_BIND_GROUP) @binding(11) var<storage, read> fades: array<vec4<f32>>;
-const SLOT_VEC4S: u32 = 6u;
-const MAX_WAVES: i32 = 2;
+const SLOT_VEC4S: u32 = 13u;
+const MAX_WAVES: i32 = 5;
 
 // The first lane of the unit's slot (`uv.w`, its sign says blended or opaque), if it has one.
 fn unit_slot() -> u32 {
@@ -88,6 +97,18 @@ fn unit_slot() -> u32 {
 // The opacity of the unit the part belongs to: its slot in `fades` (`uv.w`), 1 when it has none.
 fn unit_fade() -> f32 {
     return select(1.0, fades[unit_slot()].x, abs(k.uv.w) > 0.5);
+}
+
+// The scene's ambient light on this part: the map's, or the colour of the unit's selection highlight, which stands in
+// for it (render/stock/select_highlight.rs).
+fn scene_amb() -> vec3<f32> {
+    if abs(k.uv.w) > 0.5 {
+        let h = fades[unit_slot() + SLOT_VEC4S - 2u];
+        if h.w > 0.5 {
+            return h.rgb;
+        }
+    }
+    return k.amb.rgb;
 }
 
 // The unit's wave lights at a point of the part's own mesh space (render/stock/wave_lights.rs): each adds
@@ -334,16 +355,38 @@ fn nebula_light(n: vec3<f32>, wp: vec3<f32>, j: i32) -> vec3<f32> {
     return mat_dif() * nebula.col[j].rgb * f;
 }
 
+// Every point light that reaches `wp` (render/stock/nebula_light.rs): the lights of the point's grid cell, in their order,
+// at most LIGHT_CELL_MAX of them.
+fn point_lights(n: vec3<f32>, wp: vec3<f32>) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    let at = vec2<i32>(floor((wp.xz - nebula.grid.xy) * nebula.grid.zw));
+    if nebula.head.x < 0.5 || any(at < vec2<i32>(0)) || any(at >= vec2<i32>(LIGHT_GRID)) {
+        return sum;
+    }
+    let cell = u32(at.y * LIGHT_GRID + at.x);
+    var left = LIGHT_CELL_MAX;
+    for (var w = 0u; w < min(u32(nebula.head.y), LIGHT_CELL_WORDS); w++) {
+        var bits = nebula.cells[cell][w / 4u][w % 4u];
+        while bits != 0u && left > 0 {
+            sum += nebula_light(n, wp, i32(w * 32u + firstTrailingBit(bits)));
+            bits &= bits - 1u;
+            left -= 1;
+        }
+    }
+    return sum;
+}
+
 // Stock: the original engine's fixed-function lighting from the SOD material, per light
 // diffuse colour times N.L, specular added after the texture, the lit colour clipped at 1.
 fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec3<f32>) -> vec4<f32> {
     let v = normalize(view.world_position - wp);
     // What the surface has without a light: the scene's ambient colour plus the material's (a team face's is black).
-    var base = mat_amb() + k.amb.rgb;
+    var base = mat_amb() + scene_amb();
     // A bump-mapped part of the Armada II family takes no ambient light, the scene's or the material's (measured on
-    // Armada II and the Roots engine; Fleet Operations 3.x and 4 read from the executables, static).
+    // Armada II, Fleet Operations 4 and Roots; Fleet Operations 3.x read from the executable, static).
+    // The even light of STA64's own scenes without a map reaches it all the same.
     if k.nmod.z > 0.5 {
-        base = vec3<f32>(0.0);
+        base = select(vec3<f32>(0.0), k.amb.rgb, k.nmod.z > 1.5);
     }
     // The lights' part, times the diffuse colour.
     var dif = vec3<f32>(0.0);
@@ -359,10 +402,7 @@ fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec
         }
     }
     // The point lights (nebulae, shots, objects), added to the same sum as the directional ones.
-    let ncount = min(i32(nebula.count.x), 16);
-    for (var j = 0; j < ncount; j++) {
-        dif += nebula_light(n, wp, j) * relief;
-    }
+    dif += point_lights(n, wp) * relief;
     // The unit's wave lights, added before the clamp (a negative half darkens) in their own colour, whatever the
     // diffuse colour; model 0 takes none (below).
     base += wave_sum;
@@ -381,6 +421,10 @@ fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec
     var over = colour;
     if k.mdif.a > 0.5 {
         dif *= colour;
+        over = vec3<f32>(1.0);
+    }
+    // A part drawn with relief has no team colour at all (same grades as its ambient above).
+    if k.nmod.z > 0.5 {
         over = vec3<f32>(1.0);
     }
     // Every install: the engine clamps the summed vertex light to [0, 1] before the texture (read from the
@@ -450,7 +494,7 @@ fn mapped_emission(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, bloom: bool) -> 
 @fragment
 fn emissive_mask(i: FragIn) -> @location(0) vec4<f32> {
     let uv = i.uv + k.uv.xy;
-    let alpha = textureSample(tex, tex_sampler, uv).a;
+    let alpha = textureSampleBias(tex, tex_sampler, uv, k.nmod.w).a;
     let dx = dpdx(uv);
     let dy = dpdy(uv);
     if k.cut.x > 0.5 && alpha < 0.5 {
@@ -470,7 +514,7 @@ fn fragment(i: FragInInstance) -> @location(0) vec4<f32> {
         nn = -nn;
     }
     // All lookups and derivatives up front (uniform control flow).
-    let t = textureSample(tex, tex_sampler, uv);
+    let t = textureSampleBias(tex, tex_sampler, uv, k.nmod.w);
     let m0 = textureSample(nmap, nmap_sampler, uv).rgb * 2.0 - vec3<f32>(1.0);
     let sm = textureSample(spec_map, map_sampler, uv).rgb;
     let dp1 = dpdx(wp);
@@ -521,7 +565,11 @@ fn fragment(i: FragInInstance) -> @location(0) vec4<f32> {
     let c = shade(n, wp, t, sm, em);
     let out = vec4<f32>(c.rgb * ghost_light(i.instance_index), c.a);
     // An additive group adds its lit colour whatever the texture's alpha holds (zero alpha: the premultiplied blend
-    // then only adds); a blended one covers by the texture's alpha.
+    // then only adds); a blended one covers by the texture's alpha, a `translucent` one by one half of it and a
+    // `fog` one by three tenths of it.
+    if k.nmod.y > 2.5 {
+        return vec4<f32>(out.rgb, out.a * t.a * select(0.5, 0.3, k.nmod.y > 3.5));
+    }
     if k.nmod.y > 1.5 {
         return vec4<f32>(out.rgb, out.a * t.a);
     }

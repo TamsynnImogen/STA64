@@ -264,3 +264,23 @@ fn a_guard_that_changed_its_ward_goes_on_the_same_after_a_load() {
     }
     assert_eq!(sim.digest(), loaded.digest());
 }
+
+/// A script's go command after a ship goes on with its successor as a guard does, and ends where a guard's ends.
+#[test]
+fn followers_of_a_ship_go_on_with_the_first_result_of_a_swap() {
+    for profile in HOOKS {
+        for (keys, goes_on) in [(FOLLOWS, true), ("", false)] {
+            let (db, mut sim) = world(profile, keys);
+            let first = spawn(&db, &mut sim, "gs_first", at(0, 0));
+            let f = spawn(&db, &mut sim, "gs_guard", at(300, -200));
+            let go = CommandKind::ScriptOrder(Order::Follow { units: vec![f], target: first, warp: false });
+            sim.step(&[Command { player: OWNER, seq: 0, kind: go }]);
+            sim.step(&give([swap(first)]));
+            let after = match sim.scripted.job(f) {
+                Some(Job::Follow { target, .. }) => Some(*target),
+                _ => None,
+            };
+            assert_eq!(after, goes_on.then(|| find(&db, &sim, "gs_second")), "{profile:?}");
+        }
+    }
+}

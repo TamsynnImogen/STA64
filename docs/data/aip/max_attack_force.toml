@@ -1,0 +1,6 @@
+file = ".aip"
+entry = "max_attack_force"
+status = "partial"
+note = "Armada II family: read into the plan, no routine of the engines uses it (static); STA64 stores and ignores it too (sta_ai skirmish/plan.rs). Armada I: a ceiling in STA64's own approximation of that planner; the engine's use was not compared."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -6,7 +6,7 @@ kind = "bool"
 purpose = "Play the fire sound and owner animation even when a fire cycle fires nothing"
 
 [support]
-status = "no"
-note = "Not implemented yet: Fleet Operations plays the fire sound and owner animation on a cannonimp fire cycle that fires nothing."
+status = "partial"
+note = "Fleet Operations hooks, `cannonimp` only (read from the hooks, static): a fire cycle that made no shot still plays the fire sound and, with `animateOwner`, the owner's fire animation. Without `alwaysDeductValues` nothing makes it reload, so a regular weapon repeats this on every update while its ship has a target to fire at; only the number of sound channels limits it. A weapon with `usePrimaryTarget` whose target no hardpoint can fire at breaks the cycle off in silence. STA64 does this for the regular weapons of that class under the hook profiles. Limit: not for a special weapon, nor for a weapon of an effect object (docs/todo/fix-cannon-banking-segments.md)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

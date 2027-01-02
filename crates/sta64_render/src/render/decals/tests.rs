@@ -14,6 +14,7 @@ use std::{path::PathBuf, sync::Arc};
 
 struct Views(Arc<WorldView>);
 impl WorldSource for Views {
+    sta_sim::stateless_source!();
     fn step(&mut self, _: &[Command]) -> TickOutput {
         TickOutput {
             view: self.0.clone(),

@@ -26,6 +26,7 @@
 //! The Fleet Operations games (3.x, 4 and Roots, [`fleet_ops_look`]) draw the same bars by another rule, [`FleetOpsUnit`]
 //! [measured in Fleet Operations 4 and Roots; the three games' code agrees, static; 3.x not measured]:
 //! - A selected unit and the hovered one show bars, whoever owns them; so does a damaged unit of the local player.
+//! - The bars are 6 units high, the hull row 4 and the shield row 12 above the box ([`super::GaugeStyle::fleet_ops`]).
 //! - No delay and no fade; no special-energy bar; stations are treated like ships.
 //! - Terrain (moons, asteroids, background planets and the like) shows no bars [static, all three] ([`terrain`]).
 //! - A planet shows neither bars nor a marker in Fleet Operations 4 and Roots ([`plain_planet`]).
@@ -150,6 +151,17 @@ pub struct RowArt {
     pub image: Handle<Image>,
     pub rect: Rect,
     pub size: UVec2,
+    /// `@snap_to_pixel`: the bar's left and top edge start on a whole pixel.
+    pub snap: bool,
+}
+
+/// `rect`, in the camera's logical pixels, with the left and top edge of a `@snap_to_pixel` sprite moved onto a whole
+/// pixel of the window (`pixels` of them to a logical one) and the size as it was. The original floors the two edges
+/// after it has scaled them, adds a quarter pixel and rounds no size (read from the executables, static). It does not
+/// correct for the pixel centre, so the first pixel it covers is the one after the floored edge.
+pub fn snapped(rect: Rect, pixels: f32) -> Rect {
+    let at = (((rect.min * pixels) + Vec2::splat(1e-3)).floor() + Vec2::ONE) / pixels;
+    Rect { min: at, max: at + rect.size() }
 }
 
 /// The bars' art, per row, when the Armada II look is on and the install defines the sprites.
@@ -157,6 +169,8 @@ pub struct RowArt {
 pub struct BarArt {
     pub rows: [Option<RowArt>; 3],
     tried_for_mount: bool,
+    /// The race's table the art was looked up with ([`gui_sprites::skin_path`]): another one reads again.
+    table: Option<String>,
 }
 
 pub(super) fn load_art(
@@ -164,6 +178,7 @@ pub(super) fn load_art(
     profile: Option<Res<UiProfile>>,
     mounted: Option<Res<Mounted>>,
     images: Option<ResMut<Assets<Image>>>,
+    skin: Option<Res<gui_sprites::GuiSkin>>,
 ) {
     let (Some(mounted), Some(mut images)) = (mounted, images) else {
         if art.rows.iter().any(Option::is_some) {
@@ -178,20 +193,22 @@ pub(super) fn load_art(
         }
         return;
     }
-    if mounted.is_changed() {
+    let path = gui_sprites::skin_path(skin.as_deref());
+    if mounted.is_changed() || art.table != path {
         art.tried_for_mount = false;
     }
     if art.tried_for_mount {
         return;
     }
     art.tried_for_mount = true;
-    let table = gui_sprites::read_table(&mounted.0, "sprites/gui_global.spr");
+    let table = gui_sprites::InterfaceTables::read(&mounted.0, path.as_deref());
+    art.table = path;
     let mut cache = GuiSprites::default();
     art.rows = SPRITES.map(|name| {
         let sprite = table.sprite(name)?;
         let (image, size) = gui_sprites::page(sprite, GuiImageSampling::Linear, &mounted.0, &mut cache, &mut images, bevy::image::CompressedImageFormats::empty())?;
         let rect = gui_sprites::crop(sprite, size)?;
-        Some(RowArt { image, rect, size })
+        Some(RowArt { image, rect, size, snap: sprite.snap_to_pixel })
     });
 }
 
@@ -286,6 +303,15 @@ mod tests {
     }
 
     #[test]
+    fn a_snapped_bar_starts_on_a_whole_pixel_and_keeps_its_size() {
+        let r = Rect::new(10.0, 7.0, 31.0, 9.0);
+        assert_eq!(snapped(r, 1.0).min, Vec2::new(11.0, 8.0), "the pixel after an edge that is already on one");
+        let half = snapped(r, 1.25);
+        assert_eq!(half.min * 1.25, Vec2::new(13.0, 9.0), "12.5 and 8.75: floored, and the pixel after");
+        assert!((half.size() - r.size()).length() < 1e-5);
+    }
+
+    #[test]
     fn colour_formulas_at_the_corners() {
         // f = 0.5 (bars just appeared): the lifted terms vanish.
         assert_eq!(shield_colour(1.0, 0.5), [0.0, 0.0, 0.0]);
@@ -358,6 +384,39 @@ mod tests {
         assert!(!shows(&neutral_hovered, EntityId(9), sta_sim::world::NEUTRAL, false, false), "hovered neutral");
         assert!(!shows(&neutral_hovered, EntityId(8), sta_sim::world::NEUTRAL, true, false), "selected neutral, another neutral hovered");
         assert!(!shows(&neutral_hovered, EntityId(1), PlayerId(1), true, false), "selected own unit, neutral hovered");
+    }
+
+    /// The bars are looked up in the interface's list: the race's table first, read again when the race changes.
+    #[test]
+    fn the_races_table_defines_a_bar_before_the_common_one() {
+        use std::fs;
+        let root = std::env::temp_dir().join(format!("sta64-bar-art-race-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let data = root.join("Data");
+        fs::create_dir_all(data.join("sprites")).unwrap();
+        fs::create_dir_all(data.join("textures/rgb")).unwrap();
+        fs::write(data.join("sprites/gui_global.spr"), b"select_hull_bar bars 0 0 8 2\nselect_energy_bar bars 0 2 8 2\n").unwrap();
+        fs::write(data.join("sprites/gui_race.spr"), b"select_hull_bar bars 4 0 4 2 @snap_to_pixel\n").unwrap();
+        let mut tga = vec![0u8; 18];
+        (tga[2], tga[12], tga[14], tga[16]) = (2, 8, 4, 24);
+        tga.extend([255u8; 96]);
+        fs::write(data.join("textures/rgb/bars.tga"), tga).unwrap();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Assets<Image>>()
+            .init_resource::<BarArt>()
+            .insert_resource(UiProfile::Armada2)
+            .insert_resource(gui_sprites::GuiSkin { table: Some("gui_race.spr".into()) })
+            .insert_resource(Mounted(sta_vfs::Vfs::mount_install(&root, None).unwrap()))
+            .add_systems(Update, load_art);
+        app.update();
+        let rects = |app: &App| app.world().resource::<BarArt>().rows.clone().map(|row| row.map(|art| art.rect));
+        assert_eq!(rects(&app), [None, Some(Rect::new(4.0, 0.0, 8.0, 2.0)), Some(Rect::new(0.0, 2.0, 8.0, 4.0))], "the race's hull bar, the common energy bar");
+        assert_eq!(app.world().resource::<BarArt>().rows.clone().map(|row| row.is_some_and(|art| art.snap)), [false, true, false], "only the sprite with the option");
+        app.world_mut().resource_mut::<gui_sprites::GuiSkin>().table = None;
+        app.update();
+        assert_eq!(rects(&app)[1], Some(Rect::new(0.0, 0.0, 8.0, 2.0)), "another race: read again");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

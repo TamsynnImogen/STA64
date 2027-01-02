@@ -96,8 +96,9 @@ pub(super) fn collect(
     motion: Option<Res<AccumulatedMouseMotion>>,
     window: Query<&Window, With<PrimaryWindow>>,
     link: Option<Res<crate::sim_link::SimLink>>,
-    (pointer, hud, menu, cheat): (
+    (pointer, hud, menu, mission_window, cheat): (
         Option<Res<HudPointer>>, Option<Res<HudState>>, Option<Res<crate::shared::run::InGameMenu>>,
+        Option<Res<crate::shared::run::MissionWindow>>,
         Option<Res<crate::shared::text_entry::CheatInput>>,
     ),
     cine: Option<Res<crate::shared::run::CineractiveState>>,
@@ -106,7 +107,7 @@ pub(super) fn collect(
 ) {
     let focused = window.single().ok().is_some_and(|window| window.focused);
     let active = drag.coefficient.is_some() && focused && link.is_some() && scene.is_none()
-        && crate::shared::run::menu_closed(menu)
+        && crate::shared::run::menu_closed(menu, mission_window)
         && crate::shared::text_entry::game_input_free(cheat)
         && !crate::shared::run::cutscene_running(cine)
         && crate::shared::camera::overview_active(tactical);

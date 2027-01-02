@@ -389,6 +389,11 @@ fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions, map: &MapDef
     if warp_off != sim.match_warp_off {
         return bad("the warp option differs");
     }
+    // the Ferengi, automatic special weapons and all-nodes-seen options, likewise
+    let switches = sim.content.as_deref().map(|db| crate::match_switches::MatchSwitches::of(options, db)).unwrap_or_default();
+    if switches != sim.match_switches {
+        return bad("the Ferengi, the automatic special weapons or the fog option differs");
+    }
     // the map depth as it counts for this content (ignored outside the Armada II family)
     if sim.content.as_deref().map_or(options.map_depth, |db| options.map_depth_counted(db)) != sim.map_depth {
         return bad("the map depth differs");
@@ -399,12 +404,13 @@ fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions, map: &MapDef
         return bad("the build-time modifier differs");
     }
     // the campaign difficulty as it counts for this content and the human seats
-    let humans = seats.iter().filter(|s| matches!(s.control, ControlRec::Human)).map(|s| s.id);
+    let humans: Vec<PlayerId> = seats.iter().filter(|s| matches!(s.control, ControlRec::Human)).map(|s| s.id).collect();
     let networked = seats.iter().any(|s| matches!(s.control, ControlRec::Remote | ControlRec::RemoteAi(_)));
     let difficulty: Vec<(PlayerId, i64)> = sim.content.as_deref()
-        .map(|db| crate::economy::mining_difficulty_of(db, options, networked, humans).into_iter().map(|(p, f)| (p, f.to_bits())).collect())
+        .map(|db| crate::economy::mining_difficulty_of(db, options, networked, humans.iter().copied()).into_iter().map(|(p, f)| (p, f.to_bits())).collect())
         .unwrap_or_default();
-    if difficulty != sim.economy.mining_difficulty_rows() {
+    let damage = sim.content.as_deref().map(|db| crate::combat::difficulty::rows_of(db, options, networked, humans.iter().copied())).unwrap_or_default();
+    if difficulty != sim.economy.mining_difficulty_rows() || damage != *sim.subsystems.difficulty_rows() {
         return bad("the campaign difficulty differs");
     }
     // the computer seats' handicaps, from the AI each seat names and the map's mission script
@@ -412,42 +418,19 @@ fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions, map: &MapDef
         ControlRec::Ai(name) | ControlRec::RemoteAi(name) => (s.id, Some(name.as_str())),
         _ => (s.id, None),
     });
-    let handicaps = sim.content.as_deref().map(|db| crate::ai_handicap::rows_of(db, options, map.mission.is_some(), &map.start_levels, computers)).unwrap_or_default();
+    let handicaps = sim.content.as_deref().map(|db| crate::ai_handicap::rows_of(db, options, map.mission.is_some(), &map.start_levels, computers.clone())).unwrap_or_default();
     if (&handicaps.0, &handicaps.1) != (sim.production.ai_build_time_rows(), sim.economy.ai_cost_rows()) {
         return bad("the computer players' handicaps differ");
+    }
+    if sim.content.as_deref().map(|db| crate::ai_handicap::levels_of(db, &map.start_levels, computers)).unwrap_or_default() != sim.ai_levels {
+        return bad("the computer players' levels differ");
     }
     // the unit cost modifier as it counts for this content (the Armada II family only)
     if sim.content.as_deref().and_then(|db| crate::ai_handicap::unit_cost(db, options)) != sim.economy.unit_cost() {
         return bad("the unit cost modifier differs");
     }
-    let a1_diplomacy = options.armada_one_diplomacy.filter(|_| sim.armada1());
-    if a1_diplomacy != sim.victory.armada_one.map(|mode| mode.mode) {
-        return bad("the Armada I multiplayer diplomacy mode differs");
-    }
-    let goal = match map.objective {
-        sta_content::MapObjective::CollectLatinum { goal }
-            if goal > sta_core::Fixed::ZERO && sim.content.as_ref().is_some_and(|db| db.profile() == Profile::Sta2Classic) => Some(goal),
-        _ => None,
-    };
-    if goal != sim.collect_latinum.as_ref().map(|mode| mode.goal) {
-        return bad("the map's Latinum goal differs");
-    }
-    if map.objective != sta_content::MapObjective::CaptureTheFlag && !sim.match_flags.is_empty() {
-        return bad("the map has no Capture the Flag rule");
-    }
-    if map.objective != sta_content::MapObjective::ColonizePlanets && sim.planet_majority.is_some() {
-        return bad("the map has no Colonize Planets rule");
-    }
-    if map.objective != sta_content::MapObjective::DefendPlanet && !sim.defended_planets.is_empty() {
-        return bad("the map has no Defend Planet rule");
-    }
-    let duration = match map.objective {
-        sta_content::MapObjective::Assault { duration, .. }
-            if sim.content.as_ref().is_some_and(|db| db.profile() == Profile::Sta2Classic) => Some(duration),
-        _ => None,
-    };
-    if duration != sim.assault.as_ref().map(|mode| mode.duration) {
-        return bad("the map's Assault deadline differs");
+    if let Some(why) = sim.recorded_mode_mismatch(options, map) {
+        return bad(why);
     }
     Ok(())
 }

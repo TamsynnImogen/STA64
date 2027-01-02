@@ -40,6 +40,35 @@ pub enum StartingResources {
     #[default]
     Normal,
     Lots,
+    /// Every resource and the crew at the team's maximum, whatever the race
+    /// ([`StartingResources::levels`] names the games that have it).
+    Unlimited,
+}
+
+impl StartingResources {
+    /// The levels a match of `profile` offers, in setup order. The Armada II family's header lists
+    /// three (read from data); the third gives a team its maximum of everything (read from the
+    /// stock Armada II executable, static; Fleet Operations 3.x derived). Armada I has a start
+    /// menu of its own (`crate::a1_start`) and Native keeps the two amounts per race.
+    pub fn levels(profile: Profile) -> &'static [StartingResources] {
+        use StartingResources::{Lots, Normal, Unlimited};
+        match profile {
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => &[Normal, Lots, Unlimited],
+            Profile::Sta1Classic | Profile::Native => &[Normal, Lots],
+        }
+    }
+
+    /// The next level the setup button of `profile` steps to, back to the first after the last.
+    pub fn next(self, profile: Profile) -> StartingResources {
+        let levels = Self::levels(profile);
+        let at = levels.iter().position(|level| *level == self).map_or(0, |i| i + 1);
+        levels[at % levels.len()]
+    }
+
+    /// The level as it counts for a match of `profile`: the default where the profile lacks it.
+    pub fn counted(self, profile: Profile) -> StartingResources {
+        if Self::levels(profile).contains(&self) { self } else { StartingResources::Normal }
+    }
 }
 
 /// Armada I's start selector. An empty Map seat falls back to Standard.
@@ -107,9 +136,10 @@ pub struct RaceDef {
     pub interface: Option<String>,
     /// Authored `interfaceSprites` GUI table, independent of the layout cfg.
     pub interface_sprites: Option<String>,
-    /// `interfaceSpritesOverrideGlobal`: 1 makes this race's `interfaceSprites` table win over the
-    /// global GUI sprite file for the names it defines (default 0: the global file wins, as in the
-    /// original). STA64 extension, not read by the original engines.
+    /// `interfaceSpritesOverrideGlobal`, a key of earlier STA64 versions: read so that a mod which
+    /// sets it loads without a warning, and without effect. The race's `interfaceSprites` table
+    /// wins over the common interface table for the names it defines in every game, whatever is
+    /// written here.
     pub interface_sprites_override_global: bool,
     pub single_player_music: Option<String>,
     pub multiplayer_music: Option<String>,
@@ -179,6 +209,15 @@ pub fn track_rule(profile: Profile) -> TrackRule {
         Profile::Sta2Classic | Profile::Fo3 => TrackRule::Unread,
         Profile::Sta1Classic | Profile::Native => TrackRule::InPlaceOfFile,
         Profile::FleetOps4 | Profile::Fo4 => TrackRule::AfterFile,
+    }
+}
+
+/// Whether the engine loads the classes a seat's race lists in `preloadUnits#` when a match starts (read from the
+/// executables and hooks, static). Ours does not read the key.
+pub fn reads_preload_units(profile: Profile) -> bool {
+    match profile {
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Native => false,
     }
 }
 
@@ -323,6 +362,10 @@ pub struct RaceScriptValues {
 ///   that resource's build cost. The Evolution and Roots hooks' cost getters
 ///   return 0 for it (read from the hooks, static); no other engine has the
 ///   keys.
+/// - `usesCrew` (flag, default 1; the same two games): `0` makes the hooks'
+///   crew cost getter return 0, so the team's builds take no crew, need none
+///   and give none back. The built ship has its class's crew all the same
+///   (read from the hooks, static).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SeatRaceRule {
     pub officer_multiplier: Fixed,
@@ -330,11 +373,13 @@ pub struct SeatRaceRule {
     /// Per stock slot: the race does not use the resource (`uses<resource> = 0`),
     /// so its build cost is not charged.
     pub unused: [bool; crate::resources::SLOTS],
+    /// The race's builds take no crew from the team (`usesCrew = 0`).
+    pub crew_free: bool,
 }
 
 impl Default for SeatRaceRule {
     fn default() -> Self {
-        SeatRaceRule { officer_multiplier: Fixed::ONE, latinum_scale: Fixed::ONE, unused: [false; crate::resources::SLOTS] }
+        SeatRaceRule { officer_multiplier: Fixed::ONE, latinum_scale: Fixed::ONE, unused: [false; crate::resources::SLOTS], crew_free: false }
     }
 }
 
@@ -390,10 +435,13 @@ pub struct Races {
     ctf_units: Vec<(String, Vec<String>)>,
     /// Race keys that explicitly opt out of Fleet Operations experience.
     xp_denied: Vec<String>,
+    pub(crate) collective_xp: Vec<(String, Fixed)>,
     pub(crate) owner_suffixes: Vec<(String, String)>,
     /// The officer text keys of races that author any, by race key.
     officer_text: Vec<(String, RaceOfficerText)>,
     log_labels: Vec<(String, RaceLogLabels)>,
+    /// `preloadUnits#` by ODF stem, races that list any ([`reads_preload_units`]).
+    preload_units: Vec<(String, Vec<String>)>,
     /// `clickSound` / `rolloverSound` with their defaults, by race key; empty in Armada I ([`RaceButtonSounds`]).
     button_sounds: Vec<(String, RaceButtonSounds)>,
     /// `insufficientOfficersEvent` by race key and by ODF stem, races that author one (Armada II family only).
@@ -524,13 +572,13 @@ impl Races {
             Ok(o) => o,
             Err(e) => {
                 warnings.push(Warning::new("races.odf", e.to_string()));
-                return (Races { original_sides: None, races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new(), unit_names: Vec::new() }, warnings);
+                return (Races { original_sides: None, races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), collective_xp: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), preload_units: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new(), unit_names: Vec::new() }, warnings);
             }
         };
         let declared = nonnegative_integer(&list, "numberofraces");
         if list.raw("numberofraces").is_some() && declared.is_none() {
             warnings.push(Warning::new("races.odf", "numberOfRaces must be a nonnegative integer"));
-            return (Races { original_sides: None, races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new(), unit_names: Vec::new() }, warnings);
+            return (Races { original_sides: None, races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), collective_xp: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), preload_units: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new(), unit_names: Vec::new() }, warnings);
         }
         // Both stock loaders initialise the count to zero before reading it, and the Fleet
         // Operations engines run the stock loader (read from the executables, static). Native
@@ -565,10 +613,12 @@ impl Races {
         let mut ctf_denied = Vec::new();
         let mut colonize_denied = Vec::new();
         let mut ctf_units = Vec::new();
+        let mut collective_xp = Vec::new();
         let mut xp_denied = Vec::new();
         let mut owner_suffixes = Vec::new();
         let mut officer_text: Vec<(String, RaceOfficerText)> = Vec::new();
         let mut log_labels: Vec<(String, RaceLogLabels)> = Vec::new();
+        let mut preload_units: Vec<(String, Vec<String>)> = Vec::new();
         let mut button_sounds: Vec<(String, RaceButtonSounds)> = Vec::new();
         let mut officer_events: Vec<(String, String)> = Vec::new();
         let mut alternative_biomatter: Vec<String> = Vec::new();
@@ -674,6 +724,7 @@ impl Races {
                             profile.is_fleet_ops4_family()
                                 && o.bool(&format!("uses{}", crate::resources::KEYS[slot])) == Some(false)
                         }),
+                        crew_free: profile.is_fleet_ops4_family() && o.bool("usescrew") == Some(false),
                     };
                     if rule != SeatRaceRule::default() {
                         seat_rules.push((name.clone(), rule));
@@ -708,6 +759,12 @@ impl Races {
                         {
                             owner_suffixes.push((name.clone(), suffix.to_ascii_lowercase()));
                         }
+                    }
+                    if o.str("collectiveXP").and_then(|v| v.trim().parse::<f64>().ok()) == Some(1.0)
+                        && let Ok(modifier) = o.str("collectiveXPModifier").unwrap_or("1").trim().parse::<f64>()
+                        && modifier.is_finite() && modifier > 0.0
+                    {
+                        collective_xp.push((name.clone(), Fixed::from_f64(modifier).max(Fixed::from_bits(1))));
                     }
                     if o.bool("canGainXP") == Some(false) {
                         xp_denied.push(name.clone());
@@ -795,6 +852,13 @@ impl Races {
                     let labels = RaceLogLabels { creation: text("creationlabel"), recycled: text("recycledlabel") };
                     if labels != RaceLogLabels::default() {
                         log_labels.push((name.clone(), labels));
+                    }
+                    if reads_preload_units(profile) {
+                        // From 0 up to the first missing one (read from the hooks, static).
+                        let units: Vec<_> = (0..).map_while(|i| o.raw(&format!("preloadUnits{i}"))).map(stem).filter(|u| !u.is_empty()).collect();
+                        if !units.is_empty() {
+                            preload_units.push((s.clone(), units));
+                        }
                     }
                     if profile != Profile::Sta1Classic {
                         // The default is built from `name` as written (the lookup ignores case).
@@ -885,9 +949,11 @@ impl Races {
         trade_denied.dedup();
         collect_latinum_denied.sort();
         collect_latinum_denied.dedup();
+        collective_xp.sort_by(|a, b| a.0.cmp(&b.0));
+        collective_xp.dedup_by(|a, b| a.0 == b.0);
         xp_denied.sort();
         xp_denied.dedup();
-        (Races { original_sides: None, races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, collect_latinum_denied, ctf_denied, colonize_denied, ctf_units, xp_denied, owner_suffixes, officer_text, log_labels, button_sounds, officer_events, alternative_biomatter, gift_denied, mining: mining_rates, tracks: track_rule(profile), authoritative, authored_names, unit_names }, warnings)
+        (Races { original_sides: None, races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, collect_latinum_denied, ctf_denied, colonize_denied, ctf_units, xp_denied, collective_xp, owner_suffixes, officer_text, log_labels, preload_units, button_sounds, officer_events, alternative_biomatter, gift_denied, mining: mining_rates, tracks: track_rule(profile), authoritative, authored_names, unit_names }, warnings)
     }
 
     pub fn from_defs(races: Vec<RaceDef>) -> Races {
@@ -898,7 +964,7 @@ impl Races {
                 unit_names.push((r.name.clone(), r.stem.clone()));
             }
         }
-        Races { original_sides: None, authored_names, unit_names, races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: TrackRule::InPlaceOfFile, authoritative: true }
+        Races { original_sides: None, authored_names, unit_names, races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), collective_xp: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), preload_units: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: TrackRule::InPlaceOfFile, authoritative: true }
     }
 
     /// The race whose `name` a unit's `race` value matches only when letter case is ignored, if
@@ -1029,6 +1095,14 @@ impl Races {
     pub fn button_sounds(&self, name: &str) -> Option<&RaceButtonSounds> {
         let n = name.trim().to_ascii_lowercase();
         self.button_sounds.iter().find(|(k, _)| *k == n).map(|(_, t)| t)
+    }
+
+    pub(crate) fn preload_table(&self) -> Vec<(String, Vec<String>)> {
+        // By stem, then by key: a key finds the race that [`Self::get`] finds.
+        let of = |race: &RaceDef| self.preload_units.iter().find(|(s, _)| *s == race.stem).map(|(_, u)| u.clone());
+        let stems = self.races.iter().map(|r| &r.stem);
+        let names = self.races.iter().map(|r| &r.name);
+        stems.chain(names).filter_map(|n| Some((n.clone(), of(self.get(n)?)?))).collect()
     }
 
     pub(crate) fn log_label_table(&self) -> &[(String, RaceLogLabels)] {
@@ -1195,14 +1269,23 @@ impl Races {
             let units = r.start_units(units).1.iter().filter_map(|s| {
                 db.key(s).filter(|&k| db.unit(k).is_some())
             }).collect();
-            let (mut stock, mut crew) = match mode {
+            let (mut stock, mut crew) = match mode.counted(db.profile()) {
                 StartingResources::Normal => (r.stock, r.normal_crew),
                 StartingResources::Lots => (r.lots_stock, r.lots_crew),
+                // Ours: a maximum the header leaves out keeps the race's "lots" amount.
+                StartingResources::Unlimited => {
+                    let caps = db.rules().team_caps();
+                    let mut stock = r.lots_stock;
+                    for (slot, amount) in stock.iter_mut().enumerate() {
+                        *amount = caps.of_slot(slot).unwrap_or(*amount);
+                    }
+                    (stock, db.rules().crew().and_then(|c| c.max_crew).or(r.lots_crew))
+                }
             };
             // Armada II family: a race without the key starts at zero of that resource, crew
             // included; skirmish never falls back to the header (read from the executables,
-            // static, and no hook changes it). The originals' mission maps take the header's
-            // start instead; STA64 has no such path yet (interim, `docs/todo/odf-economy-sweep.md`).
+            // static, and no hook changes it). A mission takes the map's team
+            // table, else the header's start, and never comes here (`sta_mission::start_stock`).
             if db.profile().is_armada2() {
                 crew = crew.or(Some(0));
             }
@@ -2052,6 +2135,25 @@ mod tests {
     }
 
     #[test]
+    fn the_preload_list_runs_from_zero_to_the_first_gap_in_the_fleet_operations_games() {
+        let files = [
+            ("races", "numberOfRaces=3\nrace0=old\nrace1=alpha_odf\nrace2=plain"),
+            ("old", "name=Alpha\npreloadUnits0=\"wrong\""),
+            ("alpha_odf", "name=Alpha\ninstantActionSlot=0\npreloadUnits0=\"Rig.odf\"\npreloadUnits1=\"yard\"\npreloadUnits3=\"late\""),
+            ("plain", "name=plain\ninstantActionSlot=1"),
+        ];
+        for profile in Profile::ALL {
+            let (races, _) = Races::load_with_profile(profile, &mut loader(&files));
+            let db = crate::fake::db().with_race_preload_units(races.preload_table());
+            let read = !matches!(profile, Profile::Sta1Classic | Profile::Sta2Classic | Profile::Native);
+            let want: &[&str] = if read { &["rig", "yard"] } else { &[] };
+            assert_eq!(db.race_preload_units("ALPHA"), want, "{profile:?}: the playable race of the key");
+            assert_eq!(db.race_preload_units("alpha_odf"), want, "{profile:?}");
+            assert!(db.race_preload_units("plain").is_empty() && db.race_preload_units("nobody").is_empty());
+        }
+    }
+
+    #[test]
     fn the_log_label_keys_are_kept_as_authored_per_race() {
         let (races, _) = Races::load_with(&mut loader(&[
             ("races", "race0=alpha\nrace1=plain"),
@@ -2108,6 +2210,30 @@ mod tests {
             let own = races.loadout_with_mode(&db, "own", StartingResources::Lots);
             assert_eq!((own.stock, own.crew), ([Fixed::ZERO; 4], Some(Fixed::from_int(17))), "{profile:?}");
         }
+    }
+
+    #[test]
+    fn the_third_level_starts_at_the_team_maxima_in_the_armada_two_family() {
+        let (races, _) = Races::load_with(&mut loader(&[
+            ("races", "race0=own"),
+            ("own", "name=own\ninstantActionSlot=0\nnormalDilithium=11\nlotsDilithium=21\nlotsMetal=22\nlotsCrew=23"),
+        ]));
+        let header = "int MAX_DILITHIUM = 901;\nint MAX_LATINUM = 902;\nint MAX_BIOMATTER = 904;\nint MAX_CREW = 905;\n";
+        let (rules, _) = crate::Rules::from_header(header);
+        use crate::Profile;
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let db = ContentDb::builder().profile(profile).build().unwrap().with_rules(rules.clone());
+            let l = races.loadout_with_mode(&db, "own", StartingResources::Unlimited);
+            // The header names no metal maximum: the race's larger amount stays.
+            assert_eq!((l.stock, l.crew), ([901, 902, 22, 904].map(Fixed::from_int), Some(Fixed::from_int(905))), "{profile:?}");
+            let mut mode = StartingResources::Normal;
+            let steps: Vec<_> = (0..3).map(|_| { mode = mode.next(profile); mode }).collect();
+            assert_eq!(steps, [StartingResources::Lots, StartingResources::Unlimited, StartingResources::Normal]);
+        }
+        // Where the setup has two levels a third counts as the first.
+        assert_eq!(StartingResources::Lots.next(Profile::Native), StartingResources::Normal);
+        let db = ContentDb::builder().profile(Profile::Native).build().unwrap().with_rules(rules);
+        assert_eq!(races.loadout_with_mode(&db, "own", StartingResources::Unlimited).stock[0], Fixed::from_int(11));
     }
 
     #[test]
@@ -2183,9 +2309,10 @@ mod tests {
     #[test]
     fn uses_flags_free_a_resource_under_the_evolution_and_roots_hooks_only() {
         let files: &[(&str, &str)] = &[
-            ("races", "numberOfRaces=3\nrace0=plain
+            ("races", "numberOfRaces=4\nrace0=plain
 race1=frugal
-race2=spelled"),
+race2=spelled
+race3=machine"),
             ("plain", "name=plain
 usesLatinum=1"),
             ("frugal", "name=frugal
@@ -2194,6 +2321,8 @@ usesBiomatter=false"),
             ("spelled", "name=spelled
 USESMETAL=0
 latinumCostModifier=0.5"),
+            ("machine", "name=machine
+usesCrew=0"),
         ];
         for profile in [Profile::FleetOps4, Profile::Fo4] {
             let (races, warnings) = Races::load_with_profile(profile, &mut loader(files));
@@ -2203,6 +2332,7 @@ latinumCostModifier=0.5"),
                 vec![
                     ("frugal", SeatRaceRule { unused: [true, false, false, true], ..SeatRaceRule::default() }),
                     ("spelled", SeatRaceRule { latinum_scale: Fixed::from_f64(0.5), unused: [false, false, true, false], ..SeatRaceRule::default() }),
+                    ("machine", SeatRaceRule { crew_free: true, ..SeatRaceRule::default() }),
                 ],
                 "{profile:?}"
             );
@@ -2210,7 +2340,7 @@ latinumCostModifier=0.5"),
         // No other engine has the flags.
         for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::Native] {
             let (races, _) = Races::load_with_profile(profile, &mut loader(files));
-            assert!(races.seat_rules().all(|(_, rule)| rule.unused == [false; 4]), "{profile:?}");
+            assert!(races.seat_rules().all(|(_, rule)| rule.unused == [false; 4] && !rule.crew_free), "{profile:?}");
         }
     }
 

@@ -1,9 +1,5 @@
 # Pathfinding: judge moving fields at the speed actually flown (PR #2390)
 
-## Needs your check
-
-- [?] Moving asteroid fields: on an Armada I map where ships fly at warp across moving belts, order long moves across and along the belts: ships fly on past fields coming up behind them, never turn back toward where they came from, and get there in about the time of an open course.
-
 ## Follow-ups
 
 - [ ] Moving asteroid fields: an Armada I craft is judged at warp whenever its order allows warp and its course is long enough, though the flight model warps only on legs aligned within `headingCloseForWarp`; a craft turning hard is judged faster than it flies for a moment.

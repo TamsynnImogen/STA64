@@ -1,0 +1,5 @@
+file = "Input.map"
+entry = "syntax.mouse_double_click"
+status = "partial"
+note = "Double-click channels. STA64's double-click window and hold time are its own; the original's are not traced."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

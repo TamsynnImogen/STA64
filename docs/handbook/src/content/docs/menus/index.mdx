@@ -10,6 +10,7 @@ sources:
   - crates/sta64/src/frontend/screens/mod.rs
   - crates/sta64/src/frontend/screens/mod_manager.rs
   - crates/sta64/src/frontend/screens/stock/main_menu.rs
+  - crates/sta64/src/frontend/screens/stock/campaign_art.rs
   - crates/sta64/src/frontend/screens/stock/screens.rs
   - crates/sta64_shared/src/shared/i18n.rs
   - crates/sta64_ui/src/ui/profile.rs
@@ -75,6 +76,55 @@ panel where that game's form puts the column. Button art in your mod replaces
 the stock pills at those places. Which form you get follows your mod's
 profile (see [Profiles](../start/profiles/)).
 
+A Fleet Operations or Roots mod without single player missions can leave the
+Single Player button out. The other buttons keep their places under the stock
+look:
+
+```c title="RTS_CFG.h"
+int cfgSINGLE_PLAYER_ENABLED = 0;   // default 1: the button shows
+```
+
+Loading a saved game is then only offered by the in-match menu. Armada I and
+stock Armada II ignore the entry.
+
+Stock Armada I has no Instant Action on its main menu: as in the original it is
+the lowest big button of the Multiplayer screen, and Previous Menu of the game
+set-up leads back there.
+
+### Campaign pictures (stock Armada I and II)
+
+The Single Player backdrop of the two stock games does not carry the campaign
+pictures. Each campaign card has its own movies (one that plays all the time,
+one under the pointer) and, in Armada II, a gray picture for a locked third or
+fourth campaign. STA64 takes them from the same paths the original opens, so a
+mod of one of these games that replaces them gets its own:
+
+- A picture or movie is drawn at its own size from the card's upper left
+  corner, scaled with the screen. One that is smaller than the card leaves the
+  rest of the card to the backdrop; one that is larger is fitted into the card.
+- The movie loops while the screen is up. While a mission list is open the
+  cards stay behind the list window, still, and the chosen campaign's card
+  shows the first frame of its pointer movie.
+- The list window stands at the place the game puts it and has the size of its
+  picture.
+- Armada II's main menu plays the flare movie across the logo now and then; a
+  mod without that movie gets none.
+
+Roots draws the same layer as Armada II, from the same paths, on a screen of
+1200x900: a card is 480x330, and the gray pictures are for the locked third and
+fourth campaign. Its own backdrop paints all four cards and its own movies are
+blank, so the layer shows what your mod brings; ship all the pictures of
+a card you change. The mission list stays Roots' own window. A campaign past the
+fourth has no card: it takes the pointer in the middle of the screen, where the
+centre picture is drawn.
+
+An extension library some Roots mods bring puts a campaign list window (`mission_selector.ini`)
+over this screen. STA64 reads that file's campaigns and missions and does not
+have the window.
+
+Mods of Fleet Operations 3 and 4 keep their own Single Player screen and list,
+also when they choose the Armada II look.
+
 STA64 draws the mod's name as a title only when the mount has no main menu
 picture, or under the native (LCARS-style) look, which has no picture.
 
@@ -129,6 +179,12 @@ this handbook does not list; ask in the repository's issues if you need it.
 
 ## Selecting a desktop display
 
+For an identifiable Windows target, the picker can show its friendly name and
+driver-preferred dimensions. A macOS panel can supply its native pixel size even
+when the desktop uses different logical dimensions. If a driver omits this detail
+or multiple Windows panels share one desktop output, the picker shows the desktop
+description. [Windows preferred mode](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-displayconfig_target_preferred_mode) · [Apple display mode flags](https://developer.apple.com/documentation/coregraphics/cgdisplaymode/ioflags)
+
 Open **Graphics → Display Monitor**, choose an output and mode, then press
 **Apply**. Exclusive fullscreen lists the resolutions and refresh rates of
 the selected output on backends that offer mode switching. Windowed mode
@@ -140,3 +196,7 @@ The player settings file records the monitor reported by the window backend.
 On a later launch the game tries that output, then the primary or first
 available display. The monitor setting belongs to the player and applies
 independently of which mod and HUD layout are loaded.
+
+On Windows, the first launch can also read `[Display] GameMonitorDevice` from
+the installation's `Data/A2FORenderer.ini`. An existing STA64 monitor preference
+takes precedence. Subsequent changes are saved in STA64's settings.

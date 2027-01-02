@@ -218,6 +218,25 @@ fn chord(app: &mut App, held: &[KeyCode], key_now: KeyCode) -> Vec<CommandKind> 
     app.world().resource::<CommandQueue>().0.clone()
 }
 
+/// A key that gives a palette command asks for the button's click once; one nothing takes is silent.
+#[test]
+fn a_command_key_clicks_once_and_a_refused_one_not_at_all() {
+    use crate::ui::theme::ButtonKeyed;
+    let clicks = |app: &mut App| app.world_mut().resource_mut::<Messages<ButtonKeyed>>().drain().count();
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut repair = mapped_app(profile);
+        repair.add_message::<ButtonKeyed>();
+        assert_eq!(key(&mut repair, KeyCode::KeyL).len(), 1, "{profile:?}");
+        assert_eq!(clicks(&mut repair), 1, "{profile:?}");
+        // The same key with nothing selected: the button is not there.
+        let pairs = [("repair", "tt_fix")];
+        let mut none = app(feed(profile, &[], &[], &[]), mapped(&pairs, MAP));
+        none.add_message::<ButtonKeyed>();
+        assert!(key(&mut none, KeyCode::KeyL).is_empty(), "{profile:?}");
+        assert_eq!(clicks(&mut none), 0, "{profile:?}");
+    }
+}
+
 #[test]
 fn table_labels_take_their_keys_from_the_input_map_in_every_armada_two_family_profile() {
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {

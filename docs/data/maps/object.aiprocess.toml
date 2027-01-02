@@ -1,0 +1,6 @@
+file = ".bzn"
+entry = "object.aiProcess"
+status = "no"
+note = "Whether the computer drives the object, and isSelected. The Armada II line reads the value and drops it when it loads a map (it counts in a saved game only). Not read by STA64; Armada I was not checked."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

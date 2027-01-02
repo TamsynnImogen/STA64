@@ -6,6 +6,6 @@ kind = "list"
 purpose = "Rect x y w h of the port value label"
 
 [support]
-status = "no"
-ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+status = "yes"
+note = "STA64 implements this A2FOExtensions selection-card setting for directional-shield craft. Stock executables do not read it. Tested with synthetic placement and live shield pools; original-host comparison is outstanding."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

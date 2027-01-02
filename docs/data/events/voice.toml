@@ -1,0 +1,6 @@
+file = "events.dat"
+entry = "Voice"
+status = "yes"
+note = "Voice queue or the single effect slot (sta64 audio/event_gate.rs). Armada I does not know the word (static)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

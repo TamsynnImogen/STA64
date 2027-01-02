@@ -10,6 +10,9 @@ Layout (docs/data/README.md has the full description):
   the normalised key (`norm_key`), with `#` written `@` and `<`/`>` written `{`/`}` (`file_name`).
 - `docs/data/cfg/<file>/<entry>.toml`: one entry of a config header (`RTS_CFG.h`, ...): `file`,
   `entry`, `status`, `note`, `ignored`, `verified`. Directory and file names are lower case.
+- `docs/data/aip/`, `techtree/`, `events/`, `formations/`: one file per statement of the plan files, tech
+  trees, event table, formation files, input map and HUD layout files, with the fields of a config entry
+  (`RULE_KINDS`).
 - `docs/data/odf_scan.csv`: which game's data knows each key and the value kind seen there, written
   by `tools/data_inventory.py` from the installs (never by hand).
 
@@ -28,6 +31,7 @@ import argparse
 import csv
 import re
 import sys
+from functools import partial
 from pathlib import Path
 
 if sys.version_info < (3, 11):
@@ -38,8 +42,14 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "docs" / "data"
 ODF_DIR = DATA / "odf"
 CFG_DIR = DATA / "cfg"
+# Statements of other game files, one record each: {folder: the `file` names its records may carry}.
+RULE_KINDS = {"aip": (".aip",), "techtree": (".tt", ".xml"), "events": ("events.dat",), "formations": (".frm",),
+              "input": ("Input.map",), "gui": ("gui_*.cfg",)}
 SCAN = DATA / "odf_scan.csv"
 GENERATED = DATA / "generated"
+# Map, sound and text records (docs/data/README.md), same shape as the statements above.
+RULE_KINDS.update({"maps": (".bzn", ".mdf", "preview picture"), "sounds": ("sound files", "audio.odf"),
+                   "texts": ("string table", "label.map", "objectives")})
 
 PROFILES = ("A1", "A2", "FO3", "FO4", "Roots")
 FO_BUILDS = ("FO3", "FO4", "Roots")
@@ -321,6 +331,42 @@ def load_cfg(cfg_dir: Path = CFG_DIR) -> list:
     return out
 
 
+def load_rules(kind: str, data: Path = DATA) -> list:
+    """The records of `docs/data/<kind>/<entry>.toml`: the fields of a config entry, one folder per file kind."""
+    out, errors = [], []
+    for path in sorted((data / kind).rglob("*")):
+        if path.is_dir():
+            continue
+        try:
+            try:
+                d = tomllib.loads(path.read_text(encoding="utf-8"))
+            except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+                raise DataError(f"{path}: {e}")
+            unknown = set(d) - set(CFG_FIELDS)
+            if unknown:
+                raise DataError(f"{path}: unknown field(s) {', '.join(sorted(unknown))}")
+            if d.get("file") not in RULE_KINDS[kind]:
+                raise DataError(f"{path}: `file` must be {' or '.join(RULE_KINDS[kind])}")
+            entry = d.get("entry")
+            if not isinstance(entry, str) or not re.fullmatch(r"[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*", entry):
+                raise DataError(f"{path}: `entry` must be a name, parts joined by `.`")
+            portable_stem(entry)
+            want = data / kind / (entry.lower() + ".toml")
+            if path != want:
+                raise DataError(f"{path}: entry belongs in {want}")
+            if not d.get("note"):
+                raise DataError(f"{path}: no `note` (say what the statement does)")
+            sup = check_support({k: v for k, v in d.items() if k in SUPPORT_FIELDS}, str(path))
+            out.append(dict(file=d["file"], entry=entry, **sup))
+        except DataError as e:
+            errors.append(str(e))
+    if not errors and not out:
+        errors.append(f"{data / kind}: no records")
+    if errors:
+        raise DataError("\n".join(errors))
+    return out
+
+
 def load_scan(path: Path = SCAN) -> dict:
     """{normalised key: dict(key, A1, A2, FO (each '1' or '0'), kind)} from the install scan."""
     out = {}
@@ -563,8 +609,9 @@ def import_csv(support: Path = None, manual: Path = None, cfg: Path = None,
 # ---------------------------------------------------------------- main
 
 
-def check_line_endings(odf_dir=ODF_DIR, cfg_dir=CFG_DIR):
-    for files in (odf_dir.glob("*.toml"), cfg_dir.glob("*/*.toml")):
+def check_line_endings(odf_dir=ODF_DIR, cfg_dir=CFG_DIR, data=DATA):
+    rules = (path for kind in RULE_KINDS for path in (data / kind).glob("*.toml"))
+    for files in (odf_dir.glob("*.toml"), cfg_dir.glob("*/*.toml"), rules):
         for path in sorted(files):
             if b"\r" in path.read_bytes():
                 yield f"{path}: use LF line endings, found CR or CRLF"
@@ -574,7 +621,7 @@ def check() -> list:
     """Every problem found, as messages (empty when the data is consistent)."""
     problems = []
     problems.extend(check_line_endings())
-    for fn in (load_keys, load_cfg, load_scan):
+    for fn in (load_keys, load_cfg, load_scan, *(partial(load_rules, kind) for kind in RULE_KINDS)):
         try:
             fn()
         except (DataError, OSError) as e:
@@ -610,7 +657,8 @@ def main():
                 print(m, file=sys.stderr)
             if problems:
                 sys.exit(1)
-            print(f"ok: {len(load_keys())} ODF keys, {len(load_cfg())} config entries, {len(load_scan())} scanned keys")
+            print(f"ok: {len(load_keys())} ODF keys, {len(load_cfg())} config entries, "
+                  f"{sum(len(load_rules(kind)) for kind in RULE_KINDS)} statements of other files, {len(load_scan())} scanned keys")
         elif a.cmd == "render":
             rows = render(Path(a.out))
             print(f"wrote {a.out}/odf_keys.csv, odf_keys.md, progress.md ({len(rows)} keys)")

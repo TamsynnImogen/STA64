@@ -1,0 +1,5 @@
+file = "objectives"
+entry = "objectives.syntax"
+status = "yes"
+note = "Objectives file: a heading, briefing text, and a line starting with * per goal."
+verified = { A1 = "data", A2 = "exe", FO3 = "data", FO4 = "data", Roots = "data" }

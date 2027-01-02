@@ -198,3 +198,29 @@ fn tactical_view_snaps_follows_and_returns_interest_without_changing_overview_zo
         "HUD requests use the same camera"
     );
 }
+
+/// A click on the minimap looks at the craft nearest to it; with Alt held at the point itself. Other requests for the
+/// camera's attention look at the craft, Alt or not.
+#[test]
+fn a_minimap_click_with_alt_does_not_snap_to_a_craft() {
+    use bevy::picking::pointer::PointerButton;
+    let db = sta_content::fake::db();
+    let def = db.key("fx_cruiser").unwrap();
+    let view = WorldView { units: vec![unit(2, def, 180)], visibility: vec![(PlayerId(0), vec![EntityId(2)])], ..default() };
+    let (mut app, _) = app_over(db, &view);
+    app.world_mut().resource_mut::<TacticalView>().request_toggle();
+    app.update();
+    for (alt, minimap, subject, x) in [(false, true, Some(EntityId(2)), 180.0), (true, true, None, 300.0), (true, false, Some(EntityId(2)), 180.0)] {
+        if alt {
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::AltLeft);
+        }
+        if minimap {
+            app.world_mut().write_message(crate::ui::radar::RadarClick { at: Vec2::new(300.0, 0.0), button: PointerButton::Primary, inside_map: true });
+        } else {
+            app.world_mut().write_message(CameraFocus(Vec3::new(300.0, 0.0, 0.0)));
+        }
+        app.update();
+        let shot = app.world().resource::<TacticalView>().shot.as_ref().unwrap();
+        assert_eq!((shot.subject, shot.focus.x), (subject, x), "Alt {alt}, minimap {minimap}");
+    }
+}

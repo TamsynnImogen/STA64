@@ -72,6 +72,18 @@ fn whom_a_special_press_orders_per_game() {
         Arc::make_mut(&mut feed.view).a1_specials.cooling = vec![(EntityId(1), 0)];
         special_press(&feed, key, SpecialPress::Plain).iter().map(|(_, units)| ids(units)).collect::<Vec<_>>().join(", ")
     }, ["", "", "1", "1", "1", "1"]);
+    // Three ships with a cloak: the first cloaks, the second is cloaked, the third comes out of its cloak.
+    row("a cloak button", |game| {
+        use sta_sim::view::{CloakPhase, CloakRow};
+        let cloak = |w: &mut sta_content::WeaponDef| { w.class = sta_content::ClassLabel::new("cloakingdevice"); w.a2_special = None; };
+        let mut feed = mixed_feed_with(game, &[[("a", None, 2)].as_slice(); 3], &cloak, &|_| {});
+        Arc::make_mut(&mut feed.view).cloak_rows = [(1, CloakPhase::Engaging), (2, CloakPhase::Cloaked), (3, CloakPhase::Disengaging)]
+            .map(|(id, phase)| CloakRow { id: EntityId(id), phase, left: 5, total: 10 }).to_vec();
+        [SpecialPress::Plain, SpecialPress::SwitchOn].map(|press| {
+            let units: Vec<EntityId> = special_givers(&feed, &palette_specials(&feed)[0], press).into_iter().map(|(id, _)| id).collect();
+            ids(&units)
+        }).join(", ")
+    }, ["1 2 3, 1 2 3", "1 2 3, 1 2 3", "1 2, 3", "1 2, 3", "1 2, 3", "1 2, 3"]);
 }
 
 /// Own ships 1 (crew 40 of 50) and 2 (6 of 50, too few to beam any away), 3 (40 of 50, its definition an original

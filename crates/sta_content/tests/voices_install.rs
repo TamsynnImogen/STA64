@@ -2,7 +2,7 @@
 //! regression), checked against the installs' own data: a start loadout's units are mostly
 //! the chosen race's (`dominant_race`), a ship's `eventSelect` event has sounds tagged for
 //! that race in `events.dat`, and no two races share a voice file. Install-gated:
-//! `STA64_TEST_INSTALL` is a Roots install (base Roots, Fleet Ops 4.0 and Classic are checked).
+//! `STA64_TEST_ROOTS_INSTALL` is a Roots install (base Roots, Fleet Ops 4.0 and Classic are checked).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -27,7 +27,7 @@ fn dominant_race_ignores_shared_helpers_and_empty_races() {
 
 #[test]
 fn every_playable_race_speaks_with_its_own_voices() {
-    let Ok(root) = std::env::var("STA64_TEST_INSTALL") else { return };
+    let Some(root) = sta_testkit::install(sta_testkit::Kind::ModFamily) else { return };
     for m in [None, Some("Fleet Ops 4.0"), Some("STA2 Classic Mod")] {
         let vfs = match Vfs::mount_install(Path::new(&root), m) {
             Ok(v) => v,

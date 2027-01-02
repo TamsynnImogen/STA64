@@ -1,6 +1,6 @@
 //! Stock Armada II beam colonies, read statically from the executable.
 //! Ships cleanse foreign planets first, then spend energy to transfer civilians
-//! over the beam's authored duration. The steering uses STA64's flat approach.
+//! over the beam's authored duration. Several ships of one player may work on one planet. The steering uses STA64's flat approach.
 
 use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, UnitDef, WeaponDef};
@@ -46,6 +46,20 @@ pub(super) fn gear<'a>(db: &'a ContentDb, def: &UnitDef) -> Option<Gear<'a>> {
 /// The colony ship may target a foreign planet and cleanse it before beaming down civilians.
 pub fn can_cleanse(db: &ContentDb, def: &UnitDef) -> bool {
     gear(db, def).is_some()
+}
+
+/// The next whole number, for a crew that moves in whole people.
+fn round_up(value: Fixed) -> Fixed {
+    const FRACTION: i64 = (1 << 32) - 1;
+    Fixed::from_bits(value.to_bits().saturating_add(FRACTION) & !FRACTION)
+}
+
+/// Whether a colony beam ship may start: its crew above `crewRedStatus` of its race and its special energy full. A
+/// ship without crew counts as fully crewed; pools of `[now, max]`. The order and its cursor ask it (Armada II
+/// family, read from the executable, static); pod ships are not asked.
+pub fn beam_ship_ready(db: &ContentDb, race: &str, crew: Option<[Fixed; 2]>, energy: Option<[Fixed; 2]>) -> bool {
+    let share = crew.filter(|pool| pool[1] > Fixed::ZERO).map_or(Fixed::ONE, |[now, max]| (now / max).min(Fixed::ONE));
+    share > crate::combat::boarding::crew_red_status(db, race) && energy.is_none_or(|[now, max]| now >= max)
 }
 
 impl Colonies {
@@ -96,6 +110,32 @@ impl Colonies {
 }
 
 impl Sim {
+    pub(super) fn beam_colony_ready(&self, db: &ContentDb, ship: &crate::world::Entity, def: &UnitDef) -> bool {
+        let energy = [self.specials.energy_left(ship.id, def), self.specials.max_energy(ship.id, def)];
+        beam_ship_ready(db, self.unit_race(ship.id).unwrap_or(&def.race), ship.crew, Some(energy))
+    }
+
+    /// The beams are done: the planet is the ship owner's if anybody `landed`, and the ship's crew above
+    /// `crewRedStatus` of its maximum, rounded up, goes down to it; those above the planet's crew limit are lost. The ship stays
+    /// (read from the executable, static).
+    fn finish_colony_beam(&mut self, id: EntityId, planet: EntityId, landed: bool, db: &ContentDb, rules: &sta_content::PopulationRules) {
+        self.colonies.end_process_keeping(id, false, true);
+        let (Some(owner), Some(planet_owner)) = (self.units.get(id).map(|u| u.owner), self.units.get(planet).map(|u| u.owner)) else { return };
+        if owner != planet_owner && (!landed || !self.hand_planet(planet, owner)) {
+            return;
+        }
+        let red = crate::combat::boarding::crew_red_status(db, self.unit_race(id).unwrap_or_default());
+        let Some([now, max]) = self.units.get(id).and_then(|u| u.crew) else { return };
+        let going = round_up(now - red * max);
+        if going <= Fixed::ZERO {
+            return;
+        }
+        if let Some(ship) = self.units.get_mut(id) {
+            ship.crew = Some([(now - going).max(Fixed::ZERO), max]);
+        }
+        self.add_planet_garrison(planet, going, rules);
+    }
+
     pub(super) fn step_colony_beam(&mut self, id: EntityId, process: ShipProc, db: &ContentDb, rules: &sta_content::PopulationRules, gear: Gear<'_>) {
         let Some(ship) = self.units.get(id).filter(|u| alive(u)) else {
             self.colonies.end_process(id, false);
@@ -124,14 +164,17 @@ impl Sim {
             }
             return;
         }
-        if self.colonies.row(process.planet).and_then(|row| row.colonizer).is_some_and(|other| other != id) {
+        let colonizer = self.colonies.row(process.planet).and_then(|row| row.colonizer).filter(|&other| other != id);
+        if colonizer.and_then(|other| self.units.get(other)).is_some_and(|other| super::colonizer_bars(true, owner, other.owner)) {
             self.colonies.end_process(id, false);
             self.set_target(id, None);
             return;
         }
+        let made_row = !self.colonies.planets.contains_key(&process.planet);
+        // Beside another ship of its owner it works without the planet's place for a colonizer, and takes the place
+        // when that ship is done.
+        self.colonies.planets.entry(process.planet).or_insert(PlanetRow { population: Fixed::ZERO, colonizer: None }).colonizer.get_or_insert(id);
         if !process.active {
-            let made_row = !self.colonies.planets.contains_key(&process.planet);
-            self.colonies.planets.entry(process.planet).or_insert(PlanetRow { population: Fixed::ZERO, colonizer: None }).colonizer = Some(id);
             let active = self.colonies.ships.get_mut(&id).expect("colony order is still active");
             active.made_row = made_row;
             active.active = true;
@@ -176,8 +219,7 @@ impl Sim {
         let Some(active) = self.colonies.ships.get(&id).copied() else { return };
         let populated = self.colonies.row(process.planet).is_some_and(|row| row.population >= cap);
         if populated || active.colonists_left < Fixed::ONE {
-            self.colonies.end_process_keeping(id, false, true);
-            if owner != planet_owner { self.hand_planet(process.planet, owner); }
+            self.finish_colony_beam(id, process.planet, true, db, rules);
             return;
         }
         if !weapons_available || self.clock < active.next_launch {
@@ -186,10 +228,7 @@ impl Sim {
         self.specials.ensure_pool(id, ship_def);
         let cost = beam.energy_cost.max(Fixed::ZERO);
         if self.specials.energy_of(id).unwrap_or(Fixed::ZERO) < cost {
-            self.colonies.end_process_keeping(id, false, true);
-            if owner != planet_owner && active.colonists_left < active.colonists_at_start {
-                self.hand_planet(process.planet, owner);
-            }
+            self.finish_colony_beam(id, process.planet, active.colonists_left < active.colonists_at_start, db, rules);
             return;
         }
         if !in_arc(gear.beam) || !self.units.get(id).is_some_and(|ship| self.weapons.ammunition.spend(ship, ship_def, gear.beam.ammunition_cost)) { return; }

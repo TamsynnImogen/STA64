@@ -253,6 +253,8 @@ pub struct Entity {
     pub(crate) borg: Option<crate::kinematics::borg::State>,
     /// The smooth control's pitch and bank ([`crate::kinematics::attitude`]).
     pub(crate) attitude: Option<crate::kinematics::attitude::Attitude>,
+    /// A script's spin of a craft that is not under power ([`crate::kinematics::tumble`]).
+    pub(crate) tumble: Option<crate::kinematics::tumble::Tumble>,
     /// Where it is moving to.
     pub target: Option<Vec3>,
     /// Copied from the definition at spawn, so movement never looks it up.
@@ -300,6 +302,7 @@ impl Entity {
             a1_flight: None,
             borg: None,
             attitude: None,
+            tumble: None,
             target: None,
             stats,
             hull: [Fixed::ZERO; 2],
@@ -392,8 +395,10 @@ impl Entity {
         }
     }
 
-    /// A station still being welded (`progress` below one). Such a unit has no working
-    /// systems yet: it does not fire (stated by a player).
+    /// A station still being welded (`progress` below one). The originals keep a placeholder object in its
+    /// place that is no craft and make the building when it is finished (read from the executables, static),
+    /// so it has no sight, shields, special energy, systems or weapons, takes no hit, is no target and counts
+    /// for no seat.
     pub fn is_unfinished(&self) -> bool {
         self.progress.is_some_and(|p| p < Fixed::ONE)
     }
@@ -423,6 +428,9 @@ impl Entity {
         }
         if let Some(attitude) = self.attitude {
             attitude.hash_into(h);
+        }
+        if let Some(tumble) = self.tumble {
+            tumble.hash_into(h);
         }
         match self.target {
             Some(t) => {

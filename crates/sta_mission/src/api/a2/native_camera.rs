@@ -8,7 +8,8 @@ use sta_sim::command::{CommandKind, Edit};
 use sta_sim::present::{Arg, Presentation};
 
 use super::objects::{integer, live, nullable_handle};
-use crate::api::{Shared, spawn};
+use crate::api::camera_intent::note_centred_on_path;
+use crate::api::{Shared, pos_f64, spawn};
 
 pub(super) fn arity(name: &str, args: &MultiValue, expected: usize) -> mlua::Result<()> {
     if args.len() == expected {
@@ -107,13 +108,21 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             let arguments = match args.len() {
                 1 => {
                     let id = nullable_handle("CenterCamera", &args[0])?;
-                    let c = c.borrow();
-                    if c.alive(id).is_none() || spawn::is_killed(&c, id) {
+                    let mut c = c.borrow_mut();
+                    let place = c.alive(id).filter(|_| !spawn::is_killed(&c, id)).map(|u| c.placed(id, u.pos));
+                    let Some(place) = place else {
                         return c.dead_handle("A2", "CenterCamera", id);
-                    }
+                    };
+                    c.camera.note_centred(pos_f64(place));
                     vec![Arg::Entity(id)]
                 }
-                2 => vec![text("CenterCamera", &args[0])?, point_index("CenterCamera", &args[1])?],
+                2 => {
+                    let (path, point) = (text("CenterCamera", &args[0])?, point_index("CenterCamera", &args[1])?);
+                    if let (Arg::Text(path), Arg::Int(point)) = (&path, &point) {
+                        note_centred_on_path(&mut c.borrow_mut(), path, *point);
+                    }
+                    vec![path, point]
+                }
                 _ => return Err(mlua::Error::runtime("A2.CenterCamera requires exactly 1 or 2 argument(s)")),
             };
             submit(&c, "CenterCamera", arguments)

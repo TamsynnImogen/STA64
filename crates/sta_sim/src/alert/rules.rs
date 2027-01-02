@@ -36,9 +36,19 @@ pub(crate) fn a_lower_alert_ends_the_attack(profile: Profile) -> bool {
     match profile {
         Profile::Native => false, // ours
         Profile::Sta1Classic => true, // S, M
-        // Interim: the original's order resets the command, STA64 does not yet.
-        Profile::Sta2Classic => false,
-        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false, // ?
+        // Their alert order forgets the ordered target instead ([`an_alert_order_forgets_the_ordered_target`]).
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false, // S
+    }
+}
+
+/// Whether an alert order of any level, red too, makes the unit forget the target it was ordered to attack: its
+/// attack goes on without one. Every command of the Armada II engines resets the ordered target as it is taken;
+/// the orders to yellow and green also let go of what the unit is engaging, so it picks again. The Fleet
+/// Operations hooks and Roots leave the routine as it is.
+pub(crate) fn an_alert_order_forgets_the_ordered_target(profile: Profile) -> bool {
+    match profile {
+        Profile::Native | Profile::Sta1Classic => false, // ours; S
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true, // S
     }
 }
 

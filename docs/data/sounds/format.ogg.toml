@@ -1,0 +1,6 @@
+file = "sound files"
+entry = "format.ogg"
+status = "yes"
+note = "Ogg Vorbis."
+ignored = ["A1", "A2"]
+verified = { FO3 = "data", FO4 = "data", Roots = "data" }

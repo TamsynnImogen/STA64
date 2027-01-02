@@ -23,6 +23,11 @@
 //! shroud lifted, `lifted` counts every cell as explored, so an object never seen reads `Remembered`,
 //! not `Never`; and a script that clears the shroud resets the explored memory, which turns
 //! remembered objects back into never-seen ones.
+//! The backdrop (`background_obj`: suns, background planets) is always drawn: the original draws it in its
+//! background pass through the same sight test, but keeps no last-seen copy of it, and what a player then sees of a
+//! sun out of sight is not measured, so STA64 does not hide it (read from the executable, static; see the TODO file).
+//!
+//! Armada I asks the middle of every object, also of a large one ([`footprint`]).
 //! In a cutscene (the cinematic view) every object counts as in sight, no layer being drawn.
 //!
 //! The regions a map declares (nebulae, asteroid fields) are not sim entities, so the client keeps
@@ -32,7 +37,7 @@
 
 use bevy::prelude::*;
 use sta_content::map::{RegionKind, RegionShape};
-use sta_content::MapDef;
+use sta_content::{MapDef, Profile};
 
 use crate::app::GameSet;
 use crate::render::fog::{FogGrid, FogState, update_fog};
@@ -61,6 +66,16 @@ impl Sight {
         } else {
             Sight::Never
         }
+    }
+}
+
+/// The radius an object of `radius` is seen by in `profile`: zero where the game asks only its middle.
+pub fn footprint(profile: Option<Profile>, radius: f32) -> f32 {
+    match profile {
+        // Read from the executable, static.
+        Some(Profile::Sta1Classic) => 0.0,
+        // The circle, above the grid's threshold (read from the executable, static); Native keeps STA64's own circle.
+        Some(Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 | Profile::Native) | None => radius,
     }
 }
 
@@ -175,7 +190,7 @@ impl GridPending<'_> {
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct OutOfSight;
 
-/// The wall clock at the frame a [`SightGate`] went out of sight: the sprite nodes under it stand at this time of
+/// The sprites' time ([`SpriteClock`](crate::render::sprites::SpriteClock)) at the frame a [`SightGate`] went out of sight: the sprite nodes under it stand at this time of
 /// their animations ([`SpriteStill`](crate::render::sprites::SpriteStill)). It goes with [`OutOfSight`].
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct StillSince(pub f32);
@@ -244,6 +259,7 @@ pub mod ghost {
 /// or the cutscene flag changed (the grid changes once per sim tick, not per frame). With no local
 /// player or in a cutscene every region counts as in sight; with a local player and no grid yet
 /// none has been seen. A region of an unknown shape is always in sight.
+#[allow(clippy::too_many_arguments)]
 pub fn update_region_sights(
     regions: Res<FogRegions>,
     fog: Option<Res<FogState>>,
@@ -251,6 +267,7 @@ pub fn update_region_sights(
     cine: Option<Res<crate::shared::run::CineractiveState>>,
     mut sights: ResMut<RegionSights>,
     pending: GridPending,
+    content: Option<Res<crate::sim_link::ContentRes>>,
     mut memo: Local<SightMemo>,
 ) {
     let cutscene = cine.is_some_and(|c| c.on);
@@ -264,8 +281,9 @@ pub fn update_region_sights(
     let sights = &mut *sights;
     sights.updates += 1;
     sights.sights.resize(regions.0.len(), Sight::Visible);
+    let profile = content.map(|c| c.0.profile());
     for (slot, r) in sights.sights.iter_mut().zip(&regions.0) {
-        let radius = if r.moving_belt { 0.0 } else { r.radius };
+        let radius = if r.moving_belt { 0.0 } else { footprint(profile, r.radius) };
         let mut next = if r.shape_known { sight_now(fog.as_deref(), local.0, cutscene, pending, r.centre.x, r.centre.y, radius) } else { Sight::Visible };
         // Armada I's field draw checks the current visibility mask, and its
         // ghost pass skips asteroid fields bound to a path.
@@ -322,7 +340,8 @@ pub fn apply_gates(
     new: Query<(), Added<SightGate>>,
     mut gates: Query<(Entity, &SightGate, &mut Visibility, Has<OutOfSight>)>,
     pending: GridPending,
-    clock: Option<Res<crate::clock::AnimClock>>,
+    clock: crate::render::sprites::SpriteClock,
+    content: Option<Res<crate::sim_link::ContentRes>>,
     mut memo: Local<SightMemo>,
 ) {
     let cutscene = cine.is_some_and(|c| c.on);
@@ -333,21 +352,23 @@ pub fn apply_gates(
         return;
     }
     *memo = SightMemo { cutscene, had_fog, pending };
+    let profile = content.map(|c| c.0.profile());
     for (e, g, mut v, out) in &mut gates {
         let sight = match g.region {
             Some(id) if local.0.is_some() && !cutscene => sights.get(id),
-            _ => sight_now(fog.as_deref(), local.0, cutscene, pending, g.pos.x, g.pos.y, g.radius),
+            _ => sight_now(fog.as_deref(), local.0, cutscene, pending, g.pos.x, g.pos.y, footprint(profile, g.radius)),
         };
         let want = if sight == Sight::Never { Visibility::Hidden } else { Visibility::Inherited };
         if *v != want {
             *v = want;
         }
+        // `try_`: a nebula a script removes goes in the same frame (`stock::nebula::follow_regions`).
         match (sight == Sight::Remembered, out) {
             (true, false) => {
-                commands.entity(e).insert((OutOfSight, GhostLight(g.ghost), StillSince(clock.as_deref().map_or(0.0, |c| c.wall() as f32))));
+                commands.entity(e).try_insert((OutOfSight, GhostLight(g.ghost), StillSince(clock.seconds())));
             }
             (false, true) => {
-                commands.entity(e).remove::<(OutOfSight, GhostLight, StillSince)>();
+                commands.entity(e).try_remove::<(OutOfSight, GhostLight, StillSince)>();
             }
             _ => {}
         }
@@ -389,6 +410,37 @@ pub fn tag_ghost_meshes(
         for d in children.iter_descendants(gate) {
             if parts.contains(d) {
                 commands.entity(d).try_remove::<bevy::mesh::MeshTag>();
+            }
+        }
+    }
+}
+
+/// Sprite nodes under this entity are drawn as dim as the planet they belong to while it is out of sight (its
+/// `overlaySod` glow): the ghost light reaches hull and rock meshes only.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct DimWithPlanet;
+
+/// Dims or restores the sprite nodes of every [`DimWithPlanet`] as an ancestor gains or loses [`OutOfSight`].
+/// Asked every frame, as a model's parts appear after its entity; there is one such entity a planet at most.
+pub fn dim_with_planet(
+    mut commands: Commands,
+    marked: Query<Entity, With<DimWithPlanet>>,
+    parents: Query<&ChildOf>,
+    out_of_sight: Query<(), With<OutOfSight>>,
+    children: Query<&Children>,
+    nodes: Query<Has<crate::render::sprites::SpriteFade>, With<crate::render::sprites::SpriteFx>>,
+) {
+    for root in &marked {
+        let unseen = parents.iter_ancestors(root).any(|a| out_of_sight.contains(a));
+        for d in children.iter_descendants(root) {
+            match nodes.get(d) {
+                Ok(false) if unseen => {
+                    commands.entity(d).try_insert(crate::render::sprites::SpriteFade(ghost::PLANET));
+                }
+                Ok(true) if !unseen => {
+                    commands.entity(d).try_remove::<crate::render::sprites::SpriteFade>();
+                }
+                _ => {}
             }
         }
     }
@@ -506,6 +558,7 @@ impl Plugin for FogObjectsPlugin {
                 apply_gates.in_set(GameSet::Render).after(update_region_sights).run_if(resource_exists::<LocalPlayer>),
                 tag_ghost_meshes.after(apply_gates),
                 still_sprites.after(apply_gates),
+                dim_with_planet.after(apply_gates),
                 sync_ghost_team.after(apply_gates),
             ),
         );
@@ -995,6 +1048,55 @@ mod tests {
         app.world_mut().resource_mut::<crate::shared::run::CineractiveState>().on = true;
         app.update();
         assert_eq!((vis(&app, nebula), vis(&app, planet)), (Visibility::Inherited, Visibility::Inherited));
+    }
+
+    /// Armada I asks the middle of a large region or gate; the other games its circle.
+    #[test]
+    fn armada_one_sees_large_objects_by_their_middle() {
+        let map = region_map();
+        for (profile, by_edge) in [
+            (Profile::Sta1Classic, false),
+            (Profile::Sta2Classic, true),
+            (Profile::Fo3, true),
+            (Profile::FleetOps4, true),
+            (Profile::Fo4, true),
+            (Profile::Native, true),
+        ] {
+            let mut app = gate_app(&map);
+            let db = sta_content::ContentDb::builder().profile(profile).build().unwrap();
+            app.insert_resource(crate::sim_link::ContentRes(std::sync::Arc::new(db)));
+            let planet = app.world_mut().spawn((SightGate { pos: Vec2::new(3000.0, 3000.0), radius: 300.0, region: None, ghost: 0.5 }, Visibility::Inherited)).id();
+            // Only the edges of the nebula (region 0) and of the planet are in sight.
+            set_fog(&mut app, grid_with(&[(3250.0, 3000.0, 10.0, true), (1000.0, -1700.0, 20.0, true)]));
+            let edge = if by_edge { Sight::Visible } else { Sight::Never };
+            assert_eq!(sights(&app)[0], edge, "{profile:?}: nebula by its edge");
+            assert_eq!(vis(&app, planet) == Visibility::Inherited, by_edge, "{profile:?}: planet by its edge");
+            // Their middles in sight.
+            set_fog(&mut app, grid_with(&[(3000.0, 3000.0, 40.0, true), (1000.0, -2000.0, 40.0, true)]));
+            assert_eq!((sights(&app)[0], vis(&app, planet)), (Sight::Visible, Visibility::Inherited), "{profile:?}: middles");
+        }
+    }
+
+    /// A planet's glow is drawn as dim as the planet while the planet is out of sight, and full again after.
+    #[test]
+    fn a_planets_glow_is_dimmed_with_it() {
+        use crate::render::sprites::{SpriteFade, SpriteFx};
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).add_systems(Update, dim_with_planet);
+        let gate = app.world_mut().spawn_empty().id();
+        let pivot = app.world_mut().spawn((DimWithPlanet, ChildOf(gate))).id();
+        let fx = || SpriteFx { node_anim: None, sprite: "glow".into(), colour: [1.0; 3], material: default() };
+        let glow = app.world_mut().spawn((fx(), ChildOf(pivot))).id();
+        let other = app.world_mut().spawn((fx(), ChildOf(gate))).id();
+        app.update();
+        assert!(app.world().get::<SpriteFade>(glow).is_none());
+        app.world_mut().entity_mut(gate).insert(OutOfSight);
+        app.update();
+        assert_eq!(app.world().get::<SpriteFade>(glow).map(|f| f.0), Some(ghost::PLANET));
+        assert!(app.world().get::<SpriteFade>(other).is_none(), "only the glow's own nodes");
+        app.world_mut().entity_mut(gate).remove::<OutOfSight>();
+        app.update();
+        assert!(app.world().get::<SpriteFade>(glow).is_none());
     }
 
     /// Measurement, not a pass/fail check: the cost of one sweep of `still_sprites` over many sprite nodes under

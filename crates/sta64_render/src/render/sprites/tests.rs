@@ -4,6 +4,7 @@
 //! against the same reference, without rendering.
 use super::material::{self, SpriteMaterial, SpriteSlots, SpriteState};
 use super::*;
+use bevy::transform::TransformSystems;
 use crate::clock::{AnimClock, ClockMode};
 use crate::render::fx::specials::{UnitFade, apply_fade};
 use crate::render::ghost::{Ghost, tint_ghost};
@@ -178,6 +179,48 @@ fn set_frame(app: &mut App, puffs: &[Entity], n: usize) {
                 en.remove::<SpriteFade>();
             }
         }
+    }
+}
+
+/// The original games play sprite animations on the game's clock: they stand in the player's pause, with or
+/// without a movie in the cinematic window.
+#[test]
+fn sprite_animations_stand_in_the_players_pause() {
+    use crate::shared::movies::{MoviesPlaying, PanelKind, PanelScreen};
+    use sta_content::{ContentBuilder, Profile};
+    for profile in Profile::ALL {
+        let mut app = base_app(false);
+        app.insert_resource(crate::sim_link::ContentRes(Arc::new(ContentBuilder::default().profile(profile).build().unwrap())));
+        let (m, mut fx, _) = material_of(&table(), "blC");
+        let material = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(m);
+        fx.material = material.clone();
+        app.world_mut().spawn((fx, MeshMaterial3d(material.clone()), Visibility::default()));
+        // Whether the node's colour moves in the next eight frames (more than one turn of the animation), after one that
+        // settles the state asked for.
+        let moves = |app: &mut App, paused: bool| {
+            let mut last = None;
+            let mut changes = 0;
+            for _ in 0..9 {
+                let mut clock = app.world_mut().resource_mut::<AnimClock>();
+                clock.set_paused(paused);
+                for _ in 0..clock.begin_frame(0.0) {
+                    clock.ticked();
+                }
+                clock.end_frame();
+                app.update();
+                let now = bits(app.world().resource::<Assets<StandardMaterial>>().get(&material).unwrap().base_color);
+                changes += usize::from(last.is_some_and(|l| l != now));
+                last = Some(now);
+            }
+            changes > 0
+        };
+        assert!(moves(&mut app, false), "{profile:?}: runs with the game");
+        let on_game_clock = profile != Profile::Native;
+        assert_eq!(moves(&mut app, true), !on_game_clock, "{profile:?}: in a pause");
+        let image = Handle::<Image>::default();
+        app.insert_resource(PanelScreen { image: image.clone(), kind: PanelKind::Cinematic });
+        app.insert_resource(MoviesPlaying { busy: true, panels: vec![image.id()] });
+        assert_eq!(moves(&mut app, true), !on_game_clock, "{profile:?}: in a pause with a movie in the window");
     }
 }
 
@@ -749,7 +792,7 @@ fn table_1236_text() -> String {
             "@animation pulse\n",
             "@sprite_node blinkFlip flipdot strobe (1,1) (1,1,1) billboard\n\
              @sprite_node nanNode nanspr const (1,1) (1,1,1) billboard\n\
-             @sprite_node hotNode dot const (1,1) (1e39,0.5,0.5) billboard\n\
+             @sprite_node hotNode dot const (1,1) (1,0.5,0.5) billboard\n\
              @animation nanoff\nu_offset 2 1.0 linear\n@keyframes\n0.0 1e39\n0.5 0\n@animation pulse\n",
         )
 }
@@ -770,7 +813,12 @@ fn table_1236_swapped() -> SpriteTables {
 
 /// A sprite node of [`table_1236`] as `model_scene::spawn_sprite_node` makes it, under `parent`.
 fn spawn_node_1236(app: &mut App, node: &str, parent: Option<Entity>) -> Entity {
-    let (m, mut fx, _) = material_of(&table_1236(), node);
+    let (mut m, mut fx, _) = material_of(&table_1236(), node);
+    if node == "hotNode" {
+        // A table cannot give the overflow: a colour above 1 reads as white.
+        fx.colour[0] = f32::INFINITY;
+        m.base_color = Color::srgb(f32::INFINITY, 0.5, 0.5);
+    }
     let h = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(m);
     fx.material = h.clone();
     let mut e = app.world_mut().spawn((fx, MeshMaterial3d(h), Visibility::default()));
@@ -1473,4 +1521,69 @@ fn face_camera_skips_only_boards_that_already_face_the_camera() {
     assert_eq!(every, skipping);
     // The script moves the boards (the test would pass trivially on a constant).
     assert!(every.windows(2).filter(|w| w[0] != w[1]).count() >= 5);
+}
+
+/// A board's box holds it from the start, and `face_camera` keeps it at the board's size.
+#[test]
+fn face_camera_writes_the_bounds_of_a_board() {
+    use bevy::camera::primitives::Aabb;
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, TransformPlugin)).add_systems(Update, face_camera);
+    let w = app.world_mut();
+    w.spawn((Camera3d::default(), Transform::from_xyz(0.0, 300.0, 500.0).looking_at(Vec3::ZERO, Vec3::Y)));
+    let ship = w.spawn(Transform::IDENTITY).id();
+    let board = w.spawn((Transform::from_scale(Vec3::new(40.0, 3.0, 1.0)), Billboard, ChildOf(ship))).id();
+    assert_eq!(w.get::<Aabb>(board), Some(&facing::board_bounds(Vec3::ONE)));
+    app.update();
+    assert_eq!(app.world().get::<Aabb>(board), Some(&facing::board_bounds(Vec3::new(40.0, 3.0, 1.0))));
+    app.world_mut().get_mut::<Transform>(board).unwrap().scale = Vec3::new(2.0, 8.0, 1.0);
+    app.update();
+    assert_eq!(app.world().get::<Aabb>(board), Some(&facing::board_bounds(Vec3::new(2.0, 8.0, 1.0))));
+}
+
+#[test]
+fn a_sprite_node_above_its_sprite_is_reported_with_file_and_line() {
+    let table = sta_assets::a2fmt::spr::SpriteTable::load("root.spr", |name| match name {
+        "root.spr" => Some(b"sprite_table\n@include nodes.spr\n@tmaterial=additive\nglow tex 0 0 8 8\n".to_vec()),
+        "nodes.spr" => Some(b"sprite_table\n\n@sprite_node lamp glow const (1,1) (1,1,1) billboard\n".to_vec()),
+        _ => None,
+    });
+    assert_eq!(table_messages(&table), ["nodes.spr:3: @sprite_node names a sprite that is not defined above it"]);
+    assert!(table_messages(&sta_assets::a2fmt::spr::SpriteTable::parse(b"sprite_table\nglow tex 0 0 8 8\n@sprite_node lamp glow const (1,1) (1,1,1)\n")).is_empty());
+}
+
+/// A board keeps its table size under a sized node and an unevenly scaled unit (the unit's own x factor, for both
+/// sides); only its place comes from the matrices. Without an [`OwnSize`] the sizes above it apply.
+#[test]
+fn a_board_keeps_its_own_size_under_sized_nodes_and_an_uneven_unit() {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, TransformPlugin))
+        .add_systems(Update, face_camera)
+        .add_systems(PostUpdate, keep_own_size.after(TransformSystems::Propagate));
+    let w = app.world_mut();
+    let cam = w.spawn((Camera3d::default(), Transform::from_xyz(0.0, 300.0, 500.0).looking_at(Vec3::ZERO, Vec3::Y))).id();
+    let unit = w.spawn(Transform::from_xyz(7.0, 0.0, 0.0).with_rotation(Quat::from_rotation_y(0.7)).with_scale(Vec3::new(2.0, 0.5, 3.0))).id();
+    let node = w.spawn((Transform::from_xyz(5.0, 1.0, 0.0).with_rotation(Quat::from_rotation_x(0.4)), ChildOf(unit))).id();
+    let table = Vec3::new(4.0, 6.0, 1.0);
+    let own = w.spawn((Transform::from_scale(table), Billboard, OwnSize(unit), ChildOf(node))).id();
+    let plain = w.spawn((Transform::from_scale(table), Billboard, ChildOf(node))).id();
+    for (frame, node_size) in [1.0f32, 3.0, 3.0, 0.25].into_iter().enumerate() {
+        app.world_mut().get_mut::<Transform>(node).unwrap().scale = Vec3::splat(node_size);
+        // The third frame turns the camera over a node that keeps its size.
+        if frame == 2 {
+            app.world_mut().get_mut::<Transform>(cam).unwrap().rotate_y(0.5);
+        }
+        app.update();
+        app.update();
+        let w = app.world();
+        let (board, node_at) = (w.get::<GlobalTransform>(own).unwrap(), w.get::<GlobalTransform>(node).unwrap());
+        let axes = board.affine().matrix3;
+        let want = table * 2.0;
+        assert!((axes.x_axis.length() - want.x).abs() < 1e-3 && (axes.y_axis.length() - want.y).abs() < 1e-3, "frame {frame}: {} {}", axes.x_axis.length(), axes.y_axis.length());
+        let view = w.get::<GlobalTransform>(cam).unwrap();
+        assert!(Vec3::from(axes.x_axis).normalize().dot(view.right().as_vec3()) > 0.999, "frame {frame}: faces the camera");
+        assert!((board.translation() - node_at.translation()).length() < 1e-4, "frame {frame}: its place is the node's");
+        let other = w.get::<GlobalTransform>(plain).unwrap().affine().matrix3;
+        assert!((other.x_axis.length() - want.x).abs() > 0.1, "frame {frame}: the matrices alone give another size");
+    }
 }

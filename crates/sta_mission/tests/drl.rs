@@ -134,7 +134,7 @@ fn python_decoder_tests_pass_and_fixture_matches() {
     {
         Ok(run) => run,
         Err(e) => {
-            eprintln!("skipped: python3 not available ({e})");
+            eprintln!("SKIP: python3 not available ({e})");
             return;
         }
     };

@@ -158,6 +158,28 @@ pub fn preferred(outputs: &[Output], saved: Option<&MonitorId>) -> Option<usize>
         .or_else(|| (!outputs.is_empty()).then_some(0))
 }
 
+/// Infer an output only when one screen has the largest visible area of a window.
+pub fn output_at_window(outputs: &[Output], origin: [i32; 2], size: [u32; 2]) -> Option<usize> {
+    let mut best = None;
+    let mut largest = 0;
+    for (i, output) in outputs.iter().enumerate() {
+        let overlap = |axis: usize| {
+            let a = i64::from(origin[axis]);
+            let b = i64::from(output.id.origin[axis]);
+            ((a + i64::from(size[axis])).min(b + i64::from(output.id.size[axis])) - a.max(b)).max(0)
+                as u64
+        };
+        let area = overlap(0) * overlap(1);
+        if area > largest {
+            largest = area;
+            best = Some(i);
+        } else if area == largest {
+            best = None;
+        }
+    }
+    best
+}
+
 /// Available bounds can include desktop panels if the backend has no work-area API.
 /// Reserve the measured decoration margins before centring the client area.
 pub fn placement(
@@ -210,6 +232,29 @@ mod tests {
         assert_eq!(
             observed_mode(Borderless, bounds, bounds, Some(true)),
             Borderless
+        );
+    }
+
+    #[test]
+    fn a_visible_window_identifies_only_an_unambiguous_live_output() {
+        let screens = [output(-1920, false), output(0, true)];
+        assert_eq!(output_at_window(&screens, [-100, 0], [640, 480]), Some(1));
+        assert_eq!(output_at_window(&screens, [-320, 0], [640, 480]), None);
+        assert_eq!(
+            output_at_window(&screens, [i32::MAX, 0], [u32::MAX, 1]),
+            None
+        );
+        assert_eq!(
+            output_at_window(&screens[..1], [-1900, -150], [640, 480]),
+            Some(0)
+        );
+        assert_eq!(
+            output_at_window(
+                &[screens[0].clone(), screens[0].clone()],
+                [-1800, 0],
+                [100, 100]
+            ),
+            None
         );
     }
 

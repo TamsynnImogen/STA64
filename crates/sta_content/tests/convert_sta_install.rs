@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use sta_content::OdfIndex;
-use sta_vfs::{Vfs, mod_chain};
+use sta_vfs::{Vfs, mod_chain_info};
 
 #[test]
 fn converted_mod_serves_the_same_odfs() {
@@ -16,9 +16,9 @@ fn converted_mod_serves_the_same_odfs() {
     let data = Path::new(&root).join("Data");
     let original = Vfs::mount_install(Path::new(&root), Some(&m)).unwrap();
 
-    let chain = mod_chain(&data, &m).unwrap();
+    let chain = mod_chain_info(&data, &m).unwrap();
     // Streamed to disk, as `sta-archive convert` does, so large mods fit in memory.
-    let folder = sta_vfs::convert::ModFolder::open(&chain[0].1).unwrap();
+    let folder = sta_vfs::convert::ModFolder::open(&chain[0].dir).unwrap();
     let tmp = std::env::temp_dir().join(format!("sta_convert_install_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
@@ -29,11 +29,14 @@ fn converted_mod_serves_the_same_odfs() {
     let report = folder.report.clone();
 
     let mut converted = Vfs::default();
-    converted.push_dir(chain[0].0.clone(), tmp.clone()).unwrap();
-    for (name, dir) in &chain[1..] {
-        converted.push_dir(name.clone(), dir.clone()).unwrap();
+    converted.push_dir(chain[0].name.clone(), tmp.clone()).unwrap();
+    for m in &chain[1..] {
+        converted.push_dir(m.name.clone(), m.dir.clone()).unwrap();
     }
-    converted.push_dir("Data".into(), data).unwrap();
+    // As the folder mounts: a standalone mod of the chain leaves base `Data` out.
+    if !chain.iter().any(|m| m.standalone) {
+        converted.push_dir("Data".into(), data).unwrap();
+    }
 
     let (a, _) = OdfIndex::build(&original);
     let (b, _) = OdfIndex::build(&converted);

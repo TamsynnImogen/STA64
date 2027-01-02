@@ -111,7 +111,8 @@ Everything is decoded to stereo at the file's own sample rate.
   case sensitive; the first entry wins on a duplicate. With `Table`, each race
   has its own list (lines tagged with the race plus the untagged lines) and one
   is picked at random; a race the table does not list hears nothing. Without
-  `Table`, the last `Sound` line is the event's one sound. `TriggerInterval`
+  `Table`, the last `Sound` line is the event's one sound. A line whose file no
+  layer has is left out, so the random pick never lands on it. `TriggerInterval`
   (an engine default when absent) is the shortest time between two plays of the event, by
   any unit. `Voice` (on by default) queues the line by `SoundPriority`: 0 is
   dropped while another voice line plays, 1 waits at the back, 2 at the front;
@@ -134,7 +135,9 @@ Everything is decoded to stereo at the file's own sample rate.
   units per metre, so a larger one makes it weaker. Fleet Operations 3.x
   ignores a camera move that is too fast, and Fleet Operations 4 and Roots cap
   its speed. A ship's own sounds move with the ship and shift with its motion
-  too; a looping ambient sound shifts with the camera only. In the Armada II
+  too, and so does the `hitSound` of a shot with the ship it hits; an explosion's
+  sound stays where it is. A looping ambient sound shifts with the camera only. A
+  ship's warp sounds carry twice the usual distances. In the Armada II
   family a ship's or gate's own sounds are silent while the player does not see
   it: the Fleet Operations builds and Roots bring one back when the object is
   seen again, stock Armada II ends it. In the Fleet
@@ -154,14 +157,14 @@ Everything is decoded to stereo at the file's own sample rate.
   and Roots; for Fleet Operations 3.x and 4 (Evolution) STA64 applies the
   same rule until it is measured there. In Armada I, a special weapon's
   ordnance plays its `hitSound`; other hits play the impact explosion's
-  sound. A hit with neither sound plays STA64's generic shield or hull hit
-  sound.
+  sound. A hit with neither sound is silent in the Armada II family; in
+  Armada I and Native it plays STA64's generic shield or hull hit sound.
 - **Impact events.** An ordnance's `shotInfo` names an event of the events
   table that every hit of that ordnance triggers at the unit it hit, in every
   game and for every ordnance class. An empty name, or one the table does not
   have, triggers nothing. Like other unit events, it is heard when the unit hit
-  is yours, or when the event is `Global`. STA64 plays it in your race and
-  without a position for now.
+  is yours, or when the event is `Global`. STA64 plays it in the race of the
+  unit hit and without a position for now.
 - **Pause warnings** (Armada II, Fleet Operations, Roots). When a `temporal`
   ordnance takes hold, the engine triggers its own warning event at that place,
   whether or not it catches a ship. The event decides the rest: its `Sound`, its
@@ -172,10 +175,17 @@ Everything is decoded to stereo at the file's own sample rate.
   list (the list in `crates/sta64/src/audio/pause_warning.rs`, counted from 0),
   and a `Global` event whose `Marker` has `shrink 0.023` goes only to the
   launching team and its allies, one with `shrink 0.024` only to its enemies.
-  For other events STA64 does not show `Text` and `Marker` yet.
+- **An event's `Text` and `Marker`.** Every event that plays shows its `Text`,
+  as often as its `TriggerInterval` lets it play. Its `Marker` is drawn at the
+  unit the event is about, so an event about no unit, such as the refusal of a
+  transport, has a text but no ring.
 - **Replacement lines.** A replacement weapon's `replacementEvent` (Fleet
   Operations builds) is said by the new vessel, or by the old one when it
-  stays. It is heard by the speaker's owner only.
+  stays. It is heard by the speaker's owner only. The weapon's `fireSound`
+  plays after it, at the vessel that lives on.
+- **Weapon lines** (Fleet Operations builds). A sleeper agent, a saboteur, a
+  repair weapon and a cannon impulse weapon say their `eventFire` with the
+  captain's voice as they fire.
 - **Ambient loops.** An object's `ambientSound` loops while the object exists.
   Every object that names the same file shares one loop. Its reach is the 3D
   sound ODF's maximum distance times the largest `ambientMaximumFactor` among
@@ -184,7 +194,8 @@ Everything is decoded to stereo at the file's own sample rate.
   level: each is at full level within the minimum distance times its own
   `ambientMinimumFactor` and fades with distance beyond it, and their levels
   add up in power. In the Armada II family an object the player does not see
-  adds nothing.
+  adds nothing. Nebulae, asteroid fields and scenery of a map count like ships
+  and stations.
 
 ## Button sounds
 
@@ -230,7 +241,7 @@ nothing.
 | `eventAttack` | attack orders (nothing else when absent) | all |
 | `eventAcknowledge` | build, mine, search and destroy, autonomy, colonize; special weapons (see below) | all |
 | `eventRepairTargetShip` | repair ship ordered to assist another friendly craft, even without a yard | Armada II and Fleet Operations |
-| `eventRepairTargetStation` | repair ship ordered to assist a friendly station (one it may dock at for its own repairs is the repair line) | Armada II and Fleet Operations |
+| `eventRepairTargetStation` | repair ship ordered to assist a friendly station (a whole repair yard it may dock at is the repair line) | Armada II and Fleet Operations |
 | `eventRepair` | repair, when the team has a shipyard (else a fixed line) | all |
 | `eventTransport` | transport, ships only | all |
 | `eventRedAlert`, `eventYellowAlert`, `eventGreenAlert` | alert changes; absent: a fixed advisor line (not under Fleet Operations 3.x) | all |
@@ -299,9 +310,9 @@ structure's officers do not fit (the rig then drops the build), and, under Fleet
 Operations 4 and Roots, when a replacement weapon's activation needs more
 officers than you have free. Those two starts test every cost in one order:
 dilithium, officers, crew, latinum, metal, biomatter; the first one short says
-its line (a fixed advisor line for the others) and nothing is charged. Roots
-says no line for a biomatter shortage yet: its engine sends that line elsewhere
-for some races.
+its line (a fixed advisor line for the others) and nothing is charged. In
+Roots a race that calls biomatter by its other name says another of the
+engine's events for that shortage.
 
 ```ini
 // my_race.odf
@@ -317,7 +328,9 @@ station the research lines, an evolver the upgrade lines. Under Fleet
 Operations the built item's `constructionVoice` overrides that choice: 1 picks
 the ship lines, 2 the facility lines, 3 the research lines, 4 the upgrade lines,
 and 5 says nothing. 0 and other values keep the producer's lines. Armada I
-announces the end of a build only, at the new unit.
+says begin and complete lines by the producer's class too (shipyard and
+starbase, construction rig, research station; no other producer speaks), as
+voices without a place.
 
 Cancelling the build that is running (deleting it from the queue, or stopping
 the producer) says the construction-cancelled line; deleting a build that has
@@ -338,16 +351,9 @@ station's cancel was not heard.
 
 ## What is not finished
 
-- An ordinary weapon's hit uses shield-hit and hull-hit names chosen by the
-  engine, unless its impact explosion names a sound.
-- Repair ships say the station-assistance line, but do not repair stations yet.
-- With dilithium short, a build that waits says nothing yet; Armada I's
-  officer shortage line is not played yet.
-- The multi-unit fusing weapon's `eventFire` and
-  `eventCancel`, and the Fleet Operations weapon classes' `eventFire` are not
-  played yet. The fusing weapon's `offSound` plays once at the fused ship when
-  the fusion completes (Armada II family).
-- Nebula areas carry no ambient loop yet.
+- Armada I's officer shortage line is not played yet.
+- A fusing weapon's `fireSound` plays once per ship as the ships close in; the original repeats it until
+  the fused ship is there.
 - Positional sound is cut off beyond the maximum distance (not in Fleet
   Operations 3.x), and the number of
   voices started per sound and overall is capped, so very large battles do not

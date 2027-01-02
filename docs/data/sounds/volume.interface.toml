@@ -1,0 +1,4 @@
+file = "sound files"
+entry = "volume.interface"
+status = "partial"
+note = "Which setting the button and interface sounds follow was not read."

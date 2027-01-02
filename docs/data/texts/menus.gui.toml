@@ -1,0 +1,5 @@
+file = "string table"
+entry = "menus.GUI"
+status = "partial"
+note = "Captions of the HUD and menus. STA64 uses many of them; the family was not checked key by key, and some screens show its own wording."
+verified = { A1 = "data", A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

@@ -1,0 +1,5 @@
+file = "RTS_CFG.h"
+entry = "HARD_DAMAGE"
+status = "yes"
+note = "Factor on the damage the human player's craft and stations take in a single-player campaign mission on the hard and hardcore levels, before it is split between shields and hull; a mission script's damage to a craft's system takes it too. Normal has no factor; absent: the engine's built-in value. Computer players, skirmish and network games never take it (crates/sta_sim/src/combat/difficulty.rs). The level is chosen on the Game options page. Read from the executables, static."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

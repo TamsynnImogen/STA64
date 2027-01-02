@@ -1,0 +1,6 @@
+file = "game_cfg.h"
+entry = "BUTTON_LOCATION_UPGRADE"
+status = "parsed"
+note = "Armada I: the control panel slot of this command. Read, but STA64 does not place a button by it yet."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "data", A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

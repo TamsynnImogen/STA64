@@ -1,0 +1,4 @@
+file = "sound files"
+entry = "music.mission"
+status = "partial"
+note = "A mission script replaces the race music with its own track and gives it back; not compared."

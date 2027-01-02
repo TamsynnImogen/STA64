@@ -2,8 +2,10 @@
 
 ## Needs your check
 
-- [?] Idle craft holding fire, every Armada II profile: STA64 keeps an idle craft where it is while its best-scoring target sits in its scan radius but out of weapon reach. Bench check: does the original's idle craft turn toward or close on that target (its idle manoeuvring within the hold leash), or stay put? Bench checklist #1772.
-- [?] Idle craft holding fire, every Armada II profile, when the higher-scoring target never comes in reach: STA64 holds that craft's fire for as long as the target stays in its scan radius, a station included (the original's idle fire and stationary producers take the same pick, read from the executable, static); stock breaks the hold through its assist (shot at, or an ally firing nearby), Roots at medium or low movement autonomy does not. Bench check with the idle-manoeuvring line above. Bench checklist #1772.
+- [x] Stock Armada II: an idle craft that is not on hold fire takes the best target within the larger of its scan and weapon reach, turns to it and stays; a computer's craft attacks (read from the executable, static). (done: branch `fix/weapon-targets`, `movement/idle_facing.rs`, for stock Armada II, FO 3.x and FO 4, whose hooks keep the routine; the computer's part was already there, `alert/a2.rs`)
+- [ ] The same idle craft with an attack pattern set flies the pattern round its target instead of only turning, while it is inside the leash of its hold point (the end of its last course); outside the leash, or without a target, it goes back to that point or its place behind its leader (read from the executable, static). STA64 only turns it. Needs a hold point per craft in the snapshot, and the stuck count before and after.
+- [?] Roots changes the idle craft's routine: whether its idle craft still turns to a target out of weapon reach. STA64 leaves it as it stands until it is seen on the bench (#2946).
+- [ ] STA64 leaves a craft whose group is still under way as it stands, because its followers' places turn with the leader; the original asks only for the hold point.
 
 ## Follow-ups
 

@@ -24,6 +24,9 @@ fn standard_options(db: &ContentDb, race: &str, units: &[sta_core::ContentKey]) 
     let tree = db.tech_tree().expect("tech tree");
     let start = units.iter().filter_map(|&key| db.unit(key));
     let owned = start.clone().fold(Owned::new(race), |state, unit| state.with(&unit.odf, 1));
+    let plan = db.instant_action_aip(race).filter(|plan| plan.skips_technology_check());
+    let listed: Vec<String> = plan.and_then(|plan| plan.build_list("the_build_list")).into_iter().flatten()
+        .map(|row| sta_content::techtree::stem(&row.unit)).collect();
     let (mut player, mut ai) = (0, 0);
     for unit in start {
         for item in &unit.build.list {
@@ -31,7 +34,7 @@ fn standard_options(db: &ContentDb, race: &str, units: &[sta_core::ContentKey]) 
                 continue;
             }
             player += usize::from(tree.availability_for_builder(db, &item.odf, &unit.odf, &owned, false).is_available());
-            ai += usize::from(tree.allows_ai_build(db, &item.odf, &unit.odf, &owned, Some(race)));
+            ai += usize::from(tree.allows_ai_build(db, &item.odf, &unit.odf, &owned, listed.contains(&sta_content::techtree::stem(&item.odf))));
         }
     }
     (player, ai)

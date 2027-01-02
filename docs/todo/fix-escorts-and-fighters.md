@@ -1,0 +1,4 @@
+# Escorts and fighters: guards that rest, fighters round their carrier
+
+- [?] Armada II family: order a few ships to guard one ship, then send that ship close to a station or among parked ships. A guard whose place is taken comes to rest nearby after a while instead of pushing, and takes its place again once that is free or the guarded ship moves on.
+- [ ] A guard can be destroyed on its station beside a ward at rest when that station lies in a harmful nebula: the station is an offset from the ward and does not look at fields (`Sim::step_guard_a2`), as in the original (read from the executable, static). Seen beyond a wormhole next to such a nebula; the guards took the damage at their station, not while they waited for the ward. A place in a formation at rest is not moved off a nebula either (ADR 0011 G5), so this follows the present rule. To decide whether both should be; the test for it exists (`KeepOut::keeps_out`, which moves only places on the way).

@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "cfgBIOMATTER_RECYCLE_FRACTION"
+status = "yes"
+note = "Share of the price paid back as biomatter on decommissioning (read from the executable and the hooks, static)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

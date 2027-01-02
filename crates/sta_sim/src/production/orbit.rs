@@ -28,7 +28,10 @@
 //! ODF comment says) is inferred, not read. The planet's own turning is not
 //! used by the original's step. The position is the saved entity position:
 //! the next one is a function of it, the planet and the content, so the step
-//! keeps no state of its own.
+//! keeps no state of its own. A station held by a holding beam does not orbit: every Armada II
+//! engine runs the orbital step only while the station's count of holding beams is below one, the
+//! count a Roots script may write (`numberOfHoldingBeams`; read from the executable, static). It
+//! goes on from the bearing it was held at.
 //!
 //! Evidence: read from the executable, static (the placement test, the build
 //! position and the orbital position); the
@@ -219,15 +222,16 @@ pub fn step_angle(orbit_time: Fixed) -> Fixed {
 /// One tick of every finished orbital station's revolution about its planet.
 /// A station still being built stays at its site; one that is not on a
 /// planet's orbit (placed or moved elsewhere by a script) stays put, as does one whose
-/// `orbitTime` is not positive.
-pub(crate) fn step(db: &ContentDb, units: &mut Entities) {
+/// `orbitTime` is not positive and one of `held`: the stations with a holding beam count of one or more,
+/// ascending.
+pub(crate) fn step(db: &ContentDb, units: &mut Entities, held: &[EntityId]) {
     let (planets, orbiters) = from_entities(db, units);
     if planets.is_empty() || orbiters.is_empty() {
         return;
     }
     let moves: Vec<(EntityId, Vec3, (Fixed, Fixed))> = units
         .iter()
-        .filter(|e| e.progress.is_none())
+        .filter(|e| e.progress.is_none() && held.binary_search(&e.id).is_err())
         .filter_map(|e| {
             let d = db.unit(e.def).filter(|d| is_orbital(d))?;
             let da = step_angle(d.orbit_time?);

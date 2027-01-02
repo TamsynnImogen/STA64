@@ -303,7 +303,7 @@ fn the_armada_ii_engine_profiles_dispatch_by_the_unit() {
 fn the_borg_warp_gate_is_its_facing() {
     // Well off the facing it wants: it turns first, and enters within the gate.
     let (mut sim, _, ship) = game(Profile::Sta2Classic, 400.0);
-    sim.step(&[order(Order::MoveWarp { units: vec![ship], to: at_angle(25.0, 9000.0), queue: false })]);
+    sim.step(&[order(Order::MoveWarp { units: vec![ship], to: at_angle(25.0, 9000.0), queue: false, mode: None })]);
     let mut entered = false;
     for t in 0..(10 * TICK_HZ) {
         let before = sim.unit(ship).unwrap().clone();
@@ -326,7 +326,7 @@ fn the_borg_warp_gate_is_its_facing() {
 
     // Inside the gate from the start: no speed condition, it enters while still slow.
     let (mut sim, _, ship) = game(Profile::Sta2Classic, 400.0);
-    sim.step(&[order(Order::MoveWarp { units: vec![ship], to: at_angle(8.0, 9000.0), queue: false })]);
+    sim.step(&[order(Order::MoveWarp { units: vec![ship], to: at_angle(8.0, 9000.0), queue: false, mode: None })]);
     let mut speed = None;
     for _ in 0..(5 * TICK_HZ) {
         let before = sim.unit(ship).unwrap().speed;
@@ -340,7 +340,7 @@ fn the_borg_warp_gate_is_its_facing() {
 
     // No warp speed above impulse: never.
     let (mut sim, _, ship) = game(Profile::Sta2Classic, 0.0);
-    sim.step(&[order(Order::MoveWarp { units: vec![ship], to: at_angle(8.0, 9000.0), queue: false })]);
+    sim.step(&[order(Order::MoveWarp { units: vec![ship], to: at_angle(8.0, 9000.0), queue: false, mode: None })]);
     for _ in 0..(10 * TICK_HZ) {
         sim.step(&[]);
         assert!(sim.approach_warp.phase(ship).is_none());
@@ -380,7 +380,7 @@ fn borg_rows_are_checked_and_an_older_snapshot_loads_without_them() {
 fn a_warp_to_the_side_arrives_at_the_goal() {
     let (mut sim, _, ship) = game(Profile::Sta2Classic, 400.0);
     let goal = at_angle(90.0, 6000.0);
-    sim.step(&[order(Order::MoveWarp { units: vec![ship], to: goal, queue: false })]);
+    sim.step(&[order(Order::MoveWarp { units: vec![ship], to: goal, queue: false, mode: None })]);
     let mut warped = false;
     for _ in 0..(40 * TICK_HZ) {
         sim.step(&[]);

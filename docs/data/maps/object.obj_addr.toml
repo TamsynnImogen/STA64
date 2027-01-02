@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "object.obj_addr"
+status = "yes"
+note = "References between objects: wormhole partners."
+verified = { A1 = "data", A2 = "exe", FO3 = "data", FO4 = "data", Roots = "data" }

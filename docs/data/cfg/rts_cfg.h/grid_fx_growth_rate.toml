@@ -1,0 +1,5 @@
+file = "RTS_CFG.h"
+entry = "GRID_FX_GROWTH_RATE"
+status = "yes"
+note = "The factor of each step of the order ring's size; taken only between 0 and 1 (STA64's guard), else the executables' own default."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

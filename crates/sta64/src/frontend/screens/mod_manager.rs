@@ -8,6 +8,7 @@ use bevy::ui::UiTargetCamera;
 
 use super::Screen;
 use super::stock::{ScreenLayout, StockBoxNode, fo_options::{BACK_RECT, FO_DESIGN, TITLE_RECT}, layout};
+use super::mod_pictures::ModPicture;
 use super::view::{Act, Ctx, ModList, ScreenRoot, ScrollBox};
 use crate::app::AppState;
 use crate::ui::shell_art::ShellButton;
@@ -16,6 +17,8 @@ use crate::ui::theme::{List, ListItem, RowMark, Theme, button, disabled_button, 
 use crate::shared::widgets::WidgetState;
 
 const ROW_H: f32 = 62.0;
+/// The side of a mod's icon in its row, logical px.
+const ICON_SIDE: f32 = 32.0;
 
 struct Row {
     name: String,
@@ -24,6 +27,7 @@ struct Row {
     parent: String,
     status: String,
     active: bool,
+    icon: Option<std::path::PathBuf>,
 }
 
 fn text(theme: &Theme, value: impl Into<String>, color: Color, size: f32) -> impl Bundle {
@@ -83,7 +87,18 @@ fn row(p: &mut ChildSpawner, theme: &Theme, index: usize, value: &Row, selected:
             },
             BackgroundColor(if selected { theme.accent } else { Color::NONE }),
         ));
-        r.spawn(column(theme, 40.0, &value.name, &value.detail, theme.text));
+        // The icon stands inside the name column, so the other columns keep their places.
+        match &value.icon {
+            Some(icon) => {
+                r.spawn(Node { width: Val::Percent(40.0), column_gap: Val::Px(theme.gap), align_items: AlignItems::Center, overflow: Overflow::clip(), ..default() }).with_children(|name| {
+                    name.spawn((ModPicture(icon.clone()), Pickable::IGNORE, Node { width: Val::Px(ICON_SIDE), height: Val::Px(ICON_SIDE), flex_shrink: 0.0, ..default() }));
+                    name.spawn(column(theme, 100.0, &value.name, &value.detail, theme.text));
+                });
+            }
+            None => {
+                r.spawn(column(theme, 40.0, &value.name, &value.detail, theme.text));
+            }
+        }
         r.spawn(column(
             theme,
             32.0,
@@ -162,6 +177,7 @@ pub(super) fn spawn(commands: &mut Commands, ctx: &Ctx, camera: Option<Entity>) 
         parent: String::new(),
         status: "Available".to_owned(),
         active: ctx.active_mod.0.is_none(),
+        icon: None,
     }];
     rows.extend(ctx.data.mods.iter().map(|m| {
         let parent = if m.standalone {
@@ -199,6 +215,7 @@ pub(super) fn spawn(commands: &mut Commands, ctx: &Ctx, camera: Option<Entity>) 
                 .0
                 .as_deref()
                 .is_some_and(|folder| folder.eq_ignore_ascii_case(&m.folder)),
+            icon: m.icon.clone(),
         }
     }));
     let picked = ctx.browse.mod_row.min(rows.len() - 1);
@@ -212,6 +229,7 @@ pub(super) fn spawn(commands: &mut Commands, ctx: &Ctx, camera: Option<Entity>) 
         .map(|why| trf("Cannot launch: {0}", &[why]))
         .or_else(|| selected.map(|m| m.description.clone()))
         .unwrap_or_else(|| tr("Launch the original installation without a mod."));
+    let screenshot = selected.and_then(|m| m.screenshot.clone());
     let no_intro = ctx.browse.mod_no_intro;
     let no_ai = ctx.browse.mod_no_ai;
     let scroll = ctx.scroll.offset;
@@ -312,7 +330,7 @@ pub(super) fn spawn(commands: &mut Commands, ctx: &Ctx, camera: Option<Entity>) 
                         position_type: PositionType::Absolute,
                         left: Val::Px(100.0 * scale.x),
                         top: Val::Px(590.0 * scale.y),
-                        width: Val::Px(1000.0 * scale.x),
+                        width: Val::Px(if screenshot.is_some() { 760.0 } else { 1000.0 } * scale.x),
                         height: Val::Px(165.0 * scale.y),
                         flex_direction: FlexDirection::Column,
                         row_gap: Val::Px(6.0 * scale.y),
@@ -355,6 +373,20 @@ pub(super) fn spawn(commands: &mut Commands, ctx: &Ctx, camera: Option<Entity>) 
                             ));
                         });
                 });
+
+                if let Some(path) = screenshot.clone() {
+                    p.spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: Val::Px(880.0 * scale.x),
+                            top: Val::Px(590.0 * scale.y),
+                            width: Val::Px(220.0 * scale.x),
+                            height: Val::Px(165.0 * scale.y),
+                            ..default()
+                        },
+                        children![(ModPicture(path), Node { width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() })],
+                    ));
+                }
 
                 // Bottom-right action buttons (TModSettingsForm: y=770, x=600/770/940, 152x22).
                 let action_btn = |p: &mut ChildSpawnerCommands, x: f32, caption: &str, act: Option<Act>| {
@@ -461,6 +493,9 @@ pub(super) fn spawn(commands: &mut Commands, ctx: &Ctx, camera: Option<Entity>) 
                                 }
                             });
                         });
+                        if let Some(path) = screenshot {
+                            p.spawn((ModPicture(path), Node { width: Val::Px(220.0), height: Val::Vh(14.0), flex_shrink: 0.0, ..default() }));
+                        }
                         p.spawn((
                             Node {
                                 max_height: Val::Px(36.0),

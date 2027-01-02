@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "file.version"
+status = "yes"
+note = "Map format version in the header; STA64 branches on it for wormhole names and the planet of an orbital station (sta_bzn, sta_content map.rs)."
+verified = { A1 = "data", A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

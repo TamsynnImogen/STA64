@@ -50,7 +50,8 @@ fn signatures_and_legacy_strings_do_not_change_plan_admission() {
         assert_eq!(db.digest(), plain.digest());
         let bypass = mount(profile, PLAN, &HEADER.replace("REQUIRE_TECH 1", "REQUIRE_TECH 0"), defaults);
         let allows = |content: &ContentDb, state: &Owned| content.tech_tree().unwrap()
-            .allows_ai_build(content, "tb_t_scout", "yard", state, Some("terran"));
+            .allows_ai_build(content, "tb_t_scout", "yard", state,
+                profile.is_armada2() && content.instant_action_aip("terran").unwrap().skips_technology_check());
         let start = Owned::new("terran");
         assert!(!allows(&db, &start));
         assert_eq!(allows(&bypass, &start), profile != Profile::Sta1Classic);

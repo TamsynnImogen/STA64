@@ -69,7 +69,7 @@ fn scene(bytes: &[u8]) -> Result<Model, String> {
 #[test]
 fn installed_legacy_corpus_by_explicit_role() {
     let Some(raw_roots) = std::env::var_os("STA64_TEST_M3D_ROOTS") else {
-        eprintln!("SKIP installed_legacy_corpus_by_explicit_role: set STA64_TEST_M3D_ROOTS");
+        eprintln!("SKIP: set STA64_TEST_M3D_ROOTS");
         return;
     };
     let roots: Vec<_> = std::env::split_paths(&raw_roots).collect();

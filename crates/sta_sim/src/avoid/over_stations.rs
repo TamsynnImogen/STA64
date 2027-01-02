@@ -112,7 +112,7 @@ impl Sim {
         let Some(db) = self.content.clone() else { return };
         for id in self.over_stations.rows() {
             // A dock's guide sets the height of the craft it leads in, holds and leads out.
-            if self.repairs.guided(id) || self.economy.guiding_miner(id) {
+            if self.repairs.guided(id) || self.economy.guiding_miner(id) || self.specials.fusion_guides(id) {
                 continue;
             }
             let dock = self.economy.collision_dock_of(id);

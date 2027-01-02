@@ -17,7 +17,8 @@ fn helper() -> Option<PathBuf> {
             .with_file_name(format!("sta64-maintenance{}", env::consts::EXE_SUFFIX)),
     )
 }
-fn interactive(c: &LaunchConfig) -> bool {
+/// A player at the game, not a scripted or headless run.
+pub(crate) fn interactive(c: &LaunchConfig) -> bool {
     !(c.help
         || c.headless
         || c.sim_only

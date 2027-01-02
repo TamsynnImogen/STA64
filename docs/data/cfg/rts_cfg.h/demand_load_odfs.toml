@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "DEMAND_LOAD_ODFS"
+status = "no"
+note = "Whether the original's editor loads or reloads object files while it runs. STA64 loads them by rules of its own; nothing visible in a match."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,6 @@
+file = ".frm"
+entry = "m_shipRadius"
+status = { A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "partial" }
+note = "Ship size the places are written for; the layout grows with the largest member (sta_sim group.rs). Which size of the member counts: docs/DIFFERENCES.md. Roots spaces by a value of the class that was not identified."
+ignored = ["A1"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe" }

@@ -1,0 +1,4 @@
+file = ".bzn"
+entry = "object.background_props"
+status = "no"
+note = "Background decoration objects other than planets and lights (such as dust and wrecks) are counted and not drawn."

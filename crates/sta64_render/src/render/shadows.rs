@@ -257,7 +257,8 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>, mut material
 /// The layers of a hull mesh's proxy, from the mesh's own (none: the scene's): the shadow
 /// camera's, unless the mesh is drawn on the background layer, whose objects cast nothing.
 pub fn proxy_layers(mesh: Option<&RenderLayers>) -> RenderLayers {
-    if mesh.is_some_and(|l| l.intersects(&RenderLayers::layer(crate::shared::camera::BACKGROUND_LAYER))) {
+    use crate::shared::camera::{BACKDROP_LAYER, BACKGROUND_LAYER};
+    if mesh.is_some_and(|l| l.intersects(&RenderLayers::from_layers(&[BACKGROUND_LAYER, BACKDROP_LAYER]))) {
         RenderLayers::none()
     } else {
         RenderLayers::layer(SHADOW_LAYER)
@@ -489,6 +490,7 @@ mod tests {
         assert_eq!(proxy_layers(Some(&RenderLayers::layer(2))), RenderLayers::layer(SHADOW_LAYER));
         assert_eq!(proxy_layers(Some(&RenderLayers::layer(crate::shared::camera::BACKGROUND_LAYER))), RenderLayers::none());
         assert_eq!(proxy_layers(Some(&RenderLayers::from_layers(&[0, crate::shared::camera::BACKGROUND_LAYER]))), RenderLayers::none());
+        assert_eq!(proxy_layers(Some(&RenderLayers::layer(crate::shared::camera::BACKDROP_LAYER))), RenderLayers::none(), "nor does a background object");
     }
 
     /// Regression guard (a pass is skipped when nothing needs it, whatever the machine's speed):

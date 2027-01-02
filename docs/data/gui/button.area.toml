@@ -1,0 +1,5 @@
+file = "gui_*.cfg"
+entry = "button.area"
+status = "yes"
+note = "Place and size of a button on its panel."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -65,7 +65,7 @@ use sta_sim::{ContentKey, EntityId, Vec3 as SimVec3};
 
 use model::{Models, TargetMode, models};
 use panels::{GridPanel, InfoPanel, ResourceStrip};
-use pick::{armed_cursor, armed_from_minimap, enemy_target, ground_point, hand_patrol_pick, place_on_click, special_target_orders, target_mode_available, target_user};
+use pick::{armed_cursor, armed_from_minimap, drop_on_new_selection, enemy_target, ground_point, hand_patrol_pick, place_on_click, special_target_orders, target_mode_available, target_user};
 use press::press;
 pub use layout::{HudLayout, InfoHeight};
 pub use model::{Act, HudFeed, Page};
@@ -80,7 +80,7 @@ use super::theme::{Theme, ThemePlugin};
 use crate::app::GameSet;
 use crate::input::orders::Aim;
 use crate::shared::selection::{OrderTargets, PatrolPick};
-use crate::sim_link::{CommandQueue, ContentRes, OrderIssued, Selection, SelectionChanged, SimLink};
+use crate::sim_link::{CommandQueue, ContentRes, OrderIssued, OrderRefused, Selection, SelectionChanged, SimLink};
 
 #[cfg(test)]
 use panels::GridCell;
@@ -217,6 +217,17 @@ pub fn map_input_free(pointer: Option<Res<HudPointer>>, state: Option<Res<HudSta
     !pointer.is_some_and(|p| p.0) && !state.is_some_and(|s| s.placing.is_some() || s.targeting.is_some())
 }
 
+/// The lines the HUD draws on the map around a craft or the placement ghost: the range rings and the fire arc
+/// preview. They are drawn at the end of the frame, once the craft and the ghost stand where this frame shows them.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MapLines;
+
+/// [`MapLines`] comes after this frame's transforms (the placement ghost moved in `Update`, each drawn craft moved
+/// by the interpolation), so a ring does not trail what it surrounds by a frame.
+fn order_map_lines(app: &mut App) {
+    app.configure_sets(PostUpdate, MapLines.after(bevy::transform::TransformSystems::Propagate));
+}
+
 pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
@@ -246,10 +257,11 @@ impl Plugin for HudPlugin {
             .init_resource::<HudPointer>()
             .init_resource::<crate::ui::cursor::WantedCursor>()
             .init_resource::<crate::shared::selection::HoveredUnit>()
+            .init_resource::<crate::shared::selection::HoveredNebula>()
             .init_resource::<stock::StockState>()
+            .init_resource::<stock::avatar_box::Avatar>()
             .init_resource::<crate::input::input_map::SpecialControls>()
-            .init_resource::<crate::input::input_map::CancelControls>()
-            .init_resource::<crate::input::input_map::WithheldStop>()
+            .init_resource::<crate::input::input_map::OrderControls>()
             .init_resource::<crate::input::input_map::StopControls>()
             .init_resource::<crate::shared::keys::BuildKeys>()
             .init_resource::<stock::buttons::ShowMore>()
@@ -263,12 +275,12 @@ impl Plugin for HudPlugin {
             .init_resource::<OrderTargets>()
             .init_resource::<CommandQueue>()
             .add_message::<OrderIssued>()
+            .add_message::<OrderRefused>()
             .add_message::<status_gpu::QueueClick>()
             .add_observer(status_gpu::on_queue_click)
             .add_observer(portrait::on_click)
             .add_message::<SelectionChanged>()
             .init_resource::<Selection>()
-            .add_systems(OnEnter(crate::app::AppState::Loading), stock::buttons::reset_more)
             .add_systems(Startup, panels::spawn_root.after(crate::ui::radar::spawn_radar))
             .init_resource::<PatrolPick>()
             .add_systems(Update, hand_patrol_pick.after(GameSet::Interpolate).before(crate::render::strategic::IconKey))
@@ -283,8 +295,15 @@ impl Plugin for HudPlugin {
                     .run_if(not(crate::shared::run::cutscene_running)),
             ).chain().after(bevy::input::InputSystems).after(crate::input::input_map::track_double_clicks).after(crate::shared::text_entry::TextEntryKeys))
             .add_systems(Update, (pointer, special_hotkeys::sync_controls).before(GameSet::Input))
-            .add_systems(Update, (stock::range_rings::circles.pipe(stock::range_rings::draw), stock::draw_fire_arcs)
-                .run_if(resource_exists::<bevy::gizmos::config::GizmoConfigStore>))
+            // Before this frame's click asks what the pointer is on.
+            .add_systems(Update, crate::input::hover::track.run_if(not(resource_exists::<ExternalFeed>))
+                .in_set(GameSet::Input).in_set(crate::app::InputStep::Orders)
+                .after(crate::input::orders::aim).before(crate::input::select::select_keys))
+            .add_systems(PostUpdate, (stock::range_rings::circles.pipe(stock::range_rings::draw), stock::draw_fire_arcs)
+                .in_set(MapLines)
+                .run_if(resource_exists::<bevy::gizmos::config::GizmoConfigStore>));
+        order_map_lines(app);
+        app
             .add_systems(
                 Update,
                 (
@@ -295,13 +314,13 @@ impl Plugin for HudPlugin {
                     refresh,
                     (
                         status::sync,
-                        stock::refresh,
+                        (stock::refresh, stock::avatar_box::update).chain(),
                         stock::update_values,
                         stock::update_selection_readouts,
                         stock::update_race_icon,
                         readouts::update,
                         stock::update_hull_tints,
-                        stock::update_a1_tints,
+                        (stock::update_a1_tints, stock::tint_resource_icons).chain(),
                         status_gpu::refresh,
                         status_gpu::update_values,
                     ).chain(),
@@ -311,10 +330,10 @@ impl Plugin for HudPlugin {
                         .after_weak(super::radar_ping::PingUpdate), stock::buttons::apply_more).chain().run_if(avatar::closed).run_if(crate::shared::run::play_mode),
                     panels::update_values.before(super::theme::WidgetPaint),
                     (avatar::press, host).chain().run_if(crate::shared::run::play_mode),
-                    crate::input::hover::track.run_if(not(resource_exists::<ExternalFeed>)),
                     stock::infobar::update,
                     stock::apply_cinematic_switch,
                     (
+                        drop_on_new_selection,
                         press.run_if(not(crate::shared::run::cutscene_running))
                             .run_if(not(in_state(crate::app::AppState::Loading))),
                         status_gpu::press_queue,
@@ -331,7 +350,7 @@ impl Plugin for HudPlugin {
                     ghost::update_ghost.run_if(crate::shared::run::menu_closed),
                     crate::render::ghost::tint_ghost,
                     (ghost::sync_footprints, object_footprints::sync_object_footprints).chain(),
-                    (stock::update_weapon_icon_tint, stock::update_effect_bar, stock::tint_ammunition, stock::shield_ring::select_quad_art, stock::shield_ring::update, crate::render::gui_sprites::paint.after(super::theme::WidgetPaint), stock::shield_ring::orient, stock::update_backdrop_fallback, portrait::sync_pickable, stock::update_weapon_icon_visibility, stock::update_effect_bar_visibility).chain(),
+                    (stock::update_weapon_icon_tint, stock::update_effect_bar, stock::tint_ammunition, stock::shield_ring::select_quad_art, stock::shield_ring::update, stock::shield_values::update, crate::render::gui_sprites::paint.after(super::theme::WidgetPaint), stock::shield_ring::orient, stock::update_backdrop_fallback, portrait::sync_pickable, stock::update_weapon_icon_visibility, stock::update_effect_bar_visibility).chain(),
                 )
                     .chain()
                     .in_set(GameSet::Ui)

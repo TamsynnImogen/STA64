@@ -39,6 +39,7 @@ use crate::shared::team_colours::TeamColours;
 
 use crate::shared::local_player::LocalPlayer;
 
+pub mod assimilated;
 mod diagnostics;
 pub mod state_nodes;
 mod swarm;
@@ -225,6 +226,8 @@ impl Plugin for UnitsRenderPlugin {
         app.add_systems(PostUpdate, swarm::advance.before(TransformSystems::Propagate)
             .run_if(resource_exists::<AnimClock>));
         crate::render::seat_colours::build(app);
+        crate::render::sprites::build_pace(app);
+        app.add_systems(Update, crate::render::sprites::report_tables.run_if(resource_exists_and_changed::<crate::render::sprites::SpriteTables>));
         app.init_resource::<crate::render::construction::ConstructionEdges>()
             .init_resource::<crate::render::construction::ConstructionWork>()
             .add_systems(
@@ -252,7 +255,7 @@ pub(crate) fn add_view_systems(app: &mut App) {
         .init_resource::<crate::render::shared_team_colour::SharedTeamColour>()
         .add_systems(
             Update,
-            (sync_units, crate::render::race_colours::apply, sync_projections.run_if(resource_exists::<ContentRes>), attach_models.run_if(resource_exists::<Mounted>).run_if(resource_exists::<ContentRes>), pick_bodies.run_if(resource_exists::<ContentRes>), show_damage, super::particles::update_latinum_sprays)
+            (sync_units, crate::render::race_colours::apply, sync_projections.run_if(resource_exists::<ContentRes>), attach_models.run_if(resource_exists::<Mounted>).run_if(resource_exists::<ContentRes>), crate::render::moons::follow_shares.run_if(resource_exists::<ContentRes>), pick_bodies.run_if(resource_exists::<ContentRes>), show_damage, super::particles::update_latinum_sprays)
                 .chain()
                 .before(place)
                 .in_set(GameSet::Interpolate)
@@ -260,6 +263,7 @@ pub(crate) fn add_view_systems(app: &mut App) {
         )
         .add_systems(Update, place.in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>))
         .add_systems(Update, crate::render::shared_team_colour::update.after(place).in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>))
+        .add_systems(Update, crate::render::moons::darken_shells.after(crate::render::moons::follow_shares))
         .add_systems(Update, crate::render::station_copies::freeze_copies.after(sync_units))
         .add_systems(Update, hide_projected_sources.after(crate::render::appearance::AppearanceSet).run_if(resource_exists::<SimLink>));
     crate::render::anim::add_systems(app);
@@ -290,10 +294,10 @@ type SeenKey = (Arc<WorldView>, Option<PlayerId>, bool, Option<u32>);
 const MIN_SCRIPT_SCALE: f32 = 1.0 / 64.0;
 
 /// The view-spawned units `sync_units` updates in place.
-type LiveUnits = (&'static mut HullShare, &'static mut UnitOwner, Has<Cloaked>, Option<&'static mut SystemsOff>, Option<&'static mut CrewState>);
+type LiveUnits = (&'static mut HullShare, &'static mut UnitOwner, Has<Cloaked>, Option<&'static mut SystemsOff>, Option<&'static mut CrewState>, Option<&'static assimilated::Assimilated>);
 
 /// The damage state of a unit the scene placed itself.
-type PlacedUnits = (Option<&'static mut HullShare>, Option<&'static mut SystemsOff>, Option<&'static mut CrewState>);
+type PlacedUnits = (Option<&'static mut HullShare>, Option<&'static mut SystemsOff>, Option<&'static mut CrewState>, Option<&'static assimilated::Assimilated>);
 
 /// Give `e` this state: written only where it differs from what it `has`.
 fn follow<T: Component<Mutability = bevy::ecs::component::Mutable> + PartialEq>(commands: &mut Commands, e: Entity, has: Option<Mut<T>>, now: T) {
@@ -324,7 +328,7 @@ pub fn sync_units(
     content: Option<Res<ContentRes>>,
     fog: Option<Res<crate::render::fog::FogState>>,
     pending: crate::render::fog_objects::GridPending,
-    (copies, clock): (Option<ResMut<crate::render::station_copies::StationCopies>>, Option<Res<AnimClock>>),
+    (copies, clock): (Option<ResMut<crate::render::station_copies::StationCopies>>, crate::render::sprites::SpriteClock),
 ) {
     // Entities the map view spawned for its own ships belong to the link too.
     for (e, u) in &existing {
@@ -366,7 +370,7 @@ pub fn sync_units(
     {
         for u in &curr.units {
             let Some(def) = content.0.unit(u.def).filter(|d| u.owner == sta_sim::world::NEUTRAL && is_scenery_class(&d.class.0)) else { continue };
-            // #1146: a planet never seen is not drawn (a backdrop object stays as it was; not decided). Rule and
+            // #1146: a planet never seen is not drawn (a backdrop object stays drawn: `render::fog_objects`). Rule and
             // grade: `render::fog_objects`. Out of sight it stays drawn as before.
             // An Armada I planet stands with the backdrop: no sight rule, the layers cover it instead.
             let background = def.class.0.eq_ignore_ascii_case("background_obj")
@@ -399,17 +403,6 @@ pub fn sync_units(
     // its object draw skips a flagged object whole (read from the executable, static).
     want.retain(|id, _| !curr.script_reads.is_hidden(*id));
 
-    if let Some(mut copies) = copies {
-        keep_station_copies(&mut commands, &link, local.0, reveal, content.as_deref(), fog.as_deref(), &want, &mut map, &mut copies, clock.as_deref());
-    }
-
-    // Gone: not in the view, or neither visible to the local player nor neutral scenery.
-    let gone: Vec<EntityId> = map.0.keys().filter(|id| !want.contains_key(id)).copied().collect();
-    for id in gone {
-        if let Some(e) = map.0.remove(&id) {
-            commands.entity(e).try_despawn();
-        }
-    }
     // Seat n takes palette entry n + 1 (entry 0 is the neutral one): `TeamColours::owner_colour`.
     // Unowned units (moons, props, derelicts) stay plain white, as they always were here.
     let colour = |owner: PlayerId| {
@@ -425,6 +418,29 @@ pub fn sync_units(
         }
         crate::shared::team_colours::owner_mark_colour(teams.as_deref(), map_teams.as_deref(), owner).unwrap_or(Color::WHITE)
     };
+
+    if let Some(mut copies) = copies {
+        keep_station_copies(&mut commands, &link, local.0, reveal, content.as_deref(), fog.as_deref(), &want, &mut map, &mut copies, clock.seconds(), (&colour, &mark));
+    }
+
+    // Gone: not in the view, or neither visible to the local player nor neutral scenery.
+    let gone: Vec<EntityId> = map.0.keys().filter(|id| !want.contains_key(id)).copied().collect();
+    for id in gone {
+        if let Some(e) = map.0.remove(&id) {
+            commands.entity(e).try_despawn();
+        }
+    }
+    // A unit whose race changed sides since its model was built is drawn anew (`assimilated`), one the map view placed
+    // as well: from then on it is drawn from the view, like a unit that comes into sight again.
+    if let Some(content) = &content {
+        let built = |e: Entity| live.get(e).ok().and_then(|unit| unit.5).or_else(|| placed.get(e).ok().and_then(|unit| unit.3)).copied();
+        let changed: Vec<EntityId> = map.0.iter().filter(|(id, e)| assimilated::built_otherwise(built(**e), curr, &content.0, **id)).map(|(id, _)| *id).collect();
+        for id in changed {
+            if let Some(e) = map.0.remove(&id) {
+                commands.entity(e).try_despawn();
+            }
+        }
+    }
     let mut stale: BTreeSet<EntityId> = BTreeSet::new();
     for (id, u) in want {
         let share = hull_share(u);
@@ -432,7 +448,7 @@ pub fn sync_units(
         let crew = CrewState::of(curr, content.as_ref().map(|c| &*c.0), u);
         let cloaked = u.flags.contains(UnitFlags::CLOAKED);
         if let Some(&e) = map.0.get(&id) {
-            if let Ok((mut h, mut o, was_cloaked, was_off, was_crew)) = live.get_mut(e) {
+            if let Ok((mut h, mut o, was_cloaked, was_off, was_crew, _)) = live.get_mut(e) {
                 if h.0 != share {
                     h.0 = share;
                 }
@@ -449,7 +465,7 @@ pub fn sync_units(
                         commands.entity(e).remove::<Cloaked>();
                     }
                 }
-            } else if let Ok((was_hull, was_off, was_crew)) = placed.get_mut(e) {
+            } else if let Ok((was_hull, was_off, was_crew, _)) = placed.get_mut(e) {
                 // A ship the map view drew for its own object: its damage state follows the
                 // view too (it is the same unit), or its system and hull nodes, hull bar and
                 // smoke would never change.
@@ -503,7 +519,7 @@ pub fn sync_units(
 
 /// #2244: step the local side's memory of the stations it has seen (`render::station_copies`, rule and grade there) and
 /// turn the drawing of each station that became a copy into a still copy, taken out of the live view before the
-/// view's gone units are despawned. `want`: what is drawn this update. A spot is in sight by the sim's own rule on the
+/// view's gone units are despawned. `want`: what is drawn this update; `since`: the sprites' time now. A spot is in sight by the sim's own rule on the
 /// same view (`fog::circle_in_sight`, #2484); with the fog lifted also on ground the lifted grid counts as in sight. In
 /// a cutscene the memory waits and its copies are not drawn; with no local player or in the Native profile there is
 /// none.
@@ -518,8 +534,10 @@ fn keep_station_copies(
     want: &BTreeMap<EntityId, &sta_sim::UnitView>,
     map: &mut SimEntities,
     copies: &mut crate::render::station_copies::StationCopies,
-    clock: Option<&AnimClock>,
+    since: f32,
+    (colour, mark): (&dyn Fn(PlayerId) -> Color, &dyn Fn(PlayerId) -> Color),
 ) {
+    use crate::render::construction::ConstructionPreview;
     use crate::render::fog_objects::{OutOfSight, StillSince};
     use crate::render::station_copies::{Spot, StationCopy, StationMemory, copy_light, profile_keeps_copies};
     let keeps = local.is_some() && content.is_some_and(|c| profile_keeps_copies(c.0.profile()));
@@ -533,6 +551,34 @@ fn keep_station_copies(
     }
     let (Some(content), Some(player)) = (content.filter(|_| keeps), local) else { return };
     let shown = if reveal { Visibility::Hidden } else { Visibility::Inherited };
+    // The copies of a loaded save are drawn afresh: the drawings they were went with the match that made them.
+    for c in copies.import.take().unwrap_or_default() {
+        if copies.entities.contains_key(&c.id) || !content.0.unit(c.spot.def).is_some_and(|d| d.class.is_station()) {
+            continue;
+        }
+        let mut e = commands.spawn((
+            Name::new(format!("station copy {}", c.id.0)),
+            (StationCopy(c.id), crate::shared::match_markers::MatchEntity, OutOfSight, copy_light(), StillSince(since)),
+            UnitOwner(c.spot.owner),
+            TeamColour(colour(c.spot.owner)),
+            MarkColour(mark(c.spot.owner)),
+            HullShare(c.hull),
+            SystemsOff(c.systems),
+            c.crew,
+            Transform::from_translation(c.translation).with_rotation(c.rotation),
+            Visibility::default(),
+            NeedsModel(c.spot.def),
+        ));
+        if let Some(progress) = c.spot.progress {
+            e.insert(ConstructionPreview(progress.to_f32().clamp(0.0, 1.0)));
+        }
+        if let Some(look) = c.assimilated {
+            // The race it had when last seen: a captured station's class does not say it.
+            e.insert(assimilated::Assimilated(look));
+        }
+        copies.entities.insert(c.id, e.id());
+        copies.memory.keep(c.id, c.spot);
+    }
     for &e in copies.entities.values() {
         commands.entity(e).try_insert(shown);
     }
@@ -544,7 +590,7 @@ fn keep_station_copies(
         .filter(|u| content.0.unit(u.def).is_some_and(|d| d.class.is_station()))
         .map(|u| {
             let edge = fog.zip(content.0.unit(u.def)).map_or(sta_sim::Fixed::ZERO, |(f, def)| f.grid.edge_radius(&content.0, def));
-            (u.id, Spot { pos: (u.pos.x, u.pos.z), owner: u.owner, edge })
+            (u.id, Spot { pos: (u.pos.x, u.pos.z), owner: u.owner, edge, def: u.def, progress: u.progress.filter(|p| *p < sta_sim::Fixed::ONE) })
         })
         .collect();
     let real = link.real_curr();
@@ -561,13 +607,15 @@ fn keep_station_copies(
             commands.entity(e).try_despawn();
         }
     }
-    let since = clock.map_or(0.0, |c| c.wall() as f32);
     for id in step.made {
         let Some(e) = map.0.remove(&id) else { continue };
         commands
             .entity(e)
             .try_remove::<(SimEntity, FromView)>()
             .try_insert((StationCopy(id), crate::shared::match_markers::MatchEntity, OutOfSight, copy_light(), StillSince(since), Visibility::Inherited));
+        if let Some(progress) = copies.memory.copy(id).and_then(|spot| spot.progress) {
+            commands.entity(e).try_insert(ConstructionPreview(progress.to_f32().clamp(0.0, 1.0)));
+        }
         copies.entities.insert(id, e);
     }
 }
@@ -647,7 +695,7 @@ fn hide_projected_sources(
     }
 }
 
-/// Classes of neutral things that are the map's scenery: always drawn, never an icon (`ODF classLabel`, read from data).
+/// Classes of neutral things that are the map's scenery: drawn outside the sensors too, never an icon (`ODF classLabel`, read from data).
 pub fn is_scenery_class(class: &str) -> bool {
     ["planet_obj", "planet", "background_obj"].iter().any(|c| class.eq_ignore_ascii_case(c))
 }
@@ -714,12 +762,32 @@ impl UnitModels {
     }
 }
 
+/// What a class scales its model by besides `ScaleSOD`: a black hole's `scaleSize` in the Armada II family, default 1,
+/// once as it enters the world (read from the executables, static). Drawn only: its pull and horizon have keys of
+/// their own. A value of zero or less counts as 1 (STA64's own guard).
+pub fn own_model_scale(profile: sta_content::Profile, odf: &sta_odf::Odf) -> f32 {
+    use sta_content::Profile;
+    if !odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("blackhole_obj")) {
+        return 1.0;
+    }
+    match profile {
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
+            odf.f32("scaleSize").filter(|s| s.is_finite() && *s > 0.0).unwrap_or(1.0)
+        }
+        // Armada I: which class reads the key was not traced.
+        Profile::Sta1Classic | Profile::Native => 1.0,
+    }
+}
+
 /// Build the model of every root that [`NeedsModel`], in the owner's team
 /// colour. A craft of the sim has its state nodes present (switched by [`show_damage`]).
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn attach_models(
     mut commands: Commands,
     pending: Query<(Entity, &NeedsModel, &TeamColour, Option<&UnitOwner>, Option<&SimEntity>, Option<&crate::render::construction::ConstructionPreview>, Option<&crate::render::build_visuals::BuildVisual>, Option<&MarkColour>,
+        Has<crate::render::station_copies::StationCopy>,
+        Has<crate::render::unbuild::Unbuild>, Option<&crate::render::replaced::FractionModel>,
+        Option<&assimilated::Assimilated>, Has<crate::render::ghost::Ghost>,
     )>,
     mut moons: ResMut<crate::render::moons::MoonVariants>,
     mut silhouettes: Option<ResMut<crate::render::strategic::Silhouettes>>,
@@ -732,11 +800,11 @@ pub fn attach_models(
     mut cache: ResMut<TextureCache>,
     mut parts: ResMut<PartCache>,
     mut models: ResMut<UnitModels>,
-    link: Res<SimLink>,
+    (link, race): (Res<SimLink>, Option<Res<crate::shared::local_player::LocalRace>>),
     device: Option<Res<RenderDevice>>,
 ) {
     let formats = device.map(|d| CompressedImageFormats::from_features(d.features())).unwrap_or(CompressedImageFormats::BC);
-    for (e, need, team, owner, sim, preview, build_visual, mark) in &pending {
+    for (e, need, team, owner, sim, preview, build_visual, mark, station_copy, unbuild, fraction, kept_look, ghost) in &pending {
         commands.entity(e).remove::<(NeedsModel, ShieldHull)>();
         let Some(def) = content.0.unit(need.0) else { continue;
         };
@@ -752,9 +820,10 @@ pub fn attach_models(
         }
         // A resource moon's marker is drawn as the moon the game swaps it for (RND-16).
         let def = moons.moon_for(&vfs.0, &content.0, def, sim.map_or(0, |s| s.0.0 as u64)).unwrap_or(def);
-        let override_model = build_visual.and_then(|visual| visual.model_override(&content.0));
-        let key = override_model.unwrap_or(&def.model).to_ascii_lowercase().trim_end_matches(".sod").to_owned();
-        let found = if override_model.is_some() {
+        let cocoon = build_visual.and_then(|visual| visual.model_override(&content.0));
+        let override_model = cocoon.or(fraction.map(|f| f.0.as_str()));
+        let key = override_model.map_or_else(|| model_key(def), lookup_key);
+        let found = if cocoon.is_some() {
             models.cocoon(&vfs.0, &key)
         } else {
             models.get(&vfs.0, &key)
@@ -763,7 +832,7 @@ pub fn attach_models(
             warn!("unit model unavailable: id={:?} odf={} model={key}", sim.map(|s| s.0), def.odf);
             continue;
         };
-        let scale = if override_model.is_some() { 1.0 } else { def.scale.to_f32() };
+        let scale = if override_model.is_some() { 1.0 } else { def.scale.to_f32() * own_model_scale(content.0.profile(), &def.raw) };
         // What the map view gives the ships it draws itself: a click radius from the
         // model's bounds, and for team-owned things a strategic icon of the right
         // shape (the mod's `<model>_sv` sprite, else a silhouette of the model). Units
@@ -771,6 +840,13 @@ pub fn attach_models(
         let model_scale = if scale > 0.0 { scale } else { 1.0 };
         if let Some((lo, hi)) = bounds {
             commands.entity(e).insert(crate::render::overlays::ModelBounds::from_legacy(lo, hi, model_scale));
+        }
+        if def.class.0.eq_ignore_ascii_case("nebula_obj") {
+            let shape = bounds.map_or_else(
+                || crate::render::overlays::ModelBounds::fallback(sta_content::nebula_draw_radius(&def.raw)),
+                |(lo, hi)| crate::render::overlays::ModelBounds::from_legacy(lo, hi, model_scale),
+            );
+            commands.entity(e).insert(crate::render::stock::nebula::NebulaPick::new(def, shape));
         }
         if override_model.is_none() && let Some(drawn) = DrawnScale::for_unit(&content.0, def, &model, model_scale) {
             commands.entity(e).insert(drawn);
@@ -799,14 +875,14 @@ pub fn attach_models(
         let owned = owner.is_some_and(|o| o.0 != sta_sim::world::NEUTRAL);
         // A resource (a moon) is neutral and never moves, but is clicked for its info and
         // as a mining target, so it gets a click radius too: of the moon the marker was swapped for.
-        if build_visual.is_none() && (mobile || owned || def.resource.is_some()) {
+        if build_visual.is_none() && !unbuild && fraction.is_none() && (mobile || owned || def.resource.is_some()) {
             let radius = if def.resource.is_some() { crate::shared::map_objects::resource_pick_radius(radius) } else { radius };
             commands.entity(e).insert(SelectRadius(radius.max(5.0)));
         }
         let class = def.class.0.as_str();
         if owned && !matches!(class, "background_obj" | "latinum" | "asteroidfield" | "nebula_obj" | "planet" | "wormhole_obj") {
             let mut icon = crate::render::strategic::Strategic::new(crate::render::strategic::shape_for(class, mobile), mark.map_or(team.0, |m| m.0), radius,
-            ).with_centre(centre);
+            ).with_centre(centre).with_any_distance(def.display.any_distance);
             let sv = tables.0.sprite(&format!("{}_sv", def.model));
             let tex = sv.and_then(|sprite| {
                 let tex = (Loader { vfs: &vfs.0, cache: &mut cache, images: &mut images, formats,
@@ -822,11 +898,36 @@ pub fn attach_models(
         }
         // A ship in a yard is a craft from the start; a placement ghost, a blueprint, a launch portal or
         // a projection (another class's model on a craft) is not.
-        let damage = if override_model.is_none() && (sim.is_some() || preview.is_some()) {
-            damage_nodes_for(def, sim.is_some())
+        // A station's last-seen copy a load draws shows the damage it had.
+        let damage = if override_model.is_none() && (sim.is_some() || preview.is_some() || station_copy) {
+            damage_nodes_for(def, sim.is_some() || station_copy)
         } else {
             model_scene::DamageNodes::LeftOut
         };
+        // The assimilated look, on the class's own model only (`assimilated`): a unit of the sim by the race it has
+        // now, a picture of one by its class's, a last-seen copy a load draws by the look it was saved with. A unit drawn with another model (a disguise, a build visual) is
+        // drawn without the look, whatever its race. A planet or a background object never has it (read from the
+        // executables, static), so it is never drawn anew for it either.
+        let craft = !is_scenery_class(&def.class.0);
+        let of_race = craft && sim
+            .and_then(|unit| link.curr().unit(unit.0).map(|_| assimilated::unit_is_assimilated(link.curr(), &content.0, unit.0)))
+            .or_else(|| kept_look.filter(|_| station_copy).map(|look| look.0))
+            .unwrap_or_else(|| {
+                let builder = build_visual.map(|visual| assimilated::unit_is_assimilated(link.curr(), &content.0, visual.builder()));
+                let placing = race.as_deref().filter(|_| ghost).map(|race| race.name.as_str());
+                assimilated::picture_has_look(content.0.profile(), builder, placing, &def.race)
+            });
+        let borg = override_model.is_none() && of_race;
+        if sim.is_some() && craft {
+            // What the race said, not what was drawn: a disguised unit must not be drawn anew every frame.
+            commands.entity(e).insert(assimilated::Assimilated(of_race));
+        }
+        if sim.is_none() && override_model.is_none() {
+            // A picture of a class (a placement ghost, a hull in its yard, a disguise, a copy a save had): its tracks follow
+            // the class. An effect's model (`override_model`) loops.
+            commands.entity(e).insert(crate::render::anim::SceneryTracks::of(def));
+        }
+        parts.set_game(content.0.profile());
         let mut ctx = SpawnCtx {
             commands: &mut commands,
             meshes: &mut meshes,
@@ -834,7 +935,7 @@ pub fn attach_models(
             textures: Loader { vfs: &vfs.0, cache: &mut cache, images: &mut images, formats,
             },
             team: team.0,
-            borg: false,
+            borg,
             sprites: &tables.0,
             damage,
             normal_maps: true,
@@ -878,6 +979,10 @@ pub fn attach_models(
                 // identity stands in for its frame in a background planet's spin.
                 crate::render::spin::scenery_pivot(ctx.commands, e, &def.class.0, &def.raw, sim.map_or(0, |s| s.0.0 as u64), content.0.profile().is_armada2(), Quat::IDENTITY)
             };
+            if under != e {
+                // The model's root is the pivot, not the unit: its tracks still follow the unit's class.
+                ctx.commands.entity(under).insert(crate::render::anim::SceneryTracks::of(def));
+            }
             model_scene::spawn_with_odf(&mut ctx, &model, under, &def.raw)
         };
         if damage == model_scene::DamageNodes::Live {
@@ -887,16 +992,30 @@ pub fn attach_models(
             if stats.triangles > 0 {
                 commands.entity(e).insert(crate::render::build_visuals::CocoonMesh);
             }
+            // A cocoon grows with its build; without the three boxes it keeps its own size.
+            let mut boxed = |def: &sta_content::UnitDef| {
+                let (lo, hi) = models.get(&vfs.0, &model_key(def))?.bounds?;
+                let scale = def.scale.to_f32();
+                Some(crate::render::overlays::ModelBounds::from_legacy(lo, hi, if scale > 0.0 { scale } else { 1.0 }))
+            };
+            if let Some((lo, hi)) = bounds
+                && let Some(evolver) = build_visual.and_then(|v| v.embryo()).and_then(|k| content.0.unit(k)).and_then(&mut boxed)
+                && let Some(product) = boxed(def)
+            {
+                let cocoon = crate::render::overlays::ModelBounds::from_legacy(lo, hi, 1.0);
+                commands.entity(e).insert((
+                    crate::render::build_visuals::CocoonFit { cocoon, evolver, product },
+                    crate::render::fx::specials::UnitFade { cloak: 1.0, build: 0.0 },
+                ));
+            }
             continue;
         }
         if let Some(unit) = sim && def.latinum_freighter.is_some() {
-            super::particles::attach_latinum_spray(ctx.commands, ctx.sprites, unit.0, &def.raw, &model.nodes, &stats.nodes);
+            super::particles::attach_latinum_spray(ctx.commands, ctx.sprites, unit.0, &def.raw, content.0.profile(), &model.nodes, &stats.nodes);
         }
         if (!partial || sim.is_some()) && let Some(overlay) = def.overlay_model.as_deref()
             && let Some(CachedUnitModel { model, path, .. }) = models.get(&vfs.0, overlay)
         {
-            ctx.model_key = path;
-            ctx.damage = model_scene::DamageNodes::LeftOut;
             // NeedsModel is consumed once. A station first seen unfinished
             // keeps this tree when its progress clears. Reveal the overlay
             // as a whole with the other decorations, outside the face budget.
@@ -909,7 +1028,7 @@ pub fn attach_models(
             } else {
                 e
             };
-            model_scene::spawn_attached(&mut ctx, &model, e, parent, None, &def.raw);
+            model_scene::spawn_overlay(&mut ctx, &model, path, e, parent, &def.raw);
         }
         if crate::shared::map_objects::planet_under_the_layers(content.0.profile(), &def.class.0) {
             ctx.commands.entity(e).insert(crate::shared::match_markers::BackgroundObject);
@@ -920,7 +1039,7 @@ pub fn attach_models(
         if let Some(unit) = sim
             && content.0.profile() != sta_content::Profile::Sta1Classic
         {
-            swarm::attach(&mut ctx, &mut models, &vfs.0, &def.raw, &model, &stats, e, unit.0, partial);
+            swarm::attach(&mut ctx, &mut models, &vfs.0, &def.raw, content.0.profile(), &model, &stats, e, unit.0, partial);
         }
         let policy = models.appearance.entry(need.0).or_insert_with(|| {
             crate::render::appearance::ModelInstance::new(need.0, model.clone(), model_scale, def).policy
@@ -929,6 +1048,15 @@ pub fn attach_models(
         debug!("unit model attached: id={:?} odf={} model={key} meshes={} triangles={} missing_textures={:?}",
             sim.map(|s| s.0), def.odf, stats.meshes, stats.triangles, stats.missing_textures);
     }
+}
+
+fn lookup_key(model: &str) -> String {
+    model.to_ascii_lowercase().trim_end_matches(".sod").to_owned()
+}
+
+/// The name a definition's model is looked up by.
+fn model_key(def: &sta_content::UnitDef) -> String {
+    lookup_key(&def.model)
 }
 
 /// How a unit under construction is revealed. Every game reveals by face limit; none reads `constructionChunks`
@@ -1016,7 +1144,9 @@ pub(super) fn interpolated_attitude(link: &SimLink, id: EntityId, alpha: f32) ->
     }
     let [p0, b0] = old.unwrap_or_default().map(|angle| angle.to_f32());
     let [p1, b1] = new.unwrap_or_default().map(|angle| angle.to_f32());
-    Some([p0 + (p1 - p0) * alpha, b0 + (b1 - b0) * alpha])
+    // The short way round: a scripted spin passes half a turn (`sta_sim::kinematics::tumble`).
+    let turn = |from: f32, to: f32| from + ((to - from + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI) * alpha;
+    Some([turn(p0, p1), turn(b0, b1)])
 }
 
 /// Where and how the editor draws units when that differs from the simulation. Inserted and written by `editor`, before
@@ -1053,6 +1183,7 @@ impl EditedPoses {
 
 /// Place each unit between its last two ticks.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::type_complexity)]
 pub fn place(
     link: Res<SimLink>,
     clock: Res<AnimClock>,
@@ -1061,7 +1192,7 @@ pub fn place(
     cine: Option<Res<crate::shared::run::CineractiveState>>,
     mut scaled: Local<HashSet<Entity>>,
     mut cmds: Commands,
-    mut q: Query<(Entity, &SimEntity, &mut Transform, Option<&mut DrawnScale>)>,
+    mut q: Query<(Entity, &SimEntity, &mut Transform, Option<&mut DrawnScale>, Option<&crate::render::moons::ResourceShare>)>,
 ) {
     let alpha = clock.alpha().clamp(0.0, 1.0);
     let overview = overview_camera(tactical.as_deref(), cine.as_deref());
@@ -1070,7 +1201,7 @@ pub fn place(
         .flat_map(|research| research.pods.iter())
         .map(|pod| (pod.entity, pod.axes))
         .collect();
-    for (e, u, mut tf, drawn) in &mut q {
+    for (e, u, mut tf, drawn, share) in &mut q {
         let Some((pos, h)) = link.interpolate(u.0, alpha) else { continue };
         let pose = wormhole_pose(link.prev(), link.curr(), u.0, alpha);
         let landing = landing_scale(link.prev(), link.curr(), u.0, alpha);
@@ -1109,9 +1240,10 @@ pub fn place(
             },
             research_rotation,
         );
-        let model_scale = link.curr().appearance.model_scale(u.0).map(|scale| Vec3::splat(scale.to_f32()));
+        // The class's own scale: a special's field, or a moon by what is left of it.
+        let model_scale = link.curr().appearance.model_scale(u.0).map(|scale| scale.to_f32()).or(share.map(|s| s.scale())).map(Vec3::splat);
         // A script's `entity.scale` (#2028 H1): drawing only, and not on a unit whose class animates its own
-        // scale (a gate opening, a special's field), which overwrites it each update (read from the executable,
+        // scale (a gate opening, a special's field, a mined moon), which overwrites it each update (read from the executable,
         // static). Children (the selection marker, the shield-hit shell) scale with the unit.
         let script_scale = (pose.is_none() && model_scale.is_none())
             .then(|| link.curr().appearance.script_scale(u.0))
@@ -1475,6 +1607,7 @@ mod view_tests {
     /// A fixed list of views, one per tick, the last repeating.
     struct Views(Vec<WorldView>, usize);
     impl WorldSource for Views {
+        sta_sim::stateless_source!();
         fn step(&mut self, _: &[Command]) -> TickOutput {
             self.1 = (self.1 + 1).min(self.0.len() - 1);
             TickOutput { view: Arc::new(self.0[self.1].clone()), events: Vec::new() }
@@ -2243,6 +2376,54 @@ mod view_tests {
         }
     }
 
+    /// The copies of a loaded save are drawn again as they were, for a station the sim no longer has too, and are
+    /// what the next save writes, before and after the first update.
+    #[test]
+    fn the_copies_of_a_save_are_drawn_again_and_saved_again() {
+        use crate::render::construction::ConstructionPreview;
+        use crate::render::station_copies::{CopyRecord, SavedCopies, Spot, StationCopies, StationCopy};
+        use bevy::ecs::system::RunSystemOnce;
+        let db = sta_content::ContentDb::builder()
+            .profile(sta_content::Profile::Sta2Classic)
+            .unit(sta_content::UnitDef::new("t_base", "starbase"))
+            .unit(sta_content::UnitDef::new("t_ship", "wingman"))
+            .build()
+            .unwrap();
+        let own = unit(1, 1, 100, UnitFlags::default());
+        let views = (0..3).map(|t| view(t, vec![own.clone()], vec![(PlayerId(1), vec![EntityId(1)])])).collect();
+        let mut app = app_with(Box::new(Views(views, 0)), Some(PlayerId(1)));
+        let record = |id: u32, def: &str, progress: Option<Fixed>| CopyRecord {
+            id: EntityId(id),
+            spot: Spot { pos: (Fixed::from_int(1000), Fixed::ZERO), owner: PlayerId(2), edge: Fixed::from_int(40), def: db.key(def).unwrap(), progress },
+            translation: Vec3::new(1000.0, 30.0, 0.0),
+            rotation: Quat::from_rotation_y(0.5),
+            hull: 0.25,
+            systems: 0b101,
+            crew: CrewState { share: 0.5, threshold: 0.4, derelict: true },
+            assimilated: None,
+        };
+        // A captured station: the look it had is the save's, not its class's.
+        let whole = CopyRecord { assimilated: Some(true), ..record(7, "t_base", None) };
+        let half = record(8, "t_base", Some(Fixed::from_f64(0.5)));
+        let ship = record(9, "t_ship", None);
+        app.insert_resource(ContentRes(Arc::new(db.clone())));
+        app.world_mut().resource_mut::<StationCopies>().import = Some(vec![whole, half, ship]);
+        let saved = |app: &mut App| app.world_mut().run_system_once(|c: SavedCopies| c.records()).unwrap();
+        assert_eq!(saved(&mut app), [whole, half, ship], "a save before the first update keeps what was loaded");
+        for _ in 0..3 {
+            app.update();
+        }
+        let mut q = app.world_mut().query::<(&StationCopy, &UnitOwner, &HullShare, Option<&ConstructionPreview>)>();
+        let mut drawn: Vec<_> = q.iter(app.world()).map(|(c, o, h, p)| (c.0.0, o.0, h.0, p.map(|p| p.0))).collect();
+        drawn.sort_by_key(|d| d.0);
+        assert_eq!(drawn, [(7, PlayerId(2), 0.25, None), (8, PlayerId(2), 0.25, Some(0.5))], "stations only");
+        let mut looks = app.world_mut().query::<(&StationCopy, Option<&assimilated::Assimilated>)>();
+        let mut looks: Vec<_> = looks.iter(app.world()).map(|(c, look)| (c.0.0, look.copied())).collect();
+        looks.sort_by_key(|l| l.0);
+        assert_eq!(looks, [(7, Some(assimilated::Assimilated(true))), (8, None)], "the look a save had");
+        assert_eq!(saved(&mut app), [whole, half]);
+    }
+
     /// #2244 review: the station memory belongs to one game. A second match with the same local seat (a new link)
     /// whose unit 2 is a ship must not inherit the first match's copy of station 2, nor turn the ship into a copy.
     #[test]
@@ -2332,7 +2513,7 @@ mod view_tests {
         let backdrop_entity = app.world().resource::<SimEntities>().0[&EntityId(3)];
         assert_eq!(app.world().get::<GhostLight>(planet_entity), Some(&GhostLight(crate::render::fog_objects::ghost::planet_linear())), "out of sight: a still, dimmed copy");
         assert!(app.world().get::<OutOfSight>(planet_entity).is_some());
-        assert!(app.world().get::<OutOfSight>(backdrop_entity).is_none(), "a backdrop is not decided: unchanged");
+        assert!(app.world().get::<OutOfSight>(backdrop_entity).is_none(), "a backdrop is always drawn");
         // In sight again: the markers go.
         grid.set_cell_for_test(c % grid.w, c / grid.w, true, true);
         app.insert_resource(FogState { grid: grid.clone(), updates: 3 });
@@ -2439,27 +2620,13 @@ mod view_tests {
         assert!(app.world().get_entity(map_ship).is_err(), "an unseen neutral ship stays drawn");
     }
 
-    /// A station first seen during construction keeps the same root when
-    /// finished. Its overlay should then match one seen complete at load.
-    #[test]
-    fn an_overlay_waits_for_completion_without_reloading_the_hull() {
-        use bevy::ecs::system::RunSystemOnce;
-        use crate::render::construction::{ConstructionDecor, ConstructionEdges, sync_reveal};
+    /// An app [`attach_models`] runs in: `names` are models of one node each, 3 units along X of their origin.
+    fn model_app(db: sta_content::ContentDb, names: &[&str], initial: WorldView) -> App {
+        use crate::render::construction::ConstructionEdges;
         use sta_assets::a2fmt::Matrix34;
         use sta_assets::model::{Node, NodeKind, SourceFormat};
-
-        let mut def = sta_content::UnitDef::new("dock", "station");
-        def.model = "base".into();
-        def.overlay_model = Some("traffic".into());
-        def.scale = Fixed::from_int(2);
-        let db = sta_content::ContentDb::builder().unit(def).build().unwrap();
-        let key = db.key("dock").unwrap();
-        let mut dock = unit(1, 1, 100, UnitFlags::default());
-        dock.def = key;
-        dock.progress = Some(Fixed::ONE / Fixed::from_int(2));
-        let mut initial = view(0, vec![dock], vec![]);
         let mut models = UnitModels::default();
-        for name in ["base", "traffic"] {
+        for &name in names {
             let mut transform = Matrix34::IDENTITY;
             transform.m[9] = 3.0;
             let model = Model {
@@ -2484,7 +2651,57 @@ mod view_tests {
             .init_resource::<PartCache>()
             .init_resource::<ConstructionEdges>()
             .insert_resource(models)
-            .insert_resource(SimLink::new(Box::new(Views(vec![initial.clone()], 0)), Box::new(LocalRouter::new()), PlayerId(1)));
+            .insert_resource(SimLink::new(Box::new(Views(vec![initial], 0)), Box::new(LocalRouter::new()), PlayerId(1)));
+        app
+    }
+
+    /// A black hole's model is drawn at `ScaleSOD` times `scaleSize` in the Armada II family, and only a black hole's.
+    #[test]
+    fn a_black_hole_is_drawn_at_its_scale_size() {
+        use bevy::ecs::system::RunSystemOnce;
+        use sta_content::Profile;
+        let drawn_at = |profile: Profile, class: &str, keys: &str| {
+            let mut def = sta_content::UnitDef::new("hole", class);
+            def.model = "hole_model".into();
+            def.scale = Fixed::from_int(2);
+            def.raw = Arc::new(sta_odf::resolve("hole.odf", &mut |_| Some(format!("classLabel = \"{class}\"\n{keys}"))).unwrap());
+            let db = sta_content::ContentDb::builder().unit(def).profile(profile).build().unwrap();
+            let key = db.key("hole").unwrap();
+            let mut app = model_app(db, &["hole_model"], view(0, vec![], vec![]));
+            let w = app.world_mut();
+            w.spawn((SimEntity(EntityId(1)), NeedsModel(key), TeamColour(Color::WHITE)));
+            w.run_system_once(attach_models).unwrap();
+            let mut nodes = w.query::<(&Name, &Transform)>();
+            let (_, pose) = nodes.iter(w).find(|(name, _)| name.as_str() == "hole_model").unwrap();
+            pose.translation.x / 3.0
+        };
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(drawn_at(profile, "blackhole_obj", "scaleSize = 1.5\n"), 3.0, "{profile:?}");
+        }
+        assert_eq!(drawn_at(Profile::Sta1Classic, "blackhole_obj", "scaleSize = 1.5\n"), 2.0, "Armada I: not traced");
+        assert_eq!(drawn_at(Profile::Sta2Classic, "blackhole_obj", ""), 2.0, "no key");
+        assert_eq!(drawn_at(Profile::Sta2Classic, "blackhole_obj", "scaleSize = 0\n"), 2.0, "no size");
+        assert_eq!(drawn_at(Profile::Sta2Classic, "planet_obj", "scaleSize = 1.5\n"), 2.0, "another class");
+    }
+
+    /// A station first seen during construction keeps the same root when
+    /// finished. Its overlay should then match one seen complete at load.
+    #[test]
+    fn an_overlay_waits_for_completion_without_reloading_the_hull() {
+        use bevy::ecs::system::RunSystemOnce;
+        use crate::render::construction::{ConstructionDecor, sync_reveal};
+
+        let mut def = sta_content::UnitDef::new("dock", "station");
+        def.model = "base".into();
+        def.overlay_model = Some("traffic".into());
+        def.scale = Fixed::from_int(2);
+        let db = sta_content::ContentDb::builder().unit(def).build().unwrap();
+        let key = db.key("dock").unwrap();
+        let mut dock = unit(1, 1, 100, UnitFlags::default());
+        dock.def = key;
+        dock.progress = Some(Fixed::ONE / Fixed::from_int(2));
+        let mut initial = view(0, vec![dock], vec![]);
+        let mut app = model_app(db, &["base", "traffic"], initial.clone());
         let w = app.world_mut();
         let root = w.spawn((SimEntity(EntityId(1)), NeedsModel(key), TeamColour(Color::WHITE))).id();
         w.run_system_once(attach_models).unwrap();

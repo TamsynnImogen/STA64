@@ -1,0 +1,6 @@
+file = "ART_CFG.h"
+entry = "ST3D_CHUNK_DENSITY"
+status = "partial"
+note = "Hull pieces flying off a removed craft. Read and used, but the rule of this entry was not checked."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

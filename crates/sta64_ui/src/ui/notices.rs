@@ -8,6 +8,7 @@
 //! - **The chat log** keeps notices and chat lines ([`ChatMsg`]). The lines down the
 //!   left show for [`CHAT_SECS`] each; the log keeps [`LOG_MAX`] for a screen that
 //!   wants the history.
+//! - During a match neither shows: the player sees chat and the game's own lines alone ([`feed`]).
 //! - **Tooltips**: put a [`Tooltip`] on any node. The short text shows after
 //!   [`TIP_SHORT_SECS`] of rest, the verbose one (if any) after [`TIP_VERBOSE_SECS`]
 //!   (Refit's `s_tooltipDelay` and `s_verboseTooltipDelay`, `ui/HUD.md`, "The tooltips
@@ -19,6 +20,9 @@
 
 // Tooltips and chat are for the HUD and net packages; the binary only sends notices for now.
 #![expect(dead_code, reason = "module-wide for now: this module has items no non-test code uses yet; they are to be removed or given their own expect, item by item")]
+
+pub(crate) mod feed;
+mod rules;
 
 use std::collections::VecDeque;
 
@@ -39,7 +43,7 @@ use crate::sim_link::{ContentRes, EventShown, SimLink, SimMsg};
 use crate::shared::i18n::{tr, trf};
 use crate::ui::profile::ProfileSync;
 
-use crate::shared::notices::{Notice, Severity};
+use crate::shared::notices::{LineOf, Notice, Severity};
 
 /// Seconds a notice shows, fade included.
 pub const NOTICE_SECS: f32 = 5.0;
@@ -52,6 +56,9 @@ pub const NOTICE_MAX: usize = 4;
 /// (`map::HUD_TEXT_WIDTH_PCT`) at the top left. HUD.md puts event text in the middle
 /// of the screen and chat down the left, so nothing of ours takes the left column.
 pub const NOTICE_WIDTH_PCT: f32 = 30.0;
+/// Where notices stand outside a match: over the screens, their full-screen pictures and the Admiral's Log,
+/// which comes up as a match ends. In a match they stay under its menus, fades and bridge scenes.
+const FRONT_END_NOTICE_Z: i32 = super::admirals_log::LOG_Z + 15;
 /// Seconds a chat line shows on the left.
 pub const CHAT_SECS: f32 = 12.0;
 /// Chat lines on screen at once.
@@ -72,6 +79,8 @@ pub fn notice_span(screen_w: f32) -> (f32, f32) {
 /// A chat line from a player (the net lane sends these).
 #[derive(Message, Debug, Clone, PartialEq)]
 pub struct ChatMsg {
+    /// Whose line it is.
+    pub seat: PlayerId,
     pub from: String,
     pub text: String,
 }
@@ -215,8 +224,8 @@ impl Tooltip {
         let shown = rest >= delays.short;
         match &self.stock {
             Some(StockTip::Build(p)) if shown => Some(if verbose { build_verbose(p, look) } else { build_short(p, look) }),
-            Some(StockTip::Special { hotkey, requirements }) if shown => {
-                let more = verbose.then_some((self.verbose.as_deref(), requirements.as_slice()));
+            Some(StockTip::Special { hotkey, requirements, cost }) if shown => {
+                let more = verbose.then_some((self.verbose.as_deref(), requirements.as_slice(), cost.as_slice()));
                 Some(special(&self.short, hotkey.as_deref(), more, look))
             }
             Some(StockTip::TwoNumbers(first, second)) if shown => {
@@ -285,22 +294,36 @@ pub fn notice_for(ev: &SimEvent, me: PlayerId, unit: impl Fn(sta_sim::EntityId) 
             let (owner, name) = unit(*id)?;
             (owner == me).then(|| Notice::new(Severity::Good, trf("{0} complete", &[&name])))?
         }
-        SimEvent::PlayerEliminated { player } => {
-            if *player == me {
-                Notice::new(Severity::Bad, tr("You have been eliminated"))
-            } else {
-                Notice::new(Severity::Info, trf("Player {0} eliminated", &[&player.0]))
-            }
-        }
+        SimEvent::PlayerEliminated { player } => eliminated_notice(*player, me),
         _ => return None,
     })
 }
 
-fn name_of(db: Option<&ContentRes>, u: &UnitView) -> String {
-    // The ODF's own `unitName` caption (what the HUD's mouseover strip shows), the ODF name
-    // only when it authors none.
+/// Where the notices take a unit's name from.
+#[derive(bevy::ecs::system::SystemParam)]
+struct Names<'w> {
+    db: Option<Res<'w, ContentRes>>,
+    given: Option<Res<'w, crate::shared::instance_names::InstanceNames>>,
+    strings: Option<Res<'w, crate::shared::i18n::Strings>>,
+}
+
+impl Names<'_> {
+    /// The name of `u`, a unit of `view`.
+    fn of(&self, view: &sta_sim::WorldView, u: &UnitView) -> String {
+        let texts = self.strings.as_deref().map(|s| s.game_table()).unwrap_or_default();
+        name_of(self.db.as_deref(), view, self.given.as_deref(), &texts, u)
+    }
+}
+
+/// The name a script or the map gave the unit, else its class's `unitName` in the installed language (what the HUD's
+/// mouseover strip shows), else the ODF name.
+fn name_of(db: Option<&ContentRes>, view: &sta_sim::WorldView, given: Option<&crate::shared::instance_names::InstanceNames>, texts: &sta_content::strings::StringTable, u: &UnitView) -> String {
+    use crate::shared::craft_names;
+    if let Some(name) = craft_names::given(view, u.id).or_else(|| given.and_then(|names| names.get(u.id))) {
+        return name.to_owned();
+    }
     db.and_then(|d| {
-        let caption = d.0.unit(u.def).and_then(crate::shared::craft_names::unit_name);
+        let caption = d.0.unit(u.def).filter(|def| craft_names::unit_name(def).is_some()).map(|def| craft_names::localized(def, texts, ""));
         caption.or_else(|| d.0.name(u.def)).map(str::to_owned)
     })
     .unwrap_or_else(|| tr("Unit"))
@@ -309,9 +332,10 @@ fn name_of(db: Option<&ContentRes>, u: &UnitView) -> String {
 fn events_to_notices(
     mut events: MessageReader<SimMsg>,
     link: Option<Res<SimLink>>,
-    db: Option<Res<ContentRes>>,
+    names: Names,
     cine: Option<Res<crate::shared::run::CineractiveState>>,
-    strings: Option<Res<crate::shared::i18n::Strings>>,
+    mission: Option<Res<crate::shared::mission_run::MissionRun>>,
+    told: Res<StrandedSeats>,
     mut out: MessageWriter<Notice>,
 ) {
     // A cineractive shows no log: what the script does during it (replacing the
@@ -323,11 +347,22 @@ fn events_to_notices(
     };
     let lookup = |id| {
         // A unit that just died is only in the view before; one just built, only in this.
-        let u = link.prev().unit(id).or_else(|| link.curr().unit(id))?;
-        Some((u.owner, name_of(db.as_deref(), u)))
+        let (view, u) = [link.prev(), link.curr()].into_iter().find_map(|view| Some((view, view.unit(id)?)))?;
+        Some((u.owner, names.of(view, u)))
     };
+    let me = link.player();
+    let mut blocked = Vec::new();
     for m in events.read() {
-        let me = link.player();
+        match m.0 {
+            // A mission's sides fall silently: its script says what the player is to know (the original has no such
+            // line there). Nor is a player told twice that a seat is out.
+            SimEvent::PlayerEliminated { player } if mission.is_some() || told.0.contains(&player) => continue,
+            SimEvent::OrderFellShort { id } => {
+                blocked.push(id);
+                continue;
+            }
+            _ => {}
+        }
         let objective_notice = match m.0 {
             SimEvent::DefendedPlanetLost { owner } if owner == me =>
                 Some((Severity::Bad, "EVENTS_FAILED_DEFEND_PLANET", "You have failed to defend your planet.")),
@@ -350,12 +385,134 @@ fn events_to_notices(
             _ => None,
         };
         if let Some((severity, key, fallback)) = objective_notice {
-            let text = strings.as_deref().map(|table| table.game_text(key))
+            let text = names.strings.as_deref().map(|table| table.game_text(key))
                 .filter(|text| *text != key).unwrap_or(fallback);
-            out.write(Notice::new(severity, text));
+            out.write(Notice::new(severity, text).in_match(LineOf::Game));
+        } else if let SimEvent::PlayerEliminated { player } = m.0 {
+            let notice = eliminated_notice(player, me);
+            // The player's own is a title in the original, not a line.
+            let line = player != me && names.db.as_deref().is_some_and(|db| rules::tells_who_is_out(db.0.profile(), has_objectives(&link)));
+            out.write(if line { notice.in_match(LineOf::Game) } else { notice });
         } else if let Some(n) = notice_for(&m.0, me, lookup) {
             out.write(n);
         }
+    }
+    let own: Vec<String> = blocked.into_iter().filter_map(lookup).filter(|(owner, _)| *owner == me).map(|(_, name)| name).collect();
+    if let Some(n) = no_way_notice(&own) {
+        out.write(n);
+    }
+}
+
+/// The notice for the player's own ships of these names whose orders cannot be served any further
+/// ([`SimEvent::OrderFellShort`]), one for all of a frame. STA64's own, in every look: whether the originals say
+/// anything is not measured.
+fn no_way_notice(ships: &[String]) -> Option<Notice> {
+    Some(match ships {
+        [] => return None,
+        [one] => Notice::new(Severity::Warn, trf("{0} cannot reach its goal", &[one])),
+        many => Notice::new(Severity::Warn, trf("{0} ships cannot reach their goal", &[&many.len()])),
+    })
+}
+
+/// The seats the player was told are out because nothing but derelicts is left to them ([`stranded_seats`]).
+#[derive(Resource, Default, Debug)]
+struct StrandedSeats(std::collections::BTreeSet<PlayerId>);
+
+/// Whether a seat left with derelicts alone is called eliminated while others still fight, and no longer once one of
+/// its ships is crewed again.
+fn announces_stranded_seats(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        // Read from the executable, static.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // Armada I ends a match by its own test; in Native a derelict keeps its seat in the match.
+        Profile::Sta1Classic | Profile::Native => false,
+    }
+}
+
+/// The seats still in the match as (those that own derelicts alone, those with a ship or station that counts), by
+/// the units' real owners.
+fn stranded_seats(db: &sta_content::ContentDb, view: &sta_sim::WorldView) -> (Vec<PlayerId>, Vec<PlayerId>) {
+    use sta_sim::world::EntityKind;
+    let (mut stranded, mut in_play) = (Vec::new(), Vec::new());
+    for seat in view.players.iter().filter(|p| !p.eliminated) {
+        let mut own = view.units.iter()
+            .filter(|u| view.real_owner(u.id) == Some(seat.id))
+            .filter(|u| db.unit(u.def).is_some_and(|d| {
+                matches!(EntityKind::of_def(d), EntityKind::Craft | EntityKind::Station) && !d.fleet_policy.excluded_from_victory
+            }))
+            .peekable();
+        if own.peek().is_none() {
+            continue;
+        }
+        if own.all(|u| view.target_tests.is_derelict(u.id)) {
+            stranded.push(seat.id);
+        } else {
+            in_play.push(seat.id);
+        }
+    }
+    (stranded, in_play)
+}
+
+/// Tell the player which seats are out for having derelicts alone, and take it back when one is in play again.
+/// Skirmish matches only, and none about flags or planets to defend, which have a rule of their own. No line in a match
+/// ([`Notice::in_match`]): in the original a player who is out sees a title, which goes again without a word, and the
+/// others are told nothing (read from the executable, static).
+fn stranded_notices(
+    link: Option<Res<SimLink>>,
+    db: Option<Res<ContentRes>>,
+    mission: Option<Res<crate::shared::mission_run::MissionRun>>,
+    scene: Option<Res<crate::shared::run::CineractiveState>>,
+    mut looked: Local<Option<(u64, sta_sim::Tick)>>,
+    mut told: ResMut<StrandedSeats>,
+    mut out: MessageWriter<Notice>,
+) {
+    let (Some(link), Some(db), None) = (link, db, mission) else {
+        told.0.clear();
+        *looked = None;
+        return;
+    };
+    let view = link.curr();
+    if crate::shared::run::cutscene_running(scene) || !announces_stranded_seats(db.0.profile()) || *looked == Some((link.game(), view.tick)) {
+        return;
+    }
+    if looked.is_some_and(|(game, _)| game != link.game()) {
+        told.0.clear();
+    }
+    *looked = Some((link.game(), view.tick));
+    // The usual case, without the count below.
+    if view.target_tests.derelicts.is_empty() && told.0.is_empty() || has_objectives(&link) {
+        return;
+    }
+    let me = link.player();
+    let (stranded, in_play) = stranded_seats(&db.0, view);
+    for player in &in_play {
+        if told.0.remove(player) {
+            out.write(if *player == me {
+                Notice::new(Severity::Good, tr("You are back in the match"))
+            } else {
+                Notice::new(Severity::Info, trf("Player {0} is back in the match", &[&player.0]))
+            });
+        }
+    }
+    // With no seat in play the match has no last seat; what the original shows then is not known.
+    for &player in stranded.iter().filter(|_| !in_play.is_empty()) {
+        if told.0.insert(player) {
+            out.write(eliminated_notice(player, me));
+        }
+    }
+}
+
+/// Whether the match is about flags or planets to defend. A flag goes in the tick that its owner does.
+fn has_objectives(link: &SimLink) -> bool {
+    [link.prev(), link.curr()].iter().any(|view| !view.match_flags.is_empty() || !view.defended_planets.is_empty())
+}
+
+fn eliminated_notice(player: PlayerId, me: PlayerId) -> Notice {
+    if player == me {
+        Notice::new(Severity::Bad, tr("You have been eliminated"))
+    } else {
+        Notice::new(Severity::Info, trf("Player {0} eliminated", &[&player.0]))
     }
 }
 
@@ -363,7 +520,7 @@ fn events_to_notices(
 fn event_texts(mut shown: MessageReader<EventShown>, strings: Option<Res<crate::shared::i18n::Strings>>, mut out: MessageWriter<Notice>) {
     for EventShown { show, .. } in shown.read() {
         if let Some(label) = &show.text {
-            out.write(Notice::new(Severity::Info, strings.as_deref().map_or(label.as_str(), |table| table.game_text(label))));
+            out.write(Notice::new(Severity::Info, strings.as_deref().map_or(label.as_str(), |table| table.game_text(label))).in_match(LineOf::Game));
         }
     }
 }
@@ -371,9 +528,8 @@ fn event_texts(mut shown: MessageReader<EventShown>, strings: Option<Res<crate::
 /// The notice for a move order that names craft whose engines are offline, if it does (#1031, point 2): one
 /// notice per order, naming the craft when it is one and counting them otherwise.
 ///
-/// STA64's own hint, not the original's: the original's reaction to such an order was not measured (it accepts
-/// and keeps the order, and says nothing the notes record). It is shown in STA64's own HUD only
-/// ([`engines_offline_hint`]).
+/// STA64's own hint, not the original's: the Armada II family shows the refusal cursor and has the computer speak
+/// (`sta_sim::context::move_refused`). It is shown in STA64's own HUD only ([`engines_offline_hint`]).
 pub fn engines_offline_notice(view: &sta_sim::WorldView, units: &[sta_sim::EntityId], name: impl Fn(&UnitView) -> String) -> Option<Notice> {
     let off: Vec<&UnitView> = units
         .iter()
@@ -387,15 +543,14 @@ pub fn engines_offline_notice(view: &sta_sim::WorldView, units: &[sta_sim::Entit
     })
 }
 
-/// A move order given to a craft whose engines are offline raises the hint once, in STA64's own HUD only. The
-/// stock HUD mode (every [`UiProfile`](super::profile::UiProfile) but the own one) adds nothing: what the
-/// original shows for such an order is not measured, and the stock look never carries STA64's additions
-/// (ADR 0008). The hint reads the unit's state from the view and does not depend on the sim's
+/// A move order given to a craft whose engines are offline, or refused for that, raises the hint once, in STA64's own HUD only. The
+/// stock HUD mode (every [`UiProfile`](super::profile::UiProfile) but the own one) adds nothing: the
+/// stock look never carries STA64's additions (ADR 0008). The hint reads the unit's state from the view and does not depend on the sim's
 /// `engines_off_drift` switch: with it off the craft stops where it is, and its engines are as offline.
 fn engines_offline_hint(
     mut issued: MessageReader<crate::sim_link::OrderIssued>,
     link: Option<Res<SimLink>>,
-    db: Option<Res<ContentRes>>,
+    names: Names,
     profile: Option<Res<crate::shared::ui_profile::UiProfile>>,
     cine: Option<Res<crate::shared::run::CineractiveState>>,
     mut out: MessageWriter<Notice>,
@@ -406,10 +561,10 @@ fn engines_offline_hint(
         return;
     };
     for order in issued.read() {
-        if order.kind != crate::sim_link::OrderKind::Move {
+        if !matches!(order.kind, crate::sim_link::OrderKind::Move | crate::sim_link::OrderKind::Refused) {
             continue;
         }
-        if let Some(n) = engines_offline_notice(link.curr(), &order.units, |u| name_of(db.as_deref(), u)) {
+        if let Some(n) = engines_offline_notice(link.curr(), &order.units, |u| names.of(link.curr(), u)) {
             out.write(n);
         }
     }
@@ -436,26 +591,36 @@ pub fn owner_changes(known: &mut std::collections::BTreeMap<sta_sim::EntityId, P
 
 /// SIM-46: a unit that changes hands (a capture by boarding, a script's team swap) is
 /// reported when it was the player's or becomes the player's. The sim sends no event for it;
-/// the owners are compared between frames. During a cutscene the owners are followed silently.
+/// the owners are compared between frames of one game. During a cutscene the owners are followed silently, and a
+/// unit that goes to nobody (a planet whose people died out) is no other player's gain.
 fn ownership_notices(
     link: Option<Res<SimLink>>,
-    db: Option<Res<ContentRes>>,
+    names: Names,
     cine: Option<Res<crate::shared::run::CineractiveState>>,
     mut known: Local<std::collections::BTreeMap<sta_sim::EntityId, PlayerId>>,
+    mut game: Local<Option<u64>>,
     mut out: MessageWriter<Notice>,
 ) {
     let Some(link) = link else {
         known.clear();
         return;
     };
+    // A loaded save or a restart counts its units anew.
+    if *game != Some(link.game()) {
+        *game = Some(link.game());
+        known.clear();
+    }
     let me = link.player();
     let changes = owner_changes(&mut known, &link.curr().units, me);
     if crate::shared::run::cutscene_running(cine) {
         return;
     }
-    for (id, from, _) in changes {
+    for (id, from, to) in changes {
+        if from == me && !to.is_player() {
+            continue;
+        }
         let Some(u) = link.curr().unit(id) else { continue };
-        let name = name_of(db.as_deref(), u);
+        let name = names.of(link.curr(), u);
         out.write(if from == me {
             Notice::new(Severity::Bad, trf("{0} lost to another player", &[&name]))
         } else {
@@ -523,6 +688,7 @@ fn spawn_roots(mut commands: Commands, theme: Res<Theme>) {
     commands.spawn((
         NoticeRoot,
         Pickable::IGNORE,
+        GlobalZIndex(0),
         Node {
             position_type: PositionType::Absolute,
             top: Val::Px(theme.pad * 4.0),
@@ -613,11 +779,17 @@ fn tip_cfg_colours(
     theme: Res<Theme>,
     hud: Option<Res<super::hud::HudConfig>>,
     profile: Option<Res<crate::shared::ui_profile::UiProfile>>,
+    fonts: Option<Res<crate::render::sprite_font::SpriteFonts>>,
+    canvas: Option<Res<crate::render::stock_font::StockTextCanvas>>,
     mut tips: Query<&mut BackgroundColor, With<TipBox>>,
     mut texts: Query<&mut SpriteText, With<TipText>>,
 ) {
-    let stock = profile.is_some_and(|p| p.is_stock());
+    let stock = profile.as_ref().is_some_and(|p| p.is_stock());
     let (background, text) = tip_colours(hud.as_deref().and_then(|h| h.gui.as_ref()), stock, &theme);
+    // Only the stock box is see-through; STA64's plain one keeps the layout's colour.
+    let stock_box = crate::render::sprite_font::stock_tip(profile.as_deref(), fonts.as_deref(), canvas.as_deref());
+    let rule = fonts.as_deref().and_then(|f| f.rule).filter(|_| stock_box);
+    let background = rule.and_then(super::stock_tooltip::fill_alpha).map_or(background, |alpha| background.with_alpha(alpha));
     for mut b in &mut tips {
         if b.0 != background {
             b.0 = background;
@@ -628,6 +800,12 @@ fn tip_cfg_colours(
             t.color = text;
         }
     }
+}
+
+/// Notices stand over everything of the front end, and at their usual place in a match.
+fn raise_outside_a_match(state: Option<Res<State<crate::app::AppState>>>, mut root: Single<&mut GlobalZIndex, With<NoticeRoot>>) {
+    let in_game = state.is_none_or(|s| *s.get() == crate::app::AppState::InGame);
+    root.set_if_neq(GlobalZIndex(if in_game { 0 } else { FRONT_END_NOTICE_Z }));
 }
 
 fn draw_notices(
@@ -645,6 +823,8 @@ fn draw_notices(
         }
         for (i, a) in notices.active.iter().enumerate() {
             commands.entity(root).with_child((
+                // What lies under a notice still takes the clicks (children do not inherit the root's mark).
+                Pickable::IGNORE,
                 Node { padding: UiRect::axes(Val::Px(theme.pad), Val::Px(2.0)), max_width: Val::Percent(NOTICE_WIDTH_PCT), ..default() },
                 BackgroundColor(theme.panel.with_alpha(0.6)),
                 // Notices are the title role of the stock font rule (read from the executable, static); their
@@ -681,7 +861,7 @@ fn draw_chat(
             None => l.text.clone(),
         };
         let c = if l.from.is_some() { theme.accent2 } else { colour(&theme, l.severity) };
-        commands.entity(root).with_child(text(&theme, s, theme.small_size, c));
+        commands.entity(root).with_child((StockRoleMark::new(StockRole::Default), text(&theme, s, theme.small_size, c)));
     }
 }
 
@@ -697,13 +877,28 @@ fn on_out(ev: On<PointerLeave>, mut hover: ResMut<TipHover>) {
     }
 }
 
-/// The unit under the pointer, for the tooltip box when no interface element has one: what its tooltip
+/// What of the map the pointer rests on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TipTarget {
+    Unit(sta_sim::EntityId),
+    /// A nebula, by the entity that draws it.
+    Nebula(Entity),
+}
+
+impl From<sta_sim::EntityId> for TipTarget {
+    fn from(id: sta_sim::EntityId) -> Self {
+        Self::Unit(id)
+    }
+}
+
+/// The unit or nebula under the pointer, for the tooltip box when no interface element has one: what its tooltip
 /// is made of and how long the pointer has rested on it. Under the Armada II stock look it composes
 /// the original's short and verbose texts ([`tooltip_text`](super::hud::stock::tooltip_text)) and
-/// follows the stock delays; every other look shows the name the selection card uses, at once.
+/// follows the stock delays; every other look shows the name the selection card uses, at once (the Fleet
+/// Operations hooks build this text themselves; it is not read).
 #[derive(Resource, Default, Debug, Clone, PartialEq)]
 pub struct UnitTip {
-    pub target: Option<sta_sim::EntityId>,
+    pub target: Option<TipTarget>,
     /// The plain look's one line (STA64's own choice of name).
     pub plain: String,
     /// What the stock look composes from.
@@ -716,7 +911,7 @@ pub struct UnitTip {
 
 impl UnitTip {
     /// One step of the hover clock: a new target (or none) restarts it, the same target adds `dt`.
-    pub fn step(&mut self, next: Option<(sta_sim::EntityId, String, super::hud::stock::tooltip_text::WorldTipParts)>, dt: f32) {
+    pub fn step(&mut self, next: Option<(TipTarget, String, super::hud::stock::tooltip_text::WorldTipParts)>, dt: f32) {
         match next {
             Some((id, plain, parts)) if self.target == Some(id) => {
                 self.rest += dt.max(0.0);
@@ -740,9 +935,14 @@ impl UnitTip {
     /// verbose text from the verbose delay; else the plain name, at once.
     pub fn text(&self, stock: bool, delays: &TipDelays, look: super::hud::stock::tooltip_text::Lookup) -> Option<String> {
         use super::hud::stock::tooltip_text::{world_short, world_verbose};
-        self.target?;
+        let target = self.target?;
         if !stock {
-            return Some(self.plain.clone()).filter(|t| !t.is_empty());
+            // A nebula has no name of its own: its text is the short one.
+            let plain = match target {
+                TipTarget::Unit(_) => self.plain.clone(),
+                TipTarget::Nebula(_) => world_short(&self.parts, look),
+            };
+            return Some(plain).filter(|t| !t.is_empty());
         }
         let text = if self.rest >= delays.verbose {
             world_verbose(&self.parts, look)
@@ -761,9 +961,10 @@ impl UnitTip {
 fn world_parts(feed: &crate::ui::hud::model::HudFeed, u: &UnitView) -> super::hud::stock::tooltip_text::WorldTipParts {
     use crate::shared::craft_names;
     let def = feed.content.as_deref().and_then(|c| c.unit(u.def));
-    let key = |k: &str| def.and_then(|d| d.raw.str(k)).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
+    let key = |k: &str| def.and_then(|d| d.raw.quoted(k)).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
     super::hud::stock::tooltip_text::WorldTipParts {
         craft: true,
+        short_tooltip: feed.content.as_deref().is_some_and(|c| super::hud::stock::tooltip_text::craft_short_takes_tooltip(c.profile())),
         name: feed.given_name(u).map(str::to_owned).or_else(|| def.and_then(|d| craft_names::pool_name(d, feed.view.craft_name(u.id)))),
         class_name: def.map_or_else(String::new, |d| craft_names::unit_name(d).unwrap_or(&d.class.0).to_owned()),
         tooltip: key("tooltip"),
@@ -771,17 +972,21 @@ fn world_parts(feed: &crate::ui::hud::model::HudFeed, u: &UnitView) -> super::hu
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn unit_tip(
     hover: Option<Res<crate::shared::selection::HoveredUnit>>,
+    nebula: Option<Res<crate::shared::selection::HoveredNebula>>,
+    nebulae: Query<&crate::render::stock::nebula::NebulaPick>,
     feed: Option<Res<crate::ui::hud::model::HudFeed>>,
     time: Option<Res<Time<Real>>>,
     mut tip: ResMut<UnitTip>,
     menu: Option<Res<crate::shared::run::InGameMenu>>,
+    window: Option<Res<crate::shared::run::MissionWindow>>,
     saves: Option<Res<super::save_menu::SaveScreen>>,
 ) {
     // The map pick can stay on the last craft while a menu owns the pointer.
     // Forget that hover (including its verbose delay), not the menu's own tips.
-    if !crate::shared::run::menu_closed(menu) || saves.is_some_and(|screen| screen.open) {
+    if !crate::shared::run::menu_closed(menu, window) || saves.is_some_and(|screen| screen.open) {
         if tip.target.is_some() {
             tip.step(None, 0.0);
         }
@@ -794,7 +999,19 @@ fn unit_tip(
         let shown = u.flags.contains(sta_sim::view::UnitFlags::SELECTABLE)
             && !u.flags.contains(sta_sim::view::UnitFlags::DYING)
             && feed.view.visible_to(feed.player).iter().any(|v| v.id == id);
-        shown.then(|| (id, feed.name(u), world_parts(&feed, u)))
+        shown.then(|| (TipTarget::Unit(id), feed.name(u), world_parts(&feed, u)))
+    }).or_else(|| {
+        let entity = nebula?.0?;
+        let n = nebulae.get(entity).ok()?;
+        let parts = super::hud::stock::tooltip_text::WorldTipParts {
+            craft: false,
+            short_tooltip: false,
+            name: None,
+            class_name: n.class_name.clone(),
+            tooltip: n.tooltip.clone(),
+            verbose: n.verbose.clone(),
+        };
+        Some((TipTarget::Nebula(entity), String::new(), parts))
     });
     let dt = time.map_or(0.0, |t| t.delta_secs());
     if next.is_some() || tip.target.is_some() {
@@ -877,6 +1094,7 @@ fn draw_tip(
                         let bindings = bindings.as_deref()?;
                         match map_stop.as_deref().filter(|stop| a == crate::shared::keys::Action::Stop && stop.give_stop(bindings)) {
                             Some(stop) => stop.plain_key(),
+                            None if a == crate::shared::keys::Action::Stop => bindings.own_stop_keys().first().copied(),
                             None => bindings.keys(a).first().copied(),
                         }
                     }).and_then(key_char);
@@ -1026,7 +1244,9 @@ impl Plugin for NoticePlugin {
             .add_message::<EventShown>()
             .add_message::<ChatMsg>()
             .init_resource::<Notices>()
+            .init_resource::<StrandedSeats>()
             .init_resource::<ChatLog>()
+            .init_resource::<feed::Feed>()
             .init_resource::<TipHover>()
             .init_resource::<UnitTip>()
             .init_resource::<TipDelays>()
@@ -1037,8 +1257,10 @@ impl Plugin for NoticePlugin {
             .init_resource::<TipFrameText>()
             .add_observer(on_over)
             .add_observer(on_out)
-            .add_systems(Startup, (spawn_roots, super::tooltip_frame::spawn_root))
-            .add_systems(Update, ((events_to_notices.after(crate::ui::presentation::consume), engines_offline_hint, event_texts, collect).chain().in_set(crate::app::UiStep::Notices), age, retheme, tip_cfg_colours, load_tip_delays, unit_tip, (draw_notices, draw_chat, draw_tip), stock_tip_box, super::tooltip_frame::draw_frame).chain().in_set(GameSet::Ui).after(ProfileSync))
+            .add_systems(Startup, (spawn_roots, feed::spawn_root, super::tooltip_frame::spawn_root))
+            .add_systems(OnEnter(crate::app::AppState::Loading), feed::clear)
+            .add_systems(Update, (feed::load, feed::advance, feed::collect, feed::draw).chain().in_set(GameSet::Ui).after(collect))
+            .add_systems(Update, ((stranded_notices.after(crate::ui::presentation::consume), events_to_notices, ownership_notices, engines_offline_hint, event_texts, collect).chain().in_set(crate::app::UiStep::Notices), age, retheme, tip_cfg_colours, load_tip_delays, unit_tip, (raise_outside_a_match, draw_notices, draw_chat, draw_tip), stock_tip_box, super::tooltip_frame::draw_frame).chain().in_set(GameSet::Ui).after(ProfileSync))
             .add_systems(PostUpdate, position_tip.after(bevy::ui::UiSystems::Layout).before(bevy::ui::UiSystems::PostLayout));
     }
 }
@@ -1081,7 +1303,7 @@ mod tests {
 
     /// A hovered unit whose plain tooltip line is `name`.
     fn unit_tip_named(name: &str) -> UnitTip {
-        UnitTip { target: Some(sta_sim::EntityId(1)), plain: name.to_owned(), ..default() }
+        UnitTip { target: Some(sta_sim::EntityId(1).into()), plain: name.to_owned(), ..default() }
     }
 
     fn texts(app: &mut App) -> Vec<String> {
@@ -1102,12 +1324,55 @@ mod tests {
     }
 
     #[test]
+    fn a_unit_that_changes_hands_shows_as_lost_or_captured() {
+        /// Units 1 (the player's) and 3 change hands at tick 3, and unit 5 (the player's) goes to nobody.
+        struct Swapped(ScriptedSource);
+        impl sta_sim::WorldSource for Swapped {
+            sta_sim::stateless_source!();
+            fn step(&mut self, commands: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
+                let mut out = self.0.step(commands);
+                out.view = self.view();
+                out
+            }
+            fn view(&self) -> std::sync::Arc<sta_sim::WorldView> {
+                let mut view = self.0.view();
+                if view.tick >= 3 {
+                    for u in &mut std::sync::Arc::make_mut(&mut view).units {
+                        u.owner = if u.id.0 == 5 { PlayerId::SCRIPT } else { PlayerId(3 - u.owner.0) };
+                    }
+                }
+                view
+            }
+        }
+        let timeline = "{ units: [
+            { id: 1, owner: 1, hull: 100, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] },
+            { id: 3, owner: 2, hull: 100, rails: [{ at: 0, pos: { x: 90, y: 0, z: 0 } }] },
+            { id: 5, owner: 1, hull: 100, rails: [{ at: 0, pos: { x: 180, y: 0, z: 0 } }] },
+        ] }";
+        let link = || {
+            let source = ScriptedSource::from_json5(timeline, &sta_content::ContentDb::builder().build().unwrap()).unwrap();
+            SimLink::new(Box::new(Swapped(source)), Box::new(LocalRouter::new()), PlayerId(1))
+        };
+        let mut app = rig();
+        app.insert_resource(link());
+        for _ in 0..10 {
+            app.update();
+        }
+        let lines: Vec<_> = app.world().resource::<ChatLog>().lines.iter().map(|line| line.text.clone()).collect();
+        assert_eq!(lines, ["Unit lost to another player", "Unit captured"], "once each");
+        // The next game starts with the owners of old.
+        app.insert_resource(link());
+        app.update();
+        assert_eq!(app.world().resource::<ChatLog>().lines.len(), 2, "the units of another game");
+    }
+
+    #[test]
     fn an_events_text_shows_as_a_notice() {
         use crate::sim_link::EventShow;
         let mut app = rig();
         for text in [Some("A made up warning"), None] {
             let show = EventShow { text: text.map(str::to_owned), marker: None };
-            app.world_mut().write_message(EventShown { at: sta_sim::Vec3::ZERO, show });
+            app.world_mut().write_message(EventShown { at: None, show });
         }
         app.update();
         let lines: Vec<_> = app.world().resource::<ChatLog>().lines.iter().map(|line| line.text.clone()).collect();
@@ -1158,8 +1423,146 @@ mod tests {
             progress: None,
         };
         let res = ContentRes(std::sync::Arc::new(db.clone()));
-        assert_eq!(name_of(Some(&res), &view("fx_captioned")), "Test Cruiser");
-        assert_eq!(name_of(Some(&res), &view("fx_plain")), "fx_plain");
+        let mut world = sta_sim::WorldView::default();
+        let texts = sta_content::strings::StringTable::parse("\"Test Cruiser\", \"Testkreuzer\"");
+        let none = Default::default();
+        assert_eq!(name_of(Some(&res), &world, None, &none, &view("fx_captioned")), "Test Cruiser");
+        assert_eq!(name_of(Some(&res), &world, None, &texts, &view("fx_captioned")), "Testkreuzer");
+        assert_eq!(name_of(Some(&res), &world, None, &none, &view("fx_plain")), "fx_plain");
+        // The map's name for this very ship, and before that the one a script gave it.
+        let mut given = crate::shared::instance_names::InstanceNames::default();
+        given.set_overrides(sta_sim::EntityId(1), Some("Endeavour"), None, None);
+        assert_eq!(name_of(Some(&res), &world, Some(&given), &texts, &view("fx_captioned")), "Endeavour");
+        world.attrs.names = vec![(sta_sim::EntityId(1), "Intrepid".into())];
+        assert_eq!(name_of(Some(&res), &world, Some(&given), &texts, &view("fx_captioned")), "Intrepid");
+    }
+
+    /// The lines the log holds after `event` was seen in a match, or in a mission.
+    fn told(event: SimEvent, mission: bool) -> Vec<String> {
+        let mut app = rig();
+        if mission {
+            app.insert_resource(crate::shared::mission_run::MissionRun {
+                campaign: "c".into(), mission: 0, began: true, outcome: None, close_at: None, leaving: false, errors_seen: 0, blocked: None,
+            });
+        }
+        app.world_mut().write_message(SimMsg(event));
+        app.update();
+        app.world().resource::<ChatLog>().lines.iter().map(|line| line.text.clone()).collect()
+    }
+
+    #[test]
+    fn a_missions_side_falls_without_a_notice() {
+        let out = SimEvent::PlayerEliminated { player: PlayerId(2) };
+        assert_eq!(told(out.clone(), false), ["Player 2 eliminated"]);
+        assert!(told(out, true).is_empty());
+    }
+
+    /// The player hears of an own ship that cannot get to its goal, not of another's; several are one notice.
+    #[test]
+    fn a_ship_that_cannot_reach_its_goal_is_reported_to_its_owner() {
+        let blocked = |id| SimEvent::OrderFellShort { id: sta_sim::EntityId(id) };
+        assert_eq!(told(blocked(1), false), ["Unit cannot reach its goal"]);
+        assert!(told(blocked(3), false).is_empty());
+        let mut app = rig();
+        for id in [1, 2, 3] {
+            app.world_mut().write_message(SimMsg(blocked(id)));
+        }
+        app.update();
+        let lines: Vec<_> = app.world().resource::<ChatLog>().lines.iter().map(|line| line.text.clone()).collect();
+        assert_eq!(lines, ["2 ships cannot reach their goal"]);
+        assert!(no_way_notice(&[]).is_none());
+    }
+
+    /// A world of three seats with a ship each, as units 1 to 3.
+    fn three_seats(db: &sta_content::ContentDb) -> sta_sim::WorldView {
+        let mut world = sta_sim::WorldView::default();
+        for seat in 1..=3u8 {
+            let mut u = sta_sim::world::Entity::new(
+                sta_sim::world::EntityKind::Craft,
+                db.key("ship").unwrap(),
+                PlayerId(seat),
+                sta_sim::Vec3::ZERO,
+                (sta_sim::Fixed::ZERO, sta_sim::Fixed::ONE),
+                sta_content::MoveStats::default(),
+            )
+            .view();
+            u.id = sta_sim::EntityId(seat.into());
+            world.units.push(u);
+            world.players.push(sta_sim::view::PlayerView {
+                id: PlayerId(seat), team: sta_sim::TeamId(seat), resources: Vec::new(), officers: [sta_sim::Fixed::ZERO; 2],
+                eliminated: false, relations: Vec::new(), crew: None,
+            });
+        }
+        world
+    }
+
+    #[test]
+    fn a_seat_with_derelicts_alone_is_out_until_a_ship_is_crewed_again() {
+        let db = sta_content::ContentDb::builder().unit(sta_content::UnitDef::new("ship", "craft")).build().unwrap();
+        let seats = |list: &[u8]| list.iter().map(|&p| PlayerId(p)).collect::<Vec<_>>();
+        let mut world = three_seats(&db);
+        assert_eq!(stranded_seats(&db, &world), (seats(&[]), seats(&[1, 2, 3])));
+        world.target_tests.derelicts = vec![sta_sim::EntityId(2)];
+        assert_eq!(stranded_seats(&db, &world), (seats(&[2]), seats(&[1, 3])));
+        // The ship another player only holds for a while counts for the one it was taken from.
+        world.units[0].owner = PlayerId(2);
+        world.real_owners = vec![(sta_sim::EntityId(1), PlayerId(1))];
+        assert_eq!(stranded_seats(&db, &world), (seats(&[2]), seats(&[1, 3])));
+        world.players[1].eliminated = true;
+        assert_eq!(stranded_seats(&db, &world), (seats(&[]), seats(&[1, 3])));
+    }
+
+    /// Serves a world the test changes between ticks.
+    struct Shared(std::sync::Arc<std::sync::Mutex<sta_sim::WorldView>>);
+
+    impl sta_sim::WorldSource for Shared {
+        sta_sim::stateless_source!();
+        fn step(&mut self, _: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
+            let mut world = self.0.lock().unwrap();
+            world.tick += 1;
+            sta_sim::TickOutput { view: std::sync::Arc::new(world.clone()), events: Vec::new() }
+        }
+
+        fn view(&self) -> std::sync::Arc<sta_sim::WorldView> {
+            std::sync::Arc::new(self.0.lock().unwrap().clone())
+        }
+    }
+
+    #[test]
+    fn the_armada_two_family_tells_who_is_stranded_and_takes_it_back() {
+        for profile in sta_content::Profile::ALL {
+            let db = sta_content::ContentDb::builder().profile(profile).unit(sta_content::UnitDef::new("ship", "craft")).build().unwrap();
+            let world = std::sync::Arc::new(std::sync::Mutex::new(three_seats(&db)));
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins)
+                .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 30.0)))
+                .add_plugins(SimLinkPlugin)
+                .insert_resource(ContentRes(std::sync::Arc::new(db)))
+                .insert_resource(SimLink::new(Box::new(Shared(world.clone())), Box::new(LocalRouter::new()), PlayerId(1)));
+            configure_sets(&mut app);
+            app.add_plugins(NoticePlugin);
+            let mut lines = |derelicts: &[u32]| -> Vec<String> {
+                world.lock().unwrap().target_tests.derelicts = derelicts.iter().map(|&id| sta_sim::EntityId(id)).collect();
+                for _ in 0..5 {
+                    app.update();
+                }
+                app.world_mut().resource_mut::<ChatLog>().lines.drain(..).map(|line| line.text).collect()
+            };
+            let family = profile.is_armada2();
+            let when = |line: &str| if family { vec![line.to_owned()] } else { Vec::new() };
+            assert!(lines(&[]).is_empty(), "{profile:?}");
+            assert_eq!(lines(&[2]), when("Player 2 eliminated"), "{profile:?}");
+            assert_eq!(lines(&[]), when("Player 2 is back in the match"), "{profile:?}");
+            // A match about flags has its own rule for who is out.
+            world.lock().unwrap().match_flags = vec![(PlayerId(1), sta_sim::EntityId(1))];
+            assert!(lines(&[2]).is_empty(), "{profile:?}");
+            assert!(lines(&[]).is_empty(), "{profile:?}");
+            world.lock().unwrap().match_flags.clear();
+            assert!(lines(&[]).is_empty(), "{profile:?}");
+            assert_eq!(lines(&[1]), when("You have been eliminated"), "{profile:?}");
+            // Nobody is in play any more: nothing is said or taken back.
+            assert!(lines(&[1, 2, 3]).is_empty(), "{profile:?}");
+        }
     }
 
     #[test]
@@ -1175,6 +1578,37 @@ mod tests {
         assert!(notice_for(&SimEvent::ShieldsDown { id, facing: 0 }, me, theirs).is_none());
         assert_eq!(notice_for(&SimEvent::ShieldsDown { id, facing: 0 }, me, mine).unwrap().severity, Severity::Warn);
         assert!(notice_for(&SimEvent::Spawned { id }, me, mine).is_none());
+    }
+
+    #[test]
+    fn no_part_of_a_notice_takes_a_click_from_what_lies_under_it() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).init_resource::<Theme>().init_resource::<Notices>()
+            .add_systems(Startup, spawn_roots).add_systems(Update, draw_notices);
+        app.world_mut().resource_mut::<Notices>().push(&Notice::new(Severity::Bad, "Progress could not be saved"));
+        app.update();
+        let root = app.world_mut().query_filtered::<Entity, With<NoticeRoot>>().single(app.world()).unwrap();
+        let (mut open, mut seen) = (vec![root], 0);
+        while let Some(e) = open.pop() {
+            seen += 1;
+            assert_eq!(app.world().get::<Pickable>(e), Some(&Pickable::IGNORE), "part {seen}");
+            open.extend(app.world().get::<Children>(e).into_iter().flatten().copied());
+        }
+        assert!(seen >= 3, "the root, the line's box and its text");
+    }
+
+    #[test]
+    fn notices_stand_over_the_front_end_and_the_log_and_keep_their_place_in_a_match() {
+        use crate::app::AppState;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin)).insert_state(AppState::FrontEnd)
+            .add_systems(Startup, spawn_roots).init_resource::<Theme>().add_systems(Update, raise_outside_a_match);
+        for (state, over) in [(AppState::FrontEnd, true), (AppState::InGame, false), (AppState::FrontEnd, true)] {
+            app.world_mut().resource_mut::<NextState<AppState>>().set(state);
+            app.update();
+            let z = app.world_mut().query_filtered::<&GlobalZIndex, With<NoticeRoot>>().single(app.world()).unwrap().0;
+            assert_eq!(z > crate::ui::admirals_log::LOG_Z, over, "{state:?}: {z}");
+        }
     }
 
     #[test]
@@ -1201,9 +1635,14 @@ mod tests {
     #[test]
     fn chat_lines_leave_the_screen_but_stay_in_the_log() {
         let mut app = rig();
-        app.world_mut().write_message(ChatMsg { from: "Ada".into(), text: "hello".into() });
+        app.world_mut().write_message(ChatMsg { seat: PlayerId(2), from: "Ada".into(), text: "hello".into() });
         app.update();
         assert_eq!(app.world().resource::<ChatLog>().recent().count(), 1);
+        // Chat is the default role of the stock font rule (read from the executable, static).
+        // The box's own lines: the match's feed holds the same words, and only one of the two is ever visible.
+        let lines: Vec<Entity> = app.world_mut().query_filtered::<&Children, With<ChatRoot>>().single(app.world()).unwrap().iter().collect();
+        let shown: Vec<_> = lines.iter().map(|e| (app.world().get::<SpriteText>(*e).unwrap().text.clone(), app.world().get::<StockRoleMark>(*e).unwrap().role)).collect();
+        assert_eq!(shown, [("Ada: hello".to_owned(), Some(StockRole::Default))]);
         for l in &mut app.world_mut().resource_mut::<ChatLog>().lines {
             l.age = CHAT_SECS;
         }
@@ -1446,7 +1885,7 @@ mod tests {
         app.update();
         let e = app.world_mut().spawn(Tooltip::new("").verbose("GUI_DETAILS")).id();
         *app.world_mut().resource_mut::<UnitTip>() = UnitTip {
-            target: Some(sta_sim::EntityId(1)),
+            target: Some(sta_sim::EntityId(1).into()),
             plain: "USS Test".into(),
             ..default()
         };
@@ -1474,6 +1913,7 @@ mod tests {
         let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&install), active_mod.as_deref()).unwrap();
         let (index, _) = sta_content::OdfIndex::build(&vfs);
         if index.load(&vfs, "stop.odf", 0).is_none() {
+            assert_eq!(sta_content::Profile::detect(&vfs), sta_content::Profile::Sta1Classic, "the installed stop command");
             sta_testkit::skip("no command files in this install (Armada I)");
             return;
         }
@@ -1512,7 +1952,7 @@ mod tests {
         app.add_plugins(NoticePlugin);
         app.update();
         app.world_mut().write_message(Notice::new(Severity::Warn, "Shields low"));
-        app.world_mut().write_message(ChatMsg { from: "Ada".into(), text: "Ready".into() });
+        app.world_mut().write_message(ChatMsg { seat: PlayerId(2), from: "Ada".into(), text: "Ready".into() });
         app.update();
         assert_eq!(app.world().resource::<Notices>().active.len(), 1);
         assert_eq!(app.world().resource::<ChatLog>().lines.len(), 2);

@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// Whether `t` is within the longest regular weapon range of `u`, or a node of such a weapon reaches it (Armada I).
+pub(super) fn guns_reach(db: &ContentDb, u: &Entity, t: &Entity) -> bool {
+    db.unit(u.def).and_then(|d| crate::movement::approach::attack_range(db, d)).is_some_and(|r| flat(u.pos, t.pos).1 <= r)
+        || super::fire_node::a_node_reaches(db, u, t, false) == Some(true)
+}
+
 impl Weapons {
     pub(super) fn guard_target(&self, id: EntityId) -> Option<EntityId> {
         self.guard_fire.binary_search_by_key(&id, |r| r.0).ok().map(|i| self.guard_fire[i].1)
@@ -31,10 +37,10 @@ impl Weapons {
     }
 
     /// Whether `u` is the fire target of `t`: its ordered target or the one it holds, within
-    /// its reach (Armada I).
+    /// its reach or that of one of its nodes (Armada I).
     pub(super) fn fires_at(&self, db: &ContentDb, t: &Entity, u: &Entity, alerts: &crate::alert::Alerts) -> bool {
         (self.attack.get(t.id) == Some(&u.id) || alerts.aim_of(t.id) == Some(u.id))
-            && db.unit(t.def).and_then(|d| crate::movement::approach::attack_range(db, d)).is_some_and(|r| flat(t.pos, u.pos).1 <= r)
+            && guns_reach(db, t, u)
     }
 
     /// The target a mount of `u` shoots at, if any: the ordered one when it
@@ -46,7 +52,7 @@ impl Weapons {
         u: &Entity,
         range: Fixed,
         arc: ArcGate,
-        // Whether a node of the mount can fire at the target (`fire_node`).
+        // Whether the weapon reaches the target, and a node of the mount can fire at it (`fire_node`).
         clear: &dyn Fn(&Entity) -> bool,
         lists: &mut crate::combat::target_lists::TargetLists<'a>,
         seen: Option<&[EntityId]>,
@@ -64,7 +70,8 @@ impl Weapons {
         // A craft fires its regular weapons at the target of its attack order whoever owns it or seems to,
         // without the `targetAllied...` keys (read from the executable, static; an own ship measured in stock
         // Armada II). A freighter has no such fire: its Mine attack keeps the keys.
-        let commanded = |t: &Entity| self.attack.get(u.id) == Some(&t.id) && db.unit(u.def).is_some_and(|d| !d.miner);
+        let freighter = db.unit(u.def).is_some_and(|d| d.miner);
+        let commanded = |t: &Entity| self.attack.get(u.id) == Some(&t.id) && !freighter;
         // SIM-73 `weapon_target_masks` (off by default): what this weapon may be fired at.
         let allowed = |t: &Entity| {
             masked.is_none_or(|w| {
@@ -95,7 +102,6 @@ impl Weapons {
                 && !self.screened(u.id, t.id)
                 && t.hull[1] > Fixed::ZERO
                 && !t.flags.contains(UnitFlags::DYING)
-                && in_fire_reach(db, u, t, range)
                 && arc.allows(u, t.pos)
                 && clear(t)
         };
@@ -110,8 +116,9 @@ impl Weapons {
                 return None;
             }
             // SIM-36: on Roots a weapon that cannot reach the ordered target
-            // fires at another enemy in range (measured; stock does not).
-            if hittable(t) || primary_only || !db.features().attack_opportunity_fire {
+            // fires at another enemy in range (measured; stock does not). A freighter on its Mine attack
+            // never does: its controller fires no regular weapon by itself (read from the executable, static).
+            if hittable(t) || primary_only || freighter || !db.features().attack_opportunity_fire {
                 return hittable(t).then_some(t);
             }
         }

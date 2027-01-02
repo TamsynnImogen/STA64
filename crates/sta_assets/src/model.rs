@@ -85,12 +85,16 @@ pub struct Mesh {
 impl Mesh {
     /// Mesh flag bit value 4: the diffuse texture's alpha marks lit-from-within texels on every group.
     pub const GLOWS: u32 = 4;
+    /// Mesh flag bit value 2: the mesh is drawn through the engine's bump path.
+    pub const BUMP: u32 = 2;
 }
 
 /// Texture maps a face group uses, by texture name (no extension).
 #[derive(Debug, Clone, Default)]
 pub struct Maps {
     pub diffuse: Option<String>,
+    /// The picture an assimilated craft shows in place of `diffuse`, where the file names one (SOD 1.92 and later).
+    pub alternate: Option<String>,
     /// Height map (SOD bump path): converted to a normal map.
     pub height: Option<String>,
     /// M3D bump map: a normal map or a height map, decided from its pixels.
@@ -145,16 +149,20 @@ impl Node {
     }
 }
 
+/// The blend of a table entry that blends by the picture's alpha and also drops the texels under half alpha. No name
+/// of the original: its `+` keeps it apart from any name a file can carry for the engine's own table.
+pub const BLEND_TESTED: &str = "alpha+test";
+
 /// The blend name for a pre-1.7 texture-material entry. The first two mode bytes are the
 /// source and destination blend factors (1 zero, 2 one, 5 source alpha, 6 inverse source
-/// alpha); the engine also alpha-tests unless both are "one" (read from the executable,
+/// alpha); the engine also alpha-tests at one half unless both are "one" (read from the executables,
 /// static; additive layering measured on the original). Stock files use (one, one),
 /// (one, zero) and (source alpha, inverse source alpha); any other pair takes the nearest.
 fn table_blend(entry: &a2fmt::sod::TextureMaterialDef) -> &'static str {
     match (entry.modes[0], entry.modes[1]) {
         (_, 1) => "alphathreshold",
         (_, 2) => "additive",
-        _ => "alpha",
+        _ => BLEND_TESTED,
     }
 }
 
@@ -197,21 +205,30 @@ impl Model {
         own + self.nodes[node].children.iter().map(|&c| self.face_count(c)).sum::<usize>()
     }
 
-    /// The nodes a craft's state switches, all hidden on a healthy one: the first node
+    /// The last node of that name in the file: the one the original games find for the nodes a craft's state
+    /// switches. `lights` and `damage` are looked up in the model's node list, which is searched newest first
+    /// (read from the executables, static); for `crew`, `borg` and the system nodes the games search from the
+    /// root, newest child first, which is the same node unless a model has two of the name (an accepted
+    /// difference, docs/DIFFERENCES.md).
+    fn last_named(&self, name: &str) -> Option<usize> {
+        self.nodes.iter().rposition(|n| n.name.eq_ignore_ascii_case(name))
+    }
+
+    /// The nodes a craft's state switches, all hidden on a healthy one: the last node
     /// named after each system (`shields`, `engines`, `target` for weapons, `sensors`,
     /// `life`) and `crew`. The group they usually sit in is [`Self::damage_group`].
     pub fn state_nodes(&self) -> Vec<usize> {
         if self.format == SourceFormat::Gltf { return Vec::new(); }
         ["shields", "engines", "target", "sensors", "life", "crew"]
             .iter()
-            .filter_map(|want| self.nodes.iter().position(|n| n.name.eq_ignore_ascii_case(want)))
+            .filter_map(|want| self.last_named(want))
             .collect()
     }
 
     /// The `crew` node: the parts under it show one by one as the craft loses crew.
     pub fn crew_node(&self) -> Option<usize> {
         if self.format == SourceFormat::Gltf { return None; }
-        self.nodes.iter().position(|n| n.name.eq_ignore_ascii_case("crew"))
+        self.last_named("crew")
     }
 
     /// Every node under [`Self::crew_node`], in the order the Armada II family shows them: of nodes side by side the
@@ -246,7 +263,7 @@ impl Model {
     /// without one. Not among the [`Self::state_nodes`]: a healthy craft shows it, as do its pictures and its build-up.
     pub fn lights_node(&self) -> Option<usize> {
         if self.format == SourceFormat::Gltf { return None; }
-        ["lights", "light"].iter().find_map(|want| self.nodes.iter().position(|n| n.name.eq_ignore_ascii_case(want)))
+        ["lights", "light"].iter().find_map(|want| self.last_named(want))
     }
 
     /// The `damage` node. What hangs directly under it is always drawn on a craft, whatever its
@@ -254,7 +271,7 @@ impl Model {
     /// [`Self::state_nodes`] and the `borg` node inside it have a switch of their own.
     pub fn damage_group(&self) -> Option<usize> {
         if self.format == SourceFormat::Gltf { return None; }
-        self.nodes.iter().position(|n| n.name.eq_ignore_ascii_case("damage"))
+        self.last_named("damage")
     }
 
     /// Whether `node` hangs, at any depth, under a `hardpoints` node: those nodes only give positions,
@@ -276,7 +293,7 @@ impl Model {
     /// The `borg` node: shown only while the craft is assimilated.
     pub fn borg_node(&self) -> Option<usize> {
         if self.format == SourceFormat::Gltf { return None; }
-        self.nodes.iter().position(|n| n.name.eq_ignore_ascii_case("borg"))
+        self.last_named("borg")
     }
 
     /// Nodes to hide so only the most detailed level of each LOD switch shows:
@@ -304,24 +321,23 @@ impl Model {
                 transform: n.transform,
                 kind: match &n.kind {
                     SodKind::Mesh(m) => {
-                        // Before 1.7 the texture comes from the file's material table.
-                        let diffuse = m.diffuse_texture().map(str::to_owned).or_else(|| {
-                            sod.texture_materials
-                                .iter()
-                                .find(|t| t.ident.eq_ignore_ascii_case(&m.texture_material))
-                                .map(|t| t.texture.clone())
-                        });
+                        // Before 1.7 the mesh names an entry of the file's material table and shows the picture of
+                        // that name (`a2fmt` hands it out as the mesh's texture). An entry that names no picture
+                        // makes no material in the engine: the mesh is then solid, whatever the entry's factors
+                        // (measured on Armada I, Armada II and Roots; Armada I shows no picture there, an accepted
+                        // difference).
+                        let entry = sod.texture_materials.iter().find(|t| t.ident.eq_ignore_ascii_case(&m.texture_material));
+                        let diffuse = m.diffuse_texture().map(str::to_owned).or_else(|| entry.map(|t| t.texture.clone()));
                         let maps = Maps {
                             diffuse,
+                            alternate: Some(m.texture2.clone()).filter(|name| !name.is_empty()),
                             height: m.height_map().map(str::to_owned),
                             ..Default::default()
                         };
                         // Before 1.7 the name is an ident of the file's texture-material
                         // table, whose blend factors say what the mesh draws as.
-                        let blend = sod
-                            .texture_materials
-                            .iter()
-                            .find(|t| t.ident.eq_ignore_ascii_case(&m.texture_material))
+                        let blend = entry
+                            .filter(|t| !t.texture.is_empty())
                             .map_or_else(|| m.texture_material.to_ascii_lowercase(), |t| table_blend(t).to_owned());
                         NodeKind::Mesh(Mesh {
                             positions: m.positions.clone(),
@@ -383,7 +399,7 @@ impl Model {
             flipbooks: sod
                 .anim_refs
                 .iter()
-                .filter(|r| r.ref_type == 4)
+                // The type byte is read and never looked at (every game: read from the executables, static).
                 .map(|r| (r.node.clone(), r.animation.clone(), r.offset))
                 .collect(),
             warnings: Vec::new(),
@@ -419,6 +435,11 @@ mod tests {
 
     /// A version 1.6 file: one texture-material table entry per `modes`, and one one-triangle mesh naming each.
     fn old_sod(modes: &[[u8; 3]]) -> Vec<u8> {
+        old_sod_with(modes, true)
+    }
+
+    /// `pictures`: each entry names its picture in the second string; otherwise that string is empty.
+    fn old_sod_with(modes: &[[u8; 3]], pictures: bool) -> Vec<u8> {
         fn name(out: &mut Vec<u8>, t: &str) {
             out.extend_from_slice(&(t.len() as u16).to_le_bytes());
             out.extend_from_slice(t.as_bytes());
@@ -429,7 +450,7 @@ mod tests {
         h(&mut d, modes.len() as u16);
         for (i, m) in modes.iter().enumerate() {
             name(&mut d, &format!("mat{i}"));
-            name(&mut d, &format!("mat{i}")); // its texture, named as itself
+            name(&mut d, &if pictures { format!("mat{i}") } else { String::new() }); // its texture, named as itself
             d.extend_from_slice(&0u32.to_le_bytes());
             d.extend_from_slice(m);
         }
@@ -464,7 +485,33 @@ mod tests {
         let sod = Sod::parse(&old_sod(&[[2, 2, 2], [2, 1, 2], [5, 6, 2]])).unwrap();
         let model = Model::from_sod(&sod);
         let drawn: Vec<&str> = model.nodes.iter().filter_map(|n| n.mesh()).map(|m| m.groups[0].blend.as_str()).collect();
-        assert_eq!(drawn, ["additive", "alphathreshold", "alpha"]);
+        assert_eq!(drawn, ["additive", "alphathreshold", BLEND_TESTED]);
+    }
+
+    /// An entry without a picture makes no material: the mesh is solid with the picture of its material's name,
+    /// whatever the entry's factors.
+    #[test]
+    fn a_table_entry_without_a_picture_is_solid_with_the_picture_of_its_name() {
+        let sod = Sod::parse(&old_sod_with(&[[2, 2, 2], [2, 1, 2], [5, 6, 2]], false)).unwrap();
+        let model = Model::from_sod(&sod);
+        let drawn: Vec<(&str, Option<&str>)> =
+            model.nodes.iter().filter_map(|n| n.mesh()).map(|m| (m.groups[0].blend.as_str(), m.groups[0].maps.diffuse.as_deref())).collect();
+        assert_eq!(drawn, [("mat0", Some("MAT0")), ("mat1", Some("MAT1")), ("mat2", Some("MAT2"))]);
+    }
+
+    /// A reference puts its texture animation on its mesh whatever its type byte says.
+    #[test]
+    fn a_reference_of_any_type_is_kept() {
+        let mut d = old_sod(&[[2, 2, 2]]);
+        d.truncate(d.len() - 2);
+        d.extend_from_slice(&1u16.to_le_bytes());
+        d.push(7);
+        for name in ["part0", "fx_flow"] {
+            d.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            d.extend_from_slice(name.as_bytes());
+        }
+        let model = Model::from_sod(&Sod::parse(&d).unwrap());
+        assert_eq!(model.flipbooks, [("part0".to_owned(), "fx_flow".to_owned(), 0.0)]);
     }
 
     /// The order the parts of `crew` appear in: side by side from the last in the file, a chain from its top, and
@@ -495,6 +542,20 @@ mod tests {
         assert!(model(&[("root", None)]).crew_parts().is_empty());
         let gltf = Model { format: SourceFormat::Gltf, ..flat };
         assert_eq!((gltf.crew_node(), gltf.lights_node()), (None, None));
+    }
+
+    /// Of two nodes with one name, the later in the file is the one a craft's state switches. Invented model.
+    #[test]
+    fn the_last_node_of_a_name_is_the_state_node() {
+        let names = ["Lights", "damage", "borg", "crew", "shields", "engines", "target", "sensors", "life", "other",
+            "lights", "Damage", "Borg", "CREW", "Shields", "Engines", "Target", "Sensors", "Life", "light"];
+        let nodes = names.iter().map(|&name| Node { name: name.into(), parent: None, children: vec![], transform: Matrix34::IDENTITY, kind: NodeKind::Null }).collect();
+        let model = Model { format: SourceFormat::Sod, version: 1.93, materials: vec![], nodes, channels: vec![], flipbooks: vec![], warnings: vec![], pbr: None };
+        assert_eq!(model.lights_node(), Some(10), "`lights` before `light`, the last of it");
+        assert_eq!(model.damage_group(), Some(11));
+        assert_eq!(model.borg_node(), Some(12));
+        assert_eq!(model.crew_node(), Some(13));
+        assert_eq!(model.state_nodes(), [14, 15, 16, 17, 18, 13]);
     }
 
     fn glow_model(format: SourceFormat, flags: u32, lit: &[bool]) -> (Model, Mesh) {

@@ -78,6 +78,10 @@ fn the_missions_of_a_real_mod_convert_and_each_reports_its_outcome() {
 
     // every mission reports its outcome: converted and written, or failed with a reason
     if summary.missions.is_empty() {
+        // Looked for on disk, not by the converter's own search, which could be what is broken.
+        let folder = install::child(&inst.root, "Data").and_then(|d| install::child(&d, "Mods")).and_then(|d| install::child(&d, &name)).expect("the mod's folder");
+        let compiled = state(&folder).into_iter().any(|(p, _, _)| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dsl")));
+        assert!(!compiled, "the mod has compiled missions and the converter found none");
         eprintln!("SKIP: the mod of STA64_TEST_ROOTS_MOD has no compiled mission; name one that has");
         return;
     }

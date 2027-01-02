@@ -6,6 +6,7 @@ kind = "string"
 purpose = "Preview image file for the mod options screen"
 
 [support]
-status = "parsed"
-note = "Read from the mod manifest into a typed value; nothing shows it yet."
+status = "yes"
+note = "A Fleet Operations mod-manifest field, not an ODF key: the picture of the mod in the mod options screen (hook, static). STA64 shows it in its mod list beside the chosen mod's description (where it sits is STA64's choice), read from the mod's folder: PNG, JPEG, BMP or icon file."
+ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

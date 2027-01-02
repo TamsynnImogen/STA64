@@ -223,7 +223,7 @@ pub fn list_mods(data: &Path) -> Result<(Vec<ModInfo>, Vec<String>), VfsError> {
         archives.sort();
         if let Some(ini_path) = child_ci(&path, "info.ini") {
             match std::fs::read(&ini_path) {
-                Ok(b) => out.push(ModInfo::from_ini(folder, path, Ini::parse(&String::from_utf8_lossy(&b)), archives, None)),
+                Ok(b) => out.push(ModInfo::from_ini(folder, path, Ini::parse(&crate::text::decode_text(&b)), archives, None)),
                 Err(err) => notes.push(format!("{folder}: info.ini unreadable: {err}")),
             }
             continue;
@@ -236,7 +236,7 @@ pub fn list_mods(data: &Path) -> Result<(Vec<ModInfo>, Vec<String>), VfsError> {
                     if let Some(i) = sta.find("info.ini") {
                         match sta.read(i) {
                             Ok(b) => {
-                                found = Some((a.clone(), Ini::parse(&String::from_utf8_lossy(&b))));
+                                found = Some((a.clone(), Ini::parse(&crate::text::decode_text(&b))));
                                 break;
                             }
                             Err(err) => notes.push(format!("{folder}: {a}: info.ini: {err}")),
@@ -290,6 +290,12 @@ fn child_ci(dir: &Path, name: &str) -> Option<PathBuf> {
         return Some(exact);
     }
     std::fs::read_dir(dir).ok()?.flatten().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(name)).map(|e| e.path())
+}
+
+/// Whether `Mods/` under `data` holds any folder: the install-gated tests skip an install without one.
+#[cfg(test)]
+pub(crate) fn has_mod_folder(data: &Path) -> bool {
+    child_ci(data, "Mods").and_then(|m| std::fs::read_dir(m).ok()).is_some_and(|d| d.flatten().any(|e| e.path().is_dir()))
 }
 
 #[cfg(test)]
@@ -413,6 +419,20 @@ mod tests {
         assert_eq!(mounted.read("info.ini").unwrap().unwrap(), b"[mod]\nName=Upper\n", "the mount takes the same copy");
     }
 
+    /// A mod's `info.ini` is a game text file: Windows-1252 unless it is valid UTF-8. Its name and description
+    /// keep their accented letters either way.
+    #[test]
+    fn mod_info_keeps_accented_letters_in_either_encoding() {
+        let t = tmp("accents");
+        let m = t.0.join("Data/Mods");
+        write(m.join("Old/info.ini"), b"[mod]\nName=Gr\xf6\xdfe \xe0 l'\xe9t\xe9\nDescription=Ma\xf1ana \x96 \xe5r\n");
+        write(m.join("New/info.ini"), "[mod]\nName=Größe à l'été\n".as_bytes());
+        let (mods, _) = list_mods(&t.0.join("Data")).unwrap();
+        let old = find_mod(&mods, "old").unwrap();
+        assert_eq!((old.name.as_str(), old.description.as_str()), ("Größe à l'été", "Mañana \u{2013} år"));
+        assert_eq!(find_mod(&mods, "new").unwrap().name, "Größe à l'été");
+    }
+
     #[test]
     fn no_mods_folder_is_empty() {
         let d = std::env::temp_dir().join(format!("sta_vfs_mods_none_{}", std::process::id()));
@@ -425,9 +445,12 @@ mod tests {
     /// chain agrees with `mod_chain`, which mounting uses.
     #[test]
     fn real_install_if_available() {
-        let Ok(root) = std::env::var("STA64_TEST_INSTALL") else { return };
-        let data = child_ci(Path::new(&root), "Data").expect("Data folder");
+        let Ok(root) = std::env::var("STA64_TEST_INSTALL") else { return eprintln!("SKIP: set STA64_TEST_INSTALL (needs an install with mods)") };
+        let Some(data) = child_ci(Path::new(&root), "Data") else { return eprintln!("SKIP: the install has no Data folder, so no mods") };
         let (mods, notes) = list_mods(&data).unwrap();
+        if !has_mod_folder(&data) {
+            return eprintln!("SKIP: the install has no mods");
+        }
         for n in &notes {
             eprintln!("  note: {n}");
         }

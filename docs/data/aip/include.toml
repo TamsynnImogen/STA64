@@ -1,0 +1,4 @@
+file = ".aip"
+entry = "include"
+status = "yes"
+note = "`#include`: the named file's lines first, the file's own over them; the plan folder, then the root (sta_content aip.rs)."

@@ -1,0 +1,5 @@
+file = "Input.map"
+entry = "syntax.held_repeat"
+status = { A1 = "no", A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "partial" }
+note = "A hotkey-table pair on a held control's word gives the command on every frame it is held. STA64 repeats only a map pick."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -14,18 +14,32 @@
 //!   own scale per axis against the 1600x1200 space and `i` the font's index in the loaded
 //!   list (not the index among all four tiers: a missing size shifts the later ones down).
 //!   Measured on two frames of different aspect; the index rule measured on one frame.
-//! - The pen advances by the scaled glyph width rounded up to a whole pixel. Measured.
+//! - The pen advances by the scaled glyph width as it is ([`Pen::Float`]): the sum over a line is not rounded.
+//!   Measured on Armada II at two widths between the tiers; at a tier's own width, and in Roots, every advance is
+//!   whole by itself. Armada I: STA64 rounds each advance up ([`Pen::RoundedUp`]); not measured.
 //! - Glyph texels are sampled nearest only when the chosen size equals the target, linear
 //!   otherwise (clamp to edge). Measured in one frame, matching the executable (static).
 //! - No drop shadow on HUD readouts. Measured on two frames.
+//! - Texels are those of the font's picture, in every rule of the family: where the picture is larger than the
+//!   reference size its table counts in, the glyphs are larger than the table's numbers by as much
+//!   ([`picture_space`](crate::render::sprite_font::picture_space), also for where they are on the picture). Measured
+//!   in Roots at three window sizes; for Armada II, which has the same text routine (static), no installed font shows it.
 //!
-//! Roots (profile `Fo4`) has its own rule beside it ([`FontRule::Roots`]), the engine's font
-//! setup replaced by the install's hook. Read from the executable, static; not seen on screen:
+//! The Fleet Operations engines (profiles `Fo3`, `FleetOps4` and `Fo4`) have their own rule beside it
+//! ([`FontRule::Roots`]), the engine's font setup replaced by the install's hook, the same in all three.
+//! Read from the executables, static; Roots also seen on screen at three window sizes:
 //! - the default role asks for a smaller base size, and an extra, smaller role (a fourth set,
 //!   [`StockRole::Small`]) is added; title and big keep the stock base sizes;
-//! - a glyph draws at one texel per physical pixel on both axes, whatever the font's tier;
-//! - the sampling choice is the stock rule's inverse: linear when the chosen size equals the
-//!   target, nearest otherwise.
+//! - a glyph draws at one texel of its picture per physical pixel on both axes, whatever the font's tier. Measured in
+//!   Roots: text does not grow with the window beyond the step from one font to the next;
+//! - a role font is always sampled linear: under the material `wormhole` at its exact size, under `interface`
+//!   at any other, and the hooks filter both ([`FontRule::filters_interface`]).
+//!
+//! Armada I ([`FontRule::Armada1`]) has no roles, sizes or tiers. It opens one text font (of two files, by
+//! a setting) and a font of its own for the typed title of a mission ([`StockRole::MissionTitle`]), which
+//! nothing else is drawn in. Glyphs of both draw at the viewport's size over the 640x480 base screen, a
+//! continuous factor per axis (the same on both where the HUD keeps its shape). Read from the executable,
+//! static; the sampling is the page's declared one.
 //!
 //! Interim, STA64's rule for a case the original does not have: the effective width `w`
 //! (see [`effective_width`]) when the HUD is centred on a window wider than its sheet.
@@ -44,16 +58,86 @@ pub const STOCK_SPACE: Vec2 = Vec2::new(1600.0, 1200.0);
 /// The font file stem prefix of Roots' extra small role set. Read from data.
 pub const ROOTS_SMALL_PREFIX: &str = "fontsmall_";
 
+/// Armada I's font file stem: a fixed name the executable opens (read from the executable, static).
+pub const ARMADA1_FONT: &str = "font";
+/// Its other font, which a game setting picks instead; STA64 has no such setting. Same grade.
+pub const ARMADA1_JAGGED_FONT: &str = "font_jag";
+/// Armada I's font for the typed title of a mission: a fixed name the executable opens, used by nothing else
+/// (read from the executable, static; not seen on screen).
+pub const ARMADA1_TITLE_FONT: &str = "title";
+/// The width of Armada I's base screen, which its glyph scale is counted from. Same grade.
+pub const ARMADA1_BASE_WIDTH: f32 = 640.0;
+
+/// How a line of sprite text advances from glyph to glyph, and where its lines start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pen {
+    /// Text without a stock rule: by the exact scaled width, lines wherever their alignment puts them.
+    Plain,
+    /// Stock HUD text: by the exact scaled width, each line starting on a whole pixel.
+    Float,
+    /// As [`Float`](Self::Float), with each glyph's advance rounded up to a whole pixel.
+    RoundedUp,
+}
+
 /// Which engine's font setup a mounted install runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FontRule {
     /// The stock Armada II engine's setup.
     Stock,
-    /// Roots' hook, which replaces it (see the module doc).
+    /// The Fleet Operations hooks' (Roots' among them), which replaces it (see the module doc).
     Roots,
+    /// Armada I's text font and its title font (see the module doc).
+    Armada1,
 }
 
 impl FontRule {
+    /// The rule of a game profile; `None` for STA64's own, whose text has no original to follow.
+    pub const fn of(profile: sta_content::Profile) -> Option<FontRule> {
+        use sta_content::Profile;
+        match profile {
+            Profile::Sta1Classic => Some(FontRule::Armada1),
+            Profile::Sta2Classic => Some(FontRule::Stock),
+            Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Some(FontRule::Roots),
+            Profile::Native => None,
+        }
+    }
+
+    /// Whether the engine this rule belongs to opens the font file `stem` (lower case). Armada I names
+    /// its three files; the others open every size a role finds.
+    pub fn opens(self, stem: &str) -> bool {
+        match self {
+            FontRule::Armada1 => stem == ARMADA1_FONT || stem == ARMADA1_JAGGED_FONT || stem == ARMADA1_TITLE_FONT,
+            FontRule::Stock | FontRule::Roots => true,
+        }
+    }
+
+    /// The font file (a stem, lower case) this rule opens besides the `font*` files, and draws only the
+    /// texts of one role in; `None` where the engine has none. Armada I: its title font.
+    pub const fn own_file(self) -> Option<&'static str> {
+        match self {
+            FontRule::Armada1 => Some(ARMADA1_TITLE_FONT),
+            FontRule::Stock | FontRule::Roots => None,
+        }
+    }
+
+    /// How this rule's texts advance (see the module doc).
+    pub const fn pen(self) -> Pen {
+        match self {
+            FontRule::Stock | FontRule::Roots => Pen::Float,
+            FontRule::Armada1 => Pen::RoundedUp,
+        }
+    }
+
+    /// Armada I's font files for `role`, the first that is there counts: a mission's typed title has a
+    /// font of its own (read from the executable, static), every other text the text font. The fallback
+    /// to the text font where an install lacks the title font is STA64's own.
+    pub const fn armada1_fonts(role: StockRole) -> &'static [&'static str] {
+        match role {
+            StockRole::MissionTitle => &[ARMADA1_TITLE_FONT, ARMADA1_FONT],
+            StockRole::Default | StockRole::Title | StockRole::Big | StockRole::Small => &[ARMADA1_FONT],
+        }
+    }
+
     /// The base size a role asks for; `None` when the rule has no such role. Read from the
     /// executable, static (Roots' default and small bases; the rest as stock).
     pub const fn base(self, role: StockRole) -> Option<u32> {
@@ -61,8 +145,8 @@ impl FontRule {
             (Self::Stock, StockRole::Default) => Some(10),
             (Self::Roots, StockRole::Default) => Some(9),
             (Self::Roots, StockRole::Small) => Some(5),
-            (Self::Stock, StockRole::Small) => None,
-            (_, StockRole::Title) => Some(15),
+            (Self::Stock, StockRole::Small) | (Self::Armada1, _) => None,
+            (_, StockRole::Title | StockRole::MissionTitle) => Some(15),
             (_, StockRole::Big) => Some(24),
         }
     }
@@ -75,6 +159,24 @@ impl FontRule {
         }
     }
 
+    /// Whether the engine filters what is drawn under its built-in `interface` material: the Fleet Operations hooks
+    /// switch that on (read from the hooks, static; seen on interface art in a frame of Roots).
+    pub const fn filters_interface(self) -> bool {
+        match self {
+            Self::Roots => true,
+            Self::Stock | Self::Armada1 => false,
+        }
+    }
+
+    /// Whether the engine draws a font by the size of its picture rather than by its table's numbers, which differ
+    /// where a mod ships a finer picture (see the module doc). Not measured for Armada I, which keeps the numbers.
+    pub const fn draws_picture_texels(self) -> bool {
+        match self {
+            Self::Stock | Self::Roots => true,
+            Self::Armada1 => false,
+        }
+    }
+
     /// Whether `stem` (lower case) belongs to one of this rule's role sets.
     pub fn is_role_set(self, stem: &str) -> bool {
         stem.starts_with(STOCK_FONT_PREFIX) || (self == Self::Roots && stem.starts_with(ROOTS_SMALL_PREFIX))
@@ -83,17 +185,20 @@ impl FontRule {
 
 /// A font role of the original's text: which base size it asks for. The caller picks it by
 /// what the text is.
-// Title, Big and Small have no caller yet (notices and markup are not wired; see the PR).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum StockRole {
     /// Readouts, labels, button labels, tooltips, selection names.
     #[default]
     Default,
-    /// Notices, headers, mission titles.
+    /// Notices and headers.
     Title,
+    /// The typed title of a mission. The Armada II family draws it as [`Title`](Self::Title) (read from the
+    /// executable, static); Armada I has a font file of its own for it.
+    MissionTitle,
     /// Only reached through text markup.
     Big,
-    /// Roots' extra, smaller role; the stock rule has none. Which texts use it is not measured.
+    /// The Fleet Operations hooks' extra, smaller role; the stock rule has none. Its one text is the ship's name
+    /// on each icon of a selected group (read from the executable, static).
     Small,
 }
 
@@ -144,16 +249,11 @@ pub fn choose(rule: FontRule, role: StockRole, w: f32, has: &dyn Fn(u32) -> bool
         .copied()
         .rfind(|(s, _)| *s <= target)
         .or_else(|| loaded.first().copied())?;
-    // Roots' sampling is the stock rule's inverse (read from the executable, static).
-    let exact = match rule {
-        FontRule::Stock => GlyphFilter::Nearest,
-        FontRule::Roots => GlyphFilter::Linear,
+    let filter = match rule {
+        FontRule::Stock | FontRule::Armada1 if size == target => GlyphFilter::Nearest,
+        // Roots: at every size (read from the hooks, static).
+        FontRule::Stock | FontRule::Armada1 | FontRule::Roots => GlyphFilter::Linear,
     };
-    let other = match exact {
-        GlyphFilter::Nearest => GlyphFilter::Linear,
-        GlyphFilter::Linear => GlyphFilter::Nearest,
-    };
-    let filter = if size == target { exact } else { other };
     Some(StockChoice { size, tier, target, filter })
 }
 
@@ -168,13 +268,17 @@ pub fn effective_width(fit: HudFit, canvas_w: f32, window_w: f32) -> f32 {
     }
 }
 
-/// The glyph scale per axis (physical px per texel) for a choice. Stock: the HUD canvas's own
+/// The glyph scale per axis (physical px per texel of the font's picture) for a font of tier `tier`. Stock: the HUD canvas's own
 /// scale against the 1600x1200 space times `1600 / tier`, `canvas` being the HUD rectangle's
-/// size in physical px. Roots: one texel per physical pixel, whatever the tier.
-pub fn glyph_scale(rule: FontRule, choice: &StockChoice, canvas: Vec2) -> Vec2 {
+/// size in physical px. Roots: one texel per physical pixel, whatever the tier. Armada I: the canvas
+/// against its base screen. `sheet` is the layout file's own canvas: the space has its shape, so a sheet that is
+/// not 4:3 gets even glyphs wherever the HUD keeps the sheet's shape (STA64's rule; every original sheet is 4:3).
+pub fn glyph_scale(rule: FontRule, tier: u32, canvas: Vec2, sheet: Vec2) -> Vec2 {
+    let over = |width: f32| canvas / Vec2::new(width, width * sheet.y / sheet.x);
     match rule {
-        FontRule::Stock => canvas / STOCK_SPACE * (STOCK_SPACE.x / choice.tier as f32),
+        FontRule::Stock => over(STOCK_SPACE.x) * (STOCK_SPACE.x / tier as f32),
         FontRule::Roots => Vec2::ONE,
+        FontRule::Armada1 => over(ARMADA1_BASE_WIDTH),
     }
 }
 
@@ -250,6 +354,8 @@ pub struct StockCanvas {
     pub hud: Vec2,
     /// The window's size in the same units.
     pub window: Vec2,
+    /// The layout file's own canvas (positive).
+    pub sheet: Vec2,
     pub fit: HudFit,
 }
 
@@ -328,10 +434,10 @@ mod tests {
         let canvas = Vec2::new(1600.0, 1200.0);
         let all = |_: u32| true;
         let d = choose(FontRule::Stock, StockRole::Default, 1600.0, &all).unwrap();
-        assert_eq!((d.size, d.filter, glyph_scale(FontRule::Stock, &d, canvas)), (20, GlyphFilter::Nearest, Vec2::ONE));
+        assert_eq!((d.size, d.filter, glyph_scale(FontRule::Stock, d.tier, canvas, STOCK_SPACE)), (20, GlyphFilter::Nearest, Vec2::ONE));
         let no30 = has_all_but(&[30]);
         let t = choose(FontRule::Stock, StockRole::Title, 1600.0, &no30).unwrap();
-        assert_eq!((t.size, t.target, t.filter, glyph_scale(FontRule::Stock, &t, canvas)), (24, 30, GlyphFilter::Linear, Vec2::splat(1.25)));
+        assert_eq!((t.size, t.target, t.filter, glyph_scale(FontRule::Stock, t.tier, canvas, STOCK_SPACE)), (24, 30, GlyphFilter::Linear, Vec2::splat(1.25)));
     }
 
     /// A stretched 1280x720 canvas: the second axis scales on its own.
@@ -342,12 +448,35 @@ mod tests {
         let w_eff = effective_width(HudFit::Stretched, w, w);
         let c = choose(FontRule::Stock, StockRole::Default, w_eff, &all).unwrap();
         assert_eq!((c.size, c.filter), (16, GlyphFilter::Nearest));
-        let s = glyph_scale(FontRule::Stock, &c, Vec2::new(w, h));
+        let s = glyph_scale(FontRule::Stock, c.tier, Vec2::new(w, h), STOCK_SPACE);
         assert!((s.x - 1.0).abs() < 1e-6 && (s.y - 0.75).abs() < 1e-6, "{s:?}");
     }
 
+    /// Armada I opens its two text fonts and its title font and no other; only a mission's typed title asks
+    /// for the title font, with the text font behind it. The other rules have no such file, and give that
+    /// title their title role's sizes.
+    #[test]
+    fn armada_one_keeps_a_font_file_for_mission_titles() {
+        use FontRule::{Armada1, Roots, Stock};
+        for (stem, opened) in [("font", true), ("font_jag", true), ("title", true), ("fontfinal4_10", false), ("titles", false)] {
+            assert_eq!(Armada1.opens(stem), opened, "{stem}");
+            assert!(Stock.opens(stem) && Roots.opens(stem));
+        }
+        assert_eq!((Armada1.own_file(), Stock.own_file(), Roots.own_file()), (Some(ARMADA1_TITLE_FONT), None, None));
+        assert_eq!(FontRule::armada1_fonts(StockRole::MissionTitle), [ARMADA1_TITLE_FONT, ARMADA1_FONT]);
+        for role in [StockRole::Default, StockRole::Title, StockRole::Big, StockRole::Small] {
+            assert_eq!(FontRule::armada1_fonts(role), [ARMADA1_FONT], "{role:?}");
+        }
+        let all = |_: u32| true;
+        for rule in [Stock, Roots] {
+            assert_eq!(rule.base(StockRole::MissionTitle), rule.base(StockRole::Title));
+            assert_eq!(choose(rule, StockRole::MissionTitle, 1280.0, &all), choose(rule, StockRole::Title, 1280.0, &all));
+        }
+        assert_eq!(Armada1.base(StockRole::MissionTitle), None);
+    }
+
     /// Roots' rule beside the stock one: other base sizes and an extra role, title and big
-    /// as stock, a texel per physical pixel, and the sampling inverted.
+    /// as stock, a texel per physical pixel, and linear sampling throughout.
     #[test]
     fn the_roots_rule_differs_from_the_stock_one() {
         let all = |_: u32| true;
@@ -366,21 +495,55 @@ mod tests {
         assert!(Roots.is_role_set("fontsmall_8") && !Stock.is_role_set("fontsmall_8") && Stock.is_role_set("fontfinal4_9"));
 
         // 1600 wide: the target is the top size, drawn linear (the stock rule draws it nearest);
-        // 1920 wide: the target 22 is past the top size 18, drawn nearest.
+        // 1920 wide: the target 22 is past the top size 18, drawn linear too.
         let at = |w| choose(Roots, StockRole::Default, w, &all).unwrap();
         assert_eq!((at(1600.0).size, at(1600.0).filter), (18, GlyphFilter::Linear));
-        assert_eq!((at(1920.0).size, at(1920.0).target, at(1920.0).filter), (18, 22, GlyphFilter::Nearest));
+        assert_eq!((at(1920.0).size, at(1920.0).target, at(1920.0).filter), (18, 22, GlyphFilter::Linear));
         assert_eq!(choose(Stock, StockRole::Default, 1600.0, &all).unwrap().filter, GlyphFilter::Nearest);
 
         // The scale is 1 on both axes on any canvas and at every tier; the stock one is not.
         for canvas in [Vec2::new(1600.0, 1200.0), Vec2::new(1280.0, 720.0), Vec2::new(1920.0, 1440.0)] {
             for w in [800.0, 1024.0, 1280.0, 1600.0] {
                 let c = choose(Roots, StockRole::Default, w, &all).unwrap();
-                assert_eq!(glyph_scale(Roots, &c, canvas), Vec2::ONE);
+                assert_eq!(glyph_scale(Roots, c.tier, canvas, STOCK_SPACE), Vec2::ONE);
             }
         }
         let c = choose(Stock, StockRole::Default, 1280.0, &all).unwrap();
-        assert_ne!(glyph_scale(Stock, &c, Vec2::new(1280.0, 720.0)), Vec2::ONE);
+        assert_ne!(glyph_scale(Stock, c.tier, Vec2::new(1280.0, 720.0), STOCK_SPACE), Vec2::ONE);
+    }
+
+    /// Each game profile has one rule, and the three Fleet Operations engines share theirs.
+    #[test]
+    fn every_profile_names_its_font_rule() {
+        use sta_content::Profile;
+        assert_eq!(FontRule::of(Profile::Sta1Classic), Some(FontRule::Armada1));
+        assert_eq!(FontRule::of(Profile::Sta2Classic), Some(FontRule::Stock));
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(FontRule::of(profile), Some(FontRule::Roots), "{profile:?}");
+        }
+        assert_eq!(FontRule::of(Profile::Native), None);
+        assert!(FontRule::Armada1.opens("font") && FontRule::Armada1.opens("font_jag") && !FontRule::Armada1.opens("fontsmall"));
+        assert!(FontRule::Stock.opens("fontsmall") && FontRule::Roots.opens("fontsmall"));
+    }
+
+    /// A sheet that is not 4:3 on a HUD of its own shape: the glyphs scale evenly.
+    #[test]
+    fn a_wide_sheet_keeps_its_glyphs_even() {
+        let sheet = Vec2::new(1600.0, 900.0);
+        assert_eq!(glyph_scale(FontRule::Stock, 1600, sheet, sheet), Vec2::ONE);
+        assert_eq!(glyph_scale(FontRule::Stock, 1600, sheet * 0.5, sheet), Vec2::splat(0.5));
+        // Stretched over a window of another shape it follows the window, as a 4:3 sheet does.
+        assert_eq!(glyph_scale(FontRule::Stock, 1600, Vec2::new(1600.0, 1800.0), sheet), Vec2::new(1.0, 2.0));
+    }
+
+    /// Armada I: one continuous factor over its base screen, with no whole multiples.
+    #[test]
+    fn armada_one_scales_continuously_from_its_base_screen() {
+        let sheet = Vec2::new(640.0, 480.0);
+        let at = |w, h| glyph_scale(FontRule::Armada1, 1600, Vec2::new(w, h), sheet);
+        assert_eq!(at(640.0, 480.0), Vec2::ONE);
+        assert_eq!(at(1440.0, 1080.0), Vec2::splat(2.25));
+        assert_eq!(at(1280.0, 720.0), Vec2::new(2.0, 1.5));
     }
 
     #[test]
@@ -397,7 +560,7 @@ mod tests {
         // The same two windows through the choice: size 24 target at 1920, 18 at 1440.
         assert_eq!(choose(FontRule::Stock, StockRole::Default, 1920.0, &all).unwrap().target, 24);
         assert_eq!(choose(FontRule::Stock, StockRole::Default, 1440.0, &all).unwrap().target, 18);
-        let c = StockCanvas { hud: Vec2::new(1600.0, 1200.0), window: Vec2::new(2752.0, 1152.0), fit: HudFit::Centred };
+        let c = StockCanvas { hud: Vec2::new(1600.0, 1200.0), window: Vec2::new(2752.0, 1152.0), sheet: STOCK_SPACE, fit: HudFit::Centred };
         assert!((c.width(0.9) - 1440.0).abs() < 1e-2);
     }
 

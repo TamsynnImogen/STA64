@@ -1,7 +1,8 @@
 feature = "sod.container.short_file"
-what = "A count that runs past the end of the file"
+what = "A file that ends before its records do"
 code = ["crates/a2fmt/src/sod.rs"]
 
 [support]
-status = "partial"
-note = "STA64 refuses the file. What the original does is not known."
+status = "yes"
+note = "The originals read on past the end and take what they find there; STA64 refuses the file, an accepted difference (docs/DIFFERENCES.md). No installed file is cut short."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

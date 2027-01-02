@@ -131,6 +131,7 @@ impl Script {
 }
 
 impl WorldSource for Script {
+    sta_sim::stateless_source!();
     fn step(&mut self, c: &[sta_sim::command::Command]) -> TickOutput {
         let mut o = self.inner.step(c);
         o.view = self.patch(o.view);

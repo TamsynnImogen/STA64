@@ -7,7 +7,7 @@ use sta_sim::{ContentKey, UnitView};
 
 use super::grid::selected_special_weapon;
 use super::super::commands;
-use super::{Act, BACK_CELL, Button, CANCEL_CELL, HudFeed, Look, TargetMode, finished, resource_model, short, tech_state};
+use super::{Act, BACK_CELL, Button, CANCEL_CELL, HudFeed, Look, TargetMode, finished, producer_tech_state, resource_model, short, tech_state};
 use crate::shared::craft_names;
 
 /// One slot of a builder's list.
@@ -19,14 +19,12 @@ pub struct BuildItem {
     pub cost: Vec<f32>,
     /// Why it is locked.
     pub why: Option<String>,
-    requirements: Vec<Unmet>,
+    pub(super) requirements: Vec<Unmet>,
     /// The build cell it sits in, counted over the cells the page offers (the cancel and back
-    /// cells are not counted). Items follow each other, except that in a text tech tree an item
-    /// that cannot be built (withheld or not listed) leaves its own cell empty and the others
-    /// keep their positions (read from the executable, static, Armada I and II; the cell position
-    /// is the item's place in the builder's list, not compared with the original: interim).
-    /// Without a tree, with an XML tree, and for an item a requirement hides, items are packed
-    /// (as before; not compared with the original).
+    /// cells are not counted). An item that cannot be built (withheld or not listed) and one a
+    /// requirement hides have no button; the others move up (read from the executable and the
+    /// Fleet Operations hooks, static). INTERIM: in a text tech tree an item that cannot be built
+    /// leaves its cell empty and the others keep theirs.
     pub slot: usize,
 }
 
@@ -49,18 +47,23 @@ fn build_layout(feed: &HudFeed, builder: &UnitView) -> (Vec<BuildItem>, usize) {
     let Some(db) = feed.content.as_deref() else { return (Vec::new(), 0) };
     let Some(def) = db.unit(builder.def) else { return (Vec::new(), 0) };
     let research = feed.production.iter().find(|row| row.builder == builder.id).and_then(|row| row.research.as_ref());
+    let flagged = db.tech_tree().filter(|_| super::super::commands::rules::any_flagged_requirement_hides(db.profile()))
+        .map(|tree| (tree, producer_tech_state(feed, db, def)));
     let item = |odf: &str, key: ContentKey, avail: Option<&Availability>, slot: usize| -> Option<BuildItem> {
         let u = db.unit(key)?;
+        if flagged.as_ref().is_some_and(|(tree, state)| tree.hidden_by_unmet_requirement(odf, state)) {
+            return None;
+        }
         // What the player pays, as the sim charges it.
         let cost: Vec<f32> = feed.view.build_cost(feed.player, &u.build.cost).iter().map(|c| c.to_f32()).collect();
-        let poor = sta_sim::production::afford::resource_short(&feed.view, feed.player, u).is_some();
+        let poor = sta_sim::production::afford::resource_short(db, &feed.view, feed.player, u).is_some();
         let (mut look, mut why) = match avail {
             None | Some(Availability::Available) => (if poor { Look::Poor } else { Look::Ready }, None),
-            Some(Availability::Locked { hidden: true, .. }) => return None,
+            // No button, not a greyed one: what the tree withholds or does not list, and what an unmet requirement hides
+            // (read from the executables and the Fleet Operations hooks, static).
+            Some(Availability::Locked { hidden: true, .. } | Availability::Withheld | Availability::NotListed) => return None,
             Some(Availability::Locked { unmet, .. }) => (Look::Locked, Some(unmet.iter()
                 .map(|u| super::super::stock::tooltip_text::requirement(u, &str::to_owned)).collect::<Vec<_>>().join(", "))),
-            Some(Availability::Withheld) => (Look::Locked, Some("cannot be built".into())),
-            Some(Availability::NotListed) => (Look::Locked, Some("not in the tech tree".into())),
         };
         let requirements = match avail {
             Some(Availability::Locked { unmet, .. }) => unmet.iter().cloned().map(|u| name_requirement(db, &feed.texts, u)).collect(),
@@ -85,7 +88,7 @@ fn build_layout(feed: &HudFeed, builder: &UnitView) -> (Vec<BuildItem>, usize) {
     let hidden = availability_filter(feed, db, def);
     if let Some(slots) = research.and_then(|r| r.build_slots.as_ref()) {
         let tree = db.tech_tree();
-        let state = tree.map(|_| tech_state(feed, db, &def.race, feed.player));
+        let state = tree.map(|_| producer_tech_state(feed, db, def));
         let mut out = Vec::new();
         let mut cells = 0;
         for &(slot, key) in slots {
@@ -97,11 +100,6 @@ fn build_layout(feed: &HudFeed, builder: &UnitView) -> (Vec<BuildItem>, usize) {
             let availability = tree.zip(state.as_ref()).map(|(tree, state)| {
                 tree.availability_for_builder(db, &product.odf, &def.odf, state, false)
             });
-            if tree.is_some_and(|tree| tree.is_text())
-                && matches!(availability.as_ref(), Some(Availability::Withheld | Availability::NotListed))
-            {
-                continue;
-            }
             if let Some(button) = item(&product.odf, key, availability.as_ref(), slot) {
                 out.push(button);
             }
@@ -111,7 +109,7 @@ fn build_layout(feed: &HudFeed, builder: &UnitView) -> (Vec<BuildItem>, usize) {
     }
     match db.tech_tree() {
         Some(tree) => {
-            let state = tech_state(feed, db, &def.race, feed.player);
+            let state = producer_tech_state(feed, db, def);
             let mut out: Vec<BuildItem> = Vec::new();
             let mut cells = 0;
             for (entry, o) in tree.build_options(db, &def.odf, &state, false).iter().enumerate() {
@@ -172,13 +170,13 @@ impl HiddenSlots {
 fn availability_filter(feed: &HudFeed, db: &ContentDb, def: &UnitDef) -> Option<HiddenSlots> {
     use sta_content::build_availability::{list_slots, slot_visible, SeatTests};
     let slots = &def.build.availability;
-    if slots.is_empty() {
+    // The page of a yard built from modules shows every item: it never asks the keys (read from the 3.x hook, static).
+    if slots.is_empty() || def.class.0 == "buildyard" {
         return None;
     }
     // The tests ask about the owning seat, not the producer's class: a captured station tests its
     // new owner's race (read from the executable, static).
-    let seat_race = feed.view.attrs.seats.iter().find(|seat| seat.player == feed.player)
-        .and_then(|seat| seat.race.as_deref()).unwrap_or(&def.race);
+    let seat_race = sta_sim::tech::producer_race_in_view(&feed.view, feed.player, def);
     let state = tech_state(feed, db, seat_race, feed.player);
     let living = sta_sim::tech::build_requires_living_ally(&feed.view);
     let allied_race = |race: &str| sta_sim::tech::required_ally_in_view(&feed.view, feed.player, race, living);
@@ -223,7 +221,7 @@ pub(in crate::ui::hud) fn build_item_buttons(feed: &HudFeed, b: &UnitView) -> Ve
         .map(|it| {
             let definition = feed.content.as_deref().and_then(|db| db.unit(it.key));
             let site = needs_site(feed, b, &it.odf);
-            let (crew, officers) = definition.map_or((0.0, 0.0), |d| (d.crew.to_f32(), d.build.officers.to_f32()));
+            let (crew, officers) = definition.map_or((0.0, 0.0), |d| (paid_crew(feed, d), d.build.officers.to_f32()));
             let cost = build_cost_text(&it.cost, &names, crew, officers);
             let verbose = match &it.why {
                 Some(w) => format!("{}. Cost: {cost}", w),
@@ -234,10 +232,10 @@ pub(in crate::ui::hud) fn build_item_buttons(feed: &HudFeed, b: &UnitView) -> Ve
                 label: short(&it.odf),
                 act: Act::Build { builder: b.id, what: it.key, odf: it.odf.clone(), site },
                 look: it.look,
-                tip: definition.and_then(|d| d.raw.str("tooltip")).map(str::to_owned).unwrap_or_else(|| format!("Build {}", it.odf)),
+                tip: definition.and_then(|d| d.raw.quoted("tooltip")).map(str::to_owned).unwrap_or_else(|| format!("Build {}", it.odf)),
                 // A unit or weapon class reads `verboseTooltip` only; `verbose` is a command definition's key
                 // (read from the executable, static).
-                verbose: Some(definition.and_then(|d| d.raw.str("verboseTooltip")).map_or(verbose, str::to_owned)),
+                verbose: Some(definition.and_then(|d| d.raw.quoted("verboseTooltip")).map_or(verbose, str::to_owned)),
                 requirements: it.requirements.clone(),
                 sprite_names: definition.map_or_else(Vec::new, |def| build_sprite_names(&def.model, &it.odf)),
                 keep_label: false,
@@ -272,7 +270,7 @@ pub(in crate::ui::hud) fn hotkey_of_label(label: &str) -> Option<bevy::input::ke
 /// A class's `hotkeyLabel` key. Armada I has no such key (read from the executable, static), so
 /// under its profile no class has a hotkey label.
 pub(super) fn hotkey_label<'a>(db: &ContentDb, def: &'a UnitDef) -> Option<&'a str> {
-    (db.profile() != sta_content::Profile::Sta1Classic).then(|| def.raw.str("hotkeyLabel")).flatten()
+    (db.profile() != sta_content::Profile::Sta1Classic).then(|| def.raw.quoted("hotkeyLabel")).flatten()
 }
 
 /// Whether `unit` is a producer: a finished unit with something on its build list.
@@ -313,9 +311,49 @@ pub(in crate::ui::hud) fn special_tip(feed: &HudFeed, act: &Act) -> Option<super
     let (Act::Special(key) | Act::Target(TargetMode::Special(key))) = act else { return None };
     super::super::build_hotkeys::rules::BuildKeyRules::of(feed.content.as_deref()?.profile())?;
     let weapon = selected_special_weapon(feed, *key)?;
-    let label = weapon.raw.str("hotkeyLabel").map(str::trim).filter(|label| !label.is_empty());
+    let label = weapon.raw.quoted("hotkeyLabel").map(str::trim).filter(|label| !label.is_empty());
     let hotkey = label.map(str::to_owned);
-    Some(super::super::stock::tooltip_text::StockTip::Special { hotkey, requirements: weapon_requirements(feed, weapon) })
+    Some(super::super::stock::tooltip_text::StockTip::Special { hotkey, requirements: weapon_requirements(feed, weapon), cost: replacement_cost(feed, weapon) })
+}
+
+/// What a replacement weapon's button lists as its cost in Fleet Operations 4 and Roots: per entry the
+/// amount the player must have (`required*`) where it is above zero, else the cost, in the hooks' order
+/// (read from the hooks, static). The four resources, required or cost, are shown times the player's cost
+/// multiplier; crew and officers as written (the same). The other games list none.
+fn replacement_cost(feed: &HudFeed, weapon: &sta_content::WeaponDef) -> Vec<crate::ui::hud::stock::tooltip_text::CostPart> {
+    use crate::ui::hud::stock::tooltip_text::{CostPart, Shown};
+    use sta_content::Profile;
+    let listed = feed.content.as_deref().is_some_and(|db| match db.profile() {
+        Profile::FleetOps4 | Profile::Fo4 => true,
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::Native => false,
+    });
+    let Some(replace) = weapon.replace.as_ref().filter(|_| listed) else { return Vec::new() };
+    let options = &replace.options;
+    let names = resource_model(feed);
+    let first = |required: f32, cost: f32| if required > 0.0 { required } else { cost };
+    let (required, cost) = (feed.view.build_cost(feed.player, &options.required), feed.view.build_cost(feed.player, &options.cost));
+    let resource = |slot: usize, key: &'static str| (key, names.name(slot).to_lowercase(), first(required[slot].to_f32(), cost[slot].to_f32()));
+    [
+        resource(0, "GUI_CP_DILITHIUM_RES"),
+        resource(1, "GUI_CP_LATINUM_RES"),
+        resource(2, "GUI_CP_METAL_RES"),
+        resource(3, "GUI_CP_BIOMATTER_RES"),
+        ("GUI_CP_CREW_RES", "crew".into(), first(options.required_crew as f32, options.crew_cost.to_f32())),
+        ("GUI_CP_OFFICER_RES", "officers".into(), replace.required_officers.unwrap_or(0).max(0) as f32),
+    ]
+    .into_iter()
+    .filter(|(_, _, amount)| *amount != 0.0)
+    .map(|(key, fallback, amount)| CostPart { key: key.into(), fallback, amount, shown: Shown::NonZero })
+    .collect()
+}
+
+/// The fleet limit `def` counts against, for its tooltip: a cap file with a limit above zero and a text
+/// (read from the hook, static).
+fn fleet_cap_line(feed: &HudFeed, db: &ContentDb, def: &UnitDef, race: &str) -> Option<crate::ui::hud::stock::tooltip_text::FleetCapLine> {
+    let cap = db.tech_tree()?.own_fleet_cap(def).filter(|cap| cap.max > 0)?;
+    let sums = cap.fleet_cap_use(&tech_state(feed, db, race, feed.player), &def.odf.to_ascii_lowercase());
+    let text = cap.text_for(&sums);
+    (!text.is_empty()).then(|| crate::ui::hud::stock::tooltip_text::FleetCapLine { text: text.to_owned(), sums })
 }
 
 /// What the player's technology still lacks for `weapon`, by the technology tree.
@@ -369,7 +407,7 @@ pub(in crate::ui::hud) fn build_tip_parts(feed: &HudFeed, what: ContentKey, requ
     let db = feed.content.as_deref()?;
     let def = db.unit(what)?;
     let names = resource_model(feed);
-    let key = |k: &str| def.raw.str(k).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
+    let key = |k: &str| def.raw.quoted(k).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
     // The officer word is the user team's race's `officerRes`, not the builder's (read from the executable, static).
     let player_race = feed.view.attrs.seats.iter().find(|s| s.player == feed.player).and_then(|s| s.race.as_deref()).unwrap_or("");
     let officers = crate::ui::hud::officer_text::res_key(Some(db), player_race);
@@ -377,8 +415,8 @@ pub(in crate::ui::hud) fn build_tip_parts(feed: &HudFeed, what: ContentKey, requ
     let biomatter = if feed.alternative_biomatter() { "GUI_CP_BIOMA_ALT_RES" } else { "GUI_CP_BIOMATTER_RES" };
     let roots = db.profile() == sta_content::Profile::Fo4;
     let cost_shown = if roots { Shown::NonZero } else { Shown::AboveZero };
-    // The resource costs are the user team's, from the same getters a build is charged by; crew and
-    // officers are the class's own (read from the executable, static).
+    // The resource and crew costs are the user team's, from the same getters a build is charged by;
+    // officers are the class's own (read from the executable and the hooks, static).
     let paid = feed.view.build_cost(feed.player, &def.build.cost);
     let slot = |slot: usize, key: &'static str| CostPart {
         key: key.into(),
@@ -407,7 +445,7 @@ pub(in crate::ui::hud) fn build_tip_parts(feed: &HudFeed, what: ContentKey, requ
         slot(2, "GUI_CP_METAL_RES"),
         slot(1, "GUI_CP_LATINUM_RES"),
         slot(3, biomatter),
-        CostPart { key: "GUI_CP_CREW_RES".into(), fallback: "crew".into(), amount: def.crew.to_f32(), shown: cost_shown },
+        CostPart { key: "GUI_CP_CREW_RES".into(), fallback: "crew".into(), amount: paid_crew(feed, def), shown: cost_shown },
         officer_part,
     ];
     if mode == BuildTimeTooltip::BuildTime {
@@ -422,13 +460,18 @@ pub(in crate::ui::hud) fn build_tip_parts(feed: &HudFeed, what: ContentKey, requ
             shown: Shown::Forms { short: !raw_is_zero, verbose: raw >= ROOTS_VERBOSE_BUILD_TIME_MIN },
         });
     }
+    // The limit's own text says what its "full" line would; another list's line stays.
+    let fleet_cap = fleet_cap_line(feed, db, def, player_race);
+    let told = def.fleet_cap.as_ref().filter(|_| fleet_cap.is_some()).map(|cap| cap.name.as_str());
+    let requirements = requirements.iter().filter(|unmet| !matches!(unmet, Unmet::CapacityFull(name) if told == Some(name.as_str()))).cloned().collect();
     Some(BuildTipParts {
         tooltip: key("tooltip").unwrap_or_else(|| format!("Build {}", def.odf)),
         verbose: key("verboseTooltip"),
         hotkey: hotkey_label(db, def).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned),
-        requirements: requirements.to_vec(),
+        requirements,
         build_seconds,
         cost,
+        fleet_cap,
     })
 }
 
@@ -442,7 +485,7 @@ const ROOTS_VERBOSE_BUILD_TIME_MIN: f32 = 0.2;
 fn name_requirement(db: &ContentDb, texts: &sta_content::strings::StringTable, mut requirement: Unmet) -> Unmet {
     if let Unmet::Missing(odf) | Unmet::Unobtainable(odf) | Unmet::Forbidden(odf) = &mut requirement
         && let Some(caption) = db.key(odf).and_then(|key| db.unit(key))
-            .and_then(|def| craft_names::unit_name(def).map(|name| texts.get_or_key(name)).or_else(|| def.raw.str("tooltip")))
+            .and_then(|def| craft_names::unit_name(def).map(|name| texts.get_or_key(name)).or_else(|| def.raw.quoted("tooltip")))
             .map(str::trim).filter(|caption| !caption.is_empty())
     {
         *odf = caption.to_owned();
@@ -453,6 +496,12 @@ fn name_requirement(db: &ContentDb, texts: &sta_content::strings::StringTable, m
 pub(super) fn cost_text(cost: &[f32], names: &ResourceModel) -> String {
     let parts: Vec<String> = cost.iter().enumerate().filter(|(_, c)| **c > 0.0).map(|(i, c)| format!("{} {}", *c as i64, names.name(i))).collect();
     if parts.is_empty() { "free".into() } else { parts.join(", ") }
+}
+
+/// The crew the player's team pays for a build of `def`: its class's `crewCost`, or none when the team's race pays no
+/// crew (`usesCrew`).
+fn paid_crew(feed: &HudFeed, def: &sta_content::UnitDef) -> f32 {
+    if feed.view.uses_crew(feed.player) { def.crew.to_f32() } else { 0.0 }
 }
 
 pub(super) fn build_cost_text(cost: &[f32], names: &ResourceModel, crew: f32, officers: f32) -> String {

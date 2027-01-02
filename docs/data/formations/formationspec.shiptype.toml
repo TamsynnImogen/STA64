@@ -1,0 +1,5 @@
+file = ".frm"
+entry = "formationSpec.shipType"
+status = "yes"
+note = "Letters of the ship types a place takes, first choice first (sta_sim group.rs)."
+ignored = ["A1"]

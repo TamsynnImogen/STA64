@@ -28,6 +28,7 @@ pub mod mining;
 pub mod orbital_beam;
 pub mod model_scene;
 pub mod moons;
+pub mod named_node;
 pub mod nebula;
 pub mod nebula_lowres;
 pub mod overlays;
@@ -42,6 +43,7 @@ pub mod race_colours;
 pub mod render_scale;
 pub mod shared_team_colour;
 pub mod reveal;
+pub mod replaced;
 pub mod rock;
 pub mod shader_shadow;
 pub mod shadows;
@@ -58,6 +60,7 @@ pub mod surfaces;
 pub mod team_colour_option;
 pub mod textures;
 pub mod ui_font;
+pub mod unbuild;
 pub mod units;
 mod turrets;
 pub mod wireframe;
@@ -80,7 +83,7 @@ pub(crate) fn installed_model(vfs: &sta_vfs::Vfs, preferred: &str, classes: &[&s
     }
     let found = resolved(preferred).or_else(|| {
         let (index, _) = sta_content::OdfIndex::build(vfs);
-        let (db, _) = sta_content::ContentDb::load(vfs, &index).ok()?;
+        let (db, _) = sta_content::ContentDb::load(vfs, &index).expect("the content of the install");
         let races = sta_content::race::skirmish_races(&sta_content::Races::load(vfs, &index).0, &db);
         db.units().filter(|d| classes.contains(&d.class.0.as_str()) && d.build.cost.iter().any(|&c| c > sta_content::Fixed::ZERO))
             .filter(|d| races.iter().any(|race| race.eq_ignore_ascii_case(&d.race)))
@@ -90,7 +93,10 @@ pub(crate) fn installed_model(vfs: &sta_vfs::Vfs, preferred: &str, classes: &[&s
                 let faces = |m: &sta_assets::model::Model| -> usize {
                     m.nodes.iter().filter_map(|n| n.mesh()).flat_map(|m| &m.groups).map(|g| g.faces.len()).sum()
                 };
-                sta_assets::load_model(vfs, path, *format).is_ok_and(|m| faces(&m) >= 50)
+                match sta_assets::load_model(vfs, path, *format) {
+                    Ok(m) => faces(&m) >= 50,
+                    Err(e) => { eprintln!("{path} does not load: {e:?}, passed over"); false }
+                }
             })
     });
     if found.is_none() {

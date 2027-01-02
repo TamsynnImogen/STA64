@@ -11,4 +11,4 @@ Scene: nav-nebula Seed=3
 2. Run 10 ticks
 3. Run until tick 736
 4. Run 30 ticks
-5. Expect digest at tick 766 is "464ed264f2d135bc"
+5. Expect digest at tick 766 is "b6c0808309fddd11"

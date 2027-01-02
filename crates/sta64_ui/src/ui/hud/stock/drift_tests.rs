@@ -151,7 +151,7 @@ fn drift_keys_become_step_units_and_default_like_the_class() {
 }
 
 #[test]
-fn the_panels_are_the_cfgs_visible_panels_and_the_palette() {
+fn the_panels_are_the_cfgs_visible_movable_panels_and_the_palette() {
     let (cfg, _) = sta_content::GuiCfg::parse(
         "invented.cfg",
         "minimapPanelArea = 0 800 400 400\nresourcePanelArea = 500 0 600 40\nhiddenPanelArea = 10 10 0 0\n\
@@ -168,6 +168,27 @@ fn the_panels_are_the_cfgs_visible_panels_and_the_palette() {
     // A node inside a panel belongs to it; one straddling two belongs to none.
     assert_eq!(home_of(&homes, R::new(10.0, 810.0, 100.0, 100.0)), homes.iter().position(|h| h.y == 800.0));
     assert_eq!(home_of(&homes, R::new(300.0, 700.0, 300.0, 300.0)), None);
+}
+
+#[test]
+fn windows_the_original_does_not_move_stay_out_of_the_drift() {
+    // Every movable panel and windows that stay, each on its own patch of the canvas.
+    let movable = ["cinematic", "minimap", "info", "button", "resource", "replay"];
+    let fixed = ["comm", "objectives", "pauseGame", "dropPlayer", "invented"];
+    let mut text = String::new();
+    for (i, name) in movable.iter().chain(&fixed).enumerate() {
+        text.push_str(&format!("{name}PanelArea = {} 0 100 100\n", i * 110));
+    }
+    let (cfg, _) = sta_content::GuiCfg::parse("invented.cfg", &text);
+    let layout = StockLayout::new(&cfg.layout((1600, 1200)), Vec2::new(1600.0, 1200.0));
+    let homes = panel_homes(&layout, &HudFeed::default());
+    assert_eq!(homes.len(), movable.len(), "{homes:?}");
+    for (i, name) in movable.iter().enumerate() {
+        assert!(homes.contains(&R::new(i as f32 * 110.0, 0.0, 100.0, 100.0)), "{name} is movable: {homes:?}");
+    }
+    // A node of a window that stays finds no home, so it gets no offset and no pointer shift.
+    let comm = R::new(movable.len() as f32 * 110.0, 0.0, 100.0, 100.0);
+    assert_eq!(home_of(&homes, comm), None);
 }
 
 #[test]

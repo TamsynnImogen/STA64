@@ -15,7 +15,8 @@
 //! The same slot carries the unit's wave lights ([`UnitWaves`], `render/stock/wave_lights.rs`): a unit with a wave
 //! light and no fade holds a slot too, its copies drawn opaque (`uv.w` negative names an opaque slot). Each slot is
 //! [`SLOT_VEC4S`] lanes of four floats: the opacity, the wave count and the wave clock, then two lanes per wave, then
-//! the cloak ripple's lane: the cloak's and the construction's opacity and the ripple's phase and rule
+//! the selection highlight's lane ([`HullHighlight`], carried like a wave light), then the cloak ripple's lane: the
+//! cloak's and the construction's opacity and the ripple's phase and rule
 //! ([`CloakShimmer`]). The ripple runs over each part's own bounding box, so each part draws its own copy, which holds
 //! that box ([`HullParams::bmin`]).
 
@@ -31,14 +32,19 @@ use bevy::camera::primitives::Aabb;
 use super::{HullMaterial, HullParams, HullSource, HullView};
 use crate::render::fx::specials::UnitFade;
 use crate::render::fx::stock_cloak::CloakShimmer;
+use crate::render::stock::select_highlight::HullHighlight;
 use crate::render::stock::wave_lights::{UnitWaves, MAX_WAVES};
 
 /// Units that can be faded on hull-lit parts at once; a unit beyond them stays opaque (and is logged).
 pub(crate) const FADE_SLOTS: usize = 1024;
 
 /// Lanes of four floats per slot: `[opacity, wave count, wave clock, 0]`, then per wave its colour and angular speed,
-/// then its direction scaled by the wave number (`hulls.wesl`, `unit_waves`), then the cloak ripple's lane.
-pub(crate) const SLOT_VEC4S: usize = 2 + 2 * MAX_WAVES;
+/// then its direction scaled by the wave number (`hulls.wesl`, `unit_waves`), then the
+/// selection highlight's lane, then the cloak ripple's.
+pub(crate) const SLOT_VEC4S: usize = 3 + 2 * MAX_WAVES;
+
+/// The selection highlight's lane in a slot: its colour, then 1 while it is on.
+const HIGHLIGHT_LANE: usize = SLOT_VEC4S - 2;
 
 /// The cloak ripple's lane in a slot: `[cloak opacity, construction opacity, ripple phase, ripple rule]`.
 const RIPPLE_LANE: usize = SLOT_VEC4S - 1;
@@ -182,14 +188,14 @@ fn restore(cmds: &mut Commands, part: Entity, source: &mut HullSource, shown: Op
 
 type Part = (&'static mut HullSource, Option<&'static mut MeshMaterial3d<HullMaterial>>, Option<&'static FadedHull>, Option<&'static Aabb>);
 
-/// A unit whose hull carries a fade or a wave light.
-type Root = (Entity, Option<Ref<'static, UnitFade>>, Option<Ref<'static, UnitWaves>>, Option<&'static CloakShimmer>);
-/// Units with either.
-type RootFilter = Or<(With<UnitFade>, With<UnitWaves>)>;
+/// A unit whose hull carries a fade, a wave light or a selection highlight.
+type Root = (Entity, Option<Ref<'static, UnitFade>>, Option<Ref<'static, UnitWaves>>, Option<&'static CloakShimmer>, Option<&'static HullHighlight>);
+/// Units with any of them.
+type RootFilter = Or<(With<UnitFade>, With<UnitWaves>, With<HullHighlight>)>;
 
-/// Write each unit's [`UnitFade`] and [`UnitWaves`] into its hull-lit parts: its own copies of their materials (blended
+/// Write each unit's [`UnitFade`], [`UnitWaves`] and [`HullHighlight`] into its hull-lit parts: its own copies of their materials (blended
 /// while the fade is below 1) and its slot in the shared fade buffer, the shared materials again at full opacity with
-/// no wave light.
+/// no wave light and no highlight.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply(
     mut cmds: Commands,
@@ -217,10 +223,10 @@ pub(crate) fn apply(
         }
         dirty = true;
     }
-    // A faded part no longer under its unit (detached, or the unit gone) goes back to its shared
-    // material, so its copy does not keep a slot another unit may take.
+    // A faded part no longer under its unit (detached, or the unit gone), or whose unit carries nothing any more, goes
+    // back to its shared material, so its copy does not keep a slot another unit may take.
     for (d, faded) in &faded_parts {
-        if parents.iter_ancestors(d).any(|a| a == faded.unit) {
+        if roots.contains(faded.unit) && parents.iter_ancestors(d).any(|a| a == faded.unit) {
             continue;
         }
         if let Ok((mut source, shown, _, _)) = parts.get_mut(d) {
@@ -232,12 +238,13 @@ pub(crate) fn apply(
     for u in gone {
         dirty |= fades.release(u);
     }
-    let now = clock.as_deref().map_or(0.0, crate::clock::AnimClock::now) as f32;
-    for (root, fade, waves, shimmer) in &roots {
+    // Real time: the waves run on in a pause, whatever the game speed (`wave_lights`).
+    let now = clock.as_deref().map_or(0.0, crate::clock::AnimClock::wall) as f32;
+    for (root, fade, waves, shimmer, highlight) in &roots {
         let a = fade.as_ref().map_or(1.0, |f| f.alpha());
         let lit: &[_] = waves.as_ref().map_or(&[], |w| w.0.as_slice());
         let changed = fade.as_ref().is_some_and(|f| f.is_changed()) || waves.as_ref().is_some_and(|w| w.is_changed());
-        if a >= 1.0 && lit.is_empty() {
+        if a >= 1.0 && lit.is_empty() && highlight.is_none() {
             if !fades.slots.contains_key(&root) && !changed {
                 continue;
             }
@@ -256,6 +263,9 @@ pub(crate) fn apply(
         // The wave clock runs only while there is a wave: a fade alone rewrites nothing while it holds.
         let mut lanes = slot_lanes(a, lit, if lit.is_empty() { 0.0 } else { now });
         lanes[RIPPLE_LANE] = ripple_lane(fade.as_deref(), shimmer);
+        if let Some(h) = highlight {
+            lanes[HIGHLIGHT_LANE] = h.0.extend(1.0).to_array();
+        }
         if fades.values[slot as usize] != lanes {
             fades.values[slot as usize] = lanes;
             dirty = true;
@@ -620,6 +630,60 @@ mod tests {
         assert!(!app.world().resource::<HullFades>().has_slot(u));
     }
 
+    #[test]
+    fn a_highlighted_unit_draws_opaque_copies_that_name_its_colour_and_returns() {
+        let mut app = app();
+        let mat = hull_std(&mut app);
+        // No fade component, as on a craft that never cloaks.
+        let u = app.world_mut().spawn((Transform::default(), Visibility::default())).id();
+        let p = part(&mut app, u, &mat);
+        app.update();
+        let shared = app.world().get::<MeshMaterial3d<HullMaterial>>(p).unwrap().0.clone();
+        app.world_mut().entity_mut(u).insert(HullHighlight(Vec3::new(0.3, 0.1, 0.0)));
+        app.update();
+        let m = drawn(&app, p).unwrap();
+        assert_eq!(m.alpha_mode(), AlphaMode::Opaque);
+        assert_eq!(lanes(&app, &m)[HIGHLIGHT_LANE], [0.3, 0.1, 0.0, 1.0]);
+        assert_eq!(lanes(&app, &m)[RIPPLE_LANE], ripple_lane(None, None), "the ripple's lane is its own");
+        // Deselected: the shared material again, so the copy does not name a slot another unit takes.
+        app.world_mut().entity_mut(u).remove::<HullHighlight>();
+        app.update();
+        assert_eq!(app.world().get::<MeshMaterial3d<HullMaterial>>(p).unwrap().0, shared);
+        assert!(app.world().get::<FadedHull>(p).is_none() && !app.world().resource::<HullFades>().has_slot(u));
+    }
+
+    /// The wave clock is real time: it runs on in a pause and does not follow the game speed.
+    #[test]
+    fn the_waves_run_on_real_time_through_a_pause() {
+        use crate::clock::{AnimClock, ClockMode};
+        use crate::render::stock::wave_lights::{WaveLight, SPEED, SPEED_COLOUR};
+        let mut app = app();
+        let mut clock = AnimClock::new(ClockMode::Wall, 0);
+        clock.set_game_speed(4.0);
+        app.insert_resource(clock);
+        let mat = hull_std(&mut app);
+        let u = unit(&mut app, OPAQUE);
+        let p = part(&mut app, u, &mat);
+        app.world_mut().entity_mut(u).insert(UnitWaves(vec![WaveLight { colour: SPEED_COLOUR, shape: SPEED }]));
+        app.update();
+        app.update();
+        let frame = |app: &mut App, dt: f64| {
+            let mut clock = app.world_mut().resource_mut::<AnimClock>();
+            for _ in 0..clock.begin_frame(dt) {
+                clock.ticked();
+            }
+            clock.end_frame();
+            app.update();
+            lanes(app, &drawn(app, p).unwrap())[0][2]
+        };
+        let start = frame(&mut app, 0.25);
+        let playing = frame(&mut app, 0.25);
+        assert!((playing - start - 0.25).abs() < 1e-4, "four times the game speed: {start} to {playing}");
+        app.world_mut().resource_mut::<AnimClock>().set_paused(true);
+        let paused = frame(&mut app, 0.25);
+        assert!((paused - playing - 0.25).abs() < 1e-4, "paused: {playing} to {paused}");
+    }
+
     /// The cloak's ripple reaches the shader through the unit's slot (phase and rule), and each part's copy holds that
     /// part's own bounding box, which follows the part's bounds when they come later.
     #[test]
@@ -653,5 +717,6 @@ mod tests {
     fn the_shader_reads_slots_of_the_same_size() {
         let src = include_str!("../hulls.wesl");
         assert!(src.contains(&format!("const SLOT_VEC4S: u32 = {SLOT_VEC4S}u;")), "hulls.wesl's SLOT_VEC4S matches");
+        assert!(src.contains(&format!("const MAX_WAVES: i32 = {MAX_WAVES};")), "hulls.wesl's MAX_WAVES matches");
     }
 }

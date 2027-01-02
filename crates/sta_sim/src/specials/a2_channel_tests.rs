@@ -227,12 +227,36 @@ fn a_clairvoyant_links_target_has_a_view_row_while_the_link_runs() {
     assert!(sim.step(&[]).view.a1_specials.statuses.iter().all(|s| s.kind != StatusKind::ClairvoyantLink));
 }
 
+/// A psionic disruption's target carries a view row while the beam works on it, for its model; none once it ends.
+#[test]
+fn a_psionic_disruptions_target_has_a_view_row_while_it_runs() {
+    use crate::specials::StatusKind;
+    use sta_content::stock_special::Beam;
+    for profile in A2_PROFILES {
+        let (mut sim, caster, target) = stock_beam(profile, Beam::PsionicDisruption);
+        let weapon = sim.content().unwrap().key("ray").unwrap();
+        let rows = |out: &crate::TickOutput| -> Vec<(EntityId, StatusKind)> {
+            out.view.a1_specials.statuses.iter().filter(|s| matches!(s.kind, StatusKind::Held { .. })).map(|s| (s.unit, s.kind)).collect()
+        };
+        assert_eq!(rows(&sim.step(&[])), [(target, StatusKind::Held { weapon, source: caster })], "{profile:?}");
+        sim.specials.a2.channels.clear();
+        assert!(rows(&sim.step(&[])).is_empty(), "{profile:?}: the beam ended");
+    }
+    let (mut sim, _, _) = stock_beam(Profile::Fo4, Beam::ClairvoyantLink);
+    assert!(!sim.step(&[]).view.a1_specials.statuses.iter().any(|s| matches!(s.kind, StatusKind::Held { .. })), "another beam has none");
+}
+
 /// A tractor of weapon range 300 and tow distance 50, cast at a target 200 away whose engines are off.
 fn tractor(profile: Profile) -> (Sim, EntityId, EntityId) {
     tractor_with_life(profile, 10_000)
 }
 
 fn tractor_with_life(profile: Profile, life: sta_core::Tick) -> (Sim, EntityId, EntityId) {
+    tractor_beside(profile, life, &[], &[])
+}
+
+/// [`tractor_with_life`] on a map with `regions` of the classes `fields`.
+fn tractor_beside(profile: Profile, life: sta_core::Tick, fields: &[UnitDef], regions: &[sta_content::Region]) -> (Sim, EntityId, EntityId) {
     let mut beam = WeaponDef::new("tractor", "tractor_bm", WeaponKind::Beam);
     beam.initial_shot_delay_modifier = Some(Fixed::ZERO); // ready at once
     beam.base.special = Some(true);
@@ -241,11 +265,13 @@ fn tractor_with_life(profile: Profile, life: sta_core::Tick) -> (Sim, EntityId, 
         effect: A2Effect::TractorBeam(Fixed::from_int(50)),
         target: A2Target::Entity, duration: 0, flight: life, max_targets: 1, hit_condition: 0, projectile: false,
     });
-    let db = ContentDb::builder().profile(profile).features(profile.features())
+    let db = fields.iter().cloned().fold(ContentDb::builder().profile(profile).features(profile.features()), |db, field| db.unit(field))
         .unit(ship("caster", &["tractor"])).unit(ship("target", &[])).weapon(beam).build().unwrap();
+    let mut map = MapDef::empty();
+    map.regions = regions.to_vec();
     let seat = |p| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "test".into(), control: Control::Idle };
     let mut sim = Sim::from_setup(&GameSetup {
-        seed: 3, content: Arc::new(db), map: Arc::new(MapDef::empty()), options: GameOptions::default(),
+        seed: 3, content: Arc::new(db), map: Arc::new(map), options: GameOptions::default(),
         players: vec![seat(0), seat(1)],
     });
     let mut spawn = |name: &str, player: u8, x: i32| {
@@ -260,6 +286,35 @@ fn tractor_with_life(profile: Profile, life: sta_core::Tick) -> (Sim, EntityId, 
     sim.step(&[]);
     assert_eq!(beams(&sim), 1, "{profile:?}: the tow holds");
     (sim, caster, target)
+}
+
+/// A nebula that switches weapons off ends a running tow in the whole Armada II family: switching the weapons off
+/// triggers every weapon that is on, and a tractor's trigger switches it off (read from the executables, static; measured on stock Armada II).
+/// Once out of the nebula the tow does not start again by itself.
+#[test]
+fn a_weapons_nebula_ends_a_tow_for_good() {
+    let nebula = crate::nebula::tests::nebula("no_weapons", "craft_speed_coefficient = 1\ndisableWeapons = 1\n");
+    let harmless = crate::nebula::tests::nebula("calm", "craft_speed_coefficient = 1\n");
+    for profile in PROFILES.into_iter().filter(|p| p.is_armada2()) {
+        for (kind, held) in [("no_weapons", false), ("calm", true)] {
+            let (mut sim, caster, target) = tractor_beside(profile, 10_000, &[nebula.clone(), harmless.clone()], &[
+                crate::nebula::tests::neb(kind, Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::from_int(1000) }, 100),
+            ]);
+            let enter = |sim: &mut Sim, z: i32| for (id, x) in [(caster, 0), (target, 200)] {
+                sim.units.get_mut(id).unwrap().pos = Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) };
+            };
+            enter(&mut sim, 1000);
+            for _ in 0..3 {
+                sim.step(&[]);
+            }
+            assert_eq!(beams(&sim), usize::from(held), "{profile:?}: inside {kind}");
+            enter(&mut sim, 0);
+            for _ in 0..3 * sta_core::TICK_HZ {
+                sim.step(&[]);
+            }
+            assert_eq!(beams(&sim), usize::from(held), "{profile:?}: out of {kind}");
+        }
+    }
 }
 
 /// Every game tows in three dimensions at the distance beyond `targetRange` per second (before: the Armada II
@@ -473,18 +528,23 @@ fn an_active_toggle_beam_ordered_at_a_target_out_of_reach_closes_in_and_fires_at
     }
 }
 
-/// A switch-off in reach fires no shot, so a `forceInvalidateTarget` special does not mark its
-/// target for the caster's team, as a cast does.
+/// A commanded special of `forceInvalidateTarget` ordnance marks its target for the caster's team as soon as the
+/// cast was tried: also when the order only switched the running beam off, and when it was spent on a weapon that is
+/// not ready (read from the executable, static). The mark lasts for the update of the order.
 #[test]
-fn a_toggle_switch_off_in_reach_marks_no_invalid_target() {
+fn a_tried_cast_marks_its_target_invalid_whether_a_shot_leaves_or_not() {
     for profile in PROFILES.into_iter().filter(|p| p.is_armada2()) {
         let (mut sim, caster, first, _) = refire_sim_with(profile, true, 120, true);
+        let db = sim.content.clone().unwrap();
         fire(&mut sim, caster, first);
         assert!(sim.invalid_targets.marked(first, PlayerId(0)), "{profile:?}: the cast marks its target");
-        sim.step(&[]);
-        fire(&mut sim, caster, first);
-        assert_eq!(beam_targets(&sim), [], "{profile:?}");
-        assert!(!sim.invalid_targets.marked(first, PlayerId(0)), "{profile:?}: the switch-off marks nothing");
+        sim.invalid_targets.clear_team(first, PlayerId(0));
+        sim.after_toggle_switch_off(&db, (PlayerId(0), 0), caster, 0, Target::Entity(first));
+        assert!(sim.invalid_targets.marked(first, PlayerId(0)), "{profile:?}: so does the switch-off");
+        sim.invalid_targets.clear_team(first, PlayerId(0));
+        sim.after_unfired_special(&db, (PlayerId(0), 0), caster, 0, Target::Entity(first));
+        assert!(sim.invalid_targets.marked(first, PlayerId(0)), "{profile:?}: and the order spent without a shot");
+        assert!(!sim.invalid_targets.marked(first, PlayerId(1)), "{profile:?}: for the caster's team only");
     }
 }
 

@@ -163,7 +163,7 @@ fn object_text((odf, absent): &(String, bool)) -> String {
 }
 
 pub(crate) fn object_label(db: &ContentDb, odf: &str) -> String {
-    db.key(odf).and_then(|key| db.unit(key)).and_then(|def| def.raw.str("unitName"))
+    db.key(odf).and_then(|key| db.unit(key)).and_then(|def| def.raw.quoted("unitName"))
         .filter(|name| !name.is_empty()).unwrap_or(odf).to_owned()
 }
 

@@ -327,7 +327,7 @@ fn trade_menu_needs_a_trader(profile: sta_content::Profile) -> bool {
 }
 
 /// Whether the engine shows the opener of the menu `name` for the selection, by its fixed rule: the orders menu
-/// when any selected unit has `ship` or `facility`, the formations menu when the first one has `ship`, the AI menu
+/// when any selected unit that is no planet and no mine field has `ship` or `facility`, the formations menu when the first one has `ship`, the AI menu
 /// when any has `alert`, the trade menu when the player's race can trade (`canTrade`) and any selected unit is of the
 /// class `cargo_ship` or `trading_station` (read from the executables, static; the same in every Armada II family
 /// profile). `None` for a menu that opens by its contents: one the engine has no such rule for, and the trade menu
@@ -336,7 +336,8 @@ pub(super) fn fixed_opener(feed: &HudFeed, name: &str) -> Option<bool> {
     let own: Vec<_> = feed.selected_units().into_iter().filter(|u| u.owner == feed.player).collect();
     let any = |key: &str| own.iter().any(|u| orders::has_flag(feed, u, key));
     Some(match name.to_ascii_lowercase().as_str() {
-        "orders" => any("ship") || any("facility"),
+        "orders" => own.iter().any(|u| (orders::has_flag(feed, u, "ship") || orders::has_flag(feed, u, "facility"))
+            && feed.def(u).is_some_and(|def| def.planet_role.is_none() && def.class.0 != "minearray")),
         "formations" => own.first().is_some_and(|u| orders::has_flag(feed, u, "ship")),
         "ai" => any("alert"),
         // The classes count here, not the flags of the same purpose, which only gate the menu's commands.

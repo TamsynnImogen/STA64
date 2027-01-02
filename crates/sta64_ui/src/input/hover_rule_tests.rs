@@ -15,6 +15,7 @@ use std::sync::Arc;
 struct Frozen(Arc<WorldView>);
 
 impl WorldSource for Frozen {
+    sta_sim::stateless_source!();
     fn step(&mut self, _: &[Command]) -> TickOutput {
         TickOutput { view: self.0.clone(), events: Vec::new() }
     }
@@ -92,20 +93,13 @@ fn hovered(app: &mut App) -> Option<EntityId> {
     app.world().resource::<HoveredUnit>().0
 }
 
-/// The profiles that follow the rule: the stock Armada II profile as read, the Fleet Operations family on the
-/// same engine line (INTERIM, not read for them). Armada I, STA64's own content and no content keep the pick by
+/// The profiles that follow the rule: the Armada II family. Armada I, STA64's own content and no content keep the pick by
 /// ray; the same pointer, far from the unit on screen but with the ray through it, tells them apart.
 #[test]
 fn only_the_armada_ii_line_follows_the_rule_and_the_other_profiles_keep_the_ray_pick() {
     let far = Vec2::new(700.0, 60.0);
-    for (profile, follows) in [
-        (Some(Profile::Sta2Classic), true),
-        (Some(Profile::Fo3), true),
-        (Some(Profile::Fo4), true),
-        (Some(Profile::Sta1Classic), false),
-        (Some(Profile::Native), false),
-        (None, false),
-    ] {
+    for profile in Profile::ALL.map(Some).into_iter().chain([None]) {
+        let follows = profile.is_some_and(Profile::is_armada2);
         let mut app = app(profile, 0.0);
         point_at(&mut app, far);
         assert_eq!(hovered(&mut app), (!follows).then_some(EntityId(1)), "{profile:?}: pointer far from the unit, ray through it");
@@ -193,4 +187,115 @@ fn a_fast_mover_is_picked_from_farther_away() {
     let edge = (0..300).map(|px| px as f32).find(|px| probe(0.0, *px).is_none()).unwrap();
     assert_eq!(probe(0.0, edge), None);
     assert_eq!(probe(500.0, edge), Some(EntityId(1)));
+}
+
+/// What is hovered is what a click takes: where the rule and the ray disagree, each kind of content has one answer for
+/// both. An object that is no longer there to pick is not clicked.
+#[test]
+fn the_click_takes_the_hovered_object() {
+    use bevy::ecs::system::RunSystemOnce;
+    for profile in Profile::ALL {
+        let mut app = app(Some(profile), 0.0);
+        for cursor in [CENTRE, Vec2::new(700.0, 60.0)] {
+            point_at(&mut app, cursor);
+            let ringed = hovered(&mut app);
+            let clicked = |app: &mut App, there: bool| {
+                app.world_mut().run_system_once(move |pointed: Pointed, aim: Res<Aim>, feed: Res<HudFeed>| {
+                    pointed.unit(feed.content.as_deref(), aim.0.unwrap(), |_| there)
+                }).unwrap()
+            };
+            assert_eq!(clicked(&mut app, true), ringed, "{profile:?} at {cursor}");
+            assert_eq!(clicked(&mut app, false), None, "{profile:?} at {cursor}");
+        }
+    }
+}
+
+/// A nebula of the map at the unit's place, its model box 20 units each way, under a gate.
+fn nebula(app: &mut App, gate: Visibility) -> (Entity, Entity) {
+    let gate = app.world_mut().spawn((SightGate { pos: Vec2::ZERO, radius: 20.0, region: None, ghost: 1.0 }, gate)).id();
+    let cloud = NebulaPick {
+        bounds: crate::render::overlays::ModelBounds::fallback(20.0),
+        class_name: "Invented Haze".into(),
+        tooltip: None,
+        verbose: None,
+    };
+    let at = GlobalTransform::from(Transform::from_xyz(0.0, 0.0, -100.0));
+    (app.world_mut().spawn((cloud, at, ChildOf(gate))).id(), gate)
+}
+
+fn pointed(app: &App) -> (Option<EntityId>, Option<Entity>) {
+    (app.world().resource::<HoveredUnit>().0, app.world().resource::<HoveredNebula>().0)
+}
+
+/// The fixture without its unit, with one nebula.
+fn nebula_app(profile: Profile) -> (App, Entity, Entity) {
+    let mut app = app(Some(profile), 0.0);
+    app.init_resource::<HoveredNebula>();
+    let unit = app.world_mut().query_filtered::<Entity, With<SimEntity>>().single(app.world()).unwrap();
+    app.world_mut().despawn(unit);
+    let (cloud, gate) = nebula(&mut app, Visibility::Inherited);
+    (app, cloud, gate)
+}
+
+#[test]
+fn a_nebula_is_pointed_at_for_its_tooltip_alone_where_the_game_has_one() {
+    for (profile, shown) in [(Profile::Sta2Classic, true), (Profile::Fo3, true), (Profile::FleetOps4, true), (Profile::Fo4, true), (Profile::Native, true), (Profile::Sta1Classic, false)] {
+        let (mut app, cloud, _) = nebula_app(profile);
+        point_at(&mut app, CENTRE);
+        app.update();
+        // Never an object: nothing a click, an order or a ring would take.
+        assert_eq!(pointed(&app), (None, shown.then_some(cloud)), "{profile:?}");
+    }
+}
+
+#[test]
+fn an_object_under_the_pointer_wins_over_the_nebula_around_it() {
+    let mut app = app(Some(Profile::Fo4), 0.0);
+    app.init_resource::<HoveredNebula>();
+    nebula(&mut app, Visibility::Inherited);
+    point_at(&mut app, CENTRE);
+    app.update();
+    assert_eq!(pointed(&app), (Some(EntityId(1)), None));
+}
+
+#[test]
+fn a_nebula_is_found_within_the_middle_half_of_its_box_and_only_in_sight() {
+    let (mut app, cloud, gate) = nebula_app(Profile::Sta2Classic);
+    let pick = |app: &mut App, cursor: Vec2| {
+        point_at(app, cursor);
+        app.update();
+        pointed(app).1
+    };
+    // The box spans some 130 pixels each way from the centre at the near face; half of it counts.
+    assert_eq!(pick(&mut app, CENTRE + Vec2::new(50.0, 0.0)), Some(cloud));
+    assert_eq!(pick(&mut app, CENTRE + Vec2::new(100.0, 0.0)), None);
+    app.world_mut().resource_mut::<HudPointer>().0 = true;
+    assert_eq!(pick(&mut app, CENTRE), None, "over the HUD");
+    app.world_mut().resource_mut::<HudPointer>().0 = false;
+    assert_eq!(pick(&mut app, CENTRE), Some(cloud));
+    app.world_mut().entity_mut(gate).insert(OutOfSight);
+    assert_eq!(pick(&mut app, CENTRE), None, "explored, not in sight");
+    app.world_mut().entity_mut(gate).remove::<OutOfSight>().insert(Visibility::Hidden);
+    assert_eq!(pick(&mut app, CENTRE), None, "never seen");
+}
+
+/// A nebula made in the match is a unit of the sim with a body of its own: still no object to click.
+#[test]
+fn a_nebula_made_in_the_match_is_no_object_either() {
+    let mut app = app(Some(Profile::Fo4), 0.0);
+    app.init_resource::<HoveredNebula>();
+    let mut def = sta_content::UnitDef::new("ix_haze", "nebula_obj");
+    def.radius = Fixed::from_int(20);
+    let db = Arc::new(sta_content::ContentDb::builder().profile(Profile::Fo4).unit(def).build().unwrap());
+    let mut made = unit(0.0);
+    made.def = db.key("ix_haze").unwrap();
+    let view = Arc::new(WorldView { units: vec![made], visibility: vec![(PlayerId(0), vec![EntityId(1)])], ..Default::default() });
+    app.insert_resource(SimLink::new(Box::new(Frozen(view.clone())), Box::new(LocalRouter::new()), PlayerId(0)));
+    app.insert_resource(HudFeed { view, player: PlayerId(0), content: Some(db), ..Default::default() });
+    let entity = app.world_mut().query_filtered::<Entity, With<SimEntity>>().single(app.world()).unwrap();
+    let cloud = NebulaPick { bounds: crate::render::overlays::ModelBounds::fallback(20.0), class_name: "Haze".into(), tooltip: None, verbose: None };
+    app.world_mut().entity_mut(entity).insert(cloud);
+    point_at(&mut app, CENTRE);
+    app.update();
+    assert_eq!(pointed(&app), (None, Some(entity)));
 }

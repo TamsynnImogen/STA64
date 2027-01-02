@@ -222,7 +222,7 @@ pub struct Seen {
     pub live: bool,
     /// The seat's own.
     pub ours: bool,
-    /// May take a goal now: not special forces, an idle scout, on its way to repair or
+    /// May take a goal now: not special forces, an idle scout, on its way to repair, marked by a repair trip or
     /// unfinished. The class part ([`Agent::bids`]) is checked separately.
     pub free: bool,
 }
@@ -1107,6 +1107,9 @@ impl SkirmishController {
                 && super::finished(u)
                 && !view.is_special_forces(u.id)
                 && !view.is_retreating(u.id)
+                // Nor a ship that carries the mark of a repair trip, also once a fleet's order has called it off its
+                // way: the engines' mark is their special-forces flag (read from the executables, static).
+                && !view.is_trip_marked(u.id)
                 && self.scout_draws.get(&u.id) != Some(&true)
                 && !self.posture.sent_all_out(u.id)
                 && !self.fleets.as_ref().is_some_and(|f| f.in_strike_force(u.id));
@@ -1122,8 +1125,8 @@ impl SkirmishController {
         // A station's distress call forces the whole pass, matching included, on the next AI step
         // (read from the executable, static).
         let forced = self.forced_now(view.clock);
-        let planning = map_pass_due(view.clock, period, seat) || forced;
-        let matching = matching_due(view.clock, period, seat) || forced;
+        let planning = map_pass_due(self.strategy_clock(view.clock), period, seat) || forced;
+        let matching = matching_due(self.strategy_clock(view.clock), period, seat) || forced;
         let mut made = Vec::new();
         if !(planning || matching) {
             return (false, made);

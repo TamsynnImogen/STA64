@@ -31,6 +31,7 @@ fn installed_defiant_unit_attaches_visible_hull() {
         );
     }
     let Some(def) = defs.first() else {
+        assert!(sta_testkit::var("STA64_TEST_MODEL").is_none(), "no unit uses the model {model_key} (STA64_TEST_MODEL)");
         sta_testkit::skip(&format!("no unit of this install and mod uses the {model_key} model"));
         return;
     };

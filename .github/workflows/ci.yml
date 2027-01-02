@@ -115,8 +115,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --locked --workspace --exclude sta64 --exclude sta64_render --exclude sta64_shared --exclude sta64_ui
-      - run: cargo clippy --locked --workspace --exclude sta64 --exclude sta64_render --exclude sta64_shared --exclude sta64_ui --all-targets -- -D warnings
+      # One run shows every fault: the tests of all crates run even after one
+      # failed (`--no-fail-fast`), clippy checks every crate it can still build
+      # (`--keep-going`) and runs after failed tests too.
+      - run: cargo test --locked --workspace --exclude sta64 --exclude sta64_render --exclude sta64_shared --exclude sta64_ui --no-fail-fast
+      - if: success() || failure()
+        run: cargo clippy --locked --workspace --exclude sta64 --exclude sta64_render --exclude sta64_shared --exclude sta64_ui --all-targets --keep-going -- -D warnings
       # TOOL-06: the bench report, with its per-tick digests, so a platform that
       # drifts can be compared with `sta-bench diff`. `cargo test` above already
       # ran every tier-1 scenario, including the `golden-*` ones that pin a
@@ -189,20 +193,30 @@ jobs:
         run: cargo build --locked -p sta64 --release
       # No separate `cargo check` on PRs: clippy --all-targets compiles the same
       # targets and fails on the same errors.
-      - run: cargo clippy --locked -p sta64 -p sta64_render -p sta64_shared -p sta64_ui --all-targets -- -D warnings
+      - id: clippy
+        run: cargo clippy --locked -p sta64 -p sta64_render -p sta64_shared -p sta64_ui --all-targets --keep-going -- -D warnings
+      # Clippy failed: lint findings only, or does the code not compile? Lint
+      # findings must not hide the test results, so the tests below still run
+      # (the job stays red); a compile error skips them, as the test build
+      # would only fail on it again after a long code generation.
+      - name: Compile check (after failed clippy)
+        id: compiles
+        if: failure() && steps.clippy.outcome == 'failure'
+        run: cargo check --locked -p sta64 -p sta64_render -p sta64_shared -p sta64_ui --all-targets
       # main only: on PRs `tests/sim_only.rs` (part of the release tests below)
       # runs the same scene through the binary and checks its digest.
       - name: Bench smoke (sim-only)
         if: github.event_name != 'pull_request'
         run: cargo run --locked -p sta64 --release -- --sim-only --scene bench/scenes/synthetic.ini --ticks 300
       - name: Parallel codegen for sta64 tests (main)
-        if: github.event_name != 'pull_request'
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && (steps.clippy.outcome == 'success' || steps.compiles.outcome == 'success') }}
         shell: bash
         run: |
           mkdir -p "${CARGO_HOME:-$HOME/.cargo}"
           printf '[profile.release.package.%s]\ncodegen-units = 16\n' sta64 sta64_render sta64_shared sta64_ui >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
       - name: Tests (release profile, no LTO)
-        run: cargo test --locked -p sta64 -p sta64_render -p sta64_shared -p sta64_ui --release
+        if: ${{ !cancelled() && (steps.clippy.outcome == 'success' || steps.compiles.outcome == 'success') }}
+        run: cargo test --locked -p sta64 -p sta64_render -p sta64_shared -p sta64_ui --release --no-fail-fast
         env:
           CARGO_PROFILE_RELEASE_LTO: "off"
 
@@ -223,7 +237,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --locked -p sta_mission_convert --test a1 --test core --test drl --test dsl --test dsl_lift
+      - run: cargo test --locked -p sta_mission_convert --test a1 --test core --test drl --test dsl --test dsl_lift --no-fail-fast
         env:
           STA64_REQUIRE_PINNED_PYTHON: "1"
 

@@ -661,7 +661,7 @@ fn splitmix(state: &mut u64) -> u64 {
 #[test]
 fn float_text_matches_python_live() {
     let Some(py) = python3() else {
-        eprintln!("skipped: python3 not found (the committed FLOAT_BITS table covers the same functions)");
+        eprintln!("SKIP: python3 not found (the committed FLOAT_BITS table covers the same functions)");
         return;
     };
     let mut st = 0x5eed_u64;
@@ -721,7 +721,7 @@ for line in open(sys.argv[2]):\n    x = struct.unpack('<d', struct.pack('<Q', in
 #[test]
 fn prelude_constants_match_python_live() {
     let Some(py) = python3() else {
-        eprintln!("skipped: python3 not found (the committed digests cover the same constants)");
+        eprintln!("SKIP: python3 not found (the committed digests cover the same constants)");
         return;
     };
     let script = "import sys\nsys.path.insert(0, sys.argv[1])\nimport dsl_to_lua as dsl\nimport a1_to_lua as a1\n\

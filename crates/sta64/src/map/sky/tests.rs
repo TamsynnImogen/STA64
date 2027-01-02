@@ -109,7 +109,7 @@ fn a2_script_background_uses_the_mounted_cube_and_keeps_the_point_stars() {
 }
 
 /// The new-background form (the Roots loader's `Map:loadStarfield(model, odf)` with an ODF) loads the same
-/// cube; the ODF is not read.
+/// cube; its ODF is the star shell's (`stars::apply_script_stars`).
 #[test]
 fn the_new_background_form_loads_the_named_cube() {
     let Some(root) = sta_testkit::install(sta_testkit::Kind::StockSecond) else { return };

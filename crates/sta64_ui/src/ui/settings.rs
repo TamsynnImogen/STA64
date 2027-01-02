@@ -11,7 +11,7 @@
 //! - the options screen's volumes (`master`, `music`, `effects`, `voice`, `0..=100`),
 //!   `scroll_speed`, `window_size`, `fullscreen`, `vsync`, `show_fps`, `cinematic_window` ([`Settings`]);
 //! - `strategic_icons = true | false`, ships and stations as map icons when zoomed far out (default off);
-//! - `team_colors = true | false`, the Team Colors option of Fleet Operations 4 and Roots (default off; no other game
+//! - `team_colors = true | false`, the Team Colors option of Fleet Operations 3 and 4 and Roots (default off; no other game
 //!   reads it; `roots_team_colors`, its first name, is still read);
 //! - optional graphics choices (`msaa`, `graphics_detail`, `shadows`, `bloom`);
 //! - `render_scale = auto | 100 | 75 | 50`, the resolution of the 3D view ([`crate::shared::settings::RenderScale`]);
@@ -22,8 +22,9 @@
 //! - `stock_folder`, a stock Armada II folder whose engine files a mod's mission conversion reads when the
 //!   install's own root has none (set by hand; no picker; empty or absent: none);
 //! - `campaign_difficulty = easy | normal | hard | hardcore`, the level single-player campaign missions start
-//!   on (set by hand; no control on the options screens yet; absent: normal);
-//! - `intro = true | false` ([`IntroSettings`]);
+//!   on (the front end's Game options page; absent: normal);
+//! - `tooltip_mode = pointer | framed | off`, what the stock HUD's help button last chose ([`TooltipMode`]);
+//! - `intro = true | false`, the movies a game plays when it starts;
 //! - `version = 2` (version 1 had a three-step `graphics_detail`; see [`Stored::parse`]).
 //!
 //! **Loading** happens once, when the plugin is built: the file's values replace the
@@ -53,9 +54,9 @@ use bevy::prelude::*;
 
 use crate::shared::keys::{Action, KeyBindings};
 use crate::input::select::MaxSelection;
-use crate::shared::movies::IntroSettings;
 use crate::shared::user_dirs;
 use crate::ui::profile::UiPreference;
+use crate::ui::tooltip_frame::TooltipMode;
 
 /// The file's name inside the config folder.
 pub const FILE_NAME: &str = "settings.cfg";
@@ -65,29 +66,17 @@ pub const VERSION: u32 = 2;
 pub const SAVE_DELAY: f32 = 0.5;
 
 /// What the file holds, in the types the game reads.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Stored {
     pub bindings: KeyBindings,
     pub max_selection: MaxSelection,
     pub lcars: bool,
     pub settings: crate::shared::settings::Settings,
-    pub intro: bool,
-}
-
-impl Default for Stored {
-    fn default() -> Self {
-        Stored {
-            bindings: KeyBindings::default(),
-            max_selection: MaxSelection::default(),
-            lcars: false,
-            settings: crate::shared::settings::Settings::default(),
-            intro: true,
-        }
-    }
+    pub tooltip_mode: TooltipMode,
 }
 
 const NUMBERS: [&str; 7] = ["master", "music", "effects", "voice", "button_volume", "scroll_speed", "keyboard_scroll_speed"];
-const FLAGS: [&str; 6] = ["fullscreen", "vsync", "show_fps", "cinematic_window", "strategic_icons", "team_colors"];
+const FLAGS: [&str; 7] = ["fullscreen", "vsync", "show_fps", "cinematic_window", "strategic_icons", "team_colors", "intro"];
 
 fn parse_bool(v: &str) -> Option<bool> {
     match v.trim().to_ascii_lowercase().as_str() {
@@ -166,7 +155,7 @@ impl Stored {
                 "deployment_cinematics" => parse_bool(value).map(|b| s.settings.deployment.cinematics = b).is_some(),
                 "deployment_auto_entry" => parse_bool(value).map(|b| s.settings.deployment.auto_entry = b).is_some(),
                 "deployment_arrival" => parse_bool(value).map(|b| s.settings.deployment.arrival = b).is_some(),
-                "intro" => parse_bool(value).map(|b| s.intro = b).is_some(),
+                "tooltip_mode" => TooltipMode::from_key(value).map(|mode| s.tooltip_mode = mode).is_some(),
                 "player_name" => {
                     s.settings.player_name = value.chars().filter(|c| !c.is_control()).take(24).collect();
                     true
@@ -246,7 +235,8 @@ impl Stored {
         let st = &self.settings;
         let _ = writeln!(t, "ui_profile = {}", if self.lcars { "lcars" } else { "stock" });
         let _ = writeln!(t, "max_selection = {}", self.max_selection.get());
-        let _ = writeln!(t, "intro = {}", self.intro);
+        let _ = writeln!(t, "intro = {}", st.intro);
+        let _ = writeln!(t, "tooltip_mode = {}", self.tooltip_mode.key());
         for (name, key) in [("master", K::MasterVolume), ("music", K::MusicVolume), ("effects", K::EffectsVolume), ("voice", K::VoiceVolume), ("button_volume", K::ButtonVolume), ("scroll_speed", K::ScrollSpeed)] {
             let _ = writeln!(t, "{name} = {}", st.number(key).unwrap_or(0.0));
         }
@@ -306,6 +296,7 @@ fn flag_key(name: &str) -> crate::shared::settings::SettingKey {
         "cinematic_window" => K::CinematicWindow,
         "strategic_icons" => K::StrategicIcons,
         "team_colors" => K::TeamColors,
+        "intro" => K::Intro,
         _ => K::ShowFps,
     }
 }
@@ -468,28 +459,27 @@ impl Plugin for SettingsPlugin {
         if let Some(mut r) = world.get_resource_mut::<MaxSelection>() {
             *r = applied.max_selection;
         }
+        // Inserted, not only updated: the plugin that owns it keeps a mode that is already there.
+        world.insert_resource(applied.tooltip_mode);
         if self.lcars_forced {
             applied.lcars = true;
         }
         if let Some(mut r) = world.get_resource_mut::<UiPreference>() {
             r.lcars = applied.lcars;
         }
+        if self.intro_forced {
+            applied.settings.intro = false;
+        }
         if let Some(mut r) = world.get_resource_mut::<crate::shared::settings::Settings>() {
             *r = applied.settings.clone();
             r.lcars_ui = applied.lcars;
-        }
-        if self.intro_forced {
-            applied.intro = false;
-        }
-        if let Some(mut r) = world.get_resource_mut::<IntroSettings>() {
-            r.enabled = applied.intro;
         }
         app.insert_resource(SettingsStore {
             path: self.path.clone(),
             on_disk,
             stored: file_values.clone(),
             lcars: Pinned::new(self.lcars_forced, file_values.lcars, applied.lcars),
-            intro: Pinned::new(self.intro_forced, file_values.intro, applied.intro),
+            intro: Pinned::new(self.intro_forced, file_values.settings.intro, applied.settings.intro),
             waiting: None,
             pending: String::new(),
             failed: None,
@@ -508,16 +498,17 @@ fn current(store: &mut SettingsStore, world: &World) -> Stored {
     if let Some(r) = world.get_resource::<MaxSelection>() {
         s.max_selection = *r;
     }
+    if let Some(r) = world.get_resource::<TooltipMode>() {
+        s.tooltip_mode = *r;
+    }
     let mut lcars = world.get_resource::<UiPreference>().map(|p| p.lcars);
     if let Some(r) = world.get_resource::<crate::shared::settings::Settings>() {
         s.settings = r.clone();
+        s.settings.intro = store.intro.write(r.intro);
         lcars = lcars.or(Some(r.lcars_ui));
     }
     if let Some(l) = lcars {
         s.lcars = store.lcars.write(l);
-    }
-    if let Some(r) = world.get_resource::<IntroSettings>() {
-        s.intro = store.intro.write(r.enabled);
     }
     s.settings.lcars_ui = s.lcars;
     s
@@ -604,7 +595,6 @@ mod tests {
             .init_resource::<MaxSelection>()
             .init_resource::<UiPreference>()
             .init_resource::<Settings>()
-            .init_resource::<IntroSettings>()
             .add_plugins(SettingsPlugin { path: Some(path.to_path_buf()), install_root: None, lcars_forced, intro_forced });
         app.world_mut().resource_mut::<SettingsStore>().delay = 0.0;
         app
@@ -620,7 +610,7 @@ mod tests {
         assert!(!Stored::parse("strategic_icons = maybe\n").0.settings.strategic_icons);
     }
 
-    /// Team Colors of Fleet Operations 4 and Roots: off without a file and in a file from before it existed; written,
+    /// Team Colors of Fleet Operations 3 and 4 and Roots: off without a file and in a file from before it existed; written,
     /// read back, and never touching another game's colours.
     #[test]
     fn monitor_preference_round_trips_without_affecting_older_settings() {
@@ -660,8 +650,8 @@ mod tests {
         assert!(kept_text.contains("\nteam_colors = true\n") && !kept_text.contains("roots_team_colors"), "{kept_text}");
         assert!(back.settings.team_colors && on.to_text().contains("team_colors = true"));
         for (s, hidden) in [(&Stored::default(), true), (&older, true), (&off, true), (&back, false), (&kept, false)] {
-            assert_eq!([Profile::FleetOps4, Profile::Fo4].map(|p| hides(s, p)), [hidden; 2]);
-            for other in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::Native] {
+            assert_eq!([Profile::Fo3, Profile::FleetOps4, Profile::Fo4].map(|p| hides(s, p)), [hidden; 3]);
+            for other in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Native] {
                 assert!(!hides(s, other), "{other:?}");
             }
         }
@@ -690,6 +680,26 @@ mod tests {
         let mut s = Settings::default();
         s.set_flag(SettingKey::CinematicWindow, false);
         assert_eq!(s.flag(SettingKey::CinematicWindow), Some(false));
+    }
+
+    /// The help button's choice is kept for the next start; a file without it, or with a word that is none,
+    /// starts at the pointer.
+    #[test]
+    fn the_tooltip_mode_survives_a_restart() {
+        assert_eq!(Stored::parse("version = 2\n").0.tooltip_mode, TooltipMode::Pointer);
+        let (bad, warnings) = Stored::parse("tooltip_mode = loud\n");
+        assert_eq!(bad.tooltip_mode, TooltipMode::Pointer);
+        assert!(warnings.iter().any(|w| w.contains("tooltip_mode")), "{warnings:?}");
+        let dir = temp_dir("tooltipmode");
+        let file = dir.join("settings.cfg");
+        for mode in [TooltipMode::Framed, TooltipMode::Off, TooltipMode::Pointer] {
+            let mut a = app(&file, false, false);
+            a.insert_resource(mode);
+            a.update();
+            drop(a);
+            assert_eq!(*app(&file, false, false).world().resource::<TooltipMode>(), mode);
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -815,16 +825,15 @@ mod tests {
     fn command_line_flags_win_and_are_not_made_permanent() {
         let dir = temp_dir("flags");
         let file = dir.join("settings.cfg");
-        let seed = Stored { intro: true, ..Default::default() };
-        write_atomic(&file, &seed.to_text()).unwrap();
+        write_atomic(&file, &Stored::default().to_text()).unwrap();
         let mut a = app(&file, true, true);
         assert!(a.world().resource::<UiPreference>().lcars);
-        assert!(!a.world().resource::<IntroSettings>().enabled);
+        assert!(!a.world().resource::<Settings>().intro);
         *a.world_mut().resource_mut::<MaxSelection>() = MaxSelection::new(60);
         a.update();
         let (s, w, _) = load(&file);
         assert!(w.is_empty());
-        assert!(!s.lcars && s.intro, "the flags were not written");
+        assert!(!s.lcars && s.settings.intro, "the flags were not written");
         assert_eq!(s.max_selection.get(), 60);
         // The player switching it off and on again is a choice and is written.
         a.world_mut().resource_mut::<UiPreference>().lcars = false;
@@ -832,6 +841,12 @@ mod tests {
         a.world_mut().resource_mut::<UiPreference>().lcars = true;
         a.update();
         assert!(load(&file).0.lcars);
+        // The same for the intro box: on and off again is a choice.
+        for on in [true, false] {
+            a.world_mut().resource_mut::<Settings>().intro = on;
+            a.update();
+            assert_eq!(load(&file).0.settings.intro, on);
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -885,7 +900,7 @@ mod tests {
         s.settings.lcars_ui = true;
         s.settings.stock_folder = "/stock/folder with spaces".into();
         s.settings.campaign_difficulty = sta_content::Difficulty::Hardcore;
-        s.intro = false;
+        s.settings.intro = false;
         let (back, w) = Stored::parse(&s.to_text());
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(back, s);

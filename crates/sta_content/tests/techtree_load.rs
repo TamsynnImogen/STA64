@@ -168,7 +168,7 @@ fn bad_xml_attribute_identifies_the_source_and_preserves_the_actual_rules() {
         let base = Owned::new("test").with("fbase", 1);
         for (owned, allowed) in [(base.clone(), false), (base.with("fyard", 1), true)] {
             assert_eq!(tree.availability_for_builder(&active, "fcruiser", "fbase", &owned, false).is_available(), allowed);
-            assert_eq!(tree.allows_ai_build(&active, "fcruiser", "fbase", &owned, None), allowed);
+            assert_eq!(tree.allows_ai_build(&active, "fcruiser", "fbase", &owned, false), allowed);
         }
     }
 }
@@ -206,7 +206,7 @@ fn hook_keeps_complete_rules_before_an_unclosed_xml_object_attribute() {
             ("fcruiser", owning.clone(), false),
         ] {
             assert_eq!(tree.availability_for_builder(&db, item, "fbase", &stock, false).is_available(), permitted);
-            assert_eq!(tree.allows_ai_build(&db, item, "fbase", &stock, None), permitted);
+            assert_eq!(tree.allows_ai_build(&db, item, "fbase", &stock, false), permitted);
         }
         let select = |file| db.with_map_tech_tree(&vfs, file).0.expect("well-formed reference tree");
         assert_eq!(db.digest(), select("expected.xml").digest());
@@ -215,7 +215,7 @@ fn hook_keeps_complete_rules_before_an_unclosed_xml_object_attribute() {
         assert!(w.iter().any(|w| w.file == "part.xml" && w.message.contains("stopped")), "{w:?}");
         assert_eq!(outer.digest(), select("whole.xml").digest());
         assert_ne!(db.digest(), outer.digest());
-        assert!(outer.tech_tree().unwrap().allows_ai_build(&outer, "fcruiser", "fbase", &owning, None));
+        assert!(outer.tech_tree().unwrap().allows_ai_build(&outer, "fcruiser", "fbase", &owning, false));
         for file in ["wrong.xml", "nested.xml"] {
             let (next, w) = db.with_map_tech_tree(&vfs, file);
             assert!(next.is_none() && w[0].message.contains("current tree stays"), "{profile:?} {file}: {w:?}");
@@ -243,9 +243,9 @@ fn commented_prerequisites_gate_player_and_ai_identically_to_plain_text() {
         assert_eq!(start_options(&db), start_options(&reference), "{profile:?}");
         let base = Owned::new("unitedfederation").with("fbase", 1);
         assert!(!tree.availability_for_builder(&db, "fcruiser", "fbase", &base, false).is_available());
-        assert!(!tree.allows_ai_build(&db, "fcruiser", "fbase", &base, None));
+        assert!(!tree.allows_ai_build(&db, "fcruiser", "fbase", &base, false));
         let ready = base.with("fyard", 1);
-        assert!(tree.allows_ai_build(&db, "fcruiser", "fbase", &ready, None));
+        assert!(tree.allows_ai_build(&db, "fcruiser", "fbase", &ready, false));
         assert!(tree.availability_for_builder(&db, "fcruiser", "fbase", &ready, false).is_available());
         assert_eq!(db.digest(), reference.digest(), "{profile:?}");
     }

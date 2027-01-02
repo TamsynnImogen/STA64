@@ -39,6 +39,17 @@ pub(crate) fn ultritium_ball_fires(profile: Profile) -> bool {
     }
 }
 
+/// Whether the level of a single-player campaign mission scales the damage the human player's units take
+/// ([`super::difficulty`]).
+pub(crate) fn campaign_level_scales_damage(profile: Profile) -> bool {
+    match profile {
+        // S; the Fleet Operations hooks and Roots keep the routine.
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // ours, not chosen
+        Profile::Native => false,
+    }
+}
+
 /// Whether a regular shot needs and takes special energy from its owner's pool
 /// ([`sta_content::WeaponDef::shot_energy`]).
 pub(crate) fn shots_cost_energy(profile: Profile) -> bool {
@@ -143,7 +154,7 @@ pub(crate) fn cannon_counts_a_changing_cloak(profile: Profile) -> bool {
 /// A craft or station that cannot die (`CraftCannotDie`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CannotDieRules {
-    /// Its hull stays at a tenth of the maximum; else at one point.
+    /// Its hull stays at a tenth of the maximum, and any hull damage lifts a lower one there; else at one point.
     pub keeps_a_tenth_of_its_hull: bool,
     /// Hits and a script's system damage pass its engines over, unless it may become derelict.
     pub engines_take_no_damage: bool,
@@ -173,6 +184,19 @@ impl CannotDieRules {
                 engines_ignore_timed_effects: false,
             },
         }
+    }
+}
+
+/// Whether a hit on a craft with shield sectors of its own that comes from no known side (a blast, a shot whose shooter
+/// is gone) is taken from the whole charge, so that every sector loses its share; else from the sector it lands on.
+pub(crate) fn an_unplaced_hit_drains_every_sector(profile: Profile) -> bool {
+    match profile {
+        // Read from the source of the extension that adds the sectors, static.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // The extension does not run there.
+        Profile::Sta1Classic => false,
+        // ours
+        Profile::Native => false,
     }
 }
 
@@ -208,6 +232,9 @@ pub(crate) enum ShotOrigin {
     Centre,
     /// The weapon's listed node nearest the target that no planet blocks; without one the weapon holds its fire.
     ClearNode,
+    /// The weapon's listed node nearest the target among those within the weapon's range of it, which is the only
+    /// reach the weapon asks; planets do not stop it. Without one nothing is launched.
+    NodeInReach,
 }
 
 impl ShotOrigin {
@@ -215,7 +242,7 @@ impl ShotOrigin {
         match profile {
             // S; the Fleet Operations hooks and Roots keep the routines.
             Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::ClearNode,
-            Profile::Sta1Classic => Self::Centre, // ?
+            Profile::Sta1Classic => Self::NodeInReach, // S
             Profile::Native => Self::Centre, // ours
         }
     }
@@ -301,21 +328,6 @@ impl TargetChoice {
     }
 }
 
-/// Whether a toggled point defence that runs on energy also takes shots at allies of its unit; else only those at the
-/// unit.
-pub(crate) fn point_defence_covers_allies(profile: Profile) -> bool {
-    match profile {
-        // S
-        Profile::Sta2Classic => true,
-        // ?
-        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
-        // Never asked: its own point defence takes any hostile shot in range (`Pd::nearest`).
-        Profile::Sta1Classic => false,
-        // ours
-        Profile::Native => false,
-    }
-}
-
 /// How an ordnance defence (the hooks' weapon class `ordnancedefenseweapon`) looks for shots, where the point defence runs on energy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OrdnanceDefence {
@@ -330,9 +342,8 @@ pub(crate) enum OrdnanceDefence {
 impl OrdnanceDefence {
     pub(crate) fn of(profile: Profile) -> Self {
         match profile {
-            Profile::FleetOps4 => Self::OwnScan, // S
+            Profile::Fo3 | Profile::FleetOps4 => Self::OwnScan, // S
             Profile::Fo4 => Self::OwnScanWithATimer, // S
-            Profile::Fo3 => Self::AsPointDefence, // interim: closed, `docs/todo/sweep-1-weapon-targets.md`
             Profile::Sta1Classic | Profile::Sta2Classic => Self::AsPointDefence, // no such class
             Profile::Native => Self::AsPointDefence, // ours, not chosen
         }
@@ -437,6 +448,27 @@ impl IdleFire {
             Profile::Sta1Classic => Self::WithinWeaponRange, // ?
             Profile::Native => Self::WithinWeaponRange, // ours; reached only where a mod switches `target_score` on
         }
+    }
+}
+
+/// Whether a craft that still closes in to use an ordered special fires its regular weapons at its own best target
+/// instead of the special's.
+pub(crate) fn closing_in_for_a_special_fires_at_the_own_pick(profile: Profile) -> bool {
+    match profile {
+        Profile::Fo4 => true, // S
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 => false, // S
+        Profile::Sta1Classic => false, // ?; not asked there
+        Profile::Native => false, // ours
+    }
+}
+
+/// Whether the depth of a cannon's shot bank (`saveFire`) is cut to the whole seconds of its `shotDelay`, the team's
+/// upgrade included; else it is the plain delay, no upgrade asked.
+pub(crate) fn a_bank_counts_whole_seconds(profile: Profile) -> bool {
+    match profile {
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true, // S
+        Profile::Sta1Classic => false, // S
+        Profile::Native => false, // ours
     }
 }
 
@@ -551,6 +583,44 @@ impl Transporter {
     }
 }
 
+/// How the transport attack goes: an attack that boards its target as soon as that can be boarded
+/// ([`super::boarding`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TransportAttack {
+    /// Only a class with `ASSAULT` takes the order.
+    pub order_needs_assault: bool,
+    /// A plain attack order of a human's craft with `ASSAULT` becomes one, unless its special weapon autonomy is low.
+    pub humans_convert: bool,
+    /// One of a computer's craft becomes one at low special weapon autonomy too, and not only above it.
+    pub computers_convert_at_low: bool,
+    /// Whether the crews are compared before a boarding: a computer boards a crew of under half its own maximum only,
+    /// a human's craft that chose the target itself one of under its whole maximum.
+    pub compares_crews: bool,
+}
+
+impl TransportAttack {
+    /// `None` for a game without a transport attack.
+    pub(crate) fn of(profile: Profile) -> Option<Self> {
+        match profile {
+            // S
+            Profile::Sta2Classic => Some(Self { order_needs_assault: true, humans_convert: true, computers_convert_at_low: true, compares_crews: false }),
+            // S: the executable's conversion, the hooks' comparison.
+            Profile::Fo3 | Profile::FleetOps4 => Some(Self { order_needs_assault: true, humans_convert: true, computers_convert_at_low: true, compares_crews: true }),
+            // S
+            Profile::Fo4 => Some(Self { order_needs_assault: false, humans_convert: false, computers_convert_at_low: false, compares_crews: true }),
+            // S: it has no such command.
+            Profile::Sta1Classic => None,
+            // ours, not chosen
+            Profile::Native => None,
+        }
+    }
+
+    /// Whether a plain attack order of a craft with `ASSAULT` becomes a transport attack.
+    pub(crate) fn converts(&self, computer: bool, special_autonomy: u8) -> bool {
+        if computer { self.computers_convert_at_low || special_autonomy > 0 } else { self.humans_convert && special_autonomy > 0 }
+    }
+}
+
 /// Whether a starbase taken by fighting boarders shows its new owner for a while what its old one sees.
 pub(crate) fn captured_starbase_shares_its_sight(profile: Profile) -> bool {
     match profile {
@@ -583,11 +653,32 @@ impl OrdersWithoutController {
     }
 }
 
+/// Who the kills of explosions are credited to.
+pub(crate) struct ExplosionCredit {
+    /// The kill goes to whom the explosion blames, else to nobody at first, and a kill whose damage names no source is
+    /// the victim's last attacker's. One answer, because the engine's routines do both together. The ring of a
+    /// `selfDestruct` explosion blames the exploding craft or that craft's last attacker
+    /// ([`crate::Sim::blast_credit`]). Without it a ring's kill is the exploding craft's, and a kill without a source
+    /// nobody's.
+    pub goes_by_blame: bool,
+}
+
+pub(crate) fn explosion_credit(profile: Profile) -> ExplosionCredit {
+    match profile {
+        // S; the Fleet Operations hooks and Roots keep the routines.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => ExplosionCredit { goes_by_blame: true },
+        Profile::Sta1Classic => ExplosionCredit { goes_by_blame: false }, // ?
+        Profile::Native => ExplosionCredit { goes_by_blame: false }, // ours
+    }
+}
+
 /// How a dying craft moves on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DyingDrift {
     /// It keeps its speed at first and coasts as a craft without power does.
     KeepsSpeed,
+    /// It keeps the speed it has, its warp speed too, which then decays.
+    Decays,
     /// Its speed is cut to its impulse speed at once and then decays.
     CutAndDecays,
 }
@@ -596,8 +687,8 @@ impl DyingDrift {
     pub(crate) fn of(profile: Profile) -> Self {
         match profile {
             Profile::Sta1Classic => Self::KeepsSpeed, // S
-            // The decay is measured at impulse speeds only; the cut stands in for the rest: interim.
-            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::CutAndDecays,
+            // The decay is measured at impulse speeds; that nothing cuts a warp speed is S.
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::Decays,
             Profile::Native => Self::CutAndDecays, // ours, not chosen
         }
     }

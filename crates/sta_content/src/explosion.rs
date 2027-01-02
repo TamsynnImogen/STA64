@@ -197,6 +197,11 @@ impl ExplosionDef {
         self.model.as_deref().filter(|m| !m.trim().is_empty()).unwrap_or(DEFAULT_MODEL)
     }
 
+    /// Whether it is a shockwave itself, of the plain, omega or arc class.
+    pub fn is_ring(&self) -> bool {
+        matches!(self.class.as_str(), "shockwavexplode" | "omegaexplode" | "shockwavecannon")
+    }
+
     /// `shockwaveDelay`, else zero (read from the executable, static).
     pub fn delay(&self) -> Fixed {
         self.shockwave_delay.unwrap_or(Fixed::ZERO)
@@ -399,6 +404,16 @@ impl ExplosionTable {
         self.explosions.get(&stem(name))
     }
 
+    /// The ring `explosion` starts: itself at once when it is a shockwave ([`ExplosionDef::is_ring`]), else the one
+    /// it names, after its delay.
+    pub fn ring_of(&self, explosion: &ExplosionDef) -> Option<&ShockwaveDef> {
+        if let Some(own) = Some(explosion).filter(|x| x.is_ring()).and_then(|x| self.shockwave(&x.name)) {
+            return Some(own);
+        }
+        let named = explosion.shockwave.as_deref().map(str::trim).filter(|w| !w.is_empty() && !w.eq_ignore_ascii_case("null"))?;
+        self.shockwave(named)
+    }
+
     /// The shockwave definition of an ODF name.
     pub fn shockwave(&self, name: &str) -> Option<&ShockwaveDef> {
         self.shockwaves.get(&stem(name))
@@ -457,6 +472,11 @@ impl ExplosionTable {
                 name: key.clone(),
             };
             let wave = def.shockwave.as_deref().map(stem).filter(|w| !w.is_empty() && w != "null");
+            // The Armada II family builds an explosion by its own class, so a shockwave named directly is its own
+            // ring (read from the executables, static). Armada I is not traced.
+            if def.is_ring() && profile.is_armada2() {
+                table.shockwaves.entry(key.clone()).or_insert_with(|| shockwave_def(&key, &odf, profile, warnings));
+            }
             table.explosions.insert(key.clone(), def);
             let Some(wave) = wave else { continue };
             if table.shockwaves.contains_key(&wave) {
@@ -929,5 +949,25 @@ mod tests {
         // A strength without a duration, or a duration without strength, does not shake.
         assert!(!RumbleDef { strength: Some(3), ..RumbleDef::default() }.shakes());
         assert!(!RumbleDef { duration: Some(fx(1.0)), ..RumbleDef::default() }.shakes());
+    }
+
+    /// The Armada II family's explosion that is a shockwave ODF itself is its own ring; a fireball's ring is the one it
+    /// names. Armada I and Native keep no ring for the former.
+    #[test]
+    fn a_shockwave_named_directly_is_its_own_ring() {
+        let files = [
+            ("ship", "classLabel = \"wingman\"\nunitName = \"Ship\"\nfireball = \"boom\"\nselfDestruct = \"ring\"\n"),
+            ("boom", "classLabel = \"fireballexplode\"\nshockwave = \"other\"\n"),
+            ("ring", "classLabel = \"shockwavexplode\"\nrays = 4\n"),
+            ("other", "classLabel = \"shockwavexplode\"\nrays = 8\n"),
+        ];
+        for profile in Profile::ALL {
+            let (db, _) = crate::odf::load_with(profile, &crate::Overrides::default(), &["ship".into()], &mut |file, version| {
+                (version == 0).then(|| files.iter().find(|(key, _)| *key == file.trim_end_matches(".odf")).map(|(_, body)| (*body).to_owned())).flatten()
+            }).unwrap();
+            let rays = |name: &str| db.explosions().explosion(name).and_then(|x| db.explosions().ring_of(x)).and_then(|w| w.rays);
+            assert_eq!(rays("boom"), Some(8), "{profile:?}");
+            assert_eq!(rays("ring"), profile.is_armada2().then_some(4), "{profile:?}");
+        }
     }
 }

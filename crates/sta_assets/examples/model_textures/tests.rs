@@ -111,6 +111,7 @@ fn six_roles_in_model_order_and_preserved_references() {
     }
     let maps = Maps {
         diffuse: Some("D.TGA".into()),
+        alternate: None,
         height: Some("h".into()),
         bump: Some("b".into()),
         specular: Some("s".into()),

@@ -1,0 +1,6 @@
+file = ".frm"
+entry = "m_formationID"
+status = "yes"
+note = "Number of the formation; of two files with one number the last counts (sta_content formation.rs)."
+ignored = ["A1"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

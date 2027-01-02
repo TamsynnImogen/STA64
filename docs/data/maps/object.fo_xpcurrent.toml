@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "object.fo_XPcurrent"
+status = "no"
+note = "Experience a placed craft starts with; not read."
+ignored = ["A1", "A2"]

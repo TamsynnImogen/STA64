@@ -1,0 +1,6 @@
+file = "string table"
+entry = "events.EVENTS"
+status = "partial"
+note = "Messages the program raises by a fixed key, and those event entries point to."
+ignored = ["A1"]
+verified = { A2 = "exe", FO3 = "data", FO4 = "data", Roots = "data" }

@@ -1,9 +1,9 @@
 feature = "sod.mesh.texture_flags"
 what = "Flag word of each listed texture"
-code = ["crates/a2fmt/src/sod.rs"]
+code = ["crates/a2fmt/src/sod.rs", "crates/sta_assets/src/model.rs"]
 
 [support]
-status = "parsed"
-note = "The slot and the file type decide what a texture is for; the word is not looked at."
+status = "yes"
+note = "In the original the word goes into how the texture is loaded, and one bit marks a height map (read from the executable, static; the other bits were not followed). STA64 takes the listed texture with that bit as the bump map and the other as the picture and looks at no other bit: the same picture for the one pattern every installed file has, an accepted difference (docs/DIFFERENCES.md)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

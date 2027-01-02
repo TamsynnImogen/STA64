@@ -61,6 +61,7 @@ fn install_visible_resource_nodes_are_pickable_and_minable() {
 
     struct Frozen(Arc<sta_sim::WorldView>);
     impl sta_sim::WorldSource for Frozen {
+        sta_sim::stateless_source!();
         fn step(&mut self, _: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
             sta_sim::TickOutput { view: self.0.clone(), events: vec![] }
         }
@@ -163,6 +164,7 @@ fn install_unseen_background_planet_stays_drawn_without_an_icon() {
 
     struct Frozen(Arc<sta_sim::WorldView>);
     impl sta_sim::WorldSource for Frozen {
+        sta_sim::stateless_source!();
         fn step(&mut self, _: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
             sta_sim::TickOutput { view: self.0.clone(), events: vec![] }
         }

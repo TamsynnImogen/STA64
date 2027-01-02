@@ -105,7 +105,7 @@ fn an_order_to_a_unit_with_no_player_owner_is_sent_as_the_script_seat() {
     assert!(sent.iter().all(|(p, _)| *p == PlayerId::SCRIPT), "{sent:?}");
     assert!(matches!(&sent[0].1, CommandKind::Order(Order::Move { units, queue: false, .. }) if *units == [s.ids[0]]));
     assert!(matches!(&sent[1].1, CommandKind::Order(Order::Move { queue: true, .. })));
-    assert!(matches!(&sent[2].1, CommandKind::Order(Order::MoveWarp { .. })));
+    assert!(matches!(&sent[2].1, CommandKind::Order(Order::Follow { warp: true, .. })));
     assert!(matches!(&sent[3].1, CommandKind::Order(Order::Stop { .. })));
     assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
 }
@@ -157,10 +157,11 @@ fn the_command_calls_wait_for_a_handle_still_being_built() {
     let id = out.events.iter().find_map(|e| match e { SimEvent::ScriptSpawned { id, .. } => Some(*id), _ => None }).unwrap();
     let mut sent = Vec::new();
     rt.think(&out.view, &out.events, &mut sent);
-    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent.len(), 2, "{sent:?}");
     assert!(matches!(&sent[0].kind, CommandKind::Order(Order::Autonomy { units, .. }) if *units == [id]));
-    // A command with a parameter has no order in the sim: it is then, and only then, a counted gap.
-    assert!(unsupported(&rt, "SetCommandWhatWhoParamVO") >= 1, "{:?}", rt.unsupported());
+    // GO does not read the parameter: it is the move to the object.
+    assert!(matches!(&sent[1].kind, CommandKind::ScriptOrder(Order::Follow { units, .. }) if *units == [id]), "{sent:?}");
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
 }
 
 #[test]

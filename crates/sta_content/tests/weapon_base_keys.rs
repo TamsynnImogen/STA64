@@ -74,12 +74,11 @@ fn target_invalidation_override_is_digested_on_the_weapon() {
 #[test]
 fn typed_only_keys_do_not_move_the_content_hash() {
     let plain = load(PLAIN_WEAPON, PLAIN_ORDNANCE).hash();
-    let keyed = load(
-        &format!("{PLAIN_WEAPON}needTarget = 1\n"),
-        &format!("{PLAIN_ORDNANCE}ignoreShield = 1\nshotAccel = 2\n"),  // omegaTurn is read now, under `ordnance_flight`
-    )
-    .hash();
+    let keyed = load(PLAIN_WEAPON, &format!("{PLAIN_ORDNANCE}shotAccel = 2\n")).hash(); // omegaTurn is read under `ordnance_flight`
     assert_eq!(plain, keyed);
+    for (weapon, ordnance) in [("needTarget = 1\n", ""), ("", "ignoreShield = 1\n")] {
+        assert_ne!(plain, load(&format!("{PLAIN_WEAPON}{weapon}"), &format!("{PLAIN_ORDNANCE}{ordnance}")).hash(), "{weapon}{ordnance}");
+    }
     assert_eq!(sta_content::fake::db().hash(), 0xfa43_a218_4cb5_05ab);
 }
 

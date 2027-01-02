@@ -36,6 +36,9 @@ Work to do whenever the Bevy version in the workspace `Cargo.toml` changes:
   version and line range in its header and in `sprite.NOTICE.md`, then run the
   sprite GPU test with `STA64_GPU_TESTS=1` on a hardware adapter: drift shows
   only there.
+- Re-diff the `vertex` function of `crates/sta64_render/src/render/sprites/facing.wesl`
+  against the new `bevy_pbr` `src/render/mesh.wesl` the same way (its header lists what
+  it adds and leaves out), and run the facing GPU test (`sprites/facing_gpu.rs`).
 - Re-check the bindless path of the sprite material (ADR 0009, S2 as amended):
   `SpriteTint` binds a storage buffer as a bindless binding array, which Bevy's
   own documentation does not yet describe as supported. Check that the
@@ -200,8 +203,11 @@ Every model format loads straight into one engine-side model type
 M3D keeps the specular, glow and normal maps that SOD cannot express.
 
 Lookup by bare name (as ODFs and SODs reference assets): a file in a
-higher-priority mod layer always wins. Within one layer the newest format
-wins: KTX2 > DDS > TGA > PNG, and GLB > glTF > SOD > M3D. This matches
+higher-priority mod layer wins. Within one layer the newest format
+wins: KTX2 > DDS > TGA > PNG, and GLB > glTF > SOD > M3D. Textures of the
+Fleet Operations and Roots profiles are asked for as their hooks ask first
+(a loose DDS in `textures` of any layer, then a TGA there), so a mod shows
+the file the original shows; see the handbook, Graphics > Textures. This matches
 A2FOExtensions: an M3D in a child mod overrides a parent's SOD, but a SOD
 beside an M3D in the same mod wins.
 

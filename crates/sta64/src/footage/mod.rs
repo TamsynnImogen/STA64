@@ -438,7 +438,7 @@ fn info_names(vfs: &sta_vfs::Vfs) -> Vec<String> {
         let Some(layer) = vfs.layers().iter().enumerate().skip(next_layer).find(|(_, l)| l.name() == name).map(|(i, _)| i) else { continue };
         next_layer = layer + 1;
         if let Ok(bytes) = vfs.read_from(layer, source)
-            && let Some(n) = sta_vfs::mods::Ini::parse(&String::from_utf8_lossy(&bytes)).get("mod", "Name")
+            && let Some(n) = sta_vfs::mods::Ini::parse(&sta_vfs::text::decode_text(&bytes)).get("mod", "Name")
         {
             out.push(n.trim().to_owned());
         }

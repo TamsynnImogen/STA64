@@ -1,0 +1,6 @@
+file = "Input.map"
+entry = "loadgame"
+status = "no"
+note = "No program or hook of the five games looks the word up (static)."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

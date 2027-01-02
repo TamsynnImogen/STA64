@@ -65,6 +65,7 @@ pub struct App {
     expanded: HashSet<PathBuf>,
     rail: LibraryRail,
     picker: bool,
+    installed: Vec<semver::Version>,
     checking: bool,
     installing: bool,
     scanning: bool,
@@ -516,6 +517,7 @@ impl App {
             expanded: HashSet::new(),
             rail: LibraryRail::default(),
             picker: false,
+            installed: Vec::new(),
             checking: false,
             installing: false,
             launched: None,
@@ -664,7 +666,7 @@ impl App {
             },
         );
         if link.clicked() {
-            self.picker = true;
+            self.open_picker();
         }
         if self.installing {
             ui.painter().text(
@@ -1068,9 +1070,14 @@ impl App {
                     Err(e) => self.message = format!("Could not start STA64. {e}"),
                 }
             } else {
-                self.picker = true
+                self.open_picker()
             }
         }
+    }
+
+    fn open_picker(&mut self) {
+        self.installed = releases::installed(&self.data.root);
+        self.picker = true;
     }
 
     fn versions(&mut self, ctx: &Context, current: Option<&str>) {
@@ -1115,6 +1122,48 @@ impl App {
                     }
                 }
                 ScrollArea::vertical().max_height(240.).show(ui, |ui| {
+                    let mut chosen = None;
+                    let current_path = self.engine.as_ref().map(|(_, path)| path);
+                    if let Some(local) = &self.data.local
+                        && Some(local) != current_path
+                        && ui
+                            .add_enabled(!self.installing, Button::new("Use bundled engine"))
+                            .clicked()
+                    {
+                        match self.data.select_bundled() {
+                            Ok(()) => {
+                                self.engine = self.data.engine();
+                                self.picker = false;
+                            }
+                            Err(e) => self.error = format!("Could not select bundled engine. {e}"),
+                        }
+                    }
+                    for version in &self.installed {
+                        let v = version.to_string();
+                        if self.data.releases.iter().any(|r| r.version == v) {
+                            continue;
+                        }
+                        ui.horizontal(|ui| {
+                            ui.label(format!("v{v}   ·   Installed"));
+                            if current == Some(v.as_str()) {
+                                ui.label("Current");
+                            } else if ui
+                                .add_enabled(!self.installing, Button::new("Use"))
+                                .clicked()
+                            {
+                                chosen = Some(v);
+                            }
+                        });
+                    }
+                    if let Some(v) = chosen {
+                        match releases::select_installed(&self.data.root, &v) {
+                            Ok(()) => {
+                                self.engine = self.data.engine();
+                                self.picker = false;
+                            }
+                            Err(e) => self.error = e.to_string(),
+                        }
+                    }
                     for (i, release) in self.data.releases.iter().enumerate() {
                         let (r, _) =
                             ui.allocate_exact_size(vec2(ui.available_width(), 48.), Sense::hover());

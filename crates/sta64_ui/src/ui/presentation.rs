@@ -11,15 +11,16 @@
 //! | `Fade` | a full-screen black rectangle, alpha ramped over `seconds` | `ScreenFade` is a black rectangle in the original; the A1 argument meanings beyond seconds **not measured** |
 //! | `Cineractive { skippable }` | state in [`CineractiveState`]; Space skips a skippable one ([`ScriptReply::CineractiveSkipped`]: the script's cancel), caps release it ([`ScriptReply::CineractiveReleased`]); the camera is `camera_cinematic` (UI-36 shot model) | `cineractiveCancel` (A2) / `switch_camera_shot` (A1) is Space in `Input.map`; no letterbox exists in the original's data or executables, so none is drawn |
 //! | objectives and briefing (host state, not a `Presentation`) | the modal panel of [`ObjectivesView`], toggled with Alt+O | rectangles of `objectivesPanelArea` and the text areas in A2 stock `gui_glob16x12.cfg`, the A1 `gui_glob.cfg` panel; the completed-line tick **not measured** |
-//! | a message box ([`MessageBox`]) | the same panel with an OK button | the original's message display reuses the objectives keys |
+//! | a message box ([`MessageBox`]): A2 `MessageDisplay_Set_Text_From_File` | the same panel with an OK button, a title and a body | the original's message display reuses the objectives keys (read from the executable, static) |
 //! | `Movie`, `StopMovie` | MED-03; an in-panel movie goes to the HUD's cinematic window or viewscreen (UI-39, `ui/hud/cinematic.rs`) | the Armada II call raises the cinematic view (executable, static); the Armada I clip's rectangle inside the bridge scene is read from the executable (static) |
 //! | A1 `PreLoadBridgeScene`, `SetBridgeSceneRace`, `ShowBridgeScene`, `ShowBridgeOnScreen` | typed as [`BridgeScene`] and kept in [`BridgeState`]; [`super::bridge_scene`] draws the frame and layers with the cutscene or `PlayBridgeMovie` clip in its opening | race number 1 to 4 from the stock scripts; `ShowBridgeOnScreen` selects the clip's screen over the live cutscene (executable, static; measured) |
-//! | `Sound`, `StopSound` | [`PlayScriptSound`] (its own UI-bus stream, mixed with what plays, no queue or cut) / [`StopScriptSound`] (that stream alone; a stale id is ignored) (the audio lane resolves the name); the script's `IsAudioMessageDone` turns true when the clip's length has played ([`ScriptReply::SoundDone`], from `audio::SoundStarted`), at once if nothing plays it | clip length from the decoded file; the wait is measured for A1 only, for A2 and Fleet Ops **not measured** |
+//! | `Sound`, `StopSound` | [`PlayScriptSound`] (its own stream, mixed with what plays, no queue or cut) / [`StopScriptSound`] (that stream alone; a stale id is ignored) (the audio lane resolves the name); the script's `IsAudioMessageDone` turns true when the clip's length has played ([`ScriptReply::SoundDone`], from `audio::SoundStarted`), at once if nothing plays it | clip length from the decoded file; the wait is measured for A1 only, for A2 and Fleet Ops **not measured** |
 //! | `WaitForKey` | Resume the mission's Enter wait after the presentation panels close | `ScriptReply::EnterKeyDone` |
 //! | `Message`, `RemoveMessage`, `TeamText` | overlay text and the HUD's team text line ([`super::script_text`]) on the GUI canvas (`cfgSCREEN_WIDTH` x `cfgSCREEN_HEIGHT`, the titles' canvas), by-line justifications aligning each line | the Roots loader's source and the executable, static |
 //! | `NebulaSpin` | the tumble weights of a map nebula (by region) or of a script-made nebula unit (by unit) ([`crate::render::stock::nebula_light::ScriptNebulaSpins`]) | the loader's source and the executable, static |
 //! | `ChatPrompt` | the open chat box's prompt (`cheats::input`) | executable, static |
-//! | `Music`, `StopMusic`, `Effect`, other `Call`s | Handled in other lanes or listed once in [`Unhandled`] | |
+//! | `Music` (looped), `StopMusic` | [`ScriptSounds::track`]: it takes the place of the race's play list until it is stopped (`audio::music`) | the loader's call names, not measured |
+//! | `Effect`, other `Call`s | Handled in other lanes or listed once in [`Unhandled`] | |
 //!
 //! While a cineractive is on, the HUD and the notices are hidden and the fog layers are not drawn (the cinematic view's render list holds no HUD panel and the terrain pass draws fog and shroud only in the RTS view: Refit, read from the executable, static), and its end clears the fade.
 //!
@@ -41,13 +42,13 @@ use crate::shared::run::Flow;
 use crate::shared::movies::{MovieFinished, MovieId, MovieOutcome, MoviesPlaying, Requested};
 use crate::sim_link::{FadeScriptSound, PlayScriptSound, SimLink, SimMsg, StopScriptSound};
 use crate::shared::i18n::Strings;
-use crate::ui::notices::{ChatRoot, NoticeRoot};
+use crate::ui::notices::{ChatRoot, NoticeRoot, feed::FeedRoot};
 use crate::render::sprite_font::{SpriteTextStyle, StockRoleMark, sprite_text_styled};
 use crate::render::stock_font::{HAlign, StockRole, VAlign};
-use crate::ui::theme::{ButtonClicked, Theme, button, font_role};
+use crate::ui::theme::{ButtonClicked, Theme, button_marked, font_role};
 use crate::shared::widgets::UiButton;
 
-use crate::shared::run::{CineractiveState, cutscene_running};
+use crate::shared::run::{CineractiveState, InGameMenu, MissionWindow, cutscene_running};
 
 /// A1's bridge-scene calls as typed events (the sim raises them as untyped `Presentation::Call`s).
 #[derive(Message, Debug, Clone, PartialEq, Eq)]
@@ -225,6 +226,8 @@ pub struct ScriptSounds {
     music: Vec<u32>,
     /// Seconds left of the fade-out of the cutscene's music; the ambient music waits for it.
     fade_left: f32,
+    /// The looped track (`Media:playMusic`) that plays in place of the race's play list.
+    track: Option<String>,
 }
 
 /// The fade-out of a script's music track when the opening cutscene ends, in seconds. INTERIM:
@@ -256,6 +259,11 @@ impl ScriptSounds {
         self.fade_left > 0.0
     }
 
+    /// The looped track that takes the place of the race's play list, until the script stops it.
+    pub fn track(&self) -> Option<&str> {
+        self.track.as_deref()
+    }
+
     /// Whether a script message or track is still playing: the event voices stay silent meanwhile
     /// (`audio` voices).
     pub fn any_playing(&self) -> bool {
@@ -273,7 +281,10 @@ impl ScriptSounds {
     }
 }
 
-/// A message for the player, with an OK button: the host sends it.
+/// The [`MessageBox::id`] of the Armada II family's message window, which no script waits for.
+pub const SCRIPT_MESSAGE: u32 = 0;
+
+/// A message for the player, with an OK button. One with the id of a message that is still open replaces it.
 #[derive(Message, Debug, Clone, PartialEq, Eq)]
 pub struct MessageBox {
     pub id: u32,
@@ -531,6 +542,7 @@ pub struct MissionSettings<'w> {
     enter: ResMut<'w, EnterWaits>,
     glows: ResMut<'w, crate::render::fx::stock_transport::TransporterSlots>,
     spins: Option<ResMut<'w, crate::render::stock::nebula_light::ScriptNebulaSpins>>,
+    messages: MessageWriter<'w, MessageBox>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -552,7 +564,7 @@ pub fn consume(
     mut bridge: MessageWriter<BridgeScene>,
     mut settings: MissionSettings,
 ) {
-    let MissionSettings { mute, view, enter, glows, spins } = &mut settings;
+    let MissionSettings { mute, view, enter, glows, spins, messages } = &mut settings;
     for SimMsg(e) in events.read() {
         let SimEvent::Present(p) = e else { continue };
         if let Some(log) = log.as_mut() {
@@ -699,6 +711,17 @@ pub fn consume(
             // (read from the executable, static). The grid hides itself while a cineractive runs and
             // comes back with the normal view (`render::map_grid`; measured on the original).
             Presentation::Call { name, args } if name == "A2.GridVisible" && matches!(args.as_slice(), [Arg::Bool(_)]) => {}
+            // Armada I's sets whether the grid is drawn (`render::map_grid`).
+            Presentation::Call { name, args } if name == "A1.GridVisible" && matches!(args.as_slice(), [Arg::Bool(_)]) => {}
+            // A2 `MessageDisplay_Set_Text_From_File(name)`: a title and a body in the objectives window's art
+            // (read from the executable, static). The game has one such window: a new text replaces the last.
+            Presentation::Call { name, args } if name == "A2.MessageDisplay_Set_Text_From_File" => {
+                if let [Arg::Text(title), Arg::Text(text)] = args.as_slice() {
+                    messages.write(MessageBox { id: SCRIPT_MESSAGE, title: title.clone(), text: text.clone() });
+                } else {
+                    unhandled.note(name);
+                }
+            }
             // A2 `MuteSounds(f)`: the master multiplier of everything but the script's own streams
             // (see [`crate::shared::sound::SoundMute`]).
             Presentation::Call { name, args } if name == "A2.MuteSounds" => {
@@ -711,8 +734,8 @@ pub fn consume(
             // A2 `SetObjectCullingDistance(d)`, `RestoreObjectCullingDistance()` and
             // `SetClippingDistance(d)`: the view's limits ([`crate::render::cull::ScriptView`]).
             Presentation::Call { name, args } if view.apply(name, args.first().and_then(num)) => {}
-            Presentation::Call { name, args } if name.starts_with("A1.") && BridgeScene::from_call(name, args).is_some() => {
-                bridge.write(BridgeScene::from_call(name, args).unwrap());
+            Presentation::Call { name, args } if let Some(scene) = BridgeScene::from_call(name, args) => {
+                bridge.write(scene);
             }
             Presentation::Call { name, .. } if matches!(name.split_once('.').map_or("", |x| x.1), "CenterCamera" | "SetCameraZoom" | "CineractiveConstantSpeed" | "CineractiveCameraOffset" | "CineractiveShot" | "CineractiveTargetOffset" | "CineractiveShotTrackLeft" | "SetPathSegmentSpeedModifier") => {}
             // A2 `PlayMusic(script, file, dont_wait)`: the engine's audio overlay numbers music and
@@ -721,7 +744,7 @@ pub fn consume(
             // so the wait ends with the clip instead of never.
             Presentation::Call { name, args } if name == "A2.PlayMusic" => {
                 if let [Arg::Int(id), Arg::Text(file)] = args.as_slice() && let Ok(id) = u32::try_from(*id) {
-                    start_script_sound(id, file, &mut play, &mut sounds, reports.is_some(), &mut replies);
+                    start_script_sound(id, file, true, &mut play, &mut sounds, reports.is_some(), &mut replies);
                     sounds.music.push(id);
                 } else {
                     unhandled.note(name);
@@ -733,8 +756,8 @@ pub fn consume(
                 }
             }
             // The removal call's integer is an object handle, the add's handle space, and it empties the
-            // object's one effect slot whichever add filled it (Armada I read from the executable, static;
-            // Armada II not measured). A handle with an empty slot changes nothing.
+            // object's one effect slot whichever add filled it (both games read from the
+            // executable, static). A handle with an empty slot changes nothing.
             Presentation::Call { name, args } if (name == "A1.RemoveBillboardEffect" || name == "A2.RemoveBillboardEffect") && matches!(args.as_slice(), [Arg::Int(_)]) => {
                 if let [Arg::Int(raw)] = args.as_slice()
                     && let Ok(raw) = u32::try_from(*raw)
@@ -742,13 +765,15 @@ pub fn consume(
                     glows.remove(sta_sim::EntityId(raw));
                 }
             }
+            // The Admiral's Log takes these two from the same events (`admirals_log::report`).
+            Presentation::Call { name, .. } if name == "A2.RemoveFromAdLog" || name == "A2.AddToAdLog" => {}
             Presentation::Call { name, .. } => {
                 unhandled.note(name);
             }
             // A script's voice or message sound goes to the audio layer by name (the resolver
             // finds `Data/sounds/...` by stem, events by name); the host answers the script.
             Presentation::Sound { id, name, .. } => {
-                start_script_sound(*id, name, &mut play, &mut sounds, reports.is_some(), &mut replies);
+                start_script_sound(*id, name, false, &mut play, &mut sounds, reports.is_some(), &mut replies);
             }
             // `StopAudioMessage(id)` stops that one stream, whatever else plays (read from the
             // executable, static: a stream per call, stopped by id). An id that is no longer
@@ -760,12 +785,11 @@ pub fn consume(
                     stop.write(StopScriptSound { id: *id });
                 }
             }
-            Presentation::Music { .. } => {
+            Presentation::Music { name, looped: true } => sounds.track = Some(name.clone()),
+            Presentation::Music { looped: false, .. } => {
                 unhandled.note("Music");
             }
-            Presentation::StopMusic => {
-                unhandled.note("StopMusic");
-            }
+            Presentation::StopMusic => sounds.track = None,
             // A script's transporter effect starts the ordinary transport glow on that object (#1700; the
             // glow's own rules are in `render/fx/stock_transport.rs`). Read from the converted scripts: A1
             // sends it as an effect request, A2 as a call with the object.
@@ -783,19 +807,20 @@ pub fn consume(
     }
 }
 
-/// Starts a script's sound (a voice line, or an A2 music track) on the UI bus; the script's wait on
+/// Starts a script's sound (a voice line, or an A2 `music` track) as a stream of its own; the script's wait on
 /// it ends when the clip does (`sound_replies`), at once when no audio layer says how long it is.
 fn start_script_sound(
     id: u32,
     name: &str,
+    music: bool,
     play: &mut MessageWriter<PlayScriptSound>,
     sounds: &mut ScriptSounds,
     audio_layer: bool,
     replies: &mut MessageWriter<ScriptReply>,
 ) {
-    // The script's own stream (the UI bus, not the voice bus, which drops a line while another
+    // The script's own stream (not on the voice bus, which drops a line while another
     // plays): it mixes with whatever plays and is stopped by its id alone.
-    play.write(PlayScriptSound { id, name: name.to_owned() });
+    play.write(PlayScriptSound { id, name: name.to_owned(), music });
     if audio_layer {
         sounds.pending.push((id, None));
     } else {
@@ -864,9 +889,12 @@ fn clear_sounds_on_restart(
     mut mute: ResMut<crate::shared::sound::SoundMute>,
     mut view: ResMut<crate::render::cull::ScriptView>,
     spins: Option<ResMut<crate::render::stock::nebula_light::ScriptNebulaSpins>>,
+    mut messages: ResMut<MessageQueue>,
 ) {
     let Some(link) = link else { return };
     if sounds.restarted(link.curr().tick) {
+        // Nor does a message of the run before stay open.
+        messages.0.clear();
         // The run before's weights go: the loader zeroes every nebula's weights at mission start, and
         // the new run's script sends its own again. The mission handle stays, so nothing re-shares them.
         if let Some(mut spins) = spins {
@@ -876,13 +904,14 @@ fn clear_sounds_on_restart(
         *view = default();
         // The new run's intro mutes (and un-mutes) for itself.
         *mute = default();
+        sounds.track = None;
         for (id, _) in std::mem::take(&mut sounds.pending) {
             stop.write(StopScriptSound { id });
         }
     }
 }
 
-/// A skip or a release of the cineractive ends what the script was playing: the UI bus is cut
+/// A skip or a release of the cineractive ends what the script was playing: its streams are cut
 /// and every pending message is over for the script, so nothing plays on into the game.
 fn end_messages_on_skip(
     mut replies: ParamSet<(MessageReader<ScriptReply>, MessageWriter<ScriptReply>)>,
@@ -900,18 +929,23 @@ fn end_messages_on_skip(
 
 type NotificationFeed = Or<(With<NoticeRoot>, With<ChatRoot>)>;
 
-/// Reserve the notification overlays for menus and viewers. A direct map launch
-/// has a simulation link and bypasses the front-end state transitions.
+/// Reserve the notification overlays for menus and viewers; a match shows chat and the game's own lines instead
+/// ([`FeedRoot`]). A direct map launch has a simulation link and bypasses the front-end state transitions.
 fn sync_notification_visibility(
     cine: Res<CineractiveState>,
     state: Option<Res<State<AppState>>>,
     flow: Option<Res<Flow>>,
     link: Option<Res<SimLink>>,
-    mut roots: Query<&mut Visibility, NotificationFeed>,
+    mut roots: Query<&mut Visibility, (NotificationFeed, Without<FeedRoot>)>,
+    mut feeds: Query<&mut Visibility, With<FeedRoot>>,
 ) {
     let in_game = state.is_some_and(|state| *state.get() == AppState::InGame) || (flow.is_none() && link.is_some());
     let want = if in_game || cine.on { Visibility::Hidden } else { Visibility::Inherited };
     for mut v in &mut roots {
+        v.set_if_neq(want);
+    }
+    let want = if in_game && !cine.on { Visibility::Inherited } else { Visibility::Hidden };
+    for mut v in &mut feeds {
         v.set_if_neq(want);
     }
 }
@@ -997,7 +1031,12 @@ fn toggle_objectives(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<Objective
 }
 
 fn queue_messages(mut incoming: MessageReader<MessageBox>, mut queue: ResMut<MessageQueue>) {
-    queue.0.extend(incoming.read().cloned());
+    for m in incoming.read() {
+        match queue.0.iter_mut().find(|open| open.id == m.id) {
+            Some(open) => *open = m.clone(),
+            None => queue.0.push_back(m.clone()),
+        }
+    }
 }
 
 // --- drawing ---------------------------------------------------------------
@@ -1008,8 +1047,15 @@ struct TitleLayer;
 #[derive(Component)]
 struct FadeOverlay;
 
+/// The mission window's layer: over the whole window, so that nothing behind it can be clicked. The art's pieces are
+/// its direct children: a piece's edges then round to pixels from the window's own corner, and two pieces that share
+/// an edge neither gap nor overlap.
 #[derive(Component)]
 pub(crate) struct PanelRoot;
+
+/// The panel's group on the window, which holds its texts and button.
+#[derive(Component)]
+struct PanelFrame;
 
 #[derive(Component)]
 struct OkButton;
@@ -1025,10 +1071,11 @@ fn spawn_layers(mut commands: Commands) {
     ));
 }
 
-/// A typed title takes the title role of the stock font rule (read from the executable, static); a
-/// subtitle's role is not established and keeps today's font. Placement: the script's own.
+/// A typed title takes the mission-title role of the stock font rule (the title role's font in the Armada II
+/// family, a font file of its own in Armada I), a subtitle the default one (read from the executables,
+/// static). Placement: the script's own.
 fn title_role(subtitle: bool) -> StockRoleMark {
-    if subtitle { StockRoleMark::none() } else { StockRoleMark::new(StockRole::Title) }
+    StockRoleMark::new(if subtitle { StockRole::Default } else { StockRole::MissionTitle })
 }
 
 fn draw_titles(mut commands: Commands, theme: Res<Theme>, mut titles: ResMut<Titles>, layer: Query<(Entity, Option<&Children>), With<TitleLayer>>) {
@@ -1056,7 +1103,8 @@ fn draw_titles(mut commands: Commands, theme: Res<Theme>, mut titles: ResMut<Tit
         if t.centred {
             commands.entity(root).with_child((
                 Node { position_type: PositionType::Absolute, left: Val::Percent(0.0), width: Val::Percent(100.0), justify_content: JustifyContent::Center, top: Val::Percent(p.at.y / p.canvas.y * 100.0), ..default() },
-                children![(title_role(t.subtitle), sprite_text_styled(t.text.clone(), size, colour, SpriteTextStyle::role(font_role(&theme, size)).wrap_to_parent()))],
+                // Each line of a wrapped title is centred too.
+                children![(title_role(t.subtitle), sprite_text_styled(t.text.clone(), size, colour, SpriteTextStyle::role(font_role(&theme, size)).centered().wrap_to_parent()))],
             ));
             continue;
         }
@@ -1143,8 +1191,7 @@ pub(crate) struct ObjectivesLayout {
     pub ok_text: String,
     pub ok_tooltip: Option<String>,
     /// `objectivesOkayBorderImage`: the okay button's border picture, drawn over its face and tinted by the border
-    /// colours ([`crate::ui::hud::button_border`]). INTERIM: the engine's default name for this button is not
-    /// read, so a cfg that names none draws no border.
+    /// colours ([`crate::ui::hud::button_border`]).
     pub ok_border: Option<String>,
 }
 
@@ -1191,8 +1238,8 @@ struct StockKey {
 /// the objectives heading and the objective lines under it.
 ///
 /// In a stock profile with the game's art ([`crate::ui::objectives_panel`]) the panel is the cfg's picture, placed as
-/// one group on the window; without art, or in the STA64 profile, it is STA64's own dark panel over the
-/// whole canvas.
+/// one group on the window; without art, or in the STA64 profile, it is STA64's own dark panel. A group larger than
+/// the canvas is made smaller until it fits ([`crate::ui::objectives_panel::group_on_canvas`]).
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn draw_panel(
     mut commands: Commands,
@@ -1207,7 +1254,7 @@ fn draw_panel(
     window: Option<Single<&Window, With<bevy::window::PrimaryWindow>>>,
     mounted: Option<Res<crate::shared::mounted::Mounted>>,
     images: Option<ResMut<Assets<Image>>>,
-    art: Option<ResMut<crate::ui::objectives_panel::ObjectivesArt>>,
+    (art, skin): (Option<ResMut<crate::ui::objectives_panel::ObjectivesArt>>, Option<Res<crate::render::gui_sprites::GuiSkin>>),
 ) {
     use crate::ui::objectives_panel as op;
     let gui = hud.as_deref().and_then(|h| h.gui.as_ref());
@@ -1222,7 +1269,7 @@ fn draw_panel(
     }
     let art_node = match (want.is_some() && profile.as_deref().is_some_and(|p| p.is_stock()), art, images) {
         // The picture is dropped with the mount's other caches (`game::flow::invalidate_mount_caches`).
-        (true, Some(mut art), Some(mut images)) => art.get(gui, mounted.as_ref().map(|m| &m.0), &mut images).map(|a| (a, art.generation)),
+        (true, Some(mut art), Some(mut images)) => art.get(gui, mounted.as_ref().map(|m| &m.0), crate::render::gui_sprites::skin_path(skin.as_deref()).as_deref(), &mut images).map(|a| (a, art.generation)),
         _ => None,
     };
     let fit = hud.as_deref().map_or_else(Default::default, |h| h.fit);
@@ -1248,9 +1295,10 @@ fn draw_panel(
     let stock_text = stock.is_some() && !single;
     // The Armada II family's list, heading and colour rules ([`crate::ui::objectives_panel`]); Armada I's single
     // text block and STA64's own panel keep STA64's rules.
-    let a2_stock = stock_text && matches!(profile.as_deref(), Some(crate::shared::ui_profile::UiProfile::Armada2 | crate::shared::ui_profile::UiProfile::FleetOps));
+    let a2_family = stock.is_some() && matches!(profile.as_deref(), Some(crate::shared::ui_profile::UiProfile::Armada2 | crate::shared::ui_profile::UiProfile::FleetOps));
+    let a2_stock = stock_text && a2_family;
     // The group is what is drawn, panel-relative: the pieces, the black area, the text and OK rectangles; without
-    // art, the pieces' extent. Placed at the panel area's corner and clipped to the canvas.
+    // art, the pieces' extent. Placed at the panel area's corner and fitted into the canvas.
     let drawn = match &stock {
         Some(art) => {
             let mut rects: Vec<[f32; 4]> = art.pieces.iter().map(|p| p.rect).collect();
@@ -1265,9 +1313,9 @@ fn draw_panel(
         }
         None => op::fallback_extent(gui),
     };
-    let group = op::group_on_canvas(l.canvas, l.panel, drawn);
-    // The group's rectangle relative to the panel's corner, which every child is placed from.
-    let frame = [group[0] - l.panel[0], group[1] - l.panel[1], group[2], group[3]];
+    let (group, scale) = op::group_on_canvas(l.canvas, l.panel, drawn);
+    // Every child is placed as a fraction of what is drawn, so it follows the group's size.
+    let frame = drawn;
     let lx = |x: f32| Val::Percent((x - frame[0]) / frame[2] * 100.0);
     let ty = |y: f32| Val::Percent((y - frame[1]) / frame[3] * 100.0);
     let wd = |w: f32| Val::Percent(w / frame[2] * 100.0);
@@ -1276,8 +1324,9 @@ fn draw_panel(
     let rect_node = |r: [f32; 4]| Node { position_type: PositionType::Absolute, left: lx(r[0]), top: ty(r[1]), width: wd(r[2]), height: ht(r[3]), ..default() };
     // A box on a cfg rectangle, its content kept at the box's left edge and vertically centred.
     let boxed = |r: [f32; 4], justify: JustifyContent| Node { align_items: AlignItems::Center, justify_content: justify, ..rect_node(r) };
-    // The stock panel's text blocks are clipped to their rectangle and never reach the OK button's area (what the
-    // original does with text that does not fit is not established: interim, no scroll bar is drawn).
+    // Text longer than its rectangle runs on in the Armada II family: the original wraps it to the rectangle's width
+    // and neither clips nor scrolls it (read from the executable, static). Armada I's is not read: there the text
+    // blocks stay in their rectangle and off the OK button (interim).
     let ok_top = l.ok[1];
     let clipped = |r: [f32; 4]| Node { height: ht((r[1] + r[3]).min(ok_top).max(r[1]) - r[1]), overflow: Overflow::clip(), ..at(r) };
     // The body and the list lines are the default role, flowing from the top left (the original's
@@ -1286,28 +1335,35 @@ fn draw_panel(
     let text = |t: String, size: f32, colour: Color| (StockRoleMark::new(StockRole::Default), sprite_text_styled(t, size, colour, SpriteTextStyle::role(font_role(&theme, size)).wrap_to_parent()));
     // A one-line text of the default role (a list mark).
     let mark_text = |t: &str, colour: Color| (StockRoleMark::new(StockRole::Default), sprite_text_styled(t.to_owned(), theme.text_size, colour, SpriteTextStyle::role(font_role(&theme, theme.text_size))));
-    let header = |t: String, colour: Color, h: HAlign, v: VAlign, rect: [f32; 4]| (StockRoleMark::placed(StockRole::Title, h, v, rect, l.canvas), sprite_text_styled(t, theme.heading_size, colour, SpriteTextStyle::role(font_role(&theme, theme.heading_size)).wrap_to_parent()));
+    let header = |t: String, colour: Color, h: HAlign, v: VAlign, rect: [f32; 4]| (StockRoleMark::placed(StockRole::Title, h, v, rect.map(|x| x * scale), l.canvas), sprite_text_styled(t, theme.heading_size, colour, SpriteTextStyle::role(font_role(&theme, theme.heading_size)).wrap_to_parent()));
     let line = |t: String, colour: Color| (Node { margin: UiRect::bottom(Val::Px(theme.gap)), ..default() }, children![text(t, theme.text_size, colour)]);
     let summary_colour = l.summary_colour.unwrap_or(Color::srgb(0.8, 1.0, 1.0));
     let header_colour = l.header_colour.unwrap_or(summary_colour);
     let text_colour = l.text_colour.unwrap_or(theme.text);
     let ok = fixed(s, &l.ok_text, "OK");
     // The plain fallback sits where the art would: fitted to the window like the cfg's canvas, not stretched across it.
-    let frac = op::panel_fractions(l.canvas, group, aspect, fit);
-    let mut panel = commands.spawn((
-        PanelRoot,
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Percent(frac[0] * 100.0),
-            top: Val::Percent(frac[1] * 100.0),
-            width: Val::Percent(frac[2] * 100.0),
-            height: Val::Percent(frac[3] * 100.0),
-            // Art past the canvas's edge is cut there (INTERIM, see `objectives_panel`).
-            overflow: if stock.is_some() { Overflow::clip() } else { Overflow::visible() },
-            ..default()
-        },
-        GlobalZIndex(OBJECTIVES_Z),
-    ));
+    let on_window = |on_canvas: [f32; 4]| {
+        let f = op::panel_fractions(l.canvas, on_canvas, aspect, fit).map(|x| Val::Percent(x * 100.0));
+        Node { position_type: PositionType::Absolute, left: f[0], top: f[1], width: f[2], height: f[3], ..default() }
+    };
+    // A panel-relative rectangle on the window.
+    let art_node = |r: [f32; 4]| on_window([group[0] + (r[0] - drawn[0]) * scale, group[1] + (r[1] - drawn[1]) * scale, r[2] * scale, r[3] * scale]);
+    let root = commands
+        .spawn((PanelRoot, Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() }, GlobalZIndex(OBJECTIVES_Z)))
+        .with_children(|p| {
+            let Some(art) = &stock else { return };
+            // The black area first, then the cfg's pieces in list order (a later one over an earlier one), each at
+            // the panel's corner plus its own rectangle, abutting at whole canvas units.
+            if let Some(b) = art.black {
+                p.spawn((art_node(b), BackgroundColor(Color::BLACK)));
+            }
+            for piece in &art.pieces {
+                // Stretched to the rectangle whatever the sprite's own shape (a square sprite on an oblong piece).
+                p.spawn((art_node(op::snapped(piece.rect)), ImageNode { image: piece.image.clone(), rect: Some(piece.crop), image_mode: bevy::ui::widget::NodeImageMode::Stretch, ..default() }));
+            }
+        })
+        .id();
+    let mut panel = commands.spawn((PanelFrame, on_window(group), ChildOf(root)));
     if stock.is_none() {
         panel.insert(BackgroundColor(theme.panel.with_alpha(0.92)));
     }
@@ -1317,17 +1373,6 @@ fn draw_panel(
         ObjectiveState::Failed => theme.bad,
     };
     panel.with_children(|p| {
-        if let Some(art) = &stock {
-            // The black area first, then the cfg's pieces in list order (a later one over an earlier one), each at
-            // the panel's corner plus its own rectangle, abutting at whole canvas units.
-            if let Some(b) = art.black {
-                p.spawn((rect_node(b), BackgroundColor(Color::BLACK)));
-            }
-            for piece in &art.pieces {
-                // Stretched to the rectangle whatever the sprite's own shape (a square sprite on an oblong piece).
-                p.spawn((rect_node(op::snapped(piece.rect)), ImageNode { image: piece.image.clone(), rect: Some(piece.crop), image_mode: bevy::ui::widget::NodeImageMode::Stretch, ..default() }));
-            }
-        }
         if single {
             // One text area (the cfg has no title rectangle): the file's text in order, inside the black area
             // (where it starts is not measured: interim).
@@ -1357,7 +1402,7 @@ fn draw_panel(
                 let colour = l.title_colour.unwrap_or(theme.title);
                 if stock_text {
                     // Centred in its rectangle (seen in one frame of the Armada II window).
-                    p.spawn((boxed(l.title, JustifyContent::Center), children![(StockRoleMark::placed(StockRole::Title, HAlign::Centre, VAlign::Centre, l.title, l.canvas), sprite_text_styled(c.title.clone(), theme.heading_size, colour, SpriteTextStyle::role(font_role(&theme, theme.heading_size)).centered_in_box()))]));
+                    p.spawn((boxed(l.title, JustifyContent::Center), children![(StockRoleMark::placed(StockRole::Title, HAlign::Centre, VAlign::Centre, l.title.map(|x| x * scale), l.canvas), sprite_text_styled(c.title.clone(), theme.heading_size, colour, SpriteTextStyle::role(font_role(&theme, theme.heading_size)).centered_in_box()))]));
                 } else {
                     p.spawn((at(l.title), children![text(c.title.clone(), theme.heading_size, colour)]));
                 }
@@ -1374,12 +1419,12 @@ fn draw_panel(
                 p.spawn((heading_box(l.summary), children![header(h, summary_colour, HAlign::Left, VAlign::Top, l.summary)]));
             }
             if !c.body.is_empty() {
-                p.spawn((if stock_text { clipped(l.text) } else { at(l.text) }, children![line(c.body.clone(), text_colour)]));
+                p.spawn((if stock_text && !a2_stock { clipped(l.text) } else { at(l.text) }, children![line(c.body.clone(), text_colour)]));
             }
             if c.message.is_none() && a2_stock {
                 let heading = fixed(s, "GUI_OD_OBJECTIVES", "OBJECTIVES:");
                 p.spawn((heading_box(l.header), children![header(heading, header_colour, HAlign::Left, VAlign::Top, l.header)]));
-                p.spawn(a2_list_node(l, ok_top, &lx, &ty, &wd, &ht)).with_children(|list| {
+                p.spawn(a2_list_node(l, &lx, &ty, &wd)).with_children(|list| {
                     // The mark column is as wide as the wider mark, whichever marks are shown: both, kept out of
                     // sight in a row of no height. One of them measures the default font's height for the spacing.
                     list.spawn((Node { grid_column: GridPlacement::start(1), grid_row: GridPlacement::start(1), height: Val::Px(0.0), flex_direction: FlexDirection::Column, ..default() }, Visibility::Hidden))
@@ -1397,7 +1442,7 @@ fn draw_panel(
                         row += 1;
                     }
                     if !c.notes.is_empty() {
-                        list.spawn((Node { grid_column: GridPlacement::start(3), grid_row: GridPlacement::start(row), min_width: Val::Px(0.0), flex_direction: FlexDirection::Column, ..default() }, children![text(c.notes.clone(), theme.text_size, op::LIST_COLOUR)]));
+                        list.spawn((Node { grid_column: GridPlacement::start(3), grid_row: GridPlacement::start(row), min_width: Val::Px(0.0), flex_direction: FlexDirection::Column, ..default() }, ListNotes, children![text(c.notes.clone(), theme.text_size, op::LIST_COLOUR)]));
                     }
                 });
             } else if c.message.is_none() && !c.lines.is_empty() {
@@ -1436,8 +1481,11 @@ fn draw_panel(
             Node { position_type: PositionType::Absolute, left: lx(l.ok[0]), top: ty(l.ok[1]), ..default() }
         };
         let fill = stock.is_some();
+        // The label is the default role, centred both ways in the button and neither wrapped nor clipped (read from
+        // the executable, static, and measured on native frames).
+        let label = StockRoleMark::placed(StockRole::Default, HAlign::Centre, VAlign::Centre, l.ok.map(|x| x * scale), l.canvas);
         p.spawn(ok_node).with_children(|b| {
-            let mut e = b.spawn((OkButton, button(&theme, &ok, l.ok[2])));
+            let mut e = b.spawn((OkButton, button_marked(&theme, &ok, l.ok[2], label)));
             if fill {
                 // The button takes the cfg rectangle at the group's scale, centred with no LCARS pill padding.
                 e.entry::<Node>().and_modify(|mut n| {
@@ -1448,14 +1496,15 @@ fn draw_panel(
                     n.align_items = AlignItems::Center;
                 });
             }
-            if let Some(img) = &l.ok_image {
-                e.insert((crate::render::gui_sprites::GuiButton { names: vec![img.clone()], keep_label: true }, crate::ui::hud::button_face::StandardFace));
+            // The engine's own picture names stand in where the Armada II family's cfg names none.
+            if let Some(img) = l.ok_image.as_deref().or(a2_family.then_some(super::pause_box::PAUSE_BUTTON)) {
+                e.insert((crate::render::gui_sprites::GuiButton { names: vec![img.to_owned()], keep_label: true }, crate::ui::hud::button_face::StandardFace));
             }
             // A border name no sprite table defines draws nothing and logs nothing, as in the original (read from
             // the executable, static).
-            if let Some(border) = &l.ok_border {
+            if let Some(border) = l.ok_border.as_deref().or(a2_family.then_some(super::pause_box::PAUSE_BORDER)) {
                 let id = e.id();
-                crate::ui::hud::button_border::attach(&mut e.commands(), id, border.clone());
+                crate::ui::hud::button_border::attach(&mut e.commands(), id, border.to_owned());
             }
             if let Some(tip) = &l.ok_tooltip {
                 e.insert(crate::ui::notices::Tooltip::new(tip.clone()));
@@ -1465,21 +1514,21 @@ fn draw_panel(
 }
 
 /// The Armada II family's objective list (read from the executable, static): from the objectives heading's bottom
-/// to the OK button's top (the clip is STA64's, interim), from the mark column's fixed offset to the heading's
+/// down as far as it runs, from the mark column's fixed offset to the heading's
 /// right edge, as a grid of the mark column (as wide as the wider mark), the gap that puts the text column at that
 /// width plus [`crate::ui::objectives_panel::LIST_TEXT_AFTER_MARK`] from the panel's left edge, and the text column.
-fn a2_list_node(l: &ObjectivesLayout, ok_top: f32, lx: &dyn Fn(f32) -> Val, ty: &dyn Fn(f32) -> Val, wd: &dyn Fn(f32) -> Val, ht: &dyn Fn(f32) -> Val) -> Node {
-    use crate::ui::objectives_panel::{LIST_MARK_X, LIST_TEXT_AFTER_MARK};
+fn a2_list_node(l: &ObjectivesLayout, lx: &dyn Fn(f32) -> Val, ty: &dyn Fn(f32) -> Val, wd: &dyn Fn(f32) -> Val) -> Node {
+    use crate::ui::objectives_panel::{LIST_MARK_X, LIST_SPACE, LIST_TEXT_AFTER_MARK};
+    let unit = l.canvas.0 / LIST_SPACE;
+    let mark_x = LIST_MARK_X * unit;
     let top = l.header[1] + l.header[3];
-    let width = (l.header[0] + l.header[2] - LIST_MARK_X).max(1.0);
-    let gap = LIST_TEXT_AFTER_MARK - LIST_MARK_X;
+    let width = (l.header[0] + l.header[2] - mark_x).max(1.0);
+    let gap = (LIST_TEXT_AFTER_MARK - LIST_MARK_X) * unit;
     Node {
         position_type: PositionType::Absolute,
-        left: lx(LIST_MARK_X),
+        left: lx(mark_x),
         top: ty(top),
         width: wd(width),
-        height: ht((ok_top - top).max(0.0)),
-        overflow: Overflow::clip(),
         display: Display::Grid,
         grid_template_columns: vec![GridTrack::auto(), GridTrack::percent(gap / width * 100.0), GridTrack::minmax(MinTrackSizingFunction::Px(0.0), MaxTrackSizingFunction::Fraction(1.0))],
         align_content: AlignContent::Start,
@@ -1497,9 +1546,13 @@ struct ListLineProbe;
 #[derive(Component)]
 struct ListEntry;
 
+/// The notes after the Armada II family's objective list: they stand one more such gap below the last entry.
+#[derive(Component)]
+struct ListNotes;
+
 /// Space the list entries by the default font's height as last laid out (a frame after the list is drawn or the
 /// font changes).
-fn space_list_entries(mut last_height: Local<Option<f32>>, probe: Query<&ComputedNode, With<ListLineProbe>>, mut entries: Query<&mut Node, With<ListEntry>>) {
+fn space_list_entries(mut last_height: Local<Option<f32>>, probe: Query<&ComputedNode, With<ListLineProbe>>, mut entries: Query<&mut Node, With<ListEntry>>, mut notes: Query<&mut Node, (With<ListNotes>, Without<ListEntry>)>) {
     // A freshly spawned probe reports zero until layout runs. During a resize
     // every frame can have a new probe, so keep the last logical height.
     if let Some(height) = probe.iter().map(|n| n.size().y * n.inverse_scale_factor()).find(|h| h.is_finite() && *h > 0.0) {
@@ -1512,8 +1565,14 @@ fn space_list_entries(mut last_height: Local<Option<f32>>, probe: Query<&Compute
             n.margin.bottom = want;
         }
     }
+    for mut n in &mut notes {
+        if n.margin.top != want {
+            n.margin.top = want;
+        }
+    }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn ok_pressed(
     mut clicks: MessageReader<ButtonClicked>,
     buttons: Query<(), (With<OkButton>, With<UiButton>)>,
@@ -1522,9 +1581,11 @@ fn ok_pressed(
     mut queue: ResMut<MessageQueue>,
     mut enter: ResMut<EnterWaits>,
     mut out: MessageWriter<ScriptReply>,
+    menu: Option<Res<InGameMenu>>,
 ) {
     let clicked = clicks.read().any(|c| buttons.contains(c.0));
-    let pressed_enter = keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter);
+    // Under the in-game menu the key is the menu's.
+    let pressed_enter = !menu.is_some_and(|m| m.open) && (keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter));
     let open = !queue.0.is_empty() || view.visible;
     if !open {
         if pressed_enter && let Some(id) = enter.0.pop_front() {
@@ -1540,6 +1601,17 @@ fn ok_pressed(
     } else {
         view.visible = false;
     }
+}
+
+/// Tell the rest of the client whether the window is over the match ([`MissionWindow`]).
+fn window_open(view: Res<ObjectivesView>, queue: Res<MessageQueue>, state: Option<Res<State<AppState>>>, mut window: ResMut<MissionWindow>) {
+    let playing = state.is_none_or(|s| *s.get() == AppState::InGame);
+    window.set_if_neq(MissionWindow(playing && (view.visible || !queue.0.is_empty())));
+}
+
+/// The match is left: its messages go with it.
+fn forget_messages(mut queue: ResMut<MessageQueue>) {
+    queue.0.clear();
 }
 
 pub struct PresentationPlugin;
@@ -1577,6 +1649,7 @@ fn reset_presentation(
     }
     sounds.last_tick = 0;
     sounds.music.clear();
+    sounds.track = None;
     sounds.fade_left = 0.0;
     titles.items.clear();
     // `Titles::default()` is not dirty, so the layer would keep what it drew.
@@ -1615,12 +1688,13 @@ impl Plugin for PresentationPlugin {
             .init_resource::<ObjectivesView>()
             .init_resource::<crate::ui::objectives_panel::ObjectivesArt>()
             .init_resource::<MessageQueue>()
+            .init_resource::<MissionWindow>()
             .init_resource::<EnterWaits>()
             .init_resource::<crate::render::fx::stock_transport::TransporterSlots>()
             .add_systems(OnEnter(AppState::FrontEnd), (reset_presentation, reset_bridge))
             // A glow must not outlive its match: a unit that reuses the id would show it (#1700).
             .add_systems(OnEnter(AppState::Loading), forget_transporter_slots)
-            .add_systems(OnExit(AppState::InGame), forget_transporter_slots)
+            .add_systems(OnExit(AppState::InGame), (forget_transporter_slots, forget_messages))
             .add_message::<ScriptReply>()
             .add_message::<MessageBox>()
             .add_message::<crate::shared::movies::Requested>()
@@ -1633,7 +1707,7 @@ impl Plugin for PresentationPlugin {
             .add_systems(Startup, spawn_layers.run_if(resource_exists::<Theme>))
             .add_systems(
                 Update,
-                (clear_sounds_on_restart, consume, bridge_state, sound_replies, fade_cutscene_music, sync_notification_visibility, run_clock, movie_replies.in_set(MovieReplies), (skip_cineractive, apply_replies).chain().in_set(crate::app::UiStep::CutsceneEnd), end_messages_on_skip, toggle_objectives.in_set(ObjectivesInput), queue_messages, ok_pressed.in_set(ObjectivesInput), draw_titles.after_weak(super::profile::ProfileSync).run_if(resource_exists::<Theme>), draw_fade, draw_panel.run_if(resource_exists::<Theme>), space_list_entries).chain().in_set(GameSet::Ui),
+                (clear_sounds_on_restart, consume, bridge_state, sound_replies, fade_cutscene_music, sync_notification_visibility, run_clock, movie_replies.in_set(MovieReplies), (skip_cineractive, apply_replies).chain().in_set(crate::app::UiStep::CutsceneEnd), end_messages_on_skip, toggle_objectives.in_set(ObjectivesInput), queue_messages, (ok_pressed.in_set(ObjectivesInput), window_open).chain(), draw_titles.after_weak(super::profile::ProfileSync).run_if(resource_exists::<Theme>), draw_fade, draw_panel.run_if(resource_exists::<Theme>), space_list_entries).chain().in_set(GameSet::Ui),
             );
         // The script's overlay messages, `print` lines and team text.
         super::script_text::build(app);
@@ -1781,9 +1855,10 @@ mod tests {
     }
 
     #[test]
-    fn the_armada_i_minimap_message_is_not_listed_as_unhandled() {
+    fn the_armada_i_minimap_message_and_grid_call_are_not_listed_as_unhandled() {
         let mut app = app();
         send(&mut app, Presentation::Call { name: "A1.MinimapMessage".into(), args: Vec::new() });
+        send(&mut app, Presentation::Call { name: "A1.GridVisible".into(), args: vec![Arg::Bool(false)] });
         assert_eq!(app.world().resource::<Unhandled>().list(), Vec::<(&str, u32)>::new());
     }
 
@@ -1908,8 +1983,10 @@ mod tests {
         let mut app = app();
         app.init_resource::<ReportsSoundLengths>().add_message::<SoundStarted>();
         send(&mut app, Presentation::Sound { id: 1, name: "Voice.mp3".into(), at: None });
-        let heard: Vec<String> = app.world_mut().resource_mut::<Messages<PlayScriptSound>>().drain().map(|m| m.name).collect();
-        assert_eq!(heard, ["Voice.mp3"]);
+        let heard = |app: &mut App| -> Vec<(String, Bus)> { app.world_mut().resource_mut::<Messages<PlayScriptSound>>().drain().map(|m| (m.name.clone(), m.bus())).collect() };
+        assert_eq!(heard(&mut app), [("Voice.mp3".to_owned(), Bus::ScriptVoice)], "at the voice volume");
+        send(&mut app, a2_music(7, "Track.mp3"));
+        assert_eq!(heard(&mut app), [("Track.mp3".to_owned(), Bus::ScriptMusic)], "at the music volume");
         send(&mut app, Presentation::StopSound { id: 1 });
         assert_eq!(app.world_mut().resource_mut::<Messages<StopScriptSound>>().drain().count(), 1);
         assert_eq!(app.world().resource::<Unhandled>().count("Sound"), 0);
@@ -1929,6 +2006,18 @@ mod tests {
         send(app, p);
         app.world_mut().write_message(SoundStarted { name: name.into(), bus: Bus::Ui, seconds: Some(length), script_id: Some(script_id) });
         app.update();
+    }
+
+    /// `Media:playMusic` holds its track until `stopMusic`, and neither is reported as not shown.
+    #[test]
+    fn a_scripts_looped_track_is_held_until_it_is_stopped() {
+        let mut app = app();
+        send(&mut app, Presentation::Music { name: "clip_m.mp3".into(), looped: true });
+        assert_eq!(app.world().resource::<ScriptSounds>().track(), Some("clip_m.mp3"));
+        assert!(!app.world().resource::<ScriptSounds>().any_playing(), "event voices play over it");
+        send(&mut app, Presentation::StopMusic);
+        assert_eq!(app.world().resource::<ScriptSounds>().track(), None);
+        assert!(app.world().resource::<Unhandled>().list().is_empty());
     }
 
     fn a2_music(id: i64, file: &str) -> Presentation {
@@ -2457,6 +2546,36 @@ mod tests {
         assert!(app.world().resource::<MessageQueue>().0.is_empty());
     }
 
+    /// The Armada II family's `MessageDisplay_Set_Text_From_File`: one window, whose text a second call replaces.
+    #[test]
+    fn a_scripts_message_text_opens_one_message_that_the_next_replaces() {
+        let mut app = app();
+        let show = |title: &str| Presentation::Call { name: "A2.MessageDisplay_Set_Text_From_File".into(), args: vec![Arg::Text(title.into()), Arg::Text("Body.".into())] };
+        send(&mut app, show("First"));
+        send(&mut app, show("Second"));
+        let open: Vec<_> = app.world().resource::<MessageQueue>().0.iter().map(|m| (m.title.clone(), m.text.clone())).collect();
+        assert_eq!(open, [("Second".to_owned(), "Body.".to_owned())]);
+        assert!(app.world().resource::<Unhandled>().list().is_empty());
+        assert!(app.world().resource::<MissionWindow>().0, "it is a window over the match");
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
+        app.update();
+        assert!(app.world().resource::<MessageQueue>().0.is_empty() && !app.world().resource::<MissionWindow>().0);
+    }
+
+    /// [`MissionWindow`] follows the objectives; Enter under the open in-game menu is not the window's.
+    #[test]
+    fn the_mission_window_is_open_with_the_objectives_and_enter_under_the_menu_leaves_it() {
+        let mut app = app();
+        app.insert_resource(InGameMenu { open: true, ..default() });
+        app.world_mut().resource_mut::<ObjectivesView>().visible = true;
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
+        app.update();
+        assert!(app.world().resource::<ObjectivesView>().visible && app.world().resource::<MissionWindow>().0);
+        app.world_mut().resource_mut::<InGameMenu>().open = false;
+        app.update();
+        assert!(!app.world().resource::<ObjectivesView>().visible && !app.world().resource::<MissionWindow>().0);
+    }
+
     #[test]
     fn enter_replies_to_one_wait_at_a_time_after_dismissing_a_message() {
         let mut app = app();
@@ -2507,9 +2626,12 @@ mod tests {
         app.update();
         assert!(app.world().resource::<ObjectivesView>().visible);
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
-        send(&mut app, Presentation::Music { name: "m".into(), looped: true });
-        send(&mut app, Presentation::Music { name: "n".into(), looped: true });
+        send(&mut app, Presentation::Music { name: "m".into(), looped: false });
+        send(&mut app, Presentation::Music { name: "n".into(), looped: false });
         send(&mut app, Presentation::Call { name: "A1.StartCredits".into(), args: vec![] });
+        // The Admiral's Log consumes its two calls.
+        send(&mut app, Presentation::Call { name: "A2.RemoveFromAdLog".into(), args: vec![Arg::Int(3)] });
+        send(&mut app, Presentation::Call { name: "A2.AddToAdLog".into(), args: vec![Arg::Entity(sta_sim::EntityId(3))] });
         assert_eq!(app.world().resource::<Unhandled>().list(), [("A1.StartCredits", 1), ("Music", 2)]);
     }
 
@@ -2775,7 +2897,7 @@ mod tests {
 
     /// A typed title takes the title role of the stock font rule; a subtitle's role is not established.
     #[test]
-    fn typed_titles_are_marked_for_the_title_role_and_subtitles_for_none() {
+    fn typed_titles_are_marked_for_the_title_role_and_subtitles_for_the_default_one() {
         let mut app = app();
         app.insert_resource(Theme::default());
         frozen(&mut app);
@@ -2783,8 +2905,24 @@ mod tests {
         send(&mut app, Presentation::Title { id: 2, text: "Sub".into(), subtitle: true, seconds: None });
         app.update();
         let marks: Vec<(String, Option<StockRole>)> = app.world_mut().query::<(&SpriteText, &StockRoleMark)>().iter(app.world()).map(|(t, m)| (t.text.clone(), m.role)).collect();
-        assert!(marks.contains(&("Hello".to_owned(), Some(crate::render::stock_font::StockRole::Title))), "{marks:?}");
-        assert!(marks.contains(&("Sub".to_owned(), None)), "{marks:?}");
+        assert!(marks.contains(&("Hello".to_owned(), Some(crate::render::stock_font::StockRole::MissionTitle))), "{marks:?}");
+        assert!(marks.contains(&("Sub".to_owned(), Some(crate::render::stock_font::StockRole::Default))), "{marks:?}");
+    }
+
+    /// The lines of a wrapped centred title are centred each; a placed title's stay on its left edge.
+    #[test]
+    fn a_centred_titles_lines_are_centred() {
+        use crate::render::sprite_font::Align;
+        for (centred, want) in [(true, Align::Center), (false, Align::Left)] {
+            let mut app = app();
+            app.insert_resource(Theme::default());
+            frozen(&mut app);
+            let place = Place { canvas: A2_CANVAS, at: Vec2::new(100.0, 100.0) };
+            app.world_mut().resource_mut::<Titles>().add(TitleItem { id: 1, text: "Hello".into(), subtitle: false, place, left: None, a1_rect: None, centred, script_fade: false, age: 0.0, out: None });
+            app.update();
+            let style = app.world_mut().query_filtered::<&SpriteTextStyle, With<StockRoleMark>>().single(app.world()).unwrap();
+            assert!(style.align == want && style.wrap_parent, "centred {centred}: {style:?}");
+        }
     }
 
     mod stock_panel {
@@ -2826,7 +2964,7 @@ mod tests {
         }
 
         fn root(app: &mut App) -> (Node, bool) {
-            let (n, bg) = app.world_mut().query_filtered::<(&Node, Option<&BackgroundColor>), With<PanelRoot>>().single(app.world()).map(|(n, b)| (n.clone(), b.is_some_and(|b| b.0.alpha() > 0.0))).unwrap();
+            let (n, bg) = app.world_mut().query_filtered::<(&Node, Option<&BackgroundColor>), With<PanelFrame>>().single(app.world()).map(|(n, b)| (n.clone(), b.is_some_and(|b| b.0.alpha() > 0.0))).unwrap();
             (n, bg)
         }
 
@@ -2963,8 +3101,8 @@ mod tests {
         }
 
         #[test]
-        fn text_is_clipped_and_cannot_reach_the_ok_button() {
-            for (cfg, profile) in [(CFG, UiProfile::Armada2), (CFG_SINGLE, UiProfile::Armada1)] {
+        fn armada_i_text_is_clipped_and_cannot_reach_the_ok_button() {
+            for (cfg, profile) in [(CFG, UiProfile::Armada1), (CFG_SINGLE, UiProfile::Armada1)] {
                 let (vfs, _t) = art_install();
                 let mut app = stock_app(cfg, 4.0 / 3.0, profile, Some(vfs));
                 let goals: Vec<Objective> = (1..=60).map(|i| Objective { id: i, title: format!("A goal that is long enough to wrap onto a second line of the panel, number {i}"), description: String::new(), state: ObjectiveState::Active }).collect();
@@ -2980,6 +3118,55 @@ mod tests {
                     assert!(top + h <= ok_top + 1e-3, "{profile:?}: a text block ends at {} past the button at {ok_top}", top + h);
                 }
             }
+        }
+
+        /// The Armada II family wraps long text and lets it run on: nothing is clipped.
+        #[test]
+        fn armada_ii_text_longer_than_its_rectangle_is_not_clipped() {
+            let (vfs, _t) = art_install();
+            let mut app = stock_app(CFG, 4.0 / 3.0, UiProfile::Armada2, Some(vfs));
+            open(&mut app, "HINT: hold.");
+            let clips = app.world_mut().query::<&Node>().iter(app.world()).filter(|n| n.overflow != Overflow::visible()).count();
+            assert_eq!(clips, 0);
+            assert_eq!(grid_list(&mut app).height, Val::Auto, "the list is as high as its lines");
+        }
+
+        /// The layer covers the window, so no click reaches the game behind it, and holds the art's pieces itself:
+        /// under a smaller parent the pixel rounding would let translucent neighbours overlap in a dark line.
+        #[test]
+        fn the_layer_covers_the_window_and_holds_the_pieces() {
+            let (vfs, _t) = art_install();
+            let mut app = stock_app(CFG, 4.0 / 3.0, UiProfile::Armada2, Some(vfs));
+            open(&mut app, "");
+            let (layer, node, pickable) = app.world_mut().query_filtered::<(Entity, &Node, Option<&Pickable>), With<PanelRoot>>().single(app.world()).map(|(e, n, p)| (e, n.clone(), p.copied())).unwrap();
+            assert_eq!((node.width, node.height), (Val::Percent(100.0), Val::Percent(100.0)));
+            assert!(pickable.is_none_or(|p| p.should_block_lower), "it takes the pointer");
+            assert!(app.world_mut().query_filtered::<&ChildOf, With<ImageNode>>().iter(app.world()).all(|p| p.parent() == layer));
+        }
+
+        /// The okay button of the Armada II family takes the engine's own pictures where the cfg names none.
+        #[test]
+        fn the_ok_button_has_the_engines_face_and_border_when_the_cfg_names_none() {
+            use crate::render::gui_sprites::{GuiButton, GuiImage};
+            for (profile, engine) in [(UiProfile::Armada2, true), (UiProfile::FleetOps, true), (UiProfile::Armada1, false), (UiProfile::Lcars, false)] {
+                let (vfs, _t) = art_install();
+                let mut app = stock_app(CFG, 4.0 / 3.0, profile, Some(vfs));
+                open(&mut app, "");
+                let face = app.world_mut().query_filtered::<Option<&GuiButton>, With<OkButton>>().single(app.world()).unwrap().map(|b| b.names.clone());
+                let border: Vec<Vec<String>> = app.world_mut().query_filtered::<&GuiImage, With<crate::ui::hud::button_border::ButtonBorder>>().iter(app.world()).map(|i| i.names.clone()).collect();
+                let want = engine.then(|| (vec![crate::ui::pause_box::PAUSE_BUTTON.to_owned()], vec![crate::ui::pause_box::PAUSE_BORDER.to_owned()]));
+                assert_eq!(face, want.clone().map(|w| w.0), "{profile:?}");
+                assert_eq!(border, want.map(|w| vec![w.1]).unwrap_or_default(), "{profile:?}");
+            }
+        }
+
+        #[test]
+        fn the_ok_label_is_the_default_role_centred_in_its_button() {
+            let (vfs, _t) = art_install();
+            let mut app = stock_app(CFG, 4.0 / 3.0, UiProfile::Armada2, Some(vfs));
+            open(&mut app, "");
+            let mark = app.world_mut().query::<(&SpriteText, &StockRoleMark)>().iter(app.world()).find(|(t, _)| t.text == "OK").map(|(_, m)| *m);
+            assert_eq!(mark, Some(StockRoleMark::placed(StockRole::Default, HAlign::Centre, VAlign::Centre, [250.0, 260.0, 120.0, 30.0], (800.0, 600.0))));
         }
 
         #[test]
@@ -3009,19 +3196,19 @@ mod tests {
         }
 
         /// Pieces past the panel area are drawn at the panel's corner plus their own rectangles; the group is what is
-        /// drawn (pieces and text rectangles wider than the panel area), clipped at the canvas's edge (interim).
+        /// drawn (pieces and text rectangles wider than the panel area), moved in from the canvas's edge.
         #[test]
-        fn pieces_past_the_panel_area_are_drawn_and_size_the_group_up_to_the_canvas_edge() {
+        fn pieces_past_the_panel_area_are_drawn_and_the_whole_group_is_on_the_canvas() {
             let (vfs, _t) = art_install();
             let mut app = stock_app(CFG_OVERSIZE, 4.0 / 3.0, UiProfile::FleetOps, Some(vfs));
             open(&mut app, "");
             assert_eq!(pieces(&mut app), 2, "the art is read");
-            // Drawn: x 0..750 (the second piece), y 0..300, at the corner (100, 50); the canvas ends at 800.
+            // Drawn: x 0..750 (the second piece), y 0..300; the corner (100, 50) moves to 50 on the 800-wide canvas.
             let f = root_frac(&mut app);
-            assert!(close(f, [12.5, 50.0 / 6.0, 87.5, 50.0]), "{f:?}");
-            let (n, _) = root(&mut app);
-            assert_eq!(n.overflow, Overflow::clip(), "cut at the canvas's edge");
-            // The second piece starts at 350 of the 700 units the group keeps.
+            assert!(close(f, [6.25, 50.0 / 6.0, 93.75, 50.0]), "{f:?}");
+            let clips = app.world_mut().query::<&Node>().iter(app.world()).filter(|n| n.overflow != Overflow::visible()).count();
+            assert_eq!(clips, 0, "nothing is cut");
+            // The second piece starts at 50 + 350 of the canvas's 800 units; the pieces are the layer's own children.
             let lefts: Vec<f32> = app.world_mut().query_filtered::<&Node, With<ImageNode>>().iter(app.world()).map(|n| pct(n.left)).collect();
             assert!(lefts.iter().any(|l| (l - 50.0).abs() < 0.05), "{lefts:?}");
             // Each picture fills its piece's rectangle (the sprite's 1 x 1 texel crop on a 400 x 300 piece).
@@ -3029,7 +3216,7 @@ mod tests {
             assert_eq!(modes, [true, true], "stretched, not kept at the sprite's shape");
         }
 
-        /// Without the art, the plain box is the pieces' extent clamped to the canvas, not the panel area.
+        /// Without the art, the plain box is the pieces' extent on the canvas, not the panel area.
         #[test]
         fn the_fallback_box_is_the_pieces_extent_on_the_canvas() {
             let (vfs, _t) = art_install();
@@ -3037,7 +3224,7 @@ mod tests {
             open(&mut app, "");
             assert_eq!(pieces(&mut app), 0);
             let f = root_frac(&mut app);
-            assert!(close(f, [12.5, 50.0 / 6.0, 87.5, 50.0]), "not the panel area's 500 units of height: {f:?}");
+            assert!(close(f, [6.25, 50.0 / 6.0, 93.75, 50.0]), "not the panel area's 500 units of height: {f:?}");
             assert!(root(&mut app).1, "the plain box");
         }
 
@@ -3054,7 +3241,7 @@ mod tests {
         /// fixed colour while its mark stays white; a failed one shows as open.
         #[test]
         fn the_armada_ii_list_has_fixed_columns_fixed_colours_and_no_failed_state() {
-            use crate::ui::objectives_panel::{LIST_COLOUR, LIST_COMPLETE_COLOUR, LIST_MARK_X, LIST_TEXT_AFTER_MARK};
+            use crate::ui::objectives_panel::{LIST_COLOUR, LIST_COMPLETE_COLOUR};
             let (vfs, _t) = art_install();
             let mut app = stock_app(CFG, 4.0 / 3.0, UiProfile::Armada2, Some(vfs));
             let obj = [
@@ -3068,15 +3255,17 @@ mod tests {
             app.update();
             // The panel of CFG is 400 units wide; the heading ends at 20 + 360.
             let g = grid_list(&mut app);
-            let width = 380.0 - LIST_MARK_X;
-            assert!((pct(g.left) - LIST_MARK_X / 400.0 * 100.0).abs() < 1e-3 && (pct(g.width) - width / 400.0 * 100.0).abs() < 1e-3, "{g:?}");
+            // The offsets count on a canvas 1600 wide; this one is 800: 15 and 21 are 7.5 and 10.5.
+            let width = 380.0 - 7.5;
+            assert!((pct(g.left) - 7.5 / 400.0 * 100.0).abs() < 1e-3 && (pct(g.width) - width / 400.0 * 100.0).abs() < 1e-3, "{g:?}");
             assert!((pct(g.top) - 230.0 / 300.0 * 100.0).abs() < 1e-3, "below the heading: {g:?}");
             assert_eq!(g.grid_template_columns.len(), 3);
-            assert_eq!(g.grid_template_columns[1], GridTrack::percent((LIST_TEXT_AFTER_MARK - LIST_MARK_X) / width * 100.0));
+            assert_eq!(g.grid_template_columns[1], GridTrack::percent(3.0 / width * 100.0));
             assert_eq!(colour_of(&mut app, "Find"), [LIST_COLOUR]);
             assert_eq!(colour_of(&mut app, "Hold"), [LIST_COMPLETE_COLOUR]);
             assert_eq!(colour_of(&mut app, "Lose"), [LIST_COLOUR], "no failed state");
             assert_eq!(colour_of(&mut app, "HINT: hold."), [LIST_COLOUR]);
+            assert_eq!(app.world_mut().query::<&ListNotes>().iter(app.world()).count(), 1);
             // One shown "[X]" (and the hidden measuring one), the open marks of the other two (and the hidden one).
             assert_eq!(colour_of(&mut app, "[X]"), [LIST_COLOUR; 2]);
             assert_eq!(colour_of(&mut app, "[  ]").len(), 3);
@@ -3125,6 +3314,10 @@ mod tests {
             let entry = app.world_mut().spawn((Node::default(), ListEntry)).id();
             app.update();
             assert_eq!(app.world().get::<Node>(entry).unwrap().margin.bottom, Val::Px(20.0 * 0.5 * crate::ui::objectives_panel::LIST_SPACING_LINES));
+            let notes = app.world_mut().spawn((Node::default(), ListNotes)).id();
+            app.update();
+            let node = app.world().get::<Node>(notes).unwrap();
+            assert_eq!((node.margin.top, node.margin.bottom), (Val::Px(5.0), Val::ZERO), "the notes one more half line below the list");
         }
 
         /// Both headings show whenever the objectives do: with no briefing text, with no objectives, and after a text

@@ -1,0 +1,5 @@
+file = "Input.map"
+entry = "control"
+status = "no"
+note = "A modifier the game's mouse and group rules ask for. STA64 has the function on a rebindable key of its own and does not follow the map's chord: the add, group and centre modifiers."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

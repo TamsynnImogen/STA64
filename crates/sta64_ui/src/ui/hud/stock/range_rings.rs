@@ -12,7 +12,7 @@
 //!   the ring of a regular weapon that is equivalent to its special one, though a press would not use it.
 //! - The craft's own weapon decides: no ring without `showRange`; the radius is `visibleRange`, taken as written,
 //!   else the weapon's own `range`. Zero draws nothing, a negative radius the circle of its absolute value.
-//! - The sensor system (picture or text) of an own craft: its live scan range. The weapons system: the longest
+//! - The sensor system (picture or text, or its icon under the unit, [`SystemIcon`]) of an own craft: its live scan range. The weapons system, alike: the longest
 //!   range of all its weapons, and of its regular ones. A building in placement: its `rangeScan` and its longest
 //!   regular weapon range. None of these asks `showRange`.
 //! - The colours are constants of the hooks, not team colours.
@@ -20,17 +20,21 @@
 //! A foreign craft the player's side does not see has no ring, though its card may still be up: the ring would give
 //! its place away (STA64's own guard; what the original does with such a card is not measured).
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use bevy::ui::UiScale;
 use sta_content::{ContentDb, ContentKey, Profile, UnitDef, WeaponDef};
 use sta_sim::specials::specials_in_view;
 use sta_sim::view::UnitFlags;
 use sta_sim::{EntityId, Fixed, UnitView};
 
+use crate::input::orders::Aim;
 use crate::render::ghost::{Ghost, PinnedBlueprint};
+use crate::render::overlays::systems::SystemIcon;
 use super::super::model::{selected_special_weapon, tech_state};
 use super::super::panels::GridCell;
 use super::super::readouts::{Readout, ReadoutTarget};
-use super::super::{Act, HudFeed, TargetMode};
+use super::super::{Act, HudFeed, HudPointer, TargetMode};
 use super::info::{SENSORS, WEAPONS};
 use super::weapon_icons::{WeaponIcon, tech_locked};
 use crate::shared::selection::target_seen;
@@ -170,6 +174,16 @@ fn site_rings(db: &ContentDb, what: ContentKey) -> Vec<(f32, Color)> {
     visible(def.sensor).map(|r| (r, SITE_GREEN)).into_iter().chain(guns.map(|r| (r, RED))).collect()
 }
 
+/// The special weapon of a palette button.
+pub(super) fn button_weapon<'a>(feed: &'a HudFeed, act: &Act) -> Option<&'a WeaponDef> {
+    match *act {
+        Act::Special(slot) | Act::Target(TargetMode::Special(slot)) => selected_special_weapon(feed, slot),
+        // The speed rail of Armada I's interface, which a mod may choose on any game (`UiProfile`).
+        Act::RailSpecial(position) | Act::Target(TargetMode::RailSpecial(position)) => super::a1::speed::special_weapon(feed, position),
+        _ => None,
+    }
+}
+
 /// What `target`, the thing with a tooltip under the pointer, stands for.
 fn pointed(
     feed: &HudFeed,
@@ -179,13 +193,7 @@ fn pointed(
     systems: &Query<&ReadoutTarget>,
 ) -> Option<Pointed> {
     if let Ok(cell) = buttons.get(target) {
-        let weapon = match cell.0 {
-            Act::Special(slot) | Act::Target(TargetMode::Special(slot)) => selected_special_weapon(feed, slot),
-            // The speed rail of Armada I's interface, which a mod may choose on any game (`UiProfile`).
-            Act::RailSpecial(position) | Act::Target(TargetMode::RailSpecial(position)) => super::a1::speed::special_weapon(feed, position),
-            _ => None,
-        };
-        return weapon.map(|w| Pointed::Button(w.key));
+        return button_weapon(feed, &cell.0).map(|w| Pointed::Button(w.key));
     }
     if let Ok(icon) = pictures.get(target) {
         return Some(Pointed::Picture(icon.unit, icon.weapon));
@@ -194,6 +202,36 @@ fn pointed(
         ReadoutTarget(id, Readout::System(SENSORS)) => Some(Pointed::Sensors(id)),
         ReadoutTarget(id, Readout::System(WEAPONS)) => Some(Pointed::Weapons(id)),
         _ => None,
+    }
+}
+
+/// The system icon under the pointer. The icons take no pointer events (a click goes to the map behind them), so their
+/// rectangles are asked.
+#[derive(SystemParam)]
+pub(in crate::ui::hud) struct IconsUnderUnits<'w, 's> {
+    aim: Option<Res<'w, Aim>>,
+    hud: Option<Res<'w, HudPointer>>,
+    ui_scale: Option<Res<'w, UiScale>>,
+    icons: Query<'w, 's, (&'static SystemIcon, &'static Node)>,
+}
+
+impl IconsUnderUnits<'_, '_> {
+    fn pointed(&self) -> Option<Pointed> {
+        let cursor = self.aim.as_ref()?.0?.cursor / self.ui_scale.as_ref().map_or(1.0, |s| s.0).max(1e-3);
+        if self.hud.as_ref().is_some_and(|hud| hud.0) {
+            return None;
+        }
+        self.icons.iter().find_map(|(icon, node)| {
+            let (Val::Px(x), Val::Px(y), Val::Px(w), Val::Px(h)) = (node.left, node.top, node.width, node.height) else { return None };
+            if !Rect::new(x, y, x + w, y + h).contains(cursor) {
+                return None;
+            }
+            match icon.system() {
+                SENSORS => Some(Pointed::Sensors(icon.unit)),
+                WEAPONS => Some(Pointed::Weapons(icon.unit)),
+                _ => None,
+            }
+        })
     }
 }
 
@@ -207,10 +245,11 @@ pub(in crate::ui::hud) fn circles(
     buttons: Query<&GridCell>,
     pictures: Query<&WeaponIcon>,
     systems: Query<&ReadoutTarget>,
+    under_units: IconsUnderUnits,
     ghosts: Query<(&Ghost, &Transform, &Visibility), Without<PinnedBlueprint>>,
 ) -> Vec<(Vec3, f32, Color)> {
     let mut out = Vec::new();
-    let shown = hover.target.and_then(|target| pointed(&feed, target, &buttons, &pictures, &systems));
+    let shown = hover.target.and_then(|target| pointed(&feed, target, &buttons, &pictures, &systems)).or_else(|| under_units.pointed());
     for ring in shown.map(|p| rings(&feed, p)).unwrap_or_default() {
         // The drawn craft moves between the sim's steps; its ring moves with it.
         let drawn = roots.as_ref().and_then(|roots| roots.0.get(&ring.unit)).and_then(|e| places.get(*e).ok()).map(GlobalTransform::translation);

@@ -59,7 +59,7 @@ fn class_is_an_object_with_label_odf_and_name() {
     let db = sta_content::fake::db();
     let def = db.unit(db.key("fx_cruiser").unwrap()).unwrap();
     assert_eq!(read, (def.class.0.clone(), "fx_cruiser.odf".into(), def.raw.str("unitName").unwrap_or_default().to_owned()));
-    assert!(g.rt.unsupported().iter().any(|(k, _)| k.contains("GameObjectClass.name")), "the setter waits on a ruling: counted");
+    assert!(g.rt.unsupported().iter().any(|(k, _)| k.contains("GameObjectClass.name")), "the setter is not in STA64 yet: counted");
 }
 
 #[test]
@@ -72,7 +72,7 @@ fn map_bounds_and_resource_types() {
     // y is the combat ceiling, the engine's default without a header (batch L2).
     assert_eq!(read, (-800.0, -600.0, 900.0, 80.0));
     rt.eval::<()>("Map.min = Vector(1, 2, 3)").unwrap();
-    assert_eq!(rt.eval::<f64>("return Map.min.x").unwrap(), -800.0, "the setter waits on a ruling");
+    assert_eq!(rt.eval::<f64>("return Map.min.x").unwrap(), -800.0, "the setter is not in STA64 yet");
     assert!(rt.unsupported().iter().any(|(k, _)| k.contains("Map.min =")), "{:?}", rt.unsupported());
     let types: Vec<i64> = rt.eval(
         "local T = Resources.Type; return { T.Crew, T.Officers, T.Dilithium, T.Latinum, T.Metal, T.Biomatter, T.Tritanium, T.Supply, T.CollectiveConnections }",
@@ -81,6 +81,44 @@ fn map_bounds_and_resource_types() {
     let bare = MissionRuntime::from_source("missions/T.lua", "", 1);
     assert_eq!(bare.eval::<f64>("return Map.max.x").unwrap(), 0.0);
     assert!(bare.unsupported().iter().any(|(k, _)| k.contains("no map bounds")));
+}
+
+/// `Map:getVisibility` answers from the seat's own sight, remembers what it saw, and scans once a second.
+#[test]
+fn visibility_is_the_seats_own_sight_and_its_memory() {
+    use sta_sim::sensors::{SightDisc, SightMap};
+    let disc = |x: i32| SightDisc { x: Fixed::from_int(x), z: Fixed::ZERO, range: Fixed::from_int(200) };
+    // Seat 0 and its ally, seat 1, see one place each; seat 0 shares the sight of both.
+    let view = |tick: u64, x: i32| WorldView {
+        tick,
+        sight: Some(SightMap {
+            own: vec![(PlayerId(0), vec![disc(x)]), (PlayerId(1), vec![disc(3000)])],
+            shares: vec![(PlayerId(0), vec![PlayerId(0), PlayerId(1)]), (PlayerId(1), vec![PlayerId(1)])],
+            explored: Vec::new(),
+        }),
+        ..WorldView::default()
+    };
+    let db = Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Fo4).build().unwrap());
+    let cfg = MissionConfig {
+        content: Some(db),
+        map_bounds: Some((v(-6400, -6400), v(6400, 6400))),
+        view: Some(view(0, -3000)),
+        ..MissionConfig::default()
+    };
+    let script = "function At(x, z) return Map:getVisibility(Vector(x, 0, z), Player(0)) end";
+    let mut rt = MissionRuntime::from_source_with("missions/T.lua", script, 1, cfg);
+    let read = |rt: &MissionRuntime| rt.eval::<Vec<i64>>("return { At(-3000, 0), At(0, 0), At(3000, 0), At(9000, 0) }").unwrap();
+    assert_eq!(read(&rt), [2, 0, 0, 0], "its own sight; not its ally's, and nothing off the map");
+    rt.think(&view(1, 0), &[], &mut Vec::new());
+    assert_eq!(read(&rt), [2, 0, 0, 0], "the next scan is a second later");
+    rt.think(&view(40, 0), &[], &mut Vec::new());
+    assert_eq!(read(&rt), [1, 2, 0, 0], "the ship moved on: what it saw stays explored");
+    rt.eval::<()>("A2.ClearShroud()").unwrap();
+    assert_eq!(read(&rt), [0, 0, 0, 0], "forgotten until the next scan");
+    rt.think(&view(80, 0), &[], &mut Vec::new());
+    assert_eq!(read(&rt), [0, 2, 0, 0]);
+    assert!(rt.eval::<()>("Map:getVisibility(Vector(0, 0, 0))").is_err());
+    assert!(!rt.unsupported().iter().any(|(call, _)| call.contains("getVisibility")), "{:?}", rt.unsupported());
 }
 
 #[test]

@@ -24,6 +24,7 @@ mod geometry;
 pub mod bubble;
 pub mod marker;
 pub mod range;
+pub mod rank;
 pub mod extras;
 pub mod hover_readout;
 pub mod readout;
@@ -147,12 +148,14 @@ impl Plugin for OverlaysPlugin {
             .init_resource::<readout::BarArt>()
             .init_resource::<systems::SystemArt>()
             .init_resource::<systems::SystemIconStyle>()
+            .init_resource::<rank::RankArt>()
+            .init_resource::<extras::GroupArt>()
             .init_resource::<marker::MarkerArt>()
             .add_plugins(bubble::BubblePlugin)
             .add_systems(Startup, make_assets.run_if(resource_exists::<Assets<Mesh>>).run_if(resource_exists::<Assets<StandardMaterial>>))
             .add_systems(
                 Update,
-                (hover_readout::tick_readout, marker::load_art, readout::load_art, systems::load_art, sync_overlays, marker::orient.after(crate::shared::camera::OrbitCamera), update_bars, update_lines, billboard.after(crate::shared::camera::OrbitCamera), extras::sync_extras, range::sync_range_discs, systems::sync_icons, count)
+                (hover_readout::tick_readout, marker::load_art, readout::load_art, (systems::load_art, rank::load_art, extras::load_art), sync_overlays, marker::orient.after(crate::shared::camera::OrbitCamera), update_bars, update_lines, billboard.after(crate::shared::camera::OrbitCamera), (extras::sync_extras, extras::sync_backings).chain(), range::sync_range_discs, systems::sync_icons, rank::sync_icons, count)
                     .chain()
                     .in_set(GameSet::Render)
                     .distributive_run_if(resource_exists::<SimLink>)
@@ -489,7 +492,8 @@ fn billboard(
     cam: Query<(Entity, &Camera, &Projection), crate::shared::camera::MainCamera>,
     parents: Query<(Option<&ModelBounds>, Option<&SelectRadius>), Without<Billboard>>,
     style: Res<GaugeStyle>,
-    metadata: Query<(Entity, &Overlay, &ChildOf), With<Billboard>>,
+    bar_art: Option<Res<readout::BarArt>>,
+    metadata: Query<(Entity, &Overlay, &ChildOf, Has<ReadoutBar>), With<Billboard>>,
     mut transforms: ParamSet<(TransformHelper, Query<(&mut Transform, &mut Visibility), With<Billboard>>)>,
     mut updates: Local<Vec<(Entity, Option<Transform>)>>,
 ) {
@@ -503,10 +507,11 @@ fn billboard(
             let transform = helper.compute_global_transform(entity).ok()?;
             let size = camera.logical_viewport_size()?;
             let clip = projection.get_clip_from_view() * transform.to_matrix().inverse();
-            Some((size, clip, clip.inverse(), transform.compute_transform().rotation))
+            let pixels = camera.target_scaling_factor().unwrap_or(1.0);
+            Some((size, clip, clip.inverse(), transform.compute_transform().rotation, pixels))
         });
-        for (entity, overlay, p) in &metadata {
-            let layout = camera.and_then(|(size, clip, inverse, rotation)| {
+        for (entity, overlay, p, is_readout) in &metadata {
+            let layout = camera.and_then(|(size, clip, inverse, rotation, pixels)| {
                 let parent = helper.compute_global_transform(p.parent()).ok()?;
                 let (bounds, radius) = parents.get(p.parent()).ok()?;
                 let bounds = bounds.copied().unwrap_or_else(|| ModelBounds::fallback(radius.map_or(DEFAULT_RADIUS, |r| r.0)));
@@ -516,7 +521,10 @@ fn billboard(
                     OverlayKind::EnergyBar => 1,
                     _ => 0,
                 };
-                let rect = geometry::bar_row_rect(screen, row, *style)?;
+                let mut rect = geometry::bar_row_rect(screen, row, *style)?;
+                if is_readout && bar_art.as_ref().and_then(|art| art.rows[(row + 1) as usize].as_ref()).is_some_and(|a| a.snap) {
+                    rect = readout::snapped(rect, pixels);
+                }
                 let world = geometry::world_bar(rect, depth, inverse, size, rotation)?;
                 Some(GlobalTransform::from(world).reparented_to(&parent))
             });
@@ -707,6 +715,44 @@ mod tests {
         camera_tf
     }
 
+    /// On a window whose logical pixels are not whole ones, a `@snap_to_pixel` bar's left and top edge still are.
+    #[test]
+    fn a_snapped_readout_bar_starts_on_a_whole_pixel_of_the_window() {
+        let mut app = rig(MIXED);
+        app.update();
+        app.world_mut().insert_resource(UiProfile::Armada2);
+        add_camera(&mut app);
+        for mut camera in app.world_mut().query::<&mut Camera>().iter_mut(app.world_mut()) {
+            camera.computed.target_info.as_mut().unwrap().scale_factor = 1.25;
+        }
+        let art = |snap| readout::RowArt { image: Handle::default(), rect: Rect::new(0.0, 0.0, 1.0, 1.0), size: UVec2::ONE, snap };
+        let corners = |app: &mut App, snap: bool| {
+            app.world_mut().resource_mut::<readout::BarArt>().rows = [None, Some(art(snap)), None];
+            select(app, &[1, 2, 3]);
+            hover(app, Some((2, 0)), 1.0);
+            sync(app);
+            app.world_mut().run_system_once(billboard).unwrap();
+            let mut cameras = app.world_mut().query::<(&Camera, &Projection, &Transform)>();
+            let (camera, projection, at) = cameras.single(app.world()).unwrap();
+            let clip = projection.get_clip_from_view() * at.to_matrix().inverse();
+            let size = camera.logical_viewport_size().unwrap();
+            let mut bars = app.world_mut().query_filtered::<(&Transform, &ChildOf), With<ReadoutBar>>();
+            let bars: Vec<_> = bars.iter(app.world()).map(|(tf, parent)| (*tf, parent.parent())).collect();
+            bars.into_iter()
+                .map(|(tf, parent)| {
+                    let helper = app.world().get::<Transform>(parent).copied().unwrap();
+                    let p = clip.project_point3(helper.transform_point(tf.transform_point(Vec3::new(-0.5, 0.5, 0.0))));
+                    Vec2::new(p.x + 1.0, 1.0 - p.y) * size * 0.5 * 1.25
+                })
+                .collect::<Vec<_>>()
+        };
+        let off = |p: &Vec2| (*p - p.round()).abs().max_element();
+        let plain = corners(&mut app, false);
+        assert!(!plain.is_empty() && plain.iter().any(|p| off(p) > 0.1), "{plain:?}");
+        let snapped = corners(&mut app, true);
+        assert!(snapped.iter().all(|p| off(p) < 0.05), "{snapped:?}");
+    }
+
     #[test]
     fn a_group_number_goes_when_nothing_can_place_it() {
         use crate::shared::selection::ControlGroups;
@@ -829,6 +875,7 @@ mod tests {
         let craft = |odf: &str, scale: &str| {
             let mut u = sta_content::UnitDef::new(odf, "craft");
             u.raw = std::sync::Arc::new(sta_odf::resolve(odf, &mut |_| Some(scale.to_owned())).unwrap());
+            u.stats.shield_scale = u.raw.f32("shieldScale").map(|s| sta_sim::Fixed::from_f64(f64::from(s)));
             u
         };
         let db = sta_content::ContentDb::builder().profile(profile)
@@ -988,6 +1035,49 @@ mod tests {
             sync(app);
             marks_text(app)
         });
+    }
+
+    /// The rank icon of the Fleet Operations games: every ranked unit of the local player and its allies, half as strong
+    /// when neither hovered nor selected; no other game, no enemy, no rank zero.
+    #[test]
+    fn which_units_show_a_rank_icon_in_each_game() {
+        for game in GAMES {
+            let ranked = |odf: &str, level| {
+                let mut def = sta_content::UnitDef::new(odf, "craft");
+                def.rank = Some(sta_content::def::RankDef { level, worth_xp: sta_sim::Fixed::ZERO, promotion: None });
+                def
+            };
+            let db = sta_content::ContentDb::builder().profile(game).unit(ranked("tx_two", 2)).unit(ranked("tx_none", 0)).build().unwrap();
+            let unit = |id: u32, def: &str, owner: u8| {
+                format!("{{ id: {id}, def: \"{def}\", owner: {owner}, hull: 100, rails: [{{ at: 0, pos: {{ x: {id}, y: 0, z: 0 }} }}] }},")
+            };
+            let units = [unit(1, "tx_two", 0), unit(2, "tx_two", 0), unit(3, "tx_two", 1), unit(4, "tx_none", 0)].concat();
+            let source = ScriptedSource::from_json5(&format!("{{ units: [{units}] }}"), &db).unwrap();
+            let mut app = rig(TWO);
+            app.insert_resource(ContentRes(std::sync::Arc::new(db)))
+                .insert_resource(SimLink::new(Box::new(source), Box::new(LocalRouter::new()), PlayerId(1)));
+            app.update();
+            app.insert_resource(LocalPlayer(Some(PlayerId(0)))).insert_resource(UiProfile::from_game(game));
+            app.insert_resource(rank::RankArt::for_test(&[1, 2]));
+            add_camera(&mut app);
+            select(&mut app, &[1]);
+            point(&mut app, None, 0.0);
+            let icons = |app: &mut App| {
+                app.world_mut().run_system_once(rank::sync_icons).unwrap();
+                app.world_mut().flush();
+                let mut q = app.world_mut().query::<(&rank::RankIcon, &ImageNode)>();
+                q.iter(app.world()).map(|(i, image)| (i.unit.0, image.color.to_srgba().red)).collect::<BTreeMap<u32, f32>>()
+            };
+            let shown = icons(&mut app);
+            let want: &[(u32, f32)] = match game {
+                Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => &[(1, 1.0), (2, 0.5)],
+                Profile::Native | Profile::Sta1Classic | Profile::Sta2Classic => &[],
+            };
+            assert_eq!(shown, want.iter().copied().collect(), "{game:?}");
+            // A rank the install has no picture for shows none.
+            app.insert_resource(rank::RankArt::for_test(&[1]));
+            assert!(icons(&mut app).is_empty(), "{game:?}");
+        }
     }
 
     #[test]

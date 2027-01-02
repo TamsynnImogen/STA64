@@ -350,10 +350,17 @@ fn a_station_is_hit_like_a_craft_and_a_prop_is_left_alone() {
 }
 
 #[test]
-fn armada_i_remove_and_replace_are_listed_as_scripted_removals() {
-    let s = scene();
+fn armada_i_remove_and_replace_take_the_unit_out_without_a_destruction() {
+    let mut s = scene();
     s.rt.eval::<()>("A1.RemoveObject(a)").unwrap();
-    assert_eq!(s.rt.take_removed(), vec![s.ids[0]], "the original removes silently: no death effect");
     s.rt.eval::<i64>("return A1.ReplaceObject(b, 't_other')").unwrap();
-    assert_eq!(s.rt.take_removed(), vec![s.ids[1]]);
+    let out = s.sim.step(&s.rt.take_commands());
+    let mut gone = Vec::new();
+    for event in &out.events {
+        if let SimEvent::Destroyed { id, cause, .. } = event {
+            assert_eq!(*cause, sta_sim::Removal::Removed, "the original removes silently: no death effect");
+            gone.push(*id);
+        }
+    }
+    assert_eq!(gone, vec![s.ids[0], s.ids[1]]);
 }

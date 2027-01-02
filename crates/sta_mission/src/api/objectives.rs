@@ -7,10 +7,9 @@ pub(super) fn load(ctx: &Shared, name: &str) -> mlua::Result<()> {
     load_with_completion(ctx, name, true)
 }
 
-/// Prepare the completion policy before committing a successful replacement.
-/// Preserve mode carries only completed slots, never IDs or failure states.
-/// All read/parse/ID failures retain the entire old list and metadata.
-pub(super) fn load_with_completion(ctx: &Shared, name: &str, reset_completed: bool) -> mlua::Result<()> {
+/// The mission text `name` (a path in the content, by default in `objectives/`) as `(path, bytes)`; `None`
+/// when the content has no such file. `call` names the script call in the error for a path that leaves it.
+pub(super) fn read_text(ctx: &Shared, call: &str, name: &str) -> mlua::Result<Option<(String, Vec<u8>)>> {
     let path = super::mod_relative(&ctx.borrow(), name);
     if path.is_empty()
         || path.starts_with('/')
@@ -18,7 +17,7 @@ pub(super) fn load_with_completion(ctx: &Shared, name: &str, reset_completed: bo
         || path.chars().any(char::is_control)
         || path.split('/').any(|p| p.is_empty() || p == "." || p == "..")
     {
-        return Err(mlua::Error::runtime("Objectives.load requires a relative content path"));
+        return Err(mlua::Error::runtime(format!("{call} requires a relative content path")));
     }
     let primary = if path.to_ascii_lowercase().starts_with("objectives/") {
         path.clone()
@@ -26,13 +25,19 @@ pub(super) fn load_with_completion(ctx: &Shared, name: &str, reset_completed: bo
         format!("objectives/{path}")
     };
     let reader = ctx.borrow().reader.clone();
-    let found = reader.and_then(|reader| {
+    Ok(reader.and_then(|reader| {
         let read = reader.lock().unwrap_or_else(|p| p.into_inner());
         read(&primary)
             .map(|b| (primary, b))
             .or_else(|| read(&path).map(|b| (path, b)))
-    });
-    let Some((file, bytes)) = found else {
+    }))
+}
+
+/// Prepare the completion policy before committing a successful replacement.
+/// Preserve mode carries only completed slots, never IDs or failure states.
+/// All read/parse/ID failures retain the entire old list and metadata.
+pub(super) fn load_with_completion(ctx: &Shared, name: &str, reset_completed: bool) -> mlua::Result<()> {
+    let Some((file, bytes)) = read_text(ctx, "Objectives.load", name)? else {
         // Preserve the established permissive fallback for missing assets;
         // it remains explicit in runtime diagnostics rather than clearing UI.
         ctx.borrow_mut().unsupported("Objectives.load");
@@ -67,7 +72,6 @@ pub(super) fn load_with_completion(ctx: &Shared, name: &str, reset_completed: bo
         .collect();
     c.objectives = goals;
     c.next_objective_id = end;
-    c.objectives_attention += 1;
     c.objective_briefing = Some(ObjectiveBriefing {
         file,
         title: parsed.title,

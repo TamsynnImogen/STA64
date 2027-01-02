@@ -19,7 +19,8 @@
 //! window's for Armada I (`render::action_camera`). The double click on the picture swaps the views (`buttons.rs`); the
 //! "Cinematic window" setting ([`CinematicSwitch`]) shows the live picture or only the still. The interface-mode
 //! rule (shown only in one interface mode) is not built: STA64 has no such mode (INTERIM, read from the executable,
-//! static; not measured). In that other mode the Roots hook lets the same switch hide a second, unidentified window.
+//! static; not measured). In that other mode the Fleet Operations hooks let the
+//! same switch hide the avatar box ([`super::avatar_box`]) too; in the normal mode the box shows whatever the switch says.
 //!
 //! **Fits.** The panel, its frame pieces, the still and the picture are placed through the one
 //! [`StockLayout`] the rest of the HUD uses, so they move as a whole with the sheet: `Centred`
@@ -27,10 +28,13 @@
 //! target is sized to the node, so its projection aspect matches the rectangle); `Stretched`
 //! scales the rectangles per axis like every other panel and the picture follows its node.
 
+mod rules;
+
 use bevy::{picking::Pickable, prelude::*};
 
 use super::buttons::PanelButton;
 use super::layout::StockLayout;
+use crate::ui::hud::gui_sheet::{gui_layout, gui_names};
 use super::{a1::frame_pieces, a1::node, a1::panel_origin};
 use crate::render::action_camera::{ActionPicture, ActionView};
 use crate::render::gui_sprites::GuiImage;
@@ -44,6 +48,19 @@ const SWITCH: &str = "cfgCINEMATIC_WINDOW_ENABLED";
 /// hooks, static).
 pub(in crate::ui::hud) fn allowed(vfs: &sta_vfs::Vfs) -> bool {
     sta_content::layered::cfg_h(vfs, "RTS_CFG.h").and_then(|cfg| cfg.eval_i64(SWITCH)).is_none_or(|on| on != 0)
+}
+
+/// Whether the live picture of the Armada II window can show in this mount, so that its switch
+/// ([`CinematicSwitch`]) does something: an Armada II game, its `RTS_CFG.h` leaves the window on, and the interface
+/// layout of at least one race gives it a panel.
+pub fn has_switch(vfs: &sta_vfs::Vfs, profile: sta_content::Profile, races: &sta_content::Races) -> bool {
+    rules::has_still_option(profile)
+        && allowed(vfs)
+        && races.iter().filter_map(|race| race.interface.as_deref()).flat_map(gui_names).any(|name| {
+            let file = name.rsplit(['/', '\\']).next().unwrap_or(&name);
+            vfs.read(&format!("misc/{file}")).is_some()
+                && gui_layout(vfs, &name).is_some_and(|cfg| StockLayout::new(&cfg, Vec2::ONE).panel("cinematic").is_some())
+        })
 }
 
 /// Spawn the window's shared parts under `root`. Returns the panel's origin (for the caller's

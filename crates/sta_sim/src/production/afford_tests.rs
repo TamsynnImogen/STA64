@@ -7,7 +7,8 @@ use sta_content::ContentDb;
 use sta_core::{Fixed, PlayerId};
 
 use super::afford::{Shortfall, build_shortfall, first_short};
-use super::can_pay;
+use super::rules::PriceTest;
+use super::{can_pay, pay};
 use crate::economy::{Economy, RESOURCES};
 use crate::view::{PlayerView, WorldView};
 
@@ -68,11 +69,63 @@ fn can_pay_answers_as_before_over_a_matrix_of_stock_and_cost() {
 #[test]
 fn first_short_is_the_first_resource_above_the_stock_and_ignores_zero_costs() {
     let have = [fx(10.0), fx(0.0)];
-    assert_eq!(first_short(&have, &[fx(10.0), fx(0.0)]), None);
-    assert_eq!(first_short(&have, &[fx(11.0), fx(1.0)]), Some(0));
-    assert_eq!(first_short(&have, &[fx(0.0), fx(1.0)]), Some(1));
-    assert_eq!(first_short(&have, &[fx(0.0), fx(0.0), fx(1.0)]), Some(2), "a slot the stock does not hold is short");
-    assert_eq!(first_short(&have, &[fx(0.0), fx(0.0), fx(0.0)]), None);
+    assert_eq!(first_short(PriceTest::Exact, &have, &[fx(10.0), fx(0.0)]), None);
+    assert_eq!(first_short(PriceTest::Exact, &have, &[fx(11.0), fx(1.0)]), Some(0));
+    assert_eq!(first_short(PriceTest::Exact, &have, &[fx(0.0), fx(1.0)]), Some(1));
+    assert_eq!(first_short(PriceTest::Exact, &have, &[fx(0.0), fx(0.0), fx(1.0)]), Some(2), "a slot the stock does not hold is short");
+    assert_eq!(first_short(PriceTest::Exact, &have, &[fx(0.0), fx(0.0), fx(0.0)]), None);
+}
+
+/// The Armada II family starts a build that lacks up to half a unit of dilithium and takes what is there; every other
+/// resource, and the other games, need the whole price. The client's answer is the same.
+#[test]
+fn a_build_may_lack_half_a_unit_of_dilithium_in_the_armada_two_family() {
+    use sta_content::Profile;
+    for profile in Profile::ALL {
+        let db = db_in(profile, [20.0, 0.0, 6.0, 0.0], 0.0);
+        let key = db.key("fx_station").unwrap();
+        let dilithium_spare = profile.is_armada2();
+        for (stock, starts) in [([19.5, 0.0, 6.0, 0.0], dilithium_spare), ([19.25, 0.0, 6.0, 0.0], false), ([20.0, 0.0, 5.75, 0.0], false)] {
+            let mut eco = Economy::default();
+            eco.set_stock(P, stock.map(fx));
+            let label = format!("{profile:?} {stock:?}");
+            assert_eq!(shortfall(&db, &view(stock, [0.0, 0.0]), key).is_none(), starts, "{label}");
+            assert_eq!(can_pay(&eco, &db, P, key), starts, "{label}");
+            let units = crate::world::Entities::default();
+            assert_eq!(pay(&mut eco, &db, &units, P, key), starts, "{label}");
+            let left = if starts { [0.0; 4] } else { stock };
+            assert_eq!(eco.stock_of(P)[..4], left.map(fx), "{label}");
+        }
+    }
+}
+
+/// A race whose builds take no crew (`usesCrew = 0`) starts with an empty crew pool, pays none and gets none back; its
+/// client answers the same.
+#[test]
+fn a_race_that_uses_no_crew_starts_without_any() {
+    use sta_content::Profile;
+    for profile in [Profile::FleetOps4, Profile::Fo4] {
+        let db = db_in(profile, [20.0, 0.0, 0.0, 0.0], 0.0);
+        let key = db.key("fx_station").unwrap();
+        assert!(db.unit(key).unwrap().crew > Fixed::ZERO);
+        for crew_free in [false, true] {
+            let mut eco = Economy::default();
+            eco.set_stock(P, [20.0, 0.0, 0.0, 0.0].map(fx));
+            eco.set_personnel(P, Some(Fixed::ZERO), None);
+            eco.set_seat_rule(P, sta_content::SeatRaceRule { crew_free, ..Default::default() });
+            let seat = PlayerView { crew: Some(Fixed::ZERO), ..view([20.0, 0.0, 0.0, 0.0], [0.0, 0.0]) };
+            let view = WorldView { players: vec![seat], cost_rules: eco.cost_rule_rows([P].into_iter()), ..WorldView::default() };
+            let label = format!("{profile:?}, crew free {crew_free}");
+            assert_eq!(build_shortfall(&db, &view, P, key), (!crew_free).then_some(Shortfall::Crew), "{label}");
+            let units = crate::world::Entities::default();
+            assert_eq!(pay(&mut eco, &db, &units, P, key), crew_free, "{label}");
+            assert_eq!(eco.crew_of(P), Some(Fixed::ZERO), "{label}");
+            if crew_free {
+                super::refund(&mut eco, &db, &units, P, key);
+                assert_eq!(eco.crew_of(P), Some(Fixed::ZERO), "{label}: nothing to give back");
+            }
+        }
+    }
 }
 
 fn view(have: [f64; 4], officers: [f64; 2]) -> PlayerView {

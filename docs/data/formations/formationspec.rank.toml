@@ -1,0 +1,5 @@
+file = ".frm"
+entry = "formationSpec.rank"
+status = "yes"
+note = "Of the places taken, the lowest rank leads (sta_sim group.rs)."
+ignored = ["A1"]

@@ -7,7 +7,7 @@ use sta_sim::command::{CommandKind, Order};
 use super::model::{Act, HudFeed, Page, TargetMode, UnitOrder};
 use super::panels::{GridCell, GroupTile};
 use super::pick::{clear_order_targets, target_mode_available};
-use super::super::theme::ButtonClicked;
+use super::super::theme::{ButtonClicked, ButtonKeyed};
 use super::{HudState, avatar, build_hotkeys, cancel, commands, model, special_hotkeys, stock, yard_routing};
 use crate::shared::i18n::{tr, trf};
 use crate::shared::notices::{Notice, Severity};
@@ -62,14 +62,14 @@ pub(super) fn press(
     tiles: Query<&GroupTile>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
     bindings: Option<Res<crate::shared::keys::KeyBindings>>,
-    (menu, scene, profile, windows, capture, doubles, withheld): (
+    (menu, mission_window, scene, profile, windows, capture, doubles): (
         Option<Res<crate::shared::run::InGameMenu>>,
+        Option<Res<crate::shared::run::MissionWindow>>,
         Option<Res<crate::shared::run::MenuSceneOpen>>,
         Option<Res<crate::shared::ui_profile::UiProfile>>,
         Query<&Window, With<bevy::window::PrimaryWindow>>,
         Option<Res<crate::ui::theme::KitCapture>>,
         Option<Res<crate::input::input_map::DoubleClicks>>,
-        Option<ResMut<crate::input::input_map::WithheldStop>>,
     ),
     (feed, stock, avatar, mouse, hovered, paused, build_keys): (
         Res<HudFeed>,
@@ -82,22 +82,21 @@ pub(super) fn press(
     ),
     mut state: ResMut<HudState>,
     mut queue: ResMut<CommandQueue>,
-    mut issued: MessageWriter<OrderIssued>,
+    (mut issued, clicked_by_key): (MessageWriter<OrderIssued>, Option<ResMut<Messages<ButtonKeyed>>>),
     mut selection: ResMut<Selection>,
     mut changed: MessageWriter<SelectionChanged>,
     mut notices: MessageWriter<Notice>,
     mut targets: ResMut<OrderTargets>,
     mut cheat: Option<ResMut<crate::shared::text_entry::CheatInput>>,
 ) {
-    let withheld = withheld.map(|mut stop| std::mem::take(&mut stop.0)).unwrap_or_default();
-    let mut cancelled: Vec<EntityId> = Vec::new();
     if avatar.is_some_and(|state| state.is_open()) || cheat.as_deref().is_some_and(|c| c.open || c.blocked_this_frame) {
         clicks.read().for_each(drop);
         return;
     }
     use crate::shared::keys::Action;
     let command_profile = feed.content.as_deref().map_or(sta_content::Profile::Native, |db| db.profile());
-    let hotkeys = (scene.is_none() && menu.as_deref().is_none_or(|menu| !menu.open))
+    let nothing_over = crate::shared::run::menu_closed(menu, mission_window);
+    let hotkeys = (scene.is_none() && nothing_over)
         .then_some(keys.as_deref().zip(bindings.as_deref())).flatten();
     // One of STA64's own keys that presses an item of the selected producers gives only that (`build_hotkeys`).
     let builds = |action: Action| build_keys.as_deref().zip(bindings.as_deref()).is_some_and(|(build, bindings)| build.take(action, bindings, command_profile));
@@ -116,6 +115,8 @@ pub(super) fn press(
     });
     // A build hotkey is pressed through the path a click on that button takes.
     let key_act = hotkeys.filter(|_| !rotated).and_then(|(keys, bindings)| build_hotkey_act(&feed, stock.as_deref(), &state, keys, bindings, build_keys.as_deref()));
+    // A key that gives a command clicks as its button does (read from the executable, static).
+    let mut keyed = key_act.is_some();
     let presses: Vec<Option<Entity>> = clicks.read().map(|ButtonClicked(e)| Some(*e)).chain(key_act.is_some().then_some(None)).collect();
     for press in presses {
         let act = match &press {
@@ -140,6 +141,8 @@ pub(super) fn press(
             None => key_act.as_ref().expect("a keyed press carries its act"),
         };
         clicked_order |= matches!(act, Act::Order(_) | Act::Target(_) | Act::NativeOrder(_));
+        let closes = stock::toggles::closes_menu(stock.as_deref(), act, state.page);
+        let (given, picking) = (queue.0.len(), state.targeting);
         if let Act::RailSpecial(position) | Act::Target(TargetMode::RailSpecial(position)) = act {
             clicked_rail_position = Some(*position);
         }
@@ -205,14 +208,12 @@ pub(super) fn press(
             }
             act @ (Act::Cancel(_) | Act::CancelBuild) if cancel::one_at_a_time(&feed) => {
                 for order in cancel::press(&feed, stock.as_deref(), act, &mut state, &queue.0) {
-                    cancelled.extend(&order.1);
                     issue_command(order, &mut queue, &mut issued, &mut targets);
                 }
             }
             Act::Stop if cancel::one_at_a_time(&feed) => {
-                for order in cancel::stop(&feed, stock.as_deref(), false, &mut state) {
-                    issue_command(order, &mut queue, &mut issued, &mut targets);
-                }
+                let orders = cancel::stop(&feed, stock.as_deref(), false, &mut state);
+                issue_stop(orders, &feed.selected, true, &mut queue, &mut issued, &mut targets);
             }
             other => {
                 if let Act::Special(slot) = other
@@ -229,6 +230,7 @@ pub(super) fn press(
                         model::special_press(&sources, *key, commands::SpecialPress::SwitchOn),
                     _ => model::press_commands(&sources, other),
                 };
+                issued.write_batch(kept_on(&orders));
                 for mut order in orders {
                     if sources.selected == feed.selected {
                         yard_routing::route(&feed, other, &queue.0, &mut state.last_build_yard, &mut order);
@@ -236,6 +238,9 @@ pub(super) fn press(
                     issue_command(order, &mut queue, &mut issued, &mut targets);
                 }
             }
+        }
+        if closes && (queue.0.len() > given || state.targeting.is_some() && state.targeting != picking) {
+            state.page = Page::Top;
         }
     }
     if !clicked_order && !rotated && let Some((keys, bindings)) = hotkeys {
@@ -262,8 +267,12 @@ pub(super) fn press(
         let no_mouse = ButtonInput::<MouseButton>::default();
         let no_doubles = crate::input::input_map::DoubleClicks::default();
         let doubles = doubles.as_deref().unwrap_or(&no_doubles);
+        // The stop key of the Armada II family gives the palette's stop command, whether the map or the player names it
+        // (`cancel::stop`); elsewhere the orders system gives a plain stop.
+        let own_stop = cancel::one_at_a_time(&feed) && !table.iter().flatten().any(|key| key.act == Act::Stop);
         let own = actions.into_iter().filter(|(action, _)| !has_table || !action.command_table())
-            .map(|(action, act)| (Some(action), (!builds(action) && bindings.game_just_pressed(action, command_profile, keys)).then_some(stock::toggles::Fire::Press), act));
+            .map(|(action, act)| (Some(action), (!builds(action) && bindings.game_just_pressed(action, command_profile, keys)).then_some(stock::toggles::Fire::Press), act))
+            .chain(own_stop.then(|| (Some(Action::Stop), (!builds(Action::Stop) && bindings.game_just_pressed(Action::Stop, command_profile, keys)).then_some(stock::toggles::Fire::Press), Act::Stop)));
         let listed = table.into_iter().flatten()
             .map(|key| (key.action, key.fires(bindings, command_profile, keys, mouse.as_deref().unwrap_or(&no_mouse), doubles), key.act))
             // A held control's later frames only re-arm a map pick: no order, no toggle (`toggles::Fire`).
@@ -276,6 +285,8 @@ pub(super) fn press(
         }
         // Every command the key names is tried, as a press of its button; the selection decides which take.
         let mut gave = false;
+        // Whether a stop of this frame's keys was answered already.
+        let mut stop_said = false;
         let cancels = pressed.iter().any(|(_, act, fire)| *act == Act::CancelBuild && *fire == stock::toggles::Fire::Press);
         for (_, act, fire) in &pressed {
             let repeat = *fire == stock::toggles::Fire::Repeat;
@@ -285,6 +296,8 @@ pub(super) fn press(
                 Act::Target(TargetMode::Patrol) if !target_mode_available(&feed, TargetMode::Patrol) => Act::Target(TargetMode::Rally),
                 act => act.clone(),
             };
+            let closes = !repeat && stock::toggles::closes_menu(stock.as_deref(), &act, state.page);
+            let gave_before = std::mem::replace(&mut gave, false);
             match act {
                 Act::OpenOrders => {
                     state.page = Page::Orders;
@@ -305,17 +318,22 @@ pub(super) fn press(
                 // A cancel ends a build only: an armed pick or placement stays (`cancel`).
                 Act::CancelBuild => {
                     for order in cancel::press(&feed, stock.as_deref(), &Act::CancelBuild, &mut state, &queue.0) {
-                        cancelled.extend(&order.1);
-                        issue_command(order, &mut queue, &mut issued, &mut targets);
+                        // A rig's cancel is a stop: with the stop of the same key it is one press, answered once.
+                        if is_stop(&order.0) && std::mem::replace(&mut stop_said, true) {
+                            queue_command(order, &mut queue, &mut targets);
+                        } else {
+                            issue_command(order, &mut queue, &mut issued, &mut targets);
+                        }
                         gave = true;
                     }
                 }
                 // So does a stop; a producer whose build the same press cancels takes the cancel only.
                 Act::Stop if cancel::one_at_a_time(&feed) => {
-                    for order in cancel::stop(&feed, stock.as_deref(), cancels, &mut state) {
-                        issue_command(order, &mut queue, &mut issued, &mut targets);
-                        gave = true;
-                    }
+                    let orders = cancel::stop(&feed, stock.as_deref(), cancels, &mut state);
+                    gave |= !orders.is_empty();
+                    let say = !stop_said;
+                    stop_said |= orders.iter().any(|order| is_stop(&order.0));
+                    issue_stop(orders, &feed.selected, say, &mut queue, &mut issued, &mut targets);
                 }
                 Act::NativeOrder(odf) => {
                     if let Some(order) = stock.as_deref().and_then(|stock| stock.command(&feed, &odf)) {
@@ -337,8 +355,12 @@ pub(super) fn press(
                     }
                 }
             }
+            if closes && gave {
+                state.page = Page::Top;
+            }
+            gave |= gave_before;
         }
-        // The input map's build controls, while the match runs (Armada II family; `build_hotkeys`).
+        // The input map's build controls, while the match runs (`build_hotkeys`).
         if !paused.as_deref().is_some_and(|p| p.0) && capture.as_ref().is_none_or(|capture| !capture.keyboard) {
             let input = build_hotkeys::Input { keys, mouse: mouse.as_deref().unwrap_or(&no_mouse), doubles, bindings };
             for act in build_hotkeys::presses(stock.as_deref(), &feed, &input, &queue.0) {
@@ -379,6 +401,7 @@ pub(super) fn press(
             match press {
                 special_hotkeys::SpecialHotkey::Orders(orders) => {
                     state.targeting = None;
+                    issued.write_batch(kept_on(&orders));
                     for order in orders {
                         issue_command(order, &mut queue, &mut issued, &mut targets);
                     }
@@ -388,27 +411,26 @@ pub(super) fn press(
                 }
             }
         }
+        keyed |= gave;
         if !gave && pressed.iter().any(|(action, _, fire)| *fire == stock::toggles::Fire::Press && matches!(action, Some(Action::Repair | Action::PriorityRepair))) {
             notices.write(Notice::new(Severity::Warn, tr("Select a ship that can be repaired")));
         }
-    }
-    for order in cancel::owed(&feed, stock.as_deref(), &withheld, &cancelled, &mut state, &queue.0) {
-        issue_command(order, &mut queue, &mut issued, &mut targets);
     }
     if let Some(slot) = pd_hotkey_slot
         && clicked_pd_slot != Some(slot)
     {
         for order in model::press_commands(&feed, &Act::Special(slot)) {
+            keyed = true;
             issue_command(order, &mut queue, &mut issued, &mut targets);
         }
     }
     if (command_profile == sta_content::Profile::Sta1Classic || profile.as_deref() == Some(&crate::shared::ui_profile::UiProfile::Armada1))
-        && scene.is_none() && menu.as_deref().is_none_or(|menu| !menu.open)
+        && scene.is_none() && nothing_over
         && let Some(keys) = keys.as_deref()
     {
         let hotkeys = [KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4, KeyCode::F5];
         for (index, key) in hotkeys.into_iter().enumerate() {
-            if !crate::shared::keys::plain_modifiers(keys) || !keys.just_pressed(key) { continue; }
+            if !crate::shared::keys::plain_modifiers(keys) || !keys.just_pressed(key) || build_keys.as_deref().is_some_and(|build| build.0.contains(&key)) { continue; }
             let Some(button) = stock::a1::speed::buttons(&feed, None).into_iter()
                 .find(|b| b.cell == stock::a1::speed::RAIL_BASE + index && b.look == model::Look::Ready) else { continue };
             let position = match button.act {
@@ -416,6 +438,7 @@ pub(super) fn press(
                 _ => continue,
             };
             if clicked_rail_position == Some(position) { continue; }
+            keyed = true;
             match button.act {
                 Act::Target(mode) => {
                     state.aim(&feed, mode, false);
@@ -425,6 +448,9 @@ pub(super) fn press(
                 },
             }
         }
+    }
+    if keyed && let Some(mut clicks) = clicked_by_key {
+        clicks.write(ButtonKeyed);
     }
 }
 
@@ -438,17 +464,81 @@ pub(super) fn say_armed(notices: &mut MessageWriter<Notice>, mode: TargetMode) {
     notices.write(Notice::new(Severity::Info, text));
 }
 
+/// What a Shift press on a special that all its craft have on already tells the voices: it orders nothing new, but it is
+/// a command to switch the weapon on, so the craft answer it as one (Armada II family; read from the executables,
+/// static). `None` for a press that gives an `Order::Special`, which speaks for itself.
+fn kept_on(orders: &[(CommandKind, Vec<EntityId>)]) -> Option<OrderIssued> {
+    if orders.iter().any(|(kind, _)| matches!(kind, CommandKind::Order(Order::Special { .. }))) {
+        return None;
+    }
+    orders.iter().find_map(|(kind, _)| match kind {
+        CommandKind::Order(Order::SpecialPressed { units, slot }) => {
+            Some(OrderIssued { units: units.clone(), kind: OrderKind::Special { slot: *slot, activate: true }, to: None })
+        }
+        _ => None,
+    })
+}
+
+fn is_stop(kind: &CommandKind) -> bool {
+    matches!(kind, CommandKind::Order(Order::Stop { .. } | Order::StopKeepingQueue { .. } | Order::StandDown { .. }))
+}
+
 fn issue_command(
     (kind, units): (CommandKind, Vec<EntityId>),
     queue: &mut CommandQueue,
     issued: &mut MessageWriter<OrderIssued>,
     targets: &mut OrderTargets,
 ) {
-    if matches!(&kind, CommandKind::Order(Order::Stop { .. } | Order::StandDown { .. })) { clear_order_targets(targets, &units); }
     if let CommandKind::Order(o) = &kind
         && let Some(k) = OrderKind::of(o)
     {
-        issued.write(OrderIssued { units, kind: k, to: OrderKind::destination(o) });
+        issued.write(OrderIssued { units: units.clone(), kind: k, to: OrderKind::destination(o) });
     }
+    queue_command((kind, units), queue, targets);
+}
+
+/// [`issue_command`] without the word to the player.
+fn queue_command((kind, units): (CommandKind, Vec<EntityId>), queue: &mut CommandQueue, targets: &mut OrderTargets) {
+    if is_stop(&kind) { clear_order_targets(targets, &units); }
     queue.0.push(kind);
+}
+
+/// The orders of one stop press ([`cancel::stop`]): ships and producers get orders of their own, but it is one
+/// command, answered once (`say`) for every unit it stops, in the order of the selection `selected`, so that the
+/// unit that answers a plain stop answers this one. Before: each order was answered, two lines at once.
+fn issue_stop(
+    orders: Vec<(CommandKind, Vec<EntityId>)>,
+    selected: &[EntityId],
+    say: bool,
+    queue: &mut CommandQueue,
+    issued: &mut MessageWriter<OrderIssued>,
+    targets: &mut OrderTargets,
+) {
+    let stopped: Vec<EntityId> = orders.iter().filter(|(kind, _)| is_stop(kind)).flat_map(|(_, units)| units.iter().copied()).collect();
+    let units: Vec<EntityId> = selected.iter().copied().filter(|id| stopped.contains(id))
+        .chain(stopped.iter().copied().filter(|id| !selected.contains(id))).collect();
+    if say && !units.is_empty() {
+        issued.write(OrderIssued { units, kind: OrderKind::Stop, to: None });
+    }
+    for order in orders {
+        queue_command(order, queue, targets);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A Shift press all of whose craft have the special on is answered as an order to switch it on; a press that gives
+    /// an order for the weapon has that order's word only.
+    #[test]
+    fn a_press_that_leaves_every_craft_as_it_is_still_asks_for_a_word() {
+        let units = vec![EntityId(1), EntityId(2)];
+        let pressed = (CommandKind::Order(Order::SpecialPressed { units: units.clone(), slot: 3 }), units.clone());
+        let fired = (CommandKind::Order(Order::Special { units: vec![EntityId(4)], slot: 3, target: sta_sim::command::Target::None }), vec![EntityId(4)]);
+        let word = kept_on(std::slice::from_ref(&pressed)).expect("a word");
+        assert_eq!((word.units, word.kind), (units, OrderKind::Special { slot: 3, activate: true }));
+        assert!(kept_on(&[fired, pressed]).is_none());
+        assert!(kept_on(&[]).is_none());
+    }
 }

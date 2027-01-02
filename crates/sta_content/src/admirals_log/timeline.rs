@@ -128,20 +128,23 @@ pub fn icons(area: Rect, ticks: &[u64], strengths: &[Vec<u64>], colonies: &[Vec<
     for column in 0..area.w.max(0) {
         if count == 0 { break; }
         let snapshot = snapshot_of(column, area.w, count);
-        let Some(bands) = stack_column(area.h, &strengths[snapshot]) else { continue };
-        for seat in 0..seats.min(bands.len()) {
-            let (top, bottom) = bands[seat];
+        // A column without any strength draws nothing, but takes its events all the same: their icons are lost (read from
+        // the executable, static).
+        let bands = stack_column(area.h, &strengths[snapshot]);
+        for seat in 0..seats.min(strengths[snapshot].len()) {
+            let drawn = bands.is_some();
+            let (top, bottom) = bands.as_ref().map_or((0, 0), |bands| bands[seat]);
             let at = |left: i32| Rect { x: left.max(MIN_ICON_LEFT) - area.x, y: top + (bottom - top) / 2 - ICON_SIZE / 2, w: ICON_SIZE, h: ICON_SIZE };
             // Left edges are compared and clamped in dialog coordinates.
             let left = area.x + column - ICON_SIZE;
             let due = |events: &[u64], next: usize| events.get(next).is_some_and(|&t| t <= ticks[snapshot]);
             if due(&colonies[seat], next_colony[seat]) {
                 next_colony[seat] += 1;
-                planets.push(Icon { battle: false, rect: at(left) });
+                if drawn { planets.push(Icon { battle: false, rect: at(left) }); }
             }
             if due(&battles[seat], next_battle[seat]) {
                 next_battle[seat] += 1;
-                if last_battle[seat].is_none_or(|last| left - last > BATTLE_SPACING) {
+                if drawn && last_battle[seat].is_none_or(|last| left - last > BATTLE_SPACING) {
                     last_battle[seat] = Some(left);
                     fights.push(Icon { battle: true, rect: at(left) });
                 }

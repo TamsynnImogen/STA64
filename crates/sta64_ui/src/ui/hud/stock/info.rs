@@ -10,12 +10,13 @@ use super::super::model::{self, HudFeed, Info};
 use super::super::panels::GroupTile;
 use super::super::status::node_fraction;
 use super::layout::StockLayout;
-use crate::render::gui_sprites::{GuiAtlasCrop, GuiImage, GuiImageSampling};
+use crate::render::gui_sprites::{GuiAtlasCrop, GuiImage, GuiImageDisplayTint, GuiImageSampling};
 use crate::ui::notices::Tooltip;
 use crate::ui::hud::{portrait, readouts::{self, Readout}};
 use crate::render::sprite_font::{FontRole, SpriteText, SpriteTextStyle, sprite_text_styled};
-use crate::render::stock_font::{HAlign, StockTextCanvas, VAlign};
+use crate::render::stock_font::{FontRule, HAlign, StockRole, StockTextCanvas, VAlign};
 use crate::ui::theme::Theme;
+use crate::shared::team_colours::{MapTeamColours, TeamColours, owner_mark_colour};
 use crate::shared::widgets::{UiButton, WidgetState};
 
 #[path = "identity.rs"]
@@ -43,31 +44,19 @@ pub(in crate::ui::hud) fn magazine_caption(feed: &HudFeed, key: &str, fallback: 
 }
 
 fn ammunition_text(feed: &HudFeed, id: EntityId, slot: usize) -> Option<String> {
-    let [now, max] = feed.view.ammunition.stores_for(id)?[slot];
-    if max <= Fixed::ZERO { return None; }
+    use sta64_shared::engine::ammunition_readout::{AmmunitionValue, readout};
+    let pool = feed.view.ammunition.stores_for(id)?[slot];
     let def = feed.def(feed.view.unit(id)?)?;
     let prefix = sta_content::ammunition::PREFIXES[slot];
     let key = def.raw.str(&format!("{prefix}Label")).unwrap_or(sta_content::ammunition::LABELS[slot]);
     let icon = def.raw.f32(&format!("{prefix}DisplayMode")) == Some(2.0);
-    let value = match def.raw.f32(&format!("{prefix}ValueDisplayMode")) {
-        Some(1.0) => format!("{}/{}", now.to_bits() >> 32, max.to_bits() >> 32),
-        Some(2.0) if now >= max => magazine_caption(feed, "GUI_SD_SPE_READY", "Ready"),
-        Some(2.0) => {
-            let store = def.ammunition.stores[slot];
-            use sta_content::ammunition::Recharge;
-            let ready = store.recharge == Recharge::Automatic || store.recharge == Recharge::Resupply
-                && feed.view.ammunition.supplied.binary_search(&id).is_ok();
-            if ready && store.rate > Fixed::ZERO {
-                let seconds = (max - now).to_bits() as u64;
-                format!("{}s", seconds.div_ceil(store.rate.to_bits() as u64))
-            } else if store.recharge == Recharge::Resupply {
-                magazine_caption(feed, "GUI_SD_AMMO_WAITING", "Resupply")
-            } else {
-                format!("{}/{}", now.to_bits() >> 32, max.to_bits() >> 32)
-            }
-        }
-        Some(3.0) => String::new(),
-        _ => format!("{}%", i128::from(now.to_bits()) * 100 / i128::from(max.to_bits())),
+    let mode = def.raw.f32(&format!("{prefix}ValueDisplayMode"));
+    let supplied = feed.view.ammunition.supplied.binary_search(&id).is_ok();
+    let value = match readout(mode, pool, def.ammunition.stores[slot], supplied)? {
+        AmmunitionValue::Text(text) => text,
+        AmmunitionValue::Ready => magazine_caption(feed, "GUI_SD_SPE_READY", "Ready"),
+        AmmunitionValue::Waiting => magazine_caption(feed, "GUI_SD_AMMO_WAITING", "Resupply"),
+        AmmunitionValue::Bar => String::new(),
     };
     if icon { return Some(value); }
     let label = magazine_caption(feed, key, key);
@@ -158,6 +147,13 @@ fn node_fill(area: &str, fill: &'static str, slot: usize, family: bool) -> Vec<&
     if area == "infoSinglePlanetMetalBarArea" || slot == 0 && !family { vec![fill] } else { Vec::new() }
 }
 
+/// The cfg key that names a node bar's picture. The Armada II family's engines draw a planet's metal bar with
+/// the picture `infoSingleDilithiumBar` names and read no `infoSinglePlanetMetalBar` (read from the executable,
+/// static); outside the family each bar keeps the key of its own area.
+fn node_sprite_key(area: &'static str, family: bool) -> &'static str {
+    if family { "infoSingleDilithiumBar" } else { area.trim_end_matches("Area") }
+}
+
 /// `family`: an Armada II family game, whose dilithium bar takes the resource palette's colour and reads no key for it
 /// (read from the executable, static); the planet-metal bar has its key.
 #[allow(clippy::too_many_arguments)]
@@ -170,7 +166,7 @@ pub(super) fn spawn_node_bar(
     let slot = super::super::status::node_slot(def).expect("node bar has a resource");
     let fill_keys = node_fill(area, fill, slot, family);
     let fallback_tint = resource_colour(layout, slot + 2, theme.accent);
-    cfg_bar(commands, root, layout, r, 1.0, (&[track], &fill_keys, fallback_tint), StockBar::Node(r.w), area.trim_end_matches("Area"));
+    cfg_bar(commands, root, layout, r, 1.0, (&[track], &fill_keys, fallback_tint), StockBar::Node(r.w), node_sprite_key(area, family));
     readouts::at(commands, root, r, unit, Readout::Deposit);
 }
 
@@ -354,18 +350,29 @@ fn text_styled_with_tip(commands: &mut Commands, root: Entity, r: R, value: Stri
 pub(super) fn clip_to_rect(commands: &mut Commands, text: Entity, vertical: bool) {
     commands.queue(move |world: &mut World| {
         let Some(parent) = world.get::<ChildOf>(text).map(ChildOf::parent) else { return };
-        // The original never clips text to its rectangle: on the stock text path (Armada II
-        // family) a long free-text name runs on, as there. The clip stays for every other path.
-        if world.get::<SpriteTextStyle>(text).is_some_and(|s| s.place.is_some())
-            && world.get_resource::<crate::render::sprite_font::SpriteFonts>().is_some_and(|f| f.stock_family)
-            && world.get_resource::<StockTextCanvas>().is_some_and(|c| c.0.is_some())
-        {
+        // The original never clips text to its rectangle: on the stock text path of the Armada II
+        // family's engines a long free-text name runs on, as there. The clip stays for every other path
+        // (Armada I's own rule is not read), also for a text the rule's font cannot draw: another font draws it,
+        // without the placement.
+        if on_stock_path(world, text) {
             return;
         }
         if let Some(mut node) = world.get_mut::<Node>(parent) {
             node.overflow = if vertical { Overflow::clip() } else { Overflow::clip_x() };
         }
     });
+}
+
+/// Whether the font rule of an Armada II family engine draws and places `text`.
+fn on_stock_path(world: &mut World, text: Entity) -> bool {
+    use crate::render::sprite_font::SpriteFonts;
+    let scale = world.query_filtered::<&Window, With<bevy::window::PrimaryWindow>>().iter(world).next().map_or(1.0, |w| w.scale_factor());
+    let px = world.get_resource::<UiScale>().map_or(1.0, |u| u.0) * scale;
+    let (Some(words), Some(style)) = (world.get::<SpriteText>(text), world.get::<SpriteTextStyle>(text)) else { return false };
+    let (Some(fonts), Some(canvas)) = (world.get_resource::<SpriteFonts>(), world.get_resource::<StockTextCanvas>()) else { return false };
+    style.place.is_some()
+        && matches!(fonts.rule, Some(FontRule::Stock | FontRule::Roots))
+        && style.stock.is_some_and(|role| fonts.stock_text(&words.text, role, canvas, px).is_some())
 }
 
 /// A group tile name longer than this wraps in the stock tile font and is clipped on both axes.
@@ -415,6 +422,32 @@ fn native_hull_tint(health: f32) -> Color {
 
 const STOCK_SHIELD_TINT: Color = Color::srgb(0.0, 0.0, 1.0);
 
+/// Whether the shield bar runs green to red by the shields and the hull bar blue to yellow by the hull, and a
+/// unit without shields shows its hull in the shield bar's place: the bar every Fleet Operations hook puts in
+/// (read from the hooks, static; the colours measured in Roots, on the single panel and the group's tiles).
+fn fo_bars(feed: &HudFeed) -> bool {
+    use sta_content::Profile;
+    feed.content.as_deref().is_some_and(|db| match db.profile() {
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Native => false,
+    })
+}
+
+/// The hull bar's colour at this share of the hull, where the sheet names none.
+fn hull_bar_tint(fo: bool, hull: f32) -> Color {
+    if fo {
+        let hull = hull.clamp(0.0, 1.0);
+        Color::srgb(1.0 - hull, 1.0 - hull, hull)
+    } else {
+        native_hull_tint(hull)
+    }
+}
+
+/// The shield bar's colour at this share of the shields, where the sheet names none.
+fn shield_bar_tint(fo: bool, shield: f32) -> Color {
+    if fo { native_hull_tint(shield) } else { STOCK_SHIELD_TINT }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn cfg_bar(commands: &mut Commands, root: Entity, layout: &StockLayout, r: R, value: f32, (tracks, fills, fallback): (&[&str], &[&str], Color), kind: StockBar, sprite_key: &str) {
     let (track, fill) = bar_colours(layout, tracks, fills, fallback);
@@ -422,7 +455,7 @@ pub(super) fn cfg_bar(commands: &mut Commands, root: Entity, layout: &StockLayou
         Some(sprite) => sprite_bar(commands, root, r, value, (track, fill), kind, sprite),
         None => bar(commands, root, r, value, (track, fill), kind),
     };
-    if matches!(kind, StockBar::Hull(_) | StockBar::NativeHealth(_) | StockBar::Group(..) | StockBar::GroupNativeHealth(..))
+    if matches!(kind, StockBar::Hull(_) | StockBar::Shield(_) | StockBar::NativeHealth(_) | StockBar::Group(..) | StockBar::GroupShield(..) | StockBar::GroupNativeHealth(..))
         && fills.iter().all(|key| layout.colour(key).is_none())
     {
         commands.entity(fill_entity).insert(FallbackHullTint(kind));
@@ -459,10 +492,11 @@ pub(in crate::ui::hud) fn update_hull_tints(
         return;
     }
     let selected = feed.selected_units();
+    let fo = fo_bars(&feed);
     for (kind, bg, image) in &mut fills {
         let unit = match kind.0 {
-            StockBar::Hull(_) | StockBar::NativeHealth(_) => selected.first().copied(),
-            StockBar::Group(id, _) | StockBar::GroupNativeHealth(id, _) => feed.view.unit(id),
+            StockBar::Hull(_) | StockBar::Shield(_) | StockBar::NativeHealth(_) => selected.first().copied(),
+            StockBar::Group(id, _) | StockBar::GroupShield(id, _) | StockBar::GroupNativeHealth(id, _) => feed.view.unit(id),
             _ => None,
         };
         let Some(unit) = unit else { continue };
@@ -476,8 +510,10 @@ pub(in crate::ui::hud) fn update_hull_tints(
             } else {
                 STOCK_SHIELD_TINT
             }
+        } else if matches!(kind.0, StockBar::Shield(_) | StockBar::GroupShield(..)) {
+            shield_bar_tint(fo, model::shield_frac(unit).unwrap_or(0.0))
         } else {
-            native_hull_tint(model::frac(unit.hull))
+            hull_bar_tint(fo, model::frac(unit.hull))
         };
         if let Some(mut image) = image {
             if image.color != tint {
@@ -714,6 +750,29 @@ const SEPARATE_RESOURCES: [(&str, usize, &str); 3] = super::SEPARATE_RESOURCES;
 /// Text colour of the separate resource readouts (also what the GPU test samples).
 pub(super) const SEPARATE_READOUT_TEXT: Color = Color::srgb(0.5, 0.5, 0.5);
 
+/// The icon of one of the separate resource readouts.
+#[derive(Component)]
+pub(in crate::ui::hud) struct ResourceIcon;
+
+/// Armada I multiplies the icons of its three resource readouts by the local player's map colour, in stored values
+/// (measured with a red, a blue and a green player). Nothing else of the readout takes it. The product is not
+/// brightened: a yellow icon is dark green for a blue player, as in the original.
+pub(in crate::ui::hud) fn tint_resource_icons(
+    feed: Res<HudFeed>,
+    palette: Option<Res<TeamColours>>,
+    map: Option<Res<MapTeamColours>>,
+    mut icons: Query<(&mut GuiImage, &mut GuiImageDisplayTint), With<ResourceIcon>>,
+) {
+    for (mut image, mut tint) in &mut icons {
+        let colour = owner_mark_colour(palette.as_deref(), map.as_deref(), feed.player).unwrap_or(Color::WHITE);
+        if image.color != colour {
+            image.color = colour;
+        }
+        let c = colour.to_srgba();
+        tint.set_if_neq(GuiImageDisplayTint([c.red, c.green, c.blue]));
+    }
+}
+
 fn spawn_separate_resources(commands: &mut Commands, root: Entity, layout: &StockLayout, feed: &HudFeed, theme: &Theme) {
     for (prefix, id, flag) in SEPARATE_RESOURCES {
         let Some(area) = layout.panel(prefix) else {
@@ -730,7 +789,7 @@ fn spawn_separate_resources(commands: &mut Commands, root: Entity, layout: &Stoc
         if let Some(name) = layout.name(&format!("{prefix}Icon"))
             && let Some(r) = layout.at(origin, &format!("{prefix}IconArea"))
         {
-            picture(commands, root, r, name, 0);
+            commands.entity(root).with_child((node(r), Pickable::IGNORE, GuiImage::new(name), GuiImageDisplayTint([1.0; 3]), ResourceIcon));
         }
         let Some(r) = layout.at(origin, &format!("{prefix}TextArea")) else {
             continue;
@@ -781,14 +840,6 @@ pub(super) fn spawn_resource(commands: &mut Commands, root: Entity, layout: &Sto
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-/// The rank label of a unit class (issue 1625): a text label after the name for a class that carries a
-/// positive rank level. INTERIM, not measured: the original draws a badge, whose art and place were not
-/// established, so this is a text stand-in on the name line.
-pub(super) fn rank_label(level: i32) -> Option<String> {
-    (level > 0).then(|| format!("Rank {level}"))
-}
-
 /// The game's keys for the selected unit's name text (single and builder panel), after STA64's own
 /// `infoSingleNameTextColor`. Stock Armada II colours it with `infoTextColor` only; the Fleet
 /// Operations 3.x and 4 hooks let `nameTextColor` replace it; the Roots hook reads `shipNameColor`
@@ -815,23 +866,13 @@ fn panel_text_colour(layout: &StockLayout, own: &str, keys: &[&str]) -> Option<C
     std::iter::once(own).chain(keys.iter().copied()).find_map(|key| layout.colour(key))
 }
 
-/// The short text of the single selection's hull display tooltip (the ship's systems picture): the unit's name, or
-/// under the Fleet Operations 4 hooks (FleetOps4, Fo4) the class's `hullTooltip`, looked up in the string table, when
-/// it sets one (read from the hooks, static; the other engines have no such key). INTERIM: which tooltip of the
-/// display the hook's routine feeds is not traced; STA64 takes the hull picture's.
-pub(super) fn hull_tip(profile: sta_content::Profile, def: Option<&sta_content::UnitDef>, texts: &sta_content::strings::StringTable, name: &str) -> String {
-    let key = def
-        .filter(|_| profile.is_fleet_ops4_family())
-        .and_then(|d| d.raw.str("hullTooltip"))
-        .map(str::trim)
-        .filter(|k| !k.is_empty());
-    key.map_or_else(|| name.to_owned(), |k| texts.get_or_key(k).to_owned())
-}
-
-fn single_name_with_rank(name: &str, def: Option<&sta_content::UnitDef>) -> String {
-    match def.and_then(|d| d.rank.as_ref()).and_then(|r| rank_label(r.level)) {
-        Some(label) => format!("{name} ({label})"),
-        None => name.to_owned(),
+/// The tooltip of the single selection's systems picture ([`sta_content::SystemsTip`]) for a craft of `class`, or `None`
+/// where it is the stock one. The wireframe that stands in for a class without that picture always has the stock one.
+fn systems_picture_tip<'a>(tip: &'a sta_content::SystemsTip, texts: &'a sta_content::strings::StringTable, class: &'a str) -> Option<&'a str> {
+    match tip {
+        sta_content::SystemsTip::Stock => None,
+        sta_content::SystemsTip::Class => Some(class),
+        sta_content::SystemsTip::Text(key) => Some(texts.get_or_key(key)),
     }
 }
 
@@ -852,12 +893,15 @@ fn spawn_single(
         super::selection_readouts::spawn(commands, root, layout, origin, theme, single, def);
     }
     let is_node = def.is_some_and(|d| super::super::status::node_slot(d).is_some());
-    let details = def.and_then(|d| d.raw.str("verboseTooltip"));
-    let tip = hull_tip(profile, def, &feed.texts, &single.name);
+    let details = def.and_then(|d| d.raw.quoted("verboseTooltip"));
     let display = chosen_rect(layout, origin, builder, "infoBuildSystemsDisplay", "infoSingleSystemsDisplay");
     let backdrop = display.zip(def).and_then(|(rect, def)| system_background(commands, root, rect, &def.model));
     if let Some(backdrop) = backdrop {
-        commands.entity(backdrop).insert(portrait::bind(single.id, &tip, details));
+        let own = def.and_then(|def| systems_picture_tip(&def.display.systems_tip, &feed.texts, &single.class));
+        commands.entity(backdrop).insert(match own {
+            Some(tip) => portrait::bind(single.id, tip, None),
+            None => portrait::bind(single.id, &single.name, details),
+        });
     }
     let icon_size = chosen_rect(layout, origin, builder, "infoBuildSystemsIcon", "infoSingleSystemsIcon");
     if let (Some(backdrop), Some(display), Some(icon_size), Some(unit), Some(db)) =
@@ -877,7 +921,7 @@ fn spawn_single(
             commands,
             root,
             r,
-            single_name_with_rank(&single.name, def),
+            single.name.clone(),
             panel_text_colour(layout, "infoSingleNameTextColor", name_colour_keys(profile)).unwrap_or(theme.text),
             theme.small_size,
             None,
@@ -905,6 +949,11 @@ fn spawn_single(
     identity::spawn(commands, root, layout, theme, origin, single, construction_rig);
     if single.own && let Some(def) = def && def.shield_facings.is_some() {
         super::shield_ring::spawn(commands, root, layout, origin, builder, single.id, def);
+        if let Some(unit) = unit.filter(|_| EntityKind::of_def(def) == EntityKind::Craft)
+            && let Some(mode) = sta64_shared::engine::shield_readout::ShieldValueMode::from_setting(def.raw.f32("directionalShieldValueDisplayMode"))
+        {
+            super::shield_values::spawn(commands, root, layout, origin, builder, theme, unit, mode);
+        }
     }
     if single.own && let Some(values) = feed.view.ammunition.stores_for(single.id) {
         const AREAS: [&str; 3] = ["infoSinglePhotonTorpedoesTextArea", "infoSingleQuantumTorpedoesTextArea", "infoSingleShuttleCraftTextArea"];
@@ -954,7 +1003,7 @@ fn spawn_single(
     if let Some(r) = wireframe_rect(layout, origin, builder)
         && let Some(def) = def
     {
-        wireframe_layers_of(commands, root, r, &def.model, Some(single.id), backdrop, Some((&tip, details)));
+        wireframe_layers_of(commands, root, r, &def.model, Some(single.id), backdrop, Some((&single.name, details)));
     }
     let hull_rect = chosen_rect(
         layout,
@@ -963,13 +1012,16 @@ fn spawn_single(
         "infoBuildHullBar",
         "infoSingleHullBarArea",
     );
+    let fo = fo_bars(feed);
     if !is_node && let Some(r) = hull_rect {
         let fills: &[&str] = if builder { &["infoBuildHullBarColor", "infoSingleHullBarColor"] } else { &["infoSingleHullBarColor"] };
-        cfg_bar(commands, root, layout, r, single.hull, (&["infoSingleHullBarDisableColor", "infoSingleShieldBarDisableColor"], fills, native_hull_tint(single.hull)), StockBar::Hull(r.w), "infoSingleHullBar");
+        cfg_bar(commands, root, layout, r, single.hull, (&["infoSingleHullBarDisableColor", "infoSingleShieldBarDisableColor"], fills, hull_bar_tint(fo, single.hull)), StockBar::Hull(r.w), "infoSingleHullBar");
         readouts::at(commands, root, r, single.id, Readout::Hull);
     }
     let native_health = layout.has_a2_info() && !is_node;
-    let health = if native_health { Some(single.hull) } else { single.shield };
+    let hull_for_shield = fo && !is_node && single.shield.is_none()
+        && def.is_some_and(|d| matches!(EntityKind::of_def(d), EntityKind::Craft | EntityKind::Station));
+    let health = if native_health || hull_for_shield { Some(single.hull) } else { single.shield };
     if let Some(value) = health
         && let Some(r) = chosen_rect(
             layout,
@@ -981,12 +1033,14 @@ fn spawn_single(
     {
         let fills: &[&str] = if builder { &["infoBuildShieldBarColor", "infoSingleShieldBarColor"] } else { &["infoSingleShieldBarColor"] };
         // The stock health bar uses hull for width and shields for tint.
-        let (kind, tip) = if native_health {
-            (StockBar::NativeHealth(r.w), Readout::Hull)
+        let (kind, tip, tint) = if native_health {
+            (StockBar::NativeHealth(r.w), Readout::Hull, STOCK_SHIELD_TINT)
+        } else if hull_for_shield {
+            (StockBar::Hull(r.w), Readout::Hull, hull_bar_tint(fo, value))
         } else {
-            (StockBar::Shield(r.w), Readout::Shields)
+            (StockBar::Shield(r.w), Readout::Shields, shield_bar_tint(fo, value))
         };
-        cfg_bar(commands, root, layout, r, value, (&["infoSingleShieldBarDisableColor"], fills, STOCK_SHIELD_TINT), kind, "infoSingleShieldBar");
+        cfg_bar(commands, root, layout, r, value, (&["infoSingleShieldBarDisableColor"], fills, tint), kind, "infoSingleShieldBar");
         readouts::at(commands, root, r, single.id, tip);
     }
     if let Some(progress) = single.progress
@@ -999,14 +1053,15 @@ fn spawn_single(
         spawn_node_bar(commands, root, layout, origin, def, hull_rect, theme, single.id,
             feed.content.as_deref().is_some_and(|db| crate::ui::hud::cargo_label::written(db.profile())));
     }
-    if let Some(population) = super::super::status::population_text(feed, single.id) {
-        // Reuse alignment from the planet owner row when present. A separate
-        // line preserves the CFG's resource bar and title geometry.
-        let anchor = layout.at(origin, "infoSinglePlanetTeamTextArea")
-            .or_else(|| layout.at(origin, "infoSingleClassTextArea"));
-        if let Some(r) = anchor {
-            let line = R::new(r.x, r.bottom() + 3.0, r.w.max(190.0 * layout.scale_x), r.h);
-            let entity = text(commands, root, line, population, theme.text, theme.micro_size, Some(StockText::Population(single.id)));
+    if let Some(population) = super::super::status::population_text(feed, single.id)
+        && let Some((r, captain_area)) = population_rect(layout, origin)
+    {
+        let kind = Some(StockText::Population(single.id));
+        if captain_area {
+            let colour = layout.colour("infoSingleCaptainTextColor").or_else(|| layout.colour("infoTextColor")).unwrap_or(theme.text);
+            text(commands, root, r, population, colour, theme.small_size, kind);
+        } else {
+            let entity = text(commands, root, r, population, theme.text, theme.micro_size, kind);
             clip_to_rect(commands, entity, false);
         }
     }
@@ -1058,6 +1113,8 @@ fn spawn_group(
     tiles: &[model::Tile],
 ) {
     let (small, limit) = layout.info_group_slots(variant);
+    let own_labels = feed.content.as_deref().and_then(|db| small_ship_labels(db.profile()));
+    let fo = fo_bars(feed);
     for (i, tile) in tiles.iter().take(limit).enumerate() {
         let key = if small {
             format!("infoMultiShipIconSm_{i}")
@@ -1100,17 +1157,13 @@ fn spawn_group(
         let name_rect = layout.at(origin, &format!("infoMultiShipName_{i}"))
             .map(|name| R::new(name.x - r.x, name.y - r.y, name.w, name.h))
             .or_else(|| (!layout.has_a2_info()).then(|| R::new(2.0, 2.0, (r.w - 4.0).max(0.0), (r.h - 4.0).max(0.0))));
-        if !small && let Some(name_rect) = name_rect {
-            let name = text_styled(
-                commands,
-                entity,
-                name_rect,
-                tile.name.clone(),
-                theme.text,
-                theme.micro_size,
-                None,
-                group_label_style(layout, name_rect.w),
-            );
+        if !small && !own_labels.is_some_and(|limit| tiles.len() > limit) && let Some(name_rect) = name_rect {
+            let (colour, style) = if own_labels.is_some() {
+                (Color::WHITE, small_label_style(name_rect.w))
+            } else {
+                (theme.text, group_label_style(layout, name_rect.w))
+            };
+            let name = text_styled(commands, entity, name_rect, tile.name.clone(), colour, theme.micro_size, None, style);
             clip_to_rect(commands, name, tile.name.chars().count() > TILE_NAME_WRAPS_FROM);
         }
         let hull_key = if small {
@@ -1119,22 +1172,42 @@ fn spawn_group(
             format!("infoMultiShipHull_{i}")
         };
         if let Some(hull) = layout.at(origin, &hull_key) {
-            cfg_bar(commands, root, layout, hull, tile.hull, (&["infoMultiHullBarDisableColor", "infoMultiShieldBarDisableColor"], &["infoMultiHullBarColor"], native_hull_tint(tile.hull)), StockBar::Group(tile.id, hull.w), "infoMultiHullBar");
+            cfg_bar(commands, root, layout, hull, tile.hull, (&["infoMultiHullBarDisableColor", "infoMultiShieldBarDisableColor"], &["infoMultiHullBarColor"], hull_bar_tint(fo, tile.hull)), StockBar::Group(tile.id, hull.w), "infoMultiHullBar");
         }
         let shield_key = if small { format!("infoMultiShipShieldSm_{i}") } else { format!("infoMultiShipShield_{i}") };
         if let Some(r) = layout.at(origin, &shield_key) {
             let native_craft = layout.has_a2_info() && feed.view.unit(tile.id).and_then(|unit| feed.def(unit))
                 .is_some_and(|def| matches!(EntityKind::of_def(def), EntityKind::Craft | EntityKind::Station));
             let display = if native_craft {
-                Some((tile.hull, StockBar::GroupNativeHealth(tile.id, r.w)))
+                Some((tile.hull, StockBar::GroupNativeHealth(tile.id, r.w), STOCK_SHIELD_TINT))
+            } else if let Some(shield) = tile.shield {
+                Some((shield, StockBar::GroupShield(tile.id, r.w), shield_bar_tint(fo, shield)))
             } else {
-                tile.shield.map(|shield| (shield, StockBar::GroupShield(tile.id, r.w)))
+                fo.then(|| (tile.hull, StockBar::Group(tile.id, r.w), hull_bar_tint(fo, tile.hull)))
             };
-            if let Some((value, kind)) = display {
-                cfg_bar(commands, root, layout, r, value, (&["infoMultiShieldBarDisableColor"], &["infoMultiShieldBarColor"], STOCK_SHIELD_TINT), kind, "infoMultiShieldBar");
+            if let Some((value, kind, tint)) = display {
+                cfg_bar(commands, root, layout, r, value, (&["infoMultiShieldBarDisableColor"], &["infoMultiShieldBarColor"], tint), kind, "infoMultiShieldBar");
             }
         }
     }
+}
+
+/// The largest selection whose icons carry the ship's name in the extra small font, white: the label the Roots
+/// hook adds to each ship icon (read from the hook, static). `None` where the game has no such label or its
+/// hook is not read; the names there keep STA64's own style.
+fn small_ship_labels(profile: sta_content::Profile) -> Option<usize> {
+    use sta_content::Profile;
+    match profile {
+        Profile::Fo4 => Some(16),
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Native => None,
+    }
+}
+
+/// The style of a [`small_ship_labels`] name: wrapped at its rectangle's width, each line centred, the last line on
+/// the rectangle's bottom edge, so a second line goes up and nothing is cut (read from the hook, static). An
+/// install without the small font set keeps the nearest font.
+fn small_label_style(width: f32) -> SpriteTextStyle {
+    SpriteTextStyle { tint_all: true, ..SpriteTextStyle::role(FontRole::Small).stock_role(StockRole::Small).wrapped(width).centered().placed(HAlign::Centre, VAlign::Bottom) }
 }
 
 /// The CFG's information font names a stock role when it matches one of the
@@ -1179,6 +1252,18 @@ pub(super) fn spawn(
         Info::Single(single) => spawn_single(commands, root, layout, feed, theme, origin, single),
         Info::Group(tiles) => spawn_group(commands, root, layout, feed, theme, origin, variant, tiles),
     }
+}
+
+/// Where a planet's population is written, and whether that is the cfg's `infoSingleCaptainTextArea`. The
+/// Armada II family's engines write it into that area, which also holds a producer's job and a freighter's
+/// cargo (read from the executable, static). A sheet without the area gets STA64's own line under the owner
+/// row (or the class row), which leaves the sheet's bars and title where they are.
+fn population_rect(layout: &StockLayout, origin: Vec2) -> Option<(R, bool)> {
+    if let Some(r) = layout.at(origin, "infoSingleCaptainTextArea") {
+        return Some((r, true));
+    }
+    let r = layout.at(origin, "infoSinglePlanetTeamTextArea").or_else(|| layout.at(origin, "infoSingleClassTextArea"))?;
+    Some((R::new(r.x, r.bottom() + 3.0, r.w.max(190.0 * layout.scale_x), r.h), false))
 }
 
 /// The stock info panel uses the captain row for the producer's active item
@@ -1389,20 +1474,14 @@ mod tests {
     }
 
     #[test]
-    fn the_hull_tooltip_key_names_the_hull_display_only_under_the_fleet_operations_4_hooks() {
-        use sta_content::Profile;
-        let mut def = sta_content::UnitDef::new("fx_cruiser", "craft");
-        def.raw = Arc::new(sta_odf::resolve("fx_cruiser.odf", &mut |_| Some("hullTooltip = \"MADE_UP_HULL\"\n".to_owned())).unwrap());
-        let plain = sta_content::UnitDef::new("fx_plain", "craft");
+    fn the_systems_picture_names_the_class_or_its_hull_tooltip() {
+        use sta_content::SystemsTip;
         let texts = sta_content::strings::StringTable::parse("\"MADE_UP_HULL\", \"Made-up hull\"");
-        for profile in [Profile::FleetOps4, Profile::Fo4] {
-            assert_eq!(hull_tip(profile, Some(&def), &texts, "Name"), "Made-up hull", "{profile:?}");
-            assert_eq!(hull_tip(profile, Some(&def), &Default::default(), "Name"), "MADE_UP_HULL", "{profile:?}: a key the table lacks shows as written");
-            assert_eq!(hull_tip(profile, Some(&plain), &texts, "Name"), "Name", "{profile:?}: unset");
-        }
-        for profile in [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3] {
-            assert_eq!(hull_tip(profile, Some(&def), &texts, "Name"), "Name", "{profile:?}: no such key");
-        }
+        let tip = |key: &str| SystemsTip::Text(key.to_owned());
+        assert_eq!(systems_picture_tip(&tip("MADE_UP_HULL"), &texts, "Cruiser"), Some("Made-up hull"));
+        assert_eq!(systems_picture_tip(&tip("Not a key"), &texts, "Cruiser"), Some("Not a key"), "a key the table lacks shows as written");
+        assert_eq!(systems_picture_tip(&SystemsTip::Class, &texts, "Cruiser"), Some("Cruiser"));
+        assert_eq!(systems_picture_tip(&SystemsTip::Stock, &texts, "Cruiser"), None);
     }
 
     #[test]
@@ -1592,7 +1671,7 @@ mod tests {
             progress: None,
             builder: false,
             has_build_queue: false,
-            a2_yard: false,
+            yard: false,
         };
         let tile = model::Tile { id: EntityId(1), name: long, hull: 1.0, shield: None };
         let short = model::Tile { id: EntityId(2), name: "Short".into(), hull: 1.0, shield: None };
@@ -1613,6 +1692,83 @@ mod tests {
         // The long wrapped tile name: both axes; a short tile name: horizontal only.
         assert_eq!(overflow(&|t| t.len() >= 100), vec![Overflow::clip_x(), Overflow::clip()]);
         assert_eq!(overflow(&|t| t == "Short"), vec![Overflow::clip_x()]);
+    }
+
+    /// An authored font of every ASCII glyph, as the file `name`.
+    fn ascii_font(name: &str) -> crate::render::sprite_font::LoadedFont {
+        let (corners, widths) = ("0\t0\n".repeat(95), "5\n".repeat(95));
+        let text = format!("sprite_table\n@referenceWidth=64\n@referenceHeight=64\n\n@animation f_uv\n@keyframes\n{corners}\n@animation f_w\n@keyframes\n{widths}\npagea\ttex\t\t0\t0\t0\t10\t@anim=f_uv\t@anim=f_w\n");
+        let font = crate::render::sprite_font::SpriteFont::parse(name, &text).expect("authored font");
+        crate::render::sprite_font::LoadedFont::new(font, vec![])
+    }
+
+    /// A placed name on the stock path of the Armada II family's engines runs on past its rectangle; every
+    /// other install keeps the clip, and so does a name the rule's font cannot draw: without the font file, or with
+    /// a character it lacks.
+    #[test]
+    fn a_placed_name_is_clipped_only_outside_the_armada_ii_family() {
+        use crate::render::sprite_font::SpriteFonts;
+        use crate::render::stock_font::{STOCK_SPACE, StockCanvas};
+        let (plain, lacking) = ("A long given name", "A long g\u{ef}ven name");
+        let (label, small) = (StockRole::Default, StockRole::Small);
+        let (stock, roots) = (Some(FontRule::Stock), Some(FontRule::Roots));
+        for (rule, role, file, name, clipped) in [
+            (stock, label, "fontfinal4_10", plain, false),
+            (roots, label, "fontfinal4_9", plain, false),
+            (roots, small, "fontsmall_5", plain, false),
+            (roots, small, "fontsmall_5", lacking, true),
+            (roots, small, "fontfinal4_9", plain, true),
+            (Some(FontRule::Armada1), label, "font", plain, true),
+            (None, label, "fontfinal4_10", plain, true),
+        ] {
+            let mut world = World::new();
+            let mut fonts = SpriteFonts { rule, ..default() };
+            fonts.fonts.insert(file.into(), ascii_font(file));
+            world.insert_resource(fonts);
+            world.insert_resource(StockTextCanvas(Some(StockCanvas { hud: STOCK_SPACE, window: STOCK_SPACE, sheet: STOCK_SPACE, fit: crate::shared::settings::HudFit::Centred })));
+            let slot = world.spawn(Node::default()).id();
+            let style = SpriteTextStyle::default().stock_role(role).placed(HAlign::Left, VAlign::Centre);
+            let text = world.spawn((sprite_text_styled(name, 18.0, Color::WHITE, style), ChildOf(slot))).id();
+            let mut queue = CommandQueue::default();
+            clip_to_rect(&mut Commands::new(&mut queue, &world), text, false);
+            queue.apply(&mut world);
+            let want = if clipped { Overflow::clip_x() } else { Overflow::visible() };
+            assert_eq!(world.get::<Node>(slot).unwrap().overflow, want, "{rule:?} {role:?} {file} {name}");
+        }
+    }
+
+    /// Roots writes the ship's name on each icon in the small font, white, for up to sixteen selected ships.
+    /// Every other game keeps the names in their own style.
+    #[test]
+    fn ship_icons_carry_the_small_name_in_roots_up_to_sixteen_ships() {
+        use sta_content::Profile;
+        let mut cfg = GuiLayout { canvas: (1600, 1200), ..Default::default() };
+        cfg.rects.insert("infoMultiShipIcon_0".into(), Rect { x: 10, y: 20, w: 40, h: 40 });
+        cfg.rects.insert("infoMultiShipName_0".into(), Rect { x: 10, y: 61, w: 40, h: 9 });
+        let layout = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0));
+        let theme = Theme::default();
+        let names = |profile: Profile, count: u32| -> Vec<(Color, SpriteTextStyle)> {
+            let content = sta_content::ContentDb::builder().profile(profile).build().unwrap();
+            let feed = HudFeed { content: Some(std::sync::Arc::new(content)), ..Default::default() };
+            let tiles: Vec<_> = (1..=count).map(|n| model::Tile { id: EntityId(n), name: "Ship".into(), hull: 1.0, shield: None }).collect();
+            let mut world = World::new();
+            let root = world.spawn(Node::default()).id();
+            let mut queue = CommandQueue::default();
+            spawn_group(&mut Commands::new(&mut queue, &world), root, &layout, &feed, &theme, Vec2::ZERO, 1, &tiles);
+            queue.apply(&mut world);
+            world.query::<(&SpriteText, &SpriteTextStyle)>().iter(&world).map(|(t, s)| (t.color, s.clone())).collect()
+        };
+        let roots = names(Profile::Fo4, 16);
+        assert_eq!(roots.len(), 1);
+        assert_eq!((roots[0].0, roots[0].1.stock, roots[0].1.scaled), (Color::WHITE, Some(StockRole::Small), false));
+        let place = roots[0].1.place.expect("placed in its rectangle");
+        assert_eq!((place.h, place.v, place.rect), (HAlign::Centre, VAlign::Bottom, Vec2::new(40.0, 9.0)));
+        assert_eq!((roots[0].1.wrap, roots[0].1.align), (Some(40.0), crate::render::sprite_font::Align::Center));
+        assert!(names(Profile::Fo4, 17).is_empty(), "a larger selection shows no names");
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
+            let other = names(profile, 17);
+            assert_eq!((other.len(), other[0].1.stock), (1, Some(StockRole::Default)), "{profile:?}");
+        }
     }
 
     #[test]
@@ -2214,6 +2370,11 @@ mod tests {
         assert_eq!(node_fill(area, fill, 0, false), [fill]);
         let (area, _, fill) = node_bar(&planet).unwrap();
         assert_eq!(node_fill(area, fill, 2, true), [fill]);
+        // The family's engines name both bars' picture with the dilithium bar's key; other games keep each bar's own.
+        assert_eq!(node_sprite_key("infoSinglePlanetMetalBarArea", true), "infoSingleDilithiumBar");
+        assert_eq!(node_sprite_key("infoSingleDilithiumBarArea", true), "infoSingleDilithiumBar");
+        assert_eq!(node_sprite_key("infoSinglePlanetMetalBarArea", false), "infoSinglePlanetMetalBar");
+        assert_eq!(node_sprite_key("infoSingleDilithiumBarArea", false), "infoSingleDilithiumBar");
         let node = |amount: i32, infinite| sta_sim::economy::view::NodeView { entity: EntityId(5), resource: 0, amount: Fixed::from_int(amount), start: Fixed::from_int(400), infinite };
         let feed = |n| crate::ui::hud::status::StatusFeed { nodes: vec![n], ..Default::default() };
         assert_eq!(node_fraction(Some(&feed(node(100, false))), EntityId(5)), 0.25);
@@ -2346,6 +2507,25 @@ mod tests {
         assert_eq!(images.len(), 2, "no sprite named: the construction bar stays flat");
     }
 
+    /// A planet's population stands in the captain's area when the sheet has one; else on STA64's own line
+    /// under the owner row.
+    #[test]
+    fn a_planets_population_takes_the_captains_area_when_the_sheet_has_it() {
+        let mut cfg = GuiLayout { canvas: (1600, 1200), ..Default::default() };
+        cfg.rects.insert("infoSinglePlanetTeamTextArea".into(), Rect { x: 10, y: 40, w: 300, h: 20 });
+        let origin = Vec2::new(5.0, 7.0);
+        let own_line = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0));
+        assert_eq!(population_rect(&own_line, origin), Some((R::new(15.0, 70.0, 300.0, 20.0), false)));
+        cfg.rects.insert("infoSingleCaptainTextArea".into(), Rect { x: 100, y: 200, w: 400, h: 40 });
+        let captain = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0));
+        assert_eq!(population_rect(&captain, origin), Some((R::new(105.0, 207.0, 400.0, 40.0), true)));
+        // A zero-sized area is no area.
+        cfg.rects.insert("infoSingleCaptainTextArea".into(), Rect { x: 100, y: 200, w: 0, h: 40 });
+        let empty = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0));
+        assert_eq!(population_rect(&empty, origin).map(|p| p.1), Some(false));
+        assert_eq!(population_rect(&StockLayout::new(&GuiLayout { canvas: (1600, 1200), ..Default::default() }, Vec2::new(1600.0, 1200.0)), origin), None);
+    }
+
     /// UI-48: a group tile carries its shield share; a bar is drawn at `infoMultiShipShield_<n>`.
     #[test]
     fn group_tiles_draw_their_shield_bar_from_the_cfg() {
@@ -2367,22 +2547,35 @@ mod tests {
         let shields: Vec<(EntityId, Val)> = world.query::<(&StockBar, &Node)>().iter(&world).filter_map(|(k, n)| match k { StockBar::GroupShield(id, _) => Some((*id, n.width)), _ => None }).collect();
         assert_eq!(shields, [(EntityId(1), Val::Px(36.0))], "half of 72 for the first tile; none without the key or shields");
     }
-}
 
-#[cfg(test)]
-mod rank_label_tests {
-    use super::*;
-
+    /// The tiles of a group have the same bars as the single panel: under a Fleet Operations profile the shields
+    /// green over the hull in blue, and the hull in both places on a unit without shields.
     #[test]
-    fn a_unit_with_a_rank_level_shows_it_and_one_without_shows_none() {
-        assert_eq!(rank_label(3).as_deref(), Some("Rank 3"));
-        assert_eq!(rank_label(0), None);
-        assert_eq!(rank_label(-1), None);
-        assert_eq!(single_name_with_rank("Defiant", None), "Defiant");
-        let mut def = sta_content::fake::db().units().next().unwrap().clone();
-        def.rank = Some(sta_content::def::RankDef { level: 2, worth_xp: sta_sim::Fixed::ZERO, promotion: None });
-        assert_eq!(single_name_with_rank("Defiant", Some(&def)), "Defiant (Rank 2)");
-        def.rank = None;
-        assert_eq!(single_name_with_rank("Defiant", Some(&def)), "Defiant");
+    fn group_tiles_take_the_fleet_operations_bar_colours() {
+        use sta_content::Profile;
+        let mut cfg = GuiLayout { canvas: (1600, 1200), ..Default::default() };
+        for i in 0..2 {
+            cfg.rects.insert(format!("infoMultiShipIcon_{i}"), Rect { x: 10 + 80 * i, y: 30, w: 72, h: 40 });
+            cfg.rects.insert(format!("infoMultiShipShield_{i}"), Rect { x: 10 + 80 * i, y: 72, w: 72, h: 7 });
+            cfg.rects.insert(format!("infoMultiShipHull_{i}"), Rect { x: 10 + 80 * i, y: 80, w: 72, h: 7 });
+        }
+        let layout = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0));
+        let tiles = [(1, Some(1.0)), (2, None)].map(|(id, shield)| model::Tile { id: EntityId(id), name: String::new(), hull: 1.0, shield });
+        let (green, blue) = (Color::srgb(0.0, 1.0, 0.0), Color::srgb(0.0, 0.0, 1.0));
+        for (profile, want) in [(Profile::Fo4, vec![green, blue, blue, blue]), (Profile::Sta2Classic, vec![blue, green, green])] {
+            let feed = HudFeed { content: Some(Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap())), ..Default::default() };
+            let mut world = World::new();
+            let root = world.spawn_empty().id();
+            let mut queue = CommandQueue::default();
+            spawn_group(&mut Commands::new(&mut queue, &world), root, &layout, &feed, &Theme::default(), Vec2::ZERO, 1, &tiles);
+            queue.apply(&mut world);
+            // By tile, the shield place over the hull place.
+            let mut bars: Vec<(f32, f32, Color)> = world.query::<(&StockBar, &BackgroundColor, &ChildOf)>().iter(&world).map(|(_, c, track)| {
+                let (Val::Px(x), Val::Px(y)) = world.get::<Node>(track.parent()).map(|n| (n.left, n.top)).unwrap() else { panic!("a placed bar") };
+                (x, y, c.0)
+            }).collect();
+            bars.sort_by(|a, b| (a.0, a.1).partial_cmp(&(b.0, b.1)).unwrap());
+            assert_eq!(bars.into_iter().map(|b| b.2).collect::<Vec<_>>(), want, "{profile:?}");
+        }
     }
 }

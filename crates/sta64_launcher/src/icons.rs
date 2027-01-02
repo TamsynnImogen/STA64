@@ -95,7 +95,7 @@ fn declared(root: &Path, name: &str) -> Option<ColorImage> {
 
 fn host_icon(data: &Path) -> Option<ColorImage> {
     let bytes = read(&relative(data, "info.ini")?, 256 * 1024)?;
-    let ini = Ini::parse(&String::from_utf8_lossy(&bytes));
+    let ini = Ini::parse(&sta_vfs::text::decode_text(&bytes));
     declared(data, ini.get("mod", "Icon")?)
 }
 
@@ -166,6 +166,10 @@ mod tests {
         dir.write(fs::File::create(root.path().join("Badge.ico")).unwrap())
             .unwrap();
         fs::write(root.path().join("INFO.INI"), "[mod]\nIcon=badge.ICO").unwrap();
+        assert_eq!(host_icon(root.path()).unwrap().size, [48, 48]);
+        // A name with an accented letter, in a file saved as Windows-1252.
+        fs::copy(root.path().join("Badge.ico"), root.path().join("Gr\u{fc}n.ico")).unwrap();
+        fs::write(root.path().join("INFO.INI"), b"[mod]\nIcon=Gr\xfcn.ico").unwrap();
         assert_eq!(host_icon(root.path()).unwrap().size, [48, 48]);
         assert!(relative(root.path(), "../Badge.ico").is_none());
         assert!(decode(b"not an icon").is_none());

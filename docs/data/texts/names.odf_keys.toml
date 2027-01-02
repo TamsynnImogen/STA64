@@ -1,0 +1,5 @@
+file = "string table"
+entry = "names.odf_keys"
+status = "yes"
+note = "Unit, station and weapon names that ODF keys point to."
+verified = { A1 = "data", A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

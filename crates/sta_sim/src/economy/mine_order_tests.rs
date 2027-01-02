@@ -156,24 +156,43 @@ fn no_node(profile: Profile, owner: PlayerId, marked: bool) -> (Sim, EntityId) {
 }
 
 #[test]
-fn freighters_whose_stop_handler_mines_again_keep_looking_for_a_node() {
-    let cases = A2_FAMILY.iter().map(|&p| (p, AI, false)).chain([(Profile::Fo4, HUMAN, true)]);
+fn a_freighter_without_a_node_takes_the_next_one_that_appears() {
+    let cases = A2_FAMILY.iter().flat_map(|&p| [(p, AI, false), (p, HUMAN, false)]).chain([(Profile::Fo4, HUMAN, true)]);
     for (profile, owner, marked) in cases {
         let (mut sim, f) = no_node(profile, owner, marked);
         assert_eq!(sim.economy.miners.get(f).map(|m| (m.node, m.phase)), Some((EntityId::NONE, Phase::ToNode)), "{profile:?} {owner:?}");
         let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(300, 0));
+        // Seen at the end of the first tick, picked in the second.
+        sim.step(&[]);
         sim.step(&[]);
         assert_eq!(sim.economy.miners.get(f).map(|m| m.node), Some(moon), "{profile:?} {owner:?}");
     }
 }
 
+/// With a load aboard, no station and no node, a freighter waits the same way an empty one does.
 #[test]
-fn other_freighters_end_the_work_when_no_node_is_left() {
-    let cases = [Profile::Sta2Classic, Profile::Fo4].into_iter().map(|p| (p, HUMAN, false))
-        .chain([(Profile::Sta2Classic, HUMAN, true), (Profile::Sta1Classic, AI, false), (Profile::Native, AI, false)]);
-    for (profile, owner, marked) in cases {
-        let (sim, f) = no_node(profile, owner, marked);
-        assert_eq!(sim.economy.miners.get(f), None, "{profile:?} {owner:?} marked {marked}");
+fn a_loaded_freighter_with_nowhere_to_go_waits_and_takes_the_next_node() {
+    for profile in A2_FAMILY {
+        let mut sim = game(content(profile, |_| {}));
+        let f = spawn(&mut sim, "fx_miner", HUMAN, v(0, 0));
+        loaded(&mut sim, f, 40);
+        mine(&mut sim, HUMAN, f, EntityId::NONE);
+        for _ in 0..5 {
+            sim.step(&[]);
+        }
+        assert!(sim.unit(f).unwrap().target.is_none(), "{profile:?}");
+        let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(300, 0));
+        sim.step(&[]);
+        sim.step(&[]);
+        assert_eq!(sim.economy.miners.get(f).map(|m| (m.node, m.cargo)), Some((moon, Fixed::from_int(40))), "{profile:?}");
+    }
+}
+
+#[test]
+fn outside_the_armada_two_family_the_work_ends_when_no_node_is_left() {
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        let (sim, f) = no_node(profile, AI, false);
+        assert_eq!(sim.economy.miners.get(f), None, "{profile:?}");
     }
 }
 
@@ -345,8 +364,8 @@ fn a_scripts_mine_order_on_another_object_leaves_a_mining_freighter_at_work() {
     }
 }
 
-/// The work ending in the mining step (its node removed while it is on its way, hold empty)
-/// keeps the last resource too, in the Armada II family only.
+/// Its node removed while it is on its way, hold empty: in the Armada II family it waits on its Mine order for
+/// another node and keeps the last resource. Elsewhere the work ends.
 #[test]
 fn an_empty_freighter_whose_node_goes_keeps_the_last_resource() {
     for profile in A2_FAMILY.into_iter().chain([Profile::Sta1Classic, Profile::Native]) {
@@ -359,7 +378,7 @@ fn an_empty_freighter_whose_node_goes_keeps_the_last_resource() {
             sim.step(&[]);
         }
         let kept = sim.economy.miners.get(f).map(|m| (m.res, m.phase));
-        assert_eq!(kept, profile.is_armada2().then_some((1, Phase::Idle)), "{profile:?}");
+        assert_eq!(kept, profile.is_armada2().then_some((1, Phase::ToNode)), "{profile:?}");
     }
 }
 
@@ -597,6 +616,31 @@ fn an_own_station_is_kept_without_fire_and_a_planet_is_dropped_at_once() {
         // A stop ends it.
         sim.step(&[Command { player: HUMAN, seq: 9, kind: CommandKind::Order(Order::Stop { units: vec![f] }) }]);
         assert_eq!(sim.economy.ship_attack(f), None, "{profile:?}");
+    }
+}
+
+/// While its Mine attack is on an own station, which its weapon refuses, a freighter fires at no other enemy in reach
+/// either, in Roots too, whose combat craft do so on their way (the freighter's controller fires no regular weapon by
+/// itself; read from the executable, static).
+#[test]
+fn a_freighter_on_its_mine_attack_leaves_other_enemies_alone() {
+    for profile in A2_FAMILY {
+        let mut sim = armed_freighters(profile);
+        let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(600, 0));
+        let station = spawn(&mut sim, "fx_yard", HUMAN, v(700, 0));
+        let f = spawn(&mut sim, "fx_miner", HUMAN, v(500, 0));
+        let enemy = spawn(&mut sim, "fx_frigate", AI, v(560, 60));
+        let e = sim.units.get_mut(enemy).unwrap();
+        e.flags = e.flags.with(crate::view::UnitFlags::WEAPONS_OFF, true);
+        mine(&mut sim, HUMAN, f, moon);
+        mine(&mut sim, HUMAN, f, station);
+        assert_eq!(sim.economy.ship_attack(f), Some(station), "{profile:?}");
+        for _ in 0..150 {
+            let events = sim.step(&[]).events;
+            let shot = events.iter().any(|e| matches!(e, crate::event::SimEvent::Fired { shooter, target: crate::command::Target::Entity(t), .. } if *shooter == f && *t == enemy));
+            assert!(!shot, "{profile:?}");
+        }
+        assert_eq!(sim.economy.ship_attack(f), Some(station), "{profile:?}");
     }
 }
 

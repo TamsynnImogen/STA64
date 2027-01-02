@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "KEYBOARD_SCROLL_RATE"
+status = "no"
+note = "The player profile's first value for the keyboard scroll speed. STA64 starts from a value of its own."

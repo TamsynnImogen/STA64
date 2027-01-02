@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use sta_content::def::CannonCycleDef;
-use sta_content::{ClassLabel, ContentDb, Profile};
+use sta_content::{A2Effect, A2SpecialDef, A2Target, ClassLabel, ContentDb, Profile, WeaponDef};
 use sta_core::{EntityId, Fixed, PlayerId, TeamId, Tick, Vec3};
 
 use super::weapons::WeaponWait;
@@ -13,6 +13,11 @@ use crate::{Sim, WorldSource};
 /// A cruiser of `profile` whose first weapon is of `class` with a `shotDelay` of 90 ticks and the numbered delays
 /// 60, 120 and 240, repeating from the second; it does not fire.
 fn cruiser(profile: Profile, class: &str) -> (Sim, EntityId, usize) {
+    cruiser_with(profile, class, &|_| {})
+}
+
+/// [`cruiser`] with its first weapon adjusted.
+fn cruiser_with(profile: Profile, class: &str, adjust: &dyn Fn(&mut WeaponDef)) -> (Sim, EntityId, usize) {
     let fake = sta_content::fake::db();
     let mut features = profile.features();
     features.crew_weapon_delay = true;
@@ -25,6 +30,7 @@ fn cruiser(profile: Profile, class: &str) -> (Sim, EntityId, usize) {
             w.launcher = ClassLabel::new(class);
             w.refire = 90;
             w.cannon_cycle = (class == "cannonimp").then(|| CannonCycleDef { delays: vec![60, 120, 240], repeat_at: 1, ready_idle_reset: 0 });
+            adjust(&mut w);
         }
         b = b.weapon(w);
     }
@@ -71,5 +77,31 @@ fn the_hooks_cannon_is_measured_against_the_wait_of_its_last_shot() {
         // A crew that slows the reload lengthens the whole wait too.
         sim.weapons.set_crew_delay(vec![(ship, Fixed::from_int(3))]);
         assert_eq!(wait(&mut sim, ship, mounts, 30), Some((30, 720)), "{profile:?}: slowed");
+    }
+}
+
+#[test]
+fn a_replacement_weapon_waits_its_shot_delay() {
+    let (mut sim, ship, _) = cruiser(Profile::Fo4, "replaceweapon");
+    let now = sim.clock;
+    sim.replacements.seed_wait(ship, 0, now + 30);
+    assert_eq!(sim.weapon_waits(), vec![WeaponWait { unit: ship, mount: 0, left: 30, whole: 90 }]);
+}
+
+#[test]
+fn a_special_cannon_of_the_hooks_is_measured_against_the_wait_it_set() {
+    let special = |w: &mut WeaponDef| {
+        w.cannon_cycle = None;
+        w.a2_special = Some(A2SpecialDef {
+            target: A2Target::Immediate, effect: A2Effect::RestoreShields(Fixed::ONE),
+            duration: 0, flight: 0, max_targets: 1, hit_condition: 0, projectile: false,
+        });
+    };
+    for (class, whole) in [("cannonimp", 270), ("cannon", 90)] {
+        let (mut sim, ship, _) = cruiser_with(Profile::Fo4, class, &special);
+        sim.weapons.set_crew_delay(vec![(ship, Fixed::from_int(3))]);
+        let until = sim.clock + 200;
+        sim.specials.a2_cooling_rows().push((ship, 0, until));
+        assert_eq!(sim.weapon_waits(), vec![WeaponWait { unit: ship, mount: 0, left: 200, whole }], "{class}");
     }
 }

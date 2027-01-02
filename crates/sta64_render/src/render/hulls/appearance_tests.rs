@@ -22,6 +22,7 @@ use std::{path::PathBuf, sync::Arc};
 
 struct Views(Arc<WorldView>);
 impl WorldSource for Views {
+    sta_sim::stateless_source!();
     fn step(&mut self, _: &[Command]) -> TickOutput {
         TickOutput {
             view: self.0.clone(),
@@ -531,6 +532,27 @@ fn a_scene_without_a_map_takes_no_ambient() {
     }
 }
 
+/// The viewer and the menu scene bring an even light of their own: every part takes it, one with relief too. A map's
+/// ambient light goes before it, and there a part with relief takes none.
+#[test]
+fn a_scene_without_a_map_takes_its_neutral_light() {
+    for (map_view, want, relief) in [(false, Vec3::splat(0.25), 2.0), (true, Vec3::ONE, 1.0)] {
+        let (mut app, part) = specular_app();
+        app.insert_resource(content_of(sta_content::Profile::Sta2Classic));
+        app.insert_resource(GlobalAmbientLight { color: Color::WHITE, brightness: 250.0, ..default() });
+        app.insert_resource(NeutralLight(0.25));
+        let light = app.world_mut().spawn((DirectionalLight::default(), GlobalTransform::default())).id();
+        if map_view {
+            app.world_mut().entity_mut(light).insert(crate::shared::match_markers::MapLightSource(false));
+        }
+        app.update();
+        assert!((params_of(&app, part).amb.truncate() - want).abs().max_element() < 1e-5, "map view {map_view}");
+        let mut p = HullParams { nmod: Vec4::Z, ..default() };
+        app.world().resource::<HullView>().write(&mut p);
+        assert_eq!(p.nmod.z, relief, "map view {map_view}");
+    }
+}
+
 /// Counts the changed-material events of one asset type (#1251).
 #[derive(Resource, Default)]
 struct ModifiedCount(usize);
@@ -573,14 +595,14 @@ fn moving_the_camera_changes_no_hull_material() {
     assert!(app.world().resource::<ModifiedCount>().0 > 0, "a light change should still rewrite the materials");
 }
 
-/// Fleet Operations 4 and Roots with Team Colors off (the default) light a team group in its material's own colours, with no team tint and
+/// Fleet Operations 3 and 4 and Roots with Team Colors off (the default) light a team group in its material's own colours, with no team tint and
 /// no ghost team factor; switched on, and in every other game, the team group is drawn as before.
 #[test]
 fn a_team_group_is_lit_as_its_own_material_while_team_colours_are_off() {
     use crate::shared::settings::Settings;
     use crate::render::stock::hulls::StockLight;
     let own = StockLight { ambient: [0.1, 0.2, 0.3], diffuse: [0.4, 0.5, 0.6], specular: [0.0; 3], power: 1.0, model: 1 };
-    for (profile, hides) in [(sta_content::Profile::Fo4, true), (sta_content::Profile::FleetOps4, true), (sta_content::Profile::Fo3, false), (sta_content::Profile::Sta2Classic, false)] {
+    for (profile, hides) in [(sta_content::Profile::Fo4, true), (sta_content::Profile::FleetOps4, true), (sta_content::Profile::Fo3, true), (sta_content::Profile::Sta2Classic, false)] {
         let (mut app, part) = specular_app();
         app.world_mut().entity_mut(part).insert(HullPart { stock: Some(own), team: true, team_face: true, ..default() });
         app.insert_resource(content_of(profile));

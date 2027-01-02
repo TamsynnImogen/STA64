@@ -29,9 +29,11 @@ fn random_maps_convert_against_the_install() {
         // The planets have a size, so their clearance is real.
         let planet = db.key(random_map::START_PLANET).and_then(|k| db.unit(k)).expect("the start planet is a unit");
         assert!(planet.radius.to_f32() > 0.0);
-        let Conversion { map, counts, warnings } = MapDef::convert_bzn_in(&bzn, &db, &vfs, &index);
+        let Conversion { map, counts, warnings, placed } = MapDef::convert_bzn_in(&bzn, &db, &vfs, &index);
         assert!(map.starts.len() >= 4, "seed {seed}: {} starts", map.starts.len());
         assert_eq!(counts.total(), bzn.objects.len());
+        assert_eq!(placed.len(), bzn.objects.len(), "seed {seed}");
+        assert!(placed.iter().flatten().copied().eq(0..counts.objects), "seed {seed}: one link per placed object, in order");
         assert_eq!(counts.lights, 2, "seed {seed}");
         // One planet, moon and latinum nebula per start at the least.
         assert!(counts.objects >= 3 * map.starts.len(), "seed {seed}: {counts:?}");

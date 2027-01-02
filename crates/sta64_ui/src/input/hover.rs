@@ -1,4 +1,5 @@
-//! The live unit under the map cursor, independent of the current selection.
+//! The live unit under the map cursor, independent of the current selection, and what a click, an order, an armed
+//! pick and the cursor take from it ([`Pointed`]).
 
 use bevy::prelude::*;
 use sta_sim::EntityId;
@@ -14,7 +15,9 @@ use crate::render::units::SelectRadius;
 use crate::sim_link::{SimEntity, SimLink};
 use crate::ui::hud::{HudFeed, HudPointer};
 
-use crate::shared::selection::HoveredUnit;
+use crate::shared::selection::{HoveredNebula, HoveredUnit};
+use crate::render::fog_objects::{OutOfSight, SightGate};
+use crate::render::stock::nebula::NebulaPick;
 
 /// What the hover rule reads of an object: its sim id, size, place and (when the model is replaced by a
 /// symbol) its icon.
@@ -31,12 +34,69 @@ pub type HoverUnits<'w, 's> = Query<
     ),
 >;
 
-/// Whether the content follows the original's hover rule ([`super::hover_pick`]): the stock Armada II profile,
-/// for which it was read from the executable (static), and the profiles that run on the same engine line (the
-/// Fleet Operations family), INTERIM: not read for those, they follow the stock reading. Armada I, STA64's own
-/// content and a mount with no content keep the pick by ray that was there before.
+/// The object the pointer is on, for everything that asks: a click, an order, an armed pick and the cursor. The
+/// Armada II family has one answer for all of them, the hovered object, so the ringed unit is the one that is
+/// clicked (read from the executables, static). Elsewhere it is the pick by ray.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct Pointed<'w, 's> {
+    hovered: Option<Res<'w, HoveredUnit>>,
+    pub units: Targetable<'w, 's>,
+}
+
+impl Pointed<'_, '_> {
+    pub fn unit(&self, content: Option<&sta_content::ContentDb>, aim: AimState, eligible: impl Fn(EntityId) -> bool) -> Option<EntityId> {
+        match &self.hovered {
+            // An object that began to die since it was hovered is no longer there to click.
+            Some(hovered) if follows_original_pick(content) => hovered.0.filter(|&id| eligible(id)),
+            // No hover (a headless run without the HUD): the ray for every content.
+            _ => unit_under_where(aim.cursor, aim.ray, &self.units, eligible),
+        }
+    }
+}
+
+/// Whether the content follows the original's hover rule ([`super::hover_pick`]): stock Armada II, the Fleet
+/// Operations engines and Roots, which run the same routines (read from the executables, static). Armada I (not
+/// read), STA64's own content and a mount with no content keep the pick by ray that was there before.
 pub fn follows_original_pick(content: Option<&sta_content::ContentDb>) -> bool {
     content.is_some_and(|c| c.profile().is_armada2())
+}
+
+/// The nebulae the pointer can rest on. They are apart from the objects: a nebula has a tooltip and nothing else.
+#[derive(bevy::ecs::system::SystemParam)]
+#[allow(clippy::type_complexity)]
+pub struct Nebulae<'w, 's> {
+    hovered: Option<ResMut<'w, HoveredNebula>>,
+    clouds: Query<'w, 's, (Entity, &'static NebulaPick, &'static GlobalTransform, Option<&'static SimEntity>, Option<&'static ChildOf>)>,
+    gates: Query<'w, 's, (&'static Visibility, Has<OutOfSight>), With<SightGate>>,
+}
+
+impl Nebulae<'_, '_> {
+    /// The nebula under the pointer: the original's pick among the nebulae the viewer has in sight.
+    fn pick(&self, aim: &AimState, link: &SimLink, feed: &HudFeed) -> Option<Entity> {
+        let right = aim.clip_from_world.row(0).truncate().normalize_or_zero();
+        let mut found = Vec::new();
+        let mut entities = Vec::new();
+        for (entity, nebula, gt, sim, parent) in &self.clouds {
+            // One made in the match is a unit of the sim; one of the map is under the gate that hides it.
+            let seen = match sim {
+                Some(id) => eligible(link, feed, id.0),
+                None => parent.and_then(|p| self.gates.get(p.parent()).ok()).is_none_or(|(v, out)| *v != Visibility::Hidden && !out),
+            };
+            if !seen {
+                continue;
+            }
+            let at = gt.translation();
+            let Some(centre) = aim.project(at) else { continue };
+            let radius = (nebula.bounds.max - nebula.bounds.min).length() * 0.5;
+            let radius = aim.project(at + right * radius).map_or(0.0, |p| p.distance(centre));
+            let rect = project_bounds(nebula.bounds, gt.to_matrix(), aim.clip_from_world, aim.size)
+                .map_or_else(|| Rect::from_center_half_size(centre, Vec2::splat(radius)), |(r, _)| r);
+            let id = EntityId(entities.len() as u32);
+            entities.push(entity);
+            found.push(Candidate { id, centre, radius, rect, speed: 0.0, nebula: true });
+        }
+        pick(&found, aim.cursor, canvas_unit(aim.size)).and_then(|id| entities.get(id.0 as usize).copied())
+    }
 }
 
 /// Track the current map hover without changing selection or issuing orders. Where the content follows the
@@ -55,6 +115,7 @@ pub fn track(
     units: Targetable,
     rule_units: HoverUnits,
     mut sticky: Local<Sticky>,
+    mut nebulae: Nebulae,
     mut hovered: ResMut<HoveredUnit>,
 ) {
     let aim = aim.and_then(|a| a.0);
@@ -81,6 +142,18 @@ pub fn track(
     };
     if hovered.0 != next {
         hovered.0 = next;
+    }
+    // Only where no object is: a ship in or behind a nebula keeps the pointer.
+    let nebula = next.is_none().then(|| {
+        let (link, feed) = (link.as_deref()?, feed.as_deref()?);
+        let aim = aim.filter(|_| !over_hud && !covered)?;
+        let shown = feed.content.as_deref().is_some_and(|c| super::rules::nebula_tooltips(c.profile()));
+        shown.then(|| nebulae.pick(&aim, link, feed)).flatten()
+    }).flatten();
+    if let Some(mut found) = nebulae.hovered.take()
+        && found.0 != nebula
+    {
+        found.0 = nebula;
     }
 }
 
@@ -115,7 +188,7 @@ fn candidates(aim: &AimState, link: &SimLink, feed: &HudFeed, units: &HoverUnits
         if let Some(s) = strategic.filter(|s| s.symbol) {
             if s.shown > 0.5 {
                 let half = Vec2::splat(s.size_px * 0.6);
-                out.push(Candidate { id, centre: s.screen, radius: half.x, rect: Rect::from_center_half_size(s.screen, half), speed });
+                out.push(Candidate { id, centre: s.screen, radius: half.x, rect: Rect::from_center_half_size(s.screen, half), speed, nebula: false });
             }
             continue;
         }
@@ -129,7 +202,12 @@ fn candidates(aim: &AimState, link: &SimLink, feed: &HudFeed, units: &HoverUnits
         let radius_px = aim.project(centre_world + right * radius).map_or(0.0, |p| p.distance(centre));
         let rect = project_bounds(model, gt.to_matrix(), aim.clip_from_world, aim.size)
             .map_or_else(|| Rect::from_center_half_size(centre, Vec2::splat(radius_px)), |(r, _)| r);
-        out.push(Candidate { id, centre, radius: radius_px, rect, speed });
+        // A nebula made in the match is no object to click either ([`Nebulae`]).
+        let class = link.curr().unit(id).zip(feed.content.as_deref()).and_then(|(u, db)| db.unit(u.def)).map(|d| d.class.0.as_str());
+        if class == Some("nebula_obj") {
+            continue;
+        }
+        out.push(Candidate { id, centre, radius: radius_px, rect, speed, nebula: false });
     }
     out
 }
@@ -185,6 +263,7 @@ mod tests {
     struct Frozen(Arc<WorldView>);
 
     impl WorldSource for Frozen {
+        sta_sim::stateless_source!();
         fn step(&mut self, _: &[Command]) -> TickOutput {
             TickOutput {
                 view: self.0.clone(),

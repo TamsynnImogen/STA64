@@ -1,0 +1,4 @@
+file = "ART_CFG.h"
+entry = "SCROLL_INTERVAL"
+status = "yes"
+note = "Armada II family. How long each line of chat and event text stays on screen in a match, in thousandths of a second (read from the executable, static)."

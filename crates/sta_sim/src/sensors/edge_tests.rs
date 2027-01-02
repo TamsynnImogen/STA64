@@ -122,7 +122,7 @@ fn a_cloaked_large_object_goes_by_its_middle() {
             let scout = spawn(&mut sim, "scout", 0, Fixed::ZERO);
             let station = spawn(&mut sim, "huge", 1, x);
             sim.units.get_mut(station).unwrap().flags.0 |= UnitFlags::CLOAKED.0;
-            let mut inputs = Inputs::read(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick, sim.bounds);
+            let mut inputs = Inputs::read(&sim.units, sim.content.as_deref(), sim.diplomacy(), &sim.specials, &sim.subsystems, sim.tick, sim.bounds);
             inputs.seers.iter_mut().find(|s| s.id == scout).unwrap().detector = detector;
             let seen = sight(&inputs).shared.iter().any(|(p, ids)| *p == PlayerId(0) && ids.contains(&station));
             assert_eq!(seen, detector && middle, "detector {detector}, middle in range {middle}");

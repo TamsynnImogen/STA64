@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "header.techTreeFilename"
+status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Tech tree of the map, used by missions. For Armada I it is read; the campaign use was not checked."
+verified = { A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

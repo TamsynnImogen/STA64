@@ -55,14 +55,11 @@
 //! per-pixel rule ported here is the one of its Refit renderer path, which a mod author on the
 //! defaults may never have seen. See the PR body and TODO.md for every difference.
 
-use bevy::asset::RenderAssetUsages;
-use bevy::image::ImageType;
 use bevy::prelude::*;
-use sta_assets::dds::DdsKind;
 use sta_assets::{pixels, Rgba, TextureFormat as Fmt};
 
 use crate::render::stock::hulls::StockLight;
-use crate::render::textures::{repeat_sampler, upload, upload_emissive, Loader};
+use crate::render::textures::{upload, upload_emissive, Loader};
 
 /// The default highlight colour on each channel (the extension's `SpecularMapStrength`).
 pub const DEFAULT_STRENGTH: f32 = 0.5;
@@ -231,17 +228,16 @@ impl Loader<'_> {
         s
     }
 
-    /// Resolve the height map of a legacy SOD hull. An authored slot is
-    /// authoritative even if its texture cannot be decoded. The flag tells
-    /// Stock whether the mod opted into bump lighting.
-    pub(super) fn sod_height(&mut self, maps: &sta_assets::model::Maps) -> (Option<Handle<Image>>, bool) {
-        let suffix = self.map_suffixes().bump;
+    /// The bump map of a SOD hull: the mesh's own bump slot, which needs no declaration (measured on Armada II,
+    /// Fleet Operations 4 and Roots; Fleet Operations 3.x read from the executable, static) and is
+    /// authoritative even if its texture cannot be decoded, else the texture the declared suffix names.
+    pub(super) fn sod_height(&mut self, maps: &sta_assets::model::Maps) -> Option<Handle<Image>> {
         if let Some(name) = &maps.height {
-            return (self.normal_from_height(name), suffix.is_some());
+            return self.normal_from_height(name);
         }
-        let (Some(diffuse), Some(suffix)) = (&maps.diffuse, suffix) else { return (None, false) };
-        let image = self.derived_height(&format!("{}{suffix}", stem(diffuse)));
-        (image, true)
+        let suffix = self.map_suffixes().bump?;
+        let diffuse = maps.diffuse.as_deref()?;
+        self.derived_height(&format!("{}{suffix}", stem(diffuse)))
     }
 
     /// The maps the mod's declarations give a group whose diffuse is `diffuse` (`faction`: the
@@ -324,15 +320,7 @@ impl Loader<'_> {
             return None;
         }
         match ext {
-            "dds" => {
-                let kind = sta_assets::dds::kind(&data).ok()?;
-                if matches!(kind, DdsKind::Bc1 | DdsKind::Bc2 | DdsKind::Bc3) && self.formats.contains(bevy::image::CompressedImageFormats::BC) {
-                    Image::from_buffer(&data, ImageType::Extension("dds"), self.formats, srgb, repeat_sampler(), RenderAssetUsages::RENDER_WORLD).map_err(|e| warn!("{path}: {e}")).ok()
-                } else {
-                    let base = sta_assets::dds::decode(&data).map_err(|e| warn!("{path}: {e}")).ok()?;
-                    Some(upload(&pixels::generate_mips(&base), srgb))
-                }
-            }
+            "dds" => self.dds_image(&data, srgb).map_err(|e| warn!("{path}: {e}")).ok(),
             "tga" => {
                 let base = sta_assets::decode_tga(path, &data).map_err(|e| warn!("{path}: {e}")).ok()?;
                 Some(upload(&sta_assets::tga_mip_chain(self.vfs, path, base), srgb))
@@ -346,7 +334,7 @@ impl Loader<'_> {
         if let Some(h) = self.cache.map.get(&key) {
             return h.clone();
         }
-        let handle = self.first_file(&names(base, suffix, "", faction)).and_then(|(p, e)| self.image_of(&p, e, false, Some(cap))).map(|i| self.images.add(i));
+        let handle = self.first_file(&names(base, suffix, "", faction)).and_then(|(p, e)| self.image_of(&p, e, false, Some(cap))).and_then(|i| self.keep(i));
         self.cache.map.insert(key, handle.clone());
         handle
     }
@@ -386,7 +374,7 @@ impl Loader<'_> {
         }
         let channels = files.map(|file| file.and_then(|(path, ext)| self.pixels_of(&path, ext)));
         let image = upload_emissive(&channels);
-        let handle = image.map(|i| self.images.add(i));
+        let handle = image.and_then(|i| self.keep(i));
         self.cache.map.insert(key, handle.clone());
         handle
     }
@@ -600,27 +588,92 @@ mod tests {
         let maps = Maps { diffuse: Some("Panel.DDS".into()), ..default() };
         let install = Install::new("bump", Some("#define A2FO_BUMP_SUFFIX \"_ridge\"\n"), &files);
         install.run(false, |loader| {
-            let (height, enabled) = loader.sod_height(&maps);
-            assert!(enabled);
-            let height = height.expect("derived TGA");
-            assert_eq!(loader.sod_height(&maps).0.as_ref(), Some(&height), "cached");
+            let height = loader.sod_height(&maps).expect("derived TGA");
+            assert_eq!(loader.sod_height(&maps).as_ref(), Some(&height), "cached");
             assert_eq!(loader.images.get(&height).unwrap().texture_descriptor.format,
                 bevy::render::render_resource::TextureFormat::Rgba8Unorm);
             let explicit = Maps { height: Some("authored".into()), ..maps.clone() };
             let authored = loader.normal_from_height("authored").unwrap();
             assert_ne!(height, authored);
-            assert_eq!(loader.sod_height(&explicit).0, Some(authored));
+            assert_eq!(loader.sod_height(&explicit), Some(authored));
             let missing = Maps { height: Some("missing".into()), ..maps.clone() };
-            assert!(loader.sod_height(&missing).0.is_none());
+            assert!(loader.sod_height(&missing).is_none());
             let other = Maps { diffuse: Some("other".into()), ..default() };
-            assert!(loader.sod_height(&other).0.is_none(), "PNG is not a native bump map");
+            assert!(loader.sod_height(&other).is_none(), "PNG is not a native bump map");
         });
         install.top_cfg("#define BumpTextureSuffix \"\"\n");
-        install.run(true, |loader| assert_eq!(loader.sod_height(&maps), (None, false)));
+        install.run(true, |loader| {
+            assert_eq!(loader.sod_height(&maps), None);
+            let explicit = Maps { height: Some("authored".into()), ..maps.clone() };
+            assert!(loader.sod_height(&explicit).is_some(), "a bump slot in the model needs no declaration");
+        });
         install.top_cfg("#include \"ART_CFG.h\"\n");
-        install.run(true, |loader| assert!(loader.sod_height(&maps).0.is_some()));
+        install.run(true, |loader| assert!(loader.sod_height(&maps).is_some()));
         assert_eq!(cfg("#define BumpTextureSuffix \"_a\"").bump.as_deref(), Some("_a"));
         assert!(cfg("#define A2FO_BUMP_SUFFIX \"../x\"").bump.is_none());
+    }
+
+    /// A SOD that names a bump texture gives its hull part relief without any declaration in the content.
+    #[test]
+    fn a_models_own_bump_slot_reaches_the_hull_part_without_a_declaration() {
+        use crate::render::hulls::HullPart;
+        use crate::render::model_scene::{spawn, DamageNodes, SpawnCtx};
+        use sta_assets::model::{Group, Maps, Mesh as ModelMesh, Model, Node, NodeKind, SourceFormat};
+
+        let install = Install::new("bump_slot", None, &[("relief.tga", tga(80, 80, 80))]);
+        for (height, relief) in [(Some("relief"), true), (Some("missing"), false), (None, false)] {
+            let maps = Maps { diffuse: Some("relief".into()), height: height.map(Into::into), ..default() };
+            let model = Model {
+                format: SourceFormat::Sod,
+                version: 1.8,
+                materials: vec![],
+                nodes: vec![Node {
+                    name: "hull".into(),
+                    parent: None,
+                    children: vec![],
+                    transform: sta_assets::a2fmt::Matrix34::IDENTITY,
+                    kind: NodeKind::Mesh(ModelMesh {
+                        positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                        uvs: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+                        groups: vec![Group { material: "plain".into(), blend: "default".into(), maps, faces: vec![[(0, 0), (1, 1), (2, 2)]] }],
+                        two_sided: false,
+                        flags: 0,
+                    }),
+                }],
+                channels: vec![],
+                flipbooks: vec![],
+                warnings: vec![],
+                pbr: None,
+            };
+            install.run(false, |loader| {
+                let (mut meshes, mut materials) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default());
+                let sprites = sta_assets::a2fmt::spr::SpriteTable::default();
+                let mut world = World::new();
+                let root = world.spawn((Transform::IDENTITY, Visibility::default())).id();
+                let mut queue = bevy::ecs::world::CommandQueue::default();
+                let mut commands = Commands::new(&mut queue, &world);
+                let mut ctx = SpawnCtx {
+                    commands: &mut commands,
+                    meshes: &mut meshes,
+                    materials: &mut materials,
+                    textures: Loader { vfs: loader.vfs, cache: &mut *loader.cache, images: &mut *loader.images, formats: loader.formats },
+                    team: Color::WHITE,
+                    borg: false,
+                    sprites: &sprites,
+                    damage: DamageNodes::LeftOut,
+                    normal_maps: true,
+                    parts: None,
+                    model_key: "slot".into(),
+                    unlit: false,
+                    scale: 1.0,
+                    diffuse_tint: false,
+                };
+                spawn(&mut ctx, &model, root);
+                queue.apply(&mut world);
+                let part = world.query::<&HullPart>().single(&world).unwrap();
+                assert_eq!(part.mapped_bump, relief, "bump slot {height:?}");
+            });
+        }
     }
 
     /// A 4x4 DDS of one colour, without levels of its own: 32-bit, 8-bit grey (red only) or DXT1.
@@ -663,7 +716,7 @@ mod tests {
                 let derived = Maps { diffuse: Some(name.into()), ..default() };
                 let explicit = Maps { height: Some(format!("{name}_ridge")), ..default() };
                 for maps in [derived, explicit] {
-                    let handle = loader.sod_height(&maps).0.expect(name);
+                    let handle = loader.sod_height(&maps).expect(name);
                     let image = loader.images.get(&handle).unwrap();
                     assert_eq!(image.texture_descriptor.format, bevy::render::render_resource::TextureFormat::Rgba8Unorm, "{name}: vectors, not sRGB colours");
                     // Every level holds the same vector (DXT1 stores 5 and 6 bits a channel).

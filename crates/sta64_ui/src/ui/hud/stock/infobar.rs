@@ -350,10 +350,10 @@ fn tenths_of_seconds(seconds: f64) -> String {
 /// The special-energy text of the info bar for a display mode (the Fleet Operations hooks' rule, read
 /// from the hooks, static): mode 1 is "now / max", each rounded half to even; mode 2 is the localized
 /// ready text when the energy equals the class maximum as a whole number, the empty text at zero, and
-/// otherwise the seconds until full at the class's rate; any other mode is the stock percentage. Where
-/// the install has no string for the key, or the class has no positive rate, the percentage stands in
-/// (INTERIM: not measured).
-fn special_energy_text(mode: i64, energy: SpecialEnergy, local: &dyn Fn(&str) -> Option<String>, sign: &str) -> Option<String> {
+/// otherwise the seconds until full at the class's rate; any other mode is the stock percentage. A key the
+/// install has no string for shows as it is written, and a class without a rate shows no
+/// time (STA64's own rule; the hooks divide by the zero rate and print the result).
+fn special_energy_text(mode: i64, energy: SpecialEnergy, local: &dyn Fn(&str) -> String, sign: &str) -> Option<String> {
     let SpecialEnergy { now, max, class_max, rate } = energy;
     let stock = || percent(i128::from(now.to_bits()), i128::from(max.to_bits())).map(|p| format!("{p}{sign}"));
     match mode {
@@ -361,31 +361,27 @@ fn special_energy_text(mode: i64, energy: SpecialEnergy, local: &dyn Fn(&str) ->
         2 => {
             // The class maximum is held as a whole number (truncated).
             let full = class_max.to_bits() / Fixed::ONE.to_bits() * Fixed::ONE.to_bits();
-            let text = if now.to_bits() == full {
+            Some(if now.to_bits() == full {
                 local(SPECIAL_ENERGY_READY_KEY)
             } else if now == Fixed::ZERO {
                 local(SPECIAL_ENERGY_EMPTY_KEY)
-            } else if rate > Fixed::ZERO {
-                Some(tenths_of_seconds((full - now.to_bits()) as f64 / rate.to_bits() as f64))
+            } else if rate == Fixed::ZERO {
+                String::new()
             } else {
-                None
-            };
-            text.or_else(stock)
+                tenths_of_seconds((full - now.to_bits()) as f64 / rate.to_bits() as f64)
+            })
         }
         _ => stock(),
     }
 }
 
-/// The info bar's special-energy text for a unit under the active profile's display mode.
-fn energy_text(profile: Profile, unit: &UnitView, def: &UnitDef) -> Option<String> {
+/// The special-energy text of the info bar and the unit panel for a unit under the active profile's display mode,
+/// its words from the mounted game's string table.
+pub(super) fn energy_text(profile: Profile, texts: &sta_content::strings::StringTable, unit: &UnitView, def: &UnitDef) -> Option<String> {
     let [now, max] = unit.energy?;
     percent(i128::from(now.to_bits()), i128::from(max.to_bits()))?;
     let energy = SpecialEnergy { now, max, class_max: def.special_energy_max, rate: def.special_energy_rate };
-    let local = |key: &str| {
-        let text = crate::shared::i18n::tr(key);
-        (text != key).then_some(text)
-    };
-    special_energy_text(special_energy_display_mode(profile, def), energy, &local, percent_sign(Some(profile)))
+    special_energy_text(special_energy_display_mode(profile, def), energy, &|key: &str| texts.get_or_key(key).to_owned(), percent_sign(Some(profile)))
 }
 
 // A2FOCraftIdentity's existing palette applies to percentage-based hull,
@@ -487,7 +483,7 @@ pub(in crate::ui::hud) fn update(
             let shown = value(unit, *field, sign);
             match (field, shown, feed.content.as_deref().zip(feed.def(unit))) {
                 (InfoBarField::Energy, Some((_, status)), Some((db, def))) => {
-                    energy_text(db.profile(), unit, def).map(|text| (text, status))
+                    energy_text(db.profile(), &feed.texts, unit, def).map(|text| (text, status))
                 }
                 (_, shown, _) => shown,
             }
@@ -725,12 +721,8 @@ mod tests {
         }
     }
 
-    fn strings(key: &str) -> Option<String> {
-        Some(format!("<{key}>"))
-    }
-
-    fn no_strings(_: &str) -> Option<String> {
-        None
+    fn strings(key: &str) -> String {
+        format!("<{key}>")
     }
 
     #[test]
@@ -756,7 +748,7 @@ mod tests {
 
     #[test]
     fn special_energy_mode_2_reads_ready_empty_or_seconds_until_full() {
-        let text = |e, local: &dyn Fn(&str) -> Option<String>| special_energy_text(2, e, local, "%").unwrap();
+        let text = |e, local: &dyn Fn(&str) -> String| special_energy_text(2, e, local, "%").unwrap();
         // Ready only at exactly the class maximum, taken as a whole number.
         assert_eq!(text(energy(600.0, 600.0, 600.0, 2.0), &strings), "<GUI_SD_SPE_READY>");
         assert_eq!(text(energy(600.0, 600.0, 600.75, 2.0), &strings), "<GUI_SD_SPE_READY>");
@@ -770,10 +762,12 @@ mod tests {
         assert_eq!(text(energy(500.0, 500.0, 600.0, 10.0), &strings), "10.0s");
         // Above the class maximum the time runs negative, as the formula gives.
         assert_eq!(text(energy(610.0, 700.0, 600.0, 4.0), &strings), "-2.5s");
-        // No string in the install or no positive rate: the percentage stands in.
-        assert_eq!(text(energy(600.0, 600.0, 600.0, 2.0), &no_strings), "100%");
-        assert_eq!(text(energy(0.0, 600.0, 600.0, 2.0), &no_strings), "0%");
-        assert_eq!(text(energy(300.0, 600.0, 600.0, 0.0), &strings), "50%");
+        // No string in the install: the key. No rate: no time.
+        assert_eq!(text(energy(600.0, 600.0, 600.0, 2.0), &str::to_owned), "GUI_SD_SPE_READY");
+        assert_eq!(text(energy(0.0, 600.0, 600.0, 2.0), &str::to_owned), "GUI_SD_SPE_EMPTY");
+        assert_eq!(text(energy(300.0, 600.0, 600.0, 0.0), &strings), "");
+        assert_eq!(text(energy(610.0, 700.0, 600.0, 0.0), &strings), "");
+        assert_eq!(text(energy(600.0, 600.0, 600.0, 0.0), &strings), "<GUI_SD_SPE_READY>", "full needs no rate");
     }
 
     fn special_energy_def(keys: &str) -> UnitDef {
@@ -805,14 +799,14 @@ mod tests {
             assert_eq!(special_energy_display_mode(profile, &one), if fo { 1 } else { 0 }, "{profile:?}");
             assert_eq!(special_energy_display_mode(profile, &two), if fo { 2 } else { 0 }, "{profile:?}");
             assert_eq!(special_energy_display_mode(profile, &absent), 0, "{profile:?}");
-            assert_eq!(energy_text(profile, &actor, &one).as_deref(), Some(if fo { "17 / 600" } else if profile == Profile::Sta1Classic { "3" } else { "3%" }), "{profile:?}");
-            assert_eq!(energy_text(profile, &actor, &two).as_deref(), Some(if fo { "291.5s" } else if profile == Profile::Sta1Classic { "3" } else { "3%" }), "{profile:?}");
-            assert_eq!(energy_text(profile, &actor, &absent).as_deref(), Some(if profile == Profile::Sta1Classic { "3" } else { "3%" }), "{profile:?}");
+            assert_eq!(energy_text(profile, &Default::default(), &actor, &one).as_deref(), Some(if fo { "17 / 600" } else if profile == Profile::Sta1Classic { "3" } else { "3%" }), "{profile:?}");
+            assert_eq!(energy_text(profile, &Default::default(), &actor, &two).as_deref(), Some(if fo { "291.5s" } else if profile == Profile::Sta1Classic { "3" } else { "3%" }), "{profile:?}");
+            assert_eq!(energy_text(profile, &Default::default(), &actor, &absent).as_deref(), Some(if profile == Profile::Sta1Classic { "3" } else { "3%" }), "{profile:?}");
         }
         actor.energy = None;
-        assert_eq!(energy_text(Profile::Fo4, &actor, &one), None, "no special energy: no text");
+        assert_eq!(energy_text(Profile::Fo4, &Default::default(), &actor, &one), None, "no special energy: no text");
         actor.energy = Some([Fixed::ZERO; 2]);
-        assert_eq!(energy_text(Profile::Fo4, &actor, &one), None, "no maximum: no text, as before");
+        assert_eq!(energy_text(Profile::Fo4, &Default::default(), &actor, &one), None, "no maximum: no text, as before");
     }
 
     /// The info panel's crew value and icon take the sheet's tier colours; no key keeps the faction palette.

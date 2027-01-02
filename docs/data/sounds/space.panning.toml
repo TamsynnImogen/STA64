@@ -1,0 +1,5 @@
+file = "sound files"
+entry = "space.panning"
+status = "partial"
+note = "Side and distance of a positional sound relative to the camera; the level curve of the originals was not measured on a running game."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

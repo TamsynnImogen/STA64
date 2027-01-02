@@ -250,6 +250,120 @@ fn winning_the_last_mission_completes_the_campaign_and_opens_the_next() {
     assert!(campaigns(&app).is_open("klingon"));
 }
 
+/// Play a federation mission to its end (or leave it at once), back to the settled front end.
+fn play_through(app: &mut App, mission: usize, leave: bool) {
+    app.world_mut().write_message(crate::frontend::campaign::StartMission { campaign: "federation".into(), mission });
+    until(app, 300, |a| state(a) == AppState::InGame);
+    if leave {
+        app.world_mut().write_message(LeaveMatch);
+    }
+    until(app, 200, |a| state(a) == AppState::FrontEnd);
+    settle(app, 4);
+}
+
+const STOCK_LOOKS: [crate::shared::ui_profile::UiProfile; 3] = {
+    use crate::shared::ui_profile::UiProfile;
+    [UiProfile::Armada1, UiProfile::Armada2, UiProfile::FleetOps]
+};
+
+/// An app under a stock look whose campaigns follow `layout`'s shell.
+fn stock_app(mut campaigns: Campaigns, layout: sta_mission::campaign::ShellLayout, look: crate::shared::ui_profile::UiProfile) -> App {
+    campaigns.book.layout = layout;
+    let mut app = app(campaigns);
+    app.insert_resource(look);
+    settle(&mut app, 4);
+    app
+}
+
+/// Armada I's campaigns under a stock look: the list with the next mission, the same one after a loss or a
+/// mission left, Single Player after the campaign's last.
+#[test]
+fn a_missions_end_in_armada_i_leads_back_to_the_list_with_the_mission_that_follows() {
+    use sta_mission::campaign::ShellLayout::Armada1;
+    for look in STOCK_LOOKS {
+        let mut lost = stock_app(fixture(false, None), Armada1, look);
+        play_through(&mut lost, 0, false);
+        play_through(&mut lost, 1, false);
+        assert_eq!(campaigns(&lost).debrief.as_ref().unwrap().result, RunResult::Lost);
+        assert_eq!((screen(&lost), campaigns(&lost).mission), (Screen::Missions, 1), "{look:?}: lost, the same mission again");
+        let mut app = stock_app(fixture(true, None), Armada1, look);
+        play_through(&mut app, 0, true);
+        assert_eq!((screen(&app), campaigns(&app).campaign.as_deref(), campaigns(&app).mission), (Screen::Missions, Some("federation"), 0), "{look:?}: left");
+        play_through(&mut app, 0, false);
+        assert_eq!((screen(&app), campaigns(&app).mission), (Screen::Missions, 1), "{look:?}: won, the next mission is picked");
+        assert!(has(&mut app, CampaignAct::Row(1)) && has(&mut app, CampaignAct::Start), "{look:?}: and can be started");
+        play_through(&mut app, 1, false);
+        assert_eq!(screen(&app), Screen::SinglePlayer, "{look:?}: the campaign is complete");
+        assert!(campaigns(&app).is_open("klingon"));
+    }
+}
+
+/// The Armada II family's campaigns under a stock look: always Single Player, where the campaign's card opens
+/// the list with the mission that follows picked, also when that is not the furthest one.
+#[test]
+fn a_missions_end_in_armada_ii_leads_back_to_single_player_and_the_card_picks_the_mission_that_follows() {
+    use sta_mission::campaign::ShellLayout::Armada2;
+    for look in STOCK_LOOKS {
+        let mut app = stock_app(fixture(false, None), Armada2, look);
+        let picked = |app: &mut App| {
+            assert_eq!(screen(app), Screen::SinglePlayer, "{look:?}");
+            press(app, CampaignAct::Card(1));
+            assert_eq!(screen(app), Screen::Missions, "{look:?}");
+            campaigns(app).mission
+        };
+        play_through(&mut app, 0, false);
+        assert_eq!(picked(&mut app), 1, "{look:?}: won, the next mission");
+        play_through(&mut app, 1, false);
+        assert_eq!(campaigns(&app).debrief.as_ref().unwrap().result, RunResult::Lost);
+        assert_eq!(picked(&mut app), 1, "{look:?}: lost, the same mission");
+        play_through(&mut app, 0, true);
+        assert_eq!(campaigns(&app).progress.state("federation").reached, 1);
+        assert_eq!(picked(&mut app), 0, "{look:?}: left, the same mission, not the furthest");
+    }
+}
+
+/// The Armada II family's Admiral's Log comes up over Single Player by itself, and what the player has to know
+/// about the mission's end is readable over it.
+#[test]
+fn the_admirals_log_after_a_mission_stands_over_single_player_and_under_the_notices() {
+    use crate::shared::ui_profile::UiProfile;
+    use crate::ui::admirals_log::{AdmiralsLog, AdmiralsLogPlugin, LOG_Z};
+    use crate::ui::notices::{NoticePlugin, NoticeRoot, Notices};
+    let dir = temp_dir("unsaved");
+    // The folder of the progress file is a file: nothing can be written there.
+    std::fs::write(dir.join("taken"), b"").unwrap();
+    let gap = "local gap = NoSuchBinding.x\nMMM.register(function(t) if t >= 0.2 then Mission:finish(false, 0) end end)\n";
+    for (said, script) in [("Progress could not be saved", "MMM.register(function(t) if t >= 0.2 then Mission:finish(true, 0) end end)\n"), ("not counted as a loss", gap)] {
+        let mut cs = with_first_script(script, false);
+        if script != gap {
+            cs.store = crate::frontend::campaign::ProgressStore::in_dir(&dir.join("taken"), &cs.book);
+        }
+        let mut app = app(cs);
+        app.add_plugins((AdmiralsLogPlugin, NoticePlugin)).insert_resource(UiProfile::Armada2);
+        settle(&mut app, 4);
+        // The log is the Armada II family's: content of that game, without classes.
+        let content = std::sync::Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Sta2Classic).build().unwrap());
+        app.world_mut().resource_mut::<ScreenData>().content = content.clone();
+        app.world_mut().write_message(crate::frontend::campaign::StartMission { campaign: "federation".into(), mission: 0 });
+        until(&mut app, 60, |a| state(a) == AppState::Loading);
+        app.insert_resource(crate::sim_link::ContentRes(content));
+        until(&mut app, 300, |a| state(a) == AppState::InGame);
+        until(&mut app, 200, |a| state(a) == AppState::FrontEnd);
+        settle(&mut app, 4);
+        assert!(app.world().resource::<AdmiralsLog>().is_open(), "the log comes up by itself");
+        assert_eq!(screen(&app), Screen::SinglePlayer);
+        let shown: Vec<String> = app.world().resource::<Notices>().active.iter().map(|n| n.text.clone()).collect();
+        assert!(shown.iter().any(|t| t.contains(said)), "{said}: {shown:?}");
+        let z = app.world_mut().query_filtered::<&GlobalZIndex, With<NoticeRoot>>().single(app.world()).unwrap().0;
+        assert!(z > LOG_Z, "the notices stand over the log: {z}");
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+        settle(&mut app, 2);
+        assert!(!app.world().resource::<AdmiralsLog>().is_open());
+        assert_eq!(screen(&app), Screen::SinglePlayer, "Escape closes the log only");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn leaving_a_mission_abandons_it_and_changes_nothing() {
     let mut app = app(fixture(false, None));
@@ -950,10 +1064,10 @@ fn install_gated_a2_converted_mission_starts_from_the_screens_and_runs() {
 }
 
 /// Synthetic (no game files): a mounted conversion makes the missions the install has no
-/// script for startable and marks them experimental; the install's own Lua is not marked
+/// script for startable and knows them as converted; the install's own Lua is not marked
 /// (it wins); without the folder those missions stay blocked and nothing is marked.
 #[test]
-fn a_converted_folder_makes_scriptless_missions_startable_and_experimental() {
+fn a_converted_folder_makes_scriptless_missions_startable_and_known_as_converted() {
     let tmp = temp_dir("convmount");
     let (install, conv) = (tmp.join("install"), tmp.join("converted"));
     // The install root holds a `Data` folder; the files below live in it.
@@ -985,19 +1099,19 @@ fn a_converted_folder_makes_scriptless_missions_startable_and_experimental() {
     let (without, _) = load_campaigns_with(&vfs, Some(&root), None, None, store(&tmp)).expect("campaigns");
     assert_eq!(state(&without, 0), MissionState::Ready);
     assert!(without.book.blocked().iter().any(|b| b.bzn == "syn_fed02.bzn"), "no script of its own: blocked");
-    assert!(without.experimental.is_empty());
+    assert!(without.converted.is_empty());
 
     let (with, _) = load_campaigns_with(&vfs, Some(&root), None, Some(&conv), store(&tmp)).expect("campaigns");
     assert_eq!(state(&with, 0), MissionState::Ready);
     // fed01 has the install's own script, which wins and is not marked; fed02 only has the conversion.
-    assert_eq!(with.experimental.iter().collect::<Vec<_>>(), ["syn_fed02.bzn"]);
+    assert_eq!(with.converted.iter().collect::<Vec<_>>(), ["syn_fed02.bzn"]);
     assert!(!with.book.blocked().iter().any(|b| b.bzn == "syn_fed02.bzn"), "the conversion unblocks it");
     let (c, m) = with.mission("federation", 0).unwrap();
     let (_, reader) = with.host.script(c, m).unwrap();
     assert!(String::from_utf8_lossy(&reader("missions/syn_fed01.lua").unwrap()).contains("Hold the line"));
     // An absent folder is ignored, like none.
     let (absent, _) = load_campaigns_with(&vfs, Some(&root), None, Some(&tmp.join("nope")), store(&tmp)).expect("campaigns");
-    assert!(absent.experimental.is_empty());
+    assert!(absent.converted.is_empty());
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
@@ -1024,8 +1138,8 @@ fn install_gated_stock_a2_campaign_is_startable_after_conversion() {
     let (_, cs) = load();
     let total: usize = cs.book.campaigns.iter().map(|c| c.missions.len()).sum();
     let blocked = cs.book.blocked();
-    eprintln!("stock A2: {total} missions, {} blocked, {} experimental", blocked.len(), cs.experimental.len());
-    assert!(cs.experimental.len() == total, "the conversion supplies the stock missions");
+    eprintln!("stock A2: {total} missions, {} blocked, {} converted", blocked.len(), cs.converted.len());
+    assert!(cs.converted.len() == total, "the conversion supplies the stock missions");
     assert!(blocked.is_empty(), "every stock mission can start: {blocked:?}");
     let cards: Vec<usize> = (0..cs.book.campaigns.len()).filter(|i| cs.state(&cs.book.campaigns[*i].id, 0) == crate::frontend::campaign::MissionState::Ready).collect();
     assert!(!cards.is_empty(), "a campaign whose first mission starts");
@@ -1163,50 +1277,332 @@ fn an_a1_loss_at_a_late_mission_time_reaches_the_debrief_and_offers_the_retry() 
     assert_eq!(campaigns(&app).state("federation", 0), crate::frontend::campaign::MissionState::Ready, "the mission can be started again");
 }
 
-/// A script that issues one objective, then adds another at 1 s and asks to show the display at 2 s.
-const UPDATING_SCRIPT: &str = "local n = 0\nMMM.register(function(t)\n if n == 0 then n = 1 Objectives.objectives:add('First') end\n if n == 1 and t >= 1.0 then n = 2 Objectives.objectives:add('Second') end\n if n == 2 and t >= 2.0 then n = 3 Objectives.visible = true end\n if t > 1e9 then Mission:finish(true, 0) end\nend)\n";
+/// A script that issues one objective, then adds another at 1 s, asks to show the display at 2 s and to hide it at 3 s.
+const UPDATING_SCRIPT: &str = "local n = 0\nMMM.register(function(t)\n if n == 0 then n = 1 Objectives.objectives:add('First') end\n if n == 1 and t >= 1.0 then n = 2 Objectives.objectives:add('Second') end\n if n == 2 and t >= 2.0 then n = 3 Objectives.visible = true end\n if n == 3 and t >= 3.0 then n = 4 Objectives.visible = false end\n if t > 1e9 then Mission:finish(true, 0) end\nend)\n";
 
-fn objectives_run(layout: sta_mission::campaign::ShellLayout) -> (App, Vec<bool>) {
+fn updating_app(layout: sta_mission::campaign::ShellLayout) -> App {
     let mut app = app(with_tutorial_script(UPDATING_SCRIPT));
     app.world_mut().resource_mut::<Campaigns>().book.layout = layout;
+    app
+}
+
+fn objectives_shown(app: &App) -> bool {
+    app.world().resource::<ObjectivesView>().visible
+}
+
+fn objectives_issued(app: &App) -> usize {
+    app.world().resource::<ObjectivesView>().items.len()
+}
+
+fn mission_tick(app: &App) -> u64 {
+    app.world().resource::<SimLink>().curr().tick
+}
+
+/// Armada I: new objectives do not open the window; the script's show call does and its hide call closes it.
+#[test]
+fn armada_i_opens_the_objectives_window_on_the_scripts_show_call_only() {
+    let mut app = updating_app(sta_mission::campaign::ShellLayout::Armada1);
     start_direct(&mut app);
-    let items = |a: &App| a.world().resource::<ObjectivesView>().items.len();
-    let vis = |a: &App| a.world().resource::<ObjectivesView>().visible;
-    let mut seen = Vec::new();
-    // Opens with the first objective; the player dismisses it.
-    until(&mut app, 300, |a| vis(a) && items(a) >= 1);
-    seen.push(items(&app) == 1);
+    for issued in [1, 2] {
+        until(&mut app, 400, |a| objectives_issued(a) == issued);
+        settle(&mut app, 3);
+        assert!(!objectives_shown(&app), "objective {issued} opens nothing");
+    }
+    until(&mut app, 400, objectives_shown);
+    until(&mut app, 400, |a| !objectives_shown(a));
+}
+
+#[test]
+fn armada_i_keeps_the_window_closed_once_the_player_has_dismissed_it() {
+    let mut app = updating_app(sta_mission::campaign::ShellLayout::Armada1);
+    start_direct(&mut app);
+    until(&mut app, 800, objectives_shown);
     app.world_mut().resource_mut::<ObjectivesView>().visible = false;
-    // The second objective arrives: the modal comes up again (Armada I) and shows both.
-    until(&mut app, 400, |a| items(a) == 2);
-    settle(&mut app, 3);
-    seen.push(vis(&app));
-    app.world_mut().resource_mut::<ObjectivesView>().visible = false;
-    // Dismissed, it stays closed until the script's next show request.
     settle(&mut app, 5);
-    seen.push(vis(&app));
-    for _ in 0..400 {
-        if app.world().resource::<MissionHandle>().with(|rt| rt.eval::<bool>("return Objectives.visible").unwrap_or(false)) && app.world().resource::<SimLink>().curr().tick > 90 {
+    assert!(!objectives_shown(&app));
+}
+
+/// The Armada II family opens the window by itself once, with the first objective.
+#[test]
+fn armada_ii_opens_the_objectives_window_once_for_a_mission() {
+    let mut app = updating_app(sta_mission::campaign::ShellLayout::Armada2);
+    start_direct(&mut app);
+    until(&mut app, 300, objectives_shown);
+    assert_eq!(objectives_issued(&app), 1);
+    app.world_mut().resource_mut::<ObjectivesView>().visible = false;
+    for _ in 0..800 {
+        app.update();
+        assert!(!objectives_shown(&app), "it stays closed");
+        if mission_tick(&app) > 2 * u64::from(sta_sim::TICK_HZ) + 5 {
             break;
         }
-        app.update();
     }
-    settle(&mut app, 5);
-    seen.push(vis(&app));
-    app.world_mut().resource_mut::<ObjectivesView>().visible = false;
+    assert_eq!(objectives_issued(&app), 2, "the updates came");
+}
+
+/// While the window shows, a match of one player stands still, the script's timers included; the menu can be opened
+/// over it; closing it or leaving the match lets the game run again.
+#[test]
+fn the_objectives_window_holds_the_match_until_it_is_closed() {
+    use crate::shared::run::{InGameMenu, MissionWindow};
+    use crate::ui::ingame_menu::{InGameMenuPlugin, OpenInGameMenu};
+    let paused = |a: &App| a.world().resource::<crate::clock::AnimClock>().paused();
+    let mut app = updating_app(sta_mission::campaign::ShellLayout::Armada2);
+    app.add_plugins(InGameMenuPlugin);
+    start_direct(&mut app);
+    until(&mut app, 300, objectives_shown);
+    settle(&mut app, 3);
+    assert!(paused(&app) && app.world().resource::<MissionWindow>().0);
+    let at = mission_tick(&app);
+    settle(&mut app, 60);
+    assert_eq!(mission_tick(&app), at, "six seconds pass and the match does not move");
+    assert_eq!(objectives_issued(&app), 1, "nor does the script's clock");
+    // The menu opens over it; closing the menu leaves the window and the pause.
+    app.world_mut().write_message(OpenInGameMenu);
+    settle(&mut app, 2);
+    assert!(app.world().resource::<InGameMenu>().open && objectives_shown(&app));
+    app.world_mut().resource_mut::<InGameMenu>().open = false;
+    settle(&mut app, 2);
+    assert!(paused(&app) && objectives_shown(&app));
+    // OK (or Enter) lets the match run on.
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
+    settle(&mut app, 1);
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::Enter);
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+    settle(&mut app, 3);
+    assert!(!paused(&app) && !objectives_shown(&app));
+    until(&mut app, 400, |a| objectives_issued(a) == 2);
+    // Left with the window open: the next match does not start held.
+    app.world_mut().resource_mut::<ObjectivesView>().visible = true;
+    settle(&mut app, 3);
+    assert!(paused(&app));
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::F10);
+    settle(&mut app, 4);
+    assert_eq!(state(&app), AppState::FrontEnd);
+    assert!(!paused(&app) && !app.world().resource::<MissionWindow>().0);
+}
+
+/// A match with other players never waits for one player's window.
+#[test]
+fn a_networked_match_runs_on_under_the_objectives_window() {
+    let mut app = updating_app(sta_mission::campaign::ShellLayout::Armada2);
+    app.add_plugins(crate::ui::ingame_menu::InGameMenuPlugin).insert_resource(crate::ui::ingame_menu::NetworkedMatch);
+    start_direct(&mut app);
+    until(&mut app, 300, objectives_shown);
+    let at = mission_tick(&app);
     settle(&mut app, 20);
-    seen.push(vis(&app));
-    (app, seen)
+    assert!(objectives_shown(&app) && mission_tick(&app) > at);
 }
 
-#[test]
-fn armada_i_objective_updates_reopen_the_modal_once_and_dismissing_keeps_it_closed() {
-    let (_app, seen) = objectives_run(sta_mission::campaign::ShellLayout::Armada1);
-    assert_eq!(seen, [true, true, false, true, false], "first open, reopened by the update, closed after dismissal, reopened by the show request, closed again");
-}
+// ---------------------------------------------------------------------------
+// A mission whose script is made from the install when it is started
+// ---------------------------------------------------------------------------
 
-#[test]
-fn armada_ii_objective_updates_do_not_reopen_the_modal() {
-    let (_app, seen) = objectives_run(sta_mission::campaign::ShellLayout::Armada2);
-    assert_eq!(seen, [true, false, false, false, false], "Armada II keeps its once-per-mission open");
+mod prepared_start {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::frontend::campaign::tests::{FakeHost, source};
+    use crate::frontend::campaign::{Preparation, ProgressStore, StartMission};
+    use crate::frontend::loading::{LoadProgress, LoadStage};
+    use crate::game::convert_frontend::{CampaignLoader, ConvertFrontendPlugin};
+    use crate::game::mission_convert::{CancelConversion, ConversionFinished, ConversionState, Outcome, StartConversion};
+    use crate::shared::notices::{Notice, Severity};
+
+    /// The conversion's stand-in: it takes the request and ends when the test says how.
+    #[derive(Resource, Default)]
+    struct Converter {
+        asked: Vec<StartConversion>,
+        end: Option<Outcome>,
+        cancelled: usize,
+        told: Vec<Notice>,
+    }
+
+    fn stand_in(
+        mut asked: MessageReader<StartConversion>,
+        mut cancels: MessageReader<CancelConversion>,
+        mut told: MessageReader<Notice>,
+        mut c: ResMut<Converter>,
+        mut state: ResMut<ConversionState>,
+        mut fin: MessageWriter<ConversionFinished>,
+    ) {
+        c.told.extend(told.read().cloned());
+        c.cancelled += cancels.read().count();
+        for a in asked.read() {
+            c.asked.push(a.clone());
+            state.running = true;
+        }
+        if state.running
+            && let Some(outcome) = c.end.take()
+        {
+            state.running = false;
+            state.runs += 1;
+            state.outcome = Some(outcome.clone());
+            fin.write(ConversionFinished { outcome });
+        }
+    }
+
+    /// The campaigns as they load once the Klingon mission has its script: it wins after a moment.
+    fn with_the_script() -> Campaigns {
+        let src = Arc::new(source(true).with("missions/syn_kl01.lua", "MMM.register(function(t) if t >= 0.5 then Mission:finish(true, 0) end end)\n"));
+        let book = sta_mission::campaign::CampaignBook::load(&*src, sta_mission::campaign::ShellLayout::Armada2);
+        let mut cs = Campaigns::new(book, Arc::new(FakeHost(src)), ProgressStore::none());
+        cs.progress.campaigns.get_mut("federation").unwrap().complete = true;
+        cs.convertible = true;
+        cs
+    }
+
+    /// The Klingon mission waits for its script; the game converts here.
+    fn waiting() -> Campaigns {
+        let mut cs = fixture(false, None);
+        cs.progress.campaigns.get_mut("federation").unwrap().complete = true;
+        cs.pretend_legacy();
+        cs.convertible = true;
+        cs
+    }
+
+    fn waiting_app() -> App {
+        let mut app = app(waiting());
+        app.add_plugins(ConvertFrontendPlugin)
+            .init_resource::<ConversionState>()
+            .init_resource::<Converter>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_message::<StartConversion>()
+            .add_message::<CancelConversion>()
+            .add_message::<ConversionFinished>()
+            .insert_resource(FlowConfig { install_root: Some(std::path::PathBuf::from("no-such-install")) })
+            .insert_resource(crate::map::Catalogue::default())
+            .insert_resource(crate::map::MapBrowser { maps: vec!["blueamber".into()], index: 0, dirty: false, mount_summary: String::new(), info: String::new() })
+            .insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::default()))
+            .insert_resource(CampaignLoader(Arc::new(|_, _, _| Some((with_the_script(), Default::default())))))
+            .add_systems(Update, stand_in.after(crate::game::convert_frontend::prepare).before(crate::game::convert_frontend::finished));
+        settle(&mut app, 4);
+        app
+    }
+
+    #[test]
+    fn the_mission_is_converted_behind_the_loading_screen_and_then_played() {
+        let mut app = waiting_app();
+        app.world_mut().write_message(StartMission { campaign: "klingon".into(), mission: 0 });
+        settle(&mut app, 6);
+        // The conversion runs: the loading screen is up in the front end, nothing is loaded yet.
+        assert_eq!(state(&app), AppState::FrontEnd);
+        assert!(app.world().resource::<Preparation>().is_running());
+        assert!(!app.world().contains_resource::<MissionRun>() && !app.world().contains_resource::<MissionLaunch>());
+        let p = app.world().resource::<LoadProgress>();
+        assert!(p.is_active() && p.current() == Some(LoadStage::Script));
+        let asked = &app.world().resource::<Converter>().asked;
+        assert_eq!(asked.iter().map(|a| a.only.clone()).collect::<Vec<_>>(), [vec!["syn_kl01".to_owned()]], "that mission alone");
+        // It ends: the mission loads behind the same screen and starts.
+        app.world_mut().resource_mut::<Converter>().end = Some(Outcome::Completed { total: 1, converted: 1, cached: 0, failed: 0 });
+        app.update();
+        app.update();
+        assert!(app.world().resource::<LoadProgress>().is_active(), "the screen stays up from the conversion into the load");
+        until(&mut app, 400, |app| state(app) == AppState::InGame);
+        assert_eq!(state(&app), AppState::InGame);
+        assert_eq!(*app.world().resource::<Preparation>(), Preparation::Idle);
+        assert_eq!(app.world().resource::<Seen>().began, ["syn_kl01.bzn"]);
+        assert!(app.world().resource::<Converter>().told.is_empty());
+    }
+
+    #[test]
+    fn a_failed_conversion_returns_to_the_mission_list_with_a_message() {
+        let mut app = waiting_app();
+        app.world_mut().write_message(StartMission { campaign: "klingon".into(), mission: 0 });
+        settle(&mut app, 6);
+        app.world_mut().resource_mut::<Converter>().end = Some(Outcome::Aborted("the disk is full".into()));
+        // The campaigns load again as they were: the mission still waits.
+        app.insert_resource(CampaignLoader(Arc::new(|_, _, _| Some((waiting(), Default::default())))));
+        settle(&mut app, 8);
+        assert_eq!(state(&app), AppState::FrontEnd);
+        assert_eq!(*app.world().resource::<Preparation>(), Preparation::Idle);
+        assert!(!app.world().resource::<LoadProgress>().is_active());
+        assert!(!app.world().contains_resource::<MissionLaunch>());
+        let told = &app.world().resource::<Converter>().told;
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert_eq!(told[0].severity, Severity::Bad);
+        assert!(told[0].text.contains("cannot be started") && !told[0].text.contains("the disk is full"), "{:?}", told[0].text);
+    }
+
+    #[test]
+    fn escape_during_the_conversion_cancels_the_start() {
+        let mut app = waiting_app();
+        app.world_mut().write_message(StartMission { campaign: "klingon".into(), mission: 0 });
+        settle(&mut app, 6);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        app.update();
+        assert_eq!(app.world().resource::<Converter>().cancelled, 1);
+        assert_eq!(*app.world().resource::<Preparation>(), Preparation::Idle);
+        assert!(!app.world().resource::<LoadProgress>().is_active());
+        // The run ends as cancelled: nothing starts and nothing is said.
+        app.world_mut().resource_mut::<Converter>().end = Some(Outcome::Cancelled { converted: 0 });
+        settle(&mut app, 8);
+        assert_eq!(state(&app), AppState::FrontEnd);
+        assert!(!app.world().contains_resource::<MissionLaunch>());
+        assert!(app.world().resource::<Converter>().told.is_empty());
+    }
+    /// Under a stock look Escape is also the mission list's own Cancel: the press that ends the start leaves the list up.
+    #[test]
+    fn the_escape_that_cancels_the_start_does_not_also_leave_the_stock_mission_list() {
+        use crate::shared::ui_profile::UiProfile;
+        let mut app = waiting_app();
+        app.insert_resource(UiProfile::Armada2);
+        {
+            let mut cs = app.world_mut().resource_mut::<Campaigns>();
+            cs.campaign = Some("klingon".into());
+            cs.mission = 0;
+        }
+        app.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Missions);
+        settle(&mut app, 6);
+        let escape = |app: &mut App| {
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+            app.update();
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::Escape);
+            keys.clear();
+            settle(app, 2);
+        };
+        app.world_mut().write_message(StartMission { campaign: "klingon".into(), mission: 0 });
+        settle(&mut app, 6);
+        assert!(app.world().resource::<Preparation>().is_running());
+        escape(&mut app);
+        assert_eq!(*app.world().resource::<Preparation>(), Preparation::Idle);
+        assert_eq!(*app.world().resource::<State<Screen>>().get(), Screen::Missions, "the list is back");
+        // The next press is the list's own.
+        escape(&mut app);
+        assert_eq!(*app.world().resource::<State<Screen>>().get(), Screen::SinglePlayer);
+    }
+
+    #[test]
+    fn a_save_whose_converted_script_is_gone_says_what_to_do() {
+        let cs = waiting();
+        let id = sta_sim::save::MissionIdentity {
+            campaign_digest: cs.book.digest(),
+            mission: "klingon/0".into(),
+            script_path: "missions/syn_kl01.lua".into(),
+            script_hash: 0,
+            converter_version: 0,
+        };
+        let why = MissionLaunch::from_save(&cs, &id, 1).unwrap_err();
+        assert!(why.contains("start the mission once"), "{why}");
+        // With the script in place the same save finds it.
+        assert!(MissionLaunch::from_save(&with_the_script(), &sta_sim::save::MissionIdentity { campaign_digest: with_the_script().book.digest(), ..id }, 1).is_ok());
+    }
+    /// The briefing and the objectives on the loading screen are STA64's own look's.
+    #[test]
+    fn a_stock_looks_loading_screen_has_no_briefing_and_no_objectives() {
+        use crate::shared::ui_profile::UiProfile;
+        for (look, own) in [(UiProfile::Armada1, false), (UiProfile::Armada2, false), (UiProfile::Lcars, true)] {
+            let mut app = app(fixture(false, None));
+            app.insert_resource(look);
+            settle(&mut app, 4);
+            app.world_mut().write_message(StartMission { campaign: "federation".into(), mission: 0 });
+            settle(&mut app, 2);
+            let info = app.world().resource::<crate::frontend::loading::LoadInfo>();
+            assert!(!info.title.is_empty(), "{look:?}");
+            assert_eq!(!info.briefing.is_empty() || !info.objectives.is_empty(), own, "{look:?}: {info:?}");
+        }
+    }
 }

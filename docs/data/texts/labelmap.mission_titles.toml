@@ -1,0 +1,5 @@
+file = "label.map"
+entry = "labelmap.mission_titles"
+status = { A1 = "yes", A2 = "yes", FO3 = "partial", FO4 = "partial", Roots = "partial" }
+note = "Mission titles of the mission list, keyed by map file."
+verified = { A1 = "data", A2 = "exe" }

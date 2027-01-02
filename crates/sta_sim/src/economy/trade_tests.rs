@@ -42,7 +42,9 @@ fn game_of(profile: sta_content::Profile, gated: bool) -> (Sim, Arc<ContentDb>, 
     cargo.trade_cargo_capacity = Some(n(40));
     cargo.movement = MoveStats::from_f32(400.0, 1.0, 1.0, 1.0, 0.2);
     cargo.build.ticks = 4;
-    let mut content = ContentDb::builder().profile(profile).unit(station).unit(cargo);
+    let mut cover = UnitDef::new("cover", "shipyard");
+    (cover.radius, cover.hull) = (n(360), n(1000));
+    let mut content = ContentDb::builder().profile(profile).unit(station).unit(cargo).unit(cover);
     if gated {
         content = content.unit(UnitDef::new("portal", "wormhole_obj"));
     }
@@ -188,6 +190,8 @@ fn built_cargo_ship_shuttles_and_pays_both_owners_after_reload() {
     until(&mut sim, |sim| {
         hold(sim, ship).is_some_and(|h| h.amount < n(40))
     });
+    // Only a loader that can ask for it keeps the goods' key.
+    assert!(sim.economy.hauled_rows().is_empty());
     let mut loaded = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
     assert_eq!(sim.digest(), loaded.digest());
     for _ in 0..1800 {
@@ -377,6 +381,21 @@ fn a_scripted_cargo_route_uses_the_named_station_and_preserves_an_active_load() 
     assert_eq!(stock(&sim, AWAY, 2), n(40));
 }
 
+/// The lot is paid for in full and only what fits arrives, for a trade and for a yard's exchange.
+#[test]
+fn a_bought_lot_stops_at_the_teams_maximum() {
+    let (mut sim, content, home, _) = game_with(sta_content::Profile::Sta2Classic);
+    let rules = sta_content::Rules::from_header("int MAX_METAL = 160;\nint MAX_DILITHIUM = 170;\n").0;
+    sim.content = Some(Arc::new((*content).clone().with_rules(rules)));
+    assert!(command(&mut sim, home, TradeAction::Buy(TradeResource::Metal)));
+    assert_eq!(stock(&sim, HOME, 2), n(160));
+    assert_eq!(stock(&sim, HOME, 1), n(143) - BUY_PRICE);
+    // The exchange takes about 150 metal for a lot of dilithium.
+    assert!(sim.recycle_resources(HOME, &[home], TradeResource::Metal));
+    assert_eq!(stock(&sim, HOME, 0), n(170));
+    assert!(stock(&sim, HOME, 2) < n(11));
+}
+
 #[test]
 fn stock_armada_two_accepts_the_mission_repair_switch_on_stations() {
     let (mut sim, _, home, _) = game_with(sta_content::Profile::Sta2Classic);
@@ -429,6 +448,54 @@ fn cargo_ships_queue_for_a_single_berth() {
         hold(sim, second).is_some_and(|h| h.amount == n(40))
     });
     assert_eq!(stock(&loaded, HOME, 0), n(20));
+}
+
+/// What a mission script reads of a visit: its end shows for one update, with the trader still at
+/// the berth, and a load in that update reads the same.
+#[test]
+fn a_trade_visit_reads_exit_for_one_update() {
+    let (mut sim, db, home, _) = game_with(sta_content::Profile::Fo4);
+    let ship = spawn(&mut sim, "merchant", HOME, 0);
+    assert!(command(&mut sim, ship, TradeAction::Load(TradeResource::Dilithium)));
+    let read = |sim: &Sim| sim.view().producer(home).map_or((0, None), |row| (row.docking_state, row.docked));
+    until(&mut sim, |sim| read(sim).0 == 3);
+    assert_eq!(read(&sim), (3, Some(ship)));
+    let mut loaded = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    assert_eq!((read(&loaded), loaded.digest()), (read(&sim), sim.digest()));
+    for sim in [&mut sim, &mut loaded] {
+        sim.step(&[]);
+        assert_eq!(read(sim), (0, None), "the berth reads empty from the next update");
+    }
+}
+
+/// A station over the waiting place of a dock line: a cargo ship that comes from its far side joins the line there.
+#[test]
+fn a_cargo_ship_joins_the_line_beside_a_station_over_its_place() {
+    use sta_content::Profile;
+    for profile in [Profile::Native, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, _, home, _) = game_with(profile);
+        let load = TradeAction::Load(TradeResource::Dilithium);
+        let first = spawn(&mut sim, "merchant", HOME, 0);
+        assert!(command(&mut sim, first, load));
+        until(&mut sim, |sim| sim.economy.trade_berths().any(|s| s == home));
+        let docked = *sim.economy.traders.get(first).unwrap();
+        let at = |z| Vec3 { z: n(z), ..Vec3::ZERO };
+        let mut put = |name: &str, z| {
+            let key = sim.content().unwrap().key(name).unwrap();
+            sim.spawn_def(key, HOME, at(z), (Fixed::ZERO, Fixed::ONE)).unwrap()
+        };
+        put("cover", -450);
+        let second = put("merchant", -1500);
+        assert!(command(&mut sim, second, load));
+        let waits = (0..1800).any(|_| {
+            // The first ship never finishes.
+            sim.economy.traders.insert(first, docked);
+            sim.step(&[]);
+            sim.economy.traders.get(second).unwrap().dock.is_some_and(|d| d.joined.is_some())
+                && sim.units.get(second).unwrap().target.is_none()
+        });
+        assert!(waits, "{profile:?}: at {:?}", sim.units.get(second).unwrap().pos.to_f32());
+    }
 }
 
 #[test]
@@ -555,6 +622,42 @@ fn roots_sends_a_cargo_ship_back_to_its_route_after_a_gate() {
     }
 }
 
+/// On its trade route a Roots cargo ship takes a gate pair that shortens the way, with its team's travel switch off, and
+/// delivers on the far side; one whose class may take no automatic way through a gate, and the other games', fly straight.
+#[test]
+fn a_roots_cargo_ship_trades_through_a_gate_pair() {
+    use crate::command::WormholeEdit;
+    use sta_content::Profile;
+    for (profile, refused, through) in [(Profile::Fo4, false, true), (Profile::Fo4, true, false), (Profile::FleetOps4, false, false), (Profile::Sta2Classic, false, false)] {
+        let (mut sim, db, home, away) = game_of(profile, true);
+        if refused {
+            let mut content = ContentDb::builder().profile(profile);
+            for unit in db.units() {
+                let mut unit = unit.clone();
+                unit.stats.gate_routes_refused = unit.odf == "merchant";
+                content = content.unit(unit);
+            }
+            sim.content = Some(Arc::new(content.build().unwrap()));
+        }
+        let ship = spawn(&mut sim, "merchant", HOME, 10);
+        let portal = sim.content().unwrap().key("portal").unwrap();
+        let mut gate = |x| sim.spawn_def(portal, PlayerId(255), Vec3 { x: n(x), z: n(400), ..Vec3::ZERO }, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let (near, far) = (gate(400), gate(3600));
+        assert!(issuing(&mut sim, PlayerId::SCRIPT, CommandKind::Edit(Edit::Wormhole(WormholeEdit::Link(near, far)))));
+        assert!(command(&mut sim, ship, TradeAction::Auto(home)));
+        assert!(command(&mut sim, ship, TradeAction::Auto(away)));
+        let mut passed = false;
+        for _ in 0..3600 {
+            passed |= sim.step(&[]).events.iter().any(|e| matches!(e, crate::SimEvent::WormholeTransported { craft, .. } if *craft == ship));
+            if stock(&sim, AWAY, 1) > Fixed::ZERO {
+                break;
+            }
+        }
+        assert!(stock(&sim, AWAY, 1) > Fixed::ZERO, "{profile:?}, refused {refused}: the goods arrive");
+        assert_eq!(passed, through, "{profile:?}, refused {refused}");
+    }
+}
+
 /// A cargo ship on its way or at a dock, or a station of its route, changes sides.
 #[test]
 fn a_trading_ship_or_its_station_changes_sides() {
@@ -564,4 +667,18 @@ fn a_trading_ship_or_its_station_changes_sides() {
     assert!(command(&mut sim, ship, TradeAction::Auto(away)));
     let docked = |s: &Sim| s.economy.traders.get(ship).is_some_and(|t| t.dock.is_some_and(|d| d.phase.is_some()));
     crate::snapshot::hand_over::Scene { what: "trade", units: &[ship, home, away], state: &docked, ticks: [1800, 60], after: 3 }.hand_over(sim);
+}
+
+/// A Roots match keeps the key of the goods a freighter took aboard, over a save.
+#[test]
+fn the_goods_aboard_keep_their_key_for_scripts() {
+    let (mut sim, db, home, away) = game_with(sta_content::Profile::Fo4);
+    let ship = spawn(&mut sim, "merchant", HOME, 10);
+    assert!(command(&mut sim, ship, TradeAction::Auto(home)));
+    assert!(command(&mut sim, ship, TradeAction::Auto(away)));
+    until(&mut sim, |sim| hold(sim, ship).is_some_and(|h| h.amount > Fixed::ZERO));
+    assert_eq!(sim.view().mission_objects.script.goods(ship), Some("goods"));
+    let back = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    assert_eq!(back.digest(), sim.digest());
+    assert_eq!(back.economy.hauled_rows(), sim.economy.hauled_rows());
 }

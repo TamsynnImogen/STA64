@@ -275,7 +275,7 @@ fn multi_craft_move_warp_enters_warp_together_and_travels_together() {
 
     sim.step(&[order(
         0,
-        Order::MoveWarp { units: members.to_vec(), to: v(0, 12000), queue: false },
+        Order::MoveWarp { units: members.to_vec(), to: v(0, 12000), queue: false, mode: None },
     )]);
     assert_eq!(sim.group_of(leader).unwrap().leader, leader);
 

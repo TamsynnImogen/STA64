@@ -1,0 +1,5 @@
+file = ".aip"
+entry = "the_build_list.units_to_build"
+status = "partial"
+note = "How many a row asks for. Armada II family: in the original on top of the earlier rows of the same class; STA64 does so for stations and freighters, for other ships only the first row of a class counts. Armada I: not read."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

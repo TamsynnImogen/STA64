@@ -60,6 +60,17 @@ impl Launcher {
             local,
         })
     }
+    fn select_bundled(&self) -> Result<()> {
+        if !self.local.as_ref().is_some_and(|path| path.is_file()) {
+            return Err("The bundled engine is no longer available.".into());
+        }
+        match fs::remove_file(self.root.join("active")) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     fn engine(&self) -> Option<(String, PathBuf)> {
         if let Ok(v) = fs::read_to_string(self.root.join("active"))
             && let Some(path) = releases::managed(&self.root, &v)

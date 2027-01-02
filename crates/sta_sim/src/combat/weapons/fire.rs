@@ -88,6 +88,8 @@ impl Weapons {
         self.cannon_cycles.retain(|&(id, _), _| units.contains(id));
         self.shift_nodes.retain(|&(id, _), _| units.contains(id));
 
+        self.fire_pulse_shots(tick, units, db, teams, shields, subsystems, &upgrades, specials, rng, events, &mut impact_rules);
+
         self.pd
             .step(tick, units, db, teams, &mut self.shots, specials, subsystems, &mut self.ammunition, &mut self.cannon_cycles, bounds, rng, events);
 
@@ -183,6 +185,10 @@ impl Weapons {
                 lasting.push(b);
                 continue;
             }
+            // A bio pulse's beam that only shows ends without a hit.
+            if db.weapon(b.weapon).is_some_and(|w| w.bio_pulse_shot && !super::effect_objects::ordnance_acts(w)) {
+                continue;
+            }
             let (start, end) = b.endpoints(s, t);
             let damage = if let Some(location) = b.a1_aim.and_then(|aim| aim.location) {
                 impact_rules.push((events.len(), ImpactRule::A1Beam(location)));
@@ -249,7 +255,8 @@ impl Weapons {
                         damage_factor: Fixed::ONE, enhancer: Fixed::ONE, chant: None };
                     for t in targets.into_iter().filter_map(|t| units.get(t)) {
                         // An object whose model names no node fires from its centre.
-                        let muzzle = super::fire_node::choose(db, def, i, u, t, planets(), None).unwrap_or(super::fire_node::Muzzle::Centre);
+                        let asks = super::fire_node::Asks { planets: planets(), skip: None, range: w.range };
+                        let muzzle = super::fire_node::choose(db, def, i, u, t, asks).unwrap_or(super::fire_node::Muzzle::Centre);
                         self.launch_if_it_acts(&launch, t, muzzle, specials, rng, events, &mut impact_rules);
                     }
                 }
@@ -276,6 +283,7 @@ impl Weapons {
                 .ok().map(|i| self.attack_points[i].1);
             let opportunity = match alerts.opportunity(u.id, tick, returns_fire_only) {
                 _ if self.quiet.binary_search(&u.id).is_ok() => Opportunity::No,
+                _ if specials.fights_on_orders_only(db, u.id) => Opportunity::No,
                 Opportunity::Any if returns_fire_only && u.flags.contains(UnitFlags::CLOAKED) => Opportunity::Attackers,
                 other => other,
             };
@@ -297,7 +305,7 @@ impl Weapons {
                         && !t.flags.contains(UnitFlags::DYING)
                         && !self.screened(u.id, t.id)
                         && (!t.flags.contains(UnitFlags::CLOAKED) || teams.confirmed_ally(t.owner, u.owner))
-                        && crate::movement::approach::attack_range(db, def).is_some_and(|r| flat(u.pos, t.pos).1 <= r)
+                        && guns_reach(db, u, t)
                         && (self.attack.get(u.id) == Some(&t.id)
                             || self.guard_target(u.id) == Some(t.id)
                             || opportunity == Opportunity::Any
@@ -311,7 +319,7 @@ impl Weapons {
             let mut scored = None;
             let extra: Vec<_> = specials.fleet_extra_weapons(u.id, tick).collect();
             let weapons = def.hardpoints.iter().map(|hp| (hp.weapon.key, hp.arc))
-                .chain(extra.into_iter().take(256usize.saturating_sub(def.hardpoints.len())).map(|weapon| (weapon, None)));
+                .chain(extra.into_iter().take(256usize.saturating_sub(def.hardpoints.len())).map(|weapon| (weapon, db.weapon(weapon).and_then(|w| w.arc))));
             for (i, (key, hardpoint_arc)) in weapons.enumerate() {
                 let temporary = i >= def.hardpoints.len();
                 let turret = def.turret_mounts.iter().find(|mount| usize::from(mount.slot) == i);
@@ -403,7 +411,14 @@ impl Weapons {
                 // The node a shot at `t` leaves from; `None`: no usable node, no shot (`fire_node`).
                 // `validTargets` is part of the same test.
                 let fires_from = |t: &Entity| super::hit_roll::valid_target(db, w, t)
-                    .then(|| super::fire_node::choose(db, def, i, u, t, planets(), skip)).flatten();
+                    .then(|| super::fire_node::choose(db, def, i, u, t, super::fire_node::Asks { planets: planets(), skip, range: w.range * range_factor })).flatten();
+                let a1_area = w.a1_area_cannon.filter(|_| super::a1_area_cannon::area_cannons_search_the_grid(db.profile()));
+                // Armada I asks the nodes for the reach, except of an area cannon: it goes off at a target its unit
+                // reaches and asks them for each target it finds.
+                let nodes_reach = super::fire_node::nodes_ask_the_reach(db, def);
+                let reaches = |t: &Entity, range| nodes_reach && a1_area.is_none() || in_fire_reach(db, u, t, range);
+                let hits = |t: &Entity| reaches(t, w.range * range_factor)
+                    && if a1_area.is_some() { super::hit_roll::valid_target(db, w, t) } else { fires_from(t).is_some() };
                 let masked = db.weapon_features(w).weapon_target_masks.then_some(w);
                 let trigger = opportunity != Opportunity::No || self.ordered_target(u.id, opportunity).is_some() || self.guard_target(u.id).is_some();
                 let rogue = specials.rogue(u.id, tick);
@@ -431,18 +446,34 @@ impl Weapons {
                 } else if rogue {
                     self.attack_of(u.id).and_then(|id| units.get(id)).filter(|target|
                         target.hull[0] > Fixed::ZERO && !self.screened(u.id, target.id)
-                            && in_fire_reach(db, u, target, w.range)
+                            && reaches(target, w.range)
                             && arc.allows(u, target.pos))
                 } else if trigger {
                     let primary_only = arc.custom.is_some() && w.cannon_targets.is_some_and(|rule| rule.primary);
-                    self.pick(db, u, w.range * range_factor, arc, &|t| fires_from(t).is_some(), &mut lists, seen, derelicts, (opportunity, alerts), masked, primary_only, &mut scored)
+                    self.pick(db, u, w.range * range_factor, arc, &hits, &mut lists, seen, derelicts, (opportunity, alerts), masked, primary_only, &mut scored)
                 } else {
                     None
+                };
+                // The target the unit sets its weapons on, in reach of this one or not (the trigger of the originals is
+                // the craft's; read from the executable, static).
+                let set_on = (w.shot_bank.is_some() || w.force_audio_visual).then(|| target.map(|t| t.id).or_else(|| {
+                    self.ordered_target(u.id, opportunity).filter(|&id| trigger && units.get(id).is_some_and(|t| guns_reach(db, u, t)))
+                        .or_else(|| scored.and_then(|(_, best)| best)).or_else(|| alerts.aim_of(u.id))
+                })).flatten();
+                // Asked before anything silences the weapon. Not for a granted weapon, which has no mount.
+                let spaced = match w.shot_bank.filter(|_| !temporary) {
+                    Some(bank) => {
+                        let whole_seconds = rules::a_bank_counts_whole_seconds(db.profile());
+                        // The team's upgrade counts where the cut is made, never the crew (read from the executables, static).
+                        let delay = if whole_seconds && !w.ignore_shot_delay_effects { scaled(w.refire, upgrades.multiplier(u.owner, Effect::WeaponReload)) } else { w.refire };
+                        self.keep_bank(tick, u.id, def.hardpoints.len(), i, set_on, &|id| units.contains(id), bank.cap(delay, whole_seconds))
+                    }
+                    None => true,
                 };
                 if let Some(mount) = turret && !self.aim_turret(u, mount, target) {
                     continue;
                 }
-                if cooling {
+                if cooling || !spaced {
                     continue;
                 }
                 // Short of the shot's special energy the mount stays silent and its order stands, before any search
@@ -451,7 +482,6 @@ impl Weapons {
                 if shot_energy > Fixed::ZERO && specials.energy_left(u.id, def) < shot_energy {
                     continue;
                 }
-                let a1_area = w.a1_area_cannon.filter(|_| super::a1_area_cannon::area_cannons_search_the_grid(db.profile()));
                 let spread = if let Some(rule) = a1_area {
                     if target.is_none() && !area_hazard {
                         continue;
@@ -482,15 +512,23 @@ impl Weapons {
                 let impact = if artillery {
                     point_aim.or_else(|| first.map(|(target, _)| target.pos)).filter(|&at| {
                         (teams.players.is_empty() || sight.covers(u.owner, at))
-                            && flat(u.pos, at).1 <= w.range * range_factor
+                            && (nodes_reach || flat(u.pos, at).1 <= w.range * range_factor)
                             && if point_aim.is_some() { arc.allows_point(u, at) } else { arc.allows(u, at) }
-                    })
+                    }).and_then(|at| Some((at, super::fire_node::choose_for_point(db, def, i, u, at, w.range * range_factor)?)))
                 } else {
                     None
                 };
                 // `alwaysDeductValues`: a volley that finds nobody still pays its energy and reloads. The weapon goes
                 // off only with a target in hand, as an idle ship does not trigger it (the key read from the hooks, static).
                 let empty_volley = cannon_search && w.always_deduct_values && target.is_some();
+                // `forceAudioVisual`: a fire cycle that makes no shot is heard and seen all the same, on every update, for
+                // nothing makes it reload. One whose own target no node can fire at is broken off in silence (read from the
+                // hooks, static).
+                if w.force_audio_visual && cannon_search && first.is_none()
+                    && if w.cannon_targets.is_some_and(|rule| rule.primary) { target.is_some() } else { set_on.is_some() }
+                {
+                    events.push(SimEvent::EmptyFireCycle { shooter: u.id, weapon: w.key });
+                }
                 if impact.is_none() && (artillery || first.is_none() && a1_area.is_none() && !empty_volley) {
                     continue;
                 }
@@ -507,14 +545,19 @@ impl Weapons {
                 let chant = specials.a2_chant(db, u.id, tick);
                 let launch = Launch { tick, db, units, teams, shields, subsystems, upgrades: &upgrades, u, def, w, i, turret, damage_factor, enhancer, chant };
                 self.start_reload(&launch, temporary, progress, specials, rng, events);
-                if let Some(at) = impact {
+                if a1_area.is_some() && first.is_none() && !area_hazard {
+                    // It has gone off with nobody in reach of its nodes: it is heard all the same.
+                    events.push(SimEvent::WeaponFireSound { shooter: u.id, weapon: w.key });
+                }
+                if let Some((at, muzzle)) = impact {
                     if self.ammunition.spend(u, def, w.ammunition_cost) {
                         let id = crate::specials::follows_artillery(db.profile()).then(|| {
                             self.next_shot += 1;
                             self.next_shot
                         });
-                        specials.launch_stock_artillery(tick, u, w, at, id);
+                        specials.launch_stock_artillery(tick, u, muzzle.at(u), w, at, id);
                         events.push(SimEvent::Fired { shooter: u.id, weapon: w.key, hardpoint: i as u8, target: Target::Point(at) });
+                        events.extend(SimEvent::node_of_a_shot_at_a_point(u.id, w.key, i as u8, muzzle.index()));
                     }
                     continue;
                 }
@@ -564,7 +607,45 @@ pub(super) struct Launch<'a> {
     pub chant: Option<sta_content::A2Effect>,
 }
 
+/// One of the two shots of a bio pulse ([`sta_content::bio_pulse`]), to fire in this tick's weapon step.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PulseShot {
+    pub shooter: EntityId,
+    pub target: EntityId,
+    pub weapon: ContentKey,
+    /// The mount of the shooter it leaves from.
+    pub mount: usize,
+}
+
 impl Weapons {
+    /// Fires `shot` in this tick's [`Weapons::step`]: nothing waits for the next tick.
+    pub(crate) fn queue_pulse_shot(&mut self, shot: PulseShot) {
+        self.pulse_shots.push(shot);
+    }
+
+    /// The beams `shooter` fired for a bio pulse end, without their hit.
+    pub(crate) fn end_pulse_beams(&mut self, db: &ContentDb, shooter: EntityId) {
+        self.beams.retain(|b| b.shooter != shooter || !db.weapon(b.weapon).is_some_and(|w| w.bio_pulse_shot));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fire_pulse_shots(&mut self, tick: u64, units: &Entities, db: &ContentDb, teams: crate::relations::Diplomacy<'_>, shields: &crate::nebula::NebulaShields,
+        subsystems: &Subsystems, upgrades: &ShipUpgrades, specials: &Specials, rng: &mut Rng, events: &mut Vec<SimEvent>,
+        impact_rules: &mut Vec<(usize, super::damage::ImpactRule)>)
+    {
+        for shot in std::mem::take(&mut self.pulse_shots) {
+            let (Some(u), Some(t), Some(w)) = (units.get(shot.shooter), units.get(shot.target), db.weapon(shot.weapon)) else { continue };
+            let Some(def) = db.unit(u.def) else { continue };
+            let planets = super::fire_node::Planets::of(db, units);
+            let asks = super::fire_node::Asks { planets: &planets, skip: None, range: w.range };
+            let muzzle = super::fire_node::choose(db, def, shot.mount, u, t, asks).unwrap_or(super::fire_node::Muzzle::Centre);
+            let launch = Launch { tick, db, units, teams, shields, subsystems, upgrades, u, def, w, i: shot.mount, turret: None,
+                damage_factor: Fixed::ONE, enhancer: Fixed::ONE, chant: None };
+            // Also one that does nothing flies, and a beam stands for its time.
+            self.launch(&launch, t, muzzle, specials, rng, events, impact_rules);
+        }
+    }
+
     /// The weapon of `volley` has gone off: it waits its `shotDelay`, or the next delay of its numbered cycle, by the
     /// crew's and the upgrades' factors. `progress`: its place in that cycle before.
     #[allow(clippy::too_many_arguments)]
@@ -603,7 +684,20 @@ impl Weapons {
         {
             reload = scaled(reload, Fixed::ONE / fire).max(1);
         }
-        let ready = tick.saturating_add(reload);
+        let from = match w.shot_bank.filter(|_| !granted) {
+            Some(bank) => {
+                // The interval runs on the owner's timed effect, as the reload does.
+                let gap = match chant {
+                    Some(sta_content::A2Effect::DeathChant { fire, .. }) if !w.ignore_shot_delay_effects && fire > Fixed::ZERO => {
+                        scaled(bank.interval, Fixed::ONE / fire)
+                    }
+                    _ => bank.interval,
+                };
+                self.spend_banked_shot(tick, u.id, i, gap)
+            }
+            None => tick,
+        };
+        let ready = from.saturating_add(reload);
         if let Some(cycle) = cannon {
             progress.reset_at = (cycle.ready_idle_reset > 0).then(|| ready.saturating_add(cycle.ready_idle_reset - 1));
         }
@@ -649,7 +743,8 @@ impl Weapons {
             }
         };
         for t in targets.into_iter().take(affordable).filter_map(|t| units.get(t)) {
-            let Some(muzzle) = super::fire_node::choose(db, def, i, u, t, planets(), None) else { continue };
+            let asks = super::fire_node::Asks { planets: planets(), skip: None, range };
+            let Some(muzzle) = super::fire_node::choose(db, def, i, u, t, asks) else { continue };
             if !self.ammunition.spend(u, def, w.ammunition_cost) { break; }
             self.launch_if_it_acts(volley, t, muzzle, specials, rng, events, impact_rules);
         }
@@ -691,6 +786,9 @@ impl Weapons {
         if w.ordnance_effect.as_ref().is_some_and(OrdnanceEffect::at_once) {
             if !super::hit_roll::special_rolls(db, w) || !misses(rng) {
                 self.landings.push(Landed::new(u, w, Landing::On(t.id)));
+            } else {
+                // The special's shot missed: nothing lands, and the drawing is told as for any other shot.
+                events.push(SimEvent::ShotMissed { shooter: u.id, weapon: w.key, hardpoint: i as u8, target: t.id });
             }
             return;
         }
@@ -705,10 +803,13 @@ impl Weapons {
         let shot_nodes = |aim: Option<u16>| (muzzle.index().is_some() || aim.is_some()).then_some(SimEvent::ShotNodes {
             shooter: u.id, weapon: w.key, hardpoint: i as u8, target: t.id, firing: muzzle.index(), aim,
         });
-        // An area launcher's update asks no hit roll, whatever ordnance it fires (read from the executables, static).
-        if !w.area_launcher && misses(rng) {
-            // A miss fires and does no damage: no shot is flown and no `Hit` is sent.
+        // An area launcher's update asks no hit roll, whatever ordnance it fires, nor does a bio pulse for its two shots
+        // (read from the executables, static).
+        if !w.area_launcher && !w.bio_pulse_shot && misses(rng) {
+            // A miss fires and does no damage: no shot is flown and no `Hit` is sent. The drawing is told, so the shot
+            // flies past its target and not into it.
             events.extend(shot_nodes(None));
+            events.push(SimEvent::ShotMissed { shooter: u.id, weapon: w.key, hardpoint: i as u8, target: t.id });
             return;
         }
         // `ShotDamage::UpgradedAtHit`: a craft's shot at a craft or station rolls its hit location
@@ -774,7 +875,8 @@ impl Weapons {
                 } else {
                     (damage, None)
                 };
-                (damage, super::a1_beam::BeamAim::new(u, def, i, t, victim_def, location))
+                let source = muzzle.index().and_then(|n| def.hit_hardpoints.firing_nodes(i, def.hardpoints.len()).get(usize::from(n)).copied());
+                (damage, super::a1_beam::BeamAim::new(u, i, source.unwrap_or(Vec3::ZERO), t, victim_def, location))
             } else {
                 (damage, None)
             };

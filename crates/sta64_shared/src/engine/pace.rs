@@ -33,8 +33,7 @@ impl MatchSpeed {
     /// The session setting this choice writes, `None` for the profile's default setting (no
     /// write). STA64's 1x stands for the default setting; "0.5x" writes half the default, rounded
     /// up and at least one, so it is only near half where the default is odd, and "2x" writes
-    /// twice it. Interim, an STA64 rule: the shell's own setting steps are not offered
-    /// (docs/todo/mission-gamespeed-shared.md).
+    /// twice it. Interim, an STA64 rule: the shell's own setting steps are not offered.
     pub fn setting(self, speed: sta_content::GameSpeed) -> Option<u16> {
         let default = speed.default_setting.clamp(1, i64::from(u16::MAX)) as u32;
         let setting = match self {

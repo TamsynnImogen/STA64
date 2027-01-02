@@ -51,8 +51,8 @@ fn target_hardpoints(db: &ContentDb, view: &sta_sim::WorldView, id: EntityId) ->
 }
 
 /// The node of `root` named `name`, if its model has it.
-fn find_node(root: Entity, name: &str, children: &Query<&Children>, names: &Query<&Name>) -> Option<Entity> {
-    children.iter_descendants(root).find(|e| names.get(*e).is_ok_and(|n| n.as_str().eq_ignore_ascii_case(name)))
+fn find_node(profile: sta_content::Profile, root: Entity, name: &str, children: &Query<&Children>, names: &Query<(&Name, Option<&crate::render::appearance::ModelNode>)>) -> Option<Entity> {
+    crate::render::named_node::find(Some(profile), root, name, children, names)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -63,7 +63,7 @@ fn sync(
     clock: Res<AnimClock>,
     ents: Option<Res<SimEntities>>,
     children: Query<&Children>,
-    names: Query<&Name>,
+    names: Query<(&Name, Option<&crate::render::appearance::ModelNode>)>,
     live: Query<(Entity, &OverrideFx)>,
 ) {
     let view = link.curr();
@@ -102,7 +102,7 @@ fn sync(
         let pick = super::impacts::rand(target, hit, 0, salt);
         let node = (!nodes.is_empty())
             .then(|| &nodes[((pick * nodes.len() as f32) as usize).min(nodes.len() - 1)])
-            .and_then(|name| find_node(root, name, &children, &names));
+            .and_then(|name| find_node(content.0.profile(), root, name, &children, &names));
         commands.spawn((
             Name::new("computer override visual"),
             crate::shared::match_markers::MatchEntity,

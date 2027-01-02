@@ -267,6 +267,9 @@ pub(super) fn capture(
 }
 
 /// The focus ring: an outline in the theme's `focus` colour on the focused widget.
+///
+/// A screen may be redrawn in the same frame, by a system that is not ordered against the kit: the
+/// widget seen here is then gone when the command is applied, and there is nothing left to paint.
 pub(super) fn paint_focus(
     focus: Res<KitFocus>,
     theme: Res<crate::ui::theme::Theme>,
@@ -280,10 +283,10 @@ pub(super) fn paint_focus(
         let want = focus.0 == Some(e);
         match (want, outline.is_some()) {
             (true, _) => {
-                commands.entity(e).insert(Outline::new(Val::Px(2.0), Val::Px(1.0), theme.focus));
+                commands.entity(e).try_insert(Outline::new(Val::Px(2.0), Val::Px(1.0), theme.focus));
             }
             (false, true) => {
-                commands.entity(e).remove::<Outline>();
+                commands.entity(e).try_remove::<Outline>();
             }
             _ => {}
         }

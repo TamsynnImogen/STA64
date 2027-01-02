@@ -53,6 +53,8 @@ fn orbit_builder_with(profile: Option<sta_content::Profile>, range: i32, movemen
     beam.refire = 45;
     // Each shot lives until the next, so the freighter mines every tick (`beam_window`).
     beam.duration = 45;
+    // What each shot moves in Armada I.
+    beam.damage = Fixed::from_int(15);
     let mut orbiter = base.units().find(|u| u.odf == "fx_miner").unwrap().clone();
     orbiter.odf = "fx_orbiter".into();
     orbiter.radius = Fixed::from_int(10);
@@ -513,8 +515,8 @@ fn a_miner_with_a_large_too_close_to_turn_still_circles_at_the_beams_range() {
     }
 }
 
-/// A miner with two mining beams of different range: its range follows the node's resource, as the
-/// renderer's beam does (`sta_content::weapon::mining_hardpoint`).
+/// A miner with two mining beams of different range: its range follows the resource it mines, as the
+/// renderer's beam does (`sta_content::weapon::mining_hardpoint`), also on a node whose own resource is another one.
 #[test]
 fn the_working_range_follows_the_weapon_the_resource_picks() {
     let b = orbit_builder(None, 100, None);
@@ -527,16 +529,27 @@ fn the_working_range_follows_the_weapon_the_resource_picks() {
         Hardpoint { weapon: DefRef::new("fx_minebeam"), node: "hp01".into(), arc: None },
         Hardpoint { weapon: DefRef::new("fx_minebeam_far"), node: "hp02".into(), arc: None },
     ];
-    let mut ore = base.units().find(|u| u.odf == "fx_moon").unwrap().clone();
-    ore.odf = "fx_ore_moon".into();
-    ore.resource = Some(2);
-    let db = b.weapon(far).unit(two).unit(ore).build().unwrap();
-    let (miner, moon, ore) = (db.key("fx_two_beams").unwrap(), db.key("fx_moon").unwrap(), db.key("fx_ore_moon").unwrap());
-    assert_eq!(mining_range(&db, miner, Some(moon)), Some(Fixed::from_int(100)));
-    assert_eq!(mining_range(&db, miner, Some(ore)), Some(Fixed::from_int(240)));
-    assert_eq!(mining_range(&db, miner, None), Some(Fixed::from_int(100)));
+    // It carries only metal, which the dilithium moon holds beside its own.
+    let n = Fixed::from_int;
+    two.holds = Some([n(0), n(0), n(900), n(0)]);
+    let mut shared = base.units().find(|u| u.odf == "fx_moon").unwrap().clone();
+    shared.odf = "fx_shared_moon".into();
+    shared.radius = n(40);
+    shared.node_income = Some(sta_content::NodeIncome { amounts: [Some(n(900)), None, Some(n(900)), None], ..Default::default() });
+    let db = b.weapon(far).unit(two).unit(shared).build().unwrap();
+    let miner = db.key("fx_two_beams").unwrap();
+    assert_eq!(mining_range(&db, miner, 0), Some(Fixed::from_int(100)));
+    assert_eq!(mining_range(&db, miner, 2), Some(Fixed::from_int(240)));
     let one = db.key("fx_orbiter").unwrap();
-    assert_eq!(mining_range(&db, one, Some(ore)), Some(Fixed::from_int(100)), "one beam serves every resource");
+    assert_eq!(mining_range(&db, one, 2), Some(Fixed::from_int(100)), "one beam serves every resource");
+
+    let mut sim = game_with_content(db);
+    let moon = spawn(&mut sim, "fx_shared_moon", NEUTRAL, v(0, 0));
+    let miner = spawn(&mut sim, "fx_two_beams", PlayerId(0), v(220, 0));
+    assert!(mine(&mut sim, 0, miner, moon));
+    sim.step(&[]);
+    let row = sim.economy.miners.get(miner).unwrap();
+    assert_eq!((row.res, row.phase), (2, Phase::Mining), "in reach of the metal beam, out of the dilithium one's");
 }
 
 #[test]
@@ -752,7 +765,9 @@ fn the_look_along_the_circle_misses_no_yard() {
         let from = v(RANGE, 0);
         spawn(&mut sim, "yard", PlayerId(0), ahead(from, range, degrees));
         let db = sim.content.clone().unwrap();
-        super::circle_blocked(&db, &sim.units, db.key("fx_orbiter").unwrap(), v(0, 0), Fixed::from_int(RANGE), from, v(-1200, 0))
+        let (solids, miner) = (sim.obstacles(), db.key("fx_orbiter").unwrap());
+        let covers = |p| crate::avoid::solid_covers(&db, &solids, miner, p, EntityId::NONE);
+        super::circle_blocked(&db, covers, miner, v(0, 0), Fixed::from_int(RANGE), from, v(-1200, 0))
     };
     for degrees in (10..=90).step_by(5) {
         assert!(blocked(25, RANGE, degrees), "a yard on the circle, {degrees} degrees ahead");
@@ -846,6 +861,137 @@ fn a_freighter_waiting_beside_a_yard_gets_its_turn() {
     assert!(starved.is_empty(), "{starved:?}");
 }
 
+/// A mining station stands between the dock side and a busy moon, close to the circle the freighters wait on. The one that
+/// leaves the dock flies round the station and onto the circle, wherever the station stands across its way, and mines as
+/// soon as the moon is free.
+#[test]
+fn a_freighter_waiting_behind_the_station_goes_round_it_onto_the_circle() {
+    let (moon_radius, body) = (200, 50);
+    let mut looped = Vec::new();
+    for profile in WAITING_PROFILES {
+        for aside in (-120..=120).step_by(30) {
+            let mut builder = sta_content::ContentDb::builder();
+            let base = orbit_builder(Some(profile), 500, Some(25)).build().unwrap();
+            builder = builder.profile(profile).features(base.features().clone());
+            for w in base.weapons() {
+                builder = builder.weapon(w.clone());
+            }
+            for mut u in base.units().cloned() {
+                match u.odf.as_str() {
+                    "fx_moon" => u.radius = Fixed::from_int(moon_radius),
+                    "fx_station" => u.radius = Fixed::from_int(110),
+                    // A hold that is not full before the test ends.
+                    "fx_orbiter" => (u.radius, u.max_dilithium) = (Fixed::from_int(body), Fixed::from_int(1_000_000)),
+                    _ => {}
+                }
+                builder = builder.unit(u);
+            }
+            let mut sim = orbit_content(builder);
+            let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(0, 0));
+            spawn(&mut sim, "fx_station", PlayerId(0), v(aside, 660));
+            let first = spawn(&mut sim, "fx_orbiter", PlayerId(0), v(0, -1500));
+            assert!(mine(&mut sim, 0, first, moon));
+            until(&mut sim, first, MinerPhase::Mining, 3000);
+            let waiter = spawn(&mut sim, "fx_orbiter", PlayerId(0), v(0, 900));
+            assert!(mine(&mut sim, 0, waiter, moon));
+            // Once round a quarter of the circle it is past the station.
+            let past = (0..1200).find(|_| {
+                sim.step(&[]);
+                let (_, angle) = flat(&sim, waiter, Vec3::ZERO);
+                (angle - std::f32::consts::FRAC_PI_2).abs() > 1.2
+            });
+            if past.is_none() {
+                looped.push((profile, aside));
+                continue;
+            }
+            assert!(sim.unit(first).is_some());
+            sim.retire(first);
+            let turn = (0..300).find(|_| sim.step(&[]).events.iter()
+                .any(|e| matches!(e, SimEvent::MinerPhase { id, phase: MinerPhase::Mining, .. } if *id == waiter)));
+            assert!(turn.is_some(), "{profile:?}, {aside}: its turn");
+        }
+    }
+    assert!(looped.is_empty(), "{looped:?}");
+}
+
+/// A freighter takes to the waiting circle at one distance and leaves it only a quarter farther out, so that going round
+/// something beyond that distance does not turn it back to the node.
+#[test]
+fn a_waiting_freighter_leaves_the_circle_farther_out_than_it_takes_to_it() {
+    for profile in WAITING_PROFILES {
+        let mut sim = orbit_content(orbit_builder(Some(profile), 500, None));
+        let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(0, 0));
+        let first = spawn(&mut sim, "fx_orbiter", PlayerId(0), v(0, -1500));
+        assert!(mine(&mut sim, 0, first, moon));
+        until(&mut sim, first, MinerPhase::Mining, 3000);
+        let waiter = spawn(&mut sim, "fx_orbiter", PlayerId(0), v(0, 2000));
+        assert!(mine(&mut sim, 0, waiter, moon));
+        let to_node = |sim: &Sim| sim.unit(waiter).unwrap().target.is_some_and(|to| to.x == Fixed::ZERO && to.z == Fixed::ZERO);
+        sim.step(&[]);
+        assert!(to_node(&sim), "{profile:?}: from afar it flies at the node");
+        assert!((0..3000).any(|_| { sim.step(&[]); !to_node(&sim) }), "{profile:?}: near the node it takes to the circle");
+        let near = flat(&sim, waiter, Vec3::ZERO).0;
+        let mut aims_at_node_from = |times: f32| {
+            sim.units.get_mut(waiter).unwrap().pos = v(0, (near * times) as i32);
+            sim.step(&[]);
+            to_node(&sim)
+        };
+        assert!(!aims_at_node_from(1.15), "{profile:?}: a little farther out it stays with the circle");
+        assert!(aims_at_node_from(1.35), "{profile:?}: far out it flies at the node again");
+        assert!(aims_at_node_from(1.15), "{profile:?}: and takes to the circle no sooner than before");
+    }
+}
+
+/// Rocks of the radius a station of radius `r` has for the flight, at `at`.
+fn rocks(at: Vec3, r: i32) -> sta_content::Region {
+    sta_content::Region {
+        kind: sta_content::RegionKind::AsteroidField, odf: "fx_rocks".into(),
+        shape: sta_content::RegionShape::Sphere { centre: at, radius: Fixed::from_int(r * 3 / 4) },
+    }
+}
+
+/// Rocks in place of the yard on the waiting circle change nothing for the freighter beside them.
+#[test]
+fn a_freighter_waiting_beside_rocks_gets_its_turn() {
+    let mut starved = Vec::new();
+    for profile in WAITING_PROFILES {
+        for from in (0..360).step_by(45) {
+            let (mut sim, moon, waiter) = waiter_beside_a_yard(profile, from);
+            let yard = sim.units.iter().find(|u| u.kind == EntityKind::Station).unwrap().id;
+            sim.retire(yard);
+            sim.regions.push(rocks(round_the_moon(240, from + 45), 110));
+            spawn(&mut sim, "fx_station", PlayerId(0), round_the_moon(650, from + 180));
+            let others = [100, 130, 230, 260].map(|a| spawn(&mut sim, "fx_orbiter", PlayerId(0), round_the_moon(300, from + a)));
+            for miner in others { assert!(mine(&mut sim, 0, miner, moon)); }
+            for _ in 0..300 { sim.step(&[]); }
+            assert!(mine(&mut sim, 0, waiter, moon));
+            let served = (0..6000).any(|_| sim.step(&[]).events.iter()
+                .any(|e| matches!(e, SimEvent::MinerPhase { id, phase: MinerPhase::Unloading, .. } if *id == waiter)));
+            if !served { starved.push((profile, from)); }
+        }
+    }
+    assert!(starved.is_empty(), "{starved:?}");
+}
+
+/// The look along the circle sees rocks and other planets, not the node itself.
+#[test]
+fn the_look_along_the_circle_sees_rocks_and_planets() {
+    let blocked = |place: fn(&mut Sim)| {
+        let mut planet = sta_content::UnitDef::new("other", "planet");
+        planet.radius = Fixed::from_int(60);
+        let mut sim = orbit_content(orbit_builder(Some(sta_content::Profile::Sta2Classic), RANGE, Some(25)).unit(planet));
+        let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(0, 0));
+        place(&mut sim);
+        let db = sim.content.clone().unwrap();
+        let (solids, miner) = (sim.obstacles(), db.key("fx_orbiter").unwrap());
+        let covers = |p| crate::avoid::solid_covers(&db, &solids, miner, p, moon);
+        super::circle_blocked(&db, covers, miner, v(0, 0), Fixed::from_int(RANGE), v(RANGE, 0), v(-1200, 0))
+    };
+    assert!(!blocked(|_| {}));
+    assert!(blocked(|sim| sim.regions.push(rocks(round_the_moon(RANGE, 45), 40))));
+    assert!(blocked(|sim| { spawn(sim, "other", NEUTRAL, round_the_moon(RANGE, 45)); }));
+}
+
 /// The freighter beside the yard waits where it can start to work, leaves the working place to the one that mines, and
 /// takes it over at once when that one leaves with a full hold.
 #[test]
@@ -870,7 +1016,7 @@ fn a_freighter_waiting_beside_a_yard_takes_over_only_when_the_place_is_free() {
             }
             assert_eq!(phase(&sim, miner), Phase::ToDock, "{what}: left because it is full");
             let db = sim.content.clone().unwrap();
-            let reach = super::work_distance(&db, db.key("fx_orbiter").unwrap(), db.key("fx_moon").unwrap());
+            let reach = super::work_distance(&db, db.key("fx_orbiter").unwrap(), db.key("fx_moon").unwrap(), 0);
             let at = super::dist(sim.unit(waiter).unwrap().pos, v(0, 0));
             assert!(at <= reach, "{what}: waits at {}, reach {}", at.to_f32(), reach.to_f32());
             sim.step(&[]);
@@ -1013,6 +1159,32 @@ fn trips_under_a_yard(profile: sta_content::Profile, (x, z): (i32, i32), yard: Y
 
 /// One game per way stations and flight models work.
 const GAMES: [sta_content::Profile; 3] = [sta_content::Profile::Sta1Classic, sta_content::Profile::Sta2Classic, sta_content::Profile::Fo4];
+
+/// A field over the place where the way into the berth starts, or across the way out of it, keeps no freighter there.
+#[test]
+fn freighters_unload_at_a_dock_beside_a_field() {
+    use sta_content::{Region, RegionKind, RegionShape};
+    let n = Fixed::from_int;
+    for profile in GAMES {
+        for at_the_exit in [false, true] {
+            let mut sim = orbit_content(line_builder(profile, PLAIN));
+            let port = spawn(&mut sim, "refinery", PlayerId(0), v(0, 0));
+            let db = Arc::clone(sim.content().unwrap());
+            let station = sim.units.get(port).unwrap();
+            let frame = super::dock::Berth::of(&db, station).corridor(&db, db.key("fx_orbiter").unwrap(), station).expect("a guided dock");
+            let (point, ahead) = if at_the_exit { (frame.exit, 100) } else { (frame.entry, -100) };
+            let centre = Vec3 { x: point.x + frame.heading.0 * n(ahead), y: Fixed::ZERO, z: point.z + frame.heading.1 * n(ahead) };
+            let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(1200, 0));
+            let miner = spawn(&mut sim, "fx_orbiter", PlayerId(0), v(1400, 0));
+            sim.regions = vec![Region { kind: RegionKind::AsteroidField, odf: String::new(), shape: RegionShape::Sphere { centre, radius: n(130) } }];
+            sim.step(&[Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(Order::Mine { units: vec![miner], node: moon }) }]);
+            let trips = (0..20_000).filter(|_| {
+                sim.step(&[]).events.iter().any(|e| matches!(e, SimEvent::MinerPhase { phase: MinerPhase::Unloading, .. }))
+            }).take(3).count();
+            assert_eq!(trips, 3, "{profile:?}, at the exit {at_the_exit}");
+        }
+    }
+}
 
 fn unload_under(yard: Yard, profiles: &[sta_content::Profile], sides: &[(i32, i32)]) {
     let mut stuck = Vec::new();

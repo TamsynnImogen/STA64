@@ -79,6 +79,8 @@ fn builder_game(hold: bool) -> Sim {
     rig.race = "fx".into();
     rig.movement = MoveStats::from_f32(140.0, 1.0, 1.0, 1.0, 0.2);
     rig.hull = Fixed::from_int(100);
+    // Its own sight of the enemy: the site it builds has none.
+    rig.sensor = Fixed::from_int(1200);
     rig.hardpoints = fake.unit(fake.key("fx_frigate").unwrap()).unwrap().hardpoints.clone();
     rig.hardpoints.iter_mut().for_each(|h| h.arc = None);
     let mut b = ContentDb::builder().profile(fake.profile()).features(features).unit(rig);

@@ -35,7 +35,8 @@
 //! - **End**: [`GIVE_UP`] (40 s) after the last replan with no progress the order
 //!   ends, with its target and queued legs cleared (as a Stop does) and
 //!   [`SimEvent::OrderAbandoned`] raised ([`SimEvent::OrderBlocked`] too
-//!   unless it already was). A craft the planner never measured ends after
+//!   unless it already was). A formation flies on its leader's order, so the
+//!   end of the leader's order is reported for every member. A craft the planner never measured ends after
 //!   both windows together.
 //!
 //! **Exemptions.** A craft that legitimately waits keeps its order: a tick it
@@ -66,13 +67,25 @@
 //! craft gets another order. When the way left jumps up, as when the enemy slips
 //! behind something, the watch starts over from there, [`JUMPS`] times at most, so that a craft
 //! on the longer way is not held to the old one and an enemy that keeps doing so still ends it.
-//! An attack on an ordered target goes on.
+//! An attack on an ordered target goes on. A repair ship on its way to a target at rest is watched like
+//! such an attack, ordered or not, and leaves that target out until it is in its beam's range, the target
+//! has moved farther than that, or another order.
+//!
+//! **What the player hears** ([`SimEvent::OrderFellShort`], STA64's own): only that an order is over
+//! and the craft well short of its goal ([`Sim::end_is_news`]). A hold that keeps the order says nothing, nor does a
+//! system that aims the craft again by itself (an attack, mining), however often its way point times out. A repair ship
+//! that gives its target up says so once, unless it had picked that target itself.
 //!
 //! **A building order** whose site the craft does not get to ends the same way: the station is given
 //! up, what was paid for it comes back, and the builder is free (STA64's own; how the originals end
 //! one was not read). It ends without that wait once the builder stands as near as it gets and the
 //! planner finds no way in ([`Sim::end_orders_out_of_reach`]).
 //! Once the craft builds, or turns into its station, it has no way to go.
+//!
+//! **A repair trip** is watched on the way to the yard like any move, and when it ends the ship leaves
+//! the yard's line. A ship at its place in the line, or on the dock motion, waits
+//! ([`Sim::waits_at_yard`]). One behind the first gets the help above, but its trip does not end before
+//! its turn: it may be the line that holds it up, and the first in line is always watched.
 //!
 //! Welding builders and held craft are not watched. Systems
 //! that re-aim a craft every tick (attack approach, mining) have their target
@@ -88,7 +101,9 @@
 //!
 //! The rows are bookkeeping that follows from the orders and positions, so
 //! they are in snapshots (a restored sim must time out on the same tick) but
-//! not in the digest: a divergence shows in positions long before.
+//! not in the digest: a divergence shows in positions long before. The enemies
+//! given up and the own picks are in it: they outlast what they were made from
+//! and decide later orders.
 //!
 //! Cost per tick: one row update per watched craft (a table lookup and a few
 //! compares); the way left of a planned craft is read from the cost field the
@@ -101,6 +116,10 @@ use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 use crate::group::formation_move::flat_dist_xz;
 use crate::world::{EntityKind, Table};
 use crate::{Sim, SimEvent, TICK_HZ};
+
+/// How far short of its goal a move must end to be told to the player (STA64's own interim choice, not measured): a
+/// click just inside a field or beside a station, or a place in a formation just missed, is not worth a word.
+const SHORT_OF_GOAL: Fixed = Fixed::from_int(300);
 
 /// Ticks with no progress before the route is planned again: 20 s.
 pub(crate) const REPLAN: u64 = 20 * TICK_HZ as u64;
@@ -201,6 +220,13 @@ pub(crate) struct Row {
     pub look: Look,
 }
 
+impl Row {
+    /// Whether the craft may plan another way: once, and again after headway of its own, [`REPLANS`] in all.
+    fn may_replan(&self) -> bool {
+        self.replans == 0 || self.replans < REPLANS && self.headway
+    }
+}
+
 /// A replan's keep-out: the one planned round and the centre of the craft's own.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct KeepOut {
@@ -209,7 +235,7 @@ struct KeepOut {
     own: Vec3,
 }
 
-/// An enemy a craft could not get at.
+/// An enemy a craft could not get at, or a repair ship's target.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct GivenUp {
     enemy: EntityId,
@@ -220,8 +246,8 @@ pub(crate) struct GivenUp {
 /// [`Watchdog::given_up`] as the snapshot stores it.
 pub(crate) type GivenUpRec = Vec<(EntityId, Vec<GivenUp>)>;
 
-/// The watch on a craft that closes in on `enemy` in an attack without a target or of its own. (The field order
-/// is the snapshot record's.)
+/// The watch on a craft that closes in on `enemy` in an attack without a target or of its own, or on a repair ship that
+/// goes to its target. (The field order is the snapshot record's.)
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Closing {
     enemy: EntityId,
@@ -233,15 +259,27 @@ pub(crate) struct Closing {
     jumps: u32,
 }
 
+/// An enemy an idle craft attacks of its own accord.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct OwnPick {
+    pub enemy: EntityId,
+    /// The order the engine gives the craft names the enemy (the one that hit it or an ally). Else that order is an
+    /// attack without a target, and the craft chose the enemy under it.
+    pub named: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Watchdog {
     rows: Table<Row>,
-    /// The attacks without a target, or on an own pick, that are closing in.
+    /// The attacks without a target, or on an own pick, and the repair ships that are closing in.
     closing: Table<Closing>,
-    /// The enemies each craft's attacks were ended on (no empty lists).
+    /// The enemies each craft's attacks were ended on, and the targets of repair ships (no empty lists).
+    /// Saved, and in the digest once any exists ([`Watchdog::hash_picks`]), unlike the rows: a list decides which
+    /// enemy an idle craft takes next, long after the orders and positions it was made from.
     given_up: Table<Vec<GivenUp>>,
-    /// The enemy an idle craft picked itself and attacks.
-    own_picks: Table<EntityId>,
+    /// The enemy an idle craft picked itself and attacks. Saved and in the digest with the lists above: it decides
+    /// whether the attack is watched and so ended ([`Sim::attack_is_watched`]), and whether its end is news.
+    own_picks: Table<OwnPick>,
     /// Some row holds a keep-out (kept in step with `rows`; not saved, rebuilt on load).
     keep_outs: bool,
 }
@@ -276,9 +314,19 @@ impl Watchdog {
         self.ordered(id);
     }
 
-    /// The idle craft `id` attacks `enemy` of its own accord (Armada II family).
-    pub(crate) fn picked(&mut self, id: EntityId, enemy: EntityId) {
-        self.own_picks.insert(id, enemy);
+    /// The idle craft `id` attacks `pick` of its own accord (Armada II family).
+    pub(crate) fn picked(&mut self, id: EntityId, pick: OwnPick) {
+        self.own_picks.insert(id, pick);
+    }
+
+    /// The craft that attack an enemy of their own choice, with it, ascending; not those whose order names the enemy.
+    pub(crate) fn free_picks(&self) -> impl Iterator<Item = (EntityId, EntityId)> + '_ {
+        self.own_picks.iter().filter(|(_, pick)| !pick.named).map(|(id, pick)| (id, pick.enemy))
+    }
+
+    /// Whether `id` attacks `enemy` of its own accord, and not by an order.
+    pub(crate) fn is_own_pick(&self, id: EntityId, enemy: EntityId) -> bool {
+        self.own_picks.get(id).is_some_and(|pick| pick.enemy == enemy)
     }
 
     /// Drop the given-up enemies `over` says so of.
@@ -305,6 +353,38 @@ impl Watchdog {
         self.given_up.get(id).is_some_and(|list| list.iter().any(|g| g.enemy == enemy))
     }
 
+    /// The given-up enemies and the own picks, for the digest; nothing while there are none, so other worlds hash
+    /// as before.
+    pub(crate) fn hash_picks(&self, h: &mut crate::world::Fnv) {
+        if !self.minds_orders() {
+            return;
+        }
+        h.str("watch-picks-v1");
+        h.u64(self.given_up.iter().count() as u64);
+        for (id, list) in self.given_up.iter() {
+            h.u64(u64::from(id.0));
+            h.u64(list.len() as u64);
+            for g in list {
+                h.u64(u64::from(g.enemy.0));
+                for part in [g.at.x, g.at.y, g.at.z] {
+                    h.fixed(part);
+                }
+            }
+        }
+        h.u64(self.own_picks.iter().count() as u64);
+        for (id, pick) in self.own_picks.iter() {
+            h.u64(u64::from(id.0));
+            h.u64(u64::from(pick.enemy.0));
+            h.u64(u64::from(pick.named));
+        }
+    }
+
+    /// For tests: `id` has given `enemy` up where it stood `at`.
+    #[cfg(test)]
+    pub(crate) fn give_up_for_test(&mut self, id: EntityId, enemy: EntityId, at: Vec3) {
+        self.given_up.insert(id, vec![GivenUp { enemy, at }]);
+    }
+
     /// Whether [`Self::ordered`] has anything to forget.
     pub(crate) fn minds_orders(&self) -> bool {
         !self.given_up.is_empty() || !self.own_picks.is_empty()
@@ -329,11 +409,11 @@ impl Watchdog {
         self.given_up.iter().map(|(id, list)| (id, list.clone())).collect()
     }
 
-    pub(crate) fn own_picks_rec(&self) -> Vec<(EntityId, EntityId)> {
-        self.own_picks.iter().map(|(id, enemy)| (id, *enemy)).collect()
+    pub(crate) fn own_picks_rec(&self) -> Vec<(EntityId, OwnPick)> {
+        self.own_picks.iter().map(|(id, pick)| (id, *pick)).collect()
     }
 
-    pub(crate) fn from_rec(rows: Vec<(EntityId, Row)>, closing: Vec<(EntityId, Closing)>, given_up: GivenUpRec, own_picks: Vec<(EntityId, EntityId)>) -> Option<Watchdog> {
+    pub(crate) fn from_rec(rows: Vec<(EntityId, Row)>, closing: Vec<(EntityId, Closing)>, given_up: GivenUpRec, own_picks: Vec<(EntityId, OwnPick)>) -> Option<Watchdog> {
         let keep_outs = rows.iter().any(|(_, r)| r.keep_out_radius > Fixed::ZERO);
         Some(Watchdog { rows: Table::from_rows(rows)?, closing: Table::from_rows(closing)?, given_up: Table::from_rows(given_up)?, own_picks: Table::from_rows(own_picks)?, keep_outs })
     }
@@ -514,8 +594,7 @@ impl Watchdog {
             r.since = tick;
             r.headway = true;
         }
-        let may = r.replans == 0 || (r.replans < REPLANS && r.headway);
-        may && tick.saturating_sub(r.since) >= REPLAN
+        r.may_replan() && tick.saturating_sub(r.since) >= REPLAN
     }
 
     fn replan(&mut self, id: EntityId, tick: u64, keep_out: Option<KeepOut>) {
@@ -580,9 +659,8 @@ impl Sim {
             // A group leader paced by a held member waits with it (its followers are watched
             // on their own, or follow it).
             || self.groups.of_entity(id).is_some_and(|g| g.leader == id && g.min_cruise_speed <= crate::speed_override::HELD_SPEED)
-            // A ship in a repair yard's line waits its turn; one on the dock motion is guided.
-            || self.repairs.yard_of(id).is_some()
-            || self.repairs.guided(id)
+            // A ship waits its turn at a repair yard, or is on the dock motion.
+            || self.waits_at_yard(id)
             // Engines held by a special, or in stasis.
             || self.specials.engines_held(id, self.clock)
     }
@@ -593,10 +671,91 @@ impl Sim {
             && self.content.as_deref().is_some_and(|db| crate::combat::rules::an_attack_outlives_its_target(db.profile()))
     }
 
+    /// Whether `id` flies a move alone: no attack, no scripted job but a warp move, no boarding, building or yard, and
+    /// no other system that aims it ([`Sim::is_aimed_by_a_system`]). Those set their goals themselves, and a goal of
+    /// theirs in a solid is no news to the player.
+    pub(crate) fn flies_a_move(&self, id: EntityId) -> bool {
+        matches!(self.scripted.job(id), None | Some(crate::orders::Job::Warp))
+            && self.weapons.attack_of(id).is_none()
+            && self.transports.target_of(id).is_none()
+            && !self.production.is_deploying(id)
+            && self.repairs.yard_of(id).is_none()
+            && !self.is_aimed_by_a_system(id)
+    }
+
+    /// Whether a system sets the goal of `id` again whenever it has none: mining, a trade route, a held special that
+    /// closes in, a ram, a repair ship on its way to its patient, a guided dock, recycling, a colony ship, a fighter
+    /// with a carrier.
+    fn is_aimed_by_a_system(&self, id: EntityId) -> bool {
+        self.economy.is_mining(id)
+            || self.economy.is_trading(id)
+            || self.scripted.a1_special_pending(id)
+            || self.specials.is_ramming(id)
+            || self.repairs.beam_of(id).is_some()
+            || self.repairs.guided(id)
+            || self.specials.fusion_guides(id)
+            || self.recycles.job_of(id).is_some()
+            || self.colonies.is_colonizing(id)
+            || self.colonies.is_landing(id)
+            || self.fleet_ops4.has_carrier(id)
+    }
+
+    /// Whether `id` follows another craft in a formation: its goal is a place that moves with the leader.
+    pub(crate) fn follows_in_formation(&self, id: EntityId) -> bool {
+        self.groups.of_entity(id).is_some_and(|g| g.mode == crate::command::MoveMode::Formation && g.leader != id)
+    }
+
+    /// Whether the player is to hear that the move of `id` to `goal` ends where it is now
+    /// ([`SimEvent::OrderFellShort`]): well short of it, and with no way point left to fly to.
+    pub(crate) fn move_fell_short(&self, id: EntityId, goal: Vec3) -> bool {
+        self.units.get(id).is_some_and(|u| flat_dist_xz(u.pos, goal) > SHORT_OF_GOAL)
+            && self.flies_a_move(id)
+            && !self.follows_in_formation(id)
+            && self.movement.course(id).is_none_or(|c| c.waypoints.is_empty())
+    }
+
+    /// Whether the player is to hear that the watch ends the order of `id` now ([`SimEvent::OrderFellShort`]): a
+    /// station that is not built, an attack without a target or an ordered repair that could not get at its target (not
+    /// one the craft began itself), a player's trip to a repair yard, or a move or patrol that ends well short of its
+    /// goal.
+    fn end_is_news(&self, id: EntityId) -> bool {
+        if self.production.is_deploying(id) {
+            return true;
+        }
+        if let Some(c) = self.watchdog.closing.get(id) {
+            if self.repairs.beam_of(id) == Some(c.enemy) {
+                return !self.repairs.beams_by_itself(id);
+            }
+            return self.watchdog.own_picks.get(id).map(|pick| pick.enemy) != Some(c.enemy);
+        }
+        // A trip to a yard that did not get there: a player's ship goes there by order only, a computer seat's of its
+        // own accord too, and nobody is told of those.
+        if self.repairs.yard_of(id).is_some() {
+            return self.units.get(id).is_some_and(|u| !self.a2_computer_seat(u.owner));
+        }
+        let patrols = matches!(self.scripted.job(id), Some(crate::orders::Job::Patrol { .. })) && self.weapons.attack_of(id).is_none();
+        let Some(u) = self.units.get(id).filter(|_| patrols || self.flies_a_move(id)) else { return false };
+        let goal = u.target.or_else(|| self.watchdog.row(id).map(|r| r.target));
+        goal.is_some_and(|goal| distance(u.pos, goal) > SHORT_OF_GOAL)
+    }
+
     /// Whether `id`'s attack ends when it cannot get at its enemy: one without a target, or on its own pick.
     pub(crate) fn attack_is_watched(&self, id: EntityId) -> bool {
-        self.attacks_without_a_target(id)
-            || self.watchdog.own_picks.get(id).is_some_and(|enemy| self.weapons.attack_of(id) == Some(*enemy))
+        self.attacks_without_a_target(id) || self.own_pick(id).is_some()
+    }
+
+    /// The enemy `id` picked itself, while it attacks that one.
+    pub(crate) fn own_pick(&self, id: EntityId) -> Option<OwnPick> {
+        self.watchdog.own_picks.get(id).copied().filter(|pick| self.weapons.attack_of(id) == Some(pick.enemy))
+    }
+
+    /// Whether the order `id` attacks on names its enemy, as an attack order at a target does. Else the craft chose
+    /// the enemy itself: under an attack without a target, a search and destroy, or most of what it takes up while idle.
+    pub(crate) fn attacks_a_named_enemy(&self, id: EntityId) -> bool {
+        self.weapons.attack_of(id).is_some()
+            && !self.attacks_without_a_target(id)
+            && !matches!(self.scripted.job(id), Some(crate::orders::Job::SearchAndDestroy))
+            && self.own_pick(id).is_none_or(|pick| pick.named)
     }
 
     /// Whether `id` follows a formation leader that has arrived or lost its order.
@@ -646,7 +805,7 @@ impl Sim {
     /// no more, are in reach of the craft's guns, have moved farther than those reach or just hit it.
     fn review_picks(&mut self) {
         let dropped: Vec<EntityId> = self.watchdog.own_picks.iter()
-            .filter(|&(id, enemy)| self.weapons.attack_of(id) != Some(*enemy)).map(|(id, _)| id).collect();
+            .filter(|&(id, pick)| self.weapons.attack_of(id) != Some(pick.enemy)).map(|(id, _)| id).collect();
         for id in dropped {
             self.watchdog.own_picks.remove(id);
         }
@@ -658,10 +817,13 @@ impl Sim {
             let (Some(u), Some(t)) = (units.get(id), units.get(g.enemy)) else { return true };
             let owner = perception.get(t.id).copied().unwrap_or(t.owner);
             if t.hull[1] <= Fixed::ZERO || t.flags.contains(crate::view::UnitFlags::DYING)
-                || !dip.units_enemy(crate::relations::Side::of(u, u.owner), crate::relations::Side::of(t, owner))
                 || engagement.hit_of(id).is_some_and(|(_, by)| by == t.id)
             {
                 return true;
+            }
+            if !dip.units_enemy(crate::relations::Side::of(u, u.owner), crate::relations::Side::of(t, owner)) {
+                let beam = db.unit(u.def).and_then(|def| crate::repair::ship::beam_range(db, def));
+                return beam.is_none_or(|range| distance(g.at, t.pos) > range || crate::avoid::surface_gap(db, u, t) < range);
             }
             let Some(range) = db.unit(u.def).and_then(|def| crate::movement::approach::attack_range(db, def)) else { return false };
             distance(g.at, t.pos) > range
@@ -684,7 +846,9 @@ impl Sim {
             let order = u.target.or_else(site).filter(|_| watched);
             let stopped = u.target.is_none();
             let excused = self.excused_from_watch(id);
-            if self.watchdog.closing.get(id).is_some_and(|c| !self.attack_is_watched(id) || self.weapons.attack_of(id) != Some(c.enemy)) {
+            if self.watchdog.closing.get(id).is_some_and(|c| {
+                self.repairs.beam_of(id) != Some(c.enemy) && !(self.attack_is_watched(id) && self.weapons.attack_of(id) == Some(c.enemy))
+            }) {
                 self.watchdog.closing.remove(id);
             }
             if excused || !watched {
@@ -702,15 +866,20 @@ impl Sim {
             if self.follows_idle_leader(id) {
                 self.watchdog.follow_slot(id, target);
             }
+            let behind = self.behind_in_line(id);
             let row = match self.watchdog.rows.get_mut(id) {
                 Some(r) if r.target == target => r,
                 old => {
-                    let look = old.filter(|r| same_goal(r.target, target)).map_or(Look::default(), |r| r.look);
-                    let fresh = Row { target, best: UNSET, since: tick, reported: false, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: tick, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look };
+                    // A goal that moves a little every tick, as a formation slot does, is the same order still.
+                    let (look, reported) = old.filter(|r| same_goal(r.target, target)).map_or((Look::default(), false), |r| (r.look, r.reported));
+                    let fresh = Row { target, best: UNSET, since: tick, reported, keep_out: Vec3::ZERO, replanned: 0, keep_out_radius: Fixed::ZERO, born: tick, replans: 0, own_keep_out: Vec3::ZERO, headway: false, look };
                     self.watchdog.rows.insert(id, fresh);
                     continue;
                 }
             };
+            if behind && (!row.may_replan() || tick.saturating_sub(row.since) > REPLAN) {
+                row.since = tick;
+            }
             let idle = tick.saturating_sub(row.since);
             if (row.replanned != 0 && idle >= GIVE_UP) || idle >= REPLAN + GIVE_UP {
                 ended.push((id, row.reported));
@@ -741,12 +910,20 @@ impl Sim {
 
     /// End the order of `id`; `reported`: whether [`SimEvent::OrderBlocked`] was raised for it.
     fn end_order(&mut self, id: EntityId, reported: bool) {
+        let news = self.end_is_news(id);
+        // The members of a formation this craft leads fly on its order.
+        let led: Vec<EntityId> = self.groups.of_entity(id)
+            .filter(|g| g.mode == crate::command::MoveMode::Formation && g.leader == id)
+            .map(|g| g.members.iter().map(|m| m.entity).filter(|&m| m != id).collect()).unwrap_or_default();
         // A watched attack that cannot get at its enemy is over.
         let given_up = self.watchdog.closing.get(id).map(|c| c.enemy);
         let mut before = self.watchdog.given_up.remove(id).unwrap_or_default();
         // Only the way point timed out: the attack goes on, and stays the craft's own.
         let own_pick = self.watchdog.own_picks.remove(id).filter(|_| given_up.is_none());
         if given_up.is_some() {
+            if self.repairs.beam_of(id) == given_up {
+                self.repairs.end(id);
+            }
             self.weapons.stop_attack(&self.units, PlayerId::SCRIPT, &[id]);
             self.scripted.remove(id);
             self.approach_warp.end(id);
@@ -758,8 +935,8 @@ impl Sim {
         if !before.is_empty() {
             self.watchdog.given_up.insert(id, before);
         }
-        if let Some(enemy) = own_pick {
-            self.watchdog.own_picks.insert(id, enemy);
+        if let Some(pick) = own_pick {
+            self.watchdog.own_picks.insert(id, pick);
         }
         // A follower on its own way back to its slot (G6) would be given the same point
         // again next tick.
@@ -770,6 +947,7 @@ impl Sim {
         if let Some(db) = self.content.as_deref() {
             self.production.drop_deploy(db, &self.units, &mut self.economy, id);
         }
+        self.end_repair_trip(id);
         self.movement.clear_waypoints(id);
         // A patrol or warp move whose leg cannot be flown ends (the other
         // scripted orders pick a new destination).
@@ -777,12 +955,17 @@ impl Sim {
             self.scripted.remove(id);
             self.approach_warp.remove(id);
         }
+        self.rest_follower(id);
         if let Some(u) = self.units.get_mut(id) {
             u.target = None;
         }
         self.events.push(SimEvent::OrderAbandoned { id });
+        self.events.extend(led.into_iter().map(|id| SimEvent::OrderAbandoned { id }));
         if !reported {
             self.events.push(SimEvent::OrderBlocked { id });
+        }
+        if news {
+            self.events.push(SimEvent::OrderFellShort { id });
         }
     }
 

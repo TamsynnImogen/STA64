@@ -1223,6 +1223,32 @@ fn what_a_seat_reported_before_its_repair_does_not_stop_the_match_again() {
     assert_eq!(g.peers[1].as_ref().unwrap().resyncs().len(), 1, "one repair, not a second one");
 }
 
+/// A peer that is not diverged is told that a repair takes long once for every desync that is
+/// not repaired in time, not once for the whole match: the cue starts its game's own wait for a
+/// host that does not answer.
+#[test]
+fn a_repair_that_takes_long_is_reported_for_every_desync() {
+    let mut g = Game::loopback(3);
+    for round in 1..=2 {
+        g.run_to(round * 900);
+        desync_by_local_damage(&mut g, 1);
+        // Only the guests step, so the host does not answer and seat 2 waits for it.
+        let stopped = rounds_until(&mut g, &[1, 2], 200, |g| halted(g, 1) && halted(g, 2));
+        assert!(stopped, "desync {round}: the guests did not stop: {}", g.status());
+        let now = Instant::now();
+        let waiting = g.peers[2].as_mut().unwrap();
+        // The first step finds the peer waiting, at the latest; the second is past the wait.
+        waiting.step_at(now);
+        waiting.step_at(now + ResyncLimits::default().repair_wait + Duration::from_secs(1));
+        waiting.step_at(now + ResyncLimits::default().repair_wait + Duration::from_secs(2));
+        let told = events(&mut g, 2);
+        assert_eq!(told.iter().filter(|e| matches!(e, ResyncEvent::RepairOverdue)).count(), 1, "desync {round}: {told:?}");
+        repaired_and_plays_on(&mut g, 1, 60);
+        assert_eq!(g.peers[1].as_ref().unwrap().resyncs().len(), round as usize);
+        assert!(g.peers[2].as_ref().unwrap().resyncs().is_empty());
+    }
+}
+
 #[test]
 fn a_seat_over_its_resync_limit_goes_to_the_stall_dialog() {
     let mut g = Game::loopback(2);

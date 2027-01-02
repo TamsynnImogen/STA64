@@ -1,5 +1,5 @@
 //! AI-05: the skirmish AI does not attack an enemy derelict, nor (without the Armada II family planner)
-//! an enemy in its own colours. Fake content, authored scene.
+//! an enemy in its own colours, nor one that is still being built. Fake content, authored scene.
 
 use std::sync::Arc;
 
@@ -10,9 +10,19 @@ use sta_sim::{Sim, SimEvent, WorldSource};
 
 use crate::Registry;
 
+/// How the parked enemy stands there.
+#[derive(Clone, Copy, PartialEq)]
+enum Intruder {
+    Crewed,
+    /// No crew.
+    Derelict,
+    /// Half built, as the view shows a station under construction.
+    Unfinished,
+}
+
 /// Attack orders the AI aims at an enemy cruiser parked by its base over `minutes`; the
-/// cruiser is a derelict (no crew) when `derelict`, and shows `shown` as its owner.
-fn attacks_on_intruder(derelict: bool, shown: PlayerId, minutes: u64) -> usize {
+/// cruiser is as `state` says and shows `shown` as its owner.
+fn attacks_on_intruder(state: Intruder, shown: PlayerId, minutes: u64) -> usize {
     let seat = |id: u8, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
     let setup = GameSetup {
         seed: 5,
@@ -41,7 +51,7 @@ fn attacks_on_intruder(derelict: bool, shown: PlayerId, minutes: u64) -> usize {
     let home = setup.map.starts[0].pos;
     let at = Vec3 { x: home.x + Fixed::from_int(600), y: home.y, z: home.z };
     let intruder: EntityId = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), at, (Fixed::ZERO, Fixed::ONE)).unwrap();
-    if derelict {
+    if state == Intruder::Derelict {
         let u = sim.units.get_mut(intruder).unwrap();
         let max = u.crew.map_or(Fixed::from_int(100), |c| c[1]).max(Fixed::ONE);
         u.crew = Some([Fixed::ZERO, max]);
@@ -52,6 +62,9 @@ fn attacks_on_intruder(derelict: bool, shown: PlayerId, minutes: u64) -> usize {
         let mut view = (*sim.view()).clone();
         if view.unit(intruder).is_some() {
             view.perceived_owners = vec![(intruder, shown)];
+            if state == Intruder::Unfinished {
+                view.units.iter_mut().find(|u| u.id == intruder).unwrap().progress = Some(Fixed::ONE / Fixed::from_int(2));
+            }
         }
         let mut out = Vec::new();
         ctl.think(&view, &events, &mut out);
@@ -63,11 +76,12 @@ fn attacks_on_intruder(derelict: bool, shown: PlayerId, minutes: u64) -> usize {
 
 #[test]
 fn an_enemy_derelict_by_the_base_is_not_attacked_and_a_crewed_one_is() {
-    assert!(attacks_on_intruder(false, PlayerId(1), 6) > 0, "control: the AI attacks a crewed intruder");
-    assert_eq!(attacks_on_intruder(true, PlayerId(1), 6), 0, "no attack order on a derelict");
+    assert!(attacks_on_intruder(Intruder::Crewed, PlayerId(1), 6) > 0, "control: the AI attacks a crewed intruder");
+    assert_eq!(attacks_on_intruder(Intruder::Derelict, PlayerId(1), 6), 0, "no attack order on a derelict");
+    assert_eq!(attacks_on_intruder(Intruder::Unfinished, PlayerId(1), 6), 0, "nor on one still being built");
 }
 
 #[test]
 fn an_enemy_in_the_seats_own_colours_is_not_attacked() {
-    assert_eq!(attacks_on_intruder(false, PlayerId(0), 6), 0);
+    assert_eq!(attacks_on_intruder(Intruder::Crewed, PlayerId(0), 6), 0);
 }

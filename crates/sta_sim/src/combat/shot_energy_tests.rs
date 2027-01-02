@@ -214,3 +214,158 @@ fn a_resupply_weapon_pays_from_the_provider() {
         assert!(sim.view().ammunition.stores_for(fighter).unwrap()[2][0] > n(7), "{profile:?}: resupplied");
     }
 }
+
+// Banked shots (`saveFire`) and `forceAudioVisual`, on the same scene: a pool without energy keeps a ready gun
+// silent while it holds its target.
+
+const SECOND: u64 = TICK_HZ as u64;
+
+fn bank(w: &mut WeaponDef) {
+    w.refire = 2 * SECOND;
+    w.shot_bank = Some(sta_content::def::ShotBank { shots: 2, interval: SECOND / 2 });
+}
+
+/// A gun starved of energy for a while with its target held, then filled.
+fn starved(profile: Profile, edit: impl FnOnce(&mut WeaponDef)) -> Scene {
+    let mut s = scene(profile, 100, 0, 5, edit);
+    s.set_energy(0);
+    assert!(s.shots(crate::combat::weapons::START_HOLD_TICKS + 10 * SECOND).is_empty(), "{profile:?}: silent without energy");
+    s.set_energy(100);
+    s
+}
+
+fn gaps(shots: &[u64]) -> Vec<u64> {
+    shots.windows(2).map(|w| w[1] - w[0]).collect()
+}
+
+/// A held target fills the bank: `maxShots` shots beyond the ready one follow at `minimumShotInterval`, then the
+/// weapon is back at its `shotDelay`. Without the bank it never fires faster than its delay.
+#[test]
+fn a_held_target_banks_shots() {
+    for profile in FAMILY {
+        let gaps_of = |banked: bool| gaps(&starved(profile, |w| {
+            bank(w);
+            if !banked {
+                w.shot_bank = None;
+            }
+        }).shots(8 * SECOND));
+        let banked = gaps_of(true);
+        assert_eq!(banked[..2], [SECOND / 2, SECOND / 2], "{profile:?}: {banked:?}");
+        assert!(banked[2..].iter().all(|&gap| gap > SECOND / 2), "{profile:?}: the bank is spent, {banked:?}");
+        assert!(gaps_of(false).iter().all(|&gap| gap >= 2 * SECOND), "{profile:?}");
+    }
+}
+
+/// `minimumShotInterval` also spaces a gun whose `shotDelay` is shorter, and such a gun banks nothing below a
+/// whole second.
+#[test]
+fn the_interval_holds_back_a_quick_cannon() {
+    for profile in FAMILY {
+        let shots = scene(profile, 100, 0, 5, |w| w.shot_bank = Some(sta_content::def::ShotBank { shots: 3, interval: 2 * SECOND }))
+            .shots(12 * SECOND);
+        assert!(shots.len() > 1 && gaps(&shots).iter().all(|&gap| gap == 2 * SECOND), "{profile:?}: {shots:?}");
+    }
+}
+
+const EVERY: [Profile; 6] = [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native];
+
+/// A scene whose enemies all leave the gun's reach after the first shots, for `away` ticks.
+fn left_alone(profile: Profile, away: u64, edit: impl FnOnce(&mut WeaponDef)) -> Scene {
+    let mut s = scene(profile, 100, 0, 0, edit);
+    assert!(!s.shots(crate::combat::weapons::START_HOLD_TICKS + 4 * SECOND).is_empty(), "{profile:?}: it fires at first");
+    s.shift_enemies(5000);
+    assert!(s.shots(away).is_empty(), "{profile:?}: out of reach");
+    s
+}
+
+impl Scene {
+    fn shift_enemies(&mut self, by: i32) {
+        let ids: Vec<_> = self.sim.units.iter().filter(|u| u.owner == PlayerId(1)).map(|u| u.id).collect();
+        for id in ids {
+            let unit = self.sim.units.get_mut(id).unwrap();
+            unit.pos.x = unit.pos.x + n(by);
+        }
+    }
+}
+
+/// The last target out of reach still fills the bank, in every game.
+#[test]
+fn a_target_out_of_reach_still_fills_the_bank() {
+    for profile in EVERY {
+        let mut s = left_alone(profile, 10 * SECOND, bank);
+        s.shift_enemies(-5000);
+        let burst = gaps(&s.shots(6 * SECOND));
+        assert_eq!(burst[..2], [SECOND / 2, SECOND / 2], "{profile:?}: {burst:?}");
+        assert!(burst[2] > SECOND / 2, "{profile:?}: {burst:?}");
+    }
+}
+
+/// Once the target is gone and no other is there, the bank is gone too.
+#[test]
+fn a_bank_ends_with_its_target() {
+    for profile in EVERY {
+        let mut s = left_alone(profile, 10 * SECOND, bank);
+        let ids: Vec<_> = s.sim.units.iter().filter(|u| u.owner == PlayerId(1)).map(|u| u.id).collect();
+        for &id in &ids {
+            assert!(s.sim.despawn(id, None));
+        }
+        assert!(s.shots(SECOND).is_empty(), "{profile:?}: nobody there");
+        let key = s.db.key("fx_victim").unwrap();
+        s.sim.spawn_def(key, PlayerId(1), Vec3 { x: n(2000), y: Fixed::ZERO, z: n(2150) }, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let shots = s.shots(8 * SECOND);
+        // The timer stood at the tick before, and the first shot counts from there.
+        assert!(shots.len() > 1 && gaps(&shots).iter().all(|&gap| gap >= 2 * SECOND - 1), "{profile:?}: {shots:?}");
+    }
+}
+
+/// The Armada II family cuts the delay to whole seconds for the depth of the bank, Armada I does not.
+#[test]
+fn only_the_armada_2_family_banks_whole_seconds() {
+    for profile in EVERY {
+        let mut s = left_alone(profile, 10 * SECOND, |w| {
+            w.refire = SECOND * 3 / 2;
+            w.shot_bank = Some(sta_content::def::ShotBank { shots: 1, interval: SECOND / 10 });
+        });
+        s.shift_enemies(-5000);
+        let gap = gaps(&s.shots(4 * SECOND))[0];
+        let expected = if FAMILY.contains(&profile) { SECOND / 2..=SECOND / 2 + 3 } else { SECOND / 10..=SECOND / 10 };
+        assert!(expected.contains(&gap), "{profile:?}: {gap}");
+    }
+}
+
+/// A save in the middle of a burst goes on as the match it was taken from.
+#[test]
+fn a_saved_burst_goes_on() {
+    for profile in FAMILY {
+        let mut s = starved(profile, bank);
+        assert_eq!(s.shots(5).len(), 1, "{profile:?}");
+        let mut loaded = Sim::from_snapshot(&s.sim.snapshot(), Some(s.db.clone())).unwrap();
+        assert_eq!(loaded.digest(), s.sim.digest(), "{profile:?}");
+        for _ in 0..4 * SECOND {
+            loaded.step(&[]);
+            s.sim.step(&[]);
+            assert_eq!(loaded.digest(), s.sim.digest(), "{profile:?}");
+        }
+    }
+}
+
+/// `forceAudioVisual`: a volley that finds nobody is still heard and seen, and pays nothing by that.
+#[test]
+fn a_forced_empty_volley_is_heard_and_costs_nothing() {
+    for profile in HOOKS {
+        for force in [true, false] {
+            let mut s = scene(profile, 20, 0, 5, |w| (w.cannon_targets, w.force_audio_visual) = (spread(5), force));
+            let mut empty = 0;
+            for _ in 0..600 {
+                empty += s.sim.step(&[]).events.iter().filter(|e| matches!(e, SimEvent::EmptyFireCycle { shooter, .. } if *shooter == s.ship)).count();
+            }
+            assert_eq!(empty > 0, force, "{profile:?}: {empty}");
+            // Nothing makes it reload, so it goes on with every update.
+            for _ in 0..SECOND {
+                let heard = s.sim.step(&[]).events.iter().filter(|e| matches!(e, SimEvent::EmptyFireCycle { .. })).count();
+                assert_eq!(heard, usize::from(force), "{profile:?}");
+            }
+            assert_eq!(s.energy(), n(20), "{profile:?} {force}");
+        }
+    }
+}

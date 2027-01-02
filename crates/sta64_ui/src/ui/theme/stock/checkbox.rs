@@ -27,7 +27,7 @@ pub(super) struct CheckMark;
 pub(super) struct CheckCaption;
 
 /// A check box with its caption to the right.
-pub fn checkbox(theme: &Theme, caption: &str, on: bool) -> impl Bundle {
+pub fn checkbox<'a>(theme: &'a Theme, caption: &str, on: bool) -> impl Bundle + use<'a> {
     let side = (theme.row_h * 0.7).round();
     (
         Checkbox { on },
@@ -56,7 +56,7 @@ pub fn checkbox(theme: &Theme, caption: &str, on: bool) -> impl Bundle {
                     BackgroundColor(if on { theme.accent } else { Color::NONE }),
                 )],
             ),
-            (CheckCaption, kit_text(theme, caption, theme.text_size, theme.text)),
+            (CheckCaption, kit_text(theme, caption.to_owned(), theme.text_size, theme.text)),
         ],
     )
 }

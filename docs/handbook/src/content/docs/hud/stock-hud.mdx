@@ -6,13 +6,16 @@ sidebar:
   order: 2
 sources:
   - crates/sta64_ui/src/ui/hud/stock/range_rings.rs
+  - crates/sta64_ui/src/ui/hud/stock/avatar_box.rs
   - crates/sta64_ui/src/ui/hud/stock/window.rs
   - crates/sta64_render/src/render/action_camera/a2.rs
+  - crates/sta64_render/src/render/shot_director.rs
   - crates/sta64_ui/src/ui/hud/stock/shield_ring.rs
   - crates/sta64_render/src/render/overlays/readout.rs
   - crates/sta64_render/src/render/overlays/marker.rs
   - crates/sta64_render/src/render/overlays/extras.rs
   - crates/sta64_render/src/render/overlays/systems.rs
+  - crates/sta64_render/src/render/overlays/rank.rs
   - crates/sta_content/src/gui_cfg.rs
   - crates/sta64_ui/src/ui/hud/stock/layout.rs
   - crates/sta64_render/src/render/gui_sprites.rs
@@ -21,6 +24,8 @@ sources:
   - crates/sta64_ui/src/ui/cursor.rs
   - crates/sta64_ui/src/ui/hud/stock/commands.rs
   - crates/sta64_ui/src/ui/hud/button_border.rs
+  - crates/sta64_ui/src/ui/radar.rs
+  - crates/sta64_ui/src/ui/radar_repair.rs
   - crates/sta64_ui/src/ui/hud/button_face.rs
   - crates/sta64_ui/src/ui/hud/recharge_fill.rs
   - crates/sta64_ui/src/ui/hud/stock/buttons.rs
@@ -88,7 +93,6 @@ The local player's race ODF selects both files, independently:
 ```ini title="race ODF"
 interfaceConfiguration = "my_race_gui.cfg"
 interfaceSprites       = "my_race_gui.spr"
-interfaceSpritesOverrideGlobal = 1   // optional: my_race_gui.spr beats the global table
 ```
 
 ## Reference
@@ -129,7 +133,10 @@ draws one piece per index below its `<panel>Size` (default zero), each from
 sprite `<configured name>.<n>` and layout key `<panel>_<n>`; zero does not mean
 one full-panel sprite. Info panels have three variants: 0 for no selection, 1
 for a single object or a group up to eight, 2 for a builder display or a larger
-group. A builder display leaves out the race icon (`infoSingleRaceIconArea`,
+group. In the Armada II family only an object of class `shipyard` or `starbase` has the builder display
+(`infoBuild...`), whoever owns it and whether or not it builds. Planets, research stations, module yards and
+all other objects use the single display (`infoSingle...`, `infoSystem...`), also when they have `buildItem` keys.
+A builder display leaves out the race icon (`infoSingleRaceIconArea`,
 `infoSingleRaceIconDisplayArea`) while the builder's queue holds as many items as the card has queue slots; in Roots a
 class with `percentNebulaWarn = 0` keeps it. Six resource ids (numbered 0 to 5,
 in the order of the game's resource list) take a rectangle `resource_<id>` unless the flag
@@ -159,8 +166,13 @@ it is a candidate like any other. This follows ADR 0008, whose status is
 In the Armada II family the layout file places the window: `cinematicPanelArea` is its
 rectangle (none, or zero size, means no window), `cinematicDisplayArea` the live picture
 within it. The picture follows the strongest event among what the player's team sees: shots,
-losses, construction. A class with `hidden` is never shown, and `directorRadiusScale`
+losses, wormholes, construction and docking. Every cut to another place opens with a wide shot.
+A weapon with `special = 1` outranks all other events, and a beam stays in the picture for its
+ordnance's `lifeSpan`. A class with `hidden` is never shown, and `directorRadiusScale`
 (default 1) in its ODF makes the camera frame it from further away (above 1) or closer.
+
+The window's camera takes its near plane from `CINEMATIC_NEAR_CLIPPING_PLANE` in `ART_CFG.h`.
+`CINEMATIC_FAR_CLIPPING_PLANE` has no effect: the game uses a far plane of its own.
 
 In the Fleet Operations games and Roots, `RTS_CFG.h` can switch the whole window off:
 
@@ -171,7 +183,7 @@ int cfgCINEMATIC_WINDOW_ENABLED = 0;   // default 1: the layout decides
 Armada I and stock Armada II do not read that entry. With the player's "Cinematic
 window" setting off, the window shows its still picture instead of the live one.
 
-### Info bar: special-energy text
+### Info bar and unit panel: special-energy text
 
 The info bar shows the unit under the pointer. In the Armada II family (stock
 Armada II and the Fleet Operations profiles) its hull, shields and
@@ -186,16 +198,23 @@ choose another form with `specialEnergyDisplayMode` (default 0):
 | 1 | current / maximum, each rounded to a whole number (halves to even) |
 | 2 | the install's localized "ready" string at exactly `maxSpecialEnergy` (taken as a whole number), its "empty" string at zero, otherwise the seconds until full, `(maxSpecialEnergy − current) / specialEnergyRate`, with one decimal and an `s` |
 
-Only the text changes; the bar and its colour stay as they are. Armada I and
+The selected unit's panel shows the same text at `infoEnergy` (`infoBuildEnergy` for a builder). Only the text
+changes; the bar and its colour stay as they are. Armada I and
 stock Armada II have no reader for the key and keep the percentage. If the
-install has no string for the ready or empty text, or the unit has no positive
-`specialEnergyRate`, mode 2 shows the percentage instead (with its percent
-sign; what the original shows there is not measured). Modes 1 and 2 show no
-percent sign.
+install has no string for the ready or empty text, mode 2 shows its key, and
+a unit without a `specialEnergyRate` shows no time (STA64's own rule). Modes 1 and
+2 show no percent sign.
 
 ```ini title="ship ODF"
 specialEnergyDisplayMode = 2
 ```
+
+### Hull and shield bars of the unit panel
+
+In the Fleet Operations profiles (3.x, 4 and Roots) the bar at `infoSingleShieldBarArea` shows the shields, green when
+full and turning red, and the bar at `infoSingleHullBarArea` the hull, blue when full and turning yellow. A unit
+without shields shows its hull in both places. A builder's `infoBuildShieldBar` and `infoBuildHullBar` and the tiles of
+a group (`infoMultiShipShield_<n>`, `infoMultiShipHull_<n>`) work the same way. Stock Armada II keeps its one bar.
 
 ### Name, class and status colours
 
@@ -239,7 +258,8 @@ its team.
 - **Dark grey:** the icon under the two colours.
 
 The pictures are the system icons of the global GUI sprite table, numbered 0 to 4
-in the order shields, engines, weapons, life support, sensors.
+in the order shields, engines, weapons, life support, sensors. In the Armada II family
+the layout's `selectSystem` names the entry they are frames of.
 The layout's `selectSystem_0` to `selectSystem_4` give each picture its rectangle
 within its place in the row. In Roots `systemIconCriticalColor` replaces the red
 and `systemIconDisabledColor` the yellow; a colour left out or black keeps them.
@@ -250,7 +270,10 @@ Operations profiles and Roots only; stock Armada II and Armada I have no reader,
 and Native content shows none. Hovering a picture shows nothing at the short delay;
 after the longer delay it shows the weapon's `tooltip`, or its `wpnName` where it has
 none, and with a `verboseTooltip` the string table's tooltip separator and that text in
-the same box.
+the same box. A special weapon that gets no button from the tech tree (see
+[special weapons](../../rules/odf/specials/)) has no picture either. While the pointer
+rests on a special weapon's palette button, the bright colour of the ship's other weapon
+pictures is halved.
 
 A picture also shows how ready its weapon is, on every ship you can see, whoever owns it. On
 a ship out of your sight it looks ready.
@@ -258,7 +281,8 @@ While the ship's special energy is short of the weapon's cost plus its ordnance'
 (`specialEnergyCost` of each), the bright share is energy over that need and the rest is
 dark yellow. Otherwise the share is how far the `shotDelay` wait has run, over a dark
 picture in a quarter of the ready colour. (A `cannonimp` weapon counts
-from the delay its last shot set instead, slowed crew included.) A regular weapon fills from the left; a special weapon as a sector from the top
+from the delay its last shot set instead, slowed crew included.) Replacement weapons show
+their `shotDelay` wait too; point defence and ordnance defence have none and look full. A regular weapon fills from the left; a special weapon as a sector from the top
 centre towards the left. With a delay under a second the whole picture brightens instead.
 A weapon that is switched on flashes light. A wait longer than `shotDelay`, as with too
 small a crew, flashes yellow in Fleet Operations 3.x and 4 and looks ready in Roots.
@@ -275,8 +299,8 @@ something with a reach. Armada I, stock Armada II and Native draw none.
 |---|---|
 | a special weapon's button | one for every selected craft that carries an equivalent weapon (same `classLabel`, `ordName` and `buttonSlot`), each by its own weapon's keys |
 | a weapon picture of the selected unit | for that unit. A special weapon's picture draws it once the weapon is researched; in Fleet Operations 3.x only a weapon with `showOnlyIfHasTech = 1` waits for that |
-| the sensor system, picture or text | your own unit's scan range at the moment, green |
-| the weapons system, picture or text | your own unit's longest range of all weapons, cyan, and of its regular weapons, red |
+| the sensor system: picture, text or the icon under the unit | your own unit's scan range at the moment, green |
+| the weapons system, alike | your own unit's longest range of all weapons, cyan, and of its regular weapons, red |
 | the map, while you place a building | its `rangeScan`, faint green, and the longest range of its regular weapons, red |
 
 The first two ask the weapon ODF:
@@ -303,12 +327,43 @@ the mod belongs to. A mod does not switch these rules; it can replace the art.
 | Special-energy bar | no | yes | no |
 | Marker | flat, under selected units and the unit under the pointer | bubble around the unit | bracket on the unit under the pointer |
 | Control-group number | no | selected units and the unit under the pointer | selected units |
+| Rank icon | no | no | the player's own and allied units with a rank |
 
 In the Fleet Operations games only ships, stations and colony planets have bars:
 moons, asteroids and background planets show none. In Fleet Operations 4 and
 Roots, planets show neither bars nor bracket. The
 bracket is the sprite in the selection model of the player's race, or in the
 plain selection model where the race has none.
+
+The control-group number is the digit of the group's key, 0 for the tenth group. It
+stands on a dark blue sprite from the global GUI sprite table.
+
+The rank icon stands beside the unit's top left corner. A unit has one when its ODF
+sets `XPlevel` above 0 and its owner's race sets `canGainXP`; the global GUI sprite
+table has one picture per rank, and a rank without a picture shows none. The icon is
+at half strength until the unit is selected or under the pointer. A rank's
+sprite that names an `@animation` plays it.
+
+A bar sprite with `@snap_to_pixel` starts on a whole pixel of the window at its
+left and top edge, placed as the original places it; its size is not rounded.
+
+### Avatar box
+
+The Fleet Operations profiles and Roots can show the player's avatar in a box of its
+own. The first craft or station of the local player whose ODF sets `avatarBoxIcon` (a
+sprite name) fills the box for the rest of the match: a later one does not replace it,
+and it stays when the craft is lost. `avatarBoxTooltip` is the picture's tooltip, looked
+up in the string table.
+
+```ini title="my_flagship.odf"
+avatarBoxIcon = "b_my_avatar"
+avatarBoxTooltip = "MY_AVATAR_TIP"
+```
+
+The layout places the box: `avatarBoxPanelArea` on the screen, and within it
+`avatarBoxIconArea` for the picture. `avatarBoxBackgroundPanel` draws pieces behind it as
+for every other panel. A layout without the panel area has no box, and without an avatar
+nothing is drawn. Armada I and stock Armada II do not read the keys.
 
 ### Effect bar
 
@@ -361,6 +416,17 @@ first of them, and no game the other two. In Roots a player whose race sets
 biomatter. A craft with a captain's name keeps the name there, and the cargo
 text stands in the cargo bar if the bar is tall enough for it.
 
+### Planets
+
+In the Armada II family the same area, `infoSingleCaptainTextArea`, holds the
+population of a selected planet that can carry a colony, in
+`infoSingleCaptainTextColor` (else `infoTextColor`). A layout without the area
+gets the population on a line under the owner row. A planet's metal bar stands
+in `infoSinglePlanetMetalBarArea` with the colours `infoSinglePlanetMetalBarColor`
+and `infoSinglePlanetMetalBarDisableColor`; its picture is the one
+`infoSingleDilithiumBar` names, the same as a dilithium moon's bar. No game
+reads `infoSinglePlanetMetalBar`.
+
 ### Ammunition captions
 
 A stock ammunition row can use a game string key as its label. For
@@ -376,9 +442,12 @@ when the status colour changes.
 
 The ready and waiting states look up `GUI_SD_SPE_READY` and
 `GUI_SD_AMMO_WAITING` in the same order. Their English fallbacks are
-“Ready” and “Resupply”.
+“Ready” and “Resupply”. A percentage rounds to the nearest whole percent. In recharge mode a store at 99.99% capacity displays its ready caption. A store that can recharge shows the remaining whole seconds rounded up, for example `3 s`. A store that cannot currently recharge shows its waiting caption.
 
 ### Tooltips
+
+A nebula has a tooltip of its own in the Armada II family; see
+[Map objects and space](../../rules/odf/map-objects/).
 
 The component definition ODF sets the tooltip delays in seconds:
 `tooltipDelay` (the short text) and `verboseTooltipDelay` (the verbose text that
@@ -387,9 +456,18 @@ look; a key that is absent takes the engine's default (Armada I has its own,
 shorter verbose default). STA64's own look and Native content keep STA64's
 delays.
 
-Under Fleet Operations 4 (Evolution and Roots) a unit ODF's `hullTooltip`
-replaces the unit's name in the tooltip of the selected unit's hull picture,
-looked up in the string table. The other games do not read it.
+Fleet Operations 3.x, 4 and Roots use Armada II's tooltip box, only partly
+transparent, with their own text font.
+
+Over a unit the short text is the unit's own name, the string table's class
+separator and the class's `unitName`. Fleet Operations 4 and Roots show the
+`tooltip` text in place of `unitName`. The verbose text is the name, the
+separator and the `tooltip` text, and below it the `verboseTooltip` text.
+
+In the Fleet Operations profiles and Roots the tooltip of the selected unit's
+systems picture is the class's `unitName`. Under Fleet Operations 4 (Evolution
+and Roots) the unit ODF's `hullTooltip` takes its place, looked up in the string
+table. The other games do not read `hullTooltip`.
 
 Unit and weapon ODFs give their tooltips with `tooltip` and `verboseTooltip`;
 command ODFs with `tooltip` and `verbose`. Each reads only its own pair: a
@@ -398,7 +476,11 @@ In the Armada II family a build item's and a special weapon's `hotkeyLabel` (a
 string-table key) adds its text to the button's tooltip, by which the games
 name the key. After the verbose delay a special weapon's button shows that same
 first line, then its `verboseTooltip` and what the technology tree still asks
-for.
+for. In Fleet Operations 4 and Roots a replacement weapon's button ends with
+what the replacement needs or costs.
+
+These texts, `unitName` and `wpnName` stand between quotes. A text whose
+closing quote is missing counts as absent, as in the engines.
 
 ```ini title="component definition ODF"
 tooltipDelay = 0.6
@@ -409,7 +491,8 @@ verboseTooltipDelay = 2.5
 
 In the Armada II and Fleet Operations looks the button panel's help button
 steps the tooltip through three modes: at the pointer (the start), framed, and
-off. Framed keeps the short text at the pointer and shows the verbose text in a
+off. The choice is kept for the next start (`tooltip_mode` in the settings
+file). Framed keeps the short text at the pointer and shows the verbose text in a
 fixed frame once its delay has passed; off shows no tooltip at all. Armada I
 and STA64's own look have no such button and always show tooltips at the
 pointer.
@@ -428,9 +511,7 @@ The pictures are the race sprite sheet's frame pieces, under the names the
 engine looks up. The text wraps at a narrower width than the tooltip box and
 sits on a half-transparent black rectangle that spans from the anchor to the
 right piece. A layout file that lacks any of these keys draws no frame; the
-framed mode then shows the verbose text at the pointer. STA64 draws the frame
-in the Armada II look with its stock fonts; the Fleet Operations look keeps
-the verbose text at the pointer in the framed mode for now.
+framed mode then shows the verbose text at the pointer.
 
 ```ini title="race layout file"
 frameLocation = 4 760 0 0
@@ -498,6 +579,17 @@ colorActive    = 1 1 1
 colorDisabled  = 0.6 0.2 0.2
 ```
 
+The two filter buttons of the minimap have a border picture like the button
+panel's: the interface config names it with `minimapShipFilterBorder` and
+`minimapStationFilterBorder`, and without them it is the standard border
+(Armada II family).
+
+Fleet Operations 4 and Roots mark repairs on the minimap: a green line joins
+each selected craft that is on its way to a yard to that yard, and meanwhile the
+sprite `map_repairyard` stands on every yard that would take it. A mod can
+define that sprite in its sprite table; its rectangle is its size on the
+minimap's grid of 128 units.
+
 A shared file that leaves one of the five out keeps the engine's own colour
 for that state: a grey that is darkest when disabled and rises through normal,
 mouse over and active to the picture as drawn when pressed. A file with no
@@ -514,7 +606,8 @@ otherwise it is how far the weapon's `shotDelay` wait has run, the first wait of
 new ship's special included (see `initialShotDelayModifier`). The face is
 drawn at half its state colour, and a sweep at the full state colour covers
 the filled share, starting at the top centre and turning towards the left. A
-recharging special stays enabled once researched, in every Armada II game. Point defence, ordnance defence and ram
+special stays enabled once researched, in every Armada II game, whatever its recharge or energy. A replacement
+weapon fills by its `shotDelay` like the others, a `cannonimp` weapon by the delay its last shot set. Point defence, ordnance defence and ram
 weapons fill by energy only. No option turns the fill off, and the other games draw none.
 
 Armada I reads the same five keys; its buttons still use STA64's own colours.
@@ -522,25 +615,68 @@ Armada I reads the same five keys; its buttons still use STA64's own colours.
 ### Sprites
 
 The race ODF's `interfaceSprites` selects a sprite table (and its includes,
-through the layered files). The mount's global GUI sprite table is searched
-first and the race's table second, and the first definition of a name wins, so
-a name both tables define comes from the global table, as in the original
-games (Armada I as well as the Armada II family); the race table supplies the
-names the global one lacks. A race that wants its own art for
-names the global table also defines sets `interfaceSpritesOverrideGlobal = 1`
-in its ODF: its table then wins for those names. The original engines do not
-read that key, so a mod that sets it still runs on them (with the global art).
+through the layered files). A name that both the race's table and the mount's
+global GUI sprite table define comes from the race's table, as in the original
+games (Armada I as well as the Armada II family, Fleet Operations and Roots);
+the global table supplies the names the race's table lacks. Names are compared
+as they are written, number included: where the HUD asks for picture 0 of a
+name, an entry `my_art.0` in either table comes before a plain `my_art` in
+either, so the global table's `my_art.0` beats the race's plain `my_art`.
+Define `my_art.0` in the race's table too. The objectives panel, the bridge
+scene and the marks drawn over units (selection marks, bars, rank and system
+icons, the backing of a group number) look in the same two tables, the race's
+first. So a race that
+wants its own art for a name of the global table only has to define that name
+in its own table. Earlier STA64 versions took the global table's art and had a
+race key, `interfaceSpritesOverrideGlobal = 1`, to turn that round: the key is
+still accepted without a warning and has no effect, and it can be deleted.
 STA64 never scans other races' tables and never derives
-a file name from the race or config name. Missing art leaves a readable text
+a file name from the race or config name. A layout without a
+`resourcePanelArea` has separate resource readouts, as Armada I's own layouts
+do. Their icons (`<name>Icon` in the layout file) are drawn in the player's map
+colour: the picture is multiplied by it, so a white or grey icon shows the
+pure colour. Missing art leaves a readable text
 button, not a crash. A menu button has no text: without an entry in either
 table it is blank, as in the original, but still works and has its tooltip. If
-the entry is there and its texture is not, STA64 shows its plain button face
-(the original a white square). A mount or skin change invalidates cached art.
+the entry is there and its texture is not, STA64 uses the other table's entry
+of that name, and where that gives no picture either its plain button face (the
+original a white square). A mount or skin change invalidates cached art.
+
+Fleet Operations 3.x, 4 and Roots smooth sprites under `@tmaterial=interface`
+when they are scaled; Armada I and II draw them with hard pixels. Sprites under
+`font` or `nofilter` keep hard pixels in every game. A smoothed sprite takes in
+a little of the picture beside it on its sheet, so leave a pixel of the same
+colour (or of nothing) round each one.
 
 Button art is looked up by a sprite id with a `b_` prefix, one per command.
-Build items try `b_` plus their model's base name, then the ODF stem; formations
+A special weapon's button is `b_` plus the weapon ODF's file name, point defence and cloaks
+included; without that picture it shows the weapon's name as text. (Native content may leave the
+`b_` out.) Where a button has several ids, each is looked for in both tables
+before the next one. Build items try `b_` plus their model's base name, then the ODF stem; formations
 share one generic id. The ids STA64 has verified are listed in
 [GUI_BUTTON_SPRITES.md](https://github.com/TamsynnImogen/STA64/blob/main/docs/GUI_BUTTON_SPRITES.md).
+
+A button or panel picture whose sprite names an `@animation` that moves its
+rectangle (`offset`, `u_offset`, `v_offset`) plays it, looping. Each step lasts
+the animation's length divided by its keys, and all such pictures and the rank
+icons keep the same phase. In the original games' content the time is game time:
+it follows the game speed and stands while the game is paused; in a mod on
+STA64's own (native) profile it is real time. Colour and `draw` animations are not played on these pictures.
+
+A button or panel picture under the `default` sprite material ignores the alpha
+of its picture in all the original games: it covers its whole rectangle. The same
+goes for an entry without `@tmaterial`, and, except in Armada I, for `opaque`.
+To let the alpha count, put the entry under `interface` or `alpha`. In content
+made for STA64 itself the alpha always counts.
+An authored `@skip` colour still makes matching pixels transparent.
+
+Armada I draws a picture under `interface` as a cut-out, without blending: a
+pixel whose alpha is one half or more is drawn at its full colour, a pixel
+below that not at all, and the picture is not smoothed. A soft edge or a
+half-clear shade in such a picture therefore becomes a hard rim in Armada I
+content; use `alpha` for a picture that has to blend. The other games blend
+`interface` by the alpha. The objectives panel and the bridge scene follow the
+same rules as buttons and panel pictures.
 Native files have one image per command, and STA64 tints it for hover, pressed
 and disabled states instead of looking for other files.
 
@@ -563,7 +699,7 @@ A name that is not one of the engine's flags is ignored. A unit flag that
 the ODF leaves out is off, except `can_guard` and `can_repair` (on),
 `show_sw_autonomy` (on with at least one whole point of `maxSpecialEnergy`)
 and `alert` (on for producer classes). The orders menu opens for a selection
-with any `ship` or `facility` unit, the formations menu when the first
+with any `ship` or `facility` unit that is no planet and no `minearray`, the formations menu when the first
 selected unit has `ship`, and the AI menu with any `alert` unit, whatever the
 menus hold. The trade menu opens with any selected unit of `classLabel`
 `cargo_ship` or `trading_station`, if the player's race can trade (`canTrade`,
@@ -598,10 +734,10 @@ producer works on, refunded, or the first in its queue when it works on none.
 The rest of the queue goes on, and a construction ship drops its build and
 stops. Its key cancels at every selected producer, whatever menu is open; its
 button cancels at the producer whose build menu is shown, and is greyed while
-no selected producer has a build. A cancel closes the build menu, unless the
+no selected producer has a build. A cancel closes the open menu, unless the
 first selected producer had more than one build queued. When the input map puts cancel on the same
-key as stop, a producer with a build takes the cancel and everything
-else selected stops. In Armada I the Cancel button empties the whole queue.
+key as stop, a producer with a build loses that one build and stops with
+everything else selected. In Armada I the Cancel button empties the whole queue.
 
 #### The input map
 
@@ -657,11 +793,18 @@ An install without an input map keeps STA64's own order keys for those labels.
 
 The stop command's pair works the same way: the map's key stops, and STA64's
 own stop keys (S and Space) do nothing. If the map gives the pair no key STA64
-can press, or there is no map, S and Space stop as in Armada I. The stop
-command, by key or button, needs one selected unit with the command's `source`
-flags; every own selected unit then stops, and a producer loses only its
-current build. The Controls page shows the map's key for Stop until the player
-types another one; "Reset keys" goes back to the map's key.
+can press, or there is no map, S and Space give the same command. The stop
+command, by its button or whichever key gives it, needs one selected unit with
+the command's `source` flags; every own selected unit then stops, and a producer
+loses only its current build.
+
+The Controls page shows the map's key for every order your table and map give
+one, until the player types another; "Reset keys" goes back to the map's keys.
+It refuses a key for another action that the map gives an order, and tells the
+player when a key also fires a special weapon.
+
+A command closes the palette's open menu, whether by key or by button. The alert
+and autonomy commands and the buy, sell and recycle commands leave it open.
 
 #### Build keys
 
@@ -700,11 +843,29 @@ bc_my_ship {
   keys.
 
 A key the player chose under Controls wins over an item's. STA64's own fixed
-keys (formations, selection, the build page, F7 to F11) do nothing on a key
+keys (formations, selection, groups, the camera's reset and view switch, the
+strategic icons, the build page, F7 to F11) do nothing on a key
 that presses an item of the selected producer. STA64 reads these controls only
 while the stock HUD shows the install's palette. Where no input map is loaded,
 a `hotkeyLabel` such as `HOTKEY_F1` or `HOTKEY_U` gives the key while the build
-page is open. Armada I has none of these controls.
+page is open.
+
+Armada I has no `bc_` labels. There a class names its control itself: set
+`keymapLabel` in the item's ODF to a label of `Input.map`, with the same capital
+and small letters. Pressing the control builds the first item of the selected
+producer's build list with that label, if its button is not greyed, and starts
+the placement for a station. The original knows a fixed list of such labels;
+STA64 takes any label of the map.
+
+```text
+my_ship_key {
+	+ keyboard	<key>
+}
+```
+
+```ini
+keymapLabel = "my_ship_key"
+```
 
 #### Special-weapon keys
 
@@ -728,7 +889,8 @@ target object:
 - An aimed weapon (`needTarget`) fires at once at the object under the
   cursor, if its `targetEnemyCraft`, `targetEnemyBuildings`,
   `targetAlliedCraft` or `targetAlliedBuildings` key (by the object's
-  relation and kind) allows it, and does nothing otherwise. Over empty space,
+  relation and kind) allows it, and does nothing otherwise. A unit in
+  disguise counts as the side it shows. Over empty space,
   or over the first selected unit, the key starts the weapon's target pick.
   A weapon with no button of its kind on the palette gets a pick of its own,
   which fires it from the selected units that carry it.
@@ -746,7 +908,8 @@ Some buttons draw a second picture, a border, over their face and under their
 label, at the button's size. The shared button ODF (the one every Armada II
 family command ODF includes; Armada I reads the same file) tints it: `colorBorderDisabled` while the button is disabled, else
 `colorBorderMouseOver` while the cursor is over it (pressed too), else
-`colorBorderNormal`. A border name the sprite tables do not define draws
+`colorBorderNormal`. The colour multiplies the picture's stored colour values,
+as the face colours do, so half grey halves each value. A border name the sprite tables do not define draws
 nothing, so a mod adds borders by defining the picture.
 
 - **Armada II family**: each button of the button panel takes the picture its
@@ -754,7 +917,7 @@ nothing, so a mod adds borders by defining the picture.
   `idleBorder`, and so on), else the engine's standard border picture. The
   pause box's unpause button takes `pauseGameUnpauseBorderImage` (else the
   engine's own name) and the objectives display's okay button
-  `objectivesOkayBorderImage`. Command and build buttons never have a border.
+  `objectivesOkayBorderImage` (else the same one). Command and build buttons never have a border.
 - **Armada I**: every control button has one: the standard border on command
   buttons, the build border on build items (the research border on research
   pods), and on a special weapon's button the border its weapon ODF's
@@ -763,9 +926,9 @@ nothing, so a mod adds borders by defining the picture.
   sprite table defines and a mod's table may define too. `buttonBorder` has no
   effect in the Armada II family.
 
-For now, a border colour key the shared button ODF leaves out (some Fleet
-Operations installs carry only the face colours) means no border in that
-state; what the original shows then is not measured yet.
+A border colour key the shared button ODF leaves out keeps the engine's own grey
+for that state: dark when disabled, lighter normally, lightest under the
+cursor. An install without that ODF draws no borders.
 
 ### Briefing and objectives panel
 
@@ -774,17 +937,19 @@ The mission's briefing and objectives window is drawn from the layout file's
 
 - **Picture.** `objectivesBackgroundPanelSize` pieces, each
   `objectivesBackgroundPanel_<n>` (`x y w h`) showing the sprite
-  `<objectivesBackgroundPanel>.<n>` of the global sprite table, stretched to its
+  `<objectivesBackgroundPanel>.<n>` of the race's sprite table or else the global one, stretched to its
   rectangle. In the Armada II family every piece, text rectangle, the OK button
   and `objectivesBlackArea` are placed at the top left of `objectivesPanelArea`
   plus their own rectangle; the panel area's width and height are not used, so
   pieces may reach past it and may overlap (a later piece is drawn over an
   earlier one). The window is sized by what it draws and moves as one group
-  with the HUD sheet. Art that reaches past the sheet's canvas is cut at its
-  edge (interim).
+  with the HUD sheet. A window that reaches past the sheet's canvas is moved in
+  and, if it is larger than the canvas, made smaller until all of it fits.
 - **Texts.** `objectivesTitle…` (centred), `objectivesSummary…`,
   `objectivesText…` and `objectivesHeader…` (`…InformationArea` and `…Color`).
   The Armada II family always shows both headings while the objectives show.
+  Its texts wrap to their rectangle's width and run on below it when they are
+  longer; keep them clear of the OK button. Armada I's are cut above it.
 - **Objective list (Armada II family).** Below the objectives heading, ending
   at its right edge: a mark column (`[  ]` open, `[X]` done) at a fixed offset
   from the panel's left edge and the text column after it. A completed
@@ -798,8 +963,21 @@ The mission's briefing and objectives window is drawn from the layout file's
 - **OK button.** `objectivesOkayButtonArea`, `objectivesOkayButtonImage`,
   `objectivesOkayButtonText`, `objectivesOkayButtonTooltip` and the border
   `objectivesOkayBorderImage` (a name no sprite table defines draws no border).
+  In the Armada II family a layout that names no image or border gets the
+  engine's standard ones, as the pause box does.
+- **While it shows** a match of one player stands still, mission timers
+  included, and the window takes the pointer and the keys. A networked match
+  runs on.
 - **Fallback.** When a piece's sprite or texture is missing, STA64's own
   window is drawn over the pieces' extent and the reason is logged once.
+
+### Pause box
+
+The box of a paused match is drawn from the `pauseGame…` keys, placed in
+`pauseGamePanelArea`, in this order: `pauseGameBlackArea` (filled opaque black),
+the `pauseGameBackgroundPanel` pieces, the button (`pauseGameUnpauseButton…`,
+`pauseGameUnpauseBorderImage`) and the text (`pauseGameText…`). In the classic
+looks a layout that names no button image gets the engine's standard one.
 
 ### Fonts
 
@@ -810,18 +988,48 @@ animation strips per page: one for each glyph's top-left corner `x y`, one for
 its width. Pages continue one another, so the byte to glyph table is the strips
 themselves and differs per mod. Text is Windows-1252 and the pen advances by
 the strip width, plus one texel for the older single-reference form. Both forms
-are detected by content. Where the mod has no font, STA64's own baked font is
-the fallback.
+are detected by content. A font file may consist of one `@include <file>` line:
+it then has the glyphs of that file, so one drawing can serve several sizes.
+Lines that hold only a `#` comment may stand inside the strips, to label a run
+of glyphs. Give every corner its width: where a `page` has fewer widths than
+corners, STA64 repeats the last one, and the original may do something else.
+Where the mod has no font, STA64's own baked font is the fallback.
+
+A reference size applies to the `page` lines below it, up to the next one, so a
+page whose texture has another size than the first declares its own above its
+line.
+
+A character the font cannot draw is borrowed from a plain sans-serif font of the
+player's system, inside the same line and somewhat larger than its neighbours: a
+character outside Windows-1252, a code past the end of the strips, a glyph of
+width 0, and a letter whose cell in the texture is empty although it has a width
+(one faint stray pixel does not count as a drawing). If the system has none of
+the fonts STA64 looks for, a borrowed character above ASCII shows as an empty
+box.
+
+An empty cell stays a gap of its own width when its code is no letter, such as a
+`$` used as a spacer, or when the `[Glyphs]` table names it. So to leave a letter
+out of a font, leave its cell empty; to use a letter's code for an empty glyph on
+purpose, give the code an entry in `[Glyphs]`. That table stands in the mod's
+`ui.ini` or `info.ini` and names the codes the fonts draw as pictures, one
+`<code in hex> = <word>` per line; the word is shown where no font of the mod is
+used.
 
 **Size, scale and sampling.** The original engines choose a font file per text
 role from the screen width, and each family has its own rule. Stock Armada II
 names a role set of font files per size and draws each at a scale that depends
-on its size; STA64 follows that rule. Roots replaces it: its default text is
-set smaller, there is an extra smaller role with a font set of its own, each
-glyph texel covers exactly one screen pixel, and the choice between smooth and
-pixel-exact sampling is the opposite of Armada II's. STA64 applies the Roots
-rule to Roots installs only. Fleet Operations 3.x and 4.0 keep their present
-behaviour until their own rule is measured.
+on its size; STA64 follows that rule. Fleet Operations 3.x, 4 and Roots replace
+it: their default text is set smaller, there is an extra smaller role with a font set of its own, each
+glyph texel covers exactly one screen pixel, and every size is sampled smooth
+(Armada II samples a font at its exact size pixel by pixel). In Roots the smaller role
+writes the ship's name on each icon of a group of up to 16 ships: centred on
+the bottom edge of `infoMultiShipName_#`, a long name going up by a line. Armada I has
+one font for its text and scales it with the screen; it loads `font` and
+`font_jag`, and a third file, `title`, in which it draws only the title a mission
+types on the screen. STA64 follows that for the labels of the HUD and for that
+title (a mod without the file gets the text font); tooltips and chat lines keep
+STA64's own size there. The proportions of a glyph follow the
+layout file's own canvas, so a sheet that is not 4:3 keeps even letters.
 
 **TrueType and OpenType.** A mod cannot supply a TTF or OTF font today. ADR 0007
 plans a STA64-only key that names a font file, baked on the player's machine,
@@ -833,12 +1041,23 @@ font today.
 
 Cursors are sprites in the mod's cursor sprite table (the table the original
 game uses; found through the layers). A sprite's `@origin` is the hotspot in
-texture pixels and its `@anim` names a flipbook. A cell is drawn at its texture
-size times the HUD scale, so a mod that ships a larger texture under the same
-sprite names gets a larger cursor. A race variant `<cursor>_<race name>`
-(case-insensitive) is used where the table has it. With no cursor sprites the
+texture pixels and its `@anim` names a flipbook, which stands while the match is
+paused (in the original games). In Armada I and II content a cell is drawn at its texture
+size times the HUD scale; Armada II also cuts it out: a pixel under half alpha is
+left out, every other is solid. In Fleet Operations 3.x, 4 and Roots a cell is drawn
+one texel to a pixel of the window at every window size, with soft alpha. In all
+of them a mod that ships a larger texture under the same
+sprite names gets a larger cursor. In Fleet Operations 3.x, 4 and Roots and in
+content made for STA64, a race variant `<cursor>_<race name>`
+(case-insensitive) is used where the table has it; Armada I and Armada II
+never look for one, as in the originals. With no cursor sprites the
 operating system cursor stays. A panel can name its cursor with
 `<name>DefaultCursor`.
+
+In the Armada II family (Armada II, Fleet Operations, Roots) an action whose
+cursor the table lacks shows the select cursor; Armada I and Native show the
+pointer. An aimed special weapon has a cursor pair of its own there, one for a
+target it takes and one for a refused target.
 
 :::note[Unverified]
 The exact set of keys the HUD does not read (accepted but ignored) is not
@@ -858,6 +1077,8 @@ For four separate directional pictures, each SPR frame represents a 128-unit
 canvas. The HUD samples the top strip of `dsb`, the right strip of `dsr`,
 the bottom strip of `dsf` and the left strip of `dsl`. The track and the
 charged part use the same strip even when the frame shares an atlas with other art.
+The strips are 20 units deep and 76 long, centred on each edge: art outside them is not drawn, so an arc
+that reaches further inwards or towards the corners ends in a straight cut.
 
 The per-facing GUI area takes priority over the unit's `forwardShieldPos`,
 `aftShieldPos`, `portShieldPos` or `starboardShieldPos`. The latter are
@@ -872,3 +1093,15 @@ In `ART_CFG.h`, `directionalShieldDisplayMode` 1 drains each segment and
 `directionalShieldPortPosition` and `directionalShieldStarboardPosition`
 to a distinct number from 0 to 3, clockwise from the top. This leaves
 combat directions unchanged.
+
+On a directional-shield craft, `directionalShieldValueDisplayMode = 1`
+shows each active facing’s rounded percentage as a number. Use `2` for
+current/maximum or `0` to hide the numbers. The readout uses that particular
+ship’s live capacities. The ring and its display mode are independent.
+
+Set `infoSingleDirectionalShieldsForwardValueTextArea`, substituting
+`Aft`, `Port` or `Starboard` for the other facings, to place a label in
+the GUI. Missing rectangles use positions within the directional-shield
+graphic. Set `directionalShieldValueColor`, `directionalShieldValueLowColor`
+and `directionalShieldValueCriticalColor` to colour the text at normal,
+half and quarter strength.

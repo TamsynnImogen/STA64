@@ -7,6 +7,6 @@ purpose = "Ignored by default; ordered attackers fire only once"
 
 [support]
 status = "yes"
-note = "Fleet Operations hook key: automatic target selection skips the unit. No effect in Armada I or stock Armada II, whose own valid-as-target state is a mission-set mask, not an ODF key."
+note = "Fleet Operations hook key: automatic target selection skips the unit, and the unit is marked as an invalid target for every side each time the marks are cleared, so an ordered attack fires one volley and then holds its fire until it is ordered again; Roots clears no marks of a craft an enemy hit a moment ago, so an attack ordered again under fire goes on (hooks, static; STA64: combat/invalid_target.rs). No effect in Armada I or stock Armada II, whose own valid-as-target state is a mission-set mask, not an ODF key."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

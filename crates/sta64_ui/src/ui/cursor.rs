@@ -11,12 +11,14 @@
 //! Race variants (UI-45, read from data): Fleet Operations and Roots ship `<cursor>_<race>`
 //! sprites whose suffix is a race's `name` key (`_UnitedFederation` for `unitedfederation`,
 //! `_KlingonEmpire`, …; the table's lookup ignores case). The local player's race variant is used
-//! where the table has it, else the plain sprite; stock tables have none and are unchanged.
+//! where the table has it, else the plain sprite, in the games that look for one
+//! ([`looks_for_race_variant`]); Armada I and Armada II never do.
 //!
 //! Rules (read from data; see the package notes outside the repository): the hotspot is in
 //! texture pixels; a cell's size on screen is its texture size times the size factors of
 //! [`size_factors`] (the Remaster look: one), so a mod that ships a larger texture under the same
-//! sprite names gets a larger cursor; a flipbook plays over the animation's length.
+//! sprite names gets a larger cursor; a flipbook plays over the animation's length, on the clock of every sprite.
+//! How the picture is put on the screen is the game's ([`Look`]).
 
 use std::collections::HashMap;
 
@@ -25,7 +27,7 @@ use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use sta_assets::a2fmt::spr::{Animation, Auto, Field, Sprite, SpriteTable};
 
-use crate::render::gui_sprites::{GuiImageSampling, GuiSprites, crop, page};
+use crate::render::gui_sprites::{GuiImageSampling, GuiSprites, crop, cut_to_size, page};
 use super::hud::stock::layout::StockLayout;
 use crate::shared::settings::HudFit;
 use crate::shared::mounted::Mounted;
@@ -40,9 +42,9 @@ pub(crate) fn load_table(vfs: &sta_vfs::Vfs) -> SpriteTable {
 /// The sprite name of the plain pointer.
 pub const DEFAULT: &str = "standard_cursor";
 
-/// The cursor of the first row of the action table: what an action whose cursor has no art draws, with
-/// Armada II content (read from the executable, static; a lookup name the executable carries; not measured).
-/// Other content keeps the pointer for such an action (INTERIM: their tables are not read).
+/// The cursor of the first row of the action table: what an action whose cursor has no art draws in the
+/// Armada II family (read from the executables, static; a lookup name they carry; not measured).
+/// Other content keeps the pointer for such an action ([`has_a2_table`]).
 pub const FIRST_ROW: &str = "c_select";
 
 /// The actions of the cursor table that have a cursor name (Armada II; read from the executable, static, the
@@ -72,6 +74,40 @@ pub enum CursorAction {
     EndTrade,
     Colonize,
     RepairOther,
+}
+
+/// Whether the content draws its cursors from the Armada II family's action table, with its special-weapon pair and
+/// its first row for an action with no name or art of its own.
+pub fn has_a2_table(content: Option<&sta_content::ContentDb>) -> bool {
+    use sta_content::Profile;
+    content.is_some_and(|c| match c.profile() {
+        // Read from the executables, static.
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // It has a table of its own, with no refused form per row (read from the executable, static); not built.
+        Profile::Sta1Classic => false,
+        // Ours: the pointer.
+        Profile::Native => false,
+    })
+}
+
+/// Whether the game looks for a cursor's race variant, `<cursor>_<race>`, before the plain cursor.
+pub fn looks_for_race_variant(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        // The hook library looks the suffixed name up first (read from the hook libraries of 3.x and Roots, static;
+        // Fleet Operations 4 has the same routine, its use not read).
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true,
+        // The plain name only (read from the executables, static).
+        Profile::Sta1Classic | Profile::Sta2Classic => false,
+        // Ours: a mod may ship race cursors.
+        Profile::Native => true,
+    }
+}
+
+/// The race whose cursor variants are tried: the local one where the content's game looks for them. Without content
+/// the game is not known and the plain cursor is drawn.
+pub(crate) fn variant_race(profile: Option<sta_content::Profile>, race: Option<&str>) -> Option<&str> {
+    race.filter(|name| !name.is_empty() && profile.is_some_and(looks_for_race_variant))
 }
 
 /// The cursor name of an action: the valid column, or with `invalid` the invalid one. A row with no invalid name
@@ -117,6 +153,8 @@ impl Default for WantedCursor {
 /// One cursor, ready to draw.
 #[derive(Clone, Debug)]
 pub(crate) struct CursorArt {
+    /// What the sprite table says of it.
+    sprite: Sprite,
     image: Handle<Image>,
     /// Texture-pixel rectangle of each frame (one for a static cursor).
     frames: Vec<Rect>,
@@ -130,8 +168,30 @@ pub(crate) struct CursorArt {
 struct CursorSprites {
     table: Option<SpriteTable>,
     cache: GuiSprites,
-    resolved: HashMap<String, Option<CursorArt>>,
+    /// By name, smoothed or not.
+    resolved: HashMap<(String, GuiImageSampling), Option<CursorArt>>,
+    /// The frames cut out at the size they are drawn at, by page and the corner of their rectangle.
+    cut: HashMap<(AssetId<Image>, UVec2), Option<Handle<Image>>>,
+    /// The size they were cut for.
+    cut_size: UVec2,
     loaded: bool,
+}
+
+impl CursorSprites {
+    /// `frame` of `art` cut out at half alpha at `size` pixels of the screen.
+    fn cut(&mut self, art: &CursorArt, frame: Rect, size: UVec2, vfs: &sta_vfs::Vfs, images: &mut Assets<Image>) -> Option<Handle<Image>> {
+        if self.cut_size != size {
+            self.cut.clear();
+            self.cut_size = size;
+        }
+        let key = (art.image.id(), frame.min.as_uvec2());
+        if let Some(found) = self.cut.get(&key) {
+            return found.clone();
+        }
+        let found = cut_to_size(&art.sprite, frame, size, vfs, &mut self.cache).map(|image| images.add(image));
+        self.cut.insert(key, found.clone());
+        found
+    }
 }
 
 #[derive(Component)]
@@ -227,13 +287,31 @@ pub(crate) fn inset_node(frame: Rect, pos: Vec2, k: Vec2) -> (Vec2, Vec2) {
 /// canvas.
 const STOCK_CURSOR_REFERENCE: Vec2 = Vec2::new(800.0, 600.0);
 
-/// Whether the cursor grows with the window under `profile`. Armada II: yes (measured). Armada I: not
-/// measured, so no. Fleet Operations / Roots: no. Interim (evidence grade: not measured; a player reported
-/// about twice the stock size under the Armada II rule, and the install ships its cursor textures in
-/// selectable pixel sizes, which a window-scaled cursor would not need).
-pub(crate) fn scales_with_window(profile: crate::shared::ui_profile::UiProfile) -> bool {
+/// How a game puts the cursor on the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Look {
+    /// It grows with the window and is cut out: smoothed first, then every pixel under half alpha is left out and the
+    /// others are whole.
+    Cut,
+    /// One texel to a pixel of the window at every window size. Blended by its alpha; the original cuts it out as
+    /// [`Look::Cut`] does when it is started as usual, which looks the same where the alpha is whole or nothing.
+    Texels,
+    /// One texel to a unit of the interface, smoothed and blended.
+    Smooth,
+}
+
+/// Armada II: its size measured, the cut read from the executable, static. The hooks of Fleet
+/// Operations and Roots take out the engine's step that scales the cursor with the window, and the drawing of their own
+/// that an optional start switch turns on never scales it either (read from the hooks of 3, 4 and Roots, static; measured
+/// in Roots at two window sizes). Armada I's was not followed.
+pub(crate) fn look(profile: crate::shared::ui_profile::UiProfile) -> Look {
     use crate::shared::ui_profile::UiProfile;
-    profile.is_stock() && !matches!(profile, UiProfile::Armada1 | UiProfile::FleetOps)
+    match profile {
+        UiProfile::FleetOps => Look::Texels,
+        UiProfile::Armada1 => Look::Smooth,
+        p if p.is_stock() => Look::Cut,
+        _ => Look::Smooth,
+    }
 }
 
 /// How many UI units one texel of the cursor covers, horizontally and vertically (D-06, #1152).
@@ -245,7 +323,7 @@ pub(crate) fn scales_with_window(profile: crate::shared::ui_profile::UiProfile) 
 /// - Stock look, Stretched HUD fit: the original's rule, the window over
 ///   [`STOCK_CURSOR_REFERENCE`] per axis, so the cursor is wider than tall on a wide window. Grade:
 ///   read from the executable, static, and measured for Armada II. The Fleet Operations and Roots
-///   profile does not take it (see [`scales_with_window`]): it gets the Remaster factor, one.
+///   profile does not take it ([`look`]).
 /// - Stock look, Centred HUD fit: the centred HUD area's height over the reference height on both
 ///   axes. STA64's own choice (D-06): it equals the original at the sheet's own aspect and keeps
 ///   the cursor's size relative to the panels on any other.
@@ -275,27 +353,27 @@ pub(crate) fn node_pos(pointer: Vec2, origin: Vec2, k: f32) -> Vec2 {
     pointer / if k > 0.0 { k } else { 1.0 } - origin
 }
 
-fn resolve(name: &str, sprites: &mut CursorSprites, vfs: &sta_vfs::Vfs, images: &mut Assets<Image>, formats: CompressedImageFormats) -> Option<CursorArt> {
-    if let Some(found) = sprites.resolved.get(name) {
+fn resolve(name: &str, sampling: GuiImageSampling, sprites: &mut CursorSprites, vfs: &sta_vfs::Vfs, images: &mut Assets<Image>, formats: CompressedImageFormats) -> Option<CursorArt> {
+    let key = (name.to_owned(), sampling);
+    if let Some(found) = sprites.resolved.get(&key) {
         return found.clone();
     }
     let found = (|| {
         let table = sprites.table.as_ref()?;
         let sprite = table.sprite(name)?.clone();
         let anim = sprite.anims.first().and_then(|id| table.animation(id)).cloned();
-        let (handle, size) = page(&sprite, GuiImageSampling::Linear, vfs, &mut sprites.cache, images, formats)?;
+        let (handle, size) = page(&sprite, sampling, vfs, &mut sprites.cache, images, formats)?;
         let (frames, origin, period) = frames_of(&sprite, anim.as_ref(), size)?;
-        Some(CursorArt { image: handle, frames, origin, period })
+        Some(CursorArt { sprite, image: handle, frames, origin, period })
     })();
-    sprites.resolved.insert(name.to_owned(), found.clone());
+    sprites.resolved.insert(key, found.clone());
     found
 }
 
 /// The sprite names to try, in order: the wanted cursor's race variant, the wanted cursor, the
-/// cursor the click would otherwise show (the move cursor for the warp cursor), with `first_row` (Armada II
-/// content: a cursor with no art draws the first row's, read from the executable, static) the first row's
-/// cursor, then the default's race variant and the default. Without `first_row` a missing cursor shows the
-/// default, as before (INTERIM: the other games' tables are not read).
+/// cursor the click would otherwise show (the move cursor for the warp cursor), with `first_row`
+/// ([`has_a2_table`]: a cursor with no art draws the first row's) the first row's cursor, then the default's race
+/// variant and the default. Without `first_row` a missing cursor shows the default.
 pub(crate) fn candidates(wanted: &str, race: Option<&str>, first_row: bool) -> Vec<String> {
     let mut out = Vec::new();
     let mut names = vec![wanted];
@@ -336,9 +414,8 @@ fn place(
     ),
     race: Option<Res<crate::shared::local_player::LocalRace>>,
     settings: Option<Res<crate::shared::settings::Settings>>,
-    // INTERIM (not measured): the animation clock is real time, so it also runs while the game is paused.
     mut guard: Local<DragGuard>,
-    time: Res<Time<Real>>,
+    (time, clock, link): (Res<Time<Real>>, crate::render::sprites::SpriteClock, Option<Res<crate::sim_link::SimLink>>),
     buttons: Option<Res<ButtonInput<MouseButton>>>,
     orbit: Option<Res<crate::shared::camera::OrbitButtons>>,
     mut sprites: ResMut<CursorSprites>,
@@ -349,6 +426,7 @@ fn place(
     if !sprites.loaded || mounted.as_ref().is_some_and(|m| m.is_changed()) {
         sprites.cache = GuiSprites::default();
         sprites.resolved.clear();
+        sprites.cut.clear();
         sprites.table = mounted.as_ref().map(|m| load_table(&m.0));
         sprites.loaded = true;
     }
@@ -357,12 +435,19 @@ fn place(
     let focused = window.single().ok().is_none_or(|(w, _)| w.focused);
     let panning = focused && overview_drag.is_some_and(|drag| drag.dragging());
     let dragging = panning || buttons.as_deref().zip(orbit.as_deref()).is_some_and(|(b, o)| camera_drag(b, o, focused, &mut guard));
+    // The player's factor (UI-45) scales the drawn cell and the hotspot alike.
+    let player = settings.as_deref().map_or(1.0, |s| s.cursor_scale).clamp(0.5, 3.0);
+    let look = profile.as_deref().map_or(Look::Smooth, |&p| look(p));
+    // Texels that fall on whole pixels need no smoothing.
+    let scale_factor = window.single().map_or(1.0, |(w, _)| w.scale_factor());
+    let whole_texels = look == Look::Texels && (player * scale_factor).fract() == 0.0;
+    let sampling = if whole_texels { GuiImageSampling::Nearest } else { GuiImageSampling::Linear };
     let art = match (&mounted, pointer) {
         (Some(m), Some(_)) if !dragging => {
             let vfs = &m.0;
-            let race = race.as_deref().map(|r| r.name.as_str()).filter(|n| !n.is_empty());
-            let first_row = content.as_deref().is_some_and(|c| c.0.profile() == sta_content::Profile::Sta2Classic);
-            candidates(wanted.0, race, first_row).iter().find_map(|name| resolve(name, &mut sprites, vfs, &mut images, formats))
+            let race = variant_race(content.as_deref().map(|c| c.0.profile()), race.as_deref().map(|r| r.name.as_str()));
+            let first_row = has_a2_table(content.as_deref().map(|c| &*c.0));
+            candidates(wanted.0, race, first_row).iter().find_map(|name| resolve(name, sampling, &mut sprites, vfs, &mut images, formats))
         }
         _ => None,
     };
@@ -389,22 +474,37 @@ fn place(
         }
         return;
     };
-    let frame = frame_at(art.frames.len(), art.period, time.elapsed_secs());
+    // In a match the clock of every sprite, which a pause holds; a menu has no such clock.
+    let seconds = if link.is_some() { clock.seconds() } else { time.elapsed_secs() };
+    let frame = frame_at(art.frames.len(), art.period, seconds);
     let rect = art.frames[frame];
-    // The size rule (D-06) and the player's factor (UI-45) scale the drawn cell and the hotspot alike.
-    let player = settings.as_deref().map_or(1.0, |s| s.cursor_scale).clamp(0.5, 3.0);
-    let stock = profile.as_deref().filter(|p| scales_with_window(**p))
-        .zip(hud.as_deref().and_then(|h| h.gui.as_ref().map(|gui| (h, gui))))
-        .map(|(_, (h, gui))| {
+    let ui_scale = ui_scale.map_or(1.0, |s| s.0).max(f32::EPSILON);
+    let stock = (look == Look::Cut)
+        .then(|| hud.as_deref().and_then(|h| h.gui.as_ref().map(|gui| (h, gui))))
+        .flatten()
+        .map(|(h, gui)| {
             let (window, hud_height) = StockLayout::extent_for_aspect(gui, h.aspect, h.fit);
             (h.fit, window, hud_height)
         });
-    let size = size_factors(stock, player);
-    let pos = node_pos(pointer, art.origin * size, ui_scale.map_or(1.0, |s| s.0));
-    // The sampled rectangle and the node are inset together (see `inset_rect`).
-    let (pos, node_size) = inset_node(rect, pos, size);
-    let rect = inset_rect(rect);
-    let image = ImageNode { image: art.image.clone(), rect: Some(rect), image_mode: bevy::ui::widget::NodeImageMode::Stretch, ..default() };
+    let size = match look {
+        Look::Texels => Vec2::splat(player / ui_scale),
+        Look::Cut | Look::Smooth => size_factors(stock, player),
+    };
+    let pos = node_pos(pointer, art.origin * size, ui_scale);
+    // How many pixels of the screen a unit of the interface covers.
+    let pixels = ui_scale * scale_factor;
+    let drawn = (rect.size() * size * pixels).round().as_uvec2();
+    let cut = (look == Look::Cut).then(|| mounted.as_ref().and_then(|m| sprites.cut(&art, rect, drawn, &m.0, &mut images))).flatten();
+    let (image, rect, pos, node_size) = match cut {
+        Some(cut) => (cut, None, pos, drawn.as_vec2() / pixels),
+        None if whole_texels => (art.image.clone(), Some(rect), pos, rect.size() * size),
+        None => {
+            // The sampled rectangle and the node are inset together (see `inset_rect`).
+            let (pos, node_size) = inset_node(rect, pos, size);
+            (art.image.clone(), Some(inset_rect(rect)), pos, node_size)
+        }
+    };
+    let image = ImageNode { image, rect, image_mode: bevy::ui::widget::NodeImageMode::Stretch, ..default() };
     if let Some((_, mut node, mut current, mut v)) = nodes.iter_mut().next() {
         node.left = Val::Px(pos.x);
         node.top = Val::Px(pos.y);
@@ -554,12 +654,10 @@ mod tests {
     }
 
     #[test]
-    fn only_the_armada_ii_look_scales_the_cursor_with_the_window() {
+    fn each_game_puts_its_cursor_on_the_screen_its_own_way() {
         use crate::shared::ui_profile::UiProfile;
-        assert!(scales_with_window(UiProfile::Armada2));
-        for p in [UiProfile::Lcars, UiProfile::Armada1, UiProfile::FleetOps] {
-            assert!(!scales_with_window(p), "{p:?} draws the texture size");
-        }
+        let looks = [UiProfile::Armada2, UiProfile::FleetOps, UiProfile::Armada1, UiProfile::Lcars].map(look);
+        assert_eq!(looks, [Look::Cut, Look::Texels, Look::Smooth, Look::Smooth]);
     }
 
     #[test]
@@ -711,6 +809,26 @@ mod tests {
         assert_eq!(table.sprite("c_attack_klingonempire").unwrap().name, "c_attack_KlingonEmpire");
         let plain = candidates("c_attack", Some("borg"), false).into_iter().find(|n| table.sprite(n).is_some());
         assert_eq!(plain.as_deref(), Some("c_attack"), "no Borg variant: the plain cursor");
+    }
+
+    /// Only the Fleet Operations family (and our own content) looks for `<cursor>_<race>`: in Armada I and Armada II a
+    /// table that defines one still draws the plain cursor.
+    #[test]
+    fn only_the_fleet_operations_family_and_our_own_content_try_a_race_variant() {
+        use sta_content::Profile;
+        let table = SpriteTable::parse(b"sprite_table\nc_attack page 0 0 8 8\nc_attack_klingonempire page 8 0 8 8\n");
+        let picked = |profile| {
+            let race = variant_race(profile, Some("klingonempire"));
+            candidates("c_attack", race, false).into_iter().find(|n| table.sprite(n).is_some()).unwrap()
+        };
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+            assert_eq!(picked(Some(profile)), "c_attack_klingonempire", "{profile:?}");
+        }
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
+            assert_eq!(picked(Some(profile)), "c_attack", "{profile:?}");
+        }
+        assert_eq!(picked(None), "c_attack", "no content: the game is not known");
+        assert_eq!(variant_race(Some(Profile::Fo4), Some("")), None, "a race without a name has no variant");
     }
 
     #[test]

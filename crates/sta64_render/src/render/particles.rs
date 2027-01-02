@@ -25,6 +25,7 @@
 
 use crate::clock::AnimClock;
 use crate::render::sprites::SpriteTables;
+use crate::render::sprites::facing::{self, FacingMaterial};
 use crate::sim_link::SimEntity;
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::Indices;
@@ -82,7 +83,8 @@ impl Template {
         // No sprite node, no emitter (the engine warns and creates none).
         let nd = table.sprite_node(e.sprite.as_deref()?)?;
         let s = table.sprite(&nd.sprite)?;
-        let rw = s.reference[0].filter(|r| *r > 0.0).unwrap_or(128.0);
+        // A table that sets no reference size has the engines' one, for particles as for everything else.
+        let rw = s.reference[0].filter(|r| *r > 0.0).unwrap_or(sta_assets::a2fmt::spr::DEFAULT_REFERENCE);
         let rh = s.reference[1].filter(|r| *r > 0.0).unwrap_or(rw);
         Some(Template {
             kind: e.emitter_type,
@@ -127,12 +129,13 @@ pub(super) fn attach_latinum_spray(
     sprites: &SpriteTable,
     unit: sta_sim::EntityId,
     odf: &sta_odf::Odf,
+    profile: sta_content::Profile,
     nodes: &[sta_assets::model::Node],
     entities: &[Option<Entity>],
 ) {
     let key = |name| odf.str(name).map(str::trim).filter(|s| !s.is_empty());
     let Some(point) = key("latinum_spray_hardpoint") else { return };
-    let Some(index) = nodes.iter().position(|n| n.name.eq_ignore_ascii_case(point)) else { return };
+    let Some(index) = super::named_node::index(profile, nodes, point) else { return };
     let Some(&Some(parent)) = entities.get(index) else { return };
     let Some(tpl) = key("latinum_spray_emitter").and_then(|name| Template::new(sprites, name)) else { return };
     // Keep this emitter's particle list separate from the ship's damage emitters.
@@ -351,7 +354,8 @@ fn linear(c: [f32; 3], mult: f32) -> [f32; 4] {
     [l.red * mult, l.green * mult, l.blue * mult, 1.0]
 }
 
-/// Rebuild the particle quads, one mesh per texture and blend mode.
+/// Rebuild the particle quads, one mesh per texture and blend mode, laid out for the map camera; each other view
+/// lays them out for itself (`sprites::facing`).
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     mut commands: Commands,
@@ -360,9 +364,11 @@ pub fn draw(
     camera: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
     emitters: Query<(&Emitter, &InheritedVisibility)>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    materials: Option<ResMut<Assets<FacingMaterial>>>,
     mut loader: crate::render::textures::LoaderParams,
 ) {
+    // An app without the particles' material draws none.
+    let Some(mut materials) = materials else { return };
     let Ok(cam) = camera.single() else { return };
     let (right, up) = (cam.right().as_vec3(), cam.up().as_vec3());
     let table = &tables.0;
@@ -381,6 +387,10 @@ pub fn draw(
         uv: Vec<[f32; 2]>,
         col: Vec<[f32; 4]>,
         idx: Vec<u32>,
+        /// How each corner faces the camera, for the views that are not the map's (`sprites::facing`): the
+        /// particle's centre with the kind, and the corner's offset along the view's right and up.
+        lay: Vec<[f32; 4]>,
+        off: Vec<[f32; 2]>,
     }
     let mut geo: HashMap<(String, SpriteBlend), Geo> = HashMap::new();
     for p in &sys.parts {
@@ -407,15 +417,17 @@ pub fn draw(
         let g = geo.entry((t.texture.to_ascii_lowercase(), t.blend)).or_default();
         let base = g.pos.len() as u32;
         let (r, u) = (right * hx, up * hy);
-        for (corner, uv) in [
-            (p.pos - r + u, [u0, v0]),
-            (p.pos + r + u, [u1, v0]),
-            (p.pos + r - u, [u1, v1]),
-            (p.pos - r - u, [u0, v1]),
+        for (corner, uv, off) in [
+            (p.pos - r + u, [u0, v0], [-hx, hy]),
+            (p.pos + r + u, [u1, v0], [hx, hy]),
+            (p.pos + r - u, [u1, v1], [hx, -hy]),
+            (p.pos - r - u, [u0, v1], [-hx, -hy]),
         ] {
             g.pos.push(corner.to_array());
             g.uv.push(uv);
             g.col.push(colour);
+            g.lay.push([p.pos.x, p.pos.y, p.pos.z, facing::BATCH_BOARD]);
+            g.off.push(off);
         }
         g.idx.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
     }
@@ -437,14 +449,18 @@ pub fn draw(
             Some((h, _)) => h.clone(),
             None => {
                 let texture = loader.loader().sprite(&key.0, key.1);
-                let material = materials.add(StandardMaterial {
-                    base_color: Color::WHITE,
-                    base_color_texture: texture,
-                    unlit: true,
-                    double_sided: true,
-                    cull_mode: None,
-                    alpha_mode: crate::render::sprites::alpha_mode(key.1),
-                    ..default()
+                // The standard material, with the vertex stage that lays a particle out for the view that draws it.
+                let material = materials.add(FacingMaterial {
+                    base: StandardMaterial {
+                        base_color: Color::WHITE,
+                        base_color_texture: texture,
+                        unlit: true,
+                        double_sided: true,
+                        cull_mode: None,
+                        alpha_mode: crate::render::sprites::alpha_mode(key.1),
+                        ..default()
+                    },
+                    extension: facing::ViewFacing {},
                 });
                 let h = meshes.add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));
                 let e = commands
@@ -462,6 +478,9 @@ pub fn draw(
             continue;
         }
         if let Some(mut m) = meshes.get_mut(&handle) {
+            m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 0.0, 1.0]; g.pos.len()]);
+            m.insert_attribute(Mesh::ATTRIBUTE_TANGENT, g.lay);
+            m.insert_attribute(Mesh::ATTRIBUTE_UV_1, g.off);
             m.insert_attribute(Mesh::ATTRIBUTE_POSITION, g.pos);
             m.insert_attribute(Mesh::ATTRIBUTE_UV_0, g.uv);
             m.insert_attribute(Mesh::ATTRIBUTE_COLOR, g.col);
@@ -473,6 +492,7 @@ pub fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::mesh::VertexAttributeValues;
     use crate::clock::ClockMode;
     use crate::render::model_scene::{self, AnimKeys, NodeAnim};
 
@@ -511,7 +531,7 @@ mod tests {
         ] {
             let file = format!("latinum_spray_hardpoint = \"{point}\"\nlatinum_spray_emitter = \"{emitter}\"\n");
             let odf = sta_odf::resolve("test", &mut |_| Some(file.clone())).unwrap();
-            attach_latinum_spray(&mut world.commands(), &sprites, sta_sim::EntityId(8), &odf, &nodes, &[Some(root), Some(vent), None]);
+            attach_latinum_spray(&mut world.commands(), &sprites, sta_sim::EntityId(8), &odf, sta_content::Profile::Fo4, &nodes, &[Some(root), Some(vent), None]);
             world.flush();
             assert_eq!(world.query::<&LatinumSpray>().iter(&world).count(), count);
         }
@@ -621,7 +641,7 @@ mod tests {
 
     #[test]
     fn a_particle_blends_as_its_sprite_does_on_a_model() {
-        for name in ["additive", "alpha", "wormhole", "atmosphere", "translucent", "alphathreshold", ""] {
+        for name in ["additive", "alpha", "wormhole", "atmosphere", "translucent", "alphathreshold", "default", ""] {
             let table = SpriteTable::parse(format!("sprite_table\n@referenceWidth=64\n@referenceHeight=64\n@tmaterial={name}\n\
                 mist tex 0 0 32 32\n@sprite_node vapor mist const (2,2) (1,1,1) billboard\n\
                 @emitter plume\ntype=spray\nsprite=vapor\nlifespan=1\n@end_emitter\n").as_bytes());
@@ -632,10 +652,60 @@ mod tests {
     }
 
     #[test]
+    fn a_particle_of_a_table_without_a_reference_size_is_cut_from_the_engines_default_one() {
+        let table = SpriteTable::parse(b"sprite_table\n@tmaterial=additive\nmist tex 0 0 64 32\n@sprite_node vapor mist const (2,2) (1,1,1) billboard\n\
+            @emitter plume\ntype=spray\nsprite=vapor\nlifespan=1\n@end_emitter\n");
+        assert_eq!(Template::new(&table, "plume").unwrap().uv, [0.0, 0.0, 0.25, 0.125]);
+    }
+
+    #[test]
     fn a_particle_grows_or_shrinks_by_its_expansion_rate() {
         let t = Template { size: [3.5, 3.0], growth: -1.0, ..Arc::unwrap_or_clone(template(EmitterType::Spray)) };
         assert_eq!(half_size(&t, 0.0), [3.5, 3.0]);
         assert_eq!(half_size(&t, 0.5), [3.0, 2.5]);
+    }
+
+    /// Each corner of a batch says its particle's centre and its offset along the view's right and up: what
+    /// `sprites/facing.wesl` lays it out from in a view that is not the map camera's.
+    #[test]
+    fn a_particle_batch_says_how_it_faces_the_camera() {
+        let table = SpriteTable::parse(b"sprite_table\n");
+        let root = std::env::temp_dir().join(format!("sta64-particle-facing-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Data")).unwrap();
+        let mut app = App::new();
+        app.insert_resource(SpriteTables(Arc::new(table)))
+            .insert_resource(crate::shared::mounted::Mounted(sta_vfs::Vfs::mount_install(&root, None).unwrap()))
+            .init_resource::<crate::render::textures::TextureCache>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<FacingMaterial>>()
+            .init_resource::<Particles>()
+            .add_systems(Update, draw);
+        let camera = Transform::from_xyz(30.0, 40.0, 50.0).looking_at(Vec3::ZERO, Vec3::Y);
+        app.world_mut().spawn((Camera3d::default(), GlobalTransform::from(camera)));
+        let owner = app.world_mut().spawn_empty().id();
+        let centre = Vec3::new(3.0, -2.0, 7.0);
+        let tpl = Arc::new(Template { size: [2.0, 5.0], ..Arc::unwrap_or_clone(template(EmitterType::Spray)) });
+        app.world_mut().resource_mut::<Particles>().parts.push(Particle { owner, tpl, pos: centre, vel: Vec3::X, centre, age: 0.0 });
+        app.update();
+        let (handle, _) = app.world().resource::<Particles>().batches.values().next().expect("a batch");
+        let mesh = app.world().resource::<Assets<Mesh>>().get(handle).unwrap();
+        let floats = |a| match mesh.attribute(a) {
+            Some(VertexAttributeValues::Float32x2(v)) => v.iter().flatten().copied().collect::<Vec<f32>>(),
+            Some(VertexAttributeValues::Float32x3(v)) => v.iter().flatten().copied().collect(),
+            Some(VertexAttributeValues::Float32x4(v)) => v.iter().flatten().copied().collect(),
+            _ => panic!("the batch lacks an attribute"),
+        };
+        let (pos, lay, off) = (floats(Mesh::ATTRIBUTE_POSITION), floats(Mesh::ATTRIBUTE_TANGENT), floats(Mesh::ATTRIBUTE_UV_1));
+        assert_eq!(floats(Mesh::ATTRIBUTE_NORMAL).len(), pos.len());
+        assert_eq!(off, [-2.0, 5.0, 2.0, 5.0, 2.0, -5.0, -2.0, -5.0]);
+        let (right, up) = (camera.right().as_vec3(), camera.up().as_vec3());
+        for i in 0..4 {
+            assert_eq!(&lay[i * 4..i * 4 + 4], &[centre.x, centre.y, centre.z, facing::BATCH_BOARD]);
+            let want = centre + right * off[i * 2] + up * off[i * 2 + 1];
+            assert!(Vec3::from_slice(&pos[i * 3..]).distance(want) < 1e-4, "corner {i}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

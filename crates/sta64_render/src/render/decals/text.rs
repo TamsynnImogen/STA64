@@ -35,9 +35,7 @@ pub fn rasterize(
             pages.len()
         ));
     }
-    if let Some([rw, rh]) = font.reference
-        && (!rw.is_finite() || !rh.is_finite() || rw <= 0.0 || rh <= 0.0)
-    {
+    if font.pages.iter().filter_map(|page| page.reference).any(|[rw, rh]| !rw.is_finite() || !rh.is_finite() || rw <= 0.0 || rh <= 0.0) {
         return Err("font reference dimensions must be finite and positive".into());
     }
 
@@ -110,7 +108,7 @@ pub fn rasterize(
             ));
         }
         let source = texel_rect(
-            font.reference,
+            font.reference(quad.page),
             UVec2::new(page.width, page.height),
             [sx, sy, sw, sh],
         );
@@ -224,14 +222,15 @@ mod tests {
         }; // A
         let font = SpriteFont {
             name: "fontsmall".into(),
-            reference,
             spacing: 0.0,
             pages: vec![Page {
                 texture: "synthetic".into(),
                 height: 1.0,
                 glyphs,
                 material: None,
+                reference,
             }],
+            blank: Default::default(),
         };
         let mut pixels = vec![0; width as usize * height as usize * 4];
         if width >= 4 && height >= 2 {
@@ -280,14 +279,15 @@ mod tests {
         }; // 0xe9, 'é'
         let font = SpriteFont {
             name: "f".into(),
-            reference: None,
             spacing: 0.0,
             pages: vec![Page {
                 texture: "p".into(),
                 height: 1.0,
                 glyphs,
                 material: None,
+                reference: None,
             }],
+            blank: Default::default(),
         };
         let page = Rgba {
             width: 1,

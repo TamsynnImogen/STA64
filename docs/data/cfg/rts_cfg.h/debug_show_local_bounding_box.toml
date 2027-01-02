@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "DEBUG_SHOW_LOCAL_BOUNDING_BOX"
+status = "no"
+note = "Developer switch. The Armada II family only flips it and never draws by it (static). Armada I was not traced; STA64 has no such display."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

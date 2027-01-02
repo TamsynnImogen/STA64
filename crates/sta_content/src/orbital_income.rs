@@ -37,7 +37,8 @@ pub fn on_orbit(centre: Vec3, radius: Fixed, at: Vec3) -> (Vec3, (Fixed, Fixed))
     (Vec3 { x: centre.x + heading.0 * r, y: centre.y, z: centre.z + heading.1 * r }, heading)
 }
 
-/// The station mining keys, including a free freighter's resource mask.
+/// The station mining keys, including the resource mask a free freighter and a computer player's
+/// bases go by.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StationMining {
     /// `miningMultiplier`: the station's factor on the node's mining rate.
@@ -93,8 +94,10 @@ pub(crate) fn read_nonneg(file: &str, odf: &Odf, key: &str, warnings: &mut Vec<W
 }
 
 /// Station keys: the multiplier belongs to `p_mining`; a resolved free-unit
-/// station may also declare the resources its first freighter should seek
-/// (`reads_can_handle`: the profile has that key).
+/// station may also declare the resources its first freighter should seek, and
+/// a computer player founds a base for a starbase, mining or trading station
+/// at the resources the station declares (`reads_can_handle`: the profile has
+/// that key).
 pub(crate) fn resolve_station(
     file: &str,
     odf: &Odf,
@@ -104,7 +107,7 @@ pub(crate) fn resolve_station(
     model: &ResourceModel,
     warnings: &mut Vec<Warning>,
 ) -> Option<StationMining> {
-    if class != "p_mining" && !has_free_unit {
+    if !matches!(class, "p_mining" | "starbase" | "mining" | "trading_station") && !has_free_unit {
         return None;
     }
     // `miningMultiplier` belongs with `resourcesCanHandle`: Armada I reads neither (read from the

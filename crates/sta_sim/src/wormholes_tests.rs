@@ -245,7 +245,7 @@ fn a_travelling_craft_is_pinned_in_the_whole_state_digest() {
     run(&mut sim, a, b);
     assert_eq!(sim.digest(), PINNED_TRAVEL_DIGEST, "{:#x}", sim.digest());
 }
-const PINNED_TRAVEL_DIGEST: u64 = 0x02db_8f9e_07e3_bd83;
+const PINNED_TRAVEL_DIGEST: u64 = 0xb9be_19cf_9b78_da80;
 
 #[test]
 fn the_same_run_gives_the_same_digest() {
@@ -1446,7 +1446,27 @@ fn roots_routes_no_zero_warning_craft_through_a_gate_but_a_move_onto_it_still_en
         let gate = label_id(&sim, "G0");
         let order = crate::context::context_order(Some(&d), &view, PlayerId(1), &[drone], gate);
         assert_eq!(order, Some(Order::Move { units: vec![drone], to: v(1000, 0), queue: false, mode: None }), "{profile:?}: the same move");
-        assert_eq!(crate::context::gate_action_on_offer(Some(&d), &view, &[drone]), !roots, "{profile:?}");
+        assert_eq!(crate::context::gate_action_on_offer(Some(&d), &view, &[drone], gate), !roots, "{profile:?}");
+    }
+}
+
+/// The gate's own action (its cursor) asks where the gate leads: none with the partner gone or for another team's gate.
+#[test]
+fn a_gate_that_leads_nowhere_offers_no_action_of_its_own() {
+    use crate::command::WormholeEdit;
+    for profile in A2_FAMILY {
+        let d = db_of(profile, false);
+        let (mut sim, craft, _) = world_of(&d, &[(1000, 0), (5000, 5000)], &[]);
+        let (gate, partner) = (label_id(&sim, "G0"), label_id(&sim, "G1"));
+        let offered = |sim: &Sim| crate::context::gate_action_on_offer(Some(&d), &sim.view(), &[craft], gate);
+        assert!(offered(&sim), "{profile:?}");
+        script(&mut sim, WormholeEdit::Team(gate, Some(PlayerId(2))));
+        assert!(!offered(&sim), "{profile:?}: another team's gate");
+        script(&mut sim, WormholeEdit::Team(gate, None));
+        assert!(offered(&sim), "{profile:?}");
+        sim.despawn_removed(partner);
+        assert!(!offered(&sim), "{profile:?}: the partner is gone");
+        assert!(matches!(crate::context::context_order(Some(&d), &sim.view(), PlayerId(1), &[craft], gate), Some(Order::Move { .. })), "{profile:?}: the click still moves onto it");
     }
 }
 
@@ -1926,3 +1946,10 @@ fn craft_out_of_a_full_exit_do_not_stay_on_one_point() {
         }
     }
 }
+
+#[path = "wormholes/escort_tests.rs"]
+mod escorts;
+#[path = "wormholes/follow_tests.rs"]
+mod follow;
+#[path = "wormholes/edge_tests.rs"]
+mod edge;

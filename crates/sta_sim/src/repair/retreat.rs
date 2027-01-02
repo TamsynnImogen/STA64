@@ -14,7 +14,8 @@
 //!   ([`super::downed_shields`]): a craft in a nebula, under a cloak or at a transfer stays unless its shields were all
 //!   but gone, one under a script's switch, or in stock Armada II a timed effect, always leaves. A generator lost to damage or
 //!   one the class never had changes nothing. So a class without shield points has a shield ratio of zero
-//!   ([`RetreatMeasure::Shields`]) but, where the larger pool counts, its hull ratio.
+//!   ([`RetreatMeasure::Shields`]) but, where the larger pool counts, its hull ratio. Armada I's craft have one pool,
+//!   which STA64 keeps in the hull: its ratio counts ([`RetreatMeasure::OnePool`]).
 //! - Fallback (`warps_to_base_without_yard` in [`RetreatRules`]): if no eligible repair yard is available (or
 //!   `canShipyardRepair = 0`), the craft warps to an open spot at its computer player's current base
 //!   site ([`Sim::computer_base_site`]). A side that has founded no base has no fallback: the craft
@@ -23,10 +24,17 @@
 //!   the attack routine makes this check on every step and asks only for a computer's craft that is not special
 //!   forces. A mission script gives attack orders to special-forces craft alone, so those fight on (read from the
 //!   executable, static).
+//! - A craft the stuck-order watch took out of a yard's line, since it did not get there ([`Sim::end_repair_trip`]),
+//!   leaves that yard out until it has moved elsewhere: it takes another, or the fallback, or none. STA64's own.
 //! - Whose craft: those of a computer's seat ([`Sim::a2_computer_seat`]), in missions also the mission's own computer
 //!   sides. The Armada II family tests the seat's AI-team flag. Armada I tests nothing, so its computer sides are in
 //!   either way (read from the executables, static). That its human's craft fight on is STA64's interim choice, not
 //!   measured.
+//! - A craft that leaves for a yard by this rule is marked in the Armada II family (`marks_the_trip` in
+//!   [`RetreatRules`]; the engine's mark is its special-forces flag, set by the repair routine, read from the
+//!   executables and hooks, static, by two readers). A fleet's order can call it off its way; marked, it does not leave
+//!   a second time, until it has left a yard after a repair or something else ends the mark
+//!   ([`super::Repairs::trip_marked`]). A craft that warps to its base for want of a yard carries no mark.
 //! - Skips starbases, special-forces craft, craft with another live scripted job (only the attack routine
 //!   and the idle one make the check, so a search and destroy, a guard or a patrol fights on: read from the
 //!   executable, static),
@@ -109,8 +117,10 @@ impl Sim {
         let start = flat(pos, to).1;
         if start <= RALLY_ARRIVED_RANGE {
             self.retreat_spots.take(id, RetreatSpot { site, at: pos, start, parked: true });
-        } else if self.apply_scripted(owner, &Order::MoveWarp { units: vec![id], to, queue: false }) {
+        } else if self.apply_scripted(owner, &Order::MoveWarp { units: vec![id], to, queue: false, mode: None }) {
             self.weapons.stop_attack(&self.units, owner, &[id]);
+            // As on the trip to a yard ([`Sim::apply_repair`]): a group must not follow its leader home.
+            self.leave_group(id);
             self.retreat_spots.take(id, RetreatSpot { site, at: to, start, parked: false });
         }
     }
@@ -122,6 +132,7 @@ impl Sim {
             return;
         }
         let Some(db) = self.content.clone() else { return };
+        self.forget_unreached_yards();
         let rules = RetreatRules::of(db.profile());
         if rules.retreats == Retreats::Never {
             return;
@@ -137,6 +148,7 @@ impl Sim {
                 || !u.mobile()
                 || !self.a2_computer_seat(u.owner)
                 || self.repairs.yard_of(u.id).is_some()
+                || self.repairs.trip_marked(u.id)
                 || self.switches.get(u.id).special_forces
                 || self.scripted.job(u.id).is_some() && !self.attacks_without_a_target(u.id)
             {
@@ -170,11 +182,12 @@ impl Sim {
             };
 
             let downed = if keeps_downed_shields { self.downed_shield_measure(u.id) } else { None };
-            let measure = downed.unwrap_or_else(|| if rules.measured_by == RetreatMeasure::LargerPool && u.shields.max <= u.hull[1] {
-                hull_ratio(u)
-            } else {
-                shield_ratio(u)
-            });
+            let by_hull = match rules.measured_by {
+                RetreatMeasure::Shields => false,
+                RetreatMeasure::OnePool => u.shields.max <= Fixed::ZERO,
+                RetreatMeasure::LargerPool => u.shields.max <= u.hull[1],
+            };
+            let measure = downed.unwrap_or_else(|| if by_hull { hull_ratio(u) } else { shield_ratio(u) });
             let under_attack = self.alerts.since_hit(u.id, self.clock).is_some_and(|age| age < UNDER_ATTACK_TICKS);
             let shield_trigger = measure < retreat_strength && (!attacking || under_attack);
 
@@ -199,7 +212,7 @@ impl Sim {
         // Who goes to a yard (`None`) or to the base at a site, before the costlier idle picks: a craft parked at its
         // base with no yard to go to is done here.
         let mut leaving: Vec<(PlayerId, EntityId, bool, Option<Vec3>)> = retreaters.into_iter().filter_map(|(owner, id, idle)| {
-            if self.finds_yard(&db, id) {
+            if self.retreat_yard(&db, id).is_some() {
                 Some((owner, id, idle, None))
             } else {
                 rules.warps_to_base_without_yard.then(|| self.looks_for_spot(id)).flatten().map(|site| (owner, id, idle, Some(site)))
@@ -216,7 +229,13 @@ impl Sim {
 
         for (owner, id, _, site) in leaving {
             match site {
-                None => { self.apply_repair(owner, &[id], None, false); }
+                // Chosen now: each ship sent makes a yard's line longer for the next.
+                None => if let Some(yard) = self.retreat_yard(&db, id) {
+                    self.apply_repair(owner, &[id], Some(yard), false);
+                    if rules.marks_the_trip && self.repairs.yard_of(id).is_some() {
+                        self.repairs.mark_trip(id);
+                    }
+                },
                 Some(site) => self.retreat_to_spot(&db, owner, id, site),
             }
         }

@@ -83,16 +83,37 @@ pub(super) const AREA_LAUNCHER_TARGETS: u32 = 20;
 /// with it in every game (read from the executables, static).
 const TRACTOR_TOW_DISTANCE: f64 = 60.0;
 
+/// `radius` of an Armada II family self-destruct whose ODF has none (read from the executable, static).
+pub(super) const SELF_DESTRUCT_RADIUS: f64 = 200.0;
+/// `timer` of the same, in seconds (read from the executable, static). Armada I's two are not read: STA64 takes zero.
+pub(super) const SELF_DESTRUCT_SECONDS: f64 = 5.0;
+
+/// `maxHits` of a chain pulsar whose ODF has none, in every game (read from the executables, static).
+pub(super) const CHAIN_PULSAR_HITS: u32 = 6;
+
 /// A regeneration weapon's `regenModifier`: hull and shield points a second.
 pub(super) fn regeneration_rate(r: &mut Reader) -> Fixed {
     Fixed::from_f64(r.num("regenModifier").unwrap_or(10.0).max(0.0))
 }
 
+/// The `multiReqClass#` rows of a multi-ship weapon, read until the first number without a class, ten at most.
+/// `multiReqMin#` is 0 when absent and `multiReqMax#` the minimum (Armada II family; read from the executable, static).
+pub(crate) fn multi_ship_rows(odf: &Odf) -> Vec<crate::def::MultiShipRow> {
+    let count = |key: String| odf.i64(&key).map(|n| usize::try_from(n.clamp(0, 32)).unwrap_or(0));
+    (0..10).map_while(|n| {
+        let class = stem(odf.str(&format!("multiReqClass{n}")).filter(|class| !class.trim().is_empty())?);
+        let min = count(format!("multiReqMin{n}")).unwrap_or(0);
+        let max = count(format!("multiReqMax{n}")).unwrap_or(min).max(min);
+        Some(crate::def::MultiShipRow { class, min, max })
+    }).collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn a2_special(
-    launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option<&str>, a1: bool, armada2: bool, file: &str,
+    launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option<&str>, a1: bool, profile: crate::Profile, file: &str,
     warnings: &mut Vec<Warning>,
 ) -> Option<A2SpecialDef> {
+    let armada2 = profile.is_armada2();
     let mut l = Reader { odf: launch, file, warnings };
     if l.flag("special") != Some(true) {
         return None;
@@ -102,19 +123,25 @@ pub(super) fn a2_special(
         ("wormholegen", _) if launch.str("wormholeID").is_some() => A2Effect::TranswarpGate,
         ("transwarpconduit", Some("transwarpdrive")) => A2Effect::TranswarpDrive { initial: Fixed::ZERO },
         ("separatingweapon", _) if !a1 => A2Effect::GalaxySeparate,
-        ("fusingweapon", _) if !a1 && l.flag("saucerFormation") == Some(true)
-            && launch.str("fusedClass").is_some()
-            && launch.str("multiReqClass0").is_some()
-            && launch.str("multiReqClass1").is_some()
-            && launch.i64("multiReqMin0") == Some(1)
-            && launch.i64("multiReqMin1") == Some(1)
-            && launch.raw("multiReqClass2").is_none() => A2Effect::GalaxyIntegrate {
-                initial: l.fixed("initialDistance").max(Fixed::ONE),
-                final_distance: l.fixed("finalDistance").max(Fixed::ONE),
-            },
+        // The defaults are the class's own (read from the executable, static).
+        ("fusingweapon", _) if !a1 && launch.str("fusedClass").is_some()
+            && multi_ship_rows(launch).iter().any(|row| row.min > 0) =>
+        {
+            let mut number = |key, default: f64| l.num(key).unwrap_or(default).clamp(0.0, 1_000_000.0);
+            A2Effect::Fuse {
+                initial: Fixed::from_f64(number("initialDistance", 1.0)),
+                final_distance: Fixed::from_f64(number("finalDistance", 0.0)),
+                gather: sta_core::seconds_to_ticks(number("disbandTime", 45.0)),
+                metal: Fixed::from_f64(number("fusingMetalCost", 0.0)),
+                saucer: l.flag("saucerFormation") == Some(true),
+            }
+        }
         ("hologen_weapon", Some("hologenerator")) if !a1 => A2Effect::HoloGenerator,
         ("toggleweapon", Some("tractor_bm")) => A2Effect::TractorBeam(Fixed::ZERO),
-        ("selfdestruct", _) => A2Effect::SelfDestruct(l.fixed("radius").max(Fixed::ZERO)),
+        ("selfdestruct", _) => {
+            let absent = if a1 { 0.0 } else { SELF_DESTRUCT_RADIUS };
+            A2Effect::SelfDestruct(Fixed::from_f64(l.num("radius").unwrap_or(absent).max(0.0)))
+        }
         ("regeneration", _) => A2Effect::Regeneration(regeneration_rate(&mut l)),
         (_, Some("klingoncommandoteam")) => A2Effect::Commando(Fixed::ZERO),
         (_, Some("plasmacannon")) => A2Effect::Plasma,
@@ -145,7 +172,7 @@ pub(super) fn a2_special(
         (_, Some("psychonicblast")) => A2Effect::PsychonicBlast(Fixed::ZERO),
         (_, Some("micro")) => A2Effect::MicroDrain { system: 0, per_second: Fixed::ZERO },
         _ => {
-            let (stock, ticks) = crate::stock_special::parse(&mut l, ordnance, own, ord_class, a1)?;
+            let (stock, ticks) = crate::stock_special::parse(&mut l, ordnance, own, ord_class, a1, profile)?;
             duration = ticks;
             A2Effect::Stock(stock)
         }
@@ -179,7 +206,8 @@ pub(super) fn a2_special(
             | crate::stock_special::StockSpecial::Nanites { .. }));
     let mut data = A2SpecialDef { target, effect, duration, flight: 0, max_targets, hit_condition, projectile };
     if matches!(effect, A2Effect::SelfDestruct(_)) {
-        data.duration = l.ticks("timer");
+        let absent = if a1 { 0.0 } else { SELF_DESTRUCT_SECONDS };
+        data.duration = sta_core::seconds_to_ticks(l.num("timer").unwrap_or(absent).max(0.0));
     }
     if let Some(ord) = ordnance {
         let mut o = Reader { odf: ord, file, warnings };
@@ -275,7 +303,7 @@ pub(super) fn a2_special(
                 Fixed::from_f64(o.num("targetRange").unwrap_or(TRACTOR_TOW_DISTANCE).max(1.0))),
             A2Effect::SelfDestruct(_) | A2Effect::RestoreShields(_) | A2Effect::Regeneration(_)
             | A2Effect::Plasma | A2Effect::PlasmaOverload { .. } | A2Effect::Damage
-            | A2Effect::TranswarpGate | A2Effect::TranswarpDrive { .. } | A2Effect::GalaxySeparate | A2Effect::GalaxyIntegrate { .. }
+            | A2Effect::TranswarpGate | A2Effect::TranswarpDrive { .. } | A2Effect::GalaxySeparate | A2Effect::Fuse { .. }
             | A2Effect::HoloGenerator | A2Effect::Stock(_) | A2Effect::FleetOps(_) => {}
         }
     }
@@ -326,7 +354,7 @@ pub(super) fn a1_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_cl
             A1SpecialKind::Mines => s.radius = o.fixed("detectRadius"),
             A1SpecialKind::ChainPulsar => {
                 s.radius = o.fixed("chainRadius");
-                s.limit = o.num("maxHits").filter(|n| *n >= 0.0).map_or(0, |n| n.min(u32::MAX as f64) as u32);
+                s.limit = o.num("maxHits").map_or(CHAIN_PULSAR_HITS, |n| n.clamp(0.0, f64::from(u32::MAX)) as u32);
                 s.bonus_damage = o.fixed("chainDamageModifier");
             }
             A1SpecialKind::EngineOverload | A1SpecialKind::ShieldDisruptor => s.duration_ticks = ticks(&mut o, "specialValue"),

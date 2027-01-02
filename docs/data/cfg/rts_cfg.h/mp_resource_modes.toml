@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "MP_RESOURCE_MODES"
+status = "no"
+note = "Number of start resource levels the match setup offers. STA64 does not read it."
+ignored = ["A1"]
+verified = { A1 = "exe" }

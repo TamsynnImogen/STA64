@@ -109,8 +109,7 @@ impl Sim {
             0 | 10 if !self.units.get(id).is_some_and(|u| self.specials.invincible(self.content.as_deref(), u, self.clock)) => {
                 let rules = crate::combat::rules::CannotDieRules::of(self.content.as_deref()?.profile());
                 let u = self.units.get_mut(id)?;
-                let floor = crate::combat::damage::hull_floor(u, rules).min(u.hull[0]);
-                u.hull[0] = (u.hull[0] - amount).max(floor);
+                crate::combat::damage::lose_hull(u, amount, rules);
                 if u.hull[0] == Fixed::ZERO {
                     let owner = u.owner;
                     return self.despawn(id, Some(effect.source)).then_some(owner);

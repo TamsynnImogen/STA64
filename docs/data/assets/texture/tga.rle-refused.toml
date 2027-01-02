@@ -3,6 +3,6 @@ what = "A compressed TGA is refused"
 code = ["crates/a2fmt/src/tga.rs"]
 
 [support]
-status = "no"
-note = "STA64 shows it."
+status = "yes"
+note = "STA64 shows it (DIFFERENCES.md)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

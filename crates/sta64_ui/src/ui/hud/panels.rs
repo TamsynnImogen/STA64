@@ -43,7 +43,7 @@ pub(super) fn same_info(a: &Info, b: &Info) -> bool {
         (Info::None, Info::None) => true,
         (Info::Single(a), Info::Single(b)) => a.id == b.id && a.name == b.name
             && a.class == b.class && a.own == b.own && a.builder == b.builder
-            && a.has_build_queue == b.has_build_queue && a.a2_yard == b.a2_yard
+            && a.has_build_queue == b.has_build_queue && a.yard == b.yard
             && a.shield.is_some() == b.shield.is_some() && a.progress.is_some() == b.progress.is_some(),
         (Info::Group(a), Info::Group(b)) => a.len() == b.len()
             && a.iter().zip(b).all(|(a,b)| a.id == b.id && a.name == b.name),
@@ -117,14 +117,15 @@ fn text(s: impl Into<String>, size: f32, color: Color) -> impl Bundle {
     crate::render::sprite_font::sprite_text(s, size, color)
 }
 
-/// A cell's label: small, centred, wrapped to the cell (a word wider than the cell breaks).
+/// A cell's label: small, centred, wrapped to the cell (a word wider than the cell breaks), and never drawn much
+/// larger than its size, which the cell was laid out for.
 fn cell_label(s: String, theme: &Theme) -> impl Bundle {
     (
         crate::render::sprite_font::sprite_text_styled(
             s,
             theme.micro_size - 2.0,
             theme.text_on,
-            crate::render::sprite_font::SpriteTextStyle::default().centered().wrapped(CELL - 6.0),
+            crate::render::sprite_font::SpriteTextStyle::default().centered().wrapped(CELL - 6.0).compact(),
         ),
     )
 }

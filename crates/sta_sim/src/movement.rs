@@ -27,11 +27,16 @@ use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 pub mod approach;
 pub(crate) mod directors_cut;
 pub(crate) mod gravity;
+mod idle_facing;
+mod rules;
 #[cfg(test)]
 #[path = "movement/approach_tests.rs"]
 pub(crate) mod approach_tests;
 #[cfg(test)]
 mod gravity_tests;
+#[cfg(test)]
+#[path = "movement/idle_facing_tests.rs"]
+mod idle_facing_tests;
 #[cfg(test)]
 #[path = "movement/pattern_flight_tests.rs"]
 mod pattern_flight_tests;
@@ -232,6 +237,12 @@ impl Sim {
                 }
                 for &id in &ids {
                     self.movement.edit(id, |c| c.formation = kind);
+                    // A ship that takes up a formation drops its ordered attack pattern (Armada II and every
+                    // game on its engine: read from the executables, static; Native follows). The originals do so
+                    // for any formation; that kind 0, no formation, keeps the pattern is STA64's own.
+                    if kind != FORM_NONE {
+                        self.attack_modes.remove(id);
+                    }
                 }
             }
             _ => return false,

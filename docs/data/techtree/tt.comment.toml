@@ -1,0 +1,4 @@
+file = ".tt"
+entry = "tt.comment"
+status = "yes"
+note = "`//`, `/* */` and a `#` that starts no include are comments (sta_content techtree.rs)."

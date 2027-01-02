@@ -244,15 +244,15 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, strings: Option<&Strings>) -> 
         let mode = row.provider?;
         let weapon = mode.weapon;
         let stem = weapon.odf.rsplit(['/', '\\']).next().unwrap_or(&weapon.odf).trim_end_matches(".odf");
-        let label = weapon.raw.str("wpnName").unwrap_or(stem);
+        let label = weapon.raw.quoted("wpnName").unwrap_or(stem);
         let position = index as u8;
         Some(Button {
             cell: RAIL_BASE + index,
             label: tr(label).to_uppercase(),
             act: if mode.aim().is_some() { Act::Target(TargetMode::RailSpecial(position)) } else { Act::RailSpecial(position) },
             look: if mode.enabled { Look::Ready } else { Look::Locked },
-            tip: weapon.raw.str("tooltip").map_or_else(|| tr(label), |tip| word(tip, tip)),
-            verbose: weapon.raw.str("verboseTooltip").map(|tip| word(tip, tip)),
+            tip: weapon.raw.quoted("tooltip").map_or_else(|| tr(label), |tip| word(tip, tip)),
+            verbose: weapon.raw.quoted("verboseTooltip").map(|tip| word(tip, tip)),
             sprite_names: vec![format!("b_{stem}")],
             keep_label: false,
             requirements: Vec::new(),

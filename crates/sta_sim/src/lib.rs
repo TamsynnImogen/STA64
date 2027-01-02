@@ -24,7 +24,6 @@
 pub mod ai_handicap;
 mod ai_team;
 mod base_sites;
-pub mod a1_hero_flags;
 pub mod autonomy;
 pub mod appearance;
 pub mod boundary;
@@ -61,7 +60,9 @@ mod craft_names_handover_tests;
 #[cfg(test)]
 mod alert_tests;
 pub mod mission_objects;
+pub mod script_fields;
 pub mod mission_switches;
+pub mod match_switches;
 mod script_pause;
 #[cfg(test)]
 mod mission_switches_tests;
@@ -133,8 +134,7 @@ pub use start_effects::unsupported as unsupported_start_lifecycle;
 pub mod tech;
 pub mod threat_peak;
 pub mod victory;
-mod capture_flag;
-mod defend_planet;
+pub use victory::a1_hero_flags;
 pub mod view;
 pub mod world;
 mod wormholes;
@@ -213,16 +213,19 @@ pub struct Sim {
     /// Seats from the game setup, ascending id; in the digest.
     players: Vec<(PlayerId, TeamId)>,
     /// The seats whose setup said `Control::Ai` or `Control::RemoteAi`,
-    /// ascending (SIM-09: the tech gate applies an AI plan's skipped technology
-    /// check and a cap file's AI exemption to them; passive economy and start helpers read it too).
+    /// ascending (SIM-09: the tech gate applies a cap file's AI exemption to them; passive economy and start helpers read it too).
     /// Session state, identical on every peer; in the digest once any
     /// exists. Which machine runs the AI is not state and is not kept here.
     ai_seats: Vec<PlayerId>,
-    /// The computer seats (AI or idle) whose current AI plan lets the Fleet Operations 4.0
-    /// replacement admission skip its tech test, ascending: each seat's computer player reports it
-    /// ([`command::CommandKind::PlanSkipsTech`]) whenever it changes (`replacement`). Saved; in the
+    /// The computer seats (AI or idle) whose current AI plan skips the tech test for their builds and, in
+    /// Fleet Operations 4.0, for replacements, ascending: each seat's computer player reports it
+    /// ([`command::CommandKind::PlanSkipsTech`]) whenever it changes (`tech`, `replacement`). Saved; in the
     /// digest once any exists.
     plan_skips_tech: Vec<PlayerId>,
+    /// The level of each computer seat, ascending ([`ai_handicap::levels_of`]): the chance its craft cloak by
+    /// (`specials::computer_cloak`). Saved. Fixed by the setup, which every peer and replay shares, so leaving it
+    /// out of the digest hides no desync.
+    ai_levels: ai_handicap::Levels,
     /// The base site each computer player last worked at (`warpIn`), as its planner reports it
     /// ([`command::CommandKind::BaseSite`]). Saved; in the digest once any exists.
     base_sites: base_sites::BaseSites,
@@ -255,6 +258,8 @@ pub struct Sim {
     /// The match option "warp allowed" is off for this match (#1102): set at the start from
     /// `GameOptions::allow_warp` under the profile it counts for, never changed afterwards.
     match_warp_off: bool,
+    /// The match options "Ferengi", "automatic special weapons" and "all nodes seen" (`match_switches`).
+    match_switches: match_switches::MatchSwitches,
     /// The match's map depth, which picks the Armada II family combat height band
     /// (`GameOptions::map_depth`): set at the start under the profile it counts for, never
     /// changed afterwards. Not in the digest: the replay and save carry the option.
@@ -263,6 +268,9 @@ pub struct Sim {
     /// them. Fixed by the setup, so not in the digest, except the centres of the
     /// Armada I asteroid fields that move along a belt (`belts`, #1482).
     starts: Vec<StartPos>,
+    /// The entity made of each of the map's objects at the start ([`Sim::map_objects`]). Only the
+    /// loader reads it: neither in the digest nor in the snapshot.
+    map_objects: Vec<Option<EntityId>>,
     regions: Vec<Region>,
     /// The map's playable volume, for build sites; fixed by the setup, so
     /// not in the digest. `None` for a sim made without a map.
@@ -282,14 +290,8 @@ pub struct Sim {
     economy: economy::Economy,
     /// Yard queues and rig deploys (SIM-08); in the digest once any exists.
     production: production::Production,
-    /// Eliminated seats (SIM-13); in the digest once any exists.
-    victory: victory::Victory,
-    collect_latinum: Option<victory::CollectLatinum>,
-    match_flags: Vec<capture_flag::Flag>,
-    a1_hero_flags: Vec<a1_hero_flags::Flag>,
-    planet_majority: Option<victory::PlanetMajority>,
-    defended_planets: Vec<(PlayerId, Option<EntityId>)>,
-    assault: Option<victory::Assault>,
+    /// What decides the match: who is out, the map's victory mode, carried flags (SIM-13).
+    objectives: victory::Objectives,
     /// Scenery state keyed by BZN light label. Unscripted lights start enabled.
     disabled_map_lights: std::collections::BTreeSet<String>,
     /// Special energy and cloaks (SIM-14); in the digest once any exists.
@@ -391,6 +393,9 @@ pub struct Sim {
     gone_objects: combat::effect_objects::GoneObjects,
     /// The craft flying out over the stations that wall them in (`avoid::over_stations`). Saved; in the digest once any does.
     over_stations: avoid::over_stations::OverStations,
+    /// The shockwaves of death explosions and each unit's last attacker (`combat::death_rings`); saved, and in the
+    /// digest once either exists.
+    death_rings: combat::death_rings::DeathRings,
     /// Armada I wormhole links (#1480); saved, and in the digest once any gate exists.
     wormhole_links: wormholes::links::WormholeLinks,
     /// Nebulae a mission moved or removed (#1485); saved, and in the digest once any is.
@@ -401,23 +406,27 @@ pub struct Sim {
     belts: belts::Belts,
     /// Armada II family mine arrays (`mine_array`); saved, and in the digest once any exists.
     mine_arrays: mine_array::MineArrays,
-    /// Engine fields missions wrote that no rule reads yet (`mission_objects`); saved, and in the
-    /// digest once any is written.
+    /// Engine fields missions wrote (`mission_objects`); saved, and in the digest once any is written.
     script_objects: mission_objects::ScriptObjects,
     /// The craft-system fields missions wrote (#2028 S1).
     craft_systems: craft_systems::CraftSystems,
     /// The draw scales and seat colours missions wrote (#2028 H1).
     script_draw: script_draw::ScriptDraw,
+    /// The race each planet last lived under (`colony::last_race`); saved, and in the digest once a planet has one.
+    last_races: colony::last_race::LastRaces,
+    /// Fields mission scripts wrote that nothing else holds (`script_fields`); saved, and in the digest once any is written.
+    script_fields: script_fields::ScriptFields,
 }
 
 impl Sim {
     pub(crate) fn build_context(&self) -> tech::BuildContext<'_> {
         tech::BuildContext {
-            diplomacy: relations::Diplomacy::new(&self.players, &self.relations),
+            diplomacy: self.diplomacy(),
             attrs: &self.attrs,
             factions: &self.appearance_factions,
-            victory: &self.victory,
+            victory: self.objectives.seats(),
             ai_seats: &self.ai_seats,
+            plan_skips_tech: &self.plan_skips_tech,
         }
     }
 
@@ -432,6 +441,7 @@ impl Sim {
             players: Vec::new(),
             ai_seats: Vec::new(),
             plan_skips_tech: Vec::new(),
+            ai_levels: Vec::new(),
             base_sites: Default::default(),
             script_order: false,
             mine_cast: false,
@@ -442,8 +452,10 @@ impl Sim {
             directors_cut: false,
             a1_maneuvers: Default::default(),
             match_warp_off: false,
+            match_switches: Default::default(),
             map_depth: sta_content::MapDepth::Normal,
             starts: Vec::new(),
+            map_objects: Vec::new(),
             regions: Vec::new(),
             bounds: None,
             confinement: Default::default(),
@@ -454,13 +466,7 @@ impl Sim {
             ship_upgrades: Default::default(),
             economy: Default::default(),
             production: Default::default(),
-            victory: Default::default(),
-            collect_latinum: None,
-            match_flags: Vec::new(),
-            a1_hero_flags: Vec::new(),
-            planet_majority: None,
-            defended_planets: Vec::new(),
-            assault: None,
+            objectives: Default::default(),
             disabled_map_lights: Default::default(),
             specials: Default::default(),
             automatic_specials: Default::default(),
@@ -509,12 +515,15 @@ impl Sim {
             dying: Default::default(),
             gone_objects: Default::default(),
             over_stations: Default::default(),
+            death_rings: Default::default(),
             wormhole_links: Default::default(),
             region_states: Default::default(),
             wormhole_transit: Default::default(),
             belts: Default::default(),
             mine_arrays: Default::default(),
             script_objects: Default::default(),
+            last_races: Default::default(),
+            script_fields: Default::default(),
             craft_systems: Default::default(),
             script_draw: Default::default(),
         }
@@ -526,6 +535,31 @@ impl Sim {
         let id = self.units.spawn(Entity::new(EntityKind::Craft, ContentKey::NONE, PlayerId(player), pos, heading, stats));
         self.events.push(SimEvent::Spawned { id });
         id
+    }
+
+    /// What an order that replaces a unit's work ends besides what its own code ends: colonising, a transport, a
+    /// yard trip, a recycling, its place in a group and what it carried to a gate. [`Sim::apply`] runs these for the
+    /// order of a command; an order a command gives inside itself needs them as much.
+    pub(crate) fn work_ends_after_order(&mut self, player: PlayerId, order: &command::Order) {
+        self.colonies_after_order(player, order);
+        self.transports_after_order(player, order);
+        self.repairs_after_order(player, order);
+        self.recycles_after_order(player, order);
+        self.groups_after_order(player, order);
+        self.fusions_after_order(player, order);
+        self.bio_pulses_after_order(player, order);
+        self.wormholes_after_order(player, order);
+    }
+
+    /// An order a command gives inside itself (the stop before a held special, the attack that follows a special
+    /// that fired): applied, and when taken followed by [`Sim::work_ends_after_order`]. Before, such an order left a
+    /// craft in its yard's line or at its recycling, which then fought the new order for the craft.
+    pub(crate) fn apply_inner_order(&mut self, player: PlayerId, seq: u32, order: command::Order) -> bool {
+        let taken = self.apply_command(&command::Command { player, seq, kind: command::CommandKind::Order(order.clone()) });
+        if taken {
+            self.work_ends_after_order(player, &order);
+        }
+        taken
     }
 
     pub fn unit(&self, id: EntityId) -> Option<&Unit> {
@@ -561,6 +595,24 @@ impl Sim {
             }
             _ => (c, false),
         };
+        // A go command toward an object is a script's. Toward one that stands still it is a move from here on.
+        let to_still_object;
+        let (c, object) = match &c.kind {
+            command::CommandKind::Order(command::Order::Follow { units, target, warp }) => {
+                if !by_script && c.player.is_player() {
+                    return false;
+                }
+                match self.go_to_object(units, *target, *warp) {
+                    orders::Go::Nowhere => return false,
+                    orders::Go::Follow => (c, None),
+                    orders::Go::Move(order) => {
+                        to_still_object = command::Command { player: c.player, seq: c.seq, kind: command::CommandKind::Order(order) };
+                        (&to_still_object, Some((units, *target)))
+                    }
+                }
+            }
+            _ => (c, None),
+        };
         // A dying unit takes no orders (#1100): they apply to the others it was given to.
         let living;
         let c = match &c.kind {
@@ -589,20 +641,27 @@ impl Sim {
             } else {
                 o
             };
+            // The same list, without the reports, is in `work_ends_after_order`.
             self.colonies_after_order(c.player, o);
             self.transports_after_order(c.player, o);
             self.repairs_after_order(c.player, o);
             self.recycles_after_order(c.player, o);
             self.groups_after_order(c.player, o);
+            self.fusions_after_order(c.player, o);
+            self.bio_pulses_after_order(c.player, o);
+            self.computer_cloaks_after_order(o);
             self.wormholes_after_order(c.player, o);
             self.report_fleet_order(c, o, by_script);
+            if let Some((units, object)) = object {
+                self.remember_object_of_move(units, object);
+            }
         }
         ok
     }
 
     fn apply_command(&mut self, c: &command::Command) -> bool {
         use command::{CommandKind, Order};
-        if self.victory.is_eliminated(c.player)
+        if self.is_eliminated(c.player)
             || self.ai_seats.contains(&c.player) && c.kind.order().is_some()
                 && self.specials.command_jammed(c.player, self.clock)
         {
@@ -653,7 +712,7 @@ impl Sim {
                 return self.ai_seats.contains(&c.player) && self.economy.set_resource_plan(c.player, *plan);
             }
             CommandKind::PlanSkipsTech(skips) => {
-                // Only a computer player's plan bypasses the replacement tech test (`replacement`):
+                // Only a computer player's plan bypasses the tech test (`tech`, `replacement`):
                 // a skirmish AI seat or a seat no human drives (a scripted mission's own computer
                 // seats are idle seats here). A human seat is refused.
                 return self.setup_computer_seat(c.player) && self.set_plan_skips_tech(c.player, *skips);
@@ -663,6 +722,10 @@ impl Sim {
             CommandKind::MapPass => return self.report_map_pass(c.player),
             // Only a computer player keeps craft from its planner (`switches`).
             CommandKind::Reserve(id) => return self.reserve_craft(c.player, *id),
+            // Only a computer player blows its own craft up like this (`spawn`).
+            CommandKind::Scuttle(id) => return self.scuttle_craft(c.player, *id),
+            // A player left for good: the seat is a computer's from here on (`ai_team`).
+            CommandKind::ComputerTakesOver => return self.computer_takes_over(c.player),
             CommandKind::Edit(e) => {
                 return match self.economy.apply_edit(c.player, e) {
                     Some(ok) => ok,
@@ -740,8 +803,9 @@ impl Sim {
                 self.clear_scripted(c.player, &takers);
                 attacked || !takers.is_empty()
             }
-            Order::Stop { units } | Order::StandDown { units } => {
+            Order::Stop { units } | Order::StandDown { units } | Order::StopKeepingQueue { units } => {
                 let stand_down = matches!(order, Order::StandDown { .. });
+                let keeps_queue = matches!(order, Order::StopKeepingQueue { .. });
                 if stand_down && !self.content.as_deref().is_some_and(|db| db.features().a1_compat) {
                     return false;
                 }
@@ -774,14 +838,19 @@ impl Sim {
                 // producer announces (read from the executable, static). A stand-down reaches here in
                 // Armada I only, which has no cancel line.
                 let mut running = Vec::new();
-                if let Some(db) = self.content.clone() {
-                    running = self.production.cancel(&db, &self.units, &mut self.economy, c.player, &eligible);
-                }
-                for (site, builder) in self.production.cancel_welds(&eligible) {
-                    if let Some(what) = self.units.get(site).map(|u| u.def) {
-                        running.push((builder, what));
+                if !keeps_queue {
+                    if let Some(db) = self.content.clone() {
+                        running = self.production.cancel(&db, &self.units, &mut self.economy, c.player, &eligible);
                     }
-                    self.despawn_removed(site);
+                    for (site, builder) in self.production.cancel_welds(&eligible) {
+                        if let Some((owner, what)) = self.units.get(site).map(|u| (u.owner, u.def)) {
+                            running.push((builder, what));
+                            if let Some(db) = &self.content {
+                                production::refund_stopped_site(&mut self.economy, db, &self.units, owner, what);
+                            }
+                        }
+                        self.despawn_removed(site);
+                    }
                 }
                 if !stand_down {
                     self.events.extend(running.into_iter().map(|(builder, what)| SimEvent::BuildCancelled { builder, what }));
@@ -806,9 +875,17 @@ impl Sim {
                 if self.specials.is_gemini(*builder) || !tech::build_allowed(&db, self, *builder, *what) {
                     return false;
                 }
+                let Some(resolved) = self.collective_product(&db, *builder, *what) else { return false };
                 // A nebula a mission removed no longer blocks a site (STA64's choice; not measured).
                 let regions: Vec<Region> = self.regions.iter().enumerate().filter(|(i, _)| !self.region_states.is_removed(*i as u32)).map(|(_, r)| r.clone()).collect();
-                let ok = self.production.order_build(&db, &mut self.units, &mut self.economy, c.player, *builder, *what, at, turns, self.bounds.as_ref(), &regions, &self.fleet_ops4.rules.retained_footprints, self.map_depth);
+                let suits = at.is_none_or(|at| self.site_suits(&db, *builder, resolved, at));
+                let asked = self.production.order_build(&db, &mut self.units, &mut self.economy, c.player, *builder, *what, resolved, at, turns, self.bounds.as_ref(), &regions, &self.fleet_ops4.rules.retained_footprints, self.map_depth, suits);
+                if let Err(Some(shortage)) = asked
+                    && production::says_unpaid_order(db.profile())
+                {
+                    self.events.push(SimEvent::StartRefused { by: *builder, shortage });
+                }
+                let ok = asked.is_ok();
                 if ok {
                     self.clear_scripted(c.player, &[*builder]);
                     // As after a move order: the same site again starts the watch anew.
@@ -837,7 +914,7 @@ impl Sim {
                     !combat::weapons::takes_attack(&db, &self.units, c.player, id, *target)
                         && orders::missile_detonator::takes_attack(&db, &self.units, c.player, id, *target)
                 }).collect();
-                if !detonators.is_empty() && self.units.get(*target).is_some_and(|t| t.hull[1] > Fixed::ZERO && !t.flags.contains(view::UnitFlags::DYING)) {
+                if !detonators.is_empty() && self.units.get(*target).is_some_and(combat::weapons::attackable) {
                     for &id in &detonators {
                         self.weapons.set_attack(id, *target);
                     }
@@ -881,12 +958,24 @@ impl Sim {
             }
             Order::Special { units, slot, target } => {
                 let Some(db) = self.content.clone() else { return false };
+                // The ships of a fusing weapon act together.
+                if let Some(taken) = self.order_fusion(&db, c.player, units, *slot, *target) {
+                    return taken;
+                }
                 let mut legacy = Vec::new();
                 let mut accepted = false;
                 let mut held = Vec::new();
                 let cease_fire = self.fleet_cease_fire();
                 let mut seen = std::collections::BTreeSet::new();
-                for &id in units.iter().filter(|&&id| seen.insert(id)) {
+                // A bio pulse is one order to the whole selection (`specials::a2::bio_pulse`).
+                let pulsing = self.at_bio_pulse_order(&db, units, *slot);
+                if !pulsing.is_empty() && !(cease_fire && pulsing.iter().all(|&id| !self.ordered_special(&db, id, *slot)
+                    .is_some_and(|(_, _, weapon)| weapon.fleet_policy.override_cease_fire)))
+                {
+                    let research = c.player.is_player() || specials::rules::a_commanded_special_asks_research(db.profile());
+                    accepted |= self.order_bio_pulse(&db, c.player, &pulsing, *slot, *target, research);
+                }
+                for &id in units.iter().filter(|&&id| seen.insert(id) && !pulsing.contains(&id)) {
                     // A new special order ends a converted Mine attack (`economy::ships`).
                     if self.units.get(id).is_some_and(|u| !c.player.is_player() || u.owner == c.player) {
                         self.economy.end_ship_attacks(&[id]);
@@ -944,7 +1033,7 @@ impl Sim {
                     let switch_off = refire && self.a2_special_in_reach(&db, id, *slot, *target);
                     // A script's order is a commanded special: it is not asked for research.
                     let cast = if c.player.is_player() {
-                        self.order_a2_special(&db, c.player, id, *slot, *target)
+                        self.pressed_a2_special(&db, c.player, id, *slot, *target)
                             .or_else(|| self.order_a1_special(&db, c.player, id, *slot, *target))
                     } else {
                         self.commanded_a2_special(&db, c.player, id, *slot, *target)
@@ -981,8 +1070,10 @@ impl Sim {
                             // A station has no warp to end, and keeps what it builds, as under an attack order.
                             if self.special_warp_enabled(&db, id, *slot) || self.units.get(id).is_some_and(|u| u.kind == world::EntityKind::Station) {
                                 self.clear_orders_keeping_warp(c.player, id);
+                                // It replaces the unit's work like an order that is no stop.
+                                self.work_ends_after_order(c.player, &Order::AttackAny { units: vec![id] });
                             } else {
-                                self.apply_command(&command::Command { player: c.player, seq: c.seq, kind: CommandKind::Order(Order::Stop { units: vec![id] }) });
+                                self.apply_inner_order(c.player, c.seq, Order::Stop { units: vec![id] });
                             }
                             self.hold_a2_special(&db, id, *slot, *target);
                             held.push(id);
@@ -1032,7 +1123,7 @@ impl Sim {
                 self.order_a1_special_attack(c.player, *caster, *slot, *target)
             }
             Order::Autonomy { units, kind, level } => {
-                self.autonomy.order(&self.units, c.player, units, *kind, *level)
+                self.autonomy_may_change(*kind) && self.autonomy.order(&self.units, c.player, units, *kind, *level)
             }
             Order::Patrol { .. }
             | Order::SearchAndDestroy { .. }
@@ -1041,7 +1132,8 @@ impl Sim {
             | Order::AttackPoint { .. }
             | Order::TacticalAttackPoint { .. }
             | Order::MoveWarp { .. }
-            | Order::Guard { .. } => self.apply_scripted(c.player, order),
+            | Order::Guard { .. }
+            | Order::Follow { .. } => self.apply_scripted(c.player, order),
             Order::Colonize { units, planet } => self.apply_colonize(c.player, units, *planet),
             Order::Transport { units, target, attack } => {
                 // A transport attack is refused from a craft without the COMBAT type bit too.
@@ -1113,6 +1205,7 @@ impl Sim {
         // The computer seats' red-alert pursuit comes before the assist in the idle routine.
         self.step_computer_pursuit();
         self.assist_idle();
+        self.own_picks_leave_marked_enemies();
         self.step_green_flee();
         self.step_ai_retreat();
         self.step_scripted();
@@ -1121,7 +1214,7 @@ impl Sim {
         self.step_ferengi();
         let gravity_wells = self.gravity_wells();
         let nebulae = self.nebula_effects_skip_phased(nebulae);
-        self.hold_nebula_sensors(&nebulae);
+        self.hold_nebula_systems(&nebulae);
         let mut speed_caps = if nebulae.is_empty() { Vec::new() } else { self.nebula_speed_caps(&nebulae) };
         // Armada II family freighters carrying latinum (`speedFractionCarryingLatinum`).
         if let Some(db) = self.content.as_deref() {
@@ -1141,17 +1234,23 @@ impl Sim {
         let mut plans = self.steer_attackers(&gravity_wells, &speed_caps);
         // Armada II family guards turning toward their enemy (`orders::guard`).
         plans.extend(self.guard_face_plans());
+        // Fleet Operations fighters circling their carrier.
+        plans.extend(self.fighter_plans());
+        // Idle craft turning to the enemy they hold in their own pick (`movement::idle_facing`).
+        plans.extend(self.idle_face_plans());
         plans.sort_by_key(|p| p.0);
         // Before routing and avoidance replace targets with detours.
-        self.follow_into_wormholes();
         let gate_pairs = self.gate_pairs();
+        self.follow_into_wormholes(&gate_pairs);
         let gate_goers = self.wormhole_goers(&gate_pairs);
         self.apply_formation_solo_targets();
         // Before routing: the displaced goal replaces the order's own (Armada II family).
         self.displace_move_goals();
-        self.rest_at_taken_goals();
-        // The collision solids of this tick: routing and steering change targets, not solids.
+        // The collision solids of this tick: resting, routing and steering change targets, not solids.
         let obstacles = self.obstacles();
+        // Before resting, so that the first tick after a load works with the same places.
+        self.nav.clear_goals = self.find_clear_goals(&obstacles);
+        self.rest_at_taken_goals();
         let mut routed = self.route_orders(&gravity_wells, &plans);
         let followers = self.update_and_steer_formation_followers(&gravity_wells, &routed, &obstacles);
         routed.extend(followers);
@@ -1179,7 +1278,8 @@ impl Sim {
         self.belts.step(&mut self.regions);
         self.push_out_of_fields();
         if let Some(db) = self.content.clone() {
-            production::orbit::step(&db, &mut self.units);
+            let held = self.held_by_beams();
+            production::orbit::step(&db, &mut self.units, &held);
             let race_modifiers: Vec<_> = self.players.iter().map(|p| (p.0, db.rules().race_mining_rate_modifier(self.seat_race(p.0).unwrap_or("")))).collect();
             self.economy.orbital_income(&db, &self.units, self.clock, &race_modifiers);
             self.step_shield_returns(&db);
@@ -1197,7 +1297,8 @@ impl Sim {
             self.fleet_cloak_shields(&db);
             self.activate_team_change_weapons(&db);
             let cloak_from = self.events.len();
-            let cloak_enhanced = self.specials.cloak_enhanced(&db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations));
+            let cloak_enhanced = self.specials.cloak_enhanced(&db, &self.units, self.clock, self.diplomacy());
+            self.step_computer_cloaks(&db, &cloak_enhanced);
             self.decloak_attackers(&db, &cloak_enhanced);
             self.time_recloaks(&db);
             let unresearched = self.unresearched_cloaks(&db);
@@ -1211,6 +1312,8 @@ impl Sim {
             self.begin_invalid_marks(&db, &hidden);
             self.specials.set_ordnance_pass(self.warp_ins.ids());
             let mut lost = self.step_a2_specials(&db, &hidden);
+            self.step_placed_storms(&db);
+            self.step_death_rings(&db);
             lost.extend(died);
             lost.extend(fallen_into_wells);
             self.step_a1_ordnance(&db);
@@ -1230,6 +1333,7 @@ impl Sim {
                 held.extend(self.wormhole_transit.transits.keys().copied());
             }
             held.extend(nebula_holds.held.iter().copied());
+            held.extend(self.step_transport_attacks(&db));
             self.weapons.hold_fire(held);
             self.weapons.quiet_idle_fire(self.fighters_holding_idle_fire(&db));
             self.weapons.set_unordered(if combat::rules::an_attack_outlives_its_target(db.profile()) { self.scripted.attacking_without_a_target() } else { Vec::new() });
@@ -1252,12 +1356,13 @@ impl Sim {
             }
             let blast_hits = std::mem::take(&mut self.specials.a2.blast_hits);
             if !blast_hits.is_empty() {
-                impact_rules.extend(blast_hits.into_iter().map(|(index, law, credit)| (index, combat::damage::ImpactRule::Blast(law, credit))));
+                impact_rules.extend(blast_hits.into_iter().map(|(index, law, credit, at)| (index, combat::damage::ImpactRule::Blast(law, credit, at))));
                 impact_rules.sort_by_key(|row| row.0);
             }
-            self.reflect_special_hits(&db, from, &mut impact_rules);
+            self.reflect_special_hits(&db, from, &impact_rules);
             self.record_engagement(from);
             self.record_enemy_hits(from);
+            self.record_last_attackers(from);
             self.follow_regular_detonator_shots(&db, from);
             self.finish_invalid_marks(&db, from);
             // An attack whose target is gone leaves no course behind (SIM-36).
@@ -1306,6 +1411,7 @@ impl Sim {
             // #1100: hits on units already dying shorten their phase; this tick's kills start
             // theirs under `dying_phase` and are removed when it ends, the others now.
             self.shorten_dying(&hits_on_dying);
+            self.credit_last_attackers(&mut killed);
             let killed = self.start_dying(&db, killed);
             // Pulses and arrivals after the hits, before the latch upkeep (SIM-46).
             self.step_transports();
@@ -1337,11 +1443,10 @@ impl Sim {
             self.resolve_owner_changes();
             self.step_rank_promotions(&db);
             self.drop_weapons_gone_down(&db);
-            let undecided = self.only_stranded_seats_left(&lost);
-            self.victory.step(&self.units, Some(&db), &self.warp_ins, &mut lost, undecided, &mut self.events,
-                |u| self.specials.temporarily_controlled_by(u, self.clock));
+            self.eliminate_lost_seats(lost);
         }
         self.step_colonies();
+        self.step_last_races();
         let colony_crew = self.content.as_deref().map(|db| self.colony_crew_income(db)).unwrap_or_default();
         if let Some(db) = self.content.clone() {
             self.step_ship_attacks(&db);
@@ -1349,17 +1454,24 @@ impl Sim {
         if let Some(content) = self.content.clone() {
             let db = &content;
             let computer_seats = self.computer_seats();
-            let paused = self.specials.skipped_updates(db.profile(), self.clock);
+            let mut paused = self.specials.skipped_updates(db.profile(), self.clock);
+            // A craft in a gate's queue flies the gate's spline and does no work.
+            paused.extend(self.wormhole_transit.craft());
+            paused.sort_unstable();
+            let (closed, solids) = (self.stations_closed_to_freight(), self.obstacles());
             let world = economy::ChoiceWorld {
                 computer_seats: &computer_seats,
                 diplomacy: relations::Diplomacy::new(&self.players, &self.relations),
                 subsystems: &self.subsystems,
                 bounds: self.bounds,
                 paused: &paused,
+                closed: &closed,
+                solids: &solids,
             };
             self.economy.step(&mut self.units, db, &self.attrs, self.clock, &self.confinement, world, &mut self.rng, &mut self.events);
             self.economy.step_trade(&mut self.units, economy::trade::TradeRules(db, &self.attrs),
-                economy::trade::TradeStep { tick: self.clock, bounds: self.bounds, confinement: &self.confinement, production: &self.production, paused: &paused }, &mut self.rng);
+                economy::trade::TradeStep { tick: self.clock, bounds: self.bounds, ferengi: &self.ferengi, production: &self.production, paused: &paused }, &mut self.rng);
+            self.freight_through_gates();
             self.step_resource_weapons(db);
             self.economy.step_crew(&self.units, db, &self.attrs, self.clock, &colony_crew);
             let from = self.events.len();
@@ -1368,12 +1480,13 @@ impl Sim {
                 diplomacy: relations::Diplomacy::new(&self.players, &self.relations),
                 attrs: &self.attrs,
                 factions: &self.appearance_factions,
-                victory: &self.victory,
+                victory: self.objectives.seats(),
                 ai_seats: &self.ai_seats,
+                plan_skips_tech: &self.plan_skips_tech,
             };
             let combat_band = self.combat_band();
             let completed = self.production.step(
-                &mut self.units, db, &mut self.economy, &mut self.events, &mut self.confinement, self.bounds, tech,
+                &mut self.units, db, &mut self.economy, &mut self.events, &mut self.confinement, self.bounds, tech, &self.ranks,
                 |id| self.specials.stasis(id, self.clock) || self.dying.contains(id),
                 |id| self.specials.repeat_build_active(db, id),
                 |id| self.specials.build_boost(db, id, self.clock),
@@ -1384,6 +1497,7 @@ impl Sim {
                 self.retire(old);
             }
             self.inherit_builder_races(from, &completed.weld_starts, &completed.welds_done);
+            self.inherit_station_races(&completed.free_units);
             self.grant_officer_cap_bonuses(from);
             if let Some(db) = self.content.clone() { self.fleet_built(&db, from); }
             let built: Vec<EntityId> = self.events[from..].iter().filter_map(|e| match e { SimEvent::Spawned { id } => Some(*id), _ => None }).collect();
@@ -1397,6 +1511,13 @@ impl Sim {
                 self.register_fleet_cloak(id);
                 self.register_fleet_perception(id);
                 self.take_class_label(id);
+                // A station is made when its weld ends (`Entity::is_unfinished`), its weapons with it.
+                if self.units.get(id).is_some_and(|unit| !unit.is_unfinished()) {
+                    self.register_lifecycle(id);
+                }
+            }
+            for &id in &completed.welds_done {
+                self.register_lifecycle(id);
             }
             // Apply producer settings after the class defaults.
             self.inherit_builder_ai(from, completed.free_units);
@@ -1418,7 +1539,7 @@ impl Sim {
                     self.set_craft_name(product, &name);
                 }
                 if self.units.get(product).is_some_and(|unit| unit.kind == world::EntityKind::Craft) {
-                    self.weapons.retarget_replacement_shots(builder, product);
+                    self.weapons.retarget_replacement_shots(db, &self.units, builder, product);
                 }
                 if self.units.get(builder).and_then(|unit| db.unit(unit.def)).is_some_and(sta_content::UnitDef::is_evolver) {
                     self.events.push(SimEvent::Transformed { old: vec![builder], new: vec![product], how: sta_content::def::LogOrigin::Evolved });
@@ -1450,6 +1571,7 @@ impl Sim {
         // Script-written fields of units that are dying or gone go with them.
         self.script_objects.retain_live(&self.units);
         self.script_draw.retain_live(&self.units);
+        self.settle_script_fields();
         self.forget_effect_objects();
         self.free_protected_engines();
         self.assign_craft_names();
@@ -1463,7 +1585,10 @@ impl Sim {
         let sight = sensors::compute_memo(&mut self.nav.sight, &self.units, self.content.as_deref(), relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.clock, self.bounds);
         // The Armada II family's freighters pick only nodes their team has seen (`economy::node_choice`).
         if self.content.as_deref().is_some_and(economy::picks_in_step) {
-            self.economy.record_seen(&sight.shared, &self.units);
+            self.economy.record_seen(&sight.own, &self.units);
+            if self.match_switches.all_nodes_seen {
+                self.economy.mark_all_seen(&self.units, &self.players);
+            }
         }
         let map = self.nav.sight.sight_map();
         TickOutput { view: Arc::new(self.build_view_with(sight, map)), events: std::mem::take(&mut self.events) }
@@ -1496,7 +1621,15 @@ impl Sim {
 
     /// The weapons that wait before their next shot, for the pictures on a selected ship's card.
     pub fn weapon_waits(&self) -> Vec<combat::weapons::WeaponWait> {
-        self.content.as_deref().map_or_else(Vec::new, |db| self.weapons.wait_rows(self.clock, db, &self.units))
+        let Some(db) = self.content.as_deref() else { return Vec::new() };
+        let mut rows = self.weapons.wait_rows(self.clock, db, &self.units);
+        // A special keeps its waits after the first one with the specials, a replacement weapon with the replacements.
+        for wait in self.special_waits(db) {
+            if !rows.iter().any(|row| (row.unit, row.mount) == (wait.unit, wait.mount)) {
+                rows.push(wait);
+            }
+        }
+        rows
     }
 
     /// Read-only cargo and hold capacity for live mining craft.
@@ -1505,7 +1638,7 @@ impl Sim {
     }
 
     fn build_view(&self) -> WorldView {
-        let (sight, map) = sensors::compute_with_map(&self.units, self.content.as_deref(), relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.clock, self.bounds);
+        let (sight, map) = sensors::compute_with_map(&self.units, self.content.as_deref(), self.diplomacy(), &self.specials, &self.subsystems, self.clock, self.bounds);
         self.build_view_with(sight, map)
     }
 
@@ -1564,12 +1697,12 @@ impl Sim {
                 resources: self.economy.stock_of(id),
                 officers: self.officer_limit(id).map_or([Fixed::ZERO; 2], |limit| [self.officer_census(id), limit]),
                 crew: self.economy.crew_of(id),
-                eliminated: self.victory.is_eliminated(id),
+                eliminated: self.is_eliminated(id),
                 relations: self
                     .players
                     .iter()
                     .filter(|o| o.0 != id)
-                    .map(|&(o, _)| (o, relations::Diplomacy::new(&self.players, &self.relations).view(id, o)))
+                    .map(|&(o, _)| (o, self.diplomacy().view(id, o)))
                     .collect(),
             })
             .collect();
@@ -1603,13 +1736,13 @@ impl Sim {
         }
         let construction_counts = construction_counts.into_iter().collect();
         let aura_rows = self.content.as_deref().map(|db| {
-            self.specials.aura_rows(db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations))
+            self.specials.aura_rows(db, &self.units, self.clock, self.diplomacy())
         }).unwrap_or_default();
         let effect_bar_rows = self.content.as_deref().map(|db| self.specials.effect_bar_rows(db, self.clock)).unwrap_or_default();
         let ai_retreating = self.flying_to_retreat_spots();
-        let mut view = WorldView { armada_one_victory: self.victory.armada_one, mission_cargo: self.mission_cargo_view(), mission_objects: self.mission_objects_view(), construction_counts, ammunition, allied_repair_yards: self.fleet_ops4.ally_yards.iter().copied().collect(), ai_seats: self.ai_seats.clone(), cost_rules: self.economy.cost_rule_rows(players.iter().map(|p| p.id)), ai_retreating, launching_yards: self.repairs.launching_yards(), tick: self.tick, clock: self.clock, digest: self.digest(), units, players, collect_latinum: self.collect_latinum.clone(), match_flags: self.match_flag_view(), a1_hero_flags: self.a1_hero_flags_view(), planet_majority: self.planet_majority.clone(), defended_planets: self.defended_planets.clone(), assault: self.assault.clone(), trade_display: self.economy.trade_display(), disabled_map_lights: self.disabled_map_lights.iter().cloned().collect(), visibility, scanned, sight: Some(map), sensor_range_overrides, perceived_owners, real_owners, dock_queued, retained_footprints: self.fleet_ops4.rules.retained_footprints.clone(), cease_fire_until: self.fleet_ops4.rules.cease_fire_until, refit_log: self.fleet_ops4.rules.refit_log.values().copied().collect(), gone_objects: self.gone_objects.rows(), appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, game_speed: self.game_speed_setting, match_warp_off: self.match_warp_off, map_depth: self.map_depth, build_time_factor: self.production.build_time_factor(), move_modes: self.groups.move_mode_rows(), attack_modes: self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect(), priority_repairs: self.repairs.priority_rows().to_vec(), a1_order_modes: self.a1_order_modes(), held_systems: self.held_system_rows(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), order_rows: self.order_rows(), ..self.attrs.view() }, active_point_defence, effect_bar_rows, recrewing: self.recrew.active_ids(), a1_specials: self.specials.effect_view(self.clock, &self.units, self.content.as_deref(), &self.subsystems), warp_rows: self.warp_rows(), craft_names: self.craft_names.rows(), cloak_rows: self.specials.cloak_rows(self.content.as_deref(), &self.units), beam_rows: self.weapons.beam_rows(), shot_rows: self.shot_rows(), region_rows: self.region_states.rows().collect(), transport_rows: self.transports.pairs().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions), aura_rows, producer_rows: self.producer_rows(), script_reads: self.script_reads_view(), target_tests: self.target_tests_view() };
+        let mut view = WorldView { armada_one_victory: self.objectives.seats().armada_one, mission_cargo: self.mission_cargo_view(), mission_objects: self.mission_objects_view(), construction_counts, ammunition, allied_repair_yards: self.fleet_ops4.ally_yards.iter().copied().collect(), ai_seats: self.ai_seats.clone(), cost_rules: self.economy.cost_rule_rows(players.iter().map(|p| p.id)), ai_retreating, trip_marked: self.repairs.trip_mark_rows().to_vec(), launching_yards: self.repairs.launching_yards(), recycled_at_yard: self.recycles.started_at_yard(), yard_takes: self.yard_takes_rows(), tick: self.tick, clock: self.clock, digest: self.digest(), units, players, collect_latinum: self.objectives.collect_latinum().cloned(), match_flags: self.objectives.match_flag_view(), a1_hero_flags: self.a1_hero_flags_view(), planet_majority: self.objectives.planet_majority().cloned(), defended_planets: self.objectives.defended_planets().to_vec(), assault: self.objectives.assault().cloned(), trade_display: self.economy.trade_display(), disabled_map_lights: self.disabled_map_lights.iter().cloned().collect(), visibility, scanned, sight: Some(map), sensor_range_overrides, perceived_owners, real_owners, dock_queued, retained_footprints: self.fleet_ops4.rules.retained_footprints.clone(), cease_fire_until: self.fleet_ops4.rules.cease_fire_until, refit_log: self.fleet_ops4.rules.refit_log.values().copied().collect(), gone_objects: self.gone_objects.rows(), appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, game_speed: self.game_speed_setting, match_warp_off: self.match_warp_off, map_depth: self.map_depth, build_time_factor: self.production.build_time_factor(), move_modes: self.groups.move_mode_rows(), attack_modes: self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect(), priority_repairs: self.repairs.priority_rows().to_vec(), a1_order_modes: self.a1_order_modes(), held_systems: self.held_system_rows(), mending_systems: self.mending_system_rows(), service_pace: self.service_pace_rows(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), order_rows: self.order_rows(), under_way: self.under_way(), ..self.attrs.view() }, active_point_defence, effect_bar_rows, recrewing: self.recrew.active_ids(), a1_specials: self.specials.effect_view(self.clock, &self.units, self.content.as_deref(), &self.subsystems), warp_rows: self.warp_rows(), craft_names: self.craft_names.rows(), cloak_rows: self.specials.cloak_rows(self.content.as_deref(), &self.units), beam_rows: self.weapons.beam_rows(), shot_rows: self.shot_rows(), region_rows: self.region_states.rows().collect(), transport_rows: self.transports.pairs().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions), aura_rows, producer_rows: self.producer_rows(), script_reads: self.script_reads_view(), target_tests: self.target_tests_view() };
         if let Some(db) = self.content.as_deref() {
-            view.a1_specials.cloak_enhanced = self.specials.cloak_enhanced(db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations));
+            view.a1_specials.cloak_enhanced = self.specials.cloak_enhanced(db, &self.units, self.clock, self.diplomacy());
         }
         self.to_view_time(&mut view);
         view
@@ -1663,6 +1796,7 @@ impl Sim {
         self.groups.hash_into(&mut h);
         self.hash_directors_cut(&mut h);
         self.hash_match_warp(&mut h);
+        self.hash_match_switches(&mut h);
         self.hash_map_depth(&mut h);
         if !self.approach_warp.is_empty() {
             self.approach_warp.hash_into(&mut h);
@@ -1697,18 +1831,8 @@ impl Sim {
             self.production.hash_into(&mut h);
         }
         self.production.hash_build_time(&mut h);
-        if !self.victory.is_empty() {
-            self.victory.hash_into(&mut h);
-        }
-        if let Some(mode) = &self.collect_latinum {
-            mode.hash_into(&mut h);
-        }
-        self.hash_match_flags(&mut h);
-        self.hash_defended_planets(&mut h);
-        if let Some(mode) = &self.assault {
-            mode.hash_into(&mut h);
-        }
-        self.hash_a1_hero_flags(&mut h);
+        self.production.hash_memory(&mut h);
+        self.objectives.hash_into(&mut h);
         if !self.disabled_map_lights.is_empty() {
             h.str("disabled-map-lights");
             h.u64(self.disabled_map_lights.len() as u64);
@@ -1716,9 +1840,7 @@ impl Sim {
                 h.str(label);
             }
         }
-        if let Some(mode) = &self.planet_majority {
-            mode.hash_into(&mut h);
-        }
+        self.objectives.hash_planet_majority(&mut h);
         if !self.specials.is_empty() {
             self.specials.hash_into(&mut h, include_fleet_cloak);
         }
@@ -1726,6 +1848,7 @@ impl Sim {
         self.threat_peaks.hash_into(&mut h);
         self.retreat_spots.hash_into(&mut h);
         self.over_stations.hash_into(&mut h);
+        self.death_rings.hash_into(&mut h);
         self.confinement.hash_into(&mut h);
         if !self.autonomy.is_empty() {
             self.autonomy.hash_into(&mut h);
@@ -1815,11 +1938,29 @@ impl Sim {
         self.script_objects.hash_into(&mut h);
         self.craft_systems.hash_into(&mut h);
         self.script_draw.hash_into(&mut h);
+        self.last_races.hash_into(&mut h);
+        self.hash_script_fields(&mut h);
         // The script's game-speed setting (nothing is hashed before a script sets one).
         if let Some(setting) = self.game_speed_setting {
             h.str("script-game-speed-v1");
             h.u64(u64::from(setting));
         }
+        // What the section digests held and this one did not: peers compare this digest each turn, so two games that
+        // differed in a yard's line, a recycling, a recrewing, a gate's link or a moved nebula alone ran on unnoticed
+        // until a hull or a position followed. Each hashes nothing while it is empty.
+        if !self.recrew.is_empty() {
+            self.recrew.hash_into(&mut h);
+        }
+        if !self.repairs.is_empty() {
+            self.repairs.hash_into(&mut h);
+        }
+        self.repairs.hash_unreached(&mut h);
+        self.watchdog.hash_picks(&mut h);
+        self.repairs.hash_trip_marks(&mut h);
+        self.recycles.hash_into(&mut h);
+        self.wormhole_links.hash_into(&mut h);
+        self.region_states.hash_into(&mut h);
+        self.wormhole_transit.hash_into(&mut h);
         h.0
     }
 }
@@ -1897,7 +2038,7 @@ impl WorldSource for Sim {
         // Before the orders: a cloak order may start a recloak wait the crew factor scales.
         let crew_delay = self.content.clone().map(|db| self.crew_weapon_delays(&db)).unwrap_or_default();
         self.specials.set_crew_delay(crew_delay);
-        let enhanced = self.content.clone().map(|db| self.specials.cloak_enhanced(&db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations)));
+        let enhanced = self.content.clone().map(|db| self.specials.cloak_enhanced(&db, &self.units, self.clock, self.diplomacy()));
         self.specials.set_enhanced_for_orders(enhanced.unwrap_or_default());
         let mut batch: Vec<&command::Command> = commands.iter().collect();
         batch.sort_by_key(|c| c.sort_key());
@@ -1917,7 +2058,7 @@ impl WorldSource for Sim {
                     .filter(|u| u.owner != *to && self.players.iter().any(|(p, _)| *p == u.owner)
                         && victory::Victory::counts_as_asset(self.content.as_deref(), u))
                     .map(|u| (u.owner, None)),
-                (command::CommandKind::Edit(command::Edit::Kill(id)), _) if self.assault.is_some() =>
+                (command::CommandKind::Edit(command::Edit::Kill(id)), _) if self.objectives.assault().is_some() =>
                     self.units.get(*id).filter(|u| victory::Victory::counts_as_asset(self.content.as_deref(), u))
                         .map(|u| (u.owner, Some(*id))),
                 (command::CommandKind::Edit(command::Edit::Hull(id, hull)), _)
@@ -1947,9 +2088,7 @@ impl WorldSource for Sim {
         self.resolve_owner_changes();
         // Resolve only after the complete ordered batch: another transfer in
         // this batch can restore an asset. No transient candidate is persisted.
-        let undecided = self.only_stranded_seats_left(&captured);
-        self.victory.step(&self.units, self.content.as_deref(), &self.warp_ins, &mut captured, undecided, &mut self.events,
-            |u| self.specials.temporarily_controlled_by(u, self.clock));
+        self.eliminate_lost_seats(captured);
         if self.script_paused {
             // The weapons pass that reads this list is not run, and the list is not kept for the end
             // of the pause: a team change in a pause does not switch on `activateOnTeamChange`
@@ -1978,6 +2117,10 @@ impl WorldSource for Sim {
 
     fn node_view(&self) -> Vec<economy::view::NodeView> {
         Sim::node_view(self)
+    }
+
+    fn recycle_view(&self) -> Vec<economy::recycle::RecycleView> {
+        Sim::recycle_view(self)
     }
 
     fn system_view(&self) -> Vec<combat::damage::SystemView> {

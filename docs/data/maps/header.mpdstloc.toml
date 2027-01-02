@@ -1,0 +1,6 @@
+file = ".bzn"
+entry = "header.MPDStLoc"
+status = "yes"
+note = "How many start places a multiplayer map offers."
+ignored = ["A1"]
+verified = { A2 = "data", FO3 = "data", FO4 = "data", Roots = "data" }

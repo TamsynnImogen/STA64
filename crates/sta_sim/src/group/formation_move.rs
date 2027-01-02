@@ -18,6 +18,14 @@
 //! they are: a destination slot in a nebula is flown into, as stock Armada I's
 //! group move does (measured; the formation move near a nebula is not). A follower whose slot
 //! lane meets a solid the leader is clear of files in behind the leader instead (ADR 0011 G5, the solids rule; `crate::group::solids`).
+//!
+//! On a warp move a planet's field (`nav`, "Warp-suppression fields") counts for a follower as a hazard nebula
+//! does: while the leader flies a planner's aim point, a slot point in a field that aim point is clear of is the
+//! aim point instead, and a follower whose leg to its slot point crosses a field its slot is not in plans that
+//! leg, so it goes round at warp instead of leaving warp inside. Slots at the destination stay where they are.
+//! While its leader flies an aim point, a follower's warp ends no earlier than the leader's would
+//! (`Sim::steer_warp_moves`). STA64's own; in the originals a follower holds its place (read from the
+//! executable, static), what it does in a field is not measured.
 
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, TICK_HZ, Vec3};
@@ -140,13 +148,25 @@ impl Sim {
             bodies.sort_unstable_by_key(|b| b.0);
         }
         let body_of = |id: EntityId| bodies.binary_search_by_key(&id, |b| b.0).map_or((Fixed::ZERO, None), |i| (bodies[i].1, bodies[i].2));
+        // The planets' fields, for each follower on a warp move that plans round them (ascending): only on a map
+        // with such fields.
+        let mut fields: Vec<(EntityId, crate::nav::WarpFields)> = Vec::new();
+        if !wells.planet_fields().is_empty() {
+            for g in self.groups.groups.iter().filter(|g| moving(g)) {
+                for u in g.members.iter().filter(|m| m.entity != g.leader && self.scripted.is_warp(m.entity)).filter_map(|m| self.units.get(m.entity)) {
+                    fields.push((u.id, self.warp_fields(u, self.warp_hull(u), wells)));
+                }
+            }
+            fields.retain(|f| !f.1.is_empty());
+            fields.sort_unstable_by_key(|f| f.0);
+        }
         let mut trail = Vec::new();
         // `avoidanceClass` follow branch (Armada II family; `crate::avoid::goal`).
         let goal_rule = self.follower_obstacles();
         let gates = if goal_rule.is_some() { self.paired_gates() } else { Vec::new() };
         let leaders_idle: Vec<bool> = self.groups.groups.iter().map(|g| self.leader_idle(g.leader)).collect();
-        // A group routed cloaked keeps its slots out of the nebulae that switch cloaks off too.
-        let cloaked: Vec<bool> = self.groups.groups.iter().map(|g| keep_out.is_some() && self.any_cloaked(g.members.iter().map(|m| m.entity))).collect();
+        // A group keeps its slots out of the nebulae that would end a member's cloak or tow too.
+        let keeps: Vec<crate::nav::Keeps> = self.groups.groups.iter().map(|g| if keep_out.is_some() { self.keeps_among(g.members.iter().map(|m| m.entity)) } else { Default::default() }).collect();
         let mut steered = Vec::new();
         // The followers short of a slot that no longer moves, for the stuck-order watch.
         let mut waiting = Vec::new();
@@ -157,7 +177,7 @@ impl Sim {
         let near_limit = rules.stuck_near_seconds.saturating_mul(TICK_HZ).max(1);
         let arrive_floor = crate::kinematics::arrive_distance();
 
-        for ((g, &leader_idle), &cloaked) in self.groups.groups.iter_mut().zip(&leaders_idle).zip(&cloaked) {
+        for ((g, &leader_idle), &keeps) in self.groups.groups.iter_mut().zip(&leaders_idle).zip(&keeps) {
             if g.mode != MoveMode::Formation {
                 continue;
             }
@@ -205,10 +225,16 @@ impl Sim {
                 };
                 let slot_point = if let Some(k) = &keep_out && in_transit {
                     let hull = content.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius);
-                    let point = if k.keeps_out(slot_point, leader_anchor, cloaked) { leader_anchor } else { slot_point };
+                    let point = if k.keeps_out(slot_point, leader_anchor, keeps) { leader_anchor } else { slot_point };
                     k.clear_black_holes(point, leader_anchor, hull)
                 } else {
                     slot_point
+                };
+                // On a warp move a slot point on the way that lies in a planet's field the leader's aim point is
+                // clear of is the aim point instead, as for a hazard nebula: the follower would leave warp there.
+                let slot_point = match fields.binary_search_by_key(&m.entity, |f| f.0) {
+                    Ok(i) if leader_routed && fields[i].1.keeps_out(slot_point, leader_anchor) => leader_anchor,
+                    _ => slot_point,
                 };
                 // ADR 0011 G5, the solids rule: file in behind the leader while the slot is blocked.
                 let slot_point = match lanes.as_ref().filter(|_| leader_moving && m.state.solo_target.is_none()) {
@@ -327,7 +353,7 @@ impl Sim {
         trail.sort_unstable_by_key(|t| t.follower);
         let filing = !trail.is_empty();
         self.nav.formation_trail = trail;
-        if keep_out.is_none() && !is_a1 && !filing {
+        if keep_out.is_none() && !is_a1 && !filing && fields.is_empty() {
             return Vec::new();
         }
         steered.sort_unstable();

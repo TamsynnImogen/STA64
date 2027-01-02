@@ -14,7 +14,8 @@
 //!   in order, for both seats (scripts and later lifecycle rules see them);
 //! - every placed unit whose ODF has `hidden = 1` is neither selectable nor
 //!   in any player's visible set;
-//! - every other placed unit is selectable and visible to its owner.
+//! - every other placed unit is visible to its owner, and selectable unless its ODF has
+//!   `ignoreInterface = 1`.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -94,13 +95,15 @@ fn installed_starts_show_their_units_and_hide_their_helpers() {
                     let name = db.name(u.def).unwrap_or("?");
                     let selectable = u.flags.contains(UnitFlags::SELECTABLE);
                     let seen = mine.iter().any(|v| v.id == u.id);
+                    // `ignoreInterface = 1`: drawn, but the player cannot pick it.
+                    let ignores_interface = db.unit(u.def).is_some_and(|d| d.fleet_policy.ignore_interface);
                     if hidden(&db, u.def) {
                         helpers += 1;
                         let by_anyone = view.visibility.iter().any(|(_, ids)| ids.contains(&u.id));
                         if selectable || by_anyone {
                             failures.push(format!("{label} {race} seat {}: hidden {name} selectable={selectable} visible={by_anyone}", p.0));
                         }
-                    } else if !selectable || !seen {
+                    } else if selectable == ignores_interface || !seen {
                         failures.push(format!("{label} {race} seat {}: start unit {name} selectable={selectable} visible={seen}", p.0));
                     }
                 }

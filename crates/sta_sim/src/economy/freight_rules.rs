@@ -76,18 +76,22 @@ impl Economy {
     }
 
     /// A destroyed unit's `destroyed*Cost` charged to `owner` (Fleet Operations hooks, static):
-    /// each pool loses the cost, never below zero; a negative cost refunds. The resource parts are
+    /// each pool loses the cost, never below zero; a negative cost refunds, up to the team's maximum. The resource parts are
     /// scaled by the owner's cost factor: the match's unit cost modifier times a computer seat's
     /// cost handicap outside a scripted mission ([`crate::ai_handicap`]), that product rounded to
     /// single precision, each charge in single precision and not truncated; the crew is not
     /// scaled.
-    pub(crate) fn charge_destroyed(&mut self, owner: PlayerId, cost: &sta_content::DestroyedCost) {
+    pub(crate) fn charge_destroyed(&mut self, db: Option<&ContentDb>, owner: PlayerId, cost: &sta_content::DestroyedCost) {
         let limit = Fixed::from_int(POOL_LIMIT);
         let factor = self.amount_factor(owner);
         let stock = self.slot(owner);
         for (pool, &c) in stock.iter_mut().zip(&cost.resources) {
             let c = super::seat::scaled_amount(c, factor);
             *pool = (*pool - c).max(Fixed::ZERO).min(limit.max(*pool));
+        }
+        let paid = *stock;
+        if let Some(db) = db {
+            *self.slot(owner) = self.within_store(db, owner, paid);
         }
         if cost.crew > Fixed::ZERO {
             self.withdraw_crew(owner, cost.crew);
@@ -111,7 +115,7 @@ impl crate::Sim {
     /// ([`crate::ai_team`]). Idle here:
     /// alive and finished, with no order STA64 keeps (course, move target, attack, scripted job,
     /// mining, repair, transport, decommission, rig work, wormhole passage). One with no node to
-    /// mine waits where it is and looks again every update (`node_choice::keeps_looking`).
+    /// mine waits where it is and looks again every update (`node_choice`).
     pub(crate) fn resume_mining_when_idle(&mut self) {
         let Some(db) = self.content.clone().filter(|db| FreighterRules::of(db.profile()).marked_freighters_resume_mining) else { return };
         let resume: Vec<(EntityId, PlayerId)> = self.units.iter().filter(|u| {

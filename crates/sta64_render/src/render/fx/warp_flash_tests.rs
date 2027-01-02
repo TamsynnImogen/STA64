@@ -127,6 +127,7 @@ fn order(app: &mut App, id: EntityId, warp: bool) {
                 z: Fixed::from_int(1200),
             },
             queue: false,
+            mode: None,
         }
     } else {
         Order::Move {
@@ -403,22 +404,25 @@ fn stretches_at_warp(look: Option<RenderProfile>, profile: sta_content::Profile)
 }
 
 #[test]
-fn the_bubble_and_the_cap_take_the_hulls_stretch_under_the_stock_look_of_stock_armada_ii_only() {
+fn the_bubble_and_the_cap_take_the_hulls_stretch_under_the_stock_look_of_the_armada_ii_family() {
     use sta_content::Profile;
-    let (hull, shared) = stretches_at_warp(Some(RenderProfile::Stock), Profile::Sta2Classic);
-    assert!(hull > 1.4, "the hull is stretched at warp: {hull}");
-    assert_eq!(shared, hull, "one source: the bubble and the cap take the hull's factor");
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (hull, shared) = stretches_at_warp(Some(RenderProfile::Stock), profile);
+        assert!(hull > 1.4, "{profile:?}: the hull is stretched at warp: {hull}");
+        assert_eq!(shared, hull, "{profile:?}: one source: the bubble and the cap take the hull's factor");
+    }
     assert_eq!(stretches_at_warp(Some(RenderProfile::Refit), Profile::Sta2Classic).1, 1.0, "the Remaster look: unchanged");
-    assert_eq!(stretches_at_warp(Some(RenderProfile::Stock), Profile::Native).1, 1.0, "no stock Armada II content: unchanged");
+    assert_eq!(stretches_at_warp(Some(RenderProfile::Stock), Profile::Native).1, 1.0, "no Armada II family content: unchanged");
     assert_eq!(stretches_at_warp(None, Profile::Sta2Classic).1, 1.0, "no profile resources: unchanged");
 }
 
 #[test]
 fn the_bubble_and_the_cap_are_gated_where_the_hull_carries_its_stretch() {
     use sta_content::Profile;
-    assert!(super::carries_hull_stretch(Profile::Sta2Classic));
-    // The mod family and the rest: no hull stretch, so no bubble or cap stretch either (not read for the mod family).
-    for p in [Profile::Fo3, Profile::Fo4, Profile::Sta1Classic, Profile::Native] {
+    for p in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert!(super::carries_hull_stretch(p), "{p:?}");
+    }
+    for p in [Profile::Sta1Classic, Profile::Native] {
         assert!(!super::carries_hull_stretch(p), "{p:?}");
     }
 }

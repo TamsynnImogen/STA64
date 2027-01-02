@@ -39,7 +39,8 @@ active language, which defaults to `english`.
 - One entry per line. A line is split at its first TAB; the rest of the line,
   including more tabs, is the text. A line with no TAB is skipped. A line that
   starts with `#` is a comment. There are no escape sequences.
-- The file is read as text and decoded loosely; save it as UTF-8.
+- Save the file as UTF-8. A file that is not valid UTF-8 is read as Windows-1252,
+  the encoding of the games' own text files, so accented letters survive either way.
 - The table is built from two sources, later wins: the game's own string table
   where the original has the entry (tooltips, labels), then your
   `sta64_<language>.strings`.

@@ -1,0 +1,5 @@
+file = "string table"
+entry = "match.MP"
+status = "partial"
+note = "Multiplayer system messages (pause, speed, latency, file transfer); STA64 shows its own for part of them."
+ignored = ["A1"]

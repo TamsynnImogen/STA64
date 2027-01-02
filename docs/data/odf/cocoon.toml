@@ -7,5 +7,5 @@ purpose = "Evolver cocoon ODF command registered by modules through API v4"
 
 [support]
 status = { A1 = "no", A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "partial" }
-note = "A2FOHybridBuild extension on the Evolver class. Inherited custom shell names use normal mounted model lookup. Empty or unavailable models fall back to 8472_cocoon. Live comparison pending."
+note = "A2FOHybridBuild extension on the Evolver class. Inherited custom shell names use normal mounted model lookup. Empty or unavailable models fall back to 8472_cocoon. The cocoon fades in and grows from the evolver's size to the product's, and breaks into pieces when the evolution ends or is cancelled (executable, static); which model Roots picks is not read. Live comparison pending."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

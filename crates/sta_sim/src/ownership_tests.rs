@@ -119,9 +119,7 @@ fn team_edit_validates_authority_target_and_destinations_before_mutation() {
     sim.units.get_mut(station).unwrap().progress = None;
     accepted(&mut sim, &[team(PlayerId::SCRIPT, 0, craft, NEUTRAL)]);
     assert_eq!(sim.unit(craft).unwrap().owner, NEUTRAL);
-    sim.victory = crate::victory::Victory::from_rec(&crate::victory::VictoryRec {
-        eliminated: vec![3],
-    });
+    sim.objectives.eliminate(PlayerId(3), &mut Vec::new());
     rejected(&mut sim, &[team(PlayerId::SCRIPT, 0, craft, PlayerId(3))]);
     assert_eq!(sim.unit(craft).unwrap().owner, NEUTRAL);
 
@@ -481,9 +479,9 @@ fn owner_change_preserves_physical_state() {
     assert_eq!(sim.specials.to_rec(), specials);
     // The actor's explicit attack is intentionally cleared.
     assert_eq!(sim.weapons.attack_of(id), None);
-    assert!(!sim.victory.is_eliminated(PlayerId(0)));
+    assert!(!sim.is_eliminated(PlayerId(0)));
     accepted(&mut sim, &[team(PlayerId::BENCH, 0, id, PlayerId(0))]);
-    assert!(!sim.victory.is_eliminated(PlayerId(0)));
+    assert!(!sim.is_eliminated(PlayerId(0)));
 }
 
 #[test]

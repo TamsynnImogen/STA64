@@ -72,8 +72,9 @@ Each profile reads the freighter and economy keys its original game reads:
 - **Where freighters unload** (Armada II family: stock, Fleet Operations and
   Roots alike). Only classes `mining`, `trading_station` and `starbase` can
   take cargo, and only a resource whose `<resource>TransferRate` is above zero
-  in that station's ODF. The station must be your team's, finished and not
-  being destroyed. A freighter goes to the one that is quickest to reach,
+  in that station's ODF. The station must be your team's, finished, not
+  being destroyed or decommissioned, crewed, and not under another player's
+  temporary control. A freighter goes to the one that is quickest to reach,
   counting the freighters already queued there. A starbase without a rate for
   a resource is no drop-off for it; with no drop-off a loaded freighter keeps
   its load and never banks it.
@@ -99,11 +100,12 @@ Each profile reads the freighter and economy keys its original game reads:
   sends a full freighter towards the nearest station for one step only; from
   the next step on it decides as with none remembered, so it picks a node (and
   unloads at the nearest station when that node gives what it carries; one of
-  another resource empties the hold) or stops with its load. While the
+  another resource empties the hold) or waits with its load. While the
   remembered station is being destroyed a full freighter still heads for it. Armada I and Native have no such rule.
 - **Build point** (Armada II family). A yard's new unit appears at the model
   node `buildHardpoint` names, at that node's height above or below the yard,
-  facing along the node's forward axis. If you
+  facing along the node's forward axis. Of two nodes of that name the last in
+  the model file counts, for a dock or repair point as well. If you
   omit the key, the game tries a fixed default node of the model first. When
   that node is missing from the model, or the key is empty, the unit appears
   ahead of the yard along its forward axis, at a distance proportional to the
@@ -118,14 +120,20 @@ Each profile reads the freighter and economy keys its original game reads:
   be let go over the yard's outline. The default rally point sits at the height
   of the yard model's centre (sprite nodes included), not its origin; a trading
   station's default rally, where its freighters leave for, takes its own model's
-  centre height the same way, build list or not. Armada I and Native have no such
-  rule: a missing node puts the unit at the yard's centre (Native also keeps it
-  at the yard's level).
+  centre height the same way, build list or not. Armada I picks the node by the
+  same rule: the default node when the key is absent, and 1.5 times the yard's
+  radius ahead of it when the model lacks the node or the key is empty. Its
+  flight away from the yard is its own. In Native a missing node puts the unit
+  at the yard's centre, at the yard's level.
+- **Repair point** (original games). `repairHardpoint` names the model node where a
+  ship is repaired. When the model lacks it, ships are repaired 1.5 times the
+  yard's radius ahead of the yard. In Armada I the waiting line begins
+  `dockingBuffer` behind that point.
 - **Armada I freight.** Only a `mining` station takes dilithium.
   It has a positive default transfer rate. Set `dilithiumTransferRate = 0`
   to disable unloading. A freighter keeps its load while no processor is
   available. The queue point lies behind `dockingHardpoint` by
-  `dockingBuffer` along the node axis. The craft's `dockingSpeedFactor`
+  `dockingBuffer` along the node axis; a repair yard without the key uses 90. The craft's `dockingSpeedFactor`
   controls guided speed and `yawRotationRate` limits turns on approach.
 - **Legacy berth motion.** At a resolved berth the freighter approaches
   from behind the node and departs along its forward axis. Leave room
@@ -148,7 +156,9 @@ Each profile reads the freighter and economy keys its original game reads:
   nebula of sprites, has a class radius too, so freighters start at its edge and
   spread over more heights. A colony ship measures the planet and itself the same
   way. A larger `shieldPad`, on either object, moves both out a little. Armada I
-  and Native measure by the model's plain radius.
+  and Native measure by the model's plain radius. A freighter with several
+  mining weapons uses the one for the resource it mines, for its range, its
+  shots and the beam you see, also at a node whose own resource is another one.
 - **Mining rate** (Armada II family). A freighter mines at the resource node's
   `miningRate` (the node ODF its moon, planet or nebula names in `resource`;
   `10` when the node has none) times its race's `miningRateModifier` (`1`
@@ -164,15 +174,30 @@ Each profile reads the freighter and economy keys its original game reads:
   Orbital stations count their shots the same way. A freighter without a
   mining beam mines every tick. A shot already in flight keeps mining its
   node for the rest of its `lifeSpan` after the freighter stops working the
-  node (stop, move or return to dock), ending early only if the freighter or
-  node is gone or the freighter switches to another resource.
+  node (stop, move or return to dock) or while it is paused, ending early only
+  if the freighter or node is gone or the freighter switches to another
+  resource.
+- **Mining beam shots** (Armada I). There is no mining rate. Each shot of the
+  freighter's mining weapon, one every `shotDelay`, moves one fixed amount from
+  the moon into the hold: the sixth value of the mining ordnance's `damageBase`,
+  or its only value. The last shot takes what the moon still has or the hold has
+  room for. `lifeSpan`, race and difficulty change nothing. A freighter without
+  a mining beam mines `15` a second in STA64 (interim).
+- **Store maximum.** `MAX_DILITHIUM`, `MAX_LATINUM`, `MAX_METAL` and
+  `MAX_BIOMATTER` in `RTS_CFG.h` are the most a team can hold in the Armada II
+  family. Every income stops there: freighters, orbital stations, resource
+  weapons, trade, refunds, promotions and gifts. A freighter still unloads at a
+  full store and the rest is lost. Armada I limits only dilithium, by
+  `cfgMaxDilithium`, and its freighters wait with their load. A header without
+  an entry leaves that resource without a maximum (interim; the originals'
+  own reading of a missing entry is not built). Native has no maximum.
 - **Campaign difficulty** (Armada II family). In a single-player campaign
   mission the human player's freighter and orbital income is multiplied by
   `RTS_CFG.h`'s `EASY_MINING_MODIFIER` on easy and `HARD_MINING_MODIFIER` on
   hard and hardcore (the engine's built-in values when the header sets none),
   on top of `miningRateModifier`. Computer players, skirmish and network games
-  never take it. STA64 reads the level from the settings file's
-  `campaign_difficulty` line; no options screen shows it yet.
+  never take it. The player chooses the level on the Game options page; it
+  counts from the next mission start.
 - **Direct credit** (Roots). An explicit `spriteDuration = 0` on the selected
   mining beam's ordnance credits the owner directly. The freighter must still
   be able to mine that resource. With a missing or positive duration, cargo
@@ -201,10 +226,10 @@ Each profile reads the freighter and economy keys its original game reads:
   resource it carries while the node still has it, else takes the first
   resource in the order dilithium, latinum, metal, biomatter that the node
   still has and the freighter can carry. So one moon can feed a dilithium
-  freighter and a supply freighter, each from its own pool. The original
-  engine makes this choice by the freighter's `resourcesCanHandle`; STA64
-  asks for a hold above zero as well, so give a freighter a hold for every
-  resource its `resourcesCanHandle` names.
+  freighter and a supply freighter, each from its own pool. A freighter with
+  `resourcesCanHandle` mines only the resources the key names, whatever holds it
+  has. STA64 asks for a hold above zero as well, so give a freighter a hold for
+  every resource its `resourcesCanHandle` names.
 - **Latinum cargo** (Armada II family freighters). While a freighter carries
   latinum its speed is capped at
   `1 + (speedFractionCarryingLatinum - 1) x load / capacity` of its speed.
@@ -247,6 +272,12 @@ Each profile reads the freighter and economy keys its original game reads:
   lower it; a removal changes nothing.
 - **Cancelled builds** (Armada II family). A cancel refunds what the team's
   race pays at that moment, so a race change in between changes the refund.
+  Stopping a construction ship while it builds counts as a cancel: the unfinished
+  station goes and its whole price comes back.
+- **Lost producers** (Armada II family). A yard or station that is destroyed or boarded takes its
+  jobs with it and gives nothing back. In the Fleet Operations 4 and Roots
+  profiles a producer with `queueInstantDeduct = 1` gives every job back to its
+  old owner, the running one included.
 - **`allowBuildQueuePop = 0`** (Fleet Operations builds) on a ship keeps it in
   the queue: the player cannot cancel it, click it out or drop it with a stop.
   The queued ship's class decides, not the yard's; the yard's other items still
@@ -260,7 +291,8 @@ Each profile reads the freighter and economy keys its original game reads:
   crew. A cancel gives the crew back up to the team's crew capacity, and gives
   none back while the team holds more crew than its capacity. A replacement
   weapon with a negative `CrewCost` under the Fleet Operations profiles gives
-  crew back by the same rule. Armada I charges crew only for officer quarters.
+  crew back by the same rule. Armada I charges crew only for officer quarters;
+  a cancel or a capture gives it back up to the team's crew capacity.
 - **Latinum fields** (class `latinum`) never block in the Armada II family and
   Native: a station may be placed over one and craft fly through it. The class
   reads neither `canWeBuildInHere` nor `addToPathPlanner`. Armada I has no
@@ -277,7 +309,9 @@ Each profile reads the freighter and economy keys its original game reads:
   `"tritan"` word in `resourcesCanHandle`) are read by no game and are ignored.
   A2FOExtensions' `tritaniumCost` and `supplyCost` belong to extra resource
   pools STA64 does not have yet. Which races pay which cost is a race rule (see
-  [Races](../../races/)).
+  [Races](../../races/)). In the Armada II family a build also starts when the
+  team is short of dilithium by half a unit or less, and then takes what is
+  left; the other resources must cover the whole cost.
 - **Fractional recycling** (Fleet Operations 4 and Roots). A resource the
   owner's race has disabled contributes nothing to a fractional refund,
   even with a positive stock balance. Automatic yard selection uses the same
@@ -307,7 +341,7 @@ Each profile reads the freighter and economy keys its original game reads:
   station it keeps its load and picks a node at once; if that node gives
   another resource, the hold (one resource at a time) is emptied. Roots never unloads
   first here: it picks from where it stands and goes home when the hold is
-  full. With no node to pick it stops. An empty freighter sent elsewhere (a
+  full. With no node to pick it waits (see below). An empty freighter sent elsewhere (a
   move, an attack, any order other than a stop or a Mine) keeps its node while
   the node lasts: it still counts on that node for a computer player's
   freighters-per-node limit, and a mission's Mine order aimed at something
@@ -321,13 +355,8 @@ Each profile reads the freighter and economy keys its original game reads:
   that picks again with cargo aboard takes it to the new node and goes home
   only when full; if the new node gives another resource, its hold is emptied
   there too. With no node left to pick, a loaded freighter takes its cargo to
-  the nearest station that takes it and stops there; in Roots it stops where it
-  is and keeps the load aboard until a later order, unless it remembers a
-  station (next item). Whether the stock engines end the order of a human
-  team's loaded freighter that finds neither station nor node is not
-  determined; STA64 keeps it heading home. A computer player's freighter, and in Roots a freighter
-  of a class with the back-to-work marker (below), does not stop for good there:
-  it unloads any load at a station that takes it, then waits where it is and
+  the nearest station that takes it; in Roots it keeps the load aboard, unless it
+  remembers a station. Then every freighter, loaded or empty, waits where it is,
   looks for a node again every step, and starts mining as soon as one is there. The check runs
   every step: at a node's trickle floor a human
   team's freighter usually picks the same node again and goes on mining it at
@@ -403,6 +432,15 @@ construction ship that lists it places it at a site, and no yard queues it.
 ignore `shipIsBuiltByShips`, so the class is ordered from a yard as usual. A
 human player's builds read neither key, and Armada I has neither.
 
+A construction ship flies to a place beside its site and begins the station
+once it is near enough to that place. In Armada II, Fleet Operations 3 and
+Fleet Operations 4 that is a short distance; in Roots it is ten times as far.
+In Roots a construction ship with `avoidanceClass = 99` begins from anywhere on the map. A craft
+that turns into its station (`evolver`) has to come to the site itself, in
+Roots nearer than elsewhere and whatever its `avoidanceClass`. A builder
+that has nearly stopped within its `tooCloseToTurn` begins as well, and STA64
+lets one begin that cannot come nearer.
+
 At the head of a deferred queue the yard rechecks technology and capacity.
 If either fails it drops that entry and tries the next one. If resources,
 crew or officers run short it waits without charging or skipping ahead.
@@ -438,7 +476,8 @@ metalRecyclingFraction = 0.5
   `shipyard` takes decommissioned ships unless it sets
   `decommissionFacility = 0`; a `starbase` takes them only when it sets
   `decommissionFacility = 1`. Only the yard classes read the key: on any other
-  class it has no effect. Armada I has its own decommission rule, not
+  class it has no effect. In Roots a ship or station refuses the order while an
+  enemy boarding party is on its way to it. Armada I has its own decommission rule, not
   modelled here. The native profile reads the key as written (off when
   absent).
 - **Build time.** `buildTime` is in seconds. In the Armada II family an item
@@ -498,8 +537,11 @@ metalRecyclingFraction = 0.5
     officers are not scaled. In the Fleet Operations profiles the same factor,
     not rounded, scales the resource parts of the destroyed-unit cost below
     and the `recycle<Resource>` amounts. A recycle refund by fractions is a
-    share of that same handicapped cost (Fleet Operations 3 pays no fractions). The computer player's own planner reads what it can afford, and what
-    it holds back for queued items, from the handicapped costs too.
+    share of that same handicapped cost (Fleet Operations 3 pays no fractions). The computer player's own planner reads what it can afford, what
+    it holds back for queued items, and what its build plan asks of each resource, from the handicapped costs too.
+  - In the Fleet Operations profiles the resources a promotion pays (`rankupDilithium`, `rankupLatinum`, `rankupMetal`,
+    `rankupBiomatter`) and those the use of a weapon or a replacement costs take the cost handicap and the unit cost
+    option too, without rounding. Crew does not.
 
   An entry the header leaves out takes the engine's own value. The easy and
   hard computer choices in the setup are those levels; every other computer
@@ -510,7 +552,7 @@ metalRecyclingFraction = 0.5
   skirmish such a seat pays the level's costs too. In the Fleet Operations profiles a recycle's duration
   (`recycleTime`, or build time times the share) takes the same slider and
   level factor, for every class, from the team that owns the craft when the
-  recycle starts, before the setup modifier. Armada I and the native profile take no handicap.
+  recycle starts, before the setup modifier. The native profile takes no handicap.
 
   ```ini
   // RTS_CFG.h in a mod: hard computer players build in 45 percent
@@ -518,6 +560,12 @@ metalRecyclingFraction = 0.5
   float HARD_AI_SPEED_HANDICAP = 0.45;
   float HARD_AI_COST_HANDICAP = 0.35;
   ```
+- **Computer players' handicap (Armada I).** One factor for both time and
+  cost: outside a scripted mission a medium or hard computer player builds in
+  `MEDIUM_AI_COST_AND_SPEED_HANDICAP` or `HARD_AI_COST_AND_SPEED_HANDICAP`
+  times the item's time and pays that share of each resource, rounded down to a
+  whole number. An easy one has no factor. The original scales the crew and
+  officer costs too; STA64 does not yet.
 - **Cost and computer-player sliders (match options, Armada II family).** The
   game setup carries three more factors, 100 percent by default, agreed before
   the match starts:
@@ -597,7 +645,8 @@ metalRecyclingFraction = 0.5
   tender's tech-tree requirements are met, and the second tender's button
   appears only then. A cycle of parents, -1 naming its own slot, a flag
   testing an empty slot or a reference to a missing slot can crash the
-  original. STA64 warns at load and hides that button. A nonzero mask
+  original. STA64 warns at load and hides that button. A `buildyard` ignores
+  both keys: its module page shows every item. A nonzero mask
   with only bits above the low eight set leaves the button visible and
   ignores the parent index, even if it is out of range. Only the Fleet Operations 3.x
   profile and native content read the two keys. Fleet Operations 4.0 and
@@ -643,6 +692,15 @@ The Armada II family also supports ambient dispatch when the mount supplies
 the recognised template and the session permits it. Trader visits are
 independent of salvage.
 
+A visiting trader comes from a home off the map and sells goods that are worth
+the distance from there. Afterwards, or when its station is lost, it flies home,
+is repaired and recrewed, and waits for the next visit. A match that sends
+traders in keeps no more than two for each trading station, and none without
+one: while both are on their way the next visit waits, and a trader too many
+finishes its visit before it is taken out of play.
+A click offers trade only with a trading station of your own or of an ally; a
+route already under way goes on whatever becomes of the relation.
+
 A scavenger looks for a derelict player craft. A crewed craft with its
 engines disabled is still crewed. A wreck already under tow is unavailable.
 The tractor moves a claimed wreck to the map edge in Armada I, and to the
@@ -655,5 +713,6 @@ edge behaviour still need comparison with the originals.
 In the classic profiles a derelict ship or station does not keep its player in
 a match. Once the players that still have something crewed are all allied, they
 win. While others still fight, a player left with derelicts may re-crew one and
-play on. In the Armada II family nobody wins while only players with derelicts
+play on; in the Armada II family every player is told that this one is
+eliminated, and that it is back once a ship is crewed again. In that family nobody wins while only players with derelicts
 are left: the match goes on until one of them has a crewed ship again. A scripted mission ends by its script alone.

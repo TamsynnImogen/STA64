@@ -380,7 +380,6 @@ fn the_alert_order_cancels_an_attack_at_yellow_and_green_but_not_at_red() {
         (Profile::Sta1Classic, AlertState::Yellow, false),
         (Profile::Sta1Classic, AlertState::Green, false),
         (Profile::Sta1Classic, AlertState::Red, true),
-        (Profile::Sta2Classic, AlertState::Green, true),
     ] {
         let mut sim = game_with(Arc::new(db(profile)));
         let me = put(&mut sim, "a_ship", 1, v(0, 0));

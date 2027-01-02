@@ -1,0 +1,5 @@
+file = ".aip"
+entry = "MAX_EVAL_DEFEND"
+status = { A1 = "no", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Armada II family: how many defend goals are kept after sorting (sta_ai skirmish/plan.rs, goals.rs), with the engines' own no-limit value. Armada I: its executable knows the key; how its planner uses it was not read, and STA64 does not apply it."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

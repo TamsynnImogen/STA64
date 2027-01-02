@@ -4,8 +4,8 @@
 //! CON-35 supplies the real [`RulesIdentity`].
 
 use crate::proto::{
-    first_difference, rules_parts, wire_entries, EngineId, Hello, ProtoError, Refusal,
-    RulesAssembler, RulesIdentity,
+    differing_section, rules_outline, rules_refusal, section_parts, EngineId, Hello, ProtoError,
+    Refusal, RulesAssembler, RulesIdentity,
 };
 
 /// Why [`admit`] did not admit a joiner.
@@ -53,8 +53,7 @@ impl std::error::Error for HandshakeError {}
 
 /// Decides whether `hello` may join a game hosted with `host_engine` and
 /// `host_rules`. `joiner_rules` is asked for its entries only when the digests
-/// differ (the `RulesRequest` / `Rules` exchange), and they are carried the
-/// way the wire carries them ([`rules_parts`], [`RulesAssembler`]).
+/// differ, and they are compared the way the wire carries them ([`compare_rules`]).
 ///
 /// - Engines must match exactly ([`EngineId::matches`]); else
 ///   [`Refusal::Engine`].
@@ -77,18 +76,22 @@ pub fn admit(
     if hello.rules == host_rules.digest() {
         return Ok(());
     }
-    let parts = rules_parts(&joiner_rules.entries()).map_err(HandshakeError::Protocol)?;
+    Err(match compare_rules(host_rules, joiner_rules) {
+        Ok(why) => HandshakeError::Refused(why),
+        Err(e) => HandshakeError::Protocol(e),
+    })
+}
+
+/// Why a joiner with other rules is refused: the outline, the request and the parts of the first
+/// differing section, between two rule lists at hand.
+pub fn compare_rules(host: &dyn RulesIdentity, joiner: &dyn RulesIdentity) -> Result<Refusal, ProtoError> {
+    let Some(section) = differing_section(host, &rules_outline(joiner)?)? else {
+        return Ok(Refusal::RulesUnlisted);
+    };
     let mut assembler = RulesAssembler::default();
     let mut theirs = None;
-    for p in parts {
-        theirs = assembler.push(p).map_err(HandshakeError::Protocol)?;
+    for p in section_parts(joiner, &section)? {
+        theirs = assembler.push(p)?;
     }
-    let theirs = theirs.ok_or(HandshakeError::Protocol(ProtoError::Invalid(
-        "rules parts incomplete",
-    )))?;
-    let ours = wire_entries(&host_rules.entries()).map_err(HandshakeError::Protocol)?;
-    Err(HandshakeError::Refused(match first_difference(&ours, &theirs) {
-        Some(diff) => Refusal::RulesDiffer(diff),
-        None => Refusal::RulesUnlisted,
-    }))
+    rules_refusal(host, &section, &theirs.ok_or(ProtoError::Invalid("rules parts incomplete"))?)
 }

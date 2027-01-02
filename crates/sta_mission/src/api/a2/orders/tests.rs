@@ -198,15 +198,15 @@ fn goto_a_path_moves_through_its_points_in_order_as_the_owner() {
 }
 
 #[test]
-fn goto_an_object_moves_to_its_position_and_ignores_the_trailing_int() {
+fn goto_an_object_goes_after_it_and_ignores_the_trailing_int() {
     let s = scene();
     let (rt, commands) = run(&s, "A2.Goto(a, b, false, 1); A2.Goto(a, s, false, 99)");
     let a = s.ids[0];
     assert_eq!(
         orders(&commands),
         vec![
-            (PlayerId(0), Order::Move { units: vec![a], to: at(100), queue: false, mode: None }),
-            (PlayerId(0), Order::Move { units: vec![a], to: at(300), queue: false, mode: None }),
+            (PlayerId(0), Order::Follow { units: vec![a], target: s.ids[1], warp: false }),
+            (PlayerId(0), Order::Follow { units: vec![a], target: s.ids[2], warp: false }),
         ]
     );
     assert!(rt.unsupported().is_empty());
@@ -220,10 +220,10 @@ fn goto_with_the_warp_flag_is_a_warp_move_on_the_first_leg() {
     assert_eq!(
         orders(&commands),
         vec![
-            (PlayerId(0), Order::MoveWarp { units: vec![a], to: at(10), queue: false }),
+            (PlayerId(0), Order::MoveWarp { units: vec![a], to: at(10), queue: false, mode: None }),
             (PlayerId(0), Order::Move { units: vec![a], to: at(20), queue: true, mode: None }),
             (PlayerId(0), Order::Move { units: vec![a], to: at(30), queue: true, mode: None }),
-            (PlayerId(0), Order::MoveWarp { units: vec![a], to: at(100), queue: false }),
+            (PlayerId(0), Order::Follow { units: vec![a], target: s.ids[1], warp: true }),
         ]
     );
 }
@@ -643,7 +643,7 @@ fn command_calls_map_the_supported_commands_to_orders() {
         orders(&commands),
         vec![
             (PlayerId(0), Order::Attack { units: vec![a], target: b }),
-            (PlayerId(0), Order::Move { units: vec![a], to: at(100), queue: false, mode: None }),
+            (PlayerId(0), Order::Follow { units: vec![a], target: s.ids[1], warp: false }),
             (PlayerId(0), Order::Mine { units: vec![a], node: s.ids[2] }),
             (PlayerId(0), build),
         ]
@@ -651,13 +651,40 @@ fn command_calls_map_the_supported_commands_to_orders() {
     // An absent object means nothing happens (the engine needs both).
     let (rt, commands) = run(&s, "A2.SetCommandWhatWhoVO(a, 46, 0, false); A2.SetCommandWhatWhoParamVO(a, 37, 0, 4, false)");
     assert!(commands.is_empty() && rt.unsupported().is_empty());
-    // Other commands have no order.
-    let (rt, _) = fails(&s, "A2.SetCommandWhatWhoVO(a, 7, b, false)");
-    assert!(counted(&rt, "A2.SetCommandWhatWhoVO: command 7"));
-    let (rt, _) = fails(&s, "A2.SetCommandWhatWhoParamVO(a, 4, b, 4, false)");
-    assert!(counted(&rt, "A2.SetCommandWhatWhoParamVO: GO with a parameter"));
-    let (rt, _) = fails(&s, "A2.SetCommandWhatWhoWhereVO(a, 4, 'fx_station', {x=1,y=0,z=1}, false)");
-    assert!(counted(&rt, "A2.SetCommandWhatWhoWhereVO: GO at a position"));
+    // One of the engine's own commands (a special attack with the weapon class the calls never
+    // set) is counted and gives no order; the script goes on.
+    let (rt, commands) = run(&s, "A2.SetCommandWhatWhoVO(a, 7, b, false)");
+    assert!(commands.is_empty() && counted(&rt, "A2.SetCommandWhatWhoVO: command 7"));
+    // The parameter form's parameter is not read by GO, and the position form is always BUILD.
+    let (rt, commands) = run(
+        &s,
+        "A2.SetCommandWhatWhoParamVO(a, 4, b, 4, false); A2.SetCommandWhatWhoWhereVO(a, 4, 'fx_station', {x=7,y=0,z=9}, false)",
+    );
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+    let station = s.db.key("fx_station").unwrap();
+    assert_eq!(
+        orders(&commands),
+        [
+            (PlayerId(0), Order::Follow { units: vec![a], target: s.ids[1], warp: false }),
+            (PlayerId(0), Order::Build { builder: a, what: station, at: Some(Vec3::from_f32([7.0, 0.0, 9.0])) }),
+        ]
+    );
+    // A patrol between the unit and the object, a rally point on the object, and nothing for BUILD
+    // and COLONIZE with a craft as target.
+    let (rt, commands) = run(
+        &s,
+        "A2.SetCommandWhatWhoVO(a, 26, b, false); A2.SetCommandWhatWhoVO(s, 16, b, false); \
+         A2.SetCommandWhatWhoVO(a, 25, b, false); A2.SetCommandWhatWhoVO(a, 38, b, false); A2.SetCommandWhatWhoVO(a, 31, b, false)",
+    );
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+    assert_eq!(
+        orders(&commands),
+        [
+            (PlayerId(0), Order::Patrol { units: vec![a], points: vec![at(0), at(100)] }),
+            (PlayerId(0), Order::Rally { builders: vec![s.ids[2]], at: sta_sim::command::Target::Point(at(100)) }),
+            (PlayerId(0), Order::Follow { units: vec![a], target: s.ids[1], warp: false }),
+        ]
+    );
     let (_, err) = fails(&s, "A2.SetCommandWhatWhoVO(a, 57, b, false)");
     assert!(err.contains("AiCommand"), "{err}");
     // A class the engine does not find: nothing, silently (read from the executable, static).
@@ -691,7 +718,7 @@ fn command_calls_give_the_commands_that_ignore_their_target() {
             p0(Order::SearchAndDestroy { units: vec![a] }),
             p0(Order::Repair { units: vec![a], yard: None }),
             p0(Order::Alert { units: vec![a], level: AlertState::Yellow }),
-            p0(Order::MoveWarp { units: vec![a], to: at(100), queue: false }),
+            p0(Order::Follow { units: vec![a], target: s.ids[1], warp: true }),
             p0(Order::Autonomy { units: vec![a], kind: AutonomyKind::SpecialWeapon, level: AutonomyLevel::High }),
             p0(Order::Stop { units: vec![a] }),
         ]
@@ -740,8 +767,8 @@ fn placement_and_facing_calls_queue_typed_script_edits() {
             // The direction from where the unit now is (30, after its queued SetPosition); the sim normalises it.
             Edit::Heading(a, (Fixed::from_int(70), Fixed::ZERO)),
             Edit::Heading(a, (Fixed::from_int(1970), Fixed::ZERO)),
-            // The sim's turn rate is positive from +x toward +z; the engine's yaw is the other way.
-            Edit::AngularVelocity(a, Fixed::from_f64(-0.5)),
+            // Pitch, yaw, roll: the sim's pitch and yaw rates run the other way from the engine's.
+            Edit::Spin(a, [Fixed::from_f64(-0.1), Fixed::from_f64(-0.5), Fixed::from_f64(0.2)]),
         ],
         "an absent unit's calls queue nothing"
     );

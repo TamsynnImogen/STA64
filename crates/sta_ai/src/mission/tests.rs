@@ -48,6 +48,9 @@ fn armada_ii_defenders_answer_distress_with_the_strategy_disabled() {
     let mut out = Vec::new();
     view.clock = 10;
     ai.think(&view, &[hit(attacker)], &mut out);
+    // The empty plan does not check the technology, and the seat says so first.
+    assert_eq!(tech_switches(&out), [true]);
+    out.retain(|c| !matches!(c.kind, CommandKind::PlanSkipsTech(_)));
     assert!(matches!(out.as_slice(), [Command { kind: CommandKind::Order(sta_sim::command::Order::Attack { units, target }), .. }] if units == &[near] && target == &attacker), "{out:?}");
     out.clear();
     // A mission's calls from the same block wait thirty seconds (skirmish: ten).
@@ -59,6 +62,44 @@ fn armada_ii_defenders_answer_distress_with_the_strategy_disabled() {
     ai.think(&view, &[hit(second)], &mut out);
     // The near ship still has a target (its attack on the first attacker, alive): it does not answer.
     assert!(matches!(out.as_slice(), [Command { kind: CommandKind::Order(sta_sim::command::Order::Attack { units, target }), .. }] if units == &[far] && target == &second), "{out:?}");
+}
+
+/// Armada II family (read from the executable, static): the engine runs its computer players before the mission's
+/// script, and a craft takes the last order it got. What the seat orders a ship the script ordered in the same tick
+/// is left out; the next tick is the seat's again.
+#[test]
+fn a_scripts_order_stands_against_the_seats_own_of_the_same_tick() {
+    use sta_content::Profile;
+    use sta_sim::command::Order;
+    for profile in [Profile::Sta2Classic, Profile::Fo4] {
+        let setup = content_as(profile, None);
+        let hub = MissionAiHub::new(library());
+        let mut ai = hub.controller(&setup, P0);
+        let mut sim = Sim::from_setup(&setup);
+        let point = |x, z| Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) };
+        let mut spawn = |name, owner, x, z| sim.spawn_def(setup.content.key(name).unwrap(), owner, point(x, z), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let base = spawn("fx_station", P0, 100, -100);
+        let ships = [spawn("fx_frigate", P0, 300, 200), spawn("fx_frigate", P0, 300, -200)];
+        let attacker = spawn("fx_frigate", PlayerId(1), 200, -100);
+        let mut view = (*sim.view()).clone();
+        view.visibility.clear();
+        view.clock = 10;
+        let hit = SimEvent::Hit { target: base, by: attacker, weapon: sta_core::ContentKey::NONE, facing: 0, shield: Fixed::ONE, hull: Fixed::ZERO, at: point(100, -100) };
+        hub.submit_requests([load("build.aip"), AiRequest::Disable(P0)]);
+        let script = Command { player: P0, seq: 1, kind: CommandKind::ScriptOrder(Order::AttackPoint { units: vec![ships[0]], at: point(900, 900) }) };
+        let mut out = vec![script.clone()];
+        hub.submit_orders(&out);
+        ai.think(&view, &[hit], &mut out);
+        assert_eq!(out[0], script, "the script's own order stays");
+        let answered: Vec<EntityId> = out[1..].iter().filter_map(|c| match &c.kind {
+            CommandKind::Order(Order::Attack { units, .. }) => Some(units.clone()),
+            _ => None,
+        }).flatten().collect();
+        assert_eq!(answered, [ships[1]], "{profile:?}: the distress call takes the other ship only: {out:?}");
+        // Given for one tick.
+        hub.submit_orders(&[]);
+        assert!(lock(&hub.shared).seats[&P0].ordered.is_empty());
+    }
 }
 
 /// A mission's seats never switch plans by strength or time, nor attack all-out, with their
@@ -706,8 +747,8 @@ fn tech_switches(out: &[Command]) -> Vec<bool> {
     out.iter().filter_map(|c| match c.kind { CommandKind::PlanSkipsTech(skips) => Some(skips), _ => None }).collect()
 }
 
-/// Fleet Operations 4.0: a mission seat's computer player tells the sim whether its current plan
-/// skips the replacement tech test, from its base plan on, after each plan the script loads, and
+/// Armada II family: a mission seat's computer player tells the sim whether its current plan
+/// skips the tech test, from its base plan on, after each plan the script loads, and
 /// no when the script switches the computer player off (yes again when switched back on, with
 /// the plan it had). Only on a change; no other game sends it.
 #[test]
@@ -746,11 +787,39 @@ fn a_mission_seat_reports_its_current_plans_tech_switch() {
     // No base plan: the plan starts at 0, so the seat skips from the start. A disabled strategy
     // still skips; a seat that is no computer player does not.
     let none: Vec<bool> = vec![];
-    assert_eq!(run(Profile::FleetOps4, None), [vec![true], vec![false], none.clone(), vec![true], none.clone(), vec![false], vec![true], vec![false]]);
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert_eq!(run(profile, None), [vec![true], vec![false], none.clone(), vec![true], none.clone(), vec![false], vec![true], vec![false]], "{profile:?}");
+    }
     // A base plan that checks: nothing to report until a plan skips.
     let checking = Some("int checkTechnologyAvailable = 1;\n");
     assert_eq!(run(Profile::FleetOps4, checking)[..4], [none.clone(), none.clone(), none.clone(), vec![true]]);
-    for profile in [Profile::Fo4, Profile::Fo3, Profile::Sta2Classic, Profile::Native] {
+    for profile in [Profile::Sta1Classic, Profile::Native] {
         assert!(run(profile, None).iter().all(Vec::is_empty), "{profile:?}");
     }
+}
+
+/// Armada II family: a mission seat tells the sim what its plan asks of each resource as a skirmish seat does, from the
+/// first plan the script loads.
+#[test]
+fn a_mission_seat_sends_what_its_plan_asks_of_each_resource() {
+    use sta_content::Profile;
+    let asked = |profile, tick, requests: Vec<AiRequest>| {
+        let setup = content_as(profile, None);
+        let hub = MissionAiHub::new(library());
+        let mut ai = hub.controller(&setup, P0);
+        hub.submit_requests(requests);
+        let mut view = (*world(&setup).view()).clone();
+        view.tick = tick;
+        let mut out = Vec::new();
+        ai.think(&view, &[], &mut out);
+        out.iter().find_map(|c| match c.kind { CommandKind::ResourcePlan(plan) => Some(plan.costs[0]), _ => None })
+    };
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert_eq!(asked(profile, 15, vec![]), None, "{profile:?}: no plan yet");
+        // Two freighters of 400 each.
+        assert_eq!(asked(profile, 15, vec![load("build.aip")]), Some(Fixed::from_int(800)), "{profile:?}");
+        // A strategy reset starts the cycle again; nobody plans at once.
+        assert_eq!(asked(profile, 16, vec![load("build.aip"), AiRequest::Replan]), None, "{profile:?}");
+    }
+    assert_eq!(asked(Profile::Sta1Classic, 15, vec![load("build.aip"), AiRequest::Replan]), None);
 }

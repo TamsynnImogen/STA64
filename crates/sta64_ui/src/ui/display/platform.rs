@@ -1,6 +1,9 @@
 //! Small additions to the monitor description where winit has no portable API.
 use winit::monitor::MonitorHandle;
 
+#[cfg(windows)]
+pub(super) mod windows_targets;
+
 pub(super) struct Identity {
     pub device: Option<String>,
     pub label: String,
@@ -8,6 +11,22 @@ pub(super) struct Identity {
 }
 
 type Area = ([i32; 2], [u32; 2]);
+
+/// Winit subscribes to RandR with XCB but receives events through Xlib.
+/// Opening the extension on that same Display installs its Xlib event decoder.
+#[cfg(target_os = "linux")]
+pub(super) fn enable_monitor_events(window: &winit::window::Window) {
+    use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+    let Ok(RawDisplayHandle::Xlib(handle)) = window.display_handle().map(|h| h.as_raw()) else {
+        return;
+    };
+    let (Some(display), Ok(randr)) = (handle.display, x11_dl::xrandr::Xrandr::open()) else {
+        return;
+    };
+    let (mut event, mut error) = (0, 0);
+    // The raw Display belongs to this live winit window on its event-loop thread.
+    unsafe { (randr.XRRQueryExtension)(display.as_ptr().cast(), &mut event, &mut error) };
+}
 
 #[cfg(target_os = "linux")]
 pub(super) fn identity(handle: &MonitorHandle) -> Identity {
@@ -233,8 +252,42 @@ pub(super) fn identity(handle: &MonitorHandle) -> Identity {
     Identity {
         device: id,
         label,
-        native_size: None,
+        native_size: native_panel_size(handle.native_id()),
     }
+}
+
+/// The IOGraphics native-mode bit distinguishes the panel timing from scaled desktop modes.
+#[cfg(target_os = "macos")]
+fn native_panel_size(display: u32) -> Option<[u32; 2]> {
+    use core_foundation::{
+        array::{CFArray, CFArrayRef},
+        base::TCFType,
+    };
+    use std::ffi::c_void;
+    const NATIVE_MODE: u32 = 0x0200_0000;
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGDisplayCopyAllDisplayModes(display: u32, options: *const c_void) -> CFArrayRef;
+        fn CGDisplayModeGetIOFlags(mode: *const c_void) -> u32;
+        fn CGDisplayModeGetPixelWidth(mode: *const c_void) -> usize;
+        fn CGDisplayModeGetPixelHeight(mode: *const c_void) -> usize;
+    }
+    // The Copy function returns a retained array. It owns the borrowed mode references
+    // for the whole iteration, including on early return.
+    let ptr = unsafe { CGDisplayCopyAllDisplayModes(display, std::ptr::null()) };
+    if ptr.is_null() {
+        return None;
+    }
+    let modes: CFArray = unsafe { CFArray::wrap_under_create_rule(ptr) };
+    modes.iter().find_map(|mode| unsafe {
+        let mode = *mode;
+        if CGDisplayModeGetIOFlags(mode) & NATIVE_MODE == 0 {
+            return None;
+        }
+        let w = u32::try_from(CGDisplayModeGetPixelWidth(mode)).ok()?;
+        let h = u32::try_from(CGDisplayModeGetPixelHeight(mode)).ok()?;
+        (w > 0 && h > 0).then_some([w, h])
+    })
 }
 
 #[cfg(target_os = "macos")]

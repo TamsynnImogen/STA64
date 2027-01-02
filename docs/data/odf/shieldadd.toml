@@ -6,6 +6,7 @@ kind = "string"
 purpose = "Shield effect model for energy-converter ordnance hits"
 
 [support]
-status = "no"
+status = "yes"
+note = "Under the Fleet Operations hooks (FO 3.x, FO 4, Roots) a craft's own model for the shield effect `ShieldAdd`, which an ordnance names with `shieldGeometryName`, the energy-shield converter shows on its target and shield inversion on the firing ship; without the key the default model of that effect (read from the hooks, static). Not read in Armada I or stock Armada II."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe" }

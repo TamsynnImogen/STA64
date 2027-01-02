@@ -351,7 +351,6 @@ impl UserData for ObjectiveList {
             let id = c.next_objective_id.checked_add(1).ok_or_else(|| mlua::Error::runtime("objective ids exhausted"))?;
             c.next_objective_id = id;
             c.objectives.push(Objective { id, title, description, state: ObjectiveState::Active });
-            c.objectives_attention += 1;
             drop(c);
             lua.create_userdata(ObjectiveHandle { id, ctx: l.0.clone() })
         });
@@ -375,9 +374,7 @@ impl UserData for Objectives {
         f.add_field_method_get("count", |_, o| Ok(o.0.borrow().objectives.len()));
         f.add_field_method_get("visible", |_, o| Ok(o.0.borrow().objectives_visible));
         f.add_field_method_set("visible", |_, o, v: bool| {
-            let mut c = o.0.borrow_mut();
-            c.objectives_visible = v;
-            c.objectives_attention += u64::from(v);
+            o.0.borrow_mut().show_objectives(v);
             Ok(())
         });
     }

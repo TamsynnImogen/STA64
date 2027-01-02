@@ -62,7 +62,7 @@ fn the_installed_games_cfg_and_sprites_give_the_panel_art_where_the_rule_is_esta
             let gui = crate::ui::hud::gui_sheet::gui_layout(&vfs, cfg).unwrap_or_else(|| panic!("{label}: {cfg} missing"));
             let mut images = Assets::<Image>::default();
             let mut cache = GuiSprites::default();
-            let art = load_art(&gui, &vfs, &mut images, &mut cache);
+            let art = load_art(&gui, &vfs, None, &mut images, &mut cache);
             match (expect, art) {
                 (true, Ok(a)) => {
                     assert!(!a.pieces.is_empty(), "{label} {cfg}");
@@ -127,7 +127,7 @@ fn capture(vfs: sta_vfs::Vfs, label: &str, cfg: &str, profile: UiProfile, size: 
     app.insert_resource(profile)
         .insert_resource(crate::ui::theme::Theme::from(profile))
         .insert_resource(Mounted(vfs))
-        .insert_resource(GuiSkin { table: Some("gui_federation.spr".into()), ..default() })
+        .insert_resource(GuiSkin { table: Some("gui_federation.spr".into()) })
         .insert_resource(HudConfig { gui: Some(gui), aspect: size.x as f32 / size.y as f32, fit_scale: false, ..default() })
         .insert_resource(UiScale(size.y as f32 / 1080.0))
         .init_resource::<GuiSprites>()

@@ -1,0 +1,6 @@
+file = ".aip"
+entry = "scoutRandomlyRatio"
+status = "yes"
+note = "Armada II family: chance per step of a patrolling scout to pick a new point (sta_ai skirmish/a2_support.rs). Armada I does not know the key (no such name in its executable, static)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

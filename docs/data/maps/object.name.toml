@@ -1,0 +1,6 @@
+file = ".bzn"
+entry = "object.name"
+status = "yes"
+note = "Own name of an object, shown in the HUD. Binary maps only."
+ignored = ["A1"]
+verified = { A2 = "exe", FO3 = "data", FO4 = "data", Roots = "data" }

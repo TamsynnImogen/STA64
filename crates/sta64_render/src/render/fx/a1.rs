@@ -83,6 +83,12 @@ pub(super) fn tracked_kind(profile: sta_content::Profile, weapon: &sta_content::
     }
 }
 
+/// Whether a fire of a tracked `kind` at `target` is a shot that missed. A miss starts no copy, so the view has no row
+/// to draw it from: it is drawn from the fire, past its target. A copy under way is always fired at its unit.
+pub(super) fn flies_past(kind: A1SpecialKind, target: &sta_sim::command::Target) -> bool {
+    kind == A1SpecialKind::Gemini && matches!(target, sta_sim::command::Target::Point(_))
+}
+
 /// The stock sprite a chain pulsar or gemini shot is drawn with under the Stock look: its `Sprite` (lower
 /// case) and half size `Radius`, when the sprite is an additive one of the table and `Radius` is above 0.
 pub fn stock_sprite(weapon: &sta_content::WeaponDef, kind: A1SpecialKind, table: &SpriteTable) -> Option<(String, f32)> {
@@ -209,7 +215,17 @@ impl Plugin for A1FxPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ProfileEffects>();
         app.world_mut().resource_mut::<ProfileEffects>().register_stock(Effect::SpecialWeapons);
-        app.add_systems(Update, attach_models.after(sync).run_if(super::mining_beam::can_attach).in_set(GameSet::Interpolate));
+        // After every system that fires, ends or hides an ordnance or takes its host off the screen: a model whose
+        // root goes in the frame it came is never spawned. Before the passes that dress new model parts.
+        app.add_systems(
+            Update,
+            attach_models
+                .after(GameSet::Interpolate)
+                .before(crate::render::appearance::AppearanceSet)
+                .before(crate::render::shared_team_colour::tint)
+                .before(crate::render::hulls::HullApply)
+                .run_if(super::mining_beam::can_attach),
+        );
         app.add_systems(
             Update,
             sync.in_set(GameSet::Interpolate)
@@ -397,7 +413,7 @@ fn sync(
         }
         if let (Some(mut pose), Some((name, half))) = (pose, sprite) {
             let at = flight_point(&link, effect, alpha);
-            *pose = PoseSprite { sprite: name, at, half, anim: None };
+            *pose = PoseSprite { sprite: name, at, half, colour: Vec3::ONE, anim: None };
             // The trail's emitter rides the shot.
             if let Ok(mut tf) = positions.get_mut(entity) {
                 tf.translation = at;
@@ -438,7 +454,7 @@ fn sync(
         }
         if let Some((sprite, half)) = stock.sprite(weapon, kind) {
             let at = flight_point(&link, effect, alpha);
-            let id = commands.spawn((fx(true), PoseSprite { sprite, at, half, anim: None }, Transform::from_translation(at), GlobalTransform::from_translation(at), Visibility::Inherited)).id();
+            let id = commands.spawn((fx(true), PoseSprite { sprite, at, half, colour: Vec3::ONE, anim: None }, Transform::from_translation(at), GlobalTransform::from_translation(at), Visibility::Inherited)).id();
             if let Some(tpl) = stock.tables.as_deref().and_then(|t| trail(kind, &t.0)) {
                 commands.entity(id).insert(Emitter { tpl: std::sync::Arc::new(tpl), owner: id, timer: 0.0, rng: Default::default() });
             }

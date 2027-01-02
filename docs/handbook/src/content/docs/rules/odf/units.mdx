@@ -3,6 +3,8 @@ title: Units, overrides and craft names
 description: Base definitions, one-value overrides and craft names.
 status: works
 sources:
+  - crates/sta64_render/src/render/stock/select_highlight.rs
+  - crates/sta64_render/src/render/cull.rs
   - crates/sta64_render/src/render/units/swarm.rs
   - crates/sta64_render/src/render/units/swarm/motion.rs
   - crates/sta_odf/src/lib.rs
@@ -191,7 +193,9 @@ scavenger repairs its hull and crew and stays. No map edge holds it or its tow;
 the tow has no time limit, and a player whose last ship is taken is out of the match;
 if its way home fails, it picks a new home outside the map and the owner is
 warned again. The marauders a match sends in start outside the map, take
-derelicts there and come back for more until they are destroyed. Armada I
+derelicts there and come back for more until they are destroyed. The trader controller
+has a home of the same kind: the trader flies there after each visit, and its hull and
+crew are restored. Armada I
 keeps the `scavenger` class requirement.
 
 The controller also runs what a unit does on its own while idle. In the
@@ -218,14 +222,17 @@ controller, not the class label:
   under any other controller takes the order and goes on with what it was
   doing. A repair ship that names the craft controller (as the one Roots
   ships does) therefore repairs nothing; give yours the repair ship
-  controller;
+  controller. A repair ship repairs your own and your allies' stations as it
+  does ships, a repair yard too, by order and on its own. Without `repairRate`
+  it works at 0.2 of a yard's speed. One that cannot get to a target at rest
+  gives up after a minute without headway;
 - the trader controller never fights: it picks no target, fires nothing and
   casts no special weapon on its own, but still carries out orders;
 - the mine controller carries out no orders and fights nothing through the
   craft's routine. It is what makes a mine array chase and fly home: a mine
   array that names another controller, or none, stays where it is;
-- the fighter controller (Fleet Operations 4 and Roots) guards the carrier only
-  on the fighter class. On any other class it runs the craft's routine.
+- the fighter controller (every Fleet Operations game) circles and defends the
+  carrier only on the fighter class. On any other class it runs the craft's routine.
 
 So a station that names the craft controller joins fights like a ship, and a
 ship that names the starbase controller holds its place. All of them follow
@@ -289,6 +296,13 @@ count too. With nothing damaged in view the key leaves
 nothing selected.
 Stock Armada II, Fleet Operations 3.x and Fleet Operations 4 step through your
 own ships and pass over one without a controller.
+
+## A station under construction
+
+Until a construction ship has finished it, a station is only a site on the map, in every
+game. It has no sight (`rangeScan`), shields, special energy, systems or weapons, nobody can
+attack or damage it, and it does not keep its player in the match. If the construction ship
+stops, is captured or is lost, the site goes with it and what was paid is gone.
 
 ## Objects placed below the grid
 
@@ -359,3 +373,17 @@ the same `southBuffer` rule. No other game reads `southBuffer` for this; on a
 station it still widens the placement box (see
 [map objects](../map-objects/)).
 
+## Lighting up a selected unit
+
+In the Fleet Operations profiles and Roots a class with `selectHighlight = 1` lights up
+while one of the local player's own units of it is selected or under the pointer. The
+owner's team colour stands in for the map's ambient light on the model, stronger when the
+unit is selected. Parts that take no ambient light, such as unlit and bump-mapped ones, do
+not change. The key is off by default.
+
+## Drawn at any distance
+
+In Fleet Operations 4 and Roots a class with `renderIgnoreCameraDistance = 1` keeps its
+model at any distance from the camera: the culling distance (`cfgOBJECT_CULLING_DISTANCE`
+in `ART_CFG.h`) does not apply to it, and STA64 does not replace it with its map symbol
+while zoomed out. Objects the player cannot see stay hidden.

@@ -98,9 +98,9 @@ fn a_damaged_system_or_one_without_a_maximum_stays_off() {
     sim.step(&[damage(-10)]);
     sim.step(&[]);
     assert!(!sim.units.get(ship).unwrap().flags.contains(UnitFlags::WEAPONS_OFF), "whole again: back on");
-    // A maximum of zero keeps it off; one above the class's full points is reached at them
-    // (STA64's repair stops there); the class's lets it back.
-    for (max, back) in [(0, false), (60, true), (50, true)] {
+    // A maximum of zero keeps it off, and one above its points until repair has mended it up there; the
+    // class's lets it back.
+    for (max, back) in [(0, false), (60, false), (50, true)] {
         sim.step(&[write(Subsystem::Sensors, SystemField::MaxHitpoints(max))(ship), write(Subsystem::Sensors, SystemField::Active(false))(ship)]);
         assert_eq!(sim.view().script_reads.systems(ship).map(|r| r.max[4]), Some(Some(max)));
         sim.step(&[]);
@@ -516,4 +516,125 @@ fn a_stations_mission_switches_by_game() {
         let family = profile.is_armada2();
         assert_eq!((s.no_repair, s.derelict_ok, s.special_forces), (family, family, family || profile == Profile::Sta1Classic), "{profile:?}");
     }
+}
+
+/// A system that is off without a hit having destroyed it, and without a script's flag.
+#[test]
+fn a_repaired_system_nothing_holds_comes_back_when_it_is_whole_and_not_before() {
+    for profile in [Profile::Fo4, Profile::FleetOps4, Profile::Fo3, Profile::Sta2Classic] {
+        let (mut sim, ship, _) = sim_on(profile);
+        sim.subsystems.edit(ship, |r| {
+            r.damage[4] = Fixed::from_int(50).to_bits();
+            r.off |= 1 << 4;
+        });
+        sim.yard_repair_system(ship, 4, Fixed::from_int(20));
+        sim.step(&[]);
+        assert!(!online(&sim, ship, 4), "{profile:?}: the first mended points do not bring it back");
+        sim.yard_repair_system(ship, 4, Fixed::from_int(50));
+        sim.step(&[]);
+        assert!(online(&sim, ship, 4), "{profile:?}: whole");
+    }
+    let (mut sim, ship, _) = sim_on(Profile::Sta1Classic);
+    sim.subsystems.edit(ship, |r| {
+        r.damage[4] = Fixed::from_int(50).to_bits();
+        r.off |= 1 << 4;
+    });
+    sim.yard_repair_system(ship, 4, Fixed::from_int(50));
+    sim.step(&[]);
+    assert!(!online(&sim, ship, 4), "Armada I: stays off");
+}
+
+/// Every repair of a craft whose maximum a script wrote ends at that maximum, past the class's points or short of them,
+/// and the system counts as whole there (read from the executable, static).
+#[test]
+fn repair_mends_a_system_up_to_the_maximum_a_script_wrote() {
+    // The class gives 50 points.
+    for (max, damage_when_whole) in [(80, -30), (20, 30)] {
+        let (mut sim, ship, _) = sim();
+        destroy(&mut sim, ship, 4);
+        sim.step(&[write(Subsystem::Sensors, SystemField::MaxHitpoints(max))(ship)]);
+        let points = |sim: &Sim| sim.view().appearance.systems(ship).unwrap()[4].unwrap().health[0];
+        let mut last = points(&sim);
+        let mut steps = 0;
+        while !online(&sim, ship, 4) {
+            assert!(points(&sim) < Fixed::from_int(max), "maximum {max}: still short of it while off");
+            sim.step(&[]);
+            assert!(points(&sim) >= last);
+            last = points(&sim);
+            steps += 1;
+            assert!(steps < 20_000, "maximum {max}: never mended");
+        }
+        assert_eq!(points(&sim), Fixed::from_int(max), "back on at its maximum");
+        assert!(!sim.subsystems.get(ship).unwrap().destroyed(4));
+        for _ in 0..60 {
+            sim.step(&[]);
+        }
+        // Neither the craft's own repair nor a yard takes it further.
+        sim.yard_repair_system(ship, 4, Fixed::from_int(500));
+        assert_eq!(sim.subsystems.get(ship).unwrap().damage[4], Fixed::from_int(damage_when_whole).to_bits());
+        let row = sim.subsystems.get(ship).unwrap();
+        assert!(!sim.system_needs_repair(ship, 4, row.damage[4]), "a yard has nothing to do");
+        let shown = sim.system_view().into_iter().find(|v| v.entity == ship).unwrap();
+        assert_eq!((shown.health[4], shown.on[4]), (Fixed::ONE, true), "shown whole");
+        // Saved with the match.
+        let back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        assert_eq!(back.digest(), sim.digest());
+        assert_eq!(back.subsystems.get(ship), sim.subsystems.get(ship));
+    }
+}
+
+/// An undamaged craft given a higher maximum has points to gain, and a hit takes them first.
+#[test]
+fn a_whole_system_with_a_raised_maximum_mends_up_to_it() {
+    let (mut sim, ship, _) = sim();
+    sim.step(&[write(Subsystem::Weapons, SystemField::MaxHitpoints(52))(ship)]);
+    assert!(sim.system_needs_repair(ship, 1, 0), "a yard has something to do");
+    let damage = |sim: &Sim| sim.subsystems.get(ship).map_or(0, |r| r.damage[1]);
+    let mut steps = 0;
+    while damage(&sim) != Fixed::from_int(-2).to_bits() {
+        sim.step(&[]);
+        steps += 1;
+        assert!(steps < 20_000, "never mended");
+    }
+    sim.step(&[cmd(Edit::SubsystemDamage(ship, Subsystem::Weapons, Fixed::from_int(2)))]);
+    assert!(damage(&sim) <= 0 && damage(&sim) > Fixed::from_int(-2).to_bits(), "back near the class's points");
+}
+
+/// A system a hit destroyed whose maximum a script then writes down to what it has is whole: the next update brings it
+/// back. A maximum of zero brings nothing back.
+#[test]
+fn a_maximum_written_down_to_the_points_left_brings_a_destroyed_system_back() {
+    for (max, back) in [(10, true), (0, false)] {
+        let (mut sim, ship, _) = sim();
+        destroy(&mut sim, ship, 4);
+        sim.subsystems.edit(ship, |r| r.damage[4] = Fixed::from_int(30).to_bits());
+        sim.step(&[write(Subsystem::Sensors, SystemField::MaxHitpoints(max))(ship)]);
+        for _ in 0..2 {
+            sim.step(&[]);
+        }
+        assert_eq!(online(&sim, ship, 4), back, "maximum {max}");
+        assert_eq!(sim.subsystems.get(ship).unwrap().damage[4], Fixed::from_int(30).to_bits(), "maximum {max}: keeps its points");
+    }
+}
+
+/// A system the class gives no points gets them from a written maximum: repairs mend it and it comes online.
+#[test]
+fn a_maximum_written_on_a_system_without_class_points_is_mended_up_to() {
+    let mut ship = UnitDef::new("t_bare", "craft");
+    ship.hull = Fixed::from_int(100);
+    ship.system_hit_points = [50, 50, 50, 50, 0].map(Fixed::from_int);
+    ship.systems_absent = 1 << 4;
+    let db = Arc::new(ContentDb::builder().profile(Profile::Fo4).unit(ship).build().unwrap());
+    let seat = PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "t".into(), control: Control::Idle };
+    let mut sim = Sim::from_setup(&GameSetup { seed: 1, map: Arc::new(MapDef::empty()), content: db.clone(), players: vec![seat], options: GameOptions::default() });
+    let ship = sim.spawn_def(db.key("t_bare").unwrap(), PlayerId(0), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
+    assert!(sim.system_switched_off(ship, 4));
+    sim.step(&[write(Subsystem::Sensors, SystemField::MaxHitpoints(5))(ship)]);
+    let mut steps = 0;
+    while sim.system_switched_off(ship, 4) {
+        sim.step(&[]);
+        steps += 1;
+        assert!(steps < 20_000, "never mended");
+    }
+    assert_eq!(sim.system_points(ship, 4).map(|p| p[0]), Some(Fixed::from_int(5)));
 }

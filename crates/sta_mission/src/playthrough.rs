@@ -577,7 +577,7 @@ pub fn play(host: &VfsHost, book: &CampaignBook, campaign: &str, index: usize, c
     progress.apply_give_all(&open);
     let mut runner = CampaignRunner::with_progress(open, progress);
     let a = runner.start(host, campaign, index, cfg.seed).map_err(|e| e.to_string())?;
-    let paths = read_map_paths(&host.vfs, &m.bzn);
+    let paths = read_map_paths(&host.vfs, &m.bzn).points;
     let mut ev = Vec::new();
     ev.push(Event { tick: a.sim().tick, kind: "start", what: format!("{} ({}) script {:?}", m.bzn, m.title.as_deref().unwrap_or("-"), m.script) });
     let load_calls: Vec<String> = a

@@ -7,8 +7,8 @@
 //! - A construction rig drops its build and stands still (a stop).
 //! - The command is enabled while a selected producer works on something or has a queue. Its key gives it to every
 //!   selected producer, whatever menu is open, and leaves an armed map pick alone.
-//! - It closes the build menu, unless the first selected producer had more than one item queued, the one in work
-//!   included.
+//! - It closes the open palette menu, unless the first selected producer had more than one item queued, the one in
+//!   work included.
 //!
 //! Armada I and Native keep the Cancel button that drops the builder's whole queue.
 
@@ -64,26 +64,8 @@ pub(super) fn press(feed: &HudFeed, stock: Option<&stock::StockState>, act: &Act
     }
     let queued_at_first = model::builder(&feed)
         .and_then(|first| feed.production.iter().find(|row| row.builder == first.id)).map_or(0, |row| row.jobs.len());
-    if !orders.is_empty() && state.page == Page::Build && queued_at_first <= 1 {
+    if !orders.is_empty() && stock::toggles::palette_menu(state.page) && queued_at_first <= 1 {
         state.page = Page::Top;
-    }
-    orders
-}
-
-/// What a producer gets for a stop press the orders system left to the cancel key ([`WithheldStop`]) when the HUD
-/// gave it nothing: its cancel, or the stop once it has no build left.
-///
-/// [`WithheldStop`]: crate::input::input_map::WithheldStop
-pub(super) fn owed(feed: &HudFeed, stock: Option<&stock::StockState>, withheld: &[EntityId], given: &[EntityId], state: &mut HudState, queued: &[CommandKind]) -> Vec<(CommandKind, Vec<EntityId>)> {
-    // Yard routing gives one of the yards the cancel on purpose.
-    if withheld.iter().all(|id| given.contains(id)) || !given.is_empty() && yard_routing::cancel(feed, &Act::CancelBuild, queued).is_some() {
-        return Vec::new();
-    }
-    let mut orders = if given.is_empty() { press(feed, stock, &Act::CancelBuild, state, queued) } else { Vec::new() };
-    let took: Vec<_> = orders.iter().flat_map(|(_, units)| units.clone()).chain(given.iter().copied()).collect();
-    let idle: Vec<_> = withheld.iter().copied().filter(|id| !took.contains(id) && order(&feed.production, *id).is_none()).collect();
-    if !idle.is_empty() {
-        orders.push((CommandKind::Order(Order::Stop { units: idle.clone() }), idle));
     }
     orders
 }
@@ -104,22 +86,31 @@ pub(crate) fn order(production: &[ProductionView], builder: EntityId) -> Option<
 }
 
 /// One press of the stop command, by its button or its key: every unit it goes to stops, but a producer with a queue
-/// loses only its current build, where [`Order::Stop`] would drop the queue (read from the executable, static).
-/// `cancels`: the same press gives the cancel command too, which then ends that build.
+/// loses only its current build and stops everything else, where [`Order::Stop`] would drop the queue (read from the
+/// executable, static). `cancels`: the same press gives the cancel command too, which then ends that build.
 pub(super) fn stop(feed: &HudFeed, stock: Option<&stock::StockState>, cancels: bool, state: &mut HudState) -> Vec<(CommandKind, Vec<EntityId>)> {
     let feed = state.cancelled.hide(feed);
     let units = stock::action_feed(stock, &feed, &Act::Stop).own_selection();
-    let mut idle = Vec::new();
+    let (mut idle, mut building) = (Vec::new(), Vec::new());
     let mut orders = Vec::new();
     for id in units {
         match order(&feed.production, id) {
+            Some(kind @ CommandKind::Order(Order::CancelBuild { .. })) => {
+                building.push(id);
+                if !cancels {
+                    orders.push((kind, vec![id]));
+                }
+            }
+            // The cancel of a rig's site is a stop already.
             Some(_) if cancels => {}
-            Some(kind @ CommandKind::Order(Order::CancelBuild { .. })) => orders.push((kind, vec![id])),
             _ => idle.push(id),
         }
     }
     for (order, _) in &orders {
         state.cancelled.note(&feed, order);
+    }
+    if !building.is_empty() {
+        orders.insert(0, (CommandKind::Order(Order::StopKeepingQueue { units: building.clone() }), building));
     }
     if !idle.is_empty() {
         orders.insert(0, (CommandKind::Order(Order::Stop { units: idle.clone() }), idle));

@@ -211,3 +211,32 @@ fn an_asteroid_field_keeps_only_a_craft_that_turns_into_the_station_farther_off(
         assert_eq!(stands(220, Some("fx_embryo")), Ok(()), "{profile:?}");
     }
 }
+
+/// A craft on its way to turn into its station keeps the room it needs to get there: what another builder puts up
+/// beside its site leaves it that room.
+#[test]
+fn a_site_beside_one_a_craft_is_on_its_way_to_leaves_it_room() {
+    for profile in FAMILY {
+        let base = game(profile, Fixed::from_f64(0.1)).content.clone().unwrap();
+        let mut builder = ContentDb::builder().profile(profile).features(profile.features());
+        for unit in base.units() {
+            builder = builder.unit(unit.clone());
+        }
+        // A small box that craft steer round from far off: 3/4 of its radius.
+        let mut wide = UnitDef::new("fx_wide", "research");
+        wide.radius = Fixed::from_int(200);
+        wide.launch = base.unit(base.key("fx_evolved_station").unwrap()).unwrap().launch.clone();
+        let db = Arc::new(builder.unit(wide).build().unwrap());
+        let mut sim = game_with_content(Arc::clone(&db));
+        let craft = spawn(&mut sim, "fx_embryo", v(-900, 0));
+        assert!(build(&mut sim, craft, "fx_evolved_station", Some(v(0, 0))), "{profile:?}");
+        let free = |x: i32| super::site::check_candidate(
+            None,
+            super::site::candidate(&db, db.key("fx_wide").unwrap(), v(x, 0), super::site::FORWARD, sta_content::MapDepth::Normal),
+            sim.production.site_obstacles(&db, &sim.units, |_| false, [].iter(), &[], sta_content::MapDepth::Normal),
+        ).is_ok();
+        // The boxes and the starbase's buffer end 220 apart, the wide shape and the craft's room 150 + 75 + 12.
+        assert!(!free(230), "{profile:?}: too near for the craft to come to its middle");
+        assert!(free(240), "{profile:?}");
+    }
+}

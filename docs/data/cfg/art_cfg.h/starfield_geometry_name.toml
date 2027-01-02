@@ -1,0 +1,4 @@
+file = "ART_CFG.h"
+entry = "STARFIELD_GEOMETRY_NAME"
+status = "no"
+note = "Name of the backdrop a map without one of its own gets. STA64 does not read it."

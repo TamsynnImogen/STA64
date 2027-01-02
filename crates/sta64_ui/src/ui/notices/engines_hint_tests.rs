@@ -11,6 +11,7 @@ use std::sync::Arc;
 struct Frozen(Arc<WorldView>);
 
 impl WorldSource for Frozen {
+    sta_sim::stateless_source!();
     fn step(&mut self, _: &[Command]) -> TickOutput {
         TickOutput { view: self.0.clone(), events: vec![] }
     }
@@ -84,6 +85,9 @@ fn a_group_order_raises_one_hint_that_counts_the_craft() {
     let mut app = app(Some(UiProfile::Lcars));
     order(&mut app, OrderKind::Move, &[1, 2, 3]);
     assert_eq!(run(&mut app), [Notice::new(Severity::Warn, "2 ships: engines offline")]);
+    // A refused move says why, too.
+    order(&mut app, OrderKind::Refused, &[1]);
+    assert_eq!(run(&mut app), [Notice::new(Severity::Warn, "Unit: engines offline")]);
 }
 
 #[test]

@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "MEDIUM_AI_COST_AND_SPEED_HANDICAP"
+status = "partial"
+note = "Armada I: factor on the build time and on each build cost, truncated to a whole number, of a medium-level computer team outside a scripted mission; the easy level has none. Absent: the engine's built-in value (crates/sta_sim/src/ai_handicap.rs). The recycle time, a share of the build time, follows. Partial: the engine scales the crew and officer costs too, STA64 does not yet. The Armada II family reads other entry names. Read from the executables, static."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

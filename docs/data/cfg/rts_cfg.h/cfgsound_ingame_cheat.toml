@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "cfgSOUND_INGAME_CHEAT"
+status = "no"
+note = "Sound played when a player enters a cheat, added by the Fleet Operations line. STA64 does not read it."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe" }

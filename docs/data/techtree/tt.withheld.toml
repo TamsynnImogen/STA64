@@ -1,0 +1,4 @@
+file = ".tt"
+entry = "tt.withheld"
+status = "yes"
+note = "Count -1: cannot be built, and nothing that needs it can (sta_content techtree.rs)."

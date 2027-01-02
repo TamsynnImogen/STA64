@@ -221,7 +221,7 @@ impl ModFolder {
         let mut manifest = Vec::new();
         if !plan.contains_key("manifest.toml") {
             let info = match plan.get("info.ini") {
-                Some((_, Origin::Loose(p))) => std::fs::read(p).ok().map(|b| String::from_utf8_lossy(&b).into_owned()),
+                Some((_, Origin::Loose(p))) => std::fs::read(p).ok().map(|b| crate::text::decode_text(&b)),
                 _ => None,
             };
             let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "mod".into());

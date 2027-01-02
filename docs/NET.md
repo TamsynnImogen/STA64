@@ -166,7 +166,7 @@ Every message is one frame:
 ```
 offset size  field
 0      4     magic "S64N"
-4      2     protocol version, u16 little-endian (PROTOCOL_VERSION = 116)
+4      2     protocol version, u16 little-endian (PROTOCOL_VERSION = 125)
 6      4     body length, u32 little-endian, <= MAX_FRAME_BYTES - 10
 10     n     body: one `Message` in postcard
 ```
@@ -193,8 +193,8 @@ offset size  field
 `MAX_FRAME_BYTES` is 64 KiB. Every variable-length field has its own bound
 (`proto.rs` constants): player names 32 bytes, chat 256, mission text 4096
 (S2's `MAX_MISSION_TEXT_BYTES`), at most 256 commands and 8 scheduled changes
-per turn record, 16 packs per peer, 16 section digests per `Sections`, 256 rule entries per `Rules` part and 96
-parts (24,576 entries). `Message::validate` checks them all; `decode` runs it on every frame
+per turn record, 16 packs per peer, 16 section digests per `Sections`, 256 sections per
+`RulesOutline`, 256 rule entries per `Rules` part and 96 parts (24,576 entries, one section of a rule list). `Message::validate` checks them all; `decode` runs it on every frame
 and `encode` refuses to send anything `decode` would refuse.
 
 A turn record is also bounded by bytes: `TurnCommands::fill` takes commands
@@ -242,8 +242,10 @@ joiner                         host
          ◀─────────────────── Welcome   (seat, host seat, rejoin token)      or
          ◀─────────────────── Refuse    (Full, InProgress, Closed, Engine, Protocol)
   on a rules digest mismatch:
-         ◀───────────────── RulesRequest
-  Rules part 0..n ──────────────▶     host reassembles and compares
+         ◀───────────────── RulesRequest(None)
+  RulesOutline ─────────────────▶     section names and digests; host finds the first that differs
+         ◀───────────────── RulesRequest(section)
+  Rules part 0..n ──────────────▶     that section's entries; host reassembles and compares
          ◀──────── Refuse(RulesDiffer { key, host value, joiner value })
                    or Refuse(RulesUnlisted)
 ```
@@ -258,24 +260,29 @@ joiner                         host
   eight bytes are `ContentDb::hash()`, which the sim digest, replays and
   snapshots carry.
 - **Naming the key.** A digest cannot say what differs, so on a mismatch the
-  host asks for the joiner's resolved rules (`RulesRequest`). The joiner sends
-  them as `Rules` parts (`rules_parts`). A measured Fleet Operations selection
-  needs 83 parts for 21,007 entries. The larger list bound changes no frame
-  encoding or digest. A host with the previous 64-part limit can still refuse
-  an oversized diagnostic list as a protocol error. Equal digests skip this
+  host asks for the joiner's resolved rules in two steps. A section is the
+  entries whose keys share the text up to their first `:`. The joiner first
+  sends the outline (`rules_outline`): each section's name and a digest of its
+  entries, in one frame. The host compares it with its own
+  (`differing_section`) and asks for the first section that differs, or that
+  one side lacks; the joiner sends that one as `Rules` parts
+  (`section_parts`). Sending the whole list of a large mod would take most of
+  the 15 s the host waits, at the relay's byte rate. Equal digests skip the
   exchange. Entries are sorted by key across all parts, keys
   at most 96 bytes, values over 96 bytes replaced by `#<length>:<FNV-1a-64>`
   (`hashed_value`). Nothing is truncated, so a long value that differs late
   still differs and two long keys never collide. The host feeds the parts to a
   `RulesAssembler`, which refuses parts out of order, duplicated, over 96, or
-  with keys going backwards (then `Refuse(Protocol)`), renders its own list
-  the same way (`wire_entries`), and walks both (`first_difference`). It
+  with keys going backwards (then `Refuse(Protocol)`; so do a second outline
+  and parts nobody asked for), renders its own section the same way
+  (`wire_entries`), and walks both (`first_difference`). It
   refuses with the first differing key and both values, so both screens can
   say "rules differ: `RTS_CFG.h:cfgX` is 5 here, 7 there". If the digests
-  differ but every entry agrees, `RulesUnlisted` says that a peer's entry list
-  leaves out something its digest covers, which is a CON-35 bug. Only the
-  joiner's list crosses the network, at most once per join, at most 64
-  frames.
+  differ but every section agrees, `RulesUnlisted` says that a peer's entry list
+  leaves out something its digest covers, which is a CON-35 bug. At most one
+  section crosses the network per join, and the host holds at most its 96
+  parts of 256 entries per joiner it has not answered yet (about 6 MB with every key and value at
+  its bound).
 - **The seam for CON-35** is the `RulesIdentity` trait in `proto.rs`:
   `digest()` and `entries()` (every resolved key/value pair the digest
   covers, in a canonical rendering, sorted bytewise, keys unique and at most
@@ -285,9 +292,8 @@ joiner                         host
   `unit:<odf>` and `weapon:<odf>` for each definition (its tech tree entry
   included), `geometry:<odf>` for each unit's collision radius and
   `geometry_detail:<field>:<odf>` for its additional geometry fields,
-  `race:<stem>`, `techcap:<name>`, `resources:*` and `content:*`. A large
-  mod's list stays well inside the entry bound. This split is for the rule
-  report. The digest still hashes one canonical geometry entry per unit.
+  `race:<stem>`, `techcap:<name>`, `resources:*` and `content:*`. This split
+  is for the rule report. The digest still hashes one canonical geometry entry per unit.
 - **Definition keys (flagged on #401, answered by the D10 amendment).**
   Commands carry `ContentKey`s, which index the name-sorted content table
   (S1), so peers must agree on the set of definitions, not only their
@@ -391,6 +397,19 @@ joiner                         host
   *Decided 2026-12-24 (#2563, open question 5):* no
   vote when a player leaves for good; the computer player takes over. The vote
   above is not built.
+  *As built (#2590):* every peer's waiting box names the seats and the time
+  waited. Once the wait has lasted 10 seconds (`NetOptions::drop_after`,
+  STA64's own default) the host's box has one button per seat waited for,
+  which drops it; to keep waiting is to leave the button alone. A seat that is
+  still connected (a frozen game) is closed by the relay first, as "Drop,
+  without a race" below says, and a seat held for a rejoin loses the rest of
+  its wait. The other peers see the box without buttons. A host that does not
+  answer cannot be dropped, because the host leaving ends the game: the others
+  are told that they can only leave.
+  The host's game offers the button only for a seat its own next turn waits
+  for. The other peers do not check a drop: the host is the authority here as
+  it is for the state (section 9, trust model), it can have the relay close
+  any seat at any time, and by leaving it ends the game for everyone.
 - **Drop, without a race.** A peer may already have run turns the host has
   not, because the stalled seat's record reached it first. So before dropping
   a seat the host has the relay close that seat's connection (if still open).
@@ -415,8 +434,24 @@ joiner                         host
   eliminates a player today (`sta_sim` eliminates a player who has lost every
   unit). NET-02 needs an S2 seam addition for it, sent by the host as
   `SCRIPT`, for example an `Edit` that eliminates a player (open question 9).
+  *As built (protocol 124):* the host's record that carries the `Drop` with
+  `AiTakeover` also carries `CommandKind::ComputerTakesOver` in the seat's
+  name. It makes the seat a computer seat in the sim (the rules that ask
+  whether a seat is a computer's answer yes from that tick), so every peer
+  switches at the same tick, the replay reproduces it and a snapshot sent for
+  a resync holds it. Only the host may send it, only for a seat it may speak
+  for, and never for its own. When that turn has run, the host starts the
+  ordinary skirmish computer player for the seat, numbering its commands past
+  the seat's last. A seat that had already lost is dropped with `Eliminate`,
+  which changes nothing in the sim.
 - **Leaving.** `Leave(Quit | ToShell)` then close: treated as a drop decided
   at once, with the host's default outcome (AI takeover, open question 5).
+  *As built (#2590):* a game that leaves a running match through the menu
+  sends `Leave(Quit)` to everyone and then closes its connection. Every peer
+  reads that the player left; the host drops the seat when its departure marker
+  is read, with no rejoin grace. The word alone does nothing (a seat that says
+  it and stays connected plays on). A game that is closed or crashes says
+  nothing and is held for the grace like a lost connection.
 - **The host leaving** ends the game for everyone in v1: the computer players
   and the mission die with it, and there is no host migration. Every peer
   writes its replay.
@@ -586,6 +621,16 @@ joiner                         host
   failed load or a refusal leaves the match stopped for that peer, as
   section 7 says (N4.4). The host, even when its state is the odd one out,
   wins (N3): the others request.
+  *In the client (#2590)* a match that stays stopped ends by itself with the
+  reason and the report's path. A host that is the authority ends it once no
+  repair has been under way for `repair_wait` (60 s: nobody asked, the limit
+  was reached or an ack did not match); the others then read the same reason,
+  not only that the host left. A peer that is not diverged is told after
+  `repair_wait` that the repair takes long, and plays on when the authority
+  says `Resynced`, however late: one transfer may take `send_deadline` (150 s)
+  and its ack `ack_wait` (30 s). It ends the match itself only when the
+  authority has shown no sign for that long after the cue, counted again from
+  every seat reported repaired: that is a host whose game does not answer.
   A peer stopped by another's `Desync` notice for a tick it has not reached
   yet (a host up to the turn delay behind the guests) still runs the turns up
   to that tick, sending no record, and stops there: it then has its own digest
@@ -793,15 +838,19 @@ Every peer is untrusted, and so is anything relayed.
    agrees, else the host decides" the right rule?
    **Decided (Cedric 2026-12-24, #2563):** when a
    player leaves for good, the computer player takes over their forces. There
-   is no vote. Not built yet: today the forces stay on the map without orders.
-   Still open:
-   - Which computer player, and at which difficulty.
-   - What happens in a match set up without computer players.
-   - Who runs the takeover. This document has the host's AI send the seat's
-     commands (sections 1 and 8), which is not confirmed by the decision.
-   - When a player counts as gone for good. Today a lost connection has a grace
-     period to rejoin, and a player who is connected but frozen is waited for
-     without end.
+   is no vote. Built with protocol 124 (section 8).
+   Built on our own judgment, not part of the decision, and easy to change:
+   - Which computer player: the ordinary skirmish one, at the medium level,
+     without the build-time and build-cost handicap of a computer seat.
+   - A match set up without computer players is treated the same.
+   - Who runs the takeover: the host's computer player sends the seat's
+     commands (sections 1 and 8).
+   - When a player counts as gone for good: when they left through the menu,
+     when the grace period to rejoin has run out, when the host stops waiting
+     for them (section 8, "As built"), or when they were removed for breaking
+     the protocol.
+   - The host's own seat is never taken over: the host leaving ends the game
+     for everyone, as before, and every other player reads that.
 6. **Desync diagnosis.** Should a desync also exchange a full state dump at
    the bad tick (bigger, but names the diverging entity), or are the two
    replays enough for v1?

@@ -217,7 +217,8 @@ fn armada_one_phasers_keep_the_selected_target_node_through_motion_and_restore()
         victim.casualty.system_hit_percent[0] = Fixed::from_int(100);
         victim.system_hit_points[0] = Fixed::from_int(1000);
         if nodes {
-            shooter.a1_beam_hardpoints.origins.push((0, Vec3::from_f32([0.0, 50.0, 30.0])));
+            shooter.hit_hardpoints.origins.push((0, vec![Vec3::from_f32([0.0, 50.0, 30.0])]));
+            shooter.hit_hardpoints.resolved = true;
             victim.a1_beam_hardpoints.systems[0] = vec![
                 Vec3::from_f32([0.0, 40.0, 20.0]), Vec3::from_f32([0.0, 50.0, -25.0]),
             ];
@@ -503,7 +504,7 @@ fn a_beam_in_flight_follows_a_replaced_target() {
     let mut g = game(db(true, |_, _| {}));
     let fired = g.until_fired();
     let stand_in = g.sim.spawn_def(g.db.key("fx_frigate").unwrap(), PlayerId(2), v(2100, 2300), (Fixed::ZERO, Fixed::ONE)).unwrap();
-    g.sim.weapons.retarget_replacement_shots(g.target, stand_in);
+    g.sim.weapons.retarget_replacement_shots(&g.db, &g.sim.units, g.target, stand_in);
     let mut hit_on = Vec::new();
     for _ in 0..LIFE {
         for e in g.sim.step(&[]).events {
@@ -661,7 +662,8 @@ fn armada_one_hull_and_critical_beams_end_at_the_target_root() {
         shooter.crew = Fixed::from_int(20);
         shooter.sensor = Fixed::from_int(RANGE);
         shooter.hardpoints.push(Hardpoint { weapon: DefRef::new("fx_beam"), node: "muzzle".into(), arc: None });
-        shooter.a1_beam_hardpoints.origins.push((0, Vec3::from_f32([0.0, 50.0, 30.0])));
+        shooter.hit_hardpoints.origins.push((0, vec![Vec3::from_f32([0.0, 50.0, 30.0])]));
+        shooter.hit_hardpoints.resolved = true;
         let mut victim = sta_content::UnitDef::new("fx_frigate", "craft");
         victim.hull = Fixed::from_int(100);
         victim.crew = Fixed::from_int(20);

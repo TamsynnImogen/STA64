@@ -652,3 +652,23 @@ fn a_refused_placement_names_the_resource_on_armada_one_and_keeps_the_old_text_e
     assert_eq!(refused_notice_texts(Some(UiProfile::FleetOps)), [generic]);
     assert_eq!(refused_notice_texts(Some(UiProfile::Armada1)), ["Cannot build: not enough dilithium"]);
 }
+
+/// The range rings and the fire arc preview ([`MapLines`]) are drawn after the frame's transforms: a ring finds its
+/// craft where this frame shows it, not where the last one did.
+#[test]
+fn the_map_lines_are_drawn_where_the_craft_stands_in_this_frame() {
+    #[derive(Resource, Default)]
+    struct Seen(Vec<f32>);
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, bevy::transform::TransformPlugin)).init_resource::<Seen>();
+    order_map_lines(&mut app);
+    let craft = app.world_mut().spawn(Transform::default()).id();
+    app.add_systems(Update, move |mut places: Query<&mut Transform>| places.get_mut(craft).unwrap().translation.x += 10.0)
+        .add_systems(
+            PostUpdate,
+            (move |places: Query<&GlobalTransform>, mut seen: ResMut<Seen>| seen.0.push(places.get(craft).unwrap().translation().x)).in_set(MapLines),
+        );
+    app.update();
+    app.update();
+    assert_eq!(app.world().resource::<Seen>().0, [10.0, 20.0]);
+}

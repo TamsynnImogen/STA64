@@ -1,0 +1,4 @@
+file = "ART_CFG.h"
+entry = "STAR_FAR_CLIP_PLANE"
+status = "no"
+note = "How far the grid or the stars are drawn. STA64 uses camera planes of its own."

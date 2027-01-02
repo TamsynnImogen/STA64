@@ -71,7 +71,7 @@ struct Started {
 struct Flow {
     waits: Vec<Wait>,
     started: Vec<Started>,
-    /// `AudioOverlay`'s id counter: starts at 1, shared by voice and music.
+    /// `AudioOverlay`'s id counter: starts at 1, shared by voice and music, `Media:playSound` included.
     next_sound: u32,
     next_key: u32,
 }
@@ -163,13 +163,14 @@ fn add_wait(lua: &Lua, script: Table, kind: Kind) {
     flow(lua, |f| f.waits.push(Wait { script, kind }));
 }
 
-fn alloc_sound(lua: &Lua, name: &str) -> mlua::Result<u32> {
+/// The next sound number; `name` is the call as a script writes it, for the error.
+pub(super) fn alloc_sound(lua: &Lua, name: &str) -> mlua::Result<u32> {
     flow(lua, |f| {
         let id = f.next_sound;
         f.next_sound = id
             .checked_add(1)
             .filter(|n| i32::try_from(*n).is_ok())
-            .ok_or_else(|| mlua::Error::runtime(format!("A2.{name}: sound ids exhausted")))?;
+            .ok_or_else(|| mlua::Error::runtime(format!("{name}: sound ids exhausted")))?;
         Ok(id)
     })
 }
@@ -235,7 +236,7 @@ fn sound_call(
         if !dont_wait && c.borrow().finished {
             return Ok(-1_i64);
         }
-        let id = alloc_sound(lua, name)?;
+        let id = alloc_sound(lua, &format!("A2.{name}"))?;
         let file_name = file.clone();
         let event = if music {
             Presentation::Call {

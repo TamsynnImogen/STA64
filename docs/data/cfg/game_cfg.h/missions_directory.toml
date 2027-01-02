@@ -1,0 +1,4 @@
+file = "game_cfg.h"
+entry = "MISSIONS_DIRECTORY"
+status = "no"
+note = "Folder the program loads these files from. STA64 finds the files by its own search order, so another folder name is not followed."

@@ -5,6 +5,7 @@ pub(in crate::ui::hud) mod commands;
 pub(in crate::ui::hud) mod drift;
 mod info;
 pub(super) mod shield_ring;
+pub(super) mod shield_values;
 mod fire_arc_preview;
 pub(super) use fire_arc_preview::draw as draw_fire_arcs;
 pub(super) mod range_rings;
@@ -12,10 +13,12 @@ mod selection_readouts;
 pub(super) use selection_readouts::update as update_selection_readouts;
 pub(super) use selection_readouts::update_race_icon;
 pub(super) use window::apply_switch as apply_cinematic_switch;
+pub use window::has_switch as has_cinematic_switch;
 pub(super) use info::update_backdrop_fallback;
 pub(super) use info::tint_ammunition;
 pub(super) use info::{magazine_caption, NO_RESOURCE, resource_colour, text as info_text};
 mod weapon_icons;
+pub(super) mod avatar_box;
 mod effect_bar;
 pub(super) use effect_bar::update as update_effect_bar;
 pub(super) use effect_bar::update_visibility as update_effect_bar_visibility;
@@ -158,13 +161,13 @@ fn button_colors(native: &NativeCommands) -> GuiButtonColors {
 
 /// Whether a special's button is lit: its units have it on ([`super::commands::special_on`]: a switch such as a
 /// yard's repeat build, a toggled point defence, a channelled special), or its weapon starts toggled on
-/// (`isToggledOn`, #2021). Stock Armada II needs every unit, the others any. In the Armada II family only the craft
-/// that may fire the weapon now count ([`super::commands::special_ready_members`]).
+/// (`isToggledOn`, #2021). Stock Armada II needs every unit, the others any. In the Armada II family the craft a press
+/// may order count, ready or not ([`super::commands::special_giver_members`]).
 pub(in crate::ui::hud) fn special_lit(feed: &HudFeed, key: u8) -> bool {
     let rules = MergedLists::of_feed(feed);
     let members = if rules.is_some() {
         super::commands::palette_specials(feed).into_iter().find(|s| s.key == key)
-            .map(|s| super::commands::special_ready_members(feed, &s)).unwrap_or_default()
+            .map(|s| super::commands::special_giver_members(feed, &s)).unwrap_or_default()
     } else {
         super::commands::special_members(feed, key)
     };
@@ -190,7 +193,7 @@ fn starts_toggled_on(feed: &HudFeed, id: sta_sim::EntityId, slot: u8) -> bool {
         .is_some_and(|(_, _, w)| w.starts_toggled_on)
 }
 
-/// Interim text shown when a stock palette sprite is unavailable (#2354).
+/// The text of a palette button for which the content brings no picture (#2354).
 #[derive(Component)]
 pub(super) struct CellCaption;
 
@@ -456,16 +459,22 @@ pub(super) fn refresh(
         commands.insert_resource(StockTextCanvas(state.layout.as_ref().map(|l| StockCanvas {
             hud: Vec2::new(l.hud.w, l.hud.h),
             window: l.screen,
+            sheet: state.cfg.as_ref().map_or(crate::render::stock_font::STOCK_SPACE, |cfg| Vec2::new(cfg.canvas.0.max(1) as f32, cfg.canvas.1.max(1) as f32)),
             fit: l.fit,
         })));
-        commands.insert_resource(crate::render::overlays::GaugeStyle::from_cfg(
-            state.layout.as_ref().and_then(|layout| layout.number("selectionGaugeHeight")),
-            state.layout.as_ref().and_then(|layout| layout.number("selectionGaugeGap")),
-        ));
+        let gauge = |key| state.layout.as_ref().and_then(|layout| layout.number(key));
+        let authored = (gauge("selectionGaugeHeight"), gauge("selectionGaugeGap"));
+        commands.insert_resource(match (authored, state.layout.as_ref(), state.cfg.as_ref()) {
+            ((None, None), Some(layout), Some(cfg)) if profile.as_deref() == Some(&UiProfile::FleetOps) => {
+                crate::render::overlays::GaugeStyle::fleet_ops(layout.screen.y / cfg.canvas.1.max(1) as f32)
+            }
+            ((height, gap), ..) => crate::render::overlays::GaugeStyle::from_cfg(height, gap),
+        });
         let icon_rect = |n: usize| state.layout.as_ref()?.raw_rect(&format!("selectSystem_{n}"))
             .map(|r| Rect::new(r.x as f32, r.y as f32, (r.x + r.w) as f32, (r.y + r.h) as f32));
         let icon_colour = |key| state.layout.as_ref()?.colour(key);
         commands.insert_resource(crate::render::overlays::SystemIconStyle::from_cfg(
+            state.layout.as_ref().and_then(|layout| layout.name("selectSystem")),
             std::array::from_fn(icon_rect),
             icon_colour("systemIconCriticalColor"),
             icon_colour("systemIconDisabledColor"),
@@ -665,8 +674,8 @@ pub(super) fn refresh(
     state.layout = Some(layout);
 }
 
-/// The Recrew button is lit while the toggle is on for every selected station it would act on.
-/// INTERIM (not established): whether the original lights a mixed selection only when all are on.
+/// The Recrew button is lit while the toggle is on for every selected station it would act on (Armada II family: read
+/// from the executable, static).
 fn recrew_lit(view: &sta_sim::view::WorldView, stations: &[sta_sim::EntityId]) -> bool {
     !stations.is_empty() && stations.iter().all(|&id| view.is_recrewing(id))
 }
@@ -771,6 +780,7 @@ pub(super) fn navigate(mut clicks: MessageReader<ButtonClicked>, nav: Query<&Sto
 
 pub(super) use info::update as update_values;
 pub(super) use info::update_hull_tints;
+pub(super) use info::tint_resource_icons;
 pub(super) use a1::info::update_tints as update_a1_tints;
 
 #[cfg(test)]
@@ -848,7 +858,7 @@ mod capture_tests {
     #[test]
     fn authored_capture_stays_in_trade_menu_and_uses_localized_keys() {
         let mut carrier = sta_content::UnitDef::new("ui_carrier", "craft");
-        carrier.transport.welding_anim_speed = Some(Fixed::ZERO);
+        carrier.transport.assault = true;
         let mut freight = sta_content::UnitDef::new("ui_freight", "cargo_ship");
         freight.trade_cargo_capacity = Some(Fixed::from_int(10));
         let db = Arc::new(sta_content::ContentDb::builder()

@@ -35,14 +35,20 @@ const SLOT_TYPES: &str = "local out = {}; for i = 0, 7 do out[#out + 1] = Player
 
 #[test]
 fn slot_type_is_the_lobby_kind_and_the_same_whichever_seat_is_local() {
-    let setup = lobby();
+    let mut setup = lobby();
+    let mut map = MapDef::empty();
+    map.start_levels = vec![(0, sta_content::AiDifficulty::Hard), (5, sta_content::AiDifficulty::Medium), (7, sta_content::AiDifficulty::Easy)];
+    setup.map = Arc::new(map);
+    for id in [6, 7] {
+        setup.players.push(PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle });
+    }
     let answers: Vec<Vec<i64>> = [PlayerId(0), PlayerId(1), PlayerId(4)].into_iter().map(|local| {
         let cfg = MissionConfig { seat: Some(local), slot_kinds: super::super::slot_kinds(&setup), ..MissionConfig::default() };
         MissionRuntime::from_source_with("missions/T.lua", "", 1, cfg).eval(SLOT_TYPES).unwrap()
     }).collect();
-    // Human, human on another peer, easy, normal (remote), hard, the mission's own computer seat,
-    // then two seats the game does not have.
-    assert_eq!(answers[0], [1, 1, 3, 4, 5, 4, 0, 0]);
+    // Human, human on another peer, easy, normal (remote), hard, then seats the mission runs: on a
+    // start location for a mission's computer, on one that fixes no computer, on an easy one.
+    assert_eq!(answers[0], [1, 1, 3, 4, 5, 4, 4, 3]);
     assert!(answers.iter().all(|a| *a == answers[0]), "every peer reads the same: {answers:?}");
     let constants: Vec<i64> = MissionRuntime::from_source("missions/T.lua", "", 1).eval(
         "local T = SlotType; return { T.None, T.Human, T.Observer, T.AI_Easy, T.AI_Normal, T.AI_Hard, T.AI_Neural }",

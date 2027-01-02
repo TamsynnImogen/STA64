@@ -30,6 +30,7 @@ pub(crate) const MAIN_PICTURE: &str = "bitmaps/main/mainbkgr";
 pub(crate) const A2_MAIN_SINGLE_BIK: &str = "bitmaps/main/singleplayer.bik";
 pub(crate) const A2_MAIN_INSTANT_BIK: &str = "bitmaps/main/instantaction.bik";
 pub(crate) const A2_MAIN_MULTI_BIK: &str = "bitmaps/main/multiplayer.bik";
+pub(crate) const A2_MAIN_FLARE_BIK: &str = "bitmaps/main/mainbk_flare.bik";
 pub(crate) const A2_MAIN_OPTIONS: &str = "bitmaps/main/options";
 pub(crate) const A2_MAIN_EXIT: &str = "bitmaps/main/exit";
 pub(crate) const A2_MAIN_CREDITS: &str = "bitmaps/main/credits";
@@ -46,6 +47,8 @@ pub(crate) const A2_SP_EMBLEM2_BIK: &str = "bitmaps/single/klingonsymbol.bik";
 pub(crate) const A2_SP_EMBLEM3_BIK: &str = "bitmaps/single/borgsymbol.bik";
 pub(crate) const A2_SP_CARD2_LOCKED: &str = "bitmaps/single/klingongray";
 pub(crate) const A2_SP_CARD3_LOCKED: &str = "bitmaps/single/borggray";
+pub(crate) const A2_SP_CARD0_OPEN: &str = "bitmaps/single/tutorial.bik";
+pub(crate) const A2_SP_CARD1_OPEN: &str = "bitmaps/single/federation.bik";
 pub(crate) const A2_SP_CARD2_OPEN: &str = "bitmaps/single/klingon.bik";
 pub(crate) const A2_SP_CARD3_OPEN: &str = "bitmaps/single/borg.bik";
 // Stock Armada I shell pictures, graphical buttons, and quadrant/campaign Binks (executable, static).
@@ -81,8 +84,15 @@ pub(crate) const A1_BTN_CREDITS: [&str; 3] = ["bitmaps/ms/mscredit1", "bitmaps/m
 pub(crate) const A1_BTN_INTRO: [&str; 3] = ["bitmaps/ms/msintro1", "bitmaps/ms/msintro2", "bitmaps/ms/msintro3"];
 pub(crate) const A1_BTN_SP_PREV: [&str; 3] = ["bitmaps/sp/spprev1", "bitmaps/sp/spprev2", "bitmaps/sp/spprev3"];
 pub(crate) const A1_BTN_SP_LOAD: [&str; 3] = ["bitmaps/sp/spload1", "bitmaps/sp/spload2", "bitmaps/sp/spload3"];
-pub(crate) const A1_BTN_SP_OK: [&str; 3] = ["bitmaps/sp/spok1", "bitmaps/sp/spok2", "bitmaps/sp/spok3"];
-pub(crate) const A1_BTN_SP_GAME: [&str; 3] = ["bitmaps/sp/spgame1", "bitmaps/sp/spgame2", "bitmaps/sp/spgame3"];
+// The mission list's buttons and rows: normal, pointed at, pressed. Armada I numbers the pointed-at
+// picture 3 and the pressed one 2 here (executable, static).
+pub(crate) const A1_BTN_SP_OK: [&str; 3] = ["bitmaps/sp/spok1", "bitmaps/sp/spok3", "bitmaps/sp/spok2"];
+pub(crate) const A1_BTN_SP_GAME: [&str; 3] = ["bitmaps/sp/spgame1", "bitmaps/sp/spgame3", "bitmaps/sp/spgame2"];
+/// Armada I's mission list draws its heading from a picture (executable, static).
+pub(crate) const A1_SP_SELECT: &str = "bitmaps/sp/spselect";
+/// A row of the Armada II mission list: one picture when idle, one when pointed at or chosen
+/// (executable, static). The Fleet Operations family's installs carry the same files.
+pub(crate) const A2_MISSION_ROW: [&str; 3] = ["bitmaps/missionselect/missionfield", "bitmaps/missionselect/missionfieldh", "bitmaps/missionselect/missionfieldh"];
 pub(crate) const STOCK_A2_MISSION_LIST_PICTURE: &str = "bitmaps/missionselect/missionselectbg";
 pub(crate) const SETUP_PICTURE: &str = "bitmaps/multisetup/instactionbkg";
 // Armada II's Advanced dialog loads a separate panel over Game Setup (executable, static).
@@ -165,7 +175,8 @@ pub(crate) struct ShellBackdrop(pub Screen);
 #[derive(Component, Clone, Copy)]
 pub(crate) struct BackdropAspect(f32);
 
-/// Black behind a fitted backdrop, over the whole window, so no scene shows around the picture.
+/// What lies under a backdrop and goes with it: black over the whole window, so no scene shows
+/// around a fitted picture, and the setup's picture under Fleet Operations' map list.
 #[derive(Component)]
 pub(crate) struct ShellBackdropBars;
 
@@ -198,7 +209,8 @@ pub(crate) struct A2ClusterHot(pub &'static str);
 pub(crate) struct A2SingleOverlay(pub &'static str);
 
 /// Stock Armada II button that plays a looping Bink clip over its own rectangle when hovered or
-/// focused, and optionally a faction emblem Bink into [`A2SingleEmblemOverlay`] (static).
+/// focused, and optionally a faction emblem Bink into [`A2SingleEmblemOverlay`] (static). With a
+/// [`NativeArtSize`] beside it the clip keeps its own size (Roots' cards), else it fills the button.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct A2HoverBik {
     pub path: &'static str,
@@ -213,9 +225,76 @@ pub(crate) struct A2HoverBikOverlay;
 #[derive(Component)]
 pub(crate) struct A2SingleEmblemOverlay;
 
-/// Armada I graphical 3-state button (`[normal, hover, pressed]` bitmap stems; executable, static).
+/// A button drawn from three pictures of the install (`[normal, hover, pressed]` stems), as Armada I
+/// draws its shell buttons and both stock games the rows of their mission list (executable, static).
 #[derive(Component, Clone, Copy, Debug)]
-pub(crate) struct A1SpriteButton(pub [&'static str; 3]);
+pub(crate) struct ShellSpriteButton(pub [&'static str; 3]);
+
+/// A [`ShellSpriteButton`] kept in its pressed picture: the chosen row of a mission list.
+#[derive(Component, Clone, Copy, Debug)]
+pub(crate) struct SpriteHeld;
+
+/// What a [`ShellSpriteButton`] is filled with where the install has no picture for it, so a label
+/// in the pictures' dark ink stays readable.
+#[derive(Component, Clone, Copy, Debug)]
+pub(crate) struct SpriteFallbackFill(pub Color);
+
+/// The strip across the stock Armada II main picture's logo where the flare movie plays.
+#[derive(Component)]
+pub(crate) struct A2MainFlare;
+
+/// When the flare plays next and the play that runs. The original starts it a moment after the
+/// menu opens and then at a fixed interval (executable, static).
+#[derive(Resource)]
+pub(crate) struct A2MainFlareState {
+    wait: f32,
+    playing: Option<crate::shared::movies::MovieId>,
+    /// The install has no flare movie that plays (a mod without one): not asked for again.
+    missing: bool,
+}
+
+const A2_FLARE_FIRST_SECS: f32 = 0.1;
+const A2_FLARE_EVERY_SECS: f32 = 8.5;
+
+impl Default for A2MainFlareState {
+    fn default() -> Self {
+        Self { wait: A2_FLARE_FIRST_SECS, playing: None, missing: false }
+    }
+}
+
+/// A shell picture that is a movie the original loops for as long as its screen is up (the idle
+/// clips of the Armada I main menu and of both stock games' campaign cards). The node shows the
+/// movie over the still first frame drawn under it.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ShellIdleBik(pub &'static str);
+
+/// What [`sync_a2_single_overlays`] reads and sets of an overlay.
+type OverlayParts<'a> = (Entity, &'a A2SingleOverlay, Option<&'a mut ImageNode>, Option<&'a NativeArtSize>, Option<&'a mut Node>);
+
+/// Draws a [`A2SingleOverlay`] picture at its own pixel size times this scale (canvas px per art px)
+/// instead of stretching it over the node: the originals copy shell movies unscaled, so one that
+/// is shorter than its card leaves the rest of the card to the backdrop.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub(crate) struct NativeArtSize {
+    /// Canvas px per art px.
+    pub scale: Vec2,
+    /// The card the picture belongs to, px: a picture that is larger is fitted into it.
+    pub within: Vec2,
+}
+
+impl NativeArtSize {
+    /// The size a picture of `art` px is drawn at: its own, or the largest of its shape that
+    /// the card holds when it is larger than the card.
+    pub(crate) fn drawn(&self, art: Vec2) -> Vec2 {
+        let own = art * self.scale;
+        let fit = (self.within / own.max(Vec2::splat(f32::EPSILON))).min_element().min(1.0);
+        own * fit
+    }
+}
+
+/// The idle movies that play, by the node that shows them.
+#[derive(Resource, Default)]
+pub(crate) struct ShellIdleBikState(std::collections::HashMap<Entity, (crate::shared::movies::MovieId, Handle<Image>)>);
 
 /// Tracks the active looping hover Bink(s) for stock Armada II shell buttons.
 #[derive(Resource, Default)]
@@ -484,9 +563,14 @@ pub(crate) fn load_art(
             break;
         }
     }
-    if screen == Screen::Advanced {
+    // The lobby opens the same dialog over the room.
+    if matches!(screen, Screen::Advanced | Screen::Lobby) {
         let adv_stem = if style == ShellStyle::Armada1 { A1_DB_MS_PICTURE } else { ADVANCED_PICTURE };
         art.backdrops.entry(adv_stem).or_insert_with(|| backdrop(adv_stem, false));
+    }
+    // The original opens its map list over the setup screen (measured on Roots; the other games not).
+    if screen == Screen::MapSelect && style == ShellStyle::FleetOps {
+        art.backdrops.entry(SETUP_PICTURE).or_insert_with(|| backdrop(SETUP_PICTURE, false));
     }
     if screen == Screen::Missions {
         let modal_stem = if style == ShellStyle::Armada1 { A1_MISSION_PANEL } else { STOCK_A2_MISSION_LIST_PICTURE };
@@ -502,8 +586,22 @@ pub(crate) fn load_art(
             art.extras.entry(stem).or_insert_with(|| load_extra(&mounted.0, stem, &mut images));
         }
     }
-    if screen == Screen::SinglePlayer && style == ShellStyle::Armada2 {
-        for stem in [A2_SP_CENTER, A2_SP_CARD2_LOCKED, A2_SP_CARD3_LOCKED, A2_SP_CARD2_OPEN, A2_SP_CARD3_OPEN] {
+    let roots_cards = crate::frontend::screens::stock::campaign_art::CardGame::of(data.content.profile(), true)
+        == Some(crate::frontend::screens::stock::campaign_art::CardGame::Roots);
+    if matches!(screen, Screen::SinglePlayer | Screen::Missions) && (style == ShellStyle::Armada2 || roots_cards) {
+        // The mission list keeps the Single Player screen's pictures behind it, the chosen
+        // campaign's card in its glow state.
+        let glow: &[&str] = if screen == Screen::Missions {
+            &[A2_SP_CARD0_HOVER_BIK, A2_SP_CARD1_HOVER_BIK, A2_SP_CARD2_HOVER_BIK, A2_SP_CARD3_HOVER_BIK]
+        } else {
+            &[A2_SP_CENTER]
+        };
+        for &stem in [A2_SP_CARD2_LOCKED, A2_SP_CARD3_LOCKED, A2_SP_CARD0_OPEN, A2_SP_CARD1_OPEN, A2_SP_CARD2_OPEN, A2_SP_CARD3_OPEN].iter().chain(glow) {
+            art.extras.entry(stem).or_insert_with(|| load_extra(&mounted.0, stem, &mut images));
+        }
+    }
+    if screen == Screen::Missions && style != ShellStyle::Armada1 {
+        for stem in [A2_MISSION_ROW[0], A2_MISSION_ROW[1]] {
             art.extras.entry(stem).or_insert_with(|| load_extra(&mounted.0, stem, &mut images));
         }
     }
@@ -525,8 +623,12 @@ pub(crate) fn load_art(
                 A1_BTN_SP_LOAD[0], A1_BTN_SP_LOAD[1], A1_BTN_SP_LOAD[2],
             ],
             Screen::Missions => &[
+                A1_SP_TITLE,
+                A1_SP_FED_IDLE, A1_SP_KLING_IDLE, A1_SP_ROM_IDLE, A1_SP_BORG_IDLE, A1_SP_OMEGA_IDLE,
+                A1_SP_FED_HOVER, A1_SP_KLING_HOVER, A1_SP_ROM_HOVER, A1_SP_BORG_HOVER, A1_SP_OMEGA_HOVER,
                 A1_BTN_SP_OK[0], A1_BTN_SP_OK[1], A1_BTN_SP_OK[2],
                 A1_BTN_SP_GAME[0], A1_BTN_SP_GAME[1], A1_BTN_SP_GAME[2],
+                A1_SP_SELECT,
             ],
             _ => &[],
         };
@@ -539,7 +641,9 @@ pub(crate) fn load_art(
             art.dropdowns[col as usize].get_or_insert_with(|| dropdown_skin(&mounted.0, col, &mut images));
         }
     }
-    if matches!(screen, Screen::SettingsPage(OptionsPage::Sound | OptionsPage::Game | OptionsPage::Graphics))
+    // The Advanced dialog has a slider in stock Armada II (`stock::options_dialog`).
+    let dialog_slider = matches!(screen, Screen::Advanced | Screen::Lobby) && style == ShellStyle::Armada2;
+    if (dialog_slider || matches!(screen, Screen::SettingsPage(OptionsPage::Sound | OptionsPage::Game | OptionsPage::Graphics)))
         && art.slider.is_none()
     {
         // STANDARD_SLIDER's track and the installed horizontal tab artwork.
@@ -651,7 +755,21 @@ pub(crate) fn sync_backdrop(
         }
         let child = child.id();
         commands.entity(parent).insert_children(0, &[child]);
-        if let (true, Some(root)) = (full, root) {
+        // Fleet Operations' map list: the setup screen's picture under the list's own.
+        let under = (screen == Screen::MapSelect && art.overlay_mount && boxes.contains(parent))
+            .then(|| art.backdrops.get(SETUP_PICTURE).and_then(Option::as_ref)).flatten();
+        if let Some(setup) = under {
+            let picture = commands.spawn((
+                ShellBackdropBars,
+                Name::new("setup picture under the map list"),
+                panel_node(setup),
+                BackdropAspect(setup.aspect),
+                Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() },
+                Pickable::IGNORE,
+            )).id();
+            commands.entity(parent).insert_children(0, &[picture]);
+        }
+        if let (true, Some(root)) = (full || under.is_some(), root) {
             let bars = commands.spawn((
                 ShellBackdropBars,
                 Name::new("shell backdrop bars"),
@@ -791,10 +909,19 @@ pub(crate) fn sync_a2_main_cluster(
 pub(crate) fn sync_a2_single_overlays(
     mut commands: Commands,
     art: Res<ShellArt>,
-    mut overlays: Query<(Entity, &A2SingleOverlay, Option<&mut ImageNode>)>,
+    images: Option<Res<Assets<Image>>>,
+    mut overlays: Query<OverlayParts>,
 ) {
-    for (entity, A2SingleOverlay(stem), current) in &mut overlays {
+    for (entity, A2SingleOverlay(stem), current, native, node) in &mut overlays {
         let Some(handle) = art.extras.get(stem).and_then(Option::as_ref) else { continue };
+        if let (Some(native), Some(mut node), Some(image)) = (native, node, images.as_deref().and_then(|i| i.get(handle))) {
+            let size = native.drawn(image.size_f32());
+            let (width, height) = (Val::Px(size.x), Val::Px(size.y));
+            if node.width != width || node.height != height {
+                node.width = width;
+                node.height = height;
+            }
+        }
         match current {
             Some(mut node) if node.image != *handle => node.image = handle.clone(),
             None => {
@@ -825,8 +952,8 @@ pub(crate) fn sync_a2_hover_biks(
     art: Res<ShellArt>,
     focus: Res<crate::ui::theme::KitFocus>,
     mut state: ResMut<A2HoverBikState>,
-    buttons: Query<(Entity, &WidgetState, &A2HoverBik, Option<&Children>)>,
-    mut overlays: Query<(Entity, &mut Visibility, Option<&mut ImageNode>), (With<A2HoverBikOverlay>, Without<A2SingleEmblemOverlay>)>,
+    buttons: Query<(Entity, &WidgetState, &A2HoverBik, Option<&Children>, Option<&NativeArtSize>)>,
+    mut overlays: Query<(Entity, &mut Visibility, Option<&mut ImageNode>, Option<&mut Node>), (With<A2HoverBikOverlay>, Without<A2SingleEmblemOverlay>)>,
     mut emblems: Query<(Entity, &mut Visibility, Option<&mut ImageNode>), (With<A2SingleEmblemOverlay>, Without<A2HoverBikOverlay>)>,
     (mut images, mut ids, mut play, mut stop, mut movies): (
         Option<ResMut<Assets<Image>>>,
@@ -836,8 +963,9 @@ pub(crate) fn sync_a2_hover_biks(
         Option<ResMut<crate::media::Movies>>,
     ),
 ) {
-    let active = if art.enabled && !art.overlay_mount {
-        buttons.iter().find_map(|(entity, ws, bik, _)| {
+    // Under the Fleet Operations shell only the cards that carry their own size play a clip.
+    let active = if art.enabled {
+        buttons.iter().filter(|b| !art.overlay_mount || b.4.is_some()).find_map(|(entity, ws, bik, ..)| {
             let hot = (*ws != WidgetState::Disabled)
                 && (matches!(ws, WidgetState::Hovered | WidgetState::Pressed) || focus.0 == Some(entity));
             hot.then_some((entity, *bik))
@@ -876,14 +1004,21 @@ pub(crate) fn sync_a2_hover_biks(
 
     // Show the active primary overlay and hide all others.
     let active_overlay_child = state.primary.as_ref().and_then(|(btn, _, _, h)| {
-        let (_, _, _, children) = buttons.get(*btn).ok()?;
+        let (_, _, _, children, native) = buttons.get(*btn).ok()?;
         let child = children?.iter().find(|c| overlays.contains(*c))?;
-        Some((child, h.clone()))
+        Some((child, h.clone(), native.copied()))
     });
-    for (ov_entity, mut vis, current) in &mut overlays {
-        if let Some((want_entity, ref handle)) = active_overlay_child
+    for (ov_entity, mut vis, current, node) in &mut overlays {
+        if let Some((want_entity, ref handle, native)) = active_overlay_child
             && ov_entity == want_entity
         {
+            if let (Some(native), Some(mut node), Some(image)) = (native, node, images.as_deref().and_then(|i| i.get(handle))) {
+                let size = native.drawn(image.size_f32());
+                let (width, height) = (Val::Px(size.x), Val::Px(size.y));
+                if node.width != width || node.height != height {
+                    (node.width, node.height) = (width, height);
+                }
+            }
             vis.set_if_neq(Visibility::Inherited);
             match current {
                 Some(mut node) if node.image != *handle => node.image = handle.clone(),
@@ -942,6 +1077,142 @@ pub(crate) fn sync_a2_hover_biks(
     }
 }
 
+/// Loop every [`ShellIdleBik`] on screen for as long as its node lives, and stop the movie of a
+/// node that is gone (its screen was rebuilt or left).
+#[allow(clippy::type_complexity)]
+pub(crate) fn sync_idle_biks(
+    mut commands: Commands,
+    art: Res<ShellArt>,
+    mut state: ResMut<ShellIdleBikState>,
+    nodes: Query<(Entity, &ShellIdleBik)>,
+    mut read: Local<bevy::ecs::message::MessageCursor<crate::shared::movies::MovieFinished>>,
+    (finished, mut images, mut ids, mut play, mut stop, mut movies): (
+        Option<Res<Messages<crate::shared::movies::MovieFinished>>>,
+        Option<ResMut<Assets<Image>>>,
+        Option<ResMut<crate::media::MovieIds>>,
+        Option<ResMut<Messages<crate::media::PlayMovie>>>,
+        Option<ResMut<Messages<crate::media::StopMovie>>>,
+        Option<ResMut<crate::media::Movies>>,
+    ),
+) {
+    // A movie that broke off leaves its picture dark: take the picture off its node, so the
+    // still frame under it shows. The node keeps its entry and is not started again.
+    if let Some(finished) = finished.as_deref() {
+        for ended in read.read(finished) {
+            if !matches!(ended.outcome, crate::shared::movies::MovieOutcome::Failed(_)) {
+                continue;
+            }
+            if let Some((&entity, _)) = state.0.iter().find(|(_, (id, _))| *id == ended.id)
+                && nodes.contains(entity)
+            {
+                commands.entity(entity).remove::<ImageNode>();
+            }
+        }
+    }
+    state.0.retain(|entity, (id, _)| {
+        let alive = art.enabled && nodes.contains(*entity);
+        if !alive && let Some(stop) = stop.as_deref_mut() {
+            stop.write(crate::media::StopMovie(Some(*id)));
+        }
+        alive
+    });
+    if !art.enabled {
+        return;
+    }
+    let (Some(images), Some(ids), Some(play)) = (images.as_deref_mut(), ids.as_deref_mut(), play.as_deref_mut()) else { return };
+    for (entity, ShellIdleBik(path)) in &nodes {
+        if state.0.contains_key(&entity) {
+            continue;
+        }
+        let handle = blank_panel_image(images);
+        if let (Some(edges), Some(movies)) = (a1_bik_feather_edges(path), movies.as_deref_mut()) {
+            movies.set_panel_feather(&handle, edges, 16);
+        }
+        let id = ids.next();
+        play.write(crate::media::PlayMovie {
+            id,
+            name: (*path).to_owned(),
+            target: crate::media::MovieTarget::Panel(handle.clone()),
+            skippable: false,
+            plays: -1,
+        });
+        commands.entity(entity).insert(backdrop_node(&handle));
+        state.0.insert(entity, (id, handle));
+    }
+}
+
+/// Play the main menu's flare movie once each time it is due, and take its strip away when the
+/// play is over so that the picture under it shows again.
+#[allow(clippy::type_complexity)]
+pub(crate) fn play_a2_main_flare(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+    art: Res<ShellArt>,
+    mut state: ResMut<A2MainFlareState>,
+    mut strips: Query<(Entity, &mut Visibility, Has<ImageNode>), With<A2MainFlare>>,
+    mut read: Local<bevy::ecs::message::MessageCursor<crate::shared::movies::MovieFinished>>,
+    (finished, mut stop, mut images, mut ids, mut play): (
+        Option<Res<Messages<crate::shared::movies::MovieFinished>>>,
+        Option<ResMut<Messages<crate::media::StopMovie>>>,
+        Option<ResMut<Assets<Image>>>,
+        Option<ResMut<crate::media::MovieIds>>,
+        Option<ResMut<Messages<crate::media::PlayMovie>>>,
+    ),
+) {
+    let ended = finished.as_deref().and_then(|f| read.read(f).filter(|m| Some(m.id) == state.playing).last().map(|m| m.outcome.clone()));
+    let over = ended.is_some();
+    if matches!(ended, Some(crate::shared::movies::MovieOutcome::Failed(_))) {
+        state.missing = true;
+    }
+    let Ok((strip, mut visible, has_image)) = strips.single_mut() else {
+        // The main menu was left: a running play ends with it, and the next visit starts over
+        // (also with another mod's movie).
+        if let (Some(id), Some(stop)) = (state.playing, stop.as_deref_mut()) {
+            stop.write(crate::media::StopMovie(Some(id)));
+        }
+        if state.playing.is_some() || state.missing || state.wait != A2_FLARE_FIRST_SECS {
+            *state = A2MainFlareState::default();
+        }
+        return;
+    };
+    if over {
+        state.playing = None;
+        visible.set_if_neq(Visibility::Hidden);
+        if has_image {
+            commands.entity(strip).remove::<ImageNode>();
+        }
+    }
+    // The interval runs from start to start, as the original's timer does; a play that is still
+    // running when the next is due is not started over.
+    state.wait -= time.delta_secs();
+    if state.wait > 0.0 || state.playing.is_some() || state.missing || !art.enabled {
+        return;
+    }
+    let (Some(images), Some(ids), Some(play)) = (images.as_deref_mut(), ids.as_deref_mut(), play.as_deref_mut()) else { return };
+    let handle = blank_panel_image(images);
+    let id = ids.next();
+    play.write(crate::media::PlayMovie {
+        id,
+        name: A2_MAIN_FLARE_BIK.to_owned(),
+        target: crate::media::MovieTarget::Panel(handle.clone()),
+        skippable: false,
+        plays: 1,
+    });
+    commands.entity(strip).insert(backdrop_node(&handle));
+    visible.set_if_neq(Visibility::Inherited);
+    state.playing = Some(id);
+    state.wait = A2_FLARE_EVERY_SECS;
+}
+
+/// Stop the idle movies when leaving the front end.
+pub(crate) fn stop_idle_biks(mut state: ResMut<ShellIdleBikState>, mut stop: Option<ResMut<Messages<crate::media::StopMovie>>>) {
+    for (_, (id, _)) in state.0.drain() {
+        if let Some(stop) = stop.as_deref_mut() {
+            stop.write(crate::media::StopMovie(Some(id)));
+        }
+    }
+}
+
 /// Stop any active hover Bink animations when leaving the front end.
 pub(crate) fn stop_a2_hover_biks(
     mut state: ResMut<A2HoverBikState>,
@@ -959,22 +1230,30 @@ pub(crate) fn stop_a2_hover_biks(
     }
 }
 
-/// Paint Armada I graphical 3-state bitmap buttons (`*1`/`*2`/`*3.bmp`).
-pub(crate) fn paint_a1_sprite_buttons(
+/// Paint the buttons that are drawn from three pictures of the install ([`ShellSpriteButton`]).
+/// A style that did not load a button's pictures leaves it to the kit, or to its fallback fill.
+/// Runs after the kit has coloured its widgets, so the picture stands on a clear ground.
+#[allow(clippy::type_complexity)]
+pub(crate) fn paint_sprite_buttons(
     mut commands: Commands,
     art: Res<ShellArt>,
-    mut buttons: Query<(Entity, &WidgetState, &A1SpriteButton, Option<&mut ImageNode>, &mut BackgroundColor)>,
+    mut buttons: Query<(Entity, Option<&WidgetState>, &ShellSpriteButton, Option<&mut ImageNode>, &mut BackgroundColor, Has<SpriteHeld>, Option<&SpriteFallbackFill>)>,
 ) {
-    if !art.enabled || art.style != ShellStyle::Armada1 {
-        return;
-    }
-    for (entity, state, A1SpriteButton(stems), current, mut bg) in &mut buttons {
+    for (entity, state, ShellSpriteButton(stems), current, mut bg, held, fallback) in &mut buttons {
         let idx = match state {
-            WidgetState::Normal | WidgetState::Disabled => 0,
-            WidgetState::Hovered => 1,
-            WidgetState::Pressed => 2,
+            _ if held => 2,
+            None | Some(WidgetState::Normal | WidgetState::Disabled) => 0,
+            Some(WidgetState::Hovered) => 1,
+            Some(WidgetState::Pressed) => 2,
         };
-        let Some(handle) = art.extras.get(stems[idx]).and_then(Option::as_ref).or_else(|| art.extras.get(stems[0]).and_then(Option::as_ref)) else {
+        let picture = |i: usize| art.extras.get(stems[i]).and_then(Option::as_ref);
+        let Some(handle) = Some(()).filter(|()| art.enabled).and_then(|()| picture(idx).or_else(|| picture(0))) else {
+            if let Some(SpriteFallbackFill(fill)) = fallback {
+                let fill = if idx == 0 { *fill } else { fill.lighter(0.12) };
+                if bg.0 != fill {
+                    bg.0 = fill;
+                }
+            }
             continue;
         };
         // Armada I graphical buttons bake the nebula/frame background into the bitmap; keep
@@ -1035,7 +1314,7 @@ type ShellButtons = (
     Or<(With<UiButton>, With<ShellButton>)>,
     Without<GuiButton>,
     Without<crate::frontend::screens::stock::PictureCard>,
-    Without<A1SpriteButton>,
+    Without<ShellSpriteButton>,
 );
 
 /// Paint the existing native button entities, leaving labels and input states
@@ -1196,6 +1475,90 @@ mod tests {
         assert!(crate::ui::shell_art::ShellButton::Main.fo_stems().is_some());
     }
 
+    /// Fleet Operations' map list lies over the setup screen's picture, which keeps its aspect; stock
+    /// Armada II's lies over the menu's scene.
+    #[test]
+    fn the_fleet_operations_map_list_lies_over_the_setup_picture() {
+        use bevy::prelude::*;
+        use bevy::state::app::StatesPlugin;
+        use crate::frontend::screens::{Screen, ScreenRoot, stock::StockBoxNode};
+        use crate::ui::shell_art::{BackdropImage, ShellArt, ShellStyle};
+        use super::{MAP_PICKER_PICTURE, SETUP_PICTURE, ShellBackdrop, ShellBackdropBars, fit_backdrops, sync_backdrop};
+
+        for (style, over_setup) in [(ShellStyle::FleetOps, true), (ShellStyle::Armada2, false)] {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, StatesPlugin)).init_resource::<Assets<Image>>().insert_state(Screen::MapSelect);
+            let mut picture = |aspect: f32| BackdropImage {
+                image: app.world_mut().resource_mut::<Assets<Image>>().add(Image::default()),
+                aspect, opacity: 1.0, blank_setup_headings: false,
+            };
+            let (setup, list) = (picture(4.0 / 3.0), picture(2.0));
+            let setup_image = setup.image.clone();
+            let mut art = ShellArt { enabled: true, style, overlay_mount: over_setup, ..default() };
+            art.backdrops.insert(SETUP_PICTURE, Some(setup));
+            art.backdrops.insert(MAP_PICKER_PICTURE, Some(list));
+            app.insert_resource(art).add_systems(Update, (sync_backdrop, fit_backdrops).chain());
+            let root = app.world_mut().spawn((ScreenRoot(Screen::MapSelect), Node::default())).id();
+            let node = Node { width: Val::Px(1600.0), height: Val::Px(900.0), ..default() };
+            let stock_box = app.world_mut().spawn((StockBoxNode, node, ChildOf(root))).id();
+            for _ in 0..3 {
+                app.update();
+            }
+            let world = app.world_mut();
+            let list = world.query_filtered::<Entity, With<ShellBackdrop>>().single(world).unwrap();
+            let under: Vec<_> = world.query_filtered::<(Entity, &ImageNode, &Node), With<ShellBackdropBars>>().iter(world)
+                .map(|(id, image, node)| (id, image.image.clone(), node.width)).collect();
+            let order: Vec<_> = world.get::<Children>(stock_box).unwrap().iter().collect();
+            if over_setup {
+                let [(id, image, width)] = &under[..] else { panic!("one setup picture, not {}", under.len()) };
+                assert_eq!((image, *width), (&setup_image, Val::Percent(75.0)));
+                assert_eq!(order, [*id, list], "the list is drawn over it");
+                let black = world.query_filtered::<&BackgroundColor, (With<ShellBackdropBars>, Without<ImageNode>)>().single(world).unwrap();
+                assert_eq!(black.0, Color::BLACK, "no scene beside the picture");
+            } else {
+                assert!(under.is_empty());
+                assert_eq!(order, [list]);
+            }
+        }
+    }
+
+    #[test]
+    fn under_the_fleet_operations_shell_only_a_card_with_its_own_size_plays_and_the_clip_keeps_it() {
+        use bevy::prelude::*;
+        use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+        use crate::media::{MovieIds, MovieTarget, PlayMovie, StopMovie};
+        use crate::ui::theme::KitFocus;
+        use crate::shared::widgets::WidgetState;
+        use super::{A2HoverBik, A2HoverBikOverlay, A2HoverBikState, NativeArtSize, sync_a2_hover_biks};
+        use crate::ui::shell_art::ShellArt;
+
+        let mut app = App::new();
+        app.insert_resource(ShellArt { enabled: true, overlay_mount: true, ..default() })
+            .init_resource::<A2HoverBikState>()
+            .init_resource::<KitFocus>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<MovieIds>()
+            .add_message::<PlayMovie>()
+            .add_message::<StopMovie>()
+            .add_systems(Update, sync_a2_hover_biks);
+        let full = Node { width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() };
+        let overlay = app.world_mut().spawn((A2HoverBikOverlay, Visibility::Hidden, full)).id();
+        let button = app.world_mut().spawn((WidgetState::Hovered, A2HoverBik { path: "clip_a.bik", emblem: None })).add_child(overlay).id();
+        app.update();
+        assert!(app.world().resource::<Messages<PlayMovie>>().is_empty(), "no size of its own: nothing plays");
+
+        app.world_mut().entity_mut(button).insert(NativeArtSize { scale: Vec2::splat(2.0), within: Vec2::new(400.0, 300.0) });
+        app.update();
+        let played: Vec<_> = app.world_mut().resource_mut::<Messages<PlayMovie>>().drain().collect();
+        let MovieTarget::Panel(handle) = &played[0].target else { panic!("a panel movie") };
+        // The decoder gives the picture the clip's size.
+        let clip = Image::new_fill(Extent3d { width: 60, height: 40, depth_or_array_layers: 1 }, TextureDimension::D2, &[0, 0, 0, 255], TextureFormat::Rgba8UnormSrgb, default());
+        app.world_mut().resource_mut::<Assets<Image>>().insert(handle.id(), clip).unwrap();
+        app.update();
+        let node = app.world().get::<Node>(overlay).unwrap();
+        assert_eq!((node.width, node.height), (Val::Px(120.0), Val::Px(80.0)));
+    }
+
     #[test]
     fn a2_hover_bik_starts_looping_primary_and_emblem_on_hover_and_stops_on_unhover() {
         use bevy::prelude::*;
@@ -1247,5 +1610,123 @@ mod tests {
         assert_eq!(stopped.len(), 2);
         assert_eq!(*app.world().get::<Visibility>(overlay).unwrap(), Visibility::Hidden);
         assert_eq!(*app.world().get::<Visibility>(emblem).unwrap(), Visibility::Hidden);
+    }
+
+    #[test]
+    fn an_idle_movie_loops_while_its_node_lives_and_stops_when_the_node_goes() {
+        use bevy::prelude::*;
+        use crate::media::{MovieIds, MovieTarget, PlayMovie, StopMovie};
+        use super::{ShellIdleBik, ShellIdleBikState, sync_idle_biks};
+        use crate::ui::shell_art::ShellArt;
+
+        let mut app = App::new();
+        app.insert_resource(ShellArt { enabled: true, ..default() })
+            .init_resource::<ShellIdleBikState>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<MovieIds>()
+            .add_message::<PlayMovie>()
+            .add_message::<StopMovie>()
+            .add_systems(Update, sync_idle_biks);
+        let a = app.world_mut().spawn(ShellIdleBik("card_a.bik")).id();
+        let b = app.world_mut().spawn(ShellIdleBik("card_b.bik")).id();
+        app.update();
+        app.update();
+        let played: Vec<_> = app.world_mut().resource_mut::<Messages<PlayMovie>>().drain().collect();
+        assert_eq!(played.len(), 2, "each node starts its movie once, and several play at a time");
+        assert!(played.iter().all(|p| p.plays == -1 && matches!(p.target, MovieTarget::Panel(_))));
+        assert!(app.world().get::<ImageNode>(a).is_some() && app.world().get::<ImageNode>(b).is_some(), "the node shows its movie");
+        app.world_mut().entity_mut(a).despawn();
+        app.update();
+        let stopped: Vec<_> = app.world_mut().resource_mut::<Messages<StopMovie>>().drain().collect();
+        assert_eq!(stopped.len(), 1, "only the movie of the node that went");
+        assert_eq!(stopped[0].0, Some(played.iter().find(|p| p.name == "card_a.bik").unwrap().id));
+    }
+
+    #[test]
+    fn an_idle_movie_that_breaks_off_gives_its_node_back_to_the_still_picture_and_is_not_started_again() {
+        use bevy::prelude::*;
+        use crate::media::{MovieIds, PlayMovie, StopMovie};
+        use crate::shared::movies::{MovieFinished, MovieOutcome};
+        use super::{ShellIdleBik, ShellIdleBikState, sync_idle_biks};
+        use crate::ui::shell_art::ShellArt;
+
+        let mut app = App::new();
+        app.insert_resource(ShellArt { enabled: true, ..default() })
+            .init_resource::<ShellIdleBikState>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<MovieIds>()
+            .add_message::<PlayMovie>()
+            .add_message::<StopMovie>()
+            .add_message::<MovieFinished>()
+            .add_systems(Update, sync_idle_biks);
+        let broken = app.world_mut().spawn(ShellIdleBik("card_a.bik")).id();
+        let sound = app.world_mut().spawn(ShellIdleBik("card_b.bik")).id();
+        app.update();
+        let played: Vec<_> = app.world_mut().resource_mut::<Messages<PlayMovie>>().drain().collect();
+        let id_of = |name: &str| played.iter().find(|p| p.name == name).unwrap().id;
+        // One plays to an end of its own (not a fault), the other breaks off.
+        app.world_mut().write_message(MovieFinished { id: id_of("card_b.bik"), name: "card_b.bik".into(), outcome: MovieOutcome::Stopped });
+        app.world_mut().write_message(MovieFinished { id: id_of("card_a.bik"), name: "card_a.bik".into(), outcome: MovieOutcome::Failed("broken frame".into()) });
+        app.update();
+        app.update();
+        assert!(app.world().get::<ImageNode>(broken).is_none(), "the dark movie picture is gone: the still under it shows");
+        assert!(app.world().get::<ImageNode>(sound).is_some(), "only a failure takes the picture off");
+        assert!(app.world_mut().resource_mut::<Messages<PlayMovie>>().drain().next().is_none(), "a broken movie is not asked for again");
+    }
+
+    #[test]
+    fn the_main_menu_flare_plays_once_shortly_after_the_menu_opens_then_at_its_interval_and_hides_between() {
+        use bevy::prelude::*;
+        use crate::media::{MovieIds, PlayMovie};
+        use crate::shared::movies::{MovieFinished, MovieOutcome};
+        use super::{A2MainFlare, A2MainFlareState, play_a2_main_flare};
+        use crate::ui::shell_art::ShellArt;
+
+        let mut app = App::new();
+        app.insert_resource(ShellArt { enabled: true, ..default() })
+            .init_resource::<A2MainFlareState>()
+            .init_resource::<Time<Real>>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<MovieIds>()
+            .add_message::<PlayMovie>()
+            .add_message::<crate::media::StopMovie>()
+            .add_message::<MovieFinished>()
+            .add_systems(Update, play_a2_main_flare);
+        let strip = app.world_mut().spawn((A2MainFlare, Visibility::Hidden)).id();
+        let advance = |app: &mut App, secs: f32| {
+            app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs_f32(secs));
+            app.update();
+        };
+        let plays = |app: &mut App| app.world_mut().resource_mut::<Messages<PlayMovie>>().drain().collect::<Vec<_>>();
+        advance(&mut app, 0.05);
+        assert!(plays(&mut app).is_empty(), "not at once");
+        advance(&mut app, 0.1);
+        let first = plays(&mut app);
+        assert_eq!(first.len(), 1);
+        assert_eq!((first[0].name.as_str(), first[0].plays), (super::A2_MAIN_FLARE_BIK, 1), "once, not looping");
+        assert_eq!(*app.world().get::<Visibility>(strip).unwrap(), Visibility::Inherited);
+        advance(&mut app, 5.0);
+        assert!(plays(&mut app).is_empty(), "not before the interval");
+        app.world_mut().write_message(MovieFinished { id: first[0].id, name: first[0].name.clone(), outcome: MovieOutcome::Completed });
+        advance(&mut app, 0.01);
+        assert_eq!(*app.world().get::<Visibility>(strip).unwrap(), Visibility::Hidden, "the picture under it shows again");
+        assert!(app.world().get::<ImageNode>(strip).is_none());
+        advance(&mut app, 4.0);
+        assert_eq!(plays(&mut app).len(), 1, "again an interval after the first start, not after its end");
+        // Leaving the main menu ends the running play.
+        app.world_mut().entity_mut(strip).despawn();
+        advance(&mut app, 0.01);
+        assert_eq!(app.world_mut().resource_mut::<Messages<crate::media::StopMovie>>().drain().count(), 1);
+    }
+
+    #[test]
+    fn a_card_picture_keeps_its_own_size_unless_it_is_larger_than_the_card() {
+        use bevy::math::Vec2;
+        let card = super::NativeArtSize { scale: Vec2::splat(2.0), within: Vec2::new(640.0, 440.0) };
+        assert_eq!(card.drawn(Vec2::new(320.0, 200.0)), Vec2::new(640.0, 400.0), "shorter than the card: its own size");
+        assert_eq!(card.drawn(Vec2::new(1.0, 1.0)), Vec2::splat(2.0), "a placeholder stays a dot");
+        assert_eq!(card.drawn(Vec2::new(480.0, 330.0)), Vec2::new(640.0, 440.0), "larger: fitted into the card");
+        let wide = card.drawn(Vec2::new(640.0, 220.0));
+        assert_eq!(wide, Vec2::new(640.0, 220.0), "fitted by its longer side, shape kept");
     }
 }

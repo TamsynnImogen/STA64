@@ -12,6 +12,8 @@ mod energy_edits;
 mod immediate_cloak_tests;
 #[path = "cloak_sweep_tests.rs"]
 mod cloak_sweep_tests;
+#[path = "computer_cloak_tests.rs"]
+mod computer_cloak_tests;
 #[path = "cloak_research_tests.rs"]
 mod cloak_research_tests;
 

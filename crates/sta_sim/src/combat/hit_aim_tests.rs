@@ -27,6 +27,11 @@ fn duel() -> (Sim, EntityId, EntityId) {
     u.hit_hardpoints.locations[0] = vec![v3(40, 0), v3(-40, 0)];
     u.sensor = Fixed::from_int(2000);
     u.radius = Fixed::from_int(12);
+    // The same hull with its engine nodes listed the other way round, and one without any.
+    let mut mirrored = UnitDef { odf: "mirrored".into(), ..u.clone() };
+    mirrored.hit_hardpoints.locations[0].reverse();
+    let mut plain = UnitDef { odf: "plain".into(), ..u.clone() };
+    plain.hit_hardpoints.locations[0].clear();
     let mut w = WeaponDef::new("bolt", "pulse", WeaponKind::Projectile);
     w.damage = Fixed::from_int(5);
     w.range = Fixed::from_int(1000);
@@ -34,7 +39,7 @@ fn duel() -> (Sim, EntityId, EntityId) {
     w.refire = 30;
     let mut rules = Rules::default();
     rules.cfg.shield_damage_protection = Some(Fixed::ONE);
-    let d = Arc::new(ContentDb::builder().profile(Profile::Sta2Classic).features(features).unit(u).weapon(w).build().unwrap().with_rules(rules));
+    let d = Arc::new(ContentDb::builder().profile(Profile::Sta2Classic).features(features).unit(u).unit(mirrored).unit(plain).weapon(w).build().unwrap().with_rules(rules));
     let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
     let mut sim = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(MapDef::empty()), content: Arc::clone(&d), players: vec![seat(0), seat(1)], options: GameOptions::default() });
     let ship = d.key("ship").unwrap();
@@ -67,4 +72,27 @@ fn a_shot_flies_to_the_aim_node_nearest_the_mount_s_node_nearest_the_target() {
         }
     }
     panic!("no hit landed");
+}
+
+/// A shot whose target is replaced on its way picks its node again on the new unit's list, and goes to the centre of a
+/// unit that lists none. Before: it kept the old list's index.
+#[test]
+fn a_shot_at_a_replaced_target_picks_its_node_on_the_new_unit() {
+    for (class, expected) in [("ship", Some(1)), ("mirrored", Some(0)), ("plain", None)] {
+        let (mut sim, a, b) = duel();
+        let order = crate::command::Command { player: PlayerId(0), seq: 0, kind: crate::command::CommandKind::Order(crate::command::Order::Attack { units: vec![a], target: b }) };
+        sim.step(&[order]);
+        for _ in 0..300 {
+            if sim.weapons.shots.iter().any(|s| s.shooter == a) {
+                break;
+            }
+            sim.step(&[]);
+        }
+        let node = |sim: &Sim| sim.weapons.shots.iter().find(|s| s.shooter == a).map(|s| (s.target, s.aim_node));
+        assert_eq!(node(&sim), Some((b, Some(1))), "the left node of the first target");
+        let db = Arc::clone(sim.content().unwrap());
+        let new = sim.spawn_def(db.key(class).unwrap(), PlayerId(1), v3(0, 200), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        sim.weapons.retarget_replacement_shots(&db, &sim.units, b, new);
+        assert_eq!(node(&sim), Some((new, expected)), "{class}");
+    }
 }

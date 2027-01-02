@@ -1,6 +1,6 @@
 //! What the entities of a match are tagged with by the map view and read by others.
 
-use super::camera::BACKGROUND_LAYER;
+use super::camera::BACKDROP_LAYER;
 use bevy::app::Propagate;
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
@@ -15,7 +15,7 @@ pub struct MatchEntity;
 /// map, drawn before the scene; also an Armada I planet (see `map::planet_under_the_layers`).
 /// Set by `map` and by `render::units` for what the sim spawns there.
 #[derive(Component)]
-#[require(Propagate<RenderLayers> = Propagate(RenderLayers::layer(BACKGROUND_LAYER)))]
+#[require(Propagate<RenderLayers> = Propagate(RenderLayers::layer(BACKDROP_LAYER)))]
 pub struct BackgroundObject;
 
 /// Whether the map's own `dlight` aimed this light (the Stock hull look uses only those;

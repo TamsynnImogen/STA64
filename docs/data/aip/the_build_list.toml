@@ -1,0 +1,5 @@
+file = ".aip"
+entry = "the_build_list"
+status = "partial"
+note = "What a computer player builds, in order; a plan without one keeps the earlier list. Armada II family: the original's pass stops at the first row it cannot pay, in STA64 each yard and construction ship waits for itself (sta_ai skirmish/mod.rs). Armada I: how its planner walks the list was not read."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

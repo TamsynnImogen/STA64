@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "STARTING_LATINUM"
+status = "yes"
+note = "Armada II family: what a mission gives every team when the map has no team table (latinum)."

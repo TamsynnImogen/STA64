@@ -89,6 +89,8 @@ pub fn run_sim_only(cfg: &LaunchConfig) -> i32 {
 struct Idle(Arc<WorldView>);
 
 impl WorldSource for Idle {
+    // The bench holds the sim and feeds the link itself (`SimLink::feed*`).
+    sta_sim::stateless_source!();
     fn step(&mut self, _: &[sta_sim::command::Command]) -> TickOutput {
         TickOutput { view: self.0.clone(), events: Vec::new() }
     }

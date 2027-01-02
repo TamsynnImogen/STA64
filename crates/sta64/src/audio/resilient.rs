@@ -15,7 +15,7 @@
 //! The one thing that can take time is the opener itself (a device open, on the main
 //! thread), and it runs at most once per backoff step.
 
-use super::mixer::{AudioBackend, Sound, StreamFault};
+use super::mixer::{AudioBackend, Sound, Source, StreamFault};
 use crate::shared::sound::MixBus;
 use super::null::{CallLog, NullAudio};
 use crate::media::PcmStream;
@@ -109,7 +109,7 @@ pub struct Resilient {
     live_since: f64,
     music_restored: bool,
     streams: Vec<(PcmStream, Bus)>,
-    volumes: [Option<f32>; 5],
+    volumes: [Option<f32>; MixBus::ALL.len()],
     listener: Option<([f32; 3], [f32; 3])>,
     distance: Option<super::mixer::DistanceModel>,
     music: Option<(Sound, f64)>,
@@ -151,7 +151,7 @@ impl Resilient {
             live_since: 0.0,
             music_restored: false,
             streams: Vec::new(),
-            volumes: [None; 5],
+            volumes: [None; MixBus::ALL.len()],
             listener: None,
             distance: None,
             music: None,
@@ -365,6 +365,14 @@ impl AudioBackend for Resilient {
         self.inner.stop_bus(bus);
     }
 
+    fn fade_bus(&mut self, bus: Bus, secs: f32) {
+        if bus == Bus::Music {
+            self.music = None;
+            self.music_restored = false;
+        }
+        self.inner.fade_bus(bus, secs);
+    }
+
     fn set_distance_model(&mut self, model: Option<super::mixer::DistanceModel>) {
         self.distance = model;
         self.inner.set_distance_model(model);
@@ -382,19 +390,19 @@ impl AudioBackend for Resilient {
         self.inner.place_loop(tag, at);
     }
 
-    fn play_from(&mut self, source: u32, sound: &Sound, bus: Bus, at: [f32; 3], heard: bool) {
+    fn play_from(&mut self, source: Source, sound: &Sound, bus: Bus, at: [f32; 3], heard: bool) {
         self.inner.play_from(source, sound, bus, at, heard);
     }
 
-    fn sources(&self) -> Vec<u32> {
+    fn sources(&self) -> Vec<Source> {
         self.inner.sources()
     }
 
-    fn set_source(&mut self, source: u32, motion: super::mixer::SourceMotion) {
+    fn set_source(&mut self, source: Source, motion: super::mixer::SourceMotion) {
         self.inner.set_source(source, motion);
     }
 
-    fn stop_source(&mut self, source: u32) {
+    fn stop_source(&mut self, source: Source) {
         self.inner.stop_source(source);
     }
 

@@ -233,30 +233,10 @@ impl Control {
 #[derive(Resource, Default, Debug, Clone, PartialEq)]
 pub struct SpecialControls(pub Vec<Control>);
 
-
-
-/// The input map's controls that press the palette's cancel command (Armada II family; `ui::hud::cancel`), kept by
-/// the HUD while a match has them. Where one of them shares STA64's stop key, a producer with a build takes the
-/// cancel and not the stop, which would drop its whole queue.
-#[derive(Resource, Default, Debug, Clone, PartialEq)]
-pub struct CancelControls(pub Vec<Control>);
-
-/// The producers whose stop this frame's press left to the cancel command ([`CancelControls`]): the HUD, which runs
-/// after the orders, gives each its cancel, or the stop when it finds no build to cancel (`ui::hud::cancel::owed`).
-#[derive(Resource, Default, Debug, Clone, PartialEq)]
-pub struct WithheldStop(pub Vec<sta_sim::EntityId>);
-
-impl CancelControls {
-    /// Whether one of the controls is pressed this frame.
-    pub fn just_pressed(&self, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>, doubles: &DoubleClicks) -> bool {
-        self.0.iter().any(|control| control.just_pressed(keys, mouse, doubles))
-    }
-}
-
 /// The input map's controls that press the palette's stop command (Armada II family; `ui::hud::stock::toggles`), kept
 /// by the HUD while a match has them; only those STA64 can press ([`Control::usable`]). While there is one and the
-/// player has not rebound the stop key, the HUD gives the stop as the pair's command and STA64's own stop keys
-/// (`input::orders`) give nothing.
+/// player has not rebound the stop key, these keys give the stop; else STA64's own stop keys give the same command
+/// (`ui::hud::press`).
 #[derive(Resource, Default, Debug, Clone, PartialEq)]
 pub struct StopControls(pub Vec<Control>);
 
@@ -266,53 +246,91 @@ impl StopControls {
         !self.0.is_empty() && !bindings.rebound(Action::Stop)
     }
 
-    /// A key the player gave another action that the mounted install's input map gives the stop command, while the
-    /// map's keys are the stop keys ([`Self::give_stop`]). The map's own overlaps with STA64's default keys
-    /// are no conflict: the originals share keys the same way, and the player could not resolve them here.
-    pub fn conflict(&self, bindings: &KeyBindings) -> Option<String> {
-        if !self.give_stop(bindings) {
-            return None;
-        }
-        self.keys().find_map(|(key, shift, other)| {
-            let kind = if other { 3 } else if shift { 2 } else { 1 };
-            let action = PROFILES.into_iter().filter(|profile| profile.is_armada2())
-                .find_map(|profile| bindings.rebound_to(key, kind, profile))?;
-            Some(format!("{key:?} is shared by {} and {} in the install's input map", action.name(), Action::Stop.name()))
-        })
-    }
-
-    fn chords(&self) -> impl Iterator<Item = &Vec<ChordLine>> {
-        self.0.iter().flat_map(|control| &control.chords).filter(|chord| usable(chord))
-    }
-
     /// The key of the first chord when it is that one key alone, as a button's text shows it.
     pub fn plain_key(&self) -> Option<KeyCode> {
-        let mut down = self.chords().next()?.iter().filter(|line| line.down);
+        let mut down = usable_chords(&self.0).next()?.iter().filter(|line| line.down);
         match (down.next()?.keys, down.next()) {
             (&[key], None) => Some(key),
             _ => None,
         }
     }
+}
 
-    /// The chords as the Controls page writes keys (`KeyN`, `Shift+KeyN`, `MouseMiddle`), modifiers
-    /// first, `None` without one. The keys that must be up are not named.
-    pub fn text(&self) -> Option<String> {
-        let chords: Vec<_> = self.chords().map(|chord| {
-            let (modifiers, rest): (Vec<_>, Vec<_>) = chord.iter().filter(|line| line.down)
-                .partition(|line| line.keys.iter().any(|key| MODIFIER_KEYS.contains(key)));
-            modifiers.into_iter().chain(rest).map(ChordLine::name).collect::<Vec<_>>().join("+")
-        }).collect();
-        (!chords.is_empty()).then(|| chords.join(", "))
+/// The input map's controls that press the palette's other order commands which have an action of STA64's own, by that
+/// action (Armada II family; `ui::hud::stock::toggles`), kept by the HUD while a match has them. While the player has
+/// not rebound the action, these keys give the order.
+#[derive(Resource, Default, Debug, Clone, PartialEq)]
+pub struct OrderControls(pub Vec<(Action, Vec<Control>)>);
+
+/// What the install's input map presses in a match, for the Controls page.
+#[derive(Default, Debug, Clone, PartialEq)]
+pub struct MapControls {
+    pub stop: StopControls,
+    pub orders: OrderControls,
+    pub specials: SpecialControls,
+}
+
+impl MapControls {
+    fn orders(&self) -> impl Iterator<Item = (Action, &[Control])> {
+        std::iter::once((Action::Stop, &self.stop.0[..])).chain(self.orders.0.iter().map(|(action, controls)| (*action, &controls[..])))
     }
 
-    /// The plain keys of the chords, each with the modifiers its chord asks for: (key, Shift, Ctrl or Alt).
-    pub fn keys(&self) -> impl Iterator<Item = (KeyCode, bool, bool)> {
-        self.chords().flat_map(|chord| {
-            let held = |keys: &[KeyCode]| chord.iter().any(|line| line.down && line.keys.iter().any(|key| keys.contains(key)));
-            let (shift, other) = (held(&MODIFIER_KEYS[..2]), held(&MODIFIER_KEYS[2..]));
-            plain_keys(chord).map(move |key| (key, shift, other))
+    /// The map's chords for `action` as the Controls page writes keys, `None` where the map gives it none.
+    pub fn text(&self, action: Action) -> Option<String> {
+        self.orders().find(|&(a, _)| a == action).and_then(|(_, controls)| chords_text(controls))
+    }
+
+    /// A key the player gave another action that the map gives an order the player has not rebound. The map's own
+    /// overlaps with STA64's default keys are no conflict: the originals share keys the same way, and the player could
+    /// not resolve them here. Two commands of the palette may share a key ([`Action::command_table`]).
+    pub fn conflict(&self, bindings: &KeyBindings) -> Option<String> {
+        self.orders().filter(|&(order, _)| !bindings.rebound(order)).find_map(|(order, controls)| {
+            let (key, action) = rebound_onto(controls, bindings).find(|(_, action)| !(action.command_table() && order.command_table()))?;
+            Some(format!("{key:?} is shared by {} and {} in the install's input map", action.name(), order.name()))
         })
     }
+
+    /// A key the player gave an action that also fires a special weapon through the map. No conflict: a weapon's key acts
+    /// only while a selected craft carries the weapon, but the player should know.
+    pub fn special_on_a_rebound_key(&self, bindings: &KeyBindings) -> Option<String> {
+        self.specials.0.iter().find_map(|control| {
+            let (key, action) = rebound_onto(std::slice::from_ref(control), bindings).next()?;
+            Some(format!("{key:?} ({}) also fires the special weapon of {} in the install's input map", action.name(), control.label))
+        })
+    }
+}
+
+/// The keys of `controls` the player gave an action, each with that action.
+fn rebound_onto<'a>(controls: &'a [Control], bindings: &'a KeyBindings) -> impl Iterator<Item = (KeyCode, Action)> + 'a {
+    chord_keys(controls).filter_map(move |(key, shift, other)| {
+        let kind = if other { 3 } else if shift { 2 } else { 1 };
+        PROFILES.into_iter().filter(|&profile| super::rules::palette_commands(profile))
+            .find_map(|profile| bindings.rebound_to(key, kind, profile)).map(|action| (key, action))
+    })
+}
+
+fn usable_chords(controls: &[Control]) -> impl Iterator<Item = &Vec<ChordLine>> {
+    controls.iter().flat_map(|control| &control.chords).filter(|chord| usable(chord))
+}
+
+/// The chords of `controls` as the Controls page writes keys (`KeyN`, `Shift+KeyN`, `MouseMiddle`), modifiers first,
+/// `None` without one. The keys that must be up are not named.
+pub fn chords_text(controls: &[Control]) -> Option<String> {
+    let chords: Vec<_> = usable_chords(controls).map(|chord| {
+        let (modifiers, rest): (Vec<_>, Vec<_>) = chord.iter().filter(|line| line.down)
+            .partition(|line| line.keys.iter().any(|key| MODIFIER_KEYS.contains(key)));
+        modifiers.into_iter().chain(rest).map(ChordLine::name).collect::<Vec<_>>().join("+")
+    }).collect();
+    (!chords.is_empty()).then(|| chords.join(", "))
+}
+
+/// The plain keys of the chords, each with the modifiers its chord asks for: (key, Shift, Ctrl or Alt).
+fn chord_keys(controls: &[Control]) -> impl Iterator<Item = (KeyCode, bool, bool)> {
+    usable_chords(controls).flat_map(|chord| {
+        let held = |keys: &[KeyCode]| chord.iter().any(|line| line.down && line.keys.iter().any(|key| keys.contains(key)));
+        let (shift, other) = (held(&MODIFIER_KEYS[..2]), held(&MODIFIER_KEYS[2..]));
+        plain_keys(chord).map(move |key| (key, shift, other))
+    })
 }
 
 /// Whether STA64 can press `chord`: a key or button must be down, and every one that must be is an input it has.
@@ -601,7 +619,7 @@ mod tests {
 
     #[test]
     fn a_rebinding_onto_the_input_maps_stop_key_is_a_conflict_and_the_maps_own_overlap_is_not() {
-        let map = |text: &str| StopControls(InputMap::parse(text).0.controls().to_vec());
+        let map = |text: &str| MapControls { stop: StopControls(InputMap::parse(text).0.controls().to_vec()), ..Default::default() };
         let on_h = map("stop {\n+ keyboard H\n}\n");
         let mut bindings = crate::shared::keys::KeyBindings::default();
         assert_eq!(on_h.conflict(&bindings), None);
@@ -610,9 +628,37 @@ mod tests {
         assert_eq!(bindings.conflict(), None);
         assert!(on_h.conflict(&bindings).unwrap().contains("KeyH"));
         assert_eq!(map("stop {\n+ keyboard H\n+ keyboard Shift\n}\n").conflict(&bindings), None, "another chord");
-        assert_eq!(StopControls::default().conflict(&bindings), None);
+        assert_eq!(MapControls::default().conflict(&bindings), None);
         bindings.rebind(crate::shared::keys::Action::Stop, KeyCode::KeyJ);
         assert_eq!(on_h.conflict(&bindings), None, "the map's key stops no more");
+    }
+
+    #[test]
+    fn a_rebinding_onto_another_orders_key_conflicts_and_onto_a_weapons_key_is_only_told() {
+        use crate::shared::keys::Action;
+        let controls = |text: &str| InputMap::parse(text).0.controls().to_vec();
+        let map = MapControls {
+            orders: OrderControls(vec![(Action::Attack, controls("attack {\n+ keyboard H\n}\n"))]),
+            specials: SpecialControls(controls("wc_zz_beam {\n+ keyboard J\n+ keyboard Shift\n}\nwc_zz_mine {\n+ keyboard L\n}\n")),
+            ..Default::default()
+        };
+        let bound = |action, key| {
+            let mut bindings = KeyBindings::default();
+            bindings.rebind(action, key);
+            bindings
+        };
+        assert_eq!(map.text(Action::Attack).as_deref(), Some("KeyH"));
+        assert_eq!((map.text(Action::Guard), map.text(Action::Stop)), (None, None));
+        assert!(map.conflict(&bound(Action::SelectType, KeyCode::KeyH)).unwrap().contains("KeyH"));
+        assert_eq!(map.conflict(&bound(Action::Guard, KeyCode::KeyH)), None, "two palette commands may share a key");
+        let mut moved = bound(Action::SelectType, KeyCode::KeyH);
+        moved.rebind(Action::Attack, KeyCode::KeyL);
+        assert_eq!(map.conflict(&moved), None, "the player moved the order away");
+        assert_eq!(map.special_on_a_rebound_key(&KeyBindings::default()), None);
+        assert_eq!(map.special_on_a_rebound_key(&bound(Action::SelectType, KeyCode::KeyJ)), None, "another chord");
+        let clash = bound(Action::SelectType, KeyCode::KeyL);
+        assert!(map.special_on_a_rebound_key(&clash).unwrap().contains("wc_zz_mine"));
+        assert_eq!(map.conflict(&clash), None);
     }
 
     #[test]

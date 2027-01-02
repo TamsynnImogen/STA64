@@ -1,0 +1,6 @@
+file = "string table"
+entry = "names.GAME_HOTKEY"
+status = "yes"
+note = "No program knows these names: they are ordinary keys that the hotkeyLabel of a unit or station names, and STA64 looks them up there."
+ignored = ["A1", "A2"]
+verified = { FO3 = "data", FO4 = "data", Roots = "data" }

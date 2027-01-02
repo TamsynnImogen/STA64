@@ -110,7 +110,7 @@ fn load_with(sim: &Sim, rows: &ScriptDrawRows) -> Result<Sim, SnapshotError> {
     after.extend(postcard::to_allocvec(&sim.ferengi.homebound_record()).unwrap());
     after.extend(postcard::to_allocvec(sim.base_sites.rows()).unwrap());
     after.extend(postcard::to_allocvec(&sim.threat_peaks.rows()).unwrap());
-    after.extend(postcard::to_allocvec(sim.victory.undecided()).unwrap());
+    after.extend(postcard::to_allocvec(sim.objectives.seats().undecided()).unwrap());
     after.extend(postcard::to_allocvec(sim.specials.a2.rounds()).unwrap());
     after.extend(postcard::to_allocvec(&sim.specials.weapons_dropped).unwrap());
     after.extend(postcard::to_allocvec(&sim.replacements.orders.saved()).unwrap());
@@ -120,6 +120,16 @@ fn load_with(sim: &Sim, rows: &ScriptDrawRows) -> Result<Sim, SnapshotError> {
     after.extend(postcard::to_allocvec(&sim.specials.ordnance.rows()).unwrap());
     after.extend(postcard::to_allocvec(&sim.groups.filed().collect::<Vec<_>>()).unwrap());
     after.extend(postcard::to_allocvec(&sim.over_stations.rows()).unwrap());
+    after.extend(postcard::to_allocvec(&sim.ai_levels).unwrap());
+    after.extend(postcard::to_allocvec(&sim.wormhole_transit.ahead).unwrap());
+    after.extend(postcard::to_allocvec(&sim.match_switches()).unwrap());
+    after.extend(postcard::to_allocvec(&sim.death_rings.rec()).unwrap());
+    after.extend(postcard::to_allocvec(&(sim.production.memory_rec(), sim.economy.trade_exit_rows())).unwrap());
+    after.extend(postcard::to_allocvec(&sim.last_races.rows()).unwrap());
+    after.extend(postcard::to_allocvec(sim.subsystems.difficulty_rows()).unwrap());
+    after.extend(postcard::to_allocvec(&sim.weapons.banks_rec()).unwrap());
+    after.extend(postcard::to_allocvec(sim.specials.a2.pulses()).unwrap());
+    after.extend(postcard::to_allocvec(&sim.script_fields_rec()).unwrap());
     let rest = body.strip_suffix(after.as_slice()).expect("the later record is last");
     let mut out = rest.strip_suffix(own.as_slice()).expect("the record is before it").to_vec();
     out.extend(postcard::to_allocvec(rows).unwrap());

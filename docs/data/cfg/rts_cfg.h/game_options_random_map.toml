@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "GAME_OPTIONS_RANDOM_MAP"
+status = "no"
+note = "First value of an option of the match setup, added by the Fleet Operations line. STA64 starts from a value of its own."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe" }

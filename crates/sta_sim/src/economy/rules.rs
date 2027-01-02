@@ -125,6 +125,13 @@ pub(crate) enum MiningYield {
     /// and a floor above zero trickles, and campaign difficulty does not count.
     FreighterRateEveryTick,
     /// Each part S:
+    /// - each shot of the mining beam moves one fixed amount, the ordnance's `damageBase`, and nothing between shots;
+    /// - neither the race nor campaign difficulty counts, and no node trickles.
+    ///
+    /// The amount moves on the tick of the shot: interim, in the original when the beam hits. A freighter without a
+    /// mining beam mines as under [`Self::FreighterRateEveryTick`]: interim.
+    LumpPerBeamShot,
+    /// Each part S:
     /// - a freighter mines while its mining-beam shots live, those in flight after it left the node included;
     /// - each shot takes the node's `miningRate`, times the race's modifier;
     /// - campaign difficulty scales the human player's mining;
@@ -135,9 +142,7 @@ pub(crate) enum MiningYield {
 impl MiningYield {
     pub fn of(profile: Profile) -> MiningYield {
         match profile {
-            // S that campaign difficulty does not count and that no node trickles (it has no node files); ? for the
-            // rest.
-            Profile::Sta1Classic => MiningYield::FreighterRateEveryTick,
+            Profile::Sta1Classic => MiningYield::LumpPerBeamShot,
             Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => MiningYield::NodeRatePerBeamShot,
             Profile::Native => MiningYield::FreighterRateEveryTick, // ours
         }
@@ -216,8 +221,8 @@ pub(crate) struct RecycleRules {
     /// A unit without `recycle*` amounts returns the fractions of its cost. Else it returns its crew alone.
     pub pays_fractions: bool,
     pub time: RecycleTime,
-    /// A station refuses the order while a hostile boarding party is on its way to it.
-    pub boarding_party_blocks_station: bool,
+    /// A ship or station refuses the order while a hostile boarding party is on its way to it.
+    pub boarding_party_blocks_order: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,14 +255,14 @@ impl RecycleRules {
         cost: RecycleCost::Listed, // ?
         pays_fractions: true, // ?
         time: RecycleTime::ShareOfScaledBuildTime, // ?
-        boarding_party_blocks_station: false, // ?
+        boarding_party_blocks_order: false, // ?
     };
 
     const ARMADA_2: RecycleRules = RecycleRules {
         cost: RecycleCost::PricePaid, // S
         pays_fractions: true, // S
         time: RecycleTime::ShareOfScaledBuildTime, // S
-        boarding_party_blocks_station: false, // ?
+        boarding_party_blocks_order: false, // ?
     };
 
     const FLEET_OPS_3: RecycleRules = RecycleRules {
@@ -274,7 +279,7 @@ impl RecycleRules {
     };
 
     const ROOTS: RecycleRules = RecycleRules {
-        boarding_party_blocks_station: true, // C
+        boarding_party_blocks_order: true, // S
         ..RecycleRules::FLEET_OPS_4
     };
 
@@ -283,7 +288,7 @@ impl RecycleRules {
         cost: RecycleCost::Listed,
         pays_fractions: true,
         time: RecycleTime::ShareOfScaledBuildTime,
-        boarding_party_blocks_station: false,
+        boarding_party_blocks_order: false,
     };
 
     pub fn of(profile: Profile) -> &'static RecycleRules {
@@ -311,12 +316,27 @@ pub(super) fn scripts_work_with_cargo_ships(profile: Profile) -> bool {
 
 // The store.
 
-/// Whether a team's dilithium stops at a maximum: the one a script set, else the game's.
-pub(super) fn dilithium_store_is_limited(profile: Profile) -> bool {
-    match profile {
-        Profile::Sta1Classic => true, // S
-        // interim: docs/todo/economy-rules-2.md
-        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => false,
-        Profile::Native => false, // ours
+/// Where a team's store stops growing. One enum, because each engine keeps one maximum and treats a full store in one
+/// way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StoreLimit {
+    Unlimited,
+    /// Each part S:
+    /// - only dilithium has a maximum, which a script or the map can set for a team;
+    /// - a freighter does not unload into a full store: it keeps the rest and waits.
+    DilithiumWaits,
+    /// Each part S:
+    /// - every resource has a maximum, the same for all teams;
+    /// - a freighter unloads into a full store too, and what does not fit is lost.
+    EveryResourceSpills,
+}
+
+impl StoreLimit {
+    pub fn of(profile: Profile) -> StoreLimit {
+        match profile {
+            Profile::Sta1Classic => StoreLimit::DilithiumWaits, // S
+            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => StoreLimit::EveryResourceSpills, // S
+            Profile::Native => StoreLimit::Unlimited, // ours
+        }
     }
 }

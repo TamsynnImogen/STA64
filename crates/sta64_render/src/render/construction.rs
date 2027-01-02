@@ -1,5 +1,7 @@
 //! Per-instance construction reveal data and the shared weld frontier.
 //!
+//! A model that comes apart (`unbuild.rs`) goes through the same reveal backwards.
+//!
 //! Two reveals ([`Reveal`]):
 //!
 //! - **Face limit**, the original's (every game, the same; read from the executables, static): a build shows the first
@@ -19,6 +21,8 @@ use bevy::mesh::Indices;
 use bevy::prelude::*;
 use sta_sim::EntityId;
 
+use crate::render::particles::Emitter;
+use crate::render::sprites::SpriteFx;
 use crate::sim_link::{SimEntity, SimLink};
 
 /// World-space edge-midpoint targets on each active station's next chunk.
@@ -156,7 +160,8 @@ pub struct ConstructionPart {
     pub(crate) build_seconds: Option<f32>,
 }
 
-/// A non-mesh node hidden until its owning construction job completes.
+/// A non-mesh node hidden until its owning construction job completes. Under a face-limit reveal the model's own sprites
+/// and emitters come with its first face, except those of its running lights (read from the executable, static).
 #[derive(Component)]
 pub struct ConstructionDecor {
     pub(crate) owner: Entity,
@@ -550,15 +555,16 @@ fn completed_stages(progress: f32, count: usize) -> usize {
 
 /// Advance active partial meshes and publish the next chunk's transformed edge
 /// midpoints. Runs after transform propagation so targets use current hierarchy.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn sync_reveal(
     mut commands: Commands,
     link: Res<SimLink>,
     work: Option<Res<ConstructionWork>>,
     roots: Query<(Entity, &SimEntity)>,
-    previews: Query<(Entity, &ConstructionPreview, Option<&crate::render::build_visuals::BuildVisual>), Without<SimEntity>>,
+    previews: Query<(Entity, &ConstructionPreview, Option<&crate::render::build_visuals::BuildVisual>, Has<crate::render::unbuild::Unbuild>), Without<SimEntity>>,
     mut parts: Query<(Entity, &GlobalTransform, &mut Mesh3d, &mut ConstructionPart)>,
-    mut decorations: Query<(Entity, &ConstructionDecor, &mut Visibility)>,
+    mut decorations: Query<(Entity, &ConstructionDecor, &mut Visibility, Has<SpriteFx>, Has<Emitter>)>,
+    ancestry: Query<(Option<&Name>, &ChildOf)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut edges: ResMut<ConstructionEdges>,
 ) {
@@ -574,22 +580,15 @@ pub fn sync_reveal(
             })
         })
         .collect();
-    let preview_progress: HashMap<Entity, f32> = previews.iter().map(|(e, p, _)| (e, p.0)).collect();
+    let preview_progress: HashMap<Entity, f32> = previews.iter().map(|(e, p, ..)| (e, p.0)).collect();
+    let coming_apart: HashSet<Entity> = previews.iter().filter(|p| p.3).map(|p| p.0).collect();
     // The build's own duration: a rig's weld row names its site, a yard's row its started head.
     let seconds = |ticks: u64| ticks as f32 / sta_sim::TICK_HZ as f32;
     let weld_seconds: HashMap<EntityId, f32> = link.curr().producer_rows.iter()
         .filter_map(|row| Some((row.welding?, seconds(row.building?[1])))).collect();
     let yard_seconds: HashMap<Entity, f32> = previews.iter()
-        .filter_map(|(e, _, visual)| Some((e, seconds(link.curr().producer(visual?.builder())?.building?[1])))).collect();
-    for (entity, decor, mut visibility) in &mut decorations {
-        let complete = by_root.get(&decor.owner).map(|(_, p)| *p)
-            .or_else(|| preview_progress.get(&decor.owner).copied())
-            .is_none_or(|progress| progress >= 1.0);
-        if complete {
-            *visibility = Visibility::Inherited;
-            commands.entity(entity).remove::<ConstructionDecor>();
-        }
-    }
+        .filter_map(|(e, _, visual, _)| Some((e, seconds(link.curr().producer(visual?.builder())?.building?[1])))).collect();
+    let mut shown_faces = HashMap::<Entity, usize>::new();
     let mut seen_targets = HashMap::<Entity, HashSet<[u32; 3]>>::new();
     for (entity, transform, mut mesh_handle, mut construction) in &mut parts {
         let site_progress = by_root.get(&construction.owner).copied();
@@ -612,7 +611,13 @@ pub fn sync_reveal(
             if known.is_some() {
                 construction.build_seconds = known;
             }
-            let shown = revealed_faces(sim_progress, construction.build_seconds.unwrap_or(faces.build_seconds), faces.total);
+            let unbuilding = coming_apart.contains(&construction.owner);
+            let shown = if unbuilding {
+                crate::render::unbuild::standing(sim_progress, faces.total)
+            } else {
+                revealed_faces(sim_progress, construction.build_seconds.unwrap_or(faces.build_seconds), faces.total)
+            };
+            shown_faces.insert(construction.owner, shown);
             let before = construction.completed;
             if shown != before {
                 if let Some(mut mesh) = meshes.get_mut(&construction.partial) {
@@ -622,10 +627,10 @@ pub fn sync_reveal(
             }
             let ConstructionEdges { sites, previews, segments } = &mut *edges;
             let segments = &mut segments.entry(construction.owner).or_insert_with(|| (shown, Vec::new())).1;
-            // The welds of the faces revealed since the last frame.
+            // The welds of the faces revealed since the last frame, or lost by a model that comes apart.
             let local = |rank: usize| rank.saturating_sub(faces.first).min(faces.centres.len());
-            if shown > before {
-                let (from, to) = (local(before), local(shown));
+            if (shown < before) == unbuilding && shown != before {
+                let (from, to) = (local(before.min(shown)), local(before.max(shown)));
                 let start = faces.welds.partition_point(|w| w.0 < from);
                 for &(_, a, b) in faces.welds[start..].iter().take_while(|w| w.0 < to) {
                     segments.push((transform.transform_point(a), transform.transform_point(b)));
@@ -677,6 +682,29 @@ pub fn sync_reveal(
             }
         }
     }
+    for (entity, decor, mut visibility, sprite, emitter) in &mut decorations {
+        let complete = by_root.get(&decor.owner).map(|(_, p)| *p)
+            .or_else(|| preview_progress.get(&decor.owner).copied())
+            .is_none_or(|progress| progress >= 1.0);
+        let with_the_hull = (sprite || emitter) && shown_faces.get(&decor.owner).is_some_and(|&faces| faces > 0);
+        if complete || (with_the_hull && !on_lights_node(entity, &ancestry)) {
+            *visibility = Visibility::Inherited;
+            commands.entity(entity).remove::<ConstructionDecor>();
+        }
+    }
+}
+
+/// Whether a node hangs below the model's running lights (`Model::lights_node`): a construction effect draws none
+/// (read from the executable, static).
+fn on_lights_node(entity: Entity, ancestry: &Query<(Option<&Name>, &ChildOf)>) -> bool {
+    let mut at = entity;
+    while let Ok((name, parent)) = ancestry.get(at) {
+        if name.is_some_and(|n| n.eq_ignore_ascii_case("lights") || n.eq_ignore_ascii_case("light")) {
+            return true;
+        }
+        at = parent.parent();
+    }
+    false
 }
 
 fn restore(
@@ -846,6 +874,7 @@ mod tests {
     fn face_reveal_publishes_new_welds_once() {
         struct Frozen(std::sync::Arc<sta_sim::WorldView>);
         impl sta_sim::WorldSource for Frozen {
+            sta_sim::stateless_source!();
             fn view(&self) -> std::sync::Arc<sta_sim::WorldView> { self.0.clone() }
             fn step(&mut self, _: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
                 sta_sim::TickOutput { view: self.0.clone(), events: Vec::new() }
@@ -893,11 +922,48 @@ mod tests {
         assert_eq!(indices(&app), Some(Indices::U32(vec![0, 1, 2])));
         assert_eq!(step(&mut app, 0.75), (1, Vec::new()), "no face added, no new welds");
         assert_eq!(step(&mut app, 0.99), (1, Vec::new()));
+        // Coming apart it stands by the share left, with no delay, and a lost face welds as it goes.
+        app.world_mut().entity_mut(root).insert(crate::render::unbuild::Unbuild::for_test());
+        assert_eq!(step(&mut app, 0.99), (1, Vec::new()));
+        let (shown, welds) = step(&mut app, 0.4);
+        assert_eq!((shown, welds.len()), (0, 3));
+        app.world_mut().entity_mut(root).remove::<crate::render::unbuild::Unbuild>();
         // Completion restores the whole model; the reveal is over.
         app.world_mut().entity_mut(root).get_mut::<ConstructionPreview>().unwrap().0 = 1.0;
         app.world_mut().run_system_once(sync_reveal).unwrap();
         app.world_mut().flush();
         assert!(app.world().get::<ConstructionPart>(part).is_none());
+    }
+
+    /// The model's own sprites come with its first face, those of its running lights and other parts with the end.
+    #[test]
+    fn a_builds_sprites_show_with_its_first_face() {
+        let square = model(square_groups(), [0.0; 3]);
+        let source = face_plan(&square).part_source(&square, 0, 0, square.nodes[0].mesh().unwrap(), 1.0);
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>().init_resource::<ConstructionEdges>().insert_resource(SimLink::new(
+            Box::new(sta_sim::Sim::new(0)), Box::new(sta_sim::command::LocalRouter::new()), sta_sim::PlayerId(0)));
+        let world = app.world_mut();
+        let root = world.spawn(ConstructionPreview(0.3)).id();
+        let partial = world.resource_mut::<Assets<Mesh>>().add(
+            Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()).with_inserted_indices(Indices::U32(Vec::new())));
+        world.spawn((Mesh3d(partial.clone()), GlobalTransform::default(),
+            ConstructionPart { owner: root, original: partial.clone(), partial, source, completed: 0, build_seconds: None }));
+        let lights = world.spawn((Name::new("Lights"), ChildOf(root))).id();
+        let sprite = || SpriteFx { node_anim: None, sprite: "s".into(), colour: [1.0; 3], material: Handle::default() };
+        let decor = || (ConstructionDecor { owner: root }, Visibility::Hidden);
+        let plain = world.spawn((decor(), sprite(), ChildOf(root))).id();
+        let lamp = world.spawn((decor(), sprite(), ChildOf(lights))).id();
+        let overlay = world.spawn((decor(), ChildOf(root))).id();
+        let step = |app: &mut App, progress: f32| {
+            app.world_mut().get_mut::<ConstructionPreview>(root).unwrap().0 = progress;
+            app.world_mut().run_system_once(sync_reveal).unwrap();
+            app.world_mut().flush();
+            [plain, lamp, overlay].map(|e| *app.world().get::<Visibility>(e).unwrap() == Visibility::Inherited)
+        };
+        assert_eq!(step(&mut app, 0.3), [false; 3], "no face yet");
+        assert_eq!(step(&mut app, 0.8), [true, false, false]);
+        assert_eq!(step(&mut app, 1.0), [true; 3]);
     }
 
     /// A station's face reveal runs over the build's own duration, the weld row's, not the definition's; the
@@ -907,6 +973,7 @@ mod tests {
         use sta_sim::{EntityId, Fixed};
         struct Frozen(std::sync::Arc<sta_sim::WorldView>);
         impl sta_sim::WorldSource for Frozen {
+            sta_sim::stateless_source!();
             fn view(&self) -> std::sync::Arc<sta_sim::WorldView> { self.0.clone() }
             fn step(&mut self, _: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
                 sta_sim::TickOutput { view: self.0.clone(), events: Vec::new() }
@@ -1110,6 +1177,7 @@ mod tests {
     fn preview_reveal_publishes_frontier_without_station_bee_targets() {
         struct Frozen(std::sync::Arc<sta_sim::WorldView>);
         impl sta_sim::WorldSource for Frozen {
+            sta_sim::stateless_source!();
             fn view(&self) -> std::sync::Arc<sta_sim::WorldView> { self.0.clone() }
             fn step(&mut self, _: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
                 sta_sim::TickOutput { view: self.0.clone(), events: Vec::new() }

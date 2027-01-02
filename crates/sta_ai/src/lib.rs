@@ -162,4 +162,39 @@ mod tests {
         assert_eq!(sim.view().tick, 18000);
         assert_eq!(issued, 0);
     }
+
+    /// The computer that plays on for a player who left: it numbers its commands past the
+    /// player's, and the sim takes them once the seat is a computer's.
+    #[test]
+    fn a_computer_that_takes_a_seat_over_plays_it_and_numbers_past_the_player() {
+        use sta_sim::command::CommandKind;
+        let seat = |id, team| PlayerSetup { id: PlayerId(id), team: TeamId(team), race: "fx".into(), control: Control::Human };
+        let setup = GameSetup {
+            seed: 1,
+            map: Arc::new(sta_content::fake::two_bases()),
+            content: Arc::new(sta_content::fake::db()),
+            players: vec![seat(0, 0), seat(1, 1)],
+            options: GameOptions::default(),
+        };
+        let mut sim = Sim::from_setup(&setup);
+        sim.step(&[]);
+        let mut events = sim.step(&[Command { player: PlayerId(1), seq: 40, kind: CommandKind::ComputerTakesOver }]).events;
+        assert!(events.iter().all(|e| !matches!(e, sta_sim::SimEvent::Rejected { .. })), "{events:?}");
+        assert_eq!(sim.view().ai_seats, [PlayerId(1)]);
+        let mut ctl = SkirmishController::taking_over(&setup, PlayerId(1), 41);
+        let (mut issued, mut out): (Vec<Command>, Vec<Command>) = (Vec::new(), Vec::new());
+        for _ in 0..3000 {
+            out.clear();
+            ctl.think(&sim.view(), &events, &mut out);
+            issued.extend(out.iter().cloned());
+            events = sim.step(&out).events;
+        }
+        assert!(!issued.is_empty(), "the computer sent nothing in 3000 ticks");
+        assert!(issued.iter().all(|c| c.player == PlayerId(1) && c.seq >= 41), "{:?}", issued.first());
+        // A seat the match does not have gets nothing to play.
+        let mut none = SkirmishController::taking_over(&setup, PlayerId(5), 0);
+        out.clear();
+        none.think(&sim.view(), &[], &mut out);
+        assert!(out.is_empty());
+    }
 }

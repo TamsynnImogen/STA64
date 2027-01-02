@@ -82,6 +82,6 @@ fn class_setters_are_counted_and_change_nothing() {
     assert!(rt.eval::<bool>("return classOf('t_hole').gravityRadius == nil").unwrap());
     let counted: Vec<String> = rt.unsupported().into_iter().map(|(k, _)| k).collect();
     for name in ["RepairShipClass.repairRate =", "GameObjectClass.gravityRadius =", "GameObjectClass.radius ="] {
-        assert!(counted.iter().any(|k| k.starts_with(name) && k.contains("waits on a ruling")), "{name}: {counted:?}");
+        assert!(counted.iter().any(|k| k.starts_with(name) && k.contains("not in STA64 yet")), "{name}: {counted:?}");
     }
 }

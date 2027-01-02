@@ -30,7 +30,7 @@ pub enum Removal {
     /// retires the unit without a `Destroyed`).
     Decommissioned,
     /// A script removed it (`Edit::Remove`), or it went with what held it (a construction
-    /// site, a production child): no explosion of its own.
+    /// site, a production child): no explosion of its own, and the client shows and says nothing.
     Removed,
     /// A single-use Fleet Operations construction yard shed its hull in pieces.
     YardFragmented,
@@ -38,6 +38,8 @@ pub enum Removal {
     YardDisassembled,
     /// A stock Armada II black hole drew in the craft and its hull pieces.
     BlackHole { centre: Vec3 },
+    /// A mine array went off with its `selfDestruct` explosion of radius `radius` at its target's place `at`.
+    Detonated { at: Vec3, radius: Fixed },
 }
 
 /// Something that happened in a tick.
@@ -113,8 +115,8 @@ pub enum SimEvent {
     WormholeClosing { gate: EntityId },
     /// A craft reached the end of `from`'s entry spline and was set at `to`'s centre (#1481).
     WormholeTransported { craft: EntityId, from: EntityId, to: EntityId },
-    /// Fleet Operations 4 point defence plays its firing sound on a miss
-    /// without creating an interception effect. Appended to preserve event tags.
+    /// A weapon's firing sound with no shot to draw: Fleet Operations 4 point defence on a miss, a replacement
+    /// weapon under the Fleet Operations hooks. Appended to preserve event tags.
     WeaponFireSound { shooter: EntityId, weapon: ContentKey },
     /// A Fleet Operations vessel reached its next class through experience.
     RankPromoted { id: EntityId, owner: PlayerId },
@@ -160,10 +162,11 @@ pub enum SimEvent {
     /// the same on every peer and in replays. Not hashed. Appended to preserve event tags.
     Ordered { units: Vec<EntityId>, player: PlayerId, seq: u32, kind: OrderedKind, by_script: bool },
     /// After a [`SimEvent::Fired`] at a unit (and its [`SimEvent::HitLocationRolled`], if any),
-    /// before that mount's next `Fired` at that target, Armada II family: `firing`, the node of
+    /// before that mount's next `Fired` at that target, in the original games: `firing`, the node of
     /// the weapon's resolved list the shot leaves from (`combat::fire_node`); `aim`, the node of
     /// the rolled location's resolved aim list it flies to. Indices count the listed names the
-    /// unit's model has, in list order (`root` included). Sent when either is known. Appended to
+    /// unit's model has, in list order (`root` included). Sent when either is known. Armada I
+    /// sends it for a shot at a point too, with [`EntityId::NONE`] as the target. Appended to
     /// preserve event tags.
     ShotNodes { shooter: EntityId, weapon: ContentKey, hardpoint: u8, target: EntityId, firing: Option<u16>, aim: Option<u16> },
     /// Fleet Operations hooks: a replacement weapon's `replacementEvent`, said by `speaker` (the
@@ -177,7 +180,7 @@ pub enum SimEvent {
     BuildCancelled { builder: EntityId, what: ContentKey },
     /// A start the team could not pay was refused at `by`, and `shortage` was the first lack in the
     /// engines' test order ([`crate::production::afford::start_shortfall`]): a rig's structure on arrival at its site, or (Fleet
-    /// Operations 4 and Roots hooks) a replacement weapon's activation. Nothing was charged. The
+    /// Operations 4 and Roots hooks) a replacement weapon's activation or a build order paid as it is given. Nothing was charged. The
     /// client's shortage advisor lines follow it. Not hashed. Appended to preserve event tags.
     StartRefused { by: EntityId, shortage: crate::production::afford::Shortfall },
     /// Fleet Operations hooks: a replacement weapon's `selectMode` other than 2, after its
@@ -186,7 +189,7 @@ pub enum SimEvent {
     /// the selection; with `group` the first result joins `old`'s numbered groups. Selection and
     /// groups are the client's. Not hashed. Appended to preserve event tags.
     ReplacementSelect { old: EntityId, results: Vec<EntityId>, always: bool, group: bool },
-    /// Right after the [`SimEvent::Destroyed`] of a craft or station: whose it was, where it was
+    /// Right after the [`SimEvent::Destroyed`] of a craft or finished station: whose it was, where it was
     /// and its maximum shields then. The Armada II family computer players log every such loss on
     /// their strategic maps, weighed by those shields (read from the executable, static); the
     /// unit is gone from the view that comes with this event. Not hashed. Appended to preserve
@@ -213,14 +216,62 @@ pub enum SimEvent {
     /// neither ships nor moving fields: the order ended ([`SimEvent::OrderAbandoned`] follows). `from`: where the builder stands. Not
     /// raised for an order the stuck-order watch ended. Appended to preserve every existing postcard event tag.
     SiteOutOfReach { builder: EntityId, site: Vec3, from: Vec3 },
+    /// An order ended, a mission script's included, and the craft is well short of its goal: a move that stops at the nearest point
+    /// it can reach, or an order the stuck-order watch ended ([`SimEvent::OrderAbandoned`] came with it). Not raised
+    /// while the order stands, for a craft just short of its goal, for an attack an idle craft began itself, nor for a
+    /// system that aims the craft again by itself. It is what the client tells the player. Not hashed. Appended to
+    /// preserve every existing postcard event tag.
+    OrderFellShort { id: EntityId },
+    /// Right after a [`SimEvent::Hit`] on a planet with a population that reached its surface: the people it cost. The
+    /// hit itself reports no hull. Not hashed. Appended to preserve every existing postcard event tag.
+    PeopleLost { planet: EntityId, by: EntityId, people: Fixed },
+    /// A craft or station left the world without a [`SimEvent::Destroyed`] and not by a decommission order, for the
+    /// after-match log. Not hashed. Appended to preserve every existing postcard event tag.
+    Departed { id: EntityId, how: Departure },
+    /// Boarders of `race` (empty when they had none) took `id` for the seat `by`, for the after-match log. Not hashed.
+    /// Appended to preserve every existing postcard event tag.
+    Boarded { id: EntityId, by: PlayerId, race: String },
+    /// The shot of the [`SimEvent::Fired`] before it (same mount, same target) missed its hit roll: it does no damage
+    /// and nothing of it is flown or kept, and no [`SimEvent::Hit`] follows. The shot paid, sounded and reloaded as
+    /// one that hits; whether anything leaves the ship is the weapon class's (`combat::hit_roll::miss_leaves_the_ship`). Sent after that shot's
+    /// [`SimEvent::ShotNodes`], if any, and before that mount's next `Fired` at that target, so the drawing can fly
+    /// the shot past its target. Not hashed. Appended to preserve every existing postcard event tag.
+    ShotMissed { shooter: EntityId, weapon: ContentKey, hardpoint: u8, target: EntityId },
+    /// A fire cycle that made no shot and is heard and seen all the same (`forceAudioVisual`): the weapon's fire
+    /// sound and its owner's fire animation. Appended to preserve every existing postcard event tag.
+    EmptyFireCycle { shooter: EntityId, weapon: ContentKey },
+    /// The ships of a fusing weapon start to gather round `leader`, which says the weapon's `eventFire`.
+    /// Not hashed. Appended to preserve every existing postcard event tag.
+    FusionStarted { leader: EntityId, weapon: ContentKey },
+    /// A fusion of `owner`'s was called off before its ship was built. Not hashed. Appended to preserve
+    /// every existing postcard event tag.
+    FusionCancelled { owner: PlayerId, weapon: ContentKey },
+    /// A mission script took the queued `what` out of `builder`'s build queue (`pop`, `clear`,
+    /// `remove`), so a computer player stops counting it. Nothing is announced. Not hashed.
+    /// Appended to preserve event tags.
+    ScriptDequeued { builder: EntityId, what: ContentKey },
+}
+
+/// How a unit went that nobody destroyed ([`SimEvent::Departed`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Departure {
+    /// An unowned scavenger brought the derelict home.
+    Salvaged,
+    /// A script put another object in its place that takes no replacement link.
+    Replaced,
 }
 
 impl SimEvent {
+    /// The [`SimEvent::ShotNodes`] that follows the `Fired` of a shot at a point or at nothing, when a node fired it.
+    pub(crate) fn node_of_a_shot_at_a_point(shooter: EntityId, weapon: ContentKey, hardpoint: u8, firing: Option<u16>) -> Option<Self> {
+        firing.map(|_| Self::ShotNodes { shooter, weapon, hardpoint, target: EntityId::NONE, firing, aim: None })
+    }
+
     /// The unit hit and its attacker, when this is a hit the target registers: its alert, answer to the
     /// attacker, under-attack voice, distress call and fleet timing follow such hits only. Not registered:
     ///
     /// - a shot of ordnance with `registerTargetHit = 0` ([`ContentDb::registers_target_hit`]);
-    /// - a hit that names no attacker: the ring of a self-destruct, a latinum load or a mine array;
+    /// - a hit that names no attacker: the ring of a self-destruct, a latinum load or a mine array, and what drones do;
     /// - a repulsion wave's, but in Armada I ([`repulsion_wave_registers`]).
     ///
     /// An artillery round's ring names its shooter and no weapon, so it registers whatever its launcher's
@@ -265,6 +316,8 @@ pub enum OrderedKind {
     Repair,
     SearchAndDestroy,
     Scout,
+    /// A player's move or warp move onto a wormhole gate, of any number of units.
+    Wormhole,
 }
 
 /// Where a freighter is in `ToNode -> Mining -> ToDock -> Unloading` ([`SimEvent::MinerPhase`]).

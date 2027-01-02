@@ -20,10 +20,8 @@
 //!   table, keeps today's drawing in both looks. The switch is [`Effect::Shots`], registered as
 //!   stock here and checked per class in `weapons::spawn_fx`; `Effect::Weapons` is not.
 //! - **Sprite.** `Sprite` names a sprite of the whole sprite table (the includes followed); its
-//!   rectangle and flipbook are the table's. `spriteDuration` above 0 replaces the length of the
-//!   sprite's first animation channel (read from the executable, static). Which ordnance wins
-//!   when several name one sprite is INTERIM: the last in content order (the original's class
-//!   load order is not determined). All shots of one sprite show one flipbook frame, on the game
+//!   rectangle and flipbook are the table's. The length `spriteDuration` sets is in that table already, or the
+//!   sprite's own in STA64's content (`render/sprites/pace.rs`). All shots of one sprite show one flipbook frame, on the game
 //!   clock, which stands while the game is paused (measured).
 //! - **Material.** Unlit, texture times vertex colour, added to the frame exactly (the texture's
 //!   alpha darkens nothing; measured), depth test on, depth write off (the test measured; the
@@ -65,6 +63,18 @@
 //!   the sim loses because its target is gone or phased is drawn the same way, and stays lost; one it loses because
 //!   its shooter is gone or dying, or its target is beyond twice the range, ends at once); a target further than twice the range ends it at once (this replaces an
 //!   earlier reading of the factor as the square root of two; #1068). A planet blocking the path is not tested (no such information in the view).
+//!   A target that is replaced hands its shots and beams to the unit that took its place (`SimEvent::Replaced`), as
+//!   the sim does.
+//! - **Flying shots at a shield** (Armada II family; read from the executable, static): a pulse, a bolt or a torpedo
+//!   whose ordnance does not `ignoreShield` ends where its course to its aim node meets the raised shield shape
+//!   ([`projectile_end`], [`rules::shots_stop_at_the_shield`]); from inside the shape it flies on to the node. A shot
+//!   the sim flies itself is drawn where the sim has it. The shot that hit hands its end and its course to the impact
+//!   effects ([`ShotEnds`]): its shield explosion stands there and faces along the course.
+//! - **Misses** (Armada II family; read from the executable, static): a shot that missed its hit roll
+//!   (`SimEvent::ShotMissed`) has no target. It is aimed one bounding radius beside the target's centre, in a random
+//!   direction across the line of fire, led by the target's velocity when it has a speed; a flying shot goes straight
+//!   on until its `lifeSpan` ends, a beam is drawn along that line to the weapon's range for `BEAM_MISS_LIFETIME`
+//!   ([`StockShots::missed_end`], [`rules::missed_shots_fly_past`]; what is STA64's own there is said at the function).
 //! - **Sim timing.** The sim applies a beam's damage on the fire tick (issue #1068); the original
 //!   applies it at the end of `lifeSpan`. The beam is drawn for the data's `lifeSpan` from the
 //!   fire event, whatever the sim's timing; a target the shot killed on the fire tick is held at
@@ -76,7 +86,7 @@
 //! - **Lights.** An ordnance that sets `lightColor` carries a point light at the shot's place while the shot is
 //!   drawn: a sprite's centre, a pulse's head, a beam's start (the ordnance's own place, the firing hardpoint; read
 //!   from the executable, static, in every game). [`collect_lights`] hands them to the Stock hulls' point lights
-//!   (`render/stock/nebula_light.rs`, which has the falloff rule). A shot the Stock look does not draw has no light.
+//!   (`render/stock/nebula_light.rs`, which has the falloff rule). `special_lights.rs` lights the ordnance not drawn here.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -88,7 +98,6 @@ use bevy::render::render_resource::{AsBindGroup, BlendComponent, BlendFactor, Bl
 use bevy::shader::ShaderRef;
 use sta_assets::a2fmt::spr::{Animation, Sprite, SpriteTable};
 use sta_assets::spr_anim::{self, SpriteBlend};
-use sta_content::WeaponDef;
 use sta_sim::command::Target;
 use sta_sim::{ContentKey, EntityId, SimEvent, TICK_HZ, Tick};
 
@@ -99,15 +108,19 @@ use crate::app::GameSet;
 use crate::clock::AnimClock;
 use crate::render::profile::{Effect, ProfileEffects};
 use crate::render::sprites::SpriteTables;
+use crate::render::sprites::facing;
+use crate::render::sprites::pace::own_shot_length;
 use crate::render::units::to_bevy;
 use crate::sim_link::{ContentRes, SimLink, SimMsg};
 
 mod geometry;
 mod rules;
+mod shield_beams;
 mod spawn;
 mod spec;
 
 pub use geometry::*;
+pub use shield_beams::*;
 pub use spawn::*;
 pub use spec::*;
 
@@ -116,7 +129,8 @@ pub use spec::*;
 // ---------------------------------------------------------------------------------------------
 
 /// A shot sprite resolved against the table: the texture, the rectangle and the flipbook channels,
-/// the first one's length replaced by the ordnance's `spriteDuration` where it has one.
+/// the first one's length replaced by the ordnance's `spriteDuration` in the games where that is the shots' own
+/// ([`own_shot_length`]; in the others the table already has it).
 #[derive(Debug, Clone)]
 pub struct ShotSprite {
     pub texture: String,
@@ -124,7 +138,8 @@ pub struct ShotSprite {
     anims: Vec<Animation>,
     /// The sprite repeats along a beam, once per rectangle width.
     pub tile_u: bool,
-    /// The rectangle's width in the table's texel space (the length of one repeat).
+    /// The rectangle's width in the table's texel space (the length of one repeat, which shows the whole page
+    /// from the rectangle's left edge).
     pub rect_width: f32,
     /// How the sprite's material blends. Only a shot that draws with its own blend ([`StockShot::own_blend`]) uses
     /// it; every other drawing of the sprite adds.
@@ -132,7 +147,7 @@ pub struct ShotSprite {
 }
 
 impl ShotSprite {
-    /// `name` in `table`; `duration` is `spriteDuration` (0 or `None`: no override).
+    /// `name` in `table`; `duration` replaces the first animation's length (0 or `None`: as the table has it).
     pub fn resolve(table: &SpriteTable, name: &str, duration: Option<f32>) -> Option<ShotSprite> {
         let sprite: &Sprite = table.sprite(name)?;
         let rect = sprite.uv_rect().unwrap_or_else(|| {
@@ -157,15 +172,6 @@ impl ShotSprite {
         }
         [self.rect[0] + off[0], self.rect[1] + off[1], self.rect[2], self.rect[3]]
     }
-}
-
-/// `spriteDuration` for `sprite` over all ordnance naming it: the last in content order wins
-/// (INTERIM: the original's load order is not determined). 0 counts as no override.
-pub fn duration_override<'a>(weapons: impl Iterator<Item = &'a WeaponDef>, sprite: &str) -> Option<f32> {
-    weapons
-        .filter(|w| w.look.sprite.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(sprite)))
-        .filter_map(|w| w.look.sprite_duration.filter(|d| *d > 0.0))
-        .last()
 }
 
 /// Every shot sprite of the content, resolved, by lower-case name.
@@ -200,6 +206,8 @@ impl ShotSprites {
             .chain(std::iter::once(super::repair_sparks::REPAIR_SPARK_SPRITE))
             .chain([super::stock_transport::SPRITE, sta_content::race::DEFAULT_TRANSPORT_SPRITE])
             .chain(db.rules().transport_sprites())
+            // The chant glow's: whatever sprite its node names.
+            .chain(table.sprite_node(super::stock_transport::CHANT_NODE).map(|n| n.sprite.as_str()))
             // The build sparks' (the class default and each object's own `weldingSpriteName`).
             .chain(std::iter::once(super::stock_weld_sparks::DEFAULT_SPRITE))
             .chain(db.units().filter_map(|u| u.raw.str("weldingSpriteName")));
@@ -209,7 +217,7 @@ impl ShotSprites {
             if map.contains_key(&key) {
                 continue;
             }
-            if let Some(s) = ShotSprite::resolve(table, name, duration_override(db.weapons(), name)) {
+            if let Some(s) = ShotSprite::resolve(table, name, own_shot_length(db, name)) {
                 map.insert(key, s);
             }
         }
@@ -356,9 +364,17 @@ pub struct StockShot {
     travel: f32,
     range: f32,
     ignore_shield: bool,
+    /// A flying shot ends where its course meets its target's raised shield ([`rules::shots_stop_at_the_shield`], and
+    /// its ordnance does not set `ignoreShield`).
+    stops_at_shield: bool,
+    /// The shot missed its hit roll (`SimEvent::ShotMissed`) and is drawn past its target, at a point: a beam for
+    /// the header's miss time only.
+    missed: bool,
+    /// The course a flying shot was last drawn on (its impact explosion faces along it).
+    course: Vec3,
     /// The weapon's `beneficial` flag (a beam that helps its target draws no hull impact where no shield is up).
     beneficial: bool,
-    /// `BEAM_MISS_LIFETIME` in ticks, when the header sets it.
+    /// `BEAM_MISS_LIFETIME` in ticks (`ShotCfg::miss_lifetime`).
     miss: Option<f32>,
     /// The firing hardpoint's node, and the target hardpoint chosen at fire, as entities of the posed
     /// models (found once, at fire; none where the model lacks the node).
@@ -377,8 +393,8 @@ pub struct StockShot {
     shield_end: Vec3,
     /// The target was already gone from the view when the shot was fired (the shot killed it).
     pinned: bool,
-    /// The shooter is one the client does not draw (#1145): the shot is drawn only while it is over ground in sight
-    /// (a beam: where it starts; a pulse or torpedo: where it is now). Interim: the original's rule is not established.
+    /// The shooter was one the client did not draw at the fire (#1145), for the games that ask then
+    /// ([`StockShots::shot_in_sight`]).
     hidden_shooter: bool,
     /// The muzzle flare this shot raises on its first frame (a beam of a class with one).
     muzzle_flare: Option<FlareSpec>,
@@ -408,8 +424,10 @@ pub struct StockShot {
     colour_from: ShotColour,
     /// The beam ends where its target was at fire ([`SpecialLook::fixed_end`]).
     fixed_end: bool,
-    /// The beam ends on the target's shield shape ([`SpecialLook::end_on_shield`]).
-    end_on_shield: bool,
+    /// The beam ends on the target's shield shape ([`SpecialLook::shield_beam`]).
+    shield_beam: Option<ShieldBeam>,
+    /// Its standing shield effects were decided (once per beam, on its first frame).
+    standing_raised: bool,
     /// The special slot of a sustained special beam: the beam ends the moment that special stops.
     sustained_slot: Option<u8>,
     /// How a [`ShotPath::Model`] shot moves when it is not bound to a sim shot row.
@@ -431,6 +449,23 @@ impl StockShot {
         Some((at, light))
     }
 
+    /// The light this ribbon leaves at its hardpoint when it has stood its time and its special runs on
+    /// ([`SpecialLook::light_stays`]).
+    fn light_that_stays(&self, db: &sta_content::ContentDb) -> Option<super::special_lights::RestingLight> {
+        let (light, slot) = (self.light.clone()?, self.sustained_slot?);
+        let def = db.weapon(self.weapon)?;
+        special_look(db.profile(), drawing_class(def)).filter(|look| look.light_stays)?;
+        Some(super::special_lights::RestingLight {
+            light,
+            shooter: self.shooter,
+            hidden_shooter: self.hidden_shooter,
+            at: self.origin,
+            mount: Some(super::special_lights::Mount { node: self.node, native: self.native_mount }),
+            slot: Some(slot),
+            ends: None,
+        })
+    }
+
     /// A shot's direction of flight, from its muzzle to the target's last place (projectiles).
     pub(super) fn flight_dir(&self) -> Vec3 {
         (self.to - self.muzzle).normalize_or(Vec3::Z)
@@ -441,19 +476,55 @@ impl StockShot {
         self.shield_end
     }
 
-    /// Where a projectile at `body` is aimed and ends: the hull node chosen for the shot (the centre where the model
-    /// has none, a planet's sphere point towards the muzzle), whatever the shields do, so the flight never changes
-    /// line (read from the executable, static: the shot is aimed at the node). With shields up and ordnance that does
-    /// not ignore them the original lands the hit on the shield shape on its way there; that crossing is not
-    /// computed: the shot is drawn on to the node (INTERIM). The hull-hit spark is drawn at the same point.
+    /// Where a projectile at `body` is aimed: the hull node chosen for the shot (the centre where the model has none,
+    /// a planet's sphere point towards the muzzle), whatever the shields do, so the flight never changes line (read
+    /// from the executable, static: the shot is aimed at the node). The hull-hit spark is drawn at this point.
     pub(super) fn aim(&self, body: &Body) -> Vec3 {
         beam_end(self.muzzle, body, true)
+    }
+
+    /// Where a projectile drawn along the straight line from its muzzle ends at `body`: at [`Self::aim`], or sooner
+    /// where that line meets the raised shield ([`projectile_end`]; Armada II family, read from the executable,
+    /// static: the flying ordnance classes test the shield ellipsoid on their way and land the hit there). A shot the
+    /// sim flies by its own flight is drawn where the sim has it, and the sim ends it on the shield itself.
+    pub(super) fn end(&self, body: &Body) -> Vec3 {
+        projectile_end(self.muzzle, body, self.stops_at_shield)
+    }
+
+    /// Whether the shot is drawn along the straight line from its muzzle to its end: not one the sim flies by its own
+    /// flight and the view shows, and not a model shot with a flight of its own.
+    pub(super) fn straight(&self) -> bool {
+        self.bound.is_none() && matches!(self.model_flight, ModelFlight::TargetLerp)
     }
 
     /// Where a beam ends on the hull of its target whatever the shields show: the chosen hardpoint, the centre where
     /// the model has none, a planet's sphere towards the muzzle. `None` before the target has been seen.
     pub(super) fn hull_end(&self) -> Option<Vec3> {
         self.last_body.as_ref().map(|b| beam_end(self.muzzle, b, true))
+    }
+}
+
+/// A flying shot that hit this frame, as it was drawn: `(shooter, weapon, target)`, where its drawing ended (`None`
+/// for a shot drawn where the sim flew it: the hit event's own place is its end) and the course it was last drawn on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShotEnd {
+    pub by: EntityId,
+    pub weapon: ContentKey,
+    pub target: EntityId,
+    pub at: Option<Vec3>,
+    pub course: Vec3,
+}
+
+/// This frame's [`ShotEnd`]s. Written by [`update_shots`], read by `impacts::spawn_impacts` (which runs after it):
+/// a shot's shield explosion stands where the shot ended and faces along its course. Emptied at the start of every
+/// `update_shots`.
+#[derive(Resource, Default, Debug)]
+pub struct ShotEnds(pub Vec<ShotEnd>);
+
+impl ShotEnds {
+    /// The shot of `by` with `weapon` that hit `target` this frame, if the Stock look drew it.
+    pub fn of(&self, by: EntityId, weapon: ContentKey, target: EntityId) -> Option<ShotEnd> {
+        self.0.iter().find(|end| end.by == by && end.weapon == weapon && end.target == target).copied()
     }
 }
 
@@ -507,17 +578,33 @@ pub(super) fn update_shots(
     mut caps: ResMut<ShieldCapQueue>,
     fractions: Res<BeamFractions>,
     mut points: ResMut<super::stock_hull_hits::HullHitPoints>,
+    mut ends: ResMut<ShotEnds>,
     mut q: Query<(Entity, &mut StockShot)>,
     (mut explosions, mut built): (Option<ResMut<super::stock_explosions::ExplosionQueue>>, MessageWriter<super::stock_explosions::BeamImpactBuilt>),
 ) {
     let alpha = clock.alpha();
     let now_ticks = clock.now() * TICK_HZ as f64;
     points.0.clear();
+    ends.0.clear();
     let mut hull_hits = Vec::new();
     let mut matched: Vec<Entity> = Vec::new();
+    let events: Vec<&SimEvent> = msgs.read().map(|m| &m.0).collect();
+    // A replacement takes the shots and beams in flight at the unit it replaces, as the sim's do
+    // (`Weapons::retarget_replacement_shots`): the drawing follows the new unit, aimed at its centre until a node of
+    // its model is chosen again (it is not: INTERIM).
+    for ev in &events {
+        if let SimEvent::Replaced { old, new, .. } = ev {
+            for (_, mut s) in &mut q {
+                if s.target == Target::Entity(*old) {
+                    s.target = Target::Entity(*new);
+                    s.target_node = None;
+                }
+            }
+        }
+    }
     // The earliest matching shot in flight has arrived (one hit takes one shot: a shot already matched this frame is
     // not matched again).
-    for ev in msgs.read().map(|m| &m.0) {
+    for ev in events {
         if let SimEvent::Hit { target, by, weapon, hull, .. } = ev {
             if hull.to_f32() > 0.0 {
                 hull_hits.push((*by, *weapon, *target));
@@ -544,11 +631,21 @@ pub(super) fn update_shots(
                 // A projectile that took damage past the shields struck the hull node it was aimed at (the target
                 // hardpoint chosen for the shot, the centre where the model has none; read from the executable, static;
                 // the choice per shot is INTERIM): the hull-hit spark is drawn there (`stock_hull_hits`).
-                if hull.to_f32() > 0.0
-                    && let Ok((_, s)) = q.get(e)
-                    && let Some(body) = ctx.body(&link, *target, alpha, &offsets, s.target_node)
-                {
-                    points.0.push((*by, *weapon, *target, s.aim(&body)));
+                if let Ok((_, s)) = q.get(e) {
+                    let body = ctx.body(&link, *target, alpha, &offsets, s.target_node);
+                    if hull.to_f32() > 0.0
+                        && let Some(body) = body.as_ref()
+                    {
+                        points.0.push((*by, *weapon, *target, s.aim(body)));
+                    }
+                    // Where the shot was drawn to end and the course it came on, for its shield explosion. The view
+                    // of the hit's own tick may show the shields this hit emptied as down: the shot still ended on
+                    // them, where it was last drawn to end.
+                    let at = s.straight().then(|| match body.as_ref() {
+                        Some(body) if body.shields_up => s.end(body),
+                        _ => s.to,
+                    });
+                    ends.0.push(ShotEnd { by: *by, weapon: *weapon, target: *target, at, course: s.course });
                 }
                 cmds.entity(e).try_despawn();
             }
@@ -583,12 +680,22 @@ pub(super) fn update_shots(
             s.unbound_fallback = true;
         }
         if age >= s.life && s.bound.is_none() && !(s.flown && !s.unbound_fallback) {
+            if let Some(light) = ctx.content.as_ref().and_then(|c| s.light_that_stays(&c.0)) {
+                cmds.spawn(light);
+            }
             cmds.entity(e).try_despawn();
             continue;
         }
         // A special beam ends the moment its special stops (a toggled one is drawn for no longer; one drawn for its
         // `lifeSpan` ends sooner when the special does; read from the executable, static).
         if s.sustained_slot.is_some_and(|slot| !sta_sim::specials::a1_special_active(link.curr(), s.shooter, slot)) {
+            cmds.entity(e).try_despawn();
+            continue;
+        }
+        // A beam that missed is drawn for the header's miss time and no longer (read from the executable, static).
+        // INTERIM: without that time in the header it is not drawn, as a beam that loses its target ends at once
+        // then; the engine's own default time is not read.
+        if s.missed && s.path == ShotPath::Ribbon && !s.miss.is_some_and(|m| age < m) {
             cmds.entity(e).try_despawn();
             continue;
         }
@@ -634,6 +741,9 @@ pub(super) fn update_shots(
                     }
                     body
                 }),
+                // A beam that missed keeps its direction: its start is its hardpoint every frame and its end the
+                // weapon's range along that direction from there (read from the executable, static).
+                Target::Point(_) if s.missed => Some(Body::point(missed_beam_end(start, s.course, s.range))),
                 Target::Point(p) => Some(Body::point(to_bevy(p.to_f32()))),
                 _ => None,
             };
@@ -703,10 +813,11 @@ pub(super) fn update_shots(
                     cmds.entity(e).try_despawn();
                     continue;
                 }
-                // Shield inversion ends on the target's shield shape every tick, whatever its shields' level and
-                // `ignoreShield` (read from the executable, static); its start stays on the firing hardpoint.
-                if s.end_on_shield {
-                    beam_end(start, &Body { shields_up: true, ..body }, false)
+                // The converter and shield inversion end on the target's shield shape every tick, whatever its shields'
+                // level and `ignoreShield` (read from the executable, static, Roots too); their start stays on the
+                // firing hardpoint.
+                if s.shield_beam.is_some() && !body.planet {
+                    shield_beam_end(start, &body)
                 } else {
                     beam_end(start, &body, s.ignore_shield)
                 }
@@ -715,6 +826,33 @@ pub(super) fn update_shots(
                 s.last_end = end;
                 if let Some(b) = s.last_body.as_ref() {
                     s.shield_end = beam_end(start, &Body { shields_up: true, ..b.clone() }, false);
+                }
+            }
+            s.origin = start;
+            if !lost && !s.pinned && !s.standing_raised
+                && let (Some(kind), Target::Entity(id), Some(content)) = (s.shield_beam, s.target, ctx.content.as_ref())
+            {
+                s.standing_raised = true;
+                let view = link.curr();
+                let target = view.unit(id).filter(|u| ctx.is_craft(u.def));
+                let effects = target.zip(content.0.weapon(s.weapon))
+                    .and_then(|(u, def)| Some(kind.effects(content.0.profile(), def, u, content.0.unit(u.def)?)))
+                    .unwrap_or_default();
+                for (end, ty) in effects {
+                    let at = match end {
+                        BeamEnd::Target => id,
+                        BeamEnd::Owner => s.shooter,
+                    };
+                    let Some(dir) = ctx.body(&link, at, alpha, &offsets, None).and_then(|body| s.standing_dir(end, &body)) else { continue };
+                    caps.0.push(CapRequest {
+                        target: at,
+                        shooter: s.shooter,
+                        weapon: s.weapon,
+                        dir,
+                        born: now_ticks,
+                        origin: CapOrigin::Standing { beam: e, end, ty },
+                        fraction: view.unit(at).map(|u| stock_shield_hits::view_fraction(u, false)),
+                    });
                 }
             }
             // The beam first reaches its target after the grow, once: a hull hit raises the impact flare, any
@@ -800,13 +938,14 @@ pub(super) fn update_shots(
                 s.colour = shield_colour(f);
             }
             let (a, b) = beam_segment(start, end, age, s.life, s.travel);
-            s.origin = start;
             s.geom = Geom::Segment { a, b };
         } else {
             // Straight at the aim point on the target's live body, as the other shots fly (the sim hits on arrival): the
-            // hull node chosen for the shot, so the shot ends where its hull-hit spark is drawn (`StockShot::aim`).
+            // hull node chosen for the shot, where its hull-hit spark is drawn (`StockShot::aim`), or sooner on the
+            // raised shield when the shot is drawn along that straight line (`StockShot::end`).
             let to = match s.target {
                 Target::Entity(id) => match ctx.body(&link, id, alpha, &offsets, s.target_node) {
+                    Some(body) if s.straight() => Some(s.end(&body)),
                     Some(body) => Some(s.aim(&body)),
                     None => point(&link, id, alpha).map(|p| p + shifted(&offsets, id)),
                 },
@@ -884,6 +1023,7 @@ pub(super) fn update_shots(
                     ModelFlight::TargetLerp => (s.muzzle.lerp(s.to, (age / s.life).clamp(0.0, 1.0)), (s.to - s.muzzle).normalize_or(Vec3::Z)),
                 },
             };
+            s.course = dir;
             s.geom = match s.path {
                 ShotPath::Sprite => Geom::Billboard { c: pos },
                 ShotPath::Model => Geom::Model { c: pos, dir },
@@ -893,16 +1033,15 @@ pub(super) fn update_shots(
                 }
             };
         }
-        // #1145: a shot of a shooter the client does not draw is drawn only while it is over ground in sight.
-        if s.hidden_shooter {
-            let head = match s.geom {
-                Geom::Billboard { c } | Geom::Model { c, .. } => c,
-                Geom::Segment { a, .. } if s.path != ShotPath::Ribbon => a,
-                _ => s.muzzle,
-            };
-            if !ctx.ground_in_sight(head) {
-                s.geom = Geom::None;
-            }
+        // #1145: what the player may not see is not drawn. The shot's own place is where a beam starts and where a
+        // pulse or torpedo is now.
+        let head = match s.geom {
+            Geom::Billboard { c } | Geom::Model { c, .. } => c,
+            Geom::Segment { a, .. } if s.path != ShotPath::Ribbon => a,
+            _ => s.muzzle,
+        };
+        if !ctx.shot_in_sight(&link, s.shooter, &s.target, s.hidden_shooter, head) {
+            s.geom = Geom::None;
         }
     }
     // Where each beam's hull hit struck: its end on the hull (the hull-hit spark is drawn there, `stock_hull_hits`).
@@ -939,8 +1078,8 @@ pub(super) fn pose_models(mut q: Query<(&StockShot, &mut Transform, &mut Visibil
     }
 }
 
-/// The entities [`clear`] drops: shots and flares.
-type OfTheMatch = Or<(With<StockShot>, With<Flare>)>;
+/// The entities [`clear`] drops: shots, flares and the lights ordnance leaves.
+type OfTheMatch = Or<(With<StockShot>, With<Flare>, With<super::special_lights::RestingLight>)>;
 
 /// Leaving the match drops every shot (its model with it) and flare: none of them outlives its match.
 fn clear(mut cmds: Commands, q: Query<Entity, OfTheMatch>) {
@@ -1023,11 +1162,11 @@ pub fn additive_state(d: &mut RenderPipelineDescriptor) {
 }
 
 /// The shader's blend code (`flags.w` of [`ShotParams`]) for a sprite of `blend`: 0 additive, 1 blended by its picture's
-/// alpha (a fixed half is in the picture, `Loader::sprite`), 2 cut out at half alpha.
+/// alpha (a fixed half, or a solid one's full alpha, is in the picture, `Loader::sprite`), 2 cut out at half alpha.
 pub fn blend_code(blend: SpriteBlend) -> f32 {
     match blend {
         SpriteBlend::Add => 0.0,
-        SpriteBlend::Alpha | SpriteBlend::Half => 1.0,
+        SpriteBlend::Alpha | SpriteBlend::Half | SpriteBlend::Solid => 1.0,
         SpriteBlend::Cut => 2.0,
     }
 }
@@ -1064,7 +1203,7 @@ mod batch_tests {
     fn a_batch_mesh_carries_the_attributes_the_material_reads() {
         let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
         assert_eq!(missing_attributes(&m).len(), 4, "a new batch mesh is empty (and hidden until filled)");
-        fill_batch_mesh(&mut m, vec![[0.0; 3]; 3], vec![[0.0; 2]; 3], vec![[1.0; 4]; 3], vec![0, 1, 2]);
+        fill_batch_mesh(&mut m, vec![[0.0; 3]; 3], vec![[0.0; 2]; 3], vec![[1.0; 4]; 3], vec![0, 1, 2], Facing::default());
         assert!(missing_attributes(&m).is_empty());
     }
 }
@@ -1072,6 +1211,11 @@ mod batch_tests {
 impl Material for StockShotMaterial {
     fn fragment_shader() -> ShaderRef {
         ShaderRef::Path(AssetPath::parse("embedded://sta64_render/render/fx/stock_shots.wesl").into_owned())
+    }
+    /// Shots, flares and cluster boards face the view that draws them ([`facing`]); every other mesh of this
+    /// material goes through Bevy's own statements there.
+    fn vertex_shader() -> ShaderRef {
+        facing::vertex_shader()
     }
     /// A blended pass (drawn after the opaque ones, never writing depth); the blend itself is set in
     /// [`additive_state`].
@@ -1101,13 +1245,15 @@ struct Batch {
 }
 
 /// A stock sprite at a place another module moves every frame (the Armada I special ordnance of `a1.rs`): a
-/// screen-aligned square of half size `half`, white, batched with the shots of its sprite.
+/// screen-aligned square of half size `half`, batched with the shots of its sprite.
 #[derive(Component, Debug, Clone, PartialEq)]
 pub struct PoseSprite {
     /// The sprite's name, lower case.
     pub sprite: String,
     pub at: Vec3,
     pub half: f32,
+    /// Linear RGB the texture is multiplied with.
+    pub colour: Vec3,
     /// Its own flipbook time in seconds (a build spark's); `None` shows the frame every shot of the sprite shares.
     pub anim: Option<f32>,
 }
@@ -1128,6 +1274,7 @@ fn blend_key(sprite: &str, blend: SpriteBlend) -> String {
         SpriteBlend::Alpha => format!("{sprite}{BLENDED}"),
         SpriteBlend::Cut => format!("{sprite}{CUT_OUT}"),
         SpriteBlend::Half => format!("{sprite}{HALF}"),
+        SpriteBlend::Solid => format!("{sprite}{SOLID}"),
     }
 }
 
@@ -1139,6 +1286,8 @@ fn split_blend_key(key: &str) -> (&str, SpriteBlend) {
         (name, SpriteBlend::Cut)
     } else if let Some(name) = key.strip_suffix(HALF) {
         (name, SpriteBlend::Half)
+    } else if let Some(name) = key.strip_suffix(SOLID) {
+        (name, SpriteBlend::Solid)
     } else {
         (key, SpriteBlend::Add)
     }
@@ -1147,6 +1296,7 @@ fn split_blend_key(key: &str) -> (&str, SpriteBlend) {
 const BLENDED: char = '\u{2}';
 const CUT_OUT: char = '\u{3}';
 const HALF: char = '\u{4}';
+const SOLID: char = '\u{5}';
 
 /// One batch per sprite: all its live shots in one mesh, rebuilt every frame.
 #[derive(Resource, Default)]
@@ -1156,10 +1306,16 @@ pub struct ShotBatches {
 
 #[derive(Default)]
 struct Geo {
+    /// The corners as the map camera sees them.
     pos: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
     col: Vec<[f32; 4]>,
     idx: Vec<u32>,
+    /// How each corner faces the camera, for the views that are not the map's (`sprites::facing`): the point it is
+    /// laid out from with its kind, the ribbon's direction, and the offset from that point.
+    lay: Vec<[f32; 4]>,
+    along: Vec<[f32; 3]>,
+    off: Vec<[f32; 2]>,
 }
 
 impl Geo {
@@ -1167,9 +1323,42 @@ impl Geo {
         self.quad_in(corners, [0.0, 0.0, u_end, 1.0], colour);
     }
 
-    /// A quad whose texture coordinates span `[u, v, width, height]`.
+    /// A ribbon from `a` to `b` ([`ribbon_corners`]): every view lays it across its own line of sight.
+    fn ribbon(&mut self, eye: Vec3, a: Vec3, b: Vec3, width: f32, u_end: f32, colour: Vec3) {
+        self.quad(ribbon_corners(eye, a, b, width), u_end, colour);
+        let (n, h) = (self.lay.len() - 4, width * 0.5);
+        for (k, (end, side)) in [(a, h), (b, h), (b, -h), (a, -h)].into_iter().enumerate() {
+            self.lay[n + k] = [end.x, end.y, end.z, facing::RIBBON];
+            self.along[n + k] = (b - a).to_array();
+            self.off[n + k] = [side, 0.0];
+        }
+    }
+
+    /// A screen-aligned square about `c` ([`billboard_corners`]), its texture spanning `rect`: every view aligns it
+    /// to its own screen.
+    fn board(&mut self, c: Vec3, right: Vec3, up: Vec3, half: f32, rect: [f32; 4], colour: Vec3) {
+        self.quad_in(billboard_corners(c, right, up, half), rect, colour);
+        let n = self.lay.len() - 4;
+        for (k, off) in [[-half, half], [half, half], [half, -half], [-half, -half]].into_iter().enumerate() {
+            self.lay[n + k] = [c.x, c.y, c.z, facing::BATCH_BOARD];
+            self.off[n + k] = off;
+        }
+    }
+
+    /// The batch's centroid, and its corners and the points they are laid out from relative to it.
+    fn about_centre(&self) -> (Vec3, Vec<[f32; 3]>, Vec<[f32; 4]>) {
+        let centre = self.pos.iter().fold(Vec3::ZERO, |a, p| a + Vec3::from(*p)) / self.pos.len() as f32;
+        let pos = self.pos.iter().map(|p| (Vec3::from(*p) - centre).to_array()).collect();
+        let lay = self.lay.iter().map(|l| if l[3] == 0.0 { *l } else { [l[0] - centre.x, l[1] - centre.y, l[2] - centre.z, l[3]] }).collect();
+        (centre, pos, lay)
+    }
+
+    /// A quad whose texture coordinates span `[u, v, width, height]`, drawn where its corners are in every view.
     fn quad_in(&mut self, corners: [Vec3; 4], [u, v, w, h]: [f32; 4], colour: Vec3) {
         let base = self.pos.len() as u32;
+        self.lay.extend([[0.0; 4]; 4]);
+        self.along.extend([[0.0, 0.0, 1.0]; 4]);
+        self.off.extend([[0.0; 2]; 4]);
         let uvs = [[u, v], [u + w, v], [u + w, v + h], [u, v + h]];
         for (c, uv) in corners.iter().zip(uvs) {
             self.pos.push(c.to_array());
@@ -1190,6 +1379,18 @@ fn refresh_sprites(tables: Option<Res<SpriteTables>>, content: Option<Res<Conten
     }
 }
 
+/// A posed sprite that is not drawn while its picture is missing, where others are drawn plain.
+#[derive(Component)]
+pub(super) struct OnlyWithPicture;
+
+/// The end of the batch key of such sprites.
+const ONLY_WITH_PICTURE: &str = "\u{1}picture";
+
+/// How far `u` runs along a drawn edge `edge` long: once, or for a tiled sprite once per width of its rectangle.
+fn repeats(sprite: &ShotSprite, edge: f32) -> f32 {
+    if sprite.tile_u { edge / sprite.rect_width } else { 1.0 }
+}
+
 /// One quad per live shot, shown flare and posed sprite, by sprite: the shots' own geometry (a ribbon or streak
 /// from its texture's start to its end, a screen-aligned square for a sprite, a flare or a posed sprite).
 fn lay_out<'a>(shots: impl Iterator<Item = &'a StockShot>, flares: impl Iterator<Item = &'a Flare>, poses: impl Iterator<Item = &'a PoseSprite>, sprites: &ShotSprites, eye: Vec3, right: Vec3, up: Vec3) -> BTreeMap<String, Geo> {
@@ -1199,25 +1400,25 @@ fn lay_out<'a>(shots: impl Iterator<Item = &'a StockShot>, flares: impl Iterator
         let key = if s.own_blend { blend_key(&s.sprite, sprite.blend) } else { s.sprite.clone() };
         let g = geo.entry(key).or_default();
         match s.geom {
-            Geom::Segment { a, b } => {
-                let u_end = if s.path == ShotPath::Ribbon && sprite.tile_u { a.distance(b) / sprite.rect_width } else { 1.0 };
-                g.quad(ribbon_corners(eye, a, b, s.radius), u_end, s.colour);
-            }
-            Geom::Billboard { c } => g.quad(billboard_corners(c, right, up, s.radius), 1.0, s.colour),
+            Geom::Segment { a, b } => g.ribbon(eye, a, b, s.radius, repeats(sprite, a.distance(b)), s.colour),
+            Geom::Billboard { c } => g.board(c, right, up, s.radius, [0.0, 0.0, repeats(sprite, 2.0 * s.radius), 1.0], s.colour),
             Geom::Model { .. } | Geom::None => {}
         }
     }
     for f in flares.filter(|f| f.shown) {
-        if sprites.get_lower(&f.sprite).is_some() {
-            geo.entry(f.sprite.clone()).or_default().quad(billboard_corners(f.at, right, up, f.half), 1.0, f.colour);
+        if let Some(sprite) = sprites.get_lower(&f.sprite) {
+            geo.entry(f.sprite.clone()).or_default().board(f.at, right, up, f.half, [0.0, 0.0, repeats(sprite, 2.0 * f.half), 1.0], f.colour);
         }
     }
     for p in poses {
         let Some(sprite) = sprites.get_lower(&p.sprite) else { continue };
-        let corners = billboard_corners(p.at, right, up, p.half);
         match p.anim {
-            Some(t) => geo.entry(own_clock_key(&p.sprite)).or_default().quad_in(corners, sprite.rect_at(t), Vec3::ONE),
-            None => geo.entry(p.sprite.clone()).or_default().quad(corners, 1.0, Vec3::ONE),
+            Some(t) => {
+                let [u, v, w, h] = sprite.rect_at(t);
+                let w = if sprite.tile_u { repeats(sprite, 2.0 * p.half) } else { w };
+                geo.entry(own_clock_key(&p.sprite)).or_default().board(p.at, right, up, p.half, [u, v, w, h], p.colour);
+            }
+            None => geo.entry(p.sprite.clone()).or_default().board(p.at, right, up, p.half, [0.0, 0.0, repeats(sprite, 2.0 * p.half), 1.0], p.colour),
         }
     }
     geo
@@ -1227,12 +1428,12 @@ fn lay_out<'a>(shots: impl Iterator<Item = &'a StockShot>, flares: impl Iterator
 #[allow(clippy::too_many_arguments)]
 fn draw_shots(
     mut cmds: Commands,
-    clock: Res<AnimClock>,
+    clock: crate::render::sprites::SpriteClock,
     sprites: Res<ShotSprites>,
     camera: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
     shots: Query<&StockShot>,
     flares: Query<&Flare>,
-    poses: Query<&PoseSprite>,
+    poses: Query<(&PoseSprite, Has<OnlyWithPicture>)>,
     mut batches: ResMut<ShotBatches>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StockShotMaterial>>,
@@ -1241,25 +1442,32 @@ fn draw_shots(
 ) {
     let Ok(cam) = camera.single() else { return };
     let (eye, right, up) = (cam.translation(), cam.right().as_vec3(), cam.up().as_vec3());
-    let t = clock.now() as f32;
-    let mut geo = lay_out(shots.iter(), flares.iter(), poses.iter(), &sprites, eye, right, up);
+    let t = clock.shot_seconds();
+    let posed = |only: bool| poses.iter().filter(move |(_, o)| *o == only).map(|(p, _)| p);
+    let mut geo = lay_out(shots.iter(), flares.iter(), posed(false), &sprites, eye, right, up);
+    for (key, g) in lay_out(std::iter::empty(), std::iter::empty(), posed(true), &sprites, eye, right, up) {
+        geo.insert(format!("{key}{ONLY_WITH_PICTURE}"), g);
+    }
     for k in batches.map.keys().cloned().collect::<Vec<_>>() {
         geo.entry(k).or_default();
     }
     for (key, g) in geo {
-        let own_clock = key.ends_with(OWN_CLOCK);
-        let (name, blend) = split_blend_key(key.trim_end_matches(OWN_CLOCK));
+        let base = key.trim_end_matches(ONLY_WITH_PICTURE);
+        let own_clock = base.ends_with(OWN_CLOCK);
+        let (name, blend) = split_blend_key(base.trim_end_matches(OWN_CLOCK));
         let Some(sprite) = sprites.get(name) else { continue };
         if !batches.map.contains_key(&key) {
             if g.idx.is_empty() {
                 continue;
             }
-            let Some(texture) = loader.loader().sprite(&sprite.texture, blend) else {
-                if missing.insert(key.clone()) {
-                    warn!("stock shot sprite {key}: its texture is not in the mounted files");
-                }
-                continue;
-            };
+            // Without its picture the shot is still drawn, in its plain colour: the original binds no texture, which
+            // reads white (all five games; read from the executables, static). The default handle is white. A sprite
+            // marked `OnlyWithPicture` is left out instead.
+            let picture = loader.loader().sprite(&sprite.texture, blend);
+            if picture.is_none() && missing.insert(key.clone()) {
+                warn!("stock shot sprite {name}: its texture is not in the mounted files");
+            }
+            let Some(texture) = picture.or_else(|| (!key.ends_with(ONLY_WITH_PICTURE)).then(Handle::default)) else { continue };
             let material = mats.add(StockShotMaterial { params: ShotParams::default(), texture });
             let mesh = meshes.add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));
             let entity = cmds
@@ -1268,10 +1476,10 @@ fn draw_shots(
             batches.map.insert(key.clone(), Batch { mesh, material, entity });
         }
         let b = &batches.map[&key];
-        // The flipbook frame is the sprite's, shared by every shot of it, on the game clock.
+        // The flipbook frame is the sprite's, shared by every shot of it, on the sprites' clock.
         // Sprites on their own clock carry their frame in their vertices.
         let params = if own_clock {
-            ShotParams { rect: Vec4::new(0.0, 0.0, 1.0, 1.0), flags: Vec4::ZERO, tint: Vec4::ONE }
+            ShotParams { rect: Vec4::new(0.0, 0.0, 1.0, 1.0), flags: Vec4::new(f32::from(sprite.tile_u), 0.0, 0.0, 0.0), tint: Vec4::ONE }
         } else {
             ShotParams { rect: Vec4::from(sprite.rect_at(t)), flags: Vec4::new(f32::from(sprite.tile_u), 0.0, 0.0, blend_code(blend)), tint: Vec4::ONE }
         };
@@ -1285,20 +1493,37 @@ fn draw_shots(
             continue;
         }
         // The batch sorts among the blended things at its centroid; its vertices are relative to it.
-        let centre = g.pos.iter().fold(Vec3::ZERO, |a, p| a + Vec3::from(*p)) / g.pos.len() as f32;
-        let pos: Vec<[f32; 3]> = g.pos.iter().map(|p| (Vec3::from(*p) - centre).to_array()).collect();
+        let (centre, pos, lay) = g.about_centre();
         cmds.entity(b.entity).try_insert((Visibility::Inherited, Transform::from_translation(centre)));
         if let Some(mut m) = meshes.get_mut(&b.mesh) {
-            fill_batch_mesh(&mut m, pos, g.uv, g.col, g.idx);
+            fill_batch_mesh(&mut m, pos, g.uv, g.col, g.idx, Facing { lay, along: g.along, off: g.off });
         }
     }
 }
 
-/// Give a batch's mesh everything the material's fragment stage reads (position, normal, uv, colour) and its indices.
-fn fill_batch_mesh(m: &mut Mesh, pos: Vec<[f32; 3]>, uv: Vec<[f32; 2]>, col: Vec<[f32; 4]>, idx: Vec<u32>) {
-    let normals = vec![[0.0, 0.0, 1.0]; pos.len()];
+/// How a batch's corners face the camera (`sprites::facing`), one entry per vertex: the tangent (the point a corner
+/// is laid out from, and its kind), the normal (a ribbon's direction) and the second uv (the offset).
+#[derive(Default)]
+struct Facing {
+    lay: Vec<[f32; 4]>,
+    along: Vec<[f32; 3]>,
+    off: Vec<[f32; 2]>,
+}
+
+/// Give a batch's mesh everything the material's stages read (position, normal, uv, colour, and how it faces the
+/// camera) and its indices. Without `facing` the corners are drawn where they are in every view.
+fn fill_batch_mesh(m: &mut Mesh, pos: Vec<[f32; 3]>, uv: Vec<[f32; 2]>, col: Vec<[f32; 4]>, idx: Vec<u32>, facing: Facing) {
+    let n = pos.len();
+    let fit = |len: usize| len == n;
+    let Facing { lay, along, off } = if fit(facing.lay.len()) && fit(facing.along.len()) && fit(facing.off.len()) {
+        facing
+    } else {
+        Facing { lay: vec![[0.0; 4]; n], along: vec![[0.0, 0.0, 1.0]; n], off: vec![[0.0; 2]; n] }
+    };
     m.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
-    m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, along);
+    m.insert_attribute(Mesh::ATTRIBUTE_TANGENT, lay);
+    m.insert_attribute(Mesh::ATTRIBUTE_UV_1, off);
     m.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
     m.insert_attribute(Mesh::ATTRIBUTE_COLOR, col);
     m.insert_indices(Indices::U32(idx));
@@ -1312,7 +1537,7 @@ impl Plugin for StockShotsPlugin {
         crate::render::safe_mode::register_mesh_guard(app);
         app.init_resource::<ProfileEffects>();
         app.world_mut().resource_mut::<ProfileEffects>().register_stock(Effect::Shots);
-        app.init_resource::<ShieldCapQueue>().init_resource::<super::stock_hull_hits::HullHitPoints>();
+        app.init_resource::<ShieldCapQueue>().init_resource::<super::stock_hull_hits::HullHitPoints>().init_resource::<ShotEnds>();
         app.add_message::<super::stock_explosions::BeamImpactBuilt>();
         app.init_resource::<ShotSprites>().init_resource::<ShotBatches>().init_resource::<NodeParticles>();
         app.init_resource::<super::stock_transport::GlowRadii>().init_resource::<super::stock_transport::TransporterSlots>();
@@ -1344,6 +1569,7 @@ impl Plugin for StockShotsPlugin {
         );
         app.init_resource::<crate::render::stock::nebula_light::PointLights>();
         app.add_systems(Update, collect_lights.after(update_shots).in_set(GameSet::Interpolate));
+        super::special_lights::register(app);
         app.add_systems(Update, pose_models.after(update_shots).in_set(GameSet::Interpolate));
         app.add_systems(OnExit(crate::app::AppState::InGame), clear);
         app.add_systems(
@@ -1366,6 +1592,7 @@ impl Plugin for StockShotsMaterialPlugin {
     fn build(&self, app: &mut App) {
         crate::render::safe_mode::register_mesh_guard(app);
         embedded_asset!(app, "stock_shots.wesl");
+        facing::register(app);
         app.add_plugins(MaterialPlugin::<StockShotMaterial>::default());
     }
 }

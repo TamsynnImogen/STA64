@@ -321,6 +321,10 @@ fn walled_in() -> (Sim, EntityId, Arc<ContentDb>) {
     (sim, id, db)
 }
 
+fn fell_short(events: &[SimEvent]) -> usize {
+    events.iter().filter(|e| matches!(e, SimEvent::OrderFellShort { .. })).count()
+}
+
 fn blocked(events: &[SimEvent]) -> usize {
     events.iter().filter(|e| matches!(e, SimEvent::OrderBlocked { .. })).count()
 }
@@ -331,16 +335,23 @@ fn an_order_into_a_wall_is_reported_at_once_even_from_rest_and_ends_after_two_mi
     let out = sim.step(&[mv(0, 1, &[id], p(300, 0), false)]);
     accepted(&out.events);
     let mut reports = blocked(&out.events);
+    let mut told = fell_short(&out.events);
     for _ in 0..90 {
-        reports += blocked(&sim.step(&[]).events);
+        let events = sim.step(&[]).events;
+        reports += blocked(&events);
+        told += fell_short(&events);
     }
     assert_eq!(reports, 1, "reported once, the first tick the craft cannot go");
+    assert_eq!(told, 0, "the player hears nothing while the order stands");
     assert_eq!(sim.unit(id).unwrap().target, Some(p(300, 0)), "SIM-22 keeps the order while it holds");
     // Two minutes (30 Hz) after the order with no progress the watch ends it.
     for _ in 0..3700 {
-        reports += blocked(&sim.step(&[]).events);
+        let events = sim.step(&[]).events;
+        reports += blocked(&events);
+        told += fell_short(&events);
     }
     assert_eq!(reports, 1, "no second report for the same order");
+    assert_eq!(told, 1, "the player hears of its end");
     assert_eq!(sim.unit(id).unwrap().target, None, "the stuck order ended");
     // A new order starts afresh.
     sim.step(&[mv(0, 2, &[id], p(-300, 300), false)]);

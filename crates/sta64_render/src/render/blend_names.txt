@@ -1,6 +1,6 @@
-# Distinct SOD mesh-group blend names (lowercased) from `blend_survey` over the
-# Fleet Operations and Dominion War installs, plus names from TODO.md that those
-# installs lack (wwarpcoreol, xore, wtractor, zferengi). Unnamed ("") is also covered.
+# The texture-material names the original engine builds in (lower case): the ones installed models use, then the
+# rest. A model file cannot define a name of its own. `lambert`, `phong` and `phon` are exporter names that installed
+# models carry; the engine draws them solid, as any name it does not know. Unnamed ("") is also covered.
 default
 opaque
 additive
@@ -9,13 +9,17 @@ translucent
 alphathreshold
 atmosphere
 wormhole
+default_persp
+nofilter
+self_illuminating
+wireframe
+add_nomipf
+cloaked
+alpha_nof
+interface
+bink
+font
+fog
 lambert
 phong
 phon
-whobber
-wtranscoil
-xcritical05
-wwarpcoreol
-xore
-wtractor
-zferengi

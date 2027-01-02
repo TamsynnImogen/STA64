@@ -44,7 +44,11 @@ pub fn half(src: &Rgba) -> Rgba {
 /// length. A plain box filter shortens the vectors where slopes differ, which darkens the relief with
 /// distance; the mean length keeps unit vectors unit and leaves a texel that holds no direction alone.
 pub fn generate_normal_mips(base: &Rgba) -> Vec<Rgba> {
-    let mut levels = vec![base.clone()];
+    complete_normal_mips(vec![base.clone()])
+}
+
+/// Complete a partial chain of normal maps as [`generate_normal_mips`] does, from its last level down to 1x1.
+pub fn complete_normal_mips(mut levels: Vec<Rgba>) -> Vec<Rgba> {
     while let Some(last) = levels.last() {
         if last.width == 1 && last.height == 1 {
             break;
@@ -78,6 +82,22 @@ fn half_normals(src: &Rgba) -> Rgba {
         }
     }
     out
+}
+
+/// `src` at `width` x `height`: itself when it has that size, else each texel taken from the nearest place in it.
+pub fn stretch(src: Rgba, width: u32, height: u32) -> Rgba {
+    if (src.width, src.height) == (width, height) {
+        return src;
+    }
+    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height as u64 {
+        let sy = (y * src.height as u64 / height as u64) as usize;
+        for x in 0..width as u64 {
+            let at = (sy * src.width as usize + (x * src.width as u64 / width as u64) as usize) * 4;
+            pixels.extend_from_slice(&src.pixels[at..at + 4]);
+        }
+    }
+    Rgba { width, height, has_alpha: src.has_alpha, pixels }
 }
 
 /// Complete a partial chain (e.g. hand-authored levels that stop early) by

@@ -16,24 +16,31 @@
 //! **Group.** The panel is one art group, sized by what is drawn (the pieces, the black area, the text and OK
 //! rectangles), not by the panel area's width and height. On a window whose aspect is not the cfg canvas's it keeps
 //! its aspect and moves as a whole, centred with the HUD's sheet ([`HudFit::Centred`], ADR 0008 H1/H2), or fills the
-//! window with the sheet when the player chose [`HudFit::Stretched`]. INTERIM: a group that reaches past the sheet's
-//! canvas (Roots' art on its narrower sheets) is clipped to the canvas; what the original shows there is **not
-//! measured** (bench, TODO).
+//! window with the sheet when the player chose [`HudFit::Stretched`]. A group that reaches past the sheet's canvas
+//! (Roots' art on its narrower sheets) is moved and, if need be, made smaller until all of it is on the canvas. The
+//! original lets it run off the screen, OK button included (seen in one frame): a deliberate difference.
 //!
 //! **Black area.** A cfg that carries `objectivesBlackArea` has a black rectangle under the pieces
 //! (Armada I's frame leaves its window to it); its opacity is **not measured** (drawn opaque, interim).
 //!
 //! **Fallback.** Without the cfg's pieces, a sprite or a texture, the panel keeps STA64's own look and the reason
-//! is logged once; its box is the pieces' extent (else the panel area) at the panel's corner, clamped to the canvas.
+//! is logged once; its box is the pieces' extent (else the panel area) at the panel's corner, fitted into the canvas.
 //!
 //! **Objective list (Armada II family).** A mark column at a fixed offset from the panel's left edge and a text
 //! column after the wider of the two marks plus a fixed gap, both ending at the objectives heading's right edge;
 //! entries step by their laid-out text height plus half the default font's height; a completed objective's text
-//! takes a fixed colour, its mark stays white; there is no failed state. Read from the executable, static.
+//! takes a fixed colour, its mark stays white; there is no failed state. Read from the executable, static. The notes
+//! after the list stand one more half line below it. Measured in Roots at three window sizes. The offsets
+//! of both columns count in the engine's 1600 wide text space, not in the sheet's units ([`LIST_SPACE`]).
 //!
-//! **Not measured here (interim, TODO).** Roots' own font rule (#1825); where Armada I's single text area starts
-//! (its text is set inside the black area); what the original does with text longer than its rectangle; that the
-//! stock window pauses the game and owns the mouse while it shows (Armada II: seen on the bench).
+//! **Long text (Armada II family).** Text is wrapped to its rectangle's width and runs on below it: nothing clips or
+//! scrolls it. Read from the executable, static.
+//!
+//! **While it shows** the window holds a match that is not networked and takes the pointer and the keys
+//! ([`crate::shared::run::MissionWindow`]; Armada II: seen on the bench).
+//!
+//! **Not measured here (interim, TODO).** Where Armada I's single text area starts (its text is set inside the black
+//! area) and what it does with text longer than its rectangle (clipped here).
 
 use std::sync::Arc;
 
@@ -109,10 +116,12 @@ impl ObjectivesArt {
         &mut self,
         gui: Option<&sta_content::GuiLayout>,
         vfs: Option<&sta_vfs::Vfs>,
+        race: Option<&str>,
         images: &mut Assets<Image>,
     ) -> Option<Arc<Art>> {
         if let Some(g) = gui {
-            let sig = signature(g);
+            // The race's table is part of what was read: another race reads again.
+            let sig = format!("{} {race:?}", signature(g));
             if self.sig.as_deref() != Some(&sig) {
                 self.sig = Some(sig);
                 self.loaded = None;
@@ -120,7 +129,7 @@ impl ObjectivesArt {
         }
         if self.loaded.is_none() {
             let result = match (gui, vfs) {
-                (Some(g), Some(v)) => load_art(g, v, images, &mut self.cache),
+                (Some(g), Some(v)) => load_art(g, v, race, images, &mut self.cache),
                 _ => Err(ArtError { transient: true, why: "no install or gui cfg yet".to_owned() }),
             };
             match result {
@@ -149,20 +158,22 @@ fn signature(gui: &sta_content::GuiLayout) -> String {
 }
 
 /// Every `objectivesBackgroundPanel_<n>` piece of the cfg cropped from its sprite `objectives_panel.<n>`
-/// (the name the cfg's `objectivesBackgroundPanel` gives) in `gui_global.spr`.
-pub(crate) fn load_art(gui: &sta_content::GuiLayout, vfs: &sta_vfs::Vfs, images: &mut Assets<Image>, cache: &mut GuiSprites) -> Result<Art, ArtError> {
+/// (the name the cfg's `objectivesBackgroundPanel` gives) in the interface's list: the table `race` (the local
+/// race's, a path in the mount) first, then `gui_global.spr`. Each piece takes its alpha as its material does in the
+/// mounted game ([`gui_sprites::interface_alpha`]).
+pub(crate) fn load_art(gui: &sta_content::GuiLayout, vfs: &sta_vfs::Vfs, race: Option<&str>, images: &mut Assets<Image>, cache: &mut GuiSprites) -> Result<Art, ArtError> {
     let canvas = canvas_of(Some(gui));
     let stock = StockLayout::new(gui, Vec2::new(canvas.0, canvas.1));
     let pieces = stock.pieces("objectivesBackgroundPanel");
     if pieces.is_empty() {
         return Err(ArtError::data("the gui cfg has no `objectivesBackgroundPanel` pieces"));
     }
-    let table = gui_sprites::read_table(vfs, "sprites/gui_global.spr");
+    let table = gui_sprites::InterfaceTables::read(vfs, race);
     let mut out = Vec::new();
     for piece in pieces {
         let name = format!("{}.{}", piece.name, piece.frame);
         let sprite = table.sprite(&name).ok_or_else(|| ArtError::data(format!("sprite `{name}` is not in gui_global.spr")))?;
-        let (handle, size) = gui_sprites::page(sprite, GuiImageSampling::Nearest, vfs, cache, images, CompressedImageFormats::empty())
+        let (handle, size) = gui_sprites::interface_page(sprite, GuiImageSampling::Nearest, vfs, cache, images, CompressedImageFormats::empty())
             .ok_or_else(|| ArtError::data(format!("texture of `{name}` is missing")))?;
         let crop = gui_sprites::crop(sprite, size).ok_or_else(|| ArtError::data(format!("sprite `{name}` has no usable rectangle")))?;
         out.push(ArtPiece { frame: piece.frame, rect: [piece.rect.x, piece.rect.y, piece.rect.w, piece.rect.h], image: handle, crop });
@@ -199,17 +210,18 @@ pub(crate) fn extent(rects: impl IntoIterator<Item = [f32; 4]>) -> Option<[f32; 
     out
 }
 
-/// The panel's group on the canvas (`x y w h`, canvas units): `drawn` (panel-relative) at the panel area's top
-/// left, clipped to the canvas (INTERIM: the original's look past the sheet's edge is not measured). A group with
-/// nothing left after the clip keeps the panel area's corner and a size of one unit.
-pub(crate) fn group_on_canvas(canvas: (f32, f32), area: [f32; 4], drawn: [f32; 4]) -> [f32; 4] {
-    let (x0, y0) = ((area[0] + drawn[0]).max(0.0), (area[1] + drawn[1]).max(0.0));
-    let (x1, y1) = ((area[0] + drawn[0] + drawn[2]).min(canvas.0), (area[1] + drawn[1] + drawn[3]).min(canvas.1));
-    if x1 > x0 && y1 > y0 { [x0, y0, x1 - x0, y1 - y0] } else { [area[0], area[1], 1.0, 1.0] }
+/// The panel's group on the canvas (`x y w h`, canvas units) and its scale: `drawn` (panel-relative, with a size) at
+/// the panel area's top left. A group larger than the canvas is made smaller about its centre until it fits, and one
+/// that reaches past an edge is moved back in, so the OK button can always be reached (STA64's own rule; the
+/// original draws past the edge).
+pub(crate) fn group_on_canvas(canvas: (f32, f32), area: [f32; 4], drawn: [f32; 4]) -> ([f32; 4], f32) {
+    let scale = (canvas.0 / drawn[2]).min(canvas.1 / drawn[3]).min(1.0);
+    let place = |corner: f32, size: f32, room: f32| (corner + size * (1.0 - scale) / 2.0).min(room - size * scale).max(0.0);
+    ([place(area[0] + drawn[0], drawn[2], canvas.0), place(area[1] + drawn[1], drawn[3], canvas.1), drawn[2] * scale, drawn[3] * scale], scale)
 }
 
 /// The plain box drawn when the art cannot be had, panel-relative: the cfg's pieces' extent, else the panel area's
-/// size, at the panel's corner. The caller clamps it to the canvas ([`group_on_canvas`]). STA64's own rule (QoL):
+/// size, at the panel's corner. The caller fits it into the canvas ([`group_on_canvas`]). STA64's own rule (QoL):
 /// the original has no such box.
 pub(crate) fn fallback_extent(gui: Option<&sta_content::GuiLayout>) -> [f32; 4] {
     let area = panel_area(gui);
@@ -220,10 +232,13 @@ pub(crate) fn fallback_extent(gui: Option<&sta_content::GuiLayout>) -> [f32; 4] 
     pieces.and_then(extent).unwrap_or([0.0, 0.0, area[2], area[3]])
 }
 
-/// The mark column's left edge, in canvas units from the panel's left edge (Armada II family). Read from the
-/// executable, static.
+/// The width the list's two offsets are counted in, whatever the sheet's own canvas is: the engine's text space
+/// (`stock_font::STOCK_SPACE`). Measured in Roots on a sheet of this width and on a wider one.
+pub(crate) const LIST_SPACE: f32 = crate::render::stock_font::STOCK_SPACE.x;
+/// The mark column's left edge, in units of [`LIST_SPACE`] from the panel's left edge (Armada II family). Read from
+/// the executable, static.
 pub(crate) const LIST_MARK_X: f32 = 15.0;
-/// The text column's left edge is the wider mark's width plus this, in canvas units from the panel's left edge
+/// The text column's left edge is the wider mark's width plus this, in units of [`LIST_SPACE`] from the panel's left edge
 /// (Armada II family). Read from the executable, static.
 pub(crate) const LIST_TEXT_AFTER_MARK: f32 = 21.0;
 /// Entries step by their laid-out text height plus this many default-font heights (Armada II family). Read from
@@ -318,7 +333,8 @@ objectivesHeaderInformationArea = 20 200 600 30
 objectivesOkayButtonArea = 450 250 120 30
 ";
 
-    pub(crate) const SPR: &[u8] = b"objectives_panel.0 tile 0 0 1 1\nobjectives_panel.1 tile 1 0 1 1\n";
+    /// Under a blended material, so that the picture's alpha counts in every game.
+    pub(crate) const SPR: &[u8] = b"@tmaterial=alpha\nobjectives_panel.0 tile 0 0 1 1\nobjectives_panel.1 tile 1 0 1 1\n";
 
     pub(crate) fn gui(text: &str) -> sta_content::GuiLayout {
         let (cfg, warnings) = sta_content::GuiCfg::parse("synthetic.cfg", text);
@@ -418,12 +434,58 @@ mod tests {
 
     use super::fixtures::*;
 
+    /// A 2x1 picture of 32 bits with the alphas 100 and 128.
+    fn faint() -> Vec<u8> {
+        let mut bytes = tga();
+        (bytes[21], bytes[25]) = (100, 128);
+        bytes
+    }
+
+    /// The panel's pieces take their alpha as their material does in the mounted game: cut at half in Armada I's
+    /// `interface`, solid under `default`, blended elsewhere.
+    #[test]
+    fn the_pieces_follow_their_material_in_the_mounted_game() {
+        for (profile, material, alphas) in [
+            ("sta1-classic", "interface", (0, 255)), ("sta1-classic", "default", (255, 255)),
+            ("sta2-classic", "interface", (100, 128)), ("sta2-classic", "default", (255, 255)),
+            ("fo4", "interface", (100, 128)), ("native", "default", (100, 128)),
+        ] {
+            let manifest = format!("[mod]\nid = \"art\"\nname = \"Art\"\nversion = \"1.0.0\"\nprofile = \"{profile}\"\n");
+            let table = String::from_utf8_lossy(SPR).replace("=alpha", &format!("={material}"));
+            let (vfs, _t) = mount(&[("manifest.toml", manifest.into_bytes()), ("sprites/gui_global.spr", table.into_bytes()), ("textures/rgb/tile.tga", faint())]);
+            assert_eq!(sta_content::Profile::detect(&vfs), sta_content::Profile::from_name(profile).unwrap());
+            let mut images = Assets::<Image>::default();
+            let mut cache = crate::render::gui_sprites::GuiSprites::default();
+            let art = load_art(&gui(CFG), &vfs, None, &mut images, &mut cache).expect("art");
+            let data = images.get(&art.pieces[0].image).unwrap().data.as_ref().unwrap().clone();
+            assert_eq!((data[3], data[7]), alphas, "{profile}, {material}");
+        }
+    }
+
+    /// The race's table defines a piece before the common one; a piece it does not define is the common one.
+    #[test]
+    fn the_races_table_defines_a_piece_before_the_common_one() {
+        let (vfs, _t) = mount(&[
+            ("sprites/gui_global.spr", SPR.to_vec()), ("sprites/gui_race.spr", b"objectives_panel.1 own 0 0 1 1\n".to_vec()),
+            ("textures/rgb/tile.tga", tga()), ("textures/rgb/own.tga", faint()),
+        ]);
+        let mut images = Assets::<Image>::default();
+        let mut art = ObjectivesArt::default();
+        let with_race = art.get(Some(&gui(CFG)), Some(&vfs), Some("sprites/gui_race.spr"), &mut images).expect("loads");
+        assert_ne!(with_race.pieces[0].image, with_race.pieces[1].image, "piece 1 is the race's picture");
+        assert_eq!(with_race.pieces[1].crop, Rect::new(0.0, 0.0, 1.0, 1.0));
+        let common = art.get(Some(&gui(CFG)), Some(&vfs), None, &mut images).expect("another race reads again");
+        assert!(!Arc::ptr_eq(&with_race, &common));
+        assert_eq!(common.pieces[0].image, common.pieces[1].image, "both pieces from the common table's page");
+        assert_eq!(common.pieces[1].crop, Rect::new(1.0, 0.0, 2.0, 1.0));
+    }
+
     #[test]
     fn the_art_is_the_cfg_pieces_cropped_from_the_table_and_keeps_the_texture_alpha() {
         let (vfs, _t) = art_install();
         let mut images = Assets::<Image>::default();
         let mut cache = crate::render::gui_sprites::GuiSprites::default();
-        let art = load_art(&gui(CFG), &vfs, &mut images, &mut cache).expect("art");
+        let art = load_art(&gui(CFG), &vfs, None, &mut images, &mut cache).expect("art");
         assert_eq!(art.pieces.iter().map(|p| p.frame).collect::<Vec<_>>(), [0, 1]);
         assert_eq!(art.pieces[1].rect, [200.0, 0.0, 200.0, 300.0]);
         assert_eq!(art.black, Some([20.0, 60.0, 360.0, 180.0]));
@@ -431,7 +493,7 @@ mod tests {
         assert_eq!((data[3], data[7]), (128, 255), "no colour key: the texture's own alpha");
         // A cfg without the black area has none.
         let plain = gui(&CFG.replace("objectivesBlackArea = 20 60 360 180\n", ""));
-        assert_eq!(load_art(&plain, &vfs, &mut images, &mut cache).unwrap().black, None);
+        assert_eq!(load_art(&plain, &vfs, None, &mut images, &mut cache).unwrap().black, None);
     }
 
     #[test]
@@ -439,12 +501,12 @@ mod tests {
         let mut images = Assets::<Image>::default();
         let mut cache = crate::render::gui_sprites::GuiSprites::default();
         let (no_table, _t1) = mount(&[]);
-        let why = load_art(&gui(CFG), &no_table, &mut images, &mut cache).unwrap_err().why;
+        let why = load_art(&gui(CFG), &no_table, None, &mut images, &mut cache).unwrap_err().why;
         assert!(why.contains("objectives_panel.0"), "{why}");
         let (no_texture, _t2) = mount(&[("sprites/gui_global.spr", SPR.to_vec())]);
-        assert!(load_art(&gui(CFG), &no_texture, &mut images, &mut cache).unwrap_err().why.contains("texture"));
+        assert!(load_art(&gui(CFG), &no_texture, None, &mut images, &mut cache).unwrap_err().why.contains("texture"));
         let (vfs, _t3) = art_install();
-        let why = load_art(&gui("screenWidth = 800\nscreenHeight = 600\n"), &vfs, &mut images, &mut cache).unwrap_err().why;
+        let why = load_art(&gui("screenWidth = 800\nscreenHeight = 600\n"), &vfs, None, &mut images, &mut cache).unwrap_err().why;
         assert!(why.contains("no `objectivesBackgroundPanel` pieces"), "{why}");
     }
 
@@ -455,18 +517,20 @@ mod tests {
         let (vfs, _t) = art_install();
         let mut images = Assets::<Image>::default();
         let mut cache = crate::render::gui_sprites::GuiSprites::default();
-        let art = load_art(&gui(CFG_OVERSIZE), &vfs, &mut images, &mut cache).expect("art past the panel area");
+        let art = load_art(&gui(CFG_OVERSIZE), &vfs, None, &mut images, &mut cache).expect("art past the panel area");
         assert_eq!(art.pieces.iter().map(|p| (p.frame, p.rect)).collect::<Vec<_>>(), [(0, [0.0, 0.0, 400.0, 300.0]), (1, [350.0, 0.0, 400.0, 300.0])]);
     }
 
     #[test]
-    fn the_group_is_what_is_drawn_at_the_panel_corner_clipped_to_the_canvas() {
+    fn the_group_is_what_is_drawn_at_the_panel_corner_fitted_into_the_canvas() {
         assert_eq!(extent([[0.0, 0.0, 400.0, 300.0], [350.0, 0.0, 400.0, 300.0], [450.0, 250.0, 120.0, 30.0], [5.0, 5.0, 0.0, 0.0]]), Some([0.0, 0.0, 750.0, 300.0]));
         assert_eq!(extent([[1.0, 1.0, 0.0, 9.0]]), None);
-        // At the corner (100, 50) the art reaches 850 on an 800-wide canvas: clipped at the canvas edge.
-        assert_eq!(group_on_canvas((800.0, 600.0), [100.0, 50.0, 400.0, 500.0], [0.0, 0.0, 750.0, 300.0]), [100.0, 50.0, 700.0, 300.0]);
+        // At the corner (100, 50) the art reaches 850 on an 800-wide canvas: moved in, at its own size.
+        assert_eq!(group_on_canvas((800.0, 600.0), [100.0, 50.0, 400.0, 500.0], [0.0, 0.0, 750.0, 300.0]), ([50.0, 50.0, 750.0, 300.0], 1.0));
+        // Wider than the canvas: made smaller about its centre, then moved in.
+        assert_eq!(group_on_canvas((800.0, 600.0), [100.0, 50.0, 400.0, 500.0], [0.0, 0.0, 1600.0, 300.0]), ([0.0, 125.0, 800.0, 150.0], 0.5));
         // Inside the canvas nothing changes; the panel area's own size plays no part.
-        assert_eq!(group_on_canvas((800.0, 600.0), [100.0, 50.0, 10.0, 10.0], [0.0, 0.0, 400.0, 300.0]), [100.0, 50.0, 400.0, 300.0]);
+        assert_eq!(group_on_canvas((800.0, 600.0), [100.0, 50.0, 10.0, 10.0], [0.0, 0.0, 400.0, 300.0]), ([100.0, 50.0, 400.0, 300.0], 1.0));
     }
 
     /// The plain box (no art) is the pieces' extent, not a panel area taller than the canvas.
@@ -475,7 +539,8 @@ mod tests {
         assert_eq!(fallback_extent(Some(&gui(CFG_OVERSIZE))), [0.0, 0.0, 750.0, 300.0]);
         let no_pieces = gui("screenWidth = 800\nscreenHeight = 600\nobjectivesPanelArea = 10 20 300 900\n");
         assert_eq!(fallback_extent(Some(&no_pieces)), [0.0, 0.0, 300.0, 900.0]);
-        assert_eq!(group_on_canvas((800.0, 600.0), panel_area(Some(&no_pieces)), fallback_extent(Some(&no_pieces))), [10.0, 20.0, 300.0, 580.0]);
+        let (group, _) = group_on_canvas((800.0, 600.0), panel_area(Some(&no_pieces)), fallback_extent(Some(&no_pieces)));
+        assert!(group[1] == 0.0 && (group[3] - 600.0).abs() < 0.01, "as high as the canvas: {group:?}");
     }
 
     #[test]
@@ -483,16 +548,16 @@ mod tests {
         let (vfs, _t) = art_install();
         let mut images = Assets::<Image>::default();
         let mut art = ObjectivesArt::default();
-        assert!(art.get(None, Some(&vfs), &mut images).is_none() && art.generation == 0, "no cfg yet: nothing remembered");
-        assert!(art.get(Some(&gui(CFG)), None, &mut images).is_none() && art.generation == 0);
-        let first = art.get(Some(&gui(CFG)), Some(&vfs), &mut images).expect("loads");
+        assert!(art.get(None, Some(&vfs), None, &mut images).is_none() && art.generation == 0, "no cfg yet: nothing remembered");
+        assert!(art.get(Some(&gui(CFG)), None, None, &mut images).is_none() && art.generation == 0);
+        let first = art.get(Some(&gui(CFG)), Some(&vfs), None, &mut images).expect("loads");
         assert_eq!(art.generation, 1);
-        assert!(Arc::ptr_eq(&first, &art.get(Some(&gui(CFG)), Some(&vfs), &mut images).unwrap()), "the same cfg is not read again");
+        assert!(Arc::ptr_eq(&first, &art.get(Some(&gui(CFG)), Some(&vfs), None, &mut images).unwrap()), "the same cfg is not read again");
         // A cfg the data cannot satisfy is kept as a failure (one log line), and a good one replaces it.
         let missing = CFG.replace("objectives_panel", "no_such_panel");
-        assert!(art.get(Some(&gui(&missing)), Some(&vfs), &mut images).is_none());
+        assert!(art.get(Some(&gui(&missing)), Some(&vfs), None, &mut images).is_none());
         let after_failure = art.generation;
-        assert!(art.get(Some(&gui(&missing)), Some(&vfs), &mut images).is_none() && art.generation == after_failure);
-        assert!(art.get(Some(&gui(CFG)), Some(&vfs), &mut images).is_some());
+        assert!(art.get(Some(&gui(&missing)), Some(&vfs), None, &mut images).is_none() && art.generation == after_failure);
+        assert!(art.get(Some(&gui(CFG)), Some(&vfs), None, &mut images).is_some());
     }
 }

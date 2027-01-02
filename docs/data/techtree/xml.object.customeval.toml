@@ -1,0 +1,5 @@
+file = ".xml"
+entry = "xml.object.customEval"
+status = "partial"
+note = "An expression over requirement numbers, `and` and `or` from left to right (sta_content techtree/custom_eval.rs). From the modding guide and installed trees; the reader of the games was not compared."
+ignored = ["A1", "A2", "FO3"]

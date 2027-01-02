@@ -1,27 +1,23 @@
 # Backward compatibility gaps (Armada I, Armada II, Fleet Operations): Fixed-name and per-format files
 
 ODF:
-- [ ] `[A1 A2]` Find out whether Armada I and II read `light.odf` and for what; STA64 never opens it.
 
 CFG:
 - [ ] `[A1]` Armada I `logfile.cfg` (log output switches): record it as ignored on purpose, or say what it changes.
-- [ ] `[FO]` Decide per file whether Fleet Operations reads the default-race, misc-interface, observer and map-editor gui cfgs, and load those it does.
 - [x] HUD button sounds (Sta2Classic, Fo3, FleetOps4, Fo4): done in #2230: the local player's race ODF `clickSound` / `rolloverSound` (absent: the race's `name` with a fixed click or rollover suffix) set the in-game button sounds at match start; the header's button sample no longer clicks the HUD once a race is set (crates/sta64/src/audio/ui.rs).
-- [ ] `[A1 A2]` Add a typed point-pair reader to the gui cfg parser; only the communication indicator (`commIndicatorAnchor`) needs it, so do it with that item in `compat-cfg-keys.md`.
 
 SPR (syntax is covered: every directive, material, track kind, interpolation, row flag and emitter parameter in the three installs has a name in source):
 - [x] `[A1 A2 FO]` an unknown emitter type silently becomes `spray`; warn instead. (done: a2fmt/src/spr.rs:744)
 - [ ] `[A1]` `@tmaterial=wormhole`, `[A1 A2]` `alphathreshold`: named; check they are drawn, not only parsed.
 - [ ] `gui_credits.spr` is read by nothing (the Credits menu button is disabled): build the credits screen or record the sheet as unused.
-- [ ] Draw @snap_to_pixel and @chromakey sprites as the originals do (`crates/a2fmt/src/spr.rs` only parses them), and compare sprite animation timing and emitter motion on the bench.
+- [ ] Compare sprite animation timing and emitter motion on the bench (`@snap_to_pixel` is drawn for the bars over ships; `@chromakey` not being applied is an accepted difference, `docs/DIFFERENCES.md`).
 
 AIP:
-- [ ] `docs/data/aip.md` marks 3 of the 77 variables stock files set as read: mark as read the names `compat-aip-names.md` lists for Armada I and Armada II, each with the games that read it, and the rest as not read. (build-ready: No per-game rule needed beyond the read lists already established (executable, static); docs-only change)
 - [ ] `[A1]` `UNIT_CONSTRUCTION_PROGRAM` rows and the `aipdef.h` constants (`NUMBER_TO_HAVE`, `NUMBER_TO_BUILD`, `RATIO_TO_BUILD`, `RATIO_TO_HAVE`; placement `CENTER_OF_BASE`, `PERIMETER`, `OUTSIDE_OF_BASE`, `NEAR_ENEMY_BASE`, `NEAR_ENEMY_TROOPS`) have no effect in Armada I: the executable has no reader for these names and no stock plan file uses them (the header that declares them is a design leftover; the plan files include a different header that does not). STA64 ignores them; document them as no effect. (build-ready: A1 (executable, static; read from data): none of the names is a string in the executable; no stock AIP references them; the AIP directory's own header declares only the build-list structures. A2, FO 3.x, FO 4, Roots: not concerned (names absent))
 - [x] `[A1]` Skirmish startup loads `newdefault.aip` followed by `<race>_build_list.aip`, in the build posture set by the constructor.
 - [ ] `[A1]` Armada I skirmish: let a computer player of medium or hard difficulty change its plan as the match goes (never in missions). At intervals each team's strength is the sum of its craft's maximum health; at or above a fixed upper share of the average the seat turns offensive, at or below a fixed lower share defensive, in between normal. Only a change of posture loads files: the fallback first (`default_offensive.aip`, `default_defensive.aip` or `newdefault.aip`), then the race's file (`<race>_offensive_list.aip`, `<race>_defensive_list.aip` or `<race>_build_list.aip`), if it has one (read from the executable, static).
 - [ ] `[A1 A2]` Armada I computer player: read the strategic map settings from the install's config instead of the constants in `a1_goals.rs`.
-- [ ] `[A1]` Computer players: honour the `MAX_EVAL_*` limits, `min_perimeter_force`, `max_perimeter_force`, `patrol_one_in_n` and `threat_proximity_modifier` (Armada I), and `MAX_SCOUTING` and `recycle_units` (Armada II).
+- [ ] `[A1]` Computer players: honour the `MAX_EVAL_*` limits, `min_perimeter_force`, `max_perimeter_force`, `patrol_one_in_n` and `threat_proximity_modifier`; which of them Armada I's planner uses, and how, is not read. (The Armada II family keeps the `MAX_EVAL_*` and `MAX_EXEC_*` limits; its engines never look for `MAX_SCOUTING`, `recycle_units`, the perimeter forces or `threat_proximity_modifier`: read from the executable, static.)
 
 TT (line forms are covered: `<odf> 0`, `<odf> N <prereq>...`, `-1`, `-2`, `#include`, names without `.odf`):
 - [?] Text techtree groups (bench): on Fleet Operations 4, check mounted text-tree overrides and the original's withholding order for repeated positive groups; then decide whether to extend the rule to the other Fleet Operations profiles. (settled: The item asks for verification on the running game before the rule is extended. A static answer does not tick it; read from the executable, static)

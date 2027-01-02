@@ -430,6 +430,8 @@ pub type OdfLookup<'a> = dyn FnMut(&str) -> Option<Arc<sta_odf::Odf>> + 'a;
 pub struct Counts {
     /// Became a [`MapObject`].
     pub objects: usize,
+    /// [`MapObject`]s the resource markers make beside their moons: not objects of the BZN, so not in the total.
+    pub companions: usize,
     /// Became a [`Region`].
     pub regions: usize,
     /// Became a [`SceneryPlanet`].
@@ -454,6 +456,9 @@ pub struct Conversion {
     pub map: MapDef,
     pub warnings: Vec<Warning>,
     pub counts: Counts,
+    /// For each object of the file, the entry of [`MapDef::objects`] it became, if it became one.
+    /// The conversion may move an object (an orbital station), so its place does not find it again.
+    pub placed: Vec<Option<usize>>,
 }
 
 fn fx(v: f32) -> Fixed {
@@ -760,7 +765,7 @@ impl MapDef {
                 _ => skip("not a unit definition; not placed", &mut counts.skipped),
             }
         }
-        counts.objects += companions.len();
+        counts.companions = companions.len();
         map.objects.append(&mut companions);
         for ((odf, why), n) in notes {
             warnings.push(Warning::new(&odf, format!("{}: {n} object(s): {why}", map.name)));
@@ -787,7 +792,7 @@ impl MapDef {
         if multiplayer && map.starts.len() < m.start_count.max(0) as usize {
             warnings.push(Warning::new(&map.name, format!("{} start location(s) announced, {} found", m.start_count, map.starts.len())));
         }
-        Conversion { map, warnings, counts }
+        Conversion { map, warnings, counts, placed }
     }
 
     pub fn assault_start(&self, slot: u8) -> Option<&AssaultStart> {
@@ -1367,7 +1372,7 @@ mod tests {
         let m = &c.map;
         assert_eq!((m.name.as_str(), m.label.as_deref(), m.mission.as_deref()), ("Sample", Some("A Sample"), Some("sample.lua")));
         assert_eq!(m.bounds.1, Vec3 { x: Fixed::from_int(10000), y: Fixed::from_int(500), z: Fixed::from_int(10000) });
-        assert_eq!(c.counts, Counts { objects: 2, regions: 2, planets: 1, lights: 1, props: 1, skipped: 2 });
+        assert_eq!(c.counts, Counts { objects: 2, companions: 0, regions: 2, planets: 1, lights: 1, props: 1, skipped: 2 });
         assert_eq!(c.counts.total(), 9);
         // Objects in map order; team 2 is seat 1; team 0 is neutral.
         assert_eq!(m.objects.iter().map(|o| (o.odf.as_str(), o.owner, o.label.as_deref())).collect::<Vec<_>>(), [("fx_moon", None, Some("moon")), ("fx_station", Some(1), None)]);

@@ -24,8 +24,10 @@
 //! energy pool, with nothing to shoot as well (measured on stock A2 and
 //! Roots), and switches itself off when the pool reaches 0. Recharge keeps
 //! running alongside (`specials.rs`).
-//! - Stock rate model: every eligible shot in range is taken, `shotDelay` is
-//!   ignored (measured).
+//! - Stock rate model: every shot in range that is aimed at the unit or an ally
+//!   is taken, on the tick the pool empties too; `shotDelay` is ignored (measured
+//!   on stock Armada II; Armada I: read from the executable, static). Native
+//!   follows (ours).
 //! - `Features::pd_debt_timer` (Roots; measured, creation of the rule also read
 //!   from the engine's code): one timer per weapon instance, in ticks. It falls
 //!   by one per tick while the weapon is on, is never clamped at 0, is not
@@ -33,12 +35,12 @@
 //!   `shotDelay` x (1 + U[0, 0.05]) from the sim's RNG. Switching on needs
 //!   energy >= `specialEnergyCost`. Stock also checks the full authored cost
 //!   (read from the stock and Roots executables, static).
-//! - The ordnance-defence class of Fleet Operations 4 and Roots, a class of its own beside the laser the
-//!   debt timer was measured on, scans allied targets' incoming
+//! - The ordnance-defence class of the Fleet Operations hooks (3.x, 4 and Roots), a class of its own beside the
+//!   laser the debt timer was measured on, scans allied targets' incoming
 //!   projectiles, applies the ordnance-name `validTargets` and `hitChance`
 //!   lookups, and skips beneficial shots and shots it already missed. Under
 //!   Roots it takes the artillery rounds of other sides too, wherever they are aimed, and
-//!   a timer holds it for `shotDelay` after each attempt; Evolution's has neither. The
+//!   a timer holds it for `shotDelay` after each attempt; the 3.x and Evolution classes, alike, have neither. The
 //!   eligibility and scan rules were read statically. Shot ID order stands in
 //!   for native grid order. The Jan_B variant keeps its existing cooldown.
 //! - A unit whose weapons are muted (`WEAPONS_OFF`) neither drains nor fires,
@@ -65,7 +67,7 @@
 use sta_content::{ContentDb, WeaponKind};
 use sta_core::{EntityId, Fixed, TICK_HZ};
 
-use super::rules::{OrdnanceDefence, point_defence_covers_allies};
+use super::rules::OrdnanceDefence;
 use super::weapons::{CannonProgress, Shot, draw, flat};
 use crate::Rng;
 use crate::event::{SimEvent, Target};
@@ -362,13 +364,20 @@ impl Pd {
                     continue;
                 }
                 let feats = db.weapon_features(w);
-                let a1 = w.a1_special.is_some_and(|s| s.kind == sta_content::A1SpecialKind::PointDefense);
-                if !feats.point_defense_cycles && !a1 {
+                // The loader's mark names the laser class (Armada II family: with `special = 1`). It says that the weapon
+                // runs on energy, not whose rules it follows.
+                let laser = w.a1_special.is_some_and(|s| s.kind == sta_content::A1SpecialKind::PointDefense);
+                if !feats.point_defense_cycles && !laser {
                     continue;
                 }
                 let cycle = w.cannon_cycle.as_ref().filter(|def| def.repeat_at < def.delays.len())
                     .map(|def| Cycle { tick, key: (u.id, i as u8), def, progress: &mut *progress });
                 let arc = super::weapons::ArcGate::for_mount(db, w, None);
+                // Armada I takes a shot only where one of the weapon's nodes reaches it; with none it drains
+                // energy and shoots nothing (`fire_node`).
+                let nodes_reach = super::fire_node::nodes_ask_the_reach(db, def);
+                let node_at = |at| if nodes_reach { super::fire_node::choose_for_point(db, def, i, u, at, w.range).and_then(super::fire_node::Muzzle::index) } else { None };
+                let reaches = |at| if nodes_reach { node_at(at).is_some() } else { flat(u.pos, at).1 <= w.range && arc.allows(u, at) };
                 if w.ordnance_defence && feats.pd_energy && OrdnanceDefence::of(db.profile()) != OrdnanceDefence::AsPointDefence {
                     if let Some(mounts) = self.ready.get_mut(u.id) {
                         Self::fleet_ops_scan(&mut mounts[i], cycle, i as u8, w, u, db, units, teams, shots, specials, arc, (tick, bounds.map_or(sta_core::Vec3::ZERO, |(min, _)| min)),
@@ -376,10 +385,9 @@ impl Pd {
                     }
                     continue;
                 }
-                if feats.pd_energy || a1 {
+                if feats.pd_energy || laser {
                     self.energy_cycle(
-                        u.id, i, w, cycle, feats.pd_debt_timer || a1, point_defence_covers_allies(db.profile()),
-                        u, units, teams, shots, specials, arc, || ammunition.spend(u, def, w.ammunition_cost), rng, events,
+                        u.id, i, w, cycle, feats.pd_debt_timer, u, units, teams, shots, specials, Reach { at: &reaches, node: &node_at }, || ammunition.spend(u, def, w.ammunition_cost), rng, events,
                     );
                     continue;
                 }
@@ -397,7 +405,7 @@ impl Pd {
                         .get(s.shooter)
                         .is_some_and(|sh| teams.is_seat(sh.owner) && teams.confirmed_ally(sh.owner, u.owner));
                     let d = flat(u.pos, s.pos).1;
-                    if friendly || d > w.range || !arc.allows(u, s.pos) || best.is_some_and(|(bd, _)| d >= bd) {
+                    if friendly || !reaches(s.pos) || best.is_some_and(|(bd, _)| d >= bd) {
                         continue;
                     }
                     best = Some((d, k));
@@ -421,6 +429,7 @@ impl Pd {
                     hardpoint: i as u8,
                     target: Target::Point(s.pos),
                 });
+                events.extend(SimEvent::node_of_a_shot_at_a_point(u.id, w.key, i as u8, node_at(s.pos)));
             }
         }
     }
@@ -519,21 +528,18 @@ impl Pd {
         }
     }
 
-    /// Nearest hostile shot in range. The A2-family energy model covers confirmed allies.
+    /// Nearest hostile shot in range that is aimed at the unit or at a confirmed ally of it.
     fn nearest(
         u: &crate::world::Entity,
-        w: &sta_content::WeaponDef,
-        covers_allies: bool,
         units: &Entities,
         teams: crate::relations::Diplomacy<'_>,
         shots: &[Shot],
-        arc: super::weapons::ArcGate,
+        reaches: &dyn Fn(sta_core::Vec3) -> bool,
     ) -> Option<usize> {
-        let a1 = w.a1_special.is_some_and(|s| s.kind == sta_content::A1SpecialKind::PointDefense);
         let mut best: Option<(Fixed, usize)> = None;
         for (k, s) in shots.iter().enumerate() {
-            if !a1 && s.target != u.id && !(covers_allies
-                && units.get(s.target).is_some_and(|target| teams.confirmed_ally(u.owner, target.owner)))
+            if s.target != u.id
+                && !units.get(s.target).is_some_and(|target| teams.confirmed_ally(u.owner, target.owner))
             {
                 continue;
             }
@@ -541,7 +547,7 @@ impl Pd {
                 .get(s.shooter)
                 .is_some_and(|sh| teams.is_seat(sh.owner) && teams.confirmed_ally(sh.owner, u.owner));
             let d = flat(u.pos, s.pos).1;
-            if friendly || d > w.range || !arc.allows(u, s.pos) || best.is_some_and(|(bd, _)| d >= bd) {
+            if friendly || !reaches(s.pos) || best.is_some_and(|(bd, _)| d >= bd) {
                 continue;
             }
             best = Some((d, k));
@@ -558,13 +564,12 @@ impl Pd {
         w: &sta_content::WeaponDef,
         mut cycle: Option<Cycle<'_>>,
         debt: bool,
-        covers_allies: bool,
         u: &crate::world::Entity,
         units: &Entities,
         teams: crate::relations::Diplomacy<'_>,
         shots: &mut Vec<Shot>,
         specials: &mut Specials,
-        arc: super::weapons::ArcGate,
+        reach: Reach<'_>,
         mut spend: impl FnMut() -> bool,
         rng: &mut Rng,
         events: &mut Vec<SimEvent>,
@@ -581,14 +586,13 @@ impl Pd {
         } else if cycle.is_none() && debt {
             m.timer = m.timer - Fixed::ONE;
         }
-        let a1 = w.a1_special.is_some_and(|s| s.kind == sta_content::A1SpecialKind::PointDefense);
-        let fixed_reload = w.ordnance_defence || a1;
+        let fixed_reload = w.ordnance_defence;
         let shot_delay = Fixed::from_int(w.refire.min(i32::MAX as u64) as i32);
-        while (!a1 || !empty) && cycle.as_ref().map_or_else(
+        while cycle.as_ref().map_or_else(
             || !(debt || fixed_reload) || m.timer <= Fixed::ZERO,
             |c| c.tick >= m.ready,
         ) {
-            let Some(k) = Self::nearest(u, w, covers_allies, units, teams, shots, arc) else { break };
+            let Some(k) = Self::nearest(u, units, teams, shots, reach.at) else { break };
             if !spend() { break; }
             let s = shots.remove(k);
             if let Some(cycle) = &mut cycle {
@@ -605,12 +609,22 @@ impl Pd {
                 hardpoint: i as u8,
                 target: Target::Point(s.pos),
             });
+            events.extend(SimEvent::node_of_a_shot_at_a_point(id, w.key, i as u8, (reach.node)(s.pos)));
         }
         if empty {
             m.on = false;
             events.push(SimEvent::PointDefenceChanged { id, on: false });
         }
     }
+}
+
+/// What one point defence reaches from where its unit stands.
+#[derive(Clone, Copy)]
+struct Reach<'a> {
+    /// Whether it reaches a shot at that place.
+    at: &'a dyn Fn(sta_core::Vec3) -> bool,
+    /// The listed node it fires from at that place, where the nodes ask the reach.
+    node: &'a dyn Fn(sta_core::Vec3) -> Option<u16>,
 }
 
 /// The row or column of the search grid `offset` from the map's corner lies in: cells of 200 units, taken row by row,
@@ -628,7 +642,8 @@ fn drain_energy(id: EntityId, cost: Fixed, specials: &mut Specials) -> bool {
 #[cfg(test)]
 #[test]
 fn fleet_ops_pd_keeps_misses_and_ignores_beneficial_and_unlisted_shots() {
-    // Evolution's class takes every shot it may at once; Roots' waits `shotDelay` after the attempt it missed.
+    // The 3.x and Evolution class takes every shot it may at once; Roots' waits `shotDelay` after the attempt it missed.
+    fleet_ops_pd_scan(sta_content::Profile::Fo3, &[&[1, 2, 4], &[1, 2, 4]]);
     fleet_ops_pd_scan(sta_content::Profile::FleetOps4, &[&[1, 2, 4], &[1, 2, 4]]);
     fleet_ops_pd_scan(sta_content::Profile::Fo4, &[&[1, 2, 3, 4], &[1, 2, 3, 4], &[1, 2, 4], &[1, 2, 4]]);
 }

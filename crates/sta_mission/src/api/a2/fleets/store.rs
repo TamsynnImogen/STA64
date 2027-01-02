@@ -278,7 +278,7 @@ fn computer(c: &Ctx, seat: PlayerId) -> bool {
 /// The craft an order accepted in the last tick takes out of their fleets (read from the
 /// executables, static): the engine turns the player's single-ship move or warp move into its own
 /// command, which leaves the fleet; a script's move and a fleet's send do not. Roots' order intake
-/// also takes a ship out on build, mine and colonize, and one of a team the computer does not run
+/// also takes a ship out on build, mine, colonize and an order into a wormhole, and one of a team the computer does not run
 /// on repair, search-and-destroy and scout.
 fn leavers(c: &Ctx, rules: &FleetRules) -> Vec<EntityId> {
     let ordered: Vec<(Vec<EntityId>, PlayerId, OrderedKind, bool)> = c
@@ -297,7 +297,7 @@ fn leavers(c: &Ctx, rules: &FleetRules) -> Vec<EntityId> {
                     out.extend(units);
                 }
             }
-            OrderedKind::Build | OrderedKind::Mine | OrderedKind::Colonize if rules.leave_on_work_orders => out.extend(units),
+            OrderedKind::Build | OrderedKind::Mine | OrderedKind::Colonize | OrderedKind::Wormhole if rules.leave_on_work_orders => out.extend(units),
             OrderedKind::Repair | OrderedKind::SearchAndDestroy | OrderedKind::Scout if rules.leave_on_work_orders => {
                 out.extend(units.into_iter().filter(|id| c.unit(*id).is_some_and(|u| !computer(c, u.owner))));
             }
@@ -370,7 +370,8 @@ pub(super) fn repair_busy(t: &Turn<'_>, id: EntityId) -> bool {
 }
 
 /// Drop the members that are gone, dying, not a craft or on another team; built tokens become
-/// their ids.
+/// their ids. A derelict member stays: the removal tests of the script fleet classes do not read
+/// the derelict state, only the player's own fleets do (read from the executable, static).
 fn weed(lua: &Lua, c: &Ctx, f: &mut Fleet) {
     let team = f.team;
     f.members = std::mem::take(&mut f.members)
@@ -448,12 +449,10 @@ impl Turn<'_> {
             self.order(units.clone(), |units| Order::Formation { units, kind });
         }
         let to = to_vec3(to.0, to.1, to.2);
+        let mode = if f.stay { MoveMode::Formation } else { MoveMode::Group };
         if warp {
-            // INTERIM (B1b): the sim's warp move has no move mode yet, so a warp send takes the
-            // content's default mode whatever `SetStayInFormationWhileMoving` says.
-            self.order(units.clone(), |units| Order::MoveWarp { units, to, queue: false });
+            self.order(units.clone(), |units| Order::MoveWarp { units, to, queue: false, mode: Some(mode) });
         } else {
-            let mode = if f.stay { MoveMode::Formation } else { MoveMode::Group };
             self.order(units.clone(), |units| Order::Move { units, to, queue: false, mode: Some(mode) });
         }
         self.mark(units_of(live));
@@ -474,20 +473,24 @@ impl Turn<'_> {
         self.mark(units);
     }
 
-    /// Form `formation` where the fleet is (`SetFleetFormation`).
-    ///
-    /// INTERIM (B1b): the sim has no order to form up in place; the fleet sets the formation and
-    /// makes a formation move to the centre of its live members, which lays the slots out there.
+    /// Form `formation` where the fleet is (`SetFleetFormation`): the engine splits the fleet into
+    /// the clusters a group move makes and sends each cluster, in the formation, to where its
+    /// centre ship stands, the member nearest the cluster's middle (read from the executable,
+    /// static; the same code in Fleet Operations and Roots).
     pub(super) fn form_in_place(&mut self, live: &[Live], formation: i64) {
-        let n = live.len() as f64;
-        let centre = live.iter().fold((0.0, 0.0, 0.0), |a, l| (a.0 + l.pos.0 / n, a.1 + l.pos.1 / n, a.2 + l.pos.2 / n));
-        let units: Vec<EntityId> = live.iter().map(|l| l.id).collect();
-        if let Some(kind) = self.formation_kind(formation) {
-            self.order(units.clone(), |units| Order::Formation { units, kind });
+        // Without content every member is one cluster.
+        let radius = self.c.content.as_deref().map_or(f64::INFINITY, |db| f64::from(db.group_rules().cluster_radius.to_f32()));
+        let kind = self.formation_kind(formation);
+        for cluster in clusters(live, radius) {
+            let units: Vec<EntityId> = cluster.iter().map(|l| l.id).collect();
+            let at = centre_ship(&cluster);
+            if let Some(kind) = kind {
+                self.order(units.clone(), |units| Order::Formation { units, kind });
+            }
+            let to = to_vec3(at.0, at.1, at.2);
+            self.order(units.clone(), |units| Order::Move { units, to, queue: false, mode: Some(MoveMode::Formation) });
+            self.mark(units);
         }
-        let to = to_vec3(centre.0, centre.1, centre.2);
-        self.order(units.clone(), |units| Order::Move { units, to, queue: false, mode: Some(MoveMode::Formation) });
-        self.mark(units);
     }
 
     /// The sim's formation kind for an engine formation id: the content's formation file of that
@@ -495,13 +498,50 @@ impl Turn<'_> {
     /// static), else none (each craft keeps its own).
     fn formation_kind(&self, id: i64) -> Option<u8> {
         let id = i32::try_from(id).ok()?;
-        if self.c.content.as_deref().is_some_and(|db| db.formations().by_id(id).is_some()) {
-            return sta_sim::group::content_formation_kind(id);
+        match self.c.content.as_deref() {
+            Some(db) => sta_sim::group::engine_formation_kind(db, id),
+            None => (id == 2).then_some(sta_sim::group::FORM_BUILTIN_X),
         }
-        (id == 2).then_some(sta_sim::group::FORM_BUILTIN_X)
     }
 }
 
 fn units_of(live: &[Live]) -> Vec<EntityId> {
     live.iter().map(|l| l.id).collect()
+}
+
+/// The clusters a group move makes of `live` (`sta_sim::group`, ADR 0011 G1): in ascending id
+/// order each craft joins the nearest cluster whose middle is within `radius` in the map plane,
+/// else starts one.
+fn clusters(live: &[Live], radius: f64) -> Vec<Vec<&Live>> {
+    let mut sorted: Vec<&Live> = live.iter().collect();
+    sorted.sort_by_key(|l| l.id);
+    let mut out: Vec<Vec<&Live>> = Vec::new();
+    for l in sorted {
+        let near = out
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let m = middle(c);
+                ((l.pos.0 - m.0).powi(2) + (l.pos.2 - m.2).powi(2), i)
+            })
+            .filter(|&(d, _)| d <= radius * radius)
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        match near {
+            Some((_, i)) => out[i].push(l),
+            None => out.push(vec![l]),
+        }
+    }
+    out
+}
+
+fn middle(cluster: &[&Live]) -> P3 {
+    let n = cluster.len() as f64;
+    cluster.iter().fold((0.0, 0.0, 0.0), |a, l| (a.0 + l.pos.0 / n, a.1 + l.pos.1 / n, a.2 + l.pos.2 / n))
+}
+
+/// Where the cluster's centre ship stands: the first member nearest its middle, height counted.
+fn centre_ship(cluster: &[&Live]) -> P3 {
+    let m = middle(cluster);
+    let far = |l: &&Live| (l.pos.0 - m.0).powi(2) + (l.pos.1 - m.1).powi(2) + (l.pos.2 - m.2).powi(2);
+    cluster.iter().min_by(|a, b| far(a).total_cmp(&far(b))).map_or(m, |l| l.pos)
 }

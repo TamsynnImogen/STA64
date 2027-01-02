@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "SCROLL_INTERVAL"
+status = "yes"
+note = "Armada I. After how many drawn frames the oldest line of chat and event text goes (read from the executable, static). STA64 counts time, 30 frames to the second."

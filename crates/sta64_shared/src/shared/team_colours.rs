@@ -1,11 +1,12 @@
 //! The colours of the seats: the install's palette and a map's own team table.
 //!
-//! The one exception to "no asset file formats" in `shared/`: [`TeamColours`] reads its own small text file.
-//! The reader is `sta_odf`'s; what is here is the profiles' name tables, and the palette's rules (which entry is
-//! a seat, which is neutral) are stated in those names, so the two stay in one file.
+//! The file, its places and the profiles' name tables are content's (`sta_content::team_palette`), so what is
+//! drawn and what a mission's `player.color` starts from cannot differ; the palette's rules (which entry is a seat,
+//! which is neutral) are stated in those names.
 
 use bevy::prelude::*;
-use sta_content::team_palette::TEAMCOLOR_PATHS;
+pub use sta_content::team_palette::ARMADA_ONE_PALETTE_NAMES;
+use sta_content::team_palette::{self, FLEET_OPS_PALETTE_NAMES, drawing_names};
 use sta_sim::PlayerId;
 
 /// STA64's own fallback palette, used when the install and its mods carry no team colour file. Authored
@@ -19,43 +20,12 @@ pub fn fallback_palette() -> Vec<(String, Color)> {
     palette
 }
 
-/// The names the Armada II engine reads `teamcolor.odf` through: entry i of the colour table is the value of
-/// name i, whatever the file's order (read from the executable, static). Stock Armada II only.
-pub const ARMADA_TWO_PALETTE_NAMES: [&str; 28] = [
-    "empty", "white", "red", "blue", "green", "yellow", "purple", "cyan", "brown", "orange", "pink", "magenta", "gray", "black", "ferengi", "dominion",
-    "klingon", "romulan", "borg", "federation", "cardassian", "breen", "sona", "alien", "brickred", "burntsienna", "ceruleanblue", "species8472",
-];
-
-/// The table every Fleet Operations hook puts in place of [`ARMADA_TWO_PALETTE_NAMES`] (the same in the 3.x,
-/// 4 and Roots hooks; read from the hooks, static). The hook's read and lookup loops stop one name short, so the
-/// last name is never read or found and its entry stays the null colour: [`FLEET_OPS_PALETTE_READ`].
-pub const FLEET_OPS_PALETTE_NAMES: [&str; 25] = [
-    "empty", "mpcolor01", "mpcolor02", "mpcolor03", "mpcolor04", "mpcolor05", "mpcolor06", "mpcolor07", "mpcolor08", "mpcolor09", "mpcolor10",
-    "mpcolor11", "mpcolor12", "mpcolor13", "mpcolor14", "mpcolor15", "mpcolor16", "dominion", "klingon", "federation", "borg", "ciadan", "romulan",
-    "iconian", "noxter",
-];
-
-/// How many names of [`FLEET_OPS_PALETTE_NAMES`] the hooks read (a hook bug, followed: bug-compatible).
-pub const FLEET_OPS_PALETTE_READ: usize = FLEET_OPS_PALETTE_NAMES.len() - 1;
-
 /// The colour of a table name the file does not set: the engine's null colour, a zero-initialised static
 /// (inferred black; the run-time value is a bench question).
 pub const NULL_TEAM_COLOUR: Color = Color::srgb(0.0, 0.0, 0.0);
 
-/// The fixed name table a profile's engine reads `teamcolor.odf` through, or `None` for STA64's own profile,
-/// which keeps the file's entries in file order.
-pub fn palette_names(profile: sta_content::Profile) -> Option<&'static [&'static str]> {
-    use sta_content::Profile;
-    match profile {
-        Profile::Sta1Classic => Some(&ARMADA_ONE_PALETTE_NAMES),
-        Profile::Sta2Classic => Some(&ARMADA_TWO_PALETTE_NAMES),
-        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Some(&FLEET_OPS_PALETTE_NAMES[..FLEET_OPS_PALETTE_READ]),
-        Profile::Native => None,
-    }
-}
-
-/// Team colours from `teamcolor.odf` ([`TEAMCOLOR_PATHS`]). A loaded file is read through the profile's
-/// fixed name table ([`palette_names`]), so entry i is that table's name i; numbered `mpcolorNN` entries
+/// Team colours from `teamcolor.odf` ([`team_palette::TEAMCOLOR_PATHS`]). A loaded file is read through the
+/// profile's fixed name table ([`drawing_names`]), so entry i is that table's name i; numbered `mpcolorNN` entries
 /// exist only in the Fleet Operations table. STA64's own palette ([`fallback_palette`]) is used when the file
 /// is absent. The hull shader multiplies lit texels by the colour, as the engine does.
 ///
@@ -75,14 +45,7 @@ impl TeamColours {
         ["mpcolor01", "mpcolor02", "mpcolor03", "mpcolor04", "mpcolor05", "mpcolor06", "mpcolor07", "mpcolor08"];
 
     pub fn parse(text: &str) -> Vec<(String, Color)> {
-        sta_odf::parse(text)
-            .entries
-            .into_iter()
-            .filter_map(|e| {
-                let v: Vec<f32> = e.value.split_whitespace().filter_map(|x| x.parse().ok()).collect();
-                (v.len() >= 3).then(|| (e.key, Color::srgb(v[0], v[1], v[2])))
-            })
-            .collect()
+        Self::drawn(team_palette::parse(text))
     }
 
     /// The mounted install's palette, read through the table of the profile detected from the mount.
@@ -102,11 +65,12 @@ impl TeamColours {
     }
 
     fn file_entries(vfs: &sta_vfs::Vfs) -> Option<Vec<(String, Color)>> {
-        TEAMCOLOR_PATHS
-            .iter()
-            .filter_map(|p| vfs.read(p).and_then(Result::ok))
-            .map(|b| Self::parse(&String::from_utf8_lossy(&b)))
-            .find(|t| !t.is_empty())
+        // The content loader warns about a file it cannot read.
+        team_palette::read(vfs, &mut Vec::new()).map(|(_, entries)| Self::drawn(entries))
+    }
+
+    fn drawn(entries: Vec<(String, [f32; 3])>) -> Vec<(String, Color)> {
+        entries.into_iter().map(|(name, [r, g, b])| (name, Color::srgb(r, g, b))).collect()
     }
 
     fn numbered_seats_ignored(entries: &[(String, Color)], profile: sta_content::Profile) -> bool {
@@ -120,7 +84,7 @@ impl TeamColours {
     /// not measured), [`NULL_TEAM_COLOUR`] where the file has none. Keys outside the table have no effect.
     /// STA64's own profile keeps the file as written.
     pub fn from_file(entries: Vec<(String, Color)>, profile: sta_content::Profile) -> TeamColours {
-        let Some(names) = palette_names(profile) else {
+        let Some(names) = drawing_names(profile) else {
             return TeamColours(entries);
         };
         TeamColours(names.iter().map(|&name| {
@@ -233,15 +197,6 @@ impl TeamColours {
             .unwrap_or_else(|| 1.min(self.0.len().saturating_sub(1)))
     }
 }
-
-/// The names the Armada I engine reads `teamcolor.odf` through, which are also the order an Armada I map's
-/// team table numbers them (the table stores an entry number, not a name; read from the executable, static).
-/// A palette loaded under that profile has every name ([`TeamColours::from_file`]); one built otherwise may
-/// lack a name, which then has no colour here.
-pub const ARMADA_ONE_PALETTE_NAMES: [&str; 27] = [
-    "empty", "white", "red", "blue", "green", "yellow", "purple", "cyan", "brown", "orange", "pink", "magenta", "gray", "black", "ferengi", "dominion",
-    "klingon", "romulan", "borg", "federation", "cardassian", "breen", "sona", "alien", "brickred", "burntsienna", "cerulean",
-];
 
 /// The colours an Armada I map's own team table gives its teams (`sta_bzn::Map::team_colours`): the entry
 /// a team's hulls take and the entry its marks take (read from the executable, static: the map keeps both
@@ -485,6 +440,24 @@ mod team_colour_tests {
     }
 
     use sta_content::Profile;
+    use sta_content::team_palette::{ARMADA_TWO_PALETTE_NAMES, FLEET_OPS_PALETTE_READ};
+
+    /// What a mission's `player.color` starts from is what the client draws the seat in.
+    #[test]
+    fn the_drawn_entries_are_the_content_tables_entries() {
+        let text = "mpcolor02 = 0.25 0.5 1\nred = 0.5 0 0.25\nempty = 0.375 0.375 0.375\nwhite = 0.75 1 0.5\nmpcolor01 = 1 0 0\n";
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+            let content = sta_content::TeamPalette::from_entries(&team_palette::parse(text), profile, None);
+            let drawn = file(text, profile);
+            let mut set = 0;
+            for (i, (name, colour)) in drawn.0.iter().enumerate() {
+                let entry = content.entry(i as u32).map(|c| c.map(|v| v.to_f32()));
+                set += usize::from(entry.is_some());
+                assert_eq!(entry.map_or(NULL_TEAM_COLOUR, |[r, g, b]| Color::srgb(r, g, b)), *colour, "{profile:?}: {name}");
+            }
+            assert!(set >= 3, "{profile:?}");
+        }
+    }
 
     #[test]
     fn the_viewer_start_entry_is_white_for_the_armada_tables_and_seat_one_for_the_fallback() {

@@ -13,7 +13,7 @@ use super::ordnance_motion::{difference, length};
 const CELL: i128 = Fixed::from_int(200).to_bits() as i128;
 
 /// Whether an area cannon fires by the grid of this file.
-pub(super) fn area_cannons_search_the_grid(profile: Profile) -> bool {
+pub(crate) fn area_cannons_search_the_grid(profile: Profile) -> bool {
     match profile {
         // Read from the executable, static.
         Profile::Sta1Classic => true,

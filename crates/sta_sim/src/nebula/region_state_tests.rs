@@ -2,10 +2,10 @@
 
 use std::sync::Arc;
 
-use sta_content::{MapDef, RegionKind, RegionShape};
+use sta_content::{MapDef, Profile, RegionKind, RegionShape};
 use sta_core::{Fixed, PlayerId, TeamId};
 
-use super::tests::{content, neb, put, run, sim_with, v};
+use super::tests::{content, content_in, neb, nebula, put, run, sim_with, v};
 use crate::{Sim, WorldSource};
 use crate::command::{Command, CommandKind, Edit, RegionEdit};
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
@@ -226,4 +226,62 @@ fn a_nebula_unit_goes_when_its_life_timer_runs_out() {
     assert!(sim.unit(haze).is_none(), "gone before its 63rd acts");
     run(&mut sim, 300);
     assert!(sim.unit(lasting).is_some(), "no lifeTimer: stays");
+}
+
+/// A nebula a script built acts on the craft inside it until it is gone. Not in Armada I, whose rule is not read.
+#[test]
+fn a_nebula_unit_acts_like_a_map_nebula() {
+    for (profile, acts) in [(Profile::Sta2Classic, true), (Profile::Fo3, true), (Profile::FleetOps4, true), (Profile::Fo4, true), (Profile::Native, true), (Profile::Sta1Classic, false)] {
+        let base = content_in(false, Some(profile));
+        let mut b = sta_content::ContentDb::builder().profile(profile).features(base.features().clone());
+        for w in base.weapons() {
+            b = b.weapon(w.clone());
+        }
+        for u in base.units() {
+            b = b.unit(u.clone());
+        }
+        let db = b.unit(nebula("t_haze", "effectRadius = 150\ndisableWeapons = 1\n")).build().unwrap();
+        let mut sim = sim_with(Vec::new(), Arc::new(db));
+        let haze = put(&mut sim, "t_haze", 1, v(1000, 1000));
+        let inside = put(&mut sim, "fx_cruiser", 1, v(1050, 1000));
+        let outside = put(&mut sim, "fx_cruiser", 1, v(1000, 1250));
+        let kinds = |sim: &mut Sim, id| sim.nebula_contents().kinds(id);
+        assert_eq!([kinds(&mut sim, inside), kinds(&mut sim, outside)], [usize::from(acts), 0], "{profile:?}");
+        let mut loaded = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(sim.content().unwrap()))).unwrap();
+        assert_eq!(kinds(&mut loaded, inside), usize::from(acts), "{profile:?}: over a save");
+        assert!(sim.retire(haze));
+        assert_eq!(kinds(&mut sim, inside), 0, "{profile:?}: gone with it");
+    }
+}
+
+/// What a nebula hides follows the same places as its effects: a moved one goes on hiding at its map position, a
+/// removed one hides nothing (read from the executable, static, Armada I).
+#[test]
+fn hiding_follows_a_moved_and_a_removed_nebula() {
+    let base = content_in(false, Some(Profile::Sta1Classic));
+    let mut b = sta_content::ContentDb::builder().profile(Profile::Sta1Classic).features(base.features().clone());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in base.units() {
+        b = b.unit(u.clone());
+    }
+    let db = Arc::new(b.unit(nebula("t_cover", "hideContents = 1\n")).build().unwrap());
+    let hidden = |moved: bool, removed: bool| {
+        let mut sim = sim_with(vec![neb("t_cover", v(1000, 1000), 200)], Arc::clone(&db));
+        let home = put(&mut sim, "fx_cruiser", 1, v(1000, 1000));
+        let away = put(&mut sim, "fx_cruiser", 1, v(3000, 3000));
+        if moved {
+            assert!(edit(&mut sim, RegionEdit::Move(0, v(3000, 3000))));
+        }
+        if removed {
+            assert!(edit(&mut sim, RegionEdit::Remove(0)));
+        }
+        let list = sim.nebula_hidden_now();
+        [home, away].map(|id| list.contains(&id))
+    };
+    assert_eq!(hidden(false, false), [true, false]);
+    assert_eq!(hidden(true, false), [true, false], "only the drawing moved");
+    assert_eq!(hidden(false, true), [false, false]);
+    assert_eq!(hidden(true, true), [true, true], "the removal counts at the drawn place");
 }

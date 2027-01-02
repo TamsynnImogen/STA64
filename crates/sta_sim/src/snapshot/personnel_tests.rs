@@ -171,6 +171,9 @@ fn installed_personnel_enters_the_actual_shared_start_view() {
     let (index, _) = sta_content::OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load(&vfs, &index).unwrap();
     let (races, _) = Races::load(&vfs, &index);
+    if db.profile() == sta_content::Profile::Sta1Classic {
+        return eprintln!("SKIP: Armada I takes the crew at the start from its header, not from the race");
+    }
     let race = races.playable().into_iter().next().unwrap();
     let mut map = sta_content::MapDef::empty();
     map.starts = sta_content::fake::two_bases().starts;

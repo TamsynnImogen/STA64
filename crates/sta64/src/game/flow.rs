@@ -62,9 +62,12 @@ pub struct ActiveMatch {
     pub frames: u32,
 }
 
-/// The mount's palette to restore after an Instant Action colour choice.
+/// The team colours chosen for the match, which a save keeps, and the mount's to go back to after it.
 #[derive(Resource)]
-struct MatchPaletteBackup(Option<TeamColours>);
+pub(crate) struct MatchPalette {
+    pub(crate) chosen: TeamColours,
+    mounted: Option<TeamColours>,
+}
 
 /// The scene the front end opens each time it is entered.
 #[derive(Resource, Clone)]
@@ -128,6 +131,21 @@ fn local_seat(setup: &GameSetup) -> Result<Option<PlayerId>, &'static str> {
         return Err("Instant Action only supports one local player");
     }
     Ok(local)
+}
+
+/// Whether the match is on a map made from a seed, which no mount lists.
+fn is_generated(setup: &GameSetup) -> bool {
+    super::random_map::seed(&setup.map.name).is_some() && setup.content.profile() == sta_content::Profile::Sta2Classic
+}
+
+/// Why an offline match on `setup` would not start, as [`on_start`] and [`drive_load`] will judge it: for a load, which
+/// asks before it leaves the running match.
+pub(crate) fn start_refusal(setup: &GameSetup, browser: Option<&MapBrowser>) -> Option<String> {
+    if let Err(why) = local_seat(setup) {
+        return Some(why.to_owned());
+    }
+    let listed = browser.is_none_or(|b| b.maps.contains(&setup.map.name)) || is_generated(setup);
+    (!listed).then(|| format!("{} is not in the mount", setup.map.name))
 }
 
 pub struct FlowPlugin;
@@ -273,7 +291,7 @@ fn on_start(
         p.begin();
     }
     if let Some(palette) = palette {
-        commands.insert_resource(MatchPaletteBackup(mounted_palette.as_deref().cloned()));
+        commands.insert_resource(MatchPalette { chosen: palette.clone(), mounted: mounted_palette.as_deref().cloned() });
         commands.insert_resource(palette);
     }
     commands.insert_resource(MapSeat(local.map(|p| p.0)));
@@ -327,9 +345,7 @@ pub(crate) fn drive_load(
                 if let Some(i) = b.maps.iter().position(|n| *n == m.setup.map.name) {
                     b.index = i;
                     b.dirty = true;
-                } else if super::random_map::seed(&m.setup.map.name).is_some()
-                    && m.setup.content.profile() == sta_content::Profile::Sta2Classic
-                {
+                } else if is_generated(&m.setup) {
                     b.maps.push(m.setup.map.name.clone());
                     b.index = b.maps.len() - 1;
                     b.dirty = true;
@@ -350,7 +366,9 @@ pub(crate) fn drive_load(
                     p.report(&LoadReport::finished(stage));
                 }
             }
-            if p.is_active() && (deployment.is_none() || stock.as_ref().is_some_and(|s| s.plan.is_some())) {
+            // The loading screen stays up to the end of its hold where nothing follows it: no
+            // deployment, one that enters directly, or the stock screen ahead of the briefing.
+            if p.is_active() && (deployment.as_ref().is_none_or(|d| d.enters_directly()) || stock.as_ref().is_some_and(|s| s.plan.is_some())) {
                 return;
             }
         }
@@ -404,7 +422,7 @@ fn clear_match(
     (seat, progress): (Option<ResMut<MapSeat>>, Option<ResMut<LoadProgress>>),
     mut leave: ResMut<Messages<LeaveMatch>>,
     entities: Option<ResMut<crate::sim_link::SimEntities>>,
-    palette: Option<Res<MatchPaletteBackup>>,
+    palette: Option<Res<MatchPalette>>,
 ) {
     // The match's ships are the link's: they go with it, so the menu scene (whose sim reuses the
     // ids 1.. ) does not inherit their models, symbols and hidden visibility.
@@ -417,12 +435,12 @@ fn clear_match(
     commands.remove_resource::<MatchFogLifted>();
     commands.remove_resource::<MatchMap>();
     if let Some(palette) = palette {
-        if let Some(original) = &palette.0 {
+        if let Some(original) = &palette.mounted {
             commands.insert_resource(original.clone());
         } else {
             commands.remove_resource::<TeamColours>();
         }
-        commands.remove_resource::<MatchPaletteBackup>();
+        commands.remove_resource::<MatchPalette>();
     }
     // The map's own team colours end with its match: the menu scene's ships take the palette's.
     commands.remove_resource::<crate::shared::team_colours::MapTeamColours>();
@@ -618,13 +636,17 @@ pub(crate) fn front_end_data(vfs: &sta_vfs::Vfs, catalogue: &mut Catalogue, inst
     let show_officer_limit = ScreenData::officer_control(db.profile(), cfg.as_ref());
     let show_warp = ScreenData::warp_control(db.profile(), cfg.as_ref());
     let show_map_depth = ScreenData::map_depth_control(db.profile(), cfg.as_ref());
-    Ok(FrontEndData { screens: ScreenData { content: db, races, colours, show_officer_limit, show_warp, show_map_depth, maps, mods, base_name: install_root.and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned()), base_version }, scene, menu_music })
+    let cinematic_window = crate::ui::hud::stock::has_cinematic_switch(vfs, db.profile(), &races);
+    let single_player = ScreenData::single_player_control(db.profile(), cfg.as_ref());
+    Ok(FrontEndData { screens: ScreenData { content: db, races, colours, show_officer_limit, show_warp, show_map_depth, cinematic_window, single_player, maps, mods, base_name: install_root.and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned()), base_version }, scene, menu_music })
 }
 
-type RemountIntro<'w> = (
-    Option<Res<'w, crate::shared::movies::IntroSettings>>,
+/// What a remount reads and writes beside the lists: the intro's switch and queue, and the diagnostics file.
+type RemountExtras<'w> = (
+    Option<Res<'w, crate::shared::settings::Settings>>,
     Option<ResMut<'w, crate::media::MovieIds>>,
     Option<ResMut<'w, Messages<crate::media::PlayMovie>>>,
+    Option<Res<'w, crate::diagnostics::Report>>,
 );
 
 /// Use mod: remount the install and refresh the front-end lists and live scene.
@@ -639,7 +661,7 @@ fn remount(
     mut notices: MessageWriter<Notice>,
     browse: Option<Res<Browse>>,
     mut next: Option<ResMut<NextState<Screen>>>,
-    (intro, ids, movies): RemountIntro,
+    (settings, ids, movies, report): RemountExtras,
 ) {
     let Some(ModChosen(folder)) = chosen.read().last().cloned() else { return };
     let Some(root) = &config.install_root else {
@@ -662,6 +684,9 @@ fn remount(
             if let Some(note) = crate::mount_note(&vfs) {
                 info!("{note}");
             }
+            if let Some(report) = &report {
+                crate::note_mount(report, &browser.mount_summary, &vfs);
+            }
             browser.maps = d.screens.maps.iter().map(|m| m.def.name.clone()).collect();
             commands.insert_resource(SetupDraft::new(&d.screens));
             commands.insert_resource(d.screens.colours.clone());
@@ -681,7 +706,7 @@ fn remount(
     if let Some(browse) = browse {
         let options = ModLaunchOptions { no_intro: browse.mod_no_intro, no_ai: browse.mod_no_ai };
         commands.insert_resource(options);
-        if !options.no_intro && intro.is_some_and(|i| i.enabled) && let (Some(mut ids), Some(mut movies)) = (ids, movies) {
+        if !options.no_intro && settings.is_some_and(|s| s.intro) && let (Some(mut ids), Some(mut movies)) = (ids, movies) {
             crate::media::intro::queue_sequence(&vfs, &mut ids, |movie| { movies.write(movie); });
         }
     }

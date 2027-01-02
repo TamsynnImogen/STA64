@@ -1,19 +1,20 @@
 //! Stock tactical special weapon selection. The executables arbitrate one cast
-//! per computer team, using a five-second interval modified by difficulty.
+//! per computer team, using a five-second interval modified by difficulty: in a single-player
+//! campaign mission every team's by the mission's level, else each computer team's by its own.
 //! A team switch or `alwaysUseSpecialWeapons` allows a craft to bypass that
 //! wait. Armada II also bypasses it for a human team. Evidence is static.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use sta_content::{ContentDb, Profile, UnitDef};
+use sta_content::{A2Target, AiDifficulty, CfgRules, ContentDb, Difficulty, UnitDef};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use crate::combat::targeting::{self, Derelicts};
 use crate::command::{AlertState, SpecialWeaponPolicy, Target};
 use crate::orders::Job;
 use crate::relations::Diplomacy;
-use crate::setup::{Control, GameSetup};
+use crate::setup::GameSetup;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv, NEUTRAL};
 use crate::Sim;
@@ -22,24 +23,15 @@ use super::SpecialKind;
 
 mod rules;
 mod utility;
+use rules::Choice;
 use utility::{Situation, UNBOUNDED_SCORE, distance, hull_ratio};
-
-/// Stock Armada II: the station class whose idle update runs the computer's special-weapon
-/// choice; an idle station of any other class does not (read from the executable, static). The
-/// Fleet Operations hooks remove the class test.
-const STOCK_IDLE_CASTING_STATION: &str = "sensor";
-
-/// Fleet Operations 3.x, 4.0 and Roots: a special of these weapon classes that is switched on
-/// does not count as a special in use, as the craft's cloak does in every Armada II game (read
-/// from the hooks, static).
-const HOOK_NOT_IN_USE_CLASSES: [&str; 4] = ["replaceweapon", "utilityweapon", "resourceweapon", "cloakingdevicecontrol"];
 
 /// Whether a special of the Armada II family that is on stops the computer from choosing another for its craft
 /// ([`Sim::special_in_use`]).
 fn counts_as_in_use(db: &ContentDb, kind: SpecialKind, weapon: &sta_content::WeaponDef) -> bool {
     kind != SpecialKind::Cloak
         && (kind != SpecialKind::PointDefence || weapon.base.special == Some(true))
-        && !(db.profile().has_fo_hook() && weapon.launcher_in(&HOOK_NOT_IN_USE_CLASSES))
+        && !weapon.launcher_in(rules::not_in_use_classes(db.profile()))
 }
 
 const DEFAULT_INTERVAL: Fixed = Fixed::from_int(5);
@@ -61,12 +53,32 @@ enum Timing {
 }
 
 impl Timing {
-    fn ticks(self, seconds: Fixed) -> Tick {
-        let scaled = match self {
-            Self::Normal => seconds,
-            Self::Easy => seconds * Fixed::from_int(2),
-            Self::Hard => seconds / Fixed::from_int(4),
-        };
+    /// The entry a campaign mission on `level` takes for every team.
+    fn of_campaign(level: Difficulty) -> Self {
+        match level {
+            Difficulty::Easy => Self::Easy,
+            Difficulty::Normal => Self::Normal,
+            Difficulty::Hard | Difficulty::Hardcore => Self::Hard,
+        }
+    }
+
+    /// The entry a computer team of `level` takes; a team without one takes the normal entry.
+    fn of_computer(level: Option<AiDifficulty>) -> Self {
+        match level {
+            Some(AiDifficulty::Easy) => Self::Easy,
+            Some(AiDifficulty::Hard) => Self::Hard,
+            Some(AiDifficulty::Medium) | None => Self::Normal,
+        }
+    }
+
+    /// The wait of `seconds` with this entry's `*_SPECIAL_WEAPON_FIRE_MODIFIER`.
+    fn ticks(self, seconds: Fixed, cfg: &CfgRules) -> Tick {
+        let modifier = cfg.special_weapon_fire_modifier(match self {
+            Self::Normal => Difficulty::Normal,
+            Self::Easy => Difficulty::Easy,
+            Self::Hard => Difficulty::Hard,
+        });
+        let scaled = crate::combat::difficulty::scaled(seconds, modifier);
         let bits = u128::from(scaled.to_bits().max(0) as u64);
         ((bits * u128::from(TICK_HZ)) >> 32) as Tick
     }
@@ -93,11 +105,9 @@ pub(crate) struct Teams(BTreeMap<PlayerId, Team>);
 #[derive(Serialize, Deserialize, Default)]
 pub(crate) struct Record(Vec<(PlayerId, Team)>);
 
-/// Armada I and the whole Armada II family: the Fleet Operations hooks and Roots leave the
-/// computer's special-weapon choice as stock Armada II has it (read from the executables and the
-/// hooks, static). Native has no such rule.
+/// The game has a choice of its own.
 fn supported(db: &ContentDb) -> bool {
-    db.profile().is_original_game()
+    Choice::of(db.profile()) != Choice::None
 }
 
 fn valid_seat(seat: PlayerId) -> bool {
@@ -108,14 +118,14 @@ impl Teams {
     pub(crate) fn from_setup(setup: &GameSetup) -> Self {
         let mut teams = Self::default();
         if supported(&setup.content) {
+            let cfg = &setup.content.rules().cfg;
+            let campaign = setup.options.campaign_difficulty.filter(|_| !setup.networked());
             for player in &setup.players {
-                let (Control::Ai(name) | Control::RemoteAi(name)) = &player.control else { continue };
-                let timing = match name.as_str() {
-                    "skirmish_easy" => Timing::Easy,
-                    "skirmish_hard" => Timing::Hard,
-                    _ => continue,
-                };
-                teams.0.insert(player.id, Team { timing, ready_after: timing.ticks(DEFAULT_INTERVAL), ..Team::default() });
+                let timing = campaign.map_or_else(|| {
+                    let name = crate::ai_handicap::ai_name(&player.control);
+                    Timing::of_computer(crate::ai_handicap::level_of(&setup.map.start_levels, player.id, name))
+                }, Timing::of_campaign);
+                teams.edit(player.id, |team| (team.timing, team.ready_after) = (timing, timing.ticks(DEFAULT_INTERVAL, cfg)));
             }
         }
         teams
@@ -232,15 +242,20 @@ impl Sim {
             None | Some(Job::TacticalAttack) => self.weapons.attack_of(id).is_some(),
             Some(Job::AttackAny | Job::AttackPoint { .. } | Job::TacticalAttackPoint { .. }) => true,
             Some(Job::SearchAndDestroy | Job::Guard { .. } | Job::Patrol { .. } | Job::Scout { .. } | Job::A1Scout(_)
-                | Job::Warp | Job::StandDown) => false,
+                | Job::Warp | Job::StandDown | Job::Follow { .. }) => false,
         }
     }
 
+    /// Whether an attack of `id` on a unit or at a point is under way.
+    fn attacks(&self, id: EntityId) -> bool {
+        self.weapons.attack_of(id).is_some() || matches!(self.scripted.job(id), Some(Job::AttackPoint { .. }))
+    }
+
     fn eligible_automatic_caster(&self, db: &ContentDb, unit: &Entity, def: &UnitDef) -> bool {
-        // The Armada II family's computer player chooses specials under a cloak too, through the
-        // craft's ability to fire, which lets only `cloakEnable` weapons through in every cloak
-        // state ([`Sim::ready_automatic_a2`]); Armada I keeps every cloaked craft out.
-        let cloak_gate = db.profile().is_armada2();
+        // The Armada II family's choice asks the craft's ability to fire, which lets only `cloakEnable` weapons
+        // through in every cloak state ([`Sim::ready_automatic_a2`]).
+        let choice = Choice::of(db.profile());
+        let cloak_gate = choice == Choice::Armada2;
         let held = unit.flags.contains(UnitFlags::WEAPONS_OFF)
             && !(cloak_gate && self.specials.cloak_only_weapon_hold(db, unit.id, def, &self.subsystems));
         let cloaked = !cloak_gate && unit.flags.contains(UnitFlags::CLOAKED);
@@ -258,18 +273,29 @@ impl Sim {
             return false;
         }
         let job = self.scripted.job(unit.id);
-        if db.profile() == Profile::Sta1Classic {
+        if choice == Choice::Armada1 {
             if matches!(job, Some(Job::AttackAny)) {
                 return true;
             }
             return self.computer_seat(unit.owner) && !self.switches.get(unit.id).special_forces
                 && !matches!(job, Some(Job::AttackPoint { .. } | Job::TacticalAttackPoint { .. } | Job::StandDown | Job::Scout { .. } | Job::A1Scout(_)));
         }
-        // The attack routine casts whether or not the craft is special forces; the move, follow,
-        // guard, hunt and idle routines ask for a craft that is not (read from the executable, static).
-        if self.switches.get(unit.id).special_forces && !self.runs_attack_routine(unit.id)
-            || matches!(job, Some(Job::StandDown | Job::Scout { .. } | Job::A1Scout(_)))
+        if matches!(job, Some(Job::StandDown | Job::Scout { .. } | Job::A1Scout(_))) {
+            return false;
+        }
+        // The starbase controller's idle routine goes straight to the choice for a computer player's station: it asks
+        // neither the station's autonomy, with its half-energy test, nor whether it is special forces (read from the
+        // executables and the hooks, static: stock Armada II, Fleet Operations 3 and 4, Roots). Which stations it lets
+        // choose is [`Sim::idle_station_casts`]. A station with an attack under way runs the attack routine and its
+        // tests below, and so does every station of a human player.
+        if crate::controller::idle_routine(db, def) == crate::controller::IdleRoutine::Starbase
+            && self.computer_seat(unit.owner) && !self.attacks(unit.id)
         {
+            return true;
+        }
+        // The attack routine casts whether or not the craft is special forces; the move, follow,
+        // guard, hunt and idle routines of a craft ask for one that is not (read from the executable, static).
+        if self.switches.get(unit.id).special_forces && !self.runs_attack_routine(unit.id) {
             return false;
         }
         let max = self.specials.max_energy(unit.id, def);
@@ -283,8 +309,8 @@ impl Sim {
 
     /// Armada II family: whether `unit` has a special switched on or running that stops the
     /// computer's special-weapon choice for it this update. Any special counts, a reflect weapon and
-    /// a `special` point defence too, but not the craft's cloak (read from the executable, static); the Fleet Operations hooks and Roots also pass
-    /// over [`HOOK_NOT_IN_USE_CLASSES`] (read from the hooks, static).
+    /// a `special` point defence too, but not the craft's cloak (read from the executable, static), nor one of the classes that
+    /// do not count ([`rules::not_in_use_classes`]).
     pub(crate) fn special_in_use(&self, db: &ContentDb, unit: &Entity, def: &UnitDef) -> bool {
         self.specials.a1.reflector_of(unit.id).is_some() || self.point_defence_in_use(db, unit, def) || self.specials.a2.active_slots(self.clock).filter(|&(id, _)| id == unit.id).any(|(_, slot)| {
             super::with_assimilated(db, def, self.specials.assimilated(unit.id)).nth(usize::from(slot))
@@ -332,12 +358,11 @@ impl Sim {
 
     /// Armada II family: whether a unit running the starbase controller's idle routine (a station
     /// by default; `controller::idle_routine`) with no attack under way runs the computer's
-    /// special-weapon choice. Only a computer player's stations do, in every game; stock Armada II
-    /// lets only [`STOCK_IDLE_CASTING_STATION`] through, the Fleet Operations hooks and Roots every
-    /// station (read from the executable and the hooks, static).
+    /// special-weapon choice ([`rules::every_idle_station_chooses`]). Only a computer player's stations do, in every
+    /// game (read from the executable and the hooks, static).
     fn idle_station_casts(&self, db: &ContentDb, unit: &Entity, def: &UnitDef) -> bool {
         self.computer_seat(unit.owner)
-            && (db.profile().has_fo_hook() || def.class.0 == STOCK_IDLE_CASTING_STATION)
+            && (rules::every_idle_station_chooses(db.profile()) || def.class.0 == rules::STOCK_IDLE_CASTING_STATION)
     }
 
     /// A cease-fire holds the computer's special-weapon casts, unless the weapon sets
@@ -350,13 +375,13 @@ impl Sim {
     fn select_automatic_special(&self, db: &ContentDb, def: &UnitDef, combat: &Situation<'_>, dip: Diplomacy<'_>, rng: &mut crate::Rng) -> Option<(Fixed, Cast)> {
         let caster = combat.caster;
         // Armada I asks every special too (read from the executable, static); STA64 asks its point defence only.
-        let in_use = if db.profile().is_armada2() { self.special_in_use(db, caster, def) } else { self.point_defence_in_use(db, caster, def) };
+        let in_use = if Choice::of(db.profile()) == Choice::Armada2 { self.special_in_use(db, caster, def) } else { self.point_defence_in_use(db, caster, def) };
         if in_use {
             return None;
         }
         let mut best = None;
         let slots = super::with_assimilated(db, def, self.specials.assimilated(caster.id));
-        for (slot, (_, kind, weapon)) in (0..=u8::MAX).zip(slots) {
+        for (slot, (mount, kind, weapon)) in (0..=u8::MAX).zip(slots) {
             let choice = if self.cease_fire_holds(weapon) {
                 None
             } else if kind == SpecialKind::PointDefence {
@@ -366,13 +391,16 @@ impl Sim {
             } else if let Some(data) = weapon.a2_special {
                 // Ready first: the original scores, and draws for, only a weapon it could fire.
                 self.ready_automatic_a2(db, caster, def, weapon, slot)
-                    .then(|| self.automatic_a2_utility(db, combat, weapon, data, dip, rng)).flatten()
+                    .then(|| self.automatic_a2_utility(db, combat, super::nodes::Mounted { def, mount, weapon }, data, dip, rng)).flatten()
             } else if let Some(data) = weapon.a1_special {
-                self.automatic_a1_utility(db, combat, weapon, data)
+                self.automatic_a1_utility(db, combat, super::nodes::Mounted { def, mount, weapon }, data)
                     .filter(|_| self.ready_automatic_a1(db, caster, def, weapon, data, slot))
             } else {
                 None
             };
+            // A special that would be refused for want of a node is not chosen in place of another.
+            let choice = choice.filter(|&(_, target)| target != Target::None || kind == SpecialKind::PointDefence
+                || super::nodes::start(db, caster, def, mount, weapon, target, caster.pos) != super::nodes::Start::Refused);
             if let Some((score, target)) = choice.filter(|(score, _)| *score > Fixed::ZERO)
                 && best.as_ref().is_none_or(|(previous, _)| score > *previous)
             {
@@ -413,10 +441,22 @@ impl Sim {
             self.ready_automatic_a2(db, unit, def, weapon, cast.slot)
         };
         if ready && !self.cease_fire_holds(weapon) {
+            // A point weapon aimed at a unit is cast at the unit's place, and its shot follows the unit.
+            let (target, followed) = match cast.target {
+                Target::Entity(id) if weapon.a2_special.is_some_and(|rule| rule.target == A2Target::Point) => {
+                    let Some(at) = self.units.get(id).filter(|unit| unit.hull[0] > Fixed::ZERO).map(|unit| unit.pos) else { return };
+                    (Target::Point(at), Some(id))
+                }
+                target => (target, None),
+            };
+            let before = self.specials.a2.shots_flying();
             // An automatic cast of the Armada II family fires at its point with no distance test.
-            let reach = if db.profile().is_armada2() { super::a1::Reach::Any } else { super::a1::Reach::Range };
-            let _ = self.order_a2_special(db, owner, cast.caster, cast.slot, cast.target)
-                .or_else(|| self.order_a1_special_within(db, owner, cast.caster, cast.slot, cast.target, reach));
+            let reach = if Choice::of(db.profile()) == Choice::Armada2 { super::a1::Reach::Any } else { super::a1::Reach::Range };
+            let _ = self.order_a2_special(db, owner, cast.caster, cast.slot, target)
+                .or_else(|| self.order_a1_special_within(db, owner, cast.caster, cast.slot, target, reach));
+            if let Some(unit) = followed {
+                self.specials.a2.follow_from(before, unit);
+            }
         }
     }
 
@@ -443,14 +483,14 @@ impl Sim {
             self.automatic_specials.edit(owner, |row| {
                 row.queued = None;
                 if ready {
-                    row.ready_after = clock.saturating_add(row.timing.ticks(row.interval));
+                    row.ready_after = clock.saturating_add(row.timing.ticks(row.interval, &db.rules().cfg));
                 }
             });
             if ready {
                 self.consume_automatic(db, owner, cast);
             }
         }
-        let armada_two = db.profile().is_armada2();
+        let armada_two = Choice::of(db.profile()) == Choice::Armada2;
         let immediate = |sim: &Sim, unit: &Entity, def: &UnitDef, team: Team| {
             team.multiple || def.stats.always_use_special_weapons == Some(true) || armada_two && !sim.computer_seat(unit.owner)
         };
@@ -490,8 +530,7 @@ impl Sim {
             } else {
                 Fixed::from_int(750)
             };
-            let attacking = self.weapons.attack_of(id).is_some()
-                || matches!(self.scripted.job(id), Some(Job::AttackPoint { .. }));
+            let attacking = self.attacks(id);
             // The idle-station rule is the starbase controller's idle routine, whatever the class
             // label (#2400, `controller`).
             let starbase = crate::controller::idle_routine(db, def) == crate::controller::IdleRoutine::Starbase;

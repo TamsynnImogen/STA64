@@ -1,5 +1,12 @@
 //! Presentation around an offline load. The authoritative map builder and link own all
 //! gameplay objects. A deployment holds the tick loop while its independent visuals run.
+//!
+//! The briefing panel, its cinematic and the arrival are STA64's own and belong to its own look.
+//! Under a stock look there is none of it ([`Deployment::enters_directly`]): every original starts
+//! a loaded game by itself, a campaign mission and Instant Action alike, after its loading screen's
+//! fixed hold and with no key or click (Armada I, Armada II, Fleet Operations 4 and Roots: read
+//! from the executables, static; Fleet Operations 3.x: its hook only, the engine not read). The
+//! deployment then only prepares the map in the background.
 
 mod visuals;
 
@@ -250,11 +257,18 @@ pub(crate) struct Deployment {
     preview: Option<Handle<Image>>,
     preload: Option<Preload>,
     scene: MenuMap,
+    /// No briefing, cinematic or arrival: the match is entered as soon as it is loaded.
+    direct: bool,
 }
 
 impl Deployment {
+    /// Whether the match is entered as soon as it is loaded, with nothing of the deployment shown.
+    pub(crate) fn enters_directly(&self) -> bool {
+        self.direct
+    }
+
     pub(crate) fn show_briefing(&self) -> bool {
-        !matches!(self.phase, Phase::Arriving { .. })
+        !self.direct && !matches!(self.phase, Phase::Arriving { .. })
     }
 
     pub(crate) fn show_scene(&self) -> bool {
@@ -294,6 +308,9 @@ impl Deployment {
                 link.real_curr().tick
             );
             self.phase = Phase::Ready;
+        }
+        if self.direct {
+            return true;
         }
         if let Phase::Arriving { since, .. } = self.phase {
             return now >= since + ARRIVAL_SECONDS;
@@ -351,10 +368,11 @@ fn start(
     network: Option<Res<crate::game::net_match::NetStart>>,
     editor: Option<Res<crate::editor::EditorLoad>>,
     mut progress: Option<ResMut<LoadProgress>>,
-    (images, catalogue, preview_cache): (
+    (images, catalogue, preview_cache, look): (
         Option<ResMut<Assets<Image>>>,
         Option<ResMut<Catalogue>>,
         Option<Res<PreviewCache>>,
+        Option<Res<crate::shared::ui_profile::UiProfile>>,
     ),
 ) {
     let Some(active) = active else { return };
@@ -462,6 +480,7 @@ fn start(
         preview,
         preload,
         scene,
+        direct: look.is_some_and(|look| look.is_stock()),
     });
 }
 

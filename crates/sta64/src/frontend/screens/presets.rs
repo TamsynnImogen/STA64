@@ -29,7 +29,7 @@ fn save_at(path: &Path, draft: &SetupDraft, data: &ScreenData) -> Result<(), Str
     validate(draft, data)?;
     let map = &data.maps[draft.map].def.name;
     let mut text = format!(
-        "version={VERSION}\nmap={}\nseed={}\nseat_count={}\nobserving={}\nreturn_row={}\nspeed={}\nresources={}\nofficer_limit={}\ndirectors_cut={}\nallow_warp={}\nmap_depth={}\ncolour={}\nfog={}\nrandom_placement={}\npreview_visible={}\nstart_markers={}\n",
+        "version={VERSION}\nmap={}\nseed={}\nseat_count={}\nobserving={}\nreturn_row={}\nspeed={}\nresources={}\nofficer_limit={}\ndirectors_cut={}\nallow_warp={}\nferengi={}\nauto_special_weapons={}\nmap_depth={}\ncolour={}\nfog={}\nrandom_placement={}\npreview_visible={}\nstart_markers={}\n",
         encode(map),
         draft.seed,
         draft.seats.len(),
@@ -40,6 +40,8 @@ fn save_at(path: &Path, draft: &SetupDraft, data: &ScreenData) -> Result<(), Str
         draft.options.officer_limit,
         draft.options.directors_cut,
         draft.options.allow_warp,
+        draft.options.ferengi,
+        draft.options.auto_special_weapons,
         draft.options.map_depth.key(),
         draft
             .colour
@@ -212,6 +214,7 @@ fn load_at(path: &Path, data: &ScreenData) -> Result<SetupDraft, String> {
     draft.options.starting_resources = match get("resources")? {
         "normal" => StartingResources::Normal,
         "lots" => StartingResources::Lots,
+        "unlimited" => StartingResources::Unlimited,
         _ => return Err("Invalid Instant Action starting resources".into()),
     };
     draft.options.officer_limit = number(get("officer_limit")?, "officer_limit")?;
@@ -247,6 +250,11 @@ fn load_at(path: &Path, data: &ScreenData) -> Result<SetupDraft, String> {
     // content does not offer it the saved value is ignored (the option stays on), but an invalid value is still refused.
     let allow_warp = fields.get("allow_warp").map_or(Ok(true), |value| boolean(value, "allow_warp"))?;
     draft.options.allow_warp = allow_warp || !data.warp_offered();
+    // The options "Ferengi" and "automatic special weapons", by the same rule.
+    let switch = |key: &str| fields.get(key).map_or(Ok(true), |value| boolean(value, key));
+    let (ferengi, auto_specials) = (switch("ferengi")?, switch("auto_special_weapons")?);
+    draft.options.ferengi = ferengi || !data.match_switches_offered();
+    draft.options.auto_special_weapons = auto_specials || !data.match_switches_offered();
     // The map depth (Armada II family): a preset made before it has no key and loads the normal depth; where the setup
     // does not offer it the saved value is ignored, but an invalid value is still refused.
     let map_depth = match fields.get("map_depth") {
@@ -275,6 +283,10 @@ fn validate(draft: &SetupDraft, data: &ScreenData) -> Result<(), String> {
         if draft.options.slider_percent(slider) != draft.options.slider_counted(&data.content, slider) {
             return Err(format!("Saved {} is outside the profile range or step", slider.key()));
         }
+    }
+    let level = draft.options.starting_resources;
+    if level.counted(data.content.profile()) != level {
+        return Err("Saved starting resources are unavailable in the mounted content".into());
     }
     if draft.options.tech_level >= crate::frontend::tech_level::count(data.content.profile()) {
         return Err("Saved tech level is unavailable in the mounted content".into());
@@ -358,6 +370,7 @@ fn resources_key(resources: StartingResources) -> &'static str {
     match resources {
         StartingResources::Normal => "normal",
         StartingResources::Lots => "lots",
+        StartingResources::Unlimited => "unlimited",
     }
 }
 
@@ -657,6 +670,36 @@ mod tests {
             std::fs::write(&file, text.replace(&format!("map_depth={}\n", depth.key()), "map_depth=bottomless\n")).unwrap();
             assert!(load_at(&file, &a2).unwrap_err().contains("map_depth"));
         }
+    }
+
+    /// `ferengi`, `auto_special_weapons` and the third level of `resources` follow the same rules as
+    /// `allow_warp`: saved, on without a key, ignored where the profile lacks the options.
+    #[test]
+    fn the_match_switches_and_the_third_resource_level_are_preset_keys() {
+        let of = |profile| {
+            let mut data = with_race();
+            data.content = std::sync::Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap());
+            data
+        };
+        let (data, other) = (of(sta_content::Profile::Fo4), of(sta_content::Profile::Native));
+        let file = path("match-switches");
+        let mut draft = SetupDraft::new(&data);
+        draft.options.ferengi = false;
+        draft.options.auto_special_weapons = false;
+        save_at(&file, &draft, &data).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let switches = |data: &ScreenData| load_at(&file, data).map(|draft| (draft.options.ferengi, draft.options.auto_special_weapons));
+        assert_eq!(switches(&data), Ok((false, false)));
+        assert_eq!(switches(&other), Ok((true, true)), "ignored where they are not offered");
+        std::fs::write(&file, text.replace("ferengi=false\n", "").replace("auto_special_weapons=false\n", "")).unwrap();
+        assert_eq!(switches(&data), Ok((true, true)), "a preset without the keys");
+        std::fs::write(&file, text.replace("ferengi=false", "ferengi=maybe")).unwrap();
+        assert!(switches(&data).unwrap_err().contains("ferengi"));
+        draft.options.starting_resources = StartingResources::Unlimited;
+        save_at(&file, &draft, &data).unwrap();
+        assert_eq!(load_at(&file, &data).unwrap().options.starting_resources, StartingResources::Unlimited);
+        assert!(load_at(&file, &other).unwrap_err().contains("resources"), "two levels only");
+        std::fs::remove_file(file).unwrap();
     }
 
     /// The match option "warp allowed" is a preset key (`allow_warp`, #1102): saved and loaded like the other options,

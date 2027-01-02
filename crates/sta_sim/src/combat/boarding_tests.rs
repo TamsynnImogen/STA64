@@ -323,7 +323,9 @@ fn a_party_that_empties_the_crew_captures_and_owner_race_and_order_change_on_one
     assert!(w.order());
     w.run(action - 1);
     assert_eq!((w.owner(w.target), w.sim.unit_race(w.target)), (PlayerId(1), Some("beta")));
-    w.run(1);
+    let events = w.sim.step(&[]).events;
+    let told: Vec<_> = events.iter().filter(|e| matches!(e, crate::SimEvent::Boarded { .. })).collect();
+    assert_eq!(told, [&crate::SimEvent::Boarded { id: w.target, by: PlayerId(0), race: "alpha".into() }]);
     // survivors = (kills - crew) x D / A
     assert_eq!(w.owner(w.target), PlayerId(0));
     assert_eq!(w.sim.unit_race(w.target), Some("alpha"));
@@ -448,16 +450,16 @@ fn a_party_whose_carrier_is_gone_is_lost_and_the_order_needs_the_casualty_model(
 }
 
 #[test]
-fn another_order_ends_the_transport_and_the_attack_mode_is_refused() {
+fn another_order_ends_the_transport_and_the_attack_mode_needs_the_assault_key() {
     let mut w = world(2, 300);
     w.set_crew(w.target, 0.0, 100_000.0);
     assert!(w.order());
     let stop = Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(Order::Stop { units: vec![w.carrier] }) };
     w.sim.step(&[stop]);
     assert!(w.sim.transports().target_of(w.carrier).is_none());
-    let attack = Command { player: PlayerId(0), seq: 2, kind: CommandKind::Order(Order::Transport { units: vec![w.carrier], target: w.target, attack: true }) };
-    w.sim.step(&[attack]);
-    assert!(w.sim.transports().target_of(w.carrier).is_none());
+    let mut enemy = world(1, 300);
+    enemy.lower_shields(enemy.target);
+    assert!(!enemy.attack(0));
 }
 
 #[test]
@@ -789,49 +791,49 @@ fn an_armada_one_boarding_run_is_pinned() {
 
 const A1_RUN_DIGEST: u64 = 0x3df3_8d5e_be2f_037a;
 
-// SIM-46 transport attack (Roots, `transport_attack_by_weld`).
+// The transport attack in Roots, whose order needs no `ASSAULT`; the rest is in
+// `transport_attack_tests`.
 
-/// Fo4 content; the carrier `alpha` has `weldingAnimSpeed` as given.
+/// Fo4 content; the carrier `alpha` has `weldingAnimSpeed` as given and no `ASSAULT`.
 fn roots_db(weld: Option<f64>) -> Arc<ContentDb> {
     db_for(Profile::Fo4, None, true, &|k, u| if k == "alpha" { u.transport.welding_anim_speed = weld.map(fx) }, |r| r)
 }
 
 impl World {
+    /// A transport attack order: whether the carrier took it.
     fn attack(&mut self, player: u8) -> bool {
         let c = Command { player: PlayerId(player), seq: 0, kind: CommandKind::Order(Order::Transport { units: vec![self.carrier], target: self.target, attack: true }) };
         self.sim.step(&[c]);
-        self.sim.transports().target_of(self.carrier).is_some()
+        self.sim.transports().is_attack(self.carrier)
     }
 }
 
+/// Roots does not ask for `ASSAULT`: a class without it takes the order and carries it out.
 #[test]
-fn a_zero_weld_carrier_on_roots_transport_attacks_a_shielded_enemy() {
-    let mut w = world_with(roots_db(Some(0.0)), PlayerId(1), "beta", 300);
-    assert!(w.shields(w.target) > 0.0);
+fn a_roots_craft_without_the_assault_key_takes_a_transport_attack_and_captures() {
+    let mut w = world_with(roots_db(None), PlayerId(1), "beta", 300);
+    assert!(!w.db.unit(w.db.key("alpha").unwrap()).unwrap().transport.assault);
     w.set_crew(w.target, 2.5, CREW);
     assert!(w.attack(0));
     w.run(45);
-    assert_eq!(w.owner(w.target), PlayerId(0), "captured through its shields");
-    // The plain order on the same content still stops at the shields.
-    let mut plain = world_with(roots_db(Some(0.0)), PlayerId(1), "beta", 300);
-    plain.set_crew(plain.target, 2.5, CREW);
-    plain.order();
-    plain.run(45);
-    assert_eq!(plain.owner(plain.target), PlayerId(1));
+    assert_eq!((w.owner(w.target), w.crew(w.carrier)), (PlayerId(1), CREW), "nobody beams through its shields");
+    w.lower_shields(w.target);
+    w.run(45);
+    assert_eq!(w.owner(w.target), PlayerId(0), "captured");
 }
 
 #[test]
-fn transport_attack_is_refused_without_the_weld_key_the_switch_or_from_a_non_player() {
-    for weld in [None, Some(1.0)] {
-        let mut w = world_with(roots_db(weld), PlayerId(1), "beta", 300);
-        assert!(!w.attack(0), "weldingAnimSpeed {weld:?}");
+fn a_transport_attack_is_refused_without_the_assault_key_outside_roots_and_from_a_non_player() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let plain = db_for(profile, None, true, &|_, _| {}, |r| r);
+        assert_eq!(world_with(plain, PlayerId(1), "beta", 300).attack(0), profile == Profile::Fo4, "{profile:?}");
+        let mute = db_for(profile, None, true, &|_, u| u.combat_orders_refused = true, |r| r);
+        assert!(!world_with(mute, PlayerId(1), "beta", 300).attack(0), "{profile:?}: without the COMBAT type bit");
     }
-    let classic = db_with(None, true, &|k, u| if k == "alpha" { u.transport.welding_anim_speed = Some(Fixed::ZERO) }, |r| r);
-    assert!(!world_with(classic, PlayerId(1), "beta", 300).attack(0), "switch off in Sta2Classic");
-    let mut w = world_with(roots_db(Some(0.0)), PlayerId(1), "beta", 300);
+    let mut w = world_with(roots_db(None), PlayerId(1), "beta", 300);
     let c = Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Order(Order::Transport { units: vec![w.carrier], target: w.target, attack: true }) };
     w.sim.step(&[c]);
-    assert!(w.sim.transports().target_of(w.carrier).is_none(), "a script is not a player");
+    assert!(!w.sim.transports().is_attack(w.carrier), "a script is not a player");
 }
 
 #[test]
@@ -851,7 +853,7 @@ fn an_ai_seat_may_not_transport_attack() {
     sim.units.get_mut(target).unwrap().shields.now = [Fixed::ZERO; 4];
     let c = |attack| Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Transport { units: vec![carrier], target, attack }) };
     sim.step(&[c(true)]);
-    assert!(sim.transports().target_of(carrier).is_none());
+    assert!(!sim.transports().is_attack(carrier) && sim.transports().target_of(carrier).is_none());
     sim.step(&[c(false)]);
     assert!(sim.transports().target_of(carrier).is_some(), "the plain order is the AI's to give");
 }
@@ -873,10 +875,10 @@ fn a_transport_attack_round_trips_through_a_snapshot() {
 }
 
 #[test]
-fn a_hold_of_an_unknown_kind_and_an_attack_without_a_row_are_refused_on_load() {
+fn a_hold_of_an_unknown_kind_and_an_attack_of_an_unknown_unit_are_refused_on_load() {
     let rec = Transports::sample_for_test().to_rec();
     let mut bad = rec.clone();
-    bad.holds[0].1 = 2;
+    bad.holds[0].1 = 3;
     assert!(Transports::from_rec(bad, |id| id.0 <= 2).is_none());
     let mut stray = rec;
     stray.attacks = vec![EntityId(99)];
@@ -923,6 +925,49 @@ fn a_captured_yard_loses_its_queue_and_no_one_is_refunded() {
     assert!(sim.production.queue(yard).is_empty(), "the queue is lost");
     assert_eq!(sim.economy.stock_of(PlayerId(1)), paid1, "the old owner gets nothing back");
     assert_eq!(sim.economy.stock_of(PlayerId(0)), paid0, "the captor gets nothing either");
+}
+
+/// A producer paid as a job is queued gives all its jobs back to the old owner when it is boarded, the running one
+/// included. One paid as the job starts gives nothing back, and neither does any in the Native profile.
+#[test]
+fn a_boarded_yard_gives_its_jobs_back_only_if_it_is_paid_as_they_are_queued() {
+    for (profile, paid_on_queueing) in Profile::ALL.into_iter().flat_map(|profile| [(profile, false), (profile, true)]) {
+        let fake = sta_content::fake::db();
+        let mut features = profile.features();
+        features.pay_on_queue = paid_on_queueing;
+        let mut b = ContentDb::builder().profile(profile).features(features);
+        for w in fake.weapons() {
+            b = b.weapon(w.clone());
+        }
+        for u in fake.units() {
+            b = b.unit(u.clone());
+        }
+        let db = Arc::new(b.build().unwrap());
+        let seat = |id: u8| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Human };
+        let mut sim = Sim::from_setup(&GameSetup { seed: 7, map: Arc::new(MapDef::empty()), content: Arc::clone(&db), players: vec![seat(0), seat(1)], options: GameOptions::default() });
+        let (captor, old) = (PlayerId(0), PlayerId(1));
+        let carrier = sim.spawn_def(db.key("fx_cruiser").unwrap(), captor, at(0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let yard = sim.spawn_def(db.key("fx_yard").unwrap(), old, at(3000), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        for slot in 0..4 {
+            let cargo = CommandKind::Edit(crate::command::Edit::Cargo(old, slot, fx(5000.0)));
+            sim.step(&[Command { player: PlayerId::BENCH, seq: 0, kind: cargo }]);
+        }
+        // Armada I counts its officer limit from the stations that give officers; this fleet has none.
+        assert!(sim.economy.edit_officer_limit(old, fx(1000.0)));
+        let before = sim.economy.stock_of(old);
+        let what = db.key("fx_frigate").unwrap();
+        for seq in [1, 2] {
+            sim.step(&[Command { player: old, seq, kind: CommandKind::Order(Order::Build { builder: yard, what, at: None }) }]);
+        }
+        assert_eq!(sim.production.queue(yard).len(), 2, "{profile:?}");
+        let paid = sim.economy.stock_of(old);
+        assert_ne!(paid, before, "{profile:?}: the running job is paid");
+        let party = Party { arrive: 0, seq: 0, target: yard, size: fx(50.0), strength: Fixed::ONE, race: "fx".into(), team: captor, source: carrier };
+        assert!(sim.capture(yard, &party), "{profile:?}");
+        assert!(sim.production.queue(yard).is_empty(), "{profile:?}: no job goes to the captor");
+        let expected = if paid_on_queueing && profile != Profile::Native { before } else { paid };
+        assert_eq!(sim.economy.stock_of(old), expected, "{profile:?}, paid on queueing: {paid_on_queueing}");
+    }
 }
 
 #[test]

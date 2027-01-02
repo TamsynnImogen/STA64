@@ -238,6 +238,7 @@ impl Plugin for SpecialsFxPlugin {
         app.init_resource::<Construction>()
             .init_resource::<CloakEvents>()
             .init_resource::<ConstructionBays>()
+            .init_resource::<super::drones::Flights>()
             .init_resource::<crate::render::construction::ConstructionWork>()
             .add_systems(
                 Update,
@@ -247,6 +248,8 @@ impl Plugin for SpecialsFxPlugin {
                     super::stock_cloak::fade_units.run_if(super::stock_cloak::is_stock),
                     sync_construction,
                     update_fx,
+                    super::drones::sync,
+                    super::drones::draw,
                     attach_visuals,
                     attach_bee_models
                         .run_if(resource_exists::<Mounted>)
@@ -290,18 +293,17 @@ fn bee_home(
     ents: Option<&SimEntities>,
     children: &Query<&Children>,
     named: &Query<(&Name, &GlobalTransform)>,
+    model_nodes: &Query<&crate::render::appearance::ModelNode>,
+    profile: Option<sta_content::Profile>,
 ) -> Option<(Vec3, bool)> {
     let origin = point(link, builder, alpha)?;
     let Some(want) = spec.hardpoints.get(bee as usize) else {
         return Some((origin, false));
     };
     let found = ents.and_then(|m| m.0.get(&builder)).and_then(|root| {
-        children.iter_descendants(*root).find_map(|entity| {
-            let (name, transform) = named.get(entity).ok()?;
-            name.as_str()
-                .eq_ignore_ascii_case(want)
-                .then(|| transform.translation())
-        })
+        let found = children.iter_descendants(*root).filter(|e| named.get(*e).is_ok_and(|(name, _)| name.as_str().eq_ignore_ascii_case(want)));
+        let node = crate::render::named_node::pick(profile, found.map(|e| (e, model_nodes.get(e).ok().copied())))?;
+        Some(named.get(node).ok()?.1.translation())
     });
     Some(found.map_or((origin, false), |at| (at, true)))
 }
@@ -343,7 +345,7 @@ fn fx(
 
 /// A construction effect that belongs to one of the site's worker bees.
 #[allow(clippy::too_many_arguments)]
-fn bee_fx(
+pub(super) fn bee_fx(
     kind: SpecialKind,
     subject: EntityId,
     builder: Option<EntityId>,
@@ -368,7 +370,11 @@ fn bee_fx(
 
 /// The model of a worker bee, built once the entity has its place.
 #[derive(Component)]
-struct BeeModel(String);
+pub(super) struct BeeModel {
+    pub(super) name: String,
+    /// Whether its own animation plays ([`BeeSpec::animated`]).
+    pub(super) animated: bool,
+}
 
 #[derive(Component)]
 struct ConstructionSprite {
@@ -511,6 +517,7 @@ fn sync_construction(
     ents: Option<Res<SimEntities>>,
     children: Query<&Children>,
     named: Query<(&Name, &GlobalTransform)>,
+    model_nodes: Query<&crate::render::appearance::ModelNode>,
     mut fades: Query<(&SimEntity, &mut UnitFade)>,
     mut fxs: Query<&mut SpecialFx>,
 ) {
@@ -623,7 +630,7 @@ fn sync_construction(
                                 spec,
                                 at,
                             ),
-                            BeeModel(model.clone()),
+                            BeeModel { name: model.clone(), animated: spec.animated },
                         ))
                         .id(),
                     );
@@ -690,6 +697,8 @@ fn sync_construction(
                                 ents.as_deref(),
                                 &children,
                                 &named,
+                                &model_nodes,
+                                content.as_ref().map(|c| c.0.profile()),
                             )
                         })
                         .map_or(at, |(home, _)| home);
@@ -742,6 +751,8 @@ fn sync_construction(
                     ents.as_deref(),
                     &children,
                     &named,
+                    &model_nodes,
+                    content.as_ref().map(|c| c.0.profile()),
                 )
                 .unwrap();
                 if !found && !spec.hardpoints.is_empty() && site.missing_hardpoints.insert(i as u8)
@@ -804,6 +815,17 @@ fn at_least_px(world: f32, px: f32, dist: f32) -> f32 {
     world.max(px * PIXEL * dist * 0.5)
 }
 
+/// Place the welding beam of a drone (`super::drones`) between `ends` as a worker bee's is; returns where it is drawn
+/// and its alpha. Without ends, or with a width of zero, it is out.
+pub(super) fn place_weld_beam(f: &mut SpecialFx, eye: Option<Vec3>, ends: Option<(Vec3, Vec3)>, width: f32, now: f64) -> (Transform, f32) {
+    let Some((from, weld)) = ends.filter(|_| width > 0.0) else {
+        return (Transform::from_scale(Vec3::ZERO), 0.0);
+    };
+    let hw = at_least_px(width * 0.5, BEAM_MIN_PX, eye.map_or(100.0, |c| c.distance(weld)));
+    f.look.seed = (now * FLICKER_RATE as f64).floor() as f32 * 0.137 % 1.0;
+    (quad::ribbon(eye, from, weld, hw, 0.0), flicker(now, f.idx))
+}
+
 /// Refit's stutter: the brightness drops now and then, a new value each flicker.
 fn flicker(now: f64, seed: u8) -> f32 {
     let step = (now * FLICKER_RATE as f64).floor() as u32;
@@ -822,7 +844,7 @@ fn update_fx(
     radii: Query<&SelectRadius>,
     camera: Query<&GlobalTransform, crate::shared::camera::MainCamera>,
     looks: (Option<Res<crate::render::profile::RenderProfile>>, Option<Res<ProfileEffects>>),
-    mut q: Query<(Entity, &mut SpecialFx, &mut Transform, &mut FxAlpha)>,
+    mut q: Query<(Entity, &mut SpecialFx, &mut Transform, &mut FxAlpha), Without<super::drones::DroneFx>>,
 ) {
     // Under the Stock look the build sparks are the stock sprites (`stock_weld_sparks.rs`), not these.
     let stock_sparks = super::stock_weld_sparks::stock_build_sparks(looks.0.as_deref(), looks.1.as_deref());
@@ -1191,7 +1213,7 @@ fn attach_bee_models(
     pending: Query<(Entity, &BeeModel, &SpecialFx), Added<BeeModel>>,
     teams: Query<&TeamColour>,
     ents: Option<Res<SimEntities>>,
-    mut known: Local<std::collections::HashMap<String, Option<(String, Arc<Model>)>>>,
+    mut known: Local<std::collections::HashMap<(String, bool), Option<(String, Arc<Model>)>>>,
     vfs: Res<Mounted>,
     tables: Res<SpriteTables>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -1203,11 +1225,16 @@ fn attach_bee_models(
 ) {
     let formats = device.map(|d| CompressedImageFormats::from_features(d.features())).unwrap_or(CompressedImageFormats::BC);
     for (e, bee, f) in &pending {
-        let key = bee.0.to_ascii_lowercase().trim_end_matches(".sod").to_owned();
+        let key = bee.name.to_ascii_lowercase().trim_end_matches(".sod").to_owned();
         let found = known
-            .entry(key.clone())
+            .entry((key.clone(), bee.animated))
             .or_insert_with(|| {
-                sta_assets::find_model(&vfs.0, &key).and_then(|(path, fmt)| sta_assets::load_model(&vfs.0, &path, fmt).ok().map(|m| (path, Arc::new(m))))
+                sta_assets::find_model(&vfs.0, &key).and_then(|(path, fmt)| sta_assets::load_model(&vfs.0, &path, fmt).ok().map(|mut m| {
+                    if !bee.animated {
+                        m.channels.clear();
+                    }
+                    (path, Arc::new(m))
+                }))
             })
             .clone();
         let Some((path, model)) = found else { continue };
@@ -1346,6 +1373,7 @@ mod tests {
     }
 
     impl WorldSource for Patched {
+        sta_sim::stateless_source!();
         fn step(&mut self, c: &[sta_sim::command::Command]) -> TickOutput {
             let o = self.0.step(c);
             TickOutput {
@@ -1435,6 +1463,7 @@ mod tests {
     }
 
     impl WorldSource for BeeSource {
+        sta_sim::stateless_source!();
         fn step(&mut self, commands: &[sta_sim::command::Command]) -> TickOutput {
             let output = self.0.step(commands);
             TickOutput { view: bee_view(output.view), events: output.events }

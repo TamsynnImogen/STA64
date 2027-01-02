@@ -7,7 +7,8 @@
 //!
 //! - forgets the target it was ordered to attack: its attack goes on without one
 //!   ([`super::Job::AttackAny`]). So does an attack at a point, and a special order still waiting
-//!   for its target. Any other task stays;
+//!   for its target. Any other task stays. In Roots the press of a cloak ends an attack the craft
+//!   took up itself ([`cloak_rules::a_cloak_press_ends_an_own_attack`]; measured);
 //! - drops its warp, unless the weapon sets `warpEnable`. A move goes on at impulse speed: the
 //!   engine asks for warp only when the move is ordered.
 //!
@@ -20,8 +21,7 @@ use sta_content::{A2Effect, ContentDb};
 use sta_core::{EntityId, Fixed, PlayerId};
 
 use super::Job;
-use crate::relations::Diplomacy;
-use crate::specials::SpecialKind;
+use crate::specials::{cloak_rules, CloakState, SpecialKind};
 use crate::world::EntityKind;
 use crate::Sim;
 
@@ -51,12 +51,18 @@ impl Sim {
             return false;
         }
         let Some(def) = self.units.get(id).and_then(|u| db.unit(u.def)) else { return false };
-        let Some((_, _, w)) = crate::specials::with_assimilated(db, def, self.specials.assimilated(id)).nth(usize::from(slot)) else { return false };
+        let Some((_, kind, w)) = crate::specials::with_assimilated(db, def, self.specials.assimilated(id)).nth(usize::from(slot)) else { return false };
         // The self-destruct has a command of its own.
         if matches!(w.a2_special.map(|s| s.effect), Some(A2Effect::SelfDestruct(_))) {
             return false;
         }
         let warp = w.base.warp_enable != Some(true) && self.go_on_at_impulse(id);
+        if kind == SpecialKind::Cloak && cloak_rules::a_cloak_press_ends_an_own_attack(db.profile()) && self.own_pick(id).is_some()
+            && matches!(self.specials.cloak_state(id), Some(CloakState::Engaging(_) | CloakState::Cloaked))
+        {
+            self.end_attacks(&[id]);
+            return true;
+        }
         self.forget_ordered_target(id) | warp
     }
 
@@ -79,7 +85,7 @@ impl Sim {
         let Some((_, kind, w)) = crate::specials::with_assimilated(db, def, self.specials.assimilated(id)).nth(usize::from(slot)) else { return false };
         kind == SpecialKind::Cloak && self.specials.cloak_state(id).is_some()
             || self.specials.assimilated(id).any(|key| key == w.key)
-            || crate::specials::a1::researched_in_world(db, &self.units, Diplomacy::new(&self.players, &self.relations), unit, w)
+            || crate::specials::a1::researched_in_world(db, &self.units, self.diplomacy(), unit, w)
     }
 
     /// A press without a target ends a special order that still waits for its target; what is left
@@ -102,8 +108,9 @@ impl Sim {
     pub(crate) fn go_on_at_impulse(&mut self, id: EntityId) -> bool {
         let ordered = matches!(self.scripted.job(id), Some(Job::Warp));
         if ordered {
-            self.scripted.remove(id);
+            self.scripted.warp_no_more(id);
         }
+        let ordered = ordered || self.follow_at_impulse(id);
         let warping = self.approach_warp.contains(id);
         let fast = self.units.get(id).is_some_and(|u| u.mobile() && u.speed > u.stats.max_speed);
         self.approach_warp.stop(id, fast);
@@ -113,7 +120,7 @@ impl Sim {
     /// The attack `id` was ordered to make goes on without its target. An attack that cannot go on
     /// so ([`Sim::attack_goes_on`]) keeps the target (STA64's choice, not measured). A station
     /// picks what it shoots at by itself.
-    fn forget_ordered_target(&mut self, id: EntityId) -> bool {
+    pub(crate) fn forget_ordered_target(&mut self, id: EntityId) -> bool {
         let Some(kind) = self.units.get(id).map(|u| u.kind) else { return false };
         match self.scripted.job(id) {
             None if self.weapons.attack_of(id).is_some() && (kind == EntityKind::Station || self.attack_goes_on(id)) => {

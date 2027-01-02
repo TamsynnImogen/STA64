@@ -6,7 +6,7 @@ kind = "string"
 purpose = "Event played when fusion is cancelled"
 
 [support]
-status = "no"
-note = "The multi-unit fusing weapon's cancel line; not said yet."
+status = "yes"
+note = "Fusing weapon: the computer's line when the fusion is called off, for whatever reason, and when the metal is short. Heard by every player of the owner's race, as the original tests the race only (read from the executable, static; whether an enemy of that race hears it was not measured)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

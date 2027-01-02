@@ -47,6 +47,7 @@ mod searches;
 mod shared_calls;
 mod switch_calls;
 mod stock_bindings;
+mod team_charge;
 mod subsystems;
 mod team_pool;
 pub(crate) mod team_strength;
@@ -107,6 +108,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     dll_objects::install(lua, ctx, &a2)?;
     // After `conditions` (CountStations, IsStation) and `dll_objects` (GetFirstCraft).
     stock_bindings::install(lua, ctx, &a2)?;
+    team_charge::install(lua, ctx, &a2)?;
     // After `conditions` (CountCapitalShips).
     unit_state::install(lua, ctx, &a2)?;
     handles::install(lua, ctx, &a2)?;

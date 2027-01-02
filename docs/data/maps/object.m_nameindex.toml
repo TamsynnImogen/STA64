@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "object.m_nameIndex"
+status = "no"
+note = "Which entry of the class name list a placed craft takes. The Armada II line draws a random name where the index is outside the list, and takes the own name stored in the map where it is -1. STA64 reads only the own name, so other placed craft have no name."
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

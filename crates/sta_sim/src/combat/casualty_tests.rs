@@ -591,6 +591,33 @@ fn the_armada_two_family_protects_the_engines_and_a_tenth_of_the_hull_of_a_craft
     }
 }
 
+/// The Armada II family: a hit on the hull lifts a craft that cannot die and is below a tenth of its hull to that
+/// tenth; one its shields take whole leaves the hull alone. Armada I and Native never lift.
+#[test]
+fn a_hull_hit_lifts_a_craft_that_cannot_die_to_a_tenth_of_its_hull() {
+    use crate::command::Edit;
+
+    for profile in Profile::ALL {
+        let d = db(&Cfg { profile, hull_hit: Some(100.0), cfg_protection: Some(1.0), loss: None, ..Cfg::default() });
+        let (mut s, id) = sim(&d, 1);
+        assert!(s.apply_edit(PlayerId::SCRIPT, &Edit::Immortal(id, true)));
+        s.units.get_mut(id).unwrap().hull[0] = fx(4_000.0);
+        if profile != Profile::Sta1Classic {
+            hit(&mut s, &d, id, 60.0);
+            assert_eq!(hull(&s, id), 4_000.0, "{profile:?}: the shields took it");
+        }
+        s.units.get_mut(id).unwrap().shields.now.fill(Fixed::ZERO);
+        let event = hit(&mut s, &d, id, 60.0);
+        let lifts = profile.is_armada2();
+        assert_eq!(hull(&s, id) == 10_000.0, lifts, "{profile:?}");
+        if lifts {
+            assert!(matches!(event, SimEvent::Hit { hull: Fixed::ZERO, .. }), "{profile:?}: it lost nothing, {event:?}");
+        } else {
+            assert!(hull(&s, id) < 4_000.0, "{profile:?}");
+        }
+    }
+}
+
 /// Elsewhere a craft that cannot die goes down to one point, and Native's engines take the hits.
 #[test]
 fn outside_the_armada_two_family_a_craft_that_cannot_die_keeps_one_point() {
@@ -772,6 +799,21 @@ fn without_aim_nodes_the_facing_part_goes_to_the_hull() {
     assert_eq!(super::casualty::roll_with(&t, &def, &row, None, 17), AimLocation::System(1));
 }
 
+/// The blend starts from weights that make the whole roll, whatever the class's percentages add up to.
+#[test]
+fn the_facing_blend_starts_from_the_scaled_weights() {
+    let (t, mut def) = blend_target();
+    def.hit_hardpoints = HitHardpoints::default();
+    def.casualty.system_hit_percent = [fx(50.0), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO, Fixed::ZERO];
+    def.casualty.hull_hit_percent = None;
+    let shares = super::casualty::facing_shares(v3(0.0, 0.0, 20.0), &t, &def.hit_hardpoints, Fixed::from_int(3));
+    let facing = Some(super::casualty::Facing { weight: fx(0.2), shares });
+    // Engines 50 against a full hull share are 33.33 of the roll, 26.67 after the blend.
+    let row = Default::default();
+    assert_eq!(super::casualty::roll_with(&t, &def, &row, facing, 26), AimLocation::System(0));
+    assert_eq!(super::casualty::roll_with(&t, &def, &row, facing, 27), AimLocation::Hull);
+}
+
 #[test]
 fn an_armada_two_shot_rolls_its_hit_location_when_it_fires() {
     use sta_content::def::Hardpoint;
@@ -917,28 +959,26 @@ fn a_derelict_keeps_its_crew_weight_and_a_crew_hit_there_does_nothing() {
 }
 
 #[test]
-fn with_the_blend_an_out_of_action_system_hands_its_blended_weight_on_in_equal_parts() {
+fn with_the_blend_an_out_of_action_system_hands_its_facing_share_on_in_equal_parts() {
     let (t, def) = blend_target();
     let mut row = super::damage::SubsystemRow::default();
     row.damage[1] = def.system_hit_points[1].to_bits();
     row.set_destroyed(1, true);
     let shares = super::casualty::facing_shares(v3(0.0, 0.0, 20.0), &t, &def.hit_hardpoints, Fixed::from_int(3));
     let facing = Some(super::casualty::Facing { weight: fx(0.2), shares });
-    // The dead weapons' blended 10.31 goes in sixths to the hull, the four working systems
-    // and the crew: engines 25.69 + 1.72 = 27.41, then life support, shield generator and
-    // sensors 1.72 each, then the crew 1.72 (to 34.28); no rescale first.
+    // Without the dead weapons, engines 10 and hull 80 scale to 11.11 and 88.89. The weapons get 20 x 3/26 = 2.31
+    // from the blend, which goes in sixths of 0.38 to the hull, the four working systems and the crew: engines
+    // 0.8 x 11.11 + 17.69 + 0.38 = 26.97, life support to 27.35, shield generator to 27.74, sensors to 28.12, crew
+    // to 28.50.
     let roll = |r: u64| super::casualty::roll_with(&t, &def, &row, facing, r);
-    assert_eq!(roll(27), AimLocation::System(0));
-    assert_eq!(roll(28), AimLocation::System(3));
-    assert_eq!(roll(30), AimLocation::System(2));
-    assert_eq!(roll(32), AimLocation::System(4));
-    assert_eq!(roll(34), AimLocation::Crew);
-    assert_eq!(roll(35), AimLocation::Hull);
-    // A unit with no crew now hands the crew's weight on the same way; without anything to
-    // share it, the systems keep theirs.
+    assert_eq!(roll(26), AimLocation::System(0));
+    assert_eq!(roll(27), AimLocation::System(3));
+    assert_eq!(roll(28), AimLocation::System(4));
+    assert_eq!(roll(29), AimLocation::Hull);
+    // A unit with no crew now shares in fifths of 0.46: engines to 27.04.
     let mut empty = t.clone();
     empty.crew = Some([Fixed::ZERO, fx(250.0)]);
-    assert_eq!(super::casualty::roll_with(&empty, &def, &row, facing, 34), AimLocation::Hull);
+    assert_eq!(super::casualty::roll_with(&empty, &def, &row, facing, 27), AimLocation::System(0));
 }
 
 #[test]
@@ -1043,6 +1083,73 @@ fn damage_mode_sends_a_hit_to_the_hull_or_to_the_shields_alone() {
                 let system = s.subsystems.get(id).is_some_and(|row| row.damage[0] != 0);
                 assert_eq!(crew(&s, id) < 250.0 || system, hurt, "{profile:?}: damageMode {mode}");
             }
+        }
+    }
+}
+
+/// A lethal hit that names a shooter is that shooter's kill, also when the shooter is gone; one by nobody (a storm no
+/// weapon made) names no killer, so that the kill falls to the victim's last attacker. Before: the killer was "nobody".
+#[test]
+fn a_kill_by_a_hit_of_nobody_names_no_killer() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        let d = db(&Cfg { profile, on: false, ..Cfg::default() });
+        for (by, killer) in [(EntityId::NONE, None), (EntityId(999), Some(EntityId(999)))] {
+            let (mut s, id) = sim(&d, 1);
+            s.units.get_mut(id).unwrap().shields.now = [Fixed::ZERO; 4];
+            let mut events = vec![SimEvent::Hit { target: id, by, weapon: ContentKey::NONE, facing: 0, shield: Fixed::ZERO, hull: fx(500_000.0), at: Vec3::ZERO }];
+            let mut ctx = Ctx { upgrades: &Default::default(), subsystems: &mut s.subsystems, rng: &mut s.rng, switches: &s.switches, colonies: &mut s.colonies, holds: None };
+            let killed = super::damage::apply(&mut s.units, &d, &mut events, 0, &mut ctx, &mut s.zero_shield_holds, s.tick, &s.specials, &[]);
+            assert_eq!(killed, [(id, killer)], "{profile:?}");
+        }
+    }
+}
+
+/// A craft with shield sectors of its own: a hit from no known side takes from the whole charge in the Armada II family,
+/// every sector its share, and the shields are down only when all of them are empty. A shot whose shooter is there, and
+/// Native, take from the sector it lands on. Before: always that one sector, which reported the shields down.
+#[test]
+fn a_hit_from_no_known_side_drains_every_shield_sector() {
+    use super::damage::ImpactRule;
+
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        let mut features = profile.features();
+        features.directional_shields = true;
+        // The simple hit rule, so the shields take all they can.
+        features.crew_loss_on_hit = false;
+        let mut ship = UnitDef::new("ship", "craft");
+        ship.hull = Fixed::from_int(1000);
+        ship.shields.max = Fixed::from_int(100);
+        ship.shield_facings = Some([40, 20, 20, 20].map(Fixed::from_int));
+        let d = Arc::new(ContentDb::builder().profile(profile).features(features).unit(ship)
+            .weapon(WeaponDef::new("gun", "phaser", WeaponKind::Beam)).build().unwrap());
+        let gun = d.key("gun").unwrap();
+        // The sectors after a hit of `damage` on the bow, and whether it reported the shields down.
+        let after = |damage: f64, by_shooter: bool, weapon: ContentKey, blast: bool| {
+            let (mut s, id) = sim(&d, 1);
+            let ship = s.units.get(id).unwrap().def;
+            let shooter = s.spawn_def(ship, PlayerId(0), Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::from_int(200) }, (Fixed::ZERO, Fixed::ONE)).unwrap();
+            let by = if by_shooter { shooter } else { EntityId(999) };
+            let mut events = vec![SimEvent::Hit { target: id, by, weapon, facing: 0, shield: Fixed::ZERO, hull: fx(damage), at: Vec3::ZERO }];
+            let rules: Vec<_> = blast.then_some((0, ImpactRule::Blast(PHASER, None, None))).into_iter().collect();
+            let mut ctx = Ctx { upgrades: &Default::default(), subsystems: &mut s.subsystems, rng: &mut s.rng, switches: &s.switches, colonies: &mut s.colonies, holds: None };
+            super::damage::apply(&mut s.units, &d, &mut events, 0, &mut ctx, &mut s.zero_shield_holds, s.tick, &s.specials, &rules);
+            let down = events.iter().any(|e| matches!(e, SimEvent::ShieldsDown { .. }));
+            (s.units.get(id).unwrap().shields.now.map(num), down)
+        };
+        let family = profile.is_armada2();
+        let spread = |damage: f64| if family { ([40.0, 20.0, 20.0, 20.0].map(|now| now * (1.0 - damage / 100.0)), false) } else { ([(40.0 - damage).max(0.0), 20.0, 20.0, 20.0], damage >= 40.0) };
+        for damage in [10.0, 50.0] {
+            for (by_shooter, weapon, blast) in [(false, gun, false), (true, ContentKey::NONE, false), (true, gun, true)] {
+                let (now, down) = after(damage, by_shooter, weapon, blast);
+                let (want, want_down) = spread(damage);
+                assert!(now.iter().zip(want).all(|(a, b)| (a - b).abs() < 0.001), "{profile:?} {damage} {by_shooter} {blast}: {now:?}");
+                assert_eq!(down, want_down, "{profile:?} {damage} {by_shooter} {blast}");
+            }
+        }
+        let (now, down) = after(50.0, true, gun, false);
+        assert_eq!((now, down), ([0.0, 20.0, 20.0, 20.0], true), "{profile:?}: a placed shot takes its sector");
+        if family {
+            assert_eq!(after(150.0, false, gun, false), ([0.0; 4], true), "{profile:?}: all of them empty");
         }
     }
 }

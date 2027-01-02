@@ -1,0 +1,5 @@
+file = "string table"
+entry = "tooltips.odf_keys"
+status = { A1 = "partial", A2 = "yes", FO3 = "partial", FO4 = "partial", Roots = "partial" }
+note = "Short and verbose tooltip of a button or object, by the keys of its ODF. The resource readouts have their tooltips from the table in every game; the changes the Fleet Operations hooks make to them, and the Armada I tooltips, were not compared."
+verified = { A2 = "exe" }

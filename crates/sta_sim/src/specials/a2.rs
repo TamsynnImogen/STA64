@@ -2,7 +2,7 @@
 //! durations are deterministic sim state, separate from ordinary gun fire.
 
 use serde::{Deserialize, Serialize};
-use sta_content::{A2Effect, A2SpecialDef, A2Target, ContentDb, Profile, UnitDef, WeaponDef};
+use sta_content::{A1SpecialDef, A2Effect, A2SpecialDef, A2Target, ContentDb, Profile, UnitDef, WeaponDef};
 use sta_content::stock_special::StockSpecial;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
@@ -21,18 +21,26 @@ mod channel;
 #[path = "a2_federation.rs"]
 mod federation;
 pub use federation::galaxy_separation_product;
+#[path = "a2_fusion.rs"]
+mod fusion;
+pub use fusion::ships_to_fuse;
 #[path = "stock.rs"]
 pub(crate) mod stock;
 pub use stock::affector_pulse_period;
 #[cfg(test)]
-pub(super) use {channel::ROOTS_HOLDING_BEAM_PARTY_FLIGHT_SECONDS, stock::AURA_AUTO_OFF_MODE, stock::AURA_AUTO_OFF_WINDOW_SECONDS};
+pub(super) use stock::AURA_AUTO_OFF_WINDOW_SECONDS;
 #[path = "field_time.rs"]
 mod field_time;
+#[path = "storms.rs"]
+mod storms;
+pub(crate) use storms::placed_storm_life;
 #[path = "fleet_ops4.rs"]
 mod fleet_ops4;
 
 mod area;
+pub(crate) mod bio_pulse;
 mod blast;
+pub(crate) use blast::Wave;
 mod drain;
 mod gained;
 mod holds;
@@ -41,16 +49,18 @@ mod ready;
 mod step;
 mod targets;
 
-use super::{authored_a1_gate_exit, cloak_lets_special, passes_cloak_hold, rules, weapon_hold};
+use super::weapon_rules::{self, DriveAtAnObject, follows_artillery};
+use super::{authored_a1_gate_exit, cloak_lets_special, nodes, passes_cloak_hold, rules, weapon_hold};
 use area::area_search;
 pub(super) use channel::{give_shields, shield_room};
 use drain::add_capped;
 pub(super) use gained::{close_gap, slot_without};
 use ready::tech_beam_full;
-use step::{drive_follows_object, drive_jumps_to_origin, shot_life};
+use step::shot_life;
 use targets::{allowed, judged, terrain_artillery, valid_def};
-pub use ready::{a2_special_ready, a2_special_researched, a2_special_takes_order, a2_special_wait_left};
+pub use ready::{a2_special_ready, a2_special_researched, a2_special_takes_order, a2_special_wait_left, special_takes_press};
 pub use targets::{a2_special_can_snap_to_entity, a2_special_target_ok};
+pub(super) use targets::{closes_in, view_in_reach};
 pub(crate) use targets::{special_in_reach, target_in_reach};
 pub(super) use ready::trigger_allows_in_view;
 pub(super) use targets::target_ok;
@@ -63,15 +73,18 @@ pub(crate) struct State {
     blasts: Vec<Blast>,
     channels: Vec<channel::Channel>,
     pub(crate) federation: federation::Federation,
-    /// This tick's blast hits: the event index of each, its shockwave's crew law and who a kill
-    /// is credited to, for the damage step ([`crate::combat::damage::ImpactRule::Blast`]). Empty
-    /// between ticks.
+    /// This tick's hits of blasts and drones: the event index of each, its own crew law, who a kill
+    /// is credited to and the location if it is not rolled, for the damage step
+    /// ([`crate::combat::damage::ImpactRule::Blast`]). Empty between ticks.
     #[serde(skip)]
-    pub(crate) blast_hits: Vec<(usize, sta_content::OrdnanceCrewLoss, Option<EntityId>)>,
+    pub(crate) blast_hits: Vec<(usize, sta_content::OrdnanceCrewLoss, Option<EntityId>, Option<sta_content::target_hardpoints::AimLocation>)>,
     /// Roots: the flight of each artillery round in `shots`, in their order, for its ordnance defence
     /// ([`State::artillery`]). A snapshot record of its own; empty in every other game.
     #[serde(skip)]
     rounds: Vec<Round>,
+    /// The bio pulses under way ([`bio_pulse`]), in the order they were ordered. A snapshot record of its own.
+    #[serde(skip)]
+    pulses: Vec<bio_pulse::BioPulse>,
 }
 
 /// Where and when an artillery round was fired: its craft moves on, so the way it flies cannot be told from the round's
@@ -95,12 +108,6 @@ pub(crate) struct Artillery {
     pub(crate) dir: Vec3,
 }
 
-/// Whether the sim follows artillery rounds in flight: only Roots' ordnance defence takes them (read from the hooks,
-/// static).
-pub fn follows_artillery(profile: Profile) -> bool {
-    profile == Profile::Fo4
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 struct Shot {
     source: EntityId,
@@ -112,7 +119,8 @@ struct Shot {
     at: Vec3,
     expires: Tick,
     /// A transwarp drive launched at an object that the caster follows to the jump
-    /// ([`drive_follows_object`]); `EntityId::NONE` for every other shot.
+    /// ([`DriveAtAnObject::FollowsIt`]), or the unit a computer player's point shot follows; `EntityId::NONE` for
+    /// every other shot.
     aim: EntityId,
 }
 
@@ -247,6 +255,44 @@ fn weapon_at_with<'a>(
     Some((mount, w, w.a2_special?))
 }
 
+/// A special the Armada II family's order path may hold until its target is in reach. That path asks no weapon class
+/// (read from the executable, static), so the aimed specials shared with Armada I go through it like the family's own.
+#[derive(Clone, Copy)]
+enum Ordered {
+    Own(A2SpecialDef),
+    Shared(A1SpecialDef, A2Target),
+}
+
+impl Ordered {
+    fn target(self) -> A2Target {
+        match self {
+            Ordered::Own(rule) => rule.target,
+            Ordered::Shared(_, target) => target,
+        }
+    }
+
+    fn own(self) -> Option<A2SpecialDef> {
+        match self {
+            Ordered::Own(rule) => Some(rule),
+            Ordered::Shared(..) => None,
+        }
+    }
+}
+
+/// [`weapon_at_with`] for an order: also an aimed special shared with Armada I.
+fn ordered_at<'a>(
+    db: &'a ContentDb, def: &'a UnitDef, slot: u8,
+    extra: impl Iterator<Item = ContentKey>,
+) -> Option<(usize, &'a WeaponDef, Ordered)> {
+    let (mount, _, w) = super::with_assimilated(db, def, extra).nth(usize::from(slot))?;
+    let ordered = match (w.a2_special, w.a1_special) {
+        (Some(rule), _) => Ordered::Own(rule),
+        (None, Some(data)) => Ordered::Shared(data, a1::aim(data.kind)?),
+        (None, None) => return None,
+    };
+    Some((mount, w, ordered))
+}
+
 impl State {
     /// The rounds `follows_artillery` covers, ascending by number, at their place on tick `now`: straight from where they
     /// were fired to their point at the weapon's speed (read from the executable, static).
@@ -322,11 +368,18 @@ impl State {
         })
         .chain(self.channels.iter().filter(move |c| c.until > tick).map(|c| (c.source, c.slot)))
         .chain(self.federation.active(tick))
+        .chain(self.pulses.iter().flat_map(bio_pulse::BioPulse::active_slots))
+    }
+
+    /// Whether `id` is with the formation of a fusion or a bio pulse: standing in its place there is no idling.
+    pub(crate) fn in_formation(&self, id: EntityId) -> bool {
+        self.federation.fusing(id) || self.pulses.iter().any(|pulse| pulse.has(id))
     }
 
     /// Switch off the sustained beam `id` runs from its special in `slot`, if any.
     pub(crate) fn end_channel(&mut self, id: EntityId, slot: u8) {
         self.channels.retain(|c| c.source != id || c.slot != slot);
+        self.break_pulses_of(id);
     }
 
     /// End the toggled-on specials of `id`: its switched-on auras and boosts and its sustained
@@ -334,6 +387,7 @@ impl State {
     pub(crate) fn end_toggles(&mut self, id: EntityId) {
         self.effects.retain(|e| e.source != id || !matches!(e.status, Status::Stock(stock::Status::Aura(_) | stock::Status::Boost(_))));
         self.channels.retain(|c| c.source != id);
+        self.break_pulses_of(id);
     }
 
     /// End the switched-on specials of `id` whose weapon sets `overrideSubSystem`: its boosts,
@@ -355,6 +409,11 @@ impl State {
         self.effects.iter().filter(|e| e.source == id && matches!(e.status, Status::Stock(stock::Status::Aura(_) | stock::Status::Boost(_)))).count()
     }
 
+    /// Whether the self-destruct ring of craft `id` still grows.
+    pub(crate) fn has_ring_of(&self, id: EntityId) -> bool {
+        self.blasts.iter().any(|blast| blast.source == id)
+    }
+
     /// Self-destruct shockwaves still growing.
     #[cfg(test)]
     pub(crate) fn growing_blasts(&self) -> usize {
@@ -372,6 +431,7 @@ impl State {
             && self.blasts.is_empty()
             && self.channels.is_empty()
             && self.federation.is_empty()
+            && self.pulses.is_empty()
     }
 
     pub(super) fn hash_into(&self, h: &mut Fnv) {
@@ -398,6 +458,13 @@ impl State {
                 h.u64(round.launched);
             }
         }
+        // Absent without a bio pulse, likewise.
+        if !self.pulses.is_empty() {
+            h.str("a2-bio-pulses");
+            for byte in postcard::to_allocvec(&self.pulses).expect("bio pulses serialize") {
+                h.u64(u64::from(byte));
+            }
+        }
     }
 
     pub(crate) fn valid(&self, tick: Tick, units: &Entities, db: Option<&ContentDb>) -> bool {
@@ -406,7 +473,7 @@ impl State {
             weapon_at_with(db, db.unit(units.get(id)?.def)?, slot, self.assimilated(id))
         };
         let by_key = |weapon| db?.weapon(weapon)?.a2_special;
-        self.federation.valid(tick, units, db, |id, slot| by_slot(id, slot).map(|(_, _, rule)| rule.effect)) && self.cooling
+        self.federation.valid(tick, units, db, |id, slot| by_slot(id, slot).map(|(_, w, rule)| (w.key, rule.effect))) && self.cooling
             .windows(2)
             .all(|p| (p[0].0, p[0].1) < (p[1].0, p[1].1))
             && self
@@ -415,7 +482,9 @@ impl State {
                 .all(|&(id, slot, until)| until >= tick && by_slot(id, slot).is_some())
             && self.shots.iter().all(|s| {
                 let artillery = db.and_then(|db| db.weapon(s.weapon)).is_some_and(crate::combat::weapons::regular_artillery);
+                // Only a drive flies after an object, and a computer player's point shot after its unit; both may be gone by now.
                 s.expires >= tick
+                    && (s.aim == EntityId::NONE || s.target == EntityId::NONE || by_key(s.weapon).is_some_and(|w| matches!(w.effect, A2Effect::TranswarpDrive { .. })))
                     && (artillery && s.target == EntityId::NONE || by_key(s.weapon)
                         .is_some_and(|w| match w.effect {
                             A2Effect::SelfDestruct(_) => false,
@@ -459,9 +528,10 @@ impl State {
                     return units.contains(e.target) && e.until >= tick && fleet_ops4::valid(db, e.weapon, status)
                         && match status { fleet_ops4::Status::Ramming(target) => units.contains(target) && target != e.target, _ => true };
                 }
-                if e.source == EntityId::NONE && e.status == Status::Disable(Subsystem::Sensors)
-                    && db.is_some_and(|db| db.nebula_sensor_holds() && db.unit(e.weapon).is_some_and(|unit| {
-                        unit.nebula_effects.is_some_and(|effects| effects.disable_sensors)
+                if let Status::Disable(sub) = e.status
+                    && e.source == EntityId::NONE
+                    && db.is_some_and(|db| db.unit(e.weapon).and_then(|unit| unit.nebula_effects).is_some_and(|effects| {
+                        crate::nebula::rules::starts_disable_timer(db, &effects, sub)
                     }))
                 {
                     return units.contains(e.target) && (tick..=tick.saturating_add(u64::from(TICK_HZ))).contains(&e.until);
@@ -533,6 +603,18 @@ impl State {
             })
     }
 
+    /// How many shots are on their way.
+    pub(super) fn shots_flying(&self) -> usize {
+        self.shots.len()
+    }
+
+    /// Every shot at a point but the first `before` follows `unit`: those launched since [`Self::shots_flying`] said so.
+    pub(super) fn follow_from(&mut self, before: usize, unit: EntityId) {
+        for shot in self.shots.iter_mut().skip(before).filter(|shot| shot.target == EntityId(0)) {
+            shot.aim = unit;
+        }
+    }
+
     pub(crate) fn remove_entity(&mut self, id: EntityId) {
         self.cooling.retain(|r| r.0 != id);
         self.effects.retain(|e| e.target != id && e.status != Status::Fleet(fleet_ops4::Status::Ramming(id)));
@@ -555,11 +637,10 @@ impl State {
     }
 
     fn record_effect(&mut self, effect: Effect) {
-        // Every chant on a craft runs its own time and only the oldest counts, so one of another weapon in between
-        // stays in between.
-        if effect.status == Status::Chant
-            && self.effects.iter().rfind(|e| e.target == effect.target && e.status == Status::Chant).is_some_and(|e| e.weapon != effect.weapon)
-        {
+        // Every chant on a craft runs its own time, one of the same weapon too: the oldest gives the factors, and each
+        // one's end puts out the craft's glow (read from the executables, static). So does every flight of drones,
+        // and all of them hurt at once.
+        if matches!(effect.status, Status::Chant | Status::Stock(stock::Status::Drones)) {
             self.effects.push(effect);
         } else if let Some(e) = self.effects.iter_mut().rfind(|e| {
             e.target == effect.target && e.status == effect.status && e.weapon == effect.weapon
@@ -629,9 +710,32 @@ impl State {
         view.statuses.extend(self.effects.iter()
             .filter(|e| e.status == Status::Remodulate && e.until > tick && remodulated.insert(e.target))
             .map(|e| a1::StatusView { unit: e.target, kind: a1::StatusKind::Remodulated, until: Some(e.until) }));
+        view.statuses.extend(self.effects.iter()
+            .filter(|e| e.status == Status::Chant && e.until > tick)
+            .map(|e| a1::StatusView { unit: e.target, kind: a1::StatusKind::Chant { weapon: e.weapon, ends: e.until }, until: Some(e.until) }));
+        self.held_rows(db, tick, &mut view.statuses);
+        view.statuses.extend(self.effects.iter()
+            .filter(|e| e.status == Status::Stock(stock::Status::Drones) && e.until > tick)
+            .map(|e| a1::StatusView { unit: e.target, kind: a1::StatusKind::Drones { source: e.source, weapon: e.weapon }, until: Some(e.until) }));
         view.statuses.sort_by_key(|s| (s.unit, s.kind));
-        view.statuses.dedup();
+        // Two flights of drones sent in the same tick are two.
+        view.statuses.dedup_by(|a, b| a == b && !matches!(a.kind, a1::StatusKind::Drones { .. }));
         view.active.sort_unstable();
+    }
+}
+
+impl State {
+    /// One row for each target a micro-organism drain or a psionic disruption beam works on, while it does.
+    fn held_rows(&self, db: Option<&ContentDb>, tick: Tick, statuses: &mut Vec<a1::StatusView>) {
+        let row = |unit, weapon, source, until| a1::StatusView { unit, kind: a1::StatusKind::Held { weapon, source }, until };
+        statuses.extend(self.effects.iter()
+            .filter(|e| e.status == Status::Drain && e.until > tick)
+            .map(|e| row(e.target, e.weapon, e.source, Some(e.until))));
+        let disrupts = |weapon| db.and_then(|db| db.weapon(weapon)).and_then(|w| w.a2_special).is_some_and(|s| matches!(s.effect,
+            A2Effect::Stock(StockSpecial::Beam { effect: sta_content::stock_special::Beam::PsionicDisruption, .. })));
+        statuses.extend(self.channels.iter()
+            .filter(|c| c.until > tick && disrupts(c.weapon))
+            .map(|c| row(c.target, c.weapon, c.source, None)));
     }
 }
 
@@ -648,3 +752,36 @@ mod first_wait_tests;
 #[cfg(test)]
 #[path = "a2_sweep_tests.rs"]
 mod sweep_tests;
+
+#[cfg(test)]
+mod aim_tests {
+    use super::*;
+    use crate::movement::approach_tests;
+
+    /// Only a transwarp drive's shot names an object to fly after, and that may be gone.
+    #[test]
+    fn a_loader_refuses_an_aim_on_any_other_shot() {
+        let base = approach_tests::db(sta_content::Profile::Fo4, None);
+        let mut b = ContentDb::builder().profile(base.profile()).features(base.features().clone());
+        for (name, effect) in [("st_drive", A2Effect::TranswarpDrive { initial: Fixed::ZERO }), ("st_jam", A2Effect::SensorJammer)] {
+            let mut w = sta_content::WeaponDef::new(name, name, sta_content::WeaponKind::Beam);
+            w.a2_special = Some(sta_content::A2SpecialDef { effect, target: sta_content::A2Target::Entity, duration: 1, flight: 100, max_targets: 1, hit_condition: 0, projectile: false });
+            b = b.weapon(w);
+        }
+        for w in base.weapons() {
+            b = b.weapon(w.clone());
+        }
+        for u in base.units() {
+            b = b.unit(u.clone());
+        }
+        let db = std::sync::Arc::new(b.build().unwrap());
+        let mut sim = approach_tests::sim_with(std::sync::Arc::clone(&db));
+        let ship = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(1), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
+        let gone = EntityId(9999);
+        for (weapon, aim, ok) in [("st_drive", EntityId::NONE, true), ("st_drive", gone, true), ("st_jam", EntityId::NONE, true), ("st_jam", gone, false)] {
+            let shot = Shot { source: ship, owner: PlayerId(1), target: ship, weapon: db.key(weapon).unwrap(), at: Vec3::ZERO, expires: 10, aim };
+            let state = State { shots: vec![shot], ..State::default() };
+            assert_eq!(state.valid(0, &sim.units, Some(&db)), ok, "{weapon} {aim:?}");
+        }
+    }
+}

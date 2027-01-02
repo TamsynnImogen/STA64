@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "mission.missionTitle"
+status = { A1 = "yes", A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "partial" }
+note = "Mission title: Armada I takes it as the map title; the Armada II line uses MPDDescription."
+verified = { A1 = "data" }

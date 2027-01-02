@@ -11,6 +11,10 @@
 //! - Verbose: `[craft name + separator] + (the class's `tooltip` key text, else the class name)`;
 //!   when the class has a `verboseTooltip` key, then the colon string, a line break and that key's
 //!   text. Structure read from the executable, static; measured on five frames.
+//! - Fleet Operations: the verbose form is the same (read from the hooks, static; measured in Roots on an own
+//!   station and another player's ship). In 4 and Roots a craft's short form takes the `tooltip` text too, as the
+//!   verbose one does ([`craft_short_takes_tooltip`]). Not followed: there the short form over another player's
+//!   unit is that player's name alone, and the verbose form over an own unit adds what its capacity asks for.
 //! - The class name is the class's `unitName`; `unitName`, `tooltip`, `verboseTooltip` and the two
 //!   separators (`GUI_CP_CLASS_SEPARATE`, `GUI_CP_TOOLTIP_SEPARATE`) are string-table keys,
 //!   resolved when the tooltip is shown. Read from data; the lookup order from the executable, static.
@@ -23,14 +27,15 @@
 //!   full names. The bracket, separator and name keys are `GUI_CP_START_EXTRA`, `GUI_CP_AMOUNT_SEPARATE`,
 //!   `GUI_CP_END_EXTRA` and `GUI_CP_*_RES` (crew and the race's officer word included): read from the
 //!   executable, static; the composition measured at one window size on four build items. STA64's own:
-//!   the colon is the world tooltips' string, an item with no cost has no cost line, a name or
-//!   bracket the table lacks shows as a literal, and the officer word follows the builder's race.
+//!   the colon is the world tooltips' string, an item with no cost has no cost line (the original
+//!   shows a lone closing bracket) and a name or bracket the table lacks shows as a literal.
 //! - Hotkey markers ([`hotkey_text`]): measured at one window size; the bound-key rule is read from the
 //!   executable, static.
 //!
 //! STA64's own reading: without a `tooltip` key a non-craft shows the class name (the original shows its
 //! object name; whether that is the same text is not determined). Planets are hoverable units here and take
-//! the craft form; nebulae and moons are not hoverable units and show no tooltip (gap).
+//! the craft form, as moons do. A nebula takes the form of an object that is not a craft; it is hovered for
+//! its tooltip alone (`input::hover`).
 //!
 //! STA64's own, where the original gives nothing to follow: a key the table lacks shows as it is
 //! written (a literal authored caption), and a separator the table lacks falls back to
@@ -49,8 +54,10 @@ pub(crate) const TOOLTIP_SEPARATOR_FALLBACK: &str = ":";
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorldTipParts {
     /// The object is a craft (the name part applies; a `tooltip` key does not replace the class
-    /// name in the short form).
+    /// name in the short form, unless `short_tooltip` is set).
     pub craft: bool,
+    /// A craft's short form takes the `tooltip` text in place of the class name ([`craft_short_takes_tooltip`]).
+    pub short_tooltip: bool,
     /// The craft's name, when it has one.
     pub name: Option<String>,
     /// The class's `unitName` (a key or a literal), else STA64's fallback caption.
@@ -63,6 +70,17 @@ pub struct WorldTipParts {
 
 /// A string-table lookup: the text of a key, the key itself when the table has none.
 pub(crate) type Lookup<'a> = &'a dyn Fn(&str) -> String;
+
+/// Whether a craft's short tooltip names its class by the `tooltip` text, as the verbose one does: Fleet
+/// Operations 4 and Roots (read from the hooks, static). Fleet Operations 3.x leaves the short form to
+/// Armada II's own routine (read from the hook, static).
+pub(crate) fn craft_short_takes_tooltip(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    match profile {
+        Profile::FleetOps4 | Profile::Fo4 => true,
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::Native => false,
+    }
+}
 
 fn separator(look: Lookup, key: &str, fallback: &str) -> String {
     let text = look(key);
@@ -83,7 +101,7 @@ fn key(k: &Option<String>) -> Option<&str> {
 /// The short composition.
 pub(crate) fn world_short(p: &WorldTipParts, look: Lookup) -> String {
     let mut out = name_part(p, look);
-    match key(&p.tooltip).filter(|_| !p.craft) {
+    match key(&p.tooltip).filter(|_| !p.craft || p.short_tooltip) {
         Some(k) => out.push_str(&look(k)),
         None => out.push_str(&look(&p.class_name)),
     }
@@ -213,7 +231,21 @@ pub struct BuildTipParts {
     pub build_seconds: Option<u32>,
     /// Failing tech-tree conditions, with prerequisite captions ready to localize.
     pub requirements: Vec<sta_content::techtree::Unmet>,
+    /// The fleet limit the item counts against.
+    pub fleet_cap: Option<FleetCapLine>,
 }
+
+/// The fleet limit line of a Dominion War build item: the cap file's text for the count, with its number
+/// slots filled (read from the hook, static).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FleetCapLine {
+    /// The string-table key (or text).
+    pub text: String,
+    pub sums: sta_content::techtree::FleetCapUse,
+}
+
+/// The string-table key of the line that says what one ship of the class counts for (read from the hook, static).
+pub(crate) const CLASS_VALUE_KEY: &str = "GUI_CP_CAP_CLASSVALUE";
 
 /// What a button's tooltip takes from the definitions under the stock look, beyond its own text.
 #[derive(Clone, Debug, PartialEq)]
@@ -221,8 +253,8 @@ pub enum StockTip {
     /// A build item: class text, hotkey label and cost line.
     Build(BuildTipParts),
     /// A special-weapon button: its text, then the text of the weapon's `hotkeyLabel` key when it has one, and what the
-    /// player's technology lacks for it.
-    Special { hotkey: Option<String>, requirements: Vec<sta_content::techtree::Unmet> },
+    /// player's technology lacks for it. `cost`: what a replacement weapon needs (Fleet Operations 4 and Roots).
+    Special { hotkey: Option<String>, requirements: Vec<sta_content::techtree::Unmet>, cost: Vec<CostPart> },
     /// A resource template with two native `%d` number slots (crew stock and capacity).
     TwoNumbers(i64, i64),
     /// Fleet Operations system detail: class tooltip followed by its authored verbose text.
@@ -244,13 +276,14 @@ pub(crate) fn class_details(short: &str, verbose: Option<&str>, look: Lookup) ->
 
 /// A special-weapon button's tooltip: the weapon's text and, after a space, its `hotkeyLabel` text. The verbose form
 /// goes on with the colon string, a line break and the weapon's `verboseTooltip` text when it has one,
-/// and then a line for each unmet requirement (`None`: the short form). Read from the executable, static.
-pub(crate) fn special(short: &str, label: Option<&str>, verbose: Option<(Option<&str>, &[sta_content::techtree::Unmet])>, look: Lookup) -> String {
+/// then a line for each unmet requirement (`None`: the short form; read from the executable, static), and last
+/// the cost line (read from the Fleet Operations hooks, static).
+pub(crate) fn special(short: &str, label: Option<&str>, verbose: Option<(Option<&str>, &[sta_content::techtree::Unmet], &[CostPart])>, look: Lookup) -> String {
     let mut out = look(short);
     if let Some(label) = label {
         push_label(&mut out, label, look);
     }
-    let Some((text, requirements)) = verbose else { return out };
+    let Some((text, requirements, cost)) = verbose else { return out };
     if let Some(text) = text.filter(|key| !key.trim().is_empty()) {
         out.push_str(&separator(look, TOOLTIP_SEPARATE_KEY, TOOLTIP_SEPARATOR_FALLBACK));
         out.push('\n');
@@ -259,6 +292,10 @@ pub(crate) fn special(short: &str, label: Option<&str>, verbose: Option<(Option<
     for unmet in requirements {
         out.push('\n');
         out.push_str(&requirement(unmet, look));
+    }
+    if let Some(cost) = cost_line(cost, None, look, true) {
+        out.push('\n');
+        out.push_str(&cost);
     }
     out
 }
@@ -289,11 +326,10 @@ fn first_line(p: &BuildTipParts, look: Lookup) -> String {
 
 /// The cost line: the opening bracket, entries `amount name` (the name's first letter when `full` is
 /// false) apart by the separator with a space each side, the closing bracket. An entry is listed by its
-/// [`Shown`] test (stock: above zero); no entry at all gives no line (STA64's own reading: free items
-/// show none).
-fn cost_line(p: &BuildTipParts, look: Lookup, full: bool) -> Option<String> {
-    let entries: Vec<String> = p
-        .cost
+/// [`Shown`] test (stock: above zero). No entry at all gives no line: STA64's own, the original shows the
+/// closing bracket alone (read from the executable, static).
+fn cost_line(cost: &[CostPart], build_seconds: Option<u32>, look: Lookup, full: bool) -> Option<String> {
+    let entries: Vec<String> = cost
         .iter()
         .filter(|c| c.shown.shows(c.amount, full))
         .map(|c| {
@@ -303,12 +339,12 @@ fn cost_line(p: &BuildTipParts, look: Lookup, full: bool) -> Option<String> {
             format!("{} {name}", c.amount as i64)
         })
         .collect();
-    if entries.is_empty() && p.build_seconds.is_none() {
+    if entries.is_empty() && build_seconds.is_none() {
         return None;
     }
     let separator_text = separator(look, COST_SEPARATE_KEY, COST_SEPARATE_FALLBACK);
     let mut contents = entries.join(&format!(" {separator_text} "));
-    if let Some(seconds) = p.build_seconds {
+    if let Some(seconds) = build_seconds {
         if !contents.is_empty() {
             contents.push(' ');
             contents.push_str(&separator_text);
@@ -329,7 +365,7 @@ fn cost_line(p: &BuildTipParts, look: Lookup, full: bool) -> Option<String> {
 /// line with the first letter of each resource.
 pub(crate) fn build_short(p: &BuildTipParts, look: Lookup) -> String {
     let mut out = first_line(p, look);
-    if let Some(cost) = cost_line(p, look, false) {
+    if let Some(cost) = cost_line(&p.cost, p.build_seconds, look, false) {
         out.push('\n');
         out.push_str(&cost);
     }
@@ -343,13 +379,21 @@ pub(crate) fn build_verbose(p: &BuildTipParts, look: Lookup) -> String {
         out.push('\n');
         out.push_str(&look(v));
     }
-    if let Some(cost) = cost_line(p, look, true) {
+    if let Some(cost) = cost_line(&p.cost, p.build_seconds, look, true) {
         out.push('\n');
         out.push_str(&cost);
     }
     for unmet in &p.requirements {
         out.push('\n');
         out.push_str(&requirement(unmet, look));
+    }
+    if let Some(cap) = &p.fleet_cap {
+        out.push('\n');
+        out.push_str(&two_numbers(&cap.text, cap.sums.used, cap.sums.max, look));
+        if cap.sums.own > 1 {
+            out.push('\n');
+            out.push_str(&look(CLASS_VALUE_KEY).replacen("%d", &cap.sums.own.to_string(), 1));
+        }
     }
     out
 }
@@ -413,12 +457,24 @@ mod tests {
     }
 
     fn parts() -> WorldTipParts {
-        WorldTipParts { craft: true, name: Some("Hull 7".into()), class_name: "K_CLASS".into(), tooltip: Some("K_TIP".into()), verbose: Some("K_VERB".into()) }
+        WorldTipParts { craft: true, short_tooltip: false, name: Some("Hull 7".into()), class_name: "K_CLASS".into(), tooltip: Some("K_TIP".into()), verbose: Some("K_VERB".into()) }
     }
 
     #[test]
     fn a_named_craft_gives_name_separator_class_in_the_short_form() {
         assert_eq!(world_short(&parts(), &table), "Hull 7 ~ Alpha Class");
+    }
+
+    #[test]
+    fn fleet_operations_4_and_roots_take_the_tooltip_text_in_a_craft_s_short_form() {
+        use sta_content::Profile;
+        for profile in Profile::ALL {
+            let p = WorldTipParts { short_tooltip: craft_short_takes_tooltip(profile), ..parts() };
+            let fo4 = matches!(profile, Profile::FleetOps4 | Profile::Fo4);
+            assert_eq!(world_short(&p, &table), if fo4 { "Hull 7 ~ Alpha Class Mk II" } else { "Hull 7 ~ Alpha Class" }, "{profile:?}");
+            let bare = WorldTipParts { tooltip: None, ..p };
+            assert_eq!(world_short(&bare, &table), "Hull 7 ~ Alpha Class", "{profile:?}");
+        }
     }
 
     #[test]
@@ -523,6 +579,7 @@ mod tests {
             cost: vec![part("RES_D", 100.0), part("RES_M", 0.0), part("RES_L", 80.0), part("RES_B", 0.0), part("RES_C", 6.0), part("RES_O", 2.0)],
             build_seconds: None,
             requirements: Vec::new(),
+            fleet_cap: None,
         }
     }
 
@@ -556,11 +613,32 @@ mod tests {
             other => other.to_owned(),
         };
         assert_eq!(special("K_BEAM", Some("K_KEY"), None, &look), "Zed Beam <F4>", "no separator before the label");
-        assert_eq!(special("K_BEAM", Some("K_KEY"), Some((Some("K_ABOUT"), &[])), &look), "Zed Beam <F4>!\nAbout the beam.");
+        assert_eq!(special("K_BEAM", Some("K_KEY"), Some((Some("K_ABOUT"), &[], &[])), &look), "Zed Beam <F4>!\nAbout the beam.");
         assert_eq!(special("K_BEAM", Some("K_NONE"), None, &look), "Zed Beam", "a label the table lacks");
-        assert_eq!(special("K_BEAM", None, Some((Some("K_ABOUT"), &[])), &look), "Zed Beam!\nAbout the beam.");
+        assert_eq!(special("K_BEAM", None, Some((Some("K_ABOUT"), &[], &[])), &look), "Zed Beam!\nAbout the beam.");
         let lacks = [sta_content::techtree::Unmet::Missing("K_LAB".into())];
-        assert_eq!(special("K_BEAM", None, Some((None, &lacks)), &look), "Zed Beam\nneeds K_LAB");
+        assert_eq!(special("K_BEAM", None, Some((None, &lacks, &[])), &look), "Zed Beam\nneeds K_LAB");
+        // The cost line comes last, and only in the verbose form.
+        let cost = [part("K_DUST", 7.0), part("K_LACE", 0.0)];
+        assert_eq!(special("K_BEAM", None, Some((None, &lacks, &cost)), &look), "Zed Beam\nneeds K_LAB\n( 7 fb-K_DUST )");
+    }
+
+    #[test]
+    fn the_fleet_limit_ends_the_verbose_text_and_names_a_class_that_counts_for_more_than_one() {
+        use sta_content::techtree::FleetCapUse;
+        let look = |key: &str| match key {
+            "K_CAP" => "Fleet %d of %d".to_owned(),
+            CLASS_VALUE_KEY => "Counts for %d".to_owned(),
+            other => build_table(other),
+        };
+        let with = |own| BuildTipParts {
+            cost: Vec::new(),
+            fleet_cap: Some(FleetCapLine { text: "K_CAP".into(), sums: FleetCapUse { used: 4, max: 9, own } }),
+            ..build_parts()
+        };
+        assert_eq!(build_verbose(&with(1), &look), "Zed Class! <F9>\nA long\nparagraph.\nFleet 4 of 9");
+        assert_eq!(build_verbose(&with(3), &look), "Zed Class! <F9>\nA long\nparagraph.\nFleet 4 of 9\nCounts for 3");
+        assert_eq!(build_short(&with(3), &look), "Zed Class! <F9>");
     }
 
     #[test]

@@ -37,6 +37,8 @@ pub enum MSlot {
     ConnNotice,
     HostBtn,
     JoinBtn,
+    /// Instant Action, where the game's shell offers it on this screen.
+    InstantBtn,
     Back,
     // Host form.
     HostPassLabel,
@@ -71,16 +73,13 @@ pub enum MSlot {
     Resources,
     ArmadaOneStart(crate::frontend::a1_start::Field),
     TechLevel,
-    Officers,
+    /// Opens the match options' dialog (every game but Armada I, which has all its options here).
+    Options,
     DirectorsCut,
     RoomInfo,
     OpenToggle,
     Status,
     Diplomacy,
-    BuildTime,
-    MapDepth,
-    /// One of the game setup's cost and computer-player sliders (Armada II family).
-    Slider(sta_content::setup_sliders::Slider),
     Leave,
     Launch,
 }
@@ -105,27 +104,6 @@ const TABLE_ROW_PITCH: f32 = 30.0;
 /// Width of the Kick button at the right end of the player column (arranged).
 const KICK_W: f32 = 52.0;
 
-/// The status box: its full height, or shortened to leave room for the map depth button under it where
-/// the setup offers that control (the stock look is unchanged where nothing is added).
-pub fn status_region(depth_offered: bool) -> Region {
-    let full = region(MSlot::Status);
-    if depth_offered { Region { h: region(MSlot::MapDepth).y - 4.0 - full.y, ..full } } else { full }
-}
-
-/// The chat log: its full height, or shortened from the top to leave room for the cost and
-/// computer-player sliders above it where the setup offers them (the stock look is unchanged
-/// where nothing is added).
-pub fn log_region(sliders_offered: bool) -> Region {
-    let full = region(MSlot::Log);
-    if sliders_offered {
-        let top = region(MSlot::Slider(sta_content::setup_sliders::Slider::UnitCost));
-        let y = top.y + top.h + 4.0;
-        Region { y, h: full.y + full.h - y, ..full }
-    } else {
-        full
-    }
-}
-
 /// The region of `slot`.
 pub fn region(slot: MSlot) -> Region {
     let col = |c: usize, i: usize| {
@@ -142,6 +120,8 @@ pub fn region(slot: MSlot) -> Region {
         MSlot::ConnNotice => a(150.0, 272.0, 500.0, 70.0),
         MSlot::HostBtn => a(250.0, 360.0, 300.0, 44.0),
         MSlot::JoinBtn => a(250.0, 412.0, 300.0, 44.0),
+        // The lowest of the big buttons, as on the original's connection screen.
+        MSlot::InstantBtn => a(250.0, 464.0, 300.0, 44.0),
         // The executable puts Previous Menu towards the bottom left of the
         // connection screen. A little extra bottom spacing fits the relay forms.
         MSlot::Back => a(75.0, 550.0, 190.0, 34.0),
@@ -192,21 +172,13 @@ pub fn region(slot: MSlot) -> Region {
         MSlot::SelectMap => a(480.0, 129.0, 140.0, 40.0),
         MSlot::Resources => a(480.0, 177.0, 140.0, 40.0),
         MSlot::ArmadaOneStart(field) => a(480.0, 172.0 + 24.0 * field as u8 as f32, 140.0, 21.0),
-        MSlot::Officers => a(480.0, 225.0, 140.0, 40.0),
+        MSlot::Options => a(480.0, 225.0, 140.0, 40.0),
         MSlot::DirectorsCut => a(480.0, 268.0, 140.0, 22.0),
         MSlot::RoomInfo => a(480.0, 292.0, 300.0, 30.0),
         MSlot::OpenToggle => a(480.0, 326.0, 300.0, 34.0),
         MSlot::TechLevel => a(480.0, 368.0, 300.0, 34.0),
         MSlot::Status => a(480.0, 408.0, 300.0, 110.0),
-        // INTERIM: the original's depth slider is not measured; it sits under the status box.
-        MSlot::MapDepth => a(480.0, 488.0, 300.0, 30.0),
-        // Build time and Armada I diplomacy are mutually exclusive.
-        MSlot::Diplomacy | MSlot::BuildTime => a(480.0, 522.0, 300.0, 30.0),
-        // INTERIM: the original keeps these sliders in its advanced options; STA64's lobby puts
-        // them above the chat log, two to a row.
-        MSlot::Slider(sta_content::setup_sliders::Slider::AiBuildTime) => a(24.0, 326.0, 210.0, 30.0),
-        MSlot::Slider(sta_content::setup_sliders::Slider::AiResourceCost) => a(240.0, 326.0, 210.0, 30.0),
-        MSlot::Slider(sta_content::setup_sliders::Slider::UnitCost) => a(24.0, 360.0, 210.0, 30.0),
+        MSlot::Diplomacy => a(480.0, 522.0, 300.0, 30.0),
         MSlot::Leave => a(24.0, 560.0, 200.0, 34.0),
         MSlot::Launch => a(576.0, 560.0, 200.0, 34.0),
     }

@@ -1,0 +1,6 @@
+file = "gui_*.cfg"
+entry = "infoSingleBackground_n"
+status = "partial"
+note = "Armada I: place of a piece of the card's own background. STA64 draws the background as one picture over the whole panel."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

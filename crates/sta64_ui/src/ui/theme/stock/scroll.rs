@@ -58,6 +58,7 @@ pub fn scroll_list(theme: &Theme, items: &[&str], selected: Option<usize>, rows:
                     flex_shrink: 0.0,
                     padding: UiRect::axes(Val::Px(theme.pad), Val::Px(2.0)),
                     align_items: AlignItems::Center,
+                    overflow: Overflow::clip_x(),
                     ..default()
                 },
                 BackgroundColor(if selected == Some(i) { theme.row_sel } else { Color::NONE }),

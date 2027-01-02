@@ -33,7 +33,7 @@ fn dist(a: Vec3, b: Vec3) -> f64 {
 #[test]
 fn a_ship_routes_round_an_installed_hazard_nebula() {
     let Ok(root) = std::env::var("STA64_TEST_INSTALL") else {
-        return;
+        return eprintln!("SKIP: set STA64_TEST_INSTALL (needs an install of the Armada II family)");
     };
     let modname = std::env::var("STA64_TEST_MOD").unwrap_or_default();
     let only = std::env::var("STA64_TEST_MAP").ok();
@@ -57,7 +57,11 @@ fn a_ship_routes_round_an_installed_hazard_nebula() {
             .is_some_and(|e| e.damage != Fixed::ZERO || e.disable_crew)
     };
 
-    // The first map (by path) with a sphere nebula that leaves lasting damage.
+    // How far from the centre the ship starts and is sent to, past the nebula and its margin.
+    let reach_of = |radius: Fixed| radius * rules.nebula_safety + Fixed::from_int(800);
+
+    // The first map (by path) with a sphere nebula that leaves lasting damage, whose start and goal lie on
+    // the map: a goal past the edge is moved back onto it, which may be into the nebula.
     let mut found = None;
     let mut paths = vfs.list("bzn");
     paths.sort();
@@ -95,6 +99,10 @@ fn a_ship_routes_round_an_installed_hazard_nebula() {
             RegionShape::Sphere { centre, radius }
                 if r.kind == RegionKind::Nebula
                     && danger(&r.odf)
+                    && {
+                        let ((lo, hi), reach) = (map.bounds, reach_of(radius));
+                        centre.x - reach > lo.x && centre.x + reach < hi.x && centre.z - reach > lo.z && centre.z + reach < hi.z
+                    }
                     && centres
                         .iter()
                         .filter(|c| dist(**c, centre) < 4000.0)
@@ -111,7 +119,7 @@ fn a_ship_routes_round_an_installed_hazard_nebula() {
         }
     }
     let Some((path, map, (odf, centre, radius))) = found else {
-        eprintln!("no map with a hazard nebula; nothing to check");
+        eprintln!("SKIP: no map has a hazard nebula by itself with room around it");
         return;
     };
 
@@ -142,7 +150,7 @@ fn a_ship_routes_round_an_installed_hazard_nebula() {
         options: GameOptions::default(),
     };
     let mut sim = Sim::from_setup(&setup);
-    let reach = radius * rules.nebula_safety + Fixed::from_int(800);
+    let reach = reach_of(radius);
     let (from, to) = (
         at(centre.x - reach, centre.z),
         at(centre.x + reach, centre.z),

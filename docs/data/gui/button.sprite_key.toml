@@ -1,0 +1,5 @@
+file = "gui_*.cfg"
+entry = "button.sprite_key"
+status = "yes"
+note = "Picture of a button of the button bar or the cinematic window."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

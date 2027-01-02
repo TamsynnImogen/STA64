@@ -12,6 +12,11 @@ use crate::shared::widgets::{UiButton, WidgetState};
 #[derive(Message, Debug, Clone, Copy)]
 pub struct ButtonClicked(pub Entity);
 
+/// A key took the place of a click on a button of the command palette. A press nothing took (the button is greyed or
+/// not there) sends none.
+#[derive(Message, Debug, Clone, Copy)]
+pub struct ButtonKeyed;
+
 /// A toggle changed.
 #[derive(Message, Debug, Clone, Copy)]
 pub struct ToggleChanged {

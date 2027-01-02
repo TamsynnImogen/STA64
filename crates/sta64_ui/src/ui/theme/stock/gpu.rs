@@ -58,12 +58,8 @@ fn capture(profile: UiProfile, vfs: Option<sta_vfs::Vfs>, open_dropdown: bool, l
     for _ in 0..8 {
         app.update();
     }
-    // Pipelined rendering hands the sub-app to its render thread. Its adapter
-    // remains available in the main world after the first update.
-    if !app.world().contains_resource::<bevy::render::renderer::RenderAdapterInfo>()
-        && app.get_sub_app(bevy::render::RenderApp).is_none()
-    {
-        eprintln!("SKIP {label}: no render adapter");
+    if app.get_sub_app(bevy::render::RenderApp).is_none() {
+        eprintln!("SKIP: {label}: no render app");
         return;
     }
     if open_dropdown {

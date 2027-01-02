@@ -29,6 +29,8 @@ pub struct GraphicsInfo {
     pub post_aa: Option<String>,
     /// The mounted game has the Team Colors option (`render::team_colour_option::offered`).
     pub team_colors: bool,
+    /// The mounted game shows the live cinematic window the switch is for (`hud::stock::has_cinematic_switch`).
+    pub cinematic_window: bool,
 }
 
 impl Default for GraphicsInfo {
@@ -44,6 +46,7 @@ impl Default for GraphicsInfo {
             bloom: false,
             post_aa: None,
             team_colors: false,
+            cinematic_window: false,
         }
     }
 }
@@ -331,10 +334,12 @@ pub fn body(c: &mut Box_, t: &Theme, s: &Settings, info: &GraphicsInfo, width: f
                     SettingToggle(SettingKey::LcarsUi),
                 ));
                 // The Armada II stock HUD's window (a performance option there): off shows its still picture.
-                col.spawn((
-                    checkbox(t, &tr("Cinematic window"), s.cinematic_window),
-                    SettingToggle(SettingKey::CinematicWindow),
-                ));
+                if info.cinematic_window {
+                    col.spawn((
+                        checkbox(t, &tr("Cinematic window"), s.cinematic_window),
+                        SettingToggle(SettingKey::CinematicWindow),
+                    ));
+                }
                 col.spawn((
                     checkbox(t, &tr("Strategic icons when zoomed out"), s.strategic_icons),
                     SettingToggle(SettingKey::StrategicIcons),

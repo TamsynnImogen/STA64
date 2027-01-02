@@ -138,22 +138,32 @@ pub fn hull_triangles(mesh: &Mesh) -> Option<HullTriangles> {
 /// How a part's group is laid over the frame, by the blend its SOD group names. The Stock look lights an additive or
 /// blended group like the rest of the model (lighting model 0 stays flat), and an additive one adds its whole colour
 /// whatever the texture's alpha holds: measured on Armada II and the Roots engine; Armada I and Fleet Operations read
-/// from the executables, static.
+/// from the executables, static. `wormhole` blends by the texture's alpha and is lit like `alpha` (measured on
+/// Armada I, Armada II and Roots). `translucent` covers by one half of the texture's alpha (measured on Armada I,
+/// Armada II and Roots: a picture without alpha gives one half, alpha one half a quarter, alpha zero nothing) and `fog` by three
+/// tenths of it (read from the executable, static). The names follow `materials.rs`, the engine's rarely used ones included.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HullBlend {
-    /// Opaque or cut out, or a blend the hull look does not draw (the weapon and effect names, `wormhole`).
+    /// Opaque or cut out: every name that is no blend, and any name the engine does not know.
     #[default]
     Solid,
     Add,
+    /// Covers by the texture's alpha.
     Alpha,
+    /// Covers by one half of the texture's alpha.
+    Half,
+    /// Covers by three tenths of the texture's alpha.
+    Fog,
 }
 
 impl HullBlend {
     /// The blend a SOD group names.
     pub fn from_name(blend: &str) -> HullBlend {
         match blend.to_ascii_lowercase().as_str() {
-            "additive" => HullBlend::Add,
-            "alpha" | "atmosphere" | "translucent" => HullBlend::Alpha,
+            "additive" | "add_nomipf" | "cloaked" => HullBlend::Add,
+            "alpha" | "atmosphere" | "wormhole" | "alpha_nof" | "interface" | "font" | sta_assets::model::BLEND_TESTED => HullBlend::Alpha,
+            "translucent" => HullBlend::Half,
+            "fog" => HullBlend::Fog,
             _ => HullBlend::Solid,
         }
     }
@@ -164,6 +174,8 @@ impl HullBlend {
             HullBlend::Solid => 0.0,
             HullBlend::Add => 1.0,
             HullBlend::Alpha => 2.0,
+            HullBlend::Half => 3.0,
+            HullBlend::Fog => 4.0,
         }
     }
 }
@@ -172,8 +184,12 @@ impl HullBlend {
 /// does not say about it.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 pub struct HullPart {
-    /// An A2FOExtensions bump declaration enables relief in Stock as well as Refit.
+    /// The group has a SOD bump map that loaded (its mesh's own bump slot, or a texture found by the declared suffix):
+    /// the Stock look draws it with relief, outside Armada I.
     pub mapped_bump: bool,
+    /// The group's SOD mesh carries the bump flag (`sta_assets::model::Mesh::BUMP`), whether or not a map loaded or
+    /// relief is drawn: the games named by `stock::hulls::bump_mesh_is_never_cut` do not cut such a mesh out.
+    pub bump_flag: bool,
     /// The group's mesh glows (`Model::mesh_glows`): the diffuse texture's alpha marks the
     /// lit-from-within texels, on every group of the mesh.
     pub self_illum: bool,
@@ -193,6 +209,9 @@ pub struct HullPart {
     /// An additive group of an effect model (a model beam): on the hull look for its blend only, flat in its own colour.
     /// It is no hull: it casts no ship shadow.
     pub effect: bool,
+    /// A blended group that also drops its texels under half alpha: a table entry of a model file before version 1.7
+    /// whose blend factors are not both "one" (`sta_assets::model::BLEND_TESTED`; read from the executables, static).
+    pub tested: bool,
 }
 
 impl HullPart {
@@ -202,6 +221,8 @@ impl HullPart {
         match (m.alpha_mode, self.blend) {
             (AlphaMode::Add, HullBlend::Add) => HullBlend::Add,
             (AlphaMode::Blend, HullBlend::Alpha) => HullBlend::Alpha,
+            (AlphaMode::Blend, HullBlend::Half) => HullBlend::Half,
+            (AlphaMode::Blend, HullBlend::Fog) => HullBlend::Fog,
             _ => HullBlend::Solid,
         }
     }
@@ -258,8 +279,9 @@ pub struct HullParams {
     /// Sensors/weapons in xy, additional warp/impulse bloom gain in zw.
     pub emission_b: Vec4,
     /// x the SOD lighting model of the part (Stock look), which picks how the nebula lights reach it; y the
-    /// group's [`HullBlend`] (0 solid, 1 additive, 2 blended by the texture's alpha); z 1 on a part with relief that
-    /// takes the lights alone, no ambient.
+    /// group's [`HullBlend`] (0 solid, 1 additive, 2 blended by the texture's alpha, 3 by one half of it, 4 by three tenths of it); z 1 on a part drawn with relief,
+    /// which takes the lights alone, no ambient and no team colour, 2 the same with the [`NeutralLight`]; w the level-of-detail bias the texture is read
+    /// with ([`HullView::texture_bias`]).
     pub nmod: Vec4,
     /// A faded unit's part ([`fade`]): its bounding box in its own space, which the cloak's ripple runs over
     /// (`fx/stock_cloak.rs`): xyz the corner with the lowest coordinates, w 1 once the box is known.
@@ -357,7 +379,7 @@ impl Material for HullMaterial {
     fn alpha_mode(&self) -> AlphaMode {
         if self.params.nmod.y == HullBlend::Add.code() {
             AlphaMode::Add
-        } else if self.params.nmod.y == HullBlend::Alpha.code() || fade::blended(&self.params) {
+        } else if self.params.nmod.y >= HullBlend::Alpha.code() || fade::blended(&self.params) {
             AlphaMode::Blend
         } else if self.params.cut.x > 0.5 {
             AlphaMode::Mask(0.5)
@@ -384,6 +406,20 @@ impl Material for HullMaterial {
     }
 }
 
+/// The even light of STA64's own scenes without a map (the model viewer, the menu scene), in the Stock look: the scene's
+/// ambient light there, on parts drawn with relief too, so that no side of a model is black. The original games have
+/// neither scene (their menus open on pictures). A scene without a map that does not insert it has no ambient light.
+/// A match never takes it: its map view spawns its lights (`MapLightSource`) when it opens and keeps them, whether or
+/// not the map names any.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct NeutralLight(pub f32);
+
+impl Default for NeutralLight {
+    fn default() -> Self {
+        NeutralLight(0.2)
+    }
+}
+
 /// The scene's lights, as the shader takes them.
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct HullView {
@@ -406,9 +442,15 @@ pub struct HullView {
     /// The Stock profile draws hulls (RND-24) and the scene's ambient light colour.
     pub(crate) stock: bool,
     pub(crate) ambient: Vec3,
+    /// `ambient` is the [`NeutralLight`] of a scene without a map, which reaches parts with relief too.
+    neutral: bool,
     /// An Armada I install (`Sta1Classic`): more map lights, no mesh glow and no bump-map rules (its engine has
     /// neither).
     pub(crate) armada_one: bool,
+    /// The level-of-detail bias of the Stock look's hull textures (`stock::hulls::texture_bias`).
+    pub(crate) texture_bias: f32,
+    /// A mesh with the bump flag is never cut out (`stock::hulls::bump_mesh_is_never_cut`).
+    pub(crate) bump_uncut: bool,
     /// The shared nebula light buffer every hull material binds (`stock/nebula_light.rs`).
     pub(crate) nebula_buffer: Handle<ShaderBuffer>,
     /// The shared buffer of unit fades every hull material binds ([`fade`]).
@@ -426,6 +468,12 @@ impl HullView {
     #[cfg(test)]
     pub(crate) fn set_armada_one(&mut self, on: bool) {
         self.armada_one = on;
+    }
+
+    /// The view of a game whose bump-flagged meshes are never cut out (tests).
+    #[cfg(test)]
+    pub(crate) fn set_bump_uncut(&mut self, on: bool) {
+        self.bump_uncut = on;
     }
 
     /// The factor on a team group's colour out of sight (`render/fog_objects.rs`, #1790; `None`: none).
@@ -456,6 +504,9 @@ impl HullView {
         p.gspc = Vec3::from(s).extend(0.0);
         if p.mamb.w > 0.5 {
             p.amb = self.ambient.extend(p.amb.w);
+        }
+        if p.nmod.z > 0.5 {
+            p.nmod.z = if self.neutral { 2.0 } else { 1.0 };
         }
         let stock = p.mamb.w > 0.5;
         p.dvec = if stock { self.sdvec } else { self.dvec };
@@ -512,6 +563,7 @@ impl Plugin for HullPlugin {
             .init_resource::<fade::HullFades>()
             .init_resource::<crate::render::stock::wave_lights::FirstEnhancerColour>()
             .insert_resource(crate::render::mapped::MapSwitches::startup())
+            .add_systems(PreStartup, crate::render::textures::note_card_limit)
             .add_plugins(crate::render::stock::hulls::StockHullsPlugin)
             .add_systems(Update, (
                 // After `Interpolate`, where this frame's shot and object lights are written.
@@ -529,12 +581,14 @@ impl Plugin for HullPlugin {
         app.add_systems(Update, crate::render::stock::object_lights::collect.in_set(crate::app::GameSet::Interpolate));
         // The aura wave lights, written into the units' hull slots by `fade::apply`.
         app.add_systems(Update, crate::render::stock::wave_lights::collect.in_set(crate::app::GameSet::Interpolate));
+        // The selection highlight of classes that ask for it, written into the same slots.
+        app.add_systems(Update, crate::render::stock::select_highlight::collect.in_set(crate::app::GameSet::Interpolate));
         emissive_bloom::register(app);
     }
 
     /// The shared nebula light buffer, made before any hull material is.
     fn finish(&self, app: &mut App) {
-        let lights = app.world().resource::<crate::render::stock::nebula_light::NebulaLights>().0;
+        let lights = app.world().resource::<crate::render::stock::nebula_light::NebulaLights>().0.clone();
         let Some(mut buffers) = app.world_mut().get_resource_mut::<Assets<ShaderBuffer>>() else { return };
         let handle = crate::render::stock::nebula_light::new_buffer(&mut buffers, &lights);
         let fades = fade::new_buffer(&mut buffers);
@@ -579,7 +633,7 @@ pub fn stock_light_set<'a>(lights: impl Iterator<Item = (&'a GlobalTransform, &'
 #[allow(clippy::too_many_arguments)]
 fn update_view(
     sun: Query<(&GlobalTransform, &DirectionalLight, Option<&crate::shared::match_markers::MapLightSource>)>,
-    ambient: Option<Res<GlobalAmbientLight>>,
+    (ambient, neutral): (Option<Res<GlobalAmbientLight>>, Option<Res<NeutralLight>>),
     profile: Option<Res<crate::render::profile::RenderProfile>>,
     effects: Option<Res<crate::render::profile::ProfileEffects>>,
     (content, settings): (Option<Res<crate::sim_link::ContentRes>>, Option<Res<crate::shared::settings::Settings>>),
@@ -593,7 +647,10 @@ fn update_view(
         return;
     }
     let team_hidden = crate::render::team_colour_option::hidden(content.as_deref(), settings.as_deref());
-    let armada_one = content.is_some_and(|c| c.0.profile() == sta_content::Profile::Sta1Classic);
+    let game = content.as_ref().map(|c| c.0.profile());
+    let armada_one = game == Some(sta_content::Profile::Sta1Classic);
+    let texture_bias = game.map_or(0.0, crate::render::stock::hulls::texture_bias);
+    let bump_uncut = game.is_some_and(crate::render::stock::hulls::bump_mesh_is_never_cut);
     let (dvec, dcol, _) = lights(sun.iter().map(|(t, l, _)| {
         let c = l.color.to_linear();
         (t.back().as_vec3(), Vec3::new(c.red, c.green, c.blue), l.illuminance, Vec3::ZERO)
@@ -612,18 +669,19 @@ fn update_view(
     let stock = matches!((profile, effects), (Some(p), Some(e)) if e.implementation(*p, crate::render::profile::Effect::Hulls) == crate::render::profile::RenderProfile::Stock);
     // A scene with no map (the front-end menu, the viewer, a bench scene) sets the ambient light as a
     // knob for Bevy's renderer (plain white), which is no scene ambient: added to the material's it would draw every
-    // hull flat and full bright. Such a scene takes none, so its hulls show the material's own ambient and the scene's
-    // lights. A map view's lights carry `MapLightSource`.
+    // hull flat and full bright. Such a scene takes its `NeutralLight`, if it has one, and else none. A map view's lights
+    // carry `MapLightSource`.
     let has_map = sun.iter().any(|(_, _, s)| s.is_some());
-    let amb = ambient.filter(|_| has_map).map_or(Vec3::ZERO, |a| {
+    let neutral = neutral.filter(|_| !has_map);
+    let amb = ambient.filter(|_| has_map).map_or(Vec3::splat(neutral.as_ref().map_or(0.0, |n| n.0)), |a| {
         let c = a.color.to_srgba();
         Vec3::new(c.red, c.green, c.blue)
     });
-    let now = HullView { dvec, dcol, sdvec, sdcol, stock, ambient: amb, armada_one, team_hidden, ..view.clone() };
-    if now.dvec == view.dvec && now.dcol == view.dcol && now.sdvec == view.sdvec && now.sdcol == view.sdcol && now.stock == view.stock && now.armada_one == view.armada_one && now.team_hidden == view.team_hidden && now.ambient == view.ambient {
+    let now = HullView { dvec, dcol, sdvec, sdcol, stock, ambient: amb, neutral: neutral.is_some(), armada_one, texture_bias, bump_uncut, team_hidden, ..view.clone() };
+    if now.dvec == view.dvec && now.dcol == view.dcol && now.sdvec == view.sdvec && now.sdcol == view.sdcol && now.stock == view.stock && now.armada_one == view.armada_one && now.texture_bias == view.texture_bias && now.bump_uncut == view.bump_uncut && now.team_hidden == view.team_hidden && now.ambient == view.ambient && now.neutral == view.neutral {
         return;
     }
-    let switched = now.stock != view.stock || now.armada_one != view.armada_one || now.team_hidden != view.team_hidden;
+    let switched = now.stock != view.stock || now.armada_one != view.armada_one || now.texture_bias != view.texture_bias || now.bump_uncut != view.bump_uncut || now.team_hidden != view.team_hidden;
     *view = now;
     if switched {
         // The profile or the team colours option changed: every hull material is made again in the other look, a faded part's
@@ -666,26 +724,57 @@ pub(crate) fn takes_hull_look(m: &StandardMaterial, part: &HullPart, view: &Hull
         && m.metallic_roughness_texture.is_none()
 }
 
+/// The part is drawn through the bump path. An additive or blended group is drawn like one of a mesh without a bump map
+/// (read from the executables, static).
+fn draws_relief(m: &StandardMaterial, part: &HullPart, view: &HullView) -> bool {
+    part.mapped_bump && m.normal_map_texture.is_some() && !view.armada_one && part.drawn_blend(m) == HullBlend::Solid
+}
+
+/// Whether a part's texels under half alpha are cut out: the one place that decides it, for the hull and for the pieces
+/// it breaks into ([`loose_material`]).
+///
+/// A mask material is an alpha-tested group: `alphathreshold`, a pre-1.7 table entry that tests, or a `default` group
+/// whose picture's file has an alpha channel (`materials::default_cut`). The engine's bump path turns the test off on
+/// every pass (read from the executable, static; stock Armada II 1.1, the engine Fleet Operations 3.x runs unchanged
+/// there; a `default` group with relief measured on Roots). A blended table entry of a file before 1.7 tests as well as
+/// blends (`HullPart::tested`). Elsewhere the alpha is self-illumination or unused. A2FOExtensions feeds its configured
+/// SOD height companion into that same DOT3 path (guide p. 511). A missing map or failed tangent generation leaves the
+/// original cutout active. One flag serves depth, colour and bloom, so their silhouettes cannot disagree. Under the
+/// Fleet Operations and Roots hooks a mesh with the bump flag is not cut even while relief is off
+/// (`stock::hulls::bump_mesh_is_never_cut`).
+fn is_cut(m: &StandardMaterial, part: &HullPart, view: &HullView) -> bool {
+    (matches!(m.alpha_mode, AlphaMode::Mask(_)) || (part.tested && part.drawn_blend(m) == HullBlend::Alpha))
+        && !draws_relief(m, part, view)
+        && !(part.bump_flag && view.bump_uncut)
+}
+
+/// The standard material for pieces of a part's hull: the part's own, or a solid copy of it where the hull is drawn
+/// whole although its material would cut it ([`is_cut`]).
+pub(crate) fn loose_material(own: Handle<StandardMaterial>, part: &HullPart, view: Option<&HullView>, materials: Option<&mut Assets<StandardMaterial>>) -> Handle<StandardMaterial> {
+    let (Some(view), Some(materials)) = (view, materials) else { return own };
+    match materials.get(&own) {
+        Some(m) if matches!(m.alpha_mode, AlphaMode::Mask(_)) && !is_cut(m, part, view) => {
+            let solid = StandardMaterial { alpha_mode: AlphaMode::Opaque, ..m.clone() };
+            materials.add(solid)
+        }
+        _ => own,
+    }
+}
+
 /// The hull material for a standard one: Refit's `[Hulls]` values, the texture, the
 /// normal map and the team colour (the base colour) carried over.
 pub fn hull_material(m: &StandardMaterial, part: &HullPart, view: &HullView) -> HullMaterial {
-    let part = &if view.team_hidden { part.without_team() } else { *part };
     let bump = m.normal_map_texture.is_some();
+    let mapped_dot3 = draws_relief(m, part, view);
+    // A part the Stock look draws with relief shows its own material and no team colour (measured on Armada II, Fleet
+    // Operations 4 and Roots; Fleet Operations 3.x read from the executable, static).
+    let part = &if view.team_hidden || (view.stock && mapped_dot3) { part.without_team() } else { *part };
     let (amb, spec, pow, rim, sun) = if bump {
         (BORG_AMBIENT, BORG_SPEC, BORG_SPEC_POW, BORG_RIM, BORG_SUN)
     } else {
         (AMBIENT, SPEC, SPEC_POW, RIM, SUN)
     };
-    // Only an alpha-tested texture material (`alphathreshold`, a pre-1.7 table entry that tests) cuts the
-    // texture's alpha out: the engine's `default` and `opaque` materials never alpha-test, and its bump path
-    // turns the test off on every pass (read from the executable, static; stock Armada II 1.1, the engine
-    // Fleet Operations 3.x runs unchanged there). Elsewhere the alpha is self-illumination or unused.
-    // A2FOExtensions feeds its configured SOD height companion into that same DOT3
-    // path (guide p. 511). The declaration alone is insufficient. A missing map or
-    // failed tangent generation leaves the original cutout active. Keep one flag
-    // for depth, colour and bloom so their silhouettes cannot disagree.
-    let mapped_dot3 = part.mapped_bump && bump && !view.armada_one;
-    let cut = matches!(m.alpha_mode, AlphaMode::Mask(_)) && !mapped_dot3;
+    let cut = is_cut(m, part, view);
     let mut params = HullParams {
         amb: Vec3::from(amb).extend(if part.self_illum || (part.mesh_glow && !view.armada_one) { SELF_ILLUM } else { 0.0 }),
         misc: Vec4::new(1.0, spec, pow, sun),
@@ -698,8 +787,12 @@ pub fn hull_material(m: &StandardMaterial, part: &HullPart, view: &HullView) -> 
         ..default()
     };
     if view.stock {
-        crate::render::stock::hulls::apply_material(&mut params, part, view.armada_one);
+        if !mapped_dot3 {
+            params.cut.y = 0.0;
+        }
+        crate::render::stock::hulls::apply_material(&mut params, part);
         params.nmod.y = part.drawn_blend(m).code();
+        params.nmod.w = view.texture_bias;
     }
     let mapped = crate::render::mapped::MapSwitches::startup();
     params.mhl = crate::render::mapped::highlight_params(part.stock.as_ref(), mapped.specular_material_colours);
@@ -860,9 +953,9 @@ pub(crate) fn apply(
         s.shown = lighting.on;
         let mut ec = commands.entity(e);
         if lighting.on {
-            ec.insert(MeshMaterial3d(s.hull.clone())).remove::<MeshMaterial3d<StandardMaterial>>();
+            ec.try_insert(MeshMaterial3d(s.hull.clone())).try_remove::<MeshMaterial3d<StandardMaterial>>();
         } else {
-            ec.insert(MeshMaterial3d(s.source.clone())).remove::<MeshMaterial3d<HullMaterial>>();
+            ec.try_insert(MeshMaterial3d(s.source.clone())).try_remove::<MeshMaterial3d<HullMaterial>>();
         }
     }
 }
@@ -1176,7 +1269,14 @@ mod tests {
         let refit = HullView::default();
         let mut stock = HullView::default();
         stock.set_stock(true);
-        for (name, alpha_mode, unlit) in [("Additive", AlphaMode::Add, true), ("alpha", AlphaMode::Blend, false), ("atmosphere", AlphaMode::Blend, false)] {
+        for (name, alpha_mode, unlit) in [
+            ("Additive", AlphaMode::Add, true),
+            ("alpha", AlphaMode::Blend, false),
+            ("atmosphere", AlphaMode::Blend, false),
+            ("Wormhole", AlphaMode::Blend, false),
+            ("translucent", AlphaMode::Blend, false),
+            (sta_assets::model::BLEND_TESTED, AlphaMode::Blend, false),
+        ] {
             let part = HullPart { blend: HullBlend::from_name(name), ..default() };
             let m = StandardMaterial { alpha_mode, unlit, ..standard() };
             assert!(super::takes_hull_look(&m, &part, &stock), "{name}");
@@ -1184,9 +1284,56 @@ mod tests {
             assert_eq!(hull_material(&m, &part, &stock).alpha_mode(), alpha_mode, "{name}");
             assert_eq!(hull_material(&standard(), &part, &stock).alpha_mode(), AlphaMode::Opaque, "{name}: a replaced material");
         }
-        for name in ["default", "opaque", "wormhole", "wtractor", ""] {
+        for name in ["default", "opaque", "alphathreshold", "wtractor", "transparent", ""] {
             assert_eq!(HullBlend::from_name(name), HullBlend::Solid, "{name}");
         }
+    }
+
+    /// `wormhole` covers by the texture's alpha, `translucent` by one half of it; the shader tells them apart by the code.
+    #[test]
+    fn wormhole_blends_by_alpha_and_translucent_by_one_half() {
+        let mut stock = HullView::default();
+        stock.set_stock(true);
+        let m = StandardMaterial { alpha_mode: AlphaMode::Blend, ..standard() };
+        let code = |name: &str| hull_material(&m, &HullPart { blend: HullBlend::from_name(name), ..default() }, &stock).params.nmod.y;
+        assert_eq!((code("alpha"), code("wormhole"), code("font"), code("translucent"), code("fog")), (2.0, 2.0, 2.0, 3.0, 4.0));
+        let shader = include_str!("hulls.wesl").split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(shader.contains("if k.nmod.y > 2.5 { return vec4<f32>(out.rgb, out.a * t.a * select(0.5, 0.3, k.nmod.y > 3.5)); }"), "one half of the texture's alpha, and three tenths for `fog`");
+        for name in ["translucent", "fog"] {
+            assert_eq!(hull_material(&m, &HullPart { blend: HullBlend::from_name(name), ..default() }, &stock).alpha_mode(), AlphaMode::Blend, "{name}");
+        }
+    }
+
+    /// A blended table entry of a file before 1.7 also drops its texels under half alpha, in the Stock look that draws
+    /// it; no other blended or additive group is cut.
+    #[test]
+    fn a_blended_table_entry_is_cut_as_well_as_blended() {
+        let mut stock = HullView::default();
+        stock.set_stock(true);
+        let m = StandardMaterial { alpha_mode: AlphaMode::Blend, ..standard() };
+        let tested = HullPart { blend: HullBlend::Alpha, tested: true, ..default() };
+        let cut = hull_material(&m, &tested, &stock);
+        assert_eq!((cut.params.cut.x, cut.params.nmod.y, cut.alpha_mode()), (1.0, 2.0, AlphaMode::Blend));
+        assert_eq!(hull_material(&m, &HullPart { tested: false, ..tested }, &stock).params.cut.x, 0.0);
+        assert_eq!(hull_material(&standard(), &tested, &stock).params.cut.x, 0.0, "a replaced, solid material is not the table's");
+    }
+
+    /// A mesh with the bump flag keeps its holes closed where the game says so, with no map loaded and relief off;
+    /// elsewhere, and without the flag, an alpha-tested part is cut.
+    #[test]
+    fn a_bump_flagged_mesh_is_not_cut_where_the_game_never_cuts_one() {
+        let masked = StandardMaterial { alpha_mode: AlphaMode::Mask(0.5), ..standard() };
+        let flagged = HullPart { bump_flag: true, ..default() };
+        let mut view = HullView::default();
+        view.set_stock(true);
+        assert_eq!(hull_material(&masked, &flagged, &view).params.cut.x, 1.0, "Armada II cuts it while relief is off");
+        view.set_bump_uncut(true);
+        let whole = hull_material(&masked, &flagged, &view);
+        assert_eq!((whole.params.cut.x, whole.alpha_mode()), (0.0, AlphaMode::Opaque));
+        assert_eq!(hull_material(&masked, &HullPart::default(), &view).params.cut.x, 1.0, "a mesh without the flag is cut");
+        use sta_content::Profile::*;
+        let never = [Native, Sta1Classic, Sta2Classic, Fo3, FleetOps4, Fo4].map(crate::render::stock::hulls::bump_mesh_is_never_cut);
+        assert_eq!(never, [false, false, false, true, true, true]);
     }
 
     #[test]
@@ -1994,6 +2141,10 @@ mod bump_gpu;
 #[cfg(test)]
 #[path = "hulls/cutout_gpu.rs"]
 mod cutout_gpu;
+
+#[cfg(test)]
+#[path = "hulls/blend_cut_gpu.rs"]
+mod blend_cut_gpu;
 
 #[cfg(test)]
 #[path = "hulls/appearance_tests.rs"]

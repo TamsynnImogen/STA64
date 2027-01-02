@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "team.curCrew"
+status = "yes"
+note = "Start crew of a mission team."
+verified = { A1 = "data", A2 = "bench", FO3 = "data", FO4 = "data", Roots = "data" }

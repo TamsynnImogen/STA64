@@ -109,8 +109,7 @@ pub(in crate::ui::hud) fn select_quad_art(
     if changed { *available = None; }
     if quads.is_empty() { return; }
     let compact = *available.get_or_insert_with(|| mounted.as_ref().is_some_and(|m| {
-        let missing = without_art(&m.0, skin.as_ref().and_then(|s| s.table.as_deref()),
-            skin.as_ref().is_some_and(|s| s.override_global), &[vec!["dsq".into()], vec!["dsqs".into()]]);
+        let missing = without_art(&m.0, skin.as_ref().and_then(|s| s.table.as_deref()), &[vec!["dsq".into()], vec!["dsqs".into()]]);
         missing == [false, false]
     }));
     for (quad, mut image, mut mirror) in &mut quads {
@@ -217,7 +216,9 @@ pub(super) fn spawn(
     for (slot, index) in mapping.unwrap_or([0, 1, 2, 3]).into_iter().enumerate() {
         let Some(area) = areas[index] else { continue };
         let Some((sprite, [x, y, w, h], mirror)) = kind.art(slot) else { continue };
-        // Four separate legacy pictures paint their arcs on a common 128-unit canvas.
+        // Four separate legacy pictures paint their arcs on a common 128-unit canvas, and only the strip along the
+        // edge is drawn: art that reaches further inwards or to the corners is cut off there, as in the original
+        // (measured, and read from the extension's source).
         // Triangular and two-facing masks use their complete sprite frames.
         let picture = || {
             let mut image = GuiImage::new(sprite);
@@ -324,6 +325,35 @@ mod tests {
         assert_eq!(position(&layout, Vec2::ZERO, ring, false, &odf, 0, Layout::Quad), Some(R::new(22., 43., 8., 4.)));
         assert_eq!(position(&layout, Vec2::ZERO, ring, true, &odf, 0, Layout::Quad), None);
         assert_eq!(position(&layout, Vec2::ZERO, ring, false, &odf, 2, Layout::Quad), Some(R::new(72., 94., 152., 10.)));
+    }
+
+    /// A picture whose arc reaches beyond the edge strip keeps the cut of the original: the ring samples the strip
+    /// alone and stretches it over the unit's own rectangle, whatever the size of the graphic area.
+    #[test]
+    fn quad_pictures_are_cut_to_their_edge_strips() {
+        use sta_content::gui_cfg::{GuiLayout, Rect as CfgRect};
+        let mut cfg = GuiLayout { canvas: (1600, 1200), ..default() };
+        cfg.rects.insert("infoSingleDirectionalShieldsGraphicArea".into(), CfgRect { x: 10, y: 20, w: 400, h: 128 });
+        let layout = StockLayout::new(&cfg, Vec2::new(1600., 1200.));
+        let mut def = sta_content::UnitDef::new("probe", "starbase");
+        def.shield_facings = Some([Fixed::ONE; 4]);
+        def.raw = sta_odf::resolve("probe.odf", &mut |_| Some("forwardShieldPos = 50 40 90 24\naftShieldPos = 50 150 90 24\nportShieldPos = 30 60 24 90\nstarboardShieldPos = 140 60 24 90".into())).unwrap().into();
+        let mut world = World::new();
+        let root = world.spawn_empty().id();
+        spawn(&mut world.commands(), root, &layout, Vec2::ZERO, false, EntityId(1), &def);
+        world.flush();
+        let strips = [[26., 0., 76., 20.], [108., 26., 20., 76.], [26., 108., 76., 20.], [0., 26., 20., 76.]];
+        let places = [R::new(60., 60., 90., 24.), R::new(150., 80., 24., 90.), R::new(60., 170., 90., 24.), R::new(40., 80., 24., 90.)];
+        let segments: Vec<_> = world.query::<&Segment>().iter(&world).map(|s| (s.slot, s.track, s.fill, s.area)).collect();
+        assert_eq!(segments.len(), 4);
+        for (slot, track, fill, area) in segments {
+            assert_eq!(area, places[slot]);
+            let [x, y, w, h] = strips[slot];
+            let strip = Rect::new(x / 128., y / 128., (x + w) / 128., (y + h) / 128.);
+            for id in [track, fill] {
+                assert_eq!(world.get::<GuiImage>(id).unwrap().region, Some(strip), "slot {slot}");
+            }
+        }
     }
 
     #[test]

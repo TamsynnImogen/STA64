@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use bevy::prelude::*;
-use sta_content::{ContentDb, Fixed, MapDef, StartPos, StartingResources, StringTable, Vec3 as SimVec3};
+use sta_content::{ContentDb, Fixed, MapDef, StartPos, StringTable, Vec3 as SimVec3};
 use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::{PlayerId, TeamId};
 use crate::clock::{MatchSpeed, splitmix64};
@@ -102,6 +102,9 @@ pub struct ModEntry {
     pub standalone: bool,
     pub asset_version: Option<u32>,
     pub website: Option<String>,
+    /// The picture and the icon its `info.ini` names, where the files are there.
+    pub screenshot: Option<std::path::PathBuf>,
+    pub icon: Option<std::path::PathBuf>,
     pub blocked: Option<String>,
 }
 
@@ -119,6 +122,8 @@ impl From<&sta_vfs::mods::ModInfo> for ModEntry {
             website: m.website.as_ref().map(|url| {
                 if url.contains(':') { url.clone() } else { format!("https://{url}") }
             }),
+            screenshot: m.screenshot.as_deref().and_then(|name| super::mod_pictures::mod_file(&m.path, name)),
+            icon: m.icon.as_deref().and_then(|name| super::mod_pictures::mod_file(&m.path, name)),
             blocked: None,
         }
     }
@@ -141,6 +146,11 @@ pub struct ScreenData {
     /// Shell visibility of the map depth control (Armada II family; the Fleet Operations hooks'
     /// `GAME_OPTIONS_MAP_DEPTH` entry). A hidden control leaves the match depth normal.
     pub show_map_depth: bool,
+    /// The mounted game shows the cinematic window the Graphics page's switch is for
+    /// (`ui::hud::stock::has_cinematic_switch`).
+    pub cinematic_window: bool,
+    /// The main menu offers Single Player (the Fleet Operations hooks' `cfgSINGLE_PLAYER_ENABLED` entry).
+    pub single_player: bool,
     pub maps: Vec<MapEntry>,
     pub mods: Vec<ModEntry>,
     /// What the mod select screen calls the plain install (its folder's name);
@@ -170,6 +180,16 @@ impl ScreenData {
         Self::hook_control(profile, cfg, sta_content::rules::MAP_DEPTH_KEY)
     }
 
+    /// Only the Fleet Operations hooks read the switch; zero leaves the main menu's button out,
+    /// any other value or no entry keeps it (read from the hooks, static; default from the guide).
+    pub(crate) fn single_player_control(profile: sta_content::Profile, cfg: Option<&sta_assets::cfg_h::CfgH>) -> bool {
+        use sta_content::Profile::*;
+        match profile {
+            Fo3 | FleetOps4 | Fo4 => cfg.and_then(|h| h.eval_i64("cfgSINGLE_PLAYER_ENABLED")).is_none_or(|on| on != 0),
+            Sta1Classic | Sta2Classic | Native => true,
+        }
+    }
+
     /// The setup offers the map depth where the profile has it (the Armada II family) and the
     /// hook's switch shows it.
     pub(crate) fn map_depth_offered(&self) -> bool {
@@ -182,9 +202,9 @@ impl ScreenData {
         GameOptions::slider_offered(&self.content, slider)
     }
 
-    /// The setup offers any of the cost and computer-player sliders.
-    pub(crate) fn sliders_offered(&self) -> bool {
-        sta_content::setup_sliders::Slider::ALL.into_iter().any(|slider| self.slider_offered(slider))
+    /// The setup offers the Ferengi and automatic special weapons options: the Armada II family.
+    pub(crate) fn match_switches_offered(&self) -> bool {
+        crate::frontend::match_options::switches_offered(self.content.profile())
     }
 
     pub(crate) fn warp_offered(&self) -> bool {
@@ -206,12 +226,11 @@ impl ScreenData {
         races
     }
 
-    /// Display order includes the Random sentinel. Keep actual launch and
-    /// lobby choices free of that sentinel.
+    /// Display order: the sides, then the Random sentinel (read from the executable, static). Keep
+    /// actual launch and lobby choices free of that sentinel.
     pub(super) fn side_options(&self) -> Vec<String> {
         let mut options = self.races();
-        let at = if self.races.original_random_caption().is_some() { options.len() } else { 0 };
-        options.insert(at, RANDOM_SIDE.to_owned());
+        options.push(RANDOM_SIDE.to_owned());
         options
     }
 
@@ -295,6 +314,8 @@ impl ScreenData {
             standalone: parent.is_none(),
             asset_version: Some(50000),
             website: None,
+            screenshot: None,
+            icon: None,
             blocked: None,
         };
         ScreenData {
@@ -306,6 +327,8 @@ impl ScreenData {
             show_officer_limit: true,
             show_warp: true,
             show_map_depth: true,
+            cinematic_window: true,
+            single_player: true,
             maps: vec![MapEntry::new(two), MapEntry::new(four)],
             mods: vec![m("fx_balance", "Balance Pack", "Rebalances every ship.", None), m("fx_ships", "Extra Ships", "Adds a cruiser.", Some("fx_balance"))],
         }
@@ -314,7 +337,7 @@ impl ScreenData {
     /// Version string from the mounted install's `info.ini` (`[mod] Version`).
     pub fn version_in(vfs: &sta_vfs::Vfs) -> Option<String> {
         let bytes = vfs.read("info.ini")?.ok()?;
-        sta_vfs::mods::Ini::parse(&String::from_utf8_lossy(&bytes))
+        sta_vfs::mods::Ini::parse(&sta_vfs::text::decode_text(&bytes))
             .get("mod", "Version")
             .map(str::trim)
             .filter(|v| !v.is_empty())
@@ -754,31 +777,6 @@ impl SetupDraft {
         self.choose_team(row, index);
     }
 
-    pub fn cycle_resources(&mut self) {
-        self.options.starting_resources = match self.options.starting_resources {
-            StartingResources::Normal => StartingResources::Lots,
-            StartingResources::Lots => StartingResources::Normal,
-        };
-    }
-
-    /// Skinny, normal, deep, and back to skinny. Does nothing where the setup does not offer the depth.
-    pub fn cycle_map_depth(&mut self, data: &ScreenData) {
-        if !data.map_depth_offered() { return; }
-        self.options.map_depth = match self.options.map_depth {
-            sta_content::MapDepth::Skinny => sta_content::MapDepth::Normal,
-            sta_content::MapDepth::Normal => sta_content::MapDepth::Deep,
-            sta_content::MapDepth::Deep => sta_content::MapDepth::Skinny,
-        };
-    }
-
-    pub fn cycle_officer_limit(&mut self, data: &ScreenData) {
-        if !data.show_officer_limit || data.content.profile() == sta_content::Profile::Sta1Classic { return; }
-        let count = data.content.rules().officer_limits.len();
-        if count > 0 {
-            self.options.officer_limit = ((self.options.officer_limit as usize + 1) % count) as u32;
-        }
-    }
-
     /// Resolve random choices against the match seed and the map's authored starts.
     pub fn to_setup(&self, data: &ScreenData) -> Option<GameSetup> {
         let map = data.maps.get(self.map)?;
@@ -806,12 +804,14 @@ impl SetupDraft {
             PlayerSetup { id, team: TeamId(team), race, control: seat.control.control() }
         }).collect();
         players.sort_by_key(|player| player.id);
+        let mut options = self.options.clone();
+        options.all_nodes_seen = self.fog == SetupFog::Neither;
         Some(GameSetup {
             seed: self.seed,
             map: map.def.clone(),
             content: data.content.clone(),
             players,
-            options: self.options.clone(),
+            options,
         })
     }
 

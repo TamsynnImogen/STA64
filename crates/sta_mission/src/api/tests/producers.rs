@@ -44,12 +44,13 @@ fn scene() -> Scene {
         let at = Vec3::from_f32([db.key(odf).unwrap().0 as f32 * 500.0, 0.0, 0.0]);
         sim.spawn_def(db.key(odf).unwrap(), PlayerId(0), at, (Fixed::ONE, Fixed::ZERO)).unwrap()
     });
-    let [yard, rig, site, lab, pod, _] = ids;
+    let [yard, rig, site, lab, pod, boat_id] = ids;
     let boat = db.key("p_boat").unwrap();
     let mut view = (*sim.view()).clone();
     view.producer_rows = vec![
-        ProducerRow { id: yard, queue: vec![boat, boat], building: Some([30, 120]), rally: Some(v(10, 20)), ..ProducerRow::default() },
+        ProducerRow { id: yard, queue: vec![boat, boat], building: Some([30, 120]), rally: Some(v(10, 20)), default_rally: Some(v(70, 80)), last_built: Some(boat_id), ..ProducerRow::default() },
         ProducerRow { id: rig, building: Some([5, 10]), welding: Some(site), ..ProducerRow::default() },
+        ProducerRow { id: site, default_rally: Some(v(30, 40)), time_left: 45, ..ProducerRow::default() },
         ProducerRow { id: lab, pods: vec![pod], ..ProducerRow::default() },
     ];
     let cfg = MissionConfig { content: Some(db), view: Some(view.clone()), ..MissionConfig::default() };
@@ -61,14 +62,6 @@ fn scene() -> Scene {
     );
     assert!(rt.errors().is_empty(), "{:?}", rt.errors());
     Scene { rt, view, ids }
-}
-
-impl Scene {
-    fn think(&mut self, events: &[SimEvent]) -> Vec<sta_sim::command::Command> {
-        let mut out = Vec::new();
-        self.rt.think(&self.view, events, &mut out);
-        out
-    }
 }
 
 fn seconds(ticks: u64) -> f64 {
@@ -83,19 +76,23 @@ fn a_yard_reads_its_queue_timer_and_rally_point() {
          return q.empty, #q.items, q.items[1].odf, q.timeRemaining, U('p_yard').buildObjectTime, U('p_yard').rallyPoint.x, U('p_yard').rallyPoint.z",
     ).unwrap();
     assert_eq!(read, (false, 2, "p_boat.odf".into(), seconds(90), seconds(120), 10.0, 20.0));
-    let idle: (bool, f64, f64, f64) =
-        s.rt.eval("local l = U('p_lab'); return l.buildQueue.empty, l.buildQueue.timeRemaining, l.buildObjectTime, U('p_site').rallyPoint.x").unwrap();
-    assert_eq!(idle, (true, 0.0, 0.0, 0.0), "nothing building; no rally set reads the zero vector");
+    let idle: (bool, f64, f64) =
+        s.rt.eval("local l = U('p_lab'); return l.buildQueue.empty, l.buildQueue.timeRemaining, l.buildObjectTime").unwrap();
+    assert_eq!(idle, (true, 0.0, 0.0), "nothing building");
+    let unset: (f64, f64, f64, f64) = s.rt.eval(
+        "local b = U('p_site'); return b.rallyPoint.x, b.rallyPoint.z, b.buildQueue.timeRemaining, b.buildObjectTime",
+    ).unwrap();
+    assert_eq!(unset, (30.0, 40.0, seconds(45), 0.0), "no rally set reads the default; a stopped build leaves its time");
     assert!(s.rt.unsupported().is_empty(), "{:?}", s.rt.unsupported());
 }
 
 #[test]
 fn last_built_is_the_unit_the_producer_last_finished() {
-    let mut s = scene();
-    let [yard, .., boat] = s.ids;
-    assert!(s.rt.eval::<bool>("return U('p_yard').lastBuilt == nil").unwrap(), "nil before any build");
-    s.think(&[SimEvent::Built { builder: yard, id: boat }]);
+    let s = scene();
+    let [.., boat] = s.ids;
+    // The script saw no build: the simulation remembers those from before it.
     assert_eq!(s.rt.eval::<u32>("return U('p_yard').lastBuilt.id").unwrap(), boat.0);
+    assert!(s.rt.eval::<bool>("return U('p_lab').lastBuilt == nil").unwrap(), "nil before any build");
 }
 
 #[test]
@@ -154,4 +151,20 @@ fn a_rally_point_on_a_class_without_one_is_stored_on_the_handle() {
     let read: f64 = s.rt.eval("local b = U('p_boat'); b.rallyPoint = 7; return b.rallyPoint").unwrap();
     assert_eq!(read, 7.0);
     assert!(s.rt.take_commands().is_empty());
+}
+
+/// The original drops the running build from the list at once; STA64 lists it until it is
+/// finished, on purpose (docs/DIFFERENCES.md).
+#[test]
+fn items_still_lists_the_running_build_after_a_clear() {
+    let mut s = scene();
+    s.rt.eval::<()>("U('p_yard').buildQueue:clear()").unwrap();
+    assert_eq!(s.rt.take_commands().len(), 1);
+    // What the simulation leaves of it: the build in progress.
+    let mut view = s.view.clone();
+    let row = view.producer_rows.iter_mut().find(|r| r.id == s.ids[0]).unwrap();
+    row.queue.truncate(1);
+    s.rt.think(&view, &[], &mut Vec::new());
+    let read: (i64, String, f64) = s.rt.eval("local q = U('p_yard').buildQueue; return #q.items, q.items[1].odf, q.timeRemaining").unwrap();
+    assert_eq!(read, (1, "p_boat.odf".into(), seconds(90)));
 }

@@ -91,7 +91,14 @@ fn a_ring_without_its_keys_takes_the_engine_defaults() {
     let (_, k) = ring_state(&bare, 30.0, 5.4).unwrap();
     assert!((k - (120.0 - 108.0) / 24.0).abs() < 1e-4, "outer edge at 108: linear, got {k}");
     assert!(ring_state(&bare, 30.0, 6.01).is_none(), "past the end: removed");
-    assert!((ring_tint(&bare, 1.0) - Vec4::new(0.5, 0.5, 0.5, 1.0)).abs().max_element() < 1e-4, "mid grey");
+    // Mid grey by default, times the gain the ring shares with the shield-hit cap in the Armada II family; Armada I
+    // and STA64's own content keep the stored colour.
+    for profile in sta_content::Profile::ALL {
+        let gain = ring_gain(profile);
+        assert_eq!(gain, if profile.is_armada2() { crate::render::fx::stock_shield_hits::GAIN } else { 1.0 }, "{profile:?}");
+        assert!((ring_tint(&bare, gain, 1.0) - Vec4::splat(0.5 * gain).with_w(1.0)).abs().max_element() < 1e-4, "{profile:?}: mid grey times the gain");
+        assert!((ring_tint(&bare, gain, 0.5) - Vec4::splat(0.25 * gain).with_w(1.0)).abs().max_element() < 1e-4, "{profile:?}: the fade multiplies after the gain");
+    }
     assert!(!bare.texture_name().is_empty() && !bare_explosion().model_name().is_empty(), "a default texture and model are named");
 }
 
@@ -255,7 +262,7 @@ fn a_glow_node_fades_in_and_out_on_a_living_fireball() {
             Transform::IDENTITY,
         ))
         .id();
-    app.world_mut().run_system_once(move |mut cmds: Commands, mut mats: ResMut<Assets<StockShotMaterial>>| spawn_cluster(&mut cmds, root, &nodes, &quad, &mut mats)).unwrap();
+    app.world_mut().run_system_once(move |mut cmds: Commands, mut mats: ResMut<Assets<StockShotMaterial>>| spawn_cluster(&mut cmds, root, &nodes, &ClusterQuads::both(quad.clone()), &mut mats)).unwrap();
     let state = |app: &mut App, x: f32| {
         let mut q = app.world_mut().query::<(&Transform, &MeshMaterial3d<StockShotMaterial>, &Visibility)>();
         let (m, v) = q.iter(app.world()).find(|(t, _, _)| (t.translation.x - x).abs() < 0.1).map(|(_, m, v)| (m.clone(), *v)).unwrap();
@@ -487,12 +494,12 @@ fn the_cluster_is_spawned_animated_and_hidden_and_the_ring_is_tinted_and_ended()
         .id();
     let table = app.world().resource::<SpriteTables>().0.clone();
     assert_eq!(table.sprite("atlas").and_then(|s| flipbook_end(&table, s)), Some(1.0), "the flipbook's length");
-    app.world_mut().run_system_once(move |mut cmds: Commands, mut mats: ResMut<Assets<StockShotMaterial>>| spawn_cluster(&mut cmds, root, &nodes, &quad, &mut mats)).unwrap();
+    app.world_mut().run_system_once(move |mut cmds: Commands, mut mats: ResMut<Assets<StockShotMaterial>>| spawn_cluster(&mut cmds, root, &nodes, &ClusterQuads::both(quad.clone()), &mut mats)).unwrap();
     app.update();
     let mut q = app.world_mut().query::<(&ExplosionSprite, &Transform, Has<Billboard>)>();
     let mut quads: Vec<(Vec3, Vec3, bool)> = q.iter(app.world()).map(|(_, t, b)| (t.translation, t.scale, b)).collect();
     quads.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
-    assert_eq!(quads, vec![(Vec3::new(-1.0, 0.0, 0.0), Vec3::new(4.0, 6.0, 1.0), false), (Vec3::new(1.0, 2.0, 3.0), Vec3::new(8.0, 12.0, 1.0), true)], "a node without a texture is skipped; a billboard is sized by half extents");
+    assert_eq!(quads, vec![(Vec3::new(-1.0, 0.0, 0.0), Vec3::new(4.0, 6.0, 1.0), false), (Vec3::ZERO, Vec3::new(2.0, 2.0, 1.0), true), (Vec3::new(1.0, 2.0, 3.0), Vec3::new(8.0, 12.0, 1.0), true)], "a node without a picture is drawn too, plain; a billboard is sized by half extents");
 
     // The cell written to the first sprite's material follows the age; at the end of the flipbook the sprite is hidden.
     let rect_of = |app: &mut App| {
@@ -522,12 +529,13 @@ fn the_cluster_is_spawned_animated_and_hidden_and_the_ring_is_tinted_and_ended()
     let material = app.world_mut().resource_mut::<Assets<StockShotMaterial>>().add(StockShotMaterial { params: ShotParams { rect: Vec4::ZERO, flags: Vec4::ZERO, tint: Vec4::ZERO }, texture: ring_image });
     let now = app.world().resource::<AnimClock>().now() * TICK_HZ as f64;
     let ring = app.world_mut().spawn((StockRing { unit: EntityId(1), born: now, radius: 30.0, wave: w.clone(), visuals: true }, Transform::IDENTITY, MeshMaterial3d(material.clone()))).id();
+    let gain = app.world().get_resource::<ContentRes>().map_or(1.0, |content| ring_gain(content.0.profile()));
     for _ in 0..90 {
         step(&mut app);
         let t = (app.world().resource::<AnimClock>().now() * TICK_HZ as f64 - now) as f32 / TICK_HZ as f32;
         let Some((scale, k)) = ring_state(&w, 30.0, t.max(0.0)) else { continue };
         let tint = app.world().resource::<Assets<StockShotMaterial>>().get(&material).unwrap().params.tint;
-        assert!((tint - ring_tint(&w, k)).abs().max_element() < 1e-3, "at {t} s: {tint}");
+        assert!((tint - ring_tint(&w, gain, k)).abs().max_element() < 1e-3, "at {t} s: {tint}");
         assert!((app.world().get::<Transform>(ring).unwrap().scale.x - scale.max(1e-4)).abs() < 1e-3);
     }
     assert!(app.world().get::<Transform>(ring).unwrap().scale.x > 1.0);
@@ -535,6 +543,38 @@ fn the_cluster_is_spawned_animated_and_hidden_and_the_ring_is_tinted_and_ended()
         step(&mut app);
     }
     assert!(app.world().get_entity(ring).is_err(), "the ring ended");
+}
+
+/// A weapon of the match that makes the explosion's flipbook longer neither slows the explosion nor keeps it alive.
+#[test]
+fn a_weapons_sprite_duration_leaves_the_explosions_pace_alone() {
+    use sta_content::{DefRef, Hardpoint, ShotLook};
+    let mut app = drawing_app();
+    let mut gun = WeaponDef::new("gun", "phaser", WeaponKind::Beam);
+    gun.look = ShotLook { sprite: Some("atlas".into()), sprite_duration: Some(9.0), ..default() };
+    let mut ship = UnitDef::new("ship", "craft");
+    ship.hardpoints = vec![Hardpoint { weapon: DefRef::new("gun"), node: String::new(), arc: None }];
+    let db = ContentBuilder::default().profile(sta_content::Profile::Sta1Classic).weapon(gun).unit(ship).build().unwrap();
+    let source = ScriptedSource::from_json5("{units: [{id: 1, def: \"ship\", hull: 1, rails: [{at: 0, pos: {x: 0, y: 0, z: 0}}]}]}", &db).unwrap();
+    app.insert_resource(SimLink::new(Box::new(source), Box::new(LocalRouter::new()), PlayerId(0))).insert_resource(ContentRes(Arc::new(db)));
+    crate::render::sprites::build_pace(&mut app);
+    let image = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
+    let quad = app.world_mut().resource_mut::<Assets<Mesh>>().add(cluster_quad());
+    let nodes = vec![ClusterNode { sprite: "atlas".into(), offset: Vec3::ZERO, size: Vec2::ONE, colour: Vec3::ONE, animation: None, billboard: true, texture: Some(image) }];
+    let fireball = StockExplosion {
+        unit: EntityId(1), born: 0.0, radius: 30.0, explosion: explosion("a", Some(5.0), None, None, None), wave: None,
+        ring_made: false, axis: Vec3::Y, visuals: true, follow: None,
+    };
+    let root = app.world_mut().spawn((fireball, Transform::IDENTITY)).id();
+    app.world_mut().run_system_once(move |mut cmds: Commands, mut mats: ResMut<Assets<StockShotMaterial>>| spawn_cluster(&mut cmds, root, &nodes, &ClusterQuads::both(quad.clone()), &mut mats)).unwrap();
+    let shown = |app: &mut App| *app.world_mut().query_filtered::<&Visibility, With<ExplosionSprite>>().single(app.world()).unwrap();
+    step(&mut app);
+    assert_eq!(app.world().resource::<SpriteTables>().0.animation("flip4").unwrap().length, 9.0, "what lights and shots play at");
+    assert_eq!(shown(&mut app), Visibility::Inherited);
+    for _ in 0..TICK_HZ + 2 {
+        step(&mut app);
+    }
+    assert_eq!(shown(&mut app), Visibility::Hidden, "the written second is over");
 }
 
 /// Every mesh the explosion module hands to the stock shot material carries the attributes its fragment stage reads
@@ -635,7 +675,7 @@ mod defect {
         let quad = app.world_mut().resource_mut::<Assets<Mesh>>().add(quad);
         let nodes = vec![ClusterNode { sprite: "atlas".into(), offset: Vec3::ZERO, size: Vec2::ONE, colour: Vec3::ONE, animation: None, billboard: false, texture: Some(image) }];
         let root = app.world_mut().spawn(Transform::IDENTITY).id();
-        app.world_mut().run_system_once(move |mut cmds: Commands, mut mats: ResMut<Assets<StockShotMaterial>>| spawn_cluster(&mut cmds, root, &nodes, &quad, &mut mats)).unwrap();
+        app.world_mut().run_system_once(move |mut cmds: Commands, mut mats: ResMut<Assets<StockShotMaterial>>| spawn_cluster(&mut cmds, root, &nodes, &ClusterQuads::both(quad.clone()), &mut mats)).unwrap();
         app
     }
 
@@ -700,6 +740,45 @@ fn a_unit_that_removed_itself_while_counting_down_self_destructed_with_its_launc
     assert_eq!(self_destruct_radius(&db, &view, &def, me, Some(me)), Some(60.0));
     assert_eq!(self_destruct_radius(&db, &view, &def, me, Some(EntityId(8))), None, "killed by another while counting down");
     assert_eq!(self_destruct_radius(&db, &view, &def, me, None), None);
+}
+
+/// An explosion that is a shockwave itself is its ring at once, at the unit's place and radius, with no fireball; a
+/// fireball that names one waits for its delay. The match's end takes both.
+#[test]
+fn an_explosion_that_is_a_shockwave_itself_is_its_ring_from_the_start() {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins).insert_resource(AnimClock::default()).init_resource::<ExplosionQueue>();
+    app.add_systems(Update, spawn_explosions);
+    let own = ExplosionDef { class: "shockwavexplode".into(), ..explosion("ring", None, None, Some(9.0), Some(900.0)) };
+    app.world_mut().resource_mut::<ExplosionQueue>().0.extend([
+        request_for(1, 0.0, Vec3::X, own, Some(wave("ring"))),
+        request_for(2, 0.0, Vec3::X, explosion("boom", None, Some("ring"), Some(9.0), None), Some(wave("ring"))),
+    ]);
+    app.update();
+    let world = app.world_mut();
+    let rings: Vec<_> = world.query_filtered::<(&StockRing, &Transform), With<MatchEntity>>().iter(world).map(|(r, t)| (r.unit, r.radius, t.translation)).collect();
+    assert_eq!(rings, [(EntityId(1), 30.0, Vec3::new(5.0, 6.0, 7.0))]);
+    let fireballs: Vec<_> = world.query_filtered::<&StockExplosion, With<MatchEntity>>().iter(world).map(|x| x.unit).collect();
+    assert_eq!(fireballs, [EntityId(2)]);
+}
+
+/// A mine array and a freighter with latinum aboard go with their `selfDestruct` explosion, sized by the mine's radius
+/// and by the load; any other death without a countdown is no such explosion.
+#[test]
+fn a_mine_and_a_latinum_load_go_with_the_self_destruct_explosion() {
+    let (db, mut def) = destruct_content(Some("boom_self"));
+    let me = EntityId(7);
+    let mut view = sta_sim::WorldView::default();
+    let hold = |resource| sta_sim::economy::view::CargoView { entity: me, amount: fx(50.0), capacity: fx(100.0), resource: Some(resource), carried: Some(resource), crew: false };
+    let radius = |view: &sta_sim::WorldView, def: &UnitDef, cause| self_explosion_radius(&db, view, def, me, None, cause);
+    let detonated = Removal::Detonated { at: sta_sim::Vec3::ZERO, radius: fx(35.0) };
+    assert_eq!(radius(&view, &def, detonated), Some(35.0));
+    view.mission_cargo.holds = vec![hold(1)];
+    assert_eq!(radius(&view, &def, Removal::Exploded), None, "a class without the latinum rule");
+    def.latinum_freighter = Some(sta_content::LatinumFreighter { explosion_units: fx(0.5), speed_fraction: fx(1.0), stop_resumes_mining: false });
+    assert_eq!(radius(&view, &def, Removal::Exploded), Some(25.0));
+    view.mission_cargo.holds = vec![hold(0)];
+    assert_eq!(radius(&view, &def, Removal::Exploded), None, "another load");
 }
 
 /// A death explosion takes the class radius in the Armada II family, the drawn size elsewhere and for a class without one.

@@ -18,10 +18,10 @@ fn content(profile: Profile) -> ContentRes {
 }
 
 #[test]
-fn fleet_operations_4_and_roots_hide_team_colours_until_the_option_is_on() {
+fn fleet_operations_and_roots_hide_team_colours_until_the_option_is_on() {
     let on = Settings { team_colors: true, ..default() };
     for profile in EVERY {
-        let hides = matches!(profile, Profile::FleetOps4 | Profile::Fo4);
+        let hides = matches!(profile, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4);
         let content = content(profile);
         assert_eq!(hidden(Some(&content), None), hides, "{profile:?}, no settings");
         assert_eq!(hidden(Some(&content), Some(&Settings::default())), hides, "{profile:?}, default settings");
@@ -67,7 +67,13 @@ fn switch(app: &mut App, on: bool) {
 /// what the radar and the marks read stays.
 #[test]
 fn hulls_projections_and_ordnance_lose_their_colour_and_get_it_back_live() {
-    let mut app = app(Profile::Fo4);
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        lose_and_get_back(profile);
+    }
+}
+
+fn lose_and_get_back(profile: Profile) {
+    let mut app = app(profile);
     let unit = app.world_mut().spawn((TeamColour(RED), MarkColour(RED))).id();
     let hull = material(&mut app, StandardMaterial { base_color: RED, ..default() });
     let hull = part(&mut app, unit, &hull, team_look());
@@ -164,7 +170,7 @@ fn a_painted_colour_is_the_authored_one_to_the_eye() {
 
 #[test]
 fn other_games_keep_their_team_colours() {
-    for profile in EVERY.into_iter().filter(|p| !matches!(p, Profile::FleetOps4 | Profile::Fo4)) {
+    for profile in EVERY.into_iter().filter(|p| !matches!(p, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4)) {
         let mut app = app(profile);
         let root = app.world_mut().spawn(TeamColour(RED)).id();
         let own = material(&mut app, StandardMaterial { base_color: RED, ..default() });

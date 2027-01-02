@@ -1,0 +1,5 @@
+file = "audio.odf"
+entry = "audio.minimumDistance3D"
+status = "yes"
+note = "Distance up to which a positional sound plays at full level."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

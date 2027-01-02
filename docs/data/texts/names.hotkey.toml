@@ -1,0 +1,4 @@
+file = "string table"
+entry = "names.HOTKEY"
+status = "partial"
+note = "Key names shown with commands; only part of the family is used."

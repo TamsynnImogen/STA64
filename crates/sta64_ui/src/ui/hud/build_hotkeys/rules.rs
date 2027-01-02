@@ -28,7 +28,7 @@ const FLEET_OPS: BuildKeyRules = BuildKeyRules { module_yards: false, ..ARMADA_2
 const ROOTS: BuildKeyRules = BuildKeyRules { mixed: MixedProducers::FirstThenLastOther, ..FLEET_OPS };
 
 impl BuildKeyRules {
-    /// The rules of `profile`'s game. Armada I's input map names no items (read from the executable, static), and
+    /// The rules of `profile`'s game. Armada I's input map names no items ([`keymap_labels`]), and
     /// STA64's own content has no input map: `None`.
     pub(crate) fn of(profile: Profile) -> Option<&'static BuildKeyRules> {
         match profile {
@@ -37,6 +37,15 @@ impl BuildKeyRules {
             Fo4 => Some(&ROOTS),
             Sta1Classic | Native => None,
         }
+    }
+}
+
+/// Whether the game's build keys name an item by its `keymapLabel`: Armada I alone reads the key (read from the
+/// executables, static).
+pub(crate) fn keymap_labels(profile: Profile) -> bool {
+    match profile {
+        Sta1Classic => true,
+        Sta2Classic | Fo3 | FleetOps4 | Fo4 | Native => false,
     }
 }
 
@@ -55,6 +64,7 @@ mod tests {
                 Fo4 => Some((false, false)),
             };
             assert_eq!(rules, expected, "{profile:?}");
+            assert_eq!(keymap_labels(profile), profile == Sta1Classic, "{profile:?}");
         }
     }
 }

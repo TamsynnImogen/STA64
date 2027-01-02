@@ -376,7 +376,7 @@ fn automatic_entry_and_the_headless_flow_continue_without_ui_input() {
 }
 
 #[test]
-fn stock_loading_screen_survives_deployment_and_the_completed_bar_hold() {
+fn the_stock_loading_screen_stays_through_its_hold_and_the_match_then_starts_by_itself() {
     use bevy::camera::ClearColorConfig;
     use crate::shared::camera::LoadingCamera;
     use crate::frontend::loading_stock::tests::{SAMPLE, mount};
@@ -422,14 +422,50 @@ fn stock_loading_screen_survives_deployment_and_the_completed_bar_hold() {
         assert_eq!(view(&app).tick, 0);
     }
 
-    run(&mut app, 10);
+    // The hold over, the match is entered by itself: a stock look has no briefing to click through.
+    for _ in 0..10 {
+        app.update();
+        assert_eq!(app.world_mut().query::<&Act>().iter(app.world()).count(), 0, "no deployment panel");
+    }
     assert!(app.world().get_entity(camera).is_err());
-    assert_eq!(app.world().resource::<Deployment>().phase, Phase::Ready);
-    assert_eq!(view(&app).tick, 0);
-    click(&mut app, Act::Enter);
-    run(&mut app, 4);
+    assert!(!app.world().contains_resource::<Deployment>());
     assert_eq!(*app.world().resource::<State<AppState>>().get(), AppState::InGame);
+    assert!(view(&app).tick > 0);
     std::fs::remove_dir_all(root).ok();
+}
+
+/// Every original starts a loaded game by itself (executables, static): under a stock look there
+/// is no briefing panel, no cinematic and no arrival, whatever the deployment options say.
+#[test]
+fn a_stock_look_enters_the_match_as_soon_as_it_is_loaded() {
+    use crate::shared::ui_profile::UiProfile;
+    let (setup, races) = setup(Profile::Native, true, false);
+    for look in [UiProfile::Armada1, UiProfile::Armada2, UiProfile::FleetOps] {
+        let mut app = app(&setup, races.clone(), Options::default(), true);
+        app.insert_resource(look);
+        let mut loading_screen_frames = 0;
+        for _ in 0..40 {
+            app.update();
+            assert_eq!(app.world_mut().query::<&Act>().iter(app.world()).count(), 0, "{look:?}: no deployment panel");
+            if app.world().get_resource::<Deployment>().is_some() {
+                assert!(app.world().resource::<Deployment>().enters_directly());
+                let screens = app.world_mut().query_filtered::<(), With<crate::shared::camera::LoadingCamera>>().iter(app.world()).count();
+                assert_eq!(screens, 1, "{look:?}: the loading screen is up until the match starts");
+                loading_screen_frames += 1;
+            }
+        }
+        assert!(loading_screen_frames > 0, "{look:?}");
+        assert!(!app.world().contains_resource::<Deployment>());
+        assert_eq!(*app.world().resource::<State<AppState>>().get(), AppState::InGame, "{look:?}");
+        assert!(view(&app).tick > 0, "{look:?}: the match runs without a click or a key");
+    }
+    // STA64's own look keeps its deployment screen: it waits for the player.
+    let mut app = app(&setup, races, Options::default(), true);
+    app.insert_resource(UiProfile::Lcars);
+    run(&mut app, 40);
+    assert_eq!(app.world().resource::<Deployment>().phase, Phase::Ready);
+    assert_eq!(*app.world().resource::<State<AppState>>().get(), AppState::Loading);
+    assert_eq!(view(&app).tick, 0);
 }
 
 #[test]

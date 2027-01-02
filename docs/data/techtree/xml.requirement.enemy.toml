@@ -1,0 +1,5 @@
+file = ".xml"
+entry = "xml.requirement.enemy"
+status = "partial"
+note = "One enemy team of the race that meets the nested conditions. From the modding guide and installed trees; the reader of the games was not compared."
+ignored = ["A1", "A2", "FO3"]

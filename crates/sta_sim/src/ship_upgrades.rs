@@ -5,7 +5,8 @@
 //! both: shield pods of any level raise capacity and weapon pods of any level
 //! raise damage (read from the hook, static). The Evolution and Roots hooks and
 //! engines keep the stock split. Extended tiers replace the tier-3 value for
-//! that system, using the highest live level.
+//! that system, using the highest live level; [`latest_pod_decides`] names the
+//! systems where the level does not count.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -26,6 +27,19 @@ pub(crate) enum Effect {
     WeaponReload,
     LifeSupport,
     Sensors,
+}
+
+/// Whether the newest completed pod of `system` sets the team's modifier, also after a pod of a higher level: every
+/// level writes the same field there. Else the highest level holds.
+fn latest_pod_decides(profile: Profile, system: UpgradeSystem) -> bool {
+    match profile {
+        // The engine modifier is one field (read from the executable, static).
+        Profile::Sta2Classic => system == UpgradeSystem::Engines,
+        // The redirect of the module comment leaves one field for each (read from the hook, static).
+        Profile::Fo3 => matches!(system, UpgradeSystem::Shields | UpgradeSystem::Weapons),
+        // INTERIM: the engine pods of the Fleet Operations games write one field as well and are not followed here.
+        Profile::FleetOps4 | Profile::Fo4 | Profile::Sta1Classic | Profile::Native => false,
+    }
 }
 
 #[derive(Default, Debug, Clone)]
@@ -54,10 +68,9 @@ impl ShipUpgrades {
                 UpgradeSystem::LifeSupport => Effect::LifeSupport,
                 UpgradeSystem::Sensors => Effect::Sensors,
             };
-            if db.profile() == Profile::Sta2Classic && pod.system == UpgradeSystem::Engines {
-                // Completed pods arrive in entity order. In stock the newest
-                // completed engine pod writes the shared team modifier (static).
-                upgrades.0.entry(owner).or_default()[Effect::Engines as usize] = Some((tier, pod.multiplier));
+            if latest_pod_decides(db.profile(), pod.system) {
+                // Completed pods arrive in entity order.
+                upgrades.0.entry(owner).or_default()[effect as usize] = Some((tier, pod.multiplier));
             } else {
                 upgrades.set(owner, effect, tier, pod.multiplier);
             }
@@ -447,6 +460,15 @@ mod tests {
         assert_eq!(three.multiplier(owner, Effect::ShieldAbsorption), Fixed::ONE, "no earlier absorption stat in Fo3");
         assert_eq!(three.multiplier(owner, Effect::WeaponDamage), Fixed::from_f64(1.3));
         assert_eq!(three.multiplier(owner, Effect::WeaponReload), Fixed::ONE);
+
+        // The newest pod sets the value, whatever its level; the later games keep the highest.
+        let level_two_last = ["hull_ward_three", "hull_ward_two", "bolt_three", "bolt_two"];
+        let last = held(&fo3, &level_two_last);
+        assert_eq!(last.multiplier(owner, Effect::ShieldCapacity), Fixed::from_f64(1.25));
+        assert_eq!(last.multiplier(owner, Effect::WeaponDamage), Fixed::from_f64(1.1));
+        for profile in [Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(held(&db(profile), &level_two_last).multiplier(owner, Effect::ShieldCapacity), Fixed::from_f64(1.5), "{profile:?}");
+        }
 
         // Evolution and Roots keep the stock split, whatever the shield protection header says.
         for profile in [Profile::Sta2Classic, Profile::FleetOps4, Profile::Fo4] {

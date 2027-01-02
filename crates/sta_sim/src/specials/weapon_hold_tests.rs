@@ -84,8 +84,7 @@ fn idle(sim: &mut Sim, ticks: usize) {
 #[test]
 fn a_weapon_with_the_key_goes_off_once_with_the_weapons_and_can_be_switched_on_again() {
     for profile in HOOKS {
-        // STA64 does not switch the ordnance defence in the 3.x profile: it always works there.
-        let all = [true, true, profile != Profile::Fo3];
+        let all = [true; 3];
         let (mut sim, base, _) = scene(profile, true);
         press(&mut sim, base);
         assert_eq!(on(&sim, base), all, "{profile:?}: on");

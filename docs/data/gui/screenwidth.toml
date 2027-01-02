@@ -1,0 +1,6 @@
+file = "gui_*.cfg"
+entry = "screenWidth"
+status = "yes"
+note = "Width of the sheet the layout's numbers refer to."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

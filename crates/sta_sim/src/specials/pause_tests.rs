@@ -325,7 +325,7 @@ fn a_pause_keeps_a_warp() {
             let ahead = (Fixed::ZERO, Fixed::ONE);
             let ship = sim.spawn_def(key, PlayerId(1), Vec3::ZERO, ahead).unwrap();
             let to = Vec3 { z: n(20_000), ..Vec3::ZERO };
-            sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::MoveWarp { units: vec![ship], to, queue: false }) }]);
+            sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::MoveWarp { units: vec![ship], to, queue: false, mode: None }) }]);
             let ramped = |sim: &Sim| sim.approach_warp.ramp(ship).is_some();
             for _ in 0..300 {
                 if ramped(&sim) {

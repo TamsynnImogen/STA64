@@ -4,7 +4,7 @@ Status: implemented; the UI-18 issue is closed, as is UI-26 (live station queues
 
 Implements accepted modding decisions D1/D2/D3/D5. UI-17 (#370) is merged.
 The stock renderer consumes the mounted local race's interface CFG and selected
-GUI SPR table (the global gui_global.spr table first, then the race table; see GUI_BUTTON_SPRITES.md). LCARS restores the existing
+GUI SPR table (the race table first, then the global gui_global.spr table; see GUI_BUTTON_SPRITES.md). LCARS restores the existing
 Refit layout/grid. Gameplay/capability/command handling remains shared.
 
 Which cfg keys the HUD code uses by name, panel by panel, is in the generated
@@ -191,11 +191,12 @@ rendering. No replacement positions, pools or caps are inferred by the HUD.
 Unknown crew stays blank; authored zero is shown as zero. Integer formatting
 uses Fixed bits rather than a float conversion, preserving large exact counts.
 
-Setup retains Normal/Lots and the selected native MP officer row in GameOptions.
-Captions use mounted `label.map` keys `sr_normal`, `sr_lots` and the authored
+Setup retains the level of starting resources and the selected native MP officer row in GameOptions.
+Captions use mounted `label.map` keys `sr_normal`, `sr_lots`, `sr_unlimited`
+(Armada II family) and the authored
 `ol_*` keys, with translated/literal fallbacks. These are the existing frontend
 controls; full native frontend layout reproduction is outside this correction.
-Unlimited is not presented as Lots. Crew production/regeneration and officer
+Crew production/regeneration and officer
 queue reservations/admission remain separate missing gameplay systems.
 
 The installed GPU fixture now loads actual mounted definitions and faction
@@ -262,7 +263,7 @@ The selected panel's variant determines the origin:
 `hull`, `shields`, `crew_amt`, `energy_amt` and `shipName`; icon rectangles
 are `icon_hull`, `icon_shields`, `icon_crew_amt` and `icon_energy_amt`.
 Their GUI SPR names are `hull`, `shields`, `crew_amt` and `energy_amt`, resolved
-through `gui_global.spr` then the selected GUI table. Zero-area rectangles
+through the selected GUI table, then `gui_global.spr`. Zero-area rectangles
 suppress their own element. The authored CFG scales independently on both axes.
 
 Hull, shields and energy show rounded whole percentages as bare numbers,
@@ -328,7 +329,8 @@ Stock wireframes opt into linear texture filtering when resized. The sampler
 is isolated in page and resolved-art caches; other GUI pictures and sprite
 fonts retain their existing sampling. CFG rectangles and SPR crops are unchanged.
 World selection gauges use projected model bounds with two-pixel height and
-gap defaults. Optional `selectionGaugeHeight` and `selectionGaugeGap` in the
+gap defaults; the Fleet Operations look has them six canvas units high, a
+little above the box. Optional `selectionGaugeHeight` and `selectionGaugeGap` in the
 resolved race GUI CFG are STA64-only pixel overrides (zero height disables
 gauges); these are not claimed as original-A2 commands. See [display evidence](DISPLAY_FIDELITY.md).
 

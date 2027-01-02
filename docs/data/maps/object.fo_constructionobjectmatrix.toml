@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "object.fo_constructionObjectMatrix"
+status = "no"
+note = "Construction state stored with a Fleet Operations object (construction matrix, research station); not read."
+ignored = ["A1", "A2"]

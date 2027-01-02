@@ -3,7 +3,7 @@ what = "TGA with a palette"
 code = ["crates/a2fmt/src/tga.rs"]
 
 [support]
-status = "partial"
-note = "Read with the palette of the file in every game; Armada I uses one shared palette. The Armada II family cannot use such a file."
+status = "yes"
+note = "Read with the palette of the file in every game. The Armada II family cannot use such a file; STA64 shows it (DIFFERENCES.md)."
 ignored = ["A2", "FO3", "FO4", "Roots"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,5 @@
+file = ".xml"
+entry = "xml.requirement.logicGroups"
+status = "yes"
+note = "Requirements of one group hold together, groups are alternatives (sta_content techtree.rs)."
+ignored = ["A1", "A2", "FO3"]

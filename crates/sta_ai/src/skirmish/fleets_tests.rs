@@ -36,6 +36,11 @@ fn content(profile: Profile) -> Arc<ContentDb> {
     content_with(profile, |_| {})
 }
 
+/// [`content`] with invented formation files.
+fn content_with_formations(profile: Profile) -> Arc<ContentDb> {
+    Arc::new((*content(profile)).clone().with_formations(sta_content::fake::formations()))
+}
+
 /// [`content`] with `edit` applied to every unit definition.
 fn content_with(profile: Profile, edit: impl Fn(&mut sta_content::UnitDef)) -> Arc<ContentDb> {
     let fake = sta_content::fake::db();
@@ -131,7 +136,7 @@ fn found(ai: &mut SkirmishController, kind: FleetKind, ships: &[u32], dest: Vec3
 fn mentions(o: &Order, id: EntityId) -> bool {
     match o {
         Order::Move { units, .. } | Order::MoveWarp { units, .. } | Order::Attack { units, .. } | Order::AttackAny { units }
-        | Order::Scout { units } | Order::SearchAndDestroy { units } | Order::Guard { units, .. } => units.contains(&id),
+        | Order::Scout { units } | Order::SearchAndDestroy { units } | Order::Guard { units, .. } | Order::Formation { units, .. } => units.contains(&id),
         _ => false,
     }
 }
@@ -144,7 +149,7 @@ fn stage(ai: &SkirmishController) -> Stage {
 #[test]
 fn an_attack_fleet_waits_moves_in_fights_and_stands_down() {
     for (profile, wait) in [(Profile::Sta2Classic, ATTACK_RALLY_WAIT), (Profile::Fo3, ATTACK_RALLY_WAIT), (Profile::Fo4, 0)] {
-        let db = content(profile);
+        let db = content_with_formations(profile);
         let mut ai = controller(&db, "", false);
         let dest = at(2000, 0);
         found(&mut ai, FleetKind::Attack, &[1, 2, 3, 4, 5], dest);
@@ -158,7 +163,8 @@ fn an_attack_fleet_waits_moves_in_fights_and_stands_down() {
             clock += AI_STEP_TICKS;
         }
         let sent = fleet_step(&mut ai, &db, clock, &ships, &[]);
-        assert!(matches!(&sent[..], [Order::MoveWarp { units, to, .. }] if units.len() == 5 && *to == dest), "{profile:?}: {sent:?}");
+        assert!(matches!(&sent[..], [Order::Formation { units: formed, .. }, Order::MoveWarp { units, to, mode: Some(MoveMode::Formation), .. }]
+            if formed == units && units.len() == 5 && *to == dest), "{profile:?}: {sent:?}");
         assert_eq!(stage(&ai), Stage::MoveIn);
         // One ship close, the others near, but two of five beyond the distance: a quarter or more.
         ships[0].3 = at(1900, 0);
@@ -243,14 +249,14 @@ fn a_defend_fleet_rallies_defends_its_stations_and_moves_within_its_region() {
 }
 
 fn defend_stages(profile: Profile) {
-    let db = content(profile);
+    let db = content_with_formations(profile);
     let mut ai = controller(&db, "", false);
     let dest = at(0, 0);
     found(&mut ai, FleetKind::Defend, &[1, 2], dest);
     let mut units = vec![(1, ME, "fx_frigate", at(-3000, 0)), (2, ME, "fx_frigate", at(-2900, 0)),
         (3, ME, "fx_station", at(500, 500)), (4, ME, "fx_station", at(900, 0)), (9, FOE, "fx_frigate", at(600, 600))];
     let sent = fleet_step(&mut ai, &db, 0, &units, &[]);
-    assert!(matches!(&sent[..], [Order::MoveWarp { to, .. }] if *to == dest));
+    assert!(matches!(&sent[..], [Order::Formation { .. }, Order::MoveWarp { to, mode: Some(MoveMode::Formation), .. }] if *to == dest), "{sent:?}");
     // Still far: waits up to its rally time.
     let mut clock = AI_STEP_TICKS;
     while clock < DEFEND_MAX_RALLY_TIME {
@@ -275,7 +281,8 @@ fn defend_stages(profile: Profile) {
     for _ in 0..(DEFEND_WAIT + DEFEND_HIT_WINDOW) / AI_STEP_TICKS + 2 {
         clock += AI_STEP_TICKS;
         for o in fleet_step(&mut ai, &db, clock, &units, &[]) {
-            if let Order::Move { to, .. } = o {
+            if let Order::Move { to, mode, .. } = o {
+                assert_eq!(mode, Some(MoveMode::Formation));
                 moved = Some(to);
             }
         }
@@ -347,7 +354,8 @@ fn a_siege_fleet_rallies_out_takes_out_the_nearest_stations_and_spots_what_it_ca
     units.sort_by_key(|u| u.0);
     let sent = fleet_step(&mut ai, &db, 0, &units, &[]);
     let rally = at(2000 - SIEGE_RALLY_DISTANCE, 0);
-    assert!(matches!(&sent[..], [Order::MoveWarp { to, .. }] if *to == rally), "{sent:?}");
+    // The content has no formation file 1: the ships keep the formation they have.
+    assert!(matches!(&sent[..], [Order::MoveWarp { to, mode: Some(MoveMode::Formation), .. }] if *to == rally), "{sent:?}");
     for u in units.iter_mut().filter(|u| u.1 == ME) {
         u.3 = Vec3 { x: rally.x, ..u.3 };
     }
@@ -370,6 +378,223 @@ fn a_siege_fleet_rallies_out_takes_out_the_nearest_stations_and_spots_what_it_ca
     let orders: Vec<Order> = out.into_iter().filter_map(|c| match c.kind { CommandKind::Order(o) => Some(o), _ => None }).collect();
     assert!(orders.iter().any(|o| matches!(o, Order::Move { units, .. } if units == &vec![EntityId(3)])), "the non-combat ship spots: {orders:?}");
     assert!(orders.iter().any(|o| matches!(o, Order::Attack { units, target } if units == &vec![EntityId(1)] && *target == EntityId(7))), "{orders:?}");
+}
+
+/// An enemy station under construction is no defence: with nothing else in the square the fleet has none to take out.
+#[test]
+fn a_siege_fleet_lists_no_station_under_construction() {
+    let db = content(Profile::Sta2Classic);
+    let listed = |site: Option<u32>| {
+        let mut ai = controller(&db, "", false);
+        found(&mut ai, FleetKind::Siege, &[1, 2], at(2000, 0));
+        let mut units = vec![(1, ME, "fx_cruiser", at(-2000, 0)), (2, ME, "fx_frigate", at(-2000, 100)),
+            (7, FOE, "fx_station", at(1000, 200)), (8, FOE, "fx_station", at(900, 0))];
+        fleet_step(&mut ai, &db, 0, &units, &[]);
+        for u in units.iter_mut().filter(|u| u.1 == ME) {
+            u.3 = Vec3 { x: at(2000 - SIEGE_RALLY_DISTANCE, 0).x, ..u.3 };
+        }
+        let mut v = view(&db, AI_STEP_TICKS, &units);
+        for u in v.units.iter_mut().filter(|u| Some(u.id.0) == site) {
+            u.progress = Some(Fixed::ONE / n(2));
+        }
+        ai.run_fleets(&v, &mut Vec::new());
+        ai.fleets().unwrap().fleets()[0].listed.clone()
+    };
+    assert_eq!(listed(None), [EntityId(8), EntityId(7)]);
+    assert_eq!(listed(Some(8)), [EntityId(7)]);
+}
+
+/// A spotter that has a cloaking device cloaks and goes to green alert before it sets off; one without just goes.
+#[test]
+fn a_siege_fleets_spotter_cloaks_when_it_can() {
+    for cloaks in [true, false] {
+        let fake = sta_content::fake::db();
+        let mut b = ContentDb::builder().profile(Profile::Sta2Classic);
+        for w in fake.weapons() {
+            b = b.weapon(w.clone());
+        }
+        b = b.weapon(sta_content::WeaponDef::new("fx_veil", "cloakingdevice", sta_content::WeaponKind::Beam));
+        let plain = content(Profile::Sta2Classic);
+        for u in plain.units() {
+            let mut u = u.clone();
+            if cloaks && u.odf == "fx_miner" {
+                u.hardpoints.push(sta_content::Hardpoint { weapon: sta_content::DefRef::new("fx_veil"), node: "hp09".into(), arc: None });
+            }
+            b = b.unit(u);
+        }
+        let db = Arc::new(b.build().unwrap().with_strategic_map(*plain.strategic_map()));
+        let mut ai = controller(&db, "", false);
+        found(&mut ai, FleetKind::Siege, &[1, 3], at(2000, 0));
+        let x = 2000 - SIEGE_RALLY_DISTANCE;
+        let units = [(1, ME, "fx_cruiser", at(x, 0)), (3, ME, "fx_miner", at(x, 200)), (8, FOE, "fx_station", at(900, 0))];
+        let mut spotter = Vec::new();
+        for step in 0..4 {
+            let mut v = view(&db, step * AI_STEP_TICKS, &units);
+            v.visibility = vec![(ME, vec![EntityId(1), EntityId(3)])];
+            v.sight = Some(Default::default());
+            let mut out = Vec::new();
+            ai.run_fleets(&v, &mut out);
+            if stage(&ai) == Stage::Breach {
+                spotter.extend(out.into_iter().filter_map(|c| match c.kind {
+                    CommandKind::Order(o @ (Order::Cloak { .. } | Order::Alert { .. } | Order::Move { .. })) => Some(o),
+                    _ => None,
+                }));
+            }
+        }
+        if cloaks {
+            assert!(matches!(&spotter[..], [Order::Cloak { units, on: true }, Order::Alert { level: AlertState::Green, .. }, Order::Move { .. }]
+                if units[..] == [EntityId(3)]), "{spotter:?}");
+        } else {
+            assert!(matches!(&spotter[..], [Order::Move { .. }]), "{spotter:?}");
+        }
+        // The target is gone and the role with it: a spotter that went to green alert for it goes back to red.
+        // Before: it stayed at green and never fired again.
+        let mut v = view(&db, 4 * AI_STEP_TICKS, &units[..2]);
+        v.visibility = vec![(ME, vec![EntityId(1), EntityId(3)])];
+        v.sight = Some(Default::default());
+        let mut out = Vec::new();
+        ai.run_fleets(&v, &mut out);
+        let red: Vec<Vec<EntityId>> = out.iter().filter_map(|c| match &c.kind {
+            CommandKind::Order(Order::Alert { units, level: AlertState::Red }) => Some(units.clone()),
+            _ => None,
+        }).collect();
+        assert_eq!(red, if cloaks { vec![vec![EntityId(3)]] } else { Vec::new() }, "cloaks {cloaks}");
+    }
+}
+
+/// The formation a fleet flies in is the content's file of the engine's number: 1 for a siege, 2 for the others;
+/// content without formation files gets no formation order.
+/// A ship on its own takes none.
+#[test]
+fn a_fleet_flies_in_the_formation_of_its_kind() {
+    let numbers = [FleetKind::Siege, FleetKind::Attack, FleetKind::Defend, FleetKind::Explore].map(FleetKind::formation);
+    assert_eq!(numbers, [1, 2, 2, 2]);
+    let without_files = content(Profile::Sta2Classic);
+    let with_files = content_with_formations(Profile::Sta2Classic);
+    for (db, ships, formed) in [(&with_files, &[1u32][..], false), (&with_files, &[1, 2], true), (&without_files, &[1, 2], false)] {
+        let mut ai = controller(db, "", false);
+        found(&mut ai, FleetKind::Defend, ships, at(0, 0));
+        let units = [(1, ME, "fx_frigate", at(-3000, 0)), (2, ME, "fx_frigate", at(-2900, 0))];
+        let sent = fleet_step(&mut ai, db, 0, &units, &[]);
+        assert_eq!(sent.iter().any(|o| matches!(o, Order::Formation { .. })), formed, "{sent:?}");
+    }
+}
+
+/// A ship repairing another craft stays at it when its fleet answers an attack. One on its way to its own repair stays
+/// on it under the Fleet Operations hooks and Roots; stock Armada II sends it to defend like the others.
+#[test]
+fn a_ship_repairing_another_is_not_sent_to_defend() {
+    use sta_sim::attrs::OrderRow;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = content(profile);
+        let hooks = profile != Profile::Sta2Classic;
+        let units = [(1, ME, "fx_frigate", at(0, 0)), (2, ME, "fx_frigate", at(50, 0)), (3, ME, "fx_frigate", at(200, 0)), (9, FOE, "fx_frigate", at(300, 0))];
+        let hit = [SimEvent::Hit { target: EntityId(3), by: EntityId(9), weapon: ContentKey::NONE, facing: 0, shield: n(1), hull: Fixed::ZERO, at: at(200, 0) }];
+        let both = vec![EntityId(1), EntityId(2)];
+        for (repair, sent) in [
+            (RepairJob::RepairingOther, vec![EntityId(2)]),
+            (RepairJob::GettingRepaired, if hooks { vec![EntityId(2)] } else { both.clone() }),
+            (RepairJob::None, both.clone()),
+        ] {
+            let mut ai = controller(&db, "", false);
+            found(&mut ai, FleetKind::Attack, &[1, 2], at(0, 0));
+            let mut v = view(&db, 0, &units);
+            v.attrs.order_rows = vec![OrderRow { unit: EntityId(1), leader: None, attack: None, repair }];
+            ai.observe_fleets(&v, &hit, &mut Vec::new());
+            let (mut s, fleets) = ai.step(&v).unwrap();
+            let mut fleet = fleets.fleets.swap_remove(0);
+            send_defenders(&mut fleet, fleets, &[EntityId(1), EntityId(2)], EntityId(3), &mut s);
+            let mut ordered: Vec<EntityId> = s.acts.iter().flat_map(|a| a.units.clone()).collect();
+            ordered.sort_unstable();
+            assert_eq!(ordered, sent, "{profile:?} {repair:?}");
+        }
+    }
+}
+
+/// Stock Armada II, Fleet Operations 3 and 4, Roots: a fleet's orders go to every ship it lists, also one on its way
+/// to repair, which stays in the fleet. Before: the fleets left such a ship out of every order.
+#[test]
+fn a_fleets_orders_reach_a_ship_on_its_way_to_repair() {
+    use sta_sim::attrs::OrderRow;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = content(profile);
+        let mut ai = controller(&db, "", false);
+        {
+            let fleets = ai.fleets.as_mut().unwrap();
+            let i = fleets.found(FleetKind::Attack, &[EntityId(1), EntityId(2)], false);
+            fleets.fleets[i].dest = Some(at(1000, 0));
+            // Its wait at the rally is over at the clock below: it sets off.
+            fleets.fleets[i].stage = Stage::Rally;
+        }
+        let units = [(1, ME, "fx_frigate", at(0, 0)), (2, ME, "fx_frigate", at(0, 100))];
+        let mut v = view(&db, (ATTACK_RALLY_WAIT / AI_STEP_TICKS + 1) * AI_STEP_TICKS, &units);
+        v.attrs.order_rows = vec![OrderRow { unit: EntityId(2), leader: None, attack: None, repair: RepairJob::GettingRepaired }];
+        v.trip_marked = vec![EntityId(2)];
+        let mut out = Vec::new();
+        ai.run_fleets(&v, &mut out);
+        let moved = |id| out.iter().any(|c| match &c.kind {
+            CommandKind::Order(o) => matches!(o, Order::Move { .. } | Order::MoveWarp { .. }) && mentions(o, id),
+            _ => false,
+        });
+        assert!(moved(EntityId(1)) && moved(EntityId(2)), "{profile:?}: both move in");
+        assert_eq!(ai.fleets().unwrap().fleets()[0].ships, [EntityId(1), EntityId(2)], "{profile:?}: it stays in its fleet");
+        assert!(!out.iter().any(|c| matches!(&c.kind, CommandKind::Order(Order::Repair { .. }))), "{profile:?}: no order to a yard");
+    }
+}
+
+/// STA64's own, an accepted difference: a ship that carries the mark of a repair trip and has nothing to do, whose
+/// fleet has ended (it stands idle with nowhere to go, or only marked ships are left in it) or which is in none,
+/// leaves the fleet and is ordered to a yard, which ends the mark. The engines leave it where it stands for the rest
+/// of the match.
+#[test]
+fn a_marked_ship_whose_fleet_has_ended_is_sent_to_a_yard() {
+    use sta_sim::attrs::OrderRow;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = content(profile);
+        let units = [(1, ME, "fx_frigate", at(0, 0)), (2, ME, "fx_frigate", at(0, 100))];
+        // `fleet`: the destination and whether it is a strike force. The ships sent to a yard, and whether ship 2
+        // is in no fleet afterwards.
+        let run = |fleet: Option<(Option<Vec3>, bool)>, edit: &dyn Fn(&mut WorldView)| {
+            let mut ai = controller(&db, "", false);
+            if let Some((dest, strike)) = fleet {
+                let fleets = ai.fleets.as_mut().unwrap();
+                let i = fleets.found(FleetKind::Attack, &[EntityId(1), EntityId(2)], strike);
+                fleets.fleets[i].dest = dest;
+                if strike {
+                    fleets.strike_members.extend([EntityId(1), EntityId(2)]);
+                }
+            }
+            let mut v = view(&db, AI_STEP_TICKS, &units);
+            v.trip_marked = vec![EntityId(2)];
+            edit(&mut v);
+            let mut out = Vec::new();
+            ai.run_fleets(&v, &mut out);
+            let sent: Vec<Vec<EntityId>> = out.iter().filter_map(|c| match &c.kind {
+                CommandKind::Order(Order::Repair { units, yard: None }) => Some(units.clone()),
+                _ => None,
+            }).collect();
+            (sent, ai.fleets().unwrap().fleet_of(EntityId(2)).is_none())
+        };
+        let ended = Some((None, false));
+        let none: Vec<Vec<EntityId>> = Vec::new();
+        assert_eq!(run(ended, &|_: &mut WorldView| {}), (vec![vec![EntityId(2)]], true), "{profile:?}: its fleet has ended");
+        assert_eq!(run(None, &|_: &mut WorldView| {}), (vec![vec![EntityId(2)]], true), "{profile:?}: in no fleet");
+        assert_eq!(run(Some((Some(at(1000, 0)), false)), &|_: &mut WorldView| {}), (none.clone(), false), "{profile:?}: a fleet at work");
+        let both_marked = |v: &mut WorldView| v.trip_marked = vec![EntityId(1), EntityId(2)];
+        assert_eq!(run(Some((Some(at(1000, 0)), false)), &both_marked), (vec![vec![EntityId(1)], vec![EntityId(2)]], true), "{profile:?}: only marked ships are left");
+        assert_eq!(run(Some((None, true)), &|_: &mut WorldView| {}), (none.clone(), false), "{profile:?}: an idle strike force");
+        assert_eq!(run(Some((Some(at(1000, 0)), true)), &both_marked), (none.clone(), false), "{profile:?}: a strike force of marked ships");
+        assert_eq!(run(ended, &|v: &mut WorldView| v.trip_marked.clear()), (none.clone(), false), "{profile:?}: no mark");
+        assert_eq!(run(ended, &|v: &mut WorldView| v.attrs.under_way = vec![EntityId(2)]), (none.clone(), false), "{profile:?}: under way");
+        let on_its_trip = |v: &mut WorldView| {
+            v.attrs.order_rows = vec![OrderRow { unit: EntityId(2), leader: None, attack: None, repair: RepairJob::GettingRepaired }];
+        };
+        assert_eq!(run(ended, &on_its_trip), (none.clone(), false), "{profile:?}: still on its trip");
+        // A script's ship: it leaves the fleet, as every ship a mission flags, and gets no order from the seat.
+        let flagged = |v: &mut WorldView| v.attrs.special_forces = vec![EntityId(2)];
+        assert_eq!(run(ended, &flagged), (none.clone(), true), "{profile:?}: special forces, its fleet has ended");
+        assert_eq!(run(None, &flagged), (none.clone(), true), "{profile:?}: special forces, in no fleet");
+    }
 }
 
 /// A large station can be seen by its edge while the ground under its middle, which artillery fires at, is not in sight.
@@ -495,10 +720,21 @@ fn carried_out_goals_make_new_fleets_at_a_drawn_height_kept_on_the_map() {
         let quarter = (hi - lo) / n(4);
         assert!(dest.y >= lo + quarter && dest.y <= hi - quarter, "{dest:?}");
     }
-    // An escort goal makes no fleet: its ship leaves its fleet and guards the craft.
+    // An escort goal makes no fleet: its ship leaves its fleet and flies to where the craft is.
     out.clear();
     ai.carry_out(&v, &[exec(2, GoalKind::Escort, &[1], Some(EntityId(5)))], &mut out);
-    assert!(matches!(&out[..], [c] if matches!(&c.kind, CommandKind::Order(Order::Guard { ward, .. }) if *ward == EntityId(5))));
+    let sent_to = |out: &[Command]| match out {
+        [Command { kind: CommandKind::Order(Order::Move { units, to, .. }), .. }] if units[..] == [EntityId(1)] => Some(*to),
+        _ => None,
+    };
+    assert_eq!(sent_to(&out), Some(at(100, 0)), "{out:?}");
+    // The order stands while the craft stays there; it is sent after it once it has moved.
+    out.clear();
+    ai.carry_out(&v, &[exec(2, GoalKind::Escort, &[1], Some(EntityId(5)))], &mut out);
+    assert!(out.is_empty(), "{out:?}");
+    let moved = [units[0], units[1], (5, ME, "fx_miner", at(900, 0))];
+    ai.carry_out(&view(&db, AI_STEP_TICKS, &moved), &[exec(2, GoalKind::Escort, &[1], Some(EntityId(5)))], &mut out);
+    assert_eq!(sent_to(&out), Some(at(900, 0)), "{out:?}");
     assert!(ai.fleets().unwrap().fleet_of(EntityId(1)).is_none());
 }
 
@@ -670,7 +906,7 @@ fn a_craft_that_joins_a_strike_force_is_reserved() {
 }
 
 /// A damaged ship of an explore fleet that the sim sends to repair reaches the yard and is
-/// repaired: the fleet gives it no orders while it retreats.
+/// repaired: a fleet in its scouting stage does not send its order again to a ship on its way to repair.
 #[test]
 fn a_damaged_explore_ship_sent_to_repair_reaches_the_yard() {
     use sta_content::RaceBoarding;
@@ -807,7 +1043,7 @@ fn a_disguise_covers_an_attacker_but_not_a_besieged_station() {
         let mut fleet = fleets.fleets.swap_remove(0);
         assert!(send_defenders(&mut fleet, fleets, &[EntityId(1)], EntityId(3), &mut s));
         assert_eq!(!s.acts.is_empty(), sent, "shown {shown:?}");
-        list_defences(&mut fleet, &s, true);
+        list_defences(&mut fleet, &mut s, true);
         assert_eq!(fleet.listed, [EntityId(8)], "shown {shown:?}");
     }
 }

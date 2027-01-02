@@ -310,3 +310,22 @@ fn golden_lines_for_the_other_records() {
     assert_eq!(l("shot", json!({"shot": 1, "from": spot_json(&Spot::Entity(EntityId(3))), "at": spot_json(&Spot::Path("p".into())), "seconds": 2.5})), r#"{"ms":1000,"t":2.0,"tick":120,"type":"shot","at":{"path":"p"},"from":{"entity":3},"seconds":2.5,"shot":1}"#);
     assert_eq!(l("fight_in_frame", json!({"on": true, "units": 2, "classes": ["a", null]})), r#"{"ms":1000,"t":2.0,"tick":120,"type":"fight_in_frame","classes":["a",null],"on":true,"units":2}"#);
 }
+
+/// A mod's name is read from its `info.ini` as a game text file: Windows-1252 unless it is valid UTF-8, a byte
+/// order mark dropped, so accented letters reach the log in either encoding.
+#[test]
+fn mod_names_keep_accented_letters_with_and_without_a_byte_order_mark() {
+    let name_of = |tag: &str, bytes: &[u8]| {
+        let dir = std::env::temp_dir().join(format!("sta64-footage-info-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("info.ini"), bytes).unwrap();
+        let mut vfs = sta_vfs::Vfs::default();
+        vfs.push_dir("authored".into(), dir.clone()).unwrap();
+        let names = info_names(&vfs);
+        let _ = std::fs::remove_dir_all(&dir);
+        names
+    };
+    assert_eq!(name_of("old", b"[mod]\nName=Gr\xfcne T\xfcr\n"), ["Gr\u{fc}ne T\u{fc}r"]);
+    assert_eq!(name_of("old-bom", b"\xef\xbb\xbf[mod]\nName=Gr\xfcne T\xfcr\n"), ["Gr\u{fc}ne T\u{fc}r"]);
+    assert_eq!(name_of("new-bom", "\u{feff}[mod]\nName=Gr\u{fc}ne T\u{fc}r\n".as_bytes()), ["Gr\u{fc}ne T\u{fc}r"]);
+}

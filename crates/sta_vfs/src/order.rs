@@ -412,9 +412,12 @@ mod tests {
     /// With STA64_TEST_INSTALL: every installed mod orders as mod_chain mounts it.
     #[test]
     fn real_install_if_available() {
-        let Ok(root) = std::env::var("STA64_TEST_INSTALL") else { return };
-        let data = child_ci(Path::new(&root), "Data").expect("Data");
+        let Ok(root) = std::env::var("STA64_TEST_INSTALL") else { return eprintln!("SKIP: set STA64_TEST_INSTALL (needs an install with mods)") };
+        let Some(data) = child_ci(Path::new(&root), "Data") else { return eprintln!("SKIP: the install has no Data folder, so no mods") };
         let (mods, _) = list_mods(&data).unwrap();
+        if !crate::mods::has_mod_folder(&data) {
+            return eprintln!("SKIP: the install has no mods");
+        }
         let mut same = 0;
         for m in &mods {
             let ours = resolve(&mods, &m.folder).map(|o| o.folders().iter().map(|f| f.to_ascii_lowercase()).collect::<Vec<_>>());
@@ -428,6 +431,7 @@ mod tests {
                 _ => panic!("{}: order {ours:?}, mod_chain {theirs:?}", m.folder),
             }
         }
+        assert!(!mods.is_empty());
         eprintln!("{} mods, {same} orders equal to mod_chain", mods.len());
     }
 }

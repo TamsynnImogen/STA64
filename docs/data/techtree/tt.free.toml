@@ -1,0 +1,4 @@
+file = ".tt"
+entry = "tt.free"
+status = "yes"
+note = "Count 0: buildable from the start (sta_content techtree.rs)."

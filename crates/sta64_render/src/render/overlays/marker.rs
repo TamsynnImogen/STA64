@@ -27,9 +27,12 @@
 //! - Art: the sprite node of the model `select_<race>` of the local player's race, else of `select`, looked up in the
 //!   sprite tables, all through the mounted VFS, so a mod's own files change it [hook, static; the art: measured]. It is
 //!   the sprite [`SPRITE`] above when the install has no such model.
-//! - Size: the engine's selection effect: the unit's shield semi-axis with its minimum, times the fit, the outer pass and
-//!   a craft's `shieldScale` (Roots only), over the model's radius ([`Bracket`]) [static; the factor `shieldScale`: measured].
-//! - Place: centred on the shield, facing the camera [the sprite's own flag: read from data; the frame agrees].
+//! - Size: the engine's selection effect: the unit's shield semi-axis with its minimum, times the fit and a craft's
+//!   `shieldScale` (Roots only), over the model's radius ([`Bracket`]) [static; measured on a station and a small ship].
+//!   The effect draws the model twice, the second time at the outer factor of the selection bubble [static], but only
+//!   the first shows [measured]: it writes depth over its whole square, which covers the larger one's lines [inferred].
+//! - Place: centred on the shield, facing the camera [the sprite's own flag: read from data; measured from three
+//!   heights]. The parts of the hull nearer to the camera than that plane cover it [measured].
 //!
 //! The `SELECTION_CIRCLE_*` keys of `RTS_CFG.h` are parsed by the engine but their values are never read
 //! [static], so they are not honoured here. Active under the Armada I and the Fleet Operations / Roots presentations.
@@ -37,6 +40,7 @@
 use bevy::image::CompressedImageFormats;
 use bevy::math::Affine2;
 use bevy::prelude::*;
+use sta_assets::spr_anim::SpriteBlend;
 
 use super::readout::fleet_ops_look;
 use crate::render::gui_sprites::{self, GuiImageSampling, GuiSprites};
@@ -53,6 +57,8 @@ pub struct MarkerArt {
     tried_for_mount: bool,
     /// The race the bracket was looked up for (`None` outside the Fleet Operations look).
     bracket_for: Option<String>,
+    /// The race's table the art was looked up with ([`gui_sprites::skin_path`]): another one reads again.
+    table: Option<String>,
 }
 
 #[derive(Clone)]
@@ -74,7 +80,7 @@ impl Bracket {
     /// The bracket's size on a unit with these shield semi-axes (their minimum applied) and this `shieldScale`. The
     /// engine scales a sprite by the model's scale along x only (read from the executable, static).
     pub fn size(&self, axes: Vec3, shield_scale: f32) -> Vec2 {
-        let scale = super::bubble::inner_scale(axes, self.radius).x * super::bubble::OUTER_SCALE * shield_scale;
+        let scale = super::bubble::inner_scale(axes, self.radius).x * shield_scale;
         self.half * 2.0 * scale
     }
 }
@@ -106,8 +112,10 @@ pub(super) fn load_art(
     mounted: Option<Res<Mounted>>,
     images: Option<ResMut<Assets<Image>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
-    (race, tables): (Option<Res<crate::shared::local_player::LocalRace>>, Option<Res<crate::render::sprites::SpriteTables>>),
+    (race, tables, skin): (Option<Res<crate::shared::local_player::LocalRace>>, Option<Res<crate::render::sprites::SpriteTables>>, Option<Res<gui_sprites::GuiSkin>>),
 ) {
+    // The mark is looked up in the interface's list: the race's table first (see [`gui_sprites::InterfaceTables`]).
+    let table = gui_sprites::skin_path(skin.as_deref());
     let on = wanted(profile.as_deref());
     let bracket_for = fleet_ops_look(profile.as_deref()).then(|| race.map_or(String::new(), |r| r.name.clone()));
     let (Some(mounted), Some(mut images), Some(mut materials)) = (mounted, images, materials) else {
@@ -123,7 +131,7 @@ pub(super) fn load_art(
         }
         return;
     }
-    if mounted.is_changed() || art.bracket_for != bracket_for {
+    if mounted.is_changed() || art.bracket_for != bracket_for || art.table != table {
         art.tried_for_mount = false;
     }
     if art.tried_for_mount {
@@ -131,16 +139,18 @@ pub(super) fn load_art(
     }
     art.tried_for_mount = true;
     art.bracket_for = bracket_for;
+    art.table = table;
     if let (Some(race), Some(tables)) = (&art.bracket_for, &tables)
         && let Some(bracket) = load_bracket(&mounted.0, &tables.0, race, &mut images, &mut materials)
     {
         art.art = Some(bracket);
         return;
     }
-    let table = gui_sprites::read_table(&mounted.0, "sprites/gui_global.spr");
+    let table = gui_sprites::InterfaceTables::read(&mounted.0, art.table.as_deref());
     art.art = table.sprite(SPRITE).and_then(|sprite| {
         let mut cache = GuiSprites::default();
         let (image, size) = gui_sprites::page(sprite, GuiImageSampling::Linear, &mounted.0, &mut cache, &mut images, CompressedImageFormats::empty())?;
+        fix_alpha(&mut images, &image, SpriteBlend::Add);
         let rect = gui_sprites::crop(sprite, size)?;
         let uv = uv_of(rect, size);
         let material = materials.add(material(&image, uv));
@@ -165,11 +175,7 @@ fn load_bracket(
     let mut cache = GuiSprites::default();
     let (image, _) = gui_sprites::page(sprite, GuiImageSampling::Linear, vfs, &mut cache, images, CompressedImageFormats::empty())?;
     let blend = sta_assets::spr_anim::sprite_blend(&sprite.material);
-    if let Some(alpha) = blend.fixed_alpha()
-        && let Some(mut picture) = images.get_mut(&image)
-    {
-        crate::render::textures::set_alpha(&mut picture, alpha);
-    }
+    fix_alpha(images, &image, blend);
     let material = materials.add(StandardMaterial {
         base_color: Color::srgb(def.colour[0], def.colour[1], def.colour[2]),
         // The original draws the page's rows upwards here (measured: the frame's lettering reads upright).
@@ -178,6 +184,15 @@ fn load_bracket(
         ..material(&image, Affine2::IDENTITY)
     });
     Some(Art { material, bracket: Some(bracket) })
+}
+
+/// Give a marker's own page the alpha its blend draws it with, where the page's does not count.
+fn fix_alpha(images: &mut Assets<Image>, page: &Handle<Image>, blend: SpriteBlend) {
+    if let Some(alpha) = blend.fixed_alpha()
+        && let Some(mut picture) = images.get_mut(page)
+    {
+        crate::render::textures::set_alpha(&mut picture, alpha);
+    }
 }
 
 /// `uv` with its rows upside down.
@@ -293,7 +308,7 @@ mod tests {
         let bracket = Bracket { half: Vec2::splat(6.0), radius: 72.0f32.sqrt() };
         let axes = Vec3::new(40.0, 20.0, 60.0);
         let one = bracket.size(axes, 1.0);
-        let want = 2.0 * 40.0 * super::super::bubble::FIT * super::super::bubble::OUTER_SCALE / 2.0f32.sqrt();
+        let want = 2.0 * 40.0 * super::super::bubble::FIT / 2.0f32.sqrt();
         assert!((one - Vec2::splat(want)).length() < 1e-3, "{one} {want}");
         assert!((bracket.size(axes, 2.0) - one * 2.0).length() < 1e-3);
         assert!((bracket.size(axes, 0.5) - one * 0.5).length() < 1e-3);

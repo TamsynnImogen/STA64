@@ -1,0 +1,6 @@
+file = "Input.map"
+entry = "cineractivecancel"
+status = "no"
+note = "Leaves a running cutscene. STA64 takes Space and Escape, fixed."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -102,3 +102,54 @@ pub fn beam_end(start: Vec3, body: &Body, ignore_shield: bool) -> Vec3 {
     }
     body.hardpoint.unwrap_or(body.centre)
 }
+
+/// Where the straight course from `start` to `end` first meets `body`'s shield shape (its ellipsoid, the radii times
+/// [`Body::shield_scale`]), coming from outside it. `None` from a start on or inside the shape, and on a course that
+/// ends before it or passes it by.
+pub fn shield_crossing(start: Vec3, end: Vec3, body: &Body) -> Option<Vec3> {
+    if body.radius <= 0.0 {
+        return None;
+    }
+    let (centre, rot, scale) = body.shield_frame();
+    let scale = scale * body.shield_scale;
+    // In the frame where the shape is the unit sphere: |p + t d| = 1 for the smaller t.
+    let inverse = rot.inverse();
+    let p = (inverse * (start - centre)) / scale;
+    let d = (inverse * (end - start)) / scale;
+    let (a, b, c) = (d.length_squared(), p.dot(d), p.length_squared() - 1.0);
+    if c <= 0.0 || a <= f32::EPSILON {
+        return None;
+    }
+    let root = b * b - a * c;
+    if root < 0.0 {
+        return None;
+    }
+    let t = (-b - root.sqrt()) / a;
+    (0.0..=1.0).contains(&t).then(|| start + (end - start) * t)
+}
+
+/// Where a flying shot from `start` ends on `body`: at the hull node it is aimed at ([`beam_end`] with shields
+/// ignored: the chosen hardpoint, the centre without one, a planet's sphere towards the start). With `stops_at_shield`
+/// and a craft's shields up it ends sooner, where its course to that node meets the shield shape; a shot that starts
+/// inside the shape, or whose course does not meet it, flies on to the node.
+pub fn projectile_end(start: Vec3, body: &Body, stops_at_shield: bool) -> Vec3 {
+    let node = beam_end(start, body, true);
+    if stops_at_shield && body.shields_up && !body.planet {
+        return shield_crossing(start, node, body).unwrap_or(node);
+    }
+    node
+}
+
+/// Where a shot that missed its hit roll is aimed: `centre` moved by `radius` across the line of fire from `start`,
+/// in the direction `turn` (a share of a full turn about that line, 0 to 1). `None` when the start is on the centre.
+pub fn miss_aim(start: Vec3, centre: Vec3, radius: f32, turn: f32) -> Option<Vec3> {
+    let line = (centre - start).try_normalize()?;
+    let across = Quat::from_axis_angle(line, turn * std::f32::consts::TAU) * line.any_orthonormal_vector();
+    Some(centre + across * radius)
+}
+
+/// Where a beam that missed ends: the weapon's `range` from its `start` (its hardpoint, wherever the shooter has moved
+/// it) along the direction it was fired in (read from the executable, static).
+pub fn missed_beam_end(start: Vec3, course: Vec3, range: f32) -> Vec3 {
+    start + course * range
+}

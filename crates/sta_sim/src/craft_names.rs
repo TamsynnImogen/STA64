@@ -36,8 +36,7 @@
 //! over every row and the first-unused search may land on it (read from the executable, static).
 //! A craft that drew one carries no name; the HUD shows its type caption.
 //!
-//! Choices the executable does not settle (grade: not measured, each a line in
-//! `docs/todo/craft-names.md`):
+//! Choices the executable does not settle (grade: not measured):
 //! - Names are drawn when the craft exists in the world (a unit under construction included),
 //!   at the end of the tick that created it (a spawn outside a tick and map load at once), in
 //!   ascending id order. Ids follow creation order, so craft of one tick are named in the order

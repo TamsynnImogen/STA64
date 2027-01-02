@@ -28,7 +28,7 @@ pub(super) use build_page::{ItemMenu, build_buttons_by_slot, build_holes_of, bui
 pub(super) use grid::{selected_special_weapon, special_targeted, stock_grid};
 pub(super) use messages::a1_communications;
 pub(super) use module_yard::{module_page_current, open_build_page};
-pub(super) use press::{special_orders, special_press};
+pub(super) use press::{aimed_special_orders, special_orders, special_press};
 
 use super::layout::InfoHeight;
 use crate::shared::craft_names;
@@ -207,8 +207,8 @@ pub struct Single {
     pub builder: bool,
     /// A finished unit with in-place production, even while its queue is empty.
     pub has_build_queue: bool,
-    /// Stock Armada II selects its builder card by the Shipyard type flag.
-    pub a2_yard: bool,
+    /// A shipyard or a starbase: the classes of the Armada II family's builder card (`StockLayout::info_uses_builder`).
+    pub yard: bool,
 }
 
 /// One tile of a group.
@@ -280,9 +280,7 @@ pub fn info(feed: &HudFeed) -> Info {
                 progress: u.progress.map(|p| p.to_f32().clamp(0.0, 1.0)),
                 builder: def.is_some_and(|d| !d.build.list.is_empty() || !d.research_build.is_empty()) && finished(u),
                 has_build_queue: def.is_some_and(|d| feed.has_build_queue(u, d)),
-                // Shipyard sets 0x200, and Starbase inherits it. ResearchStation
-                // inherits Producer directly and uses the ordinary card.
-                a2_yard: def.is_some_and(|d| matches!(d.class.0.as_str(), "shipyard" | "starbase")),
+                yard: def.is_some_and(|d| matches!(d.class.0.as_str(), "shipyard" | "starbase")),
             })
         }
         many => Info::Group(many.iter().map(|u| Tile { id: u.id, name: feed.name(u), hull: frac(u.hull), shield: shield_frac(u) }).collect()),
@@ -445,8 +443,15 @@ pub const BACK_CELL: usize = 9;
 /// What the game calls its four stock slots (0 dilithium, 1 latinum, 2 metal,
 /// 3 biomatter by id): the content's own words (Fleet Operations: Tritanium
 /// for the latinum slot, Supply for the biomatter one), stock's without content.
+/// Roots: the player's race may call biomatter by its other name, whose tooltip key is fixed (read from the
+/// executable, static).
 pub fn resource_model(feed: &HudFeed) -> ResourceModel {
-    feed.content.as_deref().map(|db| db.resources().clone()).unwrap_or_default()
+    let names = feed.content.as_deref().map(|db| db.resources().clone()).unwrap_or_default();
+    if feed.alternative_biomatter() {
+        names.renamed(sta_content::resources::BIOMATTER, feed.texts.get("GUI_RD_BIOMA_ALT_VTOOLTIP"))
+    } else {
+        names
+    }
 }
 
 /// A shipyard's or builder's tech state, from the view: finished holdings,
@@ -491,6 +496,12 @@ impl TechState for HudTechState<'_> {
 
 pub(super) fn tech_state<'a>(feed: &'a HudFeed, db: &'a ContentDb, race: &str, player: PlayerId) -> HudTechState<'a> {
     tech_state_in_view(&feed.view, db, race, player)
+}
+
+/// The player's [`tech_state`] for what a producer of `def` builds: the tree asks for the player's race, also in a
+/// captured station.
+pub(super) fn producer_tech_state<'a>(feed: &'a HudFeed, db: &'a ContentDb, def: &UnitDef) -> HudTechState<'a> {
+    tech_state(feed, db, sta_sim::tech::producer_race_in_view(&feed.view, feed.player, def), feed.player)
 }
 
 /// [`tech_state`] from a world view alone.
@@ -1633,8 +1644,8 @@ mod tests {
     fn compatibility_mods_keep_their_host_presentation_keys() {
         use sta_content::{Overrides, Profile};
         let files = [
-            ("sample", "classLabel=craft\nunitName=Sample\nhotkeyLabel=HOTKEY_K\n"),
-            ("emitter", "classLabel=cannon\nwpnName=Emitter\nordName=pulse\nanimateOwner=1\n"),
+            ("sample", "classLabel=craft\nunitName=\"Sample\"\nhotkeyLabel=\"HOTKEY_K\"\n"),
+            ("emitter", "classLabel=cannon\nwpnName=\"Emitter\"\nordName=pulse\nanimateOwner=1\n"),
             ("pulse", "classLabel=phaser\nflareRadiusMultiplier=2.75\n"),
         ];
         let stems = files.map(|(name, _)| name.to_owned());
@@ -1651,6 +1662,26 @@ mod tests {
             assert_eq!(hotkey_label(&db, craft), Some("HOTKEY_K"), "{profile:?}");
             assert!(crate::render::anim::owner_animates(emitter, db.profile()), "{profile:?}");
             assert_eq!(emitter.look.flare.as_ref().unwrap().radius_multiplier, 2.75, "{profile:?}");
+        }
+    }
+
+    /// A text whose closing quote is missing is no text in the engines: the interface does without the key. Native
+    /// content reads it as written.
+    #[test]
+    fn an_interface_text_without_its_closing_quote_is_not_shown() {
+        use sta_content::{Overrides, Profile};
+        let stems = ["sample".to_owned()];
+        for (profile, read) in [(Profile::Sta2Classic, false), (Profile::Fo3, false), (Profile::FleetOps4, false), (Profile::Fo4, false), (Profile::Native, true)] {
+            let (db, _) = sta_content::odf::load_with(profile, &Overrides::default(), &stems, &mut |name, version| {
+                (version == 0 && name.trim_end_matches(".odf") == "sample").then(|| {
+                    "classLabel = \"craft\"\nunitName = \"Sample\ntooltip = \"K_TIP\nverboseTooltip = \"K_VERBOSE\nhotkeyLabel = \"HOTKEY_K\n".to_owned()
+                })
+            }).unwrap();
+            let key = db.key("sample").unwrap();
+            assert_eq!(crate::shared::craft_names::unit_name(db.unit(key).unwrap()).is_some(), read, "{profile:?}");
+            let feed = HudFeed { content: Some(Arc::new(db)), player: PlayerId(1), ..Default::default() };
+            let tip = build_tip_parts(&feed, key, &[]).unwrap();
+            assert_eq!((tip.tooltip != "Build sample", tip.verbose.is_some(), tip.hotkey.is_some()), (read, read, read), "{profile:?}: {tip:?}");
         }
     }
 
@@ -2001,6 +2032,109 @@ mod tests {
         assert_eq!(item_cells(&f), all, "a captured yard offers the foreign item");
     }
 
+    /// A yard built from modules shows every item: its page never asks the availability keys.
+    #[test]
+    fn a_module_yards_page_ignores_the_availability_flags() {
+        use sta_content::build_availability::flag;
+        for (class, cells) in [("shipyard", 2), ("buildyard", 3)] {
+            let db = availability_db(flag::OWN_RACE, 2, AVAILABILITY_TREE, |u| if u.odf == "fx_yard" { u.class.0 = class.into(); });
+            let mut f = feed_of(db);
+            seat(&mut f, 1, "Starfarers");
+            assert_eq!(item_cells(&f).len(), cells, "{class}");
+        }
+    }
+
+    /// The tree's race requirement asks for the player's race, also in a captured yard of another race.
+    #[test]
+    fn a_captured_yards_buttons_lock_by_the_owning_seats_race() {
+        let tree = r#"<techtree><object ODF="fx_yard"/><object ODF="fx_miner"/>
+            <object ODF="fx_cruiser"><requirement race="fx"/></object>
+            <object ODF="fx_frigate"><requirement race="starfarers"/></object></techtree>"#;
+        let db = {
+            let mut b = ContentDb::builder().profile(sta_content::Profile::FleetOps4);
+            let fake = availability_db(0, 2, AVAILABILITY_TREE, |_| {});
+            for w in fake.weapons() { b = b.weapon(w.clone()); }
+            for u in fake.units() {
+                let mut u = u.clone();
+                u.build.availability.clear();
+                b = b.unit(u);
+            }
+            b.features(fake.features().clone()).tech_tree(TechTree::parse("t.xml", tree).0).build().unwrap()
+        };
+        for (race, locked) in [("fx", "fx_frigate"), ("Starfarers", "fx_cruiser")] {
+            let mut f = feed_of(db.clone());
+            seat(&mut f, 1, race);
+            let items = build_items(&f, builder(&f).unwrap());
+            let found: Vec<_> = items.iter().filter(|item| item.look == Look::Locked).map(|item| item.odf.as_str()).collect();
+            assert_eq!(found, [locked], "{race}");
+        }
+    }
+
+    #[test]
+    fn a_flagged_requirement_hides_its_build_button_whatever_the_other_groups_say() {
+        // The frigate needs the station (flagged) or the yard; only the yard stands.
+        let tree = r#"<techtree><object ODF="fx_yard"/><object ODF="fx_station"/><object ODF="fx_cruiser"/><object ODF="fx_miner"/>
+            <object ODF="fx_frigate"><requirement logicGroups="1" buttonHideUnavailable="true"><obj>fx_station</obj></requirement>
+            <requirement logicGroups="2"><obj>fx_yard</obj></requirement></object></techtree>"#;
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4};
+        for (profile, hidden) in [(Fo3, false), (FleetOps4, true), (Fo4, true)] {
+            let fake = sta_content::fake::db();
+            let mut b = ContentDb::builder().profile(profile).features(fake.features().clone());
+            for w in fake.weapons() {
+                b = b.weapon(w.clone());
+            }
+            for u in fake.units() {
+                let mut u = u.clone();
+                if u.odf == "fx_yard" {
+                    u.build.list = ["fx_cruiser", "fx_frigate", "fx_miner"].map(DefRef::new).to_vec();
+                }
+                b = b.unit(u);
+            }
+            let db = b.tech_tree(TechTree::parse("t.xml", tree).0).build().unwrap();
+            let mut f = feed_of(db.clone());
+            let cells = item_cells(&f);
+            assert_eq!(cells.iter().any(|(odf, _)| odf == "fx_frigate"), !hidden, "{profile:?}");
+            // The others move up, as for any other hidden item.
+            assert_eq!(cells.last(), Some(&("fx_miner".to_owned(), 2 - usize::from(hidden))), "{profile:?}");
+            let view = Arc::make_mut(&mut f.view);
+            view.units.push(unit(&db, 3, "fx_station", 1, 100.0, None));
+            assert_eq!(item_cells(&f).len(), 3, "{profile:?}: the station stands");
+        }
+    }
+
+    /// What the tree withholds or does not list has no button in any tree form; one that waits for a requirement is
+    /// greyed until it stands.
+    #[test]
+    fn an_item_the_tree_does_not_offer_has_no_button() {
+        let xml = |frigate: &str| format!(r#"<techtree><object ODF="fx_yard"/><object ODF="fx_station"/><object ODF="fx_cruiser"/>{frigate}
+            <object ODF="fx_miner"><requirement><obj>fx_station</obj></requirement></object></techtree>"#);
+        let text = |frigate: &str| format!("fx_yard 0\nfx_station 0\nfx_cruiser 0\n{frigate}fx_miner 1 fx_station\n");
+        // The miner's cell: an XML tree packs the page.
+        let trees = [
+            ("t.xml", xml(""), 1),
+            ("t.xml", xml(r#"<object ODF="fx_frigate" buildPossible="0"/>"#), 1),
+            ("t.tt", text(""), 2),
+            ("t.tt", text("fx_frigate -1\n"), 2),
+        ];
+        for profile in sta_content::Profile::ALL {
+            for (name, tree, cell) in &trees {
+                let tree = TechTree::parse(name, tree).0;
+                let fake = availability_db(0, 2, AVAILABILITY_TREE, |u| u.build.availability.clear());
+                let mut b = ContentDb::builder().profile(profile).features(fake.features().clone());
+                for w in fake.weapons() { b = b.weapon(w.clone()); }
+                for u in fake.units() { b = b.unit(u.clone()); }
+                let db = b.tech_tree(tree).build().unwrap();
+                let mut f = feed_of(db.clone());
+                let look = |f: &HudFeed| build_items(f, builder(f).unwrap()).into_iter()
+                    .map(|i| (i.odf, i.slot, i.look == Look::Locked)).collect::<Vec<_>>();
+                let item = |odf: &str, slot, locked| (odf.to_owned(), slot, locked);
+                assert_eq!(look(&f), [item("fx_cruiser", 0, false), item("fx_miner", *cell, true)], "{profile:?} {name}");
+                Arc::make_mut(&mut f.view).units.push(unit(&db, 3, "fx_station", 1, 100.0, None));
+                assert_eq!(look(&f), [item("fx_cruiser", 0, false), item("fx_miner", *cell, false)], "{profile:?} {name}: the station stands");
+            }
+        }
+    }
+
     #[test]
     fn a_captured_yards_product_locks_and_unlocks_its_button_and_hotkey() {
         let db = availability_db(0, 2, AVAILABILITY_TREE, |u| {
@@ -2073,6 +2207,36 @@ mod tests {
         let units = vec![unit(&db, 2, "fx_yard", 1, 100.0, None), unit(&db, 3, "fx_frigate", 1, 100.0, None)];
         let f = feed(db, units, &[2]);
         assert!(!item_cells(&f).iter().any(|(odf, _)| odf == "fx_frigate"), "the cap is full");
+    }
+
+    /// The build tooltip carries the fleet limit's own text and numbers, locked or not, in place of a "full" line; a
+    /// limit without a text keeps that line.
+    #[test]
+    fn the_build_tooltip_shows_the_fleet_limit() {
+        use sta_content::techtree::Unmet;
+        let parts = |text: &str, owned: usize| {
+            let capped = |u: &mut UnitDef| if u.odf == "fx_frigate" {
+                u.fleet_cap = Some(Arc::new(sta_content::CapacityList {
+                    name: "smallcap".into(), max: 1, simple_mode: true, tooltip: text.into(), tooltip_reached: text.into(), ..Default::default()
+                }));
+            };
+            let db = availability_db(0, 2, AVAILABILITY_TREE, capped);
+            let mut units = vec![unit(&db, 2, "fx_yard", 1, 100.0, None)];
+            units.extend((0..owned).map(|n| unit(&db, 3 + n as u32, "fx_frigate", 1, 100.0, None)));
+            let f = feed(db, units, &[2]);
+            let item = build_items(&f, builder(&f).unwrap()).into_iter().find(|i| i.odf == "fx_frigate").unwrap();
+            let requirements: Vec<_> = item.requirements.iter().cloned().chain([Unmet::CapacityFull("otherlist".into())]).collect();
+            build_tip_parts(&f, item.key, &requirements).unwrap()
+        };
+        let other = || Unmet::CapacityFull("otherlist".into());
+        for owned in [0, 1] {
+            let tip = parts("K_CAP", owned);
+            let line = tip.fleet_cap.expect("the limit's line");
+            assert_eq!((line.text.as_str(), line.sums.used, line.sums.max, line.sums.own), ("K_CAP", owned as i64, 1, 1));
+            assert_eq!(tip.requirements, [other()], "another list's line stays");
+        }
+        let bare = parts("", 1);
+        assert_eq!((bare.fleet_cap, bare.requirements), (None, vec![Unmet::CapacityFull("smallcap".into()), other()]));
     }
 
     /// A craft still being built fills the fleet cap in the menu as it does in the sim, with a text tree too.
@@ -2355,6 +2519,7 @@ mod tests {
                     unused: vec![unused, false, false, false],
                     factor: None,
                     unit_cost: factor.map(f32::to_bits),
+                    crew_free: false,
                 }];
                 let label = format!("{profile:?}: {factor:?}, unused {unused}, stock {stock}");
                 let items = build_items(&f, builder(&f).unwrap());
@@ -2363,6 +2528,15 @@ mod tests {
                 assert_eq!(item.cost, [price], "{label}");
                 assert_eq!(build_tip_parts(&f, what, &[]).unwrap().cost[0].amount, price, "{label}");
                 assert_eq!(ghost::affordable(&f, &armed), pays, "{label}");
+            }
+            // A race that pays no crew (`usesCrew = 0`) reads no crew cost.
+            let class = f.content.as_ref().unwrap().unit(what).unwrap().crew.to_f32();
+            assert!(class > 0.0);
+            for (crew_free, crew) in [(false, class), (true, 0.0)] {
+                Arc::make_mut(&mut f.view).cost_rules[0].crew_free = crew_free;
+                let tip = build_tip_parts(&f, what, &[]).unwrap();
+                let part = tip.cost.iter().find(|part| part.key == "GUI_CP_CREW_RES").unwrap();
+                assert_eq!(part.amount, crew, "{profile:?}: crew free {crew_free}");
             }
         }
     }
@@ -2473,6 +2647,21 @@ mod tests {
         assert_eq!(cost_text(&[261.0, 181.0, 0.0, 10.0], &names), "261 Dilithium, 181 Tritanium, 10 Supply");
     }
 
+    /// STA64's own HUD names biomatter as the player's race does, in the strip and in costs.
+    #[test]
+    fn a_race_with_the_other_word_for_biomatter_reads_it_everywhere() {
+        let db = ContentDb::builder().profile(sta_content::Profile::Fo4).build().unwrap();
+        let mut f = feed(db, Vec::new(), &[]);
+        Arc::make_mut(&mut f.view).attrs.seats = vec![sta_sim::attrs::SeatView { player: f.player, race: Some("alphan".into()), ..Default::default() }];
+        f.texts = Arc::new(sta_content::strings::StringTable::parse("\"GUI_RD_BIOMA_ALT_VTOOLTIP\", \"Zed moss: grows on zeds\""));
+        assert_eq!(resource_model(&f).name(3), "Supply", "the ordinary word");
+        f.content = Some(Arc::new(f.content.as_deref().unwrap().clone().with_alternative_biomatter(vec!["alphan".into()])));
+        assert_eq!(resources(&f, [false; 4], [false; 2])[3].name, "Zed moss");
+        assert_eq!(cost_text(&[0.0, 0.0, 0.0, 10.0], &resource_model(&f)), "10 Zed moss");
+        f.texts = Arc::default();
+        assert_eq!(resource_model(&f).name(3), "Supply", "no text for the other word");
+    }
+
     /// A def with an item list and the given raw keys (authored data).
     fn menu_def(odf: &str, class: &str, keys: &str) -> UnitDef {
         let mut def = UnitDef::new(odf, class);
@@ -2508,9 +2697,12 @@ mod tests {
         let strings = crate::shared::i18n::Strings::from_game("english", r#""GUI_CP_EVOLVE_TOOLTIP", "s", "GUI_CP_EVOLVE_VTOOLTIP", "v","#);
         assert_eq!((strings.tooltip_text(&b.tip), strings.tooltip_text(b.verbose.as_deref().unwrap())), ("s", "v"));
         assert!(grid(&f, Page::Build).iter().any(|b| matches!(b.act, Act::Build { .. })), "the same item page");
-        // Research keeps winning (one button).
+        // Evolve over Research (one button).
         let f = menu_feed(vec![menu_def("m_evolve", "station", "evolve = 1\nresearch = 1\n")], false);
-        assert_eq!(openers(&f), [(0, vec!["b_research".to_string()])]);
+        assert_eq!(openers(&f), [(0, vec!["b_evolve".to_string()])]);
+        // Two classes are selected: Evolve is off, Research is not.
+        let defs = vec![menu_def("m_one", "station", "evolve = 1\nresearch = 1\n"), menu_def("m_two", "station", "evolve = 1\nresearch = 1\n")];
+        assert_eq!(openers(&menu_multi(defs, &["m_one", "m_two"])), [(0, vec!["b_research".to_string()])]);
     }
 
     /// INTERIM placement: a builder with the evolve key keeps Build in the opener's cell and gets
@@ -2604,10 +2796,14 @@ mod tests {
         assert_eq!(opener("m_be", false).len(), 2);
     }
 
-    /// Several builders selected: the stock palette draws the Build button greyed, the other HUDs do not draw it.
+    /// Several builders selected: the stock palette draws the Build button greyed, the other HUDs do not draw it; the
+    /// same for Evolve over several classes.
     #[test]
     fn the_stock_palette_greys_the_build_button_with_several_builders_instead_of_hiding_it() {
-        let defs = || vec![menu_def("m_build", "station", "builder_facility = 1\n")];
+        let defs = || vec![
+            menu_def("m_build", "station", "builder_facility = 1\n"),
+            menu_def("m_evolve", "station", "evolve = 1\n"), menu_def("m_evolve_two", "station", "evolve = 1\n"),
+        ];
         let look = |picks: &[&str], stock: bool| -> Vec<Look> {
             let f = menu_multi(defs(), picks);
             let g = if stock { stock_grid(&f, Page::Top) } else { grid(&f, Page::Top) };
@@ -2616,6 +2812,10 @@ mod tests {
         assert_eq!(look(&["m_build"], true), [Look::Ready]);
         assert_eq!(look(&["m_build", "m_build"], true), [Look::Locked], "greyed, not hidden");
         assert!(look(&["m_build", "m_build"], false).is_empty(), "the other HUDs keep hiding it");
+        // Evolve asks for one class, not for one unit.
+        assert_eq!(look(&["m_evolve", "m_evolve"], true), [Look::Ready]);
+        assert_eq!(look(&["m_evolve", "m_evolve_two"], true), [Look::Locked], "greyed, not hidden");
+        assert!(look(&["m_evolve", "m_evolve_two"], false).is_empty(), "the other HUDs keep hiding it");
     }
 
     /// An enemy planet or station selected: no palette buttons at all (measured, frame, modded bench).
@@ -2649,11 +2849,11 @@ mod tests {
             let builds = key("builder_ship") || key("builder_facility");
             let embryo = def.is_evolver();
             // The other HUDs: an evolver (an embryo) shows Evolve alone; a class with the evolve key and a builder key
-            // keeps Build and gets Evolve beside it (INTERIM); research wins over the rest.
-            let expected: Vec<&str> = if key("research") && !embryo {
-                vec!["b_research"]
-            } else if embryo || (key("evolve") && !builds) {
+            // keeps Build and gets Evolve beside it (INTERIM); research wins over Build, and Evolve over research.
+            let expected: Vec<&str> = if embryo || (key("evolve") && (!builds || key("research"))) {
                 vec!["b_evolve"]
+            } else if key("research") {
+                vec!["b_research"]
             } else if key("evolve") {
                 vec!["b_build", "b_evolve"]
             } else {

@@ -50,6 +50,24 @@ pub fn a2_special_takes_order(view: &WorldView, db: &ContentDb, unit: EntityId, 
                 && !tech_beam_full(w, def, view.a1_specials.assimilated_for(unit).count()))
 }
 
+/// Whether a press of the button of any special reaches this craft: its technology is there (or the weapon was gained at
+/// run time) and the craft is no copy that may not use it. As for [`a2_special_takes_order`], nothing else is asked, and
+/// a weapon that is on always passes (Armada II family; read from the executables, static). The sim's own test of such a
+/// press is `orders::special_press`.
+pub fn special_takes_press(view: &WorldView, db: &ContentDb, unit: EntityId, slot: u8) -> bool {
+    let Some(u) = view.unit(unit) else { return false };
+    let Some((kind, w)) = db.unit(u.def).and_then(|def| crate::specials::specials_in_view(db, def, view, unit).nth(usize::from(slot))) else { return false };
+    if matches!(kind, SpecialKind::A2(_)) {
+        return a2_special_takes_order(view, db, unit, slot);
+    }
+    u.hull[0] > Fixed::ZERO
+        && u.progress.is_none_or(|p| p >= Fixed::ONE)
+        && (crate::specials::special_on(view, db, unit, slot)
+            || view.a1_specials.stasis.binary_search(&unit).is_err()
+                && view.a1_specials.copies.binary_search(&unit).is_err()
+                && (view.a1_specials.assimilated_for(unit).any(|key| key == w.key) || a1::researched_in_view(view, db, unit, w)))
+}
+
 /// [`Sim::trigger_allows`] as far as the view shows it.
 pub(in crate::specials) fn trigger_allows_in_view(view: &WorldView, db: &ContentDb, u: &crate::view::UnitView, w: &WeaponDef) -> bool {
     let listed = |ids: &[EntityId]| ids.binary_search(&u.id).is_ok();
@@ -104,6 +122,21 @@ impl Specials {
 }
 
 impl Sim {
+    /// The waits of the mounted specials and replacement weapons ([`Sim::weapon_waits`]).
+    pub(crate) fn special_waits(&self, db: &ContentDb) -> Vec<crate::combat::weapons::WeaponWait> {
+        let def = |id: EntityId| self.units.get(id).and_then(|u| db.unit(u.def));
+        let row = |id: EntityId, mount: usize, until: Tick| {
+            let weapon = db.weapon(def(id)?.hardpoints.get(mount)?.weapon.key)?;
+            // The last wait: `shotDelay` and the crew's part of it; the team's part and the jitter are not kept.
+            crate::combat::weapons::WeaponWait::of(id, mount, weapon, until.saturating_sub(self.clock), weapon.refire, self.weapons.crew_factor(db, weapon, id))
+        };
+        let specials = self.specials.a2.cooling.iter().filter_map(|&(id, slot, until)| {
+            let (mount, ..) = specials_indexed(db, def(id)?).nth(usize::from(slot))?;
+            row(id, mount, until)
+        });
+        specials.chain(self.replacements.waits(self.clock).filter_map(|(id, mount, until)| row(id, mount, until))).collect()
+    }
+
     /// Armada II family: a special weapon starts on the initial reload every weapon is made with, so a new
     /// craft's special does not fire before it has run out: a random share of `shotDelay`, or what
     /// `initialShotDelayModifier` says in Fleet Operations 4 and Roots (read from the executables and the hooks,
@@ -166,19 +199,19 @@ impl Sim {
     }
 
     /// Whether `caster`'s owner has researched `weapon`; an assimilated weapon needs no research.
-    pub(super) fn a2_researched(&self, db: &ContentDb, caster: &Entity, weapon: &WeaponDef, dip: Diplomacy<'_>) -> bool {
+    pub(in crate::specials) fn a2_researched(&self, db: &ContentDb, caster: &Entity, weapon: &WeaponDef, dip: Diplomacy<'_>) -> bool {
         self.specials.assimilated(caster.id).any(|key| key == weapon.key)
             || a1::researched_in_world(db, &self.units, dip, caster, weapon)
     }
 
     /// Whether a special ordered by `player` asks for the research: a player's or a computer player's does, a mission
     /// script's is a commanded special ([`rules::a_commanded_special_asks_research`](super::rules)).
-    pub(super) fn a2_order_asks_research(&self, db: &ContentDb, player: PlayerId) -> bool {
+    pub(in crate::specials) fn a2_order_asks_research(&self, db: &ContentDb, player: PlayerId) -> bool {
         player.is_player() || super::rules::a_commanded_special_asks_research(db.profile())
     }
 
     /// Whether `weapon` may fire now, its research aside.
-    pub(super) fn a2_weapon_ready(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, cooldown: Result<usize, usize>, dip: Diplomacy<'_>) -> bool {
+    pub(in crate::specials) fn a2_weapon_ready(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, cooldown: Result<usize, usize>, dip: Diplomacy<'_>) -> bool {
         let id = caster.id;
         self.trigger_allows(db, caster, def, weapon, dip)
             && !self.specials.stasis(id, self.clock)
@@ -191,10 +224,11 @@ impl Sim {
     pub(in crate::specials) fn ready_automatic_a2(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, slot: u8) -> bool {
         let cooldown = self.specials.a2.cooling.binary_search_by_key(&(caster.id, slot), |entry| (entry.0, entry.1));
         !self.specials.a2.channels.iter().any(|channel| channel.source == caster.id && channel.slot == slot)
+            && !self.specials.a2.pulses.iter().any(|pulse| pulse.active_slots().any(|at| at == (caster.id, slot)))
             && !self.specials.a2.effects.iter().any(|effect| {
                 effect.target == caster.id && effect.status == Status::Regenerate(slot) && effect.until > self.clock
             })
-            && self.ready_a2_cast(db, caster, def, weapon, cooldown, Diplomacy::new(&self.players, &self.relations))
+            && self.ready_a2_cast(db, caster, def, weapon, cooldown, self.diplomacy())
             && self.weapons.ammunition.affordable(caster, def, weapon.ammunition_cost) > 0
             && self.computer_cloak_allows(db, caster.id, weapon)
     }
@@ -205,6 +239,17 @@ impl Sim {
         !super::rules::special_gate(db.profile()).one_trigger || self.specials.cloak_state(id).is_none() || weapon.base.cloak_enable == Some(true)
     }
 
+    /// Whether the special `w` an order names may fire now, its research aside.
+    fn ordered_ready(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, w: &WeaponDef, rule: Ordered, slot: u8) -> bool {
+        match rule {
+            Ordered::Own(_) => {
+                let cooldown = self.specials.a2.cooling.binary_search_by_key(&(caster.id, slot), |r| (r.0, r.1));
+                self.a2_weapon_ready(db, caster, def, w, cooldown, self.diplomacy())
+            }
+            Ordered::Shared(data, _) => self.a1_weapon_ready(db, caster, def, w, data, slot),
+        }
+    }
+
     /// `special_order_approach` (#1769; measured on stock Armada II through the order path): a
     /// player's or a mission script's special ordered at a unit or a point beyond its reach is kept, and the craft
     /// closes in to fire it. True when the order may be held ([`Sim::a2_special_hold_valid`]),
@@ -213,34 +258,31 @@ impl Sim {
         if !self.a2_special_hold_valid(db, player, id, slot, target) {
             return false;
         }
-        let (Some(caster), dip) = (self.units.get(id), Diplomacy::new(&self.players, &self.relations)) else { return false };
+        let (Some(caster), dip) = (self.units.get(id), self.diplomacy()) else { return false };
         let Some(def) = db.unit(caster.def) else { return false };
-        let Some((_, w, _)) = weapon_at_with(db, def, slot, self.specials.assimilated(id)) else { return false };
-        let cooldown = self.specials.a2.cooling.binary_search_by_key(&(id, slot), |r| (r.0, r.1));
+        let Some((_, w, rule)) = ordered_at(db, def, slot, self.specials.assimilated(id)) else { return false };
         (!self.a2_order_asks_research(db, player) || self.a2_researched(db, caster, w, dip))
-            && self.a2_weapon_ready(db, caster, def, w, cooldown, dip)
+            && self.ordered_ready(db, caster, def, w, rule, slot)
             && self.weapons.ammunition.affordable(caster, def, w.ammunition_cost) > 0
             && !self.a2_special_in_reach(db, id, slot, target)
     }
 
-    /// Armada II family: whether an order of `id`'s special in `slot` at `target` meets the
-    /// special switched on: a `toggle` special that needs a target, running a sustained beam or
-    /// a hologram projection, ordered at a target (the same one or another). The engine then
-    /// switches it off; its switch-off and the new shot land in the same weapon update and
-    /// cancel out (the special-attack handler and the weapon's trigger; read from the
-    /// executable, static). Out of reach the order is held whether or not the switch-off took
-    /// or the special is ready, and triggers the special once on arrival
-    /// ([`Sim::a2_special_hold_valid`], `orders::a1_special_attack`). An open gate
-    /// (`wormholegen`) whose weapon sets `needTarget = 1` takes the same path: the switch-off
-    /// closes the gate (its closing is not timed, and in reach the new point is not used); out of
-    /// reach the craft closes in and triggers the gate once on arrival, which opens it at the new
-    /// point only when it is ready and paid for (read from the executable, static). With
-    /// `needTarget = 0` the engine ignores the repeat, as STA64's refusal does; a gate weapon that
-    /// leaves the key out takes the class's own default, which is not read, so STA64 keeps
-    /// refusing (INTERIM). A running fusion ordered at a target again keeps being refused
-    /// (INTERIM: the engine flips it off). Native refuses such an order for every special.
+    /// Where the game has it ([`weapon_rules::ToggleOrders::taken_while_on`]), whether an order of `id`'s
+    /// special in `slot` at `target` meets the special switched on: a `toggle` special that needs a target,
+    /// running a sustained beam or a hologram projection, ordered at a target (the same one or another). The
+    /// engine then switches it off; its switch-off and the new shot land in the same weapon update and cancel
+    /// out (the special-attack handler and the weapon's trigger; read from the executable, static). Out of
+    /// reach the order is held whether or not the switch-off took or the special is ready, and triggers the
+    /// special once on arrival ([`Sim::a2_special_hold_valid`], `orders::a1_special_attack`). An open gate
+    /// (`wormholegen`) whose weapon sets `needTarget = 1` takes the same path: the switch-off closes the gate
+    /// (its closing is not timed, and in reach the new point is not used); out of reach the craft closes in and
+    /// triggers the gate once on arrival, which opens it at the new point only when it is ready and paid for
+    /// (read from the executable, static). With `needTarget = 0` the engine ignores the repeat, as STA64's
+    /// refusal does; a gate weapon that leaves the key out takes the class's own default, which is not read, so
+    /// STA64 keeps refusing (INTERIM). A running fusion ordered at a target again keeps being refused (INTERIM:
+    /// the engine flips it off).
     pub(crate) fn a2_toggle_refire(&self, db: &ContentDb, id: EntityId, slot: u8, target: Target) -> bool {
-        if !db.profile().is_armada2() || target == Target::None {
+        if !weapon_rules::ToggleOrders::of(db.profile()).taken_while_on || target == Target::None {
             return false;
         }
         let Some(def) = self.units.get(id).and_then(|u| db.unit(u.def)) else { return false };
@@ -252,17 +294,16 @@ impl Sim {
                     && federation.holds_gate(id, slot))
     }
 
-    /// Armada II family: whether the weapon's own update drops a switch-off order for `id`'s
-    /// running special `w` in `slot`. A sustained-beam or area-effect weapon class (`toggleweapon`,
-    /// `areacannon`, `areamissile`) ignores it while the shot timer its switch-on reloaded still
-    /// runs; the order is spent all the same. Switching off does not reload the timer, so once it
-    /// has run out a switch-off acts at once. Cloaks, reflection, regeneration, speed boost,
-    /// point defence, holograms, fusion and self-destruct act on the order at once (read from the
-    /// executable, static; the Fleet Operations hooks and the Roots engine leave the test as it
-    /// is, static; `areamissile` is STA64's reading of the class label). STA64's shot timer is the
+    /// Where the game has it ([`weapon_rules::ToggleOrders::switch_off_waits_for_the_reload`]), whether the
+    /// weapon's own update drops a switch-off order for `id`'s running special `w` in `slot`. A sustained-beam
+    /// or area-effect weapon class (`toggleweapon`, `areacannon`, `areamissile`) ignores it while the shot
+    /// timer its switch-on reloaded still runs; the order is spent all the same. Switching off does not reload
+    /// the timer, so once it has run out a switch-off acts at once. Cloaks, reflection, regeneration, speed
+    /// boost, point defence, holograms, fusion and self-destruct act on the order at once (read from the
+    /// executable, static; `areamissile` is STA64's reading of the class label). STA64's shot timer is the
     /// special's cooldown row.
     pub(crate) fn a2_switch_off_dropped(&self, db: &ContentDb, id: EntityId, slot: u8, w: &WeaponDef) -> bool {
-        db.profile().is_armada2()
+        weapon_rules::ToggleOrders::of(db.profile()).switch_off_waits_for_the_reload
             && w.launcher_in(&["toggleweapon", "areacannon", "areamissile"])
             && self.specials.a2.cooling.binary_search_by_key(&(id, slot), |r| (r.0, r.1))
                 .is_ok_and(|i| self.specials.a2.cooling[i].2 > self.clock)
@@ -277,11 +318,15 @@ impl Sim {
     pub(crate) fn a2_special_unready(&self, db: &ContentDb, id: EntityId, slot: u8) -> bool {
         let Some(caster) = self.units.get(id) else { return false };
         let Some(def) = db.unit(caster.def) else { return false };
-        let Some((_, w, _)) = weapon_at_with(db, def, slot, self.specials.assimilated(id)) else { return false };
+        let Some((_, w, rule)) = ordered_at(db, def, slot, self.specials.assimilated(id)) else { return false };
+        let recharging = match rule {
+            Ordered::Own(_) => self.specials.a2.cooling.binary_search_by_key(&(id, slot), |r| (r.0, r.1))
+                .is_ok_and(|i| self.specials.a2.cooling[i].2 > self.clock),
+            Ordered::Shared(..) => self.specials.a1.cooling(id, slot, self.clock),
+        };
         // The trigger's own refusals (weapons off or held, a cloak that does not let it fire) keep the order.
-        self.trigger_allows(db, caster, def, w, Diplomacy::new(&self.players, &self.relations))
-            && (self.specials.a2.cooling.binary_search_by_key(&(id, slot), |r| (r.0, r.1))
-            .is_ok_and(|i| self.specials.a2.cooling[i].2 > self.clock)
+        self.trigger_allows(db, caster, def, w, self.diplomacy())
+            && (recharging
             || self.specials.energy_of(id).unwrap_or(def.special_energy_max) < w.energy_cost
             || self.weapons.ammunition.affordable(caster, def, w.ammunition_cost) == 0)
     }
@@ -306,26 +351,28 @@ impl Sim {
             && (u.kind == EntityKind::Craft && u.mobile()
                 || matches!(u.kind, EntityKind::Craft | EntityKind::Station) && !self.ai_seats.contains(&player))) else { return false };
         let Some(def) = db.unit(caster.def) else { return false };
-        let Some((_, w, rule)) = weapon_at_with(db, def, slot, self.specials.assimilated(id)) else { return false };
+        let Some((_, w, rule)) = ordered_at(db, def, slot, self.specials.assimilated(id)) else { return false };
         if w.range <= Fixed::ZERO
-            || matches!(rule.effect, A2Effect::SelfDestruct(_) | A2Effect::Regeneration(_))
+            || rule.own().is_some_and(|rule| matches!(rule.effect, A2Effect::SelfDestruct(_) | A2Effect::Regeneration(_)))
             || self.specials.a2.channels.iter().any(|c| c.source == id && c.slot == slot)
                 && !self.a2_toggle_refire(db, id, slot, target)
         {
             return false;
         }
-        let dip = Diplomacy::new(&self.players, &self.relations);
+        let dip = self.diplomacy();
         let target = match target {
-            Target::Entity(t) if terrain_artillery(w, rule) => {
+            Target::Entity(t) if rule.own().is_some_and(|rule| terrain_artillery(w, rule)) => {
                 let Some(t) = self.units.get(t).filter(|t| t.hull[0] > Fixed::ZERO && !t.flags.contains(UnitFlags::DYING)
                     && (t.owner == caster.owner || !t.flags.contains(UnitFlags::CLOAKED))) else { return false };
                 Target::Point(t.pos)
             }
             target => target,
         };
-        match (rule.target, target) {
-            (A2Target::Entity, Target::Entity(t)) => self.units.get(t)
-                .is_some_and(|t| target_ok(db, w, rule, caster, t, dip, None, None) && !self.assimilation_refused(rule, t.id)),
+        match (rule.target(), target) {
+            (A2Target::Entity, Target::Entity(t)) => self.units.get(t).is_some_and(|t| match rule {
+                Ordered::Own(rule) => target_ok(db, w, rule, caster, t, dip, None, None) && !self.assimilation_refused(rule, t.id),
+                Ordered::Shared(data, _) => self.a1_target_ok(db, w, data, caster, t),
+            }),
             (A2Target::Point, Target::Point(at)) => self.bounds.is_none_or(|(min, max)| at.x >= min.x && at.x <= max.x && at.z >= min.z && at.z <= max.z),
             _ => false,
         }

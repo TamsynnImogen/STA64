@@ -266,6 +266,10 @@ fn mode_queries_read_the_process_state_in_armada_two() {
     assert!(eval::<bool>(&s.rt, "return A2.InQueue(scout)"));
     assert!(!eval::<bool>(&s.rt, "return A2.InQueue(a)"));
     assert_eq!(eval::<i64>(&s.rt, "return A2.GetCurrentCommand(scout)"), 31);
+    // Any other order in force reads as go, a ship at rest beside the one it was sent after included.
+    s.show(|v| v.attrs.a1_order_modes = vec![(a, A1OrderMode::Other)]);
+    assert_eq!(eval::<i64>(&s.rt, "return A2.GetCurrentCommand(a)"), 4);
+    assert!(!eval::<bool>(&s.rt, "return A2.InStopMode(a)"));
     // A dead unit is in no mode, and not "out of" special attack either.
     for call in ["InStopMode", "InAttackMode", "OutOfSpecialAttackMode", "InQueue"] {
         assert!(!eval::<bool>(&s.rt, &format!("return A2.{call}(0)")), "{call}");

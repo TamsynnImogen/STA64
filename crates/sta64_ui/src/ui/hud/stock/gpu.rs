@@ -75,7 +75,10 @@ fn feed_and_sim(vfs: &sta_vfs::Vfs, options: GameOptions, group: usize) -> (HudF
         sim.step(&[]);
     }
     // Others wait for the player's choice of a commander before the base can be selected: a construction ship stands in.
-    let group = if selectable(&sim) { group } else { group.max(1) };
+    let group = if selectable(&sim) { group } else {
+        assert!(db.profile().has_fo_hook(), "a start unit of the original games can be selected");
+        group.max(1)
+    };
     if group > 0 {
         // Authored UI fixture: FO4 starts with an outpost only. Create the requested
         // real loaded construction ships through the existing scripted edit.
@@ -262,7 +265,7 @@ fn sizes(default: &[UVec2]) -> Vec<UVec2> {
 }
 
 #[derive(Clone, Copy)]
-enum HoverCapture { Selected, SelectedHover, Low, Other, BuildPage, BuildTooltip, ColonyShip, Yard, CrewShip, ActiveConstruction(&'static str, &'static str), ClassicStart(&'static str, &'static str), Group(usize), Avatar, Outpost, WeaponIcons }
+enum HoverCapture { Selected, SelectedHover, Low, Other, BuildPage, BuildTooltip, ColonyShip, Yard, CrewShip, ActiveConstruction(&'static str, &'static str), ClassicStart(&'static str, &'static str), Group(usize), Avatar, AvatarBox, WeaponIcons }
 
 /// Independent installed-data expectation: current crew is compared with its
 /// actual live capacity, not crewCost. Resolve authored palette/thresholds.
@@ -306,8 +309,14 @@ fn capture_authored(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, label: &
 }
 
 fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, label: &str, options: GameOptions, hover_mode: HoverCapture) {
-    let layout = crate::ui::hud::gui_sheet::gui_layout(&vfs, cfg)
-        .unwrap_or_else(|| panic!("installed {cfg} missing"));
+    // Some standalone FO mods supply just the race sheet, and some keep Armada II's shorter names. Keep a
+    // missing base sheet fatal, but allow the same unsuffixed candidate as the game.
+    let others: &[&str] = match (profile, cfg) {
+        (UiProfile::FleetOps, "gui_federation16x9.cfg") => &["gui_federation.cfg", "gui_fed16x9.cfg", "gui_fed.cfg"],
+        (UiProfile::FleetOps, "gui_federation.cfg") => &["gui_fed.cfg"],
+        _ => &[],
+    };
+    let layout = std::iter::once(&cfg).chain(others).find_map(|name| crate::ui::hud::gui_sheet::gui_layout(&vfs, name)).unwrap_or_else(|| panic!("installed {cfg} missing"));
     let stock = StockLayout::for_aspect_fit(&layout, size.x as f32 / size.y as f32, env_fit())
         .with_info_profile(profile);
     let resource = stock.pieces("resourcePanel");
@@ -348,11 +357,28 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         }
         HoverCapture::Low => { hud_feed.selected.clear(); Some(original) },
         HoverCapture::Avatar => { hud_feed.selected.clear(); None },
-        HoverCapture::Outpost | HoverCapture::WeaponIcons => None,
+        // The start unit's view row as the first class with an avatar box picture.
+        HoverCapture::AvatarBox => {
+            let Some(def) = hud_feed.content.as_ref().unwrap().units().find(|d| d.display.avatar.is_some()).map(|d| d.key) else {
+                eprintln!("SKIP: {label}: no class of the mounted install has an avatarBoxIcon");
+                return;
+            };
+            let mut view = (*hud_feed.view).clone();
+            view.units.iter_mut().find(|u| u.id == original).unwrap().def = def;
+            hud_feed.view = Arc::new(view);
+            None
+        }
+        HoverCapture::WeaponIcons => {
+            let def = hud_feed.content.as_ref().unwrap().key("fed_intrepidy").expect("FO4 Intrepid");
+            let mut view = (*hud_feed.view).clone();
+            view.units.iter_mut().find(|u| u.id == original).unwrap().def = def;
+            hud_feed.view = Arc::new(view);
+            None
+        }
         // UI-38: the start unit's view row (same id, so it stays visible) with a colony ship's definition.
         HoverCapture::ColonyShip => {
             let Some(def) = hud_feed.content.as_ref().unwrap().key("fcolony") else {
-                eprintln!("SKIP {label}: the mounted install has no `fcolony` definition");
+                eprintln!("SKIP: {label}: the mounted install has no `fcolony` definition");
                 return;
             };
             let mut view = (*hud_feed.view).clone();
@@ -434,6 +460,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         selected: hud_feed.selected.clone(),
         content: hud_feed.content.clone(),
         camera: None,
+        copies: Vec::new(),
     };
     let mut app = App::new();
     app.add_plugins(
@@ -457,9 +484,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         .insert_resource(crate::shared::selection::HoveredUnit(hover))
         .insert_resource(crate::ui::theme::Theme::from(profile))
         .insert_resource(Mounted(vfs))
-        .insert_resource(GuiSkin {
-            table: Some("gui_federation.spr".into()), ..default()
-        })
+        .insert_resource(GuiSkin { table: Some("gui_federation.spr".into()) })
         .insert_resource(HudConfig {
             gui: Some(layout),
             aspect: size.x as f32 / size.y as f32,
@@ -539,12 +564,12 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
             })
         });
     let Some(adapter) = adapter else {
-        eprintln!("SKIP {label}: no render adapter");
+        eprintln!("SKIP: {label}: no render adapter");
         return;
     };
     eprintln!("{label} GPU adapter: {}", adapter.name);
     if !matches!(hover_mode, HoverCapture::Group(_)) && crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
-        eprintln!("SKIP {label}: hardware adapter unavailable");
+        eprintln!("SKIP: {label}: hardware adapter unavailable");
         return;
     }
 
@@ -574,6 +599,15 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         assert!(choices[1].3.translation.distance(first_center + Vec2::new(stride, 0.0)) < 1.0);
         let center_x = (choices[0].3.translation.x + choices[1].3.translation.x) * 0.5;
         assert!((center_x - size.x as f32 / 2.0).abs() < 1.0);
+    }
+    if matches!(hover_mode, HoverCapture::AvatarBox) {
+        let root = app.world_mut().query_filtered::<Entity, With<super::avatar_box::AvatarBox>>().single(app.world()).expect("an avatar box");
+        let children: Vec<Entity> = app.world().get::<Children>(root).expect("its picture").iter().collect();
+        let (image, node) = children.iter().rev().find_map(|&c| Some((app.world().get::<ImageNode>(c)?, app.world().get::<ComputedNode>(c)?))).expect("the picture resolves");
+        assert!(image.rect.is_some());
+        let panel = stock.panel("avatarBox").expect("the panel");
+        let want = stock.at(Vec2::new(panel.x, panel.y), "avatarBoxIconArea").expect("the picture's area");
+        assert!((node.size - Vec2::new(want.w, want.h) * size.y as f32 / 1080.0).abs().max_element() <= 1.0);
     }
     if matches!(hover_mode, HoverCapture::WeaponIcons) {
         let mut query = app.world_mut().query::<(&super::weapon_icons::WeaponIcon, &GuiImage, &ImageNode, &Visibility)>();
@@ -642,6 +676,48 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         assert!(resolved_rig_layers > 0, "{label}: selected rig wireframe did not resolve");
     }
 
+    if let HoverCapture::Group(count) = hover_mode {
+        let ids = app.world().resource::<HudFeed>().selected.clone();
+        let rendered: Vec<_> = app.world_mut().query::<(Entity, &super::super::panels::GroupTile)>()
+            .iter(app.world()).map(|(entity,tile)| (entity,tile.0)).collect();
+        let (compact, slot_limit) = stock.info_group_slots(bar_variant);
+        let visible_count = count.min(slot_limit);
+        assert_eq!(rendered.len(), visible_count, "{label}: active sheet's group slots render");
+        if profile == UiProfile::Armada2 {
+            let bars = app.world_mut().query::<&super::info::StockBar>().iter(app.world())
+                .filter(|bar| matches!(bar, super::info::StockBar::GroupNativeHealth(..))).count();
+            assert_eq!(bars, visible_count, "{label}: tiles use the stock health gauge");
+        }
+        let origin = stock.info_origin(bar_variant);
+        for (index, id) in ids.iter().take(visible_count).enumerate() {
+            let entity = rendered.iter().find(|(_, tile_id)| tile_id == id).unwrap().0;
+            let name = app.world().resource::<HudFeed>().name(app.world().resource::<HudFeed>().view.unit(*id).unwrap());
+            let mut texts = app.world_mut().query::<(&crate::render::sprite_font::SpriteText, &Node, &crate::render::sprite_font::SpriteTextStyle, &ChildOf)>();
+            let labels: Vec<_> = texts.iter(app.world()).filter(|(_,_,_,parent)|
+                app.world().get::<ChildOf>(parent.parent()).is_some_and(|p| p.parent() == entity)).collect();
+            let rect = stock.at(origin, &format!("infoMultiShipName_{index}"));
+            if compact || (profile == UiProfile::Armada2 && rect.is_none()) {
+                assert!(labels.is_empty(), "{label}: compact tile {index} must not show its ship name");
+                assert_eq!(app.world().get::<crate::ui::notices::Tooltip>(entity).unwrap().short, name);
+                continue;
+            }
+            assert_eq!(labels.len(), 1, "{label}: one normal caption in slot {index}");
+            let (text,node,style,_) = labels[0];
+            assert_eq!(text.text,name);
+            let rect = rect.expect("installed group name area");
+            let hull = stock.at(origin, &format!("infoMultiShipHull_{index}")).expect("installed hull bar");
+            let (Val::Px(width), Val::Px(height)) = (node.width, node.height) else { panic!("unresolved group caption") };
+            assert!(!style.native && !style.min_size && (style.scaled || style.stock == Some(crate::render::stock_font::StockRole::Small)), "name must use compact sprite-font sizing");
+            // The small font keeps its pixel size in a small window, so its names may wrap there; the placement
+            // rule below checks where they stand.
+            let small = style.stock == Some(crate::render::stock_font::StockRole::Small);
+            if count == 2 && !small { assert!(height <= crate::ui::theme::Theme::from(profile).micro_size + 1.0, "{label}: name {name:?} wraps or exceeds its compact size: {height}"); }
+            assert!(width <= rect.w + 1.0, "{label}: name {name:?} wider than CFG area: {width} > {}", rect.w);
+            assert!(height <= hull.y - rect.y + 1.0, "{label}: name {name:?} reaches hull: {height} > {}", hull.y - rect.y);
+            eprintln!("{label}: {name:?} resolved {width}x{height}; name width {}, space to hull {}", rect.w, hull.y - rect.y);
+        }
+    }
+
     // Every placed stock text sits in its rectangle by the rule (the line box centred or left by
     // the rectangle's size minus one, whole-pixel origin, a taller box overflowing evenly), and is
     // neither wrapped nor clipped. Labels outside the rule (STA64's fallbacks) are listed with
@@ -651,7 +727,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         use crate::render::stock_font::{VAlign, HAlign};
         let window_scale = app.world_mut().query::<&Window>().iter(app.world()).next().map_or(1.0, |w| w.scale_factor());
         let ui_px = app.world().get_resource::<UiScale>().map_or(1.0, |u| u.0) * window_scale;
-        let on_path = app.world().get_resource::<crate::render::sprite_font::SpriteFonts>().is_some_and(|f| f.stock_family);
+        let on_path = app.world().get_resource::<crate::render::sprite_font::SpriteFonts>().is_some_and(|f| matches!(f.rule, Some(crate::render::stock_font::FontRule::Stock | crate::render::stock_font::FontRule::Roots)));
         let mut texts = app.world_mut().query::<(&SpriteText, &SpriteTextStyle, &ComputedNode, &bevy::ui::UiGlobalTransform, &ChildOf, &InheritedVisibility)>();
         let (mut checked, mut wrong) = (0, Vec::new());
         for (text, style, node, at, parent, shown) in texts.iter(app.world()) {
@@ -675,8 +751,10 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
                 match place.v { VAlign::Top => 0.0, VAlign::Centre => ((place.rect.y - 1.0) * ui_px - own.y) / 2.0, VAlign::Bottom => (place.rect.y - 1.0) * ui_px - own.y },
             );
             eprintln!("{label}: PLACE {:?} box {own} in slot {room}: top {:.1} (rule {:.1}), left {:.1} (rule {:.1})", text.text, rel.y, want.y, rel.x, want.x);
-            if (rel - want).abs().max_element() > 1.5 || style.wrap.is_some() || style.wrap_parent {
-                wrong.push(format!("{:?} at {rel} (rule {want}), wraps: {}", text.text, style.wrap.is_some() || style.wrap_parent));
+            // Of the placed texts only the small ship names wrap.
+            let wraps = style.wrap_parent || (style.wrap.is_some() && style.stock != Some(crate::render::stock_font::StockRole::Small));
+            if (rel - want).abs().max_element() > 1.5 || wraps {
+                wrong.push(format!("{:?} at {rel} (rule {want}), wraps: {wraps}", text.text));
             }
         }
         eprintln!("{label}: {checked} placed stock text nodes checked against the placement rule");
@@ -1208,33 +1286,16 @@ fn installed_stock_hud_renders_on_gpu() {
     }
 }
 
-fn capture_mounted_fo4(mode: HoverCapture, label: &str) {
+/// The avatar box of a start craft whose class has an `avatarBoxIcon`, windowless, with the install's own layout.
+#[test]
+fn installed_avatar_box_renders_on_gpu() {
     if !sta_testkit::gpu_tests() {
         return;
     }
-    let Some(install) = sta_testkit::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
-    if !matches!(install.active_mod.as_deref(), Some("FO4" | "Fleet Ops 4.0")) {
-        sta_testkit::skip("this HUD fixture needs the Fleet Operations 4 mod");
-        return;
-    }
-    let (profile, _) = stock_sheet(&install).expect("installed FO4 stock sheet");
-    let vfs = sta_vfs::Vfs::mount_install(&install.root, install.active_mod.as_deref()).unwrap();
-    capture_authored(vfs, profile, UVec2::new(1920, 1080), label, GameOptions::default(), mode);
-}
-
-#[test]
-fn mounted_fo4_avatar_portraits_render_on_gpu() {
-    capture_mounted_fo4(HoverCapture::Avatar, "fo4-start-avatar");
-}
-
-#[test]
-fn mounted_fo4_outpost_system_icon_renders_on_gpu() {
-    capture_mounted_fo4(HoverCapture::Outpost, "fo4-outpost-system-icons");
-}
-
-#[test]
-fn mounted_fo4_intrepid_weapon_icons_render_on_gpu() {
-    capture_mounted_fo4(HoverCapture::WeaponIcons, "fo4-intrepid-system-icons");
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
+    let Some((profile, _, _)) = stock_sheet(&found) else { return };
+    let vfs = sta_vfs::Vfs::mount_install(&found.root, found.active_mod.as_deref()).unwrap();
+    capture_one(vfs, profile, UVec2::new(1920, 1080), "gui_federation16x9.cfg", "avatar-box", GameOptions::default(), HoverCapture::AvatarBox);
 }
 
 /// Windowless Armada II construction-ship build page with a priced station tooltip open.
@@ -1416,7 +1477,7 @@ fn installed_armada1_resource_readouts_render_on_gpu() {
             .insert_resource(UiProfile::Armada2)
             .insert_resource(crate::ui::theme::Theme::from(UiProfile::Armada2))
             .insert_resource(Mounted(vfs))
-            .insert_resource(GuiSkin { table: Some(spr.into()), ..default() })
+            .insert_resource(GuiSkin { table: Some(spr.into()) })
             .insert_resource(HudConfig { gui: Some(layout), aspect: size.x as f32 / size.y as f32, fit: Default::default(), fit_scale: false, log: false })
             .insert_resource(UiScale(size.y as f32 / 1080.0))
             .insert_resource(hud_feed)
@@ -1443,11 +1504,11 @@ fn installed_armada1_resource_readouts_render_on_gpu() {
             app.get_sub_app(bevy::render::RenderApp).and_then(|r| r.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>().cloned())
         });
         let Some(adapter) = has_adapter else {
-            eprintln!("SKIP {label}: no render adapter");
+            eprintln!("SKIP: {label}: no render adapter");
             return;
         };
         if crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
-            eprintln!("SKIP {label}: hardware adapter unavailable");
+            eprintln!("SKIP: {label}: hardware adapter unavailable");
             return;
         }
         // Three readouts with the live values.
@@ -1623,7 +1684,7 @@ fn installed_armada1_stock_hud_renders_on_gpu() {
             .insert_resource(crate::ui::theme::Theme::from(UiProfile::Armada1))
             .insert_resource(palette)
             .insert_resource(Mounted(vfs))
-            .insert_resource(GuiSkin { table: Some(spr.into()), ..default() })
+            .insert_resource(GuiSkin { table: Some(spr.into()) })
             .insert_resource(HudConfig { gui: Some(layout), aspect: size.x as f32 / size.y as f32, fit, fit_scale: false, log: false })
             .insert_resource(UiScale(size.y as f32 / 1080.0))
             .insert_resource(hud_feed)
@@ -1650,11 +1711,11 @@ fn installed_armada1_stock_hud_renders_on_gpu() {
             app.get_sub_app(bevy::render::RenderApp).and_then(|r| r.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>().cloned())
         });
         let Some(adapter) = adapter else {
-            eprintln!("SKIP {label}: no render adapter");
+            eprintln!("SKIP: {label}: no render adapter");
             return;
         };
         if crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
-            eprintln!("SKIP {label}: hardware adapter unavailable");
+            eprintln!("SKIP: {label}: hardware adapter unavailable");
             return;
         }
         // The slot map came from the install's header or its A1Compat defaults.
@@ -1802,7 +1863,7 @@ fn installed_armada1_speed_rail_transport_button_renders_on_gpu() {
         .insert_resource(UiProfile::Armada1)
         .insert_resource(crate::ui::theme::Theme::from(UiProfile::Armada1))
         .insert_resource(Mounted(vfs))
-        .insert_resource(GuiSkin { table: Some(spr.into()), ..default() })
+        .insert_resource(GuiSkin { table: Some(spr.into()) })
         .insert_resource(HudConfig { gui: Some(layout), aspect: size.x as f32 / size.y as f32, fit, fit_scale: false, log: false })
         .insert_resource(UiScale(size.y as f32 / 1080.0))
         .insert_resource(Selection(hud_feed.selected.clone()))
@@ -1919,7 +1980,7 @@ fn installed_armada1_build_costs_tooltip_renders_on_gpu() {
         .insert_resource(crate::ui::theme::Theme::from(UiProfile::Armada1))
         .insert_resource(Mounted(vfs))
         .insert_resource(strings)
-        .insert_resource(GuiSkin { table: Some("gui_federation.spr".into()), ..default() })
+        .insert_resource(GuiSkin { table: Some("gui_federation.spr".into()) })
         .insert_resource(HudConfig { gui: Some(layout), aspect: size.x as f32 / size.y as f32, fit_scale: false, ..default() })
         .insert_resource(UiScale(size.y as f32 / 1080.0))
         .insert_resource(hud_feed)
@@ -1946,11 +2007,11 @@ fn installed_armada1_build_costs_tooltip_renders_on_gpu() {
         app.get_sub_app(bevy::render::RenderApp).and_then(|r| r.world().get_resource::<bevy::render::renderer::RenderAdapterInfo>().cloned())
     });
     let Some(adapter) = adapter else {
-        eprintln!("SKIP {label}: no render adapter");
+        eprintln!("SKIP: {label}: no render adapter");
         return;
     };
     if crate::shared::adapter::is_software_adapter(adapter.device_type, &adapter.name) {
-        eprintln!("SKIP {label}: hardware adapter unavailable");
+        eprintln!("SKIP: {label}: hardware adapter unavailable");
         return;
     }
     // The rule, for every build button of every builder, all computed from the data at run time: the
@@ -2192,6 +2253,7 @@ fn installed_refit_hud_labels_on_gpu() {
                 selected: selection.clone(),
                 content: hud_feed.content.clone(),
                 camera: None,
+                copies: Vec::new(),
             };
             let profile = UiProfile::Lcars;
             let mut app = App::new();

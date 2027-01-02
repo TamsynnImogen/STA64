@@ -69,6 +69,8 @@ fn static_offset_model_and_symbol_are_exclusive_on_gpu() {
     );
     app.init_resource::<Selection>()
         .init_resource::<ButtonInput<KeyCode>>()
+        // The symbols are an option of the player's, off by default.
+        .insert_resource(crate::shared::settings::Settings { strategic_icons: true, ..default() })
         .insert_resource(ClearColor(Color::BLACK))
         .add_plugins(StrategicPlugin);
 

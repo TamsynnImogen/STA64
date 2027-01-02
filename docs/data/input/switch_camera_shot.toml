@@ -1,0 +1,5 @@
+file = "Input.map"
+entry = "switch_camera_shot"
+status = "no"
+note = "Changes the shot of the cinematic view. STA64 has no key for it."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

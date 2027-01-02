@@ -69,11 +69,13 @@ use sta_sim::setup::{ArmadaOneDiplomacy, GameOptions, GameSetup};
 
 use crate::ui::shell_layout::StockBox;
 use crate::shared::i18n::{tr, trf};
+use crate::frontend::match_options;
 use crate::frontend::screens::{
-    Browse, MAX_SEATS, MapEntry, MapReturn, SKIRMISH_AI, Screen, ScreenData, ScreenRoot, SetupDraft,
+    Act, Browse, MAX_SEATS, MapEntry, MapReturn, SKIRMISH_AI, Screen, ScreenData, ScreenRoot, SetupDraft, stock,
 };
 use crate::ui::shell_layout::ScreensCamera;
 use crate::shared::settings::Settings;
+use crate::shared::widgets::WidgetState;
 use crate::ui::theme::{ButtonClicked, Dropdown, DropdownChanged, Focusable, KitFocus, TextChanged, TextField, TextSubmitted, Theme};
 
 pub mod layout;
@@ -467,7 +469,8 @@ struct Guest {
 }
 
 struct Pending {
-    hello: Hello,
+    /// The section of its rules asked for, once its outline came.
+    section: Option<String>,
     assembler: RulesAssembler,
     at: Instant,
 }
@@ -866,11 +869,20 @@ impl Session {
         None
     }
 
+    /// A joiner the host has let in whose first table has not arrived yet: it knows neither the
+    /// map nor the seats, so it has nothing to say about them.
+    pub fn waits_for_table(&self) -> bool {
+        !self.host && matches!(self.phase, Phase::Open) && self.lobby.is_none()
+    }
+
     /// The reason a joiner cannot press Ready, if there is one.
     pub fn ready_block(&self) -> Option<String> {
         let v = self.guest_view();
         if self.host || !matches!(self.phase, Phase::Open) {
             return Some("Not in a room.".into());
+        }
+        if self.waits_for_table() {
+            return Some("Waiting for the host.".into());
         }
         if self
             .lobby
@@ -1251,6 +1263,7 @@ impl Session {
         }
         match msg {
             Message::Hello(h) => self.on_hello(from, h, now),
+            Message::RulesOutline(outline) => self.on_outline(from, &outline, now),
             Message::Rules(part) => self.on_rules(from, part, now),
             Message::SeatChoice(c) => self.on_choice(from, c),
             Message::Chat(c) => self.on_chat(from, c),
@@ -1285,26 +1298,40 @@ impl Session {
         if h.rules == self.cfg.content.digest().digest() {
             return self.admit(from, h);
         }
-        // The rules differ: ask for the joiner's entries to name the first key.
-        self.pending[i] = Some(Pending { hello: h, assembler: RulesAssembler::default(), at: now });
-        self.send(Destination::Seat(from), &Message::RulesRequest);
+        // The rules differ: ask for the outline of the joiner's, then for the section to name the first key in.
+        self.pending[i] = Some(Pending { section: None, assembler: RulesAssembler::default(), at: now });
+        self.send(Destination::Seat(from), &Message::RulesRequest(None));
+        self.changed = true;
+    }
+
+    fn on_outline(&mut self, from: PlayerId, outline: &[proto::RuleSection], now: Instant) {
+        let i = usize::from(from.0);
+        let Some(p) = self.pending[i].as_mut() else { return };
+        // A second outline would start the comparison over.
+        if p.section.is_some() {
+            return self.refuse(from, Refusal::Protocol, now);
+        }
+        match proto::differing_section(self.cfg.content.digest(), outline) {
+            Ok(Some(section)) => {
+                p.section = Some(section.clone());
+                self.send(Destination::Seat(from), &Message::RulesRequest(Some(section)));
+            }
+            Ok(None) => self.refuse(from, Refusal::RulesUnlisted, now),
+            Err(_) => self.refuse(from, Refusal::Protocol, now),
+        }
         self.changed = true;
     }
 
     fn on_rules(&mut self, from: PlayerId, part: proto::RulesPart, now: Instant) {
         let i = usize::from(from.0);
         let Some(p) = self.pending[i].as_mut() else { return };
+        let Some(section) = p.section.clone() else { return self.refuse(from, Refusal::Protocol, now) };
         match p.assembler.push(part) {
             Err(_) => self.refuse(from, Refusal::Protocol, now),
             Ok(None) => {}
             Ok(Some(entries)) => {
-                let theirs = p.hello.rules;
-                let answer = match proto::rules_refusal(self.cfg.content.digest(), theirs, &entries) {
-                    Ok(Some(r)) => r,
-                    // Equal digests cannot get here; unreadable entries are a protocol error.
-                    Ok(None) | Err(_) => Refusal::Protocol,
-                };
-                self.refuse(from, answer, now);
+                let answer = proto::rules_refusal(self.cfg.content.digest(), &section, &entries);
+                self.refuse(from, answer.unwrap_or(Refusal::Protocol), now);
                 self.changed = true;
             }
         }
@@ -1509,7 +1536,7 @@ impl Session {
                 self.control.leave();
                 self.end(Ended::Refused(r));
             }
-            Message::RulesRequest if from == PlayerId(0) => self.send_rules(),
+            Message::RulesRequest(section) if from == PlayerId(0) => self.send_rules(section),
             Message::Lobby(l) if from == PlayerId(0) && self.welcomed => {
                 let level = l.options.tech_level;
                 if level >= super::tech_level::count(self.cfg.content.profile()) {
@@ -1541,11 +1568,17 @@ impl Session {
         }
     }
 
-    fn send_rules(&mut self) {
-        match proto::rules_parts(&RulesIdentity::entries(self.cfg.content.digest())) {
-            Ok(parts) => {
-                for p in parts {
-                    self.send(Destination::Seat(PlayerId(0)), &Message::Rules(p));
+    /// The outline of this peer's rules, or the entries of one section of them.
+    fn send_rules(&mut self, section: Option<String>) {
+        let rules = self.cfg.content.digest();
+        let answer = match section {
+            None => proto::rules_outline(rules).map(|o| vec![Message::RulesOutline(o)]),
+            Some(s) => proto::section_parts(rules, &s).map(|parts| parts.into_iter().map(Message::Rules).collect()),
+        };
+        match answer {
+            Ok(messages) => {
+                for m in messages {
+                    self.send(Destination::Seat(PlayerId(0)), &m);
                 }
             }
             Err(e) => {
@@ -1631,6 +1664,17 @@ pub struct Multiplayer {
     pub notice: Option<String>,
     /// Set when the player asks to launch and it cannot; shown in the lobby.
     pub lobby_note: Option<String>,
+    /// The options' dialog is open over the room; holds the options it was opened with, for Cancel.
+    options_backup: Option<GameOptions>,
+}
+
+/// Whether the lobby keeps match options in a dialog. Armada I's setup shows all of them itself.
+fn has_options_dialog(profile: sta_content::Profile) -> bool {
+    match profile {
+        sta_content::Profile::Sta1Classic => false,
+        sta_content::Profile::Sta2Classic | sta_content::Profile::Fo3 | sta_content::Profile::FleetOps4
+        | sta_content::Profile::Fo4 | sta_content::Profile::Native => true,
+    }
 }
 
 impl Multiplayer {
@@ -1670,6 +1714,39 @@ impl Multiplayer {
         }
         self.connecting = None;
         self.lobby_note = None;
+        self.options_backup = None;
+    }
+
+    /// Changes the room's match options: the host's, while the room is open.
+    pub(crate) fn change_options(&mut self, change: impl FnOnce(&mut GameOptions)) {
+        if let Some(s) = self.session.as_mut() && s.is_host() && matches!(s.phase, Phase::Open) {
+            let mut options = s.view().options;
+            change(&mut options);
+            s.set_options(options);
+        }
+    }
+
+    /// Whether the room's map depth is another than `depth`.
+    pub(crate) fn depth_differs(&self, depth: sta_content::MapDepth) -> bool {
+        self.session.as_ref().is_some_and(|s| s.view().options.map_depth != depth)
+    }
+
+    fn open_options(&mut self, profile: sta_content::Profile) {
+        if has_options_dialog(profile) && let Some(s) = self.session.as_ref().filter(|s| matches!(s.phase, Phase::Open)) {
+            self.options_backup = Some(s.view().options);
+        }
+    }
+
+    /// Closes the dialog; without `accept` the options are again as it found them.
+    fn close_options(&mut self, accept: bool) {
+        if let Some(backup) = self.options_backup.take() && !accept {
+            self.change_options(|options| *options = backup);
+        }
+    }
+
+    /// The options' dialog is over the room. A room that launches or ends closes it.
+    pub fn options_open(&self) -> bool {
+        self.options_backup.is_some() && self.session.as_ref().is_some_and(|s| matches!(s.phase, Phase::Open))
     }
 }
 
@@ -1732,6 +1809,7 @@ pub fn drive(
                     let _ = session.set_map(d.map);
                 }
                 m.session = Some(session);
+                m.options_backup = None;
                 m.notice = None;
                 next.set(Screen::Lobby);
                 changed = true;
@@ -1772,6 +1850,7 @@ pub fn drive(
     if let Some(to) = back_to {
         m.session = None;
         m.lobby_note = None;
+        m.options_backup = None;
         if matches!(*screen.get(), Screen::Lobby | Screen::MapSelect) {
             next.set(to);
         }
@@ -1801,6 +1880,14 @@ pub fn on_buttons(
         match act {
             MpAct::Goto(s) => {
                 mp.notice = None;
+                // Instant Action from this screen keeps the name typed on it, as hosting and
+                // joining do.
+                if s == Screen::Setup {
+                    let name = clean_name(&fields.name, "Player");
+                    if settings.player_name != name {
+                        settings.player_name = name;
+                    }
+                }
                 next.set(s);
             }
             MpAct::StartHost | MpAct::StartJoin => {
@@ -1873,94 +1960,21 @@ pub fn on_buttons(
                 ret.0 = Screen::Lobby;
                 next.set(Screen::MapSelect);
             }
-            MpAct::ArmadaOneStart(field) => {
-                if let Some(s) = mp.session.as_mut() && s.is_host() && matches!(s.phase, Phase::Open) {
-                    let mut options = s.view().options;
-                    field.change(&data.content, &mut options);
-                    s.set_options(options);
-                }
-            }
-            MpAct::CycleResources if data.content.profile() != sta_content::Profile::Sta1Classic => {
-                if let Some(s) = mp.session.as_mut() {
-                    let mut o = s.view().options;
-                    o.starting_resources = match o.starting_resources {
-                        sta_content::StartingResources::Normal => sta_content::StartingResources::Lots,
-                        sta_content::StartingResources::Lots => sta_content::StartingResources::Normal,
-                    };
-                    s.set_options(o);
-                }
-            }
-            MpAct::CycleResources => {}
-            MpAct::SetBuildTime(percent) => {
-                if let Some(s) = mp.session.as_mut() && s.is_host() && matches!(s.phase, Phase::Open) {
-                    let mut options = s.view().options;
-                    options.build_time_percent = sta_content::build_time::normalize(data.content.profile(), percent);
-                    s.set_options(options);
-                }
-            }
-            MpAct::SetSlider(slider, percent) => {
-                if let Some(s) = mp.session.as_mut() && s.is_host() && matches!(s.phase, Phase::Open) {
-                    let mut options = s.view().options;
-                    options.set_slider(&data.content, slider, percent);
-                    s.set_options(options);
-                }
-            }
-            MpAct::CycleTechLevel => {
-                if let Some(s) = mp.session.as_mut() {
-                    let mut o = s.view().options;
-                    o.tech_level =
-                        (o.tech_level + 1) % super::tech_level::count(data.content.profile());
-                    s.set_options(o);
-                }
-            }
-            MpAct::CycleOfficers => {
-                let count = data.content.rules().officer_limits.len();
-                let enabled = data.content.profile() != sta_content::Profile::Sta1Classic && data.show_officer_limit && count > 0;
-                if let (Some(s), true) = (mp.session.as_mut(), enabled) {
-                    let mut o = s.view().options;
-                    o.officer_limit = ((o.officer_limit as usize + 1) % count) as u32;
-                    s.set_options(o);
-                }
-            }
-            MpAct::ToggleDirectorsCut if data.content.profile() == sta_content::Profile::Sta1Classic => {
-                if let Some(s) = mp.session.as_mut() && s.is_host() && matches!(s.phase, Phase::Open) {
-                    let mut o = s.view().options;
-                    o.directors_cut = !o.directors_cut;
-                    s.set_options(o);
-                }
-            }
-            MpAct::ToggleDirectorsCut => {}
+            MpAct::OpenOptions => mp.open_options(data.content.profile()),
+            MpAct::Option(Act::CloseAdvanced(accept)) => mp.close_options(accept),
+            MpAct::Option(Act::DefaultOptions) => mp.change_options(|options| *options = match_options::defaults(&data)),
+            MpAct::Option(act) => mp.change_options(|options| {
+                match_options::change(act, &data, options);
+            }),
             MpAct::ToggleDiplomacy if data.content.profile() == sta_content::Profile::Sta1Classic => {
-                if let Some(s) = mp.session.as_mut() && s.is_host() && matches!(s.phase, Phase::Open) {
-                    let mut options = s.view().options;
+                mp.change_options(|options| {
                     options.armada_one_diplomacy = Some(match options.armada_one_diplomacy {
                         Some(ArmadaOneDiplomacy::Alliances) => ArmadaOneDiplomacy::Teams,
                         _ => ArmadaOneDiplomacy::Alliances,
                     });
-                    s.set_options(options);
-                }
+                });
             }
             MpAct::ToggleDiplomacy => {}
-            MpAct::ToggleWarp if data.warp_offered() => {
-                if let Some(s) = mp.session.as_mut() && s.is_host() && matches!(s.phase, Phase::Open) {
-                    let mut o = s.view().options;
-                    o.allow_warp = !o.allow_warp;
-                    s.set_options(o);
-                }
-            }
-            MpAct::ToggleWarp => {}
-            MpAct::CycleMapDepth if data.map_depth_offered() => {
-                if let Some(s) = mp.session.as_mut() && s.is_host() && matches!(s.phase, Phase::Open) {
-                    let mut o = s.view().options;
-                    o.map_depth = match o.map_depth {
-                        sta_content::MapDepth::Skinny => sta_content::MapDepth::Normal,
-                        sta_content::MapDepth::Normal => sta_content::MapDepth::Deep,
-                        sta_content::MapDepth::Deep => sta_content::MapDepth::Skinny,
-                    };
-                    s.set_options(o);
-                }
-            }
-            MpAct::CycleMapDepth => {}
         }
     }
 }
@@ -2049,7 +2063,8 @@ pub fn rebuild(
     stock_box: Res<StockBox>,
     camera: Option<Res<ScreensCamera>>,
     drops: Query<(Entity, &view::LobbyDrop, &Dropdown)>,
-    mut last_room: Local<Option<(RoomCode, usize)>>,
+    depth: Query<&WidgetState, With<stock::MapDepthSlider>>,
+    (mut last_room, mut waiting): (Local<Option<(RoomCode, usize)>>, Local<bool>),
 ) {
     let screen = *screen.get();
     if !covers(screen) {
@@ -2057,7 +2072,12 @@ pub fn rebuild(
         return;
     }
     let changed = mp.is_changed() || theme.is_changed() || stock_box.is_changed() || data.is_changed() || strings.as_ref().is_some_and(|s| s.is_changed());
-    if !roots.is_empty() && !changed {
+    if !roots.is_empty() && !changed && !*waiting {
+        return;
+    }
+    // A redraw would end a drag of the depth slider: it waits until the slider is let go.
+    *waiting = mp.options_open() && depth.iter().any(|state| *state == WidgetState::Pressed);
+    if *waiting {
         return;
     }
     // A remote pick, ready message or chat redraws the whole room. Keep a
@@ -2070,7 +2090,11 @@ pub fn rebuild(
     for e in &roots {
         commands.entity(e).despawn();
     }
-    view::spawn(&mut commands, screen, &view::Ctx { theme: &theme, data: &data, strings: strings.as_deref(), mp: &mp, fields: &fields, b: stock_box.0 }, camera.map(|c| c.0));
+    // On the stock look an original's picture lies behind the screen, fitted at 4:3 (`shell_art`):
+    // the controls lie on it, not beside it in a wide window.
+    let on_picture = !theme.caps_buttons && data.content.profile() != sta_content::Profile::Native;
+    let b = if on_picture { stock::layout::art_box(stock_box.0) } else { stock_box.0 };
+    view::spawn(&mut commands, screen, &view::Ctx { theme: &theme, data: &data, strings: strings.as_deref(), mp: &mp, fields: &fields, b }, camera.map(|c| c.0));
     if keep && let Some((old, &seat, list)) = drops.iter().find(|(_, k, d)| k.col == view::DropCol::Side && d.open) {
         let list = list.clone();
         commands.queue(move |world: &mut World| {

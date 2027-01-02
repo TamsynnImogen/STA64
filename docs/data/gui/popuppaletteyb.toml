@@ -1,0 +1,6 @@
+file = "gui_*.cfg"
+entry = "popupPaletteYB"
+status = "no"
+note = "Top edge of the command palette in its second place, for the popup palette. STA64 has only the fixed palette."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

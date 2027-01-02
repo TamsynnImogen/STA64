@@ -1,0 +1,5 @@
+file = "events.dat"
+entry = "Global"
+status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "partial" }
+note = "Every team hears the event, not only the one that set it off (sta64 audio/voices.rs). Roots: two values of the marker keep it to allies or enemies; whether that also holds for an event raised at a unit was not read. Armada I (`events.odf`) has the same word; its rule was not compared."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -205,7 +205,13 @@ pub(in crate::ui::hud) fn update(
                     } else {
                         layout.filter(|_| field == Field::Crew).and_then(|l| l.colour("systemIconDestroyedColor")).unwrap_or(Color::srgb(0.2, 0.2, 0.2))
                     };
-                    (value, colour)
+                    // The energy readout is the info bar's, display mode included: one text object of the
+                    // engine serves both places (read from the hooks, static).
+                    let text = match field {
+                        Field::Energy => feed.content.as_deref().and_then(|db| super::infobar::energy_text(db.profile(), &feed.texts, unit, def)).unwrap_or_default(),
+                        Field::Officers | Field::Crew => value.to_string(),
+                    };
+                    (text, colour)
                 })
             });
         let next = if value.is_some() {
@@ -220,11 +226,6 @@ pub(in crate::ui::hud) fn update(
             continue;
         };
         if let Some(mut label) = label {
-            let value = match field {
-                // Armada II's energy readout prints a rounded percentage.
-                Field::Energy => format!("{value}%"),
-                _ => value.to_string(),
-            };
             if label.text != value {
                 label.text = value;
             }

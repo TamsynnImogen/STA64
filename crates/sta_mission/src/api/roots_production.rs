@@ -6,7 +6,8 @@
 //!
 //! - producers (yards, starbases, mining and trading stations, research stations, construction
 //!   rigs, evolvers, planets): `buildQueue` is the [`BuildQueue`] object; `lastBuilt` the unit it
-//!   last finished (nil before any, or once that unit is gone); `buildObjectTime` the whole build
+//!   last finished, builds from before the script included (nil before any, or once that unit is
+//!   gone); `buildObjectTime` the whole build
 //!   time in seconds of the build in progress, 0 with none (the engine reads its total build time
 //!   only while a class is being built);
 //! - a construction site (a station a rig is welding): `builder` is the rig and `buildClass` the
@@ -17,39 +18,26 @@
 //!   its station, nil once it has none;
 //! - shipyards, starbases and trading stations: `rallyPoint` is where new craft go. A write is
 //!   the rally order of the script, so the sim's rally rules apply; with no rally set it reads
-//!   the zero vector (the raw field before any write is not measured; interim, docs/todo).
+//!   the class's default, three radii out along the build direction. A class with
+//!   `alwaysRecomputeRallyPoint` goes back to that as the next ship leaves.
 //!
 //! The `BuildQueue` methods are sim edits with the rules of `sta_sim::production` (`script`).
 //! `push` answers true for any ODF that names a unit, as the loader does, whether or not the
-//! queue takes it.
-
-use std::collections::BTreeMap;
+//! queue takes it: the sim takes it while the queue is under its cap, and nothing else is asked or
+//! charged. `timeRemaining` is the time left of the build in progress; with none, what the last
+//! one had left when it was stopped, 0 when it was finished. After `pop` or `clear` while a build
+//! runs, `items` still lists that build, where the original drops it from the list at once (an
+//! accepted difference, docs/DIFFERENCES.md).
 
 use mlua::{AnyUserData, Lua, UserData, UserDataFields, UserDataMethods, Value};
 use sta_core::{EntityId, TICK_HZ};
 use sta_sim::command::{BuildQueueEdit, CommandKind, Edit, Order, Target};
-use sta_sim::SimEvent;
 use sta_sim::view::ProducerRow;
 
 use super::entity::{handle, Entity};
 use super::roots_fields::{name, unknown};
 use super::roots_objects::class_value;
 use super::{vector, Ctx, Shared};
-
-/// The unit each producer last finished, by producer.
-#[derive(Default)]
-pub(crate) struct Store {
-    last_built: BTreeMap<EntityId, EntityId>,
-}
-
-/// Note this tick's finished builds ([`Store`]); call once per view.
-pub(crate) fn note_built(c: &mut Ctx) {
-    for event in &c.events {
-        if let SimEvent::Built { builder, id } = *event {
-            c.production.last_built.insert(builder, id);
-        }
-    }
-}
 
 /// The engine classes the loader gives these names, by STA64 class label.
 fn producer(label: &str) -> bool {
@@ -104,7 +92,7 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
     getter(f, "buildQueue", |_, _, l| producer(l), |lua, e, _, id, _| {
         Ok(Value::UserData(lua.create_userdata(BuildQueue { id, ctx: e.ctx.clone() })?))
     });
-    getter(f, "lastBuilt", |_, _, l| producer(l), |lua, e, c, id, _| entity_or_nil(lua, e, c, c.production.last_built.get(&id).copied()));
+    getter(f, "lastBuilt", |_, _, l| producer(l), |lua, e, c, _, row| entity_or_nil(lua, e, c, row.and_then(|r| r.last_built)));
     getter(f, "buildObjectTime", |_, _, l| producer(l), |_, _, _, _, row| {
         Ok(Value::Number(row.and_then(|r| r.building).map_or(0.0, |[_, total]| seconds(total))))
     });
@@ -128,7 +116,7 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
         entity_or_nil(lua, e, c, station)
     });
     getter(f, "rallyPoint", |_, _, l| rally_class(l), |lua, _, _, _, row| {
-        let p = row.and_then(|r| r.rally).map_or((0.0, 0.0, 0.0), super::pos_f64);
+        let p = row.and_then(|r| r.rally.or(r.default_rally)).map_or((0.0, 0.0, 0.0), super::pos_f64);
         Ok(Value::Table(vector(lua, p)?))
     });
     f.add_field_function_set("rallyPoint", |lua, this: AnyUserData, v: Value| {
@@ -171,9 +159,10 @@ impl UserData for BuildQueue {
             }
             Ok(t)
         });
-        // The engine's build timer counts down from the build time while a class is being built.
+        // The engine's build timer counts down from the build time while a class is being built,
+        // and keeps what a stopped build had left.
         f.add_field_method_get("timeRemaining", |_, q| {
-            Ok(q.row(|r| r.and_then(|r| r.building)).map_or(0.0, |[done, total]| seconds(total.saturating_sub(done))))
+            Ok(seconds(q.row(|r| r.map_or(0, |r| r.building.map_or(r.time_left, |[done, total]| total.saturating_sub(done))))))
         });
     }
 

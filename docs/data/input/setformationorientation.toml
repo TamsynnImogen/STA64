@@ -1,0 +1,6 @@
+file = "Input.map"
+entry = "setformationorientation"
+status = "no"
+note = "Turns the formation to the current view. STA64 has no key for it."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

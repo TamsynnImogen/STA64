@@ -99,7 +99,7 @@ type Shift = (EntityId, (Fixed, Fixed));
 /// A craft's gain in height.
 type Lift = (EntityId, Fixed);
 /// Extra room kept round a solid when steering, units.
-const MARGIN: i32 = 12;
+pub(crate) const MARGIN: i32 = 12;
 
 /// Ticks without progress (the stuck-order watch's) before a craft counts as standing when a push is
 /// shared by speed: 5 s.
@@ -143,6 +143,11 @@ pub(crate) struct Obstacle {
     circle: (Vec3, Fixed),
 }
 
+/// The asteroid fields and map barriers among `solids`.
+pub(crate) fn fields(solids: &[Obstacle]) -> impl Iterator<Item = &Solid> {
+    solids.iter().filter(|o| o.source.is_none()).map(|o| &o.solid)
+}
+
 /// A sphere's own circle, a box's bounding one.
 fn bounding_circle(solid: &Solid) -> (Vec3, Fixed) {
     match *solid {
@@ -164,7 +169,7 @@ impl Obstacle {
     /// Whether `p` (with `slack`) is within the circle's bounding box: a
     /// cheap test that keeps far-off obstacles out of squared distances,
     /// which overflow past about 46000 units.
-    fn near(&self, p: Vec3, slack: Fixed) -> bool {
+    pub(crate) fn near(&self, p: Vec3, slack: Fixed) -> bool {
         let (c, r) = self.circle;
         let reach = r + slack;
         (p.x - c.x).abs() <= reach && (p.z - c.z).abs() <= reach
@@ -288,6 +293,8 @@ impl Sim {
         let led: Vec<EntityId> = if self.groups.is_empty() { Vec::new() } else { self.units.iter().map(|u| u.id).filter(|&id| self.is_formation_follower_following(id)).collect() };
         let mut held = Vec::new();
         let mut blocked = Vec::new();
+        // The orders that end at the edge of the solid their goal lies in.
+        let mut ended = Vec::new();
         for (index, (u, &ur)) in self.units.iter_mut().zip(&radii).enumerate() {
             // A replacement result warping in steers round nothing (`crate::warp_in`).
             if !u.mobile() || (u.kind != EntityKind::Craft && !u.mobile_station) || self.warp_ins.contains(u.id) {
@@ -312,7 +319,8 @@ impl Sim {
             let passes = bars_goal().any(|o| o.near(real, ur + margin))
                 && on_way.binary_search_by_key(&id, |r| r.0).is_ok_and(|i| on_way[i].1 != real)
                 && bars_goal().all(|o| crate::boundary::contact::keeps_clear(real, &o.shape(), ur + clearance_margin()));
-            let mut t = if passes { real } else { out_of_solids(bars_goal(), real, ur) };
+            // Where that edge has no room for the craft: the nearest place that has (`clear_goal`).
+            let mut t = if passes { real } else { clear_goal::clear_goal_of(&self.nav.clear_goals, id, real).unwrap_or_else(|| out_of_solids(bars_goal(), real, ur)) };
             let p = u.pos;
             // A point on the way is near and the real target far: at the target's height the craft would be
             // back there within the short leg, and lose what separation lifted it over a parked craft.
@@ -349,6 +357,9 @@ impl Sim {
                 let (dx, dz) = ((t.x - p.x).abs(), (t.z - p.z).abs());
                 if dx <= reach && dz <= reach && (dx * dx + dz * dz).sqrt() <= reach {
                     u.target = None;
+                    if !planned {
+                        ended.push((id, real));
+                    }
                     continue;
                 }
                 u.target = Some(t);
@@ -597,6 +608,11 @@ impl Sim {
                 held.push((u.id, real));
             }
         }
+        for (id, goal) in ended {
+            if self.move_fell_short(id, goal) {
+                self.events.push(crate::SimEvent::OrderFellShort { id });
+            }
+        }
         for id in blocked {
             // Once per order, however long the craft waits (the stuck-order
             // watch ends the order if it never gets out).
@@ -674,8 +690,9 @@ impl Sim {
             .units
             .iter()
             // #1481: a craft in a wormhole's queue flies its spline; it neither pushes nor is pushed.
-            // Nor does a replacement result warping in, which has no collision avoidance (`crate::warp_in`).
-            .filter(|u| u.kind == EntityKind::Craft && !self.wormhole_transit.in_transit(u.id) && !self.warp_ins.contains(u.id))
+            // Nor does a replacement result warping in, which has no collision avoidance (`crate::warp_in`),
+            // nor the ships of a fusion as they close in.
+            .filter(|u| u.kind == EntityKind::Craft && !self.wormhole_transit.in_transit(u.id) && !self.specials.fusion_guides(u.id) && !self.warp_ins.contains(u.id))
             .map(|u| Body {
                 id: u.id,
                 pos: u.pos,
@@ -918,25 +935,23 @@ pub(crate) fn surface_gap(db: &sta_content::ContentDb, a: &crate::world::Entity,
 }
 
 /// Whether `u`, sent to the solid station `s` without a berth, is within `limit` of it ([`surface_gap`]) or as near as
-/// steering brings it ([`Sim::steer_around`] ends an order into a solid within the craft's deploy reach of the
-/// outline). The second half is STA64's own: without it a slow-turning craft, or one before a station whose outline
-/// is longer than its class radius, would wait for ever.
+/// steering and the flight models bring it ([`Sim::steer_around`] ends an order into a solid within the craft's reach
+/// at rest of the outline, [`crate::production::arrival_reach`]). The second half is STA64's own: without it a
+/// slow-turning craft, or one before a station whose outline is longer than its class radius, would wait for ever.
 pub(crate) fn has_reached_station(db: &sta_content::ContentDb, u: &crate::world::Entity, s: &crate::world::Entity, limit: Fixed) -> bool {
     surface_gap(db, u, s) <= limit || db.unit(u.def).zip(db.unit(s.def)).is_some_and(|(craft, station)| {
         let shape = collision_shape(db, s, station);
         let reach = three_quarters(craft.radius) + Fixed::from_int(MARGIN + 1)
-            + crate::production::deploy_reach(&u.stats, Model::for_content(db));
+            + crate::production::arrival_reach(&u.stats, Model::for_content(db), Fixed::ZERO);
         matches!(shape, Shape::Ellipse(_)) && push_from_shape(u.pos, reach, &shape) != (Fixed::ZERO, Fixed::ZERO)
     })
 }
 
-/// Whether a station other than `own` leaves a craft of `def` no room at `place`.
-pub(crate) fn station_covers(db: &sta_content::ContentDb, units: &crate::world::Entities, def: sta_core::ContentKey, place: Vec3, own: EntityId) -> bool {
-    let room = three_quarters(db.unit(def).map_or(Fixed::ZERO, |d| d.radius)) + Fixed::from_int(MARGIN);
-    units.iter().filter(|s| s.kind == EntityKind::Station && s.id != own).any(|s| {
-        db.unit(s.def).filter(|d| d.radius > Fixed::ZERO)
-            .is_some_and(|d| push_from_shape(place, room, &collision_shape(db, s, d)) != (Fixed::ZERO, Fixed::ZERO))
-    })
+/// Whether one of `solids` other than `node` leaves a craft of `def` no room at `place`.
+pub(crate) fn solid_covers(db: &sta_content::ContentDb, solids: &[Obstacle], def: sta_core::ContentKey, place: Vec3, node: EntityId) -> bool {
+    let room = db.unit(def).map_or(Fixed::from_int(MARGIN), goal_room);
+    solids.iter().filter(|o| o.source != Some(node) && o.near(place, room))
+        .any(|o| push_from_shape(place, room, &o.shape()) != (Fixed::ZERO, Fixed::ZERO))
 }
 
 /// Where [`Sim::steer_around`] takes a craft of body radius `body` sent to `place`: a margin beyond the edge of the
@@ -991,9 +1006,14 @@ fn is_solid(db: &sta_content::ContentDb, kind: EntityKind, d: &sta_content::Unit
     }
 }
 
+/// The body radius of a craft of `d`.
+pub(crate) fn body(d: &sta_content::UnitDef) -> Fixed {
+    three_quarters(d.radius)
+}
+
 /// The room a craft of `d` needs round its goal: [`Sim::steer_around`] moves a goal nearer to a solid away from it.
 pub(crate) fn goal_room(d: &sta_content::UnitDef) -> Fixed {
-    three_quarters(d.radius) + Fixed::from_int(MARGIN)
+    body(d) + Fixed::from_int(MARGIN)
 }
 
 /// The shape craft steer round for a unit of definition `d` at `pos`. `None`: they pass over it.
@@ -1187,6 +1207,7 @@ fn detours(p: Vec3, dir: (Fixed, Fixed), c: Vec3, ring: Fixed, y: Fixed, far: Fi
     [first, second].map(|(rx, rz)| Vec3 { x: c.x + rx * ring, y, z: c.z + rz * ring })
 }
 
+pub(crate) mod clear_goal;
 pub(crate) mod goal;
 pub(crate) mod moving;
 pub(crate) mod over_stations;

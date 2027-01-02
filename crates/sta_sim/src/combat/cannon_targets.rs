@@ -459,7 +459,7 @@ mod tests {
     /// Roots' fully-cloaked test reads false for the class that fires from its cloak.
     #[test]
     fn roots_fire_from_cloak_class_does_not_count_as_cloaked() {
-        let class = Some(crate::specials::ROOTS_FIRE_FROM_CLOAK_CLASS);
+        let class = Some(crate::specials::cloak_rules::ROOTS_FIRE_FROM_CLOAK_CLASS);
         for profile in HOOKS {
             let roots = profile == Profile::Fo4;
             for (cloaked, ordinary, exempt) in [(0, false, true), (1, true, true), (2, true, false)] {

@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "cfgSOUND_VOICE_SAMPLE"
+status = "partial"
+note = "The preview sound of a volume slider in the sound settings. STA64 plays it there; the original's use of this sample was not checked."
+ignored = ["A1"]
+verified = { A1 = "exe" }

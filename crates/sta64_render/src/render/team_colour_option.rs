@@ -1,7 +1,8 @@
-//! The player's "Team Colors" option of Fleet Operations 4 and Roots (`Settings::team_colors`): off by default, and off, no model shows
+//! The player's "Team Colors" option of the Fleet Operations games and Roots (`Settings::team_colors`): off by default, and off, no model shows
 //! a team or race colour.
 //!
-//! The rule and its grades (both games):
+//! The rule and its grades (Fleet Operations 3: the same code as in the other two, read from the executable and the hook, static; not
+//! seen on a frame):
 //!
 //! - **One switch for every model.** A `team*` face group takes the shared team colour (`render::shared_team_colour`)
 //!   only while the option is on; off, it is lit with the colours its own lighting material carries. Ships, stations,
@@ -12,8 +13,9 @@
 //!   (hook, static). The original picks it when the model is read; STA64 switches it at once with the option.
 //! - **What it leaves alone.** The radar, the strategic marks, the selection, sprites and beams, bars and lists read
 //!   the player's colour themselves (static).
-//! - **Which games.** Fleet Operations 4 (Evolution) and Roots, off by default in both (measured). Fleet Operations 4
-//!   hides the check box; STA64 shows it there too (docs/DIFFERENCES.md). The other games have no such option.
+//! - **Which games.** Fleet Operations 3, Fleet Operations 4 (Evolution) and Roots, off by default in all (measured in
+//!   the last two; Fleet Operations 3 read from the executable, static). Both Fleet Operations hide the check box; STA64
+//!   shows it there too (docs/DIFFERENCES.md). The other games have no such option.
 //!
 //! Client-only: the simulation keeps every player's colour, and mission scripts read and set it as before.
 
@@ -37,7 +39,7 @@ pub fn plain_texture_name(diffuse: &str) -> String {
 
 /// Whether the game of `profile` offers the option to the player.
 pub fn offered(profile: Profile) -> bool {
-    profile.is_fleet_ops4_family()
+    profile.has_fo_hook()
 }
 
 /// Whether models are drawn without team colours now. Without settings (a headless run) the default holds.

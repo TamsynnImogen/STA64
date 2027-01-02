@@ -107,7 +107,7 @@ fn the_kept_order_is_carried_out_when_the_engines_return() {
 #[test]
 fn a_warp_move_resumes_at_warp_by_itself() {
     let (mut sim, _, ship) = game(Profile::Sta2Classic);
-    run(&mut sim, vec![order(Order::MoveWarp { units: vec![ship], to: v(0, 7500), queue: false })], 4 * HZ);
+    run(&mut sim, vec![order(Order::MoveWarp { units: vec![ship], to: v(0, 7500), queue: false, mode: None })], 4 * HZ);
     assert_eq!(sim.approach_warp.phase(ship), Some(IN_WARP));
     run(&mut sim, vec![engines(ship, false)], 2 * HZ);
     let u = sim.unit(ship).unwrap();
@@ -181,7 +181,7 @@ fn a_snapshot_taken_mid_drift_reloads_to_the_same_flight() {
 #[test]
 fn a_craft_at_warp_drops_to_impulse_before_it_coasts() {
     let (mut sim, _, ship) = game(Profile::Sta2Classic);
-    run(&mut sim, vec![order(Order::MoveWarp { units: vec![ship], to: v(0, 7500), queue: false })], 4 * HZ);
+    run(&mut sim, vec![order(Order::MoveWarp { units: vec![ship], to: v(0, 7500), queue: false, mode: None })], 4 * HZ);
     let at_warp = sim.unit(ship).unwrap().clone();
     assert!(at_warp.speed > at_warp.stats.max_speed, "at warp: {:?}", at_warp.speed);
     sim.step(&[engines(ship, false)]);

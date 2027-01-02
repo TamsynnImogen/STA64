@@ -123,6 +123,11 @@ anywhere (Armada I); the host's base `Data/info.ini`, when its name looks like F
 `fo3`; name and folder hints that look like Fleet Operations 4; then stock
 Armada II when a `Data` layer exists; else `native`.
 
+For early 3.0 and 3.1 installations without either base INI, STA64 checks the
+release title in the host’s `FOreadme.txt` and the product title in
+`Data/Credits.txt` before applying generic name and layout hints. Both must
+identify Fleet Operations. Existing explicit and Roots-host rules take priority.
+
 The report says which step and file decided; see
 [checking your mod](../checking-your-mod/).
 

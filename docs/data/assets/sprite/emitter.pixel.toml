@@ -4,5 +4,6 @@ code = ["crates/a2fmt/src/spr.rs"]
 
 [support]
 status = "no"
-note = "The original stores it; no use was found."
+note = "The original stores it; nothing reads it (Armada II; in Armada I the readers were not searched)."
 ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

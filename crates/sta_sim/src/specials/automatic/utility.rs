@@ -1,19 +1,24 @@
 //! Native combat utility for the stock special weapon classes.
 
 use sta_content::{A1SpecialKind, A2Effect, A2Target, ContentDb, Profile, WeaponDef};
-use sta_content::stock_special::{Beam, FieldKind, StockSpecial};
-use sta_core::{ContentKey, Fixed, TICK_HZ, Vec3};
+use sta_content::stock_special::{Aura, Beam, FieldKind, StockSpecial};
+use sta_core::{Fixed, TICK_HZ, Vec3};
 
 use crate::combat::weapons::sphere_gap;
 use crate::command::{Subsystem, Target};
 use crate::relations::Diplomacy;
+use crate::specials::nodes::{self, Mounted};
 use crate::specials::rules::untargeted_special_asks_reach;
 use crate::specials::{a1, a2};
 use crate::view::{Relation, UnitFlags};
 use crate::world::{Entity, EntityKind};
 use crate::Sim;
 
-use super::rules::{POINT_DEFENCE_ALLIES, PointDefenceScore, free_ordnance_defence_always_on, point_defence_score, scores_damage_specials};
+use super::rules::{
+    Choice, HoldingBeamScore, POINT_DEFENCE_ALLIES, PointDefenceScore, a_targetless_remodulation_scores_its_caster,
+    enemy_special_asks_centre_reach, free_ordnance_defence_always_on, growing_field_power_weight, point_defence_score,
+    scores_damage_specials, the_weakest_ally_is_uncloaked_and_shielded,
+};
 
 pub(super) fn distance(a: Vec3, b: Vec3) -> Fixed {
     let squared = [(a.x, b.x), (a.y, b.y), (a.z, b.z)].into_iter()
@@ -42,16 +47,27 @@ fn attack_power(db: &ContentDb, unit: &Entity) -> Fixed {
     db.unit(unit.def).and_then(|def| def.attack_power).unwrap_or(Fixed::from_f64(0.5))
 }
 
+fn summed_power(db: &ContentDb, units: &[&Entity]) -> Fixed {
+    units.iter().fold(Fixed::ZERO, |sum, unit| sum + attack_power(db, unit))
+}
+
+/// The shield fraction, zero for a class without shields.
+fn shield_fraction(unit: &Entity) -> Fixed {
+    if unit.shields.max > Fixed::ZERO { shield_ratio(unit, false) } else { Fixed::ZERO }
+}
+
+/// Armada II family: whether the launcher's own class scores `effect`. Every other launcher first asks for its
+/// `range` ([`untargeted_special_asks_reach`], [`enemy_special_asks_centre_reach`]); these do not (read from the
+/// executable, static).
+fn scores_by_its_launcher(effect: A2Effect) -> bool {
+    matches!(effect, A2Effect::Regeneration(_) | A2Effect::SelfDestruct(_)
+        | A2Effect::Stock(StockSpecial::QuantumSingularity { .. } | StockSpecial::Aura { .. } | StockSpecial::Drones
+            | StockSpecial::ShareTechnology))
+}
+
 /// The growing-field cannon's location score: it needs at least this many assessed enemies (read from the
 /// executable, static).
 const GROWING_FIELD_MIN_ENEMIES: usize = 3;
-
-/// The growing-field cannon's score per point of the assessed enemies' summed `attackPower`: 0.1 in stock
-/// Armada II, Fleet Operations 3.x and 4.0 (read from the executables, static), 0.2 in Roots (read from the
-/// Roots executable, static).
-fn growing_field_power_weight(profile: Profile) -> Fixed {
-    if profile == Profile::Fo4 { Fixed::from_f64(0.2) } else { Fixed::from_f64(0.1) }
-}
 
 /// The hologram emitter needs at least this many assessed enemies (read from the executables, static; every
 /// Armada II family game).
@@ -87,6 +103,34 @@ const MIN_THREAT_PEAK: i32 = 1500;
 /// static; every Armada II family game).
 const THREAT_PEAK_DIVISOR: i32 = 2000;
 
+/// The ion storm's score at a craft needs at least this many assessed enemies (read from the executable, static;
+/// every Armada II family game).
+const ION_STORM_MIN_ENEMIES: usize = 3;
+
+/// The shield-sharing technology weapon's score at any target it can use (read from the executable, static; every
+/// Armada II family game).
+const SHARE_TECHNOLOGY_SCORE: f64 = 0.5;
+
+/// Below this shield fraction a craft lets its drones go whatever the target (read from the executable, static;
+/// every Armada II family game).
+const DRONES_WEAK_SHIELDS: f64 = 0.25;
+
+/// A ranged object affector is switched on only with at least this share of the special energy (read from the
+/// executable, static; every Armada II family game).
+const AFFECTOR_MIN_ENERGY: f64 = 0.3;
+/// The cloak enhancer's score per cloaked allied craft in its range that no enhancer reaches yet, at most 1 (read from
+/// the executable, static; every Armada II family game).
+const CLOAK_ENHANCER_PER_CRAFT: f64 = 0.3;
+/// The sensor scrambler has no score with the nearest enemy farther away than this (read from the executable, static;
+/// every Armada II family game).
+const SCRAMBLER_NEAREST_ENEMY: i32 = 850;
+
+/// A craft blows itself up only below this hull fraction and this crew fraction (read from the executable, static;
+/// every Armada II family game).
+const SELF_DESTRUCT_HULL: f64 = 0.05;
+/// See [`SELF_DESTRUCT_HULL`].
+const SELF_DESTRUCT_CREW: f64 = 0.1;
+
 /// Stands in for the float infinity of a score divided by zero (the original's x87 gives `+inf`, which
 /// beats every other score); finite so that the team multipliers cannot overflow it. A multiplied score is capped
 /// here again, so two unbounded ones stay equal, as two infinities do.
@@ -114,9 +158,6 @@ const HOLDING_BEAM_MIN_HULL: f64 = 0.01;
 /// Fleet Operations 4.0 and Roots: the boarding rate (`boardingSize` per `boardingInterval` second) is
 /// scaled by this before it is divided by the target's crew (read from the hook, static).
 const HOLDING_BEAM_BOARDING_SCALE: i32 = 20;
-/// Fleet Operations 4.0: a caster no computer player controls scores a boarding holding beam at this
-/// (read from the hook, static). Roots scores it 0 there.
-const HOLDING_BEAM_HUMAN_SCORE: f64 = 0.75;
 
 /// The craft's crew as `[now, max]`, `None` for a crewless class.
 fn crew(unit: &Entity) -> Option<[Fixed; 2]> {
@@ -137,6 +178,8 @@ fn crew_fraction(unit: &Entity) -> Fixed {
 /// - The hologram emitter: at least [`HOLOGRAM_MIN_ENEMIES`] enemies, then their summed `attackPower` times
 ///   [`HOLOGRAM_POWER_WEIGHT`], plus a random part ([`hologram_draw`]).
 /// - The micro drain: [`micro_drain_score`].
+///
+/// The transient rift scores zero in every game, so the computer never opens one (read from the executables, static).
 fn area_score(db: &ContentDb, combat: &Situation<'_>, effect: A2Effect, rng: &mut crate::Rng) -> Option<Fixed> {
     let shields = |units: &[&Entity]| units.iter().fold(Fixed::ZERO, |sum, unit| sum + shield_points(unit, false).0);
     let power = || combat.enemies.iter().fold(Fixed::ZERO, |sum, unit| sum + attack_power(db, unit));
@@ -249,7 +292,7 @@ impl<'a> Situation<'a> {
     /// lets through. [`Sim::enemy_picks`] leaves out derelicts as well.
     pub(super) fn enemy_candidates_where(&self, db: &ContentDb, keep: impl Fn(&Entity) -> bool) -> [Option<&'a Entity>; 3] {
         use std::cmp::Reverse;
-        let armada_one = db.profile() == Profile::Sta1Classic;
+        let armada_one = Choice::of(db.profile()) == Choice::Armada1;
         let enemies = self.enemies.iter().copied()
             .filter(|enemy| armada_one || distance(self.caster.pos, enemy.pos) <= self.scan)
             .filter(|enemy| keep(enemy));
@@ -269,13 +312,13 @@ impl<'a> Situation<'a> {
         [threat, shielded, closest]
     }
 
-    /// The ally with the lowest shield fraction, then the one with the most shield points. Roots takes
-    /// the first only among the allies that are not cloaked and have shields (read from the Roots
-    /// executable, static).
+    /// The ally with the lowest shield fraction ([`the_weakest_ally_is_uncloaked_and_shielded`]), then the one with
+    /// the most shield points.
     fn ally_candidates(&self, profile: Profile) -> [Option<&'a Entity>; 2] {
-        let armada_one = profile == Profile::Sta1Classic;
+        let armada_one = Choice::of(profile) == Choice::Armada1;
+        let picky = the_weakest_ally_is_uncloaked_and_shielded(profile);
         let weakest = self.allies.iter().copied()
-            .filter(|ally| profile != Profile::Fo4
+            .filter(|ally| !picky
                 || !ally.flags.contains(UnitFlags::CLOAKED) && ally.shields.max > Fixed::ZERO)
             .min_by_key(|ally| (shield_ratio(ally, armada_one), ally.id));
         let strongest = self.allies.iter().copied().max_by_key(|ally| {
@@ -332,6 +375,7 @@ impl Sim {
     /// Whether the automatic choice may score `weapon`, which needs no target ([`untargeted_special_asks_reach`]).
     fn untargeted_in_reach(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef) -> bool {
         !untargeted_special_asks_reach(db.profile())
+            || matches!(weapon.a2_special.map(|rule| rule.effect), Some(effect) if scores_by_its_launcher(effect))
             || nearest_in_reach(db, combat, weapon, self.unmarked_picks(db, combat)[2])
     }
 
@@ -340,9 +384,9 @@ impl Sim {
         (self.specials.energy_of(unit.id).unwrap_or(max), max)
     }
 
-    pub(super) fn automatic_a1_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, data: sta_content::A1SpecialDef) -> Option<(Fixed, Target)> {
+    pub(super) fn automatic_a1_utility(&self, db: &ContentDb, combat: &Situation<'_>, Mounted { def, mount, weapon }: Mounted<'_>, data: sta_content::A1SpecialDef) -> Option<(Fixed, Target)> {
         use A1SpecialKind::*;
-        let armada_one = db.profile() == Profile::Sta1Classic;
+        let armada_one = Choice::of(db.profile()) == Choice::Armada1;
         let enemy_count = || Fixed::from_int(combat.enemies_in(weapon.range).count() as i32);
         match data.kind {
             Mines if !self.untargeted_in_reach(db, combat, weapon) => None,
@@ -364,6 +408,7 @@ impl Sim {
                 combat.ally_support(weapon.range).filter(|target| {
                     a1::target_allowed(weapon, data.kind, target.kind == EntityKind::Craft, Relation::Ally)
                         && crate::combat::hit_roll::valid_target(db, weapon, target)
+                        && nodes::reaches(db, combat.caster, def, mount, weapon, target.pos, || true)
                         && target.hull[0] >= Fixed::from_int(100) && shield_ratio(target, armada_one) < data.shields_returned
                 }).map(|target| (data.shields_returned - shield_ratio(target, armada_one), Target::Entity(target.id))).max_by_key(|(score, target)| {
                     let Target::Entity(id) = target else { unreachable!() };
@@ -372,7 +417,7 @@ impl Sim {
             }
             // Armada II family: a temporal weapon with `AItargetLocation` has its own location score;
             // without the key the computer does not cast it (`temporal_location_utility`).
-            Stasis if db.profile().is_armada2() && weapon.base.targets.ai_location == Some(true) => {
+            Stasis if Choice::of(db.profile()) == Choice::Armada2 && weapon.base.targets.ai_location == Some(true) => {
                 self.temporal_location_utility(db, combat, weapon)
             }
             Reflector if self.recently_attacked_for_special(combat.caster) => {
@@ -383,13 +428,13 @@ impl Sim {
         }
     }
 
-    pub(super) fn automatic_a2_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, rule: sta_content::A2SpecialDef, dip: Diplomacy<'_>, rng: &mut crate::Rng) -> Option<(Fixed, Target)> {
-        let armada_one = db.profile() == Profile::Sta1Classic;
-        let armada_two = db.profile().is_armada2();
+    pub(super) fn automatic_a2_utility(&self, db: &ContentDb, combat: &Situation<'_>, Mounted { def, mount, weapon }: Mounted<'_>, rule: sta_content::A2SpecialDef, dip: Diplomacy<'_>, rng: &mut crate::Rng) -> Option<(Fixed, Target)> {
+        let armada_one = Choice::of(db.profile()) == Choice::Armada1;
+        let armada_two = Choice::of(db.profile()) == Choice::Armada2;
         let caster = combat.caster;
         let (energy, _) = self.special_energy(db, caster);
         if rule.target == A2Target::Immediate {
-            if !matches!(rule.effect, A2Effect::Regeneration(_)) && !self.untargeted_in_reach(db, combat, weapon) {
+            if !self.untargeted_in_reach(db, combat, weapon) {
                 return None;
             }
             return self.immediate_utility(db, combat, weapon, rule.effect, energy, rng).map(|score| (score, Target::None));
@@ -433,7 +478,10 @@ impl Sim {
         // the executable, static). Armada I (not measured) keeps STA64's lowest id.
         let mut best: Option<(Fixed, &Entity)> = None;
         for target in choices.into_iter().flatten()
+            .filter(|target| ally || scores_by_its_launcher(rule.effect) || !enemy_special_asks_centre_reach(db.profile())
+                || distance(caster.pos, target.pos) <= weapon.range)
             .filter(|target| a2::target_in_reach(db, weapon, rule, caster, target, dip, weapon.range)
+                && nodes::reaches(db, caster, def, mount, weapon, target.pos, || true)
                 && crate::combat::hit_roll::valid_target(db, weapon, target))
         {
             if let Some(score) = self.unit_utility(db, combat, weapon, rule, target, rng)
@@ -443,15 +491,14 @@ impl Sim {
                 best = Some((score, target));
             }
         }
-        // Armada II family: a point weapon without `AItargetLocation` is cast at the picked unit (read from
-        // the executable, static). INTERIM: the original's shot follows the unit; STA64 aims at the
-        // unit's position when it fires.
-        best.map(|(score, target)| (score, if rule.target == A2Target::Point { Target::Point(target.pos) } else { Target::Entity(target.id) }))
+        // Armada II family: a point weapon without `AItargetLocation` is cast at the picked unit too, and its shot
+        // follows the unit (read from the executable, static; `Sim::consume_automatic`).
+        best.map(|(score, target)| (score, Target::Entity(target.id)))
     }
 
     /// The score of casting `weapon` at the unit `target`, `None` where its effect has no such score.
     fn unit_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, rule: sta_content::A2SpecialDef, target: &Entity, rng: &mut crate::Rng) -> Option<Fixed> {
-        let armada_one = db.profile() == Profile::Sta1Classic;
+        let armada_one = Choice::of(db.profile()) == Choice::Armada1;
         let caster = combat.caster;
         let (energy, max_energy) = self.special_energy(db, caster);
         let score = match rule.effect {
@@ -479,6 +526,36 @@ impl Sim {
             A2Effect::Stock(StockSpecial::Beam { effect: Beam::TechAssimilation { .. }, .. }) if !armada_one => {
                 self.assimilable_weapon(db, caster, target)?;
                 intrinsic_value(db, target)
+            }
+            // Where nothing would be shared the original scores it too; its rule for that is another one
+            // (`Sim::shares_technology`).
+            A2Effect::Stock(StockSpecial::ShareTechnology) if !armada_one => {
+                self.shares_technology(db, caster.owner, target.id).then(|| Fixed::from_f64(SHARE_TECHNOLOGY_SCORE))?
+            }
+            // At a station always; at a craft amid enough enemies, by the target's and the enemies' summed
+            // `attackPower` over twice the allies', less a half, plus a draw from zero to a half.
+            A2Effect::Stock(StockSpecial::Field { kind: FieldKind::IonStorm, .. }) if !armada_one => {
+                if target.kind == EntityKind::Station {
+                    Fixed::ONE
+                } else if combat.enemies.len() < ION_STORM_MIN_ENEMIES {
+                    return None;
+                } else {
+                    let power = attack_power(db, target) + summed_power(db, &combat.enemies);
+                    let share = score_ratio(power, summed_power(db, &combat.allies) * Fixed::from_int(2))?;
+                    share - Fixed::from_f64(0.5) + score_draw(rng, 2)
+                }
+            }
+            // The enemies' summed `attackPower` over the allies', times the target's shield fraction, at most 1.
+            A2Effect::Stock(StockSpecial::Drones) if !armada_one => {
+                if db.unit(target.def).is_some_and(|def| def.stats.is_hero == Some(true)) {
+                    return None;
+                }
+                if shield_fraction(caster) < Fixed::from_f64(DRONES_WEAK_SHIELDS) {
+                    Fixed::ONE
+                } else {
+                    let share = score_ratio(summed_power(db, &combat.enemies), summed_power(db, &combat.allies))?;
+                    (share * shield_fraction(target)).min(Fixed::ONE)
+                }
             }
             A2Effect::HoldingBeam { interval, party, .. } if !armada_one => {
                 self.holding_beam_utility(db, weapon, caster, target, (energy, max_energy), interval, party)?
@@ -510,27 +587,48 @@ impl Sim {
         Some(score)
     }
 
-    /// Armada II family: the first weapon of `target`'s, in mount order and then its taken ones, that has
-    /// an `assimilatable` technology and that `caster` holds neither mounted nor taken, while `caster`
-    /// carries fewer extra weapons than its class allows (read from the executables, static).
-    /// INTERIM: the original also asks that the weapon's technology be available to the target's
-    /// player; STA64 counts every mounted weapon as available.
-    fn assimilable_weapon(&self, db: &ContentDb, caster: &Entity, target: &Entity) -> Option<ContentKey> {
-        let own = db.unit(caster.def)?;
-        if self.specials.assimilated(caster.id).count() >= a2::stock::extra_weapon_cap(own) {
+    /// Armada II family: the score of switching a ranged object affector on (read from the executable, static; no
+    /// hook changes it). It asks for [`AFFECTOR_MIN_ENERGY`], then:
+    /// - The cloak enhancer: with an enemy about, [`CLOAK_ENHANCER_PER_CRAFT`] for each cloaked allied craft in its
+    ///   range, itself counted, that no enhancer reaches; none once one is reached.
+    /// - The weapon enhancer and the sensor scrambler: with an ally about, twice the enemies' summed `attackPower`
+    ///   over the allies', at most 1; the scrambler with an enemy within [`SCRAMBLER_NEAREST_ENEMY`].
+    fn affector_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, aura: Aura) -> Option<Fixed> {
+        let (energy, max) = self.special_energy(db, combat.caster);
+        if max <= Fixed::ZERO || energy / max < Fixed::from_f64(AFFECTOR_MIN_ENERGY) {
             return None;
         }
-        let held = |key: ContentKey| own.hardpoints.iter().any(|mount| mount.weapon.key == key)
-            || self.specials.assimilated(caster.id).any(|taken| taken == key);
-        let def = db.unit(target.def)?;
-        def.hardpoints.iter().map(|mount| mount.weapon.key).chain(self.specials.assimilated(target.id))
-            .find(|&key| db.weapon(key).is_some_and(|weapon| weapon.assimilatable.is_some()) && !held(key))
+        let by_power = || score_ratio(summed_power(db, &combat.enemies) * Fixed::from_int(2), summed_power(db, &combat.allies))
+            .map(|score| score.min(Fixed::ONE));
+        match aura {
+            Aura::Cloak => {
+                if combat.enemies.is_empty() {
+                    return None;
+                }
+                let at = combat.caster.pos;
+                let dip = self.diplomacy();
+                let mut cloaked = 0;
+                for craft in std::iter::once(combat.caster).chain(combat.allies.iter().copied()).filter(|craft| {
+                    craft.flags.contains(UnitFlags::CLOAKED)
+                        && (craft.pos.x - at.x).abs() <= weapon.range && (craft.pos.z - at.z).abs() <= weapon.range
+                }) {
+                    if self.specials.enhanced_by_cloak_aura(db, &self.units, self.clock, dip, craft) {
+                        return None;
+                    }
+                    cloaked += 1;
+                }
+                Some((Fixed::from_f64(CLOAK_ENHANCER_PER_CRAFT) * Fixed::from_int(cloaked)).min(Fixed::ONE))
+            }
+            Aura::Weapons { .. } if !combat.allies.is_empty() => by_power(),
+            Aura::Sensors { .. } if !combat.allies.is_empty() => {
+                let nearest = self.unmarked_picks(db, combat)[2]?;
+                (sphere_gap(db, combat.caster, nearest) <= Fixed::from_int(SCRAMBLER_NEAREST_ENEMY)).then(by_power)?
+            }
+            _ => None,
+        }
     }
 
-    /// The holding beam's score of `target`. Stock Armada II and Fleet Operations 3.x weigh the target's
-    /// shields, crew and `intrinsicValue` (read from the executables, static); Fleet Operations 4.0 and
-    /// Roots replace the score with one of the boarding party against the target's crew (read from the
-    /// hook, static).
+    /// The holding beam's score of `target` ([`HoldingBeamScore`]).
     #[allow(clippy::too_many_arguments)]
     fn holding_beam_utility(
         &self, db: &ContentDb, weapon: &WeaponDef, caster: &Entity, target: &Entity, (energy, max_energy): (Fixed, Fixed),
@@ -542,7 +640,7 @@ impl Sim {
         let energy_fraction = if max_energy > Fixed::ZERO { energy / max_energy } else { Fixed::ZERO };
         let min_energy = Fixed::from_f64(HOLDING_BEAM_MIN_ENERGY);
         let red = crate::combat::boarding::crew_red_status(db, self.unit_race(caster.id).unwrap_or(""));
-        if !db.profile().is_fleet_ops4_family() {
+        let HoldingBeamScore::PartyAgainstCrew { for_a_human } = HoldingBeamScore::of(db.profile()) else {
             if energy_fraction < min_energy {
                 return None;
             }
@@ -552,7 +650,7 @@ impl Sim {
             }
             let crew_term = Fixed::from_f64(HOLDING_BEAM_CREW_OFFSET) - crew_fraction(target);
             return Some(shield_ratio(target, false) * crew_term * intrinsic_value(db, target));
-        }
+        };
         if weapon.energy_cost != Fixed::ZERO && energy_fraction <= min_energy {
             return None;
         }
@@ -573,9 +671,7 @@ impl Sim {
             return None;
         }
         if !self.computer_seat(caster.owner) {
-            // Roots stores the low byte of a team test's register instead of the constant: zero for the
-            // first four seats, a tiny positive value after them. STA64 takes zero (no cast) for every seat.
-            return (db.profile() == Profile::FleetOps4).then(|| Fixed::from_f64(HOLDING_BEAM_HUMAN_SCORE));
+            return for_a_human;
         }
         let rate = party * Fixed::from_int(TICK_HZ as i32 * HOLDING_BEAM_BOARDING_SCALE);
         let per_crew = Fixed::from_int(i32::try_from(interval.max(1)).unwrap_or(i32::MAX)) * target_crew;
@@ -639,7 +735,7 @@ impl Sim {
     }
 
     fn immediate_utility(&self, db: &ContentDb, combat: &Situation<'_>, weapon: &WeaponDef, effect: A2Effect, energy: Fixed, rng: &mut crate::Rng) -> Option<Fixed> {
-        let armada_one = db.profile() == Profile::Sta1Classic;
+        let armada_one = Choice::of(db.profile()) == Choice::Armada1;
         let n = Fixed::from_int(combat.enemies.len() as i32);
         let enemy_power = || combat.enemies.iter().fold(Fixed::ZERO, |score, unit| score + attack_power(db, unit));
         let allied_power = || combat.allies.iter().fold(Fixed::ZERO, |score, unit| score + attack_power(db, unit));
@@ -649,10 +745,28 @@ impl Sim {
                 && shield_ratio(combat.caster, armada_one) <= Fixed::from_f64(0.5) => Fixed::ONE,
             A2Effect::MicroDrain { .. } => micro_drain_score(combat),
             A2Effect::Stock(StockSpecial::HoloEmitter) if !armada_one => area_score(db, combat, effect, rng)?,
-            // Roots: a shield remodulation that needs no target scores the caster itself, as the
-            // targeted one scores its target (read from the Roots executable, static). The other games
-            // would score a missing unit; STA64 never casts it there.
-            A2Effect::Remodulate if db.profile() == Profile::Fo4
+            A2Effect::Stock(StockSpecial::Aura { effect, .. }) if !armada_one => self.affector_utility(db, combat, weapon, effect)?,
+            // Outnumbered, with an enemy to pick: a quarter of the enemies' summed `attackPower` over the allies',
+            // plus a draw from zero to a quarter, at most 1 (read from the executable, static).
+            A2Effect::Stock(StockSpecial::QuantumSingularity { .. }) if !armada_one
+                && combat.enemies.len() > combat.allies.len() && self.unmarked_picks(db, combat)[2].is_some() =>
+            {
+                let share = score_ratio(enemy_power(), allied_power())?;
+                (share / Fixed::from_int(4) + score_draw(rng, 4)).min(Fixed::ONE)
+            }
+            // A wreck in all but name, outnumbered: a quarter of the enemies over the allies and itself (read from
+            // the executable, static).
+            A2Effect::SelfDestruct(_) if !armada_one
+                && hull_ratio(combat.caster) < Fixed::from_f64(SELF_DESTRUCT_HULL)
+                && crew_fraction(combat.caster) < Fixed::from_f64(SELF_DESTRUCT_CREW)
+                && combat.allies.len() < combat.enemies.len()
+                && db.unit(combat.caster.def).is_some_and(|def| def.stats.is_hero != Some(true))
+                && (self.is_derelict(combat.caster.id) == Some(true)
+                    || self.subsystem_state(combat.caster.id, Subsystem::Engines).is_some_and(|(on, _)| !on)) =>
+            {
+                n / Fixed::from_int(4) / Fixed::from_int(combat.allies.len() as i32 + 1)
+            }
+            A2Effect::Remodulate if a_targetless_remodulation_scores_its_caster(db.profile())
                 && shield_ratio(combat.caster, false) <= Fixed::from_f64(0.5)
                 && self.recently_attacked_for_special(combat.caster) => intrinsic_value(db, combat.caster),
             A2Effect::DeathChant { .. } if !armada_one && combat.allies.len() >= 4
@@ -689,7 +803,7 @@ impl Sim {
                 let system = if effect == A2Effect::Myotron { Subsystem::Weapons } else { Subsystem::Sensors };
                 let mut total = Fixed::ZERO;
                 let mut matches = Fixed::ZERO;
-                for (rank, target) in self.enemy_picks(db, combat, |_| true).into_iter().enumerate() {
+                for (rank, target) in self.unmarked_picks(db, combat).into_iter().enumerate() {
                     let Some(target) = target else { continue };
                     let working = self.subsystem_state(target.id, system).is_some_and(|(on, _)| on)
                         && !self.subsystems.get(target.id).is_some_and(|row| row.derelict);
@@ -699,6 +813,9 @@ impl Sim {
                     if working == (rank == 0) {
                         matches = matches + Fixed::ONE;
                     }
+                }
+                if total == Fixed::ZERO {
+                    return None;
                 }
                 matches / total * n / Fixed::from_int(5)
             }

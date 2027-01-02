@@ -1,6 +1,6 @@
 //! Move-goal displacement off stopped objects (Armada II family, `avoidanceClass`).
 //!
-//! Every tick, before routing, a craft on a plain move whose goal lies strictly inside a
+//! Every tick, before routing, a craft on a move at impulse or warp whose goal lies strictly inside a
 //! stopped craft, station or planet near it has its goal turned toward the edge of that
 //! obstacle, keeping the distance it has to travel. The new goal replaces the order's goal,
 //! so the rule works again from it on the next tick and the goal leaves the obstacle over a
@@ -26,10 +26,11 @@
 //! STA64 choices: the first obstacle is the lowest id (the engine's order is its range
 //! tree's); a goal exactly at the obstacle's centre is left as it is (undefined in the
 //! original). A goal on the line through the mover and the obstacle's centre comes out
-//! unchanged by the formula, as in the original. A "plain move" is a craft with a target
+//! unchanged by the formula, as in the original. Such a move is a craft with a target
 //! and none of the jobs that aim it themselves (attack, scripted order, mining, mining a
 //! ship, trade, docking, colonizing, repair, construction, wormhole transit): the original
-//! applies the rule to its move and idle command only.
+//! applies the rule to its move and idle command only. A warp move counts as a move here; whether it
+//! does in the original was not read.
 //!
 //! Formation followers (ADR 0011 G5) take the original's follow branch instead, on the slot
 //! point they steer at ([`follower_slot`]; read from the executable, static, the
@@ -44,11 +45,12 @@
 //! **A taken goal** ([`Sim::rest_at_taken_goals`]; STA64's own, not measured): moving the goal
 //! does not always free it. One exactly at the obstacle's centre stays there, and in a crowd it is
 //! moved off one craft into the next. The mover then pressed against the parked craft at full power
-//! until the stuck-order watch ended its order. So a craft on a plain move whose goal a parked craft
+//! until the stuck-order watch ended its order. So a craft on a move order whose goal a parked craft
 //! stands on (its own group's too) has arrived when it touches that craft, or another parked one
 //! within [`TAKEN_REACH`] of its own radii of the goal, and has made no real headway for
 //! [`TAKEN_WAIT`]. Touching is measured as craft are held apart: by the full radii, in 3-D. The wait
-//! lets a group's craft reach places that overlap a little. Not for a formation follower: its group
+//! lets a group's craft reach places that overlap a little. Where the goal lies between solids without
+//! room for the craft, the place it is taken to instead counts as the goal ([`super::clear_goal`]). Not for a formation follower: its group
 //! would send it on again the next tick, and the watch would start over each time. Once its leader has
 //! arrived the watch takes a follower steering at its place out of the group, and then the rule holds
 //! for it too; one on a way of its own (G6) keeps its order until the watch ends it.
@@ -153,12 +155,28 @@ impl Sim {
         u.target.is_some() && !self.has_own_job(u.id)
     }
 
+    /// As [`Sim::on_plain_move`], on a warp move as well: whether the rules for a goal without room or a taken one
+    /// hold for `u`. That they hold at warp is STA64's own (else the craft pushes until the watch ends its order).
+    pub(crate) fn on_plain_or_warp_move(&self, u: &crate::world::Entity) -> bool {
+        u.target.is_some() && !self.has_own_job_beyond_a_move(u.id)
+    }
+
     /// Whether `id` is on a job that aims it itself (attack, scripted order, mining, a
     /// freighter's approach to mine a ship, trade, docking, colonizing, repair, construction,
-    /// wormhole transit) rather than on a plain move or idle.
+    /// wormhole transit, a fighter's circles round its carrier) rather than on a plain move or idle.
     pub(crate) fn has_own_job(&self, id: EntityId) -> bool {
-        self.scripted.job(id).is_some()
-            || self.weapons.attack_of(id).is_some()
+        self.scripted.job(id).is_some() || self.has_job_beside_orders(id)
+    }
+
+    /// As [`Sim::has_own_job`], but a warp move counts as a move: its craft flies to a point like one on a
+    /// plain move.
+    pub(crate) fn has_own_job_beyond_a_move(&self, id: EntityId) -> bool {
+        self.scripted.job(id).is_some_and(|job| !matches!(job, crate::orders::Job::Warp)) || self.has_job_beside_orders(id)
+    }
+
+    /// The jobs of [`Sim::has_own_job`] that are no scripted order.
+    fn has_job_beside_orders(&self, id: EntityId) -> bool {
+        self.weapons.attack_of(id).is_some()
             || self.production.is_deploying(id)
             || self.production.is_welding(id)
             || self.economy.is_mining(id)
@@ -169,7 +187,9 @@ impl Sim {
             // From the order on, not only on the guided last leg: the yard must not push its own dock away.
             || self.repairs.yard_of(id).is_some() && self.content.as_deref().is_some_and(|db| crate::repair::rules::YardRules::of(db.profile()).goal_stays_put)
             || self.repairs.guided(id)
+            || self.specials.fusion_guides(id)
             || self.wormhole_transit.in_transit(id)
+            || self.circled_carrier(id).is_some()
     }
 
     /// Whether a formation leader is on the original's stop command for the follow branch:
@@ -217,7 +237,7 @@ impl Sim {
         (!obstacles.is_empty()).then_some((db, obstacles))
     }
 
-    /// End the plain moves of craft that are as near as they get to a goal a parked craft stands on
+    /// End the moves, at impulse or warp, of craft that are as near as they get to a goal a parked craft stands on
     /// (module notes). Armada II family only.
     pub(crate) fn rest_at_taken_goals(&mut self) {
         let Some(db) = self.goal_rule_content() else { return };
@@ -251,17 +271,19 @@ impl Sim {
                 if self.watchdog.idle(u.id, goal, self.clock) < TAKEN_WAIT || radius <= Fixed::ZERO {
                     return false;
                 }
+                // Where the goal has no room for the craft, it and the craft before it go to a place that has.
+                let goal = super::clear_goal::clear_goal_of(&self.nav.clear_goals, u.id, goal).unwrap_or(goal);
                 // A tenth over the radii: craft held apart rest a little off each other.
                 let touches = |&(at, r): &(Vec3, Fixed)| within(u.pos, at, (radius + r) * Fixed::from_int(11) / Fixed::from_int(10));
                 let on_goal = |&(at, r): &(Vec3, Fixed)| within(goal, at, radius + r);
                 let near = within(u.pos, goal, radius * Fixed::from_int(TAKEN_REACH));
                 parked.iter().any(|p| on_goal(p) && (near || touches(p)))
                     && parked.iter().any(touches)
-                    && self.on_plain_move(u)
+                    && self.on_plain_or_warp_move(u)
                     && self.movement.course(u.id).is_none_or(|c| c.waypoints.is_empty())
                     // The group sends a follower on again (module notes).
                     && self.groups.of_entity(u.id).is_none_or(|g| g.leader == u.id || g.mode != crate::command::MoveMode::Formation)
-                    && !crate::wormholes::enters_gate_at(&gates, goal, u.owner)
+                    && !self.bound_for_gate(&gates, u, goal)
             })
             .map(|u| u.id)
             .collect();
@@ -282,7 +304,7 @@ impl Sim {
         let gates = self.paired_gates();
         let mut moved = Vec::new();
         for u in self.units.iter() {
-            if u.kind != EntityKind::Craft || u.mobile_station || dying(u) || !self.on_plain_move(u) {
+            if u.kind != EntityKind::Craft || u.mobile_station || dying(u) || !self.on_plain_or_warp_move(u) {
                 continue;
             }
             let Some(d) = db.unit(u.def) else { continue };
@@ -291,7 +313,7 @@ impl Sim {
             }
             let Some(goal) = u.target else { continue };
             // Pushed off its gate a craft would stop beside it.
-            if crate::wormholes::enters_gate_at(&gates, goal, u.owner) {
+            if self.bound_for_gate(&gates, u, goal) {
                 continue;
             }
             let group = self.groups.of_entity(u.id);
@@ -319,6 +341,17 @@ impl Sim {
             self.watchdog.goal_displaced(id, from, to);
         }
     }
+}
+
+/// Whether an obstacle that is none of `except` stands so near `at` that a craft of `radius` has no room there.
+pub(crate) fn stands_on(obstacles: &[GoalObstacle], at: Vec3, radius: Fixed, except: impl Fn(EntityId) -> bool) -> bool {
+    obstacles.iter().any(|o| {
+        let reach = radius + o.radius;
+        !except(o.id)
+            && (at.x - o.at.x).abs() < reach
+            && (at.z - o.at.z).abs() < reach
+            && length(at.x - o.at.x, Fixed::ZERO, at.z - o.at.z) < reach
+    })
 }
 
 /// The follow branch for a formation follower `u` of `group` whose slot point is `slot`

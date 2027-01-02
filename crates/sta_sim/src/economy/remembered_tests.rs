@@ -248,23 +248,24 @@ fn a_right_click_on_an_own_finished_station_that_takes_the_cargo_is_the_mine_ord
     assert_eq!(crate::context::context_order(Some(&db), &sim.view(), HUMAN, &[f], station), None);
 }
 
-/// Step until `f` unloads (the station) or goes idle (`None`), at most `steps`.
+/// Step until `f` unloads (the station) or waits without a node (`None`), at most `steps`.
 fn outcome(sim: &mut Sim, f: EntityId, steps: u32) -> Option<EntityId> {
     for _ in 0..steps {
         sim.step(&[]);
-        match sim.economy.miners.get(f).map(|m| m.phase) {
-            Some(Phase::Unloading) => return sim.economy.docks.get(f).map(|t| t.station),
-            Some(Phase::Idle) | None => return None,
+        match sim.economy.miners.get(f).map(|m| (m.phase, m.node)) {
+            Some((Phase::Unloading, _)) => return sim.economy.docks.get(f).map(|t| t.station),
+            Some((Phase::ToNode, node)) if node == EntityId::NONE => return None,
+            None => return None,
             _ => {}
         }
     }
-    panic!("neither docked nor idle");
+    panic!("neither docked nor waiting");
 }
 
 #[test]
 fn roots_after_an_invalid_station_decides_again_every_step() {
-    // No node: the nearest station is sought for one step only, then the freighter stops with
-    // its full load (the engine forgets the station and its next step picks a node or stops).
+    // No node: the nearest station is sought for one step only, then the freighter waits with
+    // its full load (the engine forgets the station and its next step picks a node or waits).
     let (mut sim, f, _, far) = two_stations(Profile::Fo4, HUMAN, -1);
     mine(&mut sim, HUMAN, f, far);
     hand_over(&mut sim, far);
@@ -312,5 +313,40 @@ fn a_paused_station_does_not_unload() {
         assert_eq!(sim.economy.cargo(f), load, "{profile:?}");
         run(&mut sim);
         assert_ne!(sim.economy.cargo(f), load, "{profile:?}: goes on afterwards");
+    }
+}
+
+/// A station that becomes a derelict or is decommissioned while a freighter flies to it sends that one to the other.
+#[test]
+fn a_station_closed_to_freight_is_passed_over() {
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        for recycled in [false, true] {
+            let (mut sim, f, near, far) = two_stations(profile, HUMAN, -1);
+            let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(1900, 0));
+            mine(&mut sim, HUMAN, f, moon);
+            sim.step(&[]);
+            assert_eq!(sim.economy.docks.get(f).map(|t| t.station), Some(near), "{profile:?}");
+            if recycled {
+                assert!(sim.apply_decommission(HUMAN, &[near], None), "{profile:?}");
+            } else {
+                sim.subsystems.edit(near, |r| r.derelict = true);
+            }
+            sim.step(&[]);
+            assert!(sim.units.contains(near), "{profile:?}");
+            assert_eq!(sim.economy.docks.get(f).map(|t| t.station), Some(far), "{profile:?}, recycled {recycled}");
+        }
+    }
+}
+
+#[test]
+fn a_station_that_becomes_a_derelict_stops_unloading() {
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        let (mut sim, f, near, far) = two_stations(profile, HUMAN, -1);
+        let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(1900, 0));
+        mine(&mut sim, HUMAN, f, moon);
+        assert_eq!(unloads_at(&mut sim, f, 20_000), Some(near), "{profile:?}");
+        sim.subsystems.edit(near, |r| r.derelict = true);
+        sim.step(&[]);
+        assert_eq!(sim.economy.docks.get(f).map(|t| t.station), Some(far), "{profile:?}");
     }
 }

@@ -417,6 +417,44 @@ fn attached_yards_reserve_slots_keep_queues_and_follow_the_root_across_saves() {
     }
 }
 
+/// Fleet Operations hooks: a pod whose class outlives its station stays with the old owner when the station changes
+/// hands, and is no longer one of its pods. Other pods go with the station.
+#[test]
+fn a_pod_that_outlives_its_station_stays_with_the_old_owner() {
+    use sta_sim::command::Edit;
+    for outlives in [false, true] {
+        let mut lab = UnitDef::new("lab", "research");
+        lab.hull = n(100);
+        lab.build.list.push(sta_content::DefRef::new("probe"));
+        lab.research_slots = vec![ResearchSlot {
+            node: "dock".into(), reserved_for: None,
+            pose: Some(RepairAttachment { origin: at(50, 0, 0), axes: [at(1, 0, 0), at(0, 1, 0), at(0, 0, 1)] }),
+        }];
+        let mut probe = UnitDef::new("probe", "pod");
+        probe.hull = n(20);
+        probe.build.ticks = 2;
+        probe.fleet_policy.keep_research = outlives;
+        let db = Arc::new(ContentDb::builder().profile(Profile::Fo4).features(Profile::Fo4.features()).unit(lab).unit(probe).build().unwrap());
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 17, map: Arc::new(MapDef::empty()), content: db.clone(),
+            players: [0, 1].map(|id| PlayerSetup {
+                id: PlayerId(id), team: TeamId(id), race: "synthetic".into(), control: Control::Human,
+            }).to_vec(), options: GameOptions::default(),
+        });
+        let root = sim.spawn_def(key(&sim, "lab"), PlayerId(0), at(500, 0, 500), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        assert!(build(&mut sim, root, "probe", 1));
+        for _ in 0..12 { sim.step(&[]); }
+        let pods = sim.view().producer(root).unwrap().pods.clone();
+        assert_eq!(pods.len(), 1);
+        sim.step(&[Command { player: PlayerId::SCRIPT, seq: 2, kind: CommandKind::Edit(Edit::Team(root, PlayerId(1))) }]);
+        assert_eq!(sim.unit(root).unwrap().owner, PlayerId(1));
+        assert_eq!(sim.unit(pods[0]).unwrap().owner, PlayerId(u8::from(!outlives)));
+        assert_eq!(sim.view().producer(root).map_or(0, |row| row.pods.len()), usize::from(!outlives));
+        let loaded = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+        assert_eq!(sim.digest(), loaded.digest());
+    }
+}
+
 /// A mounted alias must run the normal research lifecycle, including the
 /// one-use hardpoint and deterministic restoration of a pending job.
 #[test]
@@ -520,7 +558,7 @@ fn assembled_hybrid_testbed_can_move_a_constructor_and_complete_research() {
     let tree = db.tech_tree().unwrap();
     let has_base = sta_content::Owned::new("terran").with("tb_t_starbase", 1);
     assert!(tree.availability_for_builder(&db, "tb_t_research", "tb_t_constructor", &has_base, false).is_available());
-    assert!(tree.allows_ai_build(&db, "tb_relay", "tb_t_research", &has_base.with("tb_t_research", 1), Some("terran")));
+    assert!(tree.allows_ai_build(&db, "tb_relay", "tb_t_research", &has_base.with("tb_t_research", 1), true));
     let mut map = MapDef::empty();
     map.bounds = (at(-4000, -500, -4000), at(4000, 500, 4000));
     let owner = PlayerId(0);

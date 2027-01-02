@@ -1311,6 +1311,7 @@ mod tests {
         struct Scripted(Next, Arc<WorldView>);
 
         impl WorldSource for Scripted {
+            sta_sim::stateless_source!();
             fn step(&mut self, _: &[sta_sim::command::Command]) -> TickOutput {
                 let out = self.0.lock().unwrap().take().expect("a tick is only taken when one is queued");
                 self.1 = out.view.clone();

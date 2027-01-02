@@ -184,6 +184,7 @@ mod tests {
 
     struct Fixed1(Arc<WorldView>);
     impl sta_sim::WorldSource for Fixed1 {
+        sta_sim::stateless_source!();
         fn view(&self) -> Arc<WorldView> {
             self.0.clone()
         }

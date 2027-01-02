@@ -1,0 +1,5 @@
+file = ".aip"
+entry = "min_resource_force"
+status = "partial"
+note = "Armada II family: fewest ships a resource goal needs (sta_ai skirmish/goals.rs). STA64 also takes it as the number of freighters to keep where a plan has no build list, which the engines do not (interim). Armada I: taken as that number in a mission and as the guard of mining sites; not compared."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

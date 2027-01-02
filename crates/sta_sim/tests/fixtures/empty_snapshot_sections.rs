@@ -96,11 +96,21 @@ pub const DEV_APPENDED: &[u8] = &[
     0, // the craft whose weapons went down (`overrideSubSystem`)
     0, 0, // the orders `replacementMaintainOrders` hands on and the ends of queued moves
     0, // the open spots damaged craft without a yard fly to
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // what the next tick takes up (twelve empty lists)
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // what the next tick takes up (fifteen empty lists)
     0, // the teams of effect objects that are gone
     0, // the running shield charges
     0, // the points of group moves' files on each craft's way
     0, // the craft flying over stations
+    0, // the computer seats' levels
+    0, // the escorts through a gate before their ward or carrier
+    0, 0, 0, // the match options that are not at their default
+    0, 0, // the death shockwaves and the units' last attackers
+    0, 0, 0, // what scripts read of builds and trade visits that are over
+    0, // the race each planet last lived under
+    0, // the campaign level's factors on damage
+    0, // the banks of cannons that bank shots
+    0, // the bio pulses under way
+    0, 0, 0, 0, 0, // script-written fields, goods keys and kept rally points
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

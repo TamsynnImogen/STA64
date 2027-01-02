@@ -362,7 +362,7 @@ fn plain_move_without_frm_files_and_multi_craft_move_warp_spread_into_groups() {
     let mut sim_w = sim_with(db);
     let wa = spawn(&mut sim_w, "fx_cruiser", 0, v(-100, 0), ahead);
     let wb = spawn(&mut sim_w, "fx_cruiser", 0, v(100, 0), ahead);
-    sim_w.step(&[order(0, Order::MoveWarp { units: vec![wa, wb], to: v(0, 4000), queue: false })]);
+    sim_w.step(&[order(0, Order::MoveWarp { units: vec![wa, wb], to: v(0, 4000), queue: false, mode: None })]);
     let gw = sim_w.group_of(wa).expect("MoveWarp creates a group");
     assert_eq!(gw.members.len(), 2);
     assert_ne!(

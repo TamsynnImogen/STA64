@@ -49,7 +49,7 @@ fn triggers(profile: Profile, w: &WeaponDef) -> bool {
 
 /// Does the ordnance of `w` do something STA64 knows when it hits? Another one would only count as an attack.
 pub(super) fn ordnance_acts(w: &WeaponDef) -> bool {
-    w.damage > Fixed::ZERO || w.uni_ordnance.is_some() || w.fleet_cloak_reveal > 0 || w.ordnance_effect.is_some()
+    w.damage > Fixed::ZERO || w.uni_ordnance.is_some() || w.ordnance_effect.is_some()
 }
 
 /// Is there anything to a shot of `w`? One that gains energy goes off for that alone.
@@ -229,3 +229,7 @@ impl Weapons {
 #[cfg(test)]
 #[path = "effect_objects_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "cloak_detector_tests.rs"]
+mod cloak_detector_tests;

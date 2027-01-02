@@ -7,5 +7,5 @@ purpose = "Model hardpoint where units dock for repair; repair strips timed non-
 
 [support]
 status = "yes"
-note = "Shipyard hardpoint ships dock at for repair; inherited from the parent class. Armada I reads it too."
+note = "Shipyard hardpoint ships dock at for repair; inherited from the parent class. Armada I reads it too. A model without the node: ships are repaired 1.5 times the yard's class radius ahead of it, in Armada I with the waiting line beginning `dockingBuffer` behind that point (executable, static)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

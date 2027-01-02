@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "MIN_TACT_ZOOM"
+status = "no"
+note = "Nearest zoom of the tactical view. STA64 uses a limit of its own."
+ignored = ["A1", "A2", "FO3", "FO4"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "exe" }

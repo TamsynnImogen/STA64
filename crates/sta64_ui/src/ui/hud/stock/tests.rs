@@ -284,8 +284,36 @@ fn armada1_separate_panels_draw_three_readouts_with_live_values() {
     assert_eq!(resource_label(&mut app, 0).unwrap().1, "4000");
     assert_eq!(resource_label(&mut app, 1).unwrap().1, "7/100");
     // Three backgrounds and three icons are drawn as pictures.
-    let pictures = app.world_mut().query::<&crate::render::gui_sprites::GuiImage>().iter(app.world()).count();
-    assert_eq!(pictures, 6);
+    assert_eq!(app.world_mut().query::<&crate::render::gui_sprites::GuiImage>().iter(app.world()).count(), 6);
+}
+
+/// The three icons are multiplied by the local player's map colour and follow it; the backgrounds are not.
+#[test]
+fn the_icons_of_the_separate_readouts_take_the_local_players_map_colour() {
+    use crate::render::gui_sprites::{GuiImage, GuiImageDisplayTint};
+    use crate::shared::team_colours::{MapTeamColours, TeamColours};
+    let mut app = app_with_content_and_config(content(), single_file_config(A1_RESOURCES), crate::shared::ui_profile::UiProfile::Armada1);
+    let tints = |app: &mut App| -> Vec<[f32; 3]> {
+        app.update();
+        app.world_mut().query_filtered::<&GuiImageDisplayTint, With<info::ResourceIcon>>().iter(app.world())
+            // White goes through linear light and back, so it comes out a hair off.
+            .map(|tint| tint.0.map(|v| (v * 1000.0).round() / 1000.0)).collect()
+    };
+    assert_eq!(tints(&mut app), [[1.0; 3]; 3], "no palette");
+    let local = app.world().resource::<HudFeed>().player;
+    let blue = Color::srgb(0.25, 0.5, 1.0);
+    let palette = TeamColours::default().with_local_colour(local, blue, &[local]);
+    app.insert_resource(palette.clone());
+    assert_eq!(tints(&mut app), [[0.25, 0.5, 1.0]; 3]);
+    app.insert_resource(palette.with_local_colour(local, Color::srgb(0.0, 0.75, 0.25), &[local]));
+    assert_eq!(tints(&mut app), [[0.0, 0.75, 0.25]; 3], "the player's colour changed");
+    // A map with a team table of its own: the entry of the marks, not the one of the hulls.
+    app.insert_resource(TeamColours(vec![("empty".into(), Color::BLACK), ("red".into(), Color::srgb(1.0, 0.0, 0.0)), ("blue".into(), blue)]));
+    app.insert_resource(MapTeamColours(vec![[2, 3]; 9]));
+    assert_eq!(tints(&mut app), [[0.25, 0.5, 1.0]; 3], "the map's own colour");
+    let backgrounds: Vec<_> = app.world_mut().query::<(&GuiImage, Has<GuiImageDisplayTint>)>().iter(app.world())
+        .filter(|(image, _)| image.names[0].starts_with("res_bg")).map(|(image, tinted)| (image.color, tinted)).collect();
+    assert_eq!(backgrounds, [(Color::WHITE, false); 3]);
 }
 
 /// With `STA64_TEST_A1_INSTALL=<Armada I root>`: every race's real GUI cfg draws the three
@@ -767,10 +795,22 @@ fn native_hover_readouts_update_values_and_colours() {
 }
 
 #[test]
+fn the_fleet_operations_look_scales_its_bars_with_the_sheet() {
+    use crate::render::overlays::GaugeStyle;
+    for (profile, fo) in [(UiProfile::FleetOps, true), (UiProfile::Armada2, false)] {
+        let app = app_with_content_and_config(content(), inherited_config("", ""), profile);
+        let state = app.world().resource::<StockState>();
+        let scale = state.layout.as_ref().unwrap().screen.y / state.cfg.as_ref().unwrap().canvas.1 as f32;
+        let want = if fo { GaugeStyle::fleet_ops(scale) } else { GaugeStyle::default() };
+        assert_eq!(*app.world().resource::<GaugeStyle>(), want, "{profile:?}");
+    }
+}
+
+#[test]
 fn resolved_cfg_supplies_optional_selection_gauge_dimensions() {
     let mut app = populated_info_bar(false, "selectionGaugeHeight=3\nselectionGaugeGap=5\n");
     assert_eq!(*app.world().resource::<crate::render::overlays::GaugeStyle>(),
-        crate::render::overlays::GaugeStyle { height: 3.0, gap: 5.0 });
+        crate::render::overlays::GaugeStyle { height: 3.0, gap: 5.0, lift: 0.0 });
     *app.world_mut().resource_mut::<UiProfile>() = crate::shared::ui_profile::UiProfile::Lcars;
     app.update();
     assert_eq!(*app.world().resource::<crate::render::overlays::GaugeStyle>(),
@@ -2224,13 +2264,18 @@ fn native_tara_requirements_gate_the_menu_and_dispatched_units() {
         .map(|u| u.id).collect::<Vec<_>>(), [EntityId(4)]);
     click(app.world_mut(), search);
     app.update();
+    app.update();
+    // The order closed the menu (`toggles::closes_menu`); the alerts below leave theirs open.
+    assert_eq!(app.world().resource::<HudState>().page, Page::Top);
+    let orders = cell(&mut app, Act::OpenNativeMenu(1));
+    click(app.world_mut(), orders);
+    app.update();
+    app.update();
     let scout = cell(&mut app, Act::NativeOrder("scout".into()));
     click(app.world_mut(), scout);
     app.update();
-    let back = cell(&mut app, Act::Back);
-    click(app.world_mut(), back);
     app.update();
-    app.update();
+    assert_eq!(app.world().resource::<HudState>().page, Page::Top);
     let ai = cell(&mut app, Act::OpenNativeMenu(0));
     click(app.world_mut(), ai);
     app.update();
@@ -2639,7 +2684,7 @@ fn installed_layouts_give_a_window_exactly_where_they_declare_one_and_its_art_re
         }
     }
     if ran == 0 {
-        eprintln!("SKIP (or no layout declares the window): set STA64_TEST_A2_STOCK_INSTALL or STA64_TEST_ROOTS_INSTALL");
+        eprintln!("SKIP: no install, or no layout declares the window: set STA64_TEST_A2_STOCK_INSTALL or STA64_TEST_ROOTS_INSTALL");
     }
 }
 
@@ -3288,7 +3333,7 @@ fn installed_palette_buttons_without_art_are_blank_or_labelled() {
                 }
             }
             let names: Vec<_> = found.keys().cloned().collect();
-            let missing = crate::render::gui_sprites::without_art(&vfs, race.interface_sprites.as_deref(), race.interface_sprites_override_global, &names);
+            let missing = crate::render::gui_sprites::without_art(&vfs, race.interface_sprites.as_deref(), &names);
             for (names, _) in names.iter().zip(missing).filter(|(_, missing)| *missing) {
                 let (what, unlabelled) = found[names];
                 eprintln!("{kind:?} {}: {what} {names:?} has no picture, label {}", race.name, !unlabelled);
@@ -3299,5 +3344,148 @@ fn installed_palette_buttons_without_art_are_blank_or_labelled() {
     }
     if seen.is_empty() {
         eprintln!("SKIP: set STA64_TEST_ROOTS_INSTALL or another Armada II family install (docs/GATED_TESTS.md)");
+    }
+}
+
+/// The Armada II family gives the builder card to shipyards and starbases only. A planet, a research station or a
+/// module yard that builds keeps the single card, and every part of the card follows the same choice.
+#[test]
+fn only_yards_and_starbases_take_the_builder_card() {
+    use crate::shared::ui_profile::UiProfile;
+    use sta_sim::production::view::{ProductionJobView, ProductionView};
+
+    let base = content();
+    let cases = [("planet", 1), ("research", 1), ("buildyard", 1), ("shipyard", 2), ("starbase", 2)];
+    let mut db = ContentDb::builder().profile(sta_content::Profile::Fo4).features(base.features().clone());
+    for weapon in base.weapons() {
+        db = db.weapon(weapon.clone());
+    }
+    for def in base.units() {
+        db = db.unit(def.clone());
+    }
+    for (class, _) in cases {
+        let mut def = base.units().find(|d| d.odf == "fx_yard").unwrap().clone();
+        def.odf = format!("fx_card_{class}");
+        def.class = sta_content::ClassLabel(class.into());
+        def.build.list = vec![DefRef::new("fx_cruiser")];
+        if class == "planet" {
+            def.planet_role = Some(sta_content::PlanetRole::Producer);
+            def.resource = Some(2);
+        }
+        db = db.unit(def);
+    }
+    let db = Arc::new(db.build().unwrap());
+    let config = || inherited_config("", "\
+infoSingleWireframeIconArea = 300 60 90 90
+infoBuildWireframe = 30 60 90 90
+");
+    for profile in [UiProfile::Armada2, UiProfile::FleetOps] {
+        for (class, variant) in cases {
+            for (owner, producing) in [(0, false), (1, false), (1, true)] {
+                let mut app = app_with_content_and_config(db.clone(), config(), profile);
+                let mut feed = app.world().resource::<HudFeed>().clone();
+                let unit = &mut Arc::make_mut(&mut feed.view).units[0];
+                unit.def = db.key(&format!("fx_card_{class}")).unwrap();
+                unit.owner = PlayerId(owner);
+                if producing {
+                    feed.production = vec![ProductionView {
+                        portal: None, research: None, officer_upgrades: None, builder: EntityId(1), site: None,
+                        jobs: vec![ProductionJobView {
+                            queue_id: Some(sta_sim::command::BuildQueueId(1)), def: db.key("fx_cruiser").unwrap(),
+                            progress: Fixed::ZERO, paid: true, started: true,
+                        }],
+                    }];
+                }
+                let info = super::super::model::info(&feed);
+                let super::super::model::Info::Single(single) = &info else { panic!("single selection") };
+                let name = single.name.clone();
+                *app.world_mut().resource_mut::<HudFeed>() = feed;
+                app.update();
+                let case = format!("{profile:?} {class} owner {owner} producing {producing}");
+                let layout = app.world().resource::<StockState>().layout.clone().unwrap();
+                assert_eq!(layout.info_variant(&info), variant, "{case}: panel height");
+                let (name_key, picture_key) = if variant == 2 { ("infoBuildName", "infoBuildWireframe") } else { ("infoSingleNameTextArea", "infoSingleWireframeIconArea") };
+                let origin = layout.info_origin(variant);
+                let name_at = layout.at(origin, name_key).unwrap();
+                let places: Vec<_> = app.world_mut().query::<(&SpriteText, &ChildOf)>().iter(app.world())
+                    .filter(|(text, _)| text.text == name)
+                    .filter_map(|(_, parent)| app.world().get::<Node>(parent.parent()).map(|n| (n.left, n.top)))
+                    .collect();
+                assert!(places.contains(&(Val::Px(name_at.x), Val::Px(name_at.y))), "{case}: name at {places:?}");
+                assert_eq!(info::wireframe_rect(&layout, origin, layout.info_uses_builder(single)), layout.at(origin, picture_key), "{case}: picture");
+            }
+        }
+    }
+}
+
+/// The unit panel under every profile with the Fleet Operations look: the two bars' colours and values, at spawn
+/// and live, and the special-energy text of the unit's display mode. Every hook has the same bars (read from the
+/// hooks, static; Roots measured); another game's content keeps its own.
+#[test]
+fn the_fleet_operations_panel_has_its_own_bar_colours_and_the_energy_display_mode() {
+    use sta_content::Profile;
+    let base = content();
+    let extra = "\
+infoSingleShieldBarArea = 10 200 200 8
+infoEnergy = 37 95 57 24
+";
+    for (profile, fo) in [(Profile::Fo3, true), (Profile::FleetOps4, true), (Profile::Fo4, true), (Profile::Sta2Classic, false)] {
+        let mut db = ContentDb::builder().profile(profile).features(base.features().clone());
+        for weapon in base.weapons() {
+            db = db.weapon(weapon.clone());
+        }
+        for def in base.units() {
+            let mut def = def.clone();
+            if def.odf == "fx_cruiser" {
+                def.build.list.clear();
+                def.special_energy_max = Fixed::from_int(600);
+                def.raw = Arc::new(sta_odf::resolve("fx_cruiser.odf", &mut |_| Some("specialEnergyDisplayMode = 2\n".to_owned())).unwrap());
+            }
+            db = db.unit(def);
+        }
+        let db = Arc::new(db.build().unwrap());
+        let mut app = app_with_content_and_config(db, inherited_config("", extra), UiProfile::FleetOps);
+        // The unit with these shares of hull and shields; `None`: a unit without shields.
+        let mut show = |hull: i32, shield: Option<i32>| {
+            let mut feed = app.world().resource::<HudFeed>().clone();
+            feed.texts = Arc::new(sta_content::strings::StringTable::parse("\"GUI_SD_SPE_READY\", \"Charged\""));
+            let unit = &mut Arc::make_mut(&mut feed.view).units[0];
+            unit.energy = Some([Fixed::from_int(600); 2]);
+            unit.hull = [Fixed::from_int(hull), Fixed::from_int(4)];
+            unit.shields = [shield.map_or([Fixed::ZERO; 2], |s| [Fixed::from_int(s), Fixed::from_int(4)]); 4];
+            *app.world_mut().resource_mut::<HudFeed>() = feed;
+            app.update();
+            app.update();
+            let origin = {
+                let layout = app.world().resource::<StockState>().layout.as_ref().unwrap();
+                layout.info_origin(layout.info_variant(&model::info(app.world().resource::<HudFeed>())))
+            };
+            let mut at = |key: &str| {
+                let top = app.world().resource::<StockState>().layout.as_ref().unwrap().at(origin, key).unwrap().y;
+                app.world_mut().query::<(&info::StockBar, &Node, &BackgroundColor, &ChildOf)>().iter(app.world())
+                    .find(|(.., parent)| app.world().get::<Node>(parent.parent()).is_some_and(|n| n.top == Val::Px(top)))
+                    .map(|(_, node, colour, _)| (node.width, colour.0))
+            };
+            let bars = (at("infoSingleShieldBarArea"), at("infoSingleHullBarArea"));
+            let energy = app.world_mut().query_filtered::<&SpriteText, With<selection_readouts::SelectionReadout>>().iter(app.world())
+                .map(|t| t.text.clone()).find(|t| !t.is_empty() && !t.chars().all(|c| c.is_ascii_digit()));
+            (bars, energy)
+        };
+        let (green, blue) = (Color::srgb(0.0, 1.0, 0.0), Color::srgb(0.0, 0.0, 1.0));
+        // 200 canvas units of a 1200 line sheet on 1080 lines.
+        let wide = |share: f32| Val::Px(180.0 * share);
+        let (bars, energy) = show(4, Some(4));
+        if fo {
+            assert_eq!(bars, (Some((wide(1.0), green)), Some((wide(1.0), blue))), "{profile:?}");
+            assert_eq!(energy.as_deref(), Some("Charged"), "{profile:?}: the word of the game's string table");
+            let low = (Some((wide(0.25), Color::srgb(0.75, 0.25, 0.0))), Some((wide(0.5), Color::srgb(0.5, 0.5, 0.5))));
+            assert_eq!(show(2, Some(1)).0, low, "{profile:?}");
+            let bare = Some((wide(0.75), Color::srgb(0.25, 0.25, 0.75)));
+            assert_eq!(show(3, None).0, (bare, bare), "{profile:?}: without shields both places show the hull");
+        } else {
+            assert_eq!(bars, (Some((wide(1.0), blue)), Some((wide(1.0), green))), "{profile:?}");
+            assert_eq!(energy.as_deref(), Some("100%"), "{profile:?}");
+            assert_eq!(show(3, None).0.0, None, "{profile:?}");
+        }
     }
 }

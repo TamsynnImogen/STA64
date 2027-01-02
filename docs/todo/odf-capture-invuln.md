@@ -1,9 +1,5 @@
 # Capture: FO boarding invulnerability and starbase capture vision (PR #2505)
 
-## Needs your check
-
-- [?] Capture invulnerability: the remodulation bubble on a craft a Fleet Operations boarding effect's party takes, against the original (the rule is read statically and complete; low value); bench checklist #1772.
-
 ## Follow-ups
 
 - [x] Roots: the capture bubble, like every remodulation bubble, should be drawn at `shieldScale` times the drawn scale (rescale on); the bubble draw does not scale yet (left to the separate `shieldScale` render work). (done in #2506: `render/fx/stock_bubbles.rs` scales every special bubble by the shield shell scale, `shieldScale` times the drawn scale)

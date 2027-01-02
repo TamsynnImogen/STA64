@@ -32,6 +32,7 @@ struct WarpSource {
 }
 
 impl WorldSource for WarpSource {
+    sta_sim::stateless_source!();
     fn view(&self) -> Arc<WorldView> {
         self.view.clone()
     }

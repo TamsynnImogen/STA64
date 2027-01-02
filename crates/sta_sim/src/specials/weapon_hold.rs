@@ -37,7 +37,7 @@ impl Sim {
     /// At the end of a tick: switch off the running `overrideSubSystem` weapons of each craft whose
     /// weapons went down since the last one. A craft whose weapons stay down is left alone.
     pub(crate) fn drop_weapons_gone_down(&mut self, db: &ContentDb) {
-        if !db.profile().has_fo_hook() {
+        if !super::hook_rules::an_outage_switches_off_once(db.profile()) {
             return;
         }
         let mut candidates: Vec<EntityId> = self.units.iter().filter(|u| u.flags.contains(UnitFlags::WEAPONS_OFF)).map(|u| u.id)
@@ -68,7 +68,7 @@ impl Sim {
     /// the content's game has the key. A craft that left the world later in the tick may be listed;
     /// the next tick drops it.
     pub(crate) fn restore_weapons_dropped(&mut self, ids: Vec<EntityId>) -> Option<()> {
-        let hooks = self.content.as_deref().is_some_and(|db| db.profile().has_fo_hook());
+        let hooks = self.content.as_deref().is_some_and(|db| super::hook_rules::an_outage_switches_off_once(db.profile()));
         let good = ids.is_empty() || hooks && ids.windows(2).all(|pair| pair[0] < pair[1]);
         good.then(|| self.specials.weapons_dropped = ids)
     }

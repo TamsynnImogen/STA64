@@ -1,0 +1,5 @@
+file = ".bzn"
+entry = "team.fo_selectedAvatarClass"
+status = "no"
+note = "Avatar picked for a team in the map; not read."
+ignored = ["A1", "A2"]

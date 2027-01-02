@@ -1,7 +1,7 @@
 key = "scrapvalue"
 
 [support]
-status = "partial"
-note = "No game's engine or hook has a string for it, so it has no effect. STA64 uses only the absence of both scrap keys to recognise an Armada I resource moon (class heuristic, unmeasured in the executable)."
+status = "no"
+note = "No game's engine or hook has a string for it, so it has no effect, and STA64 ignores it: in Armada I the class label `scrap` alone makes a resource moon (read from the executable, static)."
 ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

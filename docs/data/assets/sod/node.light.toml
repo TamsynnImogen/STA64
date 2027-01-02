@@ -3,6 +3,6 @@ what = "Light nodes: kind, colour and range"
 code = ["crates/a2fmt/src/sod.rs"]
 
 [support]
-status = "parsed"
-note = "No light is made from them; no installed file has one."
+status = "yes"
+note = "Read and not used: no light is made from them, an accepted difference (docs/DIFFERENCES.md). No installed file has one."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

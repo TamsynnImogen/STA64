@@ -71,9 +71,15 @@ pub struct InGameMenu {
     pub page: MenuPage,
 }
 
-/// Run condition for the map's input systems: the menu is not over the match.
-pub fn menu_closed(menu: Option<Res<InGameMenu>>) -> bool {
-    !menu.is_some_and(|m| m.open)
+/// The mission's window (briefing, objectives or a message) is over the match. While it shows it owns the pointer
+/// and keys and holds a match that is not networked (Armada II family: seen on the bench). Written by
+/// `ui::presentation`.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MissionWindow(pub bool);
+
+/// Run condition for the map's input systems: neither the menu nor the mission's window is over the match.
+pub fn menu_closed(menu: Option<Res<InGameMenu>>, window: Option<Res<MissionWindow>>) -> bool {
+    !menu.is_some_and(|m| m.open) && !window.is_some_and(|w| w.0)
 }
 
 /// Shared F11 debug overlay state: hidden by default in matches, visible in the bare map viewer.
@@ -140,4 +146,25 @@ impl LifecycleGate {
 /// Run condition: the client is not suspended.
 pub fn foreground(gate: Option<Res<LifecycleGate>>) -> bool {
     gate.is_none_or(|gate| gate.is_foreground())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The systems behind this condition (the map's clicks and keys, the HUD's, the camera's) rest under either.
+    #[test]
+    fn the_menu_and_the_missions_window_each_hold_the_players_input() {
+        #[derive(Resource, Default)]
+        struct Ran(u32);
+        let mut app = App::new();
+        app.init_resource::<Ran>().add_systems(Update, (|mut ran: ResMut<Ran>| ran.0 += 1).run_if(menu_closed));
+        app.update();
+        assert_eq!(app.world().resource::<Ran>().0, 1, "neither is there");
+        for (menu, window, runs) in [(false, true, 0), (true, false, 0), (false, false, 1)] {
+            app.insert_resource(Ran::default()).insert_resource(InGameMenu { open: menu, ..default() }).insert_resource(MissionWindow(window));
+            app.update();
+            assert_eq!(app.world().resource::<Ran>().0, runs, "menu {menu}, window {window}");
+        }
+    }
 }

@@ -7,7 +7,7 @@ use sta_content::{ContentDb, UnitDef, modules::BuildModules};
 use sta_sim::{EntityId, UnitView};
 
 use crate::shared::i18n::{tooltip_key, tr, trf};
-use super::{Act, BACK_CELL, Button, CANCEL_CELL, HudFeed, Look, Page, build_item_buttons, builder, button, tech_state};
+use super::{Act, BACK_CELL, Button, CANCEL_CELL, HudFeed, Look, Page, build_item_buttons, builder, button, producer_tech_state};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModulePage {
@@ -46,7 +46,7 @@ pub(super) fn buttons(feed: &HudFeed, page: ModulePage, capacity: usize, stock: 
     let grid = || modules.slots().iter().enumerate().filter(|(_, slot)| !stock || slot.rect.is_none());
     let groups: Vec<_> = grid().map(|(_, slot)| slot.group).collect::<BTreeSet<_>>().into_iter().collect();
     let pos = groups.binary_search(&page.group).unwrap_or(0);
-    let holdings = tech_state(feed, db, &definition.race, feed.player);
+    let holdings = producer_tech_state(feed, db, definition);
     let missing = |slot: &sta_content::modules::ModuleSlot| slot.missing_technology(db, &holdings);
     let cells = (0..capacity).filter(|&cell| ![CANCEL_CELL, BACK_CELL, PREV, NEXT, BUILD].contains(&cell));
     for (cell, (index, slot)) in cells.zip(grid().filter(|(_, slot)| groups.get(pos) == Some(&slot.group))) {
@@ -93,7 +93,7 @@ fn module_button(
 /// slot indices for selection masks, including gaps in the rectangle list.
 pub(in crate::ui::hud) fn authored_buttons(feed: &HudFeed, page: ModulePage) -> Vec<([i32; 4], Button)> {
     let Some((db, _, definition, modules)) = catalogue(feed).filter(|(_, yard, _, _)| yard.id == page.yard) else { return Vec::new() };
-    let holdings = tech_state(feed, db, &definition.race, feed.player);
+    let holdings = producer_tech_state(feed, db, definition);
     let missing = |slot: &sta_content::modules::ModuleSlot| slot.missing_technology(db, &holdings);
     modules.slots().iter().enumerate().filter_map(|(index, slot)| {
         Some((slot.rect?, module_button(index, page, modules, index, slot, missing, &feed.texts)))

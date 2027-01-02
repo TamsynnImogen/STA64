@@ -25,12 +25,13 @@
 //!   a random point near the destination when quiet for a while (never by warp).
 
 use sta_core::EntityId;
-use sta_sim::command::Order;
+use sta_sim::command::{AlertState, Edit, Order};
 use sta_sim::view::Relation;
 use sta_sim::world::EntityKind;
 
 use super::rules::{Assault, List, RallyCheck};
 use super::store::{Fleet, Kind, Live, P3, Stage, Turn};
+use crate::api::a2::objects::has_cloak;
 use crate::api::pos_f64;
 
 /// The siege fleet moves in the column formation, the attack fleet in the X formation.
@@ -159,7 +160,8 @@ fn assault_ships(t: &Turn<'_>, live: &[Live]) -> Vec<EntityId> {
     }
 }
 
-/// The enemy armed stations in the square around the rally point, nearest to it first.
+/// The enemy armed stations in the square around the rally point, nearest to it first. One under construction is no
+/// building yet and takes no attack order.
 ///
 /// Bug-compatible: the engine also compares the distance to the rally point and to the
 /// destination against the squared radius, a test nearly always true, so the area is the square.
@@ -171,7 +173,7 @@ fn build_breach_list(t: &mut Turn<'_>, f: &mut Fleet) {
         .view
         .units
         .iter()
-        .filter(|u| !u.flags.contains(sta_sim::view::UnitFlags::DYING))
+        .filter(|u| !u.flags.contains(sta_sim::view::UnitFlags::DYING) && !sta_sim::context::under_construction(u))
         .filter(|u| team.is_some_and(|team| c.relation(team, u.owner) == Relation::Enemy))
         .filter(|u| c.def(u).is_some_and(|d| EntityKind::of_def(d) == EntityKind::Station && !d.hardpoints.is_empty()))
         .filter_map(|u| {
@@ -247,9 +249,13 @@ fn spot(t: &mut Turn<'_>, f: &mut Fleet, live: &[Live], target: EntityId) {
     let k = if len > stand_off { (len - stand_off) / len } else { 0.0 };
     let to = (spotter.pos.0 + (at.0 - spotter.pos.0) * k, spotter.pos.1 + (at.1 - spotter.pos.1) * k, spotter.pos.2 + (at.2 - spotter.pos.2) * k);
     let to = crate::api::to_vec3(to.0, to.1, to.2);
-    // INTERIM (B1b): the engine also sets a cloaking spotter's alert status; the view does not
-    // tell whether a craft can cloak, so that step is left out.
     t.order(vec![spotter.id], |units| Order::Cloak { units, on: true });
+    // A spotter with a cloaking device goes to green alert after the cloak call (read from the
+    // executable, static). The engine asks its other conditions for cloaking (research, energy,
+    // a working system) here too; the device alone decides in STA64.
+    if has_cloak(t.c, spotter.id) {
+        t.c.edit(Edit::Alert(spotter.id, AlertState::Green));
+    }
     t.order(vec![spotter.id], |units| Order::Move { units, to, queue: false, mode: None });
 }
 
@@ -379,8 +385,9 @@ fn refresh_stations(t: &mut Turn<'_>, f: &mut Fleet) {
 }
 
 /// A point at a random distance below the defend area from the destination in a random 3D
-/// direction, kept inside the map. Drawn from the mission seed, the fleet and the tick, so a
-/// replay draws the same point.
+/// direction. Its x and z are kept inside the map less the `MAP_EDGE_BUFFER` of `RTS_CFG.h` on
+/// each side, its height stays as drawn (read from the executable, static). Drawn from the mission
+/// seed, the fleet and the tick, so a replay draws the same point.
 fn random_point(t: &Turn<'_>, f: &Fleet) -> P3 {
     let mut state = t.c.seed ^ (u64::from(t.fid) << 40) ^ t.now;
     let mut next = || {
@@ -401,8 +408,10 @@ fn random_point(t: &Turn<'_>, f: &Fleet) -> P3 {
     let mut p = (f.dest.0 + dir.0 * r, f.dest.1 + dir.1 * r, f.dest.2 + dir.2 * r);
     if let Some((lo, hi)) = t.c.map_bounds {
         let (lo, hi) = (pos_f64(lo), pos_f64(hi));
-        p.0 = p.0.clamp(lo.0, hi.0);
-        p.2 = p.2.clamp(lo.2, hi.2);
+        let edge = t.c.content.as_deref().map_or(0.0, |db| f64::from(db.rules().cfg.map_edge_margin().to_f32()));
+        // The far side first, so a map narrower than two buffers ends at the near one.
+        p.0 = p.0.min(hi.0 - edge).max(lo.0 + edge);
+        p.2 = p.2.min(hi.2 - edge).max(lo.2 + edge);
     }
     p
 }

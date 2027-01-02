@@ -30,7 +30,10 @@ fn each_game_gets_its_node_search() {
 
 #[test]
 fn each_game_gets_its_mining_yield() {
-    assert_eq!(games(|p| MiningYield::of(p) == MiningYield::NodeRatePerBeamShot), ARMADA_2_FAMILY);
+    let mining = |yields: MiningYield| games(|p| MiningYield::of(p) == yields);
+    assert_eq!(mining(MiningYield::LumpPerBeamShot), [Sta1Classic]);
+    assert_eq!(mining(MiningYield::NodeRatePerBeamShot), ARMADA_2_FAMILY);
+    assert_eq!(mining(MiningYield::FreighterRateEveryTick), [Native]);
 }
 
 #[test]
@@ -54,7 +57,7 @@ fn each_game_gets_its_recycling() {
     assert_eq!(recycle(|r| r.cost == RecycleCost::PricePaidWithoutAmounts), [Fo4, FleetOps4]);
     assert_eq!(recycle(|r| !r.pays_fractions), [Fo3]);
     assert_eq!(recycle(|r| r.time == RecycleTime::ScaledAfterwards), [Fo4, FleetOps4, Fo3]);
-    assert_eq!(recycle(|r| r.boarding_party_blocks_station), [Fo4]);
+    assert_eq!(recycle(|r| r.boarding_party_blocks_order), [Fo4]);
 }
 
 #[test]
@@ -63,8 +66,11 @@ fn scripts_of_the_armada_two_family_work_with_cargo_ships() {
 }
 
 #[test]
-fn only_armada_one_limits_its_dilithium_store() {
-    assert_eq!(games(dilithium_store_is_limited), [Sta1Classic]);
+fn each_game_gets_its_store_limit() {
+    let limit = |l: StoreLimit| games(|p| StoreLimit::of(p) == l);
+    assert_eq!(limit(StoreLimit::DilithiumWaits), [Sta1Classic]);
+    assert_eq!(limit(StoreLimit::EveryResourceSpills), ARMADA_2_FAMILY);
+    assert_eq!(limit(StoreLimit::Unlimited), [Native]);
 }
 
 #[test]
@@ -86,7 +92,9 @@ fn mining_yields_the_freighters_rate_or_the_nodes() {
     let cfg = Cfg { capacity: Fixed::ONE, rate: Fixed::from_int(3), unload: Fixed::ONE };
     let rate = |mining, factor: Option<Fixed>| mining_rate(mining, &db, &cfg, node, factor, factor);
     let two = Some(Fixed::from_int(2));
-    assert_eq!(rate(MiningYield::FreighterRateEveryTick, two), cfg.rate);
+    for own in [MiningYield::FreighterRateEveryTick, MiningYield::LumpPerBeamShot] {
+        assert_eq!(rate(own, two), cfg.rate);
+    }
     let shot = rate(MiningYield::NodeRatePerBeamShot, None);
     assert_eq!(shot, per_tick(node_rate(&db, node)));
     assert_eq!(rate(MiningYield::NodeRatePerBeamShot, two), per_tick(node_rate(&db, node) * Fixed::from_int(4)));

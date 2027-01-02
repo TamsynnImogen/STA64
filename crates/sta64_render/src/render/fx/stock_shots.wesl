@@ -13,7 +13,8 @@
 import bevy_pbr::render::mesh_view_bindings::view;
 
 struct Params {
-    // Texture rectangle u, v, width, height in texture space.
+    // Texture rectangle u, v, width, height in texture space. A tiled sprite takes only u, v and the height: one
+    // repeat is the whole page across, from the rectangle's left edge.
     rect: vec4<f32>,
     // x: 1 when u repeats. y: 1 for a textured cap, 2 for a smooth ripple, 3 for an original shield effect (the tint
     // multiplies the texture's stored numbers, not its light). z: ripple age (0..1).
@@ -64,13 +65,16 @@ fn fragment(in: FragIn) -> @location(0) vec4<f32> {
         return vec4<f32>(k.tint.rgb * strength * fade, 0.0);
     }
     // The derivatives come from the unwrapped coordinate, so a repeat's seam does not pick a coarse mip.
-    let dx = dpdx(in.uv) * k.rect.zw;
-    let dy = dpdy(in.uv) * k.rect.zw;
-    var local = in.uv;
+    var span = k.rect.zw;
     if k.flags.x > 0.5 {
-        local.x = fract(local.x);
+        span.x = 1.0;
     }
-    let uv = k.rect.xy + local * k.rect.zw;
+    let dx = dpdx(in.uv) * span;
+    let dy = dpdy(in.uv) * span;
+    var uv = k.rect.xy + in.uv * span;
+    if k.flags.x > 0.5 {
+        uv.x = fract(uv.x);
+    }
     let texel = textureSampleGrad(shot_texture, shot_sampler, uv, dx, dy);
     if k.flags.y > 2.5 {
         // The original engines multiply colours as stored and clamp at full.

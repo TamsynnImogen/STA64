@@ -9,7 +9,7 @@
 //! as good as none; both take the stated fallback: the builder's centre,
 //! facing ahead, clear once outside the model's bounding circle (or
 //! [`DEFAULT_CLEAR`] when no model is found). `root` is the model origin.
-//! The Armada II family differs: see [`launch_point`].
+//! The original games differ: see [`launch_point`].
 
 use std::collections::BTreeMap;
 
@@ -17,7 +17,7 @@ use a2fmt::{math::Ellipsoid, sod::Sod};
 use sta_core::{Fixed, Vec3};
 
 use crate::{Profile, Warning};
-use crate::target_hardpoints::{AimLocation, LocationAims};
+use crate::target_hardpoints::{AimLocation, LocationAims, attachment_node};
 use crate::def::{LaunchPoint, ShieldGeometry, UnitDef};
 
 /// Clear radius, units, when the builder's model cannot be read.
@@ -152,36 +152,47 @@ pub fn attach_radii<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut 
     warnings
 }
 
-/// Node a producer launches from when `buildHardpoint` is absent in the Armada II family
-/// (fixed lookup name of the producer's geometry setup; read from the executable, static).
+/// Node a producer launches from when `buildHardpoint` is absent in the original games
+/// (fixed lookup name of the producer's geometry setup; read from the executables, static).
 const DEFAULT_BUILD_NODE: &str = "hp01";
 
 /// Distance ahead of the producer's origin, in bounding radii, where a unit appears when its build
-/// node is not found (Armada II family; read from the executable, static).
+/// node is not found (the original games; read from the executables, static).
 const BUILD_FALLBACK_AHEAD: f32 = 1.5;
 
 /// The launch point of `def` from its model (`None`: model not readable).
 ///
-/// Armada II family: an absent key tries [`DEFAULT_BUILD_NODE`]; a node not found in the model
+/// The original games: an absent key tries [`DEFAULT_BUILD_NODE`]; a node not found in the model
 /// (including an authored empty value) puts the unit [`BUILD_FALLBACK_AHEAD`] radii ahead of the
-/// producer's origin, facing ahead. Armada I and Native keep the builder's centre.
+/// producer's origin, facing ahead. The Armada II family measures by the class radius, Armada I by
+/// the model's own bounding sphere, for which the bounding circle stands in. Native keeps the
+/// builder's centre.
 pub fn launch_point(def: &UnitDef, sod: Option<&Sod>, profile: Profile) -> LaunchPoint {
     let key = def.raw.str("buildHardpoint").map(str::trim);
-    if !profile.is_armada2() {
-        return point_at(def, sod, key.filter(|s| !s.is_empty()), false);
+    match profile {
+        // Read from the executables, static.
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {
+            point_at(def, sod, Some(key.unwrap_or(DEFAULT_BUILD_NODE)), true, profile)
+        }
+        // Ours.
+        Profile::Native => point_at(def, sod, key.filter(|s| !s.is_empty()), false, profile),
     }
-    point_at(def, sod, Some(key.unwrap_or(DEFAULT_BUILD_NODE)), true)
 }
 
 /// The Armada II family: the vertical part of the build node's forward axis, unit length in three
 /// dimensions (the node [`launch_point`] resolves; `root` and a node the model lacks face level
 /// ahead). The new unit's exit leg follows that axis (read from the executable, static).
-pub fn build_rise(def: &UnitDef, sod: &Sod) -> Fixed {
-    let name = def.raw.str("buildHardpoint").map(str::trim).unwrap_or(DEFAULT_BUILD_NODE);
+pub fn build_rise(def: &UnitDef, sod: &Sod, profile: Profile) -> Fixed {
+    node_rise(sod, def.raw.str("buildHardpoint").map(str::trim).unwrap_or(DEFAULT_BUILD_NODE), profile)
+}
+
+/// The vertical part of the node `name`'s forward axis, unit length in three dimensions; zero for
+/// `root` and a node the model lacks.
+fn node_rise(sod: &Sod, name: &str, profile: Profile) -> Fixed {
     if name.eq_ignore_ascii_case("root") {
         return Fixed::ZERO;
     }
-    let Some(i) = sod.find(name) else { return Fixed::ZERO };
+    let Some(i) = attachment_node(sod, name, profile) else { return Fixed::ZERO };
     let z = sod.model_transform(i).axis(2);
     let length = (z[0] * z[0] + z[1] * z[1] + z[2] * z[2]).sqrt();
     if !(length.is_finite() && length > 1e-3) {
@@ -199,9 +210,9 @@ pub const DEFAULT_DOCK_NODE: &str = "dock";
 /// fallback, not the original's: the station's centre facing ahead, which
 /// the spawn places [`DOCK_FALLBACK_AHEAD`] units in front of the centre
 /// (interim, not measured).
-pub fn dock_point(def: &UnitDef, sod: Option<&Sod>) -> LaunchPoint {
+pub fn dock_point(def: &UnitDef, sod: Option<&Sod>, profile: Profile) -> LaunchPoint {
     let name = def.raw.str("dockingHardpoint").map(str::trim).filter(|s| !s.is_empty()).unwrap_or(DEFAULT_DOCK_NODE);
-    point_at(def, sod, Some(name), false)
+    point_at(def, sod, Some(name), false, profile)
 }
 
 // Armada II starbases default to their build node (class reader, static).
@@ -209,14 +220,14 @@ pub fn dock_point(def: &UnitDef, sod: Option<&Sod>) -> LaunchPoint {
 // model keeps the simulation's no-model approach instead.
 fn station_dock(def: &UnitDef, sod: Option<&Sod>, profile: Profile) -> LaunchPoint {
     if !profile.is_armada2() || def.class.0 != "starbase" {
-        let mut point = dock_point(def, sod);
+        let mut point = dock_point(def, sod, profile);
         if profile.is_original_game() && def.class.0 == "mining" && point.node.is_none() && sod.is_some() {
             point.node = Some("root".into());
         }
         return point;
     }
     let name = def.raw.str("dockingHardpoint").or_else(|| def.raw.str("buildHardpoint"));
-    let mut point = point_at(def, sod, name.map(str::trim), false);
+    let mut point = point_at(def, sod, name.map(str::trim), false, profile);
     if point.node.is_none() && sod.is_some() {
         // point_at already returned the origin and forward axis.
         point.node = Some("root".into());
@@ -228,7 +239,7 @@ fn station_dock(def: &UnitDef, sod: Option<&Sod>, profile: Profile) -> LaunchPoi
 pub const DOCK_FALLBACK_AHEAD: i32 = 100;
 
 /// `ahead`: a node not found puts the point [`BUILD_FALLBACK_AHEAD`] radii ahead, not at the centre.
-fn point_at(def: &UnitDef, sod: Option<&Sod>, name: Option<&str>, ahead: bool) -> LaunchPoint {
+fn point_at(def: &UnitDef, sod: Option<&Sod>, name: Option<&str>, ahead: bool, profile: Profile) -> LaunchPoint {
     let scale = def.scale.to_f32();
     let scale = if scale > 0.0 { scale } else { 1.0 };
     let Some(sod) = sod else {
@@ -253,7 +264,7 @@ fn point_at(def: &UnitDef, sod: Option<&Sod>, name: Option<&str>, ahead: bool) -
         if n.eq_ignore_ascii_case("root") {
             return Some((n, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]));
         }
-        let i = sod.find(n)?;
+        let i = attachment_node(sod, n, profile)?;
         let m = sod.model_transform(i);
         Some((n, m.translation(), m.axis(2)))
     });
@@ -292,7 +303,6 @@ pub fn attach<'a>(
     units: impl Iterator<Item = &'a mut UnitDef>,
     gate_weapons: &std::collections::BTreeSet<String>,
     torpedo_weapons: &std::collections::BTreeSet<String>,
-    a1_phasers: &std::collections::BTreeSet<String>,
     profile: Profile,
 ) -> Vec<Warning> {
     let mut warnings = Vec::new();
@@ -302,21 +312,21 @@ pub fn attach<'a>(
         let has_generator = u.hardpoints.iter().any(|hp| gate_weapons.contains(&hp.weapon.odf));
         let mine_target = profile.is_armada2() && mine_lists(u, profile).any(|names| !names.is_empty());
         let has_torpedo = u.hardpoints.iter().any(|hp| torpedo_weapons.contains(&hp.weapon.odf));
-        let has_phaser = u.hardpoints.iter().any(|hp| a1_phasers.contains(&hp.weapon.odf));
         // Armada I reads `hullTargetHardpoints` and `criticalTargetHardpoints` and never uses
         // them (executable, static): only the system lists aim its beams.
         let beam_target = profile == Profile::Sta1Classic && u.stats.system_target_hardpoints.iter().any(|points| !points.is_empty());
-        // Armada II family: every armed unit's firing nodes and every unit's aim lists, for the
-        // hit location rolled when a shot is made (see `crate::target_hardpoints`).
-        let hit_target = profile.is_armada2() && (!u.hardpoints.is_empty() || mine_target);
+        // Every armed unit's firing nodes, and in the Armada II family every unit's aim lists, for
+        // the hit location rolled when a shot is made (see `crate::target_hardpoints`).
+        let hit_target = crate::target_hardpoints::fires_from_listed_nodes(profile) && (!u.hardpoints.is_empty() || mine_target);
         u.mine_aim = None;
         u.hit_hardpoints = Default::default();
         u.launch_rise = Fixed::ZERO;
+        u.dock_rise = Fixed::ZERO;
         u.sphere_centre_height = Fixed::ZERO;
         u.torpedo_origins.clear();
         u.a1_beam_hardpoints = Default::default();
         if u.build.list.is_empty() && u.free_unit.is_none() && u.research_slots.is_empty() && !u.receives_freight_in(profile)
-            && !has_generator && !mine_target && !has_torpedo && !has_phaser && !beam_target && !hit_target
+            && !has_generator && !mine_target && !has_torpedo && !beam_target && !hit_target
         {
             continue;
         }
@@ -332,7 +342,7 @@ pub fn attach<'a>(
         if !u.build.list.is_empty() {
             u.launch = Some(launch_point(u, sod.as_ref(), profile));
             if profile.is_armada2() && let Some(sod) = sod.as_ref() {
-                u.launch_rise = build_rise(u, sod);
+                u.launch_rise = build_rise(u, sod, profile);
             }
         }
         // Every default rally point of the Armada II family, a yard's or a trading station's,
@@ -345,10 +355,14 @@ pub fn attach<'a>(
             u.sphere_centre_height = fx(crate::model_sphere::centre_height(sod, if scale > 0.0 { scale } else { 1.0 }, &mut crate::model_sphere::Loaded { vfs, table: &mut table }));
         }
         if u.free_unit.is_some() || u.receives_freight_in(profile) {
-            u.dock = Some(station_dock(u, sod.as_ref(), profile));
+            let dock = station_dock(u, sod.as_ref(), profile);
+            if let (Some(sod), Some(node)) = (sod.as_ref(), dock.node.as_deref()) {
+                u.dock_rise = node_rise(sod, node, profile);
+            }
+            u.dock = Some(dock);
         }
         if has_generator {
-            let point = point_at(u, sod.as_ref(), Some("gate"), false);
+            let point = point_at(u, sod.as_ref(), Some("gate"), false, profile);
             u.transwarp_gate = point.node.is_some().then_some(point);
         }
         if has_torpedo && let Some(sod) = sod.as_ref() {
@@ -356,24 +370,20 @@ pub fn attach<'a>(
                 if !torpedo_weapons.contains(&hp.weapon.odf) || hp.node.eq_ignore_ascii_case("root") {
                     return None;
                 }
-                let local = Vec3::from_f32(sod.model_transform(sod.find(&hp.node)?).translation());
+                let local = Vec3::from_f32(sod.model_transform(attachment_node(sod, &hp.node, profile)?).translation());
                 Some((mount, crate::repair_geometry::scale_position(local, u.scale)))
             }).collect();
         }
-        if (has_phaser || beam_target) && let Some(sod) = sod.as_ref() {
+        if beam_target && let Some(sod) = sod.as_ref() {
             let node_offset = |name: &str| {
                 if name.eq_ignore_ascii_case("root") {
                     return Some(Vec3::ZERO);
                 }
-                let local = Vec3::from_f32(sod.model_transform(sod.find(name)?).translation());
+                let local = Vec3::from_f32(sod.model_transform(attachment_node(sod, name, profile)?).translation());
                 Some(crate::repair_geometry::scale_position(local, u.scale))
             };
             let group = |names: &[String]| names.iter().filter_map(|name| node_offset(name)).collect();
             u.a1_beam_hardpoints = crate::def::A1BeamHardpoints {
-                origins: u.hardpoints.iter().enumerate().filter_map(|(mount, hp)| {
-                    a1_phasers.contains(&hp.weapon.odf).then(|| node_offset(&hp.node)).flatten()
-                        .filter(|&point| point != Vec3::ZERO).map(|point| (mount, point))
-                }).collect(),
                 systems: std::array::from_fn(|i| group(&u.stats.system_target_hardpoints[i])),
             };
         }
@@ -385,7 +395,7 @@ pub fn attach<'a>(
         }
         for slot in &mut u.research_slots {
             slot.pose = sod.as_ref().and_then(|sod| {
-                crate::RepairAttachment::from_sod(sod, sod.find(&slot.node)?)
+                crate::RepairAttachment::from_sod(sod, attachment_node(sod, &slot.node, profile)?)
             });
             if slot.pose.is_none() {
                 warnings.push(Warning::new(format!("sod/{key}.sod"),
@@ -402,8 +412,8 @@ fn mine_lists(def: &UnitDef, profile: Profile) -> impl Iterator<Item = &[String]
     locations.map(move |location| crate::target_hardpoints::aim_names(&def.stats, profile, location))
 }
 
-/// An Armada II family unit's firing nodes (every listed node per mount) and per-location aim
-/// nodes, scaled model offsets:
+/// A unit's firing nodes (every listed node per mount) and, in the Armada II family, per-location
+/// aim nodes (Armada I keeps its own, [`crate::def::A1BeamHardpoints`]), scaled model offsets:
 /// names the model lacks are dropped (the original drops them too, with a warning in stock and
 /// silently in the Fleet Operations hook; static executable), `root` is the origin.
 fn hit_hardpoints(def: &UnitDef, sod: &Sod, profile: Profile) -> crate::target_hardpoints::HitHardpoints {
@@ -411,10 +421,13 @@ fn hit_hardpoints(def: &UnitDef, sod: &Sod, profile: Profile) -> crate::target_h
         if name.eq_ignore_ascii_case("root") {
             return Some(Vec3::ZERO);
         }
-        let local = Vec3::from_f32(sod.model_transform(sod.find(name)?).translation());
+        let local = Vec3::from_f32(sod.model_transform(attachment_node(sod, name, profile)?).translation());
         Some(crate::repair_geometry::scale_position(local, def.scale))
     };
-    let lists: Vec<&[String]> = mine_lists(def, profile).collect();
+    let lists: Vec<&[String]> = match profile {
+        Profile::Sta1Classic => vec![&[]; 7],
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 | Profile::Native => mine_lists(def, profile).collect(),
+    };
     crate::target_hardpoints::HitHardpoints {
         origins: (0..def.hardpoints.len())
             .map(|mount| (mount, crate::target_hardpoints::weapon_nodes(def, profile, mount).into_iter().filter_map(node_offset).collect::<Vec<_>>()))
@@ -436,7 +449,7 @@ fn mine_aim(def: &UnitDef, sod: &Sod, profile: Profile) -> Option<LocationAims> 
             let position = if name.eq_ignore_ascii_case("root") {
                 [0.0; 3]
             } else {
-                sod.model_transform(sod.find(name)?).translation()
+                sod.model_transform(attachment_node(sod, name, profile)?).translation()
             };
             let distance: f64 = position.into_iter().map(|v| f64::from(v).powi(2)).sum();
             distance.is_finite().then_some((position, distance))
@@ -523,5 +536,34 @@ mod tests {
         let ahead = launch_point(&yard, Some(&model), Profile::Fo4);
         assert_eq!(ahead.offset.1, Fixed::from_int(120));
         assert_eq!(ahead.clear, Fixed::from_int(120));
+    }
+
+    /// Of two nodes with one name the original games take the one later in the file for a build
+    /// point (read from the executables, static); Native keeps the first. Invented model.
+    #[test]
+    fn the_last_node_of_a_name_is_the_attachment_point() {
+        use a2fmt::sod::{Container, Node, NodeKind};
+        let node = |name: &str, z: f32| {
+            let mut transform = a2fmt::math::Matrix34::IDENTITY;
+            transform.m[11] = z;
+            Node { node_type: 0, name: name.into(), parent_name: String::new(), parent: None, children: Vec::new(), transform, kind: NodeKind::Null }
+        };
+        let model = Sod {
+            container: Container::Storm3D,
+            version: 1.93,
+            texture_materials: Vec::new(),
+            lighting_materials: Vec::new(),
+            nodes: vec![node("HP01", 10.0), node("other", 0.0), node("hp01", 30.0)],
+            channels: Vec::new(),
+            anim_refs: Vec::new(),
+        };
+        let mut yard = UnitDef::new("yard", "shipyard");
+        yard.raw = std::sync::Arc::new(sta_odf::resolve("yard", &mut |_| Some("buildHardpoint = \"hp01\"\n".into())).unwrap());
+        for profile in Profile::ALL {
+            let z = if profile == Profile::Native { 10 } else { 30 };
+            assert_eq!(launch_point(&yard, Some(&model), profile).offset.1, Fixed::from_int(z), "{profile:?}");
+            assert_eq!(attachment_node(&model, "Hp01", profile), Some(if profile == Profile::Native { 0 } else { 2 }), "{profile:?}");
+            assert_eq!(attachment_node(&model, "none", profile), None);
+        }
     }
 }

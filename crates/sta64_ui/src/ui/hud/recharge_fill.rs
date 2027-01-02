@@ -74,13 +74,17 @@ pub(crate) fn special_fill(feed: &HudFeed, key: u8) -> Option<f32> {
     }
     let special = super::commands::palette_specials(feed).into_iter().find(|s| s.key == key)?;
     let &(_, slot) = special.members.iter().find(|(id, _)| *id == unit.id)?;
-    let (_, _, weapon) = sta_sim::specials::specials_indexed_in_view(db, def, &feed.view, unit.id).nth(usize::from(slot))?;
+    let (mount, _, weapon) = sta_sim::specials::specials_indexed_in_view(db, def, &feed.view, unit.id).nth(usize::from(slot))?;
     let reload = if weapon.launcher_in(FULL_RELOAD_CLASSES) {
         Reload::Full
     } else {
-        // INTERIM: the hooks' own cannon class measures against a delay kept on the weapon itself (not decoded);
-        // STA64 uses the class's `shotDelay` for it too.
-        Reload::Wait { left: sta_sim::specials::a2_special_wait_left(&feed.view, unit.id, slot), delay: weapon.refire }
+        // The craft's own wait where the sim gives it: a replacement weapon's, and that of the hooks' own cannon class,
+        // which is measured against the wait it set.
+        let wait = feed.weapon_waits.iter().find(|wait| wait.unit == unit.id && usize::from(wait.mount) == mount);
+        wait.map_or_else(
+            || Reload::Wait { left: sta_sim::specials::a2_special_wait_left(&feed.view, unit.id, slot), delay: weapon.refire },
+            |wait| Reload::Wait { left: wait.left, delay: wait.whole },
+        )
     };
     let energy = unit.energy.map_or(def.special_energy_max, |e| e[0]);
     let f = fraction(energy, weapon.recharge_need, reload);
@@ -180,6 +184,12 @@ mod tests {
             let feed = HudFeed {
                 view: sim.view(), player: PlayerId(1), selected: [id].into_iter().collect(), content: Some(db), ..Default::default()
             };
+            // The craft's own row for the weapon comes first, with what it is measured against.
+            let row = |whole| sta_sim::combat::weapons::WeaponWait { unit: id, mount: 0, left: 30, whole };
+            let own = |whole| special_fill(&HudFeed { weapon_waits: vec![row(whole)], ..feed.clone() }, 1);
+            if applies(profile) && launcher == "launcher" {
+                assert_eq!([own(120), own(40)], [Some(0.75), Some(0.25)], "{profile:?}");
+            }
             special_fill(&feed, 1)
         };
         let fill = |profile, modifier| fill_of(profile, modifier, "launcher");

@@ -76,7 +76,7 @@ pub(super) fn picture_card_with_bik(
     r: Rect,
     text: String,
     act: Option<crate::frontend::campaign::CampaignAct>,
-    hover_bik: Option<crate::frontend::shell_art::A2HoverBik>,
+    hover_bik: Option<(crate::frontend::shell_art::A2HoverBik, Option<crate::frontend::shell_art::NativeArtSize>)>,
 ) {
     let on = act.is_some();
     let mut entity = p.spawn((
@@ -97,7 +97,10 @@ pub(super) fn picture_card_with_bik(
     if let Some(act) = act {
         entity.insert((act, Focusable));
     }
-    if let Some(bik) = hover_bik {
+    if let Some((bik, native)) = hover_bik {
+        if let Some(native) = native {
+            entity.insert(native);
+        }
         entity.insert(bik).with_child((
             crate::frontend::shell_art::A2HoverBikOverlay,
             Pickable::IGNORE,
@@ -249,6 +252,32 @@ pub(super) fn on_a1_picture(ctx: &Ctx) -> bool {
     ctx.armada_i()
 }
 
+/// The screen a game's shell offers Instant Action on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InstantActionEntry {
+    /// A button of the main menu.
+    MainMenu,
+    /// The lowest of the connection buttons on the Multiplayer screen; the main menu has none.
+    MultiplayerScreen,
+}
+
+impl InstantActionEntry {
+    pub(crate) fn of(profile: sta_content::Profile) -> Self {
+        use sta_content::Profile;
+        match profile {
+            // Read from the executable (static): the main menu creates no such control, the
+            // connection screen's fourth button opens the game set-up without a network step.
+            Profile::Sta1Classic => Self::MultiplayerScreen,
+            // Read from the executable (static): one of the main picture's three movie buttons.
+            Profile::Sta2Classic => Self::MainMenu,
+            // Read from each hook's main form (static): the second button of the column.
+            Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Self::MainMenu,
+            // STA64's own menu.
+            Profile::Native => Self::MainMenu,
+        }
+    }
+}
+
 fn a1_rect(pic: Rect, x: f32, y: f32, w: f32, h: f32) -> Rect {
     let sx = pic.width() / 640.0;
     let sy = pic.height() / 480.0;
@@ -265,7 +294,7 @@ fn a1_sprite_button(
     let state = if act.is_some() { WidgetState::Normal } else { WidgetState::Disabled };
     let mut entity = p.spawn((
         Placed(slot), MainMenuButton, PictureCard, UiButton, state, BackgroundColor(Color::NONE),
-        crate::frontend::shell_art::A1SpriteButton(stems),
+        crate::frontend::shell_art::ShellSpriteButton(stems),
         Node {
             position_type: PositionType::Absolute,
             left: Val::Px(r.min.x),
@@ -287,7 +316,8 @@ fn a1_quadrant_bik(
     idle_bik: &'static str,
     hover_bik: &'static str,
 ) {
-    // Idle frame 0 under the quadrant button.
+    // The idle movie loops for as long as the menu is up (executable, static); its first frame
+    // stands under it until the movie has one.
     p.spawn((
         crate::frontend::shell_art::A2SingleOverlay(idle_bik),
         Pickable::IGNORE,
@@ -299,6 +329,11 @@ fn a1_quadrant_bik(
             height: Val::Px(r.height()),
             ..default()
         },
+        children![(
+            crate::frontend::shell_art::ShellIdleBik(idle_bik),
+            Pickable::IGNORE,
+            Node { position_type: PositionType::Absolute, left: Val::Px(0.0), top: Val::Px(0.0), width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() },
+        )],
     ));
     let state = if act.is_some() { WidgetState::Normal } else { WidgetState::Disabled };
     let mut entity = p.spawn((
@@ -332,8 +367,9 @@ fn a1_quadrant_bik(
 }
 
 /// Stock Armada I main menu (640x480 4:3 picture, 4 animated quadrant Binks, and 6 graphical
-/// 3-state buttons; executable, static). Instant Action sits in the open top-centre space.
-fn spawn_a1_picture(p: &mut Box_<'_>, ctx: &Ctx, b: Vec2) {
+/// 3-state buttons; executable, static). The original has no Instant Action here: it is a button
+/// of the Multiplayer screen ([`InstantActionEntry`]).
+fn spawn_a1_picture(p: &mut Box_<'_>, b: Vec2) {
     use crate::frontend::shell_art::{
         A1_BTN_CREDITS, A1_BTN_INTRO, A1_BTN_MULTI, A1_BTN_OPTIONS, A1_BTN_QUIT, A1_BTN_SINGLE,
         A1_MAIN_CRED_HOVER, A1_MAIN_CRED_IDLE, A1_MAIN_MULTI_HOVER, A1_MAIN_MULTI_IDLE,
@@ -352,10 +388,6 @@ fn spawn_a1_picture(p: &mut Box_<'_>, ctx: &Ctx, b: Vec2) {
     a1_sprite_button(p, Slot::MainExit, a1_rect(pic, 544.0, 415.0, 67.0, 16.0), Some(Act::Exit), A1_BTN_QUIT);
     a1_sprite_button(p, Slot::MainCredits, a1_rect(pic, 513.0, 433.0, 84.0, 15.0), None, A1_BTN_CREDITS);
     a1_sprite_button(p, Slot::MainMapEditor, a1_rect(pic, 439.0, 451.0, 140.0, 16.0), None, A1_BTN_INTRO);
-    // STA64 Skirmish / Instant Action entry in the open top-centre space.
-    let instant_r = a1_rect(pic, 240.0, 8.0, 160.0, 20.0);
-    let size = (instant_r.height() * 0.72).clamp(11.0, 18.0);
-    button(p, size, Slot::MainInstantAction, instant_r, label(ctx, cap(ctx, "instant_action", "Instant action")), Some(Act::Goto(Screen::Setup)), false, ShellButton::Main);
 }
 
 fn a2_rect(pic: Rect, x: f32, y: f32, w: f32, h: f32) -> Rect {
@@ -427,6 +459,21 @@ fn spawn_a2_picture(p: &mut Box_<'_>, b: Vec2) {
             top: Val::Px(cluster.min.y),
             width: Val::Px(cluster.width()),
             height: Val::Px(cluster.height()),
+            ..default()
+        },
+    ));
+    // The flare movie across the logo, played once now and then (800x145 at 0,210; executable, static).
+    let flare = a2_rect(pic, 0.0, 210.0, 800.0, 145.0);
+    p.spawn((
+        crate::frontend::shell_art::A2MainFlare,
+        Pickable::IGNORE,
+        Visibility::Hidden,
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(flare.min.x),
+            top: Val::Px(flare.min.y),
+            width: Val::Px(flare.width()),
+            height: Val::Px(flare.height()),
             ..default()
         },
     ));
@@ -514,7 +561,7 @@ fn label(ctx: &Ctx, text: String) -> String {
 /// Build only the front page. Other stock screens keep their existing widgets.
 pub(super) fn spawn(p: &mut Box_<'_>, ctx: &Ctx, b: Vec2) {
     if on_a1_picture(ctx) {
-        spawn_a1_picture(p, ctx, b);
+        spawn_a1_picture(p, b);
         return;
     }
     if on_a2_picture(ctx) {
@@ -559,6 +606,9 @@ pub(super) fn spawn(p: &mut Box_<'_>, ctx: &Ctx, b: Vec2) {
         if !ctx.stock_look() {
             rows.push((Slot::MainMods, label(ctx, cap(ctx, "mod_manager", "Mod manager")), Some(Act::PickMod)));
         }
+        if !ctx.data.single_player {
+            rows.retain(|(slot, ..)| *slot != Slot::MainSinglePlayer);
+        }
         for (slot, text, act) in rows {
             button(p, 26.0 * scale, slot, region(slot).px(b), text, act, ctx.theme.scalable_text, ShellButton::Main);
         }
@@ -567,6 +617,10 @@ pub(super) fn spawn(p: &mut Box_<'_>, ctx: &Ctx, b: Vec2) {
     form_order(&mut rows);
     let size = form.cap * pic.height() / CAP_PER_EM;
     for ((slot, text, act), r) in rows.into_iter().zip(form_rows(&form, pic)) {
+        // The other buttons keep their places; the top one stays empty (evidence: measured).
+        if slot == Slot::MainSinglePlayer && !ctx.data.single_player {
+            continue;
+        }
         button(p, size, slot, r, text, act, ctx.theme.scalable_text, form.art);
     }
 

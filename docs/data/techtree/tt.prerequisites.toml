@@ -1,0 +1,4 @@
+file = ".tt"
+entry = "tt.prerequisites"
+status = "yes"
+note = "Count N and N names: all of them must stand (sta_content techtree.rs)."

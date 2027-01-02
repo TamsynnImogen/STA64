@@ -18,6 +18,9 @@
 //!   divided by `d` once more (the engine's per-light routine for that model scales the light vector by
 //!   `1/d^2` where the other one normalises it: bug-compatible); one of model 0 takes no light.
 //! - The light is used only while its reach (a sphere of radius start + range) is in view.
+//! - A nebula the player's side does not have in sight lights nothing and its phase stands: what is drawn of it is a
+//!   last-seen copy, which runs no simulation and has no light (every game but Armada I, which was not read and takes
+//!   the same rule).
 //! - Armada I gives a nebula its light only when `RTS_CFG.h`'s `ST3D_SHOW_LIGHT_SOURCE_INFO` (absent: 1) is above 0
 //!   and a draw in `[0, one_in_n_chance_of_light_source)` comes out 0 ([`a1_sheds_light`]; read from the executable,
 //!   static). The Armada II family never reads `one_in_n_chance_of_light_source`: every nebula there has its light.
@@ -28,11 +31,20 @@
 //!   STA64 steps [`CYCLES_PER_SECOND`] times per second of time played (frames shown while not paused,
 //!   [`crate::clock::AnimClock::played`]): the pace of a 60 Hz display, the same on every screen, stopped by the pause
 //!   and not changed by the game speed (STA64's choice of rate; a faster display would tumble the original faster).
+//!   While a mission script has the world paused no cycle runs either (read from the executables, static).
 //!
-//! STA64's own choices (INTERIM, see the TODO file): the shader lights each pixel where the engine lit each vertex. At most
-//! [`MAX_LIGHTS`] point lights (the nearest to the camera, nebulae, shots and objects together) light the
-//! hulls at once; the original's limit is not traced. `K` and the axis weights are drawn from the map object's id, not from the engine's random
-//! sequence.
+//! - A surface takes every light whose reach covers it: the engine walks all its lights for each piece of a mesh, with no
+//!   limit to how many (read from the executables, static, every game). STA64 does the same per pixel: the lights whose
+//!   reach is in view all go to the shader, with a grid over the map plane that names, for each of its cells, the
+//!   lights that reach it ([`StockNebulaLights::to_buffer`]). Which lights a hull takes never depends on where the
+//!   camera stands. The buffer holds [`MAX_LIGHTS`]; beyond that many in view the last in a fixed order (nebulae,
+//!   objects, special ordnance, shots) light nothing, and the log says so once (STA64's bound).
+//! - A grid cell names at most [`MAX_CELL_LIGHTS`] lights, the first in the same fixed order, and the shader walks no
+//!   more than that for a pixel (STA64's bound on the cost of a pixel: the cells follow the lights in view, so in a
+//!   place more crowded than that the lights left out can change with the view; the log says so once).
+//!
+//! STA64's own choices (INTERIM, see the TODO file): the shader lights each pixel where the engine lit each vertex. `K` and
+//! the axis weights are drawn from the map object's id, not from the engine's random sequence.
 //!
 //! The puffs' tumble (read from the executable, static; same routine as the phase step):
 //!
@@ -60,8 +72,8 @@
 //! - **Shots.** An ordnance whose definition sets `lightColor` carries a point light of that colour, with
 //!   `lightFalloffStart` and `lightFalloffRange` (absent: the engine's defaults), at the ordnance's place
 //!   every frame while it lives, in every game (read from the executable, static; `render/fx/stock_shots.rs`).
-//!   The special ordnance the Stock look tracks in flight (`render/fx/a1.rs`) carries it the same way; an ordnance
-//!   class drawn by neither has no light yet (see the TODO file).
+//!   The special ordnance the Stock look tracks in flight (`render/fx/a1.rs`) carries it the same way, and
+//!   `render/fx/special_lights.rs` lights every other ordnance.
 //! - **Objects.** Under the Fleet Operations hooks every object class that sets `lightColor` carries the same
 //!   light at the object's centre (read from the hooks, static; `render/stock/object_lights.rs`).
 //!
@@ -98,9 +110,16 @@ pub const K_SPREAD: f32 = 0.015;
 pub const CYCLES_PER_SECOND: f64 = 60.0;
 /// Most cycles one frame catches up; a longer stall is dropped (STA64's).
 const MAX_CYCLES_PER_FRAME: i64 = 30;
-/// Point lights (nebulae, shots and objects together) the hull shader takes at once (STA64's limit, INTERIM, see
-/// the module).
-pub const MAX_LIGHTS: usize = 16;
+/// Point lights (nebulae, shots and objects together) the hull shader's buffer holds (STA64's bound, far above what a
+/// battle shows; see the module).
+pub const MAX_LIGHTS: usize = 512;
+/// Cells along each side of the lights' grid over the map plane.
+pub const GRID_CELLS: usize = 32;
+/// Words of one bit per light in a grid cell.
+const CELL_WORDS: usize = MAX_LIGHTS / 32;
+/// Most lights one grid cell names, and so most the hull shader walks for one pixel (STA64's bound, twice the sixteen a
+/// pixel walked before the grid; see the module).
+pub const MAX_CELL_LIGHTS: usize = 32;
 
 /// `ST3D_SHOW_LIGHT_SOURCE_INFO` when `RTS_CFG.h` does not set it (Armada I; read from the executable, static).
 pub const A1_SHOW_LIGHT_SOURCE_INFO_DEFAULT: i64 = 1;
@@ -366,31 +385,89 @@ pub fn reaches(model: u8, cos_angle: f32, d: f32, start: f32, range: f32) -> f32
     if model == 1 { f / d } else { f }
 }
 
-/// The nebula lights the Stock hulls take this frame: world position and falloff start, colour and
-/// falloff range, and how many.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// The point lights the Stock hulls take this frame: world position and falloff start, colour and falloff range.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct StockNebulaLights {
-    pub pos: [Vec4; MAX_LIGHTS],
-    pub col: [Vec4; MAX_LIGHTS],
-    pub count: usize,
+    pub pos: Vec<Vec4>,
+    pub col: Vec<Vec4>,
 }
 
 impl StockNebulaLights {
-    /// The shared buffer's contents (`NebulaLights` in `hulls.wesl`): the positions, the colours, then the
-    /// count in the first lane.
-    pub fn to_buffer(self) -> [[f32; 4]; BUFFER_VEC4S] {
-        let mut out = [[0.0; 4]; BUFFER_VEC4S];
-        for i in 0..MAX_LIGHTS {
-            out[i] = self.pos[i].to_array();
-            out[MAX_LIGHTS + i] = self.col[i].to_array();
+    /// Add a light, unless it reaches nothing or its numbers are none. `false`: the buffer is full.
+    fn push(&mut self, pos: Vec4, col: Vec4) -> bool {
+        if !pos.is_finite() || !col.is_finite() || pos.w + col.w <= 0.0 {
+            return true;
         }
-        out[2 * MAX_LIGHTS][0] = self.count as f32;
+        if self.pos.len() >= MAX_LIGHTS {
+            return false;
+        }
+        self.pos.push(pos);
+        self.col.push(col);
+        true
+    }
+
+    /// The grid over the lights' reaches: its lowest corner (world x and z) and its cells per world unit.
+    fn grid(&self) -> (Vec2, Vec2) {
+        let (mut lo, mut hi) = (Vec2::INFINITY, Vec2::NEG_INFINITY);
+        for (at, reach) in self.reaches() {
+            lo = lo.min(at - reach);
+            hi = hi.max(at + reach);
+        }
+        if self.pos.is_empty() {
+            return (Vec2::ZERO, Vec2::ZERO);
+        }
+        (lo, GRID_CELLS as f32 / (hi - lo).max(Vec2::ONE))
+    }
+
+    /// Each light's place on the map plane and its reach.
+    fn reaches(&self) -> impl Iterator<Item = (Vec2, f32)> + '_ {
+        self.pos.iter().zip(&self.col).map(|(p, c)| (Vec2::new(p.x, p.z), p.w + c.w))
+    }
+
+    /// The shared buffer's contents (`NebulaLights` in `hulls.wesl`), the floats as their bits: the count and the words
+    /// in use, the grid, the positions, the colours, then each cell's lights, one bit each: at most [`MAX_CELL_LIGHTS`]
+    /// a cell, the first in the lights' order.
+    pub fn to_buffer(&self) -> Vec<[u32; 4]> {
+        let mut out = vec![[0; 4]; BUFFER_VEC4S];
+        let bits = |v: Vec4| v.to_array().map(f32::to_bits);
+        let (lo, per_unit) = self.grid();
+        out[0] = bits(Vec4::new(self.pos.len() as f32, self.pos.len().div_ceil(32) as f32, 0.0, 0.0));
+        out[1] = bits(Vec4::new(lo.x, lo.y, per_unit.x, per_unit.y));
+        for (i, (pos, col)) in self.pos.iter().zip(&self.col).enumerate() {
+            out[2 + i] = bits(*pos);
+            out[2 + MAX_LIGHTS + i] = bits(*col);
+        }
+        // A light's cells, a hundredth of a cell wider than its reach: the shader's rounding never misses one.
+        let cell = |v: Vec2| v.floor().clamp(Vec2::ZERO, Vec2::splat((GRID_CELLS - 1) as f32)).as_uvec2();
+        let mut named = [0u8; GRID_CELLS * GRID_CELLS];
+        let mut crowded = false;
+        for (i, (at, reach)) in self.reaches().enumerate() {
+            let (a, b) = (cell((at - reach - lo) * per_unit - 0.01), cell((at + reach - lo) * per_unit + 0.01));
+            for z in a.y..=b.y {
+                for x in a.x..=b.x {
+                    let c = z as usize * GRID_CELLS + x as usize;
+                    if usize::from(named[c]) >= MAX_CELL_LIGHTS {
+                        crowded = true;
+                        continue;
+                    }
+                    named[c] += 1;
+                    let first = FIRST_CELL + c * (CELL_WORDS / 4);
+                    out[first + i / 128][i / 32 % 4] |= 1 << (i % 32);
+                }
+            }
+        }
+        if crowded {
+            warn_once!("more than {MAX_CELL_LIGHTS} point lights reach one place: the rest light no hull there");
+        }
         out
     }
 }
 
-/// Lanes of four floats in the shared buffer.
-pub const BUFFER_VEC4S: usize = 2 * MAX_LIGHTS + 1;
+/// The lane where the grid's cells begin.
+const FIRST_CELL: usize = 2 + 2 * MAX_LIGHTS;
+
+/// Lanes of four numbers in the shared buffer.
+pub const BUFFER_VEC4S: usize = FIRST_CELL + GRID_CELLS * GRID_CELLS * (CELL_WORDS / 4);
 
 /// A point light of the Stock look other than a nebula's: a shot's or an object's (see the module).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -420,16 +497,18 @@ pub struct PointLights {
     pub objects: Vec<StockPointLight>,
     /// The special ordnance in flight that the stock shots do not draw (`render/fx/a1.rs`).
     pub ordnance: Vec<StockPointLight>,
+    /// The ordnance neither of them carries a light for (`render/fx/special_lights.rs`).
+    pub carried: Vec<StockPointLight>,
 }
 
-/// This frame's nebula lights, as last written into the hulls' shared buffer.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+/// This frame's point lights, as last written into the hulls' shared buffer.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct NebulaLights(pub StockNebulaLights);
 
 /// The one buffer every hull material binds for the nebula lights: a change rewrites this buffer
 /// (Bevy writes it in place, its size never changes), not the materials.
 pub fn new_buffer(buffers: &mut Assets<ShaderBuffer>, lights: &StockNebulaLights) -> Handle<ShaderBuffer> {
-    let mut buffer = ShaderBuffer::new(lights.to_buffer().to_vec(), RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD);
+    let mut buffer = ShaderBuffer::new(lights.to_buffer(), RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD);
     buffer.label = "nebula lights".into();
     buffer.buffer_usage = BufferUsages::STORAGE | BufferUsages::COPY_DST;
     buffers.add(buffer)
@@ -437,6 +516,24 @@ pub fn new_buffer(buffers: &mut Assets<ShaderBuffer>, lights: &StockNebulaLights
 
 /// A nebula light's parts: glow, place, the Refit look's light visibility, whether it has one, the tumble target.
 type Glow = (&'static mut NebulaGlow, &'static GlobalTransform, Option<&'static mut Visibility>, Has<PointLight>, Option<&'static TumbleTarget>);
+
+/// The time played while a mission script had the world paused, in which no game cycle ran.
+#[derive(Default)]
+pub(crate) struct ScriptHeld {
+    last: f64,
+    held: f64,
+}
+
+impl ScriptHeld {
+    /// The time game cycles ran for, at time played `played`.
+    fn cycle_time(&mut self, played: f64, paused: bool) -> f64 {
+        if paused {
+            self.held += (played - self.last).max(0.0);
+        }
+        self.last = played;
+        played - self.held
+    }
+}
 
 /// Each frame: step each nebula's phase, pick the lights in view (the nebulae's and [`PointLights`]), write them
 /// into the shared buffer when they changed, and switch the Refit look's own nebula light off under the Stock look.
@@ -446,23 +543,31 @@ pub(crate) fn update(
     clock: Option<Res<crate::clock::AnimClock>>,
     profile: Option<Res<crate::render::profile::RenderProfile>>,
     effects: Option<Res<crate::render::profile::ProfileEffects>>,
-    camera: Query<(&Frustum, &GlobalTransform), crate::shared::camera::MainCamera>,
+    camera: Query<&Frustum, crate::shared::camera::MainCamera>,
     mut glows: Query<Glow>,
     mut boards: Query<&mut Transform, Without<NebulaGlow>>,
+    parents: Query<&ChildOf>,
+    gates: Query<(Has<crate::render::fog_objects::OutOfSight>, &Visibility), Without<NebulaGlow>>,
     mut current: ResMut<NebulaLights>,
     mut view: ResMut<crate::render::hulls::HullView>,
     buffers: Option<ResMut<Assets<ShaderBuffer>>>,
     materials: Option<ResMut<Assets<crate::render::hulls::HullMaterial>>>,
+    link: Option<Res<crate::sim_link::SimLink>>,
+    mut held: Local<ScriptHeld>,
 ) {
     let stock = matches!((profile, effects), (Some(p), Some(e)) if e.implementation(*p, crate::render::profile::Effect::Hulls) == crate::render::profile::RenderProfile::Stock);
-    let now = clock.as_deref().map_or(0.0, crate::clock::AnimClock::played);
+    let now = held.cycle_time(clock.as_deref().map_or(0.0, crate::clock::AnimClock::played), link.is_some_and(|l| l.script_paused()));
     let cam = camera.single().ok();
-    let in_view = |c: Vec3, r: f32| cam.is_none_or(|(f, _)| f.intersects_sphere(&Sphere { center: Vec3A::from(c), radius: r }, false));
-    let eye = cam.map_or(Vec3::ZERO, |(_, t)| t.translation());
-    let mut lit: Vec<(f32, Vec4, Vec4)> = Vec::new();
+    let in_view = |c: Vec3, r: f32| cam.is_none_or(|f| f.intersects_sphere(&Sphere { center: Vec3A::from(c), radius: r }, false));
+    let mut lights = StockNebulaLights::default();
+    let mut all = true;
     for (mut g, t, vis, refit_light, target) in &mut glows {
         let at = t.translation();
-        let drawn = in_view(at, g.radius);
+        // A last-seen copy and a nebula never seen: the puffs hang under a gate (or a unit) that says so.
+        let in_sight = target.is_none_or(|t| {
+            !parents.iter_ancestors(t.entity).any(|a| gates.get(a).is_ok_and(|(copy, vis)| copy || *vis == Visibility::Hidden))
+        });
+        let drawn = in_sight && in_view(at, g.radius);
         g.advance(now, drawn);
         if let Some(target) = target
             && let Ok(mut board) = boards.get_mut(target.entity)
@@ -473,7 +578,7 @@ pub(crate) fn update(
             }
         }
         if stock && g.sheds_light && drawn && g.reach() > 0.0 && in_view(at, g.reach()) {
-            lit.push((at.distance_squared(eye), at.extend(g.falloff_start), g.colour().extend(g.falloff_range)));
+            all &= lights.push(at.extend(g.falloff_start), g.colour().extend(g.falloff_range));
         }
         // The Refit look's light: off under the Stock look.
         if let (true, Some(mut vis)) = (refit_light, vis) {
@@ -484,18 +589,14 @@ pub(crate) fn update(
         }
     }
     if stock && let Some(others) = others.as_deref() {
-        for l in others.shots.iter().chain(&others.objects).chain(&others.ordnance) {
+        for l in others.objects.iter().chain(&others.ordnance).chain(&others.carried).chain(&others.shots) {
             if l.reach() > 0.0 && in_view(l.at, l.reach()) {
-                lit.push((l.at.distance_squared(eye), l.at.extend(l.falloff_start), l.colour.extend(l.falloff_range)));
+                all &= lights.push(l.at.extend(l.falloff_start), l.colour.extend(l.falloff_range));
             }
         }
     }
-    lit.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut lights = StockNebulaLights::default();
-    for (i, (_, pos, col)) in lit.into_iter().take(MAX_LIGHTS).enumerate() {
-        lights.pos[i] = pos;
-        lights.col[i] = col;
-        lights.count = i + 1;
+    if !all {
+        warn_once!("more than {MAX_LIGHTS} point lights in view at once: the rest light no hull");
     }
     let Some(mut buffers) = buffers else {
         // No renderer (a test app): only the choice is kept.
@@ -518,12 +619,12 @@ pub(crate) fn update(
     if current.0 == lights {
         return;
     }
-    current.0 = lights;
     if let Some(mut buffer) = buffers.get_mut(&view.nebula_buffer)
-        && let Some(data) = buffer.cast_slice_mut::<[f32; 4]>()
+        && let Some(data) = buffer.cast_slice_mut::<[u32; 4]>()
     {
         data.copy_from_slice(&lights.to_buffer());
     }
+    current.0 = lights;
 }
 
 #[cfg(test)]
@@ -600,7 +701,7 @@ mod tests {
         let (mut app, e) = scene(crate::render::profile::RenderProfile::Stock, false);
         app.world_mut().get_mut::<NebulaGlow>(e).unwrap().sheds_light = false;
         app.update();
-        assert_eq!(app.world().resource::<NebulaLights>().0.count, 0);
+        assert_eq!(app.world().resource::<NebulaLights>().0.pos.len(), 0);
     }
 
     #[test]
@@ -829,6 +930,54 @@ mod tests {
         assert_eq!(phase(&app), held, "paused: no step");
     }
 
+    /// While a mission script has the world paused (ticks go on, the game clock stands) the phase holds, and it goes on
+    /// from there without catching up.
+    #[test]
+    fn the_phase_holds_while_a_script_has_the_world_paused() {
+        use crate::clock::{AnimClock, ClockMode};
+        use crate::sim_link::SimLink;
+        struct Still;
+        impl sta_sim::WorldSource for Still {
+            sta_sim::stateless_source!();
+            fn step(&mut self, _: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
+                sta_sim::TickOutput { view: self.view(), events: Vec::new() }
+            }
+            fn view(&self) -> std::sync::Arc<sta_sim::WorldView> {
+                std::sync::Arc::default()
+            }
+        }
+        let mut app = App::new();
+        app.init_resource::<NebulaLights>().init_resource::<crate::render::hulls::HullView>()
+            .insert_resource(AnimClock::new(ClockMode::Wall, 0))
+            .insert_resource(SimLink::new(Box::new(Still), Box::new(sta_sim::command::LocalRouter::new()), sta_sim::PlayerId::BENCH))
+            .add_systems(Update, update);
+        let nebula = app.world_mut().spawn((glow(&[("min_speed_change", 0.01), ("speed_change_range", 0.0)]), GlobalTransform::IDENTITY)).id();
+        let phase = |app: &App| app.world().get::<NebulaGlow>(nebula).unwrap().phase;
+        // A quarter second of frames with one tick, whose game clock goes on or stands.
+        let frame = |app: &mut App, paused: bool| {
+            let mut link = app.world_mut().resource_mut::<SimLink>();
+            let (tick, clock) = (link.curr().tick + 1, link.curr().clock + u64::from(!paused));
+            link.feed(std::sync::Arc::new(sta_sim::WorldView { tick, clock, ..Default::default() }));
+            let mut clock = app.world_mut().resource_mut::<AnimClock>();
+            for _ in 0..clock.begin_frame(0.25) {
+                clock.ticked();
+            }
+            clock.end_frame();
+            app.update();
+        };
+        frame(&mut app, false);
+        let first = phase(&app);
+        frame(&mut app, false);
+        assert!((phase(&app) - first - 0.15).abs() < 1e-6, "15 cycles");
+        let held = phase(&app);
+        for _ in 0..3 {
+            frame(&mut app, true);
+        }
+        assert_eq!(phase(&app), held, "script pause: no step");
+        frame(&mut app, false);
+        assert!((phase(&app) - held - 0.15).abs() < 1e-6, "goes on where it stood");
+    }
+
     /// A script-made nebula unit gets a turned pivot with the board fade, and a light that tumbles it: still
     /// without weights (Roots), turning once the script sets them.
     #[test]
@@ -921,47 +1070,125 @@ mod tests {
     #[test]
     fn the_stock_look_lights_hulls_with_the_nebula_and_turns_the_refit_light_off() {
         let (app, e) = scene(crate::render::profile::RenderProfile::Stock, true);
-        let lights = app.world().resource::<NebulaLights>().0;
-        assert_eq!(lights.count, 1);
+        let lights = app.world().resource::<NebulaLights>().0.clone();
+        assert_eq!(lights.pos.len(), 1);
         assert_eq!(lights.pos[0], Vec4::new(5.0, 0.0, -7.0, 25.0), "position and falloff start");
         assert_eq!(lights.col[0], Vec4::new(0.3, 0.6, 0.1, 15.0), "the glow colour as is, and the falloff range");
         assert_eq!(*app.world().get::<Visibility>(e).unwrap(), Visibility::Hidden, "Refit's light is off");
         // A nebula without Refit's light (no glow keys set) still lights in the Stock look.
         let (app, _) = scene(crate::render::profile::RenderProfile::Stock, false);
-        assert_eq!(app.world().resource::<NebulaLights>().0.count, 1);
+        assert_eq!(app.world().resource::<NebulaLights>().0.pos.len(), 1);
     }
 
     #[test]
-    fn shot_and_object_lights_join_the_nebulae_nearest_the_camera_first() {
+    fn shot_and_object_lights_join_the_nebulae_and_none_is_left_out() {
         // Invented lights: the nebula of `scene` at (5, 0, -7), a shot light nearer the origin, an object light
-        // further out, and more shot lights than the buffer holds.
+        // further out.
         let (mut app, _) = scene(crate::render::profile::RenderProfile::Stock, false);
         let shot = StockPointLight { at: Vec3::new(1.0, 0.0, 0.0), colour: Vec3::new(0.0, 1.0, 0.0), falloff_start: 50.0, falloff_range: 5.0 };
         let object = StockPointLight { at: Vec3::new(0.0, 0.0, 30.0), colour: Vec3::new(1.0, 0.6, 0.0), falloff_start: 400.0, falloff_range: 700.0 };
-        app.insert_resource(PointLights { shots: vec![shot], objects: vec![object], ordnance: Vec::new() });
+        app.insert_resource(PointLights { shots: vec![shot], objects: vec![object], ..default() });
         app.update();
-        let lights = app.world().resource::<NebulaLights>().0;
-        assert_eq!(lights.count, 3);
-        assert_eq!((lights.pos[0], lights.col[0]), (Vec4::new(1.0, 0.0, 0.0, 50.0), Vec4::new(0.0, 1.0, 0.0, 5.0)), "the shot, nearest");
-        assert_eq!(lights.pos[1].truncate(), Vec3::new(5.0, 0.0, -7.0), "then the nebula");
-        assert_eq!((lights.pos[2], lights.col[2]), (Vec4::new(0.0, 0.0, 30.0, 400.0), Vec4::new(1.0, 0.6, 0.0, 700.0)), "then the object");
-        let many = (0..2 * MAX_LIGHTS).map(|i| StockPointLight { at: Vec3::new(100.0 + i as f32, 0.0, 0.0), ..shot }).collect();
-        app.insert_resource(PointLights { shots: many, objects: Vec::new(), ordnance: Vec::new() });
+        let lights = app.world().resource::<NebulaLights>().0.clone();
+        assert_eq!(lights.pos.len(), 3);
+        assert_eq!(lights.pos[0].truncate(), Vec3::new(5.0, 0.0, -7.0), "the nebula");
+        assert_eq!((lights.pos[1], lights.col[1]), (Vec4::new(0.0, 0.0, 30.0, 400.0), Vec4::new(1.0, 0.6, 0.0, 700.0)), "the object");
+        assert_eq!((lights.pos[2], lights.col[2]), (Vec4::new(1.0, 0.0, 0.0, 50.0), Vec4::new(0.0, 1.0, 0.0, 5.0)), "the shot");
+        // Many shots: all of them light, the same ones wherever the camera stands.
+        let many: Vec<_> = (0..100).map(|i| StockPointLight { at: Vec3::new(i as f32, 0.0, 0.0), ..shot }).collect();
+        app.insert_resource(PointLights { shots: many, objects: Vec::new(), ..default() });
         app.update();
-        let lights = app.world().resource::<NebulaLights>().0;
-        assert_eq!(lights.count, MAX_LIGHTS, "the buffer holds the nearest");
-        assert_eq!(lights.pos[MAX_LIGHTS - 1].x, 100.0 + (MAX_LIGHTS - 2) as f32, "the nebula, then the nearest shots");
+        let lights = app.world().resource::<NebulaLights>().0.clone();
+        assert_eq!(lights.pos.len(), 101, "every light");
+        assert!((0..100).all(|i| lights.pos[1 + i].x == i as f32), "in their own order, not the camera's");
+        // More than the buffer holds: the nebula and the first shots.
+        let flood = vec![shot; 2 * MAX_LIGHTS];
+        app.insert_resource(PointLights { shots: flood, objects: vec![object], ..default() });
+        app.update();
+        let lights = app.world().resource::<NebulaLights>().0.clone();
+        assert_eq!(lights.pos.len(), MAX_LIGHTS);
+        assert_eq!((lights.pos[0].x, lights.pos[1].z), (5.0, 30.0), "nebulae and objects first");
         // The Refit look takes none of them.
         let (mut app, _) = scene(crate::render::profile::RenderProfile::Refit, false);
-        app.insert_resource(PointLights { shots: vec![shot], objects: vec![object], ordnance: Vec::new() });
+        app.insert_resource(PointLights { shots: vec![shot], objects: vec![object], ..default() });
         app.update();
-        assert_eq!(app.world().resource::<NebulaLights>().0.count, 0);
+        assert_eq!(app.world().resource::<NebulaLights>().0.pos.len(), 0);
+    }
+
+    /// The lights the shader's `point_lights` walks at `at`, from the buffer's own bits.
+    fn walked(buffer: &[[u32; 4]], at: Vec3) -> Vec<usize> {
+        let f = |lane: usize| buffer[lane].map(f32::from_bits);
+        let (head, grid) = (f(0), f(1));
+        let cell = [((at.x - grid[0]) * grid[2]).floor(), ((at.z - grid[1]) * grid[3]).floor()];
+        if head[0] < 0.5 || cell.iter().any(|c| *c < 0.0 || *c >= GRID_CELLS as f32) {
+            return Vec::new();
+        }
+        let first = FIRST_CELL + (cell[1] as usize * GRID_CELLS + cell[0] as usize) * (CELL_WORDS / 4);
+        (0..head[1] as usize * 32).filter(|i| buffer[first + i / 128][i / 32 % 4] >> (i % 32) & 1 == 1).collect()
+    }
+
+    /// Wherever a surface is, the grid names every light that reaches it, and it leaves far ones out.
+    #[test]
+    fn the_grid_names_every_light_that_reaches_a_place() {
+        // Invented lights over a wide map: many small ones, some wide ones.
+        let mut lights = StockNebulaLights::default();
+        for i in 0..300u64 {
+            let u = |n| unit_draw(77, i * 4 + n);
+            let reach = if i % 50 == 0 { 900.0 } else { 20.0 + 80.0 * u(3) };
+            assert!(lights.push(Vec4::new(6000.0 * u(0) - 3000.0, 50.0 * u(1), 6000.0 * u(2) - 3000.0, 0.7 * reach), Vec4::new(1.0, 1.0, 1.0, 0.3 * reach)));
+        }
+        let buffer = lights.to_buffer();
+        assert_eq!(buffer.len(), BUFFER_VEC4S);
+        let mut most = 0;
+        for i in 0..2000u64 {
+            let u = |n| unit_draw(5, i * 2 + n);
+            // Half the places at a light, where the small ones reach.
+            let at = if i % 2 == 0 { Vec3::new(7000.0 * u(0) - 3500.0, 0.0, 7000.0 * u(1) - 3500.0) } else { lights.pos[i as usize % 300].truncate() + Vec3::X * 15.0 * u(0) };
+            let named = walked(&buffer, at);
+            for (j, (p, c)) in lights.pos.iter().zip(&lights.col).enumerate() {
+                if p.truncate().distance(at) < p.w + c.w {
+                    assert!(named.contains(&j), "light {j} reaches {at}");
+                }
+            }
+            most = most.max(named.len());
+        }
+        assert!(most > 1 && most <= MAX_CELL_LIGHTS, "a place walks only the lights near it: {most}");
+        assert!(walked(&StockNebulaLights::default().to_buffer(), Vec3::ZERO).is_empty(), "no lights");
+    }
+
+    /// However many lights crowd one place, a pixel there walks at most [`MAX_CELL_LIGHTS`], the first in the lights'
+    /// order; a place they do not reach is not touched by the bound.
+    #[test]
+    fn a_crowded_place_walks_a_bounded_number_of_lights_the_first_in_order() {
+        // Invented lights: one far off that spreads the grid, then three times the bound in one spot.
+        let mut lights = StockNebulaLights::default();
+        assert!(lights.push(Vec4::new(4000.0, 0.0, 4000.0, 50.0), Vec4::new(1.0, 1.0, 1.0, 10.0)));
+        for i in 0..3 * MAX_CELL_LIGHTS {
+            assert!(lights.push(Vec4::new(i as f32 * 0.25, 0.0, 0.0, 50.0), Vec4::new(1.0, 1.0, 1.0, 10.0)));
+        }
+        let buffer = lights.to_buffer();
+        let named = walked(&buffer, Vec3::new(5.0, 0.0, 0.0));
+        assert_eq!(named, (1..=MAX_CELL_LIGHTS).collect::<Vec<_>>(), "the first of the crowd, in order");
+        assert_eq!(walked(&buffer, Vec3::new(4000.0, 0.0, 4000.0)), [0], "the far light's own place");
+        // No cell of the whole grid names more.
+        for c in 0..GRID_CELLS * GRID_CELLS {
+            let first = FIRST_CELL + c * (CELL_WORDS / 4);
+            let bits: u32 = buffer[first..first + CELL_WORDS / 4].iter().flatten().map(|w| w.count_ones()).sum();
+            assert!(bits as usize <= MAX_CELL_LIGHTS, "cell {c} names {bits}");
+        }
+    }
+
+    #[test]
+    fn a_light_without_reach_or_with_no_numbers_is_left_out() {
+        let mut l = StockNebulaLights::default();
+        assert!(l.push(Vec4::ZERO, Vec4::ONE.with_w(0.0)) && l.push(Vec4::new(f32::NAN, 0.0, 0.0, 5.0), Vec4::ONE) && l.push(Vec4::splat(1.0), Vec4::splat(f32::INFINITY)));
+        assert!(l.pos.is_empty());
     }
 
     #[test]
     fn the_refit_look_keeps_its_own_light_and_takes_none_of_these() {
         let (app, e) = scene(crate::render::profile::RenderProfile::Refit, true);
-        assert_eq!(app.world().resource::<NebulaLights>().0.count, 0);
+        assert_eq!(app.world().resource::<NebulaLights>().0.pos.len(), 0);
         assert_eq!(*app.world().get::<Visibility>(e).unwrap(), Visibility::Inherited);
     }
 
@@ -982,16 +1209,51 @@ mod tests {
     }
 
     #[test]
-    fn the_buffer_holds_positions_colours_then_the_count() {
-        let mut l = StockNebulaLights::default();
-        l.pos[1] = Vec4::new(1.0, 2.0, 3.0, 25.0);
-        l.col[1] = Vec4::new(0.5, 0.25, 0.0, 15.0);
-        l.count = 2;
+    fn the_buffer_holds_the_count_the_grid_the_positions_and_the_colours() {
+        let l = StockNebulaLights {
+            pos: vec![Vec4::new(-60.0, 2.0, 0.0, 25.0), Vec4::new(1.0, 2.0, 3.0, 25.0)],
+            col: vec![Vec4::new(0.1, 0.2, 0.3, 15.0), Vec4::new(0.5, 0.25, 0.0, 15.0)],
+        };
         let b = l.to_buffer();
-        assert_eq!(b.len(), 2 * MAX_LIGHTS + 1);
-        assert_eq!(b[1], [1.0, 2.0, 3.0, 25.0]);
-        assert_eq!(b[MAX_LIGHTS + 1], [0.5, 0.25, 0.0, 15.0]);
-        assert_eq!(b[2 * MAX_LIGHTS], [2.0, 0.0, 0.0, 0.0]);
+        let f = |lane: usize| b[lane].map(f32::from_bits);
+        assert_eq!(b.len(), BUFFER_VEC4S);
+        assert_eq!(f(0), [2.0, 1.0, 0.0, 0.0], "two lights, one word of bits");
+        assert_eq!(f(1), [-100.0, -40.0, 32.0 / 141.0, 32.0 / 83.0], "from the lowest reach, 32 cells to the highest");
+        assert_eq!(f(3), [1.0, 2.0, 3.0, 25.0]);
+        assert_eq!(f(2 + MAX_LIGHTS + 1), [0.5, 0.25, 0.0, 15.0]);
+    }
+
+    /// A nebula out of sight is a last-seen copy: no light on hulls and no step of its phase, until it is seen again. One
+    /// never seen lights nothing either.
+    #[test]
+    fn a_nebula_out_of_sight_lights_no_hull_and_its_phase_stands() {
+        use crate::render::fog_objects::OutOfSight;
+        let (mut app, light) = scene(crate::render::profile::RenderProfile::Stock, false);
+        let gate = app.world_mut().spawn(Visibility::Inherited).id();
+        // The puffs themselves are hidden where a gas volume stands in for them: that is not out of sight.
+        let puffs = app.world_mut().spawn((Transform::default(), Visibility::Hidden, ChildOf(gate))).id();
+        app.world_mut().entity_mut(light).insert(TumbleTarget { entity: puffs, base: Quat::IDENTITY });
+        app.insert_resource(crate::clock::AnimClock::new(crate::clock::ClockMode::Wall, 0));
+        let phase = |app: &App| app.world().get::<NebulaGlow>(light).unwrap().phase;
+        let lit = |app: &mut App| {
+            let mut clock = app.world_mut().resource_mut::<crate::clock::AnimClock>();
+            for _ in 0..clock.begin_frame(0.25) {
+                clock.ticked();
+            }
+            clock.end_frame();
+            app.update();
+            app.world().resource::<NebulaLights>().0.pos.len()
+        };
+        assert_eq!(lit(&mut app), 1, "in sight");
+        app.world_mut().entity_mut(gate).insert(OutOfSight);
+        let stood = phase(&app);
+        assert_eq!(lit(&mut app), 0, "a last-seen copy");
+        assert_eq!(phase(&app), stood, "its phase stands");
+        app.world_mut().entity_mut(gate).remove::<OutOfSight>();
+        assert_eq!(lit(&mut app), 1, "seen again");
+        assert!(phase(&app) > stood, "and goes on");
+        *app.world_mut().get_mut::<Visibility>(gate).unwrap() = Visibility::Hidden;
+        assert_eq!(lit(&mut app), 0, "never seen");
     }
 
     /// A pulsing nebula rewrites the one shared buffer each step, never the hull materials.
@@ -1019,9 +1281,9 @@ mod tests {
             app.update();
             assert!(!app.world().is_resource_changed::<Assets<HullMaterial>>(), "step {step}: no material written");
             assert_eq!(app.world().resource::<crate::render::hulls::HullView>().nebula_buffer, handle, "the same buffer");
-            let lights = app.world().resource::<NebulaLights>().0;
-            let data = app.world().resource::<Assets<ShaderBuffer>>().get(&handle).unwrap().cast_slice::<[f32; 4]>().unwrap().to_vec();
-            assert_eq!(data, lights.to_buffer().to_vec(), "step {step}: the buffer holds this frame's lights");
+            let lights = app.world().resource::<NebulaLights>().0.clone();
+            let data = app.world().resource::<Assets<ShaderBuffer>>().get(&handle).unwrap().cast_slice::<[u32; 4]>().unwrap().to_vec();
+            assert_eq!(data, lights.to_buffer(), "step {step}: the buffer holds this frame's lights");
         }
     }
 
@@ -1031,6 +1293,14 @@ mod tests {
         let shader = include_str!("../hulls.wesl").split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(shader.contains("fn nebula_light("), "the stock branch has the nebula light");
         assert!(shader.contains("if model < 1.5 { f = f / d; }"), "model 1 divides by the distance");
-        assert!(shader.contains("dif += nebula_light(n, wp, j) * relief;"), "added with the directional lights");
+        assert!(shader.contains("dif += point_lights(n, wp) * relief;"), "added with the directional lights");
+        assert!(shader.contains("sum += nebula_light(n, wp, i32(w * 32u + firstTrailingBit(bits)));"), "every light of the cell");
+        // The buffer's lengths are the shader's.
+        assert!(shader.contains(&format!("pos: array<vec4<f32>, {MAX_LIGHTS}>")) && shader.contains(&format!("col: array<vec4<f32>, {MAX_LIGHTS}>")));
+        assert!(shader.contains(&format!("cells: array<array<vec4<u32>, {}>, {}>", CELL_WORDS / 4, GRID_CELLS * GRID_CELLS)));
+        assert!(shader.contains(&format!("const LIGHT_GRID: i32 = {GRID_CELLS};")));
+        // The walk is bounded for every pixel, whatever the buffer holds.
+        assert!(shader.contains(&format!("const LIGHT_CELL_MAX: i32 = {MAX_CELL_LIGHTS};")) && shader.contains(&format!("const LIGHT_CELL_WORDS: u32 = {CELL_WORDS}u;")));
+        assert!(shader.contains("w < min(u32(nebula.head.y), LIGHT_CELL_WORDS)") && shader.contains("while bits != 0u && left > 0 {") && shader.contains("left -= 1;"));
     }
 }
