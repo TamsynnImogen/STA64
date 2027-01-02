@@ -7,6 +7,8 @@ sources:
   - crates/sta_content/src/build_availability.rs
   - crates/sta_content/src/launch.rs
   - crates/sta_content/src/model_sphere.rs
+  - crates/sta_content/src/squadron.rs
+  - crates/sta_sim/src/production/squadrons.rs
   - crates/sta_content/src/resources/extra.rs
   - crates/sta_content/src/resources.rs
   - crates/sta_content/src/freight.rs
@@ -321,6 +323,20 @@ Each profile reads the freighter and economy keys its original game reads:
   `lotsCredits`. Each missing amount defaults to zero. Unlimited starts
   waive the four added prices. The balances participate in queue admission,
   payment, cancellation, computer build planning and saved games.
+- **Squadron production.** Mods selecting `A2FOSquadrons` can offer a
+  `classLabel = "squadron"` descriptor at a starbase or shipyard.
+  Each `squadMember0` through `squadMember15` entry pairs with a
+  `squadMemberCount` at the same index. Rows may skip numbers. A flight
+  contains up to 30 physical craft. Its time, materials, crew and officers
+  are the sum of its members' prices. The yard launches each member through
+  its output in slot order. Selecting a member selects the survivors.
+  The group tile shows the live count and combined hull and shield bars.
+- **Squadron repairs.** A depleted squad can visit an owned yard that offers
+  its descriptor. Once all survivors have completed service and cleared the
+  berth, the yard can charge for one missing member at a time. The repaired
+  ships must stay near the yard. Cancelling a pending replacement refunds
+  the job and ends the visit. Set `squadReinforceAtYard = 0` on the
+  descriptor to disable replacement.
 - **Extra resource row.** The resource panel reads `resource_6` through
   `resource_9` in the order above. The default rectangles have x coordinates
   50, 250, 450 and 650, y coordinate 30, width 120 and height 18.

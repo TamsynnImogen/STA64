@@ -125,11 +125,10 @@ pub(super) fn press(
                     let shift = keys
                         .as_ref()
                         .is_some_and(|k| k.pressed(KeyCode::ShiftLeft) || k.pressed(KeyCode::ShiftRight));
+                    let members = feed.view.squad_of(*id).map_or_else(|| vec![*id], |s| s.slots.iter().flatten().copied().collect());
                     selection.0 = if shift {
-                        selection.0.iter().copied().filter(|s| s != id).collect()
-                    } else {
-                        vec![*id]
-                    };
+                        selection.0.iter().copied().filter(|s| !members.contains(s)).collect()
+                    } else { members };
                     changed.write(SelectionChanged);
                     continue;
                 }

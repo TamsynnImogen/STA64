@@ -42,6 +42,7 @@ pub struct Owned<'a> {
     live: Option<LiveTech<'a>>,
     exclude: Option<EntityId>,
     live_only: bool,
+    projected_members: std::collections::BTreeMap<ContentKey, u32>,
 }
 
 /// The live rules used by command admission and by a deferred producer queue.
@@ -100,7 +101,7 @@ impl<'a> Owned<'a> {
     pub(crate) fn with_diplomacy(
         db: &'a ContentDb, units: &'a Entities, diplomacy: Diplomacy<'a>, player: PlayerId, race: &str,
     ) -> Self {
-        Self { db, units, player, race: race.to_ascii_lowercase(), diplomacy, live: None, exclude: None, live_only: false }
+        Self { db, units, player, race: race.to_ascii_lowercase(), diplomacy, live: None, exclude: None, live_only: false, projected_members: Default::default() }
     }
 
     fn in_sim(db: &'a ContentDb, sim: &'a crate::Sim, player: PlayerId, race: &str) -> Self {
@@ -144,7 +145,7 @@ impl TechState for Owned<'_> {
         let Some(key) = self.db.key(odf) else { return 0 };
         self.units.iter()
             .filter(|e| Some(e.id) != self.exclude && self.held(e) && e.def == key)
-            .count() as u32
+            .count() as u32 + self.projected_members.get(&key).copied().unwrap_or(0)
     }
 
     fn construction_count(&self, odf: &str) -> u32 {
@@ -355,7 +356,8 @@ pub(crate) fn build_allowed(
     }
     if db.tech_tree().is_none() && definition.and_then(|d| db.build_modules(d)).is_none() { return true; }
     let context = sim.build_context();
-    let state = Owned::in_sim(db, sim, b.owner, context.tree_race(b.owner, definition));
+    let mut state = Owned::in_sim(db, sim, b.owner, context.tree_race(b.owner, definition));
+    if !squad_fits(db, what, &mut state, context.ai_seats.contains(&b.owner)) { return false; }
     let asks_tree = !sim.script_order || match ScriptBuildTech::of(db.profile()) {
         ScriptBuildTech::AsOrdered => true,
         // A structure a rig places has no queue to be tested in.
@@ -375,7 +377,21 @@ pub(crate) fn head_allowed(
     let race = context.tree_race(b.owner, db.unit(b.def));
     let mut state = Owned::with_production(db, units, production, context, b.owner, race);
     state.live_only = true;
+    if !squad_fits(db, what, &mut state, context.ai_seats.contains(&b.owner)) { return false; }
     modules_permit(db, b, what, &state) && tree_offers(db, b, what, &state, context)
+}
+
+/// Project the ordered physical complement through the same fleet/class-cap checks as individual builds.
+fn squad_fits(db: &ContentDb, what: ContentKey, state: &mut Owned<'_>, ai: bool) -> bool {
+    let Some(squad) = db.unit(what).and_then(|u| u.squadron.as_ref()) else { return true };
+    let Some(tree) = db.tech_tree() else { return true };
+    for name in squad.members() {
+        if !tree.capacity_available_for(db, name, state, ai) { return false; }
+        let Some(key) = db.key(name) else { return false };
+        *state.projected_members.entry(key).or_default() += 1;
+    }
+    state.projected_members.clear();
+    true
 }
 
 /// Whether the modules of `b` permit `what`; a producer without modules permits everything.

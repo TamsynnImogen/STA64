@@ -784,6 +784,10 @@ pub fn select(
             if !add {
                 sel = vec![id];
             }
+        } else if let Some(squad) = link.curr().squad_of(id) {
+            let group: Vec<_> = squad.slots.iter().flatten().copied().collect();
+            sel.retain(|&other| ship(other));
+            if !toggle_complex(&mut sel, &group, add, *max) { return; }
         } else if let Some(group) = content.and_then(|c| yard_complex(&link, c, id)) {
             // Ordinary stations cannot join a ship selection.
             if sel.iter().any(|&other| ship(other)) || !toggle_complex(&mut sel, &group, add, *max) {
@@ -811,6 +815,17 @@ pub fn select(
         } else {
             sel = vec![id];
         }
+    }
+    if !link.curr().squads.is_empty() {
+        let chosen = sel.clone();
+        let mut expanded = false;
+        for id in chosen {
+            if let Some(squad) = link.curr().squad_of(id) {
+                for &member in squad.slots.iter().flatten() { push_unique(&mut sel, member); }
+                expanded = true;
+            }
+        }
+        if expanded && sel.len() > max.get().min(30) { return; }
     }
     cap(&mut sel, *max);
     selection.0 = sel;

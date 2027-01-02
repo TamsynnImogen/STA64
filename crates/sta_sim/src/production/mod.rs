@@ -68,6 +68,7 @@ use crate::event::SimEvent;
 use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
 
 pub mod afford;
+pub mod squadrons;
 mod free_unit;
 #[cfg(test)]
 mod afford_tests;
@@ -243,6 +244,7 @@ pub struct Production {
     queues: Table<Vec<Item>>,
     /// A job id is never reused, even after the queue becomes empty.
     last_job_id: u64,
+    squads: BTreeMap<u64, squadrons::Squad>,
     /// By rig.
     deploys: Table<Deploy>,
     /// By the station being welded.
@@ -527,6 +529,16 @@ impl Production {
         builder_def: &sta_content::UnitDef,
         what: ContentKey,
     ) -> Result<(), Refusal> {
+        if db.unit(what).is_some_and(|d| d.squadron.is_some()) {
+            let (total, own) = self.queues.iter().flat_map(|(_, jobs)| jobs)
+                .filter(|job| db.unit(job.def).is_some_and(|u| u.squadron.is_some()))
+                .fold((0, 0), |(total, own), job| (total + 1, own + usize::from(job.owner == builder.owner)));
+            if !matches!(builder_def.class.0.as_str(), "shipyard" | "starbase") || !builder.owner.is_player()
+                || self.squads.len() + total >= 4096
+                || self.squads.values().filter(|s| s.owner() == builder.owner).count() + own >= 256 {
+                return Err(None);
+            }
+        }
         let limit = db.build_queue_limit(builder_def) as usize;
         let queued = self.queues.get(builder.id).map_or(0, Vec::len);
         let Some(id) = self.last_job_id.checked_add(1) else { return Err(None); };
@@ -647,7 +659,7 @@ impl Production {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.queues.is_empty() && self.deploys.is_empty() && self.welds.is_empty()
+        self.squads.is_empty() && self.queues.is_empty() && self.deploys.is_empty() && self.welds.is_empty()
             && self.rallies.is_empty() && self.research.is_empty()
             && self.officer_upgrades.is_empty()
     }
@@ -811,7 +823,10 @@ impl Production {
             let unit = units.get(site)?;
             Some((unit.owner, unit.def))
         });
-        queues.chain(welds)
+        let members = self.queues.iter().flat_map(|(_, jobs)| jobs.iter()).filter(|job| job.paid)
+            .filter_map(move |job| Some((job.owner, db.unit(job.def)?.squadron.as_ref()?)))
+            .flat_map(move |(owner, squad)| squad.members().filter_map(move |name| Some((owner, db.key(name)?))));
+        queues.chain(welds).chain(members).chain(self.unlaunched(db))
     }
 
     /// The site of the station `rig` is to begin.
@@ -935,6 +950,7 @@ impl Production {
         let (Some(bd), Some(product)) = (db.unit(bdef), db.unit(what)) else {
             return Err(None);
         };
+        if product.squadron.is_some() && !matches!(bd.class.0.as_str(), "shipyard" | "starbase") { return Err(None); }
         if bd.research_build.is_empty() && (bd.build.has_submenus || !bd.build.list.is_empty())
             && !bd.build.list.iter().any(|r| r.key == what)
         {
@@ -1115,6 +1131,7 @@ impl Production {
         if queue.is_empty() {
             self.queues.remove(builder.id);
         }
+        self.cancel_squad_ticket(item.id);
         self.memory.dropped(builder.id, &item);
         if item.paid {
             refund(eco, db, units, item.owner, item.def);
@@ -1170,6 +1187,7 @@ impl Production {
         repeat_active: impl Fn(EntityId) -> bool,
         boost: impl Fn(EntityId) -> Option<Fixed>,
         clock: sta_core::Tick,
+        repairs: &crate::repair::Repairs,
         combat_band: Option<(Fixed, Fixed)>,
     ) -> Completions {
         let mut completed = Completions::default();
@@ -1210,6 +1228,7 @@ impl Production {
             }
         }
 
+        self.update_squad_visits(db, units, eco, repairs, tech);
         let yards: Vec<EntityId> = self.queues.iter().map(|(id, _)| id).collect();
         let times = self.build_times();
         let (launch_rules, default_rally) = (LaunchRules::of(db.profile()), DefaultRallyRules::of(db.profile()));
@@ -1244,11 +1263,19 @@ impl Production {
                     // Static hook evidence (#1681). Capacity includes the completing head.
                     let repeat = deferred && !evolves && !single_use && repeat_active(yard)
                         && builder.is_some_and(|d| q.len() < db.build_queue_limit(d) as usize);
-                    let Item { def, owner, .. } = q.remove(0);
+                    let Item { id: job_id, def, owner, .. } = q.remove(0);
                     let product = db.unit(def);
                     if let Some(upgrade) = product.filter(|d| d.a1_officer_upgrade_gain.is_some()) {
                         if !builder.is_some_and(|base| self.finish_officer_upgrade(y, base, upgrade)) {
                             refund(eco, db, units, owner, def);
+                        }
+                    } else if let Some(d) = product.filter(|d| d.squadron.is_some()) {
+                        self.start_squad(job_id, d, owner, yard);
+                        if repeat && let Some(job) = self.last_job_id.checked_add(1) {
+                            self.last_job_id = job;
+                            self.queues.get_mut(yard).expect("listed").push(Item {
+                                id: BuildQueueId(job), def, owner, done: 0, started: false, paid: false, ticks: None,
+                            });
                         }
                     } else if let Some(d) = product {
                         let mut attachment = None;
@@ -1311,6 +1338,7 @@ impl Production {
                             completed.gate_rallies.push((id, rally));
                         }
                         confinement.initialize(units.get_mut(id).expect("spawned"));
+                        self.squad_rebuilt(job_id, id, owner);
                         self.memory.built(yard, id);
                         events.push(SimEvent::Built { builder: yard, id });
                         events.push(SimEvent::Spawned { id });
@@ -1366,6 +1394,8 @@ impl Production {
                 self.queues.remove(yard);
             }
         }
+
+        self.launch_squads(db, units, repairs, confinement, &mut completed, events, &mut newly_finished, &paused);
 
         // A welded or yard-built producer first receives its push-build items
         // when construction completes. The spawn path handles initial actors.
@@ -1449,6 +1479,10 @@ impl Production {
     }
 
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
+        if !self.squads.is_empty() {
+            h.u64(0x53515541);
+            h.bytes(&postcard::to_allocvec(&self.squads).expect("squadron records serialize"));
+        }
         h.u64(self.queues.len() as u64);
         for (id, q) in self.queues.iter() {
             h.u64(id.0 as u64);
@@ -1509,6 +1543,7 @@ impl Production {
             deploys,
             welds,
             // Records of their own.
+            squads: _,
             research: _,
             officer_upgrades: _,
             setup_build_time: _,

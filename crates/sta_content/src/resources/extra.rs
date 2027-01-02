@@ -42,15 +42,17 @@ pub(crate) fn cost(odf: &Odf) -> [Fixed; 4] {
     KEYS.map(|key| Fixed::from_int(amount(odf, &format!("{key}Cost"))))
 }
 
+pub(crate) fn enabled(vfs: &sta_vfs::Vfs, profile: Profile) -> bool {
+    match profile {
+        Profile::Sta1Classic | Profile::Native => false,
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 =>
+            ["A2FOResources", "A2FOFeaturePack"].iter().all(|module| crate::profile::a2fo_module_selected(vfs, module)),
+    }
+}
+
 impl ExtraResources {
     pub(crate) fn load(vfs: &sta_vfs::Vfs, profile: Profile, index: &OdfIndex, races: &Races) -> Option<Self> {
-        match profile {
-            Profile::Sta1Classic | Profile::Native => return None,
-            Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {}
-        }
-        if !["A2FOResources", "A2FOFeaturePack"].iter().all(|module| crate::profile::a2fo_module_selected(vfs, module)) {
-            return None;
-        }
+        if !enabled(vfs, profile) { return None; }
         let mut out = Self::default();
         for race in races.iter() {
             let Ok(odf) = crate::odf::resolve_for_profile(&race.stem, profile, &mut |n, v| index.load(vfs, n, v)) else { continue };

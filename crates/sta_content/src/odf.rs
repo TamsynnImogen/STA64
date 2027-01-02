@@ -519,6 +519,8 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
     let mut resolved: BTreeMap<String, Option<Arc<Odf>>> = BTreeMap::new();
     let features = resolve_features(profile, &[mod_overrides]);
     let a1_features = features.a1_compat;
+    let squadron = std::cell::LazyCell::new(|| crate::squadron::enabled(profile, mount, &features));
+    let is_squad = |odf: &Odf| odf.class_label().is_some_and(|c| c.trim().eq_ignore_ascii_case("squadron"));
     let a1_module = mount.is_some_and(crate::profile::a1_compat);
     // Guide pp. 550–551. Only inspect the extension policy when a resolved
     // class actually uses the alias. Inactive mods keep normal classification.
@@ -575,6 +577,10 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
             {
                 ambiguous_races.insert(race);
             }
+        }
+        if is_squad(&odf) {
+            if *squadron { units.push((s.clone(), odf)); }
+            continue;
         }
         let kind = kind_of(&odf);
         // Armada I creates objects only from the class labels it registers, with no default class
@@ -695,6 +701,8 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
         .filter(|(_, odf)| odf.class_label().is_some_and(|c| c.trim().eq_ignore_ascii_case("pod")))
         .map(|(name, _)| stem(name)).collect::<BTreeSet<_>>());
     let mut explosion_names: Vec<String> = Vec::new();
+    let extra = std::cell::LazyCell::new(|| mount.is_some_and(|vfs| crate::resources::extra::enabled(vfs, profile)));
+    let mut typed_units = Vec::with_capacity(units.len());
     for (s, odf) in &units {
         let phys = match odf.str("physicsFile").map(str::trim).filter(|p| !p.is_empty()) {
             Some(p) => {
@@ -724,7 +732,7 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
                 found
             });
         let is_hybrid = hybrid_host(odf);
-        let class = if is_hybrid { "research" } else { odf.class_label().unwrap_or("") };
+        let class = if is_hybrid { "research" } else if is_squad(odf) { "craft" } else { odf.class_label().unwrap_or("") };
         if profile.has_fo_hook() {
             for key in SHIELD_MODEL_KEYS {
                 if let Some(raw) = odf.raw(key).filter(|raw| !raw.trim().is_empty() && !raw.contains('"')) {
@@ -1032,8 +1040,17 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
         if profile.is_armada2() && def.class.0 == "freighter" && def.mines() {
             def.mining_resources = crate::orbital_income::resource_mask(&file, odf, &model, &mut warnings);
         }
-        builder = builder.unit(def);
+        if *extra {
+            let costs = crate::resources::extra::cost(odf);
+            if costs.iter().any(|&c| c > Fixed::ZERO) {
+                def.build.cost.resize(crate::resources::SLOTS, Fixed::ZERO);
+                def.build.cost.extend(costs);
+            }
+        }
+        typed_units.push(def);
     }
+    crate::squadron::resolve(&mut typed_units, &mut warnings);
+    for def in typed_units { builder = builder.unit(def); }
 
     // CON-52: the play-physics block (Armada I only). A mod or fixture without the file
     // is not an error: the model stays off, quietly. A file that is there and broken warns.

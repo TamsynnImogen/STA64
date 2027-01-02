@@ -1114,6 +1114,11 @@ impl Sim {
         out.extend(postcard::to_allocvec(specials.a2.pulses()).expect("snapshot serialises"));
         // Appended in the development format: script-written fields, goods keys and kept rally points.
         out.extend(postcard::to_allocvec(&self.script_fields_rec()).expect("snapshot serialises"));
+        let squads = production.squad_rows();
+        if !squads.is_empty() {
+            out.extend_from_slice(b"SQUA");
+            out.extend(postcard::to_allocvec(&squads).expect("snapshot serialises"));
+        }
         if !economy.extra.is_empty() {
             let rows: Vec<_> = economy.extra.iter().collect();
             out.extend_from_slice(b"XRES");
@@ -2082,6 +2087,14 @@ impl Sim {
         } else {
             (Default::default(), rest)
         };
+        let (squad_rows, rest): (crate::production::squadrons::Rows, _) = match rest.strip_prefix(b"SQUA").filter(|_| format > PRE_DEV_FORMAT) {
+            Some(data) => {
+                let (rows, tail): (crate::production::squadrons::Rows, _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
+                if rows.is_empty() { return Err(corrupt("empty squadron block")); }
+                (rows, tail)
+            }
+            None => (Vec::new(), rest),
+        };
         let ((extra_free, extra_rows), rest): ((bool, Vec<(PlayerId, [Fixed; 4])>), _) = match rest.strip_prefix(b"XRES").filter(|_| format > PRE_DEV_FORMAT) {
             Some(data) => {
                 let ((free, rows), tail): ((bool, Vec<(PlayerId, [Fixed; 4])>), _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
@@ -2510,6 +2523,7 @@ impl Sim {
         let zero_shield_holds = crate::combat::damage::ZeroShieldHolds::from_rows(zero_shield_holds_rec.rows, clock, &units, content.as_deref())
             .ok_or_else(|| corrupt("shield zero holds"))?;
         let mut production = crate::production::Production::from_rec(&b.production).ok_or_else(|| corrupt("production"))?;
+        if !production.restore_squads(squad_rows, &units, content.as_deref()) { return Err(corrupt("squadron records")); }
         economy.set_ai_cost(ai_cost_rows);
         economy.set_unit_cost(unit_cost);
         production.set_ai_build_time(ai_build_time_rows);
