@@ -1,8 +1,8 @@
 feature = "sod.node.damage_systems"
-what = "Damage pictures of each ship system, shown while the system is off; on a derelict all systems are off"
-code = ["crates/sta64_render/src/render/units.rs", "crates/sta64_render/src/render/units/state_nodes.rs"]
+what = "Damage pictures of each ship system: what hangs below the system's node shows while the system is off; the node itself, if it is a mesh, is always drawn. On a derelict all systems are off"
+code = ["crates/sta64_render/src/render/units.rs", "crates/sta64_render/src/render/units/state_nodes.rs", "crates/sta_assets/src/model.rs"]
 
 [support]
 status = "yes"
-note = "Measured for every system in Armada II, for engines and weapons in Fleet Operations 4 and for engines in Roots, and on a derelict for all of them in Armada I and Fleet Operations 4."
+note = "Measured for every system in Armada II, for engines and weapons in Fleet Operations 4 and for engines in Roots, and on a derelict for all of them in Armada I and Fleet Operations 4. That a mesh named after a system stays drawn: measured in Roots for engines, shields and sensors with the systems on and for engines also off, under the root and under `damage`; the other systems and games read from the executables, static."
 verified = { A1 = "bench", A2 = "bench", FO3 = "exe", FO4 = "bench", Roots = "bench" }

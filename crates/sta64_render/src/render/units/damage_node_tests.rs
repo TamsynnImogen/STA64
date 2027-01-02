@@ -16,39 +16,45 @@ const SYSTEMS: [&str; 5] = ["engines", "target", "shields", "life", "sensors"];
 
 /// A one-triangle mesh per name ending in `_mesh`, an empty node for every other.
 fn model() -> Model {
-    const NODES: [(&str, Option<usize>); 23] = [
-        ("root", None),
-        ("hull_mesh", Some(0)),
-        ("damage", Some(0)),
-        ("pylon_mesh", Some(2)),
-        ("engines", Some(2)),
-        ("engines_mesh", Some(4)),
-        ("target", Some(2)),
-        ("target_mesh", Some(6)),
-        ("shields", Some(2)),
-        ("shields_mesh", Some(8)),
-        ("life", Some(2)),
-        ("life_mesh", Some(10)),
-        ("sensors", Some(2)),
-        ("sensors_mesh", Some(12)),
-        ("crew", Some(2)),
-        ("crew_mesh", Some(14)),
-        ("steps", Some(14)),
-        ("step_mesh", Some(16)),
-        ("borg", Some(2)),
-        ("borg_mesh", Some(18)),
-        ("hardpoints", Some(0)),
-        ("hp01", Some(20)),
-        ("hp01_mesh", Some(21)),
-    ];
-    let mut nodes: Vec<Node> = NODES
+    build(&NODES, &[])
+}
+
+const NODES: [(&str, Option<usize>); 23] = [
+    ("root", None),
+    ("hull_mesh", Some(0)),
+    ("damage", Some(0)),
+    ("pylon_mesh", Some(2)),
+    ("engines", Some(2)),
+    ("engines_mesh", Some(4)),
+    ("target", Some(2)),
+    ("target_mesh", Some(6)),
+    ("shields", Some(2)),
+    ("shields_mesh", Some(8)),
+    ("life", Some(2)),
+    ("life_mesh", Some(10)),
+    ("sensors", Some(2)),
+    ("sensors_mesh", Some(12)),
+    ("crew", Some(2)),
+    ("crew_mesh", Some(14)),
+    ("steps", Some(14)),
+    ("step_mesh", Some(16)),
+    ("borg", Some(2)),
+    ("borg_mesh", Some(18)),
+    ("hardpoints", Some(0)),
+    ("hp01", Some(20)),
+    ("hp01_mesh", Some(21)),
+];
+
+/// Nodes of (name, parent) with the meshes [`model`] describes; a name of [`SYSTEMS`] or `crew` in `solid` is a mesh as well.
+fn build(tree: &[(&str, Option<usize>)], solid: &[&str]) -> Model {
+    let mut nodes: Vec<Node> = tree
         .iter()
         .map(|&(name, parent)| Node {
             name: name.into(),
             parent,
             children: Vec::new(),
             transform: Matrix34::IDENTITY,
-            kind: if name.ends_with("_mesh") {
+            kind: if name.ends_with("_mesh") || solid.contains(&name) {
                 NodeKind::Mesh(ModelMesh {
                     positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
                     uvs: vec![[0.0, 0.0]],
@@ -61,7 +67,7 @@ fn model() -> Model {
             },
         })
         .collect();
-    for (i, &(_, parent)) in NODES.iter().enumerate() {
+    for (i, &(_, parent)) in tree.iter().enumerate() {
         if let Some(p) = parent {
             nodes[p].children.push(i);
         }
@@ -80,12 +86,17 @@ fn model() -> Model {
 
 /// An app whose only class, of `class`, has [`model`].
 fn app(profile: Profile, class: &str) -> (App, ContentKey) {
+    app_with(profile, class, model())
+}
+
+/// As [`app`], with `model`.
+fn app_with(profile: Profile, class: &str, model: Model) -> (App, ContentKey) {
     let mut def = sta_content::UnitDef::new("t_craft", class);
     def.model = "t_model".into();
     let db = sta_content::ContentDb::builder().profile(profile).unit(def).build().unwrap();
     let key = db.key("t_craft").unwrap();
     let mut models = UnitModels::default();
-    models.models.insert("t_model".into(), Some(CachedUnitModel { path: "t_model".into(), model: Arc::new(model()), bounds: None, shield: None }));
+    models.models.insert("t_model".into(), Some(CachedUnitModel { path: "t_model".into(), model: Arc::new(model), bounds: None, shield: None }));
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
         .add_plugins(AssetPlugin::default())
@@ -138,7 +149,11 @@ fn systems(off: u8, absent: u8) -> AppearanceView {
 
 /// The meshes drawn of a finished craft of `class` at `hull` with the systems of `view`.
 fn drawn_in_play(profile: Profile, class: &str, hull: f32, view: &AppearanceView) -> Vec<String> {
-    let (mut app, key) = app(profile, class);
+    drawn_of(app(profile, class), hull, view)
+}
+
+/// As [`drawn_in_play`], in an app of [`app_with`].
+fn drawn_of((mut app, key): (App, ContentKey), hull: f32, view: &AppearanceView) -> Vec<String> {
     let root = app
         .world_mut()
         .spawn((NeedsModel(key), SimEntity(ID), TeamColour(Color::WHITE), HullShare(hull), SystemsOff(systems_off_bits(view, ID)), Transform::IDENTITY, Visibility::default()))
@@ -168,6 +183,35 @@ fn the_damage_node_is_always_drawn_and_its_system_nodes_while_their_system_is_of
             let all = drawn_in_play(profile, class, 1.0, &systems(0b1_1111, 0));
             assert_eq!(all.len(), 2 + SYSTEMS.len(), "{profile:?} {class}, every system off: {all:?}");
         }
+    }
+}
+
+/// A hull part that is itself named after a system, under the root or under `damage`, is drawn with the system on and
+/// off, and while the craft is built; what hangs below it follows the system. `crew` the same with a full crew, except
+/// in Armada I, which hides the node too.
+#[test]
+fn a_hull_part_named_after_a_system_is_always_drawn() {
+    const ORIGINALS: [Profile; 5] = [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+    for (i, name) in SYSTEMS.iter().enumerate() {
+        for parent in [0, 1] {
+            let hull = || build(&[("root", None), ("damage", Some(0)), (name, Some(parent)), ("below_mesh", Some(2))], &[name]);
+            for profile in ORIGINALS {
+                assert_eq!(drawn_of(app_with(profile, "craft", hull()), 1.0, &systems(0, 0)), [*name], "{profile:?} {name} on");
+                let mut want = [*name, "below_mesh"];
+                want.sort_unstable();
+                assert_eq!(drawn_of(app_with(profile, "craft", hull()), 1.0, &systems(1 << i, 0)), want, "{profile:?} {name} off");
+            }
+            let (mut app, key) = app_with(Profile::FleetOps4, "craft", hull());
+            let root = app.world_mut().spawn((NeedsModel(key), ConstructionPreview(0.5), TeamColour(Color::WHITE), Transform::IDENTITY, Visibility::default())).id();
+            app.world_mut().run_system_once(attach_models).unwrap();
+            assert_eq!(drawn(&mut app, root), [*name], "{name} in a yard");
+            assert_eq!(app.world_mut().query::<&ConstructionPart>().iter(app.world()).count(), 1, "{name} takes part in the build-up");
+        }
+    }
+    let crew = || build(&[("root", None), ("crew", Some(0)), ("below_mesh", Some(1))], &["crew"]);
+    for profile in ORIGINALS {
+        let want: &[&str] = if profile == Profile::Sta1Classic { &[] } else { &["crew"] };
+        assert_eq!(drawn_of(app_with(profile, "craft", crew()), 1.0, &systems(0, 0)), want, "{profile:?} crew");
     }
 }
 
