@@ -152,6 +152,9 @@ pub(super) fn weapon(db: &ContentDb, w: &WeaponDef) -> String {
             c.flag(key, true);
         }
     }
+    if let Some(bank) = w.shot_bank {
+        c.raw("shot_bank", &group(Canon::new().int("shots", u64::from(bank.shots)).int("interval", bank.interval)));
+    }
     // Only the original games' hit roll asks for the plain launchers.
     let unasked = db.profile == Profile::Native && w.launcher_in(&["cannon", "launcher", "pointdefenselaser"]);
     if regular && w.launcher != w.class && !unasked {
@@ -275,6 +278,7 @@ mod tests {
             ("toggle", games, |_, w| w.toggle = !w.toggle),
             ("node shift", fleet_ops, |_, w| w.fleet_policy.shift_hardpoint = true),
             ("pays for nothing", fleet_ops, |_, w| w.always_deduct_values = true),
+            ("shot bank", games, |_, w| w.shot_bank = Some(crate::def::ShotBank { shots: 1, interval: 2 })),
             ("drone damage", a2, |_, w| w.drones = Some(Box::new(crate::def::ClassDamage { damage: n(3), ..Default::default() }))),
             ("colony beam", a2, |_, w| w.colonize_beam = Some(ColonizeBeamDef { amount: 1, transfer_ticks: 2, duration: 3, energy_cost: n(4) })),
         ];

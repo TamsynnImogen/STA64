@@ -736,6 +736,17 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     // `alwaysDeductValues`: the Fleet Operations hooks' cannon class only (read from the hooks, static).
     if fo_hook && own == "cannonimp" {
         d.always_deduct_values = r.flag("alwaysDeductValues").unwrap_or(false);
+        d.force_audio_visual = r.flag("forceAudioVisual").unwrap_or(false);
+    }
+    // Banked shots: every game's cannon class reads them (read from the executables, static). Which other classes
+    // build on that one is not established, so they bank nothing.
+    if own == "cannon" && r.flag("saveFire").unwrap_or(false) {
+        d.shot_bank = Some(crate::def::ShotBank {
+            shots: r.num("maxShots").filter(|v| v.is_finite()).map_or(1, |v| v.clamp(0.0, f64::from(u32::MAX)) as u32),
+            interval: sta_core::seconds_to_ticks(
+                r.num("minimumShotInterval").filter(|v| v.is_finite()).map_or(crate::def::ShotBank::DEFAULT_INTERVAL, |v| v.max(0.0)),
+            ),
+        });
     }
     // Only a grant (`extraWeapon`, a Fleet Operations hook key) gives such a weapon to a craft that runs it.
     if fo_hook && own == "regeneration" && r.flag("special") != Some(true) {
@@ -1762,6 +1773,30 @@ mod tests {
             assert!(!read("classLabel = \"UtilityWeapon\"\nlinkWeapon = 2\n", profile), "utility absent: off, {profile:?}");
             assert!(!read("classLabel = \"launcher\"\nisToggledOn = 1\n", profile), "another class, {profile:?}");
         }
+    }
+
+    /// `saveFire` and its two numbers, on the `cannon` class in every game; `forceAudioVisual` on the hooks'
+    /// `cannonimp` alone.
+    #[test]
+    fn the_cannon_class_reads_the_shot_bank_and_the_hooks_cannon_force_audio_visual() {
+        use crate::def::ShotBank;
+        let def = |text: &str, profile| {
+            let odf = sta_odf::resolve("w", &mut |_| Some(text.to_owned())).unwrap();
+            weapon_def_for_profile("w", &odf, None, profile, false, &mut Vec::new()).0
+        };
+        let second = u64::from(sta_core::TICK_HZ);
+        for profile in crate::Profile::ALL {
+            let read = |text: &str| def(text, profile).shot_bank;
+            assert_eq!(read("classLabel = \"cannon\"\nsaveFire = 1\n"), Some(ShotBank { shots: 1, interval: second / 2 }), "{profile:?}");
+            assert_eq!(read("classLabel = \"cannon\"\nsaveFire = 1\nmaxShots = 3\nminimumShotInterval = 2\n"), Some(ShotBank { shots: 3, interval: 2 * second }), "{profile:?}");
+            assert_eq!(read("classLabel = \"cannon\"\nmaxShots = 3\n"), None, "the flag is off by default, {profile:?}");
+            assert_eq!(read("classLabel = \"phaser\"\nsaveFire = 1\n"), None, "{profile:?}");
+            let forced = |class: &str| def(&format!("classLabel = \"{class}\"\nforceAudioVisual = 1\n"), profile).force_audio_visual;
+            assert_eq!(forced("cannonimp"), profile.has_fo_hook(), "{profile:?}");
+            assert!(!forced("cannon"), "{profile:?}");
+        }
+        let bank = ShotBank { shots: 2, interval: 0 };
+        assert_eq!((bank.cap(3 * second + second / 2), bank.cap(second - 1)), (6 * second, 0), "whole seconds of the delay");
     }
 
     /// `alwaysDeductValues` is read on the Fleet Operations hooks' cannon class only (absent: off).

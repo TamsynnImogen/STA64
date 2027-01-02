@@ -6,6 +6,6 @@ kind = "int"
 purpose = "Maximum number of banked shots"
 
 [support]
-note = "Original rule (executable, static; STA64 differs): Cannon weapons with `saveFire` bank up to `maxShots` shots while they hold a target: the reload timer may run below zero by that many reloads, and a banked shot still waits `minimumShotInterval` after the previous fire or miss. Same in all five games. STA64 does not read it."
-status = "no"
+note = "Original rule (executable, static): the reload timer of a `saveFire` cannon may run below zero by `maxShots` (default 1) times the whole seconds of its `shotDelay`, so a delay under one second banks nothing. Same in all five games. STA64 does this. Gaps: only class `cannon` banks (which other classes build on it is not established), a weapon granted by an effect does not, and STA64 counts a target as held only while the weapon can pick it (in reach and arc)."
+status = "partial"
 verified = { A1 = "exe", A2 = "exe" }

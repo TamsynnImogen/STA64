@@ -95,8 +95,8 @@ use pick::guns_reach;
 pub(super) use probes::random_point;
 pub(crate) use reach::{flat, in_fire_reach, in_radii_reach, sphere_gap, squared_3d, within_3d};
 pub use reload::WeaponWait;
-pub(crate) use reload::{CannonProgress, first_reload, reload_delay, shot_reload};
-pub(crate) use save::{CannonProgressRec, HitLocationsRec, LastTargets, ShiftNodesRec, WeaponsRec};
+pub(crate) use reload::{BankMount, CannonProgress, first_reload, reload_delay, shot_reload};
+pub(crate) use save::{BanksRec, CannonProgressRec, HitLocationsRec, LastTargets, ShiftNodesRec, WeaponsRec};
 pub(super) use arcs::ArcGate;
 pub(super) use reload::draw;
 #[cfg(test)]
@@ -244,6 +244,8 @@ pub struct Weapons {
     /// its next shot passes over unless no other node is usable (`fire_node`). A mount whose
     /// weapon is now another (gained in play, replaced) has its entry dropped before it fires.
     shift_nodes: BTreeMap<(EntityId, u8), (ContentKey, u16)>,
+    /// The mounts of cannons that bank shots ([`BankMount`]).
+    banks: BTreeMap<(EntityId, u8), BankMount>,
     shots: Vec<Shot>,
     /// Beams whose life has not ended (`beam_damage_at_end`), in the order they fired.
     beams: Vec<Beam>,
@@ -312,6 +314,7 @@ impl Weapons {
         self.turret_angles.retain(|&(unit, _), _| unit != id);
         self.cannon_cycles.retain(|&(shooter, _), _| shooter != id);
         self.shift_nodes.retain(|&(shooter, _), _| shooter != id);
+        self.banks.retain(|&(shooter, _), _| shooter != id);
         self.cannon_history.retain(|&(shooter, _), targets| {
             targets.retain(|&target| target != id);
             shooter != id && !targets.is_empty()
@@ -412,6 +415,7 @@ impl Weapons {
             cannon_cycles: _,
             cannon_history: _,
             shift_nodes: _,
+            banks: _,
             beams: _,
             legacy_damage_through: _,
             // Set anew by every tick before it reads them.

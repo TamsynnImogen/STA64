@@ -127,6 +127,7 @@ fn load_with(sim: &Sim, rows: &ScriptDrawRows) -> Result<Sim, SnapshotError> {
     after.extend(postcard::to_allocvec(&(sim.production.memory_rec(), sim.economy.trade_exit_rows())).unwrap());
     after.extend(postcard::to_allocvec(&sim.last_races.rows()).unwrap());
     after.extend(postcard::to_allocvec(sim.subsystems.difficulty_rows()).unwrap());
+    after.extend(postcard::to_allocvec(&sim.weapons.banks_rec()).unwrap());
     let rest = body.strip_suffix(after.as_slice()).expect("the later record is last");
     let mut out = rest.strip_suffix(own.as_slice()).expect("the record is before it").to_vec();
     out.extend(postcard::to_allocvec(rows).unwrap());

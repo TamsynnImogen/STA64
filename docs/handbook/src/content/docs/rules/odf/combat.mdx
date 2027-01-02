@@ -574,6 +574,32 @@ for `shotCycleResetTime` seconds without firing it begins again at `shotDelay0`
 (left out: never). The first volley of a new ship comes after a random share of
 the plain `shotDelay`, one second when that is left out.
 
+## Cannons that bank shots
+
+A weapon of class `cannon` with `saveFire = 1` saves up shots while it holds a
+target and cannot fire, for example while its ship is short of special energy.
+This works the same in every game.
+
+- `maxShots` (1 when left out) says how much it saves: the reload may run on
+  below zero by that many times the whole seconds of `shotDelay`. A `shotDelay`
+  below one second saves nothing.
+- `minimumShotInterval` (half a second when left out) is the shortest gap between
+  two shots. It holds with an empty bank too, so a `shotDelay` shorter than it
+  has no effect.
+- Without a target the weapon reloads as usual and the saved shots are lost.
+
+STA64 counts a target as held while the weapon could fire on it (in reach and
+inside its arc). Other weapon classes and weapons granted by an effect bank
+nothing.
+
+```ini title="myburstgun.odf (weapon)"
+classLabel = "cannon"
+shotDelay = 3
+saveFire = 1
+maxShots = 2
+minimumShotInterval = 0.4
+```
+
 ## Shots that cost special energy
 
 In stock Armada II, Fleet Operations 3.x and 4.0, and Roots, `specialEnergyCost` in the
@@ -587,6 +613,9 @@ own key.
   pool, never again for one without `specialEnergyRate`.
 - A multi-target cannon (`cannonimp`) pays once per volley, however many targets it hits.
   With `alwaysDeductValues = 1` a volley that finds nobody pays and reloads too.
+  With `forceAudioVisual = 1` (Fleet Operations and Roots) such a volley still plays
+  the fire sound and the ship's fire animation; without `alwaysDeductValues` it
+  does so again on every update until it finds a target.
 - A negative cost gives energy, up to `maxSpecialEnergy`.
 - A weapon granted by an effect pays from the pool of the ship that carries it, and a
   `resupplyweapon` from the provider's. A provider short of energy goes on resupplying

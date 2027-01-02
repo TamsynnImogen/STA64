@@ -454,6 +454,13 @@ impl Weapons {
                 if cooling {
                     continue;
                 }
+                // `saveFire`: a held target fills the bank, and `minimumShotInterval` spaces the shots. Not a
+                // granted weapon, which has no mount.
+                if let Some(bank) = w.shot_bank.filter(|_| !temporary && target.is_some())
+                    && !self.hold_target(tick, u.id, def.hardpoints.len(), i, bank.cap(w.refire))
+                {
+                    continue;
+                }
                 // Short of the shot's special energy the mount stays silent and its order stands, before any search
                 // or random draw (measured in Fleet Operations 4 and Roots; the order of the tests read from the hook, static).
                 let shot_energy = if crate::combat::rules::shots_cost_energy(db.profile()) { w.shot_energy } else { Fixed::ZERO };
@@ -499,6 +506,10 @@ impl Weapons {
                 // `alwaysDeductValues`: a volley that finds nobody still pays its energy and reloads. The weapon goes
                 // off only with a target in hand, as an idle ship does not trigger it (the key read from the hooks, static).
                 let empty_volley = cannon_search && w.always_deduct_values && target.is_some();
+                // `forceAudioVisual`: a fire cycle that makes no shot is heard and seen all the same.
+                if w.force_audio_visual && !artillery && target.is_some() && first.is_none() {
+                    events.push(SimEvent::EmptyFireCycle { shooter: u.id, weapon: w.key });
+                }
                 if impact.is_none() && (artillery || first.is_none() && a1_area.is_none() && !empty_volley) {
                     continue;
                 }
@@ -616,7 +627,20 @@ impl Weapons {
         {
             reload = scaled(reload, Fixed::ONE / fire).max(1);
         }
-        let ready = tick.saturating_add(reload);
+        let from = match w.shot_bank.filter(|_| !granted) {
+            Some(bank) => {
+                // The interval runs on the owner's timed effect, as the reload does.
+                let gap = match chant {
+                    Some(sta_content::A2Effect::DeathChant { fire, .. }) if !w.ignore_shot_delay_effects && fire > Fixed::ZERO => {
+                        scaled(bank.interval, Fixed::ONE / fire)
+                    }
+                    _ => bank.interval,
+                };
+                self.spend_banked_shot(tick, u.id, i, gap)
+            }
+            None => tick,
+        };
+        let ready = from.saturating_add(reload);
         if let Some(cycle) = cannon {
             progress.reset_at = (cycle.ready_idle_reset > 0).then(|| ready.saturating_add(cycle.ready_idle_reset - 1));
         }

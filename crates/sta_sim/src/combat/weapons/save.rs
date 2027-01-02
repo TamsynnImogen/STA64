@@ -11,6 +11,8 @@ const BEAMS_TAG: u64 = 0x6265_616d_735f_3031;
 pub(crate) type CannonProgressRec = Vec<((EntityId, u8), CannonProgress)>;
 /// [`Weapons::shift_nodes_rec`]: per mount, the weapon and the node it fired from last.
 pub(crate) type ShiftNodesRec = Vec<((EntityId, u8), (ContentKey, u16))>;
+/// [`Weapons::banks_rec`]: the mounts of cannons that bank shots.
+pub(crate) type BanksRec = Vec<((EntityId, u8), BankMount)>;
 
 /// [`Weapons::hit_locations_rec`]: `(shot id, location)` and `(beam index, location)` rows.
 pub(crate) type HitLocationsRec = (Vec<(u32, u8)>, Vec<(usize, u8)>);
@@ -67,6 +69,7 @@ impl Weapons {
             cannon_cycles: BTreeMap::new(),
             cannon_history: BTreeMap::new(),
             shift_nodes: BTreeMap::new(),
+            banks: BTreeMap::new(),
             shots: r.shots,
             beams: Vec::new(),
             next_shot: r.next_shot,
@@ -101,6 +104,21 @@ impl Weapons {
             return None;
         }
         self.shift_nodes = rows.into_iter().collect();
+        Some(())
+    }
+
+    /// The shot banks, as the snapshot stores them (a record of its own).
+    pub(crate) fn banks_rec(&self) -> BanksRec {
+        self.banks.iter().map(|(&mount, &bank)| (mount, bank)).collect()
+    }
+
+    /// Puts back [`Weapons::banks_rec`]; `None` (a corrupt record) when the rows do not ascend or name a mount
+    /// whose unit is gone.
+    pub(crate) fn restore_banks(&mut self, rows: BanksRec, units: &Entities) -> Option<()> {
+        if !rows.windows(2).all(|w| w[0].0 < w[1].0) || rows.iter().any(|((id, _), _)| !units.contains(*id)) {
+            return None;
+        }
+        self.banks = rows.into_iter().collect();
         Some(())
     }
 
@@ -243,6 +261,7 @@ impl Weapons {
             && self.cannon_cycles.is_empty()
             && self.cannon_history.is_empty()
             && self.shift_nodes.is_empty()
+            && self.banks.is_empty()
             && self.shots.is_empty()
             && self.beams.is_empty()
             && self.next_shot == 0
@@ -302,6 +321,16 @@ impl Weapons {
                 h.u64(u64::from(mount));
                 h.u64(u64::from(weapon.0));
                 h.u64(u64::from(node));
+            }
+        }
+        if !self.banks.is_empty() {
+            h.str("shot_banks");
+            h.u64(self.banks.len() as u64);
+            for (&(id, mount), bank) in &self.banks {
+                h.u64(u64::from(id.0));
+                h.u64(u64::from(mount));
+                h.u64(bank.held);
+                h.u64(bank.not_before);
             }
         }
         h.u64(self.shots.len() as u64);
