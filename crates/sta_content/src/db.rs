@@ -500,6 +500,9 @@ impl ContentDb {
         if profile.is_armada2() {
             db.owner_variants = Arc::new(variants::OwnerVariants::resolve(&db, &races.owner_suffixes));
         }
+        if let Some(extra) = crate::resources::extra::ExtraResources::load(vfs, profile, index, &races) {
+            db.extra_resources = Some(Arc::new(extra));
+        }
         db.load_collective_xp(vfs, &races, &mut warnings);
         db.race_officer_text = Arc::from(races.officer_texts());
         db.race_log_labels = Arc::from(races.log_label_table());
