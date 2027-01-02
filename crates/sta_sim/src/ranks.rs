@@ -2,6 +2,10 @@
 //! destroyed class's worth to a credited enemy craft and uses the owner's
 //! race flag and cumulative experience to admit each authored rank (static).
 
+mod collective;
+
+use std::collections::BTreeMap;
+
 use sta_content::{ContentDb, Profile, def::PromotionDef};
 use sta_core::{EntityId, Fixed, PlayerId};
 
@@ -11,21 +15,45 @@ use crate::world::{Entities, EntityKind, Fnv, Table};
 pub(crate) type RankProgressRec = Vec<(EntityId, Fixed)>;
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct RankProgress(Table<Fixed>);
+pub(crate) struct RankProgress {
+    personal: Table<Fixed>,
+    pub(crate) collective: BTreeMap<PlayerId, CollectiveRank>,
+    // Derived from the immutable class of each live entity. Rebuilt after loading.
+    observed: u32,
+    candidates: Vec<EntityId>,
+}
+
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub(crate) struct CollectiveRank {
+    pub(crate) level: u8,
+    pub(crate) pool: Fixed,
+}
+
+impl Default for CollectiveRank {
+    fn default() -> Self { Self { level: 1, pool: Fixed::ZERO } }
+}
 
 impl RankProgress {
+    fn observe(&mut self, db: &ContentDb, units: &Entities) {
+        let (list, next) = units.saved();
+        if next == self.observed { return; }
+        self.candidates.retain(|&id| units.contains(id));
+        let first = list.partition_point(|u| u.id.0 < self.observed);
+        self.candidates.extend(list[first..].iter().filter(|u| db.rank_family(u.def).is_some()).map(|u| u.id));
+        self.observed = next;
+    }
+
     /// Set a vessel's experience (not zero; a Roots script replace can leave it negative).
     pub(crate) fn insert(&mut self, id: EntityId, xp: Fixed) {
-        self.0.insert(id, xp);
+        self.personal.insert(id, xp);
     }
 
     pub(crate) fn remove(&mut self, id: EntityId) {
-        self.0.remove(id);
+        self.personal.remove(id);
     }
 
     pub(crate) fn to_rec(&self) -> RankProgressRec {
-        let RankProgress(rows) = self;
-        rows.iter().map(|(id, xp)| (id, *xp)).collect()
+        self.personal.iter().map(|(id, xp)| (id, *xp)).collect()
     }
 
     pub(crate) fn restore(rows: RankProgressRec, units: &Entities, db: Option<&ContentDb>) -> Option<Self> {
@@ -34,14 +62,23 @@ impl RankProgress {
         {
             return None;
         }
-        Some(Self(Table::from_rows(rows)?))
+        Some(Self { personal: Table::from_rows(rows)?, ..Default::default() })
     }
 
     pub(crate) fn hash_into(&self, hash: &mut Fnv) {
-        if self.0.is_empty() { return; }
+        if !self.collective.is_empty() {
+            hash.str("collective-xp");
+            hash.u64(self.collective.len() as u64);
+            for (seat, state) in &self.collective {
+                hash.u64(u64::from(seat.0));
+                hash.u64(u64::from(state.level));
+                hash.fixed(state.pool);
+            }
+        }
+        if self.personal.is_empty() { return; }
         hash.str("fleet-ops-experience");
-        hash.u64(self.0.len() as u64);
-        for (id, xp) in self.0.iter() {
+        hash.u64(self.personal.len() as u64);
+        for (id, xp) in self.personal.iter() {
             hash.u64(u64::from(id.0));
             hash.fixed(*xp);
         }
@@ -64,6 +101,10 @@ fn vessel(kind: EntityKind) -> bool {
     matches!(kind, EntityKind::Craft | EntityKind::Station)
 }
 
+fn eligible(unit: &crate::world::Entity) -> bool {
+    vessel(unit.kind) && unit.hull[0] > Fixed::ZERO && !unit.is_unfinished() && !unit.flags.contains(UnitFlags::DYING)
+}
+
 fn add(a: Fixed, b: Fixed) -> Fixed {
     Fixed::from_bits(a.to_bits().saturating_add(b.to_bits()))
 }
@@ -71,28 +112,41 @@ fn add(a: Fixed, b: Fixed) -> Fixed {
 impl Sim {
     /// Experience credited to a live vessel through Fleet Operations combat.
     pub fn experience(&self, id: EntityId) -> Fixed {
-        self.ranks.0.get(id).copied().unwrap_or(Fixed::ZERO)
+        self.ranks.personal.get(id).copied().unwrap_or(Fixed::ZERO)
     }
 
     pub(crate) fn credit_rank_kill(&mut self, victim: EntityId, by: EntityId) {
-        let Some(db) = self.content.as_deref().filter(|db| craft_earn_ranks(db.profile())) else { return };
+        let Some(db) = self.content.clone() else { return };
         let (Some(dead), Some(killer)) = (self.units.get(victim), self.units.get(by)) else { return };
         if !vessel(killer.kind) || killer.hull[0] <= Fixed::ZERO || killer.flags.contains(UnitFlags::DYING)
             || !self.diplomacy().is_enemy(killer.owner, dead.owner)
-            || !db.race_earns_xp(self.seat_race(killer.owner).unwrap_or_default())
         {
             return;
         }
         let Some(rank) = db.unit(dead.def).filter(|def| !def.hidden).and_then(|def| def.rank.as_ref()) else { return };
-        if rank.worth_xp > Fixed::ZERO {
+        let owner = killer.owner;
+        let race = self.seat_race(owner).unwrap_or_default();
+        if rank.worth_xp <= Fixed::ZERO { return; }
+        if let Some(modifier) = db.collective_xp_modifier(race) {
+            let state = self.ranks.collective.entry(owner).or_default();
+            state.pool = add(state.pool, rank.worth_xp);
+            self.advance_collective_rank(&db, owner, modifier);
+        } else if db.race_earns_xp(race) {
             let xp = add(self.experience(by), rank.worth_xp);
-            self.ranks.0.insert(by, xp);
+            self.ranks.personal.insert(by, xp);
         }
     }
 
     pub(crate) fn step_rank_promotions(&mut self, db: &ContentDb) {
-        if self.ranks.0.is_empty() || !craft_earn_ranks(db.profile()) { return; }
+        self.step_collective_promotions(db);
+        if self.ranks.personal.is_empty() || !craft_earn_ranks(db.profile()) { return; }
         for (mut id, xp) in self.ranks.to_rec() {
+            let owner = self.units.get(id).map(|u| u.owner);
+            if owner.and_then(|p| self.seat_race(p)).and_then(|race| db.collective_xp_modifier(race)).is_some() {
+                // A formerly stock craft joins the pool without donating its accumulated personal XP.
+                self.ranks.remove(id);
+                continue;
+            }
             let original = id;
             // Strictly ascending authored levels bound even a malformed class
             // graph. Keep the total so one large award can cross several ranks.
@@ -102,12 +156,13 @@ impl Sim {
                 let Some(rank) = db.unit(unit.def).filter(|def| !def.hidden).and_then(|def| def.rank.as_ref()) else { break };
                 let Some(rule) = rank.promotion.as_ref().filter(|p| p.required_xp > Fixed::ZERO && xp >= p.required_xp) else { break };
                 let owner = unit.owner;
-                if !db.race_earns_xp(self.seat_race(owner).unwrap_or_default()) { break; }
+                let race = self.seat_race(owner).unwrap_or_default();
+                if !db.race_earns_xp(race) { break; }
                 let Some(key) = db.key(&rule.odf).filter(|&key| {
                     db.unit(key).and_then(|def| def.rank.as_ref()).is_some_and(|next| next.level > rank.level)
                 }) else { break };
                 let Some(new) = self.promote_vessel(db, id, key) else { break };
-                self.ranks.0.insert(new, xp);
+                self.ranks.personal.insert(new, xp);
                 self.apply_promotion_stock(owner, rule);
                 id = new;
             }
@@ -234,7 +289,7 @@ mod tests {
         let sim = game(old_db);
         let bytes = sim.snapshot();
         let old = crate::snapshot::chain::legacy(&bytes, crate::snapshot::chain::RANKS, 75);
-        assert!(Sim::from_snapshot(&old, Some(current_db)).unwrap().ranks.0.is_empty());
+        assert!(Sim::from_snapshot(&old, Some(current_db)).unwrap().ranks.personal.is_empty());
         for profile in [Profile::Sta2Classic, Profile::Native] {
             let mut sim = game(content(profile, true));
             let ship = spawn(&mut sim, "patrol", 0, 1000, 1000);
@@ -320,3 +375,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod collective_tests;

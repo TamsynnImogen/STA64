@@ -27,6 +27,7 @@ serde_json.workspace = true
 getrandom.workspace = true
 sta_media.workspace = true
 image.workspace = true
+ico.workspace = true
 kira = { version = "=0.12.6", default-features = false, features = ["cpal"] }
 mlua = { version = "0.12.2", features = ["lua53", "vendored", "error-send"] }
 

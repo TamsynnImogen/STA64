@@ -28,6 +28,7 @@ use super::match_options;
 mod data;
 mod mod_actions;
 mod mod_manager;
+mod mod_pictures;
 pub mod frame;
 pub(crate) mod preview;
 mod presets;
@@ -267,6 +268,10 @@ impl Plugin for ScreensPlugin {
                 .after(crate::ui::theme::KitSet)
                 .run_if(in_state(Screen::SettingsPage(OptionsPage::Sound))))
             .add_systems(Update, preview::sync_preview
+                .in_set(GameSet::Ui)
+                .after(rebuild)
+                .run_if(in_state(AppState::FrontEnd)))
+            .add_systems(Update, mod_pictures::show_mod_pictures
                 .in_set(GameSet::Ui)
                 .after(rebuild)
                 .run_if(in_state(AppState::FrontEnd)));
