@@ -1122,6 +1122,10 @@ impl Sim {
             out.extend_from_slice(b"QCAP");
             out.extend(postcard::to_allocvec(&quad_overrides).expect("snapshot serialises"));
         }
+        if !production.refits.is_empty() {
+            out.extend_from_slice(b"RFIT");
+            out.extend(postcard::to_allocvec(&production.refits).expect("snapshot serialises"));
+        }
         if !self.ranks.collective.is_empty() {
             out.extend_from_slice(b"CEXP");
             out.extend(postcard::to_allocvec(&self.ranks.collective).expect("snapshot serialises"));
@@ -2099,6 +2103,10 @@ impl Sim {
             }
             None => (Vec::new(), rest),
         };
+        let (refits, rest) = match rest.strip_prefix(b"RFIT").filter(|_| format > PRE_DEV_FORMAT) {
+            Some(data) => postcard::take_from_bytes(data).map_err(corrupt_postcard)?,
+            None => (Default::default(), rest),
+        };
         let (collective, rest) = match rest.strip_prefix(b"CEXP").filter(|_| format > PRE_DEV_FORMAT) {
             Some(data) => {
                 let (rows, tail): (Vec<(PlayerId, crate::ranks::CollectiveRank)>, _) =
@@ -2516,6 +2524,8 @@ impl Sim {
         let zero_shield_holds = crate::combat::damage::ZeroShieldHolds::from_rows(zero_shield_holds_rec.rows, clock, &units, content.as_deref())
             .ok_or_else(|| corrupt("shield zero holds"))?;
         let mut production = crate::production::Production::from_rec(&b.production).ok_or_else(|| corrupt("production"))?;
+        production.refits = refits;
+        if !production.valid_refits(&units, content.as_deref()) { return Err(corrupt("refit jobs")); }
         economy.set_ai_cost(ai_cost_rows);
         economy.set_unit_cost(unit_cost);
         production.set_ai_build_time(ai_build_time_rows);

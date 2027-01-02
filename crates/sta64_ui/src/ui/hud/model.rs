@@ -295,6 +295,7 @@ pub enum Page {
     #[default]
     Top,
     Build,
+    Refit(usize),
     Modules(ModulePage),
     Communications(Option<PlayerId>),
     VesselLog,
@@ -309,6 +310,8 @@ pub enum Page {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Act {
     OpenBuild,
+    OpenRefit(usize),
+    Refit { source: EntityId, what: ContentKey },
     ConfigureModules(ModulePage),
     Communications(Option<PlayerId>),
     ChatTarget(crate::shared::text_entry::ChatTarget),
@@ -551,7 +554,7 @@ pub(super) fn button(cell: usize, label: &str, act: Act, tip: &str) -> Button {
         Act::Cancel(_) | Act::CancelBuild => (vec!["b_cancel".into()], false),
         Act::Formation(_) => (Vec::new(), false),
         // No verified native ID for these actions; use the existing label.
-        Act::Special(_) | Act::RailSpecial(_) | Act::SelfDestruct | Act::Build { .. } | Act::OpenNativeMenu(_) | Act::NativeFormation(_) | Act::OpenOrders | Act::Order(_) | Act::Alert(_) | Act::NativeOrder(_) | Act::ConfigureModules(_) | Act::Communications(_) | Act::ChatTarget(_) | Act::SetAlliedVictory(_) | Act::GiftUnits(_) | Act::SetDiplomacy(..) | Act::VesselLog | Act::LogVessel(_) | Act::GiftResource { .. } => (Vec::new(), false),
+        Act::OpenRefit(_) | Act::Refit { .. } | Act::Special(_) | Act::RailSpecial(_) | Act::SelfDestruct | Act::Build { .. } | Act::OpenNativeMenu(_) | Act::NativeFormation(_) | Act::OpenOrders | Act::Order(_) | Act::Alert(_) | Act::NativeOrder(_) | Act::ConfigureModules(_) | Act::Communications(_) | Act::ChatTarget(_) | Act::SetAlliedVictory(_) | Act::GiftUnits(_) | Act::SetDiplomacy(..) | Act::VesselLog | Act::LogVessel(_) | Act::GiftResource { .. } => (Vec::new(), false),
     };
     Button { cell, label: label.to_uppercase(), act, look: Look::Ready, tip: tip.to_owned(), verbose: None, requirements: Vec::new(), sprite_names, keep_label }
 }

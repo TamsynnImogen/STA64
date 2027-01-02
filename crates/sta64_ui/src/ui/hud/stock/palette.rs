@@ -84,7 +84,7 @@ fn menu_button(id: u32, name: &str) -> Button {
 /// metadata cannot bypass live Recrew eligibility.
 pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCommands) -> Vec<Button> {
     let mut buttons = model::stock_grid(feed, page);
-    if matches!(page, Page::Modules(_)) {
+    if matches!(page, Page::Modules(_) | Page::Refit(_)) {
         return buttons;
     }
     let selected = feed.selected_units();
@@ -284,6 +284,8 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
     // compacted away (read from the executable, static; reproduces the stock Roots station and ship bars). The native command-type priority
     // (`command_rank`) only breaks ties between commands that share a cell.
     buttons.sort_by_key(|b| {
+        // Extension navigation takes a free control after all authored commands and specials.
+        if matches!(b.act, Act::OpenRefit(_)) { return (2, 0, 0, 0); }
         if let Some(slot) = special_button_slot(feed, &b.act) {
             return (1, slot, 0, b.cell as i64);
         }

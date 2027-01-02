@@ -26,6 +26,7 @@ struct Look {
     left: i32,
     /// A second yard, which builds frigates and cruisers only.
     yard: bool,
+    refits: bool,
     /// The base is still under construction.
     base_unfinished: bool,
     /// The seat's officer limit; `None`: no limit.
@@ -38,7 +39,7 @@ struct Look {
 
 impl Look {
     fn new(profile: Profile, rows: &[(&'static str, i32)]) -> Self {
-        Self { profile, rows: rows.to_vec(), miners: 0, frigates: 0, dilithium: 10_000, left: 5_000, yard: false, base_unfinished: false, officer_limit: None, factor: None, header: None }
+        Self { profile, rows: rows.to_vec(), miners: 0, frigates: 0, dilithium: 10_000, left: 5_000, yard: false, refits: false, base_unfinished: false, officer_limit: None, factor: None, header: None }
     }
 
     fn miners(self, miners: usize) -> Self {
@@ -61,6 +62,20 @@ impl Look {
         for mut unit in fake.units().cloned() {
             if unit.odf == "fx_station" {
                 unit.build.list = ["fx_miner", "fx_frigate", "fx_cruiser"].map(DefRef::new).to_vec();
+            }
+            if self.refits {
+                if matches!(unit.odf.as_str(), "fx_station" | "fx_yard") {
+                    unit.build.list.retain(|i| i.odf != "fx_cruiser");
+                }
+                if unit.odf == "fx_yard" {
+                    unit.refit_yard = true;
+                    unit.launch = Some(sta_content::LaunchPoint {
+                        offset: (Fixed::ZERO, Fixed::ZERO), dir: (Fixed::ZERO, Fixed::ONE),
+                        height: Fixed::ZERO, clear: Fixed::ONE, node: Some("bay".into()),
+                    });
+                } else if unit.odf == "fx_frigate" {
+                    unit.refit_items.push(DefRef::new("fx_cruiser"));
+                }
             }
             // Officers: the cruiser takes 4, the others none.
             if unit.odf != "fx_cruiser" {
@@ -111,6 +126,7 @@ impl Look {
         ai.plan(&view, &me, &mut out, true);
         let ordered = out.iter().filter_map(|c| match c.kind {
             CommandKind::Order(Order::Build { what, .. }) => db.name(what).map(str::to_string),
+            CommandKind::Order(Order::Refit { source, what }) => db.name(what).map(|n| format!("refit {} to {n}", source.0)),
             _ => None,
         }).collect();
         let asked = out.iter().find_map(|c| match c.kind { CommandKind::ResourcePlan(plan) => Some(plan.costs[0]), _ => None });
@@ -258,4 +274,14 @@ fn the_resource_plan_counts_the_handicapped_costs() {
         assert_eq!(look(Some(0.5)).1, Some(n(2 * 125 + 300)), "{profile:?}");
         assert_eq!(look(Some(0.0)), (vec!["fx_frigate".into()], Some(Fixed::ZERO)), "{profile:?}: all free");
     }
+}
+
+#[test]
+fn build_list_can_request_a_refit_at_an_owned_yard() {
+    let mut look = Look::new(Profile::Fo4, &[("fx_cruiser", 1)]).frigates(1).miners(1);
+    look.yard = true;
+    look.refits = true;
+    assert!(look.orders().iter().any(|s| s == "refit 100 to fx_cruiser"));
+    look.refits = false;
+    assert!(look.orders().iter().all(|s| !s.starts_with("refit ")));
 }

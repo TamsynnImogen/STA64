@@ -1166,6 +1166,10 @@ pub struct UnitDef {
     /// (Armada I and stock Armada II), and Armada II family stations collide by its outline.
     pub shield_geometry: Option<ShieldGeometry>,
     pub build: BuildDef,
+    /// A2FORefitYards destinations, in source palette order.
+    pub refit_items: Vec<DefRef>,
+    /// A shipyard with a shared build and refit node.
+    pub refit_yard: bool,
     /// Where finished units leave this builder; `None`: not read (the unit
     /// appears at the builder's centre, as before SIM-16).
     pub launch: Option<LaunchPoint>,
@@ -1610,6 +1614,11 @@ pub struct BeneficialBuild {
 pub const ALIGNED_CELL_OFFSET: f64 = 0.5;
 
 impl UnitDef {
+    /// A refit station can accept ships only when its named model node resolved.
+    pub fn has_refit_bay(&self) -> bool {
+        self.refit_yard && self.class.0 == "shipyard" && self.launch.as_ref().is_some_and(|point| point.node.is_some())
+    }
+
     /// The radius the Armada II family's build exit, fallback node and rally, warp and wormholes
     /// measure by: the engine's class radius ([`Self::build_radius`]) when the content set one,
     /// else the collision radius.
@@ -1974,6 +1983,8 @@ impl UnitDef {
             a1_beam_hardpoints: A1BeamHardpoints::default(),
             shield_geometry: None,
             build: BuildDef::default(),
+            refit_items: Vec::new(),
+            refit_yard: false,
             launch: None,
             launch_rise: Fixed::ZERO,
             dock_rise: Fixed::ZERO,

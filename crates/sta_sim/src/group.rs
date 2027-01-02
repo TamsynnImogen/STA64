@@ -1620,7 +1620,7 @@ impl Sim {
                 self.leave_groups(&taken);
                 return;
             }
-            Order::Build { builder, .. } | Order::BuildFacing { builder, .. } => std::slice::from_ref(builder),
+            Order::Build { builder, .. } | Order::BuildFacing { builder, .. } | Order::Refit { source: builder, .. } => std::slice::from_ref(builder),
         };
         let leaving: Vec<EntityId> = units.iter().copied()
             .filter(|&id| self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player))
@@ -1672,7 +1672,7 @@ impl Sim {
         let (units, kind): (&[EntityId], K) = match order {
             Order::Move { units, .. } if units.len() == 1 => (units, K::Move),
             Order::MoveWarp { units, .. } if units.len() == 1 => (units, K::MoveWarp),
-            Order::Build { builder, .. } | Order::BuildFacing { builder, .. } => (std::slice::from_ref(builder), K::Build),
+            Order::Build { builder, .. } | Order::BuildFacing { builder, .. } | Order::Refit { source: builder, .. } => (std::slice::from_ref(builder), K::Build),
             Order::Mine { units, .. } => (units, K::Mine),
             Order::Colonize { units, .. } => (units, K::Colonize),
             Order::Repair { units, .. } | Order::PriorityRepair { units, .. } => (units, K::Repair),

@@ -692,7 +692,7 @@ impl Sim {
             // #1481: a craft in a wormhole's queue flies its spline; it neither pushes nor is pushed.
             // Nor does a replacement result warping in, which has no collision avoidance (`crate::warp_in`),
             // nor the ships of a fusion as they close in.
-            .filter(|u| u.kind == EntityKind::Craft && !self.wormhole_transit.in_transit(u.id) && !self.specials.fusion_guides(u.id) && !self.warp_ins.contains(u.id))
+            .filter(|u| u.kind == EntityKind::Craft && !self.production.refit_held(u.id) && !self.wormhole_transit.in_transit(u.id) && !self.specials.fusion_guides(u.id) && !self.warp_ins.contains(u.id))
             .map(|u| Body {
                 id: u.id,
                 pos: u.pos,

@@ -17,6 +17,7 @@ sources:
   - crates/sta_content/src/profile.rs
   - crates/sta_sim/src/spawn.rs
   - crates/sta_sim/src/ai_team.rs
+  - crates/sta_sim/src/production/refit.rs
   - crates/sta_sim/src/production/research.rs
   - crates/sta_mission/src/api/spawn.rs
   - crates/sta_content/src/def.rs
@@ -387,3 +388,18 @@ In Fleet Operations 4 and Roots a class with `renderIgnoreCameraDistance = 1` ke
 model at any distance from the camera: the culling distance (`cfgOBJECT_CULLING_DISTANCE`
 in `ART_CFG.h`) does not apply to it, and STA64 does not replace it with its map symbol
 while zoomed out. Objects the player cannot see stay hidden.
+
+
+## Paid ship refits
+
+A craft can offer up to sixteen destinations with `refitItem0` through
+`refitItem15`. Each entry names another craft ODF. The Refit menu shows
+distinct destinations in slot order, including entries inherited from a parent.
+Enable A2FORefitYards, A2FOHybridBuild and A2FOFeaturePack for the mod.
+
+A station with `classLabel = "shipyard"` needs a `refitHardpoint` that matches
+its `buildHardpoint` and exists on its model. The source flies to the nearest
+eligible yard owned by its player. At the entrance it waits for ordinary queue
+admission. The destination uses its normal price and build time. Cancelling
+the job releases the original ship and refunds any payment. A completed refit
+launches the replacement with the original ship's name and selection.

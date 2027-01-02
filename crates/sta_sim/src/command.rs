@@ -266,6 +266,8 @@ pub enum Order {
     /// is there, behind a ship until another order or the ship's loss; see [`crate::orders`]' `follow`. `warp`: as
     /// [`Self::MoveWarp`]. Refused from a player. Appended tag 41.
     Follow { units: Vec<EntityId>, target: EntityId, warp: bool },
+    /// A2FORefitYards: fly to the nearest eligible yard and purchase this replacement.
+    Refit { source: EntityId, what: ContentKey },
 }
 
 /// A manually selected Armada II combat flight pattern.
@@ -1434,6 +1436,7 @@ mod tests {
             (23, Order::Trade { units: u, action: TradeAction::Source(id) }),
             (24, Order::CancelBuild { builder: id, slot: 1, job: BuildQueueId(9) }),
             (25, Order::StopTransport { units: vec![id] }),
+            (42, Order::Refit { source: id, what: ContentKey(7) }),
             (41, Order::Follow { units: vec![id], target: id, warp: true }),
         ];
         for (tag, o) in orders {

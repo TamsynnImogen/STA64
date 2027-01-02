@@ -702,7 +702,7 @@ impl Sim {
             | Order::TacticalAttackPoint { units, .. }
             | Order::Follow { units, .. }
             | Order::Guard { units, .. } => (units, false),
-            Order::Build { builder, .. } | Order::BuildFacing { builder, .. } => (std::slice::from_ref(builder), false),
+            Order::Build { builder, .. } | Order::BuildFacing { builder, .. } | Order::Refit { source: builder, .. } => (std::slice::from_ref(builder), false),
             _ => return,
         };
         for &id in units {

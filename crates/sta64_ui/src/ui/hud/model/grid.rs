@@ -76,6 +76,29 @@ fn grid_with(feed: &HudFeed, page: Page, capacity: usize, stock: bool) -> Vec<Bu
     if own.is_empty() {
         return Vec::new();
     }
+    let refit = match own.as_slice() {
+        [id] => feed.view.unit(*id).and_then(|u| Some((u.id, feed.def(u)?))).filter(|(_, d)| !d.refit_items.is_empty()),
+        _ => None,
+    };
+    if let Page::Refit(sheet) = page {
+        let mut out = vec![button(BACK_CELL, &tr("Back"), Act::Back, &tooltip_key("Back"))];
+        if let Some((source, d)) = refit {
+            let pages = d.refit_items.len() > capacity.saturating_sub(1);
+            let count = capacity.saturating_sub(if pages { 2 } else { 1 }).max(1);
+            let first = sheet.saturating_mul(count);
+            let cells = (0..capacity).filter(|c| *c != BACK_CELL);
+            for (cell, item) in cells.zip(d.refit_items.iter().skip(first).take(count)) {
+                let mut dest = button(cell, &item.odf, Act::Refit { source, what: item.key }, &item.odf);
+                dest.sprite_names = vec![format!("b_{}", item.odf)];
+                out.push(dest);
+            }
+            if pages && let Some(cell) = (0..capacity).find(|c| out.iter().all(|b| b.cell != *c)) {
+                let next = if first + count < d.refit_items.len() { sheet + 1 } else { 0 };
+                out.push(button(cell, &tr("More"), Act::OpenRefit(next), &tooltip_key("More refits")));
+            }
+        }
+        return out;
+    }
     let caps = commands::shared(feed);
     let builder = build_enabled(feed, &caps).then(|| builder(feed)).flatten();
     if let Page::Modules(page) = page {
@@ -160,6 +183,9 @@ fn grid_with(feed: &HudFeed, page: Page, capacity: usize, stock: bool) -> Vec<Bu
     if evolve_extra {
         let cell = (0..).find(|c| !out.iter().any(|b| b.cell == *c)).unwrap_or(0);
         out.push(evolve_button(cell));
+    }
+    if refit.is_some() && page == Page::Top && let Some(cell) = (0..capacity).find(|c| out.iter().all(|b| b.cell != *c)) {
+        out.push(button(cell, &tr("Refit"), Act::OpenRefit(0), &tooltip_key("Refit at a shipyard")));
     }
     out.sort_by_key(|b| b.cell);
     out

@@ -72,6 +72,9 @@ mod free_unit;
 #[cfg(test)]
 mod afford_tests;
 mod launch;
+mod refit;
+#[cfg(test)]
+mod refit_tests;
 pub(crate) mod memory;
 pub(crate) mod rules;
 pub(crate) mod officers;
@@ -239,6 +242,7 @@ struct Weld {
 pub struct Production {
     /// Per-builder destinations (SIM-17), independent of a build queue.
     rallies: rally::Rallies,
+    pub(crate) refits: BTreeMap<EntityId, refit::Refit>,
     /// By yard.
     queues: Table<Vec<Item>>,
     /// A job id is never reused, even after the queue becomes empty.
@@ -272,6 +276,7 @@ struct BuildTimeSetup {
 
 #[derive(Default)]
 pub(crate) struct Completions {
+    pub refit_products: Vec<(EntityId, EntityId)>,
     pub replaced_builders: Vec<(EntityId, EntityId)>,
     pub free_units: Vec<(EntityId, EntityId)>,
     pub gate_rallies: Vec<(EntityId, Vec3)>,
@@ -648,7 +653,7 @@ impl Production {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.queues.is_empty() && self.deploys.is_empty() && self.welds.is_empty()
+        self.refits.is_empty() && self.queues.is_empty() && self.deploys.is_empty() && self.welds.is_empty()
             && self.rallies.is_empty() && self.research.is_empty()
             && self.officer_upgrades.is_empty()
     }
@@ -1142,6 +1147,7 @@ impl Production {
                 .get(id)
                 .is_some_and(|u| !player.is_player() || u.owner == player)
             {
+                self.cancel_source_refit(id);
                 // Builds whose class refuses a cancel stay; scripts drop them all.
                 let stays = |def: ContentKey| player.is_player() && locked(db, def);
                 if let Some(head) = self.queues.get(id).and_then(|q| q.first()).filter(|job| job.started && !stays(job.def)) {
@@ -1179,6 +1185,7 @@ impl Production {
         if self.is_empty() {
             return completed;
         }
+        self.step_refits(units, db, eco, &mut completed, &paused, tech);
         self.rallies.prune(units);
         let queue_class = |production: &Production, units: &Entities, yard, owner, what| {
             if tech.seat_race(owner).and_then(|race| db.collective_xp_modifier(race)).is_none() {
@@ -1253,7 +1260,8 @@ impl Production {
                     // Static hook evidence (#1681). Capacity includes the completing head.
                     let repeat = deferred && !evolves && !single_use && repeat_active(yard)
                         && builder.is_some_and(|d| q.len() < db.build_queue_limit(d) as usize);
-                    let Item { def, owner, .. } = q.remove(0);
+                    let Item { id: job, def, owner, .. } = q.remove(0);
+                    let refitting = self.refits.iter().find(|(_, r)| r.job == Some(job)).map(|(source, _)| *source);
                     let product = db.unit(def);
                     if let Some(upgrade) = product.filter(|d| d.a1_officer_upgrade_gain.is_some()) {
                         if !builder.is_some_and(|base| self.finish_officer_upgrade(y, base, upgrade)) {
@@ -1324,7 +1332,11 @@ impl Production {
                         events.push(SimEvent::Built { builder: yard, id });
                         events.push(SimEvent::Spawned { id });
                         newly_finished.push(id);
-                        if repeat && let Some(def) = queue_class(self, units, yard, owner, def)
+                        if let Some(source) = refitting {
+                            self.refits.remove(&source);
+                            completed.refit_products.push((source, id));
+                        }
+                        if repeat && refitting.is_none() && let Some(def) = queue_class(self, units, yard, owner, def)
                             && let Some(job) = self.last_job_id.checked_add(1) {
                             self.last_job_id = job;
                             self.queues.get_mut(yard).expect("listed").push(Item {
@@ -1508,6 +1520,10 @@ impl Production {
                 h.u64(link.slot as u64);
             }
         }
+        if !self.refits.is_empty() {
+            h.bytes(b"RFIT");
+            h.bytes(&postcard::to_allocvec(&self.refits).expect("refits serialize"));
+        }
         self.hash_officer_upgrades(h);
         if self.last_job_id != 0 {
             h.u64(self.last_job_id);
@@ -1528,6 +1544,7 @@ impl Production {
             ai_build_time: _,
             memory: _,
             kept_rallies: _,
+            refits: _,
         } = self;
         ProductionRec {
             rallies: rallies.to_rec(),

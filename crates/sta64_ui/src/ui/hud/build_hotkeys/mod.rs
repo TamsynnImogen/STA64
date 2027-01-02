@@ -163,7 +163,7 @@ pub(super) fn closes(stock: Option<&StockState>, feed: &HudFeed, page: Page, sit
             .is_some_and(|def| model::menu_of(def) != model::ItemMenu::Build),
         Page::Formations | Page::Orders => true,
         Page::Native(id) => !stock.is_some_and(|stock| toggles::ai_menu(stock, id)),
-        Page::Top | Page::Modules(_) | Page::Communications(_) | Page::VesselLog => false,
+        Page::Top | Page::Refit(_) | Page::Modules(_) | Page::Communications(_) | Page::VesselLog => false,
     }
 }
 

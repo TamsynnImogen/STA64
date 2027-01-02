@@ -446,7 +446,7 @@ impl Step<'_> {
 
     /// Present, not dying.
     fn live(&self, id: EntityId) -> bool {
-        self.view.unit(id).is_some_and(|u| !u.flags.contains(UnitFlags::DYING))
+        self.view.refitting_into(id).is_none() && self.view.unit(id).is_some_and(|u| !u.flags.contains(UnitFlags::DYING))
     }
 
     fn enemy(&self, owner: PlayerId) -> bool {

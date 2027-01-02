@@ -220,6 +220,9 @@ pub struct WorldView {
     /// situation (Fleet Operations combat voice variants). Derived; presentation only.
     #[serde(default)]
     pub target_tests: TargetTestsView,
+    /// A ship travelling to or awaiting its paid refit, paired with the destination class.
+    #[serde(default)]
+    pub refits: Vec<(EntityId, ContentKey)>,
 }
 
 /// What the Armada II family's target-validity tests read of each unit, for readers outside the
@@ -321,6 +324,10 @@ impl ProducerRow {
 }
 
 impl WorldView {
+    pub fn refitting_into(&self, source: EntityId) -> Option<ContentKey> {
+        self.refits.binary_search_by_key(&source, |r| r.0).ok().map(|i| self.refits[i].1)
+    }
+
     /// The producer row of `id`, if it has one.
     pub fn producer(&self, id: EntityId) -> Option<&ProducerRow> {
         self.producer_rows.binary_search_by_key(&id, |r| r.id).ok().map(|i| &self.producer_rows[i])

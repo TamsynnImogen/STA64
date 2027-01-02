@@ -40,7 +40,12 @@ pub(in crate::ui::hud) fn command(feed: &HudFeed, act: &Act) -> Option<(CommandK
         Act::GiftResource { to, slot, amount } => Some((CommandKind::Order(Order::GiftResource {
             to: *to, slot: *slot, amount: Fixed::from_int(*amount),
         }), Vec::new())),
-        Act::VesselLog | Act::LogVessel(_) | Act::Communications(_) | Act::ChatTarget(_) | Act::OpenBuild | Act::ConfigureModules(_) | Act::OpenFormations | Act::OpenNativeMenu(_) | Act::OpenOrders | Act::Order(_) | Act::Back | Act::Target(_) | Act::NativeFormation(_) | Act::NativeOrder(_) => None,
+        Act::Refit { source, what } => {
+            let ship = feed.view.unit(*source)?;
+            (own.as_slice() == [*source] && feed.def(ship)?.refit_items.iter().any(|i| i.key == *what))
+                .then(|| (CommandKind::Order(Order::Refit { source: *source, what: *what }), vec![*source]))
+        }
+        Act::OpenRefit(_) | Act::VesselLog | Act::LogVessel(_) | Act::Communications(_) | Act::ChatTarget(_) | Act::OpenBuild | Act::ConfigureModules(_) | Act::OpenFormations | Act::OpenNativeMenu(_) | Act::OpenOrders | Act::Order(_) | Act::Back | Act::Target(_) | Act::NativeFormation(_) | Act::NativeOrder(_) => None,
         Act::Alert(level) => {
             let units = commands::alert_units(feed, &own);
             (!units.is_empty()).then(|| (CommandKind::Order(Order::Alert { units: units.clone(), level: *level }), units))
