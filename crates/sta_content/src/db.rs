@@ -1583,7 +1583,7 @@ impl ContentBuilder {
                     if let Some(rule) = &mut u.wreckage {
                         resolve(name, &mut rule.target)?;
                     }
-                    for b in &mut u.build.list {
+                    for b in u.build.list.iter_mut().chain(&mut u.refit_items) {
                         resolve(name, b)?;
                     }
                     if let Some(modules) = u.modules.as_mut() {
@@ -1696,6 +1696,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     // `holds` is not digested on its own: it follows from the profile and the digested
     // `max_dilithium` and `max_<slot>` fields.
     let UnitDef {
+        refit_items: _, refit_yard: _,
         key: _, odf: _, class: _, ammunition: _, rank: _, modules: _, fighter: _, clears_fog: _, display: _, yard_vanish: _, yard_research: _, original_class: _, next_rank_class: _, fleet_policy: _, overlay_model: _, mount_nodes: _, is_starbase: _, planet_role: _, planet_crew_gain: _, planet_crew_modifier: _,
         a1_base_officers: _, a1_officer_upgrade_gain: _, trade_station: _, trade_cargo_capacity: _, ferengi_role: _, attack_modes_off: _, combat_orders_refused: _, controller: _, orders_refused: _,
         planet_colonizable: _, planet_civilian_population_modifier: _, planet_max_population: _, cleansing_weapon: _, weapon_for_ships: _, can_have_orbital_station: _, fleet_cap: _, required_allied_race: _, buildable_by_owner_race_only: _, orbit_time: _, a1_borg: _, a1_combat_dynamics: _, a1_attack_paths: _, station_mining: _, node_income: _, race: _,
@@ -2223,6 +2224,8 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     if let Some(on) = u.stats.add_to_planner {
         c.raw("add_to_planner", if on { "1" } else { "0" });
     }
+    if u.refit_yard { c.flag("refit_yard", true); }
+    if !u.refit_items.is_empty() { c.list("refit_items", u.refit_items.iter().map(name)); }
     let push_items: Vec<_> = u.stats.push_build_items.iter().map(|name| quoted(name)).collect();
     if !push_items.is_empty() {
         c.list("push_build_items", push_items);

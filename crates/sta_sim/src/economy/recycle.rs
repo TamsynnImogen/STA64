@@ -364,7 +364,7 @@ impl Sim {
             | Order::Colonize { units, .. }
             | Order::Transport { units, .. }
             | Order::Repair { units, .. } => units,
-            Order::Build { builder, .. } | Order::BuildFacing { builder, .. } => std::slice::from_ref(builder),
+            Order::Build { builder, .. } | Order::BuildFacing { builder, .. } | Order::Refit { source: builder, .. } => std::slice::from_ref(builder),
             _ => return,
         };
         for &id in units {

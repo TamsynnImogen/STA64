@@ -248,7 +248,7 @@ fn actors(order: &mut Order) -> Actors<'_> {
         A1SpecialAttack { caster, .. } => Actors::One(*caster),
         GiftResource { .. } | SetDiplomacy { .. } | SetAlliedVictory(_) => Actors::None,
         Rally { builders, .. } => Actors::List(builders),
-        Build { builder, .. } | BuildFacing { builder, .. } | CancelBuild { builder, .. } => Actors::One(*builder),
+        Refit { source: builder, .. } | Build { builder, .. } | BuildFacing { builder, .. } | CancelBuild { builder, .. } => Actors::One(*builder),
     }
 }
 

@@ -615,7 +615,7 @@ impl Sim {
             | Order::Follow { units, .. } | Order::Guard { units, .. } | Order::Colonize { units, .. } | Order::Transport { units, .. }
             | Order::Decommission { units, .. } | Order::Trade { units, .. } | Order::Repair { units, .. }
             | Order::PriorityRepair { units, .. } => units,
-            Order::Build { builder, .. } | Order::BuildFacing { builder, .. } => std::slice::from_ref(builder),
+            Order::Build { builder, .. } | Order::BuildFacing { builder, .. } | Order::Refit { source: builder, .. } => std::slice::from_ref(builder),
         };
         let Some(db) = self.content.clone() else { return };
         let ordered = |id: &EntityId| self.units.get(*id).is_some_and(|u| !player.is_player() || u.owner == player);

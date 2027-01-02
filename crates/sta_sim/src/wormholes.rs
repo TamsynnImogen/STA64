@@ -1196,7 +1196,7 @@ impl Sim {
             | Order::Repair { units, .. }
             | Order::Decommission { units, .. }
             | Order::Trade { units, .. } => units,
-            Order::Build { builder, .. } | Order::BuildFacing { builder, .. } => std::slice::from_ref(builder),
+            Order::Build { builder, .. } | Order::BuildFacing { builder, .. } | Order::Refit { source: builder, .. } => std::slice::from_ref(builder),
             _ => return,
         };
         let ordered: Vec<EntityId> = units.iter().copied().filter(|&id| self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player)).collect();

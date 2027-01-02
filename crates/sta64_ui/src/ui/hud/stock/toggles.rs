@@ -173,7 +173,7 @@ pub(in crate::ui::hud) fn hotkey_acts<'a>(state: Option<&'a StockState>, binding
 pub(in crate::ui::hud) fn palette_menu(page: Page) -> bool {
     match page {
         Page::Build | Page::Formations | Page::Orders | Page::Native(_) => true,
-        Page::Top | Page::Modules(_) | Page::Communications(_) | Page::VesselLog => false,
+        Page::Top | Page::Refit(_) | Page::Modules(_) | Page::Communications(_) | Page::VesselLog => false,
     }
 }
 

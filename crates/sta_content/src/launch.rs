@@ -325,7 +325,7 @@ pub fn attach<'a>(
         u.sphere_centre_height = Fixed::ZERO;
         u.torpedo_origins.clear();
         u.a1_beam_hardpoints = Default::default();
-        if u.build.list.is_empty() && u.free_unit.is_none() && u.research_slots.is_empty() && !u.receives_freight_in(profile)
+        if !u.refit_yard && u.build.list.is_empty() && u.free_unit.is_none() && u.research_slots.is_empty() && !u.receives_freight_in(profile)
             && !has_generator && !mine_target && !has_torpedo && !beam_target && !hit_target
         {
             continue;
@@ -339,7 +339,7 @@ pub fn attach<'a>(
             ModelSod::Sod(s) => Some(*s),
             _ => None,
         });
-        if !u.build.list.is_empty() {
+        if u.refit_yard || !u.build.list.is_empty() {
             u.launch = Some(launch_point(u, sod.as_ref(), profile));
             if profile.is_armada2() && let Some(sod) = sod.as_ref() {
                 u.launch_rise = build_rise(u, sod, profile);

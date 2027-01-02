@@ -1120,6 +1120,10 @@ impl Sim {
             out.extend_from_slice(b"QCAP");
             out.extend(postcard::to_allocvec(&quad_overrides).expect("snapshot serialises"));
         }
+        if !production.refits.is_empty() {
+            out.extend_from_slice(b"RFIT");
+            out.extend(postcard::to_allocvec(&production.refits).expect("snapshot serialises"));
+        }
         // Appended in the development format, after the shield block: scripted spins (`kinematics::tumble`).
         let tumbles: Vec<_> = entities.iter().filter_map(|unit| Some((unit.id, unit.tumble?))).collect();
         if !tumbles.is_empty() {
@@ -2087,6 +2091,10 @@ impl Sim {
             }
             None => (Vec::new(), rest),
         };
+        let (refits, rest) = match rest.strip_prefix(b"RFIT").filter(|_| format > PRE_DEV_FORMAT) {
+            Some(data) => postcard::take_from_bytes(data).map_err(corrupt_postcard)?,
+            None => (Default::default(), rest),
+        };
         let tumbles: Vec<(EntityId, crate::kinematics::tumble::Tumble)> = if let Some(data) = rest.strip_prefix(b"SPIN").filter(|_| format > PRE_DEV_FORMAT) {
             let (rows, tail): (Vec<(EntityId, crate::kinematics::tumble::Tumble)>, _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
             if !tail.is_empty() || rows.is_empty() || rows.windows(2).any(|r| r[0].0 >= r[1].0) || rows.iter().any(|r| !r.1.valid()) {
@@ -2490,6 +2498,8 @@ impl Sim {
         let zero_shield_holds = crate::combat::damage::ZeroShieldHolds::from_rows(zero_shield_holds_rec.rows, clock, &units, content.as_deref())
             .ok_or_else(|| corrupt("shield zero holds"))?;
         let mut production = crate::production::Production::from_rec(&b.production).ok_or_else(|| corrupt("production"))?;
+        production.refits = refits;
+        if !production.valid_refits(&units, content.as_deref()) { return Err(corrupt("refit jobs")); }
         economy.set_ai_cost(ai_cost_rows);
         economy.set_unit_cost(unit_cost);
         production.set_ai_build_time(ai_build_time_rows);

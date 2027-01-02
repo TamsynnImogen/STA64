@@ -204,3 +204,40 @@ fn a_trading_station_without_a_build_list_rallies_at_its_sphere_centre() {
         assert_eq!(sphere_centre_height("n_trade", p, "trading_station", "").unwrap_or_default(), Fixed::ZERO, "{p:?}");
     }
 }
+
+#[test]
+fn refit_policy_follows_mounted_class_inheritance_and_selected_modules() {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("sta_refit_mount_{}", std::process::id()));
+    let root = dir.join("Data");
+    fs::create_dir_all(root.join("odf")).unwrap();
+    fs::create_dir_all(root.join("sod")).unwrap();
+    for (name, text) in [
+        ("frame", "classLabel = \"craft\"\nrefitItem0 = \"other\"\nrefitItem15 = \"last\"\nrefitItem16 = \"other\"\n"),
+        ("source", "#include \"frame.odf\"\nrefitItem0 = \"last\"\n"),
+        ("other", "classLabel = \"craft\"\n"), ("last", "classLabel = \"craft\"\n"),
+        ("works", "classLabel = \"shipyard\"\nbaseName = \"dockmodel\"\nbuildHardpoint = \"berth\"\nrefitHardpoint = \"Berth\"\n"),
+        ("wrong", "#include \"works.odf\"\nrefitHardpoint = \"other\"\n"),
+    ] { fs::write(root.join("odf").join(format!("{name}.odf")), text).unwrap(); }
+    fs::write(root.join("sod/dockmodel.sod"), sod(&[("berth", 22.0)])).unwrap();
+    let load = |profile, info: &str| {
+        fs::write(root.join("info.ini"), info).unwrap();
+        let vfs = Vfs::mount_install(&dir, None).unwrap();
+        let (index, _) = OdfIndex::build(&vfs);
+        ContentDb::load_as(&vfs, profile, &index).unwrap().0
+    };
+    let selected = "[modules]\nactive0=A2FORefitYards\nactive1=A2FOHybridBuild\nactive2=A2FOFeaturePack\n";
+    let on = load(Profile::Fo4, selected);
+    let source = on.unit(on.key("source").unwrap()).unwrap();
+    assert_eq!(source.refit_items.iter().map(|i| i.odf.as_str()).collect::<Vec<_>>(), ["last"]);
+    let yard = on.unit(on.key("works").unwrap()).unwrap();
+    assert!(yard.refit_yard);
+    assert_eq!(yard.launch.as_ref().and_then(|p| p.node.as_deref()), Some("berth"));
+    assert!(!on.unit(on.key("wrong").unwrap()).unwrap().refit_yard);
+    for off in [load(Profile::Fo4, "[modules]\n"), load(Profile::Sta1Classic, selected)] {
+        assert!(off.unit(off.key("source").unwrap()).unwrap().refit_items.is_empty());
+        assert!(!off.key("works").and_then(|key| off.unit(key)).is_some_and(|u| u.refit_yard));
+        assert_ne!(on.digest(), off.digest());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

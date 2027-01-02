@@ -147,6 +147,7 @@ pub(super) fn press(
             clicked_rail_position = Some(*position);
         }
         match act {
+            Act::OpenRefit(sheet) => state.page = Page::Refit(*sheet),
             Act::OpenBuild => state.page = model::open_build_page(&feed),
             Act::Communications(to) => state.page = Page::Communications(*to),
             Act::ChatTarget(target) => {

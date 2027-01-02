@@ -295,6 +295,7 @@ pub enum Page {
     #[default]
     Top,
     Build,
+    Refit(usize),
     Modules(ModulePage),
     Communications(Option<PlayerId>),
     VesselLog,
@@ -309,6 +310,8 @@ pub enum Page {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Act {
     OpenBuild,
+    OpenRefit(usize),
+    Refit { source: EntityId, what: ContentKey },
     ConfigureModules(ModulePage),
     Communications(Option<PlayerId>),
     ChatTarget(crate::shared::text_entry::ChatTarget),
@@ -551,7 +554,7 @@ pub(super) fn button(cell: usize, label: &str, act: Act, tip: &str) -> Button {
         Act::Cancel(_) | Act::CancelBuild => (vec!["b_cancel".into()], false),
         Act::Formation(_) => (Vec::new(), false),
         // No verified native ID for these actions; use the existing label.
-        Act::Special(_) | Act::RailSpecial(_) | Act::SelfDestruct | Act::Build { .. } | Act::OpenNativeMenu(_) | Act::NativeFormation(_) | Act::OpenOrders | Act::Order(_) | Act::Alert(_) | Act::NativeOrder(_) | Act::ConfigureModules(_) | Act::Communications(_) | Act::ChatTarget(_) | Act::SetAlliedVictory(_) | Act::GiftUnits(_) | Act::SetDiplomacy(..) | Act::VesselLog | Act::LogVessel(_) | Act::GiftResource { .. } => (Vec::new(), false),
+        Act::OpenRefit(_) | Act::Refit { .. } | Act::Special(_) | Act::RailSpecial(_) | Act::SelfDestruct | Act::Build { .. } | Act::OpenNativeMenu(_) | Act::NativeFormation(_) | Act::OpenOrders | Act::Order(_) | Act::Alert(_) | Act::NativeOrder(_) | Act::ConfigureModules(_) | Act::Communications(_) | Act::ChatTarget(_) | Act::SetAlliedVictory(_) | Act::GiftUnits(_) | Act::SetDiplomacy(..) | Act::VesselLog | Act::LogVessel(_) | Act::GiftResource { .. } => (Vec::new(), false),
     };
     Button { cell, label: label.to_uppercase(), act, look: Look::Ready, tip: tip.to_owned(), verbose: None, requirements: Vec::new(), sprite_names, keep_label }
 }
@@ -689,6 +692,30 @@ mod tests {
             ..Default::default()
         };
         HudFeed { view: Arc::new(view), player: ME, selected: selected.iter().map(|&i| EntityId(i)).collect(), content: Some(Arc::new(db)), ..Default::default() }
+    }
+
+    #[test]
+    fn refit_opener_preserves_normal_commands_and_only_orders_its_own_class_options() {
+        let fake = sta_content::fake::db();
+        let mut b = ContentDb::builder().profile(fake.profile()).features(fake.features().clone());
+        for w in fake.weapons() { b = b.weapon(w.clone()); }
+        for mut d in fake.units().cloned() {
+            if d.odf == "fx_frigate" { d.refit_items = vec![DefRef::new("fx_cruiser")]; }
+            b = b.unit(d);
+        }
+        let db = b.build().unwrap();
+        let what = db.key("fx_cruiser").unwrap();
+        let source = unit(&db, 7, "fx_frigate", ME.0, 100., None);
+        let f = feed(db, vec![source], &[7]);
+        let root = grid(&f, Page::Top);
+        let open = root.iter().find(|b| b.act == Act::OpenRefit(0)).unwrap();
+        assert_eq!(root.iter().filter(|b| b.cell == open.cell).count(), 1);
+        assert!(root.iter().any(|b| b.act == Act::Stop));
+        let menu = grid(&f, Page::Refit(0));
+        let option = menu.iter().find(|b| matches!(b.act, Act::Refit { .. })).unwrap();
+        assert!(menu.iter().any(|b| b.act == Act::Back));
+        assert_eq!(command(&f, &option.act), Some((
+            CommandKind::Order(Order::Refit { source: EntityId(7), what }), vec![EntityId(7)])));
     }
 
     /// `fake::db()` with a tech tree.

@@ -983,7 +983,7 @@ impl SkirmishController {
             }
         }
         let ids: BTreeSet<EntityId> = own.iter().map(|o| o.id).collect();
-        let repairing: BTreeSet<EntityId> = own.iter().filter(|o| view.is_retreating(o.id)).map(|o| o.id).collect();
+        let repairing: BTreeSet<EntityId> = own.iter().filter(|o| view.is_retreating(o.id) || view.refitting_into(o.id).is_some()).map(|o| o.id).collect();
         self.orders.retain(|id, _| ids.contains(id) && !repairing.contains(id));
         let known = &self.nodes;
         // A no-node Mine order (Armada II family) stays while the freighter lives.
@@ -1006,7 +1006,7 @@ impl SkirmishController {
         // Scouts and craft queued for repair still count toward the build totals; no other job takes them.
         let not_repairing: Vec<Own> = own.iter().filter(|unit| !repairing.contains(&unit.id)).copied().collect();
         let scouts = self.idle_scouts(view, &not_repairing, out);
-        let active: Vec<Own> = not_repairing.into_iter().filter(|unit| !scouts.contains(&unit.id)).collect();
+        let mut active: Vec<Own> = not_repairing.into_iter().filter(|unit| !scouts.contains(&unit.id)).collect();
         if economy_due {
             // A craft that is turning into a station carries no BUILDING flag. For this plan it counts as at its job, so
             // it gets no further order and the coming station counts.
@@ -1018,6 +1018,7 @@ impl SkirmishController {
             for (id, _) in turning {
                 self.rig_jobs.remove(&id);
             }
+            active.retain(|u| !out.iter().any(|c| matches!(c.kind, CommandKind::Order(Order::Refit { source, .. }) if source == u.id)));
             self.mine(view.tick, me, &active, home, out);
         }
         let period = self.a1_strategy_period();
@@ -1038,7 +1039,7 @@ impl SkirmishController {
         let mut state = Owned::new(&self.cfg.race);
         let mut done: BTreeMap<ContentKey, u32> = BTreeMap::new();
         for o in own {
-            *total.entry(o.def).or_default() += 1;
+            *total.entry(view.refitting_into(o.id).unwrap_or(o.def)).or_default() += 1;
             if o.finished {
                 *done.entry(o.def).or_default() += 1;
             }
@@ -1374,6 +1375,21 @@ impl SkirmishController {
             *total.entry(what).or_default() += 1;
             let seq = self.issue(tick, out, Vec::new(), Order::Build { builder: y.id, what, at: None }, None, Some(y.id));
             self.queued.entry(y.id).or_default().push((seq, what));
+        }
+
+        // An authored build-list row still waiting after ordinary production may be supplied by
+        // one of the seat's ships at its refit yard. Never convert a ship speculatively.
+        if from_list && own.iter().any(|o| o.finished && db.unit(o.def).is_some_and(sta_content::UnitDef::has_refit_bay)) {
+            for ship in own.iter().filter(|o| o.finished && !o.welding && !view.is_retreating(o.id) && view.refitting_into(o.id).is_none()) {
+                let Some(d) = db.unit(ship.def).filter(|d| !d.refit_items.is_empty()) else { continue };
+                let options: Vec<_> = d.refit_items.iter()
+                    .filter(|i| db.tech_tree().is_none_or(|t| t.allows_ai_build(&db, &i.odf, &d.odf, &state, skips_tech)))
+                    .map(|i| i.key).collect();
+                let Some(what) = next_row(&total, &options).filter(|&k| affordable(k, &reserve)) else { continue };
+                spend(what, &mut reserve);
+                *total.entry(what).or_default() += 1;
+                self.issue(tick, out, vec![ship.id], Order::Refit { source: ship.id, what }, None, None);
+            }
         }
 
         // Rigs deploy the stations the AIP lists, a missing miner prerequisite,

@@ -526,6 +526,8 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
         crate::profile::a2fo_module_selected(vfs, "A2FOHybridBuild")
             && crate::profile::a2fo_module_selected(vfs, "A2FOFeaturePack")
     }));
+    let refits = std::cell::LazyCell::new(|| profile.is_armada2()
+        && *hybrid && mount.is_some_and(|vfs| crate::profile::a2fo_module_selected(vfs, "A2FORefitYards")));
     let hybrid_host = |odf: &Odf| odf.class_label().is_some_and(|c| c.trim().eq_ignore_ascii_case("hybridbuild")) && *hybrid;
     let a1_officers = profile == Profile::Sta1Classic || a1_module || a1_features;
     let mut unclosed = std::collections::HashSet::new();
@@ -691,6 +693,9 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
     let mut caps: BTreeMap<String, Option<Arc<crate::CapacityList>>> = BTreeMap::new();
     let mut self_destruct_blasts: BTreeMap<String, Option<crate::SelfDestructBlast>> = BTreeMap::new();
     let unit_names: BTreeSet<String> = units.iter().map(|(s, _)| stem(s)).collect();
+    let craft_names = std::cell::LazyCell::new(|| units.iter()
+        .filter(|(_, odf)| odf.class_label().is_some_and(|c| crate::ClassLabel::new(c.trim()).is_craft()))
+        .map(|(name, _)| stem(name)).collect::<BTreeSet<_>>());
     let pods = std::cell::LazyCell::new(|| units.iter()
         .filter(|(_, odf)| odf.class_label().is_some_and(|c| c.trim().eq_ignore_ascii_case("pod")))
         .map(|(name, _)| stem(name)).collect::<BTreeSet<_>>());
@@ -965,6 +970,23 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
             }
         }
         explosion_names.extend(def.stats.self_destruct.clone());
+        if *refits {
+            if def.class.0 == "shipyard" {
+                def.refit_yard = odf.str("refitHardpoint").zip(odf.str("buildHardpoint"))
+                    .is_some_and(|(a, b)| !a.trim().is_empty() && a.trim().eq_ignore_ascii_case(b.trim()));
+            } else if def.class.is_craft() {
+                for slot in 0..16 {
+                    let Some(value) = odf.str(&format!("refitItem{slot}")) else { continue };
+                    let target = stem(value);
+                    if def.refit_items.iter().any(|item| item.odf == target) { continue; }
+                    if craft_names.contains(&target) {
+                        def.refit_items.push(DefRef::new(target));
+                    } else if !target.is_empty() {
+                        warnings.push(Warning::new(&file, format!("refitItem{slot}: {value} is not a defined craft")));
+                    }
+                }
+            }
+        }
         if is_hybrid {
             crate::unit::resolve_hybrid_research(&mut def, &pods, &file, &mut warnings);
         }
