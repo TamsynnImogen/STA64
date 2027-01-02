@@ -3,6 +3,7 @@
 //! numbers, each channel clipped at full on its own.
 //! - Overlapping quads of every material that takes part (the shots', the hulls', the particles') give the sums the
 //!   original engines give, also through each other, behind a solid plate and over an area that already clips.
+//! - The shroud covers the glows of the sky behind it.
 //! - What is solid comes out byte for byte as in a view that blends light.
 //! - A HUD panel and an overlay bar hold the pixels they have without any glow, at render scale 100 and 50.
 //!
@@ -89,6 +90,7 @@ impl Rig {
         );
         app.insert_resource(RenderScale::Percent(scale)).insert_resource(crate::render::profile::RenderProfile::Stock);
         app.add_plugins((StockShotsMaterialPlugin, HullPlugin, RenderScalePlugin, StoredBlendPlugin));
+        crate::render::fog::add_material(&mut app);
         app.init_resource::<crate::render::profile::ProfileEffects>();
         app.world_mut().resource_mut::<crate::render::profile::ProfileEffects>().register_stock(crate::render::profile::Effect::Post);
         app.insert_resource(crate::render::quality::PerfSwitches { blend_light: !stored, ..default() });
@@ -389,4 +391,30 @@ fn the_hud_and_the_overlays_lie_over_the_glows() {
         }
         assert!(seen > 6000, "{what}: {seen} pixels compared");
     }
+}
+
+/// The shroud lies over the glows of the sky, which its camera draws before it: both blend stored numbers, so the
+/// layer's place in the order still counts.
+#[test]
+fn the_shroud_covers_the_skys_glows() {
+    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
+        eprintln!("SKIP: set STA64_GPU_TESTS=1 to run the GPU test");
+        return;
+    }
+    let _serial = sta_testkit::gpu_serial();
+    use crate::render::fog::{FogMaterial, FogParams, SHROUD_SORT};
+    let mut rig = Rig::new(Msaa::Off, true, 100);
+    rig.quad(By::Particle, Vec2::splat(SPAN), Vec3::new(0.0, 0.0, -1.0), GLOW, 255, false, Vec3::ONE);
+    let (mask, pattern, mesh) = (rig.texture([255; 3], 255), rig.texture(PLATE, 255), rig.mesh(Vec2::new(SPAN / 2.0, SPAN)));
+    let mut layer = |x: f32, opacity: f32| {
+        let params = FogParams { tint: Vec4::new(1.0, 1.0, 1.0, opacity), pat: Vec4::new(1.0, 1.0, 0.0, 0.0), edge: Vec4::new(0.5, 0.1, 0.0, 1.0) };
+        let w = rig.app.world_mut();
+        let m = w.resource_mut::<Assets<FogMaterial>>().add(FogMaterial { params, mask: mask.clone(), pattern: pattern.clone(), bias: SHROUD_SORT });
+        w.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(m), Transform::from_xyz(x, 0.0, 0.0)));
+    };
+    layer(-SPAN / 4.0, 1.0);
+    layer(SPAN / 4.0, 0.5);
+    let Some(f) = rig.shoot("shroud") else { return };
+    assert_near(at(&f, -3.0, 0.0), PLATE, "a layer that covers");
+    assert_near(at(&f, 3.0, 0.0), [0, 1, 2].map(|i| (PLATE[i] / 2) + GLOW[i] / 2), "one at half its opacity");
 }
