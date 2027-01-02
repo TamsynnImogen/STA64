@@ -35,6 +35,7 @@ fn ship(name: &str, weapons: &[&str], size: i32) -> UnitDef {
     def.hull = n(200 * size);
     def.shields = ShieldDef { max: n(100 * size), recharge: Fixed::ZERO };
     def.crew = n(40 * size);
+    def.sensor = n(2000);
     def.special_energy_max = n(200 * size);
     def.system_hit_points = [n(50 * size); 5];
     def
@@ -51,13 +52,30 @@ fn fusing(name: &str, combined: &str, saucer: bool, rows: &[(&str, usize, usize)
     weapon
 }
 
+fn gun() -> WeaponDef {
+    let mut gun = WeaponDef::new("gun", "gun", WeaponKind::Beam);
+    gun.range = n(200);
+    gun
+}
+
+/// A special shot at one enemy, in the ships' second special slot.
+fn zap() -> WeaponDef {
+    let mut zap = WeaponDef::new("zap", "zap", WeaponKind::Beam);
+    zap.base.special = Some(true);
+    zap.range = n(200);
+    zap.a2_special = Some(A2SpecialDef { effect: A2Effect::Damage, target: A2Target::Entity, duration: 0, flight: 0, max_targets: 1, hit_condition: 0, projectile: false });
+    zap
+}
+
 fn content(profile: Profile) -> Arc<ContentDb> {
     let db = ContentDb::builder().profile(profile).features(profile.features())
-        .unit(ship("block", &["stack"], 1))
+        .unit(ship("block", &["stack", "gun", "zap"], 1))
         .unit(ship("tower", &[], 8))
         .unit(ship("upper", &["join"], 1))
         .unit(ship("lower", &["join"], 3))
         .unit(ship("whole", &[], 4))
+        .weapon(gun())
+        .weapon(zap())
         .weapon(fusing("stack", "tower", false, &[("block", 4, 5)]))
         .weapon(fusing("join", "whole", true, &[("upper", 1, 1), ("lower", 1, 1)]))
         .build().unwrap();
@@ -277,6 +295,60 @@ fn a_stopped_ship_lets_the_time_run_out() {
     assert!((GATHER - 3..=GATHER).contains(&seconds), "{seconds}");
     assert!(ships.iter().all(|&id| free(&sim, id)));
     assert_eq!(metal(&sim), n(1000));
+}
+
+/// Ships that wait in their places are not idle: under fire they keep to the fusion and do not go for the attacker.
+#[test]
+fn ships_under_fire_keep_to_the_fusion() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut sim = world_on(profile, Control::Idle, MapDef::empty());
+        let ships = four(&mut sim);
+        let foe = sim.content.as_ref().unwrap().key("tower").unwrap();
+        let foe = sim.spawn_def(foe, PlayerId(1), at(500, 300), (Fixed::ONE, Fixed::ZERO)).unwrap();
+        // Roots' idle ships answer only at high movement autonomy.
+        for &id in &ships {
+            let [_, special] = sim.autonomy.levels(id);
+            sim.autonomy.give(id, [2, special]);
+        }
+        let now = sim.clock;
+        sim.step(&[]);
+        sim.engagement.note_hit(ships[0], now, foe);
+        sim.step(&[]);
+        assert_eq!(sim.weapons.attack_of(ships[0]), Some(foe), "{profile:?}: an idle ship goes for it");
+        let out = sim.step(&[press(&ships)]);
+        let begun = out.events.iter().any(|e| matches!(e, SimEvent::FusionStarted { .. }));
+        assert!(begun && !cancelled(&out.events), "{profile:?}: begun {begun}");
+        let joined = (0..(GATHER + 60) * TICK_HZ).any(|_| {
+            for &id in &ships {
+                if sim.unit(id).is_some() {
+                    let now = sim.clock;
+                    sim.engagement.note_hit(id, now, foe);
+                }
+            }
+            let out = sim.step(&[]);
+            assert!(!cancelled(&out.events), "{profile:?}: called off");
+            out.events.iter().any(|e| matches!(e, SimEvent::Transformed { .. }))
+        });
+        assert!(joined, "{profile:?}");
+    }
+}
+
+/// A special ordered at something far away takes a ship off its way: it is not in place where that takes it.
+#[test]
+fn a_ship_sent_off_by_another_special_is_not_in_place() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut sim = world_on(profile, Control::Idle, MapDef::empty());
+        let ships = four(&mut sim);
+        let foe = sim.content.as_ref().unwrap().key("tower").unwrap();
+        let foe = sim.spawn_def(foe, PlayerId(1), at(1500, 1500), (Fixed::ONE, Fixed::ZERO)).unwrap();
+        sim.step(&[press(&ships)]);
+        sim.step(&[order(Order::Special { units: vec![ships[1]], slot: 1, target: Target::Entity(foe) })]);
+        for _ in 0..(GATHER + 2) * TICK_HZ {
+            sim.step(&[]);
+            assert!(!guided(&sim, ships[0]), "{profile:?}: {:?}", sim.unit(ships[1]).unwrap().pos.to_f32());
+        }
+        assert!(ships.iter().all(|&id| !sim.specials.a2.federation.fusing(id)) && metal(&sim) == n(1000), "{profile:?}");
+    }
 }
 
 /// A ship that cannot move does not hold the others for longer than the time to gather.

@@ -360,10 +360,10 @@ impl Sim {
         others.sort_by_key(|c| (distance(c.at, caster.pos), c.id));
         let mut group = vec![candidate(caster)];
         let mut placed = false;
-        for row in rule.rows {
+        for row in rule.rows.iter().filter(|row| row.min > 0) {
             let Some(class) = db.key(&row.class) else { return false };
             let mut wanted = row.min;
-            if !placed && caster.def == class && wanted > 0 {
+            if !placed && caster.def == class {
                 placed = true;
                 wanted -= 1;
             }
