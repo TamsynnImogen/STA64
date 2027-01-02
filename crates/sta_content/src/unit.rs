@@ -2743,7 +2743,8 @@ pub(crate) fn resolve_breeder(def: &mut UnitDef, odf: &Odf, alias: bool) {
         .filter(|s| !s.is_empty()).map(crate::DefRef::new);
     let (seed, result, produces) = (reference("breederSeed"), reference("breederResult"), reference("breederProduces"));
     if producer || def.breeder_mother || seed.is_some() || result.is_some() || produces.is_some() {
-        let radius = |key, default| odf.f32(key).filter(|r| r.is_finite() && *r > 0.0)
+        let radius = |key, default| odf.str(key).and_then(|s| s.trim().trim_matches(['\'', '"']).parse::<f32>().ok())
+            .filter(|r| r.is_finite() && *r > 0.0)
             .map(|r| Fixed::from_f64(f64::from(r))).unwrap_or_else(|| Fixed::from_int(default));
         def.breeder = Some(crate::def::BreederDef { producer, mother_radius: radius("breederRadius", 600),
             consume_radius: radius("breederConsumeRadius", 40), seed, result, produces });

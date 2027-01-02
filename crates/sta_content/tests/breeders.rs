@@ -12,11 +12,11 @@ fn module_gates_the_inherited_alias_recipe_and_content_digest() {
     for (name, source) in [
         (
             "base",
-            "classLabel = \"breeder\"\nbuildItem0 = \"product\"\nbreederConsumeRadius = 32\n",
+            "classLabel = \"breeder\"\nbuildItem0 = \"product\"\nbreederConsumeRadius = '32'\n",
         ),
         (
             "virgin",
-            "#include \"base.odf\"\nbreederConsumeRadius = 0\n",
+            "#include \"base.odf\"\nbreederConsumeRadius = 12junk\n",
         ),
         (
             "mother",
