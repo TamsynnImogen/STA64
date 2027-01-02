@@ -435,6 +435,7 @@ pub struct Races {
     ctf_units: Vec<(String, Vec<String>)>,
     /// Race keys that explicitly opt out of Fleet Operations experience.
     xp_denied: Vec<String>,
+    pub(crate) collective_xp: Vec<(String, Fixed)>,
     pub(crate) owner_suffixes: Vec<(String, String)>,
     /// The officer text keys of races that author any, by race key.
     officer_text: Vec<(String, RaceOfficerText)>,
@@ -571,13 +572,13 @@ impl Races {
             Ok(o) => o,
             Err(e) => {
                 warnings.push(Warning::new("races.odf", e.to_string()));
-                return (Races { original_sides: None, races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), preload_units: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new(), unit_names: Vec::new() }, warnings);
+                return (Races { original_sides: None, races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), collective_xp: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), preload_units: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new(), unit_names: Vec::new() }, warnings);
             }
         };
         let declared = nonnegative_integer(&list, "numberofraces");
         if list.raw("numberofraces").is_some() && declared.is_none() {
             warnings.push(Warning::new("races.odf", "numberOfRaces must be a nonnegative integer"));
-            return (Races { original_sides: None, races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), preload_units: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new(), unit_names: Vec::new() }, warnings);
+            return (Races { original_sides: None, races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), collective_xp: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), preload_units: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative, authored_names: Vec::new(), unit_names: Vec::new() }, warnings);
         }
         // Both stock loaders initialise the count to zero before reading it, and the Fleet
         // Operations engines run the stock loader (read from the executables, static). Native
@@ -612,6 +613,7 @@ impl Races {
         let mut ctf_denied = Vec::new();
         let mut colonize_denied = Vec::new();
         let mut ctf_units = Vec::new();
+        let mut collective_xp = Vec::new();
         let mut xp_denied = Vec::new();
         let mut owner_suffixes = Vec::new();
         let mut officer_text: Vec<(String, RaceOfficerText)> = Vec::new();
@@ -757,6 +759,12 @@ impl Races {
                         {
                             owner_suffixes.push((name.clone(), suffix.to_ascii_lowercase()));
                         }
+                    }
+                    if o.str("collectiveXP").and_then(|v| v.trim().parse::<f64>().ok()) == Some(1.0)
+                        && let Ok(modifier) = o.str("collectiveXPModifier").unwrap_or("1").trim().parse::<f64>()
+                        && modifier.is_finite() && modifier > 0.0
+                    {
+                        collective_xp.push((name.clone(), Fixed::from_f64(modifier).max(Fixed::from_bits(1))));
                     }
                     if o.bool("canGainXP") == Some(false) {
                         xp_denied.push(name.clone());
@@ -941,9 +949,11 @@ impl Races {
         trade_denied.dedup();
         collect_latinum_denied.sort();
         collect_latinum_denied.dedup();
+        collective_xp.sort_by(|a, b| a.0.cmp(&b.0));
+        collective_xp.dedup_by(|a, b| a.0 == b.0);
         xp_denied.sort();
         xp_denied.dedup();
-        (Races { original_sides: None, races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, collect_latinum_denied, ctf_denied, colonize_denied, ctf_units, xp_denied, owner_suffixes, officer_text, log_labels, preload_units, button_sounds, officer_events, alternative_biomatter, gift_denied, mining: mining_rates, tracks: track_rule(profile), authoritative, authored_names, unit_names }, warnings)
+        (Races { original_sides: None, races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, collect_latinum_denied, ctf_denied, colonize_denied, ctf_units, xp_denied, collective_xp, owner_suffixes, officer_text, log_labels, preload_units, button_sounds, officer_events, alternative_biomatter, gift_denied, mining: mining_rates, tracks: track_rule(profile), authoritative, authored_names, unit_names }, warnings)
     }
 
     pub fn from_defs(races: Vec<RaceDef>) -> Races {
@@ -954,7 +964,7 @@ impl Races {
                 unit_names.push((r.name.clone(), r.stem.clone()));
             }
         }
-        Races { original_sides: None, authored_names, unit_names, races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), preload_units: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: TrackRule::InPlaceOfFile, authoritative: true }
+        Races { original_sides: None, authored_names, unit_names, races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), collective_xp: Vec::new(), owner_suffixes: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), preload_units: Vec::new(), button_sounds: Vec::new(), officer_events: Vec::new(), alternative_biomatter: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: TrackRule::InPlaceOfFile, authoritative: true }
     }
 
     /// The race whose `name` a unit's `race` value matches only when letter case is ignored, if
