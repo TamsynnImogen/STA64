@@ -109,9 +109,10 @@ impl Economy {
                 let rule = self.seat_rule(player);
                 let factor = self.cost_handicap(player).map(f32::to_bits);
                 let unit_cost = self.unit_cost;
+                if !self.extra_free && rule == SeatRaceRule::default() && factor.is_none() && unit_cost.is_none() { return None; }
                 let mut unused = rule.unused.to_vec();
                 if self.extra_free { unused.resize(8, true); }
-                (self.extra_free || rule != SeatRaceRule::default() || factor.is_some() || unit_cost.is_some()).then(|| crate::view::CostRule {
+                Some(crate::view::CostRule {
                     player,
                     latinum_scale: rule.latinum_scale,
                     unused,

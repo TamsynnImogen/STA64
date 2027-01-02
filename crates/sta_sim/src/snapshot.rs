@@ -2095,9 +2095,10 @@ impl Sim {
             }
             None => (Vec::new(), rest),
         };
-        let ((extra_free, extra_rows), rest): ((bool, Vec<(PlayerId, [Fixed; 4])>), _) = match rest.strip_prefix(b"XRES").filter(|_| format > PRE_DEV_FORMAT) {
+        type ExtraAccounts = (bool, Vec<(PlayerId, [Fixed; 4])>);
+        let ((extra_free, extra_rows), rest) = match rest.strip_prefix(b"XRES").filter(|_| format > PRE_DEV_FORMAT) {
             Some(data) => {
-                let ((free, rows), tail): ((bool, Vec<(PlayerId, [Fixed; 4])>), _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
+                let ((free, rows), tail): (ExtraAccounts, _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
                 if rows.len() != b.players.len() || rows.is_empty() || rows.windows(2).any(|r| r[0].0 >= r[1].0)
                     || rows.iter().any(|(p, row)| !b.players.iter().any(|(id, _)| id == p)
                         || row.iter().any(|v| *v < Fixed::ZERO || v.to_bits() % Fixed::ONE.to_bits() != 0))
