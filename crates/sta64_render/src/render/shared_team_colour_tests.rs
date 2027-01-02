@@ -146,15 +146,13 @@ fn big_craft_and_flagged_classes_are_drawn_from_farther_away() {
     let limits = CullParams { cull: 50.0, object_culling: true, ..default() };
     let mut big = UnitDef::new("tx_big", "starbase");
     big.radius = Fixed::from_int(200);
-    assert!(within_draw_distance(&limits, 100.0, Profile::Fo4, Some(&big)));
-    assert!(!within_draw_distance(&limits, 101.0, Profile::Fo4, Some(&big)));
+    assert!(within_draw_distance(&limits, 100.0, Some(&big)));
+    assert!(!within_draw_distance(&limits, 101.0, Some(&big)));
     big.class = sta_content::ClassLabel::new("nebula_obj");
-    assert!(!within_draw_distance(&limits, 51.0, Profile::Fo4, Some(&big)), "a nebula keeps the plain distance");
-    big.raw = Arc::new(sta_odf::resolve("tx_big", &mut |_| Some("renderIgnoreCameraDistance = 1\n".to_owned())).unwrap());
-    assert!(within_draw_distance(&limits, 5000.0, Profile::Fo4, Some(&big)));
-    assert!(within_draw_distance(&limits, 5000.0, Profile::FleetOps4, Some(&big)));
-    assert!(!within_draw_distance(&limits, 5000.0, Profile::Sta2Classic, Some(&big)), "a hook key");
-    assert!(within_draw_distance(&CullParams { object_culling: false, ..limits }, 5000.0, Profile::Sta2Classic, None), "no culling key: nothing is too far");
+    assert!(!within_draw_distance(&limits, 51.0, Some(&big)), "a nebula keeps the plain distance");
+    big.display.any_distance = true;
+    assert!(within_draw_distance(&limits, 5000.0, Some(&big)));
+    assert!(within_draw_distance(&CullParams { object_culling: false, ..limits }, 5000.0, None), "no culling key: nothing is too far");
 }
 
 #[test]

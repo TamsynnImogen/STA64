@@ -81,10 +81,11 @@ const LIGHT_CELL_MAX: i32 = 32;
 @group(constants::MATERIAL_BIND_GROUP) @binding(10) var<storage, read> nebula: NebulaLights;
 // The units' fades and wave lights (hulls/fade.rs): one buffer every hull material binds, so a fade rewrites no
 // material. Each slot is `SLOT_VEC4S` lanes: [opacity, wave count, wave clock, 0], then per wave its colour with its
-// angular speed, and its direction (engine axes) times the wave number, then the cloak ripple's lane: the cloak's and
+// angular speed, and its direction (engine axes) times the wave number, then the selection highlight's lane (its colour,
+// w 1 while it is on), then the cloak ripple's lane: the cloak's and
 // the construction's opacity, the ripple's phase and its rule (0 none, 1 the engine's, 2 Roots').
 @group(constants::MATERIAL_BIND_GROUP) @binding(11) var<storage, read> fades: array<vec4<f32>>;
-const SLOT_VEC4S: u32 = 12u;
+const SLOT_VEC4S: u32 = 13u;
 const MAX_WAVES: i32 = 5;
 
 // The first lane of the unit's slot (`uv.w`, its sign says blended or opaque), if it has one.
@@ -96,6 +97,18 @@ fn unit_slot() -> u32 {
 // The opacity of the unit the part belongs to: its slot in `fades` (`uv.w`), 1 when it has none.
 fn unit_fade() -> f32 {
     return select(1.0, fades[unit_slot()].x, abs(k.uv.w) > 0.5);
+}
+
+// The scene's ambient light on this part: the map's, or the colour of the unit's selection highlight, which stands in
+// for it (render/stock/select_highlight.rs).
+fn scene_amb() -> vec3<f32> {
+    if abs(k.uv.w) > 0.5 {
+        let h = fades[unit_slot() + SLOT_VEC4S - 2u];
+        if h.w > 0.5 {
+            return h.rgb;
+        }
+    }
+    return k.amb.rgb;
 }
 
 // The unit's wave lights at a point of the part's own mesh space (render/stock/wave_lights.rs): each adds
@@ -368,7 +381,7 @@ fn point_lights(n: vec3<f32>, wp: vec3<f32>) -> vec3<f32> {
 fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec3<f32>) -> vec4<f32> {
     let v = normalize(view.world_position - wp);
     // What the surface has without a light: the scene's ambient colour plus the material's (a team face's is black).
-    var base = mat_amb() + k.amb.rgb;
+    var base = mat_amb() + scene_amb();
     // A bump-mapped part of the Armada II family takes no ambient light, the scene's or the material's (measured on
     // Armada II, Fleet Operations 4 and Roots; Fleet Operations 3.x read from the executable, static).
     // The even light of STA64's own scenes without a map reaches it all the same.

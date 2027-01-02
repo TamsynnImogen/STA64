@@ -6,6 +6,7 @@ sidebar:
   order: 2
 sources:
   - crates/sta64_ui/src/ui/hud/stock/range_rings.rs
+  - crates/sta64_ui/src/ui/hud/stock/avatar_box.rs
   - crates/sta64_ui/src/ui/hud/stock/window.rs
   - crates/sta64_render/src/render/action_camera/a2.rs
   - crates/sta64_render/src/render/shot_director.rs
@@ -346,6 +347,24 @@ sprite that names an `@animation` plays it.
 A bar sprite with `@snap_to_pixel` starts on a whole pixel of the window at its
 left and top edge, placed as the original places it; its size is not rounded.
 
+### Avatar box
+
+The Fleet Operations profiles and Roots can show the player's avatar in a box of its
+own. The first craft or station of the local player whose ODF sets `avatarBoxIcon` (a
+sprite name) fills the box for the rest of the match: a later one does not replace it,
+and it stays when the craft is lost. `avatarBoxTooltip` is the picture's tooltip, looked
+up in the string table.
+
+```ini title="my_flagship.odf"
+avatarBoxIcon = "b_my_avatar"
+avatarBoxTooltip = "MY_AVATAR_TIP"
+```
+
+The layout places the box: `avatarBoxPanelArea` on the screen, and within it
+`avatarBoxIconArea` for the picture. `avatarBoxBackgroundPanel` draws pieces behind it as
+for every other panel. A layout without the panel area has no box, and without an avatar
+nothing is drawn. Armada I and stock Armada II do not read the keys.
+
 ### Effect bar
 
 The Fleet Operations profiles and Roots draw a row of up to ten effect icons over the
@@ -445,9 +464,10 @@ separator and the class's `unitName`. Fleet Operations 4 and Roots show the
 `tooltip` text in place of `unitName`. The verbose text is the name, the
 separator and the `tooltip` text, and below it the `verboseTooltip` text.
 
-Under Fleet Operations 4 (Evolution and Roots) a unit ODF's `hullTooltip`
-replaces the unit's name in the tooltip of the selected unit's hull picture,
-looked up in the string table. The other games do not read it.
+In the Fleet Operations profiles and Roots the tooltip of the selected unit's
+systems picture is the class's `unitName`. Under Fleet Operations 4 (Evolution
+and Roots) the unit ODF's `hullTooltip` takes its place, looked up in the string
+table. The other games do not read `hullTooltip`.
 
 Unit and weapon ODFs give their tooltips with `tooltip` and `verboseTooltip`;
 command ODFs with `tooltip` and `verbose`. Each reads only its own pair: a

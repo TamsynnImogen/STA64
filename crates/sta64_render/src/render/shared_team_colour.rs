@@ -102,12 +102,12 @@ const BIG_RADIUS: f32 = 100.0;
 /// object culling distance, which grows with the model radius for craft, stations and planets over [`BIG_RADIUS`]
 /// (read from the executable, static; the Roots bench points fit it). Fleet Operations 4 and Roots draw a class with
 /// `renderIgnoreCameraDistance` at any distance (hook, static).
-fn within_draw_distance(limits: &CullParams, distance: f32, profile: sta_content::Profile, def: Option<&sta_content::UnitDef>) -> bool {
+fn within_draw_distance(limits: &CullParams, distance: f32, def: Option<&sta_content::UnitDef>) -> bool {
     if !limits.object_culling {
         return true;
     }
     let Some(def) = def else { return distance <= limits.cull };
-    if profile.is_fleet_ops4_family() && def.raw.bool("renderIgnoreCameraDistance") == Some(true) {
+    if def.display.any_distance {
         return true;
     }
     let grows = def.class.is_craft() || def.class.is_station() || matches!(def.class.0.as_str(), "planet" | "planet_obj");
@@ -153,8 +153,9 @@ pub(crate) fn update(
         }
         let Some(unit) = view.unit(id) else { continue };
         let def = content.as_ref().and_then(|c| c.0.unit(unit.def));
-        if let (Some(content), Some(limits), Some(eye), Some(place)) = (&content, &limits, eye, place)
-            && !within_draw_distance(limits, CullParams::distance(eye, place.translation), content.0.profile(), def)
+        if content.is_some()
+            && let (Some(limits), Some(eye), Some(place)) = (&limits, eye, place)
+            && !within_draw_distance(limits, CullParams::distance(eye, place.translation), def)
         {
             continue;
         }

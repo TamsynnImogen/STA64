@@ -581,6 +581,8 @@ impl Plugin for HullPlugin {
         app.add_systems(Update, crate::render::stock::object_lights::collect.in_set(crate::app::GameSet::Interpolate));
         // The aura wave lights, written into the units' hull slots by `fade::apply`.
         app.add_systems(Update, crate::render::stock::wave_lights::collect.in_set(crate::app::GameSet::Interpolate));
+        // The selection highlight of classes that ask for it, written into the same slots.
+        app.add_systems(Update, crate::render::stock::select_highlight::collect.in_set(crate::app::GameSet::Interpolate));
         emissive_bloom::register(app);
     }
 

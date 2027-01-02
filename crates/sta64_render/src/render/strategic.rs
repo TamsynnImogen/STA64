@@ -53,6 +53,9 @@ pub struct Strategic {
     pub radius: f32,
     /// The model-bound centre in local Bevy coordinates.
     pub centre: Vec3,
+    /// The object culling distance does not apply (`renderIgnoreCameraDistance`, [`sta_content::DisplayDef::any_distance`]): the model stays drawn
+    /// where others give way to their symbol.
+    pub any_distance: bool,
     /// This frame's exclusive representation choice, including offscreen roots.
     pub symbol: bool,
     /// How much the icon shows this frame (0 hidden, 1 solid), and where.
@@ -68,11 +71,16 @@ pub struct Strategic {
 
 impl Strategic {
     pub fn new(shape: Shape, colour: Color, radius: f32) -> Self {
-        Strategic { shape, colour, radius, centre: Vec3::ZERO, symbol: false, shown: 0.0, screen: Vec2::ZERO, size_px: icon_size(shape, radius), image: None, uv: None, owned_visibility: None }
+        Strategic { shape, colour, radius, centre: Vec3::ZERO, any_distance: false, symbol: false, shown: 0.0, screen: Vec2::ZERO, size_px: icon_size(shape, radius), image: None, uv: None, owned_visibility: None }
     }
 
     pub fn with_centre(mut self, centre: Vec3) -> Self {
         self.centre = centre;
+        self
+    }
+
+    pub fn with_any_distance(mut self, any_distance: bool) -> Self {
+        self.any_distance = any_distance;
         self
     }
 
@@ -602,10 +610,15 @@ fn update(
         let screen = if depth > 1.0 { cam.world_to_viewport(cam_tf, pos).ok().filter(|p| viewport.contains(*p)) } else { None };
         let root_scale = gt.to_scale_rotation_translation().0.abs().max_element();
         let projected_radius = if depth > 1.0 { s.radius * root_scale * focal / depth } else { f32::INFINITY };
-        let distance = CullParams::distance(eye, pos);
+        // For a class drawn at any distance, no distance is too far.
+        let distance = if s.any_distance { 0.0 } else { CullParams::distance(eye, pos) };
         stats.count(hide, distance);
         let previous = if s.symbol { Representation::Symbol } else { Representation::Model };
-        let symbol = lod_switch::decide(*mode, previous, projected_radius, distance, cull, switch.of(Class::of(s.shape))) == Representation::Symbol;
+        let symbol = if s.any_distance && *mode == Mode::Auto {
+            false
+        } else {
+            lod_switch::decide(*mode, previous, projected_radius, distance, cull, switch.of(Class::of(s.shape))) == Representation::Symbol
+        };
         let gone = cutscene && hide.cineractive_hides(distance, depth, s.radius * root_scale);
         let eligible = gate_model(&mut s, &mut visibility, symbol, gone);
         s.shown = if symbol && eligible && screen.is_some() { 1.0 } else { 0.0 };
@@ -1328,6 +1341,29 @@ mod view_tests {
         app.update();
         app.update();
         assert!(static_state(&mut app, root).1, "a symbol at 3612, past 3500");
+    }
+
+    /// A class with `renderIgnoreCameraDistance` stays a model at any distance, however small, and in a cineractive;
+    /// the player's own choice of symbols still counts.
+    #[test]
+    fn a_class_drawn_at_any_distance_keeps_its_model() {
+        let mut app = rig(&world(&[]), None, 300.0);
+        let mut spawn = |any: bool| {
+            let icon = Strategic::new(Shape::Square, Color::WHITE, 20.0).with_any_distance(any);
+            app.world_mut().spawn((icon, Transform::from_xyz(9000.0, 0.0, 0.0), Visibility::Inherited)).id()
+        };
+        let (set, plain) = (spawn(true), spawn(false));
+        app.update();
+        app.update();
+        assert!(!static_state(&mut app, set).1, "a model at 9000");
+        assert!(static_state(&mut app, plain).1, "a symbol at 9000");
+        cineractive(&mut app, true);
+        let drawn = |app: &App, e| *app.world().get::<Visibility>(e).unwrap() != Visibility::Hidden;
+        assert!(drawn(&app, set) && !drawn(&app, plain), "the culling distance hides the other class only");
+        cineractive(&mut app, false);
+        *app.world_mut().resource_mut::<Mode>() = Mode::Always;
+        app.update();
+        assert!(static_state(&mut app, set).1, "symbols asked for");
     }
 
     #[test]

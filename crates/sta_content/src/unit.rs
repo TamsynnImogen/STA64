@@ -377,6 +377,25 @@ const CRAFT_SENSOR_RANGE_DEFAULT: i32 = 200;
 /// starbase class's built-in default (read from the executable, static).
 const STARBASE_CREW_GAIN_DEFAULT: i32 = 3000;
 
+/// The keys that steer how the client shows an object of the class ([`crate::DisplayDef`]).
+fn display(odf: &sta_odf::Odf, class: &ClassLabel, profile: crate::Profile) -> crate::DisplayDef {
+    use crate::{AvatarDef, DisplayDef, SystemsTip};
+    if !profile.has_fo_hook() {
+        return DisplayDef::default();
+    }
+    let text = |key| odf.quoted(key).map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned);
+    let fleet_ops4 = profile.is_fleet_ops4_family();
+    DisplayDef {
+        select_highlight: odf.bool("selectHighlight") == Some(true),
+        any_distance: fleet_ops4 && odf.bool("renderIgnoreCameraDistance") == Some(true),
+        systems_tip: text("hullTooltip").filter(|_| fleet_ops4).map_or(SystemsTip::Class, SystemsTip::Text),
+        avatar: (class.is_craft() || class.is_station())
+            .then(|| text("avatarBoxIcon"))
+            .flatten()
+            .map(|icon| AvatarDef { icon, tooltip: text("avatarBoxTooltip") }),
+    }
+}
+
 pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, combat: Option<&Odf>, profile: crate::Profile, a1_compat: bool, warnings: &mut Vec<Warning>) -> UnitDef {
     unit_def_as(name, odf, odf.class_label().unwrap_or(""), (phys, combat), profile, a1_compat, warnings)
 }
@@ -411,6 +430,7 @@ pub(crate) fn unit_def_as(
         crate::lifecycle::life_ticks(odf, &d.class.0, hooked)
     };
     d.scout = odf.bool("scout") == Some(true);
+    d.display = display(odf, &d.class, profile);
     d.confinement = crate::confinement::from_odf(odf, &file, warnings);
     let mut r = Reader { odf, file: &file, warnings };
 
@@ -1676,6 +1696,29 @@ maxRotationSpeed = 0.5
             let d = unit_def_for_profile("ship", &ship, None, None, profile, false, &mut Vec::new());
             assert_eq!(d.invalid_as_target, reads, "{profile:?}");
             assert_eq!(d.repair.recycle_time, reads.then(|| Fixed::from_int(12)), "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn the_display_keys_belong_to_the_fleet_operations_hooks() {
+        use crate::{AvatarDef, DisplayDef, Profile, SystemsTip};
+        let keys = "selectHighlight = 1\nrenderIgnoreCameraDistance = 1\nhullTooltip = \"TIP\"\navatarBoxIcon = \"b_me\"\navatarBoxTooltip = \"ME\"\n";
+        let read = |class: &str, keys: &str, profile| {
+            let text = format!("classLabel = \"{class}\"\n{keys}");
+            let odf = sta_odf::resolve("ship.odf", &mut |_| Some(text.clone())).unwrap();
+            unit_def_for_profile("ship", &odf, None, None, profile, false, &mut Vec::new()).display
+        };
+        for profile in [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic] {
+            assert_eq!(read("craft", keys, profile), DisplayDef::default(), "{profile:?}: no such keys");
+        }
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let four = profile != Profile::Fo3;
+            let avatar = Some(AvatarDef { icon: "b_me".into(), tooltip: Some("ME".into()) });
+            let tip = if four { SystemsTip::Text("TIP".into()) } else { SystemsTip::Class };
+            assert_eq!(read("craft", keys, profile), DisplayDef { select_highlight: true, any_distance: four, systems_tip: tip, avatar }, "{profile:?}");
+            let unset = DisplayDef { systems_tip: SystemsTip::Class, ..Default::default() };
+            assert_eq!(read("craft", "", profile), unset, "{profile:?}: unset");
+            assert_eq!(read("planet", keys, profile).avatar, None, "{profile:?}: craft and stations only");
         }
     }
 

@@ -245,7 +245,7 @@ fn sizes(default: &[UVec2]) -> Vec<UVec2> {
 }
 
 #[derive(Clone, Copy)]
-enum HoverCapture { Selected, SelectedHover, Low, Other, BuildPage, BuildTooltip, ColonyShip, Yard, CrewShip, ActiveConstruction(&'static str, &'static str), ClassicStart(&'static str, &'static str), Group(usize), Avatar, WeaponIcons }
+enum HoverCapture { Selected, SelectedHover, Low, Other, BuildPage, BuildTooltip, ColonyShip, Yard, CrewShip, ActiveConstruction(&'static str, &'static str), ClassicStart(&'static str, &'static str), Group(usize), Avatar, AvatarBox, WeaponIcons }
 
 /// Independent installed-data expectation: current crew is compared with its
 /// actual live capacity, not crewCost. Resolve authored palette/thresholds.
@@ -330,6 +330,17 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         }
         HoverCapture::Low => { hud_feed.selected.clear(); Some(original) },
         HoverCapture::Avatar => { hud_feed.selected.clear(); None },
+        // The start unit's view row as the first class with an avatar box picture.
+        HoverCapture::AvatarBox => {
+            let Some(def) = hud_feed.content.as_ref().unwrap().units().find(|d| d.display.avatar.is_some()).map(|d| d.key) else {
+                eprintln!("SKIP: {label}: no class of the mounted install has an avatarBoxIcon");
+                return;
+            };
+            let mut view = (*hud_feed.view).clone();
+            view.units.iter_mut().find(|u| u.id == original).unwrap().def = def;
+            hud_feed.view = Arc::new(view);
+            None
+        }
         HoverCapture::WeaponIcons => {
             let def = hud_feed.content.as_ref().unwrap().key("fed_intrepidy").expect("FO4 Intrepid");
             let mut view = (*hud_feed.view).clone();
@@ -564,6 +575,15 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         assert!(choices[1].3.translation.distance(first_center + Vec2::new(stride, 0.0)) < 1.0);
         let center_x = (choices[0].3.translation.x + choices[1].3.translation.x) * 0.5;
         assert!((center_x - size.x as f32 / 2.0).abs() < 1.0);
+    }
+    if matches!(hover_mode, HoverCapture::AvatarBox) {
+        let root = app.world_mut().query_filtered::<Entity, With<super::avatar_box::AvatarBox>>().single(app.world()).expect("an avatar box");
+        let children: Vec<Entity> = app.world().get::<Children>(root).expect("its picture").iter().collect();
+        let (image, node) = children.iter().rev().find_map(|&c| Some((app.world().get::<ImageNode>(c)?, app.world().get::<ComputedNode>(c)?))).expect("the picture resolves");
+        assert!(image.rect.is_some());
+        let panel = stock.panel("avatarBox").expect("the panel");
+        let want = stock.at(Vec2::new(panel.x, panel.y), "avatarBoxIconArea").expect("the picture's area");
+        assert!((node.size - Vec2::new(want.w, want.h) * size.y as f32 / 1080.0).abs().max_element() <= 1.0);
     }
     if matches!(hover_mode, HoverCapture::WeaponIcons) {
         let mut query = app.world_mut().query::<(&super::weapon_icons::WeaponIcon, &GuiImage, &ImageNode, &Visibility)>();
@@ -1216,6 +1236,18 @@ fn installed_stock_hud_renders_on_gpu() {
             }
         }
     }
+}
+
+/// The avatar box of a start craft whose class has an `avatarBoxIcon`, windowless, with the install's own layout.
+#[test]
+fn installed_avatar_box_renders_on_gpu() {
+    if !sta_testkit::gpu_tests() {
+        return;
+    }
+    let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::ModFamily) else { return };
+    let Some((profile, _, _)) = stock_sheet(&found) else { return };
+    let vfs = sta_vfs::Vfs::mount_install(&found.root, found.active_mod.as_deref()).unwrap();
+    capture_one(vfs, profile, UVec2::new(1920, 1080), "gui_federation16x9.cfg", "avatar-box", GameOptions::default(), HoverCapture::AvatarBox);
 }
 
 /// Windowless Armada II construction-ship build page with a priced station tooltip open.

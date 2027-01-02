@@ -962,6 +962,7 @@ pub struct UnitDef {
     /// `clearsFog` (Fleet Operations hooks, any game object; default 1): off, the object's sensors
     /// clear no fog for anyone, and its owner sees it only through another scanner (read from the hooks, static).
     pub clears_fog: bool,
+    pub display: DisplayDef,
     pub yard_vanish: u8,
     pub yard_research: bool,
     /// `originalClass` (Fleet Operations hooks and Native): the class a double click treats this
@@ -1888,6 +1889,7 @@ impl UnitDef {
             ammunition: crate::ammunition::Config::default(),
             fighter: None,
             clears_fog: true,
+            display: DisplayDef::default(),
             yard_vanish: 0,
             yard_research: false,
             original_class: None,
@@ -2219,6 +2221,44 @@ impl EffectIconDef {
     pub fn is_set(self) -> bool {
         self != Self::default()
     }
+}
+
+/// What a class says about how the client shows its objects (read from the Fleet Operations hooks, static; no other
+/// engine has these keys). `Default` is a class without any of them. The simulation reads none of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DisplayDef {
+    /// `selectHighlight`: the local player's own objects light up while selected or under the pointer. All three hooks;
+    /// Fleet Operations 4 and Roots take the parent class's value and 3.x does not, which reads the same here, as
+    /// there is no parent class apart from `#include`.
+    pub select_highlight: bool,
+    /// `renderIgnoreCameraDistance` (Fleet Operations 4 and Roots): the object culling distance does not apply.
+    pub any_distance: bool,
+    /// The tooltip of the systems picture of the single selection.
+    pub systems_tip: SystemsTip,
+    /// `avatarBoxIcon` with its `avatarBoxTooltip` (all three hooks, craft and stations only).
+    pub avatar: Option<AvatarDef>,
+}
+
+/// What the tooltip of the single selection's systems picture says.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum SystemsTip {
+    /// The craft's own name and the class details, as on the stock wireframe (Armada I and stock Armada II have no
+    /// systems picture).
+    #[default]
+    Stock,
+    /// The class's `unitName`, the same text at both delays (all three hooks).
+    Class,
+    /// `hullTooltip` in its place (Fleet Operations 4 and Roots): a string table key, or the text itself.
+    Text(String),
+}
+
+/// A class's picture in the Fleet Operations avatar box.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AvatarDef {
+    /// The sprite's name.
+    pub icon: String,
+    /// A string table key, or the text itself.
+    pub tooltip: Option<String>,
 }
 
 /// A cannon that banks shots (`saveFire`; read from the executables, static). While the target it was last fired at

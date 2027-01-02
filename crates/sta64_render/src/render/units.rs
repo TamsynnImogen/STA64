@@ -882,7 +882,7 @@ pub fn attach_models(
         let class = def.class.0.as_str();
         if owned && !matches!(class, "background_obj" | "latinum" | "asteroidfield" | "nebula_obj" | "planet" | "wormhole_obj") {
             let mut icon = crate::render::strategic::Strategic::new(crate::render::strategic::shape_for(class, mobile), mark.map_or(team.0, |m| m.0), radius,
-            ).with_centre(centre);
+            ).with_centre(centre).with_any_distance(def.display.any_distance);
             let sv = tables.0.sprite(&format!("{}_sv", def.model));
             let tex = sv.and_then(|sprite| {
                 let tex = (Loader { vfs: &vfs.0, cache: &mut cache, images: &mut images, formats,
