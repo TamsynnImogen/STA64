@@ -13,7 +13,7 @@ const ME: PlayerId = PlayerId(0);
 /// What the seat orders built when it holds `dilithium`, and its cost handicap is `factor` (none: 1).
 fn builds(dilithium: i32, factor: Option<f32>) -> Vec<sta_core::ContentKey> {
     let rule = factor.map(|f| CostRule { factor: Some(f.to_bits()), ..plain_rule() });
-    builds_in(Profile::Sta2Classic, dilithium, None, rule)
+    builds_in(Profile::Sta2Classic, dilithium, None, rule, None)
 }
 
 /// The cost rule of a seat that pays every class's own price.
@@ -22,14 +22,20 @@ fn plain_rule() -> CostRule {
 }
 
 /// What the seat orders built when it holds `dilithium` and `crew` (none: no crew pool) under `rule`.
-fn builds_in(profile: Profile, dilithium: i32, crew: Option<i32>, rule: Option<CostRule>) -> Vec<sta_core::ContentKey> {
+fn builds_in(profile: Profile, dilithium: i32, crew: Option<i32>, rule: Option<CostRule>, extra_credits: Option<(i32, i32)>) -> Vec<sta_core::ContentKey> {
     let fake = sta_content::fake::db();
     let mut b = sta_content::ContentDb::builder().profile(profile).features(fake.features().clone());
     for w in fake.weapons() {
         b = b.weapon(w.clone());
     }
     for u in fake.units() {
-        b = b.unit(u.clone());
+        let mut unit = u.clone();
+        if unit.odf == "fx_frigate"
+            && let Some((price, _)) = extra_credits {
+            unit.build.cost.resize(8, Fixed::ZERO);
+            unit.build.cost[6] = Fixed::from_int(price);
+        }
+        b = b.unit(unit);
     }
     let db = std::sync::Arc::new(b.build().unwrap());
     let yard = db.key("fx_yard").unwrap();
@@ -42,9 +48,13 @@ fn builds_in(profile: Profile, dilithium: i32, crew: Option<i32>, rule: Option<C
         player: ME, race: "fx".into(), content: db, home: Vec3::ZERO, enemy_starts: Vec::new(),
         nodes: Vec::new(), map: None, seed: 1, params,
     };
+    let mut resources = vec![Fixed::from_int(dilithium), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO];
+    if let Some((_, have)) = extra_credits {
+        resources.extend([Fixed::ZERO, Fixed::ZERO, Fixed::from_int(have), Fixed::ZERO]);
+    }
     let me = PlayerView {
         crew: crew.map(Fixed::from_int), id: ME, team: TeamId(0),
-        resources: vec![Fixed::from_int(dilithium), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO],
+        resources,
         officers: [Fixed::ZERO; 2], eliminated: false, relations: Vec::new(),
     };
     let unit = UnitView {
@@ -80,7 +90,14 @@ fn a_seat_with_a_cost_handicap_above_one_waits_for_its_handicapped_cost() {
 fn a_seat_whose_race_pays_no_crew_builds_with_an_empty_crew_pool() {
     let free = CostRule { crew_free: true, ..plain_rule() };
     for profile in [Profile::FleetOps4, Profile::Fo4] {
-        assert!(builds_in(profile, 300, Some(0), None).is_empty(), "{profile:?}: no crew for the frigate");
-        assert_eq!(builds_in(profile, 300, Some(0), Some(free.clone())).len(), 1, "{profile:?}");
+        assert!(builds_in(profile, 300, Some(0), None, None).is_empty(), "{profile:?}: no crew for the frigate");
+        assert_eq!(builds_in(profile, 300, Some(0), Some(free.clone()), None).len(), 1, "{profile:?}");
     }
+}
+
+#[test]
+fn a_seat_orders_the_ship_only_when_its_independent_credits_cover_the_price() {
+    let builds = |credits| builds_in(Profile::FleetOps4, 300, None, None, Some((7, credits)));
+    assert!(builds(6).is_empty());
+    assert_eq!(builds(7).len(), 1);
 }

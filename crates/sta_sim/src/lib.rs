@@ -1694,7 +1694,7 @@ impl Sim {
             .map(|&(id, team)| PlayerView {
                 id,
                 team,
-                resources: self.economy.stock_of(id),
+                resources: self.economy.build_funds(id),
                 officers: self.officer_limit(id).map_or([Fixed::ZERO; 2], |limit| [self.officer_census(id), limit]),
                 crew: self.economy.crew_of(id),
                 eliminated: self.is_eliminated(id),

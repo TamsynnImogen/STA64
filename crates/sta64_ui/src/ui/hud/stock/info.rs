@@ -549,6 +549,13 @@ fn resource_text(feed: &HudFeed, id: usize) -> Option<String> {
     if id == 1 {
         return Some(model::officer_text(player.officers));
     }
+    if let Some(index) = id.checked_sub(6) {
+        let extra = feed.content.as_ref()?.extra_resources()?;
+        let glyph = extra.text(feed.player_race(), id).and_then(|t| t.icon.as_deref())
+            .or(sta_content::resources::extra::ICONS.get(id).copied().flatten())?;
+        let balance = player.resources.get(sta_content::resources::SLOTS + index)?;
+        return Some(format!("{} {}", feed.texts.get_or_key(glyph), whole(*balance)));
+    }
     let slot = resource_slot(id)?;
     player.resources.get(slot).map(|v| whole(*v).to_string())
 }
@@ -557,6 +564,23 @@ fn resource_text(feed: &HudFeed, id: usize) -> Option<String> {
 /// verbose tooltips (read from the executable, static). Keep keys until display so the mounted
 /// native header wins, including blanks.
 fn resource_tip(feed: &HudFeed, layout: Option<&StockLayout>, id: usize) -> Option<Tooltip> {
+    let extra = feed.content.as_ref().and_then(|db| db.extra_resources());
+    let text = extra.and_then(|resources| resources.text(feed.player_race(), id));
+    if let Some(index) = id.checked_sub(6) {
+        extra?;
+        let name = sta_content::resources::extra::NAMES.get(index)?;
+        return Some(Tooltip::new(text.and_then(|t| t.tooltip.as_deref()).unwrap_or(name))
+            .verbose(text.and_then(|t| t.verbose.as_deref()).unwrap_or(name)));
+    }
+    let mut tip = stock_resource_tip(feed, layout, id)?;
+    if let Some(text) = text {
+        if let Some(key) = &text.tooltip { tip.short.clone_from(key); }
+        if let Some(key) = &text.verbose { tip.verbose = Some(key.clone()); }
+    }
+    Some(tip)
+}
+
+fn stock_resource_tip(feed: &HudFeed, layout: Option<&StockLayout>, id: usize) -> Option<Tooltip> {
     if id == 0 {
         let available = feed.view.player(feed.player).and_then(|p| p.crew);
         let capacity = feed.view.attrs.seats.iter().find(|s| s.player == feed.player).and_then(|s| s.crew_capacity);
@@ -815,6 +839,14 @@ pub(super) fn spawn_resource(commands: &mut Commands, root: Entity, layout: &Sto
     let origin = Vec2::new(area.x, area.y);
     for piece in layout.pieces_in("resource", "resourcePanel") {
         picture(commands, root, place(origin, piece.rect), &piece.name, piece.frame);
+    }
+    if feed.content.as_ref().is_some_and(|db| db.extra_resources().is_some()) {
+        for id in 6..10 {
+            let Some(r) = layout.extra_resource_rect(origin, id) else { continue };
+            let color = layout.colour(&format!("resource_{id}_color")).unwrap_or(theme.text);
+            readout_tip(commands, root, r, resource_text(feed, id).unwrap_or_default(), color, theme.small_size,
+                Some(StockText::Resource(id)), resource_tip(feed, Some(layout), id));
+        }
     }
     // CFG resource IDs are different from the shared four-slot stock vector.
     for (id, flag) in HIDDEN_RESOURCE.into_iter().enumerate() {

@@ -49,6 +49,7 @@ pub struct ContentDb {
     /// What the game calls its stock slots. The names are display text and
     /// not in the digest; the slots and their aliases are.
     resources: ResourceModel,
+    extra_resources: Option<Arc<crate::resources::extra::ExtraResources>>,
     /// What may be built given what is owned (CON-06); `None` allows
     /// everything, as the fakes do.
     tech: Option<Arc<TechTree>>,
@@ -498,6 +499,17 @@ impl ContentDb {
         let (races, race_warnings) = crate::Races::load(vfs, index);
         if profile.is_armada2() {
             db.owner_variants = Arc::new(variants::OwnerVariants::resolve(&db, &races.owner_suffixes));
+        }
+        if let Some(extra) = crate::resources::extra::ExtraResources::load(vfs, profile, index, &races) {
+            for (_, def) in &mut db.defs {
+                let Def::Unit(unit) = def else { continue };
+                let costs = crate::resources::extra::cost(&unit.raw);
+                if costs.iter().any(|&cost| cost > Fixed::ZERO) {
+                    unit.build.cost.resize(crate::resources::SLOTS, Fixed::ZERO);
+                    unit.build.cost.extend(costs);
+                }
+            }
+            db.extra_resources = Some(Arc::new(extra));
         }
         db.load_collective_xp(vfs, &races, &mut warnings);
         db.race_officer_text = Arc::from(races.officer_texts());
@@ -1375,6 +1387,10 @@ impl ContentDb {
 
     /// What the game calls its stock slots (the install's string table over
     /// the profile's words).
+    pub fn extra_resources(&self) -> Option<&crate::resources::extra::ExtraResources> {
+        self.extra_resources.as_deref()
+    }
+
     pub fn resources(&self) -> &ResourceModel {
         &self.resources
     }
@@ -1645,6 +1661,7 @@ impl ContentBuilder {
             collective_xp: Arc::default(),
             rank_families: BTreeMap::new(),
             owner_variants: Arc::default(),
+            extra_resources: None,
             race_officer_text: Arc::default(),
             race_log_labels: Arc::default(),
             race_preload_units: Arc::default(),
@@ -3192,6 +3209,12 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
         blast_canon(&mut rule, &ring.blast);
         rule.fixed("delay", ring.delay).fixed("minimum", ring.minimum);
         out.push(DigestEntry::new(digest::key("explosion-death-ring:", explosion), rule.finish()));
+    }
+    if let Some(extra) = db.extra_resources() {
+        out.push(DigestEntry::new("resources:extra", crate::resources::extra::KEYS.join(",")));
+        for (name, normal, lots) in extra.starts() {
+            out.push(DigestEntry::new(digest::key("resources:extra:", name), format!("{normal:?}/{lots:?}")));
+        }
     }
     out.push(DigestEntry::new("resources:slots", format!("[{}]", crate::resources::KEYS.join(","))));
     out.push(DigestEntry::new("resources:aliases", db.resources.aliases_text()));

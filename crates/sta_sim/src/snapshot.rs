@@ -1116,6 +1116,11 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.script_fields_rec()).expect("snapshot serialises"));
         // Appended in the development format: the repulsion waves under way.
         out.extend(postcard::to_allocvec(specials.a2.push_waves()).expect("snapshot serialises"));
+        if !economy.extra.is_empty() {
+            let rows: Vec<_> = economy.extra.iter().collect();
+            out.extend_from_slice(b"XRES");
+            out.extend(postcard::to_allocvec(&(economy.extra_free, rows)).expect("snapshot serialises"));
+        }
         let quad_overrides: Vec<_> = entities.iter().filter_map(|unit|
             Some((unit.id, unit.shields.instance_template()?))).collect();
         if !quad_overrides.is_empty() {
@@ -2089,6 +2094,20 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        type ExtraAccounts = (bool, Vec<(PlayerId, [Fixed; 4])>);
+        let ((extra_free, extra_rows), rest) = match rest.strip_prefix(b"XRES").filter(|_| format > PRE_DEV_FORMAT) {
+            Some(data) => {
+                let ((free, rows), tail): (ExtraAccounts, _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
+                if rows.len() != b.players.len() || rows.is_empty() || rows.windows(2).any(|r| r[0].0 >= r[1].0)
+                    || rows.iter().any(|(p, row)| !b.players.iter().any(|(id, _)| id == p)
+                        || row.iter().any(|v| *v < Fixed::ZERO || v.to_bits() % Fixed::ONE.to_bits() != 0))
+                    || content.as_ref().is_none_or(|db| db.extra_resources().is_none()) {
+                    return Err(corrupt("extra resource accounts"));
+                }
+                ((free, rows), tail)
+            }
+            None => ((false, Vec::new()), rest),
+        };
         let (quad_overrides, rest): (Vec<(EntityId, [Fixed; 4])>, &[u8]) = match rest.strip_prefix(b"QCAP").filter(|_| format > PRE_DEV_FORMAT) {
             Some(data) => {
                 let (rows, tail): (Vec<(EntityId, [Fixed; 4])>, _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
@@ -2469,6 +2488,8 @@ impl Sim {
             Some((unit.def, def.stats.possible_craft_names.clone()))
         }).ok_or_else(|| corrupt("craft names"))?;
         let mut economy = crate::economy::Economy::from_rec(&b.economy);
+        economy.extra.extend(extra_rows);
+        economy.extra_free = extra_free;
         if !economy.restore_pool_rows(&node_pools, &units, content.as_deref()) {
             return Err(corrupt("invalid node resource pools"));
         }

@@ -14,12 +14,13 @@ use sta_core::{EntityId, Fixed, PlayerId};
 pub(crate) struct TransferPlan {
     builder: EntityId,
     attached_yards: Vec<EntityId>,
-    refund: Option<(PlayerId, [Fixed; RESOURCES])>,
+    refund: Option<(PlayerId, [Fixed; RESOURCES + 4])>,
     crew_refund: Option<(PlayerId, Fixed)>,
     /// `Some` where a refund looks at the crew capacity: how, and that capacity, taken before the transfer.
     crew_add: Option<(TeamOp, Option<Fixed>)>,
     /// The old owner's store maxima ([`Economy::store_cap`]).
     store_caps: [Option<Fixed>; RESOURCES],
+    material_slots: usize,
     children: Vec<EntityId>,
 }
 
@@ -43,10 +44,11 @@ impl Production {
             crew_refund: None,
             crew_add: db.zip(crew_rules.and_then(|rules| rules.refund.op()))
                 .map(|(db, op)| (op, eco.crew_capacity(units, db, unit.owner))),
+            material_slots: if eco.extra.contains_key(&unit.owner) { RESOURCES + 4 } else { RESOURCES },
             store_caps: std::array::from_fn(|i| db.and_then(|db| eco.store_cap(db, unit.owner, i as u8))),
             children: Vec::new(),
         };
-        let stock = eco.stock_of(unit.owner);
+        let stock = eco.build_funds(unit.owner);
         let mut balance = std::array::from_fn(|i| stock.get(i).copied().unwrap_or(Fixed::ZERO));
         if let Some(deploy) = self.deploys.get(id) {
             if unit.kind != EntityKind::Craft || deploy.owner != unit.owner {
@@ -107,7 +109,7 @@ impl Production {
 
     fn check_transfer_queue(
         &self, db: Option<&ContentDb>, crew_rules: Option<&BuildCrewRules>, eco: &Economy, unit: &Entity,
-        plan: &mut TransferPlan, balance: &mut [Fixed; RESOURCES],
+        plan: &mut TransferPlan, balance: &mut [Fixed; RESOURCES + 4],
     ) -> Option<()> {
         let id = unit.id;
         let Some(queue) = self.queues.get(id) else {
@@ -166,7 +168,10 @@ impl Production {
             }
         }
         if let Some((owner, stock)) = plan.refund {
-            eco.set_stock(owner, stock);
+            eco.set_stock(owner, std::array::from_fn(|i| stock[i]));
+            if let Some(extra) = eco.extra.get_mut(&owner) {
+                *extra = std::array::from_fn(|i| stock[RESOURCES + i]);
+            }
         }
         if let Some((owner, crew)) = plan.crew_refund {
             match plan.crew_add {
@@ -218,7 +223,7 @@ impl TransferPlan {
 
     fn credit(
         &mut self,
-        balance: &mut [Fixed; RESOURCES],
+        balance: &mut [Fixed; RESOURCES + 4],
         owner: PlayerId,
         costs: &[Fixed],
         refundable: bool,
@@ -229,12 +234,12 @@ impl TransferPlan {
             }
             // Even forfeited payments must fit the supported ledger. Never
             // credit a neutral or reserved owner through a player-slot alias.
-            if slot >= RESOURCES || !owner.is_player() {
+            if slot >= self.material_slots || !owner.is_player() {
                 return None;
             }
             if refundable {
                 let sum = Fixed::from_bits(balance[slot].to_bits().checked_add(cost.to_bits())?);
-                balance[slot] = self.store_caps[slot].map_or(sum, |cap| sum.min(cap));
+                balance[slot] = self.store_caps.get(slot).copied().flatten().map_or(sum, |cap| sum.min(cap));
                 self.refund = Some((owner, *balance));
             }
         }

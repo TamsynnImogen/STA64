@@ -343,7 +343,7 @@ fn replacement_cost(feed: &HudFeed, weapon: &sta_content::WeaponDef) -> Vec<crat
     ]
     .into_iter()
     .filter(|(_, _, amount)| *amount != 0.0)
-    .map(|(key, fallback, amount)| CostPart { key: key.into(), fallback, amount, shown: Shown::NonZero })
+    .map(|(key, fallback, amount)| CostPart { compact: None, key: key.into(), fallback, amount, shown: Shown::NonZero })
     .collect()
 }
 
@@ -419,6 +419,7 @@ pub(in crate::ui::hud) fn build_tip_parts(feed: &HudFeed, what: ContentKey, requ
     // officers are the class's own (read from the executable and the hooks, static).
     let paid = feed.view.build_cost(feed.player, &def.build.cost);
     let slot = |slot: usize, key: &'static str| CostPart {
+        compact: None,
         key: key.into(),
         fallback: names.name(slot).to_lowercase(),
         amount: paid.get(slot).map_or(0.0, |c| c.to_f32()),
@@ -435,6 +436,7 @@ pub(in crate::ui::hud) fn build_tip_parts(feed: &HudFeed, what: ContentKey, requ
     let setup = feed.view.attrs.build_time_factor.unwrap_or(1.0);
     let raw_officers = def.build.officers.to_f32();
     let officer_part = CostPart {
+        compact: None,
         key: officers.into(),
         fallback: "officers".into() /* STA64's own fallback word */,
         amount: if mode == BuildTimeTooltip::ScaledOfficers { (f64::from(raw_officers) * f64::from(setup)).trunc() as f32 } else { raw_officers },
@@ -445,15 +447,37 @@ pub(in crate::ui::hud) fn build_tip_parts(feed: &HudFeed, what: ContentKey, requ
         slot(2, "GUI_CP_METAL_RES"),
         slot(1, "GUI_CP_LATINUM_RES"),
         slot(3, biomatter),
-        CostPart { key: "GUI_CP_CREW_RES".into(), fallback: "crew".into(), amount: paid_crew(feed, def), shown: cost_shown },
+        CostPart { compact: None, key: "GUI_CP_CREW_RES".into(), fallback: "crew".into(), amount: paid_crew(feed, def), shown: cost_shown },
         officer_part,
     ];
+    if let Some(extra) = db.extra_resources() {
+        // Cost order differs from the panel's. Native names and compact icons are also race-specific.
+        for (part, panel) in cost.iter_mut().zip([2, 4, 3, 5, 0, 1]) {
+            let text = extra.text(player_race, panel);
+            if let Some(name) = text.and_then(|t| t.name.as_ref()) {
+                part.key = name.clone().into();
+                part.fallback.clone_from(name);
+            }
+            part.compact = text.and_then(|t| t.icon.clone()).or_else(|| sta_content::resources::extra::ICONS[panel].map(str::to_owned));
+        }
+        if db.rules().a2fo_build_tooltips() {
+            for (index, default) in sta_content::resources::extra::NAMES.iter().enumerate() {
+                let panel = 6 + index;
+                let text = extra.text(player_race, panel);
+                let name = text.and_then(|t| t.name.as_deref()).unwrap_or(default);
+                let icon = text.and_then(|t| t.icon.as_deref()).or(sta_content::resources::extra::ICONS[panel]);
+                cost.push(CostPart { key: name.to_owned().into(), fallback: name.to_owned(), compact: icon.map(str::to_owned),
+                    amount: paid.get(4 + index).map_or(0.0, |c| c.to_f32()), shown: Shown::AboveZero });
+            }
+        }
+    }
     if mode == BuildTimeTooltip::BuildTime {
         let raw = def.build.seconds().unwrap_or(def.build.ticks as f32 / sta_core::TICK_HZ as f32);
         let raw_is_zero = def.build.seconds_bits.map_or(def.build.ticks == 0, |bits| bits == 0);
         // The user's team is never a computer team, so only the game-setup modifier applies.
         let scaled = if def.build.setup_scale.build { raw * setup } else { raw };
         cost.push(CostPart {
+            compact: None,
             key: ROOTS_BUILD_TIME_KEY.into(),
             fallback: "build time".into() /* STA64's own fallback word */,
             amount: scaled.trunc(),
@@ -494,7 +518,7 @@ fn name_requirement(db: &ContentDb, texts: &sta_content::strings::StringTable, m
 }
 
 pub(super) fn cost_text(cost: &[f32], names: &ResourceModel) -> String {
-    let parts: Vec<String> = cost.iter().enumerate().filter(|(_, c)| **c > 0.0).map(|(i, c)| format!("{} {}", *c as i64, names.name(i))).collect();
+    let parts: Vec<String> = cost.iter().enumerate().filter(|(_, c)| **c > 0.0).map(|(i, c)| format!("{} {}", *c as i64, names.material_name(i))).collect();
     if parts.is_empty() { "free".into() } else { parts.join(", ") }
 }
 

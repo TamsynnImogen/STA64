@@ -187,6 +187,8 @@ pub struct CostPart {
     pub key: std::borrow::Cow<'static, str>,
     /// The name used when the table lacks the key: STA64's own.
     pub fallback: String,
+    /// Race-selected compact resource icon or text.
+    pub compact: Option<String>,
     pub amount: f32,
     /// When the entry is listed.
     pub shown: Shown,
@@ -335,7 +337,7 @@ fn cost_line(cost: &[CostPart], build_seconds: Option<u32>, look: Lookup, full: 
         .map(|c| {
             let name = look(&c.key);
             let name = if name == c.key { c.fallback.clone() } else { name };
-            let name = if full { name } else { name.chars().next().map(String::from).unwrap_or_default() };
+            let name = if full { name } else if let Some(key) = &c.compact { look(key) } else { name.chars().next().map(String::from).unwrap_or_default() };
             format!("{} {name}", c.amount as i64)
         })
         .collect();
@@ -568,7 +570,7 @@ mod tests {
     }
 
     fn part(key: &'static str, amount: f32) -> CostPart {
-        CostPart { key: key.into(), fallback: format!("fb-{key}"), amount, shown: Shown::AboveZero }
+        CostPart { compact: None, key: key.into(), fallback: format!("fb-{key}"), amount, shown: Shown::AboveZero }
     }
 
     fn build_parts() -> BuildTipParts {
@@ -601,6 +603,16 @@ mod tests {
         let parts = BuildTipParts { build_seconds: Some(1), cost: Vec::new(), ..build_parts() };
         assert!(build_verbose(&parts, &build_table).ends_with("[ 1 second ]"));
         assert_eq!(crate::render::sprite_font::windows_1252('\u{160}'), 0x8a);
+    }
+
+    #[test]
+    fn extra_resources_use_the_whole_compact_icon_and_verbose_name() {
+        let mut part = part("Credits", 3.0);
+        part.compact = Some("K_ICON".into());
+        part.fallback = "Credits".into();
+        let look = |k: &str| if k == "K_ICON" { "TC".into() } else { k.into() };
+        assert_eq!(cost_line(std::slice::from_ref(&part), None, &look, false).as_deref(), Some("( 3 TC )"));
+        assert_eq!(cost_line(&[part], None, &look, true).as_deref(), Some("( 3 Credits )"));
     }
 
     #[test]

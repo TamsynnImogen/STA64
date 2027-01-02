@@ -726,12 +726,13 @@ impl WorldView {
     pub fn build_cost(&self, player: PlayerId, cost: &[Fixed]) -> Vec<Fixed> {
         let Ok(i) = self.cost_rules.binary_search_by_key(&player, |r| r.player) else { return cost.to_vec() };
         let r = &self.cost_rules[i];
-        let scaled = crate::economy::seat::scaled_by(r.latinum_scale, &r.unused, cost);
+        let mut scaled = crate::economy::seat::scaled_by(r.latinum_scale, &r.unused, cost);
         if r.factor.is_none() && r.unit_cost.is_none() {
             return scaled;
         }
         let (unit, handicap) = (r.unit_cost.map_or(1.0, f32::from_bits), r.factor.map_or(1.0, f32::from_bits));
-        scaled.into_iter().map(|c| crate::ai_handicap::scale_cost(c, unit, handicap)).collect()
+        for c in scaled.iter_mut().take(sta_content::resources::SLOTS) { *c = crate::ai_handicap::scale_cost(*c, unit, handicap); }
+        scaled
     }
 
     /// The most of stock slot `slot` the team of `player` can hold:

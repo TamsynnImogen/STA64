@@ -392,7 +392,7 @@ fn job_ticks(db: &ContentDb, job: &Item, times: &BuildTimes) -> u64 {
 fn can_pay(eco: &Economy, db: &ContentDb, p: PlayerId, def: ContentKey) -> bool {
     let Some(d) = db.unit(def) else { return false };
     let crew_ok = BuildCrewRules::of(db.profile()).charge.admits(d, eco.uses_crew(p), eco.crew_of(p));
-    afford::first_short(PriceTest::of_build(db.profile()), &eco.stock_of(p), &eco.build_cost(p, &d.build.cost)).is_none() && crew_ok
+    afford::first_short(PriceTest::of_build(db.profile()), &eco.build_funds(p), &eco.build_cost(p, &d.build.cost)).is_none() && crew_ok
 }
 
 /// Take the whole cost of `def` from `p`, or nothing.
@@ -401,7 +401,7 @@ fn pay(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, def: Co
     if !can_pay(eco, db, p, def) {
         return false;
     }
-    let stock = eco.stock_of(p);
+    let stock = eco.build_funds(p);
     for (i, c) in eco.build_cost(p, &d.build.cost).into_iter().enumerate() {
         if c > Fixed::ZERO {
             let ok = eco.spend(p, i as u8, self::rules::taken(stock[i], c));
@@ -427,7 +427,7 @@ impl Production {
         let d = db.unit(def)?;
         afford::start_shortfall(
             PriceTest::of_build(db.profile()),
-            &eco.stock_of(p),
+            &eco.build_funds(p),
             &eco.build_cost(p, &d.build.cost),
             !self.officers_admit(units, db, eco, p, def),
             afford::crew_short(db, d, eco.uses_crew(p), eco.crew_of(p)),
@@ -463,7 +463,7 @@ fn refund(eco: &mut Economy, db: &ContentDb, units: &Entities, p: PlayerId, def:
     let Some(d) = db.unit(def) else { return };
     for (i, c) in eco.build_cost(p, &d.build.cost).into_iter().enumerate() {
         if c > Fixed::ZERO {
-            eco.credit_stock(Some(db), p, i as u8, c);
+            eco.refund_material(db, p, i, c);
         }
     }
     let rules = BuildCrewRules::of(db.profile());

@@ -449,6 +449,9 @@ fn dist(a: Vec3, b: Vec3) -> Fixed {
 pub struct Economy {
     /// Ascending player id.
     stock: Vec<(PlayerId, [Fixed; RESOURCES])>,
+    // Independent producer accounts. Mining and trading address only stock.
+    pub(crate) extra: BTreeMap<PlayerId, [Fixed; 4]>,
+    pub(crate) extra_free: bool,
     personnel: Vec<(PlayerId, Option<Fixed>, Option<Fixed>)>,
     /// What each seat's race changes about the team (SIM-54); derived from the
     /// seat race and the content by `Sim::refresh_seat_rules`, so neither
@@ -659,7 +662,7 @@ impl Economy {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.stock.is_empty() && self.nodes.is_empty() && self.pools.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty() && self.latinum_traded.is_empty() && self.other_traded.is_empty() && self.trade_display_to.is_none() && self.a1_dilithium_caps.is_empty() && self.infinite.is_empty() && self.remembered.is_empty() && self.ship_attacks.is_empty() && self.plans.is_empty() && self.beams.is_empty() && self.mining_difficulty.is_empty() && self.ai_cost.is_empty() && self.unit_cost.is_none()
+        self.extra.is_empty() && self.stock.is_empty() && self.nodes.is_empty() && self.pools.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty() && self.latinum_traded.is_empty() && self.other_traded.is_empty() && self.trade_display_to.is_none() && self.a1_dilithium_caps.is_empty() && self.infinite.is_empty() && self.remembered.is_empty() && self.ship_attacks.is_empty() && self.plans.is_empty() && self.beams.is_empty() && self.mining_difficulty.is_empty() && self.ai_cost.is_empty() && self.unit_cost.is_none()
     }
 
     /// A player's stock per resource id; empty until they have any.
@@ -669,6 +672,24 @@ impl Economy {
             .find(|s| s.0 == p)
             .map(|s| s.1.to_vec())
             .unwrap_or_default()
+    }
+
+    /// All material balances accessible to a producer, in cost-vector order.
+    pub(crate) fn build_funds(&self, player: PlayerId) -> Vec<Fixed> {
+        let mut funds = self.stock_of(player);
+        if let Some(extra) = self.extra.get(&player) {
+            funds.resize(RESOURCES, Fixed::ZERO);
+            funds.extend(extra);
+        }
+        funds
+    }
+
+    pub(crate) fn refund_material(&mut self, db: &ContentDb, player: PlayerId, slot: usize, amount: Fixed) {
+        if slot < RESOURCES {
+            self.credit_stock(Some(db), player, slot as u8, amount);
+        } else if let Some(balance) = self.extra.get_mut(&player).and_then(|row| row.get_mut(slot - RESOURCES)) {
+            *balance = Fixed::from_bits(balance.to_bits().saturating_add(amount.to_bits())).min(Fixed::from_int(i32::MAX));
+        }
     }
 
     /// Whether `id` has an active mining order.
@@ -733,7 +754,13 @@ impl Economy {
         let Edit::Cargo(p, res, amount) = *e else {
             return None;
         };
-        if (from != PlayerId::SCRIPT && from != PlayerId::BENCH) || res as usize >= RESOURCES {
+        if from != PlayerId::SCRIPT && from != PlayerId::BENCH { return Some(false); }
+        if let Some(slot) = usize::from(res).checked_sub(RESOURCES) {
+            if let Some(balance) = self.extra.get_mut(&p).and_then(|row| row.get_mut(slot))
+                && amount >= Fixed::ZERO && amount.to_bits() % Fixed::ONE.to_bits() == 0 {
+                *balance = amount;
+                return Some(true);
+            }
             return Some(false);
         }
         self.slot(p)[res as usize] = amount;
@@ -875,8 +902,13 @@ impl Economy {
 
     /// Take `amount` of `res` from `p` if there is that much (SIM-08 builds).
     pub fn spend(&mut self, p: PlayerId, res: u8, amount: Fixed) -> bool {
-        if res as usize >= RESOURCES
-            || self
+        if let Some(slot) = usize::from(res).checked_sub(RESOURCES) {
+            let Some(balance) = self.extra.get_mut(&p).and_then(|row| row.get_mut(slot)) else { return false };
+            if amount < Fixed::ZERO || amount > *balance { return false; }
+            *balance = *balance - amount;
+            return true;
+        }
+        if self
                 .stock_of(p)
                 .get(res as usize)
                 .is_none_or(|&s| s < amount)
@@ -1677,6 +1709,15 @@ impl Economy {
                 h.fixed(f);
             }
         }
+        if !self.extra.is_empty() {
+            h.u64(0x58524553);
+            h.u64(u64::from(self.extra_free));
+            h.u64(self.extra.len() as u64);
+            for (player, row) in &self.extra {
+                h.u64(u64::from(player.0));
+                for amount in row { h.fixed(*amount); }
+            }
+        }
         h.u64(self.nodes.len() as u64);
         for (id, left) in self.nodes.iter() {
             h.u64(id.0 as u64);
@@ -1764,6 +1805,8 @@ impl Economy {
             nodes,
             miners,
             // Records of their own.
+            extra: _,
+            extra_free: _,
             personnel: _,
             adjust: _,
             pools: _,

@@ -7,6 +7,7 @@ sources:
   - crates/sta_content/src/build_availability.rs
   - crates/sta_content/src/launch.rs
   - crates/sta_content/src/model_sphere.rs
+  - crates/sta_content/src/resources/extra.rs
   - crates/sta_content/src/resources.rs
   - crates/sta_content/src/freight.rs
   - crates/sta_sim/src/economy/mod.rs
@@ -307,11 +308,26 @@ Each profile reads the freighter and economy keys its original game reads:
   `biomatter`; the short spellings some Fleet Operations files carry
   (`tritanCost`, `maxTritan`, `amtTritan`, `supplyCost`, `recycleSupply`, a
   `"tritan"` word in `resourcesCanHandle`) are read by no game and are ignored.
-  A2FOExtensions' `tritaniumCost` and `supplyCost` belong to extra resource
-  pools STA64 does not have yet. Which races pay which cost is a race rule (see
+  Which races pay which stock cost is a race rule (see
   [Races](../../races/)). In the Armada II family a build also starts when the
   team is short of dilithium by half a unit or less, and then takes what is
   left; the other resources must cover the whole cost.
+- **A2FOResources.** Armada II family mods can select both
+  `A2FOResources` and `A2FOFeaturePack` to add tritanium, supply, credits
+  and collective connections as independent producer balances. A child mod
+  can reject either module. Unit ODFs set nonnegative whole amounts through
+  `tritaniumCost`, `supplyCost`, `creditsCost` and `collectiveconnectionsCost`.
+  Race ODFs supply the normal and lots starts, such as `normalCredits` and
+  `lotsCredits`. Each missing amount defaults to zero. Unlimited starts
+  waive the four added prices. The balances participate in queue admission,
+  payment, cancellation, computer build planning and saved games.
+- **Extra resource row.** The resource panel reads `resource_6` through
+  `resource_9` in the order above. The default rectangles have x coordinates
+  50, 250, 450 and 650, y coordinate 30, width 120 and height 18.
+  Each race can set a resource's `Res`, `Icon`, `Tooltip` and
+  `VerboseTooltip` fields using a localized key or literal text.
+  Selecting `A2FOBuildTooltips` also adds the four positive costs to build
+  tooltips.
 - **Fractional recycling** (Fleet Operations 4 and Roots). A resource the
   owner's race has disabled contributes nothing to a fractional refund,
   even with a positive stock balance. Automatic yard selection uses the same

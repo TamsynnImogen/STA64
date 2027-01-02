@@ -65,6 +65,7 @@ pub enum Resource {
     Latinum,
     Metal,
     Biomatter,
+    Added(u8),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -729,7 +730,7 @@ fn resource(s: &str) -> Option<Resource> {
         "latinum" => Resource::Latinum,
         "metal" => Resource::Metal,
         "biomatter" => Resource::Biomatter,
-        _ => return None,
+        name => Resource::Added(sta_content::resources::extra::KEYS.iter().position(|key| *key == name)? as u8),
     })
 }
 
