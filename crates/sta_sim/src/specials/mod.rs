@@ -78,7 +78,7 @@ pub use a1::researched_in_view as a1_weapon_researched;
 pub use rules::a_special_press_is_a_command;
 pub(crate) use a1::pd_enabled;
 pub use weapon_rules::follows_artillery;
-pub use a2::{affector_pulse_period, a2_special_can_snap_to_entity, galaxy_separation_product, a2_special_ready, a2_special_takes_order, special_takes_press, a2_special_wait_left, a2_special_researched, a2_special_target_ok};
+pub use a2::{affector_pulse_period, ships_to_fuse, a2_special_can_snap_to_entity, galaxy_separation_product, a2_special_ready, a2_special_takes_order, special_takes_press, a2_special_wait_left, a2_special_researched, a2_special_target_ok};
 pub(crate) use a2::special_in_reach as a2_special_in_reach_of;
 pub(crate) use a2::Round as ArtilleryRound;
 pub(crate) use a2::Wave;
@@ -447,6 +447,11 @@ impl Specials {
 
     pub fn is_empty(&self) -> bool {
         self.energy.is_empty() && self.max.is_empty() && self.invincible.is_empty() && self.cloak.is_empty() && self.pending.is_empty() && self.recloak.is_empty() && self.muted.is_empty() && self.a1.is_empty() && self.a2.is_empty() && self.probes.is_empty() && self.ordnance.is_empty() && self.weapons_dropped.is_empty()
+    }
+
+    /// Whether `id` turns or closes in with its fusion, which moves it then (`a2_fusion`).
+    pub(crate) fn fusion_guides(&self, id: EntityId) -> bool {
+        self.a2.federation.guides(id)
     }
 
     pub fn energy_of(&self, id: EntityId) -> Option<Fixed> {

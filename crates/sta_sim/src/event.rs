@@ -240,6 +240,12 @@ pub enum SimEvent {
     /// A fire cycle that made no shot and is heard and seen all the same (`forceAudioVisual`): the weapon's fire
     /// sound and its owner's fire animation. Appended to preserve every existing postcard event tag.
     EmptyFireCycle { shooter: EntityId, weapon: ContentKey },
+    /// The ships of a fusing weapon start to gather round `leader`, which says the weapon's `eventFire`.
+    /// Not hashed. Appended to preserve every existing postcard event tag.
+    FusionStarted { leader: EntityId, weapon: ContentKey },
+    /// A fusion of `owner`'s was called off before its ship was built. Not hashed. Appended to preserve
+    /// every existing postcard event tag.
+    FusionCancelled { owner: PlayerId, weapon: ContentKey },
 }
 
 /// How a unit went that nobody destroyed ([`SimEvent::Departed`]).

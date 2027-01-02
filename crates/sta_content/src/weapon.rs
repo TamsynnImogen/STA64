@@ -14,7 +14,7 @@
 //! | `shot_speed` | ordnance `shotSpeed`, projectiles only |
 //! | `duration` | ordnance `lifespan` seconds, beams and mining beams (class `minebm`) only; `STA64_duration` seconds on the weapon ODF overrides it (point defence has no lifespan) |
 //! | `fire_sound`, `fx` | `fireSound`; ordnance `shotGeometry` (else `sprite`) |
-//! | `sounds` (client only) | ordnance `hitSound`, `shotInfo`; `offSound`; not Armada I: `eventFire`, `speakOnAttack` (default on, off for `selfdestruct`), `attackSpeech` (default not `beneficial`) |
+//! | `sounds` (client only) | ordnance `hitSound`, `shotInfo`; `offSound`; not Armada I: `eventFire`, `eventCancel`, `speakOnAttack` (default on, off for `selfdestruct`), `attackSpeech` (default not `beneficial`) |
 //! | specials | `effectTimer`, `energyDrainRate`, `specialEnergyCost`, `disableWeapons` (default on), `decloakOnHit` |
 //! | shot timing | `initialShotDelayModifier` (signed; absent stays `None`), `ignoreShotDelayEffects`; `ordnance_defence` is the weapon's own class `ordnancedefenseweapon` |
 //! | `resource` (class `resourceweapon`) | `addDilithium`, `addLatinum`, `addMetal`, `addBiomatter`, `addCrew` (signed), `oneTimeMode`, `alwaysActivePlayer`, `alwaysActiveAI` |
@@ -823,13 +823,14 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     }
     // Client-only sound keys. `offSound` every engine. `speakOnAttack` (root on) and `attackSpeech` (root: not
     // `beneficial`) choose the special-weapon order's voice, and a self-destruct is never voiced on its order;
-    // `eventFire` names a separating weapon's line. Armada I reads none of these three (read from the
-    // executables, static).
+    // `eventFire` names a separating or fusing weapon's line, `eventCancel` the computer's when a fusion is
+    // called off. Armada I reads none of these (read from the executables, static).
     d.sounds.off = r.text("offSound");
     if !a1 {
         d.sounds.speak_on_attack = own != "selfdestruct" && r.flag("speakOnAttack").unwrap_or(true);
         d.sounds.attack_speech = r.flag("attackSpeech").unwrap_or(d.base.beneficial != Some(true));
         d.sounds.event_fire = r.text("eventFire");
+        d.sounds.event_cancel = r.text("eventCancel");
     }
     if a1 {
         // Armada II family keys with no string in Armada I (read from the executable, static).
@@ -1109,7 +1110,6 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             Some(A2Effect::Stock(StockSpecial::Field { kind, .. })) => ordnance.and_then(|o| {
                 o.str(if kind == FieldKind::Nebula { "nebulaID" } else { "objectName" }).map(stem)
             }),
-            Some(A2Effect::Stock(StockSpecial::CubeFusion { .. })) => odf.str("fusedClass").map(stem),
             Some(A2Effect::Stock(StockSpecial::Beam { effect: crate::stock_special::Beam::BioPulse { .. }, .. })) => odf.str("multiReqClass0").map(stem),
             Some(A2Effect::Stock(StockSpecial::QuantumSingularity { .. })) => odf.str("wormholeID").map(stem),
             _ => None,
@@ -1136,7 +1136,6 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             }
         }
         d.stock_secondary = match effect {
-            Some(A2Effect::Stock(StockSpecial::CubeFusion { .. })) => odf.str("multiReqClass0").map(stem),
             Some(A2Effect::Stock(StockSpecial::Beam { effect: crate::stock_special::Beam::BioPulse { .. }, .. })) => odf.str("multiReqClass1").map(stem),
             Some(A2Effect::Stock(StockSpecial::QuantumSingularity { .. })) => odf.str("shipID").map(stem),
             _ => None,
@@ -1164,9 +1163,9 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             Some(A2Effect::TractorBeam(_)) if ordnance.and_then(|o| o.i64("omegaType")) == Some(1) => {
                 Some(crate::def::FederationWeaponDef::OmegaTractor)
             }
-            Some(A2Effect::GalaxyIntegrate { .. }) => Some(crate::def::FederationWeaponDef::Integrate {
+            Some(A2Effect::Fuse { .. }) => Some(crate::def::FederationWeaponDef::Fuse {
                 combined: stem(odf.str("fusedClass").unwrap_or_default()),
-                parts: ["multiReqClass0", "multiReqClass1"].map(|key| stem(odf.str(key).unwrap_or_default())),
+                rows: specials::multi_ship_rows(odf),
             }),
             _ => None,
         };
@@ -1225,6 +1224,32 @@ mod tests {
         for slot in [crate::resources::LATINUM, crate::resources::METAL, crate::resources::BIOMATTER] {
             assert_eq!(picked(&db, &u, slot).as_deref(), Some("t_brown_model"));
         }
+    }
+
+    /// Every fusing weapon is one, whatever its formation and rows; rows end at the first number without a class.
+    #[test]
+    fn a_fusing_weapon_reads_its_rows_and_its_formation() {
+        use crate::def::{FederationWeaponDef, MultiShipRow};
+        let parse = |profile, text: &str| {
+            let odf = sta_odf::resolve("w", &mut |_| Some(format!("classLabel = \"fusingweapon\"\nspecial = 1\n{text}"))).unwrap();
+            weapon_def_for_profile("w", &odf, None, profile, false, &mut Vec::new()).0
+        };
+        let rows = "fusedClass = \"big.odf\"\nmultiReqClass0 = \"a.odf\"\nmultiReqMin0 = 3\nmultiReqMax0 = 5\nmultiReqClass1 = \"b.odf\"\nmultiReqMin1 = 2\n\
+                    multiReqClass2 = \"c.odf\"\nmultiReqClass4 = \"d.odf\"\n";
+        for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            let w = parse(profile, rows);
+            let Some(A2Effect::Fuse { initial, final_distance, gather, saucer, metal }) = w.a2_special.map(|s| s.effect) else { panic!("{profile:?}") };
+            assert_eq!((initial, final_distance, saucer, metal), (Fixed::ONE, Fixed::ZERO, false, Fixed::ZERO), "the class's own");
+            assert_eq!(gather, sta_core::seconds_to_ticks(45.0));
+            let row = |class: &str, min, max| MultiShipRow { class: class.into(), min, max };
+            assert_eq!(w.federation, Some(FederationWeaponDef::Fuse { combined: "big".into(), rows: vec![row("a", 3, 5), row("b", 2, 2), row("c", 0, 0)] }));
+            let w = parse(profile, &format!("{rows}saucerFormation = 1\ndisbandTime = 20\nfusingMetalCost = 70\neventCancel = \"Off\"\n"));
+            assert!(matches!(w.a2_special.map(|s| s.effect), Some(A2Effect::Fuse { saucer: true, gather, metal, .. })
+                if gather == sta_core::seconds_to_ticks(20.0) && metal == Fixed::from_int(70)));
+            assert_eq!(w.sounds.event_cancel.as_deref(), Some("Off"));
+            assert!(parse(profile, "fusedClass = \"big.odf\"\n").a2_special.is_none(), "no ships to take");
+        }
+        assert!(parse(crate::Profile::Sta1Classic, rows).a2_special.is_none(), "Armada I has no such class");
     }
 
     #[test]

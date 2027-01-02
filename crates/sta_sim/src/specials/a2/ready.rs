@@ -206,12 +206,12 @@ impl Sim {
 
     /// Whether a special ordered by `player` asks for the research: a player's or a computer player's does, a mission
     /// script's is a commanded special ([`rules::a_commanded_special_asks_research`](super::rules)).
-    pub(super) fn a2_order_asks_research(&self, db: &ContentDb, player: PlayerId) -> bool {
+    pub(in crate::specials) fn a2_order_asks_research(&self, db: &ContentDb, player: PlayerId) -> bool {
         player.is_player() || super::rules::a_commanded_special_asks_research(db.profile())
     }
 
     /// Whether `weapon` may fire now, its research aside.
-    pub(super) fn a2_weapon_ready(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, cooldown: Result<usize, usize>, dip: Diplomacy<'_>) -> bool {
+    pub(in crate::specials) fn a2_weapon_ready(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, cooldown: Result<usize, usize>, dip: Diplomacy<'_>) -> bool {
         let id = caster.id;
         self.trigger_allows(db, caster, def, weapon, dip)
             && !self.specials.stasis(id, self.clock)

@@ -693,6 +693,7 @@ impl Sim {
             || self.specials.is_ramming(id)
             || self.repairs.beam_of(id).is_some()
             || self.repairs.guided(id)
+            || self.specials.fusion_guides(id)
             || self.recycles.job_of(id).is_some()
             || self.colonies.is_colonizing(id)
             || self.colonies.is_landing(id)

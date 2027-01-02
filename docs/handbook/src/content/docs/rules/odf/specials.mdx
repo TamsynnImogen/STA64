@@ -34,6 +34,7 @@ sources:
   - crates/sta_sim/src/specials/fleet_ops4.rs
   - crates/sta_sim/src/specials/hook_rules.rs
   - crates/sta_sim/src/specials/a2_federation.rs
+  - crates/sta_sim/src/specials/a2_fusion.rs
   - crates/sta_sim/src/specials/a2_channel.rs
   - crates/sta_sim/src/specials/cloak_rules.rs
   - crates/sta_sim/src/specials/mod.rs
@@ -269,6 +270,71 @@ craft held while it is dying goes that much later.
   angle (a fraction counts; below 1, one try per ring). A spot must lie at
   least 100 inside the map. Set all four keys: the original games leave them
   unset when absent, STA64 reads 0.
+
+## Weapons that join ships into one
+
+A weapon of class `fusingweapon` (Armada II games; Armada I has no such class)
+makes one ship out of several. Press its button with all of them selected:
+
+```
+classLabel = "fusingweapon"
+special = 1
+fusedClass = "big_raider.odf"
+multiReqClass0 = "small_raider.odf"
+multiReqMin0 = 4
+saucerFormation = 0
+initialDistance = 200
+finalDistance = 40
+disbandTime = 30
+fusingMetalCost = 150
+```
+
+| Key | What it does | Without it |
+|---|---|---|
+| `fusedClass` | the ship that is built | the weapon does nothing |
+| `multiReqClass0` to `multiReqClass9` | the ships it takes, one row per class; reading stops at the first missing number | the weapon does nothing |
+| `multiReqMin#` | the fewest ships of that class | 0 |
+| `multiReqMax#` | the most ships of that class | as `multiReqMin#` |
+| `saucerFormation` | 1: two ships, the first ahead and above, the second behind and below. 0: the corners of a cube | 0 |
+| `initialDistance` | the distance between neighbours in the formation | 1 |
+| `finalDistance` | the same distance when the ships have closed in | 0 |
+| `disbandTime` | seconds the ships have to gather | 45 |
+| `fusingMetalCost` | metal | 0 |
+
+What happens:
+
+1. The button is off until the selection has enough ships for every row. With
+   more ships than one group needs, several groups form, each from ships that are near each other.
+2. The metal is paid and the leader's captain says `eventFire`. The leader stays
+   where it is; the others fly to their places round it. In the pair's formation
+   a ship with `shipType = "C"` takes the front place and one with `"B"` the back place.
+3. When all are in place, they turn the same way and slide together from
+   `initialDistance` to `finalDistance`, whatever is in between.
+4. The new ship appears in the middle, and the weapon's `offSound` plays.
+
+The new ship has the crews of its ships added up, as many as it can hold. Its
+hull, shields, special energy and systems stand at the share its ships had together, and
+it takes the alert level and the autonomy that most of them had. If it has
+a weapon that separates it again, it takes its name, alert level and autonomy from the first of the
+two parts. Technology it assimilated is passed on.
+
+The fusion is called off, and everybody is free, when
+
+- `disbandTime` is over before all are in place,
+- a ship is lost or captured and too few are left,
+- one of the ships gets another order (an alert level or a stance is none),
+- the button is pressed again.
+
+The metal comes back and the computer says `eventCancel`. A stop does not call
+the fusion off, but a stopped ship does not arrive, so the time runs out. Until
+they close in, the ships can be shot at, selected and fire as always; they can
+still be shot at while they close in.
+
+A computer player or a mission script that orders one ship to fuse gets the
+nearest free ships of its team to join it. Two things differ from the
+original: a ship that finds its place taken counts as in place when it is less
+than one `initialDistance` away, and a cube with more than eight ships gets
+more places behind it.
 
 ## Special-weapon buttons
 

@@ -542,6 +542,7 @@ impl Sim {
         self.repairs_after_order(player, order);
         self.recycles_after_order(player, order);
         self.groups_after_order(player, order);
+        self.fusions_after_order(player, order);
         self.wormholes_after_order(player, order);
     }
 
@@ -641,6 +642,7 @@ impl Sim {
             self.repairs_after_order(c.player, o);
             self.recycles_after_order(c.player, o);
             self.groups_after_order(c.player, o);
+            self.fusions_after_order(c.player, o);
             self.computer_cloaks_after_order(o);
             self.wormholes_after_order(c.player, o);
             self.report_fleet_order(c, o, by_script);
@@ -949,6 +951,10 @@ impl Sim {
             }
             Order::Special { units, slot, target } => {
                 let Some(db) = self.content.clone() else { return false };
+                // The ships of a fusing weapon act together.
+                if let Some(taken) = self.order_fusion(&db, c.player, units, *slot, *target) {
+                    return taken;
+                }
                 let mut legacy = Vec::new();
                 let mut accepted = false;
                 let mut held = Vec::new();

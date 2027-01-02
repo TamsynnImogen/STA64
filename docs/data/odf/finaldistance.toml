@@ -6,7 +6,7 @@ kind = "int"
 purpose = "Distance units close to before being replaced by the fused unit"
 
 [support]
-status = "partial"
-note = "Fusing weapon crunch phase: formation slots scale by final over initial distance and ships close at a fixed speed, then the fused class is built. STA64 uses it as a contact distance. Armada I has no such key."
+status = "yes"
+note = "Fusing weapon: once all ships are in place, each slides straight to its place in the formation scaled by this over `initialDistance`, at a fixed speed, and the fused class is built when all are there. STA64 keeps the size of the formation where `initialDistance` is zero and ends the closing in after the time the longest way takes. Armada I has no such key."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
