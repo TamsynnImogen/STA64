@@ -10,7 +10,7 @@ pub(crate) struct Refit {
     product: ContentKey,
     pub(super) job: Option<BuildQueueId>,
     docking: Option<Dock>,
-    pub(super) cancelled: bool,
+    cancelled: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,7 +85,8 @@ impl crate::Sim {
             .iter()
             .filter(|y| y.owner == owner && !self.dying.contains(y.id) && finished(y) && y.kind == EntityKind::Station)
             .filter(|y| {
-                db.unit(y.def).is_some_and(sta_content::UnitDef::has_refit_bay)
+                db.unit(y.def)
+                    .is_some_and(|d| d.has_refit_bay() && db.build_queue_limit(d) > 0)
                     && crate::tech::build_allowed(&db, self, y.id, product)
             })
             .min_by_key(|y| (distance(ship.pos, y.pos), y.id))
@@ -142,7 +143,7 @@ impl Production {
         }
     }
 
-    fn step_refits(
+    pub(super) fn step_refits(
         &mut self,
         units: &mut Entities,
         db: &ContentDb,

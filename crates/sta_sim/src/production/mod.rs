@@ -1145,7 +1145,7 @@ impl Production {
                 .get(id)
                 .is_some_and(|u| !player.is_player() || u.owner == player)
             {
-                if let Some(r) = self.refits.get_mut(&id) { r.cancelled = true; }
+                self.cancel_source_refit(id);
                 // Builds whose class refuses a cancel stay; scripts drop them all.
                 let stays = |def: ContentKey| player.is_player() && locked(db, def);
                 if let Some(head) = self.queues.get(id).and_then(|q| q.first()).filter(|job| job.started && !stays(job.def)) {

@@ -672,3 +672,28 @@ fn the_map_lines_are_drawn_where_the_craft_stands_in_this_frame() {
     app.update();
     assert_eq!(app.world().resource::<Seen>().0, [10.0, 20.0]);
 }
+
+#[test]
+fn refit_menu_click_queues_a_ship_order_and_back_restores_the_root_controls() {
+    let fake = sta_content::fake::db();
+    let mut b = ContentDb::builder().profile(fake.profile()).features(fake.features().clone());
+    for w in fake.weapons() { b = b.weapon(w.clone()); }
+    for mut d in fake.units().cloned() {
+        if d.odf == "fx_frigate" { d.refit_items = vec![DefRef::new("fx_cruiser")]; }
+        b = b.unit(d);
+    }
+    let db = b.build().unwrap();
+    let what = db.key("fx_cruiser").unwrap();
+    let mut app = app(db, &[3]);
+    cell(&mut app, |a| *a == Act::Stop);
+    let open = cell(&mut app, |a| *a == Act::OpenRefit(0));
+    press(&mut app, open);
+    assert_eq!(app.world().resource::<HudState>().page, Page::Refit(0));
+    let dest = cell(&mut app, |a| matches!(*a, Act::Refit { what: k, .. } if k == what));
+    press(&mut app, dest);
+    assert_eq!(queued(&mut app), [CommandKind::Order(Order::Refit { source: EntityId(3), what })]);
+    let back = cell(&mut app, |a| *a == Act::Back);
+    press(&mut app, back);
+    assert_eq!(app.world().resource::<HudState>().page, Page::Top);
+    cell(&mut app, |a| *a == Act::Stop);
+}

@@ -1379,7 +1379,7 @@ impl SkirmishController {
 
         // An authored build-list row still waiting after ordinary production may be supplied by
         // one of the seat's ships at its refit yard. Never convert a ship speculatively.
-        if from_list && own.iter().any(|o| o.finished && db.unit(o.def).is_some_and(sta_content::UnitDef::has_refit_bay)) {
+        if from_list && own.iter().any(|o| o.finished && db.unit(o.def).is_some_and(|d| d.has_refit_bay() && db.build_queue_limit(d) > 0)) {
             for ship in own.iter().filter(|o| o.finished && !o.welding && !view.is_retreating(o.id) && view.refitting_into(o.id).is_none()) {
                 let Some(d) = db.unit(ship.def).filter(|d| !d.refit_items.is_empty()) else { continue };
                 let options: Vec<_> = d.refit_items.iter()

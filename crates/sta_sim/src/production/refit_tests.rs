@@ -196,3 +196,35 @@ fn cancellation_refunds_and_yard_loss_obeys_the_normal_queue_rule() {
         }
     }
 }
+
+#[test]
+fn unstarted_refit_stays_in_its_own_queue_slot_and_source_loss_cannot_build_an_extra_ship() {
+    let setup = setup(Control::Human);
+    let mut sim = Sim::from_setup(&setup);
+    let yard_key = setup.content.key("fixture_dock").unwrap();
+    let source_key = setup.content.key("fixture_hull").unwrap();
+    let what = setup.content.key("fixture_result").unwrap();
+    let yard = sim.spawn_def(yard_key, OWNER, point(0), (n(0), n(1))).unwrap();
+    let source = sim.spawn_def(source_key, OWNER, point(-160), (n(0), n(1))).unwrap();
+    sim.step(&[edit(0, Edit::Cargo(OWNER, 0, n(40)))]);
+    sim.step(&[order(Order::Build {
+        builder: yard,
+        what,
+        at: None,
+    })]);
+    sim.step(&[order(Order::Refit { source, what })]);
+    let jobs: Vec<_> = sim.production.queues.get(yard).unwrap().iter().map(|i| i.id).collect();
+    assert_eq!(jobs.len(), 2);
+    assert_ne!(jobs[0], jobs[1]);
+    assert!(!sim.production.refit_held(source));
+    let mut sim = restored(&sim);
+    sim.despawn_removed(source);
+    sim.step(&[]);
+    assert_eq!(sim.production.queues.get(yard).unwrap()[0].id, jobs[0]);
+    assert_eq!(sim.production.queue(yard).len(), 1);
+    assert_eq!(cash(&sim), n(33));
+    for _ in 0..230 {
+        sim.step(&[]);
+    }
+    assert_eq!(sim.units.iter().filter(|u| u.def == what).count(), 1);
+}
