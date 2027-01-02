@@ -7,7 +7,7 @@ use sta_content::target_hardpoints::AimLocation;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use super::weapon_rules::{self, AffectorRules};
-use super::{Effect, Shot, Specials, a1, target_in_reach};
+use super::{Effect, Shot, Specials, a1};
 use crate::Sim;
 use crate::combat::weapons::flat;
 use crate::command::Target;
@@ -712,10 +712,7 @@ impl Sim {
                     until: aura_auto_off(db, weapon).map_or(Tick::MAX, |(period, _)| self.clock.saturating_add(period)),
                 });
             }
-            StockSpecial::Repulsion {
-                cone_cos: Some(cos),
-                ..
-            } => {
+            StockSpecial::Repulsion { wave: Some(_), .. } => {
                 let Target::Point(point) = target else {
                     return Some(false);
                 };
@@ -723,26 +720,7 @@ impl Sim {
                 if distance == Fixed::ZERO {
                     direction = caster.heading;
                 }
-                let dip = Diplomacy::new(&self.players, &self.relations);
-                for unit in self
-                    .units
-                    .iter()
-                    .filter(|u| u.kind == EntityKind::Craft && u.id != caster.id)
-                {
-                    if target_in_reach(db, weapon, rule, caster, unit, dip, weapon.range) {
-                        let (dir, distance) = flat(caster.pos, unit.pos);
-                        if distance == Fixed::ZERO
-                            || dir.0 * direction.0 + dir.1 * direction.1 >= cos
-                        {
-                            launch(
-                                &mut self.specials.a2.shots,
-                                caster.pos,
-                                unit.id,
-                                rule.flight.max(1),
-                            );
-                        }
-                    }
-                }
+                self.specials.a2.push_waves.push(super::WaveRow::new(caster, weapon.key, direction));
             }
             StockSpecial::Field { kind, growth, .. } => {
                 let Some(field) = weapon
@@ -1066,6 +1044,7 @@ impl Sim {
                 growth,
                 shrink,
                 disable,
+                spin,
                 ..
             } => {
                 if shot.expires > self.clock {
@@ -1078,25 +1057,8 @@ impl Sim {
                             growth,
                             shrink,
                         );
-                    let dip = Diplomacy::new(&self.players, &self.relations);
-                    for u in self.units.iter().filter(|u| {
-                        u.kind == EntityKind::Craft
-                            && u.hull[0] > Fixed::ZERO
-                            && dip.view(shot.owner, u.owner) == crate::view::Relation::Enemy
-                            && a1::in_range(shot.at, u.pos, radius)
-                    }) {
-                        for system in [
-                            crate::command::Subsystem::Engines,
-                            crate::command::Subsystem::Weapons,
-                        ] {
-                            self.specials.a2.record_effect(Effect {
-                                target: u.id,
-                                source: shot.source,
-                                weapon: w.key,
-                                status: super::Status::Disable(system),
-                                until: self.clock.saturating_add(disable.max(1)),
-                            });
-                        }
+                    if self.flux_wave_catches(db, w.key, shot, radius, disable, spin) {
+                        return true;
                     }
                     self.specials.a2.shots.push(shot);
                 }
@@ -1329,19 +1291,8 @@ impl Sim {
     pub(super) fn step_stock(&mut self, db: &ContentDb, effect: Effect, status: Status) -> bool {
         let tick_rate = Fixed::from_int(TICK_HZ as i32);
         match status {
-            Status::Drift { dx, dz, .. } => {
-                let Some(unit) = self.units.get(effect.target) else {
-                    return false;
-                };
-                if !self.specials.stasis(unit.id, self.clock) {
-                    let at = Vec3 {
-                        x: unit.pos.x + dx / tick_rate,
-                        z: unit.pos.z + dz / tick_rate,
-                        ..unit.pos
-                    };
-                    self.edit_position(unit.id, at);
-                }
-            }
+            // Moved together, after the other effects ([`Sim::step_pushes`]).
+            Status::Drift { .. } => {}
             Status::Boost(_) | Status::Aura(_) => {
                 let Some(w) = db.weapon(effect.weapon) else {
                     return false;
@@ -1481,6 +1432,50 @@ impl Sim {
         true
     }
 
+    /// What the flux wave `shot` does this tick to the enemies within `radius` of it. A craft whose engines run is caught:
+    /// its engines and weapons go off for `disable`, and it tumbles at a random share of `spin` about each of its axes
+    /// until they return. One caught before is left alone until its engines are back. An enemy station there, or any
+    /// such enemy once the craft that fired the wave is gone, ends the wave: `true` (read from the executable, static;
+    /// the Armada II family alike).
+    fn flux_wave_catches(&mut self, db: &ContentDb, weapon: ContentKey, shot: Shot, radius: Fixed, disable: Tick, spin: [Fixed; 3]) -> bool {
+        let dip = Diplomacy::new(&self.players, &self.relations);
+        let inside: Vec<(EntityId, EntityKind)> = self.units.iter().filter(|u| {
+            matches!(u.kind, EntityKind::Craft | EntityKind::Station)
+                && u.id != shot.source
+                && u.hull[0] > Fixed::ZERO
+                && !u.flags.contains(UnitFlags::DYING)
+                && !u.flags.contains(UnitFlags::ENGINES_OFF)
+                && !self.specials.engines_held(u.id, self.clock)
+                && dip.view(shot.owner, u.owner) == crate::view::Relation::Enemy
+                && db.unit(u.def).is_none_or(|def| def.planet_role.is_none())
+                && in_space(shot.at, u.pos, radius)
+        }).map(|u| (u.id, u.kind)).collect();
+        for (id, kind) in inside {
+            if kind == EntityKind::Station || !self.units.contains(shot.source) {
+                return true;
+            }
+            // The protection of a craft that cannot die is the engines', which then go on steering it.
+            let spared = self.engines_spared(id);
+            for system in [crate::command::Subsystem::Engines, crate::command::Subsystem::Weapons] {
+                if system == crate::command::Subsystem::Engines && spared {
+                    continue;
+                }
+                self.specials.a2.record_effect(Effect {
+                    target: id,
+                    source: shot.source,
+                    weapon,
+                    status: super::Status::Disable(system),
+                    until: self.clock.saturating_add(disable.max(1)),
+                });
+            }
+            if !spared && spin != [Fixed::ZERO; 3] {
+                let rates = spin.map(|most| most * crate::combat::casualty::symmetric_draw(&mut self.rng));
+                self.set_tumbling(id, rates);
+            }
+        }
+        false
+    }
+
     pub(super) fn expire_stock(&mut self, effect: Effect, status: Status) {
         match status {
             Status::Override {
@@ -1512,6 +1507,15 @@ impl Sim {
             _ => {}
         }
     }
+}
+
+/// Whether `b` is within `radius` of `a`, height included.
+fn in_space(a: Vec3, b: Vec3, radius: Fixed) -> bool {
+    if !a1::in_range(a, b, radius) || (b.y - a.y).abs() > radius {
+        return false;
+    }
+    let (x, y, z) = (b.x - a.x, b.y - a.y, b.z - a.z);
+    (x * x + y * y + z * z).sqrt() <= radius
 }
 
 fn field_fraction(tick: Tick, started: Tick, until: Tick, growth: Tick, shrink: Tick) -> Fixed {

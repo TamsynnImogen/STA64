@@ -975,8 +975,8 @@ fn run_voices(
                 if registered && !quiet {
                     alert_hits.push((*target, *by));
                 }
-                // An explosion's ring is no ordnance, nor is a repulsion wave: they tell their target only.
-                if alerts.shooter_told && !quiet && gun.is_some_and(|w| !sta_content::stock_special::is_repulsion_wave(w)) && !shooters.contains(by) {
+                // An explosion's ring and a repulsion wave name no weapon: they tell their target only.
+                if alerts.shooter_told && !quiet && gun.is_some() && !shooters.contains(by) {
                     shooters.push(*by);
                 }
                 if let Some(name) = db.weapon(*weapon).and_then(|w| w.sounds.shot_info.clone()) {

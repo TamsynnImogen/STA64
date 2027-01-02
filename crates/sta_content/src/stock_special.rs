@@ -170,9 +170,11 @@ pub enum StockSpecial {
     RomulanSpy,
     Clairvoyance,
     ComputerOverride,
+    /// A push away from its source: with a `wave` the repulsion wave, whose numbers come from the explosion it
+    /// builds ([`repulsion_wave`]), without one the repulsion field's shot.
     Repulsion {
         force: Fixed,
-        cone_cos: Option<Fixed>,
+        wave: Option<PushWave>,
     },
     SpeedBoost {
         multiplier: Fixed,
@@ -224,6 +226,9 @@ pub enum StockSpecial {
         growth: Tick,
         shrink: Tick,
         disable: Tick,
+        /// `spinRate`: the most a craft it catches turns about its own three axes (x pitch, y yaw, z roll), radians
+        /// per second.
+        spin: [Fixed; 3],
         model: ModelScale,
     },
     ShareTechnology,
@@ -236,6 +241,22 @@ pub enum StockSpecial {
     },
 }
 
+/// The growing arc of a repulsion wave: on every tick of its life it hurts and pushes what it has reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PushWave {
+    /// The cosine of the half-angle it covers about its direction.
+    pub cone_cos: Fixed,
+    /// How far it goes: the ordnance's `explosionRadius` times the explosion's `radiusFactor`.
+    pub end: Fixed,
+    /// The explosion's `rate`: the arc grows by twice this a second.
+    pub rate: Fixed,
+    /// The explosion's `damageBase`, per second. Without a value above [`WAVE_MIN_DAMAGE`] the wave is only drawn.
+    pub damage: Fixed,
+}
+
+/// A shockwave acts on craft only when its plain `damageBase` is above this (read from the executables, static).
+pub const WAVE_MIN_DAMAGE: f64 = 0.1;
+
 impl StockSpecial {
     pub(crate) fn digest(self, c: &mut crate::digest::Canon) {
         let name = match self {
@@ -246,10 +267,10 @@ impl StockSpecial {
             Self::RomulanSpy => "romulan_spy",
             Self::Clairvoyance => "clairvoyance",
             Self::ComputerOverride => "computer_override",
-            Self::Repulsion { force, cone_cos } => {
+            Self::Repulsion { force, wave } => {
                 c.fixed("force", force);
-                if let Some(cos) = cone_cos {
-                    c.fixed("cone_cos", cos);
+                if let Some(PushWave { cone_cos, end, rate, damage }) = wave {
+                    c.fixed("cone_cos", cone_cos).fixed("end", end).fixed("rate", rate).fixed("damage", damage);
                 }
                 "repulsion"
             }
@@ -362,6 +383,7 @@ impl StockSpecial {
                 growth,
                 shrink,
                 disable,
+                spin,
                 model: _,
             } => {
                 c.fixed("radius", radius)
@@ -369,6 +391,10 @@ impl StockSpecial {
                     .int("growth", growth)
                     .int("shrink", shrink)
                     .int("disable", disable);
+                // Only when set, so a wave without the key keeps its digest.
+                if spin != [Fixed::ZERO; 3] {
+                    c.list("spin", spin.map(crate::digest::fixed_text));
+                }
                 "flux_wave"
             }
             Self::ShareTechnology => "share_technology",
@@ -454,20 +480,25 @@ fn nanite_drift(ord: &mut Reader<'_>) -> NaniteDrift {
 /// `waveArc` are pushed away at `repulsionForce` and their engines stay off for `disableTime`.
 /// `None` (no such ODF) leaves the explosion class's defaults.
 ///
-/// In the Armada II family the wedge the wave hits ends at the arc's last ray, from the ray table
-/// its `waveArc` and `rays` build ([`crate::explosion::arc_edge_degrees`]; read from the executables,
-/// static), not at half of `waveArc`; a last ray past the side mirrors back. Where the original never finishes building that table, STA64
-/// warns and keeps half of `waveArc`. Armada I (not traced) and Native (`armada2` false) keep half of
-/// `waveArc`.
-pub(crate) fn repulsion_wave(mut wave: Option<&mut Reader<'_>>, armada2: bool) -> (StockSpecial, Tick) {
+/// `radius` is the ordnance's `explosionRadius`; `radiusFactor`, `rate` and `damageBase` are the explosion's.
+///
+/// The wedge the wave hits ends at the arc's last ray, from the ray table its `waveArc` and `rays` build
+/// ([`crate::explosion::arc_edge_degrees`]; read from the executables, static, Armada I and the Armada II family
+/// alike), not at half of `waveArc`; a last ray past the side mirrors back. Where the original never finishes
+/// building that table, STA64 warns and keeps half of `waveArc`. Native (`ray_table` false) keeps half of `waveArc`.
+pub(crate) fn repulsion_wave(mut wave: Option<&mut Reader<'_>>, radius: Fixed, ray_table: bool) -> (StockSpecial, Tick) {
     let mut num = |key, default: f64| wave.as_deref_mut().and_then(|r| r.num(key)).unwrap_or(default);
     let force = num("repulsionForce", WAVE_FORCE_DEFAULT).max(0.0);
     let written = num("waveArc", WAVE_ARC_DEFAULT);
     let arc = written.clamp(0.0, 360.0);
     let disable = num("disableTime", WAVE_DISABLE_SECONDS_DEFAULT).max(0.0);
+    let damage = num("damageBase", 0.0).max(0.0);
+    let mut present = |key| wave.as_deref_mut().and_then(|r| r.num(key)).map(|v| Fixed::from_f64(v.max(0.0)));
+    let (radius_factor, rate) = crate::explosion::blast_defaults(present("radiusFactor"), present("rate"));
+    let mut num = |key, default: f64| wave.as_deref_mut().and_then(|r| r.num(key)).unwrap_or(default);
     let rays = num("rays", f64::from(crate::explosion::DEFAULT_RAYS)).max(0.0).floor().min(1.0e6) as u32;
     let mut half = arc / 2.0;
-    if armada2 {
+    if ray_table {
         // The table takes `waveArc` as written (a negative arc keeps the ring's angles); the bound is STA64's.
         match crate::explosion::arc_edge_degrees(written.clamp(-1.0e6, 1.0e6) as f32, rays) {
             Some(edge) => half = f64::from(edge),
@@ -483,16 +514,36 @@ pub(crate) fn repulsion_wave(mut wave: Option<&mut Reader<'_>>, armada2: bool) -
     (
         StockSpecial::Repulsion {
             force: Fixed::from_f64(force),
-            cone_cos: Some(crate::weapon::fire_arc(half.to_radians()).min_dot),
+            wave: Some(PushWave {
+                cone_cos: crate::weapon::fire_arc(half.to_radians()).min_dot,
+                end: radius * radius_factor,
+                rate,
+                damage: Fixed::from_f64(damage),
+            }),
         },
         sta_core::seconds_to_ticks(disable),
     )
 }
 
+/// `spinRate` of a flux wave: three numbers with commas between them. The first axis that does not read, and those
+/// after it, do not turn (read from the executable, static). The sign says nothing, as the spin is drawn either way.
+fn spin_rate(ord: &Reader<'_>) -> [Fixed; 3] {
+    let mut spin = [Fixed::ZERO; 3];
+    for (rate, part) in spin.iter_mut().zip(ord.odf.str("spinRate").unwrap_or_default().split(',')) {
+        let Some((number, read)) = sta_odf::leading_number(part) else { break };
+        let value = number.parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(0.0);
+        *rate = Fixed::from_f64(value.abs().min(1000.0));
+        if read != part.len() {
+            break;
+        }
+    }
+    spin
+}
+
 /// Is this weapon's special the repulsion wave, whose numbers come from its explosion ODF?
 pub fn is_repulsion_wave(weapon: &crate::WeaponDef) -> bool {
     weapon.a2_special.is_some_and(|special| {
-        matches!(special.effect, crate::A2Effect::Stock(StockSpecial::Repulsion { cone_cos: Some(_), .. }))
+        matches!(special.effect, crate::A2Effect::Stock(StockSpecial::Repulsion { wave: Some(_), .. }))
     })
 }
 
@@ -622,12 +673,12 @@ pub(crate) fn parse(
         // Roots fires it from a plain launcher (read from the executables, static).
         (_, Some("rfield")) => StockSpecial::Repulsion {
             force: Fixed::from_f64(ord.num("repulsionForce").unwrap_or(10.0).max(0.0)),
-            cone_cos: None,
+            wave: None,
         },
         // The ordnance's own `repulsionForce` and `waveArc` are read and never used: the push,
         // the arc and the engine hold come from the explosion the wave builds, which the loader
         // reads through [`repulsion_wave`] (read from the executables, static).
-        ("cannon", Some("repulsionwave")) => return Some(repulsion_wave(None, !a1)),
+        ("cannon", Some("repulsionwave")) => return Some(repulsion_wave(None, Fixed::ZERO, true)),
         ("areacannon", Some("holoemitter")) => StockSpecial::HoloEmitter,
         // Armada I's area missile was not compared.
         ("areamissile", Some("holoemitter")) if !a1 => StockSpecial::HoloEmitter,
@@ -734,6 +785,7 @@ pub(crate) fn parse(
                     growth,
                     shrink,
                     disable: ord.ticks("duration"),
+                    spin: spin_rate(&ord),
                     model,
                 },
                 growth
@@ -839,5 +891,21 @@ mod tests {
         assert_eq!(factor("speedModifier = 0.5\n"), Fixed::ONE);
         assert_eq!(factor("speedModifier = 40\n"), Fixed::from_int(10));
         assert_eq!(factor(""), Fixed::from_int(3));
+    }
+
+    /// `spinRate` is three numbers with commas between them; reading stops at the first that is none (the original's
+    /// scan, read from the executable, static).
+    #[test]
+    fn a_flux_waves_spin_is_three_numbers_with_commas() {
+        let spin = |text: &str| {
+            let odf = sta_odf::resolve("x", &mut |_| Some(text.to_owned())).unwrap();
+            let mut warnings = Vec::new();
+            spin_rate(&Reader { odf: &odf, file: "o.odf", warnings: &mut warnings }).map(Fixed::to_f32)
+        };
+        assert_eq!(spin("spinRate = 1.5, -2,0.25\n"), [1.5, 2.0, 0.25]);
+        assert_eq!(spin("spinRate = 3\n"), [3.0, 0.0, 0.0]);
+        assert_eq!(spin("spinRate = 3 4 5\n"), [3.0, 0.0, 0.0]);
+        assert_eq!(spin("spinRate = 3, x, 5\n"), [3.0, 0.0, 0.0]);
+        assert_eq!(spin(""), [0.0; 3]);
     }
 }

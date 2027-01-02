@@ -40,11 +40,13 @@ mod fleet_ops4;
 mod area;
 pub(crate) mod bio_pulse;
 mod blast;
+mod clear;
 pub(crate) use blast::Wave;
 mod drain;
 mod gained;
 mod holds;
 mod order;
+mod push_wave;
 mod ready;
 mod step;
 mod targets;
@@ -56,12 +58,14 @@ pub(super) use channel::{give_shields, shield_room};
 use drain::add_capped;
 pub(super) use gained::{close_gap, slot_without};
 use ready::tech_beam_full;
+pub(crate) use push_wave::WaveRow;
 use step::shot_life;
 use targets::{allowed, judged, terrain_artillery, valid_def};
 pub use ready::{a2_special_ready, a2_special_researched, a2_special_takes_order, a2_special_wait_left, special_takes_press};
 pub use targets::{a2_special_can_snap_to_entity, a2_special_target_ok};
 pub(super) use targets::{closes_in, view_in_reach};
 pub(crate) use targets::{special_in_reach, target_in_reach};
+pub(in crate::specials) use targets::picks_planets;
 pub(super) use ready::trigger_allows_in_view;
 pub(super) use targets::target_ok;
 
@@ -85,6 +89,9 @@ pub(crate) struct State {
     /// The bio pulses under way ([`bio_pulse`]), in the order they were ordered. A snapshot record of its own.
     #[serde(skip)]
     pulses: Vec<bio_pulse::BioPulse>,
+    /// The repulsion waves under way. A snapshot record of its own.
+    #[serde(skip)]
+    push_waves: Vec<WaveRow>,
 }
 
 /// Where and when an artillery round was fired: its craft moves on, so the way it flies cannot be told from the round's
@@ -429,6 +436,7 @@ impl State {
             && self.shots.is_empty()
             && self.effects.is_empty()
             && self.blasts.is_empty()
+            && self.push_waves.is_empty()
             && self.channels.is_empty()
             && self.federation.is_empty()
             && self.pulses.is_empty()
@@ -463,6 +471,14 @@ impl State {
             h.str("a2-bio-pulses");
             for byte in postcard::to_allocvec(&self.pulses).expect("bio pulses serialize") {
                 h.u64(u64::from(byte));
+            }
+        }
+        // Likewise.
+        if !self.push_waves.is_empty() {
+            h.str("a2-push-waves");
+            h.u64(self.push_waves.len() as u64);
+            for wave in &self.push_waves {
+                wave.hash_into(h);
             }
         }
     }
@@ -739,6 +755,9 @@ impl State {
     }
 }
 
+#[cfg(test)]
+#[path = "special_effects_tests.rs"]
+mod special_effects_tests;
 #[cfg(test)]
 #[path = "a2_federation_tests.rs"]
 mod federation_tests;

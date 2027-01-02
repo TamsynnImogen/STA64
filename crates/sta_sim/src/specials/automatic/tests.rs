@@ -1210,7 +1210,9 @@ fn a_unit_special_with_ai_location_is_never_cast() {
 }
 
 fn repulsion_wave() -> A2Effect {
-    A2Effect::Stock(sta_content::stock_special::StockSpecial::Repulsion { force: Fixed::from_int(5), cone_cos: Some(Fixed::ZERO) })
+    let n = Fixed::from_int;
+    let wave = sta_content::stock_special::PushWave { cone_cos: Fixed::ZERO, end: n(1000), rate: n(100), damage: n(1) };
+    A2Effect::Stock(sta_content::stock_special::StockSpecial::Repulsion { force: Fixed::from_int(5), wave: Some(wave) })
 }
 
 /// Armada II family: a point special without `AItargetLocation`, here a repulsion wave, is cast at the

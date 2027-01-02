@@ -41,6 +41,7 @@ pub(crate) fn nebula(odf: &str, text: &str) -> UnitDef {
 /// - `fx_calm`: no slowing, `regenValue = 30`, `repairValue = 3`
 /// - `fx_still`, `fx_still2`: no slowing, shields off (nothing else)
 /// - `fx_quiet`: no slowing, weapons, life support and cloak off
+/// - `fx_clear`: no slowing, `clearEffects`, and shields and weapons off, which it cancels
 /// - `fx_danger`, `fx_danger2`, `fx_hide`: `nebulaType` 1, 2 and 3, nothing else
 /// - `fx_hurt`: 60 damage per second, no variance, shields left on
 /// - `fx_sap`: no slowing, life support off
@@ -93,6 +94,7 @@ pub(crate) fn content_with_delay(crew_loss: bool, profile: Option<Profile>, dela
         ("fx_still", format!("{calm}disableShields = 1\n")),
         ("fx_still2", format!("{calm}disableShields = 1\n")),
         ("fx_quiet", format!("{calm}disableWeapons = 1\ndisableCrew = 1\ndisableCloak = 1\n")),
+        ("fx_clear", format!("{calm}disableShields = 1\ndisableWeapons = 1\nclearEffects = 2\n")),
         ("fx_hurt", format!("{calm}damageValue = 60\ndamageVariance = 0\n")),
         ("fx_mend", format!("{calm}damageValue = -60\ndamageVariance = 0\n")),
         ("fx_danger", format!("{calm}nebulaType = 1\n")),
@@ -681,4 +683,22 @@ fn armada_one_weapons_destroyed_by_a_nebula_resume_after_full_repair() {
     sim.units.get_mut(tug).unwrap().pos = v(1500, 1500);
     run(&mut sim, 60);
     assert_eq!(sim.subsystem_state(tug, Subsystem::Weapons), Some((true, Fixed::ZERO)));
+}
+
+/// `clearEffects` takes a special's hold off a craft inside, and the nebula's own holds never act beside it (read from
+/// the executables, static; every game alike). Before: the key did nothing.
+#[test]
+fn a_clearing_nebula_ends_what_specials_hold_and_holds_nothing_itself() {
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for (kind, cleared) in [("fx_clear", true), ("fx_danger", false)] {
+            let mut s = sim_with(vec![neb(kind, v(1000, 1000), 300)], content_in(false, Some(profile)));
+            let id = put(&mut s, "fx_cruiser", 1, v(1000, 1000));
+            s.specials.hold_engines_for_test(id, 1000);
+            run(&mut s, 3);
+            let held = s.specials.engines_held(id, s.clock);
+            assert_eq!(held, !cleared, "{profile:?} {kind}");
+            let u = s.unit(id).unwrap();
+            assert!(u.shields.now.iter().any(|p| *p > Fixed::ZERO) || u.shields.max == Fixed::ZERO, "{profile:?} {kind}: its shields stay up");
+        }
+    }
 }

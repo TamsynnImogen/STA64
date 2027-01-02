@@ -197,7 +197,7 @@ fn area_score(db: &ContentDb, combat: &Situation<'_>, effect: A2Effect, rng: &mu
             }
             power() * growing_field_power_weight(db.profile()) + growing_field_draw(rng)
         }
-        A2Effect::Stock(StockSpecial::Repulsion { cone_cos: Some(_), .. }) => {
+        A2Effect::Stock(StockSpecial::Repulsion { wave: Some(_), .. }) => {
             if combat.allies.len() > combat.enemies.len() {
                 return None;
             }
@@ -481,6 +481,7 @@ impl Sim {
             .filter(|target| ally || scores_by_its_launcher(rule.effect) || !enemy_special_asks_centre_reach(db.profile())
                 || distance(caster.pos, target.pos) <= weapon.range)
             .filter(|target| a2::target_in_reach(db, weapon, rule, caster, target, dip, weapon.range)
+                && (a2::picks_planets(weapon) || db.unit(target.def).is_none_or(|def| def.planet_role.is_none()))
                 && nodes::reaches(db, caster, def, mount, weapon, target.pos, || true)
                 && crate::combat::hit_roll::valid_target(db, weapon, target))
         {

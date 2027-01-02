@@ -685,7 +685,7 @@ fn a_repulsion_wave_pushes_a_craft_that_cannot_die_with_its_engines_on() {
     use sta_content::stock_special::StockSpecial;
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         for (before, during) in [(false, false), (true, false), (false, true)] {
-            let mut wave = special("push", A2Effect::Stock(StockSpecial::Repulsion { force: fixed(60), cone_cos: Some(Fixed::ZERO) }),
+            let mut wave = special("push", A2Effect::Stock(StockSpecial::Repulsion { force: fixed(60), wave: Some(sta_content::stock_special::PushWave { cone_cos: Fixed::ZERO, end: fixed(1000), rate: fixed(1500), damage: fixed(1) }) }),
                 A2Target::Point, false);
             wave.a2_special.as_mut().unwrap().flight = 1;
             let db = ContentDb::builder().profile(profile)
@@ -2303,7 +2303,7 @@ fn scaled_special(name: &str, flux: bool, centred: bool) -> WeaponDef {
     let model = ModelScale { initial: Fixed::ONE, max: fixed(10), visual: Fixed::ONE };
     let (radius, start, growth, shrink) = (fixed(400), fixed(40), 50, 10);
     let effect = if flux {
-        StockSpecial::FluxWave { radius, start, growth, shrink, disable: 30, model }
+        StockSpecial::FluxWave { radius, start, growth, shrink, disable: 30, spin: [Fixed::ZERO; 3], model }
     } else {
         StockSpecial::Singularity { radius, start, growth, shrink, centred, model }
     };
@@ -2319,8 +2319,10 @@ fn scaled_world() -> Sim {
     let mut world = UnitDef::new("world", "planet");
     world.planet_role = Some(sta_content::PlanetRole::Producer);
     world.hull = fixed(1000);
+    let mut centring = ship("centring_caster", &["centring"]);
+    centring.stats.can_attack_planets = Some(true);
     setup(ContentDb::builder().profile(Profile::Sta2Classic)
-        .unit(ship("hole_caster", &["hole"])).unit(ship("centring_caster", &["centring"]))
+        .unit(ship("hole_caster", &["hole"])).unit(centring)
         .unit(ship("flux_caster", &["flux"])).unit(ship("target", &[])).unit(world)
         .weapon(scaled_special("hole", false, false))
         .weapon(scaled_special("flux", true, false)).weapon(scaled_special("centring", false, true))
@@ -4797,7 +4799,7 @@ fn technology_is_shared_only_with_a_craft_that_lacks_it() {
 fn a_repulsion_field_leaves_a_station_alone() {
     use sta_content::stock_special::StockSpecial;
     for profile in Profile::ALL {
-        let mut field = special("field", A2Effect::Stock(StockSpecial::Repulsion { force: fixed(60), cone_cos: None }), A2Target::Entity, true);
+        let mut field = special("field", A2Effect::Stock(StockSpecial::Repulsion { force: fixed(60), wave: None }), A2Target::Entity, true);
         field.damage = fixed(20);
         let mut station = ship("station", &[]);
         station.class = sta_content::ClassLabel("starbase".into());

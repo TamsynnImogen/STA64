@@ -111,6 +111,7 @@ pub const DEV_APPENDED: &[u8] = &[
     0, // the banks of cannons that bank shots
     0, // the bio pulses under way
     0, 0, 0, 0, 0, // script-written fields, goods keys and kept rally points
+    0, // the repulsion waves under way
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 
