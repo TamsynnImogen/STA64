@@ -22,7 +22,7 @@ impl Fixture {
             ("races", "numberOfRaces=1\nrace0=pilot"),
             ("pilot", "#include \"parent.odf\"\nname=pilot\nnormalCredits=7"),
             ("parent", "normalTritanium=8\nnormalSupply=6\nnormalCollectiveConnections=9\nlotsCredits=40\ncreditsRes=Trade Credits\ncreditsIcon=TC"),
-            ("yard", "classLabel=shipyard\nunitName=Dock\nmaxHealth=1000\nbuildItem1=launch"),
+            ("yard", "classLabel=shipyard\nunitName=Dock\nqueueInstantDeduct=1\nmaxHealth=1000\nbuildItem1=launch"),
             ("launch", "#include \"hull.odf\"\nunitName=Launch\ncreditsCost=7\ncollectiveconnectionsCost=2"),
             ("hull", "classLabel=cruise1\nunitName=Hull\nmaxHealth=75\nbuildTime=60\nlatinumCost=3\nmetalCost=4\ntritaniumCost=8\nsupplyCost=2"),
         ] { fs::write(root.join(format!("odf/{name}.odf")), text).unwrap(); }
@@ -44,7 +44,9 @@ fn setup(db: Arc<ContentDb>, mode: StartingResources) -> GameSetup {
     let mut map = MapDef::empty();
     map.objects.push(MapObject { odf: "yard".into(), owner: Some(0), pos: Vec3::ZERO,
         heading: (Fixed::ZERO, Fixed::ONE), label: None, initial: None });
-    GameSetup { content: db, seed: 13, map: Arc::new(map), options: GameOptions { starting_resources: mode, ..Default::default() },
+    let mut options = GameOptions::default();
+    options.starting_resources = mode;
+    GameSetup { content: db, seed: 13, map: Arc::new(map), options,
         players: vec![PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "pilot".into(), control: Control::Human }] }
 }
 
