@@ -14,12 +14,12 @@ pub struct Rule {
     pub explosion: Option<String>,
 }
 
-pub(crate) fn enabled(profile: Profile, vfs: &sta_vfs::Vfs, features: &crate::Features) -> bool {
+pub(crate) fn enabled(profile: Profile, vfs: &sta_vfs::Vfs, native_breeders: bool) -> bool {
     match profile {
         Profile::Fo3 | Profile::Fo4 | Profile::FleetOps4 | Profile::Sta2Classic => {
             crate::profile::a2fo_module_selected(vfs, "A2FOInfestation")
         }
-        Profile::Native => features.breeders,
+        Profile::Native => native_breeders,
         Profile::Sta1Classic => false,
     }
 }
@@ -51,7 +51,7 @@ pub(crate) fn explosion(odf: &Odf) -> Option<String> {
 
 impl ContentDb {
     pub(super) fn load_infestations(&mut self, vfs: &sta_vfs::Vfs) {
-        if !enabled(self.profile, vfs, self.features()) {
+        if !enabled(self.profile, vfs, self.features().breeders) {
             return;
         }
         for (_, def) in &mut self.defs {

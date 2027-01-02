@@ -518,6 +518,7 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
     };
     let mut resolved: BTreeMap<String, Option<Arc<Odf>>> = BTreeMap::new();
     let features = resolve_features(profile, &[mod_overrides]);
+    let native_breeders = features.breeders;
     let a1_features = features.a1_compat;
     let a1_module = mount.is_some_and(crate::profile::a1_compat);
     // Guide pp. 550–551. Only inspect the extension policy when a resolved
@@ -609,7 +610,7 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
     let mut weapon_arcs = BTreeMap::new();
     let mut weapon_names = BTreeSet::new();
     let mut lookups = crate::weapon::LookupPool::default();
-    let infestations = std::cell::LazyCell::new(|| mount.is_some_and(|vfs| crate::db::infestation::enabled(profile, vfs, &features)));
+    let infestations = std::cell::LazyCell::new(|| mount.is_some_and(|vfs| crate::db::infestation::enabled(profile, vfs, native_breeders)));
     let mut weapon_explosions = BTreeSet::new();
     let mut special_waves: Vec<(String, String)> = Vec::new();
     for (s, odf) in &weapons {
