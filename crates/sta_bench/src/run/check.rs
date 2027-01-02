@@ -338,7 +338,9 @@ fn resource(w: &str) -> Option<usize> {
         "latinum" => 1,
         "metal" => 2,
         "biomatter" => 3,
-        n => n.parse().ok().filter(|&i| i < 4)?,
+        n => sta_content::resources::extra::KEYS.iter().position(|name| *name == n)
+            .map(|i| sta_content::resources::SLOTS + i)
+            .or_else(|| n.parse().ok().filter(|&i| i < 8))?,
     })
 }
 

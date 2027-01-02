@@ -82,7 +82,7 @@ impl HudFeed {
             .filter(|u| crate::shared::selection::selectable(u)).collect()
     }
 
-    fn player_race(&self) -> &str {
+    pub(super) fn player_race(&self) -> &str {
         self.view.attrs.seats.iter().find(|s| s.player == self.player).and_then(|s| s.race.as_deref()).unwrap_or("")
     }
 

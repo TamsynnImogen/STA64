@@ -6,7 +6,7 @@ kind = "int"
 purpose = "Starting collective connections in lots mode"
 
 [support]
-status = "no"
-note = "No target game's engine or hooks contain this key name (static string check across the five games' binaries); it has no effect in any of them."
+status = "yes"
+note = "Armada II family mods selecting A2FOResources and A2FOFeaturePack use this whole amount for the independent collectiveconnections producer account. Missing or invalid amounts default to zero."
 ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

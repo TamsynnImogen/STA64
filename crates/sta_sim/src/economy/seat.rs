@@ -109,10 +109,12 @@ impl Economy {
                 let rule = self.seat_rule(player);
                 let factor = self.cost_handicap(player).map(f32::to_bits);
                 let unit_cost = self.unit_cost;
-                (rule != SeatRaceRule::default() || factor.is_some() || unit_cost.is_some()).then(|| crate::view::CostRule {
+                let mut unused = rule.unused.to_vec();
+                if self.extra_free { unused.resize(8, true); }
+                (self.extra_free || rule != SeatRaceRule::default() || factor.is_some() || unit_cost.is_some()).then(|| crate::view::CostRule {
                     player,
                     latinum_scale: rule.latinum_scale,
-                    unused: rule.unused.to_vec(),
+                    unused,
                     factor,
                     unit_cost,
                     crew_free: rule.crew_free,
@@ -200,9 +202,14 @@ impl Economy {
     /// as the Armada II family's build-cost getters return it (read from the executables and hooks,
     /// static). Crew and officers are not part of `cost` and are never scaled.
     pub fn build_cost(&self, player: PlayerId, cost: &[Fixed]) -> Vec<Fixed> {
-        let scaled = self.scaled_cost(player, cost);
-        let Some((unit, handicap)) = self.cost_factors(player) else { return scaled };
-        scaled.into_iter().map(|c| handicapped_cost(c, unit, handicap)).collect()
+        let mut scaled = self.scaled_cost(player, cost);
+        if self.extra_free {
+            for amount in scaled.iter_mut().skip(sta_content::resources::SLOTS) { *amount = Fixed::ZERO; }
+        }
+        if let Some((unit, handicap)) = self.cost_factors(player) {
+            for c in scaled.iter_mut().take(sta_content::resources::SLOTS) { *c = handicapped_cost(*c, unit, handicap); }
+        }
+        scaled
     }
 
     /// `cost` per resource id as `player` pays it for the use of a Fleet Operations hook weapon: times

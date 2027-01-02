@@ -19,6 +19,8 @@
 //! renames a resource is followed; [`ResourceModel::for_profile`] is the
 //! fallback when the table has none.
 
+pub mod extra;
+
 use sta_odf::Odf;
 
 use crate::features::Profile;
@@ -159,6 +161,11 @@ impl ResourceModel {
     pub fn aliases_text(&self) -> String {
         let items: Vec<String> = self.aliases.iter().map(|(w, s)| format!("{}:{s}", crate::digest::quoted(w))).collect();
         format!("[{}]", items.join(","))
+    }
+
+    /// The HUD word for a material balance, including an independent producer account.
+    pub fn material_name(&self, slot: usize) -> &str {
+        slot.checked_sub(SLOTS).and_then(|i| extra::NAMES.get(i).copied()).unwrap_or_else(|| self.name(slot))
     }
 
     /// The word the game shows for `slot`; `"?"` past the last.

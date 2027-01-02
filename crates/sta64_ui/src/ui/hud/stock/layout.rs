@@ -348,6 +348,13 @@ impl StockLayout {
         (placed.w > 0.0 && placed.h > 0.0).then_some(placed)
     }
 
+    pub(super) fn extra_resource_rect(&self, origin: Vec2, id: usize) -> Option<R> {
+        let index = (6..10).position(|slot| slot == id)?;
+        let key = format!("resource_{id}");
+        let raw = self.raw_rect(&key).unwrap_or(Rect { x: 50 + 200 * index as i32, y: 30, w: 120, h: 18 });
+        (raw.w > 0 && raw.h > 0).then(|| super::info::place(origin, self.scaled(raw)))
+    }
+
     pub fn at(&self, origin: Vec2, key: &str) -> Option<R> {
         self.rect(key).map(|mut r| {
             r.x += origin.x;
@@ -499,6 +506,18 @@ mod tests {
 
     fn rect(x: i32, y: i32, w: i32, h: i32) -> Rect {
         Rect { x, y, w, h }
+    }
+
+    #[test]
+    fn extra_resources_share_the_authored_panel_scale_and_honour_hidden_rectangles() {
+        let mut cfg = GuiLayout { canvas: (800, 600), ..Default::default() };
+        cfg.rects.insert("resource_8".into(), rect(10, 40, 60, 10));
+        cfg.rects.insert("resource_9".into(), rect(10, 40, 0, 10));
+        let layout = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0));
+        let origin = Vec2::new(5.0, 7.0);
+        assert_eq!(layout.extra_resource_rect(origin, 6), Some(R::new(105.0, 67.0, 240.0, 36.0)));
+        assert_eq!(layout.extra_resource_rect(origin, 8), Some(R::new(25.0, 87.0, 120.0, 20.0)));
+        assert_eq!(layout.extra_resource_rect(origin, 9), None);
     }
 
     #[test]

@@ -452,7 +452,7 @@ fn plain_box_keeps_build_composition_and_an_existing_verbose_lock_reason() {
     let mut app = rig(UiProfile::FleetOps, canvas(size, size, HudFit::Centred), size, Vec2::ZERO);
     let parts = BuildTipParts {
         tooltip: "BUILD_KEY".into(),
-        cost: vec![CostPart { key: "DIL".into(), fallback: "dilithium".into(), amount: 125.0, shown: Shown::AboveZero }],
+        cost: vec![CostPart { compact: None, key: "DIL".into(), fallback: "dilithium".into(), amount: 125.0, shown: Shown::AboveZero }],
         ..default()
     };
     app.insert_resource(crate::shared::i18n::Strings::from_game("english", "\"BUILD_KEY\", \"Native build\""));
@@ -572,9 +572,9 @@ fn a_build_item_is_composed_from_the_table_under_the_stock_look() {
         build_seconds: None,
         requirements: vec![sta_content::techtree::Unmet::Missing("K_LAB".into())],
         cost: vec![
-            CostPart { key: "GUI_CP_DILITHIUM_RES".into(), fallback: "dilithium".into(), amount: 30.0, shown: Shown::AboveZero },
-            CostPart { key: "GUI_CP_METAL_RES".into(), fallback: "metal".into(), amount: 0.0, shown: Shown::AboveZero },
-            CostPart { key: "GUI_CP_CREW_RES".into(), fallback: "crew".into(), amount: 5.0, shown: Shown::AboveZero },
+            CostPart { compact: None, key: "GUI_CP_DILITHIUM_RES".into(), fallback: "dilithium".into(), amount: 30.0, shown: Shown::AboveZero },
+            CostPart { compact: None, key: "GUI_CP_METAL_RES".into(), fallback: "metal".into(), amount: 0.0, shown: Shown::AboveZero },
+            CostPart { compact: None, key: "GUI_CP_CREW_RES".into(), fallback: "crew".into(), amount: 5.0, shown: Shown::AboveZero },
         ],
         fleet_cap: None,
     };
@@ -801,7 +801,7 @@ fn installed_command_and_build_item_pieces_resolve() {
                 tooltip,
                 verbose: key("verboseTooltip"),
                 hotkey: Some(hotkey),
-                cost: vec![CostPart { key: "GUI_CP_DILITHIUM_RES".into(), fallback: "dilithium".into(), amount: 7.0, shown: Shown::AboveZero }],
+                cost: vec![CostPart { compact: None, key: "GUI_CP_DILITHIUM_RES".into(), fallback: "dilithium".into(), amount: 7.0, shown: Shown::AboveZero }],
                 build_seconds: None,
                 requirements: Vec::new(),
                 fleet_cap: None,

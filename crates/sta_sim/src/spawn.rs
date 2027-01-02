@@ -41,6 +41,13 @@ impl Sim {
         players.sort();
         players.dedup_by_key(|p| p.0);
         sim.players = players;
+        if let Some(extra) = s.content.extra_resources() {
+            let mode = s.options.starting_resources.counted(s.content.profile());
+            for seat in &s.players {
+                sim.economy.extra.insert(seat.id, extra.start(&seat.race, mode));
+            }
+            sim.economy.extra_free = mode == sta_content::StartingResources::Unlimited;
+        }
         sim.appearance_factions = s.players.iter().filter_map(|p| {
             let name = p.race.trim().to_ascii_lowercase();
             (!name.is_empty()).then_some((p.id, name))

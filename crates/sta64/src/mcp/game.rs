@@ -240,7 +240,7 @@ pub(crate) fn observe(
         })
         .collect();
     Ok(json!({"tick": view.tick, "seat": seat.0, "team": me.team.0,
-        "resources": me.resources.iter().enumerate().map(|(i, n)| json!({"name": db.resources().name(i), "amount": n.to_f32()})).collect::<Vec<_>>(),
+        "resources": me.resources.iter().enumerate().map(|(i, n)| json!({"name": db.resources().material_name(i), "amount": n.to_f32()})).collect::<Vec<_>>(),
         "officers": [me.officers[0].to_f32(), me.officers[1].to_f32()],
         "crew": me.crew.map(Fixed::to_f32), "eliminated": me.eliminated,
         "relations": me.relations.iter().map(|(other, relation)| json!({"seat": other.0, "relation": format!("{relation:?}").to_lowercase()})).collect::<Vec<_>>(),

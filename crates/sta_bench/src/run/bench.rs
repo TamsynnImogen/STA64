@@ -957,6 +957,12 @@ impl Bench {
                     Resource::Latinum => 1,
                     Resource::Metal => 2,
                     Resource::Biomatter => 3,
+                    Resource::Added(index) => {
+                        if self.sim.content().is_none_or(|db| db.extra_resources().is_none()) {
+                            return Err("cargo requires A2FOResources for this balance".into());
+                        }
+                        sta_content::resources::SLOTS as u8 + index
+                    }
                     _ => return Err("unsupported: cargo officers".into()),
                 };
                 let level = match amount {
