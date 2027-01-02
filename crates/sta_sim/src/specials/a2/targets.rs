@@ -64,8 +64,9 @@ pub(super) fn allowed(
         if decided && cannon {
             return mask.enemy_planets == Some(true) && mask.enemy_planets_only == Some(true);
         }
+        // An area launcher's search is the automatic choice's: it asks the weapon's planet keys.
         return relation == Relation::Enemy
-            && if rules::planet_order_asks_the_craft(db.profile()) {
+            && if condition.is_none() && rules::planet_order_asks_the_craft(db.profile()) {
                 caster.is_none_or(|caster| caster.stats.can_attack_planets == Some(true)) && mask.enemy_craft.unwrap_or(!defaults_ally)
             } else {
                 picks_planets(w)

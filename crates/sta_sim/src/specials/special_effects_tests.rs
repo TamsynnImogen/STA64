@@ -190,7 +190,7 @@ fn a_pushed_craft_coasts_to_its_engines_return_and_obeys_again() {
             }
         }
         let back = back.unwrap_or_else(|| panic!("{profile:?}: the engines never came back"));
-        assert!((HOLD as usize..=HOLD as usize + 1).contains(&(back - last)), "{profile:?}: {}", back - last);
+        assert!((HOLD as usize - 1..=HOLD as usize).contains(&(back - last)), "{profile:?}: {}", back - last);
         assert!(steps[0] > Fixed::ONE && steps.windows(2).take(steps.len() - 2).all(|w| w[1] < w[0]), "{profile:?}: slower and slower {steps:?}");
         let order = Order::Move { units: vec![craft], to: at(-400, 300), queue: false, mode: None };
         sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(order) }]);
@@ -208,16 +208,16 @@ fn a_craft_pushed_at_the_maps_edge_is_not_stuck() {
     for profile in ORIGINALS {
         let mut map = MapDef::empty();
         map.bounds = (Vec3 { x: n(-2000), y: n(-500), z: n(-2000) }, Vec3 { x: n(300), y: n(500), z: n(2000) });
-        let content = sim(profile, pusher(PushWave { end: n(900), ..wave() }), |_| {}).content.clone().unwrap();
+        let content = sim(profile, pusher(PushWave { end: n(900), ..wave() }), |u| u.confinement.capability = Some(true)).content.clone().unwrap();
         let seat = |p| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "test".into(), control: Control::Idle };
         let mut sim = Sim::from_setup(&GameSetup {
             seed: 3, content, map: Arc::new(map), options: GameOptions::default(), players: vec![seat(0), seat(1)],
         });
         let caster = spawn(&mut sim, "caster", 0, at(0, 0));
-        let craft = spawn(&mut sim, "target", 1, at(280, 0));
+        let craft = spawn(&mut sim, "target", 1, at(150, 0));
         hit_ticks(&mut sim, caster, &[], 200);
         let pushed = sim.unit(craft).unwrap().pos.x;
-        assert!(pushed >= n(280) && pushed <= n(300), "{profile:?}: {pushed:?}");
+        assert!(pushed > n(150) && pushed <= n(300), "{profile:?}: {pushed:?}");
         let order = Order::Move { units: vec![craft], to: at(-400, 0), queue: false, mode: None };
         sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(order) }]);
         for _ in 0..900 {

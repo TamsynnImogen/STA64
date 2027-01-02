@@ -98,14 +98,14 @@ impl Sim {
     }
 
     /// Sets the craft `id`, whose engines just went off, tumbling at `rates` (pitch, yaw and roll), as a flux wave does
-    /// with what it catches: the same three rates a script sets, and they end the same way.
+    /// with what it catches: the same three rates a script sets, and they end the same way. Its special hold stands the craft
+    /// still, so the yaw is the tumble's own, as a derelict's.
     pub(crate) fn set_tumbling(&mut self, id: EntityId, rates: [Fixed; 3]) {
         let cap = Fixed::from_int(MAX_SCRIPT_OMEGA);
         let [pitch_rate, yaw_rate, roll_rate] = rates.map(|r| r.max(-cap).min(cap));
         let Some(u) = self.units.get_mut(id).filter(|u| u.kind == EntityKind::Craft) else { return };
-        u.omega = yaw_rate;
         let was = u.tumble.unwrap_or_default();
-        let now = Tumble { pitch_rate, yaw_rate: Fixed::ZERO, roll_rate, ..was };
+        let now = Tumble { pitch_rate, yaw_rate, roll_rate, ..was };
         u.tumble = (now != Tumble::default()).then_some(now);
     }
 
@@ -115,10 +115,11 @@ impl Sim {
         let profile = self.content.as_deref().map_or(sta_content::Profile::default(), |db| db.profile());
         for id in spinning {
             let derelict = self.derelict(id);
+            let held = self.specials.engines_held(id, self.clock);
             let skipped = self.specials.update_skipped(profile, id, self.clock);
             let Some(u) = self.units.get_mut(id) else { continue };
             let Some(mut t) = u.tumble else { continue };
-            if !u.flags.contains(UnitFlags::ENGINES_OFF) && !derelict {
+            if !u.flags.contains(UnitFlags::ENGINES_OFF) && !derelict && !held {
                 u.tumble = None;
                 if attitude::pitches(u) {
                     let mut a = u.attitude.unwrap_or_default();

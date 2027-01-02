@@ -172,7 +172,7 @@ impl Sim {
         if pushes.is_empty() {
             return;
         }
-        let obstacles = if self.confinement.is_active() { self.obstacles() } else { Vec::new() };
+        let obstacles = self.obstacles();
         let hz = Fixed::from_int(TICK_HZ as i32);
         for (i, id, (dx, dz), wears_off) in pushes {
             let Some(u) = self.units.get_mut(id).filter(|u| !u.flags.contains(UnitFlags::DYING) && u.progress.is_none()) else { continue };

@@ -2358,8 +2358,10 @@ fn scaled_world() -> Sim {
     let mut world = UnitDef::new("world", "planet");
     world.planet_role = Some(sta_content::PlanetRole::Producer);
     world.hull = fixed(1000);
+    let mut centring = ship("centring_caster", &["centring"]);
+    centring.stats.can_attack_planets = Some(true);
     setup(ContentDb::builder().profile(Profile::Sta2Classic)
-        .unit(ship("hole_caster", &["hole"])).unit(ship("centring_caster", &["centring"]))
+        .unit(ship("hole_caster", &["hole"])).unit(centring)
         .unit(ship("flux_caster", &["flux"])).unit(ship("target", &[])).unit(world)
         .weapon(scaled_special("hole", false, false))
         .weapon(scaled_special("flux", true, false)).weapon(scaled_special("centring", false, true))
