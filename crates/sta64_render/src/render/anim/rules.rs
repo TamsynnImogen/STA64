@@ -44,6 +44,9 @@ pub(super) enum Cue {
     /// A freighter docks at a station; it leaves.
     FreighterDocks,
     FreighterLeaves,
+    /// The wormhole generator it carries opens its wormholes; they close.
+    WormholesOpen,
+    WormholesClose,
     /// The object appears in place of another (`replacementAnimate`, the Fleet Operations games).
     Replaces,
     /// The model is still being built.
@@ -63,6 +66,8 @@ pub(super) fn play(profile: Profile, cue: Cue) -> Option<Play> {
             RigDone | CraftLeaves | YardBuilds => Some(Play::Back), // S
             FreighterDocks => Some(Play::Loop), // S
             FreighterLeaves => Some(Play::Forward), // S
+            WormholesOpen => Some(Play::Loop), // S
+            WormholesClose => Some(Play::Forward), // S
             UnderConstruction => Some(Play::Forward), // S
             Ghost => Some(Play::Rest), // S
         },
@@ -71,10 +76,21 @@ pub(super) fn play(profile: Profile, cue: Cue) -> Option<Play> {
             RigDone | CraftLeaves | YardBuilds => Some(Play::Back), // S
             FreighterDocks => Some(Play::Loop), // S
             FreighterLeaves => Some(Play::Rest), // S
+            WormholesOpen => Some(Play::Loop), // S
+            WormholesClose => Some(Play::Forward), // S
             Replaces => Some(Play::Forward), // S, from the hooks; Armada II has no such key and never asks
             UnderConstruction => Some(Play::Forward), // S
             Ghost => Some(Play::Rest), // S
         },
+    }
+}
+
+/// How the model of an effect moves (a mining beam, a repair effect, a sky), which is no object of a class: as every
+/// model is made, looping on the match's clock. `None` in STA64's own profile.
+pub(super) fn of_effects(profile: Profile) -> Option<Play> {
+    match profile {
+        Profile::Native => None, // ours
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Some(Play::Loop), // S
     }
 }
 

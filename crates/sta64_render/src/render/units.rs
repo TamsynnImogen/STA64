@@ -787,7 +787,7 @@ pub fn attach_models(
     pending: Query<(Entity, &NeedsModel, &TeamColour, Option<&UnitOwner>, Option<&SimEntity>, Option<&crate::render::construction::ConstructionPreview>, Option<&crate::render::build_visuals::BuildVisual>, Option<&MarkColour>,
         Has<crate::render::station_copies::StationCopy>,
         Has<crate::render::unbuild::Unbuild>, Option<&crate::render::replaced::FractionModel>,
-        Option<&assimilated::Assimilated>,
+        Option<&assimilated::Assimilated>, Has<crate::render::ghost::Ghost>,
     )>,
     mut moons: ResMut<crate::render::moons::MoonVariants>,
     mut silhouettes: Option<ResMut<crate::render::strategic::Silhouettes>>,
@@ -800,11 +800,11 @@ pub fn attach_models(
     mut cache: ResMut<TextureCache>,
     mut parts: ResMut<PartCache>,
     mut models: ResMut<UnitModels>,
-    link: Res<SimLink>,
+    (link, race): (Res<SimLink>, Option<Res<crate::shared::local_player::LocalRace>>),
     device: Option<Res<RenderDevice>>,
 ) {
     let formats = device.map(|d| CompressedImageFormats::from_features(d.features())).unwrap_or(CompressedImageFormats::BC);
-    for (e, need, team, owner, sim, preview, build_visual, mark, station_copy, unbuild, fraction, kept_look) in &pending {
+    for (e, need, team, owner, sim, preview, build_visual, mark, station_copy, unbuild, fraction, kept_look, ghost) in &pending {
         commands.entity(e).remove::<(NeedsModel, ShieldHull)>();
         let Some(def) = content.0.unit(need.0) else { continue;
         };
@@ -912,7 +912,11 @@ pub fn attach_models(
         let of_race = craft && sim
             .and_then(|unit| link.curr().unit(unit.0).map(|_| assimilated::unit_is_assimilated(link.curr(), &content.0, unit.0)))
             .or_else(|| kept_look.filter(|_| station_copy).map(|look| look.0))
-            .unwrap_or_else(|| assimilated::race_is_assimilated(&def.race));
+            .unwrap_or_else(|| {
+                let builder = build_visual.map(|visual| assimilated::unit_is_assimilated(link.curr(), &content.0, visual.builder()));
+                let placing = race.as_deref().filter(|_| ghost).map(|race| race.name.as_str());
+                assimilated::picture_has_look(content.0.profile(), builder, placing, &def.race)
+            });
         let borg = override_model.is_none() && of_race;
         if sim.is_some() && craft {
             // What the race said, not what was drawn: a disguised unit must not be drawn anew every frame.

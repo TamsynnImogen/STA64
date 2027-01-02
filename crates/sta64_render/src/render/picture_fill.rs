@@ -80,7 +80,7 @@ pub(super) fn art(
     })?;
     composite(&mut pixels, w, h, fill);
     let filter = sampling_of(sprite, sampling, vfs, cache);
-    let handle = images.add(face_image(pixels, w, h, filter));
+    let handle = images.add(sprite_face_image(sprite, pixels, w, h, filter, vfs, cache));
     let rect = Rect::new(0.0, 0.0, w as f32, h as f32);
     commands.entity(entity).insert(PictureFillArt { handle: handle.clone(), rect, key: (names.to_vec(), sampling, fill, cache.generation), moved });
     Some((handle, rect))

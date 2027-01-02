@@ -375,6 +375,9 @@ The look follows the race: a ship taken back by another race loses it, and what
 a yard, a construction ship or a station builds takes the race of its builder;
 in the Armada II family the free freighter of a mining station takes the station's
 (in Armada I it keeps the race of its class).
+The pieces of an exploding ship keep the look it had. In Roots a ship or building
+that is being built has the look of its builder's race, and a building you are about
+to place that of your own race.
 Planets never have the look, in the originals as well. Measured in Armada II and Roots, read from the executables for the other games.
 
 ### Reading a SOD file
@@ -395,6 +398,8 @@ Some rules of the original readers matter when you build a model by hand:
   moves.
 - Armada I cuts every texture coordinate to the range 0 to 1 when it reads a
   model, so a texture cannot repeat across a face there.
+- In Armada II, Fleet Operations and Roots the textures of a background (sky) model are held
+  at their edges instead of repeating: map each face within its picture.
 - Bytes after the last record are not looked at, and the type number of a
   texture-animation reference is not either.
 

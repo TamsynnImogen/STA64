@@ -19,7 +19,6 @@
 use crate::render::textures::Loader;
 use crate::shared::camera::BACKDROP_LAYER;
 use bevy::asset::RenderAssetUsages;
-use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::mesh::Indices;
 use bevy::prelude::*;
 use bevy::render::render_resource::PrimitiveTopology;
@@ -30,16 +29,6 @@ use std::f32::consts::PI;
 
 fn mirror(p: [f32; 3]) -> [f32; 3] {
     [p[0], p[1], -p[2]]
-}
-
-fn clamp_sampler(images: &mut Assets<Image>, h: &Handle<Image>) {
-    if let Some(mut img) = images.get_mut(h) {
-        img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-            address_mode_u: ImageAddressMode::ClampToEdge,
-            address_mode_v: ImageAddressMode::ClampToEdge,
-            ..ImageSamplerDescriptor::linear()
-        });
-    }
 }
 
 fn unlit(texture: Option<Handle<Image>>, alpha_mode: AlphaMode) -> StandardMaterial {
@@ -80,7 +69,9 @@ pub fn sky_faces(
         let name = if dotted { format!("{prefix}.{}", i + 1) } else { format!("{prefix}{i}") };
         let tex = loader.colour(&name, false);
         if let Some(h) = &tex {
-            clamp_sampler(loader.images, h);
+            if let Some(mut image) = loader.images.get_mut(h) {
+                crate::render::textures::clamp_edges(&mut image.sampler);
+            }
             found += 1;
         }
         let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)

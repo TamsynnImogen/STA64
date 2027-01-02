@@ -4,5 +4,5 @@ code = ["crates/sta64_render/src/render/anim.rs", "crates/sta64_render/src/rende
 
 [support]
 status = "partial"
-note = "All tracks of a unit, a map object or a picture of a class move together, in each game's way: by the `animation` key, a shot that animates its owner, a construction ship's workers, a yard's building, a dock, and while the model is under construction. Missing: a wormhole generator opening and closing its wormholes, in every game. Effects still play their open-ended tracks forward and back with a rest between, where the original loops them."
+note = "All tracks of a unit, a map object or a picture of a class move together, in each game's way: by the `animation` key, a shot that animates its owner, a construction ship's workers, a yard's building, a dock, a wormhole generator's opened and closed wormholes, and while the model is under construction. An effect loops all its tracks, except an explosion, which plays them once and holds the last key. Missing (todo): a starbase takes a craft in for repairs as it takes a freighter, what moved a unit before a save is lost with a load, a construction ship loaded in the middle of a build stands shut, and an officer upgrade does not move an Armada I starbase. The table of movements waits for a second reader."
 verified = { A1 = "bench", A2 = "bench", FO3 = "exe", FO4 = "exe", Roots = "bench" }

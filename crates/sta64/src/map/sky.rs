@@ -29,7 +29,9 @@ pub(super) fn spawn_background(name: &str, catalogue: &mut Catalogue, ctx: &mut 
     )).id();
     if let Some((path, model)) = cube {
         ctx.model_key = format!("sky:{path}");
+        ctx.textures.clamp_sky(true);
         model_scene::spawn(ctx, &model, sky);
+        ctx.textures.clamp_sky(false);
         (sky, path, true)
     } else {
         let prefix = name.strip_suffix(".sod").unwrap_or(&name);

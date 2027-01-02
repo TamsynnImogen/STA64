@@ -1021,8 +1021,12 @@ font today.
 
 Cursors are sprites in the mod's cursor sprite table (the table the original
 game uses; found through the layers). A sprite's `@origin` is the hotspot in
-texture pixels and its `@anim` names a flipbook. A cell is drawn at its texture
-size times the HUD scale, so a mod that ships a larger texture under the same
+texture pixels and its `@anim` names a flipbook, which stands while the match is
+paused (in the original games). In Armada I and II content a cell is drawn at its texture
+size times the HUD scale; Armada II also cuts it out: a pixel under half alpha is
+left out, every other is solid. In Fleet Operations 3.x, 4 and Roots a cell is drawn
+one texel to a pixel of the window at every window size, with soft alpha. In all
+of them a mod that ships a larger texture under the same
 sprite names gets a larger cursor. In Fleet Operations 3.x, 4 and Roots and in
 content made for STA64, a race variant `<cursor>_<race name>`
 (case-insensitive) is used where the table has it; Armada I and Armada II

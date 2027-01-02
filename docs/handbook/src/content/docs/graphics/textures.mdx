@@ -85,6 +85,9 @@ depends on the profile:
 | DXT1, DXT3, DXT5 | the file's levels; missing ones are made when the game loads | the file's levels only: with one level, fine detail flickers far away |
 | uncompressed | the file's levels; missing ones are made | all made from the largest |
 
+The same holds for a DDS page of an interface table in Fleet Operations and Roots: a
+picture shown smaller than it is drawn from the smaller levels.
+
 A DXT1 texture with clear texels keeps them in the levels made for it: a texel
 there is clear where more than half of what it covers is. Sides that are a
 multiple of four are safest. With others a level inside the file can come to
@@ -170,7 +173,7 @@ decoded by Bevy, not by STA64's own readers.
 ### Variants
 
 - `<name>_b`: the engine's assimilation variant of a texture, for a ship that is
-  assimilated. STA64 has no assimilated look in a match yet, so only the model
-  viewer shows it. If it is missing, the base texture is used.
+  assimilated ([the assimilated look](../models/#the-assimilated-look)). If it is
+  missing, the base texture is used.
 - Faction suffixes and map suffixes (specular, emissive) put the variant word
   **last**: `ship_specular_b`. See [Hull customisation](../hulls/).

@@ -61,9 +61,8 @@
 //! - **Look.** Each piece is drawn with the `StandardMaterial` of the part it was cut from (its texture and team colour),
 //!   lit by the scene. INTERIM: the original draws chunks with the hull materials, lit on the CPU; STA64's hull look is not
 //!   applied to them (its shader reads more of the mesh than the pieces carry). No smoke from the pieces (INTERIM: the
-//!   original's, at its highest detail level, waits for a detail mapping). The pieces are cut from what is drawn: Roots
-//!   cuts a model's `borg` node of a Borg player's units only (read from the executable, static), and STA64 draws that
-//!   node on no unit yet.
+//!   original's, at its highest detail level, waits for a detail mapping). The pieces are cut from what is drawn, so those
+//!   of an assimilated craft keep its look, as in Roots (read from the executable, static).
 //! - **Other models.** A construction effect taken away, a cocoon and a replacement weapon's `replacementFractionSOD`
 //!   break up the same way ([`Shatter`]).
 //!

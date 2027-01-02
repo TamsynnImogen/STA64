@@ -3,6 +3,6 @@ what = "`@anim`: plays an animation on the sprite"
 code = ["crates/sta64_render/src/render/sprites.rs", "crates/sta64_ui/src/ui/cursor.rs", "crates/sta64_render/src/render/gui_sprites.rs", "crates/sta64_render/src/render/overlays/rank.rs"]
 
 [support]
-status = "partial"
-note = "Played in the world, on shots, on cursors, on the layers of the Armada I bridge, on buttons, panel pictures and the rank marks over ships. On buttons, panel pictures and rank marks a step is the animation's length over its keys in game time, in one phase for all (measured in Armada II and Roots on buttons and a panel picture; rank marks and Armada I not seen). Not played: colour and visibility animations on interface pictures, and animations on the objectives panel, the bridge frame and the other marks over units (todo). The cursor's clock runs on in a pause (todo)."
+status = "yes"
+note = "Played in the world, on shots, on cursors, on the layers of the Armada I bridge, on buttons, panel pictures and the rank marks over ships. On buttons, panel pictures and rank marks a step is the animation's length over its keys in game time, in one phase for all (measured in Armada II and Roots on buttons and a panel picture; rank marks and Armada I not seen). A cursor plays on the clock of every sprite, which a pause holds; the menus have no such clock. Not played: colour and visibility animations on interface pictures, and animations on the objectives panel, the bridge frame and the other marks over units: an accepted difference (docs/DIFFERENCES.md), no installed file has one."
 verified = { A1 = "exe", A2 = "bench", FO3 = "exe", FO4 = "exe", Roots = "bench" }

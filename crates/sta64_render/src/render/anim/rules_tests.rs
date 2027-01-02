@@ -2,7 +2,7 @@
 
 use sta_content::Profile::{self, *};
 
-use super::rules::{Cue, Dock, Play, YardAsks, at_creation, dock, moves_whole_models, play, yard_asks};
+use super::rules::{Cue, Dock, Play, YardAsks, at_creation, dock, moves_whole_models, of_effects, play, yard_asks};
 
 const ARMADA_TWO: [Profile; 4] = [Fo4, FleetOps4, Fo3, Sta2Classic];
 
@@ -26,6 +26,7 @@ fn every_cue_plays_as_its_game_has_it() {
         assert_eq!(row(cue), all(Play::Back), "{cue:?}");
     }
     assert_eq!(row(FreighterDocks), all(Play::Loop));
+    assert_eq!((row(WormholesOpen), row(WormholesClose)), (all(Play::Loop), all(Play::Forward)));
     assert_eq!(row(Ghost), all(Play::Rest));
 }
 
@@ -34,6 +35,7 @@ fn only_the_native_profile_plays_tracks_one_by_one() {
     assert_eq!(games(moves_whole_models, false), [Native]);
     assert_eq!(games(|p| at_creation(p, "research", None).is_none(), true), [Native]);
     assert_eq!(games(|p| play(p, Cue::RigStarts), None), [Native]);
+    assert_eq!(games(of_effects, Some(Play::Loop)), [Fo4, FleetOps4, Fo3, Sta2Classic, Sta1Classic]);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! The movement of a whole model, as the original games have it: every cue sets one way of playing for all tracks of
-//! the model and starts its clock anew (`rules`). STA64's own profile, models that belong to no class and effects play
-//! their tracks one by one instead (the parent module).
+//! the model and starts its clock anew (`rules`). The model of an effect loops. STA64's own profile plays tracks one by
+//! one instead (the parent module).
 //!
 //! A unit's motion is kept by its id, not on its drawing, so it goes on while the unit is out of sight.
 
@@ -21,8 +21,8 @@ use crate::render::model_scene::NodeAnim;
 use crate::render::spin::Turn;
 use crate::sim_link::{ContentRes, SimEntity, SimLink, SimMsg};
 
-/// How all tracks of a model play, and since when on the game's clock. On the root of a map object or a picture of a
-/// class; a unit's is in [`ModelMotions`].
+/// How all tracks of a model play, and since when on the game's clock. On the root of a map object, a picture of a
+/// class or an effect; a unit's is in [`ModelMotions`].
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct Motion {
     play: Play,
@@ -71,6 +71,7 @@ pub(super) struct UnitMotion {
     at_work: bool,
     docked: bool,
     building: bool,
+    wormholes: bool,
 }
 
 /// What a unit does at this moment.
@@ -82,6 +83,8 @@ pub(super) struct Doing {
     pub building: bool,
     /// A craft it built is leaving through its build output.
     pub launching: bool,
+    /// Its wormhole generator holds its wormholes open.
+    pub wormholes: bool,
 }
 
 impl UnitMotion {
@@ -100,6 +103,7 @@ impl UnitMotion {
             at_work: false,
             docked: false,
             building: false,
+            wormholes: false,
         })
     }
 
@@ -149,6 +153,10 @@ impl UnitMotion {
             );
         }
         self.docked = doing.docked;
+        if doing.wormholes != self.wormholes {
+            self.cue(if doing.wormholes { Cue::WormholesOpen } else { Cue::WormholesClose }, now);
+        }
+        self.wormholes = doing.wormholes;
         let cue = if doing.building { Cue::YardBuilds } else { Cue::YardDone };
         match self.yard {
             Some(YardAsks::AtEachBuild) if doing.building != self.building => self.cue(cue, now),
@@ -238,6 +246,7 @@ pub(super) fn follow_units(
     }
 
     let building: BTreeSet<EntityId> = link.production().iter().filter(|row| row.jobs.first().is_some_and(|job| job.started)).map(|row| row.builder).collect();
+    let generators: BTreeSet<EntityId> = view.a1_specials.transwarp_entries.iter().map(|&(generator, _)| generator).collect();
     for (&id, unit) in &mut motions.units {
         unit.follow(
             Doing {
@@ -245,6 +254,7 @@ pub(super) fn follow_units(
                 docked: unit.dock.is_some() && unit_docked(&link, id),
                 building: building.contains(&id),
                 launching: unit_launching(&link, id),
+                wormholes: generators.contains(&id),
             },
             seen_since,
         );
@@ -260,7 +270,7 @@ pub struct WithModel {
 /// Tracks the whole model does not move yet.
 type Fresh = (With<NodeAnim>, Without<EventAnim>, Without<WithModel>, Without<super::GateChecked>);
 
-/// Hands each new track of a unit, a map object or a picture of a class to the motion of its whole model.
+/// Hands each new track of a unit, a map object, a picture of a class or an effect to the motion of its whole model.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(super) fn adopt_tracks(
     mut commands: Commands,
@@ -277,10 +287,12 @@ pub(super) fn adopt_tracks(
         // The model of some units hangs on a pivot below the unit.
         let unit = std::iter::once(root).chain(parents.get(root).ok().map(ChildOf::parent)).find(|e| units.contains(*e));
         if unit.is_none() {
-            let Ok(picture) = pictures.get(root) else { return };
-            if let Some(motion) = picture.motion(profile, clock.game_time()) {
-                commands.entity(root).try_insert_if_new(motion);
-            }
+            let motion = match pictures.get(root) {
+                Ok(picture) => picture.motion(profile, clock.game_time()),
+                Err(_) => rules::of_effects(profile).map(|play| Motion { play, since: None }),
+            };
+            let Some(motion) = motion else { return };
+            commands.entity(root).try_insert_if_new(motion);
         }
         // The model may go in the same frame.
         let mut track = commands.entity(track);

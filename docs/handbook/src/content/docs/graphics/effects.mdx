@@ -263,7 +263,8 @@ hit starts at its first cell when the shot lands; in Armada I and Armada II all
 hits show the same cell of one running animation.
 
 A hit model that is missing or cannot be drawn gives the default hit, and a part
-whose texture is missing is left out. The log names each such model and texture
+whose texture is missing is drawn plain in its colour (in your own STA64 mod it is
+left out). A special weapon's bubble and the model for lost shields do the same. The log names each such model and texture
 once (`shield hits: …`).
 
 ### Shields down and shield size
@@ -635,6 +636,7 @@ original games' profiles (read from the executables, static):
 | A shipyard or starbase with `buildAnimation = 1` | back when a build starts, forward when one ends; it stands on its first key until then | back while it builds, forward while it is idle |
 | A craft docks at a shipyard for repairs / leaves | forward / back | the same, unless `repairAnimation = 0` |
 | A freighter docks at a station / leaves | loops / forward and hold (mining stations) | loops / rests on the first key (mining and trading stations, starbases) |
+| A wormhole generator opens / closes its wormholes | loops / forward and hold | the same |
 | The model is still being built | holds the last key | the same |
 | A placement ghost | rests | the same |
 
@@ -648,10 +650,9 @@ parts should rest open so that its last key is the open pose.
 
 The rocks of an asteroid field always loop. Planets, moons and nebulae follow their own `animation`
 key; turning that the game does itself, such as a planet's `Rotation`, goes on all the same.
-A wormhole generator does not move its craft's model yet.
 
-A model that is no unit (an effect, a shot, the model viewer) and everything in STA64's own
-profile plays its tracks one by one: a repeating track loops, one that ends away from where it
+A model that is no unit (an effect, a shot) loops all its tracks in the original games; an explosion
+plays them once and holds the last key. STA64's own profile and the model viewer play tracks one by one: a repeating track loops, one that ends away from where it
 starts plays forward and back on its event.
 
 ### Shot and object lights
