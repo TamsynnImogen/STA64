@@ -12,9 +12,9 @@
 //!   biomatter); a write is a sim edit. `crew` and `officers` start at 0 and hold what a script
 //!   writes (nothing mines them);
 //! - cargo ships: `cargoAmount` and `cargoName` (the goods' description key, "" for a resource or
-//!   with an empty hold), `currentCargo` (the resource held, as a `Container.Type` number; `Crew`,
-//!   0, with goods or an empty hold), `full`, `maxCargo`, `nextCargo` (the resource its route
-//!   loads or ships, 0 with none), `startStation` and `destinationStation` (the stations of its
+//!   with an empty hold), `currentCargo` (the resource held, as a `Container.Type` number; 6, one
+//!   past the last of them, with goods, and `Crew`, 0, with an empty hold), `full`, `maxCargo`,
+//!   `nextCargo` (the resource its route loads or ships, 6 with goods or no route), `startStation` and `destinationStation` (the stations of its
 //!   route, nil with none) and `trading` (on a goods route);
 //! - planets: `colonyShip` (the ship colonizing it), `maxPopulation` (its level's cap),
 //!   `population` (a write is `SetPlanetCivPop`'s edit), `populationLevel` (its class level, a
@@ -41,6 +41,10 @@ use super::{Ctx, Shared};
 fn num(x: Fixed) -> f64 {
     f64::from(x.to_f32())
 }
+
+/// What the engine's cargo ships carry or load in place of a resource number when it is goods: the
+/// number of resources (read from the executable, static).
+const GOODS: i64 = 6;
 
 /// The loader's resource number (`Container.Type`) of a traded resource.
 fn native(r: TradeResource) -> i64 {
@@ -149,7 +153,7 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
         Ok(Value::String(lua.create_string(key)?))
     });
     getter(f, "currentCargo", ship, |_, _, c, id, _| {
-        Ok(Value::Integer(cargo(c, id).and_then(|r| r.hold).and_then(|h| h.resource).map_or(0, native)))
+        Ok(Value::Integer(cargo(c, id).and_then(|r| r.hold).map_or(0, |h| h.resource.map_or(GOODS, native))))
     });
     getter(f, "full", ship, |_, _, c, id, _| {
         let max = c.alive(id).and_then(|u| c.def(u)).and_then(|d| d.trade_cargo_capacity).unwrap_or(Fixed::ZERO);
@@ -158,7 +162,7 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
     getter(f, "maxCargo", ship, |_, _, c, id, _| {
         Ok(Value::Number(c.alive(id).and_then(|u| c.def(u)).and_then(|d| d.trade_cargo_capacity).map_or(0.0, num)))
     });
-    getter(f, "nextCargo", ship, |_, _, c, id, _| Ok(Value::Integer(cargo(c, id).and_then(|r| r.next).map_or(0, native))));
+    getter(f, "nextCargo", ship, |_, _, c, id, _| Ok(Value::Integer(cargo(c, id).and_then(|r| r.next).map_or(GOODS, native))));
     getter(f, "startStation", ship, |lua, e, c, id, _| entity_or_nil(lua, e, c, cargo(c, id).and_then(|r| r.start)));
     getter(f, "destinationStation", ship, |lua, e, c, id, _| entity_or_nil(lua, e, c, cargo(c, id).and_then(|r| r.goal)));
     getter(f, "trading", ship, |_, _, c, id, _| Ok(Value::Boolean(cargo(c, id).is_some_and(|r| r.trading))));

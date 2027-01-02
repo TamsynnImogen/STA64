@@ -166,13 +166,10 @@ fn a_resource_node_reads_its_flag_its_miner_and_its_orbital_station() {
 }
 
 #[test]
-fn a_planet_reads_the_race_it_last_lived_under_and_its_shield_flag() {
-    let mut s = scene(PlayerId(0));
-    let [_, _, globe, ..] = s.ids;
+fn a_planet_reads_the_race_it_last_lived_under_and_no_shields() {
+    let s = scene(PlayerId(0));
     let read: (String, bool) = s.rt.eval("local g = U('w_globe'); return g.oldRace.name, g.hasShields").unwrap();
     assert_eq!(read, ("eta".into(), false), "not its new holder's yet");
-    assert!(s.rt.eval::<bool>("local g = U('w_globe'); g.hasShields = true; return g.hasShields").unwrap(), "the raw flag reads back");
-    assert_eq!(edits(&mut s.rt), [CommandKind::Edit(Edit::ScriptObject(globe, ScriptObjectWrite::PlanetShields(true)))]);
     let neutral = scene(sta_sim::world::NEUTRAL);
     let none: bool = neutral.rt.eval("return U('w_globe').oldRace == nil").unwrap();
     assert!(none, "a planet no one holds has had no race");

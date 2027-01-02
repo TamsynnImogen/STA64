@@ -1,6 +1,6 @@
 //! Engine fields the Roots loader's names write and read back that no other state of STA64 holds
 //! (`resources.crew` and `.officers` of a node, the colonist counters of a colony ship without an
-//! order, `Planet.hasShields`, the hold of a storm no weapon made), with the two things a script
+//! order, the hold of a storm no weapon made), with the two things a script
 //! reads that a match must keep for them: the key of the goods each freighter took aboard and the
 //! default rally point each yard took. All follow the loader's source and the engine fields it
 //! reaches (read from the loader source and the executable, static).
@@ -20,8 +20,6 @@ use crate::Sim;
 
 /// The largest value kept for a script's write (STA64's bound).
 const LIMIT: i32 = 1_000_000_000;
-/// The class label of the engine's planets.
-const PLANET_CLASS: &str = "planet";
 /// The class label of the engine's colony ships.
 const COLONY_CLASS: &str = "colony";
 
@@ -32,8 +30,6 @@ pub(crate) struct ScriptFields {
     staff: BTreeMap<EntityId, [Fixed; 2]>,
     /// `colonists`, `initialColonists` and `initialPopulation` of a colony ship without an order.
     colony: BTreeMap<EntityId, [Fixed; 3]>,
-    /// Planets whose shield flag a script set; `true` once the planet had people since.
-    shields: BTreeMap<EntityId, bool>,
     /// The steps a storm no weapon made holds, in place of its class's.
     pub(crate) storm_holds: BTreeMap<EntityId, u64>,
 }
@@ -46,7 +42,6 @@ pub(crate) type Rec = (ScriptFields, Vec<(EntityId, String)>, Vec<(EntityId, Pla
 pub struct ScriptFieldsView {
     pub staff: Vec<(EntityId, [Fixed; 2])>,
     pub colony: Vec<(EntityId, [Fixed; 3])>,
-    pub shields: Vec<EntityId>,
     /// The key of the goods in each freighter's hold.
     pub goods: Vec<(EntityId, String)>,
 }
@@ -66,10 +61,6 @@ impl ScriptFieldsView {
         find(&self.colony, id).copied()
     }
 
-    pub fn shields(&self, id: EntityId) -> bool {
-        self.shields.binary_search(&id).is_ok()
-    }
-
     pub fn goods(&self, id: EntityId) -> Option<&str> {
         find(&self.goods, id).map(String::as_str)
     }
@@ -85,18 +76,17 @@ pub(crate) fn keeps_goods_keys(profile: Profile) -> bool {
 
 impl ScriptFields {
     pub(crate) fn is_empty(&self) -> bool {
-        self.staff.is_empty() && self.colony.is_empty() && self.shields.is_empty() && self.storm_holds.is_empty()
+        self.staff.is_empty() && self.colony.is_empty() && self.storm_holds.is_empty()
     }
 
     pub(crate) fn forget(&mut self, id: EntityId) {
         self.staff.remove(&id);
         self.colony.remove(&id);
-        self.shields.remove(&id);
         self.storm_holds.remove(&id);
     }
 
     fn ids(&self) -> impl Iterator<Item = EntityId> + '_ {
-        self.staff.keys().chain(self.colony.keys()).chain(self.shields.keys()).chain(self.storm_holds.keys()).copied()
+        self.staff.keys().chain(self.colony.keys()).chain(self.storm_holds.keys()).copied()
     }
 
     fn hash_into(&self, h: &mut Fnv) {
@@ -109,11 +99,6 @@ impl ScriptFields {
         for (id, v) in &self.colony {
             h.u64(u64::from(id.0));
             v.iter().for_each(|x| h.u64(x.to_bits() as u64));
-        }
-        h.u64(self.shields.len() as u64);
-        for (id, had) in &self.shields {
-            h.u64(u64::from(id.0));
-            h.u64(u64::from(*had));
         }
         h.u64(self.storm_holds.len() as u64);
         for (id, hold) in &self.storm_holds {
@@ -130,20 +115,13 @@ impl Sim {
         self.content.as_deref()?.unit(u.def)
     }
 
-    /// `ScriptObjectWrite::NodeStaff` and `PlanetShields`.
+    /// `ScriptObjectWrite::NodeStaff`.
     pub(crate) fn edit_script_field(&mut self, id: EntityId, write: &ScriptObjectWrite) -> bool {
         let Some(def) = self.field_unit(id) else { return false };
         match *write {
             ScriptObjectWrite::NodeStaff { officers, amount } if EntityKind::mineable_def(def) => {
                 let row = self.script_fields.staff.entry(id).or_default();
                 row[usize::from(officers)] = amount.max(Fixed::ZERO).min(Fixed::from_int(LIMIT));
-            }
-            ScriptObjectWrite::PlanetShields(on) if def.class.0.eq_ignore_ascii_case(PLANET_CLASS) => {
-                if on {
-                    self.script_fields.shields.insert(id, self.planet_peopled(id));
-                } else {
-                    self.script_fields.shields.remove(&id);
-                }
             }
             _ => return false,
         }
@@ -168,14 +146,9 @@ impl Sim {
         true
     }
 
-    fn planet_peopled(&self, id: EntityId) -> bool {
-        self.colonies.row(id).is_some_and(|r| r.population > Fixed::ZERO)
-    }
-
-    /// At the end of each update: rows of units that are dying or gone go with them, an order takes
-    /// over a ship's counters, and a planet that loses its last people loses its shield flag (the
-    /// engine clears it as it sets the population to nothing). Yards that have no rally point kept
-    /// for their owner take one.
+    /// At the end of each update: rows of units that are dying or gone go with them and an order
+    /// takes over a ship's counters. Yards and trading stations that have no rally point kept for
+    /// their owner take one.
     pub(crate) fn settle_script_fields(&mut self) {
         if !self.script_fields.is_empty() {
             let units = &self.units;
@@ -183,14 +156,6 @@ impl Sim {
             gone.into_iter().for_each(|id| self.script_fields.forget(id));
             let ordered: Vec<EntityId> = self.colonies.ship_views().iter().map(|r| r.id).collect();
             self.script_fields.colony.retain(|id, _| !ordered.contains(id));
-            let planets: Vec<(EntityId, bool)> = self.script_fields.shields.iter().map(|(&id, &had)| (id, had)).collect();
-            for (id, had) in planets {
-                if self.planet_peopled(id) {
-                    self.script_fields.shields.insert(id, true);
-                } else if had {
-                    self.script_fields.shields.remove(&id);
-                }
-            }
         }
         if let Some(db) = self.content.clone() {
             self.economy.retain_hauled(&self.units);
@@ -202,7 +167,6 @@ impl Sim {
         ScriptFieldsView {
             staff: self.script_fields.staff.iter().map(|(&id, &v)| (id, v)).collect(),
             colony: self.script_fields.colony.iter().map(|(&id, &v)| (id, v)).collect(),
-            shields: self.script_fields.shields.keys().copied().collect(),
             goods: self.economy.hauled_rows(),
         }
     }

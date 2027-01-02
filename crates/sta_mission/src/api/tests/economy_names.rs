@@ -84,7 +84,6 @@ fn scene() -> Scene {
         initial_population: Fixed::from_f64(1000.5),
     }];
     view.mission_objects.script.goods = vec![(hauler, "q_silk".into())];
-    view.mission_objects.script.goods = vec![(hauler, "q_silk".into())];
     for u in view.units.iter_mut().filter(|u| u.id == skiff) {
         u.energy = Some([n(30), n(80)]);
     }
@@ -143,10 +142,10 @@ fn a_cargo_ship_reads_its_route_and_goods() {
     let [_, _, bazaar, _, _, skiff] = s.ids;
     let hold: (f64, String, i64, bool, f64) =
         s.rt.eval("local h = U('q_hauler'); return h.cargoAmount, h.cargoName, h.currentCargo, h.full, h.maxCargo").unwrap();
-    assert_eq!(hold, (500.0, "q_silk".into(), 0, true, 500.0), "the goods the hold was filled with");
+    assert_eq!(hold, (500.0, "q_silk".into(), 6, true, 500.0), "the goods the hold was filled with");
     let route: (i64, u32, u32, bool) =
         s.rt.eval("local h = U('q_hauler'); return h.nextCargo, h.startStation.id, h.destinationStation.id, h.trading").unwrap();
-    assert_eq!(route, (0, bazaar.0, skiff.0, true));
+    assert_eq!(route, (6, bazaar.0, skiff.0, true));
     assert!(s.rt.unsupported().is_empty(), "{:?}", s.rt.unsupported());
 }
 

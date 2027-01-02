@@ -220,17 +220,9 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
             None => Ok(Value::Nil),
         }
     });
-    // The raw flag: a planet-shield build item would set it (STA64 models none), a script may.
-    getter(f, "hasShields", planets, |_, _, c, id, _| {
-        let view = f64::from(u8::from(c.view.mission_objects.script.shields(id)));
-        Ok(Value::Boolean(held(c, id, "Planet.hasShields").unwrap_or(view) != 0.0))
-    });
-    setter(f, "hasShields", |c, id| label_of(c, id).as_deref() == Some("planet"), |c, id, v| {
-        let on = !matches!(v, Value::Nil | Value::Boolean(false));
-        hold(c, id, "Planet.hasShields", f64::from(u8::from(on)));
-        c.edit(Edit::ScriptObject(id, ScriptObjectWrite::PlanetShields(on)));
-        Ok(())
-    });
+    // Read only in the loader, and set only when a planet-shield build item finishes, which STA64
+    // does not model yet.
+    getter(f, "hasShields", planets, |_, _, _, _, _| Ok(Value::Boolean(false)));
 
     getter(f, "orbitalOmega", |c, id, _| is_orbital(c, id), |_, _, c, id, _| {
         let view = c.view.mission_objects.orbital(id).map_or(0.0, |r| num(r.bearing));

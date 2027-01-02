@@ -258,7 +258,7 @@ pub struct Production {
     ai_build_time: crate::ai_handicap::TimeRows,
     /// What producers keep of builds that are over, for mission scripts.
     memory: memory::Memory,
-    /// The default rally point each yard took, with the owner it took it under.
+    /// The default rally point each yard or trading station took, with the owner it took it under.
     kept_rallies: BTreeMap<EntityId, (PlayerId, Vec3)>,
 }
 
@@ -713,11 +713,11 @@ impl Production {
 
     /// What a yard's default rally point would be taken as now.
     fn fresh_rally(db: &ContentDb, yard: &Entity, bounds: Option<(Vec3, Vec3)>) -> Option<Vec3> {
-        db.unit(yard.def).filter(|def| !def.always_recompute_rally && matches!(def.class.0.as_str(), "shipyard" | "buildyard" | "starbase"))?;
+        db.unit(yard.def).filter(|def| !def.always_recompute_rally)?;
         Self::unset_rally(db, yard, bounds)
     }
 
-    /// Every finished yard without a kept rally point of its owner's takes one.
+    /// Every finished yard or trading station without a kept rally point of its owner's takes one.
     pub(crate) fn keep_rallies(&mut self, db: &ContentDb, units: &Entities, bounds: Option<(Vec3, Vec3)>) {
         self.kept_rallies.retain(|id, _| units.contains(*id));
         for yard in units.iter().filter(|u| u.kind == EntityKind::Station) {
@@ -773,7 +773,7 @@ impl Production {
         &self, db: &ContentDb, units: &Entities, station: &Entity,
         berth_heading: (Fixed, Fixed), bounds: Option<(Vec3, Vec3)>,
     ) -> Option<Vec3> {
-        self.rallies.destination(station.id, station.owner, units).or_else(|| {
+        self.rallies.destination(station.id, station.owner, units).or_else(|| self.kept_rally(db, station)).or_else(|| {
             let heading = DefaultRallyRules::of(db.profile()).loaded_cargo_ship.then_some(berth_heading)?;
             launch::default_rally(db.unit(station.def)?, station.pos, heading, bounds)
         })
@@ -1289,7 +1289,7 @@ impl Production {
                                         .or_else(|| launch::default_rally(b, pos, out.heading, bounds))
                                 })
                             }).map(|p| clamp_combat_y(combat_band, p));
-let exit = out.exit.map(|p| clamp_combat_y(combat_band, p));
+                            let exit = out.exit.map(|p| clamp_combat_y(combat_band, p));
                             if let Some(exit) = exit.filter(|_| portal.is_some()) {
                                 unit.target = Some(exit);
                                 follow = rally.filter(|&rally| rally != exit);

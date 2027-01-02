@@ -343,13 +343,11 @@ pub enum SlotKind {
 impl SlotKind {
     /// The kind of a seat run by `control`. A human seat on this or another peer is human; a
     /// computer seat takes its level from the AI it names. A seat nobody plays in the lobby
-    /// ([`Control::Idle`]) is the one a mission's own AI runs: it reads as a normal computer
-    /// seat, the value the engine writes for a computer seat both in its default game setup and
-    /// in the AI takeover (read from the executable, static); a scripted mission's own computer
-    /// teams are the medium level too, from their start locations (`ai-mission`, read from the
-    /// executable, static; the same level `sta_sim::ai_handicap` gives their build times). The loader's internal slot enum, which its
-    /// `isAI` setter writes, is one lower than these numbers for the computer levels; its public
-    /// `SlotType` constants match them.
+    /// ([`Control::Idle`]) is the one a mission's own AI runs: it reads as a normal computer seat,
+    /// the value the engine writes for a computer seat both in its default game setup and in the AI
+    /// takeover (read from the executable, static), where its start location fixes no level.
+    /// The loader's internal slot enum, which its `isAI` setter writes, is one lower than these
+    /// numbers for the computer levels; its public `SlotType` constants match them.
     ///
     /// [`Control::Idle`]: sta_sim::setup::Control::Idle
     pub fn of(control: &sta_sim::setup::Control) -> SlotKind {
@@ -374,9 +372,20 @@ impl SlotKind {
     }
 }
 
-/// Every seat's lobby kind in `setup`, for [`MissionConfig::slot_kinds`].
+/// Every seat's kind in `setup`: the level its start location on the map fixes, which the engine
+/// writes over the lobby's (read from the executable, static), else the lobby's. A person's seat
+/// stays one. For [`MissionConfig::slot_kinds`].
 pub fn slot_kinds(setup: &sta_sim::setup::GameSetup) -> Vec<(PlayerId, SlotKind)> {
-    setup.players.iter().map(|p| (p.id, SlotKind::of(&p.control))).collect()
+    use sta_content::AiDifficulty;
+    setup.players.iter().map(|p| {
+        let fixed = setup.map.start_levels.iter().find(|(slot, _)| *slot == p.id.0).map(|(_, level)| match level {
+            AiDifficulty::Easy => SlotKind::AiEasy,
+            AiDifficulty::Medium => SlotKind::AiNormal,
+            AiDifficulty::Hard => SlotKind::AiHard,
+        });
+        let lobby = SlotKind::of(&p.control);
+        (p.id, if lobby == SlotKind::Human { lobby } else { fixed.unwrap_or(lobby) })
+    }).collect()
 }
 
 /// An objective's progress.

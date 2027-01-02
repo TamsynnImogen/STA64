@@ -1645,6 +1645,22 @@ fn an_order_the_sim_could_not_serve_is_sent_again() {
     assert!(ai.rig_jobs.is_empty());
 }
 
+/// A job a mission script took out of a yard's queue is no longer counted as under way.
+#[test]
+fn a_job_a_script_took_out_of_the_queue_is_not_under_way() {
+    let s = setup(1, sta_content::fake::db());
+    let mut ai = SkirmishController::new(SkirmishConfig::from_setup(&s, P0).unwrap());
+    let yard = EntityId(7);
+    let [ship, other] = ["fx_cruiser", "fx_miner"].map(|odf| s.content.key(odf).unwrap());
+    ai.queued.insert(yard, vec![(1, ship), (2, other), (3, ship)]);
+    ai.absorb(1, &[SimEvent::ScriptDequeued { builder: EntityId(8), what: ship }]);
+    assert_eq!(ai.queued[&yard].len(), 3, "another yard's");
+    ai.absorb(2, &[SimEvent::ScriptDequeued { builder: yard, what: ship }]);
+    assert_eq!(ai.queued[&yard], [(1, ship), (2, other)], "the later of two alike goes");
+    ai.absorb(3, &[SimEvent::ScriptDequeued { builder: yard, what: other }, SimEvent::ScriptDequeued { builder: yard, what: other }]);
+    assert_eq!(ai.queued[&yard], [(1, ship)], "one it did not order changes nothing");
+}
+
 /// A builder on a long way keeps its job; one that stands without having begun is free after a while.
 #[test]
 fn a_builder_on_its_way_keeps_its_job() {

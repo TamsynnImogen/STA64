@@ -220,7 +220,8 @@ fn remove_takes_an_item_whose_class_refuses_the_players_cancel() {
     }
 }
 
-/// The same item by a script's push and by the player's order, where queueing charges.
+/// The same item by a script's push and by the player's order, where queueing charges: the push is
+/// free, its cap is the list's own, and a clear gives back the cost of every waiting entry, once.
 #[test]
 fn a_script_push_asks_only_the_cap_and_charges_nothing() {
     let (mut sim, yard, _) = game();
@@ -243,13 +244,21 @@ fn a_script_push_asks_only_the_cap_and_charges_nothing() {
     assert!(!order(&mut sim, liner), "the player cannot pay for it");
     assert!(!order(&mut sim, hauler), "nor order what the yard does not list");
     let push = |k| Edit::BuildQueue(yard, BuildQueueEdit::Push(k));
-    step(&mut sim, vec![push(liner), push(hauler), push(boat), push(boat)]);
-    assert_eq!(row(&sim, yard).unwrap().queue, [liner, hauler, boat], "the fourth meets the cap");
-    assert_eq!(row(&sim, yard).unwrap().building, None, "the head waits until it can be paid for");
+    let pushed = [vec![liner, hauler, liner], vec![boat; 7]].concat();
+    step(&mut sim, pushed.iter().chain([&boat]).map(|&k| push(k)).collect());
+    assert_eq!(row(&sim, yard).unwrap().queue, pushed, "the eleventh meets the cap, not the class's fourth");
+    step(&mut sim, vec![]);
+    assert!(row(&sim, yard).unwrap().building.is_some(), "the head starts without paying");
     assert_eq!(stock(&sim), Fixed::from_int(100), "nothing charged");
+    step(&mut sim, vec![Edit::BuildQueue(yard, BuildQueueEdit::Pop)]);
+    assert_eq!(stock(&sim), Fixed::from_int(100), "a pop gives nothing back");
     step(&mut sim, vec![Edit::BuildQueue(yard, BuildQueueEdit::Clear)]);
+    assert_eq!(row(&sim, yard).unwrap().queue, [liner], "the build in progress goes on");
+    assert_eq!(stock(&sim), Fixed::from_int(1170), "a liner and seven boats");
+    step(&mut sim, vec![Edit::BuildQueue(yard, BuildQueueEdit::Clear)]);
+    assert_eq!(stock(&sim), Fixed::from_int(1170), "nothing twice");
     assert!(order(&mut sim, boat) && order(&mut sim, boat));
-    assert_eq!(stock(&sim), Fixed::from_int(80), "the player's two orders pay as they are queued");
+    assert_eq!(stock(&sim), Fixed::from_int(1150), "the player's two orders pay as they are queued");
 }
 
 /// A producer's last unit and the time a stopped build had left: kept by the simulation, so also
@@ -360,6 +369,25 @@ fn a_yard_that_moves_keeps_the_default_rally_point_it_took() {
     assert_eq!(row(&back, yard).unwrap().default_rally, taken);
 }
 
+/// So does a trading station, whose loaded cargo ships go there.
+#[test]
+fn a_trading_station_keeps_its_default_rally_point() {
+    let (mut sim, ..) = game();
+    let mut def = content().units().find(|u| u.odf == "q_market").unwrap().clone();
+    def.radius = Fixed::from_int(100);
+    sim.content = Some(Arc::new(ContentDb::builder().profile(Profile::Fo4).unit(def).build().unwrap()));
+    let market = spawn(&mut sim, "q_market");
+    sim.step(&[]);
+    let taken = row(&sim, market).unwrap().default_rally;
+    assert!(taken.is_some());
+    sim.units.get_mut(market).unwrap().pos = Vec3::from_f32([900.0, 0.0, 0.0]);
+    sim.step(&[]);
+    assert_eq!(row(&sim, market).unwrap().default_rally, taken);
+    let station = sim.units.get(market).unwrap();
+    let sent = sim.production.trade_rally(sim.content.as_deref().unwrap(), &sim.units, station, station.heading, sim.bounds);
+    assert_eq!(sent, taken, "where its ships are sent");
+}
+
 #[test]
 fn a_scripts_pop_and_clear_tell_which_jobs_left_the_queue() {
     let (mut sim, yard, boat) = game();
@@ -369,5 +397,7 @@ fn a_scripts_pop_and_clear_tell_which_jobs_left_the_queue() {
         events.into_iter().filter_map(|e| match e { SimEvent::ScriptDequeued { builder, what } if builder == yard => Some(what), _ => None }).collect()
     };
     assert_eq!(gone(step(&mut sim, vec![Edit::BuildQueue(yard, BuildQueueEdit::Pop)])), [skiff]);
+    let before = stock(&sim);
     assert_eq!(gone(step(&mut sim, vec![Edit::BuildQueue(yard, BuildQueueEdit::Clear)])), [boat]);
+    assert_eq!(stock(&sim), before, "what waits has not paid where a build pays as it starts");
 }

@@ -177,7 +177,7 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 126 appends `Edit::Spin`, tag 83, the three turn rates a mission script gives a craft.
 /// 127 appends `Order::Follow`, tag 41, a mission script's go command toward an object, and the match
 /// option `GameOptions::all_nodes_seen`.
-/// 128 appends `ScriptObjectWrite::NodeStaff` and `PlanetShields`.
+/// 128 appends `ScriptObjectWrite::NodeStaff`, a mission script's write of a resource node's crew or officers.
 pub const PROTOCOL_VERSION: u16 = 128;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
