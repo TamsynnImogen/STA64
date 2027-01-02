@@ -96,8 +96,8 @@ impl CardGame {
 
     /// Where campaign `i` of `n` takes the pointer: its card. Roots has no card for a campaign
     /// past the fourth; those share the centre panel between the cards, so that a catalogue
-    /// with more campaigns can still reach them (STA64's choice; the installed game lists them
-    /// in a window STA64 does not have).
+    /// with more campaigns can still reach them (STA64's choice; an extension
+    /// library some mods bring lists them in a window STA64 does not have).
     pub(crate) fn spot(self, i: usize, n: usize) -> Rect {
         if self != CardGame::Roots || i < 4 {
             return self.card(i);
@@ -130,8 +130,9 @@ impl CardGame {
     ///   open, and draws nothing for the fifth until it is. Executable, static.
     /// - Armada II plays the movie of an open campaign and draws the gray picture of a locked
     ///   third or fourth one; it has no locked state for the first two. Executable, static.
-    /// - Roots keeps that screen of Armada II's (the same files at its own sizes). Read from
-    ///   data, not seen: the installed game puts a campaign list over it.
+    /// - Roots keeps that screen of Armada II's (the same files at its own sizes). The screen
+    ///   and its backdrop are seen on the bench; the card layer itself is read from data. An
+    ///   extension library some mods bring puts a campaign list window over it.
     pub(crate) fn picture(self, i: usize, open: bool) -> CardPicture {
         match self {
             CardGame::Armada1 if i < 4 || open => CardPicture::Movie(self.idle(i)),

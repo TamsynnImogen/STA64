@@ -1,8 +1,9 @@
 # PR #3046: Roots draws the campaign cards
 
 Evidence grade: rectangles and rules are Armada II's (read from the executable,
-static); the 1200x900 sizes are read from data; that the installed Roots game
-covers this screen with a campaign list window is seen on the bench.
+static); the 1200x900 sizes are read from data; that Roots
+shows this screen is seen on the bench (its card layer is not: the movies did
+not play there).
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
