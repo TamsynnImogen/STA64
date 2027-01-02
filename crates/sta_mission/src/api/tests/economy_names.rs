@@ -162,6 +162,8 @@ fn a_cargo_ship_with_a_resource_reads_its_number_and_no_goods_name() {
         next: Some(TradeResource::Metal),
         hold: Some(CargoHoldRow { amount: n(120), resource: Some(TradeResource::Metal), goods: None }),
     }];
+    // A ship that holds a resource keeps no goods name.
+    s.view.mission_objects.script.goods.clear();
     s.rt.think(&s.view, &[], &mut Vec::new());
     let read: (String, i64, bool, i64, bool, bool) = s.rt.eval(
         "local h = U('q_hauler'); return h.cargoName, h.currentCargo, h.full, h.nextCargo, h.startStation == nil, h.trading",

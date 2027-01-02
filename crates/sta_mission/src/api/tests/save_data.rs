@@ -45,5 +45,5 @@ fn a_write_that_would_fill_the_buffer_is_refused() {
 
 #[test]
 fn only_a_game_with_the_loader_has_the_save_objects() {
-    assert!(runtime(Profile::Sta2Classic).eval::<bool>("return Save == nil and Load == nil").unwrap());
+    assert!(runtime(Profile::Sta2Classic).eval::<bool>("return rawget(_G, 'Save') == nil and rawget(_G, 'Load') == nil").unwrap());
 }
