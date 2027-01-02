@@ -2641,7 +2641,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
             crate::A2Effect::TranswarpGate => "transwarp_gate",
             crate::A2Effect::TranswarpDrive { .. } => "transwarp_drive",
             crate::A2Effect::GalaxySeparate => "galaxy_separate",
-            crate::A2Effect::GalaxyIntegrate { .. } => "galaxy_integrate",
+            crate::A2Effect::Fuse { .. } => "fuse",
             crate::A2Effect::HoloGenerator => "holo_generator",
             crate::A2Effect::TractorBeam(_) => "tractor_beam",
             crate::A2Effect::Stock(_) => "stock",
@@ -2661,8 +2661,9 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
                 special.fixed("value", rate).fixed("attack_range", attack_range);
             }
             crate::A2Effect::TranswarpDrive { initial } => { special.fixed("initial", initial); }
-            crate::A2Effect::GalaxyIntegrate { initial, final_distance } => {
-                special.fixed("initial", initial).fixed("final", final_distance);
+            crate::A2Effect::Fuse { initial, final_distance, gather, saucer, metal } => {
+                special.fixed("initial", initial).fixed("final", final_distance)
+                    .int("gather", gather).flag("saucer", saucer).fixed("metal", metal);
             }
             crate::A2Effect::HoldingBeam { delay, interval, party } => {
                 special.int("delay", delay).int("interval", interval).fixed("party", party);
@@ -2697,8 +2698,9 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
             Some(crate::def::FederationWeaponDef::Gate { portal, drain }) => {
                 special.text("wormhole", portal).fixed("drain", *drain);
             }
-            Some(crate::def::FederationWeaponDef::Integrate { combined, parts }) => {
-                special.text("combined", combined).text("first", &parts[0]).text("second", &parts[1]);
+            Some(crate::def::FederationWeaponDef::Fuse { combined, rows }) => {
+                let rows = rows.iter().map(|row| format!("{}:{}:{}", row.class, row.min, row.max));
+                special.text("combined", combined).list("ships", rows);
             }
             Some(crate::def::FederationWeaponDef::OmegaTractor) => { special.flag("omega", true); }
             None => {}

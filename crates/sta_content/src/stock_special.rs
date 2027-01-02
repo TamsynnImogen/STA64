@@ -229,11 +229,6 @@ pub enum StockSpecial {
         model: ModelScale,
     },
     ShareTechnology,
-    CubeFusion {
-        count: usize,
-        metal: Fixed,
-        reach: Fixed,
-    },
     QuantumSingularity {
         min: Fixed,
         max: Fixed,
@@ -384,16 +379,6 @@ impl StockSpecial {
                 "flux_wave"
             }
             Self::ShareTechnology => "share_technology",
-            Self::CubeFusion {
-                count,
-                metal,
-                reach,
-            } => {
-                c.int("ships", count as u64)
-                    .fixed("metal", metal)
-                    .fixed("reach", reach);
-                "cube_fusion"
-            }
             Self::QuantumSingularity {
                 min,
                 max,
@@ -551,24 +536,6 @@ pub(crate) fn parse(
     if !a1 {
         match class {
             "techassim" => return Some((StockSpecial::ShareTechnology, 0)),
-            "fusingweapon"
-                if launcher.odf.str("fusedClass").is_some()
-                    && launcher.odf.str("multiReqClass0").is_some()
-                    && launcher.odf.raw("multiReqClass1").is_none() =>
-            {
-                let count = launcher
-                    .odf
-                    .i64("multiReqMin0")
-                    .filter(|n| (2..=32).contains(n))? as usize;
-                return Some((
-                    StockSpecial::CubeFusion {
-                        count,
-                        metal: launcher.fixed("fusingMetalCost"),
-                        reach: launcher.fixed("initialDistance"),
-                    },
-                    0,
-                ));
-            }
             "quantumeffect"
                 if launcher.odf.str("shipID").is_some()
                     && launcher.odf.str("wormholeID").is_some() =>

@@ -361,7 +361,7 @@ impl Sim {
             | A2Effect::TranswarpGate
             | A2Effect::TranswarpDrive { .. }
             | A2Effect::GalaxySeparate
-            | A2Effect::GalaxyIntegrate { .. }
+            | A2Effect::Fuse { .. }
             | A2Effect::HoloGenerator
             | A2Effect::TractorBeam(_) => return,
         };

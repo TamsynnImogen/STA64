@@ -355,6 +355,10 @@ impl Sim {
         {
             return Some(false);
         }
+        // The fusion pays for each of its ships.
+        if matches!(rule.effect, A2Effect::Fuse { .. }) {
+            return Some(target == Target::None && self.fuse_with_nearest(db, id, w));
+        }
         if let Some(accepted) = self.activate_federation(db, &caster, w, rule, slot, target) {
             if accepted {
                 if self.units.contains(id) {
@@ -611,7 +615,7 @@ impl Sim {
         self.specials.a2.channels.retain(|channel| channel.source != source || channel.slot != slot);
     }
 
-    fn charge_a2_special(&mut self, db: &ContentDb, caster: &Entity, def: &UnitDef, w: &WeaponDef, slot: u8, cooldown: Result<usize, usize>) {
+    pub(in crate::specials) fn charge_a2_special(&mut self, db: &ContentDb, caster: &Entity, def: &UnitDef, w: &WeaponDef, slot: u8, cooldown: Result<usize, usize>) {
         let id = caster.id;
         self.weapons.ammunition.spend(caster, def, w.ammunition_cost);
         self.specials.ensure_pool(id, def);

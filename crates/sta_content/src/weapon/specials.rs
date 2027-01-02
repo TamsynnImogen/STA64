@@ -96,6 +96,18 @@ pub(super) fn regeneration_rate(r: &mut Reader) -> Fixed {
     Fixed::from_f64(r.num("regenModifier").unwrap_or(10.0).max(0.0))
 }
 
+/// The `multiReqClass#` rows of a multi-ship weapon, read until the first number without a class, ten at most.
+/// `multiReqMin#` is 0 when absent and `multiReqMax#` the minimum (Armada II family; read from the executable, static).
+pub(super) fn multi_ship_rows(odf: &Odf) -> Vec<crate::def::MultiShipRow> {
+    let count = |key: String| odf.i64(&key).map(|n| usize::try_from(n.clamp(0, 32)).unwrap_or(0));
+    (0..10).map_while(|n| {
+        let class = stem(odf.str(&format!("multiReqClass{n}")).filter(|class| !class.trim().is_empty())?);
+        let min = count(format!("multiReqMin{n}")).unwrap_or(0);
+        let max = count(format!("multiReqMax{n}")).unwrap_or(min).max(min);
+        Some(crate::def::MultiShipRow { class, min, max })
+    }).collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn a2_special(
     launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option<&str>, a1: bool, profile: crate::Profile, file: &str,
@@ -111,16 +123,19 @@ pub(super) fn a2_special(
         ("wormholegen", _) if launch.str("wormholeID").is_some() => A2Effect::TranswarpGate,
         ("transwarpconduit", Some("transwarpdrive")) => A2Effect::TranswarpDrive { initial: Fixed::ZERO },
         ("separatingweapon", _) if !a1 => A2Effect::GalaxySeparate,
-        ("fusingweapon", _) if !a1 && l.flag("saucerFormation") == Some(true)
-            && launch.str("fusedClass").is_some()
-            && launch.str("multiReqClass0").is_some()
-            && launch.str("multiReqClass1").is_some()
-            && launch.i64("multiReqMin0") == Some(1)
-            && launch.i64("multiReqMin1") == Some(1)
-            && launch.raw("multiReqClass2").is_none() => A2Effect::GalaxyIntegrate {
-                initial: l.fixed("initialDistance").max(Fixed::ONE),
-                final_distance: l.fixed("finalDistance").max(Fixed::ONE),
-            },
+        // The defaults are the class's own (read from the executable, static).
+        ("fusingweapon", _) if !a1 && launch.str("fusedClass").is_some()
+            && multi_ship_rows(launch).iter().any(|row| row.min > 0) =>
+        {
+            let mut number = |key, default: f64| l.num(key).unwrap_or(default).clamp(0.0, 1_000_000.0);
+            A2Effect::Fuse {
+                initial: Fixed::from_f64(number("initialDistance", 1.0)),
+                final_distance: Fixed::from_f64(number("finalDistance", 0.0)),
+                gather: sta_core::seconds_to_ticks(number("disbandTime", 45.0)),
+                metal: Fixed::from_f64(number("fusingMetalCost", 0.0)),
+                saucer: l.flag("saucerFormation") == Some(true),
+            }
+        }
         ("hologen_weapon", Some("hologenerator")) if !a1 => A2Effect::HoloGenerator,
         ("toggleweapon", Some("tractor_bm")) => A2Effect::TractorBeam(Fixed::ZERO),
         ("selfdestruct", _) => {
@@ -288,7 +303,7 @@ pub(super) fn a2_special(
                 Fixed::from_f64(o.num("targetRange").unwrap_or(TRACTOR_TOW_DISTANCE).max(1.0))),
             A2Effect::SelfDestruct(_) | A2Effect::RestoreShields(_) | A2Effect::Regeneration(_)
             | A2Effect::Plasma | A2Effect::PlasmaOverload { .. } | A2Effect::Damage
-            | A2Effect::TranswarpGate | A2Effect::TranswarpDrive { .. } | A2Effect::GalaxySeparate | A2Effect::GalaxyIntegrate { .. }
+            | A2Effect::TranswarpGate | A2Effect::TranswarpDrive { .. } | A2Effect::GalaxySeparate | A2Effect::Fuse { .. }
             | A2Effect::HoloGenerator | A2Effect::Stock(_) | A2Effect::FleetOps(_) => {}
         }
     }

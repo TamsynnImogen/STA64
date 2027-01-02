@@ -692,7 +692,7 @@ impl Sim {
         })
     }
 
-    fn add_assimilated(
+    pub(super) fn add_assimilated(
         &mut self,
         db: &ContentDb,
         id: EntityId,
@@ -925,16 +925,6 @@ impl Sim {
                     return Some(false);
                 }
             }
-            StockSpecial::CubeFusion {
-                count,
-                metal,
-                reach,
-            } => {
-                return Some(
-                    target == Target::None
-                        && self.fuse_cubes(db, caster, weapon, count, metal, reach),
-                );
-            }
             StockSpecial::QuantumSingularity {
                 min,
                 max,
@@ -997,77 +987,6 @@ impl Sim {
             _ => return None,
         }
         Some(true)
-    }
-
-    fn fuse_cubes(
-        &mut self,
-        db: &ContentDb,
-        caster: &Entity,
-        w: &WeaponDef,
-        count: usize,
-        metal: Fixed,
-        reach: Fixed,
-    ) -> bool {
-        let (Some(fused), Some(part)) = (
-            w.stock_object
-                .as_deref()
-                .and_then(|s| db.key(s))
-                .and_then(|k| db.unit(k)),
-            w.stock_secondary.as_deref().and_then(|s| db.key(s)),
-        ) else {
-            return false;
-        };
-        if caster.def != part
-            || EntityKind::of_def(fused) != EntityKind::Craft
-            || fused.a1_officer_upgrade_gain.is_some()
-        {
-            return false;
-        }
-        let mut ships = self
-            .units
-            .iter()
-            .filter(|u| {
-                u.id != caster.id
-                    && u.owner == caster.owner
-                    && u.def == part
-                    && u.hull[0] > Fixed::ZERO
-                    && !u.is_unfinished()
-                    && a1::in_range(u.pos, caster.pos, reach)
-                    && !self.specials.stasis(u.id, self.clock)
-            })
-            .map(|u| (flat(caster.pos, u.pos).1, u.id))
-            .collect::<Vec<_>>();
-        ships.sort_unstable();
-        if ships.len() < count.saturating_sub(1) {
-            return false;
-        }
-        if metal > Fixed::ZERO
-            && !self
-                .economy
-                .spend(caster.owner, sta_content::resources::METAL as u8, metal)
-        {
-            return false;
-        }
-        let result = self
-            .spawn_unqueued_def(fused.key, caster.owner, caster.pos, caster.heading)
-            .expect("validated fusion class");
-        self.autonomy.copy_to(caster.id, result);
-        let parts: Vec<_> = ships.into_iter().take(count - 1).map(|(_, id)| id).chain([caster.id]).collect();
-        self.events.push(crate::event::SimEvent::Transformed {
-            old: parts.clone(),
-            new: vec![result],
-            how: sta_content::def::LogOrigin::Fused,
-        });
-        for part in parts {
-            self.weapons.retarget_replacement_shots(db, &self.units, part, result);
-            self.retire(part);
-            self.events.push(crate::event::SimEvent::Replaced {
-                old: part,
-                new: result,
-                select: part == caster.id,
-            });
-        }
-        true
     }
 
     /// Where a quantum singularity opens (read from the executable, static; Armada II family,

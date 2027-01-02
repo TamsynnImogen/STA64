@@ -187,6 +187,7 @@ impl Sim {
             // From the order on, not only on the guided last leg: the yard must not push its own dock away.
             || self.repairs.yard_of(id).is_some() && self.content.as_deref().is_some_and(|db| crate::repair::rules::YardRules::of(db.profile()).goal_stays_put)
             || self.repairs.guided(id)
+            || self.specials.fusion_guides(id)
             || self.wormhole_transit.in_transit(id)
             || self.circled_carrier(id).is_some()
     }

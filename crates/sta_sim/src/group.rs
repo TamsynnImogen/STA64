@@ -880,7 +880,7 @@ fn ceil_sqrt(n: usize) -> i32 {
     if r * r == n { r as i32 } else { (r + 1) as i32 }
 }
 
-fn ship_type_char(db: Option<&ContentDb>, def: ContentKey) -> Option<char> {
+pub(crate) fn ship_type_char(db: Option<&ContentDb>, def: ContentKey) -> Option<char> {
     db?.unit(def)?
         .stats
         .ship_type

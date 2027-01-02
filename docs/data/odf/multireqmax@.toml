@@ -7,6 +7,6 @@ purpose = "Maximum unit count per required class for multi-unit weapons"
 
 [support]
 status = "partial"
-note = "Maximum count per requirement row; absent equals the minimum in the engine. STA64 uses its own absent default for the second row and reads two rows only. Armada I has no such key."
+note = "Most ships of the row's class a group takes; absent equals the minimum. A fusing weapon uses all rows as the original does. The joint bio pulse weapon still reads the first two rows only. Armada I has no such key."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

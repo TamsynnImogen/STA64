@@ -21,6 +21,9 @@ mod channel;
 #[path = "a2_federation.rs"]
 mod federation;
 pub use federation::galaxy_separation_product;
+#[path = "a2_fusion.rs"]
+mod fusion;
+pub use fusion::ships_to_fuse;
 #[path = "stock.rs"]
 pub(crate) mod stock;
 pub use stock::affector_pulse_period;
@@ -450,7 +453,7 @@ impl State {
             weapon_at_with(db, db.unit(units.get(id)?.def)?, slot, self.assimilated(id))
         };
         let by_key = |weapon| db?.weapon(weapon)?.a2_special;
-        self.federation.valid(tick, units, db, |id, slot| by_slot(id, slot).map(|(_, _, rule)| rule.effect)) && self.cooling
+        self.federation.valid(tick, units, db, |id, slot| by_slot(id, slot).map(|(_, w, rule)| (w.key, rule.effect))) && self.cooling
             .windows(2)
             .all(|p| (p[0].0, p[0].1) < (p[1].0, p[1].1))
             && self

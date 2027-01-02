@@ -33,9 +33,9 @@ fn special(name: &str, effect: A2Effect, target: A2Target) -> WeaponDef {
 fn specials() -> Vec<(WeaponDef, A2Target)> {
     let mut gate = special("gate", A2Effect::TranswarpGate, A2Target::Point);
     gate.federation = Some(FederationWeaponDef::Gate { portal: "portal".into(), drain: Fixed::ZERO });
-    let mut fuse = special("fuse", A2Effect::GalaxyIntegrate { initial: n(40), final_distance: n(10) }, A2Target::Immediate);
+    let mut fuse = special("fuse", A2Effect::Fuse { initial: n(40), final_distance: n(10), gather: 900, saucer: true, metal: Fixed::ZERO }, A2Target::Immediate);
     fuse.base.switch_to_attack = Some(false);
-    fuse.federation = Some(FederationWeaponDef::Integrate { combined: "fgalaxy".into(), parts: ["fsaucer".into(), "fbbridge".into()] });
+    fuse.federation = Some(FederationWeaponDef::Fuse { combined: "fgalaxy".into(), rows: ["fsaucer", "fbbridge"].map(|class| sta_content::def::MultiShipRow { class: class.into(), min: 1, max: 1 }).into() });
     let mut mirror = WeaponDef::new("mirror", "mirror", WeaponKind::Beam);
     mirror.base.special = Some(true);
     mirror.a1_special = Some(A1SpecialDef::new(A1SpecialKind::Reflector));
@@ -58,6 +58,8 @@ struct Game {
     sim: Sim,
     db: Arc<ContentDb>,
     host: EntityId,
+    /// The other ship of the fusing weapon.
+    mate: EntityId,
     foe: EntityId,
 }
 
@@ -93,8 +95,8 @@ impl Game {
         let mut put = |name: &str, owner, x| {
             sim.spawn_def(db.key(name).unwrap(), PlayerId(owner), Vec3 { x: n(x), ..Vec3::ZERO }, (Fixed::ONE, Fixed::ZERO)).unwrap()
         };
-        let (host, _, foe) = (put("fsaucer", 0, 0), put("fbbridge", 0, 300), put("foe", 1, 80));
-        Game { sim, db, host, foe }
+        let (host, mate, foe) = (put("fsaucer", 0, 0), put("fbbridge", 0, 300), put("foe", 1, 80));
+        Game { sim, db, host, mate, foe }
     }
 
     /// The record a hit with the ray that gives `weapon` makes.
@@ -113,7 +115,8 @@ impl Game {
             A2Target::Entity => Target::Entity(self.foe),
             A2Target::Point => Target::Point(Vec3 { x: n(-400), ..Vec3::ZERO }),
         };
-        Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Special { units: vec![self.host], slot, target }) }
+        let units = if weapon == "fuse" { vec![self.host, self.mate] } else { vec![self.host] };
+        Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Special { units, slot, target }) }
     }
 
     /// Whether the host's special in `slot` waits or is on.

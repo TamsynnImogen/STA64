@@ -191,7 +191,7 @@ impl Sim {
             || !armada_one && unit.kind == EntityKind::Station)
         {
             let id = unit.id;
-            if self.wormhole_transit.is_stuffed(id) || self.wormhole_transit.in_transit(id) {
+            if self.wormhole_transit.is_stuffed(id) || self.wormhole_transit.in_transit(id) || self.specials.fusion_guides(id) {
                 self.black_hole_drift.remove(id);
                 continue;
             }

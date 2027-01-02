@@ -714,8 +714,11 @@ pub struct WeaponSounds {
     pub hit_source: Option<sta_odf::KeySource>,
     /// `offSound`: played at the owner when the weapon stops (a cloak's disengage).
     pub off: Option<String>,
-    /// `eventFire`: the captain line a separating weapon says when it separates (Armada II family).
+    /// `eventFire`: the captain line a separating weapon says when it separates and a fusing weapon when its
+    /// ships start to gather (Armada II family).
     pub event_fire: Option<String>,
+    /// `eventCancel`: the computer's line when a fusion is called off (Armada II family).
+    pub event_cancel: Option<String>,
     /// `speakOnAttack` (Armada II family; default on, never on a self-destruct): off silences the
     /// special-weapon order.
     pub speak_on_attack: bool,
@@ -729,7 +732,7 @@ pub struct WeaponSounds {
 
 impl Default for WeaponSounds {
     fn default() -> Self {
-        Self { hit: None, hit_source: None, off: None, event_fire: None, speak_on_attack: true, attack_speech: true, shot_info: None }
+        Self { hit: None, hit_source: None, off: None, event_fire: None, event_cancel: None, speak_on_attack: true, attack_speech: true, shot_info: None }
     }
 }
 
@@ -2106,7 +2109,11 @@ pub enum A2Effect {
     /// and the caster is ordered to fly there until the jump. Armada I and Native keep none.
     TranswarpDrive { initial: Fixed },
     GalaxySeparate,
-    GalaxyIntegrate { initial: Fixed, final_distance: Fixed },
+    /// A fusing weapon (Armada II family; the class is in no Armada I engine): the ships of
+    /// [`FederationWeaponDef::Fuse`] gather in a formation `initial` wide for at most `gather`, close in to
+    /// `final_distance` and become one ship. `saucer` picks the formation: the pair's, else the cube's.
+    /// `metal` is paid at the start and given back when it is called off.
+    Fuse { initial: Fixed, final_distance: Fixed, gather: Tick, saucer: bool, metal: Fixed },
     HoloGenerator,
     TractorBeam(Fixed),
     DeathChant { fire: Fixed, repair: Fixed, damage: Fixed, speed: Fixed },
@@ -2174,14 +2181,23 @@ impl A1SpecialDef {
     }
 }
 
-/// ODF references used by the legacy gate and Galaxy conversion weapons.
+/// ODF references used by the legacy gate and fusing weapons.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FederationWeaponDef {
     /// A paired gate to `portal`. `drain` is the special energy a second the open gate costs; it
     /// closes when the pool cannot pay it (zero: no running cost).
     Gate { portal: String, drain: Fixed },
     OmegaTractor,
-    Integrate { combined: String, parts: [String; 2] },
+    /// The ship a fusing weapon builds and the ships it takes.
+    Fuse { combined: String, rows: Vec<MultiShipRow> },
+}
+
+/// One `multiReqClass#` of a multi-ship weapon: at least `min` and at most `max` ships of `class`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultiShipRow {
+    pub class: String,
+    pub min: usize,
+    pub max: usize,
 }
 
 /// What a weapon class says about its icon in the single-unit display's effect bar, all three keys read by the three

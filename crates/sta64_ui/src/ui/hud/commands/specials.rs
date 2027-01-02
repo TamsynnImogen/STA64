@@ -243,10 +243,11 @@ fn point_defence_ready(feed: &HudFeed, db: &ContentDb, id: EntityId, slot: u8) -
 /// Whether a press may count on the craft's special of `kind` at `slot`, which enables its button. Armada II family: the
 /// weapon's technology is there and the craft is no copy that may not use it; recharge, special energy, switched-off
 /// weapons and a cloak are not asked (read from the executables, static), and what such an order does is the sim's rule.
-/// Elsewhere the weapon has to be ready.
+/// A fusing weapon asks for enough selected ships as well. Elsewhere the weapon has to be ready.
 pub(crate) fn special_usable(feed: &HudFeed, kind: SpecialKind, id: EntityId, slot: u8) -> bool {
     feed.content.as_deref().is_some_and(|db| if MergedLists::of(db.profile()).is_some() {
         sta_sim::specials::special_takes_press(&feed.view, db, id, slot)
+            && sta_sim::specials::ships_to_fuse(&feed.view, db, id, slot, &feed.own_selection()).is_none_or(|ships| !ships.is_empty())
     } else {
         special_ready(feed, kind, id, slot)
     })
@@ -299,7 +300,15 @@ pub(crate) fn special_press_orders(feed: &HudFeed, special: &PaletteSpecial, pre
         order => order,
     };
     let none = sta_sim::command::Target::None;
-    super::super::model::special_orders(&givers, none).into_iter()
+    // The ships of a fusing weapon make their groups together, wherever each mounts it.
+    let fusing: std::collections::BTreeSet<EntityId> = feed.content.as_deref().into_iter()
+        .flat_map(|db| givers.iter().filter_map(|&(id, slot)| sta_sim::specials::ships_to_fuse(&feed.view, db, id, slot, &feed.own_selection())))
+        .flatten().collect();
+    let orders = match givers.first() {
+        Some(&(_, slot)) if !fusing.is_empty() => vec![Order::Special { units: fusing.into_iter().collect(), slot, target: none }],
+        _ => super::super::model::special_orders(&givers, none),
+    };
+    orders.into_iter()
         .chain(super::super::model::special_orders(&rest, none).into_iter().map(left_alone))
         .map(|order| {
             let units = match &order { Order::Special { units, .. } | Order::SpecialPressed { units, .. } => units.clone(), _ => Vec::new() };
@@ -703,6 +712,28 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
             CommandKind::Order(Order::SpecialPressed { units, slot }) => Some((units, slot)),
             _ => None,
         }).collect()
+    }
+
+    /// The button of a fusing weapon needs enough ships selected; its press is one order to all of them, wherever
+    /// each mounts the weapon and also to one without it.
+    #[test]
+    fn a_fusing_weapon_orders_its_ships_together_once_there_are_enough() {
+        use sta_content::def::{FederationWeaponDef, MultiShipRow};
+        let fuse = ("join", None, 1);
+        let ships: [&[(&str, Option<&str>, i64)]; 4] = [&[fuse], &[("other", Some("other_shot"), 2), fuse], &[], &[("other", Some("other_shot"), 2)]];
+        for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo4] {
+            let mut feed = mixed_feed_with(profile, &ships, &|w| if w.odf == "join" {
+                let gather = sta_content::A2Effect::Fuse { initial: Fixed::ONE, final_distance: Fixed::ONE, gather: 100, saucer: true, metal: Fixed::ZERO };
+                w.a2_special.as_mut().unwrap().effect = gather;
+                let rows = ["mix_ship_0", "mix_ship_1", "mix_ship_2"].map(|class| MultiShipRow { class: class.into(), min: 1, max: 1 }).into();
+                w.federation = Some(FederationWeaponDef::Fuse { combined: "mix_ship_3".into(), rows });
+            }, &|_| {});
+            let key = commands_key(&feed, "join");
+            assert_eq!(press(&feed, key), [(vec![EntityId(1), EntityId(2), EntityId(3)], 0)], "{profile:?}");
+            feed.selected = vec![EntityId(1), EntityId(2), EntityId(4)];
+            let key = commands_key(&feed, "join");
+            assert!(press(&feed, key).is_empty(), "{profile:?}: a ship is missing");
+        }
     }
 
     #[test]

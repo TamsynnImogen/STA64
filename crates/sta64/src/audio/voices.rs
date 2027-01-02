@@ -17,6 +17,8 @@
 //! - **Builds**, Armada II family: the producer's advisor line as a build starts and as it ends
 //!   ([`construction_line`], with the Fleet Operations `constructionVoice`), the local player's own only.
 //! - **Separation**: a separating weapon's `eventFire`, said by the local player's craft as it separates.
+//! - **Fusion**: a fusing weapon's `eventFire`, said by the local player's leader as the ships start to gather; the
+//!   computer's `eventCancel` when it is called off, to every player of the owner's race.
 //! - **Speaker**: only the local player's units; the first ordered (or selected) unit speaks
 //!   and, when it has no line, nobody does: no fall-through to the next unit.
 //! - **Armada I** suppresses the same captain topic said again within a second, globally.
@@ -954,6 +956,7 @@ fn run_voices(
     let mut cancels = Vec::new();
     let mut refusals = Vec::new();
     let mut pauses = Vec::new();
+    let (mut fusions, mut fusions_off) = (Vec::new(), Vec::new());
     for SimMsg(ev) in sim.read() {
         match ev {
             SimEvent::BuildStarted { builder, what } => builds.push((*builder, Some(*what), BuildPhase::Begin)),
@@ -989,6 +992,8 @@ fn run_voices(
             SimEvent::BuildCancelled { builder, what } => cancels.push((*builder, *what)),
             SimEvent::StartRefused { by, shortage } => refusals.push((*by, *shortage)),
             SimEvent::PauseLanded { owner, weapon, at } => pauses.push((*owner, *weapon, *at)),
+            SimEvent::FusionStarted { leader, weapon } => fusions.push((*leader, *weapon)),
+            SimEvent::FusionCancelled { owner, weapon } => fusions_off.push((*owner, *weapon)),
             SimEvent::ReplacementSaid { speaker, weapon } => {
                 if let Some(name) = db.weapon(*weapon).and_then(|w| w.replace.as_ref()).and_then(|r| r.options.event.clone()) {
                     replacement_lines.push((*speaker, name));
@@ -1150,6 +1155,23 @@ fn run_voices(
             out.write(PlaySound { name, at: place(old), bus: Bus::Voice, source: None, impact: None, race: None });
         }
     }
+    // A fusing weapon says its `eventFire` as its ships start to gather: the captain line of the local player's own
+    // leader. When the fusion is called off, the computer says its `eventCancel` to every player of that race (the
+    // owner's seat is not asked; both read from the executable, static). Names the events table does not have are silent.
+    for (leader, weapon) in fusions {
+        let line = db.weapon(weapon).and_then(|w| w.sounds.event_fire.clone());
+        if let Some(name) = line.filter(|n| owned(leader) && known(n)) {
+            out.write(PlaySound { name, at: place(leader), bus: Bus::Voice, source: None, impact: None, race: None });
+        }
+    }
+    let seat_race = |player| view.attrs.seats.iter().find(|s| s.player == player).and_then(|s| s.race.as_deref());
+    let of_my_race = |owner| owner == me || seat_race(owner).zip(seat_race(me)).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+    for (owner, weapon) in fusions_off {
+        let line = db.weapon(weapon).and_then(|w| w.sounds.event_cancel.clone());
+        if let Some(name) = line.filter(|n| known(n) && of_my_race(owner)) {
+            out.write(PlaySound { name, at: None, bus: Bus::Voice, source: None, impact: None, race: None });
+        }
+    }
     // A Fleet Operations hook weapon that fired ([`hook_fire_line`]): the captain's line of the player's own craft; a name
     // the events table does not have is silent.
     for (shooter, weapon) in hook_fires {
@@ -1293,8 +1315,11 @@ mod tests {
         // The craft a separation leaves in the ship's place (a lookup name the engine uses), and a plain beam.
         let mut part = UnitDef::new("fsaucer", "craft");
         part.movement = cruiser.movement;
+        let mut join = sta_content::WeaponDef::new("join", "fusingweapon", sta_content::WeaponKind::Beam);
+        join.sounds.event_fire = Some("Separate".into());
+        join.sounds.event_cancel = Some("MadeUpSwap".into());
         let phaser = sta_content::WeaponDef::new("phaser", "beam", sta_content::WeaponKind::Beam);
-        let mut builder = ContentDb::builder().profile(profile).weapon(sep).weapon(phaser).unit(galaxy).unit(part);
+        let mut builder = ContentDb::builder().profile(profile).weapon(sep).weapon(join).weapon(phaser).unit(galaxy).unit(part);
         // Ordnance with a `shotInfo` event: an ordinary one, a `Global` one and one the events table does not have.
         for (name, event) in [("shot_plain", "ShotSpark"), ("shot_global", "GlobalSpark"), ("shot_unknown", "UnknownSpark")] {
             let mut shot = sta_content::WeaponDef::new(name, "photontorpedo", sta_content::WeaponKind::Projectile);
@@ -1890,6 +1915,26 @@ mod tests {
             assert!(run(&world(1, "fsaucer"), profile).is_empty(), "only the local player's craft speaks");
             // Any other replacement of the craft (a rank promotion) is not a separation.
             assert!(run(&world(0, "cruiser"), profile).is_empty(), "{profile:?}: a promotion says nothing");
+        }
+    }
+
+    /// The leader's captain says a fusing weapon's `eventFire` to its owner; the computer its `eventCancel` to every
+    /// player of the owner's race.
+    #[test]
+    fn a_fusion_says_its_start_and_its_end() {
+        let run = |owner: u32, profile| {
+            let key = db(profile).key("join").unwrap().0;
+            let timeline = format!(
+                r#"{{ units: [{{ id: 2, def: "cruiser", owner: {owner}, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 0 }} }}] }}],
+                      events: [{{ at: 10, event: {{ FusionStarted: {{ leader: 2, weapon: {key} }} }} }},
+                               {{ at: 20, event: {{ FusionCancelled: {{ owner: {owner}, weapon: {key} }} }} }}] }}"#
+            );
+            let mut r = rig_as(&timeline, profile);
+            (0..30).flat_map(|_| r.frame()).collect::<Vec<_>>()
+        };
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(run(0, profile), ["Separate", "MadeUpSwap"], "{profile:?}");
+            assert!(run(1, profile).is_empty(), "{profile:?}: a player of another race");
         }
     }
 
