@@ -448,6 +448,17 @@ fn planet_colour(i: FragIn) -> vec4<f32> {
     return ground(i);
 }
 
+// The see-through layers write stored numbers in a view that blends them (`stored_blend.rs`).
+@if(STORED_OUT)
+const STORED: bool = true;
+@if(!STORED_OUT)
+const STORED: bool = false;
+
+fn to_srgb(c: vec3<f32>) -> vec3<f32> {
+    let x = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    return select(1.055 * pow(x, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055), 12.92 * x, x <= vec3<f32>(0.0031308));
+}
+
 // An opaque layer (the ground, or a cloud shell with no ground under it) covers what is behind it whatever its
 // texture's alpha holds. No blend reads that alpha here, but the scene camera's picture is laid over the background
 // camera's by its own alpha, so an alpha below 1 would let the sky through.
@@ -456,6 +467,9 @@ fn fragment(i: FragIn) -> @location(0) vec4<f32> {
     var c = planet_colour(i);
     @if(OPAQUE_LAYER) {
         c.a = 1.0;
+    }
+    if STORED {
+        c = vec4<f32>(to_srgb(c.rgb), c.a);
     }
     return c;
 }

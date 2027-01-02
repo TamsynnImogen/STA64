@@ -42,6 +42,17 @@ fn tap(p: vec2<f32>, size: vec2<f32>) -> f32 {
     return textureSampleLevel(mask, mask_s, p / size, 0.0).r;
 }
 
+// Under `STORED_OUT` the layer is written as stored numbers, for a view that blends them (`stored_blend.rs`).
+@if(STORED_OUT)
+const STORED: bool = true;
+@if(!STORED_OUT)
+const STORED: bool = false;
+
+fn to_srgb(c: vec3<f32>) -> vec3<f32> {
+    let x = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    return select(1.055 * pow(x, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055), 12.92 * x, x <= vec3<f32>(0.0031308));
+}
+
 @fragment
 fn fragment(in: FragIn) -> @location(0) vec4<f32> {
     let size = vec2<f32>(textureDimensions(mask));
@@ -68,5 +79,5 @@ fn fragment(in: FragIn) -> @location(0) vec4<f32> {
     // centred in it and the pattern repeating beyond (stock copies a texel per hidden cell).
     let art = textureSampleLevel(pattern, pattern_s, in.uv * k.pat.xy + k.pat.zw, 0.0).rgb;
     let rgb = art * k.tint.rgb * mix(1.0, shade, k.edge.z);
-    return vec4<f32>(rgb, cover * k.tint.a);
+    return vec4<f32>(select(rgb, to_srgb(rgb), STORED), cover * k.tint.a);
 }

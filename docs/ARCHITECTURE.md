@@ -39,6 +39,11 @@ Work to do whenever the Bevy version in the workspace `Cargo.toml` changes:
 - Re-diff the `vertex` function of `crates/sta64_render/src/render/sprites/facing.wesl`
   against the new `bevy_pbr` `src/render/mesh.wesl` the same way (its header lists what
   it adds and leaves out), and run the facing GPU test (`sprites/facing_gpu.rs`).
+- Re-check `crates/sta64_render/src/render/stored_blend.rs`: it replaces Bevy's
+  `main_transparent_pass_3d` and sorts the items of the `Transparent3d` phase
+  by their pipeline's target format. Compare that system and its place in
+  `Core3d` with the new version, and run `stored_blend_gpu.rs` on a hardware
+  adapter.
 - Re-check the bindless path of the sprite material (ADR 0009, S2 as amended):
   `SpriteTint` binds a storage buffer as a bindless binding array, which Bevy's
   own documentation does not yet describe as supported. Check that the

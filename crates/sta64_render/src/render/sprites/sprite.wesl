@@ -66,7 +66,7 @@ import bevy_pbr::decal::forward::get_forward_decal_info;
 
 // STA64: one linear colour per sprite node, indexed by its mesh tag (`SpriteSlots`); bindless where
 // the device supports it, else the plain fallback binding.
-@if(BINDLESS) {
+@if(BINDLESS && !PLAIN_COLOUR) {
 struct SpriteTintIndices {
     colours: u32,   // 50
 }
@@ -76,17 +76,23 @@ struct SpriteColours {
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<storage> sprite_tint_indices: array<SpriteTintIndices>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var<storage, read> sprite_colours: binding_array<SpriteColours>;
 }
-@if(!BINDLESS)
+@if(!BINDLESS && !PLAIN_COLOUR)
 @group(constants::MATERIAL_BIND_GROUP) @binding(50) var<storage, read> sprite_colours: array<vec4<f32>>;
 
-@if(BINDLESS)
+@if(BINDLESS && !PLAIN_COLOUR)
 fn sprite_colour(instance_index: u32) -> vec4<f32> {
     let slot = bevy_pbr::render::mesh_bindings::mesh[instance_index].material_and_lightmap_bind_group_slot & 0xffffu;
     return sprite_colours[sprite_tint_indices[slot].colours].c[get_tag(instance_index)];
 }
-@if(!BINDLESS)
+@if(!BINDLESS && !PLAIN_COLOUR)
 fn sprite_colour(instance_index: u32) -> vec4<f32> {
     return sprite_colours[get_tag(instance_index)];
+}
+
+// The stored (display) number of a linear value.
+@if(STORED_OUT)
+fn stored_number(c: vec3<f32>) -> vec3<f32> {
+    return select(1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055, 12.92 * c, c <= vec3<f32>(0.0031308));
 }
 
 @fragment
@@ -119,7 +125,8 @@ fn fragment(
 
     // generate a PbrInput struct from the StandardMaterial bindings
     var pbr_input = pbr_input_from_standard_material(in, is_front);
-    // STA64: the node's colour (ADR 0009, S3).
+    // STA64: the node's colour (ADR 0009, S3). `PLAIN_COLOUR`: a drawing without a slot (`facing.rs`).
+@if(!PLAIN_COLOUR)
     pbr_input.material.base_color = pbr_input.material.base_color * sprite_colour(in.instance_index);
 
     // alpha discard
@@ -148,8 +155,19 @@ fn fragment(
 
     // apply in-shader post processing (fog, alpha-premultiply, and also tonemapping, debanding if the camera is non-hdr)
     // note this does not include fullscreen postprocessing effects like bloom.
-@if(!PREPASS_PIPELINE)
+@if(!PREPASS_PIPELINE && !STORED_OUT)
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
+    // STA64: in the stored blending (`stored_blend.rs`) the stored number of the colour goes out instead, for the blend
+    // the pipeline has: an added colour times its alpha, covering nothing.
+@if(!PREPASS_PIPELINE && STORED_OUT) {
+    let stored = stored_number(out.color.rgb);
+    let mode = pbr_input.material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
+    if mode == pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_ADD {
+        out.color = vec4<f32>(stored * out.color.a, 0.0);
+    } else {
+        out.color = vec4<f32>(stored, out.color.a);
+    }
+}
 
 @if(MATERIAL_OIT_ENABLED) {
     let alpha_mode = pbr_input.material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;

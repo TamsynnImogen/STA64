@@ -2,7 +2,8 @@
 //! view, drawn headless and offscreen, with sprite nodes on the shared look materials (the game's
 //! path) against the same run with sprite nodes on their own `StandardMaterial`s (the reference path,
 //! `STA64_SPRITE_REFERENCE=1`, which turns adoption off as the GPU test's reference does), under
-//! `STA64_RENDER_PROFILE=stock` and `refit`. Frames are compared byte for byte, no tolerance.
+//! `STA64_RENDER_PROFILE=refit`: the Stock look blends the shared materials as stored numbers and the reference path's
+//! as light, so its frames differ where sprites overlap (the GPU tests compare the two under one blending). Frames are compared byte for byte, no tolerance.
 //!
 //! The control is the reference path against itself. On real content it does not always repeat: a
 //! few things outside the sprite nodes still vary run to run (some views of the Refit volumetric
@@ -20,12 +21,13 @@
 //! with bench scene files (`<name>.ini`, read against the install), each with optional
 //! `<name>.cmd` (command lines sent on the session's stdin before it runs, such as
 //! `at 30 cloak <object> on` or timed `camera` lines) and `<name>.ticks` (the frame ticks, comma
-//! separated). Cover a cloaking unit and a nebula seen from inside (the issue's *done when*).
+//! separated). Cover a nebula seen from inside (the issue's *done when*); leave out a cloaking unit:
+//! its glows go on with their animation here and stand still on the reference path (S4 as amended).
 //!
 //! Opt-in: prints `SKIP` and passes unless `STA64_GPU_TESTS=1`, an install variable
 //! (docs/GATED_TESTS.md) and `STA64_TEST_SPRITE_SCENES` are set; `sta64` exits 77 without a hardware
 //! adapter and the test skips. `STA64_TEST_SPRITE_SIZE` (`WxH`, default 960x540) sets the frame
-//! size; `STA64_TEST_SPRITE_PROFILES` (default `stock,refit`) the render profiles. Frames stay in a temporary directory (kept with `STA64_KEEP_FRAMES=1`, printed), never in
+//! size; `STA64_TEST_SPRITE_PROFILES` (default `refit`) the render profiles. Frames stay in a temporary directory (kept with `STA64_KEEP_FRAMES=1`, printed), never in
 //! the repository.
 
 use std::io::Write;
@@ -160,7 +162,7 @@ fn real_content_frames_are_byte_equal_through_the_shared_sprite_materials() {
         .ok()
         .and_then(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))))
         .unwrap_or((960, 540));
-    let profiles = std::env::var("STA64_TEST_SPRITE_PROFILES").unwrap_or_else(|_| "stock,refit".into());
+    let profiles = std::env::var("STA64_TEST_SPRITE_PROFILES").unwrap_or_else(|_| "refit".into());
     let profiles: Vec<&str> = profiles.split(',').map(str::trim).filter(|p| !p.is_empty()).collect();
     let list = scenes(Path::new(&dir));
     assert!(!list.is_empty(), "{dir}: no scene (*.ini)");

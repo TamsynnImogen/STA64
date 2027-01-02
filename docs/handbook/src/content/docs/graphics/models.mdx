@@ -7,6 +7,7 @@ sidebar:
 sources:
   - crates/sta64_render/src/render/materials.rs
   - crates/sta64_render/src/render/hulls.rs
+  - crates/sta64_render/src/render/stored_blend.rs
   - crates/sta64_render/src/render/model_scene.rs
   - crates/sta_assets/src/dds.rs
   - crates/sta64_render/src/render/textures.rs
@@ -171,6 +172,11 @@ its lighting material, as in the original engine:
   texture's alpha alone).
 - `additive`: adds its colour; in the Stock look the alpha is ignored. To dim an
   additive part, darken its texture.
+- Parts that lie over each other add and blend the colour numbers of the picture
+  in the Stock look, as the original games do: two additive layers of 60 show
+  120, and each channel stops at 255. The same holds for sprites, particles and
+  shots. The Remaster look and an `.m3d` model blend light, where the same two
+  layers show 85.
 - `opaque`: the alpha is ignored and the mesh draws whole.
 - Any other name is drawn like `opaque`. A model file cannot define a texture
   material: names such as `phong` that an exporter wrote are solid, in the

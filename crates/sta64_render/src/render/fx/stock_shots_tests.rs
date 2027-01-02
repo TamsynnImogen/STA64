@@ -461,7 +461,7 @@ fn the_shader_preserves_stock_colour_and_alpha_in_ldr() {
         "import bevy_pbr::render::mesh_view_bindings::view;",
         "struct TestView { world_position: vec4<f32> }; @group(0) @binding(0) var<uniform> view: TestView;",
     ));
-    assert!(src.contains("let emission = texel.rgb * in.color.rgb * k.tint.rgb;"));
+    assert!(src.contains("select(texel.rgb * in.color.rgb * k.tint.rgb, from_srgb(to_srgb(texel.rgb) * to_srgb(in.color.rgb) * k.tint.rgb), STORED)"), "the colours multiply light, and stored numbers in the stored blending");
     assert!(src.contains("vec4<f32>(emission, 0.0)"));
     // Only the blend code (flags.w) makes a drawing other than additive: alpha 0 out, the frame's alpha untouched.
     assert!(src.contains("vec4<f32>(emission * texel.a, texel.a)"));

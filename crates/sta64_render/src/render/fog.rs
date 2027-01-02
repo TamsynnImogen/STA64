@@ -86,7 +86,7 @@ const RIM_WIDTH: f32 = 0.25;
 /// side of the map's middle it is on. A sort distance is world units from the camera; a map is
 /// some thousands.
 const FOG_SORT: f32 = 1.0e6;
-const SHROUD_SORT: f32 = 2.0e6;
+pub(crate) const SHROUD_SORT: f32 = 2.0e6;
 /// Height of the layers over the map's plane, so they do not z-fight a grid drawn at 0.
 const LAYER_Y: f32 = 0.0;
 
@@ -602,8 +602,9 @@ impl Material for FogMaterial {
         _pipeline: &MaterialPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         _layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialPipelineKey<Self>,
+        key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
+        crate::render::stored_blend::specialize(descriptor, key.mesh_key);
         descriptor.primitive.cull_mode = None::<Face>;
         if let Some(ds) = descriptor.depth_stencil.as_mut() {
             ds.depth_compare = Some(CompareFunction::Always);

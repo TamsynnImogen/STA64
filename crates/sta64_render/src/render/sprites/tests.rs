@@ -6,7 +6,7 @@ use super::material::{self, SpriteMaterial, SpriteSlots, SpriteState};
 use super::*;
 use bevy::transform::TransformSystems;
 use crate::clock::{AnimClock, ClockMode};
-use crate::render::fx::specials::{UnitFade, apply_fade};
+use crate::render::fx::specials::{FadeMat, UnitFade, apply_fade};
 use crate::render::ghost::{Ghost, tint_ghost};
 use bevy::mesh::MeshTag;
 use bevy::render::storage::ShaderBuffer;
@@ -119,6 +119,19 @@ pub(super) fn animate_reference(
             {
                 m.uv_transform = uv;
             }
+        }
+    }
+}
+
+/// A fade in the reference path: a node that blends or adds goes on with its animation while its unit fades (ADR 0009
+/// S4 as amended), so the copy [`apply_fade`] made of its material takes the colour and uv the animation gives its own.
+/// A cut-out node keeps the look it had when the fade began.
+pub(super) fn fading_copies_follow(nodes: Query<(&SpriteFx, &MeshMaterial3d<StandardMaterial>), With<FadeMat>>, mut materials: ResMut<Assets<StandardMaterial>>) {
+    for (fx, copy) in &nodes {
+        let Some(own) = materials.get(&fx.material).filter(|m| !matches!(m.alpha_mode, AlphaMode::Mask(_))).cloned() else { continue };
+        if let Some(mut m) = materials.get_mut(&copy.0) {
+            m.base_color = own.base_color.with_alpha(m.base_color.alpha());
+            m.uv_transform = own.uv_transform;
         }
     }
 }
@@ -266,9 +279,13 @@ fn a_fading_units_additive_sprite_stays_additive() {
     let unit = app.world_mut().spawn((UnitFade { cloak: 0.5, build: 1.0 }, Visibility::default())).id();
     let nodes = ["adA", "blA", "cutA"].map(|n| spawn_node(&mut app, n, Some(unit)));
     app.update();
-    let drawn = nodes.map(|e| {
-        let m = own_material(&app, e);
-        (m.alpha_mode, m.base_color.alpha())
+    // The first two fade in their slots, on their looks.
+    let drawn = nodes.map(|e| match app.world().get::<MeshMaterial3d<SpriteMaterial>>(e) {
+        Some(look) => (app.world().resource::<Assets<SpriteMaterial>>().get(&look.0).unwrap().base.alpha_mode, f32::from_bits(slot_of(&app, e)[3])),
+        None => {
+            let m = own_material(&app, e);
+            (m.alpha_mode, m.base_color.alpha())
+        }
     });
     assert_eq!(drawn, [(AlphaMode::Add, 0.5), (AlphaMode::Blend, 0.5), (AlphaMode::Blend, 0.5)]);
 }
@@ -292,7 +309,7 @@ fn game_app(adopting: bool) -> App {
         see_unhidden(&mut app);
         app.add_systems(Update, (animate, apply_fade, tint_ghost).chain());
     } else {
-        app.add_systems(Update, (animate_reference, apply_fade, tint_ghost).chain());
+        app.add_systems(Update, (animate_reference, apply_fade, fading_copies_follow, tint_ghost).chain());
     }
     app
 }
@@ -480,7 +497,7 @@ fn fade_and_ghost_copies_of_adopted_nodes_equal_mains_field_by_field() {
     let after_start = [0.5, 0.4, 0.3, 0.3, 0.2, 1.0, 1.0, 1.0, 0.6, 0.7, 1.0];
     let mut began = None;
     let mut seen_off = false;
-    let mut demoted_frames = 0;
+    let mut faded_frames = 0;
     for n in 0..80 {
         let cloak = match began {
             None if seen_off => {
@@ -507,9 +524,12 @@ fn fade_and_ghost_copies_of_adopted_nodes_equal_mains_field_by_field() {
             assert_eq!(old.world().get::<Visibility>(eo), new.world().get::<Visibility>(en), "{what}: visibility");
             assert_eq!(new.world().get::<MeshTag>(en), Some(&tags[i]), "{what}: tag");
             if cloak < 1.0 {
-                assert!(new.world().get::<MeshMaterial3d<StandardMaterial>>(en).is_some(), "{what}: demoted");
+                // A look that blends fades in the node's slot; a cut-out one gives way to a private copy.
+                let demoted = new.world().get::<MeshMaterial3d<StandardMaterial>>(en).is_some();
+                let blends = !matches!(new.world().resource::<Assets<SpriteMaterial>>().get(&new.world().get::<SpriteState>(en).unwrap().look).unwrap().base.alpha_mode, AlphaMode::Mask(_));
+                assert_eq!(demoted, !blends, "{what}: demoted");
                 assert_drawn_equal(&old, eo, &new, en, &what);
-                demoted_frames += 1;
+                faded_frames += 1;
             } else {
                 assert!(new.world().get::<MeshMaterial3d<SpriteMaterial>>(en).is_some(), "{what}: on its look");
                 if old.world().get::<Visibility>(eo) != Some(&Visibility::Hidden) {
@@ -522,7 +542,7 @@ fn fade_and_ghost_copies_of_adopted_nodes_equal_mains_field_by_field() {
             assert_drawn_equal(&old, eo, &new, en, &format!("ghost node {i} at frame {n}"));
         }
     }
-    assert!(began.is_some() && demoted_frames >= 7 * NODES.len(), "the cloak ran ({began:?}, {demoted_frames})");
+    assert!(began.is_some() && faded_frames >= 7 * NODES.len(), "the cloak ran ({began:?}, {faded_frames})");
     // The ghost's and the unit's nodes hold their slots; nothing leaked.
     assert_eq!(new.world().resource::<SpriteSlots>().live(), 2 * NODES.len() as u32);
 }
@@ -745,7 +765,7 @@ fn animate_before_1236(
         }
         if c != st.colour || uv != st.uv {
             if c != st.colour {
-                writes.push((st.tag.clone(), material::linear(c)));
+                writes.push((st.tag.clone(), st.slot(c)));
             }
             st.colour = c;
             st.uv = uv;

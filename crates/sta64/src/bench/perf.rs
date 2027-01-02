@@ -61,6 +61,7 @@ pub const TOGGLES: &[(&str, &str)] = &[
     ("action-sky", "only the action view's sky camera on"),
     ("action-scene", "only the action view's scene and under-scene cameras on"),
     ("action-msaa4", "with `action`: the action cameras multisampled 4x, as before the fix (default now: off)"),
+    ("blend-light", "see-through drawings blended as light under the Stock look too (`stored_blend.rs` off)"),
     ("freeze-rocks", "rock materials not rewritten when the camera moves (lighting goes stale: measurement only)"),
     ("freeze-hulls", "hull materials not rewritten when the camera moves (measurement only)"),
 ];
@@ -384,7 +385,7 @@ fn apply_variant(
         }
     }
     if let Some(mut w) = switches {
-        let want = crate::render::quality::PerfSwitches { freeze_rock_materials: on("freeze-rocks"), freeze_hull_materials: on("freeze-hulls") };
+        let want = crate::render::quality::PerfSwitches { freeze_rock_materials: on("freeze-rocks"), freeze_hull_materials: on("freeze-hulls"), blend_light: on("blend-light") };
         if *w != want {
             *w = want;
         }

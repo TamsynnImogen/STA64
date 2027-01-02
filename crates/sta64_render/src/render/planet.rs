@@ -186,6 +186,7 @@ impl Material for PlanetMaterial {
         {
             fragment.shader_defs.push("OPAQUE_LAYER".into());
         }
+        crate::render::stored_blend::specialize(descriptor, key.mesh_key);
         Ok(())
     }
 }
@@ -1276,10 +1277,7 @@ mod tests {
                 "import bevy_pbr::render::mesh_view_bindings::view;",
                 "struct ViewStub { world_position: vec3<f32> }\nvar<private> view: ViewStub;",
             );
-        let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
-        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
-            .validate(&module)
-            .unwrap_or_else(|e| panic!("{e:?}"));
+        crate::render::fx::validate_wgsl(&src);
     }
 
     /// The recipe surface is sampled in the body's frame: a body turned about its pole shows a given surface

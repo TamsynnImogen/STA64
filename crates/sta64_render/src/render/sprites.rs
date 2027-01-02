@@ -489,7 +489,7 @@ pub fn animate(
                 match stale.as_deref_mut() {
                     Some(stale) if seen.is_some_and(|v| !v.get()) => stale.insert(node),
                     stale => {
-                        writes.push((st.tag.clone(), material::linear(c)));
+                        writes.push((st.tag.clone(), st.slot(c)));
                         if let Some(stale) = stale {
                             stale.remove(node);
                         }

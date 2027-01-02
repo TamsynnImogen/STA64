@@ -3,6 +3,6 @@ what = "Blend `translucent`: half the alpha of the texture"
 code = ["crates/sta64_render/src/render/materials.rs", "crates/sta64_render/src/render/hulls.rs", "crates/sta64_render/src/render/hulls.wesl"]
 
 [support]
-status = "partial"
-note = "Lit correctly and blended at one half of the alpha of the texture, but laid over the picture in linear light, see sprite.blend.space."
+status = "yes"
+note = "Lit and blended at one half of the alpha of the texture, in the stored numbers of the picture, see sprite.blend.space."
 verified = { A1 = "bench", A2 = "bench", FO3 = "exe", FO4 = "bench", Roots = "bench" }

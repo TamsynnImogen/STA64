@@ -7,11 +7,9 @@
 
 ## Follow-ups
 
-### Glows (Part of #2949): decided 2027-01-01, no work on them now
+### Glows (Part of #2949)
 
-- [ ] [A1 A2 FO3 FO4 Roots] Glows, nebula puffs and shots that lie over each other add up as stored colour numbers in the originals (measured in Armada II and Roots, on model parts in Armada I and Fleet Operations 4; Fleet Operations 3 not measured). STA64 adds them as light, so overlaps look dimmer and soft edges differ; a single layer over black is right. This is what keeps `sprite.blend.space` at `no` and `material.blend.additive`, `.alpha`, `.atmosphere`, `.translucent`, `.wormhole`, `sprite.blend.additive` and `sprite.blend.alpha` at `partial`. Continues the line on overlapping layers in `render-additive-ignores-alpha.md`.
-- [ ] A trial exists and stays off `main`: branch `fix/glow-trial` (closed PR #3001) draws the shots' material, and behind a switch the sprite nodes and particles, into a second camera's picture that holds stored numbers and is laid over the scene. Its GPU test shows the sums of one to three layers. It costs frame time: in the trial's own runs the whole frame grew by more than the design allowed, on a busy machine with a wide spread. Its code is not to be brought to `main` as it is; its notes are in `docs/todo/fix-glow-trial.md` on that branch.
-- [ ] What any later version of the glows has to keep. (1) The HUD stays on top: in the trial, in a window at render scale 1, the scene camera draws the HUD, which then lies under the layer's glows; the composite camera has to stay on. (2) It is fast enough: frame time before and after, on a battle and on a nebula map, on a quiet machine, against a limit agreed first. (3) See-through hull parts, the warp flash, the mining beam and the fades (cloak, build) are converted together with shots, sprite nodes and particles; in the trial they still blend as light and are drawn before the layer whatever their depth against it. (4) ADR 0009 S3 and S4 are amended first. Known leftovers of the trial's design: the action view's small picture, a blended drawing over an area that already clips at full (brighter than the original), edge pixels laid over after the multisample resolve, and the picture format Bevy gives the layer camera, to be checked on every Bevy upgrade.
+- [x] [A1 A2 FO3 FO4 Roots] Glows, nebula puffs and shots that lie over each other add up as stored colour numbers in the originals, and were added as light in STA64. (done in `fix/stored-glows`, for what the Stock look draws with its own materials; the rest is in `fix-stored-glows.md`)
 
 ### Records: gaps that had no line
 

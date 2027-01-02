@@ -128,6 +128,7 @@ impl Plugin for PostFxPlugin {
         if app.get_sub_app(bevy::render::RenderApp).is_some() && !app.is_plugin_added::<AutoExposurePlugin>() {
             app.add_plugins(AutoExposurePlugin);
         }
+        app.add_plugins(crate::render::stored_blend::StoredBlendPlugin);
         app.insert_resource(self.initial.clone()).add_systems(
             Update,
             (cycle_preset, (apply, apply_background_look).after_weak(crate::render::profile::ProfileKey)).chain(),
@@ -148,7 +149,7 @@ fn cycle_preset(keys: crate::shared::keys::FunctionKeys, mut fx: ResMut<PostFx>)
 #[derive(Component)]
 struct BackgroundLook(Tonemapping, DebandDither);
 
-fn stock_post(profile: Option<&crate::render::profile::RenderProfile>, effects: Option<&crate::render::profile::ProfileEffects>) -> bool {
+pub(crate) fn stock_post(profile: Option<&crate::render::profile::RenderProfile>, effects: Option<&crate::render::profile::ProfileEffects>) -> bool {
     use crate::render::profile::{Effect, RenderProfile};
     matches!((profile, effects), (Some(p), Some(e)) if e.implementation(*p, Effect::Post) == RenderProfile::Stock)
 }

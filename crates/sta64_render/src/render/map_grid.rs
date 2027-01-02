@@ -43,10 +43,10 @@ use crate::shared::keys::{Action, KeyBindings};
 use crate::render::fog::FogBounds;
 use bevy::asset::{AssetPath, RenderAssetUsages, embedded_asset};
 use bevy::camera::visibility::RenderLayers;
-use bevy::mesh::PrimitiveTopology;
-use bevy::pbr::MaterialPlugin;
+use bevy::mesh::{MeshVertexBufferLayoutRef, PrimitiveTopology};
+use bevy::pbr::{MaterialPipeline, MaterialPipelineKey, MaterialPlugin};
 use bevy::prelude::*;
-use bevy::render::render_resource::AsBindGroup;
+use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError};
 use bevy::shader::ShaderRef;
 use sta_content::Profile;
 
@@ -214,6 +214,15 @@ impl Material for GridMaterial {
     fn depth_bias(&self) -> f32 {
         GRID_SORT
     }
+    fn specialize(
+        _: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        crate::render::stored_blend::specialize(descriptor, key.mesh_key);
+        Ok(())
+    }
     fn enable_prepass() -> bool {
         false
     }
@@ -359,6 +368,11 @@ mod gpu;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_grids_shader_validates() {
+        crate::render::fx::validate_wgsl(include_str!("map_grid.wesl"));
+    }
 
     fn cfg(strategic: Option<i64>, tactical: Option<i64>) -> sta_assets::cfg_h::CfgH {
         let mut s = String::new();
