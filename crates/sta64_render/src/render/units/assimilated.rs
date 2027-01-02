@@ -35,7 +35,7 @@ pub fn unit_is_assimilated(view: &WorldView, content: &sta_content::ContentDb, i
 
 /// Whether the picture of a class, which is no unit of the sim, has the look. Roots goes by the race of the unit that
 /// builds it (`builder`, where there is one) and draws a placement ghost by the race of the player who places it
-/// (`placing`; read from its executable, static, where that race was not followed to its source). The others have no
+/// (`placing`; read from its executable, static). The others have no
 /// rule for a picture; STA64 draws it by the race of its class.
 pub fn picture_has_look(profile: sta_content::Profile, builder: Option<bool>, placing: Option<&str>, class_race: &str) -> bool {
     use sta_content::Profile;

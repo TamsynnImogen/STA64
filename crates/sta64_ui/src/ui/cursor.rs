@@ -293,15 +293,17 @@ pub(crate) enum Look {
     /// It grows with the window and is cut out: smoothed first, then every pixel under half alpha is left out and the
     /// others are whole.
     Cut,
-    /// One texel to a pixel of the window at every window size, blended by its alpha.
+    /// One texel to a pixel of the window at every window size. Blended by its alpha; the original cuts it out as
+    /// [`Look::Cut`] does when it is started as usual, which looks the same where the alpha is whole or nothing.
     Texels,
     /// One texel to a unit of the interface, smoothed and blended.
     Smooth,
 }
 
-/// Armada II: its size measured, the cut read from the executable, static. Fleet Operations and Roots draw the cursor
-/// with code of the hooks' own, which moves the picture and never scales it (read from the hooks of 3, 4 and Roots,
-/// static). Armada I's was not followed.
+/// Armada II: its size measured, the cut read from the executable, static. The hooks of Fleet
+/// Operations and Roots take out the engine's step that scales the cursor with the window, and the drawing of their own
+/// that an optional start switch turns on never scales it either (read from the hooks of 3, 4 and Roots, static; measured
+/// in Roots at two window sizes). Armada I's was not followed.
 pub(crate) fn look(profile: crate::shared::ui_profile::UiProfile) -> Look {
     use crate::shared::ui_profile::UiProfile;
     match profile {
