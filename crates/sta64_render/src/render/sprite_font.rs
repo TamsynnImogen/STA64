@@ -175,6 +175,8 @@ impl SpriteFont {
             if texture.is_empty() || height <= 0.0 || uv.is_empty() || uv.len() != w.len() {
                 continue;
             }
+            // The Armada II form's widths count as whole numbers (measured in Roots: a space written with a fraction).
+            let whole = |w: f32| if a1 { w } else { w.trunc() };
             let glyphs = uv
                 .iter()
                 .zip(&w)
@@ -182,7 +184,7 @@ impl SpriteFont {
                     Some(GlyphEntry {
                         x: *uv.first()?,
                         y: *uv.get(1)?,
-                        w: *w.first()?,
+                        w: whole(*w.first()?),
                     })
                 })
                 .collect::<Vec<_>>();
@@ -710,10 +712,23 @@ pub fn texel_rect(reference: Option<[f32; 2]>, tex: UVec2, src: [f32; 4]) -> Rec
     )
 }
 
+/// How the Armada II engine family reads a font whose picture is not as large as the reference size its table counts
+/// in: the size it draws one unit of the table at (picture over reference), and the reference size that puts the
+/// glyphs where it samples them. It takes a picture for the corner of one with power-of-two sides, so what it samples
+/// is smaller than what it draws by the picture over the next power of two, and a mod's finer font is made to fit
+/// that. `None` where the table has no reference size. Measured in Roots on two fonts at three window sizes.
+pub fn picture_space(reference: Option<[f32; 2]>, tex: UVec2) -> Option<(Vec2, [f32; 2])> {
+    let reference = Vec2::from(reference?);
+    if reference.min_element() <= 0.0 || tex.min_element() == 0 {
+        return None;
+    }
+    let (size, sides) = (tex.as_vec2(), UVec2::new(tex.x.next_power_of_two(), tex.y.next_power_of_two()).as_vec2());
+    Some((size / reference, (reference * sides / size).to_array()))
+}
+
 /// Share of the letters and digits whose rectangle, mapped onto the texture, holds ink
 /// and is bounded by empty columns left and right of it. A font whose reference size
-/// does not match its strips (Fleet Ops 4.0's FontMedium/FontLarge/FontVeryLarge, whose
-/// strips were cut for another texture size) lands rectangles across neighbouring
+/// does not match its strips (cut for another texture size) lands rectangles across neighbouring
 /// glyphs and scores near zero; a well-formed font scores near one. `None` when the
 /// page has none of those glyphs.
 pub fn page_fit(font: &SpriteFont, page: usize, tex: UVec2, rgba: &[u8]) -> Option<f32> {
@@ -764,6 +779,9 @@ fn has_ink(tex: UVec2, rgba: &[u8], x: i64, y: i64) -> bool {
 
 /// Fonts scoring below this are not drawn (see [`page_fit`]).
 pub const MIN_FIT: f32 = 0.9;
+/// The same for a font in a finer picture ([`picture_space`]): its cells end between two texels, so a neighbour's
+/// edge often touches them. Cells cut for another picture still score near zero.
+pub const MIN_FIT_FINER: f32 = 0.5;
 
 /// Whether the game's byte `code` is a letter in Windows-1252.
 fn is_letter(code: u8) -> bool {
@@ -803,11 +821,14 @@ pub struct LoadedFont {
     pub linear: Vec<Option<Handle<Image>>>,
     /// The font rule of the install the font came from.
     pub rule: Option<FontRule>,
+    /// How large the stock rule draws one unit of the table, in texels of the picture ([`picture_space`]; the first
+    /// page's, as [`SpriteFont::height`]).
+    pub unit: Vec2,
 }
 
 impl LoadedFont {
     pub fn new(font: SpriteFont, pages: Vec<(Handle<Image>, UVec2)>) -> Self {
-        LoadedFont { font, pages, coloured: BTreeSet::new(), linear: Vec::new(), rule: None }
+        LoadedFont { font, pages, coloured: BTreeSet::new(), linear: Vec::new(), rule: None, unit: Vec2::ONE }
     }
 
     /// The image of a page sampled as `filter`; the nearest one where the page has no linear copy.
@@ -817,6 +838,12 @@ impl LoadedFont {
             (GlyphFilter::Linear, Some(Some(linear))) => Some(linear),
             _ => Some(nearest),
         }
+    }
+
+    /// Whether the picture is finer than the table's numbers. The plain path, which draws one unit on whole pixels
+    /// and samples nearest, passes over such a font.
+    fn is_finer(&self) -> bool {
+        self.unit != Vec2::ONE
     }
 
     /// How a page is sampled when the text is stock HUD text outside the role rule: as its
@@ -837,7 +864,7 @@ pub struct SpriteFonts {
 }
 
 impl SpriteFonts {
-    /// The font, glyph scale (physical px per texel, per axis) and filter the stock rule gives
+    /// The font, glyph scale (physical px per unit of the font's table, per axis) and filter the stock rule gives
     /// `role` for a HUD of `canvas` (layout units) at `px` physical px per layout unit. `None` when
     /// the install has no font rule, the role has no font file, or no HUD is
     /// shown: the caller then keeps the plain path. Reusable by any stock-look text.
@@ -856,7 +883,8 @@ impl SpriteFonts {
         let has = |n: u32| self.named(&name(n)).is_some_and(|f| f.font.height() > 0.0);
         let choice = choose(rule, role, canvas.width(px), &has)?;
         let font = self.named(&name(choice.size))?;
-        Some((font, choice, glyph_scale(rule, choice.tier, canvas.physical(px), canvas.sheet)))
+        // The rule scales the picture's texels; the layout counts in the table's reference units.
+        Some((font, choice, glyph_scale(rule, choice.tier, canvas.physical(px), canvas.sheet) * font.unit))
     }
 
     /// [`stock_choice`](Self::stock_choice) for `text`. `None` too when that font lacks one of its characters: the
@@ -870,10 +898,15 @@ impl SpriteFonts {
         self.fonts.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, f)| f)
     }
 
+    /// The font file of a role where the plain path can draw it.
+    fn plain_role(&self, role: Option<FontRole>) -> Option<&LoadedFont> {
+        role.and_then(|r| self.named(r.stem())).filter(|f| !f.is_finer())
+    }
+
     /// The font of a role; the nearest by height to `size` when the mod has no (usable)
-    /// file of that name (Fleet Ops 4.0's FontMedium and up do not fit their sheets).
+    /// file of that name, or one in a finer picture ([`LoadedFont::unit`]).
     pub fn for_role(&self, role: Option<FontRole>, size: f32) -> Option<&LoadedFont> {
-        role.and_then(|r| self.named(r.stem())).or_else(|| self.pick(size))
+        self.plain_role(role).or_else(|| self.pick(size))
     }
 
     /// The font and whole multiple `k` that draw text about `desired` physical pixels tall
@@ -883,7 +916,7 @@ impl SpriteFonts {
     /// between two fonts takes the nearer font at 1x rather than doubling a small one.
     pub fn crisp(&self, role: Option<FontRole>, desired: f32) -> Option<(&LoadedFont, u32)> {
         let k_for = |h: f32| ((desired / h + 0.15).floor() as u32).max(1);
-        let named = role.and_then(|r| self.named(r.stem()));
+        let named = self.plain_role(role);
         if let Some(f) = named {
             let k = k_for(f.font.height());
             // The role's font, unless its nearest size is far from the one wanted (a
@@ -979,6 +1012,7 @@ impl SpriteFonts {
             .filter(move |(name, _)| !own_role || !name.to_ascii_lowercase().starts_with(ROOTS_SMALL_PREFIX))
             .filter(move |(name, _)| own_file.is_none_or(|stem| !name.eq_ignore_ascii_case(stem)))
             .map(|(_, f)| f)
+            .filter(|f| !f.is_finer())
     }
 
     /// The font whose glyph height is nearest `size` px.
@@ -1107,10 +1141,21 @@ fn load_fonts(
         if decoded.len() != font.pages.len() {
             continue;
         }
+        let mut unit = Vec2::ONE;
+        if rule.is_some_and(FontRule::draws_picture_texels) {
+            for (i, (page, (_, size))) in font.pages.iter_mut().zip(&decoded).enumerate() {
+                let Some((drawn, sampled)) = picture_space(page.reference, *size) else { continue };
+                page.reference = Some(sampled);
+                if i == 0 {
+                    unit = drawn;
+                }
+            }
+        }
+        let least = if unit == Vec2::ONE { MIN_FIT } else { MIN_FIT_FINER };
         let fits = decoded
             .iter()
             .enumerate()
-            .all(|(i, (px, size))| page_fit(&font, i, *size, px).is_none_or(|f| f >= MIN_FIT));
+            .all(|(i, (px, size))| page_fit(&font, i, *size, px).is_none_or(|f| f >= least));
         if !fits {
             info!(
                 "sprite font {} skipped: its strips do not fit its texture",
@@ -1139,6 +1184,7 @@ fn load_fonts(
         let mut loaded = LoadedFont::new(font, pages);
         loaded.linear = linear;
         loaded.rule = rule;
+        loaded.unit = unit;
         loaded.coloured = coloured;
         fonts.fonts.insert(loaded.font.name.clone(), loaded);
     }
@@ -2006,7 +2052,8 @@ mod tests {
                 GlyphEntry {
                     x: 10.0,
                     y: 0.0,
-                    w: 8.5
+                    // Written 8.5: a width counts as a whole number.
+                    w: 8.0
                 }
             ))
         );
@@ -2035,12 +2082,12 @@ mod tests {
             rects,
             [
                 [0.0, 0.0, 10.0, 24.0],
-                [10.0, 0.0, 17.0, 24.0],
+                [10.0, 0.0, 16.0, 24.0],
                 [0.0, 24.0, 12.0, 24.0]
             ]
         );
-        assert_eq!((l.width, l.height), (27.0, 48.0));
-        assert_eq!(l.quads[1].src, [10.0, 0.0, 8.5, 12.0]);
+        assert_eq!((l.width, l.height), (26.0, 48.0));
+        assert_eq!(l.quads[1].src, [10.0, 0.0, 8.0, 12.0]);
         // A code the table lacks falls back to `?`, which this table lacks too: skipped.
         assert_eq!(f.layout("~", 1.0).quads.len(), 0);
     }
@@ -2175,11 +2222,11 @@ mod tests {
             .iter()
             .collect();
         assert_eq!(same, original);
-        // Crisp text: the second glyph's pen position (8.5) rounds to a whole pixel.
-        assert_eq!(app.world().get::<Node>(same[1]).unwrap().left, Val::Px(9.0));
+        // Crisp text: the second glyph starts one glyph's width on.
+        assert_eq!(app.world().get::<Node>(same[1]).unwrap().left, Val::Px(8.0));
         assert_eq!(
             app.world().get::<ImageNode>(same[0]).unwrap().rect,
-            Some(Rect::new(10.0, 0.0, 18.5, 12.0))
+            Some(Rect::new(10.0, 0.0, 18.0, 12.0))
         );
 
         app.world_mut().get_mut::<SpriteText>(label).unwrap().text = "!!#".into();
@@ -2820,10 +2867,14 @@ mod tests {
             eprintln!("FO4 not installed: skipped");
             return;
         };
-        for f in read_fonts(&vfs) {
+        for mut f in read_fonts(&vfs) {
             let Some((px, size)) = decode_page(&vfs, &f.pages[0].texture) else {
                 continue;
             };
+            let declared = page_fit(&f, 0, size, &px).unwrap();
+            if let Some((_, sampled)) = picture_space(f.pages[0].reference, size) {
+                f.pages[0].reference = Some(sampled);
+            }
             let fit = page_fit(&f, 0, size, &px).unwrap();
             eprintln!("{}: fit {fit:.2}", f.name);
             let n = f.name.to_ascii_lowercase();
@@ -2831,9 +2882,10 @@ mod tests {
                 n.as_str(),
                 "fontsmall" | "fontfinal4_10" | "fontfinal4_13" | "fontfinal4_16"
             );
-            let bad = matches!(n.as_str(), "fontmedium" | "fontlarge" | "fontverylarge");
+            let finer = matches!(n.as_str(), "fontmedium" | "fontlarge" | "fontverylarge");
             assert!(!good || fit >= MIN_FIT, "{} should fit: {fit}", f.name);
-            assert!(!bad || fit < MIN_FIT, "{} should not fit: {fit}", f.name);
+            assert!(!finer || fit >= MIN_FIT_FINER, "{} should fit: {fit}", f.name);
+            assert!(!finer || declared < MIN_FIT, "{} does not fit by its declared reference: {declared}", f.name);
         }
     }
 
@@ -3502,7 +3554,7 @@ mod tests {
         let a2 = SpriteFont::parse("F", SAMPLE).unwrap();
         assert_eq!(a2.spacing, 0.0);
         let l = a2.layout("  !", 1.0);
-        assert_eq!((l.quads[1].rect[0], l.quads[2].rect[0], l.width), (5.0, 10.0, 18.5));
+        assert_eq!((l.quads[1].rect[0], l.quads[2].rect[0], l.width), (5.0, 10.0, 18.0));
     }
 
     #[test]
@@ -3524,7 +3576,7 @@ mod tests {
         let labelled = SAMPLE.replacen("@keyframes\n0\t0", "@keyframes\n# label\n0\t0", 1).replacen("\n8.5\n", "\n# label\n8.5\n", 1);
         assert_eq!(SpriteFont::parse("F", &labelled).unwrap().pages, whole.pages);
         let short = SpriteFont::parse("F", &SAMPLE.replacen("8.5\n6\n", "8.5\n", 1)).unwrap();
-        assert_eq!((short.len(), short.glyph(0x22).unwrap().1.w), (whole.len(), 8.5));
+        assert_eq!((short.len(), short.glyph(0x22).unwrap().1.w), (whole.len(), 8.0));
         // A label at the end of a strip, with the page line right behind it: both pages are whole.
         let unspaced = SAMPLE.replacen("7\n9\n\npagea", "7\n9\n# end\npagea", 1);
         assert_ne!(unspaced, SAMPLE);
@@ -3803,6 +3855,80 @@ mod tests {
         assert!(stock.stock_choice(StockRole::Small, &canvas(sq, sq, Centred), 1.0).is_none());
         // No rule: the plain path.
         assert!(SpriteFonts::default().stock_choice(StockRole::Default, &canvas(sq, sq, Centred), 1.0).is_none());
+    }
+
+    /// A picture of 96 x 96 whose table counts in 48 x 48: a unit is drawn at two texels and sampled at two times
+    /// 96 over 128.
+    #[test]
+    fn a_finer_picture_is_drawn_by_its_size_and_sampled_as_a_part_of_a_power_of_two() {
+        assert_eq!(picture_space(Some([48.0, 48.0]), UVec2::splat(96)), Some((Vec2::splat(2.0), [64.0, 64.0])));
+        assert_eq!(picture_space(Some([256.0, 128.0]), UVec2::new(256, 128)), Some((Vec2::ONE, [256.0, 128.0])), "nothing changes");
+        assert_eq!(picture_space(Some([128.0, 64.0]), UVec2::new(256, 64)), Some((Vec2::new(2.0, 1.0), [128.0, 64.0])), "per axis");
+        assert_eq!(picture_space(None, UVec2::splat(96)), None);
+    }
+
+    /// A mod's fonts as files: one in the picture of its own size, and one in a finer picture that is not a power of
+    /// two, both with boxes of ink at the cells the engine samples. The stock rule loads and draws the finer one at
+    /// its picture's size; the plain path passes over it.
+    #[test]
+    fn a_font_in_a_finer_picture_loads_and_draws_larger_under_the_stock_rule_only() {
+        use crate::shared::settings::HudFit::Centred;
+        // 95 cells of 4 x 6 units, 16 to a row, in rows of 8. `per` texels to a unit in the picture.
+        let sheet = |side: u16, per: f32| {
+            let mut tga = vec![0u8; 18];
+            (tga[2], tga[16], tga[17]) = (2, 32, 0x28);
+            tga[12..14].copy_from_slice(&side.to_le_bytes());
+            tga[14..16].copy_from_slice(&side.to_le_bytes());
+            let mut px = vec![0u8; usize::from(side).pow(2) * 4];
+            for i in 1..95usize {
+                let (x, y) = ((i % 16) as f32 * 4.0 * per, (i / 16) as f32 * 8.0 * per);
+                for row in y as usize..(y + 6.0 * per) as usize {
+                    for col in x as usize + 1..(x + 4.0 * per) as usize - 1 {
+                        let at = (row * usize::from(side) + col) * 4;
+                        px[at..at + 4].fill(255);
+                    }
+                }
+            }
+            tga.extend(px);
+            tga
+        };
+        let table = |texture: &str, reference: u32| {
+            let corners: String = (0..95).map(|i| format!("{}\t{}\n", i % 16 * 4, i / 16 * 8)).collect();
+            // The space is written with a fraction, which does not count.
+            let widths: String = (0..95).map(|i| if i == 0 { "4.9\n" } else { "4\n" }).collect();
+            format!("@referenceWidth={reference}\n@referenceHeight={reference}\n@tmaterial=font\n@animation a_uv\n@keyframes\n{corners}\n@animation a_w\n@keyframes\n{widths}\npagea\t{texture}\t0\t0\t0\t6\t@anim=a_uv\t@anim=a_w\n").into_bytes()
+        };
+        // 192 over 64 is 3 drawn; times 192 over 256 is 2.25 sampled.
+        let files = [
+            ("sprites/fontfinal4_9.spr", table("even", 128)), ("sprites/fontfinal4_18.spr", table("fine", 64)), ("sprites/fontmedium.spr", table("fine", 64)),
+            ("textures/rgb/even.tga", sheet(128, 1.0)), ("textures/rgb/fine.tga", sheet(192, 2.25)),
+        ];
+        let root = std::env::temp_dir().join(format!("sta64-fine-font-{}", std::process::id()));
+        for (name, bytes) in &files {
+            let path = root.join("Data").join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+        std::fs::write(root.join("Data/manifest.toml"), "[mod]\nid = \"f\"\nname = \"F\"\nversion = \"1.0.0\"\nprofile = \"fo4\"\n").unwrap();
+        let vfs = Vfs::mount_install(&root, None).unwrap();
+        assert_eq!(sta_content::Profile::detect(&vfs), sta_content::Profile::Fo4);
+        let mut app = App::new();
+        app.insert_resource(Assets::<Image>::default()).init_resource::<SpriteFonts>().insert_resource(Mounted(vfs)).add_systems(Update, load_fonts);
+        app.update();
+        std::fs::remove_dir_all(&root).unwrap();
+        let fonts = app.world().resource::<SpriteFonts>();
+        let sq = Vec2::new(1600.0, 1200.0);
+        let (f, choice, k) = fonts.stock_choice(StockRole::Default, &canvas(sq, sq, Centred), 1.0).unwrap();
+        assert_eq!((choice.size, k), (18, Vec2::splat(3.0)), "the finer font is loaded, at its picture's size");
+        let lay = f.font.layout_xy("a b", k, Pen::Float);
+        assert_eq!((lay.width, lay.height), (36.0, 18.0), "a space is four units wide, not 4.9");
+        let b = lay.quads[2];
+        assert_eq!(b.rect, [24.0, 0.0, 12.0, 18.0]);
+        // Code 0x62 is cell 66: the third of the fifth row.
+        assert_eq!(texel_rect(f.font.reference(0), f.pages[0].1, b.src), Rect::new(18.0, 72.0, 27.0, 85.5));
+        // The plain path keeps to the font whose texels are its units.
+        assert_eq!(fonts.for_role(Some(FontRole::Medium), 20.0).unwrap().font.name, "fontfinal4_9");
+        assert_eq!(fonts.crisp(Some(FontRole::Medium), 20.0).unwrap().0.font.name, "fontfinal4_9");
     }
 
     /// Armada II's pen adds the scaled width as it is, so a line does not drift; Armada I's rounds each up.

@@ -29,7 +29,9 @@
 //! **Objective list (Armada II family).** A mark column at a fixed offset from the panel's left edge and a text
 //! column after the wider of the two marks plus a fixed gap, both ending at the objectives heading's right edge;
 //! entries step by their laid-out text height plus half the default font's height; a completed objective's text
-//! takes a fixed colour, its mark stays white; there is no failed state. Read from the executable, static.
+//! takes a fixed colour, its mark stays white; there is no failed state. Read from the executable, static. The notes
+//! after the list stand one more half line below it. Measured in Roots at three window sizes. The offsets
+//! of both columns count in the engine's 1600 wide text space, not in the sheet's units ([`LIST_SPACE`]).
 //!
 //! **Long text (Armada II family).** Text is wrapped to its rectangle's width and runs on below it: nothing clips or
 //! scrolls it. Read from the executable, static.
@@ -230,10 +232,13 @@ pub(crate) fn fallback_extent(gui: Option<&sta_content::GuiLayout>) -> [f32; 4] 
     pieces.and_then(extent).unwrap_or([0.0, 0.0, area[2], area[3]])
 }
 
-/// The mark column's left edge, in canvas units from the panel's left edge (Armada II family). Read from the
-/// executable, static.
+/// The width the list's two offsets are counted in, whatever the sheet's own canvas is: the engine's text space
+/// (`stock_font::STOCK_SPACE`). Measured in Roots on a sheet of this width and on a wider one.
+pub(crate) const LIST_SPACE: f32 = crate::render::stock_font::STOCK_SPACE.x;
+/// The mark column's left edge, in units of [`LIST_SPACE`] from the panel's left edge (Armada II family). Read from
+/// the executable, static.
 pub(crate) const LIST_MARK_X: f32 = 15.0;
-/// The text column's left edge is the wider mark's width plus this, in canvas units from the panel's left edge
+/// The text column's left edge is the wider mark's width plus this, in units of [`LIST_SPACE`] from the panel's left edge
 /// (Armada II family). Read from the executable, static.
 pub(crate) const LIST_TEXT_AFTER_MARK: f32 = 21.0;
 /// Entries step by their laid-out text height plus this many default-font heights (Armada II family). Read from
