@@ -146,6 +146,7 @@ impl Plugin for StoredBlendPlugin {
 #[derive(Resource, Default)]
 struct Overlays(MainEntityHashSet);
 
+#[allow(clippy::type_complexity)]
 fn extract(
     mut commands: Commands,
     mut overlays: ResMut<Overlays>,
@@ -175,6 +176,7 @@ fn unmark_views(mut keys: ResMut<ViewKeyCache>) {
 /// Put our bit on the keys of the views that blend stored numbers, and have a view's drawings specialized again when
 /// that changed. A view whose picture is not the plain 8-bit one (HDR, a tonemapper in the shaders) keeps blending as
 /// light, and so does one whose sample count the adapter does not have for [`STORED_FORMAT`].
+#[allow(clippy::type_complexity)]
 fn mark_views(
     views: Query<(&ExtractedView, &Msaa), (With<StoredBlend>, With<ExtractedCamera>)>,
     screen: Option<Res<Screen>>,
@@ -406,7 +408,7 @@ fn draw<'w>(pass: &mut TrackedRenderPass<'w>, world: &'w World, view: Entity, ph
 
 /// The transparent pass of a 3D view (module notes).
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-pub fn transparent_pass(
+fn transparent_pass(
     world: &World,
     view: ViewQuery<(&ExtractedCamera, &ExtractedView, &ViewTarget, &ViewDepthStencilTexture, Option<&StoredTargets>)>,
     phases: Res<ViewSortedRenderPhases<Transparent3d>>,
@@ -424,7 +426,7 @@ pub fn transparent_pass(
     let diagnostics = diagnostics.as_deref();
     let mut plan = plan(batches(phase, &cache, &overlays, &materials));
     if plan.stored.is_empty() {
-        plan.scene = vec![0..phase.items.len()];
+        plan.scene = std::iter::once(0..phase.items.len()).collect();
         plan.top.clear();
     }
 
