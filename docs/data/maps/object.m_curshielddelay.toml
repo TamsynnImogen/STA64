@@ -1,4 +1,5 @@
 file = ".bzn"
 entry = "object.m_curShieldDelay"
 status = "no"
-note = "Shield recharge delay of a placed craft; not read."
+note = "Time until the shields of a placed craft recharge, limited to the delay of the class. Applied by the Armada II line, not read by STA64."
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

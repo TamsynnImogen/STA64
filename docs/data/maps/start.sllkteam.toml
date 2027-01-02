@@ -1,6 +1,6 @@
 file = ".bzn"
 entry = "start.SLLkTeam"
-status = "partial"
-note = "Fixed team of a start place: used by Assault only."
+status = "yes"
+note = "Fixed team of a start place. Only Assault reads it, in the original and in STA64."
 ignored = ["A1"]
-verified = { A2 = "exe" }
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

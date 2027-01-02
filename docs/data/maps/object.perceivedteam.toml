@@ -1,4 +1,5 @@
 file = ".bzn"
 entry = "object.perceivedTeam"
 status = "no"
-note = "Team a placed object looks like; not read."
+note = "Team a placed object looks like. The Armada II line loads it into the object; STA64 does not read it."
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

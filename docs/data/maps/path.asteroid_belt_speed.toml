@@ -1,5 +1,6 @@
 file = ".bzn"
 entry = "path.asteroid_belt_speed"
-status = { A1 = "yes", A2 = "parsed", FO3 = "parsed", FO4 = "parsed", Roots = "parsed" }
-note = "Speed of a moving asteroid belt: applied for Armada I only."
-verified = { A1 = "exe" }
+status = "yes"
+note = "Speed of a moving asteroid belt. The code that moves a belt has no caller in the Armada II line."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

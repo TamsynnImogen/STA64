@@ -1,5 +1,6 @@
 file = ".bzn"
 entry = "header.MPDLockedResources"
 status = "no"
-note = "Whether the map fixes the starting resources; the lobby does not lock them from it."
-ignored = ["A1"]
+note = "Only the map editor and the code that loads, copies and saves a map touch it; no match, lobby or mission code of the original reads it."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
