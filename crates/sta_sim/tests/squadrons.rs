@@ -15,7 +15,7 @@ impl Fixture {
         fs::create_dir_all(root.join("Mods/Pilot")).unwrap();
         fs::write(
             root.join("info.ini"),
-            "[modules]\nactive0=A2FOSquadrons\nactive1=A2FOResources\nactive2=A2FOFeaturePack",
+            "[modules]\nrequired0=A2FOSquadrons\nrequired1=A2FOResources\nrequired2=A2FOFeaturePack",
         )
         .unwrap();
         fs::write(
