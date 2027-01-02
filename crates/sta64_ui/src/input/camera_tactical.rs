@@ -16,6 +16,7 @@ use sta_sim::{EntityId, PlayerId, SimEvent, UnitView, WorldView};
 
 use crate::shared::keys::{Action, KeyBindings};
 use super::select::CameraFocus;
+use crate::shared::camera_speed::CameraSpeed;
 use crate::shared::camera::MainCamera;
 use crate::render::units::to_bevy;
 use crate::shared::local_player::LocalPlayer;
@@ -121,6 +122,7 @@ pub struct TacticalInput<'w> {
     scroll: Option<Res<'w, AccumulatedMouseScroll>>,
     time: Res<'w, Time>,
     clock: Option<Res<'w, crate::clock::AnimClock>>,
+    speed: Option<Res<'w, CameraSpeed>>,
     build: Option<Res<'w, crate::shared::keys::BuildKeys>>,
 }
 
@@ -172,15 +174,16 @@ impl TacticalInput<'_> {
 
     fn place(&self, shot: &mut Shot, transform: &mut Transform, bounds: &FocusBounds) {
         let dt = self.time.delta_secs().min(0.1);
+        let speed = self.speed.as_deref().copied().unwrap_or_default();
         let [side, fore, turn, near] = self.moves();
-        shot.framing.yaw -= turn * dt * KEY_TURN;
-        shot.framing.zoom *= (-near * dt * KEY_ZOOM).exp();
+        shot.framing.yaw -= turn * dt * KEY_TURN * speed.tactical_turn;
+        shot.framing.zoom *= (-near * dt * KEY_ZOOM * speed.zoom).exp();
         if side != 0.0 || fore != 0.0 {
             shot.subject = None;
             let yaw = Quat::from_rotation_y(shot.framing.yaw);
             let movement = yaw * Vec3::new(side, 0.0, -fore);
             shot.focus =
-                bounds.clamp(shot.focus + movement * shot.pose().dist.max(50.0) * 0.8 * dt);
+                bounds.clamp(shot.focus + movement * shot.pose().dist.max(50.0) * 0.8 * speed.keys * dt);
         }
         if self
             .buttons
@@ -188,8 +191,8 @@ impl TacticalInput<'_> {
             .is_some_and(|buttons| buttons.pressed(MouseButton::Middle))
             && let Some(delta) = self.motion.as_ref().map(|motion| motion.delta)
         {
-            shot.framing.yaw -= delta.x * 0.008;
-            shot.framing.pitch = (shot.framing.pitch + delta.y * 0.008).clamp(-1.45, 1.45);
+            shot.framing.yaw -= delta.x * 0.008 * speed.turn;
+            shot.framing.pitch = (shot.framing.pitch + delta.y * 0.008 * speed.turn).clamp(-1.45, 1.45);
         }
         if let Some(scroll) = self.scroll.as_ref() {
             let lines = if scroll.unit == MouseScrollUnit::Line {
@@ -197,7 +200,7 @@ impl TacticalInput<'_> {
             } else {
                 scroll.delta.y / 40.0
             };
-            shot.framing.zoom *= 0.88_f32.powf(lines);
+            shot.framing.zoom *= 0.88_f32.powf(lines * speed.zoom);
         }
         shot.framing.zoom = shot.framing.zoom.clamp(1.0, 20.0);
         let pose = shot.pose();

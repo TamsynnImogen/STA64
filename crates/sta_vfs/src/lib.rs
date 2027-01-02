@@ -448,6 +448,13 @@ impl Vfs {
         Ok(())
     }
 
+    /// The loose file `name` of the `Data` folder whose `Mods` folder holds `mod_dir`, mounted or not; `None` for any
+    /// other folder.
+    pub fn read_data_under(mod_dir: &Path, name: &str) -> Option<Vec<u8>> {
+        let mods = mod_dir.parent().filter(|mods| mods.file_name().is_some_and(|name| name.eq_ignore_ascii_case("mods")))?;
+        fs::read(find_child_ci(mods.parent()?, name)?).ok()
+    }
+
     pub fn layers(&self) -> &[Layer] {
         &self.layers
     }

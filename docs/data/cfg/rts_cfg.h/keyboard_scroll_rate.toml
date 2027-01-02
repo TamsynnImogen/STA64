@@ -1,4 +1,5 @@
 file = "RTS_CFG.h"
 entry = "KEYBOARD_SCROLL_RATE"
-status = "no"
-note = "The player profile's first value for the keyboard scroll speed. STA64 starts from a value of its own."
+status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "The player profile's first value for the keyboard scroll speed. STA64 multiplies its own speed by the mod's value over its base game's (docs/DIFFERENCES.md). Armada I was not read."
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

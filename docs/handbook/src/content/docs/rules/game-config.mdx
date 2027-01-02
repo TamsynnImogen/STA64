@@ -17,6 +17,7 @@ sources:
   - crates/sta_content/examples/check_pack.rs
   - crates/sta64_render/src/render/space.rs
   - crates/sta64_ui/src/input/where_point.rs
+  - crates/sta64_shared/src/shared/camera_speed.rs
   - crates/sta64_ui/src/ui/notices/rules.rs
 adr:
   - "0004 D9"
@@ -102,6 +103,29 @@ cargo run -p sta_content --example check_pack -- <install root> <mod> --cfg-unre
 prints one line per entry of your mod that no STA64 code reads: file, line,
 key and value. `--why RTS_CFG.h <key>` shows which layer and line supplied a
 value.
+
+### Camera speeds
+
+STA64 has camera speeds of its own, the same in every game. Your value counts
+against the same entry of the game your mod is built on: twice the value is
+twice the speed, the same value changes nothing. The player's own setting
+multiplies on top.
+
+| Entry | Speed |
+|---|---|
+| `MAX_SCROLL_SPEED`, `SCROLL_ACCELERATION` | scrolling (the two multiply) |
+| `KEYBOARD_SCROLL_RATE` | scrolling by key, on top of these |
+| `ROTATION_SCROLL_COEFFICIENT` | turning |
+| `CINEMATIC_ROTATION_COEFFECIENT` | turning the tactical view by key |
+| `ZOOM_SCROLL_COEFFICIENT` | zooming |
+
+- The result stays between a quarter and four times STA64's speed.
+- A missing entry, zero or a value that is no number changes nothing.
+- `INITIAL_SCROLL_SPEED` has no effect: STA64 scrolls at full speed at once.
+- The base game is the lowest folder your mod is mounted over: the last
+  `ParentMod`, or `Data`. A mod with `standalone=1` and no parent is compared
+  with `Data` if it is of the Fleet Operations line. A classic one has nothing
+  to compare with, and its values change nothing.
 
 ## Reference
 

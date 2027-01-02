@@ -40,6 +40,8 @@ impl PaletteLayout {
 /// The canvas the palette origin keys (`popupPaletteXA`, `popupPaletteYA`) are authored on.
 const PALETTE_REFERENCE: Vec2 = Vec2::new(1600.0, 1200.0);
 
+const CONSTRUCTION_AREA: &str = "infoSingleConstructionArea";
+
 /// CFG canvas coordinates mapped to the screen: by one factor for both axes and centred
 /// ([`HudFit::Centred`]) or per axis over the whole window ([`HudFit::Stretched`]). The
 /// sheet's canvas so placed is [`StockLayout::hud`]: the one rectangle every consumer
@@ -57,6 +59,8 @@ pub struct StockLayout {
     /// The scaled canvas (whole units): centred in the screen, or the whole screen.
     pub hud: R,
     a2_info: bool,
+    /// The key that places the construction bar on the card of one ship or station.
+    construction_area: &'static str,
     /// The mounted game chooses the single object's card by its class ([`Self::info_uses_builder`]).
     yard_card: bool,
 }
@@ -102,7 +106,7 @@ impl StockLayout {
     pub fn with_fit(cfg: &GuiLayout, screen: Vec2, fit: HudFit) -> Self {
         let canvas = canvas_of(cfg);
         let (scale, scale_x, hud) = fit_scales(canvas, screen, fit);
-        Self { cfg: cfg.clone(), screen, canvas, fit, scale, scale_x, hud, a2_info: false, yard_card: false }
+        Self { cfg: cfg.clone(), screen, canvas, fit, scale, scale_x, hud, a2_info: false, construction_area: CONSTRUCTION_AREA, yard_card: false }
     }
 
     /// `(screen, hud height)` of the layout [`for_aspect_fit`](Self::for_aspect_fit) would build,
@@ -127,11 +131,26 @@ impl StockLayout {
 
     pub(in crate::ui::hud) fn with_info_profile(mut self, profile: UiProfile) -> Self {
         self.a2_info = profile == UiProfile::Armada2;
+        self.construction_area = match profile {
+            UiProfile::Armada1 => "infoSingleConstructionBarArea",
+            UiProfile::Armada2 | UiProfile::FleetOps | UiProfile::Lcars => CONSTRUCTION_AREA,
+        };
         self.yard_card = match profile {
             UiProfile::Armada2 | UiProfile::FleetOps => true,
             UiProfile::Armada1 | UiProfile::Lcars => false,
         };
         self
+    }
+
+    /// The construction bar's place on the card at `origin`. Armada I reads a key of its own; Armada II and its
+    /// descendants do not read that one, though their layouts carry it (read from the executables, static).
+    pub(in crate::ui::hud) fn construction_bar(&self, origin: Vec2) -> Option<R> {
+        self.at(origin, self.construction_area)
+    }
+
+    /// Whether Armada I's card draws the bar (`a1::info`), which otherwise `status_gpu` does.
+    pub(in crate::ui::hud) fn a1_construction_bar(&self) -> bool {
+        self.construction_area != CONSTRUCTION_AREA
     }
 
     /// The panel height: [`Self::info_uses_builder`] for a single object, the group's size for a group.

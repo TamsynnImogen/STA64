@@ -162,6 +162,29 @@ pub fn resolve_header(vfs: &Vfs, name: &str, version: usize) -> Option<Header> {
     resolve(vfs, name, version).ok().flatten().map(|r| r.header)
 }
 
+/// `name` as the game has it that the mounted mod is built on, to compare the mod's own copy with.
+///
+/// - Over other layers: the lowest one, which is the game's own folder. That is the last parent the mod names where
+///   that one runs by itself (the classic game and Fleet Operations as mod folders), else `Data`.
+/// - A mod that runs by itself and names no parent: `Data`, which holds the Fleet Operations line in every install
+///   that has the folder, for a mod of that line. For a classic one nothing says which folder it was made from: `None`.
+/// - No mod: `None`.
+pub fn base_cfg_h(vfs: &Vfs, name: &str) -> Option<sta_assets::cfg_h::CfgH> {
+    let layers = vfs.layers();
+    let lowest = layers.last()?;
+    if layers.len() > 1 {
+        let version = vfs.resolve_all(name).iter().position(|(layer, _)| *layer == lowest.name())?;
+        return resolve(vfs, name, version).ok().flatten().map(|r| sta_assets::cfg_h::CfgH::parse(&r.text));
+    }
+    use crate::Profile;
+    match Profile::detect(vfs) {
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => {}
+        Profile::Sta1Classic | Profile::Sta2Classic | Profile::Native => return None,
+    }
+    let text = crate::strings::decode_text(&Vfs::read_data_under(&lowest.root, name)?);
+    Some(sta_assets::cfg_h::CfgH::parse(&text))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,6 +216,29 @@ mod tests {
         }
         let vfs = Vfs::mount_install(&d, Some("Top")).unwrap();
         (Tmp(d), vfs)
+    }
+
+    /// The base is the game's folder at the bottom of the mod's own chain, not the install's root.
+    #[test]
+    fn the_base_copy_is_the_games_own() {
+        let value = |vfs: &Vfs| base_cfg_h(vfs, "RTS_CFG.h").and_then(|cfg| cfg.i64("A"));
+        let over_data = [("Data/RTS_CFG.h", "int A = 1;\n"), ("Data/Mods/Top/info.ini", "[mod]\n"), ("Data/Mods/Top/RTS_CFG.h", "int A = 3;\n")];
+        assert_eq!(value(&mount("base_data", &over_data).1), Some(1));
+        let over_game = [
+            ("Data/RTS_CFG.h", "int A = 1;\n"),
+            ("Data/Mods/Game/info.ini", "[mod]\nstandalone=1\n"),
+            ("Data/Mods/Game/RTS_CFG.h", "int A = 2;\n"),
+            ("Data/Mods/Mid/info.ini", "[mod]\nParentMod=Game\n"),
+            ("Data/Mods/Mid/RTS_CFG.h", "int A = 4;\n"),
+            ("Data/Mods/Top/info.ini", "[mod]\nParentMod=Mid\n"),
+            ("Data/Mods/Top/RTS_CFG.h", "int A = 3;\n"),
+        ];
+        assert_eq!(value(&mount("base_game", &over_game).1), Some(2));
+        // Alone and not of the Fleet Operations line: nothing says what it was made from.
+        let alone = [("Data/RTS_CFG.h", "int A = 1;\n"), ("Data/Mods/Top/info.ini", "[mod]\nstandalone=1\n"), ("Data/Mods/Top/RTS_CFG.h", "int A = 3;\n")];
+        let (_t, vfs) = mount("base_alone", &alone);
+        assert_eq!(value(&vfs), None);
+        assert_eq!(Vfs::read_data_under(&vfs.layers()[0].root, "rts_cfg.h").as_deref(), Some(&b"int A = 1;\n"[..]));
     }
 
     #[test]

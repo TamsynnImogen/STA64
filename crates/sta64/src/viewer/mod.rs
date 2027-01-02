@@ -327,6 +327,7 @@ pub fn orbit_camera(
     config: Option<Res<OrbitButtons>>,
     limits: Option<Res<crate::map::CameraLimits>>,
     cine: Option<Res<crate::shared::run::CineractiveState>>,
+    speed: Option<Res<crate::shared::camera_speed::CameraSpeed>>,
     (keys, bindings, time): (Option<Res<ButtonInput<KeyCode>>>, Option<Res<crate::shared::keys::KeyBindings>>, Option<Res<Time>>),
     mut q: Query<(&mut Orbit, &mut Transform)>,
 ) {
@@ -337,12 +338,13 @@ pub fn orbit_camera(
         rotate: MouseButton::Left,
         pan: Some(MouseButton::Right),
     });
+    let speed = speed.map(|speed| *speed).unwrap_or_default();
     // The turn and zoom keys of a match, as in the tactical view; the model browser has none.
     let [turn, near] = match (&limits, keys, bindings, time) {
         (Some(_), Some(keys), Some(bindings), Some(time)) => {
             let [_, _, turn, near] = camera_moves(&bindings, &keys);
             let dt = time.delta_secs().min(0.1);
-            [turn * dt * KEY_TURN, near * dt * KEY_ZOOM]
+            [turn * dt * KEY_TURN * speed.turn, near * dt * KEY_ZOOM * speed.zoom]
         }
         _ => [0.0; 2],
     };
@@ -353,8 +355,8 @@ pub fn orbit_camera(
         }
         let d = motion.delta;
         if buttons.pressed(cfg.rotate) {
-            o.yaw -= d.x * 0.008;
-            o.pitch = (o.pitch + d.y * 0.008).clamp(-1.5, 1.5);
+            o.yaw -= d.x * 0.008 * speed.turn;
+            o.pitch = (o.pitch + d.y * 0.008 * speed.turn).clamp(-1.5, 1.5);
         }
         if cfg.pan.is_some_and(|b| buttons.pressed(b)) {
             let right = tf.right();
@@ -367,7 +369,7 @@ pub fn orbit_camera(
             MouseScrollUnit::Pixel => scroll.delta.y / 40.0,
         };
         if lines != 0.0 {
-            o.dist = (o.dist * 0.88f32.powf(lines)).max(0.01);
+            o.dist = (o.dist * 0.88f32.powf(lines * speed.zoom)).max(0.01);
         }
         if let Some(l) = &limits {
             o.dist = l.clamp_dist(o.dist, o.pitch, o.focus.y);

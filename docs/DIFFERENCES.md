@@ -272,6 +272,9 @@ What this page is not:
 | The step to which the HUD is hidden is kept in the player's profile. | Armada II family | It ends with the match, and Escape brings the HUD back before it opens the menu. | Nobody should start a match without a HUD and not know why. | Coordinator, 2027-01-02 |
 | Selects the next *idle* ship of a kind by the ship's current command. | Armada II family | Takes a ship as idle when it stands still, builds nothing and is not docked. | The command a ship carries is not shown to the player's side of the game; the cases differ for a moment only. | Coordinator, 2027-01-02 |
 | Which order a key gives that `Input.map` names for several orders was not traced. | Armada I | The order whose button is on the page shown; without such a button every order the key names is tried. | The player sees which button the key presses. | Coordinator, 2027-01-02 |
+| Scrolling starts slowly and gathers speed while a key or the screen edge is held (`INITIAL_SCROLL_SPEED`). | Armada II family (Armada I not read) | Scrolls at full speed at once. | STA64's even scrolling is preferred. | Cedric, 2027-01-02 |
+| The camera speeds of `RTS_CFG.h` are absolute. | All | STA64 keeps its own speeds. A mod's value counts against the same entry of the game it is built on, between a quarter and four times; the player's setting multiplies on top. | The camera feels the same in every game, and a mod that wants it faster or slower gets that. | Cedric, 2027-01-02 |
+| `ZOOM_SCROLL_COEFFICIENT` and `ROTATION_SCROLL_COEFFICIENT` act on a drag with both mouse buttons only; zooming and turning by wheel and key has fixed speeds. | Armada II family | They act on STA64's wheel, drag and keys. | STA64 has no such drag. | Coordinator, 2027-01-02 |
 
 ## Multiplayer and saved games
 

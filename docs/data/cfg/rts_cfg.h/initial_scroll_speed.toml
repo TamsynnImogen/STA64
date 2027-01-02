@@ -1,4 +1,5 @@
 file = "RTS_CFG.h"
 entry = "INITIAL_SCROLL_SPEED"
 status = "no"
-note = "How fast the map scrolls at the screen edge and by key, and how it gathers speed. STA64 scrolls at an even rate of its own, scaled by the player's setting."
+note = "Where the gathering of scroll speed starts while a key or the edge is held. STA64 scrolls at full speed at once (docs/DIFFERENCES.md). Armada I was not read."
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

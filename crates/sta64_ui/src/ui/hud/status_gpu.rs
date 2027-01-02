@@ -310,17 +310,13 @@ fn stock_shape(
     }
     let mut speed_queue = false;
     let mut progress = if inline_rig {
-        if layout.raw_rect("infoSingleConstructionArea").is_some() {
-            layout.at(origin, "infoSingleConstructionArea")
-        } else {
-            queue_rect("infoSingleConstructionBarArea").or_else(|| {
-                let card = panel?;
-                let caption = layout.at(origin, "infoSingleCaptainTextArea")?;
-                let w = caption.w.min(card.right() - caption.x);
-                let h = caption.h.min(card.bottom() - caption.bottom());
-                (w > 0.0 && h > 0.0).then(|| R::new(caption.x, caption.bottom(), w, h))
-            })
-        }
+        layout.construction_bar(origin).or_else(|| {
+            let card = panel?;
+            let caption = layout.at(origin, "infoSingleCaptainTextArea")?;
+            let w = caption.w.min(card.right() - caption.x);
+            let h = caption.h.min(card.bottom() - caption.bottom());
+            (w > 0.0 && h > 0.0).then(|| R::new(caption.x, caption.bottom(), w, h))
+        })
     } else {
         queue_rect("infoProgressBar")
     };
@@ -338,8 +334,7 @@ fn stock_shape(
         && progress.is_none()
         && status.queue.first().and_then(|job| job.progress).is_some();
     let fallback_construction = status.construction.is_some()
-        && layout.at(origin, "infoSingleConstructionBarArea").is_none()
-        && layout.at(origin, "infoSingleConstructionArea").is_none();
+        && layout.construction_bar(origin).is_none();
     // The game's cargo text has the captain's area, unless the craft has a captain's name to show there.
     let captain = matches!(info, Info::Single(single) if single.captain.as_deref().is_some_and(|name| !name.trim().is_empty()));
     let cargo_label = layout.at(origin, "infoSingleCaptainTextArea").filter(|_| status.cargo.is_some() && writes_cargo && !captain);
@@ -519,10 +514,7 @@ fn draw_stock(
             } else {
                 Vec::new()
             },
-            construction: status.construction.filter(|_| {
-                layout.at(origin, "infoSingleConstructionBarArea").is_none()
-                    && layout.at(origin, "infoSingleConstructionArea").is_none()
-            }),
+            construction: status.construction.filter(|_| layout.construction_bar(origin).is_none()),
             cargo: status.cargo.filter(|_| shape.cargo_bar.is_none() && shape.cargo_label.is_none()),
             ..Default::default()
         };
@@ -591,8 +583,8 @@ fn draw_stock(
     }
     let origin = layout.info_origin(layout.info_variant(info));
     if let Some(value) = status.construction
-        && layout.at(origin, "infoSingleConstructionBarArea").is_none()
-        && let Some(r) = layout.at(origin, "infoSingleConstructionArea")
+        && !layout.a1_construction_bar()
+        && let Some(r) = layout.construction_bar(origin)
     {
         clipped_bar(
             commands,
@@ -1752,6 +1744,33 @@ mod tests {
                 assert!(matches!(value, LiveValue::QueueProgress(0, width) if *width == r.w));
                 assert_eq!(node.width, Val::Px(r.w * 0.5));
             }
+        }
+    }
+
+    /// Armada II's layouts carry both keys with different places; the game reads the shorter one.
+    #[test]
+    fn a_station_being_built_has_its_bar_in_the_construction_area() {
+        use bevy::ecs::system::RunSystemOnce;
+        use crate::shared::ui_profile::UiProfile;
+
+        let mut cfg = GuiLayout::default();
+        cfg.rects.insert("infoSingleConstructionArea".into(), Rect { x: 386, y: 158, w: 340, h: 20 });
+        cfg.rects.insert("infoSingleConstructionBarArea".into(), Rect { x: 115, y: 243, w: 120, h: 13 });
+        for (profile, drawn) in [(UiProfile::Armada2, true), (UiProfile::FleetOps, true), (UiProfile::Armada1, false)] {
+            let layout = StockLayout::new(&cfg, Vec2::new(1600.0, 1200.0)).with_info_profile(profile);
+            let origin = layout.info_origin(1);
+            let key = if drawn { "infoSingleConstructionArea" } else { "infoSingleConstructionBarArea" };
+            assert_eq!(layout.construction_bar(origin), layout.at(origin, key), "{profile:?}");
+            let status = SelectedStatus { construction: Some(0.5), ..Default::default() };
+            let selected = info(false);
+            let shape = stock_shape(EntityId(7), &status, &layout, &selected, false, false);
+            let mut world = World::new();
+            let root = world.spawn_empty().id();
+            world.run_system_once(move |mut commands: Commands| {
+                draw_stock(&mut commands, root, &HudFeed::default(), &status, &shape, &layout, &Theme::default(), &selected);
+            }).unwrap();
+            // Armada I's card draws its own bar (`stock::a1::info`).
+            assert_eq!(world.query::<&LiveValue>().iter(&world).filter(|v| matches!(v, LiveValue::Construction(_))).count(), usize::from(drawn), "{profile:?}");
         }
     }
 

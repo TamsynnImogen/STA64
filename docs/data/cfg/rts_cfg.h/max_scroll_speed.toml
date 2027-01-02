@@ -1,4 +1,5 @@
 file = "RTS_CFG.h"
 entry = "MAX_SCROLL_SPEED"
-status = "no"
-note = "How fast the map scrolls at the screen edge and by key, and how it gathers speed. STA64 scrolls at an even rate of its own, scaled by the player's setting."
+status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "With `SCROLL_ACCELERATION`, the speed at which the map scrolls once it has gathered speed, at the screen edge and by key. STA64 multiplies its own speed by the mod's value over its base game's (docs/DIFFERENCES.md). Armada I was not read."
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

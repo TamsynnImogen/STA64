@@ -224,3 +224,60 @@ fn a_minimap_click_with_alt_does_not_snap_to_a_craft() {
         assert_eq!((shot.subject, shot.focus.x), (subject, x), "Alt {alt}, minimap {minimap}");
     }
 }
+
+/// A mod's factor acts on the turn and the zoom of both views, and 1 is the speed without any.
+#[test]
+fn the_mods_factor_turns_and_zooms_both_views_faster() {
+    use crate::shared::camera_speed::CameraSpeed;
+    let run = |speed: Option<CameraSpeed>, tactical: bool| {
+        let db = sta_content::fake::db();
+        let def = db.key("fx_cruiser").unwrap();
+        let view = WorldView { units: vec![unit(2, def, 180)], visibility: vec![(PlayerId(0), vec![EntityId(2)])], ..default() };
+        let (mut app, cam) = app_over(db, &view);
+        app.init_resource::<crate::shared::keys::KeyBindings>()
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(50)));
+        if let Some(speed) = speed {
+            app.insert_resource(speed);
+        }
+        app.update();
+        if tactical {
+            app.world_mut().resource_mut::<TacticalView>().request_toggle();
+        }
+        app.update();
+        // Yaw and the logarithm of the distance.
+        let pose = |app: &App| match &app.world().resource::<TacticalView>().shot {
+            Some(shot) => Vec2::new(shot.framing.yaw, shot.framing.zoom.ln()),
+            None => app.world().get::<Orbit>(cam).map(|o| Vec2::new(o.yaw, o.dist.ln())).unwrap(),
+        };
+        let mut moved = Vec::new();
+        let mut step = |app: &mut App| {
+            let before = pose(app);
+            app.update();
+            moved.push(pose(app) - before);
+        };
+        let keys = |app: &mut App, held: &[KeyCode]| {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.reset_all();
+            held.iter().for_each(|&key| keys.press(key));
+        };
+        keys(&mut app, &[KeyCode::ControlLeft, KeyCode::ArrowRight]);
+        step(&mut app);
+        keys(&mut app, &[KeyCode::ControlLeft, KeyCode::ArrowDown]);
+        step(&mut app);
+        keys(&mut app, &[]);
+        app.world_mut().resource_mut::<AccumulatedMouseScroll>().delta.y = -1.0;
+        step(&mut app);
+        moved
+    };
+    for tactical in [false, true] {
+        let own = run(None, tactical);
+        assert!(own[0].x < 0.0 && own[1].y > 0.0 && own[2].y > 0.0, "{tactical}: {own:?}");
+        assert_eq!(run(Some(CameraSpeed::default()), tactical), own);
+        let fast = run(Some(CameraSpeed { turn: 2.0, tactical_turn: 3.0, zoom: 2.0, ..default() }), tactical);
+        let turn = if tactical { 3.0 } else { 2.0 };
+        assert!((fast[0].x - turn * own[0].x).abs() < 1e-3, "{tactical}: {fast:?} {own:?}");
+        for i in [1, 2] {
+            assert!((fast[i].y - 2.0 * own[i].y).abs() < 1e-3, "{tactical}: {fast:?} {own:?}");
+        }
+    }
+}

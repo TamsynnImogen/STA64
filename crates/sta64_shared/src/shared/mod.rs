@@ -7,6 +7,7 @@
 
 pub mod adapter;
 pub mod camera;
+pub mod camera_speed;
 pub mod craft_names;
 pub mod diagnostics;
 pub mod i18n;

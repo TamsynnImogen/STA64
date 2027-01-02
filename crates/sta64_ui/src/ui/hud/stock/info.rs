@@ -1043,10 +1043,10 @@ fn spawn_single(
         cfg_bar(commands, root, layout, r, value, (&["infoSingleShieldBarDisableColor"], fills, tint), kind, "infoSingleShieldBar");
         readouts::at(commands, root, r, single.id, tip);
     }
-    if let Some(progress) = single.progress
-        && let Some(r) = layout.at(origin, "infoSingleConstructionBarArea")
+    // `status_gpu` draws the bar; the text under the pointer belongs to the card.
+    if single.progress.is_some()
+        && let Some(r) = layout.construction_bar(origin)
     {
-        bar(commands, root, r, progress, bar_colours(layout, &["infoSingleConstructionBarDisableColor"], &["infoSingleConstructionBarColor"], theme.warn), StockBar::Progress(r.w));
         readouts::at(commands, root, r, single.id, Readout::Construction);
     }
     if let Some(def) = def {

@@ -1139,7 +1139,7 @@ fn pan_keys(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
     (limits, bounds): (Res<CameraLimits>, Res<FocusBounds>),
-    (settings, bindings): (Option<Res<crate::shared::settings::Settings>>, Option<Res<KeyBindings>>),
+    (settings, bindings, speed): (Option<Res<crate::shared::settings::Settings>>, Option<Res<KeyBindings>>, Option<Res<crate::shared::camera_speed::CameraSpeed>>),
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
     cine: Option<Res<crate::shared::run::CineractiveState>>,
     right_drag: Option<Res<crate::input::right_drag::OverviewDrag>>,
@@ -1166,8 +1166,9 @@ fn pan_keys(
     };
     // Keep the existing camera rate at the default slider value of 50.
     let rate = |percent: f32| 0.4 + 0.008 * percent.clamp(0.0, 100.0);
-    let mouse_rate = settings.as_ref().map_or(0.8, |s| rate(s.scroll_speed));
-    let keyboard_rate = settings.as_ref().map_or(0.8, |s| rate(s.keyboard_scroll_speed.unwrap_or(s.scroll_speed)));
+    let speed = speed.map(|speed| *speed).unwrap_or_default();
+    let mouse_rate = speed.edge * settings.as_ref().map_or(0.8, |s| rate(s.scroll_speed));
+    let keyboard_rate = speed.keys * settings.as_ref().map_or(0.8, |s| rate(s.keyboard_scroll_speed.unwrap_or(s.scroll_speed)));
     for (mut o, tf) in &mut q {
         let fwd = Vec3::new(tf.forward().x, 0.0, tf.forward().z).normalize_or_zero();
         let right = Vec3::new(tf.right().x, 0.0, tf.right().z).normalize_or_zero();
@@ -1494,6 +1495,7 @@ fn rebuild(
         let rts = sta_content::layered::cfg_h(&vfs.0, "RTS_CFG.h");
         commands.insert_resource(crate::render::map_grid::GridModes::from_cfg(content.profile(), rts.as_ref()));
         commands.insert_resource(crate::input::camera_tactical::TacticalConfig::from_cfg(rts.as_ref()));
+        commands.insert_resource(crate::shared::camera_speed::CameraSpeed::mounted(&vfs.0));
         commands.insert_resource(crate::render::fog::FogBounds {
             min: Vec2::new(lo.x.to_f32(), lo.z.to_f32()),
             max: Vec2::new(hi.x.to_f32(), hi.z.to_f32()),
@@ -3174,5 +3176,45 @@ mod sight_gate_tests {
         assert_eq!(app.world().get::<GlobalTransform>(under_gate).unwrap(), app.world().get::<GlobalTransform>(under_root).unwrap());
         assert_eq!(app.world().get::<Transform>(made[0]), Some(&Transform::IDENTITY));
         assert_eq!(app.world().get::<Visibility>(made[0]), Some(&Visibility::Inherited), "the object's own visibility is untouched");
+    }
+}
+
+#[cfg(test)]
+mod scroll_speed_tests {
+    use super::*;
+    use crate::shared::camera_speed::CameraSpeed;
+    use crate::shared::settings::Settings;
+
+    /// How far an arrow key scrolls in one frame.
+    fn scrolled(speed: Option<CameraSpeed>, percent: f32) -> f32 {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(50)))
+            .init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(CameraLimits::from_cfg(None))
+            .insert_resource(FocusBounds { lo: Vec3::splat(-1e6), hi: Vec3::splat(1e6) })
+            .insert_resource(Settings { keyboard_scroll_speed: Some(percent), ..default() })
+            .insert_resource(MapSeat(Some(0)))
+            .add_systems(Update, pan_keys);
+        if let Some(speed) = speed {
+            app.insert_resource(speed);
+        }
+        let orbit = Orbit { focus: Vec3::ZERO, yaw: 0.0, pitch: 0.7, dist: 1000.0, home: (Vec3::ZERO, 1000.0) };
+        let cam = app.world_mut().spawn((orbit, Transform::default())).id();
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::ArrowRight);
+        let before = app.world().get::<Orbit>(cam).unwrap().focus.x;
+        app.update();
+        app.world().get::<Orbit>(cam).unwrap().focus.x - before
+    }
+
+    #[test]
+    fn the_mods_factor_and_the_players_setting_multiply() {
+        let own = scrolled(None, 50.0);
+        assert!(own > 0.0);
+        assert_eq!(scrolled(Some(CameraSpeed::default()), 50.0), own);
+        let twice = CameraSpeed { keys: 2.0, ..default() };
+        assert!((scrolled(Some(twice), 50.0) - 2.0 * own).abs() < 1e-3);
+        assert!((scrolled(Some(twice), 100.0) - 3.0 * own).abs() < 1e-3);
     }
 }
