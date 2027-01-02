@@ -42,7 +42,7 @@
 //! [`SpriteFx`]: super::SpriteFx
 
 use super::SpriteFx;
-use bevy::asset::{embedded_asset, AssetPath, RenderAssetUsages};
+use bevy::asset::{AssetPath, RenderAssetUsages};
 use bevy::core_pipeline::core_3d::Transparent3d;
 use bevy::ecs::system::SystemParam;
 use bevy::math::Affine2;
@@ -92,8 +92,9 @@ impl MaterialExtension for SpriteTint {
         super::facing::vertex_shader()
     }
 
-    fn specialize(_pipeline: &MaterialExtensionPipeline, descriptor: &mut RenderPipelineDescriptor, _layout: &MeshVertexBufferLayoutRef, _key: MaterialExtensionKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+    fn specialize(_pipeline: &MaterialExtensionPipeline, descriptor: &mut RenderPipelineDescriptor, _layout: &MeshVertexBufferLayoutRef, key: MaterialExtensionKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
         super::facing::keep_cpu_under_a_prepass(descriptor);
+        crate::render::stored_blend::specialize(descriptor, key.mesh_key);
         Ok(())
     }
 }
@@ -295,6 +296,8 @@ pub struct SpriteState {
     /// The node's colour as its own material's `base_color` would be; its slot holds [`linear`] of it.
     pub colour: Color,
     pub uv: Affine2,
+    /// The opacity its unit's cloak or build fade gives it, the slot's alpha (1: none; S4 as amended).
+    fade: f32,
     /// The node's slot, as on its `MeshTag`. Unchanged across demotion and restore.
     pub tag: MeshTag,
     /// The look's shared material. The node draws through it unless it is demoted, or it was spawned
@@ -306,6 +309,12 @@ pub struct SpriteState {
 }
 
 impl SpriteState {
+    /// What the node's slot holds while its colour is `c`.
+    pub fn slot(&self, c: Color) -> [f32; 4] {
+        let [r, g, b, a] = linear(c);
+        [r, g, b, a * self.fade]
+    }
+
     /// Whether the node's look is drawn in Bevy's sorted transparent phase (blended, premultiplied,
     /// additive or multiplied), where the parity mark re-queues it through [`Resorts`]; a cut-out look
     /// is drawn in the binned alpha-mask phase and keeps Bevy's own re-queue (S5 as amended, #1141).
@@ -635,7 +644,7 @@ pub(crate) fn write_seen_slots(
     writes.clear();
     stale.0.retain(|&node| match nodes.get(node) {
         Ok((seen, st)) if seen.get() => {
-            writes.push((st.tag.clone(), linear(st.colour)));
+            writes.push((st.tag.clone(), st.slot(st.colour)));
             false
         }
         Ok(_) => true,
@@ -698,7 +707,7 @@ fn adopt(
     let drawn = if materials.get(&look).is_some_and(|l| l.base.uv_transform == node.uv_transform) { look.clone() } else { materials.add(look_material(&node, &slots)) };
     // The node's own material is no longer drawn or written; dropping the handle frees it.
     fx.material = Handle::default();
-    let state = SpriteState { colour: node.base_color, uv: node.uv_transform, tag: tag.clone(), look, key };
+    let state = SpriteState { colour: node.base_color, uv: node.uv_transform, fade: 1.0, tag: tag.clone(), look, key };
     commands.entity(add.entity).remove::<MeshMaterial3d<StandardMaterial>>().insert((tag, MeshMaterial3d(drawn), state));
 }
 
@@ -730,19 +739,35 @@ pub fn demoted(state: &SpriteState, looks: &Assets<SpriteMaterial>) -> Option<St
 /// edit a node's material as a whole: the cloak and build fade and the placement ghost.
 #[derive(SystemParam)]
 pub struct SpriteDemotion<'w, 's> {
-    on_look: Query<'w, 's, &'static SpriteState, With<MeshMaterial3d<SpriteMaterial>>>,
-    states: Query<'w, 's, &'static SpriteState>,
+    states: Query<'w, 's, (&'static mut SpriteState, Has<MeshMaterial3d<SpriteMaterial>>)>,
     looks: Option<Res<'w, Assets<SpriteMaterial>>>,
     slots: Option<Res<'w, SpriteSlots>>,
     buffers: Option<ResMut<'w, Assets<ShaderBuffer>>>,
 }
 
 impl SpriteDemotion<'_, '_> {
+    /// Fade `node` to opacity `a` in its slot, if it is a sprite node drawn through a look that blends: the look's
+    /// shader multiplies by the slot, so the node keeps its look, its blend and its place in the stored blending.
+    /// `false` for any other entity, a cut-out look's node (whose slot holds alpha 1) and a demoted one.
+    pub fn fade(&mut self, node: Entity, a: f32) -> bool {
+        let Ok((mut state, true)) = self.states.get_mut(node) else { return false };
+        if !state.sorted() {
+            return false;
+        }
+        if state.fade != a {
+            state.fade = a;
+            if let (Some(slots), Some(buffers)) = (self.slots.as_deref(), self.buffers.as_deref_mut()) {
+                slots.write(buffers, [(&state.tag, state.slot(state.colour))]);
+            }
+        }
+        true
+    }
+
     /// Demote `node` if it is a sprite node drawn through its look: a private material equal to what
     /// its own material would be now on `main` replaces the look, and the caller edits it as it edits
     /// any other material. `None` for any other entity, demoted sprite nodes included.
     pub fn demote(&self, commands: &mut Commands, materials: &mut Assets<StandardMaterial>, node: Entity) -> Option<Handle<StandardMaterial>> {
-        let state = self.on_look.get(node).ok()?;
+        let (state, true) = self.states.get(node).ok()? else { return None };
         let own = materials.add(demoted(state, self.looks.as_deref()?)?);
         commands.entity(node).try_remove::<MeshMaterial3d<SpriteMaterial>>().try_insert(MeshMaterial3d(own.clone()));
         Some(own)
@@ -751,9 +776,9 @@ impl SpriteDemotion<'_, '_> {
     /// Put a demoted sprite node back on its look, its slot written again (its colour may have changed
     /// meanwhile). `false` if `node` is not an adopted sprite node.
     pub fn restore(&mut self, commands: &mut Commands, node: Entity) -> bool {
-        let Ok(state) = self.states.get(node) else { return false };
+        let Ok((state, _)) = self.states.get(node) else { return false };
         if let (Some(slots), Some(buffers)) = (self.slots.as_deref(), self.buffers.as_deref_mut()) {
-            slots.write(buffers, [(&state.tag, linear(state.colour))]);
+            slots.write(buffers, [(&state.tag, state.slot(state.colour))]);
         }
         commands.entity(node).try_remove::<MeshMaterial3d<StandardMaterial>>().try_insert(MeshMaterial3d(state.look.clone()));
         true
@@ -766,7 +791,6 @@ pub struct SpriteMaterialPlugin;
 
 impl Plugin for SpriteMaterialPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "sprite.wesl");
         super::facing::register(app);
         app.add_plugins(MaterialPlugin::<SpriteMaterial>::default());
         adoption(app);

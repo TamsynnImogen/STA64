@@ -53,9 +53,10 @@ impl Material for PersistentShieldMaterial {
         _pipeline: &MaterialPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         _layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialPipelineKey<Self>,
+        key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         descriptor.primitive.cull_mode = None::<Face>;
+        crate::render::stored_blend::specialize(descriptor, key.mesh_key);
         Ok(())
     }
 }

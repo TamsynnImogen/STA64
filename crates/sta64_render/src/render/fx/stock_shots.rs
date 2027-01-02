@@ -1226,9 +1226,10 @@ impl Material for StockShotMaterial {
         _pipeline: &MaterialPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         _layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialPipelineKey<Self>,
+        key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         additive_state(descriptor);
+        crate::render::stored_blend::specialize(descriptor, key.mesh_key);
         Ok(())
     }
 }

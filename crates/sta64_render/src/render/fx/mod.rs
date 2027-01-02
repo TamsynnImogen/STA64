@@ -92,9 +92,17 @@ fn end_warm_up(mut commands: Commands, mut q: Query<(Entity, &mut WarmUp)>) {
     }
 }
 
-/// Parse and validate a shader of this directory as Bevy would load it.
+/// Parse and validate a shader of this directory as Bevy would load it, with and without the stored blending
+/// (`stored_blend.rs`) where it knows that.
 #[cfg(test)]
 pub(crate) fn validate_wgsl(src: &str) {
+    let (on, off) = ("@if(STORED_OUT)\nconst STORED: bool = true;\n", "@if(!STORED_OUT)\nconst STORED: bool = false;\n");
+    if src.contains(on) {
+        assert!(src.contains(off));
+        validate_wgsl(&src.replace(on, "").replace("@if(!STORED_OUT)\n", ""));
+        validate_wgsl(&src.replace(off, "").replace("@if(STORED_OUT)\n", ""));
+        return;
+    }
     let src = src.replace("constants::MATERIAL_BIND_GROUP", "3");
     let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
     naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())

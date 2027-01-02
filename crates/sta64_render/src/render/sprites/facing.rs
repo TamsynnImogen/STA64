@@ -46,8 +46,9 @@ pub fn vertex_shader() -> ShaderRef {
     ShaderRef::Path(AssetPath::parse(SHADER).into_owned())
 }
 
-/// Bevy's standard material with the facing vertex stage and nothing else: for what faces the camera and has no
-/// material of its own (the particles' batches).
+/// Bevy's standard material with the facing vertex stage and the stored blending (`stored_blend.rs`) and nothing else:
+/// for a see-through drawing without a material of its own (the particles' batches, the warp flash). A mesh that does
+/// not face the camera goes through Bevy's own vertex statements.
 pub type FacingMaterial = ExtendedMaterial<StandardMaterial, ViewFacing>;
 
 /// The extension of [`FacingMaterial`]: it binds nothing.
@@ -55,12 +56,21 @@ pub type FacingMaterial = ExtendedMaterial<StandardMaterial, ViewFacing>;
 pub struct ViewFacing {}
 
 impl MaterialExtension for ViewFacing {
+    /// The sprite nodes' fragment shader without its colour slots: Bevy's own, and the stored blending.
+    fn fragment_shader() -> ShaderRef {
+        ShaderRef::Path(AssetPath::parse(super::material::SHADER).into_owned())
+    }
+
     fn vertex_shader() -> ShaderRef {
         vertex_shader()
     }
 
-    fn specialize(_pipeline: &MaterialExtensionPipeline, descriptor: &mut RenderPipelineDescriptor, _layout: &MeshVertexBufferLayoutRef, _key: MaterialExtensionKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+    fn specialize(_pipeline: &MaterialExtensionPipeline, descriptor: &mut RenderPipelineDescriptor, _layout: &MeshVertexBufferLayoutRef, key: MaterialExtensionKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
         keep_cpu_under_a_prepass(descriptor);
+        if let Some(f) = descriptor.fragment.as_mut() {
+            f.shader_defs.push("PLAIN_COLOUR".into());
+        }
+        crate::render::stored_blend::specialize(descriptor, key.mesh_key);
         Ok(())
     }
 }
@@ -81,6 +91,7 @@ pub struct FacingPlugin;
 impl Plugin for FacingPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "facing.wesl");
+        embedded_asset!(app, "sprite.wesl");
         app.add_plugins(MaterialPlugin::<FacingMaterial>::default()).add_systems(
             PostUpdate,
             super::keep_own_size.after(TransformSystems::Propagate).before(bevy::camera::visibility::VisibilitySystems::CheckVisibility),

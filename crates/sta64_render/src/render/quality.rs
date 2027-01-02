@@ -79,6 +79,8 @@ impl RenderQuality {
 pub struct PerfSwitches {
     pub freeze_rock_materials: bool,
     pub freeze_hull_materials: bool,
+    /// See-through drawings blend light under the Stock look too (`stored_blend.rs`).
+    pub blend_light: bool,
 }
 
 pub struct QualityPlugin;

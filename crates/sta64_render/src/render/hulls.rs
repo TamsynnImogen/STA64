@@ -402,6 +402,7 @@ impl Material for HullMaterial {
         // Match both passes: reflected hulls otherwise write occluding depth
         // for faces that their color pass culls.
         descriptor.primitive.cull_mode = if key.bind_group_data.double_sided { None } else { Some(Face::Back) };
+        crate::render::stored_blend::specialize(descriptor, key.mesh_key);
         Ok(())
     }
 }
@@ -1171,10 +1172,7 @@ mod tests {
             .replace("import bevy_pbr::render::mesh_functions::get_local_from_world;", "fn get_local_from_world(i: u32) -> mat4x4<f32> { return mat4x4<f32>(); }")
             // The view comes from Bevy's own shader library: a stub stands in for it.
             .replace("import bevy_pbr::render::mesh_view_bindings::view;", "struct ViewStub { world_position: vec3<f32> }\nvar<private> view: ViewStub;");
-        let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
-        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
-            .validate(&module)
-            .unwrap_or_else(|e| panic!("{e:?}"));
+        crate::render::fx::validate_wgsl(&src);
     }
 
     /// The cut-out prepass shader parses and validates, and tests the same alpha as the colour pass.

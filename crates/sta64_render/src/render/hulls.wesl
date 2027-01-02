@@ -505,6 +505,13 @@ fn emissive_mask(i: FragIn) -> @location(0) vec4<f32> {
     return vec4<f32>(mapped_emission(uv, dx, dy, true) / 3.0 * unit_fade(), 1.0);
 }
 
+// Whether a see-through part goes into the frame's stored numbers (`stored_blend.rs`): it is then written as the stored
+// number of its colour.
+@if(STORED_OUT)
+const STORED: bool = true;
+@if(!STORED_OUT)
+const STORED: bool = false;
+
 @fragment
 fn fragment(i: FragInInstance) -> @location(0) vec4<f32> {
     let uv = i.uv + k.uv.xy;
@@ -563,7 +570,10 @@ fn fragment(i: FragInInstance) -> @location(0) vec4<f32> {
         fade_here = unit_fade_at(local);
     }
     let c = shade(n, wp, t, sm, em);
-    let out = vec4<f32>(c.rgb * ghost_light(i.instance_index), c.a);
+    var out = vec4<f32>(c.rgb * ghost_light(i.instance_index), c.a);
+    if STORED {
+        out = vec4<f32>(to_srgb(out.rgb), out.a);
+    }
     // An additive group adds its lit colour whatever the texture's alpha holds (zero alpha: the premultiplied blend
     // then only adds); a blended one covers by the texture's alpha, a `translucent` one by one half of it and a
     // `fog` one by three tenths of it.

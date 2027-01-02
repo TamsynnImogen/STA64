@@ -8,7 +8,7 @@
 //!
 //! The material path is the game's own: every node is adopted by [`SpriteMaterialPlugin`]'s observer
 //! as it is spawned, [`animate`] writes slots and looks, and the game's `apply_fade` and `tint_ghost`
-//! demote the cloaking unit's and the ghost's nodes to private materials (S4) and give the unit's back.
+//! demote the cloaking unit's cut-out nodes and the ghost's nodes to private materials (S4) and give the unit's back.
 //! The reference path is the same app with adoption off, driven by `main`'s `animate`.
 //!
 //! The scene has: nebula-like puffs whose fades change every step while their look's colour cycles;
@@ -17,7 +17,7 @@
 //! the game's own `apply_fade` and `tint_ghost`; a sprite node spawned and one despawned mid-series;
 //! and a group of puffs whose parent toggles between hidden and inherited (the Stock/Refit switch).
 //! Needs `STA64_GPU_TESTS=1` and a hardware adapter; skips otherwise.
-use super::tests::{BLENDS, NODES, TABLE, animate_reference, fade_of, material_of, table};
+use super::tests::{BLENDS, NODES, TABLE, animate_reference, fade_of, fading_copies_follow, material_of, table};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use super::*;
 use super::material::{SpriteLooks, SpriteMaterial, SpriteMaterialPlugin, SpriteSlots, parity};
@@ -160,7 +160,7 @@ fn series(path: Path, camera: Camera, drawing: Drawing) -> Option<Vec<Vec<u8>>> 
     app.world_mut().resource_mut::<SpriteLooks>().adopt = path == Path::New;
     match path {
         Path::New => app.add_systems(Update, (animate, apply_fade, tint_ghost, face_camera).chain()),
-        Path::Reference => app.add_systems(Update, (animate_reference, apply_fade, tint_ghost, face_camera).chain()),
+        Path::Reference => app.add_systems(Update, (animate_reference, apply_fade, fading_copies_follow, tint_ghost, face_camera).chain()),
         Path::Late => app.add_systems(Update, (apply_fade, tint_ghost, face_camera).chain()).add_systems(Last, animate_reference),
     };
     let mut target = Image::new_target_texture(160, 120, TextureFormat::Rgba8UnormSrgb, None);
@@ -338,8 +338,11 @@ fn series(path: Path, camera: Camera, drawing: Drawing) -> Option<Vec<Vec<u8>>> 
         let on_looks = app.world_mut().query::<&MeshMaterial3d<SpriteMaterial>>().iter(app.world()).count();
         assert_eq!((looks, on_looks), (2 + BLENDS.len(), SLOTS_AT_START as usize - ghost_nodes.len()), "looks and nodes drawn through them");
         assert_eq!(demoted(&app, &ghost_nodes), ghost_nodes.len(), "the ghost's nodes are on private materials");
-        // The unit's nodes went to private materials while it faded and came back when it did not.
-        let expected: Vec<usize> = UNIT_FADE.iter().map(|&k| if k < 1.0 { unit_nodes.len() } else { 0 }).collect();
+        // The unit's nodes on a cut-out look went to private materials while it faded and came back when it did not;
+        // the others fade in their slots.
+        let looks = app.world().resource::<Assets<SpriteMaterial>>();
+        let cut = unit_nodes.iter().filter(|&&e| matches!(looks.get(&app.world().get::<super::material::SpriteState>(e).unwrap().look).unwrap().base.alpha_mode, AlphaMode::Mask(_))).count();
+        let expected: Vec<usize> = UNIT_FADE.iter().map(|&k| if k < 1.0 { cut } else { 0 }).collect();
         assert_eq!(unit_demoted, expected, "the unit's demoted nodes per step");
     }
     // The case the blinking flipbook nodes are there for: each is hidden in some step and shown again

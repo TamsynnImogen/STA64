@@ -49,6 +49,7 @@ use crate::app::GameSet;
 use crate::clock::AnimClock;
 use crate::render::model_scene::{self, PartCache, SpawnCtx};
 use crate::render::sprites;
+use crate::render::sprites::facing::FacingMaterial;
 use crate::render::sprites::SpriteTables;
 use crate::render::textures::{Loader, TextureCache};
 use crate::render::profile::{Effect, ProfileEffects};
@@ -379,7 +380,7 @@ pub(super) struct BeeModel {
 #[derive(Component)]
 struct ConstructionSprite {
     name: String,
-    material: Handle<StandardMaterial>,
+    material: Handle<FacingMaterial>,
     parent_fx: Entity,
 }
 
@@ -1051,7 +1052,7 @@ fn attach_visuals(
     mut cmds: Commands,
     meshes: Option<ResMut<Assets<Mesh>>>,
     mats: Option<ResMut<Assets<FxQuadMaterial>>>,
-    standards: Option<ResMut<Assets<StandardMaterial>>>,
+    standards: Option<ResMut<Assets<FacingMaterial>>>,
     images: Option<ResMut<Assets<Image>>>,
     texture_cache: Option<ResMut<TextureCache>>,
     tables: Option<Res<SpriteTables>>,
@@ -1109,17 +1110,20 @@ fn attach_visuals(
         .sprite(&sprite.texture, blend) else {
             continue;
         };
-        let material = standards.add(StandardMaterial {
-            base_color: Color::WHITE,
-            base_color_texture: Some(texture),
-            uv_transform: sprites::uv_affine(sta_assets::spr_anim::sprite_uv(
-                &table.0, sprite, 0.0,
-            )),
-            alpha_mode: sprites::alpha_mode(blend),
-            unlit: true,
-            double_sided: true,
-            cull_mode: None::<Face>,
-            ..default()
+        let material = standards.add(FacingMaterial {
+            base: StandardMaterial {
+                base_color: Color::WHITE,
+                base_color_texture: Some(texture),
+                uv_transform: sprites::uv_affine(sta_assets::spr_anim::sprite_uv(
+                    &table.0, sprite, 0.0,
+                )),
+                alpha_mode: sprites::alpha_mode(blend),
+                unlit: true,
+                double_sided: true,
+                cull_mode: None::<Face>,
+                ..default()
+            },
+            extension: default(),
         });
         let smesh = sprite_mesh
             .get_or_insert_with(|| meshes.add(sprites::unit_quad()))
@@ -1143,7 +1147,7 @@ fn attach_visuals(
 fn drive_construction_sprites(
     clock: Res<AnimClock>,
     tables: Option<Res<SpriteTables>>,
-    materials: Option<ResMut<Assets<StandardMaterial>>>,
+    materials: Option<ResMut<Assets<FacingMaterial>>>,
     parents: Query<(&SpecialFx, &FxAlpha)>,
     mut sprites: Query<(&ConstructionSprite, &mut Visibility)>,
 ) {
@@ -1170,10 +1174,10 @@ fn drive_construction_sprites(
         let uv = sprites::uv_affine(sta_assets::spr_anim::sprite_uv(&tables.0, sprite, now));
         let color = Color::srgba(1.0, 1.0, 1.0, alpha.0.clamp(0.0, 1.0));
         if let Some(mut material) = materials.get_mut(&child.material)
-            && (material.uv_transform != uv || material.base_color != color)
+            && (material.base.uv_transform != uv || material.base.base_color != color)
         {
-            material.uv_transform = uv;
-            material.base_color = color;
+            material.base.uv_transform = uv;
+            material.base.base_color = color;
         }
     }
 }
@@ -1293,8 +1297,12 @@ pub fn apply_fade(
             continue;
         }
         for d in children.iter_descendants(root) {
-            // A sprite node on its shared look (ADR 0009 S4) first gets the private material its
-            // own would be now; the edit then runs on that copy, as on any other part's.
+            // A sprite node on a look that blends fades in its slot (ADR 0009 S4 as amended).
+            if sprites.fade(d, a) {
+                continue;
+            }
+            // One on a cut-out look first gets the private material its own would be now; the edit then
+            // runs on that copy, as on any other part's.
             if a < 1.0
                 && let Some(copy) = sprites.demote(&mut cmds, &mut mats, d)
             {

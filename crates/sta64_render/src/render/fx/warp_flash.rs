@@ -29,6 +29,7 @@ use crate::app::GameSet;
 use crate::clock::AnimClock;
 use crate::shared::camera::MainCamera;
 use crate::render::profile::{Effect, ProfileEffects, RenderProfile};
+use crate::render::sprites::facing::FacingMaterial;
 use crate::render::sprites::{self, SpriteTables};
 use crate::render::textures::{Loader, TextureCache};
 use crate::render::units::{cinematic_reveal, to_bevy};
@@ -399,7 +400,7 @@ fn place(
 #[derive(Default)]
 struct Art {
     mesh: Option<Handle<Mesh>>,
-    material: Option<Handle<StandardMaterial>>,
+    material: Option<Handle<FacingMaterial>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -411,7 +412,7 @@ fn attach(
     cache: Option<ResMut<TextureCache>>,
     images: Option<ResMut<Assets<Image>>>,
     meshes: Option<ResMut<Assets<Mesh>>>,
-    materials: Option<ResMut<Assets<StandardMaterial>>>,
+    materials: Option<ResMut<Assets<FacingMaterial>>>,
     mut art: Local<Art>,
     flashes: Query<Entity, (With<WarpFlash>, Without<Mesh3d>)>,
 ) {
@@ -449,13 +450,16 @@ fn attach(
         })
         .sprite(&sprite.texture, blend)
         .unwrap_or_default();
-        art.material = Some(materials.add(StandardMaterial {
-            base_color_texture: Some(texture),
-            uv_transform: sprites::uv_affine(spr_anim::sprite_uv(&tables.0, sprite, 0.0)),
-            alpha_mode: sprites::alpha_mode(blend),
-            unlit: true,
-            cull_mode: None,
-            ..default()
+        art.material = Some(materials.add(FacingMaterial {
+            base: StandardMaterial {
+                base_color_texture: Some(texture),
+                uv_transform: sprites::uv_affine(spr_anim::sprite_uv(&tables.0, sprite, 0.0)),
+                alpha_mode: sprites::alpha_mode(blend),
+                unlit: true,
+                cull_mode: None,
+                ..default()
+            },
+            extension: default(),
         }));
     }
     let mesh = art
