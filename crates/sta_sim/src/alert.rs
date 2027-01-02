@@ -57,6 +57,7 @@ use sta_core::{EntityId, PlayerId, TICK_HZ};
 use crate::Sim;
 use crate::command::AlertState;
 use crate::event::SimEvent;
+use crate::relations::Side;
 use crate::view::{Relation, UnitFlags};
 use crate::world::{EntityKind, Fnv, Table};
 
@@ -433,9 +434,9 @@ impl Sim {
     }
 
     /// Stamp the enemy hits among `events[from..]` (a hit by an enemy of the
-    /// victim's owner; own, allied and neutral hits do not count).
+    /// victim; own, allied and neutral hits do not count).
     pub(crate) fn record_enemy_hits(&mut self, from: usize) {
-        let dip = self.diplomacy();
+        let dip = self.diplomacy().with_unlike(&self.enemy_of_all);
         let tick = self.clock;
         let mut stamps = Vec::new();
         // A hit whose shooter is already gone is not stamped. For a shot that is the original's rule; the
@@ -445,7 +446,7 @@ impl Sim {
             if let Some((target, by)) = e.registered_hit(self.content.as_deref())
                 && target != by
                 && let (Some(v), Some(a)) = (self.units.get(target), self.units.get(by))
-                && dip.is_enemy(v.owner, a.owner)
+                && dip.units_enemy(Side::of(v, v.owner), Side::of(a, a.owner))
             {
                 stamps.push(target);
             }

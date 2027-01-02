@@ -440,7 +440,7 @@ pub(crate) fn unit_def_as(
     // reference in each; the Roots rank-up routine is byte-identical to Evolution's, the 3.x one
     // was not compared: read from the hooks, static).
     if profile.has_fo_hook() {
-        use crate::def::{FleetUnitPolicy, PromotionDef, RankDef};
+        use crate::def::FleetUnitPolicy;
         let create_footprint = r.flag("createFootprint");
         d.fleet_policy = FleetUnitPolicy {
             ignore_interface: r.flag("ignoreInterface") == Some(true),
@@ -461,22 +461,7 @@ pub(crate) fn unit_def_as(
             ..FleetUnitPolicy::default()
         };
         d.overlay_model = r.text("overlaySod").filter(|model| !model.is_empty() && !model.eq_ignore_ascii_case("null"));
-        let level = odf.i64("XPLevel").and_then(|n| i32::try_from(n).ok()).unwrap_or(0);
-        let worth_xp = r.fixed("worthXP").max(Fixed::ZERO);
-        let required_xp = r.fixed("nextRankXP");
-        d.next_rank_class = r.text("nextRankClass").map(|name| stem(&name))
-            .filter(|name| !name.is_empty() && name != "null");
-        let promotion = r.text("nextRankClass").map(|name| stem(&name))
-            .filter(|name| level > 0 && required_xp > Fixed::ZERO && !name.is_empty() && name != "null")
-            .map(|odf| PromotionDef {
-                odf,
-                required_xp,
-                stock: crate::resources::KEYS.map(|resource| r.fixed(&format!("rankUp{resource}"))),
-                crew: r.fixed("rankUpCrew"),
-            });
-        if level > 0 || worth_xp > Fixed::ZERO {
-            d.rank = Some(RankDef { level, worth_xp, promotion });
-        }
+        read_rank(&mut d, &mut r);
     }
     // The colony ship reader is the same in the whole Armada II family (read from the executables, static).
     if profile.is_armada2() && d.class.0 == "colony" {
@@ -604,6 +589,12 @@ pub(crate) fn unit_def_as(
         disable_shields_on_transport: r.flag("disableShieldsOnTransport").unwrap_or(true),
         welding_anim_speed: r.num("weldingAnimSpeed").map(|v| Fixed::from_f64(v.max(0.0))),
         shield_delay: r.num("shieldDelay").map(|v| Fixed::from_f64(v.max(0.0))),
+        // Only the hooks of these two read it (static); the games before have no such key.
+        health_beam_ratio: if matches!(profile, crate::Profile::FleetOps4 | crate::Profile::Fo4) {
+            r.num("healthBeamRatio").map_or(Fixed::ONE, Fixed::from_f64)
+        } else {
+            Fixed::ONE
+        },
         event_transport: r.text("eventTransport"),
     };
     // Every game reads a system's hit points as a whole number: fractions truncate, zero or less
@@ -1256,13 +1247,18 @@ fn nebula_effects(r: &mut Reader) -> crate::NebulaEffects {
     let whole = |r: &mut Reader, key: &str| Fixed::from_f64(r.num(key).unwrap_or(0.0).trunc().max(0.0));
     let limit = real(r, "craft_speed_limit", -1.0);
     let fraction = real(r, "craft_max_speed_fraction", 0.0);
+    // The nebula's own holds and its screen are effects it puts on the craft just before it clears them all, so none of
+    // these five ever acts beside `clearEffects` (read from the executables, static).
+    let clear_effects = on(r, "clearEffects");
+    let effect = |r: &mut Reader, key: &str| on(r, key) && !clear_effects;
     crate::NebulaEffects {
-        disable_weapons: on(r, "disableWeapons"),
-        disable_shields: on(r, "disableShields"),
-        disable_crew: on(r, "disableCrew"),
-        disable_sensors: on(r, "disableSensors"),
+        disable_weapons: effect(r, "disableWeapons"),
+        disable_shields: effect(r, "disableShields"),
+        disable_crew: effect(r, "disableCrew"),
+        disable_sensors: effect(r, "disableSensors"),
         disable_cloak: on(r, "disableCloak"),
-        hide_contents: on(r, "hideContents"),
+        hide_contents: effect(r, "hideContents"),
+        clear_effects,
         // Not clamped: the engine deals any non-zero value (read from the executable, static).
         damage: real(r, "damageValue", 0.0),
         // A negative variance draws the same spread (`variance x U[-1, 1]`).
@@ -1334,6 +1330,26 @@ fn absent_systems(profile: crate::Profile, class: &str, hit_points: &[Fixed; 5])
         return 0;
     }
     (0..5).filter(|&n| hit_points[n] <= Fixed::ZERO).fold(0, |bits, n| bits | 1 << n)
+}
+
+pub(crate) fn read_rank(d: &mut UnitDef, r: &mut Reader<'_>) {
+    use crate::def::{PromotionDef, RankDef};
+    let level = r.odf.i64("XPLevel").and_then(|n| i32::try_from(n).ok()).unwrap_or(0);
+    let worth_xp = r.fixed("worthXP").max(Fixed::ZERO);
+    let required_xp = r.fixed("nextRankXP");
+    d.next_rank_class = r.text("nextRankClass").map(|name| stem(&name))
+        .filter(|name| !name.is_empty() && name != "null");
+    let promotion = r.text("nextRankClass").map(|name| stem(&name))
+        .filter(|name| level > 0 && required_xp > Fixed::ZERO && !name.is_empty() && name != "null")
+        .map(|odf| PromotionDef {
+            odf,
+            required_xp,
+            stock: crate::resources::KEYS.map(|resource| r.fixed(&format!("rankUp{resource}"))),
+            crew: r.fixed("rankUpCrew"),
+        });
+    if level > 0 || worth_xp > Fixed::ZERO {
+        d.rank = Some(RankDef { level, worth_xp, promotion });
+    }
 }
 
 /// A list of quoted names as written; an empty `""` keeps its place. Text
@@ -1942,6 +1958,18 @@ maxRotationSpeed = 0.5
         let (d, w) = unit("classLabel = \"craft\"\nmaxHealth = 100\n");
         assert_eq!(d.stats, crate::def::UnitStatsDef::default());
         assert!(w.is_empty(), "{w:?}");
+    }
+
+    /// A nebula with `clearEffects` cancels the holds and the screen it puts on a craft itself.
+    #[test]
+    fn a_clearing_nebula_keeps_none_of_its_own_holds() {
+        let keys = "classLabel = \"nebula_obj\"\ndisableWeapons = 1\ndisableShields = 1\ndisableCrew = 1\ndisableSensors = 1\ndisableCloak = 1\nhideContents = 1\n";
+        for (clear, holds) in [("", true), ("clearEffects = 0\n", true), ("clearEffects = 3\n", false)] {
+            let n = unit(&format!("{keys}{clear}")).0.nebula_effects.unwrap();
+            assert_eq!(n.clear_effects, !holds);
+            assert!([n.disable_weapons, n.disable_shields, n.disable_crew, n.disable_sensors, n.hide_contents].iter().all(|on| *on == holds), "{clear}");
+            assert!(n.disable_cloak, "the cloak is no effect");
+        }
     }
 
     #[test]

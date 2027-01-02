@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Seconds the ordnance remains visible after the stay time ends"
 
 [support]
-status = "partial"
-note = "Commando team (every game): seconds its model falls after the stay, then it is gone. Absent is 0 (INTERIM, as stayDuration)."
+status = "yes"
+note = "Commando team (every game): seconds its model falls after the stay, then it is gone. Absent is 0."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

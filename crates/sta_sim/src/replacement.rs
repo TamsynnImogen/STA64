@@ -1388,9 +1388,8 @@ impl Sim {
         let buffer = db.rules().cfg.map_edge_margin();
         let margin = Fixed::from_bits((buffer + Fixed::from_int(OPEN_SPOT_EDGE_EXTRA)).to_bits() / UNIT * UNIT);
         let start = crate::boundary::keep_on_map(origin, self.bounds, margin);
-        let regions = self.regions.iter().enumerate().filter(|(i, _)| !self.region_states.is_removed(*i as u32)).map(|(_, region)| region);
         let mut obstacles = taken;
-        obstacles.extend(self.production.site_obstacles(db, &self.units, |id| id == without, regions, &self.fleet_ops4.rules.retained_footprints, self.map_depth));
+        obstacles.extend(self.site_obstacles_but(db, without));
         let inside = |at: Vec3| self.bounds.is_none_or(|(lo, hi)| {
             lo.x + buffer < at.x && at.x < hi.x - buffer && lo.z + buffer < at.z && at.z < hi.z - buffer
         });
@@ -1399,6 +1398,12 @@ impl Sim {
             .map(|(i, j)| Vec3 { x: start.x + Fixed::from_int(i * OPEN_SPOT_STEP), y: start.y, z: start.z + Fixed::from_int(j * OPEN_SPOT_STEP) })
             .find(|&at| inside(at) && site::check_candidate(self.bounds.as_ref(), site::spot_candidate(db, key, at, self.map_depth), obstacles.iter().copied()).is_ok())
             .unwrap_or(start)
+    }
+
+    /// Everything that holds ground against a new object, `without` left out ([`crate::production`]'s `site_obstacles`).
+    pub(crate) fn site_obstacles_but(&self, db: &ContentDb, without: EntityId) -> Vec<site::Obstacle> {
+        let regions = self.regions.iter().enumerate().filter(|(i, _)| !self.region_states.is_removed(*i as u32)).map(|(_, region)| region);
+        self.production.site_obstacles(db, &self.units, |id| id == without, regions, &self.fleet_ops4.rules.retained_footprints, self.map_depth)
     }
 
     /// STA64's own search: rings of eight points, as far apart as the object is wide.
@@ -2854,7 +2859,7 @@ CrewCost = -30
 
 
     /// `replacementEnemyOfAll`: each Fleet Operations hook marks the new objects; the flag is saved,
-    /// goes with its unit, and a snapshot outside those profiles or of an unknown unit is refused.
+    /// goes with its unit, and a snapshot outside the Armada II family or of an unknown unit is refused.
     #[test]
     fn enemy_of_all_marks_each_new_object_under_the_hooks_only() {
         use sta_content::Profile::{FleetOps4, Fo3, Fo4, Sta2Classic};
@@ -2880,10 +2885,10 @@ CrewCost = -30
         assert_ne!(sim.digest(), digest, "the flag is in the digest");
         sim.enemy_of_all.insert(EntityId(output.0 + 1000));
         assert!(Sim::from_snapshot(&sim.snapshot(), Some(db)).is_err(), "a flag of an unknown unit");
-        let (mut sim, db, old, _) = fixture_in(Some(Sta2Classic), "");
+        let (mut sim, db, old, _) = fixture_in(None, "");
         let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
         sim.enemy_of_all.insert(source);
-        assert!(Sim::from_snapshot(&sim.snapshot(), Some(db)).is_err(), "a flag outside the hooks");
+        assert!(Sim::from_snapshot(&sim.snapshot(), Some(db)).is_err(), "a flag outside the Armada II family");
     }
 
     #[test]

@@ -88,7 +88,7 @@ hard-coded.
 | Upgrade pods (to level 4), cocoon upgrade class | A2X feature pack | `sta_sim/src/ship_upgrades.rs`; `Features::upgrade_pods` is switch only | partial |
 | Hybrid research station / yard | A2X hybrid build/runtime | `Features::hybrid_yards` (switch only) | partial |
 | Breeders, swarm system, infestation | A2X | `Features::breeders` (switch only) | todo |
-| Collective XP | A2X `collective_xp` | `Features::collective_xp` (switch only); ranks in `sta_sim/src/ranks.rs` | partial |
+| Collective XP | A2X `collective_xp` | Shared player awards, fleet thresholds, promotion and ranked producer orders in `sta_sim/src/ranks.rs` | partial |
 | Squadrons | A2X `squadrons` | `Features::squadrons` (switch only) | todo |
 | Station rotation | A2X `station_rotation` | `Features::station_rotation` (switch only) | todo |
 | Wreckage | A2X `wreckage` | `Features::wreckage` (switch only) | todo |

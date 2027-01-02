@@ -1,5 +1,6 @@
 //! The content database (S5): every definition under one name-sorted table.
 
+mod collective_xp;
 mod sim_fields;
 mod variants;
 
@@ -75,6 +76,8 @@ pub struct ContentDb {
     a1_play: Option<crate::A1Dynamics>,
     a1_officer_policy: bool,
     xp_denied: Arc<[String]>,
+    collective_xp: Arc<[(String, Fixed)]>,
+    rank_families: BTreeMap<ContentKey, Arc<[ContentKey]>>,
     owner_variants: Arc<variants::OwnerVariants>,
     /// The officer text keys the race ODFs author, by race key (presentation only: never in the digest).
     race_officer_text: Arc<[(String, crate::RaceOfficerText)]>,
@@ -496,6 +499,7 @@ impl ContentDb {
         if profile.is_armada2() {
             db.owner_variants = Arc::new(variants::OwnerVariants::resolve(&db, &races.owner_suffixes));
         }
+        db.load_collective_xp(vfs, &races, &mut warnings);
         db.race_officer_text = Arc::from(races.officer_texts());
         db.race_log_labels = Arc::from(races.log_label_table());
         db.race_preload_units = Arc::from(races.preload_table());
@@ -1638,6 +1642,8 @@ impl ContentBuilder {
             map_confinement_warnings, rules: crate::Rules::default(), formations: Arc::default(), strategic_map: crate::StrategicMap::default(), team_palette: Arc::default(),
             a1_play: self.a1_play.filter(|_| self.profile == Profile::Sta1Classic), a1_officer_policy: false, explosions: Arc::default(), sim_explosions: Arc::default(), packs: Vec::new(),
             xp_denied: Arc::default(),
+            collective_xp: Arc::default(),
+            rank_families: BTreeMap::new(),
             owner_variants: Arc::default(),
             race_officer_text: Arc::default(),
             race_log_labels: Arc::default(),
@@ -2024,6 +2030,9 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         if n.kind != 0 {
             canon.int("nebula_type", n.kind);
         }
+        if n.clear_effects {
+            canon.flag("clear_effects", true);
+        }
         // Likewise only for a nebula that runs out.
         if let Some(expiry) = n.expiry {
             canon.int("expiry", expiry);
@@ -2133,6 +2142,9 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
                     .raw("shield_delay", &opt(t.shield_delay)),
             ));
         }
+    }
+    if u.transport.health_beam_ratio != Fixed::ONE {
+        c.fixed("health_beam_ratio", u.transport.health_beam_ratio);
     }
     // `warpSpeed` (SIM-36 seam), only when set: the sim reads it from the
     // definition, so it is a sim-visible rule; content without it keeps its text.
@@ -2310,7 +2322,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     if let Some(weapon) = &u.weapon_for_ships {
         c.text("weapon_for_ships", weapon);
     }
-    if era >= ContentEra::PreStockArtillery && db.profile().has_fo_hook() && let Some(rank) = &u.rank {
+    if (era >= ContentEra::PreStockArtillery && db.profile().has_fo_hook() || era == ContentEra::Current && !db.collective_xp.is_empty()) && let Some(rank) = &u.rank {
         let mut value = Canon::new();
         value.int("level", rank.level).fixed("worth", rank.worth_xp);
         if let Some(promotion) = &rank.promotion {
@@ -2319,7 +2331,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         }
         c.raw("rank", &group(&mut value));
     }
-    if era >= ContentEra::Current && db.profile().has_fo_hook() && let Some(next) = &u.next_rank_class {
+    if era >= ContentEra::Current && (db.profile().has_fo_hook() || !db.collective_xp.is_empty()) && let Some(next) = &u.next_rank_class {
         c.text("next_rank_class", next);
     }
     if era >= ContentEra::PreStockArtillery && db.is_single_use_yard(u) {
@@ -3077,6 +3089,16 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
         out.push(DigestEntry::new("race:fleet-ops-gifts", denied.finish()));
     }
     if era == ContentEra::Current { out.extend(db.owner_variants.digest()); }
+    if era == ContentEra::Current {
+        for (&key, chain) in &db.rank_families {
+            let mut family = Canon::new();
+            family.list("levels", chain.iter().map(|&level| quoted(db.name(level).expect("validated rank"))));
+            out.push(DigestEntry::new(format!("rank-family:{}", db.name(key).expect("validated rank")), family.finish()));
+        }
+        for (race, modifier) in db.collective_xp.iter() {
+            out.push(DigestEntry::new(format!("collective-xp:{race}"), fixed_text(*modifier)));
+        }
+    }
     if era >= ContentEra::PreStockArtillery && !db.xp_denied.is_empty() {
         let mut denied = Canon::new();
         denied.list("races", db.xp_denied.iter().map(|race| quoted(race)));

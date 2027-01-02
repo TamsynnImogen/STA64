@@ -3,6 +3,7 @@ title: Map objects and space
 description: Nebulae, starfields, asteroid fields, wormholes and station clearance.
 status: works
 sources:
+  - crates/sta_sim/src/specials/a2/clear.rs
   - crates/sta_sim/src/nebula.rs
   - crates/sta_sim/src/nebula/rules.rs
   - crates/sta_sim/src/specials/storms.rs
@@ -76,6 +77,11 @@ Part of [ODF files](../). The key table is on that page.
   No nebula switches the engines off. In the Armada II family a nebula with
   `disableWeapons` also ends a running tractor beam, which does not come back on
   leaving.
+- **Nebula that clears effects.** `clearEffects = 1` takes what special weapons have put on a craft off it while it is
+  inside, in every game: a repulsion, a takeover, a disguise, a drain, a disabled system, an invulnerability and the
+  like end as if their time had run out, and a boarding party on its way is lost. What a ship switched on itself (a
+  speed boost, a self-destruct countdown) stays, and so does a flux wave's hold. Such a nebula's own `disableWeapons`,
+  `disableShields`, `disableCrew`, `disableSensors` and `hideContents` have no effect.
 - **Nebulae made during the match.** A nebula that a mission script or a replacement
   creates acts on craft like one placed on the map (not in Armada I). Ships do not
   plan their routes round it.

@@ -1114,6 +1114,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(specials.a2.pulses()).expect("snapshot serialises"));
         // Appended in the development format: script-written fields, goods keys and kept rally points.
         out.extend(postcard::to_allocvec(&self.script_fields_rec()).expect("snapshot serialises"));
+        // Appended in the development format: the repulsion waves under way.
+        out.extend(postcard::to_allocvec(specials.a2.push_waves()).expect("snapshot serialises"));
         let quad_overrides: Vec<_> = entities.iter().filter_map(|unit|
             Some((unit.id, unit.shields.instance_template()?))).collect();
         if !quad_overrides.is_empty() {
@@ -1123,6 +1125,10 @@ impl Sim {
         if !production.refits.is_empty() {
             out.extend_from_slice(b"RFIT");
             out.extend(postcard::to_allocvec(&production.refits).expect("snapshot serialises"));
+        }
+        if !self.ranks.collective.is_empty() {
+            out.extend_from_slice(b"CEXP");
+            out.extend(postcard::to_allocvec(&self.ranks.collective).expect("snapshot serialises"));
         }
         // Appended in the development format, after the shield block: scripted spins (`kinematics::tumble`).
         let tumbles: Vec<_> = entities.iter().filter_map(|unit| Some((unit.id, unit.tumble?))).collect();
@@ -2081,6 +2087,12 @@ impl Sim {
         } else {
             (Default::default(), rest)
         };
+        // Appended in the development format: the repulsion waves under way.
+        let (push_waves, rest): (Vec<crate::specials::PushWaveRow>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         let (quad_overrides, rest): (Vec<(EntityId, [Fixed; 4])>, &[u8]) = match rest.strip_prefix(b"QCAP").filter(|_| format > PRE_DEV_FORMAT) {
             Some(data) => {
                 let (rows, tail): (Vec<(EntityId, [Fixed; 4])>, _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
@@ -2094,6 +2106,19 @@ impl Sim {
         let (refits, rest) = match rest.strip_prefix(b"RFIT").filter(|_| format > PRE_DEV_FORMAT) {
             Some(data) => postcard::take_from_bytes(data).map_err(corrupt_postcard)?,
             None => (Default::default(), rest),
+        };
+        let (collective, rest) = match rest.strip_prefix(b"CEXP").filter(|_| format > PRE_DEV_FORMAT) {
+            Some(data) => {
+                let (rows, tail): (Vec<(PlayerId, crate::ranks::CollectiveRank)>, _) =
+                    postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
+                if content.as_deref().is_none_or(|db| !db.has_collective_xp())
+                    || rows.is_empty() || rows.windows(2).any(|w| w[0].0 >= w[1].0)
+                    || rows.iter().any(|(id, row)| !(1..=64).contains(&row.level) || row.pool < Fixed::ZERO
+                        || !b.players.iter().any(|(seat, _)| seat == id))
+                { return Err(corrupt("collective experience")); }
+                (rows, tail)
+            }
+            None => (Vec::new(), rest),
         };
         let tumbles: Vec<(EntityId, crate::kinematics::tumble::Tumble)> = if let Some(data) = rest.strip_prefix(b"SPIN").filter(|_| format > PRE_DEV_FORMAT) {
             let (rows, tail): (Vec<(EntityId, crate::kinematics::tumble::Tumble)>, _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
@@ -2384,8 +2409,8 @@ impl Sim {
         }
         let invalid_targets = crate::combat::invalid_target::InvalidTargets::from_rows(invalid_target_rows, |id| units.contains(id), |p| b.players.iter().any(|(q, _)| *q == p))
             .ok_or_else(|| corrupt("invalid-target marks out of order, empty, of an unknown entity or of no seat"))?;
-        if !enemy_of_all_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().has_fo_hook()) {
-            return Err(corrupt("enemy-of-all flags outside the Fleet Operations profiles"));
+        if !enemy_of_all_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+            return Err(corrupt("enemy-of-all flags outside the Armada II family"));
         }
         let enemy_of_all = crate::relations::EnemyOfAll::from_rows(enemy_of_all_rows, |id| units.contains(id))
             .ok_or_else(|| corrupt("enemy-of-all flags out of order, repeated or of an unknown entity"))?;
@@ -2491,8 +2516,9 @@ impl Sim {
             units.get(id).is_some_and(|u| u.kind == crate::world::EntityKind::Craft)
                 && b.players.iter().any(|(p, _)| *p == flight.owner)
         }).ok_or_else(|| corrupt("replacement results warping in out of order, repeated, of an unknown craft or of no seat"))?;
-        let ranks = crate::ranks::RankProgress::restore(rank_rows, &units, content.as_deref())
+        let mut ranks = crate::ranks::RankProgress::restore(rank_rows, &units, content.as_deref())
             .ok_or_else(|| corrupt("Fleet Operations experience"))?;
+        ranks.collective.extend(collective);
         let mut fleet_ops4 = crate::fleet_ops4::State::restore(fleet_ops_rows, content.as_deref(), &units, clock)
             .ok_or_else(|| corrupt("Fleet Operations fighters or shipyard upgrades"))?;
         let zero_shield_holds = crate::combat::damage::ZeroShieldHolds::from_rows(zero_shield_holds_rec.rows, clock, &units, content.as_deref())
@@ -2638,6 +2664,7 @@ impl Sim {
             return Err(corrupt("invalid undecided seats"));
         }
         let (weapons, now) = (&sim.weapons, sim.clock);
+        sim.specials.a2.restore_push_waves(push_waves, sim.content.as_deref()).ok_or_else(|| corrupt("repulsion waves"))?;
         sim.specials.a2.restore_rounds(artillery_rounds, sim.content.as_deref(), now, weapons.last_shot(), |id| weapons.has_shot(id))
             .ok_or_else(|| corrupt("artillery rounds"))?;
         sim.specials.a2.restore_pulses(bio_pulses, sim.content.as_deref()).ok_or_else(|| corrupt("bio pulses"))?;

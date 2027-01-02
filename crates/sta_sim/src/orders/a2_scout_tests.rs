@@ -31,6 +31,7 @@ fn refuge(name: &str, kind: i32) -> UnitDef {
         disable_shields: false,
         disable_crew: false,
         disable_sensors: false,
+        clear_effects: false,
         disable_cloak: false,
         hide_contents: false,
         damage: Fixed::ZERO,

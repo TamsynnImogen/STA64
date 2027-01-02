@@ -342,10 +342,11 @@ impl crate::Sim {
     /// Enqueue an already finished producer's ODF push-build items once.
     /// Call on creation or replacement, never on routine per-tick updates.
     pub(crate) fn push_build_items(&mut self, id: EntityId) -> usize {
-        let Some(db) = self.content.as_deref() else { return 0 };
-        let defs = push_build_defs(db, &self.units, id);
+        let Some(db) = self.content.clone() else { return 0 };
+        let defs = push_build_defs(&db, &self.units, id);
         defs.into_iter().filter(|&what| {
-            self.production.push_build_item(db, &self.units, &mut self.economy, id, what)
+            let Some(resolved) = self.collective_product(&db, id, what) else { return false };
+            self.production.push_build_item(&db, &self.units, &mut self.economy, id, resolved)
         }).count()
     }
 }
@@ -921,6 +922,7 @@ impl Production {
         eco: &mut Economy,
         player: PlayerId,
         builder: EntityId,
+        requested: ContentKey,
         what: ContentKey,
         at: Option<Vec3>,
         turns: u8,
@@ -941,7 +943,7 @@ impl Production {
             return Err(None);
         };
         if bd.research_build.is_empty() && (bd.build.has_submenus || !bd.build.list.is_empty())
-            && !bd.build.list.iter().any(|r| r.key == what)
+            && !bd.build.list.iter().any(|r| r.key == requested)
         {
             return Err(None);
         }
@@ -1172,6 +1174,7 @@ impl Production {
         confinement: &mut crate::boundary::state::Confinement,
         bounds: Option<(sta_core::Vec3, sta_core::Vec3)>,
         tech: crate::tech::BuildContext<'_>,
+        ranks: &crate::ranks::RankProgress,
         paused: impl Fn(EntityId) -> bool,
         repeat_active: impl Fn(EntityId) -> bool,
         boost: impl Fn(EntityId) -> Option<Fixed>,
@@ -1184,6 +1187,12 @@ impl Production {
         }
         self.step_refits(units, db, eco, &mut completed, &paused, tech);
         self.rallies.prune(units);
+        let queue_class = |production: &Production, units: &Entities, yard, owner, what| {
+            if tech.seat_race(owner).and_then(|race| db.collective_xp_modifier(race)).is_none() {
+                return Some(what);
+            }
+            ranks.queue_class(db, owner, what, |key| crate::tech::head_allowed(db, units, production, tech, yard, key))
+        };
         let mut newly_finished = Vec::new();
         let welds: Vec<EntityId> = self.welds.iter().map(|(id, _)| id).collect();
         for id in welds {
@@ -1327,7 +1336,8 @@ impl Production {
                             self.refits.remove(&source);
                             completed.refit_products.push((source, id));
                         }
-                        if repeat && refitting.is_none() && let Some(job) = self.last_job_id.checked_add(1) {
+                        if repeat && refitting.is_none() && let Some(def) = queue_class(self, units, yard, owner, def)
+                            && let Some(job) = self.last_job_id.checked_add(1) {
                             self.last_job_id = job;
                             self.queues.get_mut(yard).expect("listed").push(Item {
                                 id: BuildQueueId(job), def, owner, done: 0, started: false, paid: false, ticks: None,
@@ -1384,7 +1394,10 @@ impl Production {
         for id in newly_finished {
             self.grant_provided_research(db, units, events, confinement, id, tech.ai_seats);
             for what in push_build_defs(db, units, id) {
-                self.push_build_item(db, units, eco, id, what);
+                let owner = units.get(id).expect("finished producer").owner;
+                if let Some(resolved) = queue_class(self, units, id, owner, what) {
+                    self.push_build_item(db, units, eco, id, resolved);
+                }
             }
         }
 

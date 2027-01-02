@@ -123,7 +123,7 @@ impl Weapons {
             }
         }
         let ordered = self.ordered_target(u.id, opportunity);
-        if !teams.is_seat(u.owner) || opportunity == Opportunity::No {
+        if !teams.fights_for_itself(u) || opportunity == Opportunity::No {
             return None;
         }
         // Armada I yellow (and a cloaked red) returns fire only.

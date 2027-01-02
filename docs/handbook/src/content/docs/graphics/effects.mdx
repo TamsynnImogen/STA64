@@ -473,14 +473,15 @@ drawing of them was not read. Mods may name any sprite of their own.
 ### Special-weapon models
 
 A commando team (ordnance class `klingoncommandoteam`) leaves its `shotGeometry`
-model on the ship it hits. The model stays on the ship, moving with it, for
-`stayDuration` seconds, then falls away for `fallDuration` seconds, `fallRate`
-units a second straight down, its pitch turned by `rotationRate` radians each game
-update, and is gone. The pitch step is per update, as in the originals, not per
-second. A key the ordnance leaves out counts as 0, so a team with neither time set
-leaves nothing behind. In flight, in Armada II and Fleet Operations under the
-Stock look, the team is its `shotGeometry` model at unit scale (see below);
-Armada I still draws a plain bolt. All games read the four keys.
+model where it hits: at the raised shield unless the ordnance sets
+`ignoreShield = 1`, else at the point of the hull it was aimed at. It rests there for `stayDuration` seconds, also when the ship flies on.
+Then it is set to its place on the ship and falls away for `fallDuration` seconds,
+`fallRate` units a second straight down, and is gone. While it falls, each
+simulation tick adds `rotationRate` radians to its turn and pitches it by the whole
+turn so far, so it tumbles faster and faster: keep the value very small. A key the
+ordnance leaves out counts as 0, so a team with neither time set leaves nothing
+behind. In flight, under the Stock look, the team is its `shotGeometry` model at
+unit scale (see below). All games read the four keys.
 
 ```ini title="mymod_boarders.odf"
 classLabel = "klingoncommandoteam"
@@ -488,7 +489,7 @@ shotGeometry = "mymod_boarders"
 stayDuration = 4.0
 fallDuration = 3.0
 fallRate = 12.0
-rotationRate = 0.01
+rotationRate = 0.0002
 ```
 
 Under the Fleet Operations profiles (FO 3.x, FO 4 and Roots) a torpedo of the

@@ -624,6 +624,9 @@ impl Sim {
                         }
                     }
                 }
+                if e.clear_effects {
+                    self.clear_special_effects(db, id);
+                }
                 shields_off |= e.disable_shields;
                 if e.disable_weapons && !rules::weapons_stay_on(db.profile(), def) {
                     holds.held.push(id);

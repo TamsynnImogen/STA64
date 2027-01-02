@@ -345,6 +345,13 @@ fn in_reach(db: &ContentDb, range: Fixed, (a, adef): (&Entity, &UnitDef), (b, bd
     within(object_centre(db, a), object_centre(db, b), range + adef.class_radius() + bdef.class_radius())
 }
 
+/// Whether the hull of the enemy `target` is low enough to beam onto it (`healthBeamRatio` of its class: read from the
+/// hooks of Fleet Operations 4 and Roots, static; 1.0 is no limit).
+fn hull_lets_board(target: &Entity, def: &UnitDef) -> bool {
+    let most = def.transport.health_beam_ratio;
+    most == Fixed::ONE || target.hull[0] <= target.hull[1] * most
+}
+
 /// Total shield strength of a unit.
 fn shield_total(e: &Entity) -> Fixed {
     e.shields.now.iter().fold(Fixed::ZERO, |a, &s| a + s)
@@ -740,6 +747,7 @@ impl Sim {
             && target_max >= Fixed::ONE
             && tdef.planet_role.is_none()
             && shield_total(t) <= SHIELDS_DOWN
+            && hull_lets_board(t, tdef)
             && in_reach(db, TransportRules::of(db).range, (c, cdef), (t, tdef))
             && self.diplomacy().is_enemy(c.owner, t.owner)
             && can_be_commandeered(db, self.unit_race(target).unwrap_or(""))
@@ -918,7 +926,7 @@ impl Sim {
         if enemy {
             let derelict = self.subsystems.get(target).is_some_and(|r| r.derelict);
             let shielded = if races_only { !pool_down(t, derelict) } else { tshield > SHIELDS_DOWN };
-            if shielded {
+            if shielded || !hull_lets_board(t, tdef) {
                 return false;
             }
         } else if tnow >= tmax {

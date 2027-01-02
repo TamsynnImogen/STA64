@@ -82,6 +82,7 @@ pub use a2::{affector_pulse_period, ships_to_fuse, a2_special_can_snap_to_entity
 pub(crate) use a2::special_in_reach as a2_special_in_reach_of;
 pub(crate) use a2::Round as ArtilleryRound;
 pub(crate) use a2::bio_pulse::BioPulse;
+pub(crate) use a2::WaveRow as PushWaveRow;
 pub(crate) use a2::Wave;
 pub(crate) use a2::placed_storm_life;
 
@@ -444,6 +445,11 @@ impl Specials {
     #[cfg(test)]
     pub(crate) fn hold_stasis_for_test(&mut self, id: EntityId, until: Tick) {
         self.a1.hold_stasis_for_test(id, until);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_engines_for_test(&mut self, id: EntityId, until: Tick) {
+        self.a1.hold_engines_for_test(id, until);
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1620,6 +1626,8 @@ mod a1_tests;
 mod a2_tests;
 #[cfg(test)]
 mod probe_tests;
+#[cfg(test)]
+mod singularity_tests;
 #[cfg(test)]
 mod weapon_hold_tests;
 #[cfg(test)]

@@ -1179,3 +1179,21 @@ fn a_transporter_capture_gives_no_invulnerability_in_any_profile() {
         assert!(!w.sim.specials.a2_invulnerable(w.target, w.sim.clock), "{profile:?}");
     }
 }
+
+/// `healthBeamRatio` of the target's class: an enemy beams onto it only while its hull is at most that share, in the games
+/// that read the key; 1.0 is no limit, and a friend may always beam over (read from the hooks, static). Before: no game
+/// asked for it.
+#[test]
+fn a_hull_above_the_targets_beam_ratio_keeps_enemy_parties_off() {
+    for (ratio, hull, owner, boards) in [(0.5, 0.6, 1, false), (0.5, 0.5, 1, true), (1.0, 1.0, 1, true), (0.5, 1.0, 2, true)] {
+        let content = db_for(Profile::Fo4, None, true, &|_, u| u.transport.health_beam_ratio = fx(ratio), |r| r);
+        let mut w = world_with(content, PlayerId(owner), "beta", 300);
+        w.lower_shields(w.target);
+        w.set_crew(w.target, 5.0, CREW);
+        let hull_max = w.sim.units.get(w.target).unwrap().hull[1];
+        w.sim.units.get_mut(w.target).unwrap().hull[0] = hull_max * fx(hull);
+        w.order();
+        w.run(60);
+        assert_eq!(w.crew(w.carrier) < CREW, boards, "ratio {ratio} hull {hull} owner {owner}");
+    }
+}
