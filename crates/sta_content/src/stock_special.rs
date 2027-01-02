@@ -529,6 +529,7 @@ pub(crate) fn parse(
     if !a1 {
         match class {
             "techassim" => return Some((StockSpecial::ShareTechnology, 0)),
+            // Its gate stays as long as gates do, and its ship for good: the weapon times nothing.
             "quantumeffect"
                 if launcher.odf.str("shipID").is_some()
                     && launcher.odf.str("wormholeID").is_some() =>
@@ -542,7 +543,7 @@ pub(crate) fn parse(
                         step: launcher.fixed("deltaRadius"),
                         sectors: launcher.fixed("numSections"),
                     },
-                    sta_core::seconds_to_ticks(10.0),
+                    0,
                 ));
             }
             "biopulse"

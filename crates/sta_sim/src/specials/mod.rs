@@ -1621,6 +1621,8 @@ mod a2_tests;
 #[cfg(test)]
 mod probe_tests;
 #[cfg(test)]
+mod singularity_tests;
+#[cfg(test)]
 mod weapon_hold_tests;
 #[cfg(test)]
 mod cloak_gate_tests;
