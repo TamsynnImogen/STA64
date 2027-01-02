@@ -352,6 +352,7 @@ impl Sim {
                 || matches!(u.kind, EntityKind::Craft | EntityKind::Station) && !self.ai_seats.contains(&player))) else { return false };
         let Some(def) = db.unit(caster.def) else { return false };
         let Some((_, w, rule)) = ordered_at(db, def, slot, self.specials.assimilated(id)) else { return false };
+        if db.infestation(w.key).is_some() && !self.can_infest(caster.owner, target) { return false; }
         if w.range <= Fixed::ZERO
             || rule.own().is_some_and(|rule| matches!(rule.effect, A2Effect::SelfDestruct(_) | A2Effect::Regeneration(_)))
             || self.specials.a2.channels.iter().any(|c| c.source == id && c.slot == slot)

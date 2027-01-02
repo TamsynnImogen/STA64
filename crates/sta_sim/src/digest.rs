@@ -151,6 +151,7 @@ impl Sim {
             self.warp_ins.hash_into(&mut h);
         }
         self.ranks.hash_into(&mut h);
+        self.infestations.hash_into(&mut h);
         self.fleet_ops4.hash_into(&mut h);
         h.0
     }

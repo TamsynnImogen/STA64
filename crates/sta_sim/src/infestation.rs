@@ -75,6 +75,19 @@ impl Sim {
                 })
     }
 
+    pub(crate) fn can_infest(&self, owner: PlayerId, target: Target) -> bool {
+        let Target::Entity(victim) = target else {
+            return false;
+        };
+        !self.infestations.victims.contains_key(&victim)
+            && self.units.get(victim).is_some_and(|u| {
+                u.kind == EntityKind::Craft
+                    && u.hull[0] > Fixed::ZERO
+                    && !self.dying.contains(victim)
+                    && self.diplomacy().is_enemy(owner, u.owner)
+            })
+    }
+
     pub(crate) fn with_infestation(
         &mut self,
         db: &ContentDb,
@@ -90,14 +103,7 @@ impl Sim {
             return Some(false);
         };
         let owner = self.units.get(source)?.owner;
-        if self.infestations.victims.contains_key(&victim)
-            || !self.units.get(victim).is_some_and(|u| {
-                u.kind == EntityKind::Craft
-                    && u.hull[0] > Fixed::ZERO
-                    && !self.dying.contains(victim)
-                    && self.diplomacy().is_enemy(owner, u.owner)
-            })
-        {
+        if !self.can_infest(owner, target) {
             return Some(false);
         }
         let start = self.events.len();
