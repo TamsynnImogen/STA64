@@ -2205,9 +2205,9 @@ impl EffectIconDef {
     }
 }
 
-/// A cannon that banks shots (`saveFire`; read from the executables, static, the same in every game). While it
-/// holds a target its reload timer runs below zero, by up to `shots` times the whole seconds of its `shotDelay`, and
-/// each shot puts one `shotDelay` back. A shot also waits `interval` after the one before. Without a target it
+/// A cannon that banks shots (`saveFire`; read from the executables, static). While the target it was last fired at
+/// exists, in reach or not, its reload timer runs on below zero, by up to `shots` shot delays, and each shot puts one
+/// delay back. A shot also waits `interval` after the one before. Once that target is gone and there is no other, it
 /// reloads as any weapon does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShotBank {
@@ -2221,11 +2221,12 @@ impl ShotBank {
     /// The interval of an absent `minimumShotInterval`, in seconds.
     pub const DEFAULT_INTERVAL: f64 = 0.5;
 
-    /// How many ticks below zero the reload timer of a weapon reloading in `refire` ticks may run. The original
-    /// cuts the delay to whole seconds first, so a `shotDelay` below one second banks nothing.
-    pub fn cap(self, refire: u64) -> u64 {
+    /// How many ticks below zero the reload timer of a weapon reloading in `refire` ticks may run. With
+    /// `whole_seconds` the delay is cut to whole seconds first, so one below a second banks nothing.
+    pub fn cap(self, refire: u64, whole_seconds: bool) -> u64 {
         let second = u64::from(sta_core::TICK_HZ);
-        u64::from(self.shots).saturating_mul(refire / second * second)
+        let delay = if whole_seconds { refire / second * second } else { refire };
+        u64::from(self.shots).saturating_mul(delay)
     }
 }
 

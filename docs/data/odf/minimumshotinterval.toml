@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Seconds between banked shots"
 
 [support]
-note = "Original rule (executable, static): for a `saveFire` cannon, the shortest gap in seconds between shots (default half a second), restarted on every fire and miss; a shot is ready only when both the reload and this gap have run out. Scales with the owner's time factor. Same in all five games. STA64 does this. Gaps: only class `cannon` banks (which other classes build on it is not established), a weapon granted by an effect does not, and STA64 counts a target as held only while the weapon can pick it (in reach and arc)."
+note = "Original rule (executables, static): for a `saveFire` cannon, the shortest gap in seconds between shots (default half a second), started by every shot, hit or miss, also with an empty bank; a shot is ready only when both the reload and this gap have run out. Runs with the owner's time factor. Same in every game. STA64 does this for the regular weapons of class `cannon` in every game. Limit: a special weapon, a weapon granted by an effect and a weapon of an effect object bank nothing (docs/todo/fix-cannon-banking-segments.md)."
 status = "partial"
-verified = { A1 = "exe", A2 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

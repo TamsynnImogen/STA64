@@ -237,8 +237,8 @@ pub enum SimEvent {
     /// [`SimEvent::ShotNodes`], if any, and before that mount's next `Fired` at that target, so the drawing can fly
     /// the shot past its target. Not hashed. Appended to preserve every existing postcard event tag.
     ShotMissed { shooter: EntityId, weapon: ContentKey, hardpoint: u8, target: EntityId },
-    /// A fire cycle that made no shot and is heard and seen all the same. Appended to preserve event tags: (`forceAudioVisual`): the weapon's fire
-    /// sound and its owner's fire animation.
+    /// A fire cycle that made no shot and is heard and seen all the same (`forceAudioVisual`): the weapon's fire
+    /// sound and its owner's fire animation. Appended to preserve every existing postcard event tag.
     EmptyFireCycle { shooter: EntityId, weapon: ContentKey },
 }
 

@@ -329,7 +329,7 @@ impl Weapons {
             for (&(id, mount), bank) in &self.banks {
                 h.u64(u64::from(id.0));
                 h.u64(u64::from(mount));
-                h.u64(bank.held);
+                h.u64(u64::from(bank.target.0));
                 h.u64(bank.not_before);
             }
         }

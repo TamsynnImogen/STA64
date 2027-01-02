@@ -462,6 +462,16 @@ pub(crate) fn closing_in_for_a_special_fires_at_the_own_pick(profile: Profile) -
     }
 }
 
+/// Whether the depth of a cannon's shot bank (`saveFire`) is cut to the whole seconds of its `shotDelay`, the team's
+/// upgrade included; else it is the plain delay, no upgrade asked.
+pub(crate) fn a_bank_counts_whole_seconds(profile: Profile) -> bool {
+    match profile {
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => true, // S
+        Profile::Sta1Classic => false, // S
+        Profile::Native => false, // ours
+    }
+}
+
 /// Whether a unit remembers one fire target, as long as it could still pick it. Return fire and the guards read it; the
 /// unit's other weapons may fire elsewhere.
 pub(crate) fn a_unit_remembers_its_fire_target(profile: Profile) -> bool {

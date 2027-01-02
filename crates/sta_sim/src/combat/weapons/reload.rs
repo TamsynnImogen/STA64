@@ -72,10 +72,10 @@ pub(crate) fn reload_delay(delay: u64, jitter: bool, factor: Fixed, rng: &mut Rn
 
 /// A mount of a cannon that banks shots ([`sta_content::def::ShotBank`]). The bank itself is how far the mount's
 /// ready tick lies in the past.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct BankMount {
-    /// The last tick the weapon held a target.
-    pub(in crate::combat) held: u64,
+    /// The target the weapon was last set on; the bank stands while it exists.
+    pub(in crate::combat) target: EntityId,
     /// No shot before this tick (`minimumShotInterval` after the last one).
     pub(in crate::combat) not_before: u64,
 }
@@ -288,26 +288,30 @@ impl Weapons {
         }
     }
 
-    /// The cannon at hardpoint `index` of `id` holds a target on `tick`: its bank fills, up to `cap` ticks below
-    /// zero. A target not held on the tick before starts it from zero, as the timer without one stops there.
-    /// `false`: the shot before is too recent.
-    pub(in crate::combat) fn hold_target(&mut self, tick: u64, id: EntityId, count: usize, index: usize, cap: u64) -> bool {
-        let bank = self.banks.entry((id, index as u8)).or_default();
-        let kept = bank.held.saturating_add(1) == tick;
-        bank.held = tick;
-        let not_before = bank.not_before;
-        let floor = if kept { tick.saturating_sub(cap) } else { tick };
-        let ready = self.mounts.get(id).and_then(|m| m.get(index)).map_or(0, |m| m.ready);
-        if ready < floor {
+    /// The cannon at hardpoint `index` of `id` keeps its bank on `tick`, up to `cap` ticks below zero, while the target
+    /// it is set on exists: `target`, or without one the last it had, even out of reach. Else its timer stops at zero,
+    /// as it did before its first target. `false`: the shot before is too recent.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::combat) fn keep_bank(&mut self, tick: u64, id: EntityId, count: usize, index: usize, target: Option<EntityId>, exists: &dyn Fn(EntityId) -> bool, cap: u64) -> bool {
+        let key = (id, index as u8);
+        let before = self.banks.get(&key).copied();
+        let bank = match (target, before) {
+            (Some(target), before) => BankMount { target, not_before: before.map_or(0, |bank| bank.not_before) },
+            (None, Some(bank)) => bank,
+            (None, None) => return true,
+        };
+        self.banks.insert(key, bank);
+        let floor = if before.is_some() && exists(bank.target) { tick.saturating_sub(cap) } else { tick };
+        if self.mounts.get(id).and_then(|m| m.get(index)).is_none_or(|m| m.ready < floor) {
             self.set_mount_ready(id, count, index, floor);
         }
-        tick >= not_before
+        tick >= bank.not_before
     }
 
-    /// The cannon at hardpoint `index` of `id` has fired after [`Weapons::hold_target`]: the tick its next reload
+    /// The cannon at hardpoint `index` of `id` has fired after [`Weapons::keep_bank`]: the tick its next reload
     /// counts from (the banked one), and no shot for `gap` ticks. A cannon without a bank counts from `tick`.
     pub(in crate::combat) fn spend_banked_shot(&mut self, tick: u64, id: EntityId, index: usize, gap: u64) -> u64 {
-        let Some(bank) = self.banks.get_mut(&(id, index as u8)).filter(|bank| bank.held == tick) else { return tick };
+        let Some(bank) = self.banks.get_mut(&(id, index as u8)) else { return tick };
         bank.not_before = tick.saturating_add(gap);
         self.mounts.get(id).and_then(|m| m.get(index)).map_or(tick, |m| m.ready.min(tick))
     }
