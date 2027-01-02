@@ -558,6 +558,8 @@ pub(crate) fn apply(
             if t.hull[0] <= Fixed::ZERO {
                 let killer = match rule {
                     Some(ImpactRule::Blast(_, credit, _)) => credit,
+                    // NONE explicitly suppresses attribution if the infector is gone.
+                    Some(ImpactRule::Infestation { .. }) => Some(by),
                     // A hit by nobody (a storm no weapon made) names no source: the kill falls to the last attacker.
                     _ => (by != EntityId::NONE).then_some(by),
                 };

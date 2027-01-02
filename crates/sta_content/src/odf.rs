@@ -609,7 +609,7 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
     let mut weapon_arcs = BTreeMap::new();
     let mut weapon_names = BTreeSet::new();
     let mut lookups = crate::weapon::LookupPool::default();
-    let infestations = std::cell::LazyCell::new(|| mount.is_some_and(|vfs| crate::db::infestation::enabled(profile, vfs)));
+    let infestations = std::cell::LazyCell::new(|| mount.is_some_and(|vfs| crate::db::infestation::enabled(profile, vfs, &features)));
     let mut weapon_explosions = BTreeSet::new();
     let mut special_waves: Vec<(String, String)> = Vec::new();
     for (s, odf) in &weapons {

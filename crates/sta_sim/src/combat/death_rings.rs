@@ -162,7 +162,11 @@ impl Sim {
     /// The units `killed` with their killers: one whose damage names no source falls to its last attacker.
     pub(crate) fn credit_last_attackers(&self, killed: &mut [(EntityId, Option<EntityId>)]) {
         for (id, by) in killed {
-            *by = by.or_else(|| self.death_rings.last_attacker(*id));
+            *by = match *by {
+                Some(EntityId::NONE) => None,
+                Some(source) => Some(source),
+                None => self.death_rings.last_attacker(*id),
+            };
         }
     }
 }
