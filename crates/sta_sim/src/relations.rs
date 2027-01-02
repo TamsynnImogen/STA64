@@ -276,6 +276,13 @@ impl<'a> Diplomacy<'a> {
         team_of(self.players, p).is_some()
     }
 
+    /// May `u` look for enemies of its own: a seat's unit, and one that is hostile to every other class whoever owns it.
+    /// Such a unit of no team picks its targets as an idle craft of a player does (read from the executable, static;
+    /// Armada II family).
+    pub(crate) fn fights_for_itself(&self, u: &crate::world::Entity) -> bool {
+        self.is_seat(u.owner) || self.unlike.contains(u.id)
+    }
+
     /// `a`'s own view of `b` (unconfirmed).
     pub fn view(&self, a: PlayerId, b: PlayerId) -> Relation {
         if a == b {

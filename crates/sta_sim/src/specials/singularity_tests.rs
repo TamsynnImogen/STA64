@@ -72,13 +72,17 @@ fn db(profile: Profile, max: i32, expires: bool) -> ContentDb {
     gun.range = n(150);
     gun.damage = n(5);
     gun.refire = 10;
+    let mut long_gun = gun.clone();
+    (long_gun.odf, long_gun.range) = ("long_gun".into(), n(600));
+    let mut sniper = ship("sniper", Some("long_gun"));
+    sniper.sensor = n(700);
     let mut mouth = UnitDef::new("mouth", "wormhole_obj");
     mouth.repair_bounds = boxed(40);
     mouth.wormhole_transit.expire_on_close = expires;
     let mut rock = UnitDef::new("rock", "asteroid");
     rock.radius = n(60);
-    ContentDb::builder().profile(profile).features(profile.features()).weapon(w).weapon(gun)
-        .unit(ship("caster", Some("rift"))).unit(ship("other", Some("gun"))).unit(ship("visitor", Some("gun")))
+    ContentDb::builder().profile(profile).features(profile.features()).weapon(w).weapon(gun).weapon(long_gun)
+        .unit(ship("caster", Some("rift"))).unit(ship("other", Some("gun"))).unit(ship("visitor", Some("gun"))).unit(sniper)
         .unit(mouth).unit(rock).build().unwrap()
 }
 
@@ -123,8 +127,12 @@ fn is_free(sim: &mut Sim, ship: EntityId) {
     assert!(!sim.wormhole_transit.in_transit(ship));
     let pos = place(sim, ship);
     assert!(pos.x >= n(0) && pos.x <= n(2000) && pos.z >= n(0) && pos.z <= n(2000), "{pos:?}");
+    // Nobody left to fight on the way.
+    let others: Vec<EntityId> = sim.units.iter().filter(|u| u.owner != NEUTRAL).map(|u| u.id).collect();
+    for id in others {
+        sim.despawn_removed(id);
+    }
     let goal = Vec3 { x: pos.x + n(if pos.x > n(1000) { -150 } else { 150 }), ..pos };
-    sim.specials.a2.remove_entity(ship); // no hunt: the order is all it flies by
     sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Order(Order::move_to(vec![ship], goal, false)) }]);
     for _ in 0..300 {
         sim.step(&[]);
@@ -223,28 +231,62 @@ fn a_gate_that_does_not_expire_stays_closed() {
     is_free(&mut sim, ship);
 }
 
-/// Hostile to every other kind whoever owns it, and the others to it.
+/// Hostile to every other kind whoever owns it, and the others to it. It hunts nobody: it stays by its gate and fires
+/// at what comes into its reach.
 #[test]
-fn the_ship_fights_every_other_kind_once_it_is_out() {
-    let (mut sim, caster) = world(db(Profile::Sta2Classic, 400, true), 1000);
-    let other = put(&mut sim, "other", PlayerId(1), at(1000, 1120));
-    let kin = put(&mut sim, "visitor", PlayerId(1), at(1060, 1000));
-    sim.step(&[fire(caster)]);
-    let key = sim.units.get(kin).unwrap().def;
-    let ship = sim.units.iter().find(|u| u.def == key && u.owner == NEUTRAL).unwrap().id;
-    let mut shots = std::collections::BTreeSet::new();
-    for _ in 0..2 * ALL_OUT {
-        let inside = sim.wormhole_transit.is_stuffed(ship);
-        for e in sim.step(&[]).events {
-            if let SimEvent::Fired { shooter, target: Target::Entity(target), .. } = e {
-                assert!(!inside || shooter != ship && target != ship, "not from inside the gate");
-                shots.insert((shooter, target));
+fn the_ship_waits_by_its_gate_and_fights_every_other_kind_in_reach() {
+    for profile in FAMILY {
+        let (mut sim, caster) = world(db(profile, 400, true), 1000);
+        put(&mut sim, "other", PlayerId(1), at(100, 1900));
+        let (_, ship) = open(&mut sim, caster);
+        sim.despawn_removed(caster);
+        for _ in 0..ALL_OUT {
+            let inside = sim.wormhole_transit.is_stuffed(ship);
+            let events = sim.step(&[]).events;
+            assert!(!inside || !events.iter().any(|e| matches!(e, SimEvent::Fired { .. })), "{profile:?}: not from inside the gate");
+        }
+        let rest = place(&sim, ship);
+        for _ in 0..600 {
+            sim.step(&[]);
+        }
+        assert!(flat(place(&sim, ship), rest) < n(5), "{profile:?}: nobody is near, so it stays: {rest:?} -> {:?}", place(&sim, ship));
+        let east = if rest.x > n(1000) { -1 } else { 1 };
+        let near = |dx: i32, dz: i32| Vec3 { x: rest.x + n(east * dx), z: rest.z + n(dz), ..rest };
+        let other = put(&mut sim, "other", PlayerId(1), near(100, 0));
+        let kin = put(&mut sim, "visitor", PlayerId(1), near(0, 100));
+        let mut shots = std::collections::BTreeSet::new();
+        for _ in 0..100 {
+            for e in sim.step(&[]).events {
+                if let SimEvent::Fired { shooter, target: Target::Entity(target), .. } = e {
+                    shots.insert((shooter, target));
+                }
             }
         }
+        assert!(shots.contains(&(ship, other)) && shots.contains(&(other, ship)), "{profile:?}: {shots:?}");
+        assert!(!shots.contains(&(ship, kin)) && !shots.contains(&(kin, ship)), "{profile:?}: {shots:?}");
     }
-    assert!(shots.iter().any(|&(by, t)| by == ship && (t == other || t == caster)), "{shots:?}");
-    assert!(shots.contains(&(other, ship)), "{shots:?}");
-    assert!(!shots.contains(&(ship, kin)) && !shots.contains(&(kin, ship)), "{shots:?}");
+}
+
+/// Hit from beyond its own reach it goes after the shooter, as an idle craft of a player does; not in Roots, whose idle
+/// craft do so at high movement autonomy only.
+#[test]
+fn the_ship_goes_after_who_hits_it() {
+    for (profile, answers) in [(Profile::Sta2Classic, true), (Profile::Fo3, true), (Profile::Fo4, false)] {
+        let (mut sim, caster) = world(db(profile, 400, true), 1000);
+        let (_, ship) = open(&mut sim, caster);
+        sim.despawn_removed(caster);
+        for _ in 0..ALL_OUT {
+            sim.step(&[]);
+        }
+        let rest = place(&sim, ship);
+        let side = if rest.x > n(1000) { -1 } else { 1 };
+        let sniper = put(&mut sim, "sniper", PlayerId(1), Vec3 { x: rest.x + n(side * 400), ..rest });
+        for _ in 0..200 {
+            sim.step(&[]);
+        }
+        assert_eq!(sim.weapons.attack_of(ship) == Some(sniper), answers, "{profile:?}");
+        assert_eq!(flat(place(&sim, ship), rest) > n(50), answers, "{profile:?}: {rest:?} -> {:?}", place(&sim, ship));
+    }
 }
 
 /// No clear spot: nothing opens. Stock Armada II spends energy and reload all the same; Roots spends nothing.

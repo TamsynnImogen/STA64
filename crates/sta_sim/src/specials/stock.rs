@@ -49,7 +49,7 @@ pub(super) enum Status {
     Drones,
     Aura(u8),
     Assimilated(sta_core::ContentKey),
-    /// A quantum singularity's craft, which goes after the nearest object it is hostile to.
+    /// A quantum singularity's craft in Native, which goes after the nearest unit.
     Rogue,
 }
 
@@ -892,12 +892,14 @@ impl Sim {
                     return Some(false);
                 };
                 if self.a2_gate_transit() {
+                    // It gets no order: once out it stays by the gate, fires at what it is hostile to within its reach
+                    // and answers who hits it, by the rules of an idle craft (read from the executable, static).
                     self.enemy_of_all.insert(ship);
                     self.open_singularity(gate, ship);
-                } else {
-                    // Native has no gate queues: the ship stands at the spot.
-                    self.retire(gate);
+                    return Some(true);
                 }
+                // Native has no gate queues: the ship stands at the spot, and hunts.
+                self.retire(gate);
                 self.specials.a2.record_effect(Effect {
                     target: ship,
                     source: caster.id,
@@ -1405,19 +1407,12 @@ impl Sim {
                 if u.owner != NEUTRAL {
                     return false;
                 }
-                // Still in its gate, or on its way out.
-                if self.wormhole_transit.in_transit(u.id) {
-                    return true;
-                }
-                // Hostile to every other kind, a friend of its own.
-                let own_kind = self.enemy_of_all.contains(u.id).then_some(u.def);
                 let pos = u.pos;
                 let closest = self
                     .units
                     .iter()
                     .filter(|t| {
                         t.owner != NEUTRAL
-                            && own_kind != Some(t.def)
                             && t.hull[0] > Fixed::ZERO
                             && matches!(t.kind, EntityKind::Craft | EntityKind::Station)
                             && !t.flags.contains(UnitFlags::CLOAKED)
