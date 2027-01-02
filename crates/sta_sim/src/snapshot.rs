@@ -1114,6 +1114,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(specials.a2.pulses()).expect("snapshot serialises"));
         // Appended in the development format: script-written fields, goods keys and kept rally points.
         out.extend(postcard::to_allocvec(&self.script_fields_rec()).expect("snapshot serialises"));
+        // Appended in the development format: the repulsion waves under way.
+        out.extend(postcard::to_allocvec(specials.a2.push_waves()).expect("snapshot serialises"));
         if !economy.extra.is_empty() {
             let rows: Vec<_> = economy.extra.iter().collect();
             out.extend_from_slice(b"XRES");
@@ -2086,6 +2088,12 @@ impl Sim {
         } else {
             (Default::default(), rest)
         };
+        // Appended in the development format: the repulsion waves under way.
+        let (push_waves, rest): (Vec<crate::specials::PushWaveRow>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         type ExtraAccounts = (bool, Vec<(PlayerId, [Fixed; 4])>);
         let ((extra_free, extra_rows), rest) = match rest.strip_prefix(b"XRES").filter(|_| format > PRE_DEV_FORMAT) {
             Some(data) => {
@@ -2412,8 +2420,8 @@ impl Sim {
         }
         let invalid_targets = crate::combat::invalid_target::InvalidTargets::from_rows(invalid_target_rows, |id| units.contains(id), |p| b.players.iter().any(|(q, _)| *q == p))
             .ok_or_else(|| corrupt("invalid-target marks out of order, empty, of an unknown entity or of no seat"))?;
-        if !enemy_of_all_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().has_fo_hook()) {
-            return Err(corrupt("enemy-of-all flags outside the Fleet Operations profiles"));
+        if !enemy_of_all_rows.is_empty() && !content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+            return Err(corrupt("enemy-of-all flags outside the Armada II family"));
         }
         let enemy_of_all = crate::relations::EnemyOfAll::from_rows(enemy_of_all_rows, |id| units.contains(id))
             .ok_or_else(|| corrupt("enemy-of-all flags out of order, repeated or of an unknown entity"))?;
@@ -2667,6 +2675,7 @@ impl Sim {
             return Err(corrupt("invalid undecided seats"));
         }
         let (weapons, now) = (&sim.weapons, sim.clock);
+        sim.specials.a2.restore_push_waves(push_waves, sim.content.as_deref()).ok_or_else(|| corrupt("repulsion waves"))?;
         sim.specials.a2.restore_rounds(artillery_rounds, sim.content.as_deref(), now, weapons.last_shot(), |id| weapons.has_shot(id))
             .ok_or_else(|| corrupt("artillery rounds"))?;
         sim.specials.a2.restore_pulses(bio_pulses, sim.content.as_deref()).ok_or_else(|| corrupt("bio pulses"))?;

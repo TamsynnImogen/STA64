@@ -1494,6 +1494,8 @@ pub struct NebulaEffects {
     pub disable_cloak: bool,
     /// `hideContents`: craft inside are hidden (read, not applied yet).
     pub hide_contents: bool,
+    /// `clearEffects`: takes the special-weapon effects off the craft inside, on every tick.
+    pub clear_effects: bool,
     /// `damageValue`: damage per second.
     pub damage: Fixed,
     /// `damageVariance` (default 2.0): each tick's damage is `damageValue` plus this times a
@@ -2638,10 +2640,10 @@ pub struct ShotLook {
 }
 
 /// A commando team after its hit (read from the executables, static; Armada I and the Armada II family alike): it
-/// stays on the target, moved with it, for `stayDuration` seconds, then falls for `fallDuration` seconds, `fallRate`
-/// world units per second straight down, its pitch turned by `rotationRate` radians once per game update (the
-/// original does not scale this step by the frame time), and is gone. A key the ordnance does not set is 0 here
-/// (INTERIM: the class takes its parent's value and the root value is not traced; Fleet Operations data sets none).
+/// rests where it hit for `stayDuration` seconds, then falls from its place on the target for `fallDuration` seconds,
+/// `fallRate` world units per second straight down, and is gone. While it falls, each game update adds `rotationRate`
+/// radians to its turn and pitches it by the whole turn so far, so it tumbles faster and faster; neither is scaled by
+/// the time step. A key the ordnance does not set is 0: the class it is built from is zeroed memory.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct CommandoFall {
     /// `stayDuration`, seconds.
@@ -2657,7 +2659,7 @@ pub struct CommandoFall {
 /// Where a commando team is a time after its hit.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CommandoPhase {
-    /// On its target, moved with it.
+    /// Where it hit.
     Stay,
     /// Falling: this far below where it left the target, its pitch turned this many radians.
     Fall { drop: f32, pitch: f32 },
@@ -2678,7 +2680,8 @@ impl CommandoFall {
             return CommandoPhase::Done;
         }
         let updates = (t * updates_per_second).floor();
-        CommandoPhase::Fall { drop: self.fall_rate * t, pitch: -self.rotation_rate * updates }
+        // The sum of every update's whole turn: 1 + 2 + ... + updates.
+        CommandoPhase::Fall { drop: self.fall_rate * t, pitch: -self.rotation_rate * updates * (updates + 1.0) / 2.0 }
     }
 }
 
@@ -3141,6 +3144,9 @@ pub struct TransportDef {
     /// `shieldDelay`, seconds: how long a unit's shields stay down after a
     /// hit; `None` when absent.
     pub shield_delay: Option<Fixed>,
+    /// `healthBeamRatio` (Fleet Operations 4, Roots): an enemy beams onto this unit only while its hull is at most this
+    /// share of the whole; 1.0, the value when absent, is no limit.
+    pub health_beam_ratio: Fixed,
     /// `eventTransport`: the event a transport plays (presentation).
     pub event_transport: Option<String>,
 }
@@ -3154,6 +3160,7 @@ impl Default for TransportDef {
             disable_shields_on_transport: true,
             welding_anim_speed: None,
             shield_delay: None,
+            health_beam_ratio: Fixed::ONE,
             event_transport: None,
         }
     }

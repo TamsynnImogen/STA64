@@ -195,14 +195,18 @@ fn set_off(t: &mut Entity, ctx: &mut Ctx, n: usize) {
     }
 }
 
+/// A uniform draw in [-1, 1].
+pub(crate) fn symmetric_draw(rng: &mut Rng) -> Fixed {
+    let r = (rng.next_u64() % 2001) as i64 - 1000;
+    Fixed::from_bits((r << 32) / 1000)
+}
+
 /// `D +- variance`, uniform, never below 0. No draw without a variance.
 pub(crate) fn varied(damage: Fixed, variance: Fixed, rng: &mut Rng) -> Fixed {
     if variance <= Fixed::ZERO {
         return damage;
     }
-    let r = (rng.next_u64() % 2001) as i64 - 1000;
-    let frac = Fixed::from_bits((r << 32) / 1000);
-    (damage + variance * frac).max(Fixed::ZERO)
+    (damage + variance * symmetric_draw(rng)).max(Fixed::ZERO)
 }
 
 /// Where the part of a hit that reached the hull goes.

@@ -497,6 +497,12 @@ impl StockShot {
         self.bound.is_none() && matches!(self.model_flight, ModelFlight::TargetLerp)
     }
 
+    /// Whether the shot ends where it is drawn to: one on a straight line, and a commando team, which flies at its end
+    /// each step.
+    fn ends_as_drawn(&self) -> bool {
+        self.straight() || self.bound.is_none() && matches!(self.model_flight, ModelFlight::Homing { .. })
+    }
+
     /// Where a beam ends on the hull of its target whatever the shields show: the chosen hardpoint, the centre where
     /// the model has none, a planet's sphere towards the muzzle. `None` before the target has been seen.
     pub(super) fn hull_end(&self) -> Option<Vec3> {
@@ -641,7 +647,7 @@ pub(super) fn update_shots(
                     // Where the shot was drawn to end and the course it came on, for its shield explosion. The view
                     // of the hit's own tick may show the shields this hit emptied as down: the shot still ended on
                     // them, where it was last drawn to end.
-                    let at = s.straight().then(|| match body.as_ref() {
+                    let at = s.ends_as_drawn().then(|| match body.as_ref() {
                         Some(body) if body.shields_up => s.end(body),
                         _ => s.to,
                     });
@@ -945,7 +951,7 @@ pub(super) fn update_shots(
             // raised shield when the shot is drawn along that straight line (`StockShot::end`).
             let to = match s.target {
                 Target::Entity(id) => match ctx.body(&link, id, alpha, &offsets, s.target_node) {
-                    Some(body) if s.straight() => Some(s.end(&body)),
+                    Some(body) if s.ends_as_drawn() => Some(s.end(&body)),
                     Some(body) => Some(s.aim(&body)),
                     None => point(&link, id, alpha).map(|p| p + shifted(&offsets, id)),
                 },

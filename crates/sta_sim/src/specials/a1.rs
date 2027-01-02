@@ -640,6 +640,11 @@ impl State {
         self.edit_hold(id, |h| h.shields = until);
     }
 
+    #[cfg(test)]
+    pub(super) fn hold_engines_for_test(&mut self, id: EntityId, until: Tick) {
+        self.edit_hold(id, |h| h.engines = until);
+    }
+
     fn edit_hold(&mut self, id: EntityId, edit: impl FnOnce(&mut Hold)) {
         let mut hold = self.holds.get(id).copied().unwrap_or_default();
         edit(&mut hold);
@@ -654,6 +659,13 @@ impl State {
     #[cfg(test)]
     pub(super) fn clone_until_for_test(&mut self, id: EntityId, until: Tick) {
         self.edit_hold(id, |h| h.clone_until = until);
+    }
+
+    /// `clearEffects` of a nebula: what holds the engines or the shields of `id`, and its stasis, ends.
+    pub(in crate::specials) fn clear_holds(&mut self, id: EntityId) {
+        if self.holds.get(id).is_some() {
+            self.edit_hold(id, |h| (h.engines, h.shields, h.stasis) = (0, 0, 0));
+        }
     }
 
     /// Hold `id` in stasis until `until`, or longer where it already is.

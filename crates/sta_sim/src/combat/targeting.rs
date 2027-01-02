@@ -522,7 +522,7 @@ impl Sim {
             if !idle || (f.assist_high_autonomy_only && self.autonomy.levels(u.id)[0] < 2) {
                 continue;
             }
-            if !dip.is_seat(u.owner) {
+            if !dip.fights_for_itself(u) {
                 continue;
             }
             // LUA-32: green, and a special-forces craft, never assist (read from the executable, static).
@@ -534,9 +534,10 @@ impl Sim {
                 (dx * dx + dz * dz).sqrt() <= def.sensor
             };
             let seen = visibility.iter().find(|(p, _)| *p == u.owner).map(|(_, ids)| ids.as_slice());
+            let ally = |a: &Entity| dip.is_seat(a.owner) && dip.units_view(Side::of(u, u.owner), Side::of(a, a.owner)).1;
             let mut pick = None;
             for a in self.units.iter() {
-                if !(a.id == u.id || (dip.is_seat(a.owner) && dip.view(u.owner, a.owner) == crate::view::Relation::Ally && a.hull[1] > Fixed::ZERO && near(a))) {
+                if !(a.id == u.id || (ally(a) && a.hull[1] > Fixed::ZERO && near(a))) {
                     continue;
                 }
                 if let Some((_, by)) = self.engagement.hit.get(a.id)
