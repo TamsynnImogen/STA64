@@ -1,4 +1,4 @@
-# PR #0000: Avatar box, selection highlight and other interface keys of Roots
+# PR #3058: Avatar box, selection highlight and other interface keys of Roots
 
 Evidence grade for every row: read from the hooks, static. Files without the keys look as before, except for the last
 row.
