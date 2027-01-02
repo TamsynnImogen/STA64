@@ -1,4 +1,4 @@
-# PR #0: The rest of the mission calls Roots offers
+# PR #3059: Mission Lua: more of the Roots calls work
 
 Evidence grade: read from the loader source and the executables, static. Not measured in a running game.
 
