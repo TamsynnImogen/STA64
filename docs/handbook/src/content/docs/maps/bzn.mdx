@@ -42,8 +42,15 @@ Put maps in the mod's `bzn` folder. A child mod's maps add to its parent's;
 ### What a BZN gives STA64
 
 - **Objects**: the ODF name, team, label, transform, and for Armada I the
-  starting crew and health of placed ships. Light objects keep their colour
-  (text maps).
+  starting crew and health of placed ships.
+- **Lights**: every `dlight` object is a light of the whole map. It shines along
+  its front axis in the colour the map stores for it (`lightColorRed`,
+  `lightColorGreen`, `lightColorBlue`, 0 to 1, white when a text map leaves them
+  out); its ODF has no colour. All lights of a map add up, at the same strength.
+  A mission switches one off and on with `EnableLight`.
+- **Background props** (`classLabel = "background_obj"`: suns, background
+  planets, dust, wrecks) are drawn where the map puts them, behind everything
+  else. They play no part in the simulation.
 - **Start locations**: position, a kind (`player`, `ai-easy`, `ai-medium`,
   `ai-hard`, `empty`), an optional locked team and an optional locked race.
   The Armada II family profiles match the kind exactly as the map writes it:
@@ -64,7 +71,7 @@ Positions use the same left-handed convention as SOD models.
 `sta_bzn::write` writes a map back to text or binary BZN so that STA64 reads the
 same map again. It is not a byte copy of the original: parts the reader does not
 use (skipped records, formatting, spare strings) are written in a canonical
-form. Light colours cannot be written in binary Armada II maps.
+form. Background props and the colours of map lights are kept.
 
 ### Native JSON5 maps
 

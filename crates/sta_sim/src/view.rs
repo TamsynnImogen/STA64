@@ -62,7 +62,7 @@ pub struct WorldView {
     /// Visible while a stock Armada II mission asks for the cargo trade panel.
     #[serde(default)]
     pub trade_display: Option<TradeDisplay>,
-    /// Labels of authored map lights disabled by an Armada I mission.
+    /// Labels of authored map lights disabled by a mission.
     #[serde(default)]
     pub disabled_map_lights: Vec<String>,
     /// Builds in progress for capacity lists and fleet caps, sorted by player and definition.

@@ -614,15 +614,15 @@ struct AuthoredLight {
 }
 
 #[derive(Resource)]
-struct ArmadaOneLights(Vec<AuthoredLight>);
+struct AuthoredLights(Vec<AuthoredLight>);
 
-impl ArmadaOneLights {
+impl AuthoredLights {
     fn enabled_at(&self, slot: usize, disabled: &[String]) -> Option<&AuthoredLight> {
         self.0.get(slot).filter(|light| disabled.binary_search(&light.label).is_err())
     }
 
     fn spawn_extra(&self, commands: &mut Commands, root: Entity) {
-        // Armada I creates a separate directional light for each authored scene light (static).
+        // Every game lights the scene with each light the map names (read from the executables, static).
         for (slot, authored) in self.0.iter().enumerate().skip(2) {
             let mut source = MapLightSource(true);
             let mut transform = Transform::IDENTITY;
@@ -660,7 +660,7 @@ fn aim_map_light(
 }
 
 fn follow_map_lights(
-    authored: Option<Res<ArmadaOneLights>>,
+    authored: Option<Res<AuthoredLights>>,
     sim: Option<Res<crate::sim_link::SimLink>>,
     mut lights: MapLightQuery,
     mut last: Local<Vec<String>>,
@@ -889,7 +889,7 @@ pub(crate) fn clear_match(
     entities.0.clear();
     commands.remove_resource::<crate::render::fog::FogState>();
     commands.remove_resource::<crate::render::fog_objects::FogRegions>();
-    commands.remove_resource::<ArmadaOneLights>();
+    commands.remove_resource::<AuthoredLights>();
     commands.insert_resource(crate::shared::camera::TacticalView::default());
     commands.remove_resource::<crate::shared::instance_names::InstanceNames>();
     // The playtest capture's record of how the match began (a networked match does not write one).
@@ -1564,9 +1564,9 @@ fn rebuild(
         };
         let odf = &*def.raw;
         // Classes with `hidden = 1` are editor markers, drawn only in edit mode.
-        // A directional-light marker aims the map's lights along its front axis.
+        // The directional-light marker aims a map light along its front axis.
         if odf.i64("hidden").unwrap_or(0) != 0 {
-            if o.odf.to_ascii_lowercase().contains("light") {
+            if sta_content::map::is_map_light(&o.odf) {
                 let f = [o.transform[6], o.transform[7], -o.transform[8]];
                 let colour = o.light_colour.map(|[r, g, b]| Color::srgb(r, g, b)).unwrap_or(Color::WHITE);
                 map_lights.push(AuthoredLight {
@@ -2010,22 +2010,16 @@ fn rebuild(
         });
     }
 
-    let armada_one = content.profile() == sta_content::Profile::Sta1Classic;
     // The two persistent lights have defaults for maps without authored lights.
     // Any extras from the previous map still in the query leave with its root.
     for (ml, mut source, mut tf, mut light) in lights.iter_mut().filter(|(ml, ..)| ml.0 < 2) {
         let authored = map_lights.get(ml.0);
-        let has_lights = authored.is_some() || (armada_one && !map_lights.is_empty());
-        aim_map_light(ml.0, has_lights, authored, &mut source, &mut tf, &mut light);
+        aim_map_light(ml.0, !map_lights.is_empty(), authored, &mut source, &mut tf, &mut light);
     }
     let map_light_count = map_lights.len();
-    if armada_one {
-        let authored = ArmadaOneLights(map_lights);
-        authored.spawn_extra(&mut commands, root);
-        commands.insert_resource(authored);
-    } else {
-        commands.remove_resource::<ArmadaOneLights>();
-    }
+    let authored = AuthoredLights(map_lights);
+    authored.spawn_extra(&mut commands, root);
+    commands.insert_resource(authored);
 
     // Frame the playable area (SOD space: mirror Z).
     let (lo, size) = (Vec3::from(map.min_extent), Vec3::from(map.size));
@@ -2334,17 +2328,17 @@ mod tests {
     }
 
     #[test]
-    fn armada_one_map_lights_keep_their_slots_when_scripts_toggle_them() {
+    fn map_lights_keep_their_slots_when_scripts_toggle_them() {
         use super::*;
         use sta_sim::command::{Command, CommandKind, Edit};
         use sta_sim::WorldSource;
 
-        let content = sta_content::ContentBuilder::default().profile(sta_content::Profile::Sta1Classic).build().unwrap();
+        let content = sta_content::ContentBuilder::default().profile(sta_content::Profile::Sta2Classic).build().unwrap();
         let setup = GameSetup {
             map: Arc::new(MapDef::empty()), content: Arc::new(content),
             players: Vec::new(), options: Default::default(), seed: 1,
         };
-        let authored = ArmadaOneLights([Vec3::X, Vec3::Y, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Y]
+        let authored = AuthoredLights([Vec3::X, Vec3::Y, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Y]
             .into_iter().enumerate().map(|(slot, direction)| AuthoredLight {
                 label: format!("lamp_{slot}"), direction, colour: Color::WHITE,
             }).collect());

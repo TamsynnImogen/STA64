@@ -60,10 +60,10 @@ const SELF_ILLUM: f32 = 1.8;
 const KNEE: f32 = 0.8;
 const BUMP: f32 = 1.0;
 const REFIT_DIRS: usize = 4;
-/// Directional lights the Armada I Stock shaders can draw together. Some
+/// Directional lights the Stock shaders can draw together. Some
 /// shipped maps author more than eight directional lights.
-pub(super) const A1_STOCK_DIRS: usize = 16;
-const DIRS: usize = A1_STOCK_DIRS;
+pub(super) const STOCK_DIRS: usize = 16;
+const DIRS: usize = STOCK_DIRS;
 
 /// The most points kept per hull part for the death sparks (see [`HullSample`]).
 pub const HULL_SAMPLE_MAX: usize = 256;
@@ -659,12 +659,11 @@ fn update_view(
     // `dlight`); a scene that has none (the viewer) takes every light as above.
     let own = sun.iter().any(|(_, _, s)| s.is_some_and(|s| s.0));
     let stock_lights = stock_light_set(sun.iter());
-    let stock_limit = if armada_one { A1_STOCK_DIRS } else { REFIT_DIRS };
-    let stock_count = stock_lights.len().min(stock_limit);
+    let stock_count = stock_lights.len().min(STOCK_DIRS);
     let (mut sdvec, _, sdcol) = lights(stock_lights.into_iter().map(|(to, l)| {
         let r = l.color.to_srgba();
         (to, Vec3::ZERO, if own { 1.0 } else { l.illuminance }, Vec3::new(r.red, r.green, r.blue))
-    }), stock_limit);
+    }), STOCK_DIRS);
     sdvec[0].w = stock_count as f32;
     let stock = matches!((profile, effects), (Some(p), Some(e)) if e.implementation(*p, crate::render::profile::Effect::Hulls) == crate::render::profile::RenderProfile::Stock);
     // A scene with no map (the front-end menu, the viewer, a bench scene) sets the ambient light as a

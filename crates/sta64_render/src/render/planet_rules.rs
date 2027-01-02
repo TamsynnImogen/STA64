@@ -17,6 +17,12 @@
 use bevy::prelude::*;
 use std::f32::consts::PI;
 
+/// The ambient and diffuse shares of white of the lighting material the engine gives each layer of a planet: the
+/// ground and the cloud shell, where the tint takes the white's place. The map's ambient is added to the first, each
+/// light counts by the second, the sum is cut at 1 (read from the executable, static; seen on a planet between a white
+/// and a coloured light in Armada II).
+pub const MATERIAL_AMBIENT: f32 = 0.5;
+pub const MATERIAL_DIFFUSE: f32 = 0.75;
 /// The ground the engine uses when a planet class names none: a lookup name; the install holds the hemispheres
 /// (`<name>1`, `<name>2`), read at run time (read from the executable, static).
 pub const DEFAULT_GROUND_TEXTURE: &str = "PB_CLSSM";

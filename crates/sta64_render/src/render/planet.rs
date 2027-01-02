@@ -1,6 +1,7 @@
 //! Under the Stock profile (RND-23) a planet is drawn as the engine draws it: the same ground
-//! hemispheres and cloud shell, each texel times the sum of the map's lights (at their own
-//! colours and equal weight, plus [`STOCK_AMBIENT`]) added in display (sRGB) space as
+//! hemispheres and cloud shell, each texel times the map's ambient colour plus the engine's planet
+//! material ([`planet_rules::MATERIAL_AMBIENT`], [`planet_rules::MATERIAL_DIFFUSE`] times the sum of
+//! the map's lights at their own colours and equal weight), added in display (sRGB) space as
 //! Direct3D 8's fixed pipeline does; no recipe surface, haze, glint or halo (`planet.wesl`, `stock`).
 //! The rest of this header is the Refit look.
 //!
@@ -28,7 +29,7 @@ use bevy::shader::ShaderRef;
 
 const SUN: f32 = 1.2;
 const FILL: f32 = 0.315;
-const A1_EXTRA_DIRS: usize = super::hulls::A1_STOCK_DIRS - 2;
+const EXTRA_DIRS: usize = super::hulls::STOCK_DIRS - 2;
 const AMBIENT: [f32; 3] = [0.018, 0.018, 0.027];
 const DUSK: [f32; 4] = [1.0, 0.55, 0.35, 0.25];
 const HAZE: f32 = 0.45;
@@ -44,9 +45,6 @@ const GLOW: f32 = 1.5;
 const GLOW_RANGE: f32 = 6.0;
 /// The map's key light (lux), which the glows are calibrated against.
 pub const KEY_LUX: f32 = 6000.0;
-/// Stock look: the constant term the lights are added to (the maps' own ambient is 0 on every
-/// map read; not measured on the engine, tuned against the original's frames).
-pub const STOCK_AMBIENT: f32 = 0.0;
 
 /// A planet's glow light: kept on the planet's day side.
 #[derive(Component)]
@@ -86,8 +84,10 @@ pub struct PlanetParams {
     pub rot0: Vec4,
     pub rot1: Vec4,
     pub rot2: Vec4,
-    pub extra_dvec: [Vec4; A1_EXTRA_DIRS],
-    pub extra_dcol: [Vec4; A1_EXTRA_DIRS],
+    /// Stock: the map's ambient colour (rgb) and the material's share of the lights (w).
+    pub stock: Vec4,
+    pub extra_dvec: [Vec4; EXTRA_DIRS],
+    pub extra_dcol: [Vec4; EXTRA_DIRS],
 }
 
 /// The columns a [`PlanetParams`] carries for a body turned by `rotation`.
@@ -616,7 +616,7 @@ fn update(
     clock: Res<crate::clock::AnimClock>,
     profile: Option<Res<RenderProfile>>,
     effects: Option<Res<ProfileEffects>>,
-    content: Option<Res<crate::sim_link::ContentRes>>,
+    ambient: Option<Res<GlobalAmbientLight>>,
 ) {
     let stock = stock_scenery(profile.as_deref(), effects.as_deref());
     // Brightest light first: the key.
@@ -642,15 +642,19 @@ fn update(
         })
         .collect();
     ls.sort_by(|a, b| b.2.total_cmp(&a.2));
+    // Only a map's ambient light is one of the game's (see `hulls`: elsewhere it is a knob for Bevy's renderer).
+    let scene_ambient = ambient.filter(|_| lights.iter().any(|(_, _, source)| source.is_some())).map_or(Vec3::ZERO, |a| {
+        let c = a.color.to_srgba();
+        Vec3::new(c.red, c.green, c.blue)
+    });
     let has_map_lights = stock && lights.iter().any(|(_, _, source)| source.is_some_and(|s| s.0));
     let default_key = if has_map_lights { Vec3::ZERO } else { Vec3::ONE };
     let key = ls.first().copied().unwrap_or((Vec3::Y, default_key, 1.0));
     let fill = ls.get(1).copied().unwrap_or((Vec3::NEG_Y, Vec3::ZERO, 0.0));
-    let mut extra_dvec = [Vec4::ZERO; A1_EXTRA_DIRS];
-    let mut extra_dcol = [Vec4::ZERO; A1_EXTRA_DIRS];
-    let extra_count = if stock && content.is_some_and(|c| c.0.profile() == sta_content::Profile::Sta1Classic) {
-        ls.len().saturating_sub(2).min(A1_EXTRA_DIRS)
-    } else { 0 };
+    let mut extra_dvec = [Vec4::ZERO; EXTRA_DIRS];
+    let mut extra_dcol = [Vec4::ZERO; EXTRA_DIRS];
+    // Every game lights its meshes with each of the map's lights (read from the executables, static).
+    let extra_count = if stock { ls.len().saturating_sub(2).min(EXTRA_DIRS) } else { 0 };
     for (i, &(to, color, _)) in ls.iter().skip(2).take(extra_count).enumerate() {
         extra_dvec[i] = to.extend(0.0);
         extra_dcol[i] = color.extend(0.0);
@@ -671,7 +675,8 @@ fn update(
             p.dcol0 = (key.1 * k).extend(k);
             p.dvec0 = key.0.extend(0.0);
             p.dcol1 = (fill.1 * f).extend(0.0);
-            p.base.w = STOCK_AMBIENT;
+            p.base.w = planet_rules::MATERIAL_AMBIENT;
+            p.stock = scene_ambient.extend(planet_rules::MATERIAL_DIFFUSE);
             p.dvec1 = fill.0.extend(extra_count as f32);
             p.extra_dvec = extra_dvec;
             p.extra_dcol = extra_dcol;
@@ -1368,8 +1373,8 @@ mod tests {
     }
 
     /// `own`: the two lights are the map's (`MapLightSource`) and a stray third light (a viewer's or the menu
-    /// scene's, brightest of all) is present.
-    fn run_update_with(profile: super::RenderProfile, eye: Vec3, own: bool, a1: bool) -> super::PlanetParams {
+    /// scene's, brightest of all) is present. `many`: nine more of the map's lights and one that is switched off.
+    fn run_update_with(profile: super::RenderProfile, eye: Vec3, own: bool, many: bool) -> super::PlanetParams {
         use super::*;
         let mut app = App::new();
         let mut effects = ProfileEffects::default();
@@ -1401,9 +1406,8 @@ mod tests {
             }
             app.world_mut().spawn(light(9000.0, Color::WHITE, Vec3::X));
         }
-        if a1 {
-            let content = sta_content::ContentBuilder::default().profile(sta_content::Profile::Sta1Classic).build().unwrap();
-            app.insert_resource(crate::sim_link::ContentRes(std::sync::Arc::new(content)));
+        if many {
+            app.insert_resource(GlobalAmbientLight { color: Color::srgb(0.25, 0.5, 0.0), ..default() });
             for direction in [Vec3::Z, Vec3::X, Vec3::NEG_X].into_iter().cycle().take(9) {
                 app.world_mut().spawn((light(1500.0, Color::srgb(0.25, 0.5, 0.75), direction), crate::shared::match_markers::MapLightSource(true)));
             }
@@ -1429,6 +1433,7 @@ mod tests {
         assert!(f.abs_diff_eq(c(Color::srgb(0.2, 0.4, 1.0)), 1e-5), "{f:?}");
         assert!(stock.dvec0.truncate().abs_diff_eq(Vec3::Y, 1e-5) && stock.dvec1.truncate().abs_diff_eq(Vec3::NEG_Y, 1e-5));
         let refit = run_update(super::RenderProfile::Refit);
+        assert_eq!((stock.base.w, stock.stock), (0.5, Vec4::new(0.0, 0.0, 0.0, 0.75)), "the engine's planet material; no map, no scene ambient");
         assert_eq!(refit.mode.y, 0.0);
         assert!((refit.dcol0.w - super::SUN).abs() < 1e-6);
         let lin = Color::srgb(0.2, 0.4, 1.0).to_linear();
@@ -1447,16 +1452,17 @@ mod tests {
     }
 
     #[test]
-    fn armada_one_stock_planets_receive_all_eleven_active_map_lights() {
+    fn stock_planets_receive_all_eleven_active_map_lights() {
         let p = run_update_with(super::RenderProfile::Stock, Vec3::Z * 10.0, true, true);
         let dirs: Vec<_> = [p.dvec0, p.dvec1].into_iter().chain(p.extra_dvec)
             .filter(|dir| *dir != Vec4::ZERO).collect();
         assert_eq!(dirs.len(), 11);
+        assert!(p.stock.abs_diff_eq(Vec4::new(0.25, 0.5, 0.0, 0.75), 1e-5), "the map's ambient is added: {:?}", p.stock);
         for want in [Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::X, Vec3::NEG_X] {
             assert!(dirs.iter().any(|dir| dir.truncate().abs_diff_eq(want, 1e-5)));
         }
         let r = run_update_with(super::RenderProfile::Refit, Vec3::Z * 10.0, true, true);
-        assert_eq!(r.extra_dcol, [Vec4::ZERO; super::A1_EXTRA_DIRS]);
+        assert_eq!(r.extra_dcol, [Vec4::ZERO; super::EXTRA_DIRS]);
     }
 
     /// Camera state belongs to the render view. Stock shading is view-independent.

@@ -70,7 +70,8 @@ pub struct MapObject {
     pub initial_position: Option<[f32; 3]>,
     /// Right, up, front, position: the same layout as a SOD `Matrix34`.
     pub transform: [f32; 12],
-    /// Light objects (`dlight`): `lightColorRed/Green/Blue`, text maps only for now.
+    /// Light objects (`dlight`): `lightColorRed/Green/Blue`. The colour the light shines with, as it is
+    /// stored: its ODF has none (read from the executable, static).
     pub light_colour: Option<[f32; 3]>,
     /// Armada I binary maps: the crew and health a placed craft (ships and stations) starts
     /// with. `None` for every other object and format.
@@ -386,6 +387,7 @@ fn parse_binary(recs: &[Rec]) -> Map {
                 o.a2_references = Some(A2ObjectReferences { object, payload });
             }
             // The engine takes only a value with the top bit set for a handle (read from the executable, static).
+            o.light_colour = a1::light_colour(recs, at + 1);
             o.a2_class_handle = recs.get(at + 1).filter(|r| r.kind == 4).and_then(Rec::i32).filter(|&h| h < 0);
         }
         m.objects.push(o);

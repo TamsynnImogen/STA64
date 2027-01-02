@@ -34,25 +34,27 @@ fn a_save_right_after_the_ward_is_gone_loads_and_its_guard_stops() {
 }
 
 #[test]
-fn armada_one_map_light_switches_round_trip_and_can_be_cleared() {
+fn map_light_switches_round_trip_and_can_be_cleared() {
     use crate::command::Edit;
     use crate::WorldSource;
 
-    let db = approach_tests::db(sta_content::Profile::Sta1Classic, None);
-    let mut sim = approach_tests::sim(db);
-    let lamp = "test_lamp";
-    let edit = |enabled| Command {
-        player: PlayerId::SCRIPT,
-        seq: 0,
-        kind: CommandKind::Edit(Edit::A1MapLight { label: lamp.into(), enabled }),
-    };
-    sim.step(&[edit(false)]);
-    assert_eq!(sim.view().disabled_map_lights, [lamp]);
-    let mut restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
-    assert_eq!(restored.view().disabled_map_lights, [lamp]);
-    assert_eq!(restored.digest(), sim.digest());
-    restored.step(&[edit(true)]);
-    assert!(restored.view().disabled_map_lights.is_empty());
+    // Each game's mission call switches a map light (read from the executables, static).
+    for profile in sta_content::Profile::ALL {
+        let mut sim = approach_tests::sim(approach_tests::db(profile, None));
+        let lamp = "test_lamp";
+        let edit = |enabled| Command {
+            player: PlayerId::SCRIPT,
+            seq: 0,
+            kind: CommandKind::Edit(Edit::A1MapLight { label: lamp.into(), enabled }),
+        };
+        sim.step(&[edit(false)]);
+        assert_eq!(sim.view().disabled_map_lights, [lamp], "{profile:?}");
+        let mut restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        assert_eq!(restored.view().disabled_map_lights, [lamp]);
+        assert_eq!(restored.digest(), sim.digest());
+        restored.step(&[edit(true)]);
+        assert!(restored.view().disabled_map_lights.is_empty());
+    }
 }
 
 #[test]

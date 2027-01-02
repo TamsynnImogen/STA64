@@ -1521,7 +1521,6 @@ impl Sim {
         };
         if lights.windows(2).any(|w| w[0] >= w[1])
             || lights.iter().any(|label| !crate::valid_map_light_label(label))
-            || !lights.is_empty() && !content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
         {
             return Err(corrupt("invalid Armada I map light state"));
         }
