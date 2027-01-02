@@ -19,7 +19,8 @@
 //! window's for Armada I (`render::action_camera`). The double click on the picture swaps the views (`buttons.rs`); the
 //! "Cinematic window" setting ([`CinematicSwitch`]) shows the live picture or only the still. The interface-mode
 //! rule (shown only in one interface mode) is not built: STA64 has no such mode (INTERIM, read from the executable,
-//! static; not measured). In that other mode the Roots hook lets the same switch hide a second, unidentified window.
+//! static; not measured). In that other mode the Fleet Operations hooks let the
+//! same switch hide the avatar box ([`super::avatar_box`]) too; in the normal mode the box shows whatever the switch says.
 //!
 //! **Fits.** The panel, its frame pieces, the still and the picture are placed through the one
 //! [`StockLayout`] the rest of the HUD uses, so they move as a whole with the sheet: `Centred`

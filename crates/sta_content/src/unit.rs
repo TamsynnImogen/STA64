@@ -388,11 +388,7 @@ fn display(odf: &sta_odf::Odf, class: &ClassLabel, profile: crate::Profile) -> c
     DisplayDef {
         select_highlight: odf.bool("selectHighlight") == Some(true),
         any_distance: fleet_ops4 && odf.bool("renderIgnoreCameraDistance") == Some(true),
-        systems_tip: match text("hullTooltip") {
-            Some(tip) if fleet_ops4 => SystemsTip::Text(tip),
-            _ if fleet_ops4 => SystemsTip::Class,
-            _ => SystemsTip::Stock,
-        },
+        systems_tip: text("hullTooltip").filter(|_| fleet_ops4).map_or(SystemsTip::Class, SystemsTip::Text),
         avatar: (class.is_craft() || class.is_station())
             .then(|| text("avatarBoxIcon"))
             .flatten()
@@ -1718,9 +1714,9 @@ maxRotationSpeed = 0.5
         for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
             let four = profile != Profile::Fo3;
             let avatar = Some(AvatarDef { icon: "b_me".into(), tooltip: Some("ME".into()) });
-            let tip = if four { SystemsTip::Text("TIP".into()) } else { SystemsTip::Stock };
+            let tip = if four { SystemsTip::Text("TIP".into()) } else { SystemsTip::Class };
             assert_eq!(read("craft", keys, profile), DisplayDef { select_highlight: true, any_distance: four, systems_tip: tip, avatar }, "{profile:?}");
-            let unset = DisplayDef { systems_tip: if four { SystemsTip::Class } else { SystemsTip::Stock }, ..Default::default() };
+            let unset = DisplayDef { systems_tip: SystemsTip::Class, ..Default::default() };
             assert_eq!(read("craft", "", profile), unset, "{profile:?}: unset");
             assert_eq!(read("planet", keys, profile).avatar, None, "{profile:?}: craft and stations only");
         }

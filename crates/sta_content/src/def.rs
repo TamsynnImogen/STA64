@@ -2242,13 +2242,13 @@ pub struct DisplayDef {
 /// What the tooltip of the single selection's systems picture says.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum SystemsTip {
-    /// The craft's own name and the class details, as on the stock wireframe. Armada I and stock Armada II have no
-    /// systems picture; what Fleet Operations 3.x says is not read.
+    /// The craft's own name and the class details, as on the stock wireframe (Armada I and stock Armada II have no
+    /// systems picture).
     #[default]
     Stock,
-    /// The class's `unitName`, the same text at both delays (Fleet Operations 4 and Roots).
+    /// The class's `unitName`, the same text at both delays (all three hooks).
     Class,
-    /// `hullTooltip` in its place: a string table key, or the text itself.
+    /// `hullTooltip` in its place (Fleet Operations 4 and Roots): a string table key, or the text itself.
     Text(String),
 }
 
