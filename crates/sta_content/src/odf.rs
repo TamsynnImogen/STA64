@@ -527,6 +527,9 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
             && crate::profile::a2fo_module_selected(vfs, "A2FOFeaturePack")
     }));
     let hybrid_host = |odf: &Odf| odf.class_label().is_some_and(|c| c.trim().eq_ignore_ascii_case("hybridbuild")) && *hybrid;
+    let breeders = std::cell::LazyCell::new(|| profile.is_armada2()
+        && mount.is_some_and(|vfs| crate::profile::a2fo_module_selected(vfs, "A2FOBreeders")));
+    let breeder_alias = |odf: &Odf| odf.class_label().is_some_and(|c| c.trim().eq_ignore_ascii_case("breeder")) && *breeders;
     let a1_officers = profile == Profile::Sta1Classic || a1_module || a1_features;
     let mut unclosed = std::collections::HashSet::new();
     let mut get = |name: &str, warn: &mut Vec<Warning>, loader: &mut Loader<'_>| -> Option<Arc<Odf>> {
@@ -589,7 +592,7 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
         match kind {
             Kind::Unit => units.push((s.clone(), odf)),
             Kind::Weapon => weapons.push((s.clone(), odf)),
-            Kind::Other if hybrid_host(&odf) => units.push((s.clone(), odf)),
+            Kind::Other if hybrid_host(&odf) || breeder_alias(&odf) => units.push((s.clone(), odf)),
             Kind::Other if a1_officers && odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("upgrade")) => units.push((s.clone(), odf)),
             Kind::Other => {}
         }
@@ -724,7 +727,7 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
                 found
             });
         let is_hybrid = hybrid_host(odf);
-        let class = if is_hybrid { "research" } else { odf.class_label().unwrap_or("") };
+        let class = if is_hybrid { "research" } else if breeder_alias(odf) { "shipyard" } else { odf.class_label().unwrap_or("") };
         if profile.has_fo_hook() {
             for key in SHIELD_MODEL_KEYS {
                 if let Some(raw) = odf.raw(key).filter(|raw| !raw.trim().is_empty() && !raw.contains('"')) {
@@ -965,6 +968,9 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
             }
         }
         explosion_names.extend(def.stats.self_destruct.clone());
+        if *breeders {
+            crate::unit::resolve_breeder(&mut def, odf, breeder_alias(odf));
+        }
         if is_hybrid {
             crate::unit::resolve_hybrid_research(&mut def, &pods, &file, &mut warnings);
         }

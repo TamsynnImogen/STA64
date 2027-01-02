@@ -672,3 +672,41 @@ fn the_map_lines_are_drawn_where_the_craft_stands_in_this_frame() {
     app.update();
     assert_eq!(app.world().resource::<Seen>().0, [10.0, 20.0]);
 }
+
+#[test]
+fn breeder_choice_is_free_and_waiting_for_the_seed_locks_its_button() {
+    let fake = sta_content::fake::db();
+    let mut b = ContentDb::builder().profile(fake.profile()).features(fake.features().clone());
+    for w in fake.weapons() { b = b.weapon(w.clone()); }
+    for mut d in fake.units().cloned() {
+        if d.odf == "fx_yard" {
+            d.breeder = Some(sta_content::def::BreederDef { producer: true, mother_radius: Fixed::from_int(600),
+                consume_radius: Fixed::from_int(40), seed: None, result: None, produces: None });
+        }
+        b = b.unit(d);
+    }
+    let db = b.build().unwrap();
+    let what = db.key("fx_cruiser").unwrap();
+    let mut app = app(db, &[2]);
+    let mut feed = app.world().resource::<HudFeed>().clone();
+    let mut view = (*feed.view).clone();
+    view.players[0].resources.fill(Fixed::ZERO);
+    feed.view = Arc::new(view.clone());
+    app.insert_resource(crate::ui::hud::ExternalFeed);
+    *app.world_mut().resource_mut::<HudFeed>() = feed.clone();
+    app.update();
+    let open = cell(&mut app, |a| *a == Act::OpenBuild);
+    press(&mut app, open);
+    let selected = |a: &Act| matches!(a, Act::Build { what: k, .. } if *k == what);
+    let button = cell(&mut app, selected);
+    press(&mut app, button);
+    assert_eq!(queued(&mut app), [CommandKind::Order(Order::Build { builder: EntityId(2), what, at: None })]);
+    view.breeder_waiting.push(EntityId(2));
+    feed.view = Arc::new(view);
+    *app.world_mut().resource_mut::<HudFeed>() = feed;
+    app.update();
+    let button = cell(&mut app, selected);
+    assert_eq!(app.world().get::<crate::shared::widgets::WidgetState>(button), Some(&crate::shared::widgets::WidgetState::Disabled));
+    press(&mut app, button);
+    assert!(queued(&mut app).is_empty());
+}

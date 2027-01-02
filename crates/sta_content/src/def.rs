@@ -949,8 +949,20 @@ pub struct FleetUnitPolicy {
     pub priority_build: bool,
 }
 
+/// Resolved breeder recipe and producer metadata from the selected module.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BreederDef {
+    pub producer: bool,
+    pub mother_radius: Fixed,
+    pub consume_radius: Fixed,
+    pub seed: Option<DefRef>,
+    pub result: Option<DefRef>,
+    pub produces: Option<DefRef>,
+}
+
 #[derive(Debug, Clone)]
 pub struct UnitDef {
+    pub breeder: Option<BreederDef>,
     pub ammunition: crate::ammunition::Config,
     pub fleet_policy: FleetUnitPolicy,
     pub overlay_model: Option<String>,
@@ -964,6 +976,8 @@ pub struct UnitDef {
     pub clears_fog: bool,
     pub display: DisplayDef,
     pub yard_vanish: u8,
+    /// Resolved A2FO mother marker shared by breeders and infestation.
+    pub breeder_mother: bool,
     pub yard_research: bool,
     /// `originalClass` (Fleet Operations hooks and Native): the class a double click treats this
     /// craft as, besides its own (ODF stem; read from the hooks, static).
@@ -1891,6 +1905,8 @@ impl UnitDef {
             clears_fog: true,
             display: DisplayDef::default(),
             yard_vanish: 0,
+            breeder: None,
+            breeder_mother: false,
             yard_research: false,
             original_class: None,
             next_rank_class: None,

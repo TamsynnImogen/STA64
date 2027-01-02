@@ -538,6 +538,9 @@ impl Sim {
         if !gives_jobs_back {
             self.production.take_queue(id);
         }
+        if let Some(seed) = self.production.breeders.remove(id) {
+            self.retire(seed);
+        }
         let removed_def = removed.def;
         self.remember_effect_object(&removed);
         self.weapons.forget_unit(id);

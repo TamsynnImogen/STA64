@@ -6,7 +6,6 @@ kind = "float"
 purpose = "Range within which a Mother serves a Breeder"
 
 [support]
-status = "no"
-note = "No target game's engine or hooks contain this key name (static string check across the five games' binaries); it has no effect in any of them."
-ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+status = { A1 = "no", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "A2FOBreeders module. The mother serves breeders within this radius. The default is 600 for an omitted or nonpositive value."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

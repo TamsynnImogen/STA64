@@ -73,6 +73,9 @@ mod free_unit;
 mod afford_tests;
 mod launch;
 pub(crate) mod memory;
+pub(crate) mod breeder;
+#[cfg(test)]
+mod breeder_tests;
 pub(crate) mod rules;
 pub(crate) mod officers;
 pub mod orbit;
@@ -237,6 +240,7 @@ struct Weld {
 /// Build queues, pending rig deploys and stations being welded.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Production {
+    pub(crate) breeders: breeder::State,
     /// Per-builder destinations (SIM-17), independent of a build queue.
     rallies: rally::Rallies,
     /// By yard.
@@ -498,7 +502,7 @@ fn apply_build_crew(eco: &mut Economy, p: PlayerId, x: Fixed, capacity: Option<F
 impl Production {
     /// Admit one ODF push-build item through the yard's ordinary queue rules.
     /// The callback's items need not appear in the player's build list.
-    fn push_build_item(
+    pub(super) fn push_build_item(
         &mut self,
         db: &ContentDb,
         units: &Entities,
@@ -1449,6 +1453,7 @@ impl Production {
     }
 
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
+        self.breeders.hash(h);
         h.u64(self.queues.len() as u64);
         for (id, q) in self.queues.iter() {
             h.u64(id.0 as u64);
@@ -1515,6 +1520,7 @@ impl Production {
             ai_build_time: _,
             memory: _,
             kept_rallies: _,
+            breeders: _,
         } = self;
         ProductionRec {
             rallies: rallies.to_rec(),

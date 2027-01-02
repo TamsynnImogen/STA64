@@ -34,11 +34,12 @@ struct Look {
     factor: Option<f32>,
     /// The rules header of the content; `None`: the builder's own rules.
     header: Option<&'static str>,
+    breeder: bool,
 }
 
 impl Look {
     fn new(profile: Profile, rows: &[(&'static str, i32)]) -> Self {
-        Self { profile, rows: rows.to_vec(), miners: 0, frigates: 0, dilithium: 10_000, left: 5_000, yard: false, base_unfinished: false, officer_limit: None, factor: None, header: None }
+        Self { profile, rows: rows.to_vec(), miners: 0, frigates: 0, dilithium: 10_000, left: 5_000, yard: false, base_unfinished: false, officer_limit: None, factor: None, header: None, breeder: false }
     }
 
     fn miners(self, miners: usize) -> Self {
@@ -61,6 +62,18 @@ impl Look {
         for mut unit in fake.units().cloned() {
             if unit.odf == "fx_station" {
                 unit.build.list = ["fx_miner", "fx_frigate", "fx_cruiser"].map(DefRef::new).to_vec();
+            }
+            if self.breeder {
+                use sta_content::def::BreederDef;
+                let mut rule = BreederDef { producer: false, mother_radius: Fixed::from_int(600), consume_radius: Fixed::from_int(40),
+                    seed: None, result: None, produces: None };
+                match unit.odf.as_str() {
+                    "fx_station" => rule.producer = true,
+                    "fx_cruiser" => { rule.seed = Some(DefRef::new("fx_miner")); rule.result = Some(DefRef::new("fx_yard")); }
+                    "fx_yard" => { rule.producer = true; rule.produces = Some(DefRef::new("fx_cruiser")); }
+                    _ => {}
+                }
+                unit.breeder = Some(rule);
             }
             // Officers: the cruiser takes 4, the others none.
             if unit.odf != "fx_cruiser" {
@@ -258,4 +271,12 @@ fn the_resource_plan_counts_the_handicapped_costs() {
         assert_eq!(look(Some(0.5)).1, Some(n(2 * 125 + 300)), "{profile:?}");
         assert_eq!(look(Some(0.0)), (vec!["fx_frigate".into()], Some(Fixed::ZERO)), "{profile:?}: all free");
     }
+}
+
+#[test]
+fn breeder_selects_a_valid_build_list_recipe_before_it_can_pay_for_a_product() {
+    let mut look = Look::new(Profile::Fo4, &[("fx_cruiser", 1)]).miners(1).dilithium(0);
+    assert!(look.orders().is_empty());
+    look.breeder = true;
+    assert_eq!(look.orders(), ["fx_cruiser"]);
 }

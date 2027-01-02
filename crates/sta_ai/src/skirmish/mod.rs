@@ -1340,6 +1340,16 @@ impl SkirmishController {
             let opts: Vec<_> = buildable(y.def).into_iter()
                 .filter(|&k| !needs_site(y.def, k) && !ai_builds_like_station(&db, k) && has_pod_space(&db, view, y, k))
                 .collect();
+            if let Some(rule) = db.unit(y.def).and_then(|d| d.breeder.as_ref()).filter(|r| r.producer) {
+                if rule.produces.is_none() && !view.breeder_waiting.contains(&y.id) {
+                    let choices: Vec<_> = opts.iter().copied().filter(|&k| db.breeder_recipe(k).is_some()).collect();
+                    if let Some(what) = next_row(&total, &choices).or_else(|| choices.first().copied()) {
+                        self.issue(tick, out, Vec::new(), Order::Build { builder: y.id, what, at: None }, None, None);
+                        *total.entry(what).or_default() += 1;
+                    }
+                }
+                continue;
+            }
             let miners = count_role(&total, Role::Miner);
             let armies = count_role(&total, Role::Warship);
             let mut want: Option<ContentKey> = None;
