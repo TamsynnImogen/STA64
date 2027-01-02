@@ -145,8 +145,7 @@ pub(in crate::ui::hud) fn aimed_special_orders(feed: &HudFeed, members: &[(Entit
     let leads = |id: EntityId, slot: u8| {
         let (db, unit) = (feed.content.as_deref()?, feed.view.unit(id)?);
         let (_, _, weapon) = sta_sim::specials::specials_indexed_in_view(db, db.unit(unit.def)?, &feed.view, id).nth(usize::from(slot))?;
-        weapon.bio_pulse.as_ref()?;
-        Some(weapon.stock_object.as_deref().and_then(|name| db.key(name)) == Some(unit.def))
+        Some(weapon.bio_pulse.as_ref()?.main_class().and_then(|name| db.key(name)) == Some(unit.def))
     };
     if members.iter().all(|&(id, slot)| leads(id, slot).is_some())
         && let Some(&(_, slot)) = members.iter().find(|&&(id, slot)| leads(id, slot) == Some(true))

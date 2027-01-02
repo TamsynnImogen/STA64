@@ -31,12 +31,11 @@ fn content(profile: Profile) -> ContentDb {
     pulse.multi_ship = true;
     pulse.initial_shot_delay_modifier = Some(Fixed::ZERO);
     pulse.a2_special = Some(A2SpecialDef {
-        effect: A2Effect::Stock(StockSpecial::Beam { effect: Beam::BioPulse { charge: 15, rate: fx(30), min: 3, max: 5 }, drain: fx(30), reach: fx(620) }),
+        effect: A2Effect::Stock(StockSpecial::Beam { effect: Beam::BioPulse { charge: 15, rate: fx(30) }, drain: fx(30), reach: fx(620) }),
         target: A2Target::Entity, duration: Tick::MAX, flight: Tick::MAX, max_targets: 1, hit_condition: 0, projectile: false,
     });
-    pulse.stock_object = Some("lead".into());
-    pulse.stock_secondary = Some("mate".into());
-    pulse.bio_pulse = Some(BioPulseDef { behind: fx(130), radius: fx(170), support_shot: Some("charge".into()), main_shot: Some("ray".into()) });
+    let rows = [("lead", 1, 1), ("mate", 3, 5)].map(|(class, min, max)| sta_content::def::MultiShipRow { class: class.into(), min, max }).into();
+    pulse.bio_pulse = Some(BioPulseDef { rows, behind: fx(130), radius: fx(170), support_shot: Some("charge".into()), main_shot: Some("ray".into()) });
     let mut other = WeaponDef::new("other", "other", WeaponKind::Beam);
     other.base.special = Some(true);
     other.a2_special = Some(A2SpecialDef { effect: A2Effect::Myotron, target: A2Target::Immediate, duration: 30, flight: 0, max_targets: 1, hit_condition: 0, projectile: false });
@@ -384,4 +383,87 @@ fn a_new_ships_wait_and_a_refused_target_hold_the_order_back() {
     assert_eq!(change(&|_| {}), 1);
     assert_eq!(change(&|w| (w.refire, w.initial_shot_delay_modifier) = (300, Some(Fixed::ONE))), 0, "not yet ready");
     assert_eq!(change(&|w| w.valid_targets = Some(sta_content::def::Lookup { base: Fixed::ZERO, ..Default::default() })), 0, "no valid target");
+}
+
+/// Ships that stand in their places are not idle: under fire they keep to the pulse and do not go for the attacker.
+#[test]
+fn ships_under_fire_keep_to_the_pulse() {
+    for profile in FAMILY {
+        // The ships have a gun besides: without one they answer nobody.
+        let base = content(profile);
+        let mut gun = WeaponDef::new("gun", "phaser", WeaponKind::Beam);
+        gun.range = fx(400);
+        gun.damage = fx(1);
+        gun.refire = 30;
+        let mut db = ContentDb::builder().profile(profile).features(profile.features()).weapon(gun);
+        for name in ["pulse", "other", "charge", "ray"] {
+            db = db.weapon(base.weapon(base.key(name).unwrap()).unwrap().clone());
+        }
+        for name in ["lead", "mate", "prey"] {
+            let mut unit = base.unit(base.key(name).unwrap()).unwrap().clone();
+            unit.sensor = fx(3000);
+            if name != "prey" {
+                unit.hardpoints.push(sta_content::Hardpoint { weapon: sta_content::DefRef::new("gun"), node: "hp02".into(), arc: None });
+            }
+            db = db.unit(unit);
+        }
+        let mut sim = approach_tests::sim(db.build().unwrap());
+        let lead = put(&mut sim, "lead", P1, v(0, 0));
+        let mut all = vec![lead];
+        all.extend((0..3).map(|i| put(&mut sim, "mate", P1, v(120 * (i + 1), -60))));
+        let prey = put(&mut sim, "prey", P2, v(0, 500));
+        let foe = put(&mut sim, "prey", P2, v(900, 300));
+        for &id in &all {
+            sim.autonomy.give(id, [2, 0]);
+        }
+        sim.step(&[]);
+        sim.engagement.note_hit(all[1], sim.clock, foe);
+        sim.step(&[]);
+        assert!(sim.weapons.attack_of(all[1]).is_some(), "{profile:?}: an idle ship goes for it");
+        give(&mut sim, order(&all, prey));
+        let mut seen = Vec::new();
+        for _ in 0..4000 {
+            let Some(now) = stage(&sim).map(|stage| std::mem::discriminant(&stage)) else { break };
+            if !seen.contains(&now) {
+                seen.push(now);
+            }
+            // Also where the player raises the autonomy meanwhile.
+            for &id in &all {
+                sim.autonomy.give(id, [2, 0]);
+                sim.engagement.note_hit(id, sim.clock, foe);
+            }
+            sim.step(&[]);
+            assert!(all.iter().all(|&id| sim.weapons.attack_of(id).is_none()) || stage(&sim).is_none(), "{profile:?}");
+        }
+        assert_eq!(seen.len(), 5, "{profile:?}: it went through to the fire");
+    }
+}
+
+/// A third row's ships take part as well, and its minimum counts.
+#[test]
+fn every_row_of_ships_counts() {
+    let base = content(Profile::Sta2Classic);
+    let mut pulse = base.weapon(base.key("pulse").unwrap()).unwrap().clone();
+    pulse.bio_pulse.as_mut().unwrap().rows.push(sta_content::def::MultiShipRow { class: "aide".into(), min: 1, max: 1 });
+    let mut aide = base.unit(base.key("mate").unwrap()).unwrap().clone();
+    aide.odf = "aide".into();
+    let mut db = ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features()).weapon(pulse).unit(aide);
+    for name in ["other", "charge", "ray"] {
+        db = db.weapon(base.weapon(base.key(name).unwrap()).unwrap().clone());
+    }
+    for name in ["lead", "mate", "prey"] {
+        db = db.unit(base.unit(base.key(name).unwrap()).unwrap().clone());
+    }
+    let mut sim = approach_tests::sim(db.build().unwrap());
+    let mut ships = vec![put(&mut sim, "lead", P1, v(0, 0))];
+    ships.extend((0..3).map(|i| put(&mut sim, "mate", P1, v(120 * (i + 1), -60))));
+    let prey = put(&mut sim, "prey", P2, v(0, 800));
+    give(&mut sim, order(&ships, prey));
+    assert!(sim.specials.a2.pulses.is_empty(), "the third row is not filled");
+    ships.push(put(&mut sim, "aide", P1, v(-200, 0)));
+    give(&mut sim, order(&ships, prey));
+    assert_eq!(sim.specials.a2.pulses[0].ships.len(), 5);
+    sim.despawn(ships[4], None);
+    sim.step(&[]);
+    assert!(sim.specials.a2.pulses.is_empty());
 }

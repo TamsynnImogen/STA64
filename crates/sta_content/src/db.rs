@@ -2741,6 +2741,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
             special.text("secondary_object", secondary);
         }
         if let Some(pulse) = &w.bio_pulse {
+            special.list("ships", pulse.rows.iter().map(|row| format!("{}:{}:{}", row.class, row.min, row.max)));
             special.fixed("formation_behind", pulse.behind).fixed("formation_radius", pulse.radius);
             for (key, shot) in [("support_shot", &pulse.support_shot), ("main_shot", &pulse.main_shot)] {
                 if let Some(shot) = shot {

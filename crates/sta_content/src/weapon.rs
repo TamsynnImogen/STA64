@@ -36,7 +36,7 @@ use crate::odf::{numbered, stem, Reader};
 use crate::Warning;
 
 mod ordnance_effect;
-mod specials;
+pub(crate) mod specials;
 
 use specials::{AREA_LAUNCHER_TARGETS, a1_special, a2_special, fleet_cloak, fleet_special, hit_condition, is_area_launcher, regeneration_rate};
 
@@ -754,7 +754,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     }
     // `multiReqClass#`: counted by the weapon class of the Armada II family (read from the
     // executable, static).
-    d.bio_pulse = (a2 && own == "biopulse").then(|| crate::bio_pulse::BioPulseDef::read(&mut r));
+    d.bio_pulse = (a2 && own == "biopulse").then(|| crate::bio_pulse::BioPulseDef::read(&mut r, specials::multi_ship_rows(odf)));
     d.multi_ship = a2 && odf.str("multiReqClass0").is_some_and(|s| !s.is_empty());
     if fo_hook && own == "replaceweapon" {
         d.replacement_keeps_log = r.flag("replacementRegisterAsNew") == Some(false);
@@ -1111,7 +1111,6 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             Some(A2Effect::Stock(StockSpecial::Field { kind, .. })) => ordnance.and_then(|o| {
                 o.str(if kind == FieldKind::Nebula { "nebulaID" } else { "objectName" }).map(stem)
             }),
-            Some(A2Effect::Stock(StockSpecial::Beam { effect: crate::stock_special::Beam::BioPulse { .. }, .. })) => odf.str("multiReqClass0").map(stem),
             Some(A2Effect::Stock(StockSpecial::QuantumSingularity { .. })) => odf.str("wormholeID").map(stem),
             _ => None,
         };
@@ -1137,7 +1136,6 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             }
         }
         d.stock_secondary = match effect {
-            Some(A2Effect::Stock(StockSpecial::Beam { effect: crate::stock_special::Beam::BioPulse { .. }, .. })) => odf.str("multiReqClass1").map(stem),
             Some(A2Effect::Stock(StockSpecial::QuantumSingularity { .. })) => odf.str("shipID").map(stem),
             _ => None,
         };
@@ -3018,7 +3016,7 @@ mod look_tests {
     #[test]
     fn bio_pulses_wait_main_delay_only_and_take_the_constructor_defaults() {
         use crate::stock_special::{Beam, StockSpecial};
-        let group = "classLabel = \"biopulse\"\nspecial = 1\nmultiReqClass0 = \"f\"\nmultiReqClass1 = \"b\"\n";
+        let group = "classLabel = \"biopulse\"\nspecial = 1\nmultiReqClass0 = \"f\"\nmultiReqMin0 = 1\nmultiReqClass1 = \"b\"\nmultiReqMin1 = 2\n";
         let pulse = |profile, keys: &str| match special_for(profile, &format!("{group}{keys}"), "") {
             (w, A2SpecialDef { effect: A2Effect::Stock(StockSpecial::Beam { effect: Beam::BioPulse { charge, rate, .. }, drain, .. }), duration, .. }) =>
                 (charge, rate, drain, duration, w.duration),

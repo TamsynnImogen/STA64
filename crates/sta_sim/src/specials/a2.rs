@@ -371,6 +371,11 @@ impl State {
         .chain(self.pulses.iter().flat_map(bio_pulse::BioPulse::active_slots))
     }
 
+    /// Whether `id` is with the formation of a fusion or a bio pulse: standing in its place there is no idling.
+    pub(crate) fn in_formation(&self, id: EntityId) -> bool {
+        self.federation.fusing(id) || self.pulses.iter().any(|pulse| pulse.has(id))
+    }
+
     /// Switch off the sustained beam `id` runs from its special in `slot`, if any.
     pub(crate) fn end_channel(&mut self, id: EntityId, slot: u8) {
         self.channels.retain(|c| c.source != id || c.slot != slot);

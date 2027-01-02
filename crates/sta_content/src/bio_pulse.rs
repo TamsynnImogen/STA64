@@ -13,6 +13,7 @@ use sta_core::Fixed;
 use sta_odf::Odf;
 
 use crate::odf::{Reader, stem};
+use crate::def::MultiShipRow;
 use crate::{Profile, WeaponDef};
 
 /// The class's default for `formationBehind` and `formationRadius` (read from the executable, static).
@@ -20,6 +21,8 @@ const FORMATION_DEFAULT: f64 = 400.0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BioPulseDef {
+    /// The ships it takes; the main unit is one of [`crate::def::first_row`].
+    pub rows: Vec<MultiShipRow>,
     /// How far behind the main unit the supporters' circle stands.
     pub behind: Fixed,
     /// The circle's radius.
@@ -32,9 +35,14 @@ pub struct BioPulseDef {
 
 impl BioPulseDef {
     /// Reads the two distances; [`shots`] fills in the shots, whose ordnance has to be loaded.
-    pub(crate) fn read(r: &mut Reader<'_>) -> BioPulseDef {
+    pub(crate) fn read(r: &mut Reader<'_>, rows: Vec<MultiShipRow>) -> BioPulseDef {
         let mut distance = |key| Fixed::from_f64(r.num(key).unwrap_or(FORMATION_DEFAULT).clamp(-100_000.0, 100_000.0));
-        BioPulseDef { behind: distance("formationBehind"), radius: distance("formationRadius"), support_shot: None, main_shot: None }
+        BioPulseDef { rows, behind: distance("formationBehind"), radius: distance("formationRadius"), support_shot: None, main_shot: None }
+    }
+
+    /// The class of the main unit.
+    pub fn main_class(&self) -> Option<&str> {
+        crate::def::first_row(&self.rows).map(|i| self.rows[i].class.as_str())
     }
 }
 
@@ -74,7 +82,7 @@ mod tests {
     use super::*;
 
     fn content(profile: Profile, keys: &str) -> crate::ContentDb {
-        let pulse = format!("classLabel = \"biopulse\"\nwpnName = \"Pulse\"\nspecial = 1\nrange = 500.0f\nmultiReqClass0 = \"m\"\nmultiReqClass1 = \"s\"\n{keys}");
+        let pulse = format!("classLabel = \"biopulse\"\nwpnName = \"Pulse\"\nspecial = 1\nrange = 500.0f\nmultiReqClass0 = \"m\"\nmultiReqMin0 = 1\nmultiReqClass1 = \"s\"\nmultiReqMin1 = 2\nmultiReqClass2 = \"t\"\nmultiReqMax2 = 3\n{keys}");
         let files = [("fx_pulse", pulse.as_str()), ("fx_ray", "classLabel = \"phaser\"\nlifeSpan = 4\ndamageBase = 3\n")];
         let stems: Vec<String> = vec!["fx_pulse".into()];
         let mut file = |name: &str, version: usize| files.iter().filter(|_| version == 0).find(|(stem, _)| name.trim_end_matches(".odf").eq_ignore_ascii_case(stem)).map(|(_, text)| (*text).to_owned());
@@ -87,6 +95,8 @@ mod tests {
             let db = content(profile, "formationBehind = 120.5\nformationRadius = 80\nbattleOrdnance = \"fx_ray\"\nfrigateOrdnance = \"fx_gone\"\n");
             let pulse = db.weapon(db.key("fx_pulse").unwrap()).unwrap().bio_pulse.clone().unwrap();
             assert_eq!((pulse.behind, pulse.radius), (Fixed::from_f64(120.5), Fixed::from_int(80)), "{profile:?}");
+            let rows: Vec<_> = pulse.rows.iter().map(|row| (row.class.as_str(), row.min, row.max)).collect();
+            assert_eq!((rows, pulse.main_class()), (vec![("m", 1, 1), ("s", 2, 2), ("t", 0, 3)], Some("m")), "{profile:?}: every row, as a fusing weapon reads them");
             assert_eq!(pulse.main_shot, None, "a missing file fires nothing");
             let shot = db.weapon(db.key(pulse.support_shot.as_deref().unwrap()).unwrap()).unwrap();
             assert!(shot.bio_pulse_shot && shot.a2_special.is_none());

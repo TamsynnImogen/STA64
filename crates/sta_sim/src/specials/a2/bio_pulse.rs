@@ -1,8 +1,8 @@
 //! The bio pulse: several ships charge one, which fires (Armada II family; read from the executables, static; the
 //! hooks of the later games leave the class alone. Armada I has none).
 //!
-//! One order to a selection makes one or more groups, each of a main unit (`multiReqClass0`) and its supporters
-//! (`multiReqClass1`, `multiReqMin1` to `multiReqMax1`). A group goes through these stages:
+//! One order to a selection makes one or more groups of the ships the `multiReq` rows ask for, as a fusing weapon does
+//! ([`fusion::groups`]): each of a main unit, of the row with the smallest minimum, and its supporters. A group goes through these stages:
 //!
 //! 1. **Gather.** Around the main unit, where it stands, the supporters take their places: a circle of radius
 //!    `formationRadius` around its line to the target, `formationBehind` behind it, upright across that line.
@@ -26,6 +26,7 @@ use super::*;
 use crate::command::{AlertState, Order};
 use crate::combat::ordnance_motion::{difference, length};
 use crate::combat::weapons::PulseShot;
+use super::fusion::{self, Candidate};
 use crate::group::{rotate_offset, unit_vec_xz};
 use sta_content::stock_special::Beam;
 
@@ -86,7 +87,7 @@ impl BioPulse {
         self.ships[0].id
     }
 
-    fn has(&self, id: EntityId) -> bool {
+    pub(super) fn has(&self, id: EntityId) -> bool {
         self.ships.iter().any(|ship| ship.id == id)
     }
 
@@ -140,14 +141,6 @@ impl State {
     }
 }
 
-/// The supporters a bio pulse asks for: at least, at most.
-fn support_of(w: &WeaponDef) -> (usize, usize) {
-    match w.a2_special.map(|rule| rule.effect) {
-        Some(A2Effect::Stock(StockSpecial::Beam { effect: Beam::BioPulse { min, max, .. }, .. })) => (usize::from(min), usize::from(max)),
-        _ => (1, 0),
-    }
-}
-
 fn alive(u: &Entity) -> bool {
     u.hull[0] > Fixed::ZERO && !u.is_unfinished() && !u.flags.contains(UnitFlags::DYING)
 }
@@ -177,11 +170,9 @@ impl Sim {
     }
 
     /// An order of `player` to `units`, which have the bio pulse; a main unit has it in `slot`. At a target it makes as many groups as
-    /// there are main units with enough supporters; without one the ordered ships leave their pulses. True when it
+    /// the ordered ships fill ([`fusion::groups`]); without one the ordered ships leave their pulses. True when it
     /// was taken.
     ///
-    /// The groups are made as the original makes them: each from the main unit farthest from the group before, with the
-    /// nearest supporters up to the least number; the supporters left over then join the groups in turn up to the most.
     /// STA64's own: without enough supporters in the order, the nearest of the player's others within the weapon's
     /// range of the main unit take part (the original's button is off then).
     pub(crate) fn order_bio_pulse(&mut self, db: &ContentDb, player: PlayerId, units: &[EntityId], slot: u8, target: Target, research: bool) -> bool {
@@ -197,48 +188,36 @@ impl Sim {
             Target::Point(_) => return false,
         };
         units.iter().for_each(|&id| self.make_first_waits(db, id));
-        let mut groups: Vec<(EntityId, u8, Vec<EntityId>)> = Vec::new();
-        let mut mains: Vec<EntityId> = units.iter().copied().filter(|&id| self.may_lead_bio_pulse(db, id, slot, target, research)).collect();
+        let mains: Vec<EntityId> = units.iter().copied().filter(|&id| self.may_lead_bio_pulse(db, id, slot, target, research)).collect();
         let Some(w) = mains.first().and_then(|&id| self.ordered_special(db, id, slot)).map(|(_, _, w)| w) else { return false };
-        let (min, max) = support_of(w);
-        let support = w.stock_secondary.as_deref().and_then(|name| db.key(name));
-        let class = |id: EntityId| self.units.get(id).map(|u| u.def);
-        let at = |id: EntityId| self.units.get(id).map_or(Vec3::ZERO, |u| u.pos);
-        let apart = |a: Vec3, b: Vec3| flat(a, b).1;
-        let mut free: Vec<EntityId> = units.iter().copied().filter(|&id| class(id) == support && !mains.contains(&id)).collect();
-        let mut last = Vec3::ZERO;
-        while let Some(i) = (0..mains.len()).max_by_key(|&i| (apart(at(mains[i]), last), std::cmp::Reverse(mains[i]))) {
-            let main = mains.remove(i);
-            last = at(main);
-            let Some(unit) = self.units.get(main) else { continue };
-            let mut team = Vec::new();
-            free.sort_unstable_by_key(|&id| (apart(at(id), last), id));
-            if free.len() >= min {
-                team.extend(free.drain(..min));
-            } else {
-                let taken = |id: EntityId| groups.iter().any(|group: &(EntityId, u8, Vec<EntityId>)| group.0 == id || group.2.contains(&id))
-                    || !units.contains(&id) && self.specials.a2.pulses.iter().any(|pulse| pulse.has(id));
-                team = self.units.iter()
-                    .filter(|u| Some(u.def) == support && u.owner == unit.owner && u.id != main && alive(u) && !taken(u.id) && a1::in_range(last, u.pos, w.range))
-                    .map(|u| u.id)
-                    .collect();
-                team.sort_unstable_by_key(|&id| (apart(at(id), last), id));
-                team.truncate(max);
-                if team.len() < min {
-                    continue;
-                }
-                free.retain(|id| !team.contains(id));
-            }
-            groups.push((main, slot, team));
-        }
-        while groups.iter().any(|group| group.2.len() < max) && !free.is_empty() {
-            for (main, _, team) in groups.iter_mut().filter(|group| group.2.len() < max) {
-                let Some(i) = (0..free.len()).min_by_key(|&i| (apart(at(free[i]), at(*main)), free[i])) else { break };
-                team.push(free.remove(i));
+        let Some(rows) = w.bio_pulse.as_ref().map(|pulse| pulse.rows.as_slice()) else { return false };
+        let lead = self.units.get(mains[0]).map(|u| u.def);
+        let candidate = |u: &Entity| Candidate { id: u.id, def: u.def, at: u.pos };
+        let ordered = units.iter().filter_map(|&id| self.units.get(id)).filter(|u| Some(u.def) != lead || mains.contains(&u.id)).map(candidate).collect();
+        let mut groups = fusion::groups(db, rows, ordered);
+        for &main in &mains {
+            let taken = |id: EntityId| groups.iter().flatten().any(|ship| ship.id == id)
+                || !units.contains(&id) && self.specials.a2.pulses.iter().any(|pulse| pulse.has(id));
+            let Some(unit) = self.units.get(main).filter(|_| !taken(main)) else { continue };
+            let mut near: Vec<Candidate> = self.units.iter()
+                .filter(|u| u.owner == unit.owner && u.id != main && alive(u) && !taken(u.id) && a1::in_range(unit.pos, u.pos, w.range)
+                    && self.bio_pulse_slot(db, u.id, w.key).is_some())
+                .map(candidate)
+                .collect();
+            near.sort_unstable_by_key(|ship| (flat(ship.at, unit.pos).1, ship.id));
+            near.insert(0, candidate(unit));
+            let mut count = vec![0; rows.len()];
+            near.retain(|ship| {
+                let row = (0..rows.len()).find(|&i| db.key(&rows[i].class) == Some(ship.def) && count[i] < rows[i].max);
+                row.is_some_and(|i| { count[i] += 1; true })
+            });
+            if fusion::satisfied(db, rows, near.iter().map(|ship| ship.def)) {
+                groups.push(near);
             }
         }
-        for (main, _, team) in &groups {
-            self.start_bio_pulse(db, w, *main, team, target);
+        for group in &groups {
+            let ids: Vec<EntityId> = group.iter().map(|ship| ship.id).collect();
+            self.start_bio_pulse(db, w, &ids, target);
         }
         !groups.is_empty()
     }
@@ -252,29 +231,32 @@ impl Sim {
         // A group under way takes a new target.
         let cooldown = self.specials.a2.cooling.binary_search_by_key(&(id, slot), |r| (r.0, r.1));
         target != id
-            && w.stock_object.as_deref().and_then(|name| db.key(name)) == Some(caster.def)
+            && w.bio_pulse.as_ref().and_then(|pulse| db.key(pulse.main_class()?)) == Some(caster.def)
             && (!research || self.a2_researched(db, caster, w, dip))
             && self.a2_weapon_ready(db, caster, def, w, cooldown, dip)
             && target_ok(db, w, rule, caster, t, dip, None, None)
             && !self.a2_special_refuses(db, id, slot, Target::Entity(target))
     }
 
-    fn start_bio_pulse(&mut self, db: &ContentDb, w: &WeaponDef, main: EntityId, team: &[EntityId], target: EntityId) {
-        let ids: Vec<EntityId> = std::iter::once(main).chain(team.iter().copied()).collect();
-        self.leave_bio_pulses(&ids, false);
-        let Some(owner) = self.units.get(main).map(|u| u.owner) else { return };
+    fn enough_for_bio_pulse(&self, db: &ContentDb, pulse: &sta_content::bio_pulse::BioPulseDef, ships: &[Ship]) -> bool {
+        fusion::satisfied(db, &pulse.rows, ships.iter().filter_map(|ship| self.units.get(ship.id)).map(|u| u.def))
+    }
+
+    fn start_bio_pulse(&mut self, db: &ContentDb, w: &WeaponDef, ids: &[EntityId], target: EntityId) {
+        self.leave_bio_pulses(ids, false);
+        let Some(owner) = ids.first().and_then(|&main| self.units.get(main)).map(|u| u.owner) else { return };
         let mut ships = Vec::new();
-        for &id in &ids {
+        for &id in ids {
             self.go_on_at_impulse(id);
             self.clear_orders_keeping_warp(owner, id);
             self.set_target(id, None);
             let autonomy = self.autonomy.levels(id);
-            self.autonomy.put(id, [0, 0]);
+            self.autonomy.give(id, [0, 0]);
             let slot = self.bio_pulse_slot(db, id, w.key);
             ships.push(Ship { id, slot, alert: self.alerts.state(id), autonomy, sent: false });
         }
         // The order replaces the ships' work as an attack does.
-        self.work_ends_after_order(owner, &Order::AttackAny { units: ids });
+        self.work_ends_after_order(owner, &Order::AttackAny { units: ids.to_vec() });
         self.specials.a2.pulses.push(BioPulse { owner, weapon: w.key, target, ships, stage: Stage::Gather, least: None, since: self.clock, goal: None });
     }
 
@@ -317,7 +299,7 @@ impl Sim {
         if self.units.get(ship.id).is_none() {
             return;
         }
-        self.autonomy.put(ship.id, ship.autonomy);
+        self.autonomy.give(ship.id, ship.autonomy);
         self.edit_alert(ship.id, ship.alert);
         if stop {
             self.leave_group(ship.id);
@@ -338,13 +320,13 @@ impl Sim {
     /// One tick of `pulse`; false when it ends.
     fn step_bio_pulse(&mut self, db: &ContentDb, pulse: &mut BioPulse) -> bool {
         let Some(w) = db.weapon(pulse.weapon) else { return false };
-        let (Some(formation), Some(A2Effect::Stock(StockSpecial::Beam { effect: Beam::BioPulse { charge, rate, min, .. }, drain, .. }))) =
+        let (Some(formation), Some(A2Effect::Stock(StockSpecial::Beam { effect: Beam::BioPulse { charge, rate }, drain, .. }))) =
             (&w.bio_pulse, w.a2_special.map(|rule| rule.effect)) else { return false };
         let (main, now) = (pulse.main(), self.clock);
         let (here, lost): (Vec<Ship>, Vec<Ship>) = pulse.ships.iter().partition(|ship| self.units.get(ship.id).is_some_and(|u| u.owner == pulse.owner && alive(u)));
         pulse.ships = here;
         lost.iter().for_each(|ship| self.let_go(ship, true));
-        if pulse.ships.first().is_none_or(|ship| ship.id != main) || pulse.ships.len() <= usize::from(min) {
+        if pulse.ships.first().is_none_or(|ship| ship.id != main) || !self.enough_for_bio_pulse(db, formation, &pulse.ships) {
             return false;
         }
         if !lost.is_empty() {
@@ -401,7 +383,7 @@ impl Sim {
                         || self.units.get(ship.id).is_some_and(|u| a1::in_range(unit.pos, u.pos, w.range) || self.in_bio_pulse_place(pulse, u, &unit, heading, &offsets)));
                     pulse.ships = near;
                     far.iter().for_each(|ship| self.let_go(ship, true));
-                    if pulse.ships.len() <= usize::from(min) {
+                    if !self.enough_for_bio_pulse(db, formation, &pulse.ships) {
                         return false;
                     }
                     for ship in &pulse.ships[1..] {

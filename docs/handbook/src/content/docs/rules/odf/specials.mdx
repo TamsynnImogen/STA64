@@ -902,9 +902,11 @@ beam (all four Armada II family profiles).
 
 ## The bio pulse: several ships charge one
 
-`classLabel = "biopulse"`, Armada II family. `multiReqClass0` names the main
-unit, `multiReqClass1` the ships that support it, `multiReqMin1` and
-`multiReqMax1` how many of those take part. Select the ships together and aim the special.
+`classLabel = "biopulse"`, Armada II family. The `multiReq` rows name the ships
+it takes, read as a fusing weapon's. The main unit is of the row with the
+smallest `multiReqMin#` above 0 (the first of equals); all others support it.
+Every row's minimum has to be met. Without any minimum the weapon does nothing.
+Select the ships together and aim the special.
 
 1. The supporters take their places around the main unit: evenly on an upright
    circle of `formationRadius`, `formationBehind` behind it, seen along its

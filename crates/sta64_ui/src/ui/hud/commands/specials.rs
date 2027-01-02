@@ -1228,8 +1228,8 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
     fn an_aimed_bio_pulse_is_one_order_to_the_whole_group() {
         let mut pulse = WeaponDef::new("fx_pulse", "biopulse", WeaponKind::Beam);
         pulse.base.special = Some(true);
-        pulse.stock_object = Some("fx_lead".into());
-        pulse.bio_pulse = Some(sta_content::bio_pulse::BioPulseDef { behind: Fixed::ONE, radius: Fixed::ONE, support_shot: None, main_shot: None });
+        let rows = [("fx_lead", 1), ("fx_mate", 2)].map(|(class, min)| sta_content::def::MultiShipRow { class: class.into(), min, max: min }).into();
+        pulse.bio_pulse = Some(sta_content::bio_pulse::BioPulseDef { rows, behind: Fixed::ONE, radius: Fixed::ONE, support_shot: None, main_shot: None });
         let mut other = WeaponDef::new("fx_other", "other", WeaponKind::Beam);
         other.base.special = Some(true);
         for w in [&mut pulse, &mut other] {

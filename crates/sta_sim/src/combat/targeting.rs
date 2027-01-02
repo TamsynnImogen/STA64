@@ -502,8 +502,8 @@ impl Sim {
             let idle = crate::controller::idle_routine(&db, def).assists()
                 && self.scripted.job(u.id).is_none()
                 && !self.scripted.a1_special_pending(u.id)
-                // One that waits in its place of a formation is with its fusion, which an attack would end.
-                && !self.specials.a2.federation.fusing(u.id)
+                // One that waits in its place of a formation is with its fusion or bio pulse, which an attack would take it from.
+                && !self.specials.a2.in_formation(u.id)
                 // The hook fighter's idle routine looks for no fight of its own (`fleet_ops4`).
                 && self.fighter_carrier(&db, u).is_none()
                 && (!stock_gates || !self.wormhole_transit.in_transit(u.id))

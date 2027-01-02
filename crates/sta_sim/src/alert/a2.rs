@@ -82,7 +82,7 @@ impl Sim {
                     && !self.production.is_turning(&db, &self.units, u.id)
                     && !self.economy.is_mining(u.id)
                     && (!stock_gates || !self.wormhole_transit.in_transit(u.id))
-                    && !self.specials.a2.federation.fusing(u.id)
+                    && !self.specials.a2.in_formation(u.id)
                     // A craft queued or docked at a yard for repair is not in the stop state.
                     && self.repairs.yard_of(u.id).is_none()
             })

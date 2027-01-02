@@ -160,25 +160,25 @@ fn alive(u: &Entity) -> bool {
 }
 
 /// Whether the classes in `of` satisfy every row's minimum.
-fn satisfied(db: &ContentDb, rows: &[MultiShipRow], of: impl Iterator<Item = ContentKey> + Clone) -> bool {
+pub(in crate::specials) fn satisfied(db: &ContentDb, rows: &[MultiShipRow], of: impl Iterator<Item = ContentKey> + Clone) -> bool {
     rows.iter().all(|row| row.min == 0 || db.key(&row.class).is_some_and(|class| of.clone().filter(|&def| def == class).count() >= row.min))
 }
 
 /// One ship that may take part.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Candidate {
-    id: EntityId,
-    def: ContentKey,
-    at: Vec3,
+pub(in crate::specials) struct Candidate {
+    pub id: EntityId,
+    pub def: ContentKey,
+    pub at: Vec3,
 }
 
 /// The groups an order's ships make (read from the executable, static): each starts with the ship farthest from
 /// the one before it of the row with the smallest minimum and takes the nearest of every row's class up to the
 /// row's minimum, while the ships left satisfy the rows. Those left over join the nearest group with room under a
-/// row's maximum.
-fn groups(db: &ContentDb, rows: &[MultiShipRow], mut left: Vec<Candidate>) -> Vec<Vec<Candidate>> {
+/// row's maximum. The ship a group starts with is its first.
+pub(in crate::specials) fn groups(db: &ContentDb, rows: &[MultiShipRow], mut left: Vec<Candidate>) -> Vec<Vec<Candidate>> {
     let classes: Vec<_> = rows.iter().map(|row| db.key(&row.class)).collect();
-    let Some(first) = (0..rows.len()).filter(|&i| rows[i].min > 0).min_by_key(|&i| rows[i].min) else { return Vec::new() };
+    let Some(first) = sta_content::def::first_row(rows) else { return Vec::new() };
     let mut made: Vec<(Vec<Candidate>, Vec<usize>)> = Vec::new();
     let mut from = Vec3::ZERO;
     while satisfied(db, rows, left.iter().map(|c| c.def)) {

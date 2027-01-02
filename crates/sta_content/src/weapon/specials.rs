@@ -98,7 +98,7 @@ pub(super) fn regeneration_rate(r: &mut Reader) -> Fixed {
 
 /// The `multiReqClass#` rows of a multi-ship weapon, read until the first number without a class, ten at most.
 /// `multiReqMin#` is 0 when absent and `multiReqMax#` the minimum (Armada II family; read from the executable, static).
-pub(super) fn multi_ship_rows(odf: &Odf) -> Vec<crate::def::MultiShipRow> {
+pub(crate) fn multi_ship_rows(odf: &Odf) -> Vec<crate::def::MultiShipRow> {
     let count = |key: String| odf.i64(&key).map(|n| usize::try_from(n.clamp(0, 32)).unwrap_or(0));
     (0..10).map_while(|n| {
         let class = stem(odf.str(&format!("multiReqClass{n}")).filter(|class| !class.trim().is_empty())?);
