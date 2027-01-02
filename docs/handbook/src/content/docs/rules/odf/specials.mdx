@@ -3,6 +3,8 @@ title: Special weapons and abilities
 description: Special weapons, cloaking devices and their effect on orders.
 status: works
 sources:
+  - crates/sta_content/src/db/infestation.rs
+  - crates/sta_sim/src/infestation.rs
   - crates/sta_content/src/special_wave.rs
   - crates/sta_content/src/bio_pulse.rs
   - crates/sta64_render/src/render/replaced.rs
@@ -1301,3 +1303,20 @@ weapon1 = "mymod_miningbeam"
 weapon2 = "mymod_drainbeam"
 weaponIndexForShips = 1
 ```
+
+
+## Delayed infestation
+
+When a mod selects `A2FOInfestation`, an entity-targeted special weapon can set
+`noxterInfestation = 1`. A successful trigger marks one enemy craft. The same
+craft cannot carry a second infection. The weapon still uses its normal cost,
+range and cooldown. The victim’s own yard cures the infection when it admits the ship
+to its repair berth.
+
+Set `infestationDelay` in seconds and `infestationDamage` for one damage pulse.
+Set `infestationBypassShields = 0` to send that pulse through shields first.
+The optional `infestationExplosion` names the mounted hatch effect.
+`infestationLarva`, `infestationLarvaCount` and `infestationSpawnRadius` configure
+the released craft. They remain under the original attacker’s ownership and rally to
+that player’s nearest live object marked `breederMother = 1`. STA64 saves pending
+hatches and rally timers.

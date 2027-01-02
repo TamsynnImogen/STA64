@@ -1490,6 +1490,11 @@ fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::Unit
     }
 }
 
+/// Shared marker read from an inherited unit ODF by the selected A2FO module.
+pub(crate) fn breeder_mother(odf: &Odf) -> bool {
+    odf.str("breederMother").is_some_and(|s| matches!(s.trim().trim_matches(['\'', '"']).to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

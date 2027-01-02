@@ -449,17 +449,13 @@ fn run_sfx(
                     want.extend(of(*new, owner, name, pos));
                 }
             }
-            SimEvent::GroundImpact { weapon, at } => {
-                if let Some(ground) = db.weapon(*weapon).and_then(|w| w.ground_ordnance.as_ref())
-                    && let Some((delay, name)) = db.explosions().explosion(&ground.explosion).and_then(|x| ring_sound(db, x, ground.radius.to_f32()))
-                {
-                    rings.push((delay, name, *at));
-                }
-                if let Some(sound) = db.weapon(*weapon).and_then(|w| w.ground_ordnance.as_ref())
-                    .and_then(|ground| db.explosions().explosion(&ground.explosion))
-                    .and_then(|definition| definition.sound.clone())
-                {
-                    want.push(Want::placed(sound, *at));
+            SimEvent::GroundImpact { weapon, at } | SimEvent::InfestationExplosion { weapon, at } => {
+                if let Some((name, radius)) = db.impact_explosion(*weapon, matches!(ev, SimEvent::InfestationExplosion { .. }))
+                    && let Some(definition) = db.explosions().explosion(name) {
+                    if let Some((delay, sound)) = ring_sound(db, definition, radius.to_f32()) {
+                        rings.push((delay, sound, *at));
+                    }
+                    if let Some(sound) = definition.sound.clone() { want.push(Want::placed(sound, *at)); }
                 }
             }
             // An explosion ring's hit names no weapon and has no sound of its own; the explosion has.

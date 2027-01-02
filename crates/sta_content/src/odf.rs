@@ -518,6 +518,7 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
     };
     let mut resolved: BTreeMap<String, Option<Arc<Odf>>> = BTreeMap::new();
     let features = resolve_features(profile, &[mod_overrides]);
+    let native_breeders = features.breeders;
     let a1_features = features.a1_compat;
     let a1_module = mount.is_some_and(crate::profile::a1_compat);
     // Guide pp. 550–551. Only inspect the extension policy when a resolved
@@ -609,9 +610,14 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
     let mut weapon_arcs = BTreeMap::new();
     let mut weapon_names = BTreeSet::new();
     let mut lookups = crate::weapon::LookupPool::default();
+    let infestations = std::cell::LazyCell::new(|| mount.is_some_and(|vfs| crate::db::infestation::enabled(profile, vfs, native_breeders)));
     let mut weapon_explosions = BTreeSet::new();
     let mut special_waves: Vec<(String, String)> = Vec::new();
     for (s, odf) in &weapons {
+        let infests = crate::db::infestation::marked(odf) && *infestations;
+        if infests {
+            weapon_explosions.extend(crate::db::infestation::explosion(odf));
+        }
         let ord = odf.str("ordName").map(str::trim).filter(|o| !o.is_empty()).and_then(|o| {
             let found = get(o, &mut warnings, loader);
             if found.is_none() && !o.eq_ignore_ascii_case("null") {
@@ -622,6 +628,13 @@ fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String]
         let (mut def, arc) = crate::weapon::weapon_def_for_profile(
             s, odf, ord.as_deref(), profile, a1_module, &mut warnings,
         );
+        if infests && def.base.special == Some(true) && def.a2_special.is_none()
+            && def.a1_special.is_none() && def.replace.is_none() && def.resource.is_none()
+            && matches!(def.class.0.as_str(), "cannon" | "launcher") {
+            def.a2_special = Some(crate::A2SpecialDef { target: crate::A2Target::Entity,
+                effect: crate::A2Effect::Damage, duration: 0, flight: 0, max_targets: 1,
+                hit_condition: 0, projectile: def.kind == crate::WeaponKind::Projectile });
+        }
         weapon_explosions.extend([def.hull_impact.clone(), def.shield_impact.clone()].into_iter().flatten());
         special_waves.extend(def.special_wave.as_ref().map(|w| (stem(s), w.wave.clone())));
         if crate::stock_special::is_repulsion_wave(&def) {

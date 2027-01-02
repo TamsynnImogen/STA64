@@ -964,6 +964,8 @@ pub struct UnitDef {
     pub clears_fog: bool,
     pub display: DisplayDef,
     pub yard_vanish: u8,
+    /// Resolved A2FO mother marker shared by breeders and infestation.
+    pub breeder_mother: bool,
     pub yard_research: bool,
     /// `originalClass` (Fleet Operations hooks and Native): the class a double click treats this
     /// craft as, besides its own (ODF stem; read from the hooks, static).
@@ -1893,6 +1895,7 @@ impl UnitDef {
             clears_fog: true,
             display: DisplayDef::default(),
             yard_vanish: 0,
+            breeder_mother: false,
             yard_research: false,
             original_class: None,
             next_rank_class: None,

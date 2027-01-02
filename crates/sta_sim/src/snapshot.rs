@@ -855,7 +855,7 @@ impl Sim {
             production, objectives, disabled_map_lights, specials, automatic_specials, threat_peaks,
             retreat_spots, black_hole_drift, autonomy, attack_modes, flyby_runs, ferengi, approach_warp,
             engagement, invalid_targets, enemy_of_all, last_special_beneficial, alerts, start_effects,
-            replacements, warp_ins, ranks, fleet_ops4, watchdog, subsystems, zero_shield_holds, attrs,
+            replacements, warp_ins, ranks, infestations, fleet_ops4, watchdog, subsystems, zero_shield_holds, attrs,
             scripted, a1_exploration, scout_plans, switches, relations, appearance_factions, colonies,
             transports, recrew, repairs, recycles, nebula_shields, mission_switches, game_speed_setting,
             script_paused, held_orders, groups, dying, gone_objects, over_stations, death_rings, wormhole_links, region_states, wormhole_transit,
@@ -1127,6 +1127,10 @@ impl Sim {
             out.extend(postcard::to_allocvec(&self.ranks.collective).expect("snapshot serialises"));
         }
         // Appended in the development format, after the shield block: scripted spins (`kinematics::tumble`).
+        if !infestations.is_empty() {
+            out.extend_from_slice(b"INFS");
+            out.extend(postcard::to_allocvec(infestations).expect("infestations serialize"));
+        }
         let tumbles: Vec<_> = entities.iter().filter_map(|unit| Some((unit.id, unit.tumble?))).collect();
         if !tumbles.is_empty() {
             out.extend_from_slice(b"SPIN");
@@ -2112,6 +2116,10 @@ impl Sim {
             }
             None => (Vec::new(), rest),
         };
+        let (infestations, rest): (crate::infestation::Infestations, _) = match rest.strip_prefix(b"INFS").filter(|_| format > PRE_DEV_FORMAT) {
+            Some(bytes) => postcard::take_from_bytes(bytes).map_err(corrupt_postcard)?,
+            None => (Default::default(), rest),
+        };
         let tumbles: Vec<(EntityId, crate::kinematics::tumble::Tumble)> = if let Some(data) = rest.strip_prefix(b"SPIN").filter(|_| format > PRE_DEV_FORMAT) {
             let (rows, tail): (Vec<(EntityId, crate::kinematics::tumble::Tumble)>, _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
             if !tail.is_empty() || rows.is_empty() || rows.windows(2).any(|r| r[0].0 >= r[1].0) || rows.iter().any(|r| !r.1.valid()) {
@@ -2508,6 +2516,7 @@ impl Sim {
             units.get(id).is_some_and(|u| u.kind == crate::world::EntityKind::Craft)
                 && b.players.iter().any(|(p, _)| *p == flight.owner)
         }).ok_or_else(|| corrupt("replacement results warping in out of order, repeated, of an unknown craft or of no seat"))?;
+        if !infestations.valid(&units, content.as_deref()) { return Err(corrupt("infestation state")); }
         let mut ranks = crate::ranks::RankProgress::restore(rank_rows, &units, content.as_deref())
             .ok_or_else(|| corrupt("Fleet Operations experience"))?;
         ranks.collective.extend(collective);
@@ -2596,6 +2605,7 @@ impl Sim {
             replacements,
             warp_ins,
             ranks,
+            infestations,
             fleet_ops4,
             nav: Default::default(),
             subsystems,
