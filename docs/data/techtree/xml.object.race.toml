@@ -1,0 +1,6 @@
+file = ".xml"
+entry = "xml.object.race"
+status = "no"
+note = "Read by no reader of the games on this element, only on `requirement` (hook, static). STA64 ignores it too."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { FO4 = "exe", Roots = "exe" }

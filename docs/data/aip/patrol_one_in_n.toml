@@ -1,0 +1,5 @@
+file = ".aip"
+entry = "patrol_one_in_n"
+status = { A1 = "no", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Armada II family: outside missions one scout-flagged craft in this many patrols (sta_ai skirmish/a2_support.rs). Below one STA64 uses its own default, as the engines would divide by it. Armada I: its executable knows the key; how its planner uses it was not read, and STA64 does not apply it."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

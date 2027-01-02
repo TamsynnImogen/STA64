@@ -1,0 +1,5 @@
+file = "events.dat"
+entry = "Text"
+status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "The message on the screen (sta64_ui ui/notices.rs). Armada I (`events.odf`) has the same word; its rule was not compared."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

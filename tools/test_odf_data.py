@@ -43,6 +43,36 @@ class Names(unittest.TestCase):
             o.file_name("bad/key")
 
 
+class Rules(unittest.TestCase):
+    def load(self, name, text):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "aip"
+            folder.mkdir()
+            (folder / name).write_text(text, encoding="utf-8")
+            return o.load_rules("aip", Path(tmp))
+
+    def test_reads_a_statement_graded_per_game(self):
+        (rule,) = self.load("the_list.some_field.toml",
+                            'file = ".aip"\nentry = "the_list.Some_Field"\nnote = "n"\nignored = ["A1"]\n'
+                            'status = { A2 = "yes", FO3 = "yes", FO4 = "partial", Roots = "yes" }\n')
+        self.assertEqual((rule["entry"], rule["status"], rule["games"]["FO4"]), ("the_list.Some_Field", "partial", "partial"))
+        self.assertNotIn("A1", rule["games"])
+
+    def test_refuses_what_a_record_must_not_be(self):
+        good = 'file = ".aip"\nentry = "key"\nnote = "n"\nstatus = "yes"\n'
+        self.assertEqual(len(self.load("key.toml", good)), 1)
+        for name, text, message in (
+            ("other.toml", good, "belongs in"),
+            ("key.toml", good.replace(".aip", ".tt"), "`file` must be"),
+            ("key.toml", good.replace('note = "n"\n', ""), "no `note`"),
+            ("key.toml", good.replace("yes", "maybe"), "bad status"),
+            ("key.toml", good + "count = 3\n", "unknown field"),
+            ("key.txt", good, "belongs in"),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(o.DataError, message):
+                self.load(name, text)
+
+
 class RoundTrip(unittest.TestCase):
     def test_import_then_load_keeps_every_cell(self):
         with tempfile.TemporaryDirectory() as d:

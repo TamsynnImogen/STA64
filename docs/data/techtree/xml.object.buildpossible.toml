@@ -1,0 +1,5 @@
+file = ".xml"
+entry = "xml.object.buildPossible"
+status = "yes"
+note = "Withholds the class (sta_content techtree.rs)."
+ignored = ["A1", "A2", "FO3"]

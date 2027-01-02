@@ -1,0 +1,5 @@
+file = ".xml"
+entry = "xml.include.File"
+status = "yes"
+note = "Another tree, text or XML (sta_content techtree.rs)."
+ignored = ["A1", "A2", "FO3"]

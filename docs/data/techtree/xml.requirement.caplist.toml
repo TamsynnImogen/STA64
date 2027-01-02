@@ -1,0 +1,5 @@
+file = ".xml"
+entry = "xml.requirement.capList"
+status = "yes"
+note = "A shared limit still has room (sta_content techtree.rs)."
+ignored = ["A1", "A2", "FO3"]

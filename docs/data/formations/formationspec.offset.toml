@@ -1,0 +1,6 @@
+file = ".frm"
+entry = "formationSpec.offset"
+status = "yes"
+note = "Where a place lies from the centre, in multiples of `FORMATION_SPACING` (sta_sim group.rs)."
+ignored = ["A1"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -1,0 +1,6 @@
+file = ".xml"
+entry = "xml.requirement.race"
+status = "yes"
+note = "The player must be of this race (sta_content techtree.rs)."
+ignored = ["A1", "A2", "FO3"]
+verified = { FO4 = "exe", Roots = "exe" }

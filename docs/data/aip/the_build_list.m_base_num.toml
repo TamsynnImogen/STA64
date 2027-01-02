@@ -1,0 +1,5 @@
+file = ".aip"
+entry = "the_build_list.m_base_num"
+status = { A1 = "parsed", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Armada II family: number of the base a station is built at (sta_ai skirmish/base_sites.rs). Armada I: read and not used; whether its computer player founds bases was not read."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

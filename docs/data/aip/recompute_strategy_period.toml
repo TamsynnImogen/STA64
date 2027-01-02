@@ -1,0 +1,5 @@
+file = ".aip"
+entry = "recompute_strategy_period"
+status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Armada II family: planning period in AI steps, also spreads the teams over it (sta_ai skirmish/goals.rs, strategic_map.rs). Armada I: interval between two evaluations of STA64's own goals; the rest of its cycle was not compared."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

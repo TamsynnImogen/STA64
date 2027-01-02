@@ -1,0 +1,5 @@
+file = ".tt"
+entry = "tt.withheld_dependents_allowed"
+status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Count -2: cannot be built, but what needs it can if it stands. Described in the trees of the Armada II family; Armada I's reader was not compared (sta_content techtree.rs)."
+verified = { A2 = "data", FO3 = "data", Roots = "data" }

@@ -1,0 +1,5 @@
+file = ".xml"
+entry = "xml.requirement.ally"
+status = "yes"
+note = "One allied team of the race that meets the nested conditions (sta_content techtree.rs)."
+ignored = ["A1", "A2", "FO3"]

@@ -1,0 +1,4 @@
+file = "events.dat"
+entry = "SoundsCopy"
+status = "no"
+note = "Takes over the lines of another event. Known to the executables (static); STA64 does not read the word."

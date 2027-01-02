@@ -1,0 +1,6 @@
+file = ".xml"
+entry = "xml.requirement.obj"
+status = "yes"
+note = "The player must own the class; a name without a class is dropped (sta_content techtree.rs)."
+ignored = ["A1", "A2", "FO3"]
+verified = { FO4 = "exe", Roots = "exe" }

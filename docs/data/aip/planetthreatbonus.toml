@@ -1,0 +1,6 @@
+file = ".aip"
+entry = "planetThreatBonus"
+status = "parsed"
+note = "Armada II family: takes effect only when the base plan sets it (static), and no base plan does; STA64 does the same (sta_ai skirmish/plan.rs). Armada I does not know the key (no such name in its executable, static)."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

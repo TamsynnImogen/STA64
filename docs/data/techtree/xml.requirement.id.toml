@@ -1,0 +1,5 @@
+file = ".xml"
+entry = "xml.requirement.ID"
+status = "partial"
+note = "Number of the requirement for `customEval`. From the modding guide and installed trees; the reader of the games was not compared."
+ignored = ["A1", "A2", "FO3"]

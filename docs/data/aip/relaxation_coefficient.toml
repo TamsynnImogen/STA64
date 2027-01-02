@@ -1,0 +1,6 @@
+file = ".aip"
+entry = "relaxation_coefficient"
+status = "no"
+note = "Armada II family: read into the plan, no routine of the engines uses it (static); STA64 stores and ignores it too (sta_ai skirmish/plan.rs). The maps spread by the strategic map settings of the same name instead. Armada I: its executable knows the key; how its planner uses it was not read, and STA64 does not apply it."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

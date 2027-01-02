@@ -1,0 +1,5 @@
+file = ".xml"
+entry = "xml.requirement.buttonHideUnavailable"
+status = "yes"
+note = "Hides the build button instead of greying it (sta_content techtree.rs)."
+ignored = ["A1", "A2", "FO3"]

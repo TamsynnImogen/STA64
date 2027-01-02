@@ -1,0 +1,6 @@
+file = ".aip"
+entry = "resource_latinum_tendency"
+status = "yes"
+note = "Armada II family: latinum part of the resource priority and of the choice of a resource base (sta_ai skirmish/params.rs, base_sites.rs). Armada I does not know the key (no such name in its executable, static)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

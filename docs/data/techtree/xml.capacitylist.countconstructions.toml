@@ -1,0 +1,5 @@
+file = ".xml"
+entry = "xml.capacitylist.countConstructions"
+status = "yes"
+note = "Whether builds in progress count; they do when absent (sta_content techtree.rs)."
+ignored = ["A1", "A2", "FO3"]
