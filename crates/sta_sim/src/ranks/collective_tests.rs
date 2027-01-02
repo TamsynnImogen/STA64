@@ -109,7 +109,8 @@ fn inherited_opt_in_requires_a_valid_race_module_and_rank_chain() {
 #[test]
 fn award_without_a_fleet_waits_and_queue_class_is_fixed_for_each_owner() {
     let db = Mount::new().load(Profile::Fo4);
-    for control in [Control::Human, Control::Ai("fixture".into())] {
+    // The default AI pays 75% per class, truncated to whole resources: 8 + 24.
+    for (control, balance) in [(Control::Human, 456), (Control::Ai("fixture".into()), 468)] {
         let mut sim = Sim::from_setup(&setup(db.clone(), control));
         let gunship = spawn(&mut sim, "gunship", OWNER);
         let yard = spawn(&mut sim, "yard", OWNER);
@@ -148,7 +149,7 @@ fn award_without_a_fleet_waits_and_queue_class_is_fixed_for_each_owner() {
             assert_eq!(sim.step(&[]).view.digest, peer.step(&[]).view.digest);
         }
         assert!(sim.production.queue(yard).is_empty());
-        assert_eq!(sim.economy.stock_of(OWNER)[0], fixed(456), "charged the admitted classes");
+        assert_eq!(sim.economy.stock_of(OWNER)[0], fixed(balance), "charged the admitted classes at the seat's price");
         assert_eq!(sim.collective_experience(OWNER), Some((3, fixed(15))));
     }
 }
