@@ -1223,6 +1223,40 @@ fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
         assert!(!shared(&feed).attack);
     }
 
+    /// An aimed bio pulse is one order to the main unit and its supporters, whatever slot each has it in.
+    #[test]
+    fn an_aimed_bio_pulse_is_one_order_to_the_whole_group() {
+        let mut pulse = WeaponDef::new("fx_pulse", "biopulse", WeaponKind::Beam);
+        pulse.base.special = Some(true);
+        pulse.stock_object = Some("fx_lead".into());
+        pulse.bio_pulse = Some(sta_content::bio_pulse::BioPulseDef { behind: Fixed::ONE, radius: Fixed::ONE, support_shot: None, main_shot: None });
+        let mut other = WeaponDef::new("fx_other", "other", WeaponKind::Beam);
+        other.base.special = Some(true);
+        for w in [&mut pulse, &mut other] {
+            w.a2_special = Some(sta_content::A2SpecialDef { effect: sta_content::A2Effect::Myotron, target: sta_content::A2Target::Entity,
+                duration: 30, flight: 0, max_targets: 1, hit_condition: 0, projectile: false });
+        }
+        let ship = |name: &str, arms: &[&str]| {
+            let mut u = UnitDef::new(name, "craft");
+            u.hardpoints = arms.iter().map(|&arm| Hardpoint { weapon: DefRef::new(arm), node: "hp01".into(), arc: None }).collect();
+            u
+        };
+        let profile = sta_content::Profile::Sta2Classic;
+        let db = sta_content::ContentDb::builder().profile(profile).features(profile.features())
+            .unit(ship("fx_lead", &["fx_pulse"])).unit(ship("fx_mate", &["fx_other", "fx_pulse"])).weapon(pulse).weapon(other).build().unwrap();
+        let make = |id, odf: &str| sta_sim::view::UnitView { id: EntityId(id), def: db.key(odf).unwrap(), owner: PlayerId(1),
+            pos: Vec3::ZERO, heading: (Fixed::ZERO, Fixed::ONE), speed: Fixed::ZERO, hull: [Fixed::ONE; 2], shields: [[Fixed::ZERO; 2]; 4],
+            crew: None, energy: None, autonomy: None, flags: UnitFlags::SELECTABLE, progress: None };
+        let units = vec![make(1, "fx_mate"), make(2, "fx_lead"), make(3, "fx_mate")];
+        let feed = HudFeed { view: Arc::new(WorldView { units, ..Default::default() }), player: PlayerId(1), content: Some(Arc::new(db)), ..Default::default() };
+        let at = Target::Entity(EntityId(9));
+        let orders = |members: &[(EntityId, u8)]| crate::ui::hud::model::aimed_special_orders(&feed, members, at);
+        let group = [(EntityId(1), 1), (EntityId(2), 0), (EntityId(3), 1)];
+        assert_eq!(orders(&group), [Order::Special { units: vec![EntityId(1), EntityId(2), EntityId(3)], slot: 0, target: at }]);
+        // Another special still goes out slot by slot.
+        assert_eq!(orders(&[(EntityId(1), 0), (EntityId(2), 0), (EntityId(3), 1)]).len(), 2);
+    }
+
     /// UI-31: a unit with a toggleable point defence (the energy rule on) offers it as a special
     /// button; the press is `Order::Special` on its slot, which the sim toggles.
     #[test]

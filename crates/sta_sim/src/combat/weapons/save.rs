@@ -62,6 +62,7 @@ impl Weapons {
     /// `None` if the rows are not ascending by id.
     pub(crate) fn from_rec(r: WeaponsRec) -> Option<Weapons> {
         Some(Weapons {
+            pulse_shots: Vec::new(),
             ammunition: Default::default(),
             attack: Table::from_rows(r.attack)?,
             turret_angles: BTreeMap::new(),

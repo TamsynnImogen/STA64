@@ -224,6 +224,7 @@ impl Sim {
     pub(in crate::specials) fn ready_automatic_a2(&self, db: &ContentDb, caster: &Entity, def: &UnitDef, weapon: &WeaponDef, slot: u8) -> bool {
         let cooldown = self.specials.a2.cooling.binary_search_by_key(&(caster.id, slot), |entry| (entry.0, entry.1));
         !self.specials.a2.channels.iter().any(|channel| channel.source == caster.id && channel.slot == slot)
+            && !self.specials.a2.pulses.iter().any(|pulse| pulse.active_slots().any(|at| at == (caster.id, slot)))
             && !self.specials.a2.effects.iter().any(|effect| {
                 effect.target == caster.id && effect.status == Status::Regenerate(slot) && effect.until > self.clock
             })

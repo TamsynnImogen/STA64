@@ -20,6 +20,7 @@ pub mod a1_physics;
 pub mod a1_start;
 pub mod ammunition;
 pub mod aip;
+pub mod bio_pulse;
 pub mod build_availability;
 pub mod build_time;
 pub mod setup_sliders;

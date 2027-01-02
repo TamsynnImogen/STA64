@@ -1108,6 +1108,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(subsystems.difficulty_rows()).expect("snapshot serialises"));
         // Appended in the development format: the banks of cannons that bank shots.
         out.extend(postcard::to_allocvec(&weapons.banks_rec()).expect("snapshot serialises"));
+        // Appended in the development format: the bio pulses under way.
+        out.extend(postcard::to_allocvec(specials.a2.pulses()).expect("snapshot serialises"));
         let quad_overrides: Vec<_> = entities.iter().filter_map(|unit|
             Some((unit.id, unit.shields.instance_template()?))).collect();
         if !quad_overrides.is_empty() {
@@ -2059,6 +2061,12 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the bio pulses under way (`specials::a2::bio_pulse`).
+        let (bio_pulses, rest): (Vec<crate::specials::BioPulse>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         let (quad_overrides, rest): (Vec<(EntityId, [Fixed; 4])>, &[u8]) = match rest.strip_prefix(b"QCAP").filter(|_| format > PRE_DEV_FORMAT) {
             Some(data) => {
                 let (rows, tail): (Vec<(EntityId, [Fixed; 4])>, _) = postcard::take_from_bytes(data).map_err(corrupt_postcard)?;
@@ -2611,6 +2619,7 @@ impl Sim {
         let (weapons, now) = (&sim.weapons, sim.clock);
         sim.specials.a2.restore_rounds(artillery_rounds, sim.content.as_deref(), now, weapons.last_shot(), |id| weapons.has_shot(id))
             .ok_or_else(|| corrupt("artillery rounds"))?;
+        sim.specials.a2.restore_pulses(bio_pulses, sim.content.as_deref(), &sim.units).ok_or_else(|| corrupt("bio pulses"))?;
         sim.restore_weapons_dropped(weapons_dropped).ok_or_else(|| corrupt("craft with weapons gone down"))?;
         sim.gone_objects = crate::combat::effect_objects::GoneObjects::from_rows(gone_objects, &sim.units)
             .ok_or_else(|| corrupt("gone effect objects"))?;

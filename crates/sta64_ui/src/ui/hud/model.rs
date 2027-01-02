@@ -28,7 +28,7 @@ pub(super) use build_page::{ItemMenu, build_buttons_by_slot, build_holes_of, bui
 pub(super) use grid::{selected_special_weapon, special_targeted, stock_grid};
 pub(super) use messages::a1_communications;
 pub(super) use module_yard::{module_page_current, open_build_page};
-pub(super) use press::{special_orders, special_press};
+pub(super) use press::{aimed_special_orders, special_orders, special_press};
 
 use super::layout::InfoHeight;
 use crate::shared::craft_names;

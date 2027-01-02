@@ -493,19 +493,14 @@ impl Sim {
         channel: &mut super::channel::Channel,
         source: &Entity,
         target: &Entity,
-        rule: (Beam, Fixed, Fixed),
+        rule: (Beam, Fixed),
     ) -> bool {
-        let (beam, drain, reach) = rule;
-        if let Beam::BioPulse { .. } = beam {
-            if reach > Fixed::ZERO && !a1::in_range(source.pos, target.pos, reach * Fixed::from_f64(1.33)) {
-                return false;
-            }
-        } else if beam_out_of_reach(db, w, beam, source, target) {
+        let (beam, drain) = rule;
+        if beam_out_of_reach(db, w, beam, source, target) {
             return false;
         }
         let ticks = Fixed::from_int(TICK_HZ as i32);
-        // The bio pulse drains its main unit only once that unit has fired (below).
-        if !matches!(beam, Beam::BioPulse { .. }) && !self.a2_channel_energy(source.id, drain / ticks) {
+        if !self.a2_channel_energy(source.id, drain / ticks) {
             return false;
         }
         let apply = |sim: &mut Sim, status, time| {
@@ -541,38 +536,8 @@ impl Sim {
                 self.colonies.lose_population(target.id, civilians / ticks);
                 self.a2_lose_crew(target.id, crew / ticks);
             }
-            Beam::BioPulse { rate, min, max, .. } => {
-                let support = self
-                    .bio_pulse_support(db, source, w)
-                    .take(usize::from(max))
-                    .count();
-                if support < usize::from(min) {
-                    return false;
-                }
-                // From the main unit's shot on, the original drains its special energy at
-                // `specialEnergyLossRate` a second and deals `damageRate` a second for every
-                // ship of the group, the main unit included; the pulse ends once the energy is
-                // gone (read from the executable, static).
-                if self.clock >= channel.next_pulse {
-                    let Some(pool) = self.specials.energy_mut(source.id) else {
-                        return false;
-                    };
-                    *pool = (*pool - drain / ticks).max(Fixed::ZERO);
-                    let spent = *pool <= Fixed::ZERO;
-                    self.events.push(crate::event::SimEvent::Hit {
-                        target: target.id,
-                        by: source.id,
-                        weapon: w.key,
-                        facing: crate::combat::weapons::shield_facing(target, source.pos),
-                        shield: Fixed::ZERO,
-                        hull: rate * Fixed::from_int(support as i32 + 1) / ticks,
-                        at: target.pos,
-                    });
-                    if spent {
-                        return false;
-                    }
-                }
-            }
+            // Its own steps run it (`a2::bio_pulse`).
+            Beam::BioPulse { .. } => return false,
             Beam::ResourceExtraction {
                 rate,
                 conversion,
@@ -622,28 +587,6 @@ impl Sim {
             }
         }
         true
-    }
-
-    // Stock data names the frigate and the participating battleship class.
-    // An available battleship contributes while it stays in formation range.
-    fn bio_pulse_support<'a>(
-        &'a self,
-        db: &ContentDb,
-        source: &'a Entity,
-        w: &'a WeaponDef,
-    ) -> impl Iterator<Item = EntityId> + 'a {
-        let battleship = w.stock_secondary.as_deref().and_then(|n| db.key(n));
-        self.units.iter().filter_map(move |u| {
-            (Some(u.def) == battleship
-                && u.owner == source.owner
-                && u.id != source.id
-                && u.hull[0] > Fixed::ZERO
-                && !u.is_unfinished()
-                && !u.flags.contains(UnitFlags::WEAPONS_OFF)
-                && !self.specials.stasis(u.id, self.clock)
-                && a1::in_range(source.pos, u.pos, w.range))
-            .then_some(u.id)
-        })
     }
 
     fn assimilate_weapon(
@@ -883,21 +826,6 @@ impl Sim {
                     return Some(false);
                 }
                 launch(&mut self.specials.a2.shots, point, EntityId(0), delay);
-            }
-            StockSpecial::Beam {
-                effect: Beam::BioPulse { min, .. },
-                ..
-            } => {
-                if weapon.stock_object.as_deref().and_then(|n| db.key(n)) != Some(caster.def)
-                    || self
-                        .bio_pulse_support(db, caster, weapon)
-                        .take(usize::from(min))
-                        .count()
-                        < usize::from(min)
-                {
-                    return Some(false);
-                }
-                return None;
             }
             StockSpecial::ShareTechnology => {
                 let Target::Entity(donor) = target else {

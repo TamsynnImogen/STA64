@@ -754,6 +754,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     }
     // `multiReqClass#`: counted by the weapon class of the Armada II family (read from the
     // executable, static).
+    d.bio_pulse = (a2 && own == "biopulse").then(|| crate::bio_pulse::BioPulseDef::read(&mut r));
     d.multi_ship = a2 && odf.str("multiReqClass0").is_some_and(|s| !s.is_empty());
     if fo_hook && own == "replaceweapon" {
         d.replacement_keeps_log = r.flag("replacementRegisterAsNew") == Some(false);

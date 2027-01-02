@@ -55,10 +55,9 @@ impl Sim {
             A2Effect::TractorBeam(tow) if self.is_match_flag(channel.target) => Some(tow * Fixed::from_int(TRACTOR_BREAK_RANGES.0) / Fixed::from_int(TRACTOR_BREAK_RANGES.1)),
             // A tractor beam ends on its own three-dimensional break below, not on the weapon range.
             A2Effect::TractorBeam(_) => None,
-            // The stock beams other than the bio pulse end on their own per-class distance rule
+            // The stock beams end on their own per-class distance rule
             // ([`Sim::step_stock_beam`]), not on the weapon range centre to centre.
-            A2Effect::Stock(sta_content::stock_special::StockSpecial::Beam { effect, .. })
-                if !matches!(effect, sta_content::stock_special::Beam::BioPulse { .. }) => None,
+            A2Effect::Stock(sta_content::stock_special::StockSpecial::Beam { .. }) => None,
             _ => Some(w.range),
         };
         if w.key != channel.weapon
@@ -245,8 +244,8 @@ impl Sim {
                     }
                 }
             }
-            A2Effect::Stock(sta_content::stock_special::StockSpecial::Beam { effect, drain, reach }) => {
-                return self.step_stock_beam(db, w, channel, &source, &target, (effect, drain, reach));
+            A2Effect::Stock(sta_content::stock_special::StockSpecial::Beam { effect, drain, .. }) => {
+                return self.step_stock_beam(db, w, channel, &source, &target, (effect, drain));
             }
             _ => return false,
         }

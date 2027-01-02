@@ -115,6 +115,7 @@ impl Sim {
             }
         }
         self.step_a2_blasts(db);
+        self.step_bio_pulses(db);
         for mut channel in std::mem::take(&mut self.specials.a2.channels) {
             if self.step_a2_channel(db, &mut channel) {
                 self.specials.a2.channels.push(channel);

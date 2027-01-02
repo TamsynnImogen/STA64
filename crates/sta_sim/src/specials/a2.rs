@@ -38,6 +38,7 @@ pub(crate) use storms::placed_storm_life;
 mod fleet_ops4;
 
 mod area;
+pub(crate) mod bio_pulse;
 mod blast;
 pub(crate) use blast::Wave;
 mod drain;
@@ -81,6 +82,9 @@ pub(crate) struct State {
     /// ([`State::artillery`]). A snapshot record of its own; empty in every other game.
     #[serde(skip)]
     rounds: Vec<Round>,
+    /// The bio pulses under way ([`bio_pulse`]), in the order they were ordered. A snapshot record of its own.
+    #[serde(skip)]
+    pulses: Vec<bio_pulse::BioPulse>,
 }
 
 /// Where and when an artillery round was fired: its craft moves on, so the way it flies cannot be told from the round's
@@ -364,11 +368,13 @@ impl State {
         })
         .chain(self.channels.iter().filter(move |c| c.until > tick).map(|c| (c.source, c.slot)))
         .chain(self.federation.active(tick))
+        .chain(self.pulses.iter().flat_map(bio_pulse::BioPulse::active_slots))
     }
 
     /// Switch off the sustained beam `id` runs from its special in `slot`, if any.
     pub(crate) fn end_channel(&mut self, id: EntityId, slot: u8) {
         self.channels.retain(|c| c.source != id || c.slot != slot);
+        self.break_pulses_of(id);
     }
 
     /// End the toggled-on specials of `id`: its switched-on auras and boosts and its sustained
@@ -376,6 +382,7 @@ impl State {
     pub(crate) fn end_toggles(&mut self, id: EntityId) {
         self.effects.retain(|e| e.source != id || !matches!(e.status, Status::Stock(stock::Status::Aura(_) | stock::Status::Boost(_))));
         self.channels.retain(|c| c.source != id);
+        self.break_pulses_of(id);
     }
 
     /// End the switched-on specials of `id` whose weapon sets `overrideSubSystem`: its boosts,
@@ -419,6 +426,7 @@ impl State {
             && self.blasts.is_empty()
             && self.channels.is_empty()
             && self.federation.is_empty()
+            && self.pulses.is_empty()
     }
 
     pub(super) fn hash_into(&self, h: &mut Fnv) {
@@ -443,6 +451,13 @@ impl State {
                     h.fixed(part);
                 }
                 h.u64(round.launched);
+            }
+        }
+        // Absent without a bio pulse, likewise.
+        if !self.pulses.is_empty() {
+            h.str("a2-bio-pulses");
+            for byte in postcard::to_allocvec(&self.pulses).expect("bio pulses serialize") {
+                h.u64(u64::from(byte));
             }
         }
     }

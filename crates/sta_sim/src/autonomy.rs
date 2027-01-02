@@ -88,6 +88,15 @@ impl Autonomy {
         }
     }
 
+    /// Sets both levels of `id` at once.
+    pub(crate) fn put(&mut self, id: EntityId, levels: [u8; 2]) {
+        if levels == ENGINE_DEFAULT {
+            self.set.remove(id);
+        } else {
+            self.set.insert(id, levels);
+        }
+    }
+
     pub(crate) fn remove(&mut self, id: EntityId) {
         self.set.remove(id);
     }
