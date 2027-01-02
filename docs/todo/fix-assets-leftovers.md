@@ -1,4 +1,4 @@
-# The last rules for models, textures and sprites in all five games (PR #0000)
+# The last rules for models, textures and sprites in all five games (PR #3096)
 
 ## Needs your check
 

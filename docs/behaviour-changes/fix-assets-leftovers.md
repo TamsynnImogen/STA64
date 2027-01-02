@@ -1,4 +1,4 @@
-# PR #0000: The last rules for models, textures and sprites in all five games
+# PR #3096: The last rules for models, textures and sprites in all five games
 
 Presentation only; simulation behaviour and replay digests are unchanged. The view gains a derived list of the craft at each berth.
 
