@@ -1,4 +1,4 @@
-# PR #0000: Repulsion and flux waves, clearing nebulae and specials at planets follow the originals
+# PR #3062: Repulsion and flux waves, clearing nebulae and specials at planets follow the originals
 
 Evidence grade for every row: read from the executables, static. Nothing was run in the original games.
 

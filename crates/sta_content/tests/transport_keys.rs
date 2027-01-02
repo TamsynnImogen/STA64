@@ -241,7 +241,7 @@ fn installed_content_obeys_the_key_rules() {
 fn the_beam_ratio_is_read_where_the_hooks_know_it() {
     for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let load = |line: &str| {
-            let text = format!("unitName = \"x\"\nclassLabel = \"cruiser\"\n{line}");
+            let text = format!("unitName = \"x\"\nclassLabel = \"wingman\"\n{line}");
             load_with(profile, &Overrides::default(), &["u_a".to_owned()], &mut |name, version| (name == "u_a.odf" && version == 0).then(|| text.clone())).unwrap().0
         };
         let (plain, set) = (load(""), load("healthBeamRatio = 0.25\n"));
