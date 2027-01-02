@@ -1,4 +1,6 @@
 file = "Input.map"
 entry = "special"
 status = "no"
-note = "Command word. STA64 does not read it from the map; where it has the function, its own key bindings give it."
+note = "Armada I: a page or order key of its control panel, which STA64 does not take from the map. The Armada II family looks the word up nowhere (static)."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

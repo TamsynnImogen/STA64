@@ -1,6 +1,6 @@
 file = "RTS_CFG.h"
 entry = "cfg_AI_SHOW_GOALS_COUNT"
 status = "no"
-note = "Developer switch. Not read by STA64."
+note = "Developer switch: how many goals of the computer player its debug map shows. STA64 has no such display."
 ignored = ["A1"]
 verified = { A1 = "exe" }

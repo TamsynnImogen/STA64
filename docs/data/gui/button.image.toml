@@ -1,4 +1,5 @@
 file = "gui_*.cfg"
 entry = "button.image"
-status = "partial"
-note = "Family, counted once: a button's picture (<button>ButtonImage, ...BorderImage); keys differing only by panel, button, field name or number. STA64 reads only the members of the panels it draws or names: the communications menu's, among others, are not read. Fleet Operations and Roots: the rule was not checked against their own engine."
+status = "yes"
+note = "Picture of a button, with its pressed, lit and greyed frames."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

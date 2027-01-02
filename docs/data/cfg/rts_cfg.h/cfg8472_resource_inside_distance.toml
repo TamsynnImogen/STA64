@@ -1,6 +1,6 @@
 file = "RTS_CFG.h"
 entry = "cfg8472_RESOURCE_INSIDE_DISTANCE"
 status = "no"
-note = "Not read by STA64. Concerns the computer player."
+note = "How near a resource the computer player of one playable side stands. STA64 has no such rule."
 ignored = ["A1"]
 verified = { A1 = "exe" }

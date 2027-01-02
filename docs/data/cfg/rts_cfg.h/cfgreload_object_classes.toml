@@ -1,6 +1,6 @@
 file = "RTS_CFG.h"
 entry = "cfgRELOAD_OBJECT_CLASSES"
 status = "no"
-note = "Developer switch. Not read by STA64."
+note = "Whether the original's editor loads or reloads object files while it runs. STA64 loads them by rules of its own; nothing visible in a match."
 ignored = ["A1"]
 verified = { A1 = "exe" }

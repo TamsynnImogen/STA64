@@ -1,6 +1,6 @@
 file = "Input.map"
 entry = "group_deselect"
 status = "no"
-note = "Command word. STA64 does not read it from the map; where it has the function, its own key bindings give it."
+note = "Held with a group key: takes the group out of the selection. STA64 has no such modifier."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

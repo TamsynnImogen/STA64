@@ -1,6 +1,6 @@
 file = "RTS_CFG.h"
 entry = "MORASS_SHIP_LIMIT"
 status = "no"
-note = "Not read by STA64. Concerns the computer player."
+note = "Armada I: when the computer player counts a crowd of ships as stuck. STA64's computer player has rules of its own."
 ignored = ["A2", "FO3", "FO4", "Roots"]
 verified = { A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

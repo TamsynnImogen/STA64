@@ -1,6 +1,6 @@
 file = "RTS_CFG.h"
 entry = "cfgMOUSE_HOLD_LEVEL"
 status = "no"
-note = "Not read by STA64."
+note = "The player profile's first value for how long a press counts as a hold. STA64 uses a time of its own."
 ignored = ["A1"]
 verified = { A1 = "exe" }

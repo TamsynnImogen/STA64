@@ -1,5 +1,6 @@
 file = "gui_*.cfg"
 entry = "paletteHeight"
 status = "no"
-note = "One key of the HUD layout files. Not read by STA64."
+note = "Height of the popup command palette. STA64 has only the fixed palette; the switch to the popup one is greyed."
 ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

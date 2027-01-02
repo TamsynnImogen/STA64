@@ -1,6 +1,6 @@
 file = "Input.map"
 entry = "objectives_toggle"
 status = "no"
-note = "Command word, mostly developer or display switches. STA64 does not read it from the map."
+note = "Opens the objectives panel, or presses its OK button. STA64 has both on keys of its own that are not rebindable (Alt with a letter, and Enter) and does not follow the map."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

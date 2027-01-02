@@ -1,6 +1,6 @@
 file = "ART_CFG.h"
 entry = "cfgST3D_ALWAYS_FLUSH_D3D_BUFFERS"
 status = "no"
-note = "Developer switch. Not read by STA64."
+note = "Tuning of the original's own renderer. STA64's renderer has no such part, so nothing visible is missing."
 ignored = ["A1"]
 verified = { A1 = "exe" }

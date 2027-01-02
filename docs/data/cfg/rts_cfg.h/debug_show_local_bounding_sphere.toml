@@ -1,6 +1,6 @@
 file = "RTS_CFG.h"
 entry = "DEBUG_SHOW_LOCAL_BOUNDING_SPHERE"
 status = "no"
-note = "Developer switch. Not read by STA64."
+note = "Armada I: developer switch for bounding shapes. STA64 has no such display."
 ignored = ["A2", "FO3", "FO4", "Roots"]
 verified = { A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

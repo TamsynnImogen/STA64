@@ -1,5 +1,6 @@
 file = "gui_*.cfg"
 entry = "icon.state_color"
-status = "partial"
-note = "Family, counted once: the colour of a system icon by its state; keys differing only by panel, button, field name or number. STA64 reads every member. Fleet Operations and Roots: the rule was not checked against their own engine."
+status = "yes"
+note = "Roots: tint of a subsystem icon by its state."
 ignored = ["A1", "A2", "FO3", "FO4"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

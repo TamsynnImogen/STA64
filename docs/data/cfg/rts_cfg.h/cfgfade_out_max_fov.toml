@@ -1,6 +1,6 @@
 file = "RTS_CFG.h"
 entry = "cfgFADE_OUT_MAX_FOV"
 status = "no"
-note = "Not read by STA64. Concerns drawing."
+note = "Objects far from the camera fade out between two apparent sizes. STA64 reads only the distance at which objects disappear, not these."
 ignored = ["A1"]
 verified = { A1 = "exe" }

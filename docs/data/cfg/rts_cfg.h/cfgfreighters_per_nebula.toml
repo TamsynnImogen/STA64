@@ -1,6 +1,6 @@
 file = "RTS_CFG.h"
 entry = "cfgFREIGHTERS_PER_NEBULA"
-status = "parsed"
-note = "Freighters a computer player puts on a nebula. Carried with the rules, but nothing in the simulation uses it yet."
-ignored = ["A1", "Roots"]
-verified = { A1 = "exe", Roots = "exe" }
+status = "no"
+note = "Freighters a computer player should put on a resource. The released programs load the value and never use it (static)."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

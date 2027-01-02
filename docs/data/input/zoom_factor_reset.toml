@@ -1,4 +1,6 @@
 file = "Input.map"
 entry = "zoom_factor_reset"
 status = "no"
-note = "Held control word of the program (camera, scroll, modifier, mouse hold or save). STA64 takes this control from its own key bindings, not from the map."
+note = "A control of the built-in list that no game's program acts on (static)."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -1,4 +1,4 @@
 file = "game_cfg.h"
 entry = "AI_DIRECTORY"
 status = "no"
-note = "Not read by STA64. Concerns where and when files are loaded."
+note = "Folder the program loads these files from. STA64 finds the files by its own search order, so another folder name is not followed."

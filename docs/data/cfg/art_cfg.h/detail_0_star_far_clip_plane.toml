@@ -1,4 +1,6 @@
 file = "ART_CFG.h"
 entry = "DETAIL_0_STAR_FAR_CLIP_PLANE"
 status = "no"
-note = "Not read by STA64. Concerns drawing."
+note = "No game's program asks for a clipping plane per detail level (static): only the name without the level counts."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

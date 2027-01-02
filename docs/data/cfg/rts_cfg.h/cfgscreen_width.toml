@@ -1,6 +1,6 @@
 file = "RTS_CFG.h"
 entry = "cfgSCREEN_WIDTH"
 status = "no"
-note = "Not read by STA64. Concerns the screen and interface."
+note = "Size of the program window. STA64 takes the size from the player's settings and the window from the system."
 ignored = ["A1"]
 verified = { A1 = "exe" }

@@ -1,6 +1,6 @@
 file = "RTS_CFG.h"
 entry = "cfgSTARDATE_PER_SECOND"
 status = "no"
-note = "Not read by STA64. Concerns the stardate."
+note = "Stardate at the start of a match and how fast it runs. STA64 keeps no running stardate."
 ignored = ["A1"]
 verified = { A1 = "exe" }

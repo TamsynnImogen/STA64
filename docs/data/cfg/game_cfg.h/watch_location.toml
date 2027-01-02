@@ -1,6 +1,6 @@
 file = "game_cfg.h"
 entry = "WATCH_LOCATION"
 status = "no"
-note = "Developer switch. Not read by STA64."
+note = "Armada I: developer switch for tracing memory. STA64 has nothing behind it."
 ignored = ["A2", "FO3", "FO4", "Roots"]
 verified = { A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

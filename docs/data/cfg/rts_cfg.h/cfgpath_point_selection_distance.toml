@@ -1,6 +1,6 @@
 file = "RTS_CFG.h"
 entry = "cfgPATH_POINT_SELECTION_DISTANCE"
 status = "no"
-note = "Not read by STA64. Concerns how a selection is made or marked."
+note = "How near a click must be to a path to pick it. STA64 does not read it."
 ignored = ["A1"]
 verified = { A1 = "exe" }

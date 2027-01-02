@@ -1,4 +1,6 @@
 file = "gui_*.cfg"
 entry = "label.text_background_area"
-status = { A1 = "partial", A2 = "no", FO3 = "no", FO4 = "no", Roots = "no" }
-note = "Family, counted once: the rectangle behind a text (<field>TextBackgroundArea); keys differing only by panel, button, field name or number. STA64 reads only the members of the panels it draws or names: the communications menu's, among others, are not read."
+status = "yes"
+note = "Part of a text on a panel: place, background, colour or text key. STA64 takes the value from the layout."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

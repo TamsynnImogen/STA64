@@ -1,6 +1,6 @@
 file = "RTS_CFG.h"
 entry = "DRAW_PIZZA_BOX"
 status = "no"
-note = "Developer switch. Not read by STA64."
+note = "Developer switch: draws a box around the map (static). STA64 has no such display."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

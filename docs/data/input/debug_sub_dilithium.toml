@@ -1,6 +1,6 @@
 file = "Input.map"
 entry = "debug_sub_dilithium"
 status = "no"
-note = "Command word, mostly developer or display switches. STA64 does not read it from the map."
-ignored = ["A2", "FO3", "FO4", "Roots"]
-verified = { A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }
+note = "A developer control of Armada I's built-in list that the released program never tests (static); the Armada II family looks the word up nowhere."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

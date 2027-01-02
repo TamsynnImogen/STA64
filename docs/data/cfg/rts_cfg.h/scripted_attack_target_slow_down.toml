@@ -1,6 +1,6 @@
 file = "RTS_CFG.h"
 entry = "SCRIPTED_ATTACK_TARGET_SLOW_DOWN"
 status = "no"
-note = "Not read by STA64. Concerns scripted attacks."
+note = "Armada I: changes the speed of ships in an attack a mission plays out. STA64 does not change it."
 ignored = ["A2", "FO3", "FO4", "Roots"]
 verified = { A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

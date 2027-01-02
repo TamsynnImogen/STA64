@@ -1,5 +1,6 @@
 file = "gui_*.cfg"
 entry = "panel.bridge"
-status = { A1 = "partial", A2 = "yes", FO3 = "partial", FO4 = "partial", Roots = "partial" }
-note = "Family, counted once: the pieces, rectangles and light layers of Armada I's bridge scene, one set per race letter; keys differing only by panel, button, field name or number. STA64 reads every member. Fleet Operations and Roots: the rule was not checked against their own engine."
-verified = { A2 = "exe" }
+status = "partial"
+note = "Armada I: pieces, count and light layers of a race's bridge. STA64 draws them from the keys, except the background's own rectangle, for which it uses the full canvas the game's layouts give."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

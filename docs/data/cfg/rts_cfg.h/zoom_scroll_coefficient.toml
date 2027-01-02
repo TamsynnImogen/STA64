@@ -1,4 +1,4 @@
 file = "RTS_CFG.h"
 entry = "ZOOM_SCROLL_COEFFICIENT"
 status = "no"
-note = "Not read by STA64. Concerns camera scrolling or time speed."
+note = "How far a drag with both mouse buttons turns or zooms the camera. STA64 uses a rate of its own."

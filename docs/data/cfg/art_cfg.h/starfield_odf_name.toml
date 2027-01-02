@@ -1,6 +1,6 @@
 file = "ART_CFG.h"
 entry = "STARFIELD_ODF_NAME"
 status = "no"
-note = "Not read by STA64. Concerns drawing."
+note = "Name of the star field a map without one of its own gets. STA64 does not read it."
 ignored = ["A1"]
 verified = { A1 = "exe" }

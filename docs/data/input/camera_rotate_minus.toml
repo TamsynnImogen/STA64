@@ -1,4 +1,5 @@
 file = "Input.map"
 entry = "camera_rotate_minus"
 status = "no"
-note = "Held control word of the program (camera, scroll, modifier, mouse hold or save). STA64 takes this control from its own key bindings, not from the map."
+note = "STA64 has the control on keys of its own that are not rebindable and does not follow the map: Ctrl with the left and right arrow keys turns the camera."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

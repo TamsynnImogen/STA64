@@ -1,4 +1,5 @@
 file = "Input.map"
 entry = "cursor_x"
 status = "no"
-note = "Command word. STA64 does not read it from the map; where it has the function, its own key bindings give it."
+note = "The axis that moves the pointer. STA64 takes the pointer from the window system, so a map that puts another axis here has no effect."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

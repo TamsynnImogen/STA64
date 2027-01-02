@@ -1,5 +1,6 @@
 file = "gui_*.cfg"
 entry = "infoSingleBackgroundArea"
-status = "no"
-note = "One key of the HUD layout files. Not read by STA64."
+status = "partial"
+note = "Armada I: where the card's own background lies. STA64 draws the background over the whole panel, which is what the game's layouts give; another area is not followed."
 ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -1,4 +1,5 @@
 file = "Input.map"
 entry = "bounding_sphere"
 status = "no"
-note = "Command word, mostly developer or display switches. STA64 does not read it from the map."
+note = "A developer display the original shows only in its edit mode. STA64 has no such display on a key."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

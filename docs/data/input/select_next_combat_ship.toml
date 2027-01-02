@@ -1,6 +1,6 @@
 file = "Input.map"
 entry = "select_next_combat_ship"
 status = "no"
-note = "Command word. STA64 does not read it from the map; where it has the function, its own key bindings give it."
+note = "Selects the next own object of that kind. STA64 has no key for it."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

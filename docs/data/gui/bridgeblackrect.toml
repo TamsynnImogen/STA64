@@ -1,4 +1,6 @@
 file = "gui_*.cfg"
 entry = "bridgeBlackRect"
-status = "no"
-note = "One key of the HUD layout files. Not read by STA64."
+status = "partial"
+note = "Armada I: the black ground behind the bridge scene. STA64 uses a fixed rectangle, equal to what the game's layouts give."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

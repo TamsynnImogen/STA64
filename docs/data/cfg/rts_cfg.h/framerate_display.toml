@@ -1,4 +1,4 @@
 file = "RTS_CFG.h"
 entry = "FRAMERATE_DISPLAY"
 status = "no"
-note = "Developer switch. Not read by STA64."
+note = "Shows the frame rate. STA64 has a setting of its own for that."

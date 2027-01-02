@@ -1,4 +1,5 @@
 file = "gui_*.cfg"
 entry = "label.text_area"
-status = "partial"
-note = "Family, counted once: the rectangle of a text (<field>TextArea); keys differing only by panel, button, field name or number. STA64 reads only the members of the panels it draws or names: the communications menu's, among others, are not read. Fleet Operations and Roots: the rule was not checked against their own engine."
+status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Box of a text. Armada I: the crew line of the information card is not placed from its key, and the objectives and pause texts stand at an interim place. The family also has names no program reads (pauseGameTextArea, objectivesTextArea)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

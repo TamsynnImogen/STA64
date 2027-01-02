@@ -1,4 +1,0 @@
-file = "ART_CFG.h"
-entry = "ST3D_SHOW_LIGHT_SOURCE_INFO"
-status = "no"
-note = "Developer switch. Not read by STA64."

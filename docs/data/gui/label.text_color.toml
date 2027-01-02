@@ -1,4 +1,5 @@
 file = "gui_*.cfg"
 entry = "label.text_color"
-status = "partial"
-note = "Family, counted once: a text's colour (<field>TextColor); keys differing only by panel, button, field name or number. STA64 reads only the members of the panels it draws or names: the communications menu's, among others, are not read. Fleet Operations and Roots: the rule was not checked against their own engine."
+status = "yes"
+note = "Colour of a text. Which name the Fleet Operations hooks read for the ship's name differs (Roots has its own); STA64 follows the game. The family also has names no program reads (captainNameColor)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

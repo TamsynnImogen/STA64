@@ -1,4 +1,6 @@
 file = "Input.map"
 entry = "save_game"
 status = "no"
-note = "Command word. STA64 does not read it from the map; where it has the function, its own key bindings give it."
+note = "Saves the running match at once. STA64 has no quick-save key; saving is in its game menu."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -1,4 +1,4 @@
 file = "ART_CFG.h"
 entry = "DETAIL_0_main_show_background"
 status = "no"
-note = "Not read by STA64. Concerns drawing."
+note = "Whether a detail level draws this part in the main or the cinematic view. STA64 always draws it."

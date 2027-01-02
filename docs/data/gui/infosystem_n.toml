@@ -1,5 +1,5 @@
 file = "gui_*.cfg"
 entry = "infoSystem_n"
-status = { A1 = "yes", A2 = "yes", FO3 = "partial", FO4 = "partial", Roots = "partial" }
-note = "One key of the HUD layout files. STA64 reads it. Fleet Operations and Roots: the rule was not checked against their own engine."
-verified = { A1 = "exe", A2 = "exe" }
+status = { A1 = "no", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Place of one subsystem icon on the information card. Armada I: STA64 does not draw the icons there."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

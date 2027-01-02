@@ -1,4 +1,5 @@
 file = "Input.map"
 entry = "grid_toggle"
 status = "no"
-note = "Command word, mostly developer or display switches. STA64 does not read it from the map."
+note = "Changes the map grid's mode. STA64 has the function on a rebindable key of its own and does not follow the map's chord: the grid key."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

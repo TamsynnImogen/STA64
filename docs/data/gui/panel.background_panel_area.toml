@@ -1,4 +1,5 @@
 file = "gui_*.cfg"
 entry = "panel.background_panel_area"
 status = "partial"
-note = "Family, counted once: the rectangle of a panel's background (<panel>BackgroundPanelArea); keys differing only by panel, button, field name or number. STA64 reads only the members of the panels it draws or names: the communications menu's, among others, are not read. Fleet Operations and Roots: the rule was not checked against their own engine."
+note = "Where a panel's background lies inside it. STA64 places the pieces from the panel's corner, where every layout of the five games puts them; a mod that moves the background is not followed."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

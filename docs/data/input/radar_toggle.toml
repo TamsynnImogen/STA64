@@ -1,4 +1,5 @@
 file = "Input.map"
 entry = "radar_toggle"
 status = "no"
-note = "Command word, mostly developer or display switches. STA64 does not read it from the map."
+note = "Shows or hides the fog and the shroud, in the original's edit mode only. STA64 has the function on a rebindable key of its own and does not follow the map's chord: the reveal keys, also outside an editor."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

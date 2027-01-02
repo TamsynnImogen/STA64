@@ -1,4 +1,0 @@
-file = "gui_*.cfg"
-entry = "button.marker"
-status = "no"
-note = "Family, counted once: the mark on a button (<button>ButtonMarker); keys differing only by panel, button, field name or number. Not read by STA64."

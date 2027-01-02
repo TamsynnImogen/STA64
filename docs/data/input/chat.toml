@@ -1,4 +1,5 @@
 file = "Input.map"
 entry = "chat"
 status = "no"
-note = "Command word. STA64 does not read it from the map; where it has the function, its own key bindings give it."
+note = "Opens the chat line. STA64 has it on a key of its own that is not rebindable (Enter) and does not follow the map."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

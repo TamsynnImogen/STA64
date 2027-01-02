@@ -1,6 +1,6 @@
 file = "RTS_CFG.h"
 entry = "cfgKILL_FERENGI_TIME_ADD"
 status = "no"
-note = "Not read by STA64. Concerns the computer player."
+note = "Time added to the trade controller's next visit after its ship was destroyed. STA64 does not read it."
 ignored = ["A1"]
 verified = { A1 = "exe" }

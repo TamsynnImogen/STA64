@@ -1,4 +1,5 @@
 file = "Input.map"
 entry = "team_down"
 status = "no"
-note = "Command word, mostly developer or display switches. STA64 does not read it from the map."
+note = "Works only in the original's own edit mode. STA64's editor has keys of its own and does not read the map."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

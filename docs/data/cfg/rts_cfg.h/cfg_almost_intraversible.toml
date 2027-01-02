@@ -1,6 +1,6 @@
 file = "RTS_CFG.h"
 entry = "cfg_ALMOST_INTRAVERSIBLE"
 status = "no"
-note = "Not read by STA64."
+note = "Path cost of ground a ship should not enter. STA64's path planner has costs of its own (ADR 0011)."
 ignored = ["A1"]
 verified = { A1 = "exe" }

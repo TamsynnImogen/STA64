@@ -1,4 +1,4 @@
 file = "RTS_CFG.h"
 entry = "UNHIDE_DISTANCE"
 status = "no"
-note = "Not read by STA64. Concerns how ships move and fight."
+note = "Distances at which a hidden HUD panel comes back and a dragged one snaps to the edge. STA64's panels cannot be hidden or dragged."

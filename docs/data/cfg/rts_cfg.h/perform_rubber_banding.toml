@@ -1,4 +1,4 @@
 file = "RTS_CFG.h"
 entry = "PERFORM_RUBBER_BANDING"
 status = "no"
-note = "Not read by STA64. Concerns how ships move and fight."
+note = "Whether the path planner cuts the corners of a path. STA64's planner has rules of its own (ADR 0011)."

@@ -1,4 +1,4 @@
 file = "RTS_CFG.h"
 entry = "SCROLL_ACCELERATION"
 status = "no"
-note = "Not read by STA64. Concerns camera scrolling or time speed."
+note = "How fast the map scrolls at the screen edge and by key, and how it gathers speed. STA64 scrolls at an even rate of its own, scaled by the player's setting."

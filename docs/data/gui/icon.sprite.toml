@@ -1,5 +1,5 @@
 file = "gui_*.cfg"
 entry = "icon.sprite"
-status = { A1 = "yes", A2 = "yes", FO3 = "partial", FO4 = "partial", Roots = "partial" }
-note = "Family, counted once: an icon's picture (<name>Icon); keys differing only by panel, button, field name or number. STA64 reads every member. Fleet Operations and Roots: the rule was not checked against their own engine."
-verified = { A1 = "exe", A2 = "exe" }
+status = "yes"
+note = "Picture of an icon on a panel. STA64 takes the value from the layout. The family also has names no program reads (infoSingleRaceIcon)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -1,4 +1,5 @@
 file = "Input.map"
 entry = "middle_double_click"
 status = "no"
-note = "Command word. STA64 does not read it from the map; where it has the function, its own key bindings give it."
+note = "A mouse channel of the program's built-in list; no rule that listens to it was found. STA64 uses the buttons themselves."
+verified = { A1 = "exe" }

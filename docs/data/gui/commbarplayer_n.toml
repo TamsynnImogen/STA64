@@ -1,4 +1,0 @@
-file = "gui_*.cfg"
-entry = "commBarPlayer_n"
-status = "no"
-note = "One key of the HUD layout files. Not read by STA64."

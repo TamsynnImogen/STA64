@@ -1,4 +1,4 @@
 file = "RTS_CFG.h"
 entry = "SCROLL_COEFFICIENT"
 status = { A1 = "no", A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "partial" }
-note = "Speed of camera scrolling. STA64 reads it only for the right-drag pan of the A2FOExtensions camera module; otherwise it uses its own rate."
+note = "How far a mouse drag moves the map. STA64 uses it for the right-drag pan of the A2FOExtensions camera module; its other drags use a rate of its own."

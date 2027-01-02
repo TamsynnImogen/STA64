@@ -1,5 +1,6 @@
 file = "gui_*.cfg"
 entry = "staticPaletteWidthB"
 status = "no"
-note = "One key of the HUD layout files. Not read by STA64."
+note = "Width of the fixed palette in its second place. STA64 reads the first place only."
 ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

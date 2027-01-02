@@ -1,6 +1,6 @@
 file = "RTS_CFG.h"
 entry = "PLANET_MINING_RADIUS_OFFSET"
 status = "no"
-note = "Not read by STA64. Concerns resources."
+note = "How far from a planet a miner stands. STA64 uses a distance of its own."
 ignored = ["A1"]
 verified = { A1 = "exe" }

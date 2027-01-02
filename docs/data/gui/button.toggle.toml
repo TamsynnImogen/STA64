@@ -1,4 +1,0 @@
-file = "gui_*.cfg"
-entry = "button.toggle"
-status = "no"
-note = "Family, counted once: whether a button stays down (<button>ButtonToggle); keys differing only by panel, button, field name or number. Not read by STA64."
