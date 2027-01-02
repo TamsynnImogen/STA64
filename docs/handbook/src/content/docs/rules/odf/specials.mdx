@@ -65,6 +65,7 @@ sources:
   - crates/sta_sim/src/specials/ordnance_effects.rs
   - crates/sta_sim/src/specials/a1_support.rs
   - crates/sta_sim/src/specials/probe.rs
+  - crates/sta64_render/src/render/fx/probes.rs
   - crates/sta_sim/src/sensors.rs
   - crates/sta64_render/src/render/fog.rs
 adr:
@@ -678,6 +679,18 @@ Only the Fleet Operations games read it, in those two classes; Armada I and
 stock Armada II ignore it. STA64 shows no button for a utility weapon, even one that sets
 `special`.
 
+What a replacement weapon makes has the `race` of the object that carries the
+weapon, as it is at that moment (captured and assimilated ships have another
+than their class), not the `race` in its own ODF. That goes on through hidden
+helper objects: a ship called by way of a helper has the caller's race, and
+with it that race's voices. Leave `race` out of the carrier to keep the new
+object's own. The same holds for promotions.
+
+A special `cannon` whose ordnance has `classLabel = "ionstorm_tp"` makes the
+object its `objectName` names where the shot arrives, of any class. The object
+belongs to nobody and has its own race; give a helper's weapon
+`replacementInstantDerelict = 1` to let it act there.
+
 Two more keys of a Fleet Operations replacement weapon are for the eye only.
 `replacementAnimate = 1` lets the model of each new unit play its animation once
 when it appears. `replacementFractionSOD` names a model that stands in the old
@@ -1146,7 +1159,35 @@ past its `hitCondition` and `validTargets`, see the area launchers above)
 and fires one probe from the carrier at each.
 With none in reach it fires one probe at a point `range` away.
 
-A probe flies at the ordnance's `shotSpeed`, turning toward the craft it was
+A special `minelayer` with such an ordnance is a probe to launch by hand: each
+press lets one probe go from the node of `weaponHardpoints` nearest the ship's
+stern, straight ahead, with no target to pick. It is paid and recharged as any
+special. A launcher none of whose nodes is on the model does nothing.
+
+```ini
+// my_probe_launcher.odf
+classLabel = "minelayer"
+special = 1
+needTarget = 0
+ordName = "my_probe"
+shotDelay = 8
+fireSound = "my_probe.wav"
+
+// my_probe.odf
+classLabel = "probetorpedo"
+shotSpeed = 150
+lifeSpan = 20
+rangeScan = 400
+Sprite = "my_probe_glow"
+Radius = 4.5
+Length = 10
+```
+
+A probe is drawn as a streak with its `Sprite`, `Radius` wide and `Length`
+long, from where it is back towards where it was launched; the launcher's
+`fireSound` is heard once per launch or volley.
+
+A probe of an area launcher flies at the ordnance's `shotSpeed`, turning toward the craft it was
 fired at while that craft lives and flying straight on once it is gone, and
 stops for good once it reaches the point it was fired at (where that craft was
 at the time). With `shotSpeed = 0` it stays where it was fired.

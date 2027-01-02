@@ -320,6 +320,8 @@ pub(crate) fn spawn_fx(
                 if super::a1::tracked_kind(content.0.profile(), def).is_some_and(|kind| !super::a1::flies_past(kind, target)) { continue; }
                 // Under the Stock look some specials draw nothing at the fire (`a1::nothing_at_fire`).
                 if stock.special_weapons_stock() && super::a1::nothing_at_fire(def) { continue; }
+                // A probe is drawn from its row in the view (`probes`).
+                if def.probe.is_some() { continue; }
                 // A shooter drawn off its sim place (an orbiting miner) shoots from where it is drawn.
                 let native_muzzle = stock.native_muzzle(&link, *shooter, *hardpoint);
                 let from = native_muzzle.or_else(|| point(&link, *shooter, alpha));

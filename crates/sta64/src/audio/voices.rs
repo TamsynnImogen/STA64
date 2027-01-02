@@ -51,7 +51,7 @@
 //!   ([`crate::sim_link::EventShown`]; read from the executables, static).
 //! - A [`SimEvent::BuildCancelled`] says the producer's cancel lines ([`cancel_lines`]) and a
 //!   [`SimEvent::StartRefused`] the line of the first lack ([`refusal_line`]), Armada II family. The head of a build
-//!   queue that waits for its price says the same line for as long as it waits ([`waiting_shortfalls`]).
+//!   queue that cannot be paid says the same line once per try ([`BuildTries`]), not while it waits.
 //! - A [`SimEvent::Hit`] on a player's unit plays [`VoiceNames::planet_attack`] for a planet,
 //!   [`VoiceNames::base_under_attack`] for a facility and [`VoiceNames::fleet_engaged`] for a ship, and in the Armada II
 //!   family the last of them for the shooter too ([`attack_alerts`]), as often as their `TriggerInterval` allows.
@@ -696,29 +696,68 @@ struct VoiceState {
     last_combat: HashMap<EntityId, f64>,
     /// The local player's race as [`sync_race`] last found it: the team race whose event a producer says.
     race: Option<String>,
-    /// The simulation tick the waiting build heads were last looked at.
-    heads_tick: Option<sta_sim::Tick>,
+    tries: BuildTries,
     /// The local player's armed units' combat situations, Fleet Operations only ([`assess_combat`]).
     situations: HashMap<EntityId, Assessment>,
 }
 
-/// What the queued build heads of `me`'s producers wait for (Armada II family), each lack once with the first producer
-/// that has it, in the order of the producers: a head that is neither started nor paid on queue tries its start again on every tick, and a try that
-/// fails says the line of its first lack ([`sta_sim::production::afford::build_shortfall`]: dilithium, officers, crew, latinum,
-/// metal, biomatter), which the event's `TriggerInterval` spaces (read from the executable and the Fleet Operations
-/// hooks, static). Armada I: its start test was not read; Native is silent.
+/// Which producers have tried to start a build since the last look.
+///
+/// A yard tries the head of its queue when it comes to it after a build that ended, and again on every build order it is
+/// given; a try that fails is heard. Between them it waits without a sound: it tests each update whether the head can be
+/// paid now, and tries it only then (read from the executable, static; no hook replaces the test).
+#[derive(Default)]
+struct BuildTries {
+    tick: Option<sta_sim::Tick>,
+    /// The producers whose head waits, each with the newest build it has been given.
+    waiting: HashMap<EntityId, u64>,
+}
+
+impl BuildTries {
+    /// The producers that tried a head since the last call and left it waiting. The first look at a match, or at one
+    /// loaded again, finds none.
+    fn since(&mut self, tick: sta_sim::Tick, production: &[sta_sim::production::view::ProductionView]) -> Vec<EntityId> {
+        let before = self.tick.replace(tick);
+        if before == Some(tick) {
+            return Vec::new();
+        }
+        let first = before.is_none_or(|before| tick < before);
+        let known = std::mem::take(&mut self.waiting);
+        let mut tried = Vec::new();
+        for p in production.iter().filter(|p| p.jobs.first().is_some_and(waits)) {
+            let newest = p.jobs.iter().filter_map(|job| job.queue_id).map(|id| id.0).max().unwrap_or(0);
+            let known = known.get(&p.builder).copied();
+            if !first && known.is_none_or(|known| newest > known) {
+                tried.push(p.builder);
+            }
+            self.waiting.insert(p.builder, newest.max(known.unwrap_or(0)));
+        }
+        tried
+    }
+}
+
+/// Whether a queue's head is neither started nor paid.
+fn waits(job: &sta_sim::production::view::ProductionJobView) -> bool {
+    job.queue_id.is_some() && !job.started && !job.paid
+}
+
+/// What the waiting build heads of `me`'s producers among `tried` lack (Armada II family), each lack once with the first
+/// producer that has it, in the order of the producers: the first lack of a try
+/// ([`sta_sim::production::afford::build_shortfall`]: dilithium, officers, crew, latinum, metal, biomatter; read from the
+/// executable and the Fleet Operations hooks, static). Armada I: its start test was not read; Native is silent.
 pub fn waiting_shortfalls(
     db: &sta_content::ContentDb,
     view: &sta_sim::WorldView,
     production: &[sta_sim::production::view::ProductionView],
     me: PlayerId,
+    tried: &[EntityId],
 ) -> Vec<(EntityId, Shortfall)> {
     let mut lacks: Vec<(EntityId, Shortfall)> = Vec::new();
     if !super::rules::computer_names_refusals(db.profile()) {
         return lacks;
     }
-    for p in production.iter().filter(|p| view.unit(p.builder).is_some_and(|u| u.owner == me)) {
-        if let Some(job) = p.jobs.first().filter(|job| job.queue_id.is_some() && !job.started && !job.paid)
+    for p in production.iter().filter(|p| tried.contains(&p.builder) && view.unit(p.builder).is_some_and(|u| u.owner == me)) {
+        if let Some(job) = p.jobs.first().filter(|job| waits(job))
             && let Some(lack) = sta_sim::production::afford::build_shortfall(db, view, me, job.def)
             && lacks.iter().all(|&(_, known)| known != lack)
         {
@@ -1120,17 +1159,15 @@ fn run_voices(
     if refused.read().any(|r| r.0 == OrderKind::Transport) && super::rules::computer_names_refusals(profile) && known(UNABLE_TO_TRANSPORT) {
         out.write(PlaySound { name: UNABLE_TO_TRANSPORT.to_owned(), at: None, bus: Bus::Voice, source: None, impact: None, race: None });
     }
-    // A start the team could not pay, and each of the player's build heads that still cannot start ([`waiting_shortfalls`],
-    // once per tick): the line of the first lack ([`refusal_line`]) or, for officers, the team race's
+    // A start the team could not pay, and each of the player's build heads that was tried in vain ([`BuildTries`],
+    // [`waiting_shortfalls`]): the line of the first lack ([`refusal_line`]) or, for officers, the team race's
     // `insufficientOfficersEvent` (absent or unknown: silent; the local player's own only, whose race is known here).
     if profile.is_armada2() {
         let officers = st.race.as_deref().and_then(|race| db.race_officer_event(race)).filter(|n| known(n));
         let alternative = st.race.as_deref().is_some_and(|race| db.race_alternative_biomatter(race));
         let mut lacks: Vec<(EntityId, Shortfall)> = refusals;
-        if st.heads_tick != Some(view.tick) {
-            st.heads_tick = Some(view.tick);
-            lacks.extend(waiting_shortfalls(db, view, link.production(), me));
-        }
+        let tried = st.tries.since(view.tick, link.production());
+        lacks.extend(waiting_shortfalls(db, view, link.production(), me, &tried));
         for (by, shortage) in lacks {
             let own = owned(by);
             let line = if shortage == Shortfall::Officers { officers.filter(|_| own) } else { refusal_line(shortage, alternative) };
@@ -1576,7 +1613,7 @@ mod tests {
                 research: None,
                 officer_upgrades: None,
             };
-            let waits = |v: &sta_sim::WorldView, p: &[ProductionView]| waiting_shortfalls(&db, v, p, PlayerId(0));
+            let waits = |v: &sta_sim::WorldView, p: &[ProductionView]| waiting_shortfalls(&db, v, p, PlayerId(0), &[EntityId(7), EntityId(8)]);
             // Each stage gives the team what the one before lacked.
             for (resources, officers, crew, lack) in [
                 ([99, 0, 0, 0], [3, 7], 0, Some(Shortfall::Resource(0))),
@@ -1611,6 +1648,43 @@ mod tests {
                 assert!(waits(&poor(owner), &[head(7, started, paid)]).is_empty(), "{profile:?}: owner {owner}, started {started}, paid {paid}");
             }
         }
+    }
+
+    /// A yard whose head cannot be paid is heard once per try: when it comes to the head, and on each new order. It
+    /// waits in silence, also once the head could be paid.
+    #[test]
+    fn a_waiting_head_is_tried_once_per_order_and_per_finished_build() {
+        use sta_sim::command::BuildQueueId;
+        use sta_sim::production::view::{ProductionJobView, ProductionView};
+        let yard = |jobs: &[(u64, bool)]| {
+            vec![ProductionView {
+                builder: EntityId(7),
+                jobs: jobs.iter().map(|&(id, started)| ProductionJobView {
+                    queue_id: Some(BuildQueueId(id)), def: sta_sim::ContentKey::NONE, progress: sta_sim::Fixed::ZERO, paid: started, started,
+                }).collect(),
+                site: None,
+                portal: None,
+                research: None,
+                officer_upgrades: None,
+            }]
+        };
+        let mut tries = BuildTries::default();
+        let mut tick = 0;
+        let mut heard = |jobs: &[(u64, bool)], ticks: u64| {
+            (0..ticks).map(|_| { tick += 1; tries.since(tick, &yard(jobs)).len() }).sum::<usize>()
+        };
+        // A loaded match whose head waits already.
+        assert_eq!(heard(&[(1, false)], 1), 0);
+        assert_eq!(heard(&[], 1), 0);
+        // One order, waiting for a minute.
+        assert_eq!(heard(&[(2, false)], 60 * sta_sim::TICK_HZ as u64), 1);
+        // A second order, behind it.
+        assert_eq!(heard(&[(2, false), (3, false)], 100), 1);
+        // The waiting head is cancelled: the next one is not tried.
+        assert_eq!(heard(&[(3, false)], 100), 0);
+        // It is paid and built, with another behind it, which then waits.
+        assert_eq!(heard(&[(3, true), (4, false)], 100), 1, "the order that was given");
+        assert_eq!(heard(&[(4, false)], 100), 1);
     }
 
     #[test]

@@ -1430,6 +1430,15 @@ fn lay_out<'a>(shots: impl Iterator<Item = &'a StockShot>, flares: impl Iterator
     geo
 }
 
+/// The probes' streaks ([`super::probes`]), each in its sprite's own blend.
+fn lay_out_probes(geo: &mut BTreeMap<String, Geo>, probes: &[super::probes::Streak], sprites: &ShotSprites, eye: Vec3) {
+    for p in probes {
+        let Some(sprite) = sprites.get_lower(&p.sprite) else { continue };
+        geo.entry(blend_key(&p.sprite, sprite.blend)).or_default()
+            .ribbon(eye, p.head, p.tail, p.width, repeats(sprite, p.head.distance(p.tail)), Vec3::ONE);
+    }
+}
+
 /// Lay the frame's shots out in their sprites' meshes.
 #[allow(clippy::too_many_arguments)]
 fn draw_shots(
@@ -1440,6 +1449,7 @@ fn draw_shots(
     shots: Query<&StockShot>,
     flares: Query<&Flare>,
     poses: Query<(&PoseSprite, Has<OnlyWithPicture>)>,
+    probes: super::probes::ProbeStreaks,
     mut batches: ResMut<ShotBatches>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StockShotMaterial>>,
@@ -1451,6 +1461,7 @@ fn draw_shots(
     let t = clock.shot_seconds();
     let posed = |only: bool| poses.iter().filter(move |(_, o)| *o == only).map(|(p, _)| p);
     let mut geo = lay_out(shots.iter(), flares.iter(), posed(false), &sprites, eye, right, up);
+    lay_out_probes(&mut geo, &probes.now(), &sprites, eye);
     for (key, g) in lay_out(std::iter::empty(), std::iter::empty(), posed(true), &sprites, eye, right, up) {
         geo.insert(format!("{key}{ONLY_WITH_PICTURE}"), g);
     }

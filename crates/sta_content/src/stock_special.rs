@@ -167,6 +167,8 @@ pub enum StockSpecial {
         fraction: Fixed,
         radius: Fixed,
     },
+    /// A probe let go without a target; what it does is the weapon's [`crate::def::ProbeDef`].
+    Probe,
     RomulanSpy,
     Clairvoyance,
     ComputerOverride,
@@ -264,6 +266,7 @@ impl StockSpecial {
                 c.fixed("slow", fraction).fixed("detect_radius", radius);
                 "gravity_mine"
             }
+            Self::Probe => "probe",
             Self::RomulanSpy => "romulan_spy",
             Self::Clairvoyance => "clairvoyance",
             Self::ComputerOverride => "computer_override",
@@ -662,6 +665,10 @@ pub(crate) fn parse(
             ),
             radius: Fixed::from_f64(ord.num("detectRadius").unwrap_or(50.0).max(0.0)),
         },
+        // Every Armada II family engine has the probe ordnance, and its mine launcher releases any ordnance (read from
+        // the executables, static). Armada I was not read.
+        // profile-guard: allow, which games read the class pair belongs in this loader.
+        ("minelayer", Some("probetorpedo")) if profile.is_armada2() => StockSpecial::Probe,
         ("cannon", Some("romulanspy")) => {
             return Some((StockSpecial::RomulanSpy, ord.ticks("lifeSpan")));
         }

@@ -783,6 +783,9 @@ impl Sim {
                 }
                 enemies / own.max(Fixed::ONE) / Fixed::from_int(2)
             }
+            // A probe has no score of its own: the plain one of every ordnance, so one without damage is never let go
+            // by itself (read from the executable, static).
+            A2Effect::Stock(StockSpecial::Probe) if weapon.damage > Fixed::ZERO => return damage_per_energy(weapon),
             A2Effect::Stock(StockSpecial::GravityMine { .. }) if !armada_one => {
                 if enemy_power() <= allied_power() {
                     Fixed::from_f64(0.1)

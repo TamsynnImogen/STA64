@@ -268,3 +268,115 @@ fn a_probe_flies_on_when_its_target_is_gone() {
         assert!(!p.stopped && p.at.z > was.z, "it flies on: {:?} from {:?}", p.at, was);
     }
 }
+
+/// A ship of player 1 whose special releases a probe from one of two nodes, ahead of it and behind it; its ordnance's
+/// `orders` and the launcher's `keys`. It faces along x.
+fn releaser(profile: Profile, keys: &str, ordnance: &str) -> (Sim, Arc<ContentDb>, EntityId) {
+    let host = format!("classLabel = \"wingman\"\naiName = \"{}\"\nunitName = \"Host\"\nrangeScan = 10\nmaxHealth = 100\nmaxSpecialEnergy = 100\n\
+        weapon1 = \"launch\"\nweaponHardpoints1 = \"bow\" \"stern\"\n", sta_content::Controller::Craft.ai_name());
+    let launch = format!("classLabel = \"minelayer\"\nwpnName = \"Probe\"\nspecial = 1\nneedTarget = 0\ntargetLocation = 0\nordName = \"probe\"\nrange = 600\nshotDelay = 1\ninitialShotDelayModifier = 0\n{keys}");
+    let files = [
+        ("host", host),
+        ("other", "classLabel = \"wingman\"\nunitName = \"Other\"\nrangeScan = 10\nmaxHealth = 100\n".to_owned()),
+        ("launch", launch),
+        ("probe", format!("classLabel = \"probetorpedo\"\nrangeScan = 400\nlifeSpan = 20\nshotSpeed = 150\n{ordnance}")),
+    ];
+    let (loaded, _) = sta_content::odf::load_with(profile, &sta_content::Overrides::default(), &["host", "other", "launch"].map(String::from), &mut |file, layer| {
+        let name = file.trim_end_matches(".odf");
+        files.iter().find(|(stem, _)| layer == 0 && stem.eq_ignore_ascii_case(name)).map(|(_, text)| text.clone())
+    })
+    .unwrap();
+    let mut b = ContentDb::builder().profile(profile).features(profile.features());
+    for w in loaded.weapons().cloned() {
+        b = b.weapon(w);
+    }
+    for mut u in loaded.units().cloned() {
+        if Some(u.key) == loaded.key("host") {
+            let node = |z| Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::from_int(z) };
+            u.hit_hardpoints.resolved = true;
+            u.hit_hardpoints.origins = vec![(0, vec![node(40), node(-20)])];
+        }
+        b = b.unit(u);
+    }
+    let db = Arc::new(b.build().unwrap());
+    let seat = |id, team| PlayerSetup { id: PlayerId(id), team: TeamId(team), race: "st".into(), control: Control::Idle };
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 3, map: Arc::new(sta_content::MapDef::empty()), content: Arc::clone(&db),
+        players: vec![seat(1, 1), seat(2, 2)], options: GameOptions::default(),
+    });
+    let host = sim.spawn_def(db.key("host").unwrap(), PlayerId(1), at(1000), (Fixed::ONE, Fixed::ZERO)).unwrap();
+    (sim, db, host)
+}
+
+fn press(sim: &mut Sim, ship: EntityId) -> Vec<crate::SimEvent> {
+    use crate::command::{Command, CommandKind, Order, Target};
+    sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Special { units: vec![ship], slot: 0, target: Target::None }) }]).events
+}
+
+/// Pressed, the special `minelayer` lets one probe go: from the node behind the ship, straight along the ship's front at
+/// `shotSpeed`, scanning for its owner's team until `lifeSpan` is over. The press is paid, heard and recharged.
+#[test]
+fn a_special_minelayer_lets_a_probe_go_at_the_press() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, db, host) = releaser(profile, "", "specialEnergyCost = 30\n");
+        let other = sim.spawn_def(db.key("other").unwrap(), PlayerId(2), at(2500), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        steps(&mut sim, 30);
+        assert!(sim.specials.probes().is_empty(), "{profile:?}: it waits for its order");
+        let energy = sim.specials.energy_of(host).unwrap();
+        let events = press(&mut sim, host);
+        let fired = |events: &[crate::SimEvent]| events.iter().filter(|e| matches!(e, crate::SimEvent::Fired { shooter, .. } if *shooter == host)).count();
+        assert_eq!(fired(&events), 1, "{profile:?}: {events:?}");
+        assert!(sim.specials.energy_of(host).unwrap() < energy - Fixed::from_int(29), "{profile:?}");
+        let [probe] = sim.specials.probes() else { panic!("{profile:?}: {:?}", sim.specials.probes()) };
+        assert_eq!((probe.owner, probe.target, probe.from), (PlayerId(1), EntityId::NONE, at(980)), "{profile:?}");
+        assert_eq!(fired(&press(&mut sim, host)), 0, "{profile:?}: recharging");
+        steps(&mut sim, 8 * sta_core::TICK_HZ as u64);
+        let row = sim.view().appearance.probes[0];
+        // 980 + 8 s at 150.
+        assert!((row.at.x - Fixed::from_int(2180)).abs() < Fixed::from_int(20) && row.at.z.abs() < Fixed::ONE, "{profile:?}: {row:?}");
+        assert!(sees(&sim, 1, other), "{profile:?}: in the probe's reach");
+        // The probe flies on after a save.
+        let saved = sim.snapshot();
+        let back = Sim::from_snapshot(&saved, Some(db.clone())).unwrap();
+        assert_eq!((back.specials.probes(), back.digest()), (sim.specials.probes(), sim.digest()), "{profile:?}");
+        steps(&mut sim, 12 * sta_core::TICK_HZ as u64 + 2);
+        assert!(sim.specials.probes().is_empty(), "{profile:?}: its life is over");
+        assert!(!sees(&sim, 1, other), "{profile:?}");
+    }
+}
+
+/// A custom fire arc has nothing to leave out of a press without a target.
+#[test]
+fn a_fire_arc_does_not_hold_a_probe_back() {
+    let (mut sim, db, host) = releaser(Profile::Fo4, "fireArcMode = \"cone\"\nfireArcYaw = 0\nfireArcPitch = 13\nfireArcAngle = 40\n", "");
+    let launch = db.weapon(db.key("launch").unwrap()).unwrap();
+    assert!(launch.custom_arc.is_some() && db.rules().custom_fire_arcs(), "the arc is read");
+    press(&mut sim, host);
+    assert_eq!(sim.specials.probes().len(), 1);
+}
+
+/// Without a node of its list on the model the launcher lets nothing go, and nothing is paid.
+#[test]
+fn a_probe_needs_a_node() {
+    let (sim, db, _) = releaser(Profile::Fo4, "", "specialEnergyCost = 30\n");
+    let host = db.key("host").unwrap();
+    let caster = sim.units.iter().next().unwrap();
+    let mut bare = db.unit(host).unwrap().clone();
+    bare.hit_hardpoints.origins.clear();
+    let weapon = db.weapon(db.key("launch").unwrap()).unwrap();
+    let start = super::nodes::start(&db, caster, &bare, 0, weapon, crate::command::Target::None, caster.pos);
+    assert_eq!(start, super::nodes::Start::Refused);
+}
+
+/// Every volley of an area launcher's probes is heard once, and its probes are drawn, those without a scanner too.
+#[test]
+fn an_area_launchers_probes_are_heard_and_drawn() {
+    let (mut sim, host, _) = world(Profile::Fo4, "rangeScan = 0\nlifeSpan = 5\nshotSpeed = 50\n");
+    let mut heard = 0;
+    for _ in 0..40 {
+        heard += sim.step(&[]).events.iter().filter(|e| matches!(e, crate::SimEvent::WeaponFireSound { shooter, .. } if *shooter == host)).count();
+    }
+    let view = sim.view();
+    assert!(heard > 0);
+    assert_eq!((view.appearance.probes.len(), view.appearance.probe_scans.len()), (heard, 0));
+}

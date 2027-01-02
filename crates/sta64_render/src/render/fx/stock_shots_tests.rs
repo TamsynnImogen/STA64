@@ -454,6 +454,20 @@ fn sparks_are_drawn_in_the_shots_batches() {
     }
 }
 
+/// A probe's streak is one ribbon in its sprite's batch, `Radius` wide; one without a known sprite has none.
+#[test]
+fn a_probe_is_laid_out_as_a_ribbon() {
+    let mut sprites = ShotSprites::default();
+    sprites.map.insert("flarespr".into(), ShotSprite::resolve(&table(), "flarespr", None).unwrap());
+    let probe = |sprite: &str| super::super::probes::Streak { sprite: sprite.into(), head: Vec3::X * 10.0, tail: Vec3::ZERO, width: 4.0 };
+    let mut geo = BTreeMap::new();
+    lay_out_probes(&mut geo, &[probe("flarespr"), probe("unknown")], &sprites, Vec3::Z * 100.0);
+    assert_eq!(geo.len(), 1);
+    let corners = &geo.values().next().unwrap().pos;
+    assert_eq!(corners.len(), 4);
+    assert!(corners.iter().all(|c| (c[1].abs() - 2.0).abs() < 1e-3 && (c[0] == 0.0 || c[0] == 10.0)), "{corners:?}");
+}
+
 #[test]
 fn the_shader_preserves_stock_colour_and_alpha_in_ldr() {
     let src = include_str!("stock_shots.wesl");

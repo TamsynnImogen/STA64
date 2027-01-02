@@ -14,6 +14,7 @@ pub mod impacts;
 pub mod mining_beam;
 pub mod override_visual;
 pub mod persistent_shields;
+mod probes;
 pub mod quad;
 pub mod recipe;
 pub mod repair_sparks;

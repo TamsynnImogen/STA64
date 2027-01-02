@@ -298,10 +298,11 @@ separates. A name the event table does not have says nothing.
 ### Officer shortage
 
 In Armada II and Fleet Operations a race ODF's `insufficientOfficersEvent`
-names the line your producers say while a queued build waits because its
+names the line your producers say when a build cannot start because its
 `officerCost` does not fit your free officers. Dilithium is tested first: with
-too little dilithium the build waits for that instead. The line repeats while
-the build waits, as often as the event's `TriggerInterval` allows. Your own
+too little dilithium the build waits for that instead. The line is said once when
+the producer comes to that build, and once more for each build order you give it
+while it waits. Your own
 race's line is said, whichever race built the producer. Armada I does not read
 the key.
 

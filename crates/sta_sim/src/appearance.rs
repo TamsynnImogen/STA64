@@ -64,6 +64,21 @@ pub struct AppearanceView {
     /// ([`crate::specials::probe`]).
     #[serde(default)]
     pub probe_scans: Vec<ProbeScanRow>,
+    /// The live probe torpedoes to draw, in launch order, those without a scanner too.
+    #[serde(default)]
+    pub probes: Vec<ProbeRow>,
+}
+
+/// A live probe torpedo as it is drawn: a streak from where it is back towards where it started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProbeRow {
+    pub owner: PlayerId,
+    /// The launcher weapon, whose ordnance keys give the looks.
+    pub weapon: sta_core::ContentKey,
+    pub at: sta_core::Vec3,
+    pub from: sta_core::Vec3,
+    /// What it flies in a tick; zero once it has stopped.
+    pub step: sta_core::Vec3,
 }
 
 /// A live probe torpedo's scanner: its owner, where it is and how far it sees.
@@ -223,6 +238,7 @@ impl Sim {
             }).collect(),
             probe_scans: self.specials.probe_eyes(self.content.as_deref()).into_iter()
                 .map(|eye| ProbeScanRow { owner: eye.owner, at: eye.pos, range: eye.range }).collect(),
+            probes: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.drawn_probes(db)),
             landing_scales: self.colonies.landing_scales(),
             colony_pods: self.content.as_deref().map_or_else(Vec::new, |db| self.colonies.pod_rows(db, &self.units)),
             script_scales: self.script_draw.scale_rows(),

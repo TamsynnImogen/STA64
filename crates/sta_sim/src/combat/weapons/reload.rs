@@ -35,7 +35,7 @@ fn initial_reload(w: &sta_content::WeaponDef, rng: &mut Rng) -> u64 {
 /// Whether a weapon keeps a shot timer from the moment it is made.
 fn keeps_shot_timer(db: &ContentDb, w: &sta_content::WeaponDef) -> bool {
     // A probe launcher keeps its shot timer whatever the timing switch says: it fires only on it.
-    w.kind != WeaponKind::PointDefence && (db.weapon_features(w).weapon_shot_timing || w.probe.is_some())
+    w.kind != WeaponKind::PointDefence && (db.weapon_features(w).weapon_shot_timing || probes::fires_by_itself(w))
 }
 
 /// Ticks a weapon made now waits before its first shot.

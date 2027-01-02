@@ -10,6 +10,11 @@
 //! from launch runs out; without one it lasts for ever. It does no damage, never collides and nothing
 //! can target it. In Roots its scanner also sees cloaked craft when the ordnance sets `detectCloak`.
 //!
+//! A special weapon of class `minelayer` whose ordnance is a probe releases one at the press, with no target: it
+//! leaves the launcher's node nearest a point just behind the ship, flies straight on along the ship's front and is
+//! given no point either, which leaves the map's origin as the point it stops at. INTERIM: the original takes the
+//! node's own direction; STA64 has the nodes' places only, and takes the ship's.
+//!
 //! The live probes are sim state: hashed, and saved as a record of their own.
 
 use serde::{Deserialize, Serialize};
@@ -17,7 +22,7 @@ use sta_content::ContentDb;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
 use crate::combat::ordnance_motion::{difference, direction, length};
-use crate::world::{Entities, Fnv};
+use crate::world::{Entities, Entity, Fnv};
 
 /// One probe in the world.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +32,8 @@ pub(crate) struct Probe {
     /// The launcher weapon, whose [`sta_content::ProbeDef`] and `shotSpeed` the probe follows.
     pub(crate) weapon: ContentKey,
     pub(crate) at: Vec3,
+    /// Where it was launched: its drawing trails back towards it.
+    pub(crate) from: Vec3,
     /// The point it was fired at, where it stops.
     pub(crate) goal: Vec3,
     /// The craft it turns toward; [`EntityId::NONE`] for a point.
@@ -49,6 +56,11 @@ pub(crate) struct Eye {
     pub(crate) sees_cloaked: bool,
 }
 
+/// How far a probe of `weapon` flies in a tick.
+fn step(db: &ContentDb, weapon: ContentKey) -> Fixed {
+    db.weapon(weapon).map_or(Fixed::ZERO, |w| w.shot_speed) / Fixed::from_int(TICK_HZ as i32)
+}
+
 impl super::Specials {
     /// The live probes, in launch order.
     #[cfg(test)]
@@ -65,7 +77,27 @@ impl super::Specials {
         let towards = difference(goal, at);
         let distance = length(towards);
         let heading = if distance > Fixed::ZERO { direction(towards, distance) } else { Vec3::default() };
-        self.probes.push(Probe { owner, weapon, at, goal, target, heading, stopped: false, expires });
+        self.probes.push(Probe { owner, weapon, at, from: at, goal, target, heading, stopped: false, expires });
+    }
+
+    /// A probe of `caster` let go by its special `weapon` from `at`, with no target (see the module notes).
+    pub(crate) fn release_probe(&mut self, db: &ContentDb, now: Tick, caster: &Entity, weapon: ContentKey, at: Vec3) {
+        let ahead = crate::combat::fire_node::on_unit(caster, Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::ONE });
+        self.launch_probe(db, now, caster.owner, weapon, at, Vec3::ZERO, EntityId::NONE);
+        if let Some(probe) = self.probes.last_mut() {
+            probe.heading = difference(ahead, caster.pos);
+        }
+    }
+
+    /// The live probes as the client draws them, in launch order.
+    pub(crate) fn drawn_probes(&self, db: &ContentDb) -> Vec<crate::appearance::ProbeRow> {
+        self.probes.iter().map(|p| {
+            let step = if p.stopped { Fixed::ZERO } else { step(db, p.weapon) };
+            crate::appearance::ProbeRow {
+                owner: p.owner, weapon: p.weapon, at: p.at, from: p.from,
+                step: Vec3 { x: p.heading.x * step, y: p.heading.y * step, z: p.heading.z * step },
+            }
+        }).collect()
     }
 
     /// One tick of the probes: the expired ones go, the others fly on.
@@ -77,7 +109,7 @@ impl super::Specials {
             if p.stopped {
                 return true;
             }
-            let step = db.weapon(p.weapon).map_or(Fixed::ZERO, |w| w.shot_speed) / Fixed::from_int(TICK_HZ as i32);
+            let step = step(db, p.weapon);
             // It steers toward its target while that lives, else flies on as it was heading; then it moves, and
             // stops on its point once less than a step from it.
             if let Some(t) = units.get(p.target).filter(|t| t.hull[0] > Fixed::ZERO) {
@@ -112,12 +144,12 @@ impl super::Specials {
         if self.probes.is_empty() {
             return;
         }
-        h.str("probes-v1");
+        h.str("probes-v2");
         h.u64(self.probes.len() as u64);
         for p in &self.probes {
             h.u64(p.owner.0 as u64);
             h.u64(p.weapon.0 as u64);
-            for v in [p.at.x, p.at.y, p.at.z, p.goal.x, p.goal.y, p.goal.z] {
+            for v in [p.at.x, p.at.y, p.at.z, p.from.x, p.from.y, p.from.z, p.goal.x, p.goal.y, p.goal.z] {
                 h.fixed(v);
             }
             h.u64(p.target.0 as u64);
