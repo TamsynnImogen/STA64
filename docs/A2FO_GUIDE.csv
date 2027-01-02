@@ -81,7 +81,7 @@ ID,Feature,Issue,PDF pages,Topic,Behaviour and boundaries,Status,Evidence since 
 80,Framed and full screen,#2231,496–497,Display,Check framed and full screen playback and aspect ratio. Directory reference only.,Superseded by an equivalent native implementation,
 81,Monitor placement,#2231,496–497,Display devices,Use the saved Win32 device on first launch. STA64 owns its subsequently confirmed preference.,Implemented but requires manual verification,Native display management and A2FORenderer.ini import. Linux surface acknowledgement and virtual hotplug tested. Verify migration and unplug on physical Windows.
 82,MP4 overrides and Bink fallback,#2297,497,Video dispatch,"Validate replacement resolution, fallback and synchronized audio against supported streams. Codec details require source checks.",Implemented but requires manual verification,
-83,WebM and Matroska,#2297,497,Video dispatch,WebM and MKV named in directory. Test both video and audio. File extension alone is insufficient.,Missing,
+83,WebM and Matroska,#2297,497,Video dispatch,WebM and MKV named in directory. Test both video and audio. File extension alone is insufficient.,Implemented but requires manual verification,sta_media/tests/matroska.rs exercises VP9 with Opus and Vorbis plus seek and laced audio padding. Compare installed original-host and Windows playback.
 84,Legacy crash mailer,#2276,—,Source only,Host-specific crash relay outside native gameplay.,Not applicable to STA64,
 85,Legacy radar capture,#2276,496,Radar diagnostics,Legacy observation mechanism only.,Not applicable to STA64,
 86,Original routine probes,#2276,—,Source only,Reference executable diagnostics outside gameplay.,Not applicable to STA64,

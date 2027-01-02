@@ -28,3 +28,16 @@ ffprobe / ffmpeg ground truth recorded in `tests/mp4.rs`: 75 frames and
 encoder delay is removed) for the first clip. The decoded video of the first
 clip is byte-identical to `ffmpeg -pix_fmt yuv420p` output and its audio
 differs from ffmpeg's by at most 1.5e-5.
+
+The three 32×32 VP9 clips contain nine solid-blue frames and a synthetic
+440 Hz tone. Generate the WebM versions with `codec=libopus` and
+`codec=libvorbis`, then remux the Opus file for the Matroska test.
+
+```sh
+ffmpeg -f lavfi -i color=c=blue:s=32x32:r=25 -f lavfi -i sine=frequency=440:sample_rate=22050 -t 0.35 -c:v libvpx-vp9 -threads 1 -pix_fmt yuv420p -c:a "$codec" "vp9_${codec#lib}.webm"
+ffmpeg -i vp9_opus.webm -c copy vp9_opus.mkv
+```
+
+`laced_opus.webm` is a hand-built mono Opus track with zero pre-skip. Its one
+fixed-laced BlockGroup contains three equal 20 ms silence packets (`f8 ff fe`)
+and a signed DiscardPadding of 10,000,000 ns. Expected output is 2,400 samples.

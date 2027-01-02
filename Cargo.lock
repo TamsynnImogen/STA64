@@ -5369,6 +5369,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxideav-mkv"
+version = "0.0.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f2129bb035c2f4f848265f998846338c953b5fec2fd2e0cb56c05070e8f0fee3"
+dependencies = [
+ "oxideav-core",
+]
+
+[[package]]
 name = "oxideav-mp4"
 version = "0.0.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5377,6 +5386,43 @@ dependencies = [
  "aes",
  "cbc",
  "ctr",
+ "oxideav-core",
+]
+
+[[package]]
+name = "oxideav-ogg"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b2f64e5e8b7ca99ce6e7ad4cab064cd554d1c4c1161eea015cbcb12b9c5ced0d"
+dependencies = [
+ "oxideav-core",
+]
+
+[[package]]
+name = "oxideav-opus"
+version = "0.0.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "94d22f931300cce42bdd7397e4dd46906cc88a7d844e6f4166f08bb9a56c013b"
+dependencies = [
+ "oxideav-core",
+]
+
+[[package]]
+name = "oxideav-vorbis"
+version = "0.0.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08878d1ec255f403363cad0a42273cbea90c01b817d49e45ad8ec13416b9e913"
+dependencies = [
+ "oxideav-core",
+ "oxideav-ogg",
+]
+
+[[package]]
+name = "oxideav-vp9"
+version = "0.0.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8393dcba264eff599aab26a41d1a296eeeed556f0b34d06df52b0d1889fa7732"
+dependencies = [
  "oxideav-core",
 ]
 
@@ -6544,7 +6590,11 @@ dependencies = [
  "oxideav-aac",
  "oxideav-core",
  "oxideav-h264",
+ "oxideav-mkv",
  "oxideav-mp4",
+ "oxideav-opus",
+ "oxideav-vorbis",
+ "oxideav-vp9",
  "sha2",
  "sta_vfs",
  "thiserror 2.0.21",

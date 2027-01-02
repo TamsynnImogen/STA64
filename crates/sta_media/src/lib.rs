@@ -1,4 +1,4 @@
-//! Movie decoding for STA64: Bink 1 (`.bik`) and MP4 (`.mp4`).
+//! Movie decoding for STA64: Bink 1, MP4, WebM and Matroska.
 //!
 //! This crate turns movie bytes into video frames (planar Y'CbCr or RGBA)
 //! and interleaved `f32` PCM, with timestamps, seeking and end-of-stream. It
@@ -28,6 +28,10 @@ use std::time::Duration;
 
 #[cfg(feature = "bink")]
 pub mod bink;
+#[cfg(any(feature = "mp4", feature = "matroska"))]
+mod decode;
+#[cfg(feature = "matroska")]
+mod matroska;
 #[cfg(feature = "mp4")]
 pub mod mp4;
 
@@ -40,7 +44,7 @@ pub enum MediaError {
     #[error("i/o: {0}")]
     Io(#[from] std::io::Error),
     /// The first bytes are not a container this crate reads.
-    #[error("not a Bink or MP4 movie")]
+    #[error("unrecognised movie container")]
     UnknownFormat,
     /// A recognised container using a codec, revision or feature this build
     /// does not decode (named in the message).
@@ -61,10 +65,15 @@ pub enum Container {
     Bink,
     /// ISO base media file (`.mp4`, `.mov`, `.m4v`).
     Mp4,
+    /// WebM or Matroska (EBML).
+    Matroska,
 }
 
 /// Recognise a container from the first bytes of a file (16 are enough).
 pub fn sniff(head: &[u8]) -> Option<Container> {
+    if head.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+        return Some(Container::Matroska);
+    }
     if head.len() >= 4 && &head[..3] == b"BIK" {
         return Some(Container::Bink);
     }
@@ -274,6 +283,11 @@ pub fn yuv420_to_rgba(
     a: Option<&Plane>,
     color: ColorSpec,
 ) -> Vec<u8> {
+    planar_to_rgba(y, u, v, a, color, (2, 2))
+}
+
+fn planar_to_rgba(y: &Plane, u: &Plane, v: &Plane, a: Option<&Plane>, color: ColorSpec, sampling: (usize, usize)) -> Vec<u8> {
+    let (sx, sy) = sampling;
     // Coefficients for R = Y' + cr_r*Cr, G = Y' - cb_g*Cb - cr_g*Cr, B = Y' + cb_b*Cb
     // (Kr, Kb from the matrix), scaled for the range.
     let (kr, kb) = match color.matrix {
@@ -298,14 +312,14 @@ pub fn yuv420_to_rgba(
     let mut out = vec![0u8; w * h * 4];
     for row in 0..h {
         let yr = y.row(row as u32);
-        let ur = u.row((row / 2) as u32);
-        let vr = v.row((row / 2) as u32);
+        let ur = u.row((row / sy) as u32);
+        let vr = v.row((row / sy) as u32);
         let ar = a.map(|a| a.row(row as u32));
         let o = &mut out[row * w * 4..(row + 1) * w * 4];
         for col in 0..w {
             let yy = (yr[col] as i32 - y_off) * ys;
-            let cb = ur[col / 2] as i32 - 128;
-            let cr = vr[col / 2] as i32 - 128;
+            let cb = ur[col / sx] as i32 - 128;
+            let cr = vr[col / sx] as i32 - 128;
             let px = &mut o[col * 4..col * 4 + 4];
             px[0] = clamp(yy + cr_r * cr);
             px[1] = clamp(yy - cb_g * cb - cr_g * cr);
@@ -425,6 +439,8 @@ impl Movie {
                 Some(Container::Bink) => Ok(Box::new(bink::BinkSource::open(reader)?)),
                 #[cfg(feature = "mp4")]
                 Some(Container::Mp4) => Ok(Box::new(mp4::Mp4Source::open(reader)?)),
+                #[cfg(feature = "matroska")]
+                Some(Container::Matroska) => Ok(Box::new(matroska::Source::open(reader)?)),
                 #[allow(unreachable_patterns)]
                 Some(c) => Err(MediaError::Unsupported(format!("{c:?} support not built"))),
                 None => Err(MediaError::UnknownFormat),
