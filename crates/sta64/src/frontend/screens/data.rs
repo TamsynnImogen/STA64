@@ -102,6 +102,9 @@ pub struct ModEntry {
     pub standalone: bool,
     pub asset_version: Option<u32>,
     pub website: Option<String>,
+    /// The picture and the icon its `info.ini` names, where the files are there.
+    pub screenshot: Option<std::path::PathBuf>,
+    pub icon: Option<std::path::PathBuf>,
     pub blocked: Option<String>,
 }
 
@@ -119,6 +122,8 @@ impl From<&sta_vfs::mods::ModInfo> for ModEntry {
             website: m.website.as_ref().map(|url| {
                 if url.contains(':') { url.clone() } else { format!("https://{url}") }
             }),
+            screenshot: m.screenshot.as_deref().and_then(|name| super::mod_pictures::mod_file(&m.path, name)),
+            icon: m.icon.as_deref().and_then(|name| super::mod_pictures::mod_file(&m.path, name)),
             blocked: None,
         }
     }
@@ -309,6 +314,8 @@ impl ScreenData {
             standalone: parent.is_none(),
             asset_version: Some(50000),
             website: None,
+            screenshot: None,
+            icon: None,
             blocked: None,
         };
         ScreenData {

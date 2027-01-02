@@ -693,6 +693,6 @@ fn a_beam_is_at_work_only_within_its_range() {
         assert!(!rejected(&w.order(vec![rship], ship)));
         assert_eq!(w.sim.repairs().beam_of(rship), Some(ship));
         let db = w.sim.content.clone().unwrap();
-        assert_eq!(w.sim.beamed(&db).collect::<Vec<_>>(), if works { vec![ship] } else { vec![] }, "{gap}");
+        assert_eq!(w.sim.beamed(&db).map(|(t, _)| t).collect::<Vec<_>>(), if works { vec![ship] } else { vec![] }, "{gap}");
     }
 }

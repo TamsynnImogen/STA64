@@ -134,6 +134,20 @@ impl Sim {
             .collect()
     }
 
+    /// How far a yard's or a repair ship's repair advances a served craft's systems per second of game time: 100 at a
+    /// yard, 100 times `repairRate` for each beam at work, summed; ascending id. The original hands this step to the
+    /// system's repair routine, so the repair sparks' timer runs by it too (read from the executables, static).
+    /// Derived: not saved or digested.
+    pub(crate) fn service_pace_rows(&self) -> Vec<(EntityId, Fixed)> {
+        let Some(db) = self.content.as_deref() else { return Vec::new() };
+        let mut pace = std::collections::BTreeMap::<EntityId, Fixed>::new();
+        for (id, scale) in self.service_scales(db) {
+            let total = pace.entry(id).or_insert(Fixed::ZERO);
+            *total = *total + Fixed::from_int(100) * scale;
+        }
+        pace.into_iter().collect()
+    }
+
     /// The craft a repair may have work on, ascending: those with a damage row, and those whose maximum a script
     /// wrote, which may have points to gain with nothing damaged.
     fn craft_with_systems_to_mend(&self) -> Vec<EntityId> {

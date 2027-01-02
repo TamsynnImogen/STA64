@@ -123,6 +123,10 @@ pub struct AttrsView {
     /// just now. Derived each tick (`Sim::under_way`); not saved.
     #[serde(default)]
     pub under_way: Vec<EntityId>,
+    /// The craft a yard or a repair ship's beam repairs now, with how far that repair advances their systems per
+    /// second of game time ([`Sim::service_pace_rows`](crate::Sim)), ascending id. Derived each tick; not saved.
+    #[serde(default)]
+    pub service_pace: Vec<(EntityId, Fixed)>,
 }
 
 /// One craft's row in [`AttrsView::order_rows`].
@@ -232,6 +236,7 @@ impl Attrs {
             held_systems: Vec::new(),
             mending_systems: Vec::new(),
             priority_repairs: Vec::new(),
+            service_pace: Vec::new(),
         }
     }
 

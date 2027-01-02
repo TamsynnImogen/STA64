@@ -236,13 +236,13 @@ impl Sim {
     }
 
     /// What the repair ships' beams are at work on now.
-    pub(super) fn beamed(&self, db: &ContentDb) -> impl Iterator<Item = EntityId> {
+    pub(super) fn beamed(&self, db: &ContentDb) -> impl Iterator<Item = (EntityId, Fixed)> {
         self.repairs.beams.iter().filter_map(move |&(ship, target, _)| {
             let (rate, range) = self.repair_ship(db, ship)?;
             let (s, t) = (self.units.get(ship)?, self.units.get(target)?);
             let works = rate > Fixed::ZERO && self.beam_target_ok(db, ship, target) && !self.specials.update_skipped(db.profile(), ship, self.clock);
             let (gap, at_edge) = beam_gap(db, s, t, range);
-            (works && (gap < range || at_edge)).then_some(target)
+            (works && (gap < range || at_edge)).then_some((target, rate))
         })
     }
 

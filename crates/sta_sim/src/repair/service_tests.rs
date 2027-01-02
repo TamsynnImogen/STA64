@@ -1023,4 +1023,6 @@ fn the_view_lists_the_systems_a_yard_mends() {
         }
     }
     assert_eq!(shown(&w), [(ship, 1)], "at the berth");
+    // The yard's step, which also runs the repair sparks' timer.
+    assert_eq!(w.sim.view().attrs.service_pace, [(ship, Fixed::from_int(100))]);
 }

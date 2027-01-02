@@ -185,3 +185,13 @@ fn the_timer_stops_while_nobody_mends_the_system_and_resumes_where_it_stopped() 
     let first = s.run(HZ / 5);
     assert_eq!(first.len(), 1, "the remainder of the period carried over");
 }
+
+#[test]
+fn a_served_craft_sparks_at_the_yards_pace() {
+    // The shields' period is one second: on game time two or three sparks in three seconds, at a yard one a tick.
+    let mut s = scene(true, SHIELDS);
+    s.view.attrs.service_pace = vec![(EntityId(1), Fixed::from_int(100))];
+    s.mending(SHIELDS);
+    let n = s.run(3 * HZ).len() as u32;
+    assert!((3 * HZ - 1..=3 * HZ).contains(&n), "{n}");
+}
