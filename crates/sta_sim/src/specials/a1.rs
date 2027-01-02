@@ -937,6 +937,22 @@ impl Sim {
         reach: Reach,
         asks_research: bool,
     ) -> Option<bool> {
+        let unit = self.units.get(id)?;
+        let def = db.unit(unit.def)?;
+        let (_, weapon, _) = special(db, def, slot, self.specials.assimilated(id))?;
+        self.with_infestation(db, id, target, weapon.key, |sim| sim.use_a1_special_native(db, player, id, slot, target, reach, asks_research))
+    }
+
+    fn use_a1_special_native(
+        &mut self,
+        db: &ContentDb,
+        player: PlayerId,
+        id: EntityId,
+        slot: u8,
+        target: Target,
+        reach: Reach,
+        asks_research: bool,
+    ) -> Option<bool> {
         let u = self.units.get(id)?;
         let def = db.unit(u.def)?;
         let (mount, w, data) = special(db, def, slot, self.specials.assimilated(id))?;

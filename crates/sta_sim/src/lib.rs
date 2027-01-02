@@ -121,6 +121,7 @@ mod replacement;
 mod ship_log;
 mod warp_in;
 mod ranks;
+mod infestation;
 mod fleet_ops4;
 pub mod attrs;
 pub mod team_pool;
@@ -329,6 +330,7 @@ pub struct Sim {
     /// Replacement results warping in from off the map (`warpIn`); in the digest once any exists.
     warp_ins: warp_in::WarpIns,
     ranks: ranks::RankProgress,
+    infestations: infestation::Infestations,
     fleet_ops4: fleet_ops4::State,
     /// Move orders that make no progress (stuck detector): in snapshots, not in the digest.
     watchdog: watchdog::Watchdog,
@@ -487,6 +489,7 @@ impl Sim {
             replacements: Default::default(),
             warp_ins: Default::default(),
             ranks: Default::default(),
+            infestations: Default::default(),
             fleet_ops4: Default::default(),
             watchdog: Default::default(),
             nav: Default::default(),
@@ -1358,6 +1361,7 @@ impl Sim {
                 impact_rules.extend(blast_hits.into_iter().map(|(index, law, credit, at)| (index, combat::damage::ImpactRule::Blast(law, credit, at))));
                 impact_rules.sort_by_key(|row| row.0);
             }
+            self.step_infestations(&db, &mut impact_rules);
             self.reflect_special_hits(&db, from, &impact_rules);
             self.record_engagement(from);
             self.record_enemy_hits(from);
@@ -1872,6 +1876,7 @@ impl Sim {
             self.warp_ins.hash_into(&mut h);
         }
         self.ranks.hash_into(&mut h);
+        self.infestations.hash_into(&mut h);
         self.fleet_ops4.hash_into(&mut h);
         self.black_hole_drift.hash_into(&mut h);
         if !self.subsystems.is_empty() {

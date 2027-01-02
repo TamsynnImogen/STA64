@@ -6,7 +6,7 @@ kind = "float"
 purpose = "Radius spreading multiple larvae around the victim (default 20)"
 
 [support]
-status = "no"
-note = "No target game's engine or hooks contain this key name (static string check across the five games' binaries); it has no effect in any of them."
+status = "yes"
+note = "World-unit radius of the spawn ring for multiple craft. The default is 20."
 ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -6,7 +6,7 @@ kind = "int"
 purpose = "Number of larvae released (0..64, default 1)"
 
 [support]
-status = "no"
-note = "No target game's engine or hooks contain this key name (static string check across the five games' binaries); it has no effect in any of them."
+status = "yes"
+note = "Number of craft to release, clamped to 0 through 64. The default is one."
 ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

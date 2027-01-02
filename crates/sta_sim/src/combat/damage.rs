@@ -282,6 +282,8 @@ fn regenerate_hull(u: &mut Entity, db: &ContentDb, switches: &crate::switches::S
 
 #[derive(Clone, Copy)]
 pub(crate) enum ImpactRule {
+    /// Internal hatch damage has no weapon channels, hit location or subsystem.
+    Infestation { bypass: bool },
     Variance(Fixed),
     A1Beam(super::casualty::A1Location),
     /// An Armada II family shot's hit location, rolled when it was made, with its variance
@@ -299,7 +301,7 @@ impl ImpactRule {
     pub(super) fn variance_multiplier(self) -> Fixed {
         match self {
             Self::Variance(multiplier) | Self::Aimed(multiplier, _) => multiplier,
-            Self::A1Beam(_) | Self::Blast(..) => Fixed::ONE,
+            Self::A1Beam(_) | Self::Blast(..) | Self::Infestation { .. } => Fixed::ONE,
         }
     }
 
@@ -454,7 +456,7 @@ pub(crate) fn apply(
             let channels = weapon_def.zip(def).and_then(|(weapon, target)| {
                 DamageChannels::resolve(weapon, target, t.shields.now[pool] > Fixed::ZERO)
             });
-            let bypass = (!t.shields.armour && specials.shields_held(target, tick)) || weapon_def
+            let bypass = matches!(rule, Some(ImpactRule::Infestation { bypass: true })) || (!t.shields.armour && specials.shields_held(target, tick)) || weapon_def
                 .and_then(|w| w.uni_ordnance.as_deref()).is_some_and(|rule| rule.hull_only());
             let floor = hull_floor(t, CannotDieRules::of(db.profile()));
             let multiplier = rule.map_or(Fixed::ONE, ImpactRule::variance_multiplier);

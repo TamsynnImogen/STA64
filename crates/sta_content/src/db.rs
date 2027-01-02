@@ -2,6 +2,7 @@
 
 mod sim_fields;
 mod variants;
+pub mod infestation;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -76,6 +77,7 @@ pub struct ContentDb {
     a1_officer_policy: bool,
     xp_denied: Arc<[String]>,
     owner_variants: Arc<variants::OwnerVariants>,
+    infestations: Arc<BTreeMap<ContentKey, infestation::Rule>>,
     /// The officer text keys the race ODFs author, by race key (presentation only: never in the digest).
     race_officer_text: Arc<[(String, crate::RaceOfficerText)]>,
     race_log_labels: Arc<[(String, crate::RaceLogLabels)]>,
@@ -471,6 +473,7 @@ impl ContentDb {
     /// (a lobby choice, a test).
     pub fn load_as(vfs: &sta_vfs::Vfs, profile: Profile, index: &OdfIndex) -> Result<(ContentDb, Vec<Warning>)> {
         let (mut db, mut warnings) = crate::odf::load(vfs, profile, index)?;
+        db.load_infestations(vfs);
         let extension_damage = profile.is_armada2() && crate::profile::a2fo_module_selected(vfs, "A2FOWeaponDamageControls");
         let intercept_timer = profile.is_armada2() && crate::profile::a2fo_module_selected(vfs, "A2FOPointDefenseCycles");
         for (_, def) in &mut db.defs {
@@ -1639,6 +1642,7 @@ impl ContentBuilder {
             a1_play: self.a1_play.filter(|_| self.profile == Profile::Sta1Classic), a1_officer_policy: false, explosions: Arc::default(), sim_explosions: Arc::default(), packs: Vec::new(),
             xp_denied: Arc::default(),
             owner_variants: Arc::default(),
+            infestations: Arc::default(),
             race_officer_text: Arc::default(),
             race_log_labels: Arc::default(),
             race_preload_units: Arc::default(),
@@ -1696,7 +1700,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     // `holds` is not digested on its own: it follows from the profile and the digested
     // `max_dilithium` and `max_<slot>` fields.
     let UnitDef {
-        key: _, odf: _, class: _, ammunition: _, rank: _, modules: _, fighter: _, clears_fog: _, display: _, yard_vanish: _, yard_research: _, original_class: _, next_rank_class: _, fleet_policy: _, overlay_model: _, mount_nodes: _, is_starbase: _, planet_role: _, planet_crew_gain: _, planet_crew_modifier: _,
+        key: _, odf: _, class: _, ammunition: _, rank: _, modules: _, fighter: _, clears_fog: _, display: _, yard_vanish: _, breeder_mother: _, yard_research: _, original_class: _, next_rank_class: _, fleet_policy: _, overlay_model: _, mount_nodes: _, is_starbase: _, planet_role: _, planet_crew_gain: _, planet_crew_modifier: _,
         a1_base_officers: _, a1_officer_upgrade_gain: _, trade_station: _, trade_cargo_capacity: _, ferengi_role: _, attack_modes_off: _, combat_orders_refused: _, controller: _, orders_refused: _,
         planet_colonizable: _, planet_civilian_population_modifier: _, planet_max_population: _, cleansing_weapon: _, weapon_for_ships: _, can_have_orbital_station: _, fleet_cap: _, required_allied_race: _, buildable_by_owner_race_only: _, orbit_time: _, a1_borg: _, a1_combat_dynamics: _, a1_attack_paths: _, station_mining: _, node_income: _, race: _,
         model: _, scale: _, movement: _, movement_control: _, hull: _, self_destruct_blast: _, wreckage: _, shields: _, shield_facings: _, shields_as_armour: _, initial_hull: _, initial_shields: _,
@@ -2334,6 +2338,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         // A fighter carries it in its own row above.
         if u.fighter.is_none() && !u.clears_fog { c.flag("clears_fog", false); }
         if u.yard_research { c.flag("yard_research", true); }
+        if u.breeder_mother { c.flag("breeder_mother", true); }
         if let Some(allowed) = u.fleet_policy.gift_allowed { c.flag("gift_allowed", allowed); }
         let policy = u.fleet_policy;
         for (key, enabled) in [
@@ -3073,7 +3078,10 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
         denied.list("races", db.gift_denied.iter().map(|(race, mask)| format!("{}:{mask}", quoted(race))));
         out.push(DigestEntry::new("race:fleet-ops-gifts", denied.finish()));
     }
-    if era == ContentEra::Current { out.extend(db.owner_variants.digest()); }
+    if era == ContentEra::Current {
+        out.extend(db.owner_variants.digest());
+        out.extend(db.infestation_digest());
+    }
     if era >= ContentEra::PreStockArtillery && !db.xp_denied.is_empty() {
         let mut denied = Canon::new();
         denied.list("races", db.xp_denied.iter().map(|race| quoted(race)));

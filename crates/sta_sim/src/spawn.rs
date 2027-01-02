@@ -522,6 +522,7 @@ impl Sim {
     }
 
     fn remove_entity(&mut self, id: EntityId, destroyed: Option<(Option<EntityId>, Removal)>) -> bool {
+        self.infestations.remove(id);
         if let (Some(unit), Some(db)) = (self.units.get(id), self.content.as_deref())
             && unit.kind == crate::world::EntityKind::Station && !unit.is_unfinished()
             && db.unit(unit.def).is_some_and(|def| def.fleet_policy.keep_footprint)

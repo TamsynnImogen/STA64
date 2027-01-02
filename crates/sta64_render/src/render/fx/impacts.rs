@@ -338,12 +338,12 @@ pub(super) fn spawn_impacts(
     for (SimMsg(ev), id) in msgs.read_with_id() {
         let previous = last.replace(ev);
         match ev {
-            SimEvent::GroundImpact { weapon, at } => {
+            SimEvent::GroundImpact { weapon, at } | SimEvent::InfestationExplosion { weapon, at } => {
                 let Some(db) = content.as_ref().map(|c| &*c.0) else { continue };
-                let Some(ground) = db.weapon(*weapon).and_then(|w| w.ground_ordnance.as_ref()) else { continue };
-                if let (Some(queue), Some(definition)) = (explosions.as_mut(), db.explosions().explosion(&ground.explosion))
+                let Some((name, radius)) = db.impact_explosion(*weapon, matches!(ev, SimEvent::InfestationExplosion { .. })) else { continue };
+                if let (Some(queue), Some(definition)) = (explosions.as_mut(), db.explosions().explosion(name))
                     && let Some(request) = super::stock_explosions::with_definition(db, definition, EntityId::NONE,
-                        to_bevy(at.to_f32()), Vec3::Z, ground.radius.to_f32(), clock.now() * TICK_HZ as f64)
+                        to_bevy(at.to_f32()), Vec3::Z, radius.to_f32(), clock.now() * TICK_HZ as f64)
                 {
                     queue.0.push(request);
                 }

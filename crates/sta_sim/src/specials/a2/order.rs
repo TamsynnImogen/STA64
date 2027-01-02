@@ -107,6 +107,21 @@ impl Sim {
         target: Target,
         asks: Asks,
     ) -> Option<bool> {
+        let unit = self.units.get(id)?;
+        let def = db.unit(unit.def)?;
+        let (_, weapon, _) = weapon_at_with(db, def, slot, self.specials.assimilated(id))?;
+        self.with_infestation(db, id, target, weapon.key, |sim| sim.cast_a2_special_native(db, player, id, slot, target, asks))
+    }
+
+    fn cast_a2_special_native(
+        &mut self,
+        db: &ContentDb,
+        player: PlayerId,
+        id: EntityId,
+        slot: u8,
+        target: Target,
+        asks: Asks,
+    ) -> Option<bool> {
         let caster = self.units.get(id)?.clone();
         let def = db.unit(caster.def)?;
         let (mount, w, rule) = weapon_at_with(db, def, slot, self.specials.assimilated(id))?;

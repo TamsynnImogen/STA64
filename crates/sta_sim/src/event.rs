@@ -250,6 +250,8 @@ pub enum SimEvent {
     /// `remove`), so a computer player stops counting it. Nothing is announced. Not hashed.
     /// Appended to preserve event tags.
     ScriptDequeued { builder: EntityId, what: ContentKey },
+    /// The configured hatch explosion at the victim’s position.
+    InfestationExplosion { weapon: ContentKey, at: Vec3 },
 }
 
 /// How a unit went that nobody destroyed ([`SimEvent::Departed`]).
