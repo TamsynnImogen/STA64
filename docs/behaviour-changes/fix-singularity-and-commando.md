@@ -1,4 +1,4 @@
-# PR #0: The quantum singularity's ship comes out of its gate, and the commando team rests, falls and tumbles as in the originals
+# PR #3065: The quantum singularity's ship comes out of its gate, and the commando team rests, falls and tumbles as in the originals
 
 Evidence grade: read from the executable, static (stock Armada II and Roots for the singularity, Armada I and stock
 Armada II for the commando team); Fleet Operations 3.x and 4 are taken from stock Armada II.
