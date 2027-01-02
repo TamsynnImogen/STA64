@@ -174,7 +174,7 @@ impl Plugin for ScreensPlugin {
         }
         if !app.world().contains_resource::<ScreenData>() {
             let empty = sta_content::ContentDb::builder().build().expect("empty content");
-            app.insert_resource(ScreenData { content: std::sync::Arc::new(empty), races: std::sync::Arc::new(sta_content::Races::default()), colours: Default::default(), show_officer_limit: true, show_warp: true, show_map_depth: true, cinematic_window: false, maps: Vec::new(), mods: Vec::new(), base_name: None, base_version: None });
+            app.insert_resource(ScreenData { content: std::sync::Arc::new(empty), races: std::sync::Arc::new(sta_content::Races::default()), colours: Default::default(), show_officer_limit: true, show_warp: true, show_map_depth: true, cinematic_window: false, single_player: true, maps: Vec::new(), mods: Vec::new(), base_name: None, base_version: None });
         }
         if !app.world().contains_resource::<State<AppState>>() {
             app.init_state::<AppState>();

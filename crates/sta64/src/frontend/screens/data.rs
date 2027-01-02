@@ -144,6 +144,8 @@ pub struct ScreenData {
     /// The mounted game shows the cinematic window the Graphics page's switch is for
     /// (`ui::hud::stock::has_cinematic_switch`).
     pub cinematic_window: bool,
+    /// The main menu offers Single Player (the Fleet Operations hooks' `cfgSINGLE_PLAYER_ENABLED` entry).
+    pub single_player: bool,
     pub maps: Vec<MapEntry>,
     pub mods: Vec<ModEntry>,
     /// What the mod select screen calls the plain install (its folder's name);
@@ -171,6 +173,16 @@ impl ScreenData {
 
     pub(crate) fn map_depth_control(profile: sta_content::Profile, cfg: Option<&sta_assets::cfg_h::CfgH>) -> bool {
         Self::hook_control(profile, cfg, sta_content::rules::MAP_DEPTH_KEY)
+    }
+
+    /// Only the Fleet Operations hooks read the switch; zero leaves the main menu's button out,
+    /// any other value or no entry keeps it (read from the hooks, static; default from the guide).
+    pub(crate) fn single_player_control(profile: sta_content::Profile, cfg: Option<&sta_assets::cfg_h::CfgH>) -> bool {
+        use sta_content::Profile::*;
+        match profile {
+            Fo3 | FleetOps4 | Fo4 => cfg.and_then(|h| h.eval_i64("cfgSINGLE_PLAYER_ENABLED")).is_none_or(|on| on != 0),
+            Sta1Classic | Sta2Classic | Native => true,
+        }
     }
 
     /// The setup offers the map depth where the profile has it (the Armada II family) and the
@@ -309,6 +321,7 @@ impl ScreenData {
             show_warp: true,
             show_map_depth: true,
             cinematic_window: true,
+            single_player: true,
             maps: vec![MapEntry::new(two), MapEntry::new(four)],
             mods: vec![m("fx_balance", "Balance Pack", "Rebalances every ship.", None), m("fx_ships", "Extra Ships", "Adds a cruiser.", Some("fx_balance"))],
         }
